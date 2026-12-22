@@ -66,10 +66,32 @@ void Parser::using_decl() {
       alias(unqualified(name), t, loc);
     else if (auto v = lookup(name))
       scopes.back().vars[unqualified(name)] = v;
-    else if (!candidates(name).empty())
-      ctx.overloads[qualify(unqualified(name))] = candidates(name);
-    else
-      diagnostic(loc, "unknown name in using declaration '" + name + "'");
+    else {
+      auto id = unqualified(name);
+      bool found = false;
+      for (auto &path : paths(name)) {
+        auto set = visible_functions(path);
+        if (set.empty() && !visible_template(path))
+          continue;
+        if (fn) {
+          scopes.back().using_functions[id].push_back(path);
+        } else {
+          auto add = [](auto &sequence, auto items) {
+            for (auto item : items)
+              if (std::ranges::find(sequence, item) == sequence.end())
+                sequence.push_back(item);
+          };
+          if (!set.empty())
+            add(ctx.overloads[qualify(id)], set);
+          if (visible_template(path))
+            add(ctx.generic[qualify(id)], ctx.generic.at(path));
+        }
+        found = true;
+        break;
+      }
+      if (!found)
+        diagnostic(loc, "unknown name in using declaration '" + name + "'");
+    }
   }
   need(";");
 }
@@ -188,9 +210,16 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       continue;
     }
     if (d.function) {
-      if (!global)
-        diagnostic(d.loc,
-                   "block-scope function declarations are not supported");
+      if (!global) {
+        if (decision || spec.is_static || spec.inline_decl || spec.constant ||
+            spec.immediate || d.name.contains("::") ||
+            scopes.back().vars.contains(d.name))
+          diagnostic(d.loc, "invalid block-scope function declaration",
+                     "E.decl.block");
+        auto f = function(d, spec, false, false, true);
+        scopes.back().block_functions[d.name].push_back(f);
+        return empty(loc);
+      }
       bool abbreviated = false;
       for (auto v : d.params) {
         auto t = v->type;
@@ -392,9 +421,11 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                   "declarations");
 }
 Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
-                           bool dtor) {
+                           bool dtor, bool block) {
   Function current;
-  current.name = qualify(d.name);
+  current.block_only = block;
+  current.name =
+      block ? (ns.empty() ? "" : ns + "::") + d.name : qualify(d.name);
   current.params = d.params;
   current.loc = d.loc;
   current.result = d.type;
@@ -403,7 +434,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.constrained = constrained;
   current.template_order = template_order;
   current.immediate = spec.immediate;
-  current.owner = owner;
+  current.owner = block ? nullptr : owner;
+  if (friend_class && spec.friend_decl)
+    current.hidden_in.push_back(friend_class);
   current.local = (!owner && spec.is_static) || ns.contains("__anonymous");
   if (owner && owner->lambda)
     current.local = true;
@@ -424,12 +457,15 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                "virtual requires a non-static member function other than a "
                "constructor",
                "E.virtual.member");
-  current.instantiated = !specialization.empty();
+  current.instantiated = !block && !specialization.empty();
+  auto declaring_class = friend_class ? friend_class : current.owner;
   current.function_template =
-      current.instantiated && (!owner || specialization != owner->name);
+      current.instantiated &&
+      (!declaring_class || specialization != declaring_class->name);
   current.explicit_ctor = spec.explicit_ctor;
-  current.weak = !current.local && (spec.inline_decl || current.constant ||
-                                    owner || current.instantiated);
+  current.weak =
+      !current.local && (spec.inline_decl || current.constant || owner ||
+                         friend_class || current.instantiated);
   current.is_const = take("const");
   if (current.is_const && !current.method())
     diagnostic(d.loc, "const qualifier requires a non-static member function");
@@ -513,9 +549,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   }
   if (current.result->array() || current.result->k == K::Fn)
     diagnostic(d.loc, "invalid function return type");
+  if (block && !is(";"))
+    diagnostic(d.loc, "expected a block-scope function declaration",
+               "E.decl.block");
   bool defined = is("{") || is(":") || is("=");
   current.symbol = ctx.mangle(current);
-  if (current.instantiated)
+  if (current.instantiated && (!friend_class || current.function_template))
     current.symbol += "$I" + hex_bytes(specialization);
   auto &set = ctx.overloads[current.name];
   Function *f = nullptr;
@@ -560,6 +599,15 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       else if (now)
         old = now;
     }
+    // A matching namespace declaration makes the function visible
+    // to ordinary lookup even when its definition was a hidden friend.
+    if (!block)
+      prev->block_only = false;
+    if (!block && current.hidden_in.empty())
+      prev->hidden_in.clear();
+    else if (friend_class && !prev->hidden_in.empty())
+      prev->hidden_in.push_back(friend_class);
+    current.hidden_in = prev->hidden_in;
     f = prev;
     if (defined)
       *f = std::move(current);
@@ -570,8 +618,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc, "function cannot be overloaded");
     f = &ctx.functions.emplace_back(std::move(current));
     set.push_back(f);
-    if (owner)
-      owner->methods.push_back(f);
+    if (f->owner)
+      f->owner->methods.push_back(f);
   }
   if (f->function_template)
     ctx.instantiated[specialization] = f;
@@ -606,16 +654,16 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     need(";");
     return f;
   }
-  if ((owner && !owner->complete) || f->instantiated) {
+  if ((declaring_class && !declaring_class->complete) || f->instantiated) {
     size_t start = pos;
     skip_ctor_initializers();
     group("{", "}");
     Tokens body(tokens.begin() + start, tokens.begin() + pos);
-    if (owner && !owner->complete)
+    if (declaring_class && !declaring_class->complete)
       deferred.emplace_back(f, std::move(body));
     else
-      ctx.delayed.emplace(
-          f, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
+      ctx.delayed.emplace(f, DelayedBody{std::move(body), scopes, ns,
+                                         declaring_class, template_depth});
   } else
     function_body(f);
   return f;

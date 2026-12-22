@@ -14,16 +14,7 @@ Expr Parser::overload_binary(const string &op, Expr a, Expr b, Loc loc) {
     if (!methods.empty())
       return invoke(resolve(methods, {b}, a, loc, name), {b}, a, loc);
   }
-  auto set = functions(name, {a, b}, loc);
-  if (set.empty()) {
-    for (auto t : {a->type, b->type})
-      if ((t->object() || t->k == K::Enum) &&
-          !scope_of(t->plain->name).empty()) {
-        set = functions(scope_of(t->plain->name) + "::" + name, {a, b}, loc);
-        if (!set.empty())
-          break;
-      }
-  }
+  auto set = free_operators(name, {a, b}, loc);
   std::erase_if(set, [&](Function *f) {
     return f->method() || f->params.size() != 2 ||
            rank(a, f->params[0]->type) >= 99 ||

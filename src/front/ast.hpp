@@ -236,6 +236,10 @@ struct Function {
   int template_order = 0;
   K ref_qualifier = K::Void;
   bool is_virtual = false, is_override = false, is_final = false, pure = false;
+  // Empty for a namespace-visible declaration. A friend first declared
+  // in a class is otherwise found only through an associated class.
+  vector<Record *> hidden_in;
+  bool block_only = false;
   bool can_propagate = false;
   int vslot = -1;
   Function *conversion = nullptr;
@@ -287,6 +291,8 @@ struct Scope {
   Map<Variable *> vars;
   Map<Ty> names;
   vector<string> using_ns;
+  Map<vector<string>> using_functions;
+  Map<Overloads> block_functions;
   struct Pack {
     vector<string> names;
     bool type = false;
@@ -329,6 +335,7 @@ struct Template {
   bool is_concept = false, guide = false, constructor = false;
   bool record = false, alias = false, variable = false;
   Record *owner = nullptr;
+  Record *friend_class = nullptr;
   vector<Scope> environment;
 };
 struct Context {

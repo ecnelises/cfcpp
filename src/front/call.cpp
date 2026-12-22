@@ -30,8 +30,29 @@ Expr Parser::named(string name, Loc loc) {
       return v->folded;
     return ctx.use(v, loc);
   }
-  if (self && owner && !owner->bases.empty() && !name.contains("::") &&
-      member_owner(owner, name, loc))
+  const vector<string> *imports = nullptr;
+  if (!name.contains("::")) {
+    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+      if (auto found = it->block_functions.find(name);
+          found != it->block_functions.end()) {
+        auto e = ctx.make(N::Function, loc, nullptr, {}, name);
+        block_calls[e] = found->second;
+        if (found->second.size() == 1) {
+          e->fn = found->second.front();
+          e->type = e->fn->type(ty);
+          e->lvalue = true;
+        }
+        return e;
+      }
+      if (auto found = it->using_functions.find(name);
+          found != it->using_functions.end()) {
+        imports = &found->second;
+        break;
+      }
+    }
+  }
+  if (!imports && self && owner && !owner->bases.empty() &&
+      !name.contains("::") && member_owner(owner, name, loc))
     return member(ctx.use(self, loc), name, loc, true);
   if (owner && owner->lambda && owner->field("__cf_host")) {
     auto host = named("__cf_host", loc);
@@ -45,12 +66,12 @@ Expr Parser::named(string name, Loc loc) {
     q.bytes = unqualified(fn->name);
     return ctx.string_node({Kind::String, "", loc}, q);
   }
+  bool unqualified_id = !name.contains("::");
   Overloads set;
   bool generic = false;
   for (auto &path : paths(name)) {
-    generic = ctx.generic.contains(path);
-    if (ctx.overloads.contains(path))
-      set = ctx.overloads.at(path);
+    generic = visible_template(path);
+    set = visible_functions(path);
     if (generic && is("<"))
       for (auto def : ctx.generic.at(path))
         if (def->variable)
@@ -60,11 +81,15 @@ Expr Parser::named(string name, Loc loc) {
       break;
     }
   }
-  if (generic || !set.empty()) {
+  // An unqualified call can be resolved only after its arguments
+  // have been parsed, even when it names a template-id ([temp.names]).
+  if (generic || !set.empty() || (unqualified_id && (is("(") || is("<")))) {
     auto e = ctx.make(N::Function, loc, nullptr, {}, name);
-    if (generic && is("<"))
+    if ((generic || unqualified_id) && is("<"))
       explicit_template_args[e] = template_args();
-    if (set.size() == 1) {
+    if (imports && imports->size() > 1)
+      additional_sets[e].assign(imports->begin() + 1, imports->end());
+    else if (set.size() == 1) {
       e->fn = set.front();
       e->type = e->fn->type(ty);
       e->lvalue = true;
@@ -74,6 +99,8 @@ Expr Parser::named(string name, Loc loc) {
     auto base = !set.empty() ? set.front()->owner
                 : generic    ? ctx.generic.at(name).front()->owner
                              : nullptr;
+    if (unqualified_id && !base)
+      unqualified_calls.insert(e);
     if (self && base) {
       auto obj = deref(ctx.use(self, loc), loc);
       if (base != owner && owner && owner->offset_to(base, false) >= 0) {
@@ -356,25 +383,30 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
   }
   return e;
 }
-Overloads Parser::functions(const string &name, const Args &args, Loc loc,
-                            const vector<Tokens> *explicit_list) {
-  if (!ctx.generic.contains(name))
-    return candidates(name);
-  auto specialized = specialize(
-      name, explicit_list ? *explicit_list : vector<Tokens>{}, args, loc);
-  auto set = candidates(name);
-  std::erase_if(
-      set, [&](Function *f) { return f->function_template || explicit_list; });
-  set.insert(set.end(), specialized.begin(), specialized.end());
-  return set;
-}
 Expr Parser::call(Expr callee, Args args, Loc loc) {
   if (callee->kind == N::Function) {
     string name = callee->text;
-    auto set = functions(name, args, loc,
-                         explicit_template_args.contains(callee)
+    auto explicit_list = explicit_template_args.contains(callee)
                              ? &explicit_template_args.at(callee)
-                             : nullptr);
+                             : nullptr;
+    auto set = block_calls.contains(callee)
+                   ? block_calls.at(callee)
+                   : functions(name, args, loc, explicit_list);
+    if (auto extra = additional_sets.find(callee);
+        extra != additional_sets.end()) {
+      for (auto &path : extra->second) {
+        auto more = functions(path, args, loc, explicit_list);
+        set.insert(set.end(), more.begin(), more.end());
+      }
+    }
+    if (unqualified_calls.contains(callee) && !callee->parenthesized) {
+      set = argument_lookup(unqualified(name), args, loc, explicit_list,
+                            std::move(set));
+      if (set.empty() && !visible_template(name) &&
+          visible_functions(name).empty())
+        diagnostic(callee->loc, "use of undeclared identifier '" + name + "'",
+                   "E.lookup.name");
+    }
     auto object = callee->children.empty() ? nullptr : callee->arg();
     auto chosen = resolve(set, args, object, loc, name);
     auto result = invoke(chosen, std::move(args), object, loc);

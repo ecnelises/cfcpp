@@ -240,7 +240,15 @@ vector<string> Parser::paths(const string &name) const {
     append(name.substr(2));
     return result;
   }
-  string base = scope_name();
+  if (!name.contains("::"))
+    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+      if (auto found = it->using_functions.find(name);
+          found != it->using_functions.end()) {
+        for (auto &path : found->second)
+          append(path);
+        break;
+      }
+  string base = friend_class ? friend_class->name : scope_name();
   while (!base.empty()) {
     append(base + "::" + name);
     base = scope_of(base);
@@ -338,7 +346,8 @@ Ty Parser::lookup_type(const string &name) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
     if (auto t = it->names.find(name); t != it->names.end())
       return t->second;
-    if (it->vars.contains(name))
+    if (it->vars.contains(name) || it->block_functions.contains(name) ||
+        it->using_functions.contains(name))
       return nullptr;
   }
   if (owner && (unqualified(owner->name) == name ||
@@ -350,9 +359,13 @@ Ty Parser::lookup_type(const string &name) const {
   return nullptr;
 }
 Variable *Parser::lookup(const string &name) const {
-  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
     if (auto v = it->vars.find(name); v != it->vars.end())
       return v->second;
+    if (it->block_functions.contains(name) ||
+        it->using_functions.contains(name))
+      return nullptr;
+  }
   if (owner)
     if (auto *v = owner->field(name))
       return v;
@@ -363,8 +376,8 @@ Variable *Parser::lookup(const string &name) const {
 }
 Overloads Parser::candidates(const string &name) const {
   for (auto &p : paths(name))
-    if (ctx.overloads.contains(p))
-      return ctx.overloads.at(p);
+    if (auto set = visible_functions(p); !set.empty())
+      return set;
   return {};
 }
 void Parser::declare(Variable *v) {

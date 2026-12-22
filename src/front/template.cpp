@@ -250,14 +250,22 @@ void Parser::template_decl() {
     }
     if (!tokens.at(match).id())
       error("expected template name");
-    if (owner && !def.variable) {
+    if (owner && std::any_of(tokens.begin() + start, tokens.begin() + match,
+                             [](const Token &t) { return t.is("friend"); })) {
+      def.friend_class = owner;
+      def.owner = nullptr;
+      def.scope = ns;
+    }
+    if (def.owner && !def.variable) {
       auto class_name = unqualified(owner->name);
       if (tokens[match].is(class_name.substr(0, class_name.find('<')))) {
         def.constructor = true;
         tokens[match].text = class_name;
       }
     }
-    def.name = qualify(tokens[match].text);
+    def.name = def.friend_class
+                   ? (ns.empty() ? "" : ns + "::") + tokens[match].text
+                   : qualify(tokens[match].text);
     while (!is(";") && (def.variable || !is("{"))) {
       if (def.constructor && is(":")) {
         skip_ctor_initializers();
@@ -608,13 +616,17 @@ Ty Parser::template_type(string name, Loc loc) {
 }
 Overloads Parser::specialize(const string &name,
                              const vector<Tokens> &explicit_args,
-                             const Args &args, Loc loc) {
+                             const Args &args, Loc loc,
+                             const AssociatedClasses *associated) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
   auto patterns = ctx.generic.at(name);
   for (size_t i = 0; i < patterns.size(); ++i) {
     auto def = patterns[i];
+    if (def->friend_class &&
+        (!associated || !associated->contains(def->friend_class)))
+      continue;
     if (!def->record && !def->alias && !def->variable && !def->guide) {
       Parser p(ctx, def->body);
       p.template_depth = template_depth + 1;
@@ -636,11 +648,14 @@ Overloads Parser::specialize(const string &name,
               return earlier->loc.line == def->loc.line &&
                      earlier->loc.column == def->loc.column;
             });
-        if (ordinal)
+        if (def->friend_class)
+          key += "@" + def->friend_class->name;
+        else if (ordinal)
           key += "." + to_string(ordinal);
         if (!ctx.instantiated.contains(key)) {
           p.ns = def->scope;
           p.owner = def->owner;
+          p.friend_class = def->friend_class;
           auto bindings = std::move(p.scopes.back());
           p.scopes = def->environment;
           p.scopes.push_back(std::move(bindings));

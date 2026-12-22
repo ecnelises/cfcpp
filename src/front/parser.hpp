@@ -28,6 +28,7 @@ class Parser {
   string ns;
   Function *fn = nullptr;
   Record *owner = nullptr;
+  Record *friend_class = nullptr;
   Variable *self = nullptr;
   bool c_link = false, constrained = false;
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
@@ -36,6 +37,10 @@ class Parser {
   int local_static_index = 0;
   vector<std::pair<Function *, Tokens>> deferred;
   std::unordered_map<Expr, vector<Tokens>> explicit_template_args;
+  std::unordered_set<Expr> unqualified_calls;
+  std::unordered_map<Expr, Overloads> block_calls;
+  std::unordered_map<Expr, vector<string>> additional_sets;
+  using AssociatedClasses = std::unordered_set<Record *>;
   struct Depth {
     Parser &p;
     explicit Depth(Parser &p) : p(p) {
@@ -69,8 +74,15 @@ class Parser {
   Ty lookup_type(const string &name) const;
   Variable *lookup(const string &name) const;
   Overloads candidates(const string &name) const;
+  bool visible_template(const string &path) const;
+  Overloads visible_functions(const string &path) const;
   Overloads functions(const string &name, const Args &args, Loc loc,
-                      const vector<Tokens> *explicit_list = nullptr);
+                      const vector<Tokens> *explicit_list = nullptr,
+                      const AssociatedClasses *associated = nullptr);
+  Overloads argument_lookup(const string &name, const Args &args, Loc loc,
+                            const vector<Tokens> *explicit_list = nullptr,
+                            Overloads initial = {});
+  Overloads free_operators(const string &name, const Args &args, Loc loc);
   void declare(Variable *v);
   void alias(string name, Ty t, Loc loc);
   void push() { scopes.emplace_back(); }
@@ -113,7 +125,7 @@ class Parser {
   Expr decompose(const Tokens &names, Ty pattern, const Spec &spec, Expr init,
                  bool global);
   Function *function(const Declarator &d, const Spec &spec, bool ctor = false,
-                     bool dtor = false);
+                     bool dtor = false, bool block = false);
   void function_body(Function *f);
   void require_body(Function *f, const Loc &use);
   Expr statement();
@@ -205,7 +217,8 @@ class Parser {
   Expr trait();
   vector<Tokens> template_args();
   Overloads specialize(const string &name, const vector<Tokens> &explicit_args,
-                       const Args &args, Loc loc);
+                       const Args &args, Loc loc,
+                       const AssociatedClasses *associated = nullptr);
 
 public:
   Parser(Context &c, Tokens tokens);

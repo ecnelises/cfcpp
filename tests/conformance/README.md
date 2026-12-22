@@ -101,7 +101,7 @@ Two reproducible reference differences are noteworthy. In the Clang 19 and libc+
 
 Another set of independent validators `python3 tests/charconv_exact.py --seed 271828 --count 512` computes expected values using binary search over rationals and binary bit patterns. The inputs include exact midpoints between adjacent floating-point numbers, perturbations on both sides, overflow boundaries, minimum values, long mantissas, and incomplete exponents. It separately checks the error kind, consumed length, output bit pattern, and whether the shortest representation after a successful conversion can round-trip. The validation process does not call host floating-point conversion functions. The reference implementation can be independently verified using `--compiler g++`.
 
-For builds with sanitizers, driver regression tests can extend the timeout for each tool invocation via environment variables, for example `CFCPP_TEST_TIMEOUT=120 python3 tests/run.py build-san/bin\`. The default limit is 20 seconds. Clause tests independently accept the `--timeout\` parameter. Timeouts are always counted as errors.
+For builds with sanitizers, driver regression tests can extend the timeout for each tool invocation via environment variables, for example `CFCPP_TEST_TIMEOUT=120 python3 tests/run.py build-san/bin`. The default limit is 20 seconds. Clause tests independently accept the `--timeout` parameter. Timeouts are always counted as errors.
 
 ## Add or fix test cases
 

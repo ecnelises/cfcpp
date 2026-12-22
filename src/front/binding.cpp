@@ -170,18 +170,17 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
       }
     }
     if (!target) {
-      auto scope = scope_of(t->plain->name);
-      while (ctx.names.contains(scope) && ctx.names.at(scope)->object())
-        scope = scope_of(scope);
-      string name = scope.empty() ? "get" : scope + "::get";
-      if (!ctx.generic.contains(name))
+      vector<Tokens> explicit_list{{index_token(i)}};
+      auto found =
+          accessor.argument_lookup("get", {object}, where, &explicit_list);
+      if (found.empty())
         diagnostic(where, "no associated get template for '" + t->name + "'",
                    "E.binding.get");
-      target = ctx.make(N::Function, where, nullptr, {}, name);
+      auto chosen = accessor.resolve(found, {object}, nullptr, where, "get");
+      return accessor.invoke(chosen, {object}, nullptr, where);
     }
     accessor.explicit_template_args[target] = {{index_token(i)}};
-    return accessor.call(
-        target, target->children.empty() ? Args{object} : Args{}, where);
+    return accessor.call(target, {}, where);
   };
   if (tuple && type->k != K::Ref) {
     object->lvalue = false;

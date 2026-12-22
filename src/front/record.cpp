@@ -87,10 +87,12 @@ void Parser::record_body(Record *r) {
       continue;
     }
     if (is("friend") && !is("class", 1)) {
-      auto save = owner;
+      auto saved_friend = friend_class;
+      friend_class = r;
       owner = nullptr;
       declaration(true);
-      owner = save;
+      owner = r;
+      friend_class = saved_friend;
       continue;
     }
     auto saved = pos;

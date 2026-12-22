@@ -326,6 +326,17 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
     if (!methods.empty())
       return invoke(resolve(methods, args, e, loc, op), args, e, loc);
   }
+  if (e->type->object() || e->type->k == K::Enum) {
+    Args args{e};
+    if (post)
+      args.push_back(literal(loc, 0));
+    auto operators = free_operators("operator" + op, args, loc);
+    auto best = best_overload(operators, args, nullptr);
+    if (best)
+      return invoke(*best, std::move(args), nullptr, loc);
+    if (best.error() != OverloadFailure::NoMatch)
+      resolve(operators, args, nullptr, loc, op);
+  }
   if (op == "+" && e->type->object() && e->type->record->captureless &&
       !ctx.generic.contains(e->type->record->name + "::operator()") &&
       e->type->record->methods.size() == 1)
