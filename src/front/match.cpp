@@ -77,22 +77,37 @@ bool TemplateMatch::any(const Tokens &form) const {
   return std::ranges::any_of(form,
                              [&](auto &t) { return parameter(t) != nullptr; });
 }
+bool TemplateMatch::expansion(size_t size) {
+  if (pack_size && *pack_size != size)
+    return false;
+  pack_size = size;
+  return true;
+}
 bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
   if (param.type == bool(arg.value))
     return false;
   if (param.type) {
     if (!param.accepts(arg.type))
       return false;
-    if (param.pack)
+    if (param.pack) {
+      if (pack_position < pack_types.size())
+        return pack_types[pack_position] == arg.type;
+      if (pack_position != pack_types.size())
+        return false;
       pack_types.push_back(arg.type);
-    else {
+    } else {
       auto [it, inserted] = types.emplace(param.name, arg.type);
       if (!inserted && it->second != arg.type)
         return false;
     }
-  } else if (param.pack)
+  } else if (param.pack) {
+    if (pack_position < pack_values.size())
+      return constant(parser.ctx, pack_values[pack_position]) ==
+             constant(parser.ctx, arg.value);
+    if (pack_position != pack_values.size())
+      return false;
     pack_values.push_back(arg.value);
-  else {
+  } else {
     auto [it, inserted] = values.emplace(param.name, arg.value);
     if (!inserted &&
         constant(parser.ctx, it->second) != constant(parser.ctx, arg.value))
@@ -135,9 +150,15 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
     Tokens form = forms.back();
     form.pop_back();
     int before = order;
-    for (size_t i = fixed; i < args.size(); ++i)
+    if (!expansion(args.size() - fixed))
+      return false;
+    auto previous = pack_position;
+    for (size_t i = fixed; i < args.size(); ++i) {
+      pack_position = i - fixed;
       if (!argument(form, args[i]))
         return false;
+    }
+    pack_position = previous;
     order = before;
   }
   return true;
@@ -188,6 +209,45 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
       return !def.partial;
     auto p = parameter(form[0]);
     return p && capture(*p, arg);
+  }
+
+  // M C::* deduces both the member type and its declaring class.
+  // For R (C::*)(Args...) match the result and parameter list separately.
+  for (size_t i = 1; i + 2 < form.size(); ++i) {
+    if (!form[i].id() || !form[i + 1].is("::") || !form[i + 2].is("*"))
+      continue;
+    bool function = form[i - 1].is("(");
+    auto actual = arg.type;
+    if (!actual->member())
+      return false;
+    ++order;
+    if (!argument({form[i]}, {actual->record->type}))
+      return false;
+    if (!function)
+      return argument(Tokens(form.begin(), form.begin() + i), {actual->elem});
+    if (!actual->member_function())
+      return false;
+    auto signature = actual->elem;
+    size_t start = i + 3;
+    while (start < form.size() && !form[start].is(")"))
+      ++start;
+    if (++start >= form.size() || !form[start].is("("))
+      return false;
+    Parser p(parser.ctx, Tokens(form.begin() + start, form.end()));
+    auto params = split_arguments(p.group("(", ")"));
+    vector<TemplateArgument> arguments;
+    for (auto param : signature->params)
+      arguments.push_back({param});
+    auto c = p.take("const"), v = p.take("volatile");
+    auto ref = p.take("&") ? K::Ref : p.take("&&") ? K::RRef : K::Void;
+    auto no_throw = p.take("noexcept");
+    if (c != signature->function_const || v != signature->function_volatile ||
+        ref != signature->function_ref ||
+        (no_throw != signature->no_throw && (no_throw || def.partial)))
+      return false;
+    return argument(Tokens(form.begin(), form.begin() + i - 1),
+                    {signature->elem}) &&
+           list(params, arguments);
   }
 
   // Parse only the declarator layers that participate in deduction. The

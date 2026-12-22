@@ -30,6 +30,8 @@ bool comparison(string_view s) {
 }
 } // namespace
 Expr Parser::decay(Expr e) {
+  if (e->kind == N::MemberAccess && e->type->k == K::Fn)
+    diagnostic(e->loc, "bound member function must be called", "E.member.call");
   if (e->kind == N::Function && !unevaluated)
     require_body(e->fn, e->loc);
   if (!e->type)
@@ -55,6 +57,8 @@ Expr Parser::deref(Expr e, Loc loc) {
 }
 int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (!e->type) {
+    if (e->kind == N::MemberAddress)
+      return select_member(e, to) ? 0 : 99;
     if (e->kind != N::Init)
       return 99;
     auto target = to->ref() ? to->elem : to;
@@ -97,9 +101,11 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   from = ty.decay(from);
   if (from->plain == to->plain)
     return 0;
-  if (to->k == K::Bool && (from->ptr() || from->k == K::Null))
+  if (to->k == K::Bool && (from->ptr() || from->member() || from->k == K::Null))
     return 3;
-  if (to->ptr() && null_constant(e))
+  if (to->member() && from->member() && member_delta(from, to))
+    return 2;
+  if ((to->ptr() || to->member()) && null_constant(e))
     return 2;
   if (to->ptr() && to->elem->k == K::Fn && from->object() &&
       from->record->captureless) {
@@ -156,6 +162,15 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
       diagnostic(e->loc, "explicit constructor in copy-list-initialization",
                  "E.init.explicit");
     return init;
+  }
+  if (!e->type && e->kind == N::MemberAddress) {
+    auto selected = select_member(e, to);
+    if (!selected)
+      diagnostic(e->loc, "cannot select an overloaded member function",
+                 "E.member.address");
+    e = selected;
+    if (!unevaluated)
+      require_body(e->fn, e->loc);
   }
   if (!e->type)
     diagnostic(e->loc, "cannot convert an unresolved expression");
@@ -214,6 +229,8 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
   }
   if (to->object())
     return construct(to, {e}, loc, !explicit_cast);
+  if (from->member() || to->member())
+    return convert_member(e, to, explicit_cast);
   if (rank(e, to) >= 99 &&
       !(explicit_cast && from->scalar() && to->scalar() &&
         !((from->real() && to->ptr()) || (from->ptr() && to->real()))))
@@ -279,6 +296,12 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
   Depth guard(*this);
   if (!a->type || !b->type)
     diagnostic(loc, "unresolved operand to '" + op + "'");
+  if (op == ".*" || op == "->*") {
+    if (op == "->*" && (a->type->object() || b->type->object()))
+      if (auto result = overload_binary(op, a, b, loc))
+        return result;
+    return bind_member(a, b, op == "->*", loc);
+  }
   if (a->type->object() || b->type->object() || a->type->k == K::Enum ||
       b->type->k == K::Enum) {
     if (auto result = overload_binary(op, a, b, loc))
@@ -366,6 +389,16 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
     if (op == "-" && y->ptr() && x->elem->plain == y->elem->plain)
       return ctx.make(N::Binary, loc, ty.diff_type(), {a, b}, op);
   }
+  if ((op == "==" || op == "!=") && (x->member() || y->member())) {
+    if (x->member() && rank(b, x) < 99)
+      b = convert(b, x);
+    else if (y->member() && rank(a, y) < 99)
+      a = convert(a, y);
+    else
+      diagnostic(loc, "incompatible member pointer comparison",
+                 "E.member.compare");
+    return ctx.make(N::Binary, loc, ty[K::Bool], {a, b}, op);
+  }
   if (comparison(op) &&
       (x->ptr() || y->ptr() || x->k == K::Null || y->k == K::Null)) {
     if (x->k == K::Null && y->k == K::Null)
@@ -447,7 +480,11 @@ Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
       auto element = t->elem->k == K::Void ? t->elem : u->elem;
       t = ty.ptr(ty.qualify(element, t->elem->is_const || u->elem->is_const,
                             t->elem->is_volatile || u->elem->is_volatile));
-    } else if (u->ptr() && null_constant(yes))
+    } else if (u->member() && rank(yes, u) < 99)
+      t = u->plain;
+    else if (t->member() && rank(no, t) < 99)
+      t = t->plain;
+    else if (u->ptr() && null_constant(yes))
       t = u;
     else if (t->plain != u->plain && !(t->ptr() && null_constant(no)))
       diagnostic(loc, "incompatible conditional operands");

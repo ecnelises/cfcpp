@@ -381,15 +381,18 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto method = member(callee, "operator()", loc, false, false);
     return call(method, std::move(args), loc);
   }
-  callee = decay(callee);
-  if (!callee->type->ptr() || callee->type->elem->k != K::Fn)
-    diagnostic(loc, "called expression is not a function");
-  auto type = callee->type->elem;
+  bool bound = callee->kind == N::MemberAccess && callee->type->k == K::Fn;
+  if (!bound) {
+    callee = decay(callee);
+    if (!callee->type->ptr() || callee->type->elem->k != K::Fn)
+      diagnostic(loc, "called expression is not a function");
+  }
+  auto type = bound ? callee->type : callee->type->elem;
   if (args.size() < type->params.size() ||
       (!type->variadic && args.size() != type->params.size()))
     diagnostic(loc, "wrong number of function pointer arguments");
   for (size_t i = 0; i < type->params.size(); ++i)
-    args[i] = convert(args[i], type->params[i]);
+    args[i] = initialize(type->params[i], args[i]);
   args.insert(args.begin(), callee);
   Ty t = type->elem;
   auto e = ctx.make(N::Indirect, loc, t->ref() ? t->elem : t, std::move(args));

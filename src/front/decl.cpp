@@ -349,7 +349,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       owner->fields.push_back(v);
       continue;
     }
-    if (v->init && type->scalar() &&
+    if (v->init && type->scalar() && !type->member_function() &&
         (spec.constant || spec.init || type->is_const)) {
       auto c = try_constant(ctx, v->init, spec.constant || spec.init);
       if (c && c->address.empty())
@@ -372,7 +372,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       v->init = ctx.use(tmp, d.loc);
     }
     if (storage == Storage::Global ||
-        (spec.constant && (type->aggregate() || type->ref())))
+        (spec.constant &&
+         (type->aggregate() || type->member_function() || type->ref())))
       static_initialize(ctx, *v, spec.constant || spec.init);
     if (storage == Storage::Local || v->block_static) {
       auto node =

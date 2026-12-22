@@ -47,6 +47,7 @@ enum class K {
   Auto,
   Deduced,
   Ptr,
+  Member,
   Ref,
   RRef,
   Array,
@@ -54,6 +55,9 @@ enum class K {
   Record,
   Enum
 };
+// A signed byte offset plus a bias leaves zero available for null, even
+// after an explicit conversion to a base class at a positive offset.
+inline constexpr int64_t member_bias = int64_t{1} << 32;
 struct Type {
   K k;
   string name;
@@ -66,6 +70,10 @@ struct Type {
   Record *record = nullptr;
   Template *deduction = nullptr;
   bool needs_info = false;
+  // Function cv/ref qualification belongs to the signature, independently
+  // of the top-level cv on a pointer to that function.
+  bool function_const = false, function_volatile = false, no_throw = false;
+  K function_ref = K::Void;
 
   bool integral() const { return k >= K::Bool && k <= K::ULLong; }
   bool real() const { return k >= K::Float && k <= K::LongDouble; }
@@ -73,12 +81,15 @@ struct Type {
     return integral() || real() || (k == K::Enum && !scoped);
   }
   bool ptr() const { return k == K::Ptr; }
+  bool member() const { return k == K::Member; }
+  bool member_function() const { return member() && elem->k == K::Fn; }
+  bool indirect_value() const { return object() || member_function(); }
   bool array() const { return k == K::Array; }
   bool ref() const { return k == K::Ref || k == K::RRef; }
   bool object() const { return k == K::Record; }
   bool aggregate() const { return object() || array(); }
   bool scalar() const {
-    return number() || ptr() || k == K::Null || k == K::Enum;
+    return number() || ptr() || member() || k == K::Null || k == K::Enum;
   }
   bool placeholder() const {
     return k == K::Auto || ((ref() || ptr()) && elem->k == K::Auto);
@@ -100,6 +111,9 @@ struct TypeSystem {
   Ty operator[](K k) const { return basic[int(k)]; }
   Ty qualify(Ty type, bool c, bool v = false);
   Ty ptr(Ty type);
+  Ty member(Record *owner, Ty type);
+  Ty signature(Ty function, bool is_const, bool is_volatile, K ref,
+               bool no_throw);
   Ty ref(Ty type, bool rvalue = false);
   Ty array(Ty elem, int count, Loc loc);
   Ty function(Ty result, const Types &params, bool variadic = false);
@@ -134,6 +148,8 @@ enum class N {
   Cast,
   Address,
   Deref,
+  MemberAddress,
+  MemberAccess,
   Field,
   Call,
   Indirect,

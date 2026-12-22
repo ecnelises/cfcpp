@@ -524,6 +524,8 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
           ub("recursive-init", "recursive initialization of a local static");
         if (x.imm == 5)
           error("bit_cast of this type is not a constant expression");
+        if (x.imm == 6)
+          ub("null-member", "application of a null pointer to member");
         ub("guard", "failed a semantic check");
       }
       continue;

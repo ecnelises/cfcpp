@@ -37,6 +37,8 @@ int precedence(string_view op) {
     return 12;
   if (op == "*" || op == "/" || op == "%")
     return 13;
+  if (op == ".*" || op == "->*")
+    return 14;
   return 0;
 }
 } // namespace
@@ -204,6 +206,9 @@ Expr Parser::prefix() {
   if (is("+") || is("-") || is("!") || is("~") || is("*") || is("&") ||
       is("++") || is("--")) {
     pop();
+    if (t.is("&") && (is("::") || (peek().id() && (is("::", 1) || is("<", 1)))))
+      if (auto e = member_address(t.loc))
+        return e;
     return unary(t.text, prefix(), t.loc);
   }
   if (is("sizeof") && is("...", 1)) {

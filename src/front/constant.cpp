@@ -8,8 +8,11 @@ using Maybe = std::optional<Constant>;
 Maybe quick(Expr e) {
   if (!e)
     return {};
+  if (e->type && e->type->member_function())
+    return {};
   auto t = e->type ? e->type->ir_type() : ir::Void;
   switch (e->kind) {
+  case N::MemberAddress:
   case N::Literal:
     return Constant{e->bits};
   case N::Name:
@@ -30,6 +33,8 @@ Maybe quick(Expr e) {
   }
   case N::Cast:
   case N::Unary: {
+    if (e->text == "member-adjust")
+      return {};
     auto a = quick(e->arg());
     if (!a)
       return {};
@@ -89,7 +94,8 @@ Maybe quick(Expr e) {
 bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
   if (!init)
     return true;
-  if (type->ref() || init->text == "initializer_list" ||
+  if (type->ref() || type->member_function() ||
+      init->text == "initializer_list" ||
       (type->object() && type->record->polymorphic()))
     return false;
   if (init->kind == N::String && type->array()) {

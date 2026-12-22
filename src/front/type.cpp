@@ -79,6 +79,8 @@ ir::Type Type::ir_type() const {
   case Double:
   case LongDouble:
     return ir::F64;
+  case Member:
+    return member_function() ? ir::Ptr : ir::I64;
   case Enum:
     return elem->ir_type();
   default:
@@ -128,6 +130,11 @@ Ty TypeSystem::intern(Type t) {
                to_string(t.count) + ":" + to_string(t.variadic) + ":" +
                to_string(uintptr_t(t.plain)) + ":" + to_string(t.is_const) +
                to_string(t.is_volatile);
+  if (t.member())
+    key += ":" + to_string(uintptr_t(t.record));
+  if (t.k == K::Fn)
+    key += ":" + to_string(t.function_const) + to_string(t.function_volatile) +
+           to_string(t.no_throw) + ":" + to_string(int(t.function_ref));
   for (auto p : t.params)
     key += ":" + to_string(uintptr_t(p));
   auto &slot = structural[key];
@@ -153,6 +160,32 @@ Ty TypeSystem::qualify(Ty type, bool c, bool v) {
 Ty TypeSystem::ptr(Ty t) {
   Type result{K::Ptr, t->name + "*", 8, 8};
   result.elem = t;
+  return intern(std::move(result));
+}
+Ty TypeSystem::member(Record *owner, Ty t) {
+  Type result{K::Member, t->name + " " + owner->name + "::*",
+              t->k == K::Fn ? 16 : 8, 8};
+  result.elem = t;
+  result.record = owner;
+  return intern(std::move(result));
+}
+Ty TypeSystem::signature(Ty function, bool c, bool v, K ref, bool no_throw) {
+  if (!c && !v && ref == K::Void && !no_throw)
+    return function;
+  Type result = *function;
+  result.plain = nullptr;
+  result.function_const = c;
+  result.function_volatile = v;
+  result.function_ref = ref;
+  result.no_throw = no_throw;
+  if (c)
+    result.name += " const";
+  if (v)
+    result.name += " volatile";
+  if (ref != K::Void)
+    result.name += ref == K::Ref ? " &" : " &&";
+  if (no_throw)
+    result.name += " noexcept";
   return intern(std::move(result));
 }
 Ty TypeSystem::ref(Ty t, bool rv) {

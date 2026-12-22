@@ -14,6 +14,9 @@ struct TemplateMatch {
   Map<Expr> values;
   Types pack_types;
   Args pack_values;
+  size_t pack_position = 0;
+  std::optional<size_t> pack_size;
+  bool expansion(size_t size);
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
@@ -24,5 +27,6 @@ struct TemplateMatch {
   bool bind_partial(Scope &binding, const Loc &loc) const;
   bool fixed(Tokens form, TemplateArgument arg);
 };
+vector<Tokens> split_arguments(const Tokens &tokens);
 TemplateInstance template_instance(const Template &def, const Scope &binding);
 } // namespace cf::front

@@ -31,15 +31,17 @@ void Lower::init(int p, Ty type, Expr e) {
     transfer(p, src, type, false, e->xvalue, e->type->is_const);
     return;
   }
-  if (e->kind == N::Conditional && type->object() && !e->lvalue && !e->xvalue) {
+  if (e->kind == N::Conditional && type->indirect_value() && !e->lvalue &&
+      !e->xvalue) {
     select(e, false, p);
   } else if (e->kind == N::Construct) {
     if (e->fn)
       call(e, p);
     else
       init(p, type, e->arg());
-  } else if (type->object() && (e->kind == N::Call || e->kind == N::Indirect) &&
-             !e->lvalue && !e->xvalue) {
+  } else if (type->indirect_value() &&
+             (e->kind == N::Call || e->kind == N::Indirect) && !e->lvalue &&
+             !e->xvalue) {
     call(e, p);
   } else if (e->kind == N::Init && type->aggregate()) {
     b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
@@ -369,7 +371,7 @@ void Lower::statement(Expr e) {
   case N::Return: {
     int v = 0;
     if (!e->children.empty()) {
-      if (source->result->object())
+      if (source->result->indirect_value())
         init(result_address, source->result, e->arg());
       else if (source->result->ref())
         v = place(e->arg());
@@ -438,7 +440,7 @@ void Lower::statement(Expr e) {
 void Lower::function(Function &f) {
   source = &f;
   out.name = f.symbol;
-  out.result = f.result->object() ? ir::Void : f.result->ir_type();
+  out.result = f.result->indirect_value() ? ir::Void : f.result->ir_type();
   out.variadic = f.variadic;
   out.local = f.local;
   out.weak = f.weak;
@@ -448,7 +450,7 @@ void Lower::function(Function &f) {
   // would be invalid in constant evaluation. Keep only the signature
   // for these declarations, so the checked VM rejects an actual call.
   if (eval && (!f.constant || !f.body)) {
-    if (f.result->object())
+    if (f.result->indirect_value())
       out.params.push_back(ir::Ptr);
     if (f.method())
       out.params.push_back(ir::Ptr);
@@ -463,7 +465,7 @@ void Lower::function(Function &f) {
     out.params.push_back(t);
     return b.emit(ir::Arg, t, {}, number);
   };
-  if (f.result->object())
+  if (f.result->indirect_value())
     result_address = argument(ir::Ptr);
   if (f.method()) {
     object = argument(ir::Ptr);
@@ -475,7 +477,7 @@ void Lower::function(Function &f) {
   for (auto v : f.params) {
     auto t = v->type;
     int param = argument(t->ir_type());
-    if (t->ref() || t->object())
+    if (t->ref() || t->indirect_value())
       locals[v] = param;
     else {
       auto dst = locals[v] = allocate(t);

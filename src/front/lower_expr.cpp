@@ -14,14 +14,14 @@ ir::Op operation(const string &op) {
   return codes.at(op);
 }
 int Lower::load(int p, Ty t) {
-  if (t->aggregate() || t->k == K::Fn)
+  if (t->aggregate() || t->member_function() || t->k == K::Fn)
     return p;
   int id = b.emit(ir::Load, t->ir_type(), {p});
   out.code.back().vol = t->is_volatile;
   return id;
 }
 void Lower::store(int p, int v, Ty t) {
-  if (t->aggregate()) {
+  if (t->aggregate() || t->member_function()) {
     b.emit(ir::Copy, ir::Void, {p, v}, t->size());
     return;
   }
@@ -124,6 +124,8 @@ int Lower::place(Expr e) {
     if (!e->fn)
       fail(e->loc, "unresolved function address");
     return b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->fn->symbol);
+  case N::MemberAccess:
+    return member_place(e);
   case N::Field: {
     auto p = offset(place(e->arg()), e->var->offset);
     if (e->var->type->ref())
@@ -240,7 +242,7 @@ int Lower::place(Expr e) {
 }
 int Lower::select(Expr e, bool address, int destination) {
   bool logical = e->kind == N::Binary;
-  bool materialize = !address && e->type->object() && !destination;
+  bool materialize = !address && e->type->indirect_value() && !destination;
   if (materialize)
     destination = allocate(e->type);
   ir::Type t = destination ? ir::Void : address ? ir::Ptr : e->type->ir_type();
@@ -307,6 +309,8 @@ int Lower::binary(Expr e) {
     check_sequencing(a, c, e->loc);
   int lhs = value(a), rhs = value(c);
   b.loc = e->loc;
+  if (a->type->member_function() && (op == "==" || op == "!="))
+    return member_equal(lhs, rhs, op == "!=");
   if (op == "<=>") {
     // Materialize each operand once. The three comparisons are mutually
     // exclusive. When all are false the operands are unordered.
@@ -348,22 +352,34 @@ int Lower::external(const string &symbol, ir::Type t, vector<int> args) {
 }
 int Lower::call(Expr e, int destination) {
   bool indirect = e->kind == N::Indirect;
-  Ty signature = indirect ? e->arg()->type->elem : e->fn->type(ctx.types);
+  bool member = indirect && e->arg()->kind == N::MemberAccess &&
+                e->arg()->type->k == K::Fn;
+  Ty signature = member     ? e->arg()->type
+                 : indirect ? e->arg()->type->elem
+                            : e->fn->type(ctx.types);
   Ty ret = signature->elem;
   bool constructor = e->kind == N::Construct;
-  bool materialize = ret->object() && !destination;
+  bool materialize = ret->indirect_value() && !destination;
   vector<int> args;
   size_t first = 0;
-  if (indirect) {
+  int receiver = 0;
+  if (member) {
+    auto [code, self] = member_callee(e->arg());
+    args.push_back(code);
+    receiver = self;
+    ++first;
+  } else if (indirect) {
     args.push_back(value(e->arg()));
     ++first;
   }
-  if (ret->object()) {
+  if (ret->indirect_value()) {
     if (!destination)
       destination = allocate(ret);
     args.push_back(destination);
   }
-  if (constructor)
+  if (member)
+    args.push_back(receiver);
+  else if (constructor)
     args.push_back(destination);
   else if (!indirect && e->fn->method()) {
     int self = place(e->arg());
@@ -385,7 +401,7 @@ int Lower::call(Expr e, int destination) {
     auto formal = i - first < signature->params.size()
                       ? signature->params[i - first]
                       : nullptr;
-    if (formal && formal->object()) {
+    if (formal && formal->indirect_value()) {
       int copy = allocate(formal);
       init(copy, formal, arg);
       args.push_back(copy);
@@ -395,15 +411,15 @@ int Lower::call(Expr e, int destination) {
   }
   b.loc = e->loc;
   auto id = b.emit(indirect ? ir::Indirect : ir::Call,
-                   ret->object() ? ir::Void : ret->ir_type(), std::move(args),
-                   0, signature->variadic ? int(fixed + 1) : 0,
+                   ret->indirect_value() ? ir::Void : ret->ir_type(),
+                   std::move(args), 0, signature->variadic ? int(fixed + 1) : 0,
                    indirect ? "" : e->fn->symbol);
   if (ctx.exceptions && (!e->fn || (!e->fn->no_throw && (e->fn->can_propagate ||
                                                          e->fn->is_virtual))))
     check_exception();
   if (materialize)
     temps.push_back({destination, ret, e});
-  return ret->object() || constructor ? destination : id;
+  return ret->indirect_value() || constructor ? destination : id;
 }
 int Lower::value(Expr e) {
   b.loc = e->loc;
@@ -417,7 +433,11 @@ int Lower::value(Expr e) {
   }
   auto t = e->type ? e->type->ir_type() : ir::Void;
   switch (e->kind) {
+  case N::MemberAddress:
+    return member_value(e);
   case N::Literal:
+    if (e->type->member_function())
+      return member_value(e);
     return b.literal(e->bits, t);
   case N::Throw:
     throw_expression(e);
@@ -452,6 +472,10 @@ int Lower::value(Expr e) {
       return dynamic_conversion(e);
     auto v = value(e->arg());
     b.loc = e->loc;
+    if (e->text == "member-adjust")
+      return member_adjust(v, e->type, int64_t(e->bits));
+    if (e->text == "member-bool" && e->arg()->type->member_function())
+      return member_present(v);
     if (e->text == "base")
       return adjust_pointer(v, int64_t(e->bits));
     return cast(v, e->arg()->type->ir_type(), t);

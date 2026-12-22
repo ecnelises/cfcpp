@@ -323,7 +323,7 @@ string Parser::qualified_id(bool ops) {
       auto type = template_type(name, part.loc);
       name = type->plain->name;
     }
-    if (!take("::"))
+    if ((is("::") && is("*", 1)) || !take("::"))
       break;
     if (auto type = lookup_type(name))
       name = type->plain->name;
@@ -487,7 +487,7 @@ bool Parser::decl_start() const {
     if (is(".", close + 1) || is("->", close + 1))
       return false;
     if (!is("*", i + 1) && !is("&", i + 1) && !is("&&", i + 1) &&
-        !(peek(i + 1).id() && close == i + 2))
+        !starts_member_pointer(i + 1) && !(peek(i + 1).id() && close == i + 2))
       return false;
   }
   if (template_scope && is("(", i)) {

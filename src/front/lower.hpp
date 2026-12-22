@@ -68,6 +68,12 @@ struct Lower {
   void function(Function &f);
   void statement(Expr e);
   int value(Expr e);
+  int member_value(Expr e);
+  int member_adjust(int value, Ty type, int64_t delta);
+  int member_present(int value);
+  int member_equal(int lhs, int rhs, bool negate);
+  int member_place(Expr e);
+  std::pair<int, int> member_callee(Expr e);
   int place(Expr e);
   int variable(Variable *var);
   int cast(int v, ir::Type from, ir::Type to);

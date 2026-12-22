@@ -84,7 +84,14 @@ class Parser {
   Ty specifiers(Spec &spec, bool allow_definition = false);
   Ty type_id();
   Ty enclosed_type();
+  bool starts_member_pointer(size_t offset = 0) const;
   Ty pointer_ops(Ty type);
+  Expr member_address(Loc loc);
+  Expr select_member(Expr expression, Ty target);
+  Expr bind_member(Expr object, Expr pointer, bool arrow, Loc loc);
+  Expr convert_member(Expr value, Ty to, bool explicit_cast);
+  std::optional<int> member_delta(Ty from, Ty to,
+                                  bool explicit_cast = false) const;
   Ty deduce(Ty pattern, Expr init, const Loc &loc);
   Declarator declarator(Ty base, bool parameter = false, bool abstract = false);
   Vars parameters(bool &variadic);

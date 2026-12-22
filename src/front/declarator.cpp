@@ -183,12 +183,22 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition) {
   return ty.qualify(t, c, v);
 }
 Ty Parser::pointer_ops(Ty t) {
-  while (is("*") || is("&") || is("&&")) {
+  while (is("*") || is("&") || is("&&") || starts_member_pointer()) {
+    Record *member_of = nullptr;
+    if (!is("*") && !is("&") && !is("&&")) {
+      auto loc = peek().loc;
+      auto name = qualified_id();
+      auto type = lookup_type(name);
+      if (!type || !type->object() || t->k == K::Void || t->ref())
+        diagnostic(loc, "invalid pointer-to-member type", "E.member.type");
+      member_of = type->record;
+      need("::");
+    }
     auto op = pop();
     if (op.is("*")) {
       if (t->ref())
         diagnostic(op.loc, "pointer to reference");
-      t = ty.ptr(t);
+      t = member_of ? ty.member(member_of, t) : ty.ptr(t);
       attributes();
       while (is("const") || is("volatile")) {
         bool c = pop().is("const");
@@ -250,8 +260,9 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   d.loc = peek().loc;
   d.type = pointer_ops(base);
   bool paren =
-      is("(") && (is("*", 1) || is("&", 1) || is("&&", 1) ||
-                  (!abstract && !parameter && peek(1).id() && is(")", 2)));
+      is("(") &&
+      (is("*", 1) || is("&", 1) || is("&&", 1) || starts_member_pointer(1) ||
+       (!abstract && !parameter && peek(1).id() && is(")", 2)));
   size_t open = pos;
   if (paren)
     group("(", ")");
@@ -286,6 +297,20 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         for (auto v : d.params)
           params.push_back(v->type->plain);
         d.type = ty.function(d.type, params, d.variadic);
+        bool c = false, v = false;
+        while (is("const") || is("volatile")) {
+          if (pop().is("const"))
+            c = true;
+          else
+            v = true;
+        }
+        auto ref = take("&") ? K::Ref : take("&&") ? K::RRef : K::Void;
+        bool no_throw = take("noexcept");
+        if (no_throw && take("(")) {
+          no_throw = constant(ctx, expression());
+          need(")");
+        }
+        d.type = ty.signature(d.type, c, v, ref, no_throw);
         d.function = false;
       }
     } else

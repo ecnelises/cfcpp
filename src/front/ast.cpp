@@ -17,6 +17,8 @@ string_view node_name(N n) {
                                           "cast",
                                           "address",
                                           "deref",
+                                          "member_address",
+                                          "member_access",
                                           "field",
                                           "call",
                                           "indirect",
@@ -189,15 +191,23 @@ string type_code(Ty t) {
     return string(builtin[int(t->k)]);
   if (t->ptr())
     return "P" + type_code(t->elem);
+  if (t->member())
+    return "M" + type_code(t->record->type) + type_code(t->elem);
   if (t->ref())
     return (t->k == K::Ref ? "R" : "O") + type_code(t->elem);
   if (t->array())
     return "A" + to_string(t->count) + "_" + type_code(t->elem);
   if (t->k == K::Fn) {
-    string s = "F" + type_code(t->elem);
+    string s = string(t->function_volatile ? "V" : "") +
+               (t->function_const ? "K" : "") + (t->no_throw ? "Do" : "") +
+               "F" + type_code(t->elem);
     for (auto a : t->params)
       s += type_code(a);
-    return s + (!t->params.empty() ? "" : "v") + (t->variadic ? "z" : "") + "E";
+    return s + (!t->params.empty() ? "" : "v") + (t->variadic ? "z" : "") +
+           (t->function_ref == K::Ref    ? "R"
+            : t->function_ref == K::RRef ? "O"
+                                         : "") +
+           "E";
   }
   return path(t->name);
 }

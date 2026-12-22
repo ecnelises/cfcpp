@@ -207,6 +207,12 @@ Expr Parser::trait() {
       return t->k == K::Fn;
     if (op == "is_pointer")
       return t->ptr();
+    if (op == "is_member_pointer")
+      return t->member();
+    if (op == "is_member_function_pointer")
+      return t->member_function();
+    if (op == "is_member_object_pointer")
+      return t->member() && !t->member_function();
     if (op == "is_lvalue_reference")
       return t->k == K::Ref;
     if (op == "is_rvalue_reference")

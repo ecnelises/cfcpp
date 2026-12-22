@@ -1,0 +1,201 @@
+#include "front/parser.hpp"
+
+namespace cf::front {
+// A nested-name-specifier before '*' is part of a declarator, while a
+// nested-name-specifier before an identifier can declare a class member.
+bool Parser::starts_member_pointer(size_t index) const {
+  if (is("::", index))
+    ++index;
+  while (peek(index).id()) {
+    ++index;
+    if (is("<", index)) {
+      int angles = 1;
+      ++index;
+      for (; angles > 0 && pos + index < tokens.size(); ++index) {
+        auto &t = peek(index);
+        if (t.is(";") || t.is("{") || t.is("}"))
+          return false;
+        angles += int(t.is("<")) - int(t.is(">")) - 2 * int(t.is(">>"));
+      }
+    }
+    if (!is("::", index))
+      return false;
+    ++index;
+    if (is("*", index))
+      return true;
+    if (is("template", index))
+      ++index;
+  }
+  return false;
+}
+
+namespace {
+Ty address_type(TypeSystem &types, const Function &function) {
+  auto signature =
+      types.signature(function.type(types), function.is_const, false,
+                      function.ref_qualifier, function.no_throw);
+  return types.member(function.owner, signature);
+}
+} // namespace
+
+Expr Parser::member_address(Loc loc) {
+  auto start = pos;
+  auto name = qualified_id(true);
+  auto id = unqualified(name);
+  auto scope = scope_of(name);
+  auto type = scope.empty() ? nullptr : lookup_type(scope);
+  if (type && type->object()) {
+    auto parent = member_owner(type->record, id, loc);
+    if (parent) {
+      auto key = parent->name + "::" + id;
+      if (auto field = parent->field(id)) {
+        if (field->type->ref())
+          diagnostic(loc, "cannot form a pointer to a reference member",
+                     "E.member.reference");
+        auto e = ctx.make(N::MemberAddress, loc, ty.member(parent, field->type),
+                          {}, key);
+        e->var = field;
+        e->bits = member_bias + field->offset;
+        return e;
+      }
+      auto set = candidates(key);
+      if (set.size() == 1 && set.front()->method()) {
+        auto method = set.front();
+        if (method->is_deleted || method->ctor || method->dtor)
+          diagnostic(loc, "invalid address of a member function",
+                     "E.member.address");
+        if (!unevaluated || method->result->placeholder())
+          require_body(method, loc);
+        auto e =
+            ctx.make(N::MemberAddress, loc, address_type(ty, *method), {}, key);
+        e->fn = method;
+        return e;
+      }
+      if (set.size() > 1)
+        return ctx.make(N::MemberAddress, loc, nullptr, {}, key);
+    }
+  }
+  // Namespace members and static class members use ordinary address-of.
+  pos = start;
+  return nullptr;
+}
+
+Expr Parser::select_member(Expr expression, Ty target) {
+  if (target->ref())
+    target = target->elem;
+  if (!target->member_function())
+    return nullptr;
+  Function *chosen = nullptr;
+  int rank = 2;
+  for (auto method : candidates(expression->text)) {
+    if (!method->method() || method->ctor || method->dtor)
+      continue;
+    auto actual = address_type(ty, *method);
+    if (!member_delta(actual, target))
+      continue;
+    int quality = int(actual->elem != target->elem);
+    if (quality < rank) {
+      chosen = method;
+      rank = quality;
+    } else if (quality == rank)
+      chosen = nullptr;
+  }
+  if (!chosen || chosen->is_deleted)
+    return nullptr;
+  auto e = ctx.make(N::MemberAddress, expression->loc,
+                    address_type(ty, *chosen), {}, expression->text);
+  e->fn = chosen;
+  return e;
+}
+
+std::optional<int> Parser::member_delta(Ty from, Ty to,
+                                        bool explicit_cast) const {
+  if (!from->member() || !to->member())
+    return {};
+  auto source = from->elem, target = to->elem;
+  if (source != target) {
+    if (from->member_function() && to->member_function()) {
+      if (!source->no_throw || target->no_throw ||
+          ty.signature(target, target->function_const,
+                       target->function_volatile, target->function_ref,
+                       true) != source)
+        return {};
+    } else if (source->plain != target->plain ||
+               (source->is_const && !target->is_const) ||
+               (source->is_volatile && !target->is_volatile))
+      return {};
+  }
+  int delta = to->record->offset_to(from->record, owner != to->record);
+  if (delta >= 0)
+    return delta;
+  if (explicit_cast) {
+    delta = from->record->offset_to(to->record, owner != from->record);
+    if (delta >= 0)
+      return -delta;
+  }
+  return {};
+}
+
+Expr Parser::convert_member(Expr e, Ty to, bool explicit_cast) {
+  if (e->type->plain == to->plain)
+    return e;
+  if (to->k == K::Bool && e->type->member())
+    return ctx.make(N::Cast, e->loc, to->plain, {e}, "member-bool");
+  if (to->member() &&
+      (e->type->k == K::Null ||
+       (e->kind == N::Literal && e->type->integral() && !e->bits)))
+    return ctx.literal(e->loc, to->plain, 0);
+  auto delta = member_delta(e->type, to, explicit_cast);
+  if (!delta)
+    diagnostic(e->loc,
+               "incompatible pointer-to-member conversion from '" +
+                   e->type->name + "' to '" + to->name + "'",
+               "E.member.conversion");
+  auto result = ctx.make(N::Cast, e->loc, to->plain, {e}, "member-adjust");
+  result->bits = *delta;
+  return result;
+}
+
+Expr Parser::bind_member(Expr object, Expr pointer, bool arrow, Loc loc) {
+  if (arrow)
+    object = deref(object, loc);
+  if (!object->type || !object->type->object() || !pointer->type ||
+      !pointer->type->member())
+    diagnostic(
+        loc, "pointer-to-member operator requires a class and a member pointer",
+        "E.member.operands");
+  auto source = object->type;
+  auto parent = pointer->type->record;
+  int delta = source->record->offset_to(parent, owner != source->record);
+  if (delta < 0)
+    diagnostic(
+        loc,
+        "member pointer names an unrelated, ambiguous or inaccessible base",
+        "E.member.base");
+  if (source->record != parent)
+    object = base_cast(
+        object, ty.qualify(parent->type, source->is_const, source->is_volatile),
+        delta);
+  auto member = pointer->type->elem;
+  if (member->k == K::Fn) {
+    if ((source->is_const && !member->function_const) ||
+        (source->is_volatile && !member->function_volatile) ||
+        (object->lvalue && member->function_ref == K::RRef) ||
+        (!object->lvalue && member->function_ref == K::Ref &&
+         (!member->function_const || member->function_volatile)))
+      diagnostic(
+          loc,
+          "object does not satisfy the member function's cv/ref qualifiers",
+          "E.member.qualifier");
+    return ctx.make(N::MemberAccess, loc, member, {object, pointer},
+                    arrow ? "->*" : ".*");
+  }
+  auto result =
+      ctx.make(N::MemberAccess, loc,
+               ty.qualify(member, source->is_const, source->is_volatile),
+               {object, pointer}, arrow ? "->*" : ".*");
+  result->lvalue = object->lvalue;
+  result->xvalue = !result->lvalue;
+  return result;
+}
+} // namespace cf::front

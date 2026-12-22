@@ -2,8 +2,7 @@
 #include <algorithm>
 
 namespace cf::front {
-namespace {
-vector<Tokens> split(const Tokens &ts) {
+vector<Tokens> split_arguments(const Tokens &ts) {
   if (ts.empty())
     return {};
   vector<Tokens> result(1);
@@ -23,7 +22,6 @@ vector<Tokens> split(const Tokens &ts) {
   }
   return result;
 }
-} // namespace
 vector<Tokens> Parser::template_args() {
   need("<");
   Tokens result;
@@ -38,7 +36,7 @@ vector<Tokens> Parser::template_args() {
     }
     if (is(">") && nesting == 0) {
       pop();
-      return split(result);
+      return split_arguments(result);
     }
     if (is("(") || is("{") || is("[")) {
       auto g = is("(")   ? group("(", ")", true)
@@ -360,13 +358,34 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     if (pattern.done())
       return {};
     pattern.pop();
-    auto forms = split(pattern.group("(", ")"));
-    bool expanding =
-        !forms.empty() &&
-        std::ranges::any_of(forms.back(), [](auto &t) { return t.is("..."); });
+    auto forms = split_arguments(pattern.group("(", ")"));
+    // A pack in the signature of a function pointer is not an
+    // expansion of the enclosing parameter list.
+    bool expanding = false;
+    if (!forms.empty()) {
+      int depth = 0;
+      for (const auto &token : forms.back()) {
+        if (!depth && token.is("...")) {
+          expanding = true;
+          break;
+        }
+        if (token.is("(") || token.is("<") || token.is("["))
+          ++depth;
+        if (token.is(")") || token.is(">") || token.is("]"))
+          --depth;
+        if (token.is(">>"))
+          depth -= 2;
+      }
+    }
+    auto fixed_count = forms.size() - size_t(expanding);
+    if (variadic && expanding && call_args.size() >= fixed_count &&
+        !deduction.expansion(call_args.size() - fixed_count))
+      return {};
     size_t count =
         expanding ? call_args.size() : std::min(call_args.size(), forms.size());
     for (size_t i = 0; i < count; ++i) {
+      if (expanding && i >= fixed_count)
+        deduction.pack_position = i - fixed_count;
       auto &form = forms[std::min(i, forms.size() - 1)];
       if (form.empty())
         continue;
