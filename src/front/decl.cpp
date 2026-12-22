@@ -298,7 +298,8 @@ Expr Parser::declaration(bool global, bool field) {
       diagnostic(d.loc, "alignas weakens natural alignment");
     if (init) {
       bool list_init = init->kind == N::Init && init->text != "direct";
-      v->init = initialize(type, init, list_init);
+      v->init = equal && list_init ? convert(init, type)
+                                   : initialize(type, init, list_init);
     } else if (!member && !v->external) {
       if (type->ref())
         diagnostic(d.loc, "reference must have an initializer");
@@ -394,6 +395,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                "constructor",
                "E.virtual.member");
   current.instantiated = !specialization.empty();
+  current.function_template =
+      current.instantiated && (!owner || specialization != owner->name);
+  current.explicit_ctor = spec.explicit_ctor;
   current.weak = !current.local && (spec.inline_decl || current.constant ||
                                     owner || current.instantiated);
   current.is_const = take("const");
@@ -517,7 +521,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (owner)
       owner->methods.push_back(f);
   }
-  if (f->instantiated && (!owner || ctx.generic.contains(f->name)))
+  if (f->function_template)
     ctx.instantiated[specialization] = f;
   if (take(";"))
     return f;
@@ -550,15 +554,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   }
   if ((owner && !owner->complete) || f->instantiated) {
     size_t start = pos;
-    if (take(":")) {
-      do {
-        qualified_id();
-        if (is("{"))
-          group("{", "}");
-        else
-          group("(", ")");
-      } while (take(","));
-    }
+    skip_ctor_initializers();
     group("{", "}");
     Tokens body(tokens.begin() + start, tokens.begin() + pos);
     if (owner && !owner->complete)
@@ -569,6 +565,17 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   } else
     function_body(f);
   return f;
+}
+void Parser::skip_ctor_initializers() {
+  if (take(":")) {
+    do {
+      qualified_id();
+      if (is("{"))
+        group("{", "}");
+      else
+        group("(", ")");
+    } while (take(","));
+  }
 }
 void Parser::require_body(Function *f, const Loc &use) {
   if (!f || f->body || !ctx.delayed.contains(f))

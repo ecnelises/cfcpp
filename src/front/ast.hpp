@@ -215,6 +215,7 @@ struct Function {
   bool is_const = false, is_static = false, c_link = false, is_deleted = false,
        ctor = false, dtor = false;
   bool instantiated = false, defined = false, defaulted = false;
+  bool function_template = false, explicit_ctor = false;
   bool no_throw = false, constrained = false;
   int template_order = 0;
   K ref_qualifier = K::Void;
@@ -301,7 +302,7 @@ struct Template {
   Tokens body, constraint;
   vector<Tokens> pattern;
   bool partial = false;
-  bool is_concept = false, guide = false;
+  bool is_concept = false, guide = false, constructor = false;
   bool record = false, alias = false, variable = false;
   Record *owner = nullptr;
   vector<Scope> environment;

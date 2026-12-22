@@ -168,7 +168,8 @@ void Parser::template_decl() {
       }
       if (is("(")) {
         if (pos > start && tokens[pos - 1].id() &&
-            tokens[pos - 1].text != "decltype") {
+            tokens[pos - 1].text != "decltype" &&
+            !tokens[pos - 1].is("explicit")) {
           match = pos - 1;
           break;
         }
@@ -185,8 +186,19 @@ void Parser::template_decl() {
     }
     if (!tokens.at(match).id())
       error("expected template name");
+    if (owner && !def.variable) {
+      auto class_name = unqualified(owner->name);
+      if (tokens[match].is(class_name.substr(0, class_name.find('<')))) {
+        def.constructor = true;
+        tokens[match].text = class_name;
+      }
+    }
     def.name = qualify(tokens[match].text);
     while (!is(";") && (def.variable || !is("{"))) {
+      if (def.constructor && is(":")) {
+        skip_ctor_initializers();
+        break;
+      }
       if (is("requires") && !def.variable) {
         omit = pos - start;
         add_constraint(def, requires_clause());
@@ -211,7 +223,7 @@ void Parser::template_decl() {
     def.body.front().text = "bool";
     def.body.insert(def.body.begin(), Token{Kind::Id, "constexpr", def.loc});
   }
-  def.guide = def.body.size() >= 4 &&
+  def.guide = !def.constructor && def.body.size() >= 4 &&
               def.body.front().is(unqualified(def.name)) &&
               def.body[1].is("(") &&
               std::ranges::any_of(def.body, [](auto &t) { return t.is("->"); });
@@ -440,7 +452,7 @@ Overloads Parser::specialize(const string &name,
       p.ns = scope_name();
       p.push();
       // Only the immediate substitution context participates here.
-      // Bodies are instantiated by requireBody after overload selection.
+      // Bodies are instantiated by require_body after overload selection.
       try {
         auto key = p.bind(*def, explicit_args, args, loc);
         if (key.empty())
@@ -454,7 +466,16 @@ Overloads Parser::specialize(const string &name,
           p.scopes = def->environment;
           p.scopes.push_back(std::move(bindings));
           p.specialization = key;
-          p.translation_unit();
+          if (def->constructor) {
+            p.attributes();
+            auto spec = p.member_specifiers();
+            auto id = p.identifier();
+            p.need("(");
+            Declarator ctor{ty[K::Void], id.text, id.loc};
+            ctor.params = p.parameters(ctor.variadic);
+            p.function(ctor, spec, true);
+          } else
+            p.translation_unit();
         }
         if (ctx.instantiated.contains(key))
           result.push_back(ctx.instantiated.at(key));

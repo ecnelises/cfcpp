@@ -58,7 +58,8 @@ Expr Parser::statement() {
         e->lvalue = false;
         e->xvalue = true;
       }
-      e = initialize(fn->result, e, e->kind == N::Init);
+      e = e->kind == N::Init && !e->type ? convert(e, fn->result)
+                                         : initialize(fn->result, e);
     }
     return ctx.make(N::Return, loc, nullptr, e ? Args{e} : Args{});
   }

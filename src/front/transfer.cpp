@@ -2,7 +2,7 @@
 
 namespace cf::front {
 bool transfer_member(const Function &f) {
-  if (!f.owner || f.params.size() != 1 ||
+  if (!f.owner || f.function_template || f.params.size() != 1 ||
       (!f.ctor && !f.name.ends_with("::operator=")))
     return false;
   auto param = f.params.front()->type;

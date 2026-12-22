@@ -246,8 +246,8 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
     }
     if (less)
       return true;
-    if (a.fn->instantiated != b.fn->instantiated)
-      return !a.fn->instantiated;
+    if (a.fn->function_template != b.fn->function_template)
+      return !a.fn->function_template;
     if (a.fn->template_order != b.fn->template_order)
       return a.fn->template_order > b.fn->template_order;
     return a.fn->constrained && !b.fn->constrained;
@@ -284,7 +284,9 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
     args.push_back(f->params[args.size()]->init);
   for (size_t i = 0; i < args.size(); ++i) {
     if (i < f->params.size())
-      args[i] = initialize(f->params[i]->type, args[i]);
+      args[i] = args[i]->kind == N::Init && !args[i]->type
+                    ? convert(args[i], f->params[i]->type)
+                    : initialize(f->params[i]->type, args[i]);
     else {
       args[i] = decay(args[i]);
       auto t = args[i]->type;
@@ -341,8 +343,8 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   auto specialized = specialize(
       name, explicit_list ? *explicit_list : vector<Tokens>{}, args, loc);
   auto set = candidates(name);
-  std::erase_if(set,
-                [&](Function *f) { return f->instantiated || explicit_list; });
+  std::erase_if(
+      set, [&](Function *f) { return f->function_template || explicit_list; });
   set.insert(set.end(), specialized.begin(), specialized.end());
   return set;
 }
@@ -401,12 +403,18 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
                      plan.const_source || field->type->is_const, loc);
 }
 
-Expr Parser::construct(Ty t, Args args, Loc loc) {
+Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
   if (t->incomplete())
     diagnostic(loc, "cannot construct incomplete type '" + t->name + "'");
   if (t->object()) {
     string name = t->record->name + "::" + unqualified(t->record->name);
-    auto set = candidates(name);
+    auto set = functions(name, args, loc);
+    if (implicit) {
+      std::erase_if(set, [](auto f) { return f->explicit_ctor; });
+      if (set.empty())
+        diagnostic(loc, "no converting constructor for '" + t->name + "'",
+                   "E.type.conversion");
+    }
     if (args.size() == 1 && args.front()->type &&
         args.front()->type->plain == t->plain) {
       auto arg = args.front();
@@ -422,7 +430,7 @@ Expr Parser::construct(Ty t, Args args, Loc loc) {
       }
       return invoke(plan.method, std::move(args), nullptr, loc);
     }
-    if (!set.empty()) {
+    if (!set.empty() || ctx.generic.contains(name)) {
       auto f = resolve(set, args, nullptr, loc, name);
       return invoke(f, std::move(args), nullptr, loc);
     }

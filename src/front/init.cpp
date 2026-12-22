@@ -71,8 +71,9 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         return ctx.make(N::Init, loc, type, std::move(items),
                         "initializer_list");
       }
-      auto constructors = candidates(r.name + "::" + unqualified(r.name));
-      if (!constructors.empty()) {
+      auto name = r.name + "::" + unqualified(r.name);
+      auto constructors = candidates(name);
+      if (!constructors.empty() || ctx.generic.contains(name)) {
         if (list_init && !args.empty())
           for (auto ctor : constructors)
             if (ctor->params.size() == 1) {

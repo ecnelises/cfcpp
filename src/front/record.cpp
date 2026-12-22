@@ -33,6 +33,27 @@ Ty Parser::record(bool define) {
     record_body(t->record);
   return t;
 }
+Spec Parser::member_specifiers() {
+  Spec spec;
+  while (is("constexpr") || is("explicit") || is("inline") || is("consteval") ||
+         is("virtual")) {
+    if (take("constexpr"))
+      spec.constant = true;
+    else if (take("consteval"))
+      spec.immediate = true;
+    else if (take("virtual"))
+      spec.is_virtual = true;
+    else if (take("explicit")) {
+      spec.explicit_ctor = true;
+      if (take("(")) {
+        spec.explicit_ctor = constant(ctx, boolean(expression()));
+        need(")");
+      }
+    } else
+      take("inline");
+  }
+  return spec;
+}
 void Parser::record_body(Record *r) {
   if (r->complete)
     diagnostic(r->loc, "redefinition of class '" + r->name + "'");
@@ -69,20 +90,7 @@ void Parser::record_body(Record *r) {
       continue;
     }
     auto saved = pos;
-    Spec spec;
-    while (is("constexpr") || is("explicit") || is("inline") ||
-           is("consteval") || is("virtual")) {
-      if (take("constexpr"))
-        spec.constant = true;
-      else if (take("consteval"))
-        spec.immediate = true;
-      else if (take("virtual"))
-        spec.is_virtual = true;
-      else if (take("explicit"))
-        spec.explicit_ctor = true;
-      else
-        take("inline");
-    }
+    auto spec = member_specifiers();
     bool destructor = take("~");
     auto name = unqualified(r->name);
     auto simple = name.substr(0, name.find('<'));

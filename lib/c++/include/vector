@@ -106,6 +106,58 @@ template <class T, class Alloc = allocator<T>> class vector {
     other.__size = 0;
     other.__capacity = 0;
   }
+  constexpr T *__insert_all(size_t pos, vector &items) {
+    size_t count = items.size();
+    if (!count)
+      return pos == 0 ? __storage : __storage + pos;
+    if (count > max_size() - __size)
+      throw length_error("vector::insert");
+    if (__size + count > __capacity) {
+      size_t cap = __growth(__size + count);
+      auto next = __allocate(cap);
+      size_t built = 0;
+      try {
+        for (; built < count; ++built)
+          Traits::construct(__alloc, next + pos + built,
+                            static_cast<T &&>(items[built]));
+      } catch (...) {
+        __destroy(next + pos, built);
+        __free(next, cap);
+        throw;
+      }
+      __relocate(next, cap, pos, count);
+    } else {
+      // Move the suffix backwards. Its new tail lies outside the old
+      // lifetime interval and must be constructed rather than assigned.
+      size_t top = __size + count;
+      size_t low = __size;
+      try {
+        for (size_t i = __size; i > pos; --i) {
+          size_t dest = i - 1 + count;
+          if (dest >= __size) {
+            Traits::construct(__alloc, __storage + dest,
+                              static_cast<T &&>(__storage[i - 1]));
+            --top;
+          } else
+            __storage[dest] = static_cast<T &&>(__storage[i - 1]);
+        }
+        for (size_t i = 0; i < count; ++i) {
+          if (pos + i >= __size) {
+            Traits::construct(__alloc, __storage + pos + i,
+                              static_cast<T &&>(items[i]));
+            ++low;
+          } else
+            __storage[pos + i] = static_cast<T &&>(items[i]);
+        }
+      } catch (...) {
+        __destroy(__storage + __size, low - __size);
+        __destroy(__storage + top, __size + count - top);
+        throw;
+      }
+      __size += count;
+    }
+    return __storage + pos;
+  }
   constexpr void __truncate(size_t count) noexcept {
     while (__size > count)
       Traits::destroy(__alloc, __storage + --__size);
@@ -127,6 +179,21 @@ public:
   constexpr explicit vector(size_t count) { __expand(count, count); }
   constexpr vector(size_t count, const T &value) {
     __expand(count, count, value);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  constexpr vector(Input first, Input last) {
+    try {
+      if constexpr (is_pointer_v<Input>) {
+        if (first != last)
+          reserve(static_cast<size_t>(last - first));
+      }
+      for (; first != last; ++first)
+        emplace_back(*first);
+    } catch (...) {
+      __release();
+      throw;
+    }
   }
   constexpr vector(initializer_list<T> init) {
     __copy(init.begin(), init.size());
@@ -157,6 +224,19 @@ public:
   constexpr vector &operator=(initializer_list<T> init) {
     __copy(init.begin(), init.size());
     return *this;
+  }
+  constexpr void assign(size_t count, const T &value) {
+    vector next(count, value);
+    swap(next);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  constexpr void assign(Input first, Input last) {
+    vector next(first, last);
+    swap(next);
+  }
+  constexpr void assign(initializer_list<T> init) {
+    __copy(init.begin(), init.size());
   }
   constexpr allocator_type get_allocator() const noexcept { return __alloc; }
   constexpr T *begin() noexcept { return __storage; }
@@ -267,6 +347,20 @@ public:
   constexpr T *insert(const T *pos, T &&value) {
     return emplace(pos, static_cast<T &&>(value));
   }
+  constexpr T *insert(const T *pos, size_t count, const T &value) {
+    vector items(count, value);
+    return __insert_all(__size == 0 ? 0 : pos - cbegin(), items);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  constexpr T *insert(const T *pos, Input first, Input last) {
+    vector items(first, last);
+    return __insert_all(__size == 0 ? 0 : pos - cbegin(), items);
+  }
+  constexpr T *insert(const T *pos, initializer_list<T> init) {
+    vector items(init);
+    return __insert_all(__size == 0 ? 0 : pos - cbegin(), items);
+  }
   constexpr T *erase(const T *first, const T *last) {
     if (__size == 0)
       return __storage;
@@ -299,5 +393,27 @@ public:
 template <class T, class Alloc>
 constexpr void swap(vector<T, Alloc> &a, vector<T, Alloc> &b) noexcept {
   a.swap(b);
+}
+template <class T> vector(T *, T *) -> vector<remove_cv_t<T>>;
+
+template <class T, class Alloc, class Predicate>
+constexpr size_t erase_if(vector<T, Alloc> &v, Predicate predicate) {
+  size_t out = 0;
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (!predicate(v[i])) {
+      if (out != i)
+        v[out] = static_cast<T &&>(v[i]);
+      ++out;
+    }
+  }
+  size_t removed = v.size() - out;
+  if (removed)
+    v.erase(v.begin() + out, v.end());
+  return removed;
+}
+template <class T, class Alloc, class U>
+constexpr size_t erase(vector<T, Alloc> &v, const U &value) {
+  return std::erase_if(v,
+                       [&value](const T &element) { return element == value; });
 }
 } // namespace std

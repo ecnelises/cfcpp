@@ -89,6 +89,8 @@ class Parser {
   Declarator declarator(Ty base, bool parameter = false, bool abstract = false);
   Vars parameters(bool &variadic);
   Ty record(bool define);
+  Spec member_specifiers();
+  void skip_ctor_initializers();
   Ty enumeration(bool define);
   void record_body(Record *r);
   void base_clause(Record *r);
@@ -139,7 +141,7 @@ class Parser {
   Expr member(Expr object, string name, Loc loc, bool arrow);
   Expr call(Expr callee, Args args, Loc loc);
   Expr invoke(Function *function, Args args, Expr object, Loc loc);
-  Expr construct(Ty type, Args args, Loc loc);
+  Expr construct(Ty type, Args args, Loc loc, bool implicit = false);
   void prepare_transfer(Ty type, bool assignment, bool rvalue,
                         bool const_source, const Loc &loc);
   Expr unary(string op, Expr value, Loc loc, bool postfix = false);
@@ -150,7 +152,9 @@ class Parser {
   Expr deref(Expr value, Loc loc);
   Expr decay(Expr value);
   Expr convert(Expr value, Ty to, bool explicit_cast = false);
-  Expr boolean(Expr value) { return convert(value, ty[K::Bool]); }
+  Expr boolean(Expr value) {
+    return convert(value, ty[K::Bool], value->type && value->type->object());
+  }
   int rank(Expr arg, Ty to) const;
   void modifiable(Expr value, Loc loc);
   Function *resolve(const Overloads &set, const Args &args, Expr object,

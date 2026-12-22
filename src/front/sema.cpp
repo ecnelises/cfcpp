@@ -125,9 +125,16 @@ int Parser::rank(Expr e, Ty to) const {
       return 1;
     return 2;
   }
+  if (from->object()) {
+    for (auto f : from->record->methods)
+      if (!f->explicit_ctor && !f->is_deleted && f->params.empty() &&
+          (!from->is_const || f->is_const) &&
+          f->name.ends_with("::operator " + to->plain->name))
+        return 4;
+  }
   if (to->object()) {
     for (auto f : to->record->methods) {
-      if (!f->ctor || f->params.empty() ||
+      if (!f->ctor || f->explicit_ctor || f->is_deleted || f->params.empty() ||
           (f->params.size() > 1 && !f->params[1]->init))
         continue;
       auto arg = f->params[0]->type;
@@ -144,8 +151,14 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
   Depth guard(*this);
   if (!e || !to)
     error("missing operand or type");
-  if (e->kind == N::Init && !e->type)
-    return initialize(to, e, true);
+  if (e->kind == N::Init && !e->type) {
+    auto init = initialize(to, e, true);
+    if (!explicit_cast && init->kind == N::Construct && init->fn &&
+        init->fn->explicit_ctor)
+      diagnostic(e->loc, "explicit constructor in copy-list-initialization",
+                 "E.init.explicit");
+    return init;
+  }
   if (!e->type)
     diagnostic(e->loc, "cannot convert an unresolved expression");
   auto loc = e->loc;
@@ -189,18 +202,20 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
       diagnostic(loc, "ambiguous or inaccessible base '" + dst->name + "'",
                  "E.class.conversion");
   }
-  if (to->object()) {
-    if (from->plain == to->plain)
-      return e;
-    return construct(to, {e}, loc);
-  }
+  if (to->object() && from->plain == to->plain)
+    return e;
   if (from->object()) {
     if (from->record->captureless && to->ptr() && to->elem->k == K::Fn)
       return lambda_pointer(e, to);
-    auto methods = candidates(from->plain->name + "::operator " + to->name);
+    auto methods =
+        candidates(from->plain->name + "::operator " + to->plain->name);
+    if (!explicit_cast)
+      std::erase_if(methods, [](auto f) { return f->explicit_ctor; });
     if (!methods.empty())
       return invoke(resolve(methods, {}, e, loc, "conversion"), {}, e, loc);
   }
+  if (to->object())
+    return construct(to, {e}, loc, !explicit_cast);
   if (rank(e, to) >= 99 &&
       !(explicit_cast && from->scalar() && to->scalar() &&
         !((from->real() && to->ptr()) || (from->ptr() && to->real()))))
