@@ -45,6 +45,10 @@ Each error test case is permitted only one `// cf-fail` marker. Semantic diagnos
 
 The intensity of VM checks is part of this project's execution policy. Undefined behavior has no portable runtime result under the C++ standard. Such cases are not sent to the native backend for execution or handed to the reference compiler. Erroneous behavior in C++26 is counted separately. Well-defined cases can request differential verification via `--reference g++`, and are explicitly skipped if the language macros of the selected compiler do not reach the draft values. Diagnostic numbers from the reference compiler are not included in the comparison. Discrepancies must be judged against the standard clauses, and automatically rewriting expected results based on the output of any compiler is prohibited.
 
+## Reproducible floating-point differential tests
+
+`python3 tests/float_diff.py --reference g++ --count 8192 --seed 314159\` On the build machine, generate reference outputs and cfcpp O0 and O2 outputs from the same C++23 program. The inputs include a finite set of IEEE 754 binary32 and binary64 bit patterns, covering positive and negative zero, the smallest and largest finite numbers, subnormal numbers, and boundaries of adjacent binary exponents, along with random samples using a fixed seed. Each input checks ten format fields. The script verifies the total number of lines and fields, and prints the mismatched bit patterns, formats, and results from both sides. This differential result is counted separately from clause test cases to avoid treating repeated random sampling as clause coverage.
+
 ## Add or fix test cases
 
 Add a standalone translation unit in `cases/category/case-name.cpp`. The file begins with a block of TOML metadata. Use relative paths as stable test case identifiers. By default, three versions are tested, and `years` can restrict the scope. Use subsections such as `[cxx26]` to override clauses or expected values for different versions. See [const-write.cpp](cases/diagnostics/const-write.cpp) and [auto-indeterminate.cpp](cases/vm/auto-indeterminate.cpp).

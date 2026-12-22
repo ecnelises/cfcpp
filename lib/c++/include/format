@@ -1,8 +1,34 @@
 #pragma once
+#include <__cf/float_text>
 #include <__cf/format_render>
 
 namespace std {
 namespace __fmt {
+inline void format_real(string& out, field f, const value& v) {
+    auto b = __fp::decode(v.real, v.kind == real32);
+    int precision = f.precision;
+    if (precision < 0 && f.presentation && f.presentation != 'a' && f.presentation != 'A')
+        precision = 6;
+    if (b.nan || b.infinite) {
+        f.zero = false;
+        precision = -1;
+    }
+    char local[1200];
+    string storage;
+    char* data = local;
+    size_t capacity = sizeof(local);
+    if (precision > 800) {
+        capacity = static_cast<size_t>(precision) + 400;
+        storage.resize(capacity);
+        data = storage.data();
+    }
+    __fp::sink writer{data, capacity, 0};
+    __fp::write(writer, b, f.presentation, precision, f.alternate);
+    if (writer.count > capacity) fail("floating conversion exceeded buffer");
+    char sign[1];
+    auto n = sign_prefix(sign, b.negative, f.sign);
+    pad(out, f, data, writer.count, writer.count, true, sign, n);
+}
 inline void render(string& output, const value& v, const field& f) {
     char code = f.presentation;
     if (v.kind == text)
@@ -15,7 +41,7 @@ inline void render(string& output, const value& v, const field& f) {
         char c = static_cast<char>(v.negative ? 0ull - v.number : v.number);
         format_text(output, f, &c, 1, '\'');
     } else if (v.kind == real32 || v.kind == real64)
-        fail("unsupported floating presentation");
+        format_real(output, f, v);
     else
         format_integer(output, f, v);
 }
