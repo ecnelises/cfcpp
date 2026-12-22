@@ -4,16 +4,90 @@
 
 namespace cf::front {
 namespace {
-bool null_constant(Expr e) {
-  return e->type &&
-         (e->type->k == K::Null ||
-          (e->kind == N::Literal && e->type->integral() && e->bits == 0));
+bool includes_cv(Ty target, Ty source) {
+  return (!source->is_const || target->is_const) &&
+         (!source->is_volatile || target->is_volatile);
+}
+bool qualification_conversion(Ty from, Ty to) {
+  if (!includes_cv(to, from))
+    return false;
+  if (from->plain == to->plain)
+    return true;
+  // [conv.qual] A difference at a deeper level requires const on
+  // every intervening pointer, preventing writes of a more qualified
+  // pointer through an alias such as const int**.
+  if (from->ptr() && to->ptr())
+    return to->is_const && qualification_conversion(from->elem, to->elem);
+  if (from->array() && to->array() && (from->count == to->count || !to->count))
+    return qualification_conversion(from->elem, to->elem);
+  return false;
 }
 bool compatible_ptr(Ty a, Ty b) {
-  return a->ptr() && b->ptr() &&
-         (a->elem->plain == b->elem->plain || b->elem->k == K::Void) &&
-         (!a->elem->is_const || b->elem->is_const) &&
-         (!a->elem->is_volatile || b->elem->is_volatile);
+  if (!a->ptr() || !b->ptr())
+    return false;
+  return (b->elem->k == K::Void && a->elem->k != K::Fn &&
+          includes_cv(b->elem, a->elem)) ||
+         qualification_conversion(a->elem, b->elem);
+}
+Ty combined_type(TypeSystem &ty, Ty a, Ty b, bool outer) {
+  bool c = a->is_const || b->is_const;
+  bool v = a->is_volatile || b->is_volatile;
+  if (a->plain == b->plain)
+    return ty.qualify(a, c, v);
+  if (a->ptr() && b->ptr()) {
+    if (auto inner = combined_type(ty, a->elem, b->elem, false))
+      return ty.qualify(ty.ptr(inner), true, v);
+  }
+  if (a->array() && b->array() && (!a->count || !b->count) &&
+      a->elem->plain == b->elem->plain)
+    return ty.qualify(a->count ? b : a, c, v);
+  if (!outer)
+    return nullptr;
+  if (a->k == K::Fn || b->k == K::Fn) {
+    if (a->k != b->k || a->no_throw == b->no_throw)
+      return nullptr;
+    if (b->no_throw)
+      std::swap(a, b);
+    if (ty.signature(a, a->function_const, a->function_volatile,
+                     a->function_ref, false) == b)
+      return b;
+    return nullptr;
+  }
+  if (a->k == K::Void || b->k == K::Void)
+    return ty.qualify(ty[K::Void], c, v);
+  if (a->object() && b->object()) {
+    if (a->record->offset_to(b->record, false) >= 0)
+      return ty.qualify(b, c, v);
+    if (b->record->offset_to(a->record, false) >= 0)
+      return ty.qualify(a, c, v);
+  }
+  return nullptr;
+}
+
+// [expr.type] Form the composite pointer type first. Converting each
+// operand subsequently performs access checks and base adjustments.
+Ty composite_pointer(TypeSystem &ty, Expr left, Expr right) {
+  Ty a = left->type, b = right->type;
+  if (left->null_constant() && right->null_constant())
+    return ty[K::Null];
+  if (left->null_constant() && (b->ptr() || b->member()))
+    return b->plain;
+  if (right->null_constant() && (a->ptr() || a->member()))
+    return a->plain;
+  if (a->ptr() && b->ptr()) {
+    if (auto t = combined_type(ty, a->elem, b->elem, true))
+      return ty.ptr(t);
+  }
+  if (a->member() && b->member() &&
+      (a->elem->plain == b->elem->plain ||
+       (a->member_function() && b->member_function()))) {
+    auto elem = combined_type(ty, a->elem, b->elem, true);
+    if (elem && a->record->offset_to(b->record, false) >= 0)
+      return ty.member(a->record, elem);
+    if (elem && b->record->offset_to(a->record, false) >= 0)
+      return ty.member(b->record, elem);
+  }
+  return nullptr;
 }
 bool invalid_enum_conversion(Ty a, Ty b) {
   if (b->k == K::Enum)
@@ -176,7 +250,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     return 3;
   if (to->member() && from->member() && member_delta(from, to))
     return 2;
-  if ((to->ptr() || to->member()) && null_constant(e))
+  if ((to->ptr() || to->member() || to->k == K::Null) && e->null_constant())
     return 2;
   if (to->ptr() && to->elem->k == K::Fn && from->object() &&
       from->record->captureless) {
@@ -431,17 +505,12 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
       diagnostic(loc, "three-way comparison mixes bool and another type",
                  "E.compare.operands");
     if (x->ptr() && y->ptr() && x->elem->k != K::Fn && y->elem->k != K::Fn) {
-      if (compatible_ptr(x, y))
-        a = convert(a, y);
-      else if (compatible_ptr(y, x))
-        b = convert(b, x);
-      else if (rank(a, y) < 99)
-        a = convert(a, y);
-      else if (rank(b, x) < 99)
-        b = convert(b, x);
-      else
+      auto composite = composite_pointer(ty, a, b);
+      if (!composite)
         diagnostic(loc, "incompatible pointer operands to <=>",
                    "E.compare.operands");
+      a = convert(a, composite);
+      b = convert(b, composite);
     } else if (x->number() && y->number() && !invalid_enum_conversion(x, y)) {
       auto common = ty.common(x, y);
       // [expr.spaceship] permits the integral-to-floating case even
@@ -474,25 +543,21 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
       return ctx.make(N::Binary, loc, ty.diff_type(), {a, b}, op);
   }
   if ((op == "==" || op == "!=") && (x->member() || y->member())) {
-    if (x->member() && rank(b, x) < 99)
-      b = convert(b, x);
-    else if (y->member() && rank(a, y) < 99)
-      a = convert(a, y);
-    else
+    auto composite = composite_pointer(ty, a, b);
+    if (!composite)
       diagnostic(loc, "incompatible member pointer comparison",
                  "E.member.compare");
+    a = convert(a, composite);
+    b = convert(b, composite);
     return ctx.make(N::Binary, loc, ty[K::Bool], {a, b}, op);
   }
   if (comparison(op) &&
       (x->ptr() || y->ptr() || x->k == K::Null || y->k == K::Null)) {
-    if (x->k == K::Null && y->k == K::Null)
-      return literal(loc, op == "==", K::Bool);
-    if (x->ptr() && (compatible_ptr(y, x) || null_constant(b)))
-      b = convert(b, x);
-    else if (y->ptr() && (compatible_ptr(x, y) || null_constant(a)))
-      a = convert(a, y);
-    else
+    auto composite = composite_pointer(ty, a, b);
+    if (!composite || ((!x->ptr() || !y->ptr()) && op != "==" && op != "!="))
       diagnostic(loc, "comparison between incompatible pointer types");
+    a = convert(a, composite);
+    b = convert(b, composite);
     return ctx.make(N::Binary, loc, ty[K::Bool], {a, b}, op);
   }
   if (comparison(op) && x->k == K::Enum && x->plain == y->plain)
@@ -541,37 +606,83 @@ Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
     result->xvalue = other->xvalue;
     return result;
   }
+  auto a = yes->type, b = no->type;
+  if ((a->k == K::Void) != (b->k == K::Void))
+    diagnostic(loc, "only one conditional operand has type void",
+               "E.type.conditional");
+  bool glvalues = (yes->lvalue && no->lvalue) || (yes->xvalue && no->xvalue);
+  bool classes = a->object() || b->object();
+  bool value_conversion = false;
+  if (a != b && (classes || (glvalues && a->plain == b->plain))) {
+    // [expr.cond] Try the two directions before performing either
+    // conversion. A reference target must bind directly.
+    auto target = [&](Expr from, Expr to) -> Ty {
+      auto x = from->type, y = to->type;
+      if (to->lvalue || to->xvalue) {
+        Ty ref = ty.ref(y, to->xvalue);
+        auto compatible = [&](Ty t) {
+          return includes_cv(y, t) &&
+                 (t->plain == y->plain ||
+                  (t->object() && y->object() &&
+                   t->record->offset_to(y->record, false) != -1));
+        };
+        if (compatible(x) && (to->lvalue ? from->lvalue : !from->lvalue))
+          return ref;
+        if (auto f = conversion_function(from, ref))
+          if (f->result->k == ref->k && compatible(f->result->elem))
+            return ref;
+      }
+      if (!classes)
+        return nullptr;
+      if (x->plain == y->plain)
+        return includes_cv(y, x) ? y : nullptr;
+      if (x->object() && y->object() &&
+          x->record->offset_to(y->record, false) != -1)
+        return ty.qualify(y->plain, x->is_const, x->is_volatile);
+      auto value = ty.decay(y);
+      return rank(from, value) < 99 ? value : nullptr;
+    };
+    auto to_b = target(yes, no), to_a = target(no, yes);
+    if (to_a && to_b)
+      diagnostic(loc, "both conditional operands convert to each other",
+                 "E.type.conditional");
+    if (auto dest = to_a ? to_a : to_b) {
+      auto &arm = to_a ? no : yes;
+      arm = convert(arm, dest);
+      value_conversion = !dest->ref();
+      if (dest->ref() && arm->type != dest->elem) {
+        arm = ctx.make(N::Cast, arm->loc, dest->elem, {arm}, "reference");
+        arm->lvalue = dest->k == K::Ref;
+        arm->xvalue = !arm->lvalue;
+      }
+    }
+  }
   Ty t = yes->type;
-  bool lvalue = yes->lvalue && no->lvalue && t->plain == no->type->plain;
-  bool xvalue = yes->xvalue && no->xvalue && t->plain == no->type->plain;
-  if (lvalue || xvalue) {
-    t = ty.qualify(t, no->type->is_const, no->type->is_volatile);
-  } else {
+  bool same = !value_conversion && t == no->type;
+  bool lvalue = same && yes->lvalue && no->lvalue;
+  bool xvalue = same && yes->xvalue && no->xvalue;
+  if (!lvalue && !xvalue) {
+    if (yes->type != no->type && classes) {
+      for (auto arm : {&yes, &no})
+        if (auto f = conversion_function(*arm, nullptr))
+          *arm = invoke(f, {}, *arm, (*arm)->loc);
+    }
     yes = decay(yes);
     no = decay(no);
     t = yes->type;
     auto u = no->type;
     if (t->plain == u->plain)
-      t = t->object() ? t : t->plain;
+      t = t->object() ? ty.qualify(t, u->is_const, u->is_volatile) : t->plain;
     else if (t->number() && u->number()) {
       if (ctx.opt.dialect.year >= 26 && invalid_enum_conversion(t, u))
         diagnostic(loc, "invalid enumeration operands to conditional in C++26",
                    "E.type.enum.arithmetic");
       t = ty.common(t, u);
-    } else if (t->ptr() && u->ptr() &&
-               (t->elem->plain == u->elem->plain || t->elem->k == K::Void ||
-                u->elem->k == K::Void)) {
-      auto element = t->elem->k == K::Void ? t->elem : u->elem;
-      t = ty.ptr(ty.qualify(element, t->elem->is_const || u->elem->is_const,
-                            t->elem->is_volatile || u->elem->is_volatile));
-    } else if (u->member() && rank(yes, u) < 99)
-      t = u->plain;
-    else if (t->member() && rank(no, t) < 99)
-      t = t->plain;
-    else if (u->ptr() && null_constant(yes))
-      t = u;
-    else if (t->plain != u->plain && !(t->ptr() && null_constant(no)))
-      diagnostic(loc, "incompatible conditional operands");
+    } else if (auto composite = composite_pointer(ty, yes, no))
+      t = composite;
+    else
+      diagnostic(loc, "incompatible conditional operands",
+                 "E.type.conditional");
     if (t->k != K::Void) {
       yes = convert(yes, t);
       no = convert(no, t);

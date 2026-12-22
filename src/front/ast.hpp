@@ -196,7 +196,11 @@ struct Node {
   bool lvalue = false;
   bool xvalue = false;
   bool checked = false, parenthesized = false;
+  bool integer_literal = false;
   Record *access_through = nullptr;
+  bool null_constant() const {
+    return type && (type->k == K::Null || (integer_literal && !bits));
+  }
   Expr arg(size_t index = 0) const { return children.at(index); }
   Json json() const;
 };

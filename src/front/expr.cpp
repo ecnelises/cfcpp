@@ -135,7 +135,9 @@ Expr Parser::number(const Token &t) {
   }
   if (!s.contains('.') && s.find_first_of(hex ? "pP" : "eE") == s.npos) {
     auto n = integer_literal(t, ctx.opt.dialect);
-    return ctx.literal(t.loc, ty.integer(n, t.loc), n.value);
+    auto literal = ctx.literal(t.loc, ty.integer(n, t.loc), n.value);
+    literal->integer_literal = true;
+    return literal;
   }
   std::erase(s, '\'');
   bool small = s.ends_with('f') || s.ends_with('F'),

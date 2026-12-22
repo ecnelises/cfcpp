@@ -150,9 +150,7 @@ Expr Parser::convert_member(Expr e, Ty to, bool explicit_cast) {
     return e;
   if (to->k == K::Bool && e->type->member())
     return ctx.make(N::Cast, e->loc, to->plain, {e}, "member-bool");
-  if (to->member() &&
-      (e->type->k == K::Null ||
-       (e->kind == N::Literal && e->type->integral() && !e->bits)))
+  if (to->member() && e->null_constant())
     return ctx.literal(e->loc, to->plain, 0);
   auto delta = member_delta(e->type, to, explicit_cast);
   if (!delta)

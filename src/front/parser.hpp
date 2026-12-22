@@ -104,7 +104,11 @@ class Parser {
   void push() { scopes.emplace_back(); }
   void leave() { scopes.pop_back(); }
   Expr literal(Loc loc, uint64_t n, K k = K::Int) {
-    return ctx.literal(loc, ty[k], n);
+    auto result = ctx.literal(loc, ty[k], n);
+    // Rewritten comparisons use the integer literal 0, including its
+    // null pointer conversion. Folded scalar expressions use Context::literal.
+    result->integer_literal = k == K::Int;
+    return result;
   }
   Expr empty(Loc loc) { return ctx.make(N::Empty, loc); }
   bool type_start() const;
