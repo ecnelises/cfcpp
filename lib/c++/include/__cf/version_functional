@@ -16,7 +16,9 @@
 #if __cplusplus >= 202302L
 #define __cpp_lib_common_reference_wrapper 202302L
 #define __cpp_lib_invoke_r 202106L
+#define __cpp_lib_move_only_function 202110L
 #endif
 #if __cplusplus >= 202603L
+#define __cpp_lib_copyable_function 202306L
 #define __cpp_lib_reference_wrapper 202403L
 #endif

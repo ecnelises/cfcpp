@@ -1,0 +1,84 @@
+// Included in namespace std for each owning function wrapper.
+template <class S>
+class __CF_WRAPPER<S>
+    : public __cf::QualifiedFunction<bool(__CF_COPY_TARGET), S> {
+  using Base = __cf::QualifiedFunction<bool(__CF_COPY_TARGET), S>;
+
+public:
+  __CF_WRAPPER() noexcept = default;
+  __CF_WRAPPER(nullptr_t) noexcept {}
+  __CF_WRAPPER(__CF_WRAPPER &&) noexcept = default;
+#if __CF_COPY_TARGET
+  __CF_WRAPPER(const __CF_WRAPPER &) = default;
+  __CF_WRAPPER &operator=(const __CF_WRAPPER &other) {
+    __CF_WRAPPER(other).swap(*this);
+    return *this;
+  }
+#else
+  __CF_WRAPPER(const __CF_WRAPPER &) = delete;
+  __CF_WRAPPER &operator=(const __CF_WRAPPER &) = delete;
+#endif
+  template <class F>
+    requires(!is_same_v<remove_cvref_t<F>, __CF_WRAPPER> &&
+             !__cf::in_place_target<remove_cvref_t<F>> &&
+             Base::template callable<decay_t<F>>())
+  __CF_WRAPPER(F &&f) {
+    using T = decay_t<F>;
+    static_assert(is_constructible_v<T, F>);
+#if __CF_COPY_TARGET
+    static_assert(is_copy_constructible_v<T>);
+#endif
+    if (__cf::null_callable(f))
+      return;
+    if constexpr (__cf::is_copy_wrapper<T> ||
+                  (!__CF_COPY_TARGET && __cf::is_move_wrapper<T>))
+      if (!f)
+        return;
+    this->template create<T>(static_cast<F &&>(f));
+  }
+  template <class T, class... Args>
+    requires(is_constructible_v<decay_t<T>, Args...> &&
+             Base::template callable<decay_t<T>>())
+  explicit __CF_WRAPPER(in_place_type_t<T>, Args &&...args) {
+    static_assert(is_same_v<T, decay_t<T>>);
+#if __CF_COPY_TARGET
+    static_assert(is_copy_constructible_v<T>);
+#endif
+    this->template create<T>(static_cast<Args &&>(args)...);
+  }
+  template <class T, class U, class... Args>
+    requires(is_constructible_v<decay_t<T>, initializer_list<U> &, Args...> &&
+             Base::template callable<decay_t<T>>())
+  explicit __CF_WRAPPER(in_place_type_t<T>, initializer_list<U> list,
+                        Args &&...args) {
+    static_assert(is_same_v<T, decay_t<T>>);
+#if __CF_COPY_TARGET
+    static_assert(is_copy_constructible_v<T>);
+#endif
+    this->template create<T>(list, static_cast<Args &&>(args)...);
+  }
+  ~__CF_WRAPPER() = default;
+  __CF_WRAPPER &operator=(__CF_WRAPPER &&other) noexcept {
+    __CF_WRAPPER(std::move(other)).swap(*this);
+    return *this;
+  }
+  __CF_WRAPPER &operator=(nullptr_t) noexcept {
+    this->state.reset();
+    return *this;
+  }
+  template <class F>
+    requires(!is_same_v<remove_cvref_t<F>, __CF_WRAPPER> &&
+             is_constructible_v<__CF_WRAPPER, F>)
+  __CF_WRAPPER &operator=(F &&f) {
+    __CF_WRAPPER(static_cast<F &&>(f)).swap(*this);
+    return *this;
+  }
+  explicit operator bool() const noexcept {
+    return this->state.value.engaged();
+  }
+  void swap(__CF_WRAPPER &other) noexcept { this->state.swap(other.state); }
+  friend void swap(__CF_WRAPPER &a, __CF_WRAPPER &b) noexcept { a.swap(b); }
+  friend bool operator==(const __CF_WRAPPER &f, nullptr_t) noexcept {
+    return !f;
+  }
+};

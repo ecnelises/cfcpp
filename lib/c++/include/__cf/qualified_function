@@ -1,0 +1,72 @@
+#pragma once
+#include <__cf/function_storage>
+#include <initializer_list>
+
+namespace std {
+template <class...> class move_only_function;
+#if __cplusplus >= 202603L
+template <class...> class copyable_function;
+#endif
+namespace __cf {
+template <class T> inline constexpr bool in_place_target = false;
+template <class T>
+inline constexpr bool in_place_target<in_place_type_t<T>> = true;
+template <class T> inline constexpr bool is_move_wrapper = false;
+template <class S>
+inline constexpr bool is_move_wrapper<move_only_function<S>> = true;
+template <class T> inline constexpr bool is_copy_wrapper = false;
+#if __cplusplus >= 202603L
+template <class S>
+inline constexpr bool is_copy_wrapper<copyable_function<S>> = true;
+#endif
+
+// [func.wrap.move.general] [func.wrap.copy.general] The unqualified
+// signature checks both categories but invokes the target as an lvalue.
+template <bool Copy, class Signature> struct QualifiedFunction;
+#define __CF_QUALIFIED(CV, REF, INVOKE_REF)                                    \
+  template <bool Copy, class R, bool NoThrow, class... A>                      \
+  struct QualifiedFunction<Copy, R(A...) CV REF noexcept(NoThrow)> {           \
+    using result_type = R;                                                     \
+                                                                               \
+  protected:                                                                   \
+    FunctionStorage<Copy, NoThrow, R, A...> state;                             \
+    template <class T> static constexpr bool callable() noexcept {             \
+      if constexpr (NoThrow)                                                   \
+        return is_nothrow_invocable_r_v<R, CV T REF, A...> &&                  \
+               is_nothrow_invocable_r_v<R, CV T INVOKE_REF, A...>;             \
+      else                                                                     \
+        return is_invocable_r_v<R, CV T REF, A...> &&                          \
+               is_invocable_r_v<R, CV T INVOKE_REF, A...>;                     \
+    }                                                                          \
+    template <class T, class... Args> void create(Args &&...args) {            \
+      state.create<CV T INVOKE_REF>(static_cast<Args &&>(args)...);            \
+    }                                                                          \
+                                                                               \
+  public:                                                                      \
+    R operator()(A... a) CV REF noexcept(NoThrow) {                            \
+      __builtin_cfcpp_precondition(state.value.engaged());                     \
+      return state.run(static_cast<A &&>(a)...);                               \
+    }                                                                          \
+  };
+__CF_QUALIFIED(, , &)
+__CF_QUALIFIED(, &, &)
+__CF_QUALIFIED(, &&, &&)
+__CF_QUALIFIED(const, , &)
+__CF_QUALIFIED(const, &, &)
+__CF_QUALIFIED(const, &&, &&)
+#undef __CF_QUALIFIED
+} // namespace __cf
+
+#define __CF_WRAPPER move_only_function
+#define __CF_COPY_TARGET 0
+#include <__cf/qualified_members>
+#undef __CF_COPY_TARGET
+#undef __CF_WRAPPER
+#if __cplusplus >= 202603L
+#define __CF_WRAPPER copyable_function
+#define __CF_COPY_TARGET 1
+#include <__cf/qualified_members>
+#undef __CF_COPY_TARGET
+#undef __CF_WRAPPER
+#endif
+} // namespace std

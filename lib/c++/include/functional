@@ -10,3 +10,6 @@
 #include <__cf/version_functional>
 #include <compare>
 #include <utility>
+#if __cplusplus >= 202302L
+#include <__cf/qualified_function>
+#endif
