@@ -9,14 +9,6 @@ detail = "expected an identifier before 'try'"
 reason = "Typed exception propagation and stack unwinding are not implemented."
 
 [[gap]]
-id = "language/ctad"
-years = [20, 23, 26]
-phase = "front"
-code = "E.lookup.type"
-detail = "unknown type 'Box'"
-reason = "Implicit constructor deduction guides are missing."
-
-[[gap]]
 id = "language/virtual"
 years = [20, 23, 26]
 phase = "front"

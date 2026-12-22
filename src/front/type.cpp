@@ -6,7 +6,7 @@ namespace cf::front {
 bool Type::incomplete() const {
     if (k == K::Record) return !record->complete;
     if (array()) return count == 0 || elem->incomplete();
-    return k == K::Void || k == K::Auto || k == K::Fn;
+    return k == K::Void || k == K::Auto || k == K::Deduced || k == K::Fn;
 }
 int Type::size() const {
     if (object()) return record->size;

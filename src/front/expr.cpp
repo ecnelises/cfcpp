@@ -281,6 +281,17 @@ Expr Parser::primary() {
     if (typeStart()) {
         Spec spec;
         auto type = specifiers(spec);
+        if (type->k == K::Deduced) {
+            bool listInit = is("{");
+            Expr init;
+            if (listInit)
+                init = braced();
+            else {
+                need("(");
+                init = ctx.make(N::Init, t.loc, nullptr, list(")"), "direct");
+            }
+            return initialize(deduceClass(type, init, t.loc), init, listInit);
+        }
         if (is("{")) return initialize(type, braced(), true);
         if (take("(")) {
             auto args = list(")");

@@ -134,6 +134,17 @@ Ty Parser::specifiers(Spec& spec, bool allowDefinition) {
         if (!peek().id() && !is("::")) error("expected a type");
         string name = qualifiedId();
         t = is("<") ? templateType(name, where) : lookupType(name);
+        if (!t)
+            for (auto& path : paths(name))
+                if (ctx.generic.contains(path)) {
+                    for (auto spec : ctx.generic.at(path))
+                        if (spec->record) {
+                            t = ty.add({K::Deduced, path});
+                            t->deduction = spec;
+                            break;
+                        }
+                    if (t) break;
+                }
         if (!t) diagnostic(where, "unknown type '" + name + "'", "E.lookup.type");
     }
     if (!t) t = ty[K::Int];
@@ -264,6 +275,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
     return d;
 }
 Ty Parser::deduce(Ty pattern, Expr init, const Loc& loc) {
+    if (pattern->k == K::Deduced) return deduceClass(pattern, init, loc);
     if (pattern->k == K::Auto) {
         if (!init || !init->type || init->type->k == K::Void)
             diagnostic(loc, "cannot deduce auto without a typed initializer");

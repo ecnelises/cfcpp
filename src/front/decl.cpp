@@ -117,6 +117,7 @@ void Parser::item() {
     }
     if (is("module") || is("import"))
         diagnostic(peek().loc, "module declaration requires a module build context", "E.module");
+    if (peek().id() && is("(", 1) && deductionGuide()) return;
     declaration(true);
 }
 Expr Parser::declaration(bool global, bool field) {

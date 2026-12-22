@@ -55,4 +55,7 @@ template <class T, size_t N> struct array {
         return true;
     }
 };
+template <class T, class... U>
+    requires (__builtin_cfcpp_trait(is_same, T, U) && ...)
+array(T, U...) -> array<T, 1 + sizeof...(U)>;
 } // namespace std

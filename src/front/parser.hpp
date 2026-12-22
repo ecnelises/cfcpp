@@ -135,6 +135,9 @@ class Parser {
     bool canThrow(Expr e) const;
     string bind(const Template& def, vector<Tokens> args, const Args& callArgs, Loc loc);
     Ty templateType(string name, Loc loc);
+    Ty instantiateClass(const Template& def, const string& key, Loc loc);
+    Ty deduceClass(Ty placeholder, Expr init, Loc loc);
+    bool deductionGuide();
     Expr templateVariable(Template& def, Loc loc);
     bool followsTemplateScope() const;
     Ty transform();

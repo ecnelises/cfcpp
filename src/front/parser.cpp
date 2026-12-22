@@ -322,12 +322,10 @@ bool Parser::typeStart() const {
     if (lookupType(name)) return true;
     if (auto items = pack(name); items && is("...", i) && is("[", i + 1))
         return items->empty() || lookupType(items->front());
-    if (is("<", i))
-        for (auto& path : paths(name))
-            if (ctx.generic.contains(path)) {
-                for (auto t : ctx.generic.at(path))
-                    if (t->record || t->alias) return true;
-            }
+    for (auto& path : paths(name))
+        if (ctx.generic.contains(path))
+            for (auto t : ctx.generic.at(path))
+                if (t->record || (t->alias && is("<", i))) return true;
     return false;
 }
 bool Parser::declStart() const {

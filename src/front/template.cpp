@@ -167,6 +167,9 @@ void Parser::templateDecl() {
         def.body.front().text = "bool";
         def.body.insert(def.body.begin(), Token{Kind::Id, "constexpr", def.loc});
     }
+    def.guide = def.body.size() >= 4 && def.body.front().is(unqualified(def.name)) &&
+                def.body[1].is("(") &&
+                std::ranges::any_of(def.body, [](auto& t) { return t.is("->"); });
     inventParameters(def);
     ctx.generic[def.name].push_back(&def);
 }
@@ -333,23 +336,7 @@ Ty Parser::templateType(string name, Loc loc) {
                     p.push();
                     auto key = p.bind(*def, args, {}, loc);
                     if (key.empty()) continue;
-                    if (ctx.typeInstances.contains(key)) return ctx.typeInstances.at(key);
-                    if (ctx.names.contains(key)) return ctx.names.at(key);
-                    p.ns = def->scope;
-                    auto bindings = std::move(p.scopes.back());
-                    p.scopes = def->environment;
-                    p.scopes.push_back(std::move(bindings));
-                    auto label = unqualified(def->name) + key.substr(def->name.size());
-                    for (auto& token : p.tokens)
-                        if (token.is(unqualified(def->name))) {
-                            token.text = label;
-                            break;
-                        }
-                    p.specialization = key;
-                    p.translationUnit();
-                    if (!ctx.names.contains(key))
-                        diagnostic(loc, "failed to instantiate '" + key + "'");
-                    return ctx.typeInstances[key] = ctx.names.at(key);
+                    return p.instantiateClass(*def, key, loc);
                 }
         }
     diagnostic(loc, "no matching class template '" + name + "'", "E.template");
@@ -360,7 +347,7 @@ Overloads Parser::specialize(const string& name, const vector<Tokens>& explicitA
     Overloads result;
     auto patterns = ctx.generic.at(name);
     for (auto def : patterns)
-        if (!def->record && !def->alias && !def->variable) {
+        if (!def->record && !def->alias && !def->variable && !def->guide) {
             Parser p(ctx, def->body);
             p.templateDepth = templateDepth + 1;
             p.scopes = scopes;

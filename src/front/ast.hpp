@@ -45,6 +45,7 @@ enum class K {
     LongDouble,
     Null,
     Auto,
+    Deduced,
     Ptr,
     Ref,
     RRef,
@@ -63,6 +64,7 @@ struct Type {
     Types params;
     bool variadic = false, scoped = false;
     Record* record = nullptr;
+    Template* deduction = nullptr;
 
     bool integral() const { return k >= K::Bool && k <= K::ULLong; }
     bool real() const { return k >= K::Float && k <= K::LongDouble; }
@@ -223,7 +225,7 @@ struct Template {
     Loc loc;
     vector<TemplateParam> params;
     Tokens body, constraint;
-    bool isConcept = false;
+    bool isConcept = false, guide = false;
     bool record = false, alias = false, variable = false;
     Record* owner = nullptr;
     vector<Scope> environment;
