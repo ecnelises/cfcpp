@@ -5,6 +5,12 @@
 namespace cf::front {
 namespace {
 bool substitution_failure(const Error &e) {
+  // The expression in a template argument can fail constant evaluation
+  // in a dependent requirement. Its constexpr call trace is diagnostic
+  // context, not an error in a separately instantiated function body.
+  if (e.code == "E.constexpr" || e.code == "E.template.deduction" ||
+      e.code == "E.subscript.arity")
+    return true;
   if (!e.notes.empty())
     return false;
   return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||

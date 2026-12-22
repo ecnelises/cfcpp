@@ -551,6 +551,13 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       current.local = true;
   }
   current.is_static = owner && spec.is_static;
+  if (owner && (d.name == "operator[]" || d.name == "operator()")) {
+    if (current.is_static)
+      since(23, d.loc, "this static operator");
+    if (d.name == "operator[]" &&
+        (current.params.size() != 1 || current.variadic))
+      since(23, d.loc, "non-unary subscripting");
+  }
   current.c_link = c_link && !owner;
   current.ctor = ctor;
   current.dtor = dtor;

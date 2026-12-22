@@ -127,6 +127,8 @@ int Lower::place(Expr e) {
   b.loc = e->loc;
   switch (e->kind) {
   case N::Name:
+    if (!e->children.empty())
+      value(e->arg());
     return variable(e->var);
   case N::String:
     return b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->text);
@@ -434,8 +436,12 @@ int Lower::call(Expr e, int destination) {
 int Lower::value(Expr e) {
   b.loc = e->loc;
   if (e->kind == N::Name && e->var->folded &&
-      (eval || e->var->storage == Storage::Enumerator) && !e->type->is_volatile)
+      (eval || e->var->storage == Storage::Enumerator) &&
+      !e->type->is_volatile) {
+    if (!e->children.empty())
+      value(e->arg());
     return value(e->var->folded);
+  }
   if (e->lvalue || e->xvalue) {
     auto p = place(e);
     b.loc = e->loc;

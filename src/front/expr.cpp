@@ -483,13 +483,22 @@ Expr Parser::postfix(Expr e) {
     if (take("("))
       e = call(e, list(")"), t.loc);
     else if (take("[")) {
-      auto index = expression();
-      need("]");
+      Args indices;
+      if (ctx.opt.dialect.year >= 23)
+        indices = list("]");
+      else {
+        indices.push_back(is("{") ? braced() : expression());
+        need("]");
+      }
       if (e->type && e->type->object()) {
         auto op = member(e, "operator[]", t.loc, false, false);
-        e = call(op, {index}, t.loc);
-      } else
-        e = deref(binary("+", e, index, t.loc), t.loc);
+        e = call(op, std::move(indices), t.loc);
+      } else {
+        if (indices.size() != 1 || !indices.front()->type)
+          diagnostic(t.loc, "built-in subscripting requires one expression",
+                     "E.subscript.arity");
+        e = deref(binary("+", e, indices.front(), t.loc), t.loc);
+      }
     } else if (take(".") || take("->")) {
       if (take("~")) {
         e = explicit_destructor(e, t.is("->"), t.loc);

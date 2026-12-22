@@ -2,6 +2,14 @@
 #include <algorithm>
 
 namespace cf::front {
+namespace {
+// [expr.ref] A static member still evaluates the object expression as
+// a discarded value. A plain name without a binding has no side effects.
+bool evaluate_object(Expr object) {
+  return object && (object->kind != N::Name || object->var->binding ||
+                    object->var->type->ref());
+}
+} // namespace
 Record *Parser::member_owner(Record *r, const string &name, Loc loc) const {
   auto q = r->name + "::" + name;
   if (r->field(name) || ctx.names.contains(q) || ctx.globals.contains(q) ||
@@ -181,7 +189,10 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   if (ctx.globals.contains(qualified)) {
     auto data = ctx.globals.at(qualified);
     require_access(*data, loc, through);
-    return ctx.use(data, loc);
+    auto use = ctx.use(data, loc);
+    if (evaluate_object(object))
+      use->children.push_back(object);
+    return use;
   }
   if (!ctx.overloads.contains(qualified) && !ctx.generic.contains(qualified))
     diagnostic(loc, "'" + record->name + "' has no member named '" + name + "'",
@@ -460,6 +471,13 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto result = invoke(chosen, std::move(args), object, loc);
     if (chosen->is_virtual && result->kind == N::Call)
       result->bits = callee->bits;
+    if (chosen->is_static && evaluate_object(object)) {
+      auto sequenced =
+          ctx.make(N::Binary, loc, result->type, {object, result}, ",");
+      sequenced->lvalue = result->lvalue;
+      sequenced->xvalue = result->xvalue;
+      return sequenced;
+    }
     return result;
   }
   if (callee->type && callee->type->object()) {

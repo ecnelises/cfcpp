@@ -16,7 +16,7 @@ Maybe quick(Expr e) {
   case N::Literal:
     return Constant{e->bits};
   case N::Name:
-    if (e->var->folded && !e->type->is_volatile)
+    if (e->children.empty() && e->var->folded && !e->type->is_volatile)
       return quick(e->var->folded);
     return {};
   case N::IsConstant:
@@ -29,8 +29,8 @@ Maybe quick(Expr e) {
       return Constant{0, child->text};
     // The address of a reference expression designates its referent,
     // never the storage used to implement the reference itself.
-    if (child->kind == N::Name && child->var->storage == Storage::Global &&
-        !child->var->type->ref())
+    if (child->kind == N::Name && child->children.empty() &&
+        child->var->storage == Storage::Global && !child->var->type->ref())
       return Constant{0, child->var->symbol};
     if (child->kind == N::Function && child->fn)
       return Constant{0, child->fn->symbol};
