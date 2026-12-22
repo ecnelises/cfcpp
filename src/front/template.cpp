@@ -255,8 +255,33 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         expanding ? call_args.size() : std::min(call_args.size(), forms.size());
     for (size_t i = 0; i < count; ++i) {
       auto &form = forms[std::min(i, forms.size() - 1)];
-      if (form.empty() || !call_args[i]->type)
+      if (form.empty())
         continue;
+      auto arg = call_args[i];
+      if (!arg->type) {
+        // [temp.deduct.call] A non-empty braced list deduces from the
+        // individual elements of initializer_list<P> or P[N], including
+        // a non-type parameter that denotes the list length.
+        if (arg->kind != N::Init || arg->children.empty())
+          continue;
+        auto contains = [&](string_view token) {
+          return std::ranges::any_of(form,
+                                     [&](auto &t) { return t.is(token); });
+        };
+        bool array = contains("[");
+        if (!array && !contains("initializer_list"))
+          continue;
+        for (auto item : arg->children) {
+          if (!item->type)
+            continue;
+          auto type = array ? ty.array(item->type->plain,
+                                       int(arg->children.size()), loc)
+                            : item->type;
+          if (!deduction.argument(form, {type}, true))
+            return {};
+        }
+        continue;
+      }
       if (!deduction.argument(form, {call_args[i]->type}, true,
                               call_args[i]->lvalue))
         return {};

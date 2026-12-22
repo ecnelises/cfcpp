@@ -128,4 +128,25 @@ get(const array<T, N> &&obj) noexcept {
   return static_cast<tuple_element_t<I, const array<T, N>> &&>(obj[I]);
 }
 
+namespace __cf {
+template <class T, size_t N, size_t... I>
+constexpr auto array_copy(T (&source)[N], integer_sequence<size_t, I...>) {
+  return array<remove_cv_t<T>, N>{{source[I]...}};
+}
+template <class T, size_t N, size_t... I>
+constexpr auto array_move(T (&source)[N], integer_sequence<size_t, I...>) {
+  return array<remove_cv_t<T>, N>{{static_cast<T &&>(source[I])...}};
+}
+} // namespace __cf
+
+template <class T, size_t N>
+constexpr array<remove_cv_t<T>, N> to_array(T (&source)[N]) {
+  static_assert(!is_array_v<T> && is_constructible_v<remove_cv_t<T>, T &>);
+  return __cf::array_copy(source, make_index_sequence<N>{});
+}
+template <class T, size_t N>
+constexpr array<remove_cv_t<T>, N> to_array(T (&&source)[N]) {
+  static_assert(!is_array_v<T> && is_move_constructible_v<T>);
+  return __cf::array_move(source, make_index_sequence<N>{});
+}
 } // namespace std

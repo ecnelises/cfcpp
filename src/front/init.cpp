@@ -12,7 +12,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   if (value->kind == N::Init && !value->type) {
     auto &args = value->children;
     if (type->ref()) {
-      if (args.size() == 1 && value->text != "designated")
+      if (args.size() == 1 && value->text != "designated" &&
+          !type->elem->array())
         return convert(args.front(), type);
       return convert(initialize(type->elem, value, true), type);
     }

@@ -58,6 +58,8 @@ int Parser::rank(Expr e, Ty to) const {
     if (e->kind != N::Init)
       return 99;
     auto target = to->ref() ? to->elem : to;
+    if (to->k == K::Ref && target->array() && !target->elem->is_const)
+      return 99;
     if (target->object() &&
         target->plain->name.starts_with("std::initializer_list<") &&
         !target->record->fields.empty() &&

@@ -189,6 +189,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     ++order;
   }
 
+  bool array_pattern = left < form.size();
   while (left < form.size() && form[left].is("[")) {
     if (!actual->array())
       return false;
@@ -259,7 +260,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     auto args = it->second.args;
     return list(nested, args);
   }
-  if (call && rv && !cv && !stars && lvalue)
+  if (call && rv && !cv && !stars && !array_pattern && lvalue)
     actual = ty.ref(actual);
   for (auto &token : outer)
     if (auto p = parameter(token))
