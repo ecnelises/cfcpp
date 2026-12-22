@@ -156,3 +156,22 @@ T operator^=(T arg) __CF_ATOMIC_MUT noexcept
 #undef __CF_ARITH
 #undef __CF_INT
 #undef __CF_PTR
+
+// Waiting uses acquire observations in a polling loop. A notifier never has
+// to manipulate an OS wait queue in this implementation.
+void wait(T old, memory_order order = memory_order_seq_cst) const noexcept {
+    for (;;) {
+        T now = load(order);
+        if constexpr (__builtin_cfcpp_trait(is_floating_point, T)) {
+            using U = __builtin_cfcpp_type(conditional, sizeof(T) == 8, uint64_t, uint32_t);
+            if (__builtin_cfcpp_bit_cast(U, old) != __builtin_cfcpp_bit_cast(U, now)) return;
+        } else if (old != now)
+            return;
+    }
+}
+void notify_one() __CF_ATOMIC_MUT noexcept {
+    __builtin_cfcpp_atomic(fence);
+}
+void notify_all() __CF_ATOMIC_MUT noexcept {
+    __builtin_cfcpp_atomic(fence);
+}
