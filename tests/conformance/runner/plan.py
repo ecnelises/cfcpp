@@ -38,8 +38,9 @@ class Case:
 
     @property
     def uses_modules(self):
-        return bool(self.units) or any(c.startswith(("module.", "std.modules", "cpp.import"))
-                                       for c in self.clauses)
+        return (any(path.suffix in (".cppm", ".cppu") for path in self.extra_sources())
+                or any(c.startswith(("module.", "std.modules", "cpp.import"))
+                       for c in self.clauses))
 
 
 @dataclass(frozen=True)

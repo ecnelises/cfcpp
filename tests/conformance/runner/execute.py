@@ -156,6 +156,7 @@ def reference(job, tmp, timeout):
     exe = tmp / "oracle"
     flags = [job.reference, *job.reference_args, f"-std=c++{case.year}", "-pedantic-errors"]
     objects = []
+    clang = False
     if case.uses_modules:
         # Keep all reference BMIs and objects in the per-case directory.
         info = invoke([*flags, "-dM", "-E", "-x", "c++", "-"], tmp, timeout, b"")
@@ -164,25 +165,25 @@ def reference(job, tmp, timeout):
         clang = b"#define __clang__ " in info.stdout
         if not clang and b"#define __GNUC__ " in info.stdout and "-fmodules-ts" not in flags:
             flags.append("-fmodules-ts")
-        for index, path in enumerate(case.extra_sources()):
-            obj = tmp / f"unit{index}.o"
-            objects.append(obj)
-            if clang and path.suffix == ".cppm":
-                bmi = obj.with_suffix(".pcm")
-                p = invoke([*flags, "-x", "c++-module", "--precompile", path, "-o", bmi],
-                           tmp, timeout)
-                if p.returncode:
-                    return error("reference-module", excerpt(p.stderr))
-                p = invoke([*flags, "-c", bmi, "-o", obj], tmp, timeout)
-                module = re.search(r"^(?:export +)?module +([A-Za-z0-9_.:]+)\s*;",
-                                   path.read_text(encoding="utf-8"), re.MULTILINE)
-                if not module:
-                    return error("reference-module", f"cannot identify module in {path}")
-                flags.append(f"-fmodule-file={module[1]}={bmi}")
-            else:
-                p = invoke([*flags, "-x", "c++", "-c", path, "-o", obj], tmp, timeout)
+    for index, path in enumerate(case.extra_sources()):
+        obj = tmp / f"unit{index}.o"
+        objects.append(obj)
+        if clang and path.suffix == ".cppm":
+            bmi = obj.with_suffix(".pcm")
+            p = invoke([*flags, "-x", "c++-module", "--precompile", path, "-o", bmi],
+                       tmp, timeout)
             if p.returncode:
-                return error("reference-unit", excerpt(p.stderr))
+                return error("reference-module", excerpt(p.stderr))
+            p = invoke([*flags, "-c", bmi, "-o", obj], tmp, timeout)
+            module = re.search(r"^(?:export +)?module +([A-Za-z0-9_.:]+)\s*;",
+                               path.read_text(encoding="utf-8"), re.MULTILINE)
+            if not module:
+                return error("reference-module", f"cannot identify module in {path}")
+            flags.append(f"-fmodule-file={module[1]}={bmi}")
+        else:
+            p = invoke([*flags, "-x", "c++", "-c", path, "-o", obj], tmp, timeout)
+        if p.returncode:
+            return error("reference-unit", excerpt(p.stderr))
     args = [*flags, case.path]
     args += [*objects, "-O0", "-o", exe] if case.mode == "run" else ["-fsyntax-only"]
     p = invoke(args, tmp, timeout)

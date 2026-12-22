@@ -5,13 +5,31 @@ namespace cf::front {
 Expr Parser::lambda() {
   Depth depth_guard(*this);
   auto start = need("[");
-  string id = "__lambda_" + to_string(ctx.unique++);
+  // [expr.prim.lambda.closure] The closure type participates in the
+  // linkage names of template specializations, e.g. an erased call thunk.
+  // Two units must not merge the first closure from unrelated functions.
+  // Corresponding inline definitions use the same enclosing linkage name
+  // and a declaration-order ordinal independent of the rest of the unit.
+  string context = fn ? fn->symbol : hex_bytes(scope_name());
+  if (!fn || (fn->local && !(fn->owner && fn->owner->lambda)))
+    context += "_" + hex_bytes(start.loc.file) + "_" +
+               to_string(start.loc.line) + "_" + to_string(start.loc.column);
+  int occurrence = 0;
+  auto &index = fn ? local_static_index : occurrence;
+  string id;
+  do {
+    id = "__lambda_" + to_string(context.size()) + "_" + context + "_" +
+         to_string(index++);
+  } while (ctx.names.contains(qualify(id)));
   auto &closure = ctx.records.emplace_back(qualify(id), start.loc);
   closure.lambda = true;
   closure.enclosing = owner;
   closure.enclosing_function = fn;
   closure.type = ty.add({K::Record, closure.name});
   closure.type->record = &closure;
+  // Qualified lookup canonicalizes aliases such as decltype(lambda) to
+  // the internal closure name before looking up operator().
+  ctx.names[closure.name] = closure.type;
   Args values;
   auto capture = [&](const Token &name, Ty t, Expr e) {
     if (t->object() && (e->lvalue || e->xvalue))

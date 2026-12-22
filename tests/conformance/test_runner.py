@@ -88,6 +88,20 @@ class TestHarness(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fixture(["provider.cppm"])
 
+    def test_nonmodule_translation_units(self):
+        host = "x86_64-linux"
+        case = replace(self.case, mode="run", result=42, units=(("helper.cc", "digest"),))
+        self.assertFalse(case.uses_modules)
+        job = Invocation(case, host, 0, reference="g++")
+        replies = [CompletedProcess([], rc, b"", b"") for rc in (0, 0, 42)]
+        with patch("runner.execute.invoke", side_effect=replies) as calls:
+            self.assertEqual(run_one(job, Path("bin"), host, 1).status, "PASS")
+            compile_unit, link, run = (call.args[0] for call in calls.call_args_list)
+            self.assertIn(Path("helper.cc"), compile_unit)
+            self.assertNotIn("-fmodules-ts", compile_unit + link)
+            self.assertIn(compile_unit[-1], link)
+            self.assertEqual(run[0], link[-1])
+
     def test_frontend_and_link_agree_on_runtime(self):
         host = "x86_64-linux"
         module = json.dumps({"format": "cfcpp.ir/1", "standard": "c++20", "target": host}).encode()

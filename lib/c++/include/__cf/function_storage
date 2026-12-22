@@ -1,0 +1,56 @@
+#pragma once
+#include <__cf/erased>
+#include <__cf/invoke>
+#include <__cf/reference_wrapper>
+
+namespace std {
+namespace __cf {
+template <class R, class Target, class... A> struct FunctionTarget {
+  static R
+  call(void *data,
+       A &&...args) noexcept(is_nothrow_invocable_r_v<R, Target, A...>) {
+    using T = remove_reference_t<Target>;
+    auto &f = *static_cast<T *>(data);
+    if constexpr (is_void_v<R>)
+      static_cast<void>(
+          std::invoke(static_cast<Target>(f), static_cast<A &&>(args)...));
+    else
+      return std::invoke(static_cast<Target>(f), static_cast<A &&>(args)...);
+  }
+};
+
+// The call thunk knows the target's exact cv-ref type. Ownership and
+// lifetime management use the same erased storage as <any>.
+template <bool Copy, bool NoThrow, class R, class... A> struct FunctionStorage {
+  using Call = R (*)(void *, A &&...) noexcept(NoThrow);
+  mutable Erased<Copy> value;
+  Call invoke = nullptr;
+
+  template <class Target, class... Args> void create(Args &&...args) {
+    using T = remove_cvref_t<Target>;
+    using Thunk = FunctionTarget<R, Target, A...>;
+    value.emplace<T>(static_cast<Args &&>(args)...);
+    invoke = &Thunk::call;
+  }
+  void reset() noexcept {
+    value.reset();
+    invoke = nullptr;
+  }
+  void swap(FunctionStorage &other) noexcept {
+    value.swap(other.value);
+    Call tmp = invoke;
+    invoke = other.invoke;
+    other.invoke = tmp;
+  }
+  R run(A &&...args) const noexcept(NoThrow) {
+    return invoke(value.data(), static_cast<A &&>(args)...);
+  }
+};
+template <class F> constexpr bool null_callable(const F &f) noexcept {
+  if constexpr (is_pointer_v<F> || is_member_pointer_v<F>)
+    return f == nullptr;
+  else
+    return false;
+}
+} // namespace __cf
+} // namespace std
