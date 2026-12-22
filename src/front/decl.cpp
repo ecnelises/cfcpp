@@ -603,6 +603,8 @@ void Parser::skip_ctor_initializers() {
   if (take(":")) {
     do {
       qualified_id();
+      if (is("<"))
+        template_args();
       if (is("{"))
         group("{", "}");
       else
@@ -649,15 +651,31 @@ void Parser::function_body(Function *f) {
     Map<Expr> init;
     if (take(":")) {
       do {
-        auto id = identifier();
-        auto field = f->owner->field(id.text);
-        if (!field || init.contains(id.text))
-          diagnostic(id.loc, "unknown or duplicate member initializer '" +
-                                 id.text + "'");
+        auto id = peek();
+        auto name = qualified_id();
+        auto field = f->owner->field(name);
+        if (is("<") || !field) {
+          Ty selected =
+              is("<") ? template_type(name, id.loc) : lookup_type(name);
+          // A direct base can be named by a typedef, a qualified
+          // template-id or the injected class name of the specialization.
+          for (auto base : f->owner->bases) {
+            if ((selected && selected->plain == base->type->plain) ||
+                (!selected && base->name.starts_with(name + "<"))) {
+              if (field && field != base)
+                diagnostic(id.loc, "ambiguous base initializer",
+                           "E.class.ambiguous");
+              field = base;
+            }
+          }
+        }
+        if (!field || init.contains(field->name))
+          diagnostic(id.loc,
+                     "unknown or duplicate member initializer '" + name + "'");
         if (f->owner->is_union && !init.empty())
           diagnostic(id.loc, "only one union member can be initialized",
                      "E.union.initializer");
-        init[id.text] = initializer(field->type, true);
+        init[field->name] = initializer(field->type, true);
       } while (take(","));
     }
     bool set_dynamic = f->owner->polymorphic();
