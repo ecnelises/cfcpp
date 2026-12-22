@@ -271,11 +271,16 @@ void Lower::loop(Expr e) {
   int test = b.label(), body = b.label(), step = b.label(), end = b.label();
   if (is_for && e->arg())
     statement(e->arg());
-  exits.push_back({end, live.size()});
-  next.push_back({step, live.size()});
+  auto iteration = live.size();
   auto cond = e->arg(is_for ? 1 : 0);
   b.jump(post ? body : test);
   b.mark(test);
+  // The condition variable remains alive in the loop body and for the
+  // iteration expression, and is created again on every visit to test.
+  if (e->children.size() > size_t(is_for ? 4 : 2))
+    statement(e->children.back());
+  exits.push_back({end, live.size()});
+  next.push_back({step, live.size()});
   if (cond)
     b.branch(full_expression(cond), body, end);
   else
@@ -286,6 +291,7 @@ void Lower::loop(Expr e) {
   b.mark(step);
   if (is_for && e->arg(2))
     full_expression(e->arg(2));
+  cleanup(iteration);
   b.jump(test);
   b.mark(end);
   exits.pop_back();

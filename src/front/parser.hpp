@@ -101,7 +101,7 @@ class Parser {
   void namespace_decl(bool inlined);
   void using_decl();
   void parse_static_assert();
-  Expr declaration(bool global, bool field = false);
+  Expr declaration(bool global, bool field = false, bool decision = false);
   Tokens binding_names();
   Expr decompose(const Tokens &names, Ty pattern, const Spec &spec, Expr init,
                  bool global);
@@ -116,7 +116,8 @@ class Parser {
   Expr parse_bit_cast(Loc loc);
   Expr compound(bool scope = true);
   Expr for_loop(Loc loc);
-  Expr condition();
+  Expr condition(Expr &trial, bool integral = false);
+  Expr selection(Args &setup, bool integral = false);
   Expr initializer(Ty type, bool direct = false);
   Expr initialize(Ty type, Expr value, bool list = false);
   Expr braced();

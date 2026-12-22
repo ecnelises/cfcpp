@@ -508,7 +508,8 @@ Overloads Parser::specialize(const string &name,
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
   auto patterns = ctx.generic.at(name);
-  for (auto def : patterns)
+  for (size_t i = 0; i < patterns.size(); ++i) {
+    auto def = patterns[i];
     if (!def->record && !def->alias && !def->variable && !def->guide) {
       Parser p(ctx, def->body);
       p.template_depth = template_depth + 1;
@@ -523,6 +524,15 @@ Overloads Parser::specialize(const string &name,
           continue;
         key +=
             "@" + to_string(def->loc.line) + "." + to_string(def->loc.column);
+        // A single macro invocation can introduce several overloads with
+        // identical expansion locations and template arguments.
+        auto ordinal = std::count_if(
+            patterns.begin(), patterns.begin() + i, [&](auto earlier) {
+              return earlier->loc.line == def->loc.line &&
+                     earlier->loc.column == def->loc.column;
+            });
+        if (ordinal)
+          key += "." + to_string(ordinal);
         if (!ctx.instantiated.contains(key)) {
           p.ns = def->scope;
           p.owner = def->owner;
@@ -551,6 +561,7 @@ Overloads Parser::specialize(const string &name,
           throw;
       }
     }
+  }
   return result;
 }
 } // namespace cf::front

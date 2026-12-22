@@ -142,12 +142,16 @@ void Parser::item() {
     return;
   declaration(true);
 }
-Expr Parser::declaration(bool global, bool field) {
+Expr Parser::declaration(bool global, bool field, bool decision) {
   auto loc = peek().loc;
   size_t declaration_start = pos;
   bool typedef_decl = take("typedef");
   Spec spec;
   auto base = specifiers(spec, true);
+  if (decision && (spec.is_static || spec.external || spec.init ||
+                   spec.inline_decl || typedef_decl))
+    diagnostic(loc, "invalid specifier on a condition variable",
+               "E.condition.specifier");
   if (take(";")) {
     if (!base->object() && base->k != K::Enum)
       diagnostic(loc, "declaration does not declare a name");
@@ -168,7 +172,10 @@ Expr Parser::declaration(bool global, bool field) {
       auto init = expression(2);
       if (paren || brace)
         need(paren ? ")" : "}");
-      need(";");
+      if (decision)
+        since(26, loc, "structured binding in a condition");
+      else
+        need(";");
       return decompose(names, pattern, spec, init, global);
     }
     pos = save;
@@ -254,6 +261,11 @@ Expr Parser::declaration(bool global, bool field) {
     }
     bool equal = take("=");
     bool direct = !equal && (is("{") || is("("));
+    if (decision && (d.type->array() || (!equal && !is("{"))))
+      diagnostic(d.loc,
+                 "condition variable requires a brace-or-equal-initializer and "
+                 "non-array type",
+                 "E.condition.initializer");
     // An in-class, non-inline static member declaration may name the
     // still incomplete enclosing type. Its definition follows the class.
     v->external = (spec.external || (field && spec.is_static &&
@@ -368,8 +380,9 @@ Expr Parser::declaration(bool global, bool field) {
       node->var = v;
       declarations.push_back(node);
     }
-  } while (take(","));
-  need(";");
+  } while (!decision && take(","));
+  if (!decision)
+    need(";");
   if (declarations.empty())
     return empty(loc);
   if (declarations.size() == 1)

@@ -16,7 +16,80 @@ Expr Parser::compound(bool scope) {
     leave();
   return ctx.make(N::Block, loc, nullptr, std::move(children));
 }
-Expr Parser::condition() { return boolean(expression()); }
+Expr Parser::condition(Expr &trial, bool integral) {
+  auto loc = peek().loc;
+  Expr operand;
+  if (decl_start() && !(is("(", 1) && peek(2).id() && is(")", 3) &&
+                        (is(")", 4) || is(";", 4)))) {
+    trial = declaration(false, false, true);
+    auto holder = trial->kind == N::Block ? trial->arg() : trial;
+    if (holder->kind != N::Decl)
+      diagnostic(loc, "a condition must declare a variable",
+                 "E.condition.variable");
+    operand = ctx.use(holder->var, loc);
+    if (operand->type->array())
+      diagnostic(loc, "a condition cannot declare an array",
+                 "E.condition.variable");
+  } else
+    operand = expression();
+  auto value = integral ? operand : boolean(operand);
+  if (integral && value->type->object()) {
+    Ty target = nullptr;
+    for (auto method : value->type->record->methods)
+      if (!method->explicit_ctor && method->params.empty() &&
+          (method->result->integral() || method->result->k == K::Enum) &&
+          method->name.ends_with("::operator " + method->result->name)) {
+        if (target && target != method->result)
+          diagnostic(loc, "ambiguous conversion of switch condition",
+                     "E.condition.switch");
+        target = method->result;
+      }
+    if (target)
+      value = convert(operand, target);
+  }
+  if (integral && !value->type->integral() && value->type->k != K::Enum)
+    diagnostic(loc, "switch condition must be integral or enum",
+               "E.condition.switch");
+  if (trial && trial->kind == N::Block) {
+    // [dcl.struct.bind] Conversion of the hidden decision variable must
+    // happen before the first tuple accessor, including on the false path.
+    auto var = ctx.variable(".decision", value->type, loc, Storage::Local);
+    var->init = value;
+    auto node = ctx.make(N::Decl, loc, nullptr, {value});
+    node->var = var;
+    trial->children.insert(trial->children.begin() + 1, node);
+    value = ctx.use(var, loc);
+  }
+  return value;
+}
+Expr Parser::selection(Args &setup, bool integral) {
+  int depth = 0;
+  for (size_t i = pos; i < tokens.size(); ++i) {
+    auto &t = tokens[i];
+    if (t.is("(") || t.is("[") || t.is("{"))
+      ++depth;
+    else if (t.is(")") || t.is("]") || t.is("}")) {
+      if (--depth < 0)
+        break;
+    } else if (!depth && t.is(";")) {
+      if (is("using")) {
+        since(23, peek().loc, "alias declaration in an init-statement");
+        using_decl();
+      } else if (decl_start())
+        setup.push_back(declaration(false));
+      else if (!take(";")) {
+        setup.push_back(expression());
+        need(";");
+      }
+      break;
+    }
+  }
+  Expr trial = nullptr;
+  auto result = condition(trial, integral);
+  if (trial)
+    setup.push_back(trial);
+  return result;
+}
 Expr Parser::statement() {
   Depth guard(*this);
   attributes();
@@ -76,7 +149,8 @@ Expr Parser::statement() {
     if (reverse && !immediate)
       error("expected consteval");
     push();
-    Expr init = nullptr, cond = nullptr;
+    Args setup;
+    Expr cond = nullptr;
     if (immediate) {
       since(23, loc, "if consteval");
       cond = ctx.make(N::IsConstant, loc, ty[K::Bool]);
@@ -86,20 +160,7 @@ Expr Parser::statement() {
         error("if consteval requires a compound statement");
     } else {
       need("(");
-      if (decl_start()) {
-        size_t scan = pos;
-        while (scan < tokens.size() && !tokens[scan].is(";") &&
-               !tokens[scan].is(")"))
-          ++scan;
-        if (scan < tokens.size() && tokens[scan].is(";"))
-          init = declaration(false);
-      }
-      auto expr = expression();
-      if (!init && take(";")) {
-        init = expr;
-        expr = expression();
-      }
-      cond = boolean(expr);
+      cond = selection(setup);
       need(")");
     }
     Expr yes = nullptr, no = nullptr;
@@ -128,18 +189,24 @@ Expr Parser::statement() {
     }
     leave();
     auto if_node = ctx.make(N::If, loc, nullptr, {cond, yes, no});
-    return init ? ctx.make(N::Block, loc, nullptr, {init, if_node}) : if_node;
+    if (setup.empty())
+      return if_node;
+    setup.push_back(if_node);
+    return ctx.make(N::Block, loc, nullptr, std::move(setup));
   }
   if (take("for"))
     return for_loop(loc);
   if (take("while")) {
     need("(");
-    auto cond = condition();
+    push();
+    Expr trial = nullptr;
+    auto cond = condition(trial);
     need(")");
     ++loops;
     auto body = substatement();
     --loops;
-    return ctx.make(N::While, loc, nullptr, {cond, body});
+    leave();
+    return ctx.make(N::While, loc, nullptr, {cond, body, trial});
   }
   if (take("do")) {
     ++loops;
@@ -147,21 +214,26 @@ Expr Parser::statement() {
     --loops;
     need("while");
     need("(");
-    auto cond = condition();
+    auto cond = boolean(expression());
     need(")");
     need(";");
     return ctx.make(N::Do, loc, nullptr, {cond, body});
   }
   if (take("switch")) {
     need("(");
-    auto value = expression();
+    push();
+    Args setup;
+    auto value = selection(setup, true);
     need(")");
-    if (!value->type->integral() && value->type->k != K::Enum)
-      diagnostic(loc, "switch condition must be integral or enum");
     ++switches;
     auto body = substatement();
     --switches;
-    return ctx.make(N::Switch, loc, nullptr, {value, body});
+    leave();
+    auto node = ctx.make(N::Switch, loc, nullptr, {value, body});
+    if (setup.empty())
+      return node;
+    setup.push_back(node);
+    return ctx.make(N::Block, loc, nullptr, std::move(setup));
   }
   if (is("case") || is("default")) {
     bool fallback = pop().is("default");
@@ -293,9 +365,10 @@ Expr Parser::for_loop(Loc loc) {
     init = expression();
     need(";");
   }
+  Expr trial = nullptr;
   if (!range) {
     if (!is(";"))
-      cond = condition();
+      cond = condition(trial);
     need(";");
     if (!is(")"))
       step = expression();
@@ -311,6 +384,6 @@ Expr Parser::for_loop(Loc loc) {
   else if (body->kind != N::Block)
     body = ctx.make(N::Block, body->loc, nullptr, {body});
   leave();
-  return ctx.make(N::For, loc, nullptr, {init, cond, step, body});
+  return ctx.make(N::For, loc, nullptr, {init, cond, step, body, trial});
 }
 } // namespace cf::front
