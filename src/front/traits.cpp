@@ -326,7 +326,7 @@ Expr Parser::trait() {
         op == "is_nothrow_constructible") {
       if (t->incomplete() || (t->object() && t->record->abstract))
         return false;
-      if (rest.size() == 1 && t->ref()) {
+      if (rest.size() == 1 && (t->ref() || t->scalar())) {
         auto value = arg(rest.front());
         if (auto method = conversion_function(value, t, true))
           return op != "is_trivially_constructible" &&
@@ -367,16 +367,67 @@ Expr Parser::trait() {
     if (op == "is_assignable" || op == "is_nothrow_assignable" ||
         op == "is_trivially_assignable") {
       auto source = arg(other());
-      if (t->k != K::Ref || t->elem->is_const || t->elem->array())
+      auto target = arg(t);
+      auto dest = target->type;
+      bool trivial_only = op == "is_trivially_assignable";
+      bool nonthrowing = op == "is_nothrow_assignable";
+      if (dest->incomplete() || dest->array() || source->type->k == K::Void)
         return false;
-      if (t->elem->object() && t->elem->plain == source->type->plain) {
-        auto plan = transfer_for(t->elem, true, !source->lvalue,
-                                 source->type->is_const);
-        return !plan.deleted &&
-               (op != "is_trivially_assignable" || plan.trivial) &&
-               (op != "is_nothrow_assignable" || plan.no_throw);
+      if (!dest->object()) {
+        if (!target->lvalue || dest->is_const)
+          return false;
+        if (auto conversion = conversion_function(source, dest))
+          return !trivial_only && (!nonthrowing || conversion->no_throw);
+        return rank(source, dest, false) < 99;
       }
-      return rank(source, t->elem) < 99;
+
+      // [meta.rel] tests the assignment expression itself. A user may
+      // provide operator=(U) even when U cannot be converted to the class.
+      if (dest->plain != source->type->plain || dest->is_const) {
+        auto set = functions(dest->record->name + "::operator=", {source}, loc);
+        auto match = best_overload(set, {source}, target);
+        if (match) {
+          if (trivial_only && !(*match)->defaulted)
+            return false;
+          if (!nonthrowing && !trivial_only)
+            return true;
+          Parser probe(ctx, {});
+          probe.unevaluated = 1;
+          probe.template_depth = template_depth;
+          auto expression = probe.invoke(*match, {source}, target, loc);
+          if (nonthrowing)
+            return !probe.can_throw(expression);
+          return rank(source, (*match)->params.front()->type, false) < 99;
+        }
+        if (match.error() != OverloadFailure::NoMatch || dest->is_const)
+          return false;
+        if (rank(source, dest) >= 99)
+          return false;
+        if (auto conversion = conversion_function(source, dest)) {
+          if (trivial_only || (nonthrowing && !conversion->no_throw))
+            return false;
+        } else if (rank(source, dest, false) >= 99) {
+          if (trivial_only)
+            return false;
+          if (nonthrowing) {
+            auto &name = dest->record->name;
+            auto ctors =
+                functions(name + "::" + unqualified(name), {source}, loc);
+            std::erase_if(ctors, [](auto f) { return f->explicit_ctor; });
+            auto ctor = best_overload(ctors, {source}, nullptr, false);
+            if (!ctor || !(*ctor)->no_throw)
+              return false;
+          }
+        }
+      }
+      auto plan =
+          transfer_for(dest, true, !source->lvalue, source->type->is_const);
+      if (plan.method &&
+          ((plan.method->ref_qualifier == K::RRef && target->lvalue) ||
+           (plan.method->ref_qualifier == K::Ref && !target->lvalue)))
+        return false;
+      return !plan.deleted && (!trivial_only || plan.trivial) &&
+             (!nonthrowing || plan.no_throw);
     }
     diagnostic(loc, "unknown type query '" + op + "'", "E.trait");
   };
