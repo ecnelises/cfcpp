@@ -321,8 +321,10 @@ Expr Parser::templateVariable(Template& def, Loc loc) {
     if (!ctx.globals.contains(key))
         diagnostic(loc, "failed to instantiate '" + key + "'", "E.template");
     auto v = ctx.globals.at(key);
-    v->isStatic = true;
-    if (v->image) v->image->local = true;
+    if (!v->inlineStorage) {
+        v->isStatic = true;
+        if (v->image) v->image->local = true;
+    }
     return ctx.use(v, loc);
 }
 Ty Parser::templateType(string name, Loc loc) {

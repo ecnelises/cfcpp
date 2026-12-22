@@ -95,6 +95,7 @@ void Module::verify() const {
     };
     for (auto& d : data) {
         define(d.name);
+        if (d.local && d.weak) reject("a local data definition cannot be weak");
         if (d.align < 1 || d.align > 16 || !std::has_single_bit(unsigned(d.align)))
             reject("invalid data alignment");
         std::set<int> offsets;

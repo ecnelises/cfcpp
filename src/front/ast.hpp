@@ -184,7 +184,7 @@ struct Variable {
     Expr binding = nullptr;
     std::optional<ir::Data> image;
     bool constant = false, isStatic = false, external = false, mutableField = false;
-    bool blockStatic = false;
+    bool blockStatic = false, inlineStorage = false;
     bool isBase = false, hiddenBase = false;
     string finalizer;
     Json json() const;

@@ -35,6 +35,7 @@ struct Lower {
     vector<Destination> exits, next, handlers;
     vector<std::pair<int, Ty>> constructing;
     vector<int> partialExceptions;
+    int initializingGuard = 0;
     int exceptionState();
     int exceptionOperation(Expr e);
     int atomicExpression(Expr e);

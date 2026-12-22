@@ -93,8 +93,10 @@ bool dataInit(Context& ctx, ir::Data& d, size_t pos, Ty type, Expr init) {
 }
 ir::Data storage(const Variable& v) {
     auto t = v.type;
-    return {v.symbol, string(t->ref() ? 8 : t->size(), '\0'), t->ref() ? 8 : t->align(), v.isStatic,
-            t->isConst || t->ref() || (t->array() && t->elem->isConst)};
+    ir::Data data{v.symbol, string(t->ref() ? 8 : t->size(), '\0'), t->ref() ? 8 : t->align(),
+                  v.isStatic, t->isConst || t->ref() || (t->array() && t->elem->isConst)};
+    data.weak = v.inlineStorage;
+    return data;
 }
 void addGlobals(Context& ctx, ir::Module& module, bool complete) {
     module.data = ctx.strings;
@@ -230,7 +232,7 @@ void selectDefinitions(ir::Module& m, const string& entry) {
     }
     for (auto& d : m.data) {
         data[d.name] = &d;
-        if (!d.local) mark(d.name);
+        if (!d.local && !d.weak) mark(d.name);
     }
     while (!pending.empty()) {
         auto name = std::move(pending.back());
@@ -270,10 +272,15 @@ ir::Module lower(Context& ctx) {
             end.push_back(&v);
         }
         if ((v.init && !v.image) || !v.finalizer.empty()) {
-            if (v.blockStatic)
-                module.data.push_back({v.symbol + ".guard", string(1, 0), 1, true});
-            else
-                begin.push_back(&v);
+            if (v.blockStatic || v.inlineStorage)
+                module.data.push_back({v.symbol + ".guard",
+                                       string(1, 0),
+                                       1,
+                                       !v.inlineStorage,
+                                       false,
+                                       {},
+                                       v.inlineStorage});
+            if (!v.blockStatic) begin.push_back(&v);
         }
     }
     if (!begin.empty()) Lower(ctx, module).globals(begin);

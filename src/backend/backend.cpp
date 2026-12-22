@@ -154,7 +154,7 @@ Image generate(const Module& m, bool listing) {
         auto k = d.readonly ? RoData : Writable;
         auto& s = im.seg[k];
         s.align(d.align);
-        im.symbols.push_back({d.name, k, s.pos(), uint32_t(d.bytes.size()), d.local});
+        im.symbols.push_back({d.name, k, s.pos(), uint32_t(d.bytes.size()), d.local, d.weak});
         for (auto& r : d.fixups)
             s.refs.push_back({s.pos() + uint32_t(r.offset), Absolute, r.symbol, r.addend});
         s.data += d.bytes;

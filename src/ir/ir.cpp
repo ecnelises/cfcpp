@@ -128,6 +128,7 @@ Json Module::json() const {
     for (auto& d : data) {
         Json obj{{"name", d.name}, {"bytes", hexBytes(d.bytes)}, {"align", d.align}};
         put(obj, "local", d.local);
+        put(obj, "weak", d.weak);
         put(obj, "readonly", d.readonly);
         if (!d.fixups.empty()) {
             Json::Array refs;
@@ -193,6 +194,7 @@ Module Module::parse(const Json& j) {
             d.bytes = unhex(v.at("bytes").str());
             if (!v.get("align").null()) d.align = v.at("align").integer();
             d.local = flag(v, "local");
+            d.weak = flag(v, "weak");
             d.readonly = flag(v, "readonly");
             if (!v.get("fixups").null())
                 for (auto& r : v.at("fixups").array()) {

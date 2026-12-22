@@ -201,8 +201,15 @@ Expr Parser::declaration(bool global, bool field) {
         v->isStatic = spec.isStatic || (spec.constant && global && !spec.inlineDecl) ||
                       (!field && global && d.type->isConst && !spec.external && !spec.inlineDecl);
         if (storage == Storage::Global) {
+            v->inlineStorage = (global && (spec.inlineDecl || (field && spec.constant)) &&
+                                (!spec.isStatic || field) && !ns.contains("__anonymous")) ||
+                               (v->blockStatic && fn && fn->weak);
+            if (v->inlineStorage) v->isStatic = false;
             v->symbol = global ? (cLink ? unqualified(name) : name)
                                : ".Lcf.local." + to_string(ctx.unique++);
+            if (v->blockStatic && v->inlineStorage)
+                v->symbol =
+                    "__cf_static_" + hexBytes(fn->symbol) + "_" + to_string(localStaticIndex++);
             if (v->symbol.contains("::") || v->symbol.contains("<"))
                 v->symbol = "_ZN" + to_string(name.size()) + hexBytes(name) + "E";
         }
@@ -470,6 +477,7 @@ void Parser::functionBody(Function* f) {
     auto oldFn = fn;
     auto oldSelf = self;
     fn = f;
+    localStaticIndex = 0;
     push();
     if (f->method()) {
         auto t = ty.ptr(ty.qualify(f->owner->type, f->isConst));

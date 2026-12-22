@@ -41,7 +41,8 @@ Module merge(vector<Module> modules) {
     Module out;
     out.target = modules.front().target;
     out.dialect = modules.front().dialect;
-    Names used, objects;
+    Names used;
+    std::unordered_map<string, size_t> objects;
     for (auto& m : modules) {
         m.verify();
         if (m.target != out.target) fail("cannot link different targets");
@@ -63,8 +64,17 @@ Module merge(vector<Module> modules) {
         auto& m = modules[unit];
         privatize(m, used, unit);
         for (auto& d : m.data) {
-            if (!objects.insert(d.name).second || funcs.contains(d.name)) conflict(d.name);
-            out.data.push_back(std::move(d));
+            if (funcs.contains(d.name)) conflict(d.name);
+            auto [it, fresh] = objects.emplace(d.name, out.data.size());
+            if (fresh) {
+                out.data.push_back(std::move(d));
+                continue;
+            }
+            auto& other = out.data[it->second];
+            if ((!d.weak && !other.weak) || d.align != other.align ||
+                d.bytes.size() != other.bytes.size())
+                conflict(d.name);
+            if (!d.weak) other = std::move(d);
         }
         for (auto& f : m.functions) {
             if (objects.contains(f.name)) conflict(f.name);

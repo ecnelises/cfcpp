@@ -30,6 +30,7 @@ class Parser {
     bool cLink = false, constrained = false;
     int loops = 0, switches = 0, depth = 0, unevaluated = 0, templateDepth = 0;
     string specialization;
+    int localStaticIndex = 0;
     vector<std::pair<Function*, Tokens>> deferred;
     std::unordered_map<Expr, vector<Tokens>> explicitTemplateArgs;
     struct Depth {

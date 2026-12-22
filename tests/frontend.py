@@ -141,6 +141,30 @@ def suite(tool):
                     for _ in range(3):
                         self.assertEqual(subprocess.run([exe], timeout=10).returncode, 0)
 
+        def test_inline_object_identity(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                common = ("extern int calls; int init(); inline int shared = init(); "
+                          "inline int& access() { static int n = init(); return n; } ")
+                first = root / "a.cpp"
+                last = root / "b.cpp"
+                first.write_text(common + "int calls = 0; int init() { ++calls; return 20; } "
+                                 "int* global_addr() { return &shared; } "
+                                 "int* local_addr() { return &access(); }")
+                last.write_text(common + "int* global_addr(); int* local_addr(); int main() { "
+                                "if (&shared != global_addr() || &access() != local_addr()) return 1; "
+                                "return shared + access() + calls; }")
+                result = json.loads(tool("", "--run", "--json", first, last))
+                self.assertEqual(result["result"], 42)
+                objects = []
+                for src in (first, last):
+                    obj = src.with_suffix(".o")
+                    tool("", "-O2", "-c", src, "-o", obj)
+                    objects.append(obj)
+                exe = root / "app"
+                tool("", *objects, "-o", exe)
+                self.assertEqual(subprocess.run([exe], timeout=3).returncode, 42)
+
         def test_cross_unit_exceptions(self):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)

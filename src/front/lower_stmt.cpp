@@ -112,19 +112,23 @@ void Lower::finalizeAll() {
 void Lower::global(Variable& v) {
     b.loc = v.loc;
     int state = 0, done = 0;
-    if (v.blockStatic) {
-        // Storage starts zeroed. Only the first passage through the declaration
-        // initializes the object. Recursive re-entry is undefined.
+    if (v.blockStatic || v.inlineStorage) {
+        // State 0 is uninitialized, 1 is owned by the initializing thread,
+        // 2 publishes the completed object. An exception restores state 0.
         state = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol + ".guard");
-        auto seen = b.emit(ir::Load, ir::U8, {state});
-        int body = b.label();
+        int retry = b.label(), body = b.label(), wait = b.label();
         done = b.label();
-        if (checked)
-            b.emit(ir::Guard, ir::Void, {b.emit(ir::Ne, ir::Bool, {seen, b.literal(1, ir::U8)})},
-                   4);
-        b.branch(b.emit(ir::Eq, ir::Bool, {seen, b.literal(0, ir::U8)}), body, done);
+        auto zero = b.literal(0, ir::U8), locked = b.literal(1, ir::U8),
+             complete = b.literal(2, ir::U8);
+        b.jump(retry);
+        b.mark(retry);
+        int seen = b.emit(ir::AtomicCompare, ir::U8, {state, zero, locked});
+        b.branch(b.emit(ir::Eq, ir::Bool, {seen, zero}), body, wait);
+        b.mark(wait);
+        if (checked) b.emit(ir::Guard, ir::Void, {b.emit(ir::Ne, ir::Bool, {seen, locked})}, 4);
+        b.branch(b.emit(ir::Eq, ir::Bool, {seen, complete}), done, retry);
         b.mark(body);
-        b.emit(ir::Store, ir::Void, {state, b.literal(1, ir::U8)});
+        initializingGuard = state;
     }
     if (v.init && !v.image) {
         int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol);
@@ -143,7 +147,10 @@ void Lower::global(Variable& v) {
         int next = b.emit(ir::Add, ir::I64, {used, b.literal(8, ir::I64)});
         b.emit(ir::Store, ir::Void, {count, next});
     }
-    if (state) b.emit(ir::Store, ir::Void, {state, b.literal(2, ir::U8)});
+    if (state) {
+        b.emit(ir::AtomicStore, ir::Void, {state, b.literal(2, ir::U8)});
+        initializingGuard = 0;
+    }
     if (done) b.mark(done);
 }
 void Lower::declare(Variable* v) {

@@ -172,6 +172,8 @@ void Lower::propagate(int frame) {
         endLifetime(*i);
     for (int partial : partialExceptions)
         releaseException(partial);
+    if (initializingGuard)
+        b.emit(ir::AtomicStore, ir::Void, {initializingGuard, b.literal(0, ir::U8)});
     cleanup(handlers.empty() ? 0 : handlers.back().keep);
     if (handlers.empty()) {
         for (auto i = constructing.rbegin(); i != constructing.rend(); ++i)

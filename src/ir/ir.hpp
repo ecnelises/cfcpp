@@ -134,6 +134,7 @@ struct Data {
     bool local = false;
     bool readonly = false;
     vector<Fixup> fixups;
+    bool weak = false;
 };
 struct Module {
     Target target = Target::host();
