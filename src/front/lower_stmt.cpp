@@ -72,7 +72,82 @@ void Lower::init(int p, Ty type, Expr e) {
     } else
         store(p, value(e), type);
 }
+void Lower::globals(const Vars& vars) {
+    out.name = ".Lcf.init";
+    out.local = true;
+    out.startup = 1;
+    for (auto v : vars)
+        global(*v);
+    if (!b.ended()) b.emit(ir::Ret);
+}
+void Lower::finalizer(Variable& v) {
+    out.name = v.finalizer;
+    out.local = true;
+    b.loc = v.loc;
+    destroy(b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol), v.type);
+    b.emit(ir::Ret);
+}
+void Lower::finalizeAll() {
+    out.name = ".Lcf.fini";
+    out.local = true;
+    out.startup = -1;
+    int count = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.registered");
+    int stack = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.destructors");
+    int test = b.label(), pop = b.label(), done = b.label();
+    b.mark(test);
+    int used = b.emit(ir::Load, ir::I64, {count});
+    b.branch(cast(used, ir::I64, ir::Bool), pop, done);
+    b.mark(pop);
+    int index = b.emit(ir::Sub, ir::I64, {used, b.literal(8, ir::I64)});
+    b.emit(ir::Store, ir::Void, {count, index});
+    int slot = b.emit(ir::Add, ir::Ptr, {stack, index});
+    b.emit(ir::Indirect, ir::Void, {b.emit(ir::Load, ir::Ptr, {slot})});
+    b.jump(test);
+    b.mark(done);
+    b.emit(ir::Ret);
+}
+void Lower::global(Variable& v) {
+    b.loc = v.loc;
+    int state = 0, done = 0;
+    if (v.blockStatic) {
+        // Storage starts zeroed. Only the first passage through the declaration
+        // initializes the object. Recursive re-entry is undefined.
+        state = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol + ".guard");
+        auto seen = b.emit(ir::Load, ir::U8, {state});
+        int body = b.label();
+        done = b.label();
+        if (checked)
+            b.emit(ir::Guard, ir::Void, {b.emit(ir::Ne, ir::Bool, {seen, b.literal(1, ir::U8)})},
+                   4);
+        b.branch(b.emit(ir::Eq, ir::Bool, {seen, b.literal(0, ir::U8)}), body, done);
+        b.mark(body);
+        b.emit(ir::Store, ir::Void, {state, b.literal(1, ir::U8)});
+    }
+    if (v.init && !v.image) {
+        int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol);
+        init(p, v.type, v.init);
+        finishTemps();
+        if (checked && (v.type->isConst || v.type->ref())) b.emit(ir::Freeze, ir::Void, {p});
+    }
+    // Register only after construction completes. Local statics can initialize
+    // in an order unrelated to their declarations, or never initialize at all.
+    if (!v.finalizer.empty()) {
+        int count = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.registered");
+        int stack = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.destructors");
+        int used = b.emit(ir::Load, ir::I64, {count});
+        int slot = b.emit(ir::Add, ir::Ptr, {stack, used});
+        b.emit(ir::Store, ir::Void, {slot, b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.finalizer)});
+        int next = b.emit(ir::Add, ir::I64, {used, b.literal(8, ir::I64)});
+        b.emit(ir::Store, ir::Void, {count, next});
+    }
+    if (state) b.emit(ir::Store, ir::Void, {state, b.literal(2, ir::U8)});
+    if (done) b.mark(done);
+}
 void Lower::declare(Variable* v) {
+    if (v->storage == Storage::Global) {
+        if ((!v->image && v->init) || (!eval && !v->finalizer.empty())) global(*v);
+        return;
+    }
     b.loc = v->loc;
     auto start = temps.size();
     if (v->type->ref()) {

@@ -106,6 +106,7 @@ struct Function {
     bool weak = false;
     bool variadic = false;
     bool constant = false;
+    int startup = 0; // +1 for initialization, -1 for termination.
     int maxId() const;
     vector<Type> types() const;
     std::unordered_map<int, int> labels() const;
@@ -114,6 +115,8 @@ struct Fixup {
     int offset;
     string symbol;
     int64_t addend = 0;
+    // Optional half-open subobject range, relative to the symbol.
+    int64_t lo = 0, hi = -1;
 };
 struct Data {
     string name;
@@ -163,6 +166,8 @@ struct Graph {
 };
 std::optional<uint64_t> evaluate(Op op, Type from, Type to, uint64_t a, uint64_t b = 0,
                                  bool strict = false);
+Module merge(vector<Module> units);
+void wrapMain(Module& m);
 void optimize(Module& m, int level);
 Json analyze(const Module& m);
 } // namespace cf::ir

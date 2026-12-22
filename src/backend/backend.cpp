@@ -160,6 +160,11 @@ Image generate(const Module& m, bool listing) {
         s.data += d.bytes;
     }
     for (auto& f : m.functions) {
+        if (f.startup) {
+            auto& table = im.seg[f.startup == 1 ? InitArray : FiniArray];
+            table.ref(Absolute, f.name);
+            table.u64(0);
+        }
         auto& code = im.seg[Text];
         code.align(16);
         auto start = code.pos();
@@ -181,15 +186,56 @@ Image generate(const Module& m, bool listing) {
     im.finish();
     return im;
 }
+namespace {
+// Keep the architecture-specific entry stub tiny. The portable part of the
+// freestanding CRT is built with the same CFIR encoders as the user program.
+Module dispatch(Target t) {
+    Module m;
+    m.target = t;
+    auto& f = m.functions.emplace_back();
+    f.name = ".Lcf.start";
+    f.local = true;
+    f.result = I32;
+    f.params = {I32, Ptr, Ptr};
+    Builder b{f};
+    int argc = b.emit(Arg, I32, {}, 0), argv = b.emit(Arg, Ptr, {}, 1),
+        env = b.emit(Arg, Ptr, {}, 2);
+    auto walk = [&](bool reverse) {
+        string prefix = reverse ? "__fini_array_" : "__init_array_";
+        int start = b.emit(Addr, Ptr, {}, 0, 0, prefix + (reverse ? "end" : "start"));
+        int end = b.emit(Addr, Ptr, {}, 0, 0, prefix + (reverse ? "start" : "end"));
+        int slot = b.alloc(8, 8);
+        b.emit(Store, Void, {slot, start});
+        int test = b.label(), next = b.label(), done = b.label();
+        b.mark(test);
+        int pos = b.emit(Load, Ptr, {slot});
+        b.branch(b.emit(Ne, Bool, {pos, end}), next, done);
+        b.mark(next);
+        int adj = b.emit(Add, Ptr, {pos, b.literal(reverse ? -8 : 8, I64)});
+        int hook = b.emit(Load, Ptr, {reverse ? adj : pos});
+        b.emit(Store, Void, {slot, adj});
+        b.emit(Indirect, Void, {hook});
+        b.jump(test);
+        b.mark(done);
+    };
+    walk(false);
+    int status = b.emit(Call, I32, {argc, argv, env}, 0, 0, "main");
+    walk(true);
+    b.emit(Ret, Void, {status});
+    return m;
+}
+} // namespace
 Image startup(Target t) {
-    Image im{t};
+    Image im = generate(dispatch(t));
     auto& code = im.seg[Text];
+    code.align(16);
+    auto entry = code.pos();
     if (t.os != Target::Linux) fail("Linux startup requested for non-Linux target");
     // On Linux the initial stack contains argc, argv, the null sentinel and envp.
     // Terminate via exit_group, so this tiny CRT needs no libc or dynamic loader.
     if (t.arch == Target::X64) {
-        code.data = unhex("488b3c24488d742408488d54fc10e8");
-        code.ref(CallTarget, "main");
+        code.data += unhex("488b3c24488d742408488d54fc10e8");
+        code.ref(CallTarget, ".Lcf.start");
         code.u32(0);
         code.data += unhex("89c7b8e70000000f050f0b");
     } else if (t.arch == Target::ARM64) {
@@ -197,7 +243,7 @@ Image startup(Target t) {
         code.u32(0x910023e1); // add x1,sp,#8
         code.u32(0x8b000c22); // add x2,x1,x0,lsl #3
         code.u32(0x91002042);
-        code.ref(CallTarget, "main");
+        code.ref(CallTarget, ".Lcf.start");
         code.u32(0x94000000);
         code.u32(0xd2800bc8); // mov x8,#94
         code.u32(0xd4000001);
@@ -208,14 +254,14 @@ Image startup(Target t) {
         code.u32(0x00351613);
         code.u32(0x00b60633);
         code.u32(0x00860613);
-        code.ref(CallTarget, "main");
+        code.ref(CallTarget, ".Lcf.start");
         code.u32(0x00000097);
         code.u32(0x000080e7);
         code.u32(0x05e00893);
         code.u32(0x00000073);
         code.u32(0x00100073);
     }
-    im.symbols.push_back({"_start", Text, 0, code.pos()});
+    im.symbols.push_back({"_start", Text, entry, code.pos() - entry});
     im.finish();
     return im;
 }

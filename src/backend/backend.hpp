@@ -34,7 +34,7 @@ struct Bytes {
     }
     void patch(size_t offset, uint64_t value, int size = 4);
 };
-enum Section { Text, RoData, Writable, Undefined };
+enum Section { Text, RoData, Writable, InitArray, FiniArray, Undefined };
 enum Reloc { Absolute, CallTarget, Pc32, Page, PageOff, Hi20, Lo12 };
 struct Reference {
     uint32_t offset;
@@ -57,7 +57,12 @@ struct Segment : Bytes {
 };
 struct Image {
     Target target;
-    std::array<Segment, 3> seg;
+    std::array<Segment, Undefined> seg;
+    int sectionCount() const {
+        if (!seg[FiniArray].data.empty()) return 5;
+        if (!seg[InitArray].data.empty()) return 4;
+        return 3;
+    }
     vector<Symbol> symbols;
     bool listing = false;
     void finish();

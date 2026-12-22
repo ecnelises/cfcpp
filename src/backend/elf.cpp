@@ -31,19 +31,25 @@ struct Part {
 };
 } // namespace
 string elf(const Image& im) {
-    // Fixed section numbers keep relocation links and symbol indices stable.
-    constexpr int symbols = 7, strings = 8, sections = 9;
-    Part parts[] = {{"", 0, 0, 0},
-                    {".text", 1, 6, 16},
-                    {".rodata", 1, 2, 16},
-                    {".data", 1, 3, 16},
-                    {".rela.text", 4, 0x40, 8, symbols, 1, 24},
-                    {".rela.rodata", 4, 0x40, 8, symbols, 2, 24},
-                    {".rela.data", 4, 0x40, 8, symbols, 3, 24},
-                    {".symtab", 2, 0, 8, strings, 1, 24},
-                    {".strtab", 3, 0, 1},
-                    {".shstrtab", 3, 0, 1},
-                    {".note.GNU-stack", 1, 0, 1}};
+    // Avoid empty startup tables. Their presence changes the behavior of
+    // some loaders and triggers diagnostics from ld.bfd.
+    vector<Part> parts{
+        {"", 0, 0, 0}, {".text", 1, 6, 16}, {".rodata", 1, 2, 16}, {".data", 1, 3, 16}};
+    int indexOf[Undefined] = {1, 2, 3};
+    for (int i = InitArray; i < Undefined; ++i)
+        if (!im.seg[i].data.empty()) {
+            indexOf[i] = int(parts.size());
+            parts.push_back({i == InitArray ? ".init_array" : ".fini_array",
+                             i == InitArray ? 14u : 15u, 3, 8, 0, 0, 8});
+        }
+    uint32_t count = parts.size() - 1, symbols = count * 2 + 1, strings = symbols + 1,
+             sections = symbols + 2;
+    for (uint32_t n = 1; n <= count; ++n)
+        parts.push_back({".rela" + parts[n].name, 4, 0x40, 8, symbols, n, 24});
+    parts.push_back({".symtab", 2, 0, 8, strings, 1, 24});
+    parts.push_back({".strtab", 3, 0, 1});
+    parts.push_back({".shstrtab", 3, 0, 1});
+    parts.push_back({".note.GNU-stack", 1, 0, 1});
     auto& sym = parts[symbols].content;
     auto& names = parts[strings].content;
     auto& sh = parts[sections].content;
@@ -56,14 +62,15 @@ string elf(const Image& im) {
         int type = s.section == Text ? 2 : s.section == Undefined || !s.size ? 0 : 1;
         sym.u8((s.local ? 0 : s.weak ? 32 : 16) | type);
         sym.u8(0);
-        sym.u16(s.section == Undefined ? 0 : int(s.section) + 1);
+        sym.u16(s.section == Undefined ? 0 : indexOf[s.section]);
         sym.u64(s.offset);
         sym.u64(s.size);
         if (s.local) ++parts[symbols].info;
     }
-    for (int i = 0; i < 3; ++i) {
-        parts[i + 1].content.data = im.seg[i].data;
-        auto& rela = parts[i + 4].content;
+    for (int i = 0; i < Undefined; ++i) {
+        if (!indexOf[i]) continue;
+        parts[indexOf[i]].content.data = im.seg[i].data;
+        auto& rela = parts[indexOf[i] + count].content;
         for (auto& r : im.seg[i].refs) {
             rela.u64(r.offset);
             rela.u64((index.at(r.symbol) << 32) | kind(im.target, r.kind));

@@ -58,8 +58,9 @@ Maybe quick(Expr e) {
         return {};
     }
 }
-bool dataInit(Context& ctx, ir::Data& d, size_t pos, Ty type, Expr init, bool complete) {
+bool dataInit(Context& ctx, ir::Data& d, size_t pos, Ty type, Expr init) {
     if (!init) return true;
+    if (type->ref() || init->text == "initializer_list") return false;
     if (init->kind == N::String && type->array()) {
         auto it = std::ranges::find(ctx.strings, init->text, &ir::Data::name);
         if (it == ctx.strings.end()) return false;
@@ -71,14 +72,13 @@ bool dataInit(Context& ctx, ir::Data& d, size_t pos, Ty type, Expr init, bool co
             auto f = type->array() ? nullptr : type->record->fields.at(j);
             auto elem = f ? f->type : type->elem;
             if (!dataInit(ctx, d, pos + (f ? size_t(f->offset) : j * elem->size()), elem,
-                          init->arg(j), complete))
+                          init->arg(j)))
                 return false;
         }
         return true;
     }
     if (type->aggregate()) return false;
     auto value = quick(init);
-    if (!value && complete) value = tryConstant(ctx, init);
     if (!value) return false;
     if (!value->address.empty()) {
         if (type->size() != 8) return false;
@@ -89,25 +89,84 @@ bool dataInit(Context& ctx, ir::Data& d, size_t pos, Ty type, Expr init, bool co
         d.bytes.at(pos + i) = char(value->bits >> (8 * i));
     return true;
 }
+ir::Data storage(const Variable& v) {
+    auto t = v.type;
+    return {v.symbol, string(t->ref() ? 8 : t->size(), '\0'), t->ref() ? 8 : t->align(), v.isStatic,
+            t->isConst || t->ref() || (t->array() && t->elem->isConst)};
+}
 void addGlobals(Context& ctx, ir::Module& module, bool complete) {
     module.data = ctx.strings;
-    for (auto& v : ctx.variables)
-        if (v.storage == Storage::Global && !v.external) {
-            if (!complete && (!v.init || (!v.constant && !v.folded))) continue;
-            auto t = v.type;
-            ir::Data d{v.symbol, string(t->ref() ? 8 : t->size(), '\0'), t->ref() ? 8 : t->align(),
-                       v.isStatic, t->isConst};
-            auto init = v.folded ? v.folded : v.init;
-            if (t->ref() || !dataInit(ctx, d, 0, t, init, complete)) {
-                if (complete)
-                    fail(v.loc, "unsupported dynamic initialization of '" + v.name + "'",
-                         "E.init.dynamic");
-                continue;
+    for (auto& v : ctx.variables) {
+        if (v.storage != Storage::Global || v.external) continue;
+        if (v.image) {
+            auto& d = module.data.emplace_back(*v.image);
+            if (!complete && !v.constant && !v.folded && !v.type->ref()) d.readonly = false;
+        } else if (complete) {
+            auto& d = module.data.emplace_back(storage(v));
+            if (v.init) {
+                d.readonly = false;
             }
-            module.data.push_back(std::move(d));
+        } else if (v.type && !v.type->incomplete() && v.type->size() <= 1 << 20 &&
+                   !v.symbol.empty()) {
+            // Addresses of static objects may participate in constant expressions
+            // even when their values are not usable in constant expressions.
+            module.data.emplace_back(storage(v)).readonly = false;
         }
+    }
+}
+bool initialized(Ty t, string_view mask) {
+    if (t->array()) {
+        for (int i = 0; i < t->count; ++i)
+            if (!initialized(t->elem, mask.substr(i * t->elem->size()))) return false;
+    } else if (t->object()) {
+        for (auto field : t->record->fields) {
+            if (!initialized(field->type, mask.substr(field->offset))) return false;
+            if (t->record->isUnion) break;
+        }
+    } else if (mask.substr(0, t->ref() ? 8 : t->size()).contains('\0'))
+        return false;
+    return true;
+}
+ir::Module evaluationContext(Context& ctx) {
+    ir::Module m;
+    m.target = {Target::VM, Target::Virtual};
+    m.dialect = ctx.opt.dialect;
+    addGlobals(ctx, m, false);
+    for (auto& fn : ctx.functions)
+        if (fn.constant && fn.body) Lower(ctx, m, true).function(fn);
+    return m;
 }
 } // namespace
+void staticInitialize(Context& ctx, Variable& var, bool required) {
+    auto init = var.folded ? var.folded : var.init;
+    if (!init || var.external) return;
+    auto d = storage(var);
+    try {
+        if (!dataInit(ctx, d, 0, var.type, init)) {
+            auto m = evaluationContext(ctx);
+            Lower evaluator(ctx, m, true);
+            evaluator.out.name = ".Lcf.initialize";
+            evaluator.out.constant = true;
+            evaluator.out.params.push_back(ir::Ptr);
+            evaluator.b.loc = var.loc;
+            int dest = evaluator.b.emit(ir::Arg, ir::Ptr);
+            evaluator.init(dest, var.type, init);
+            evaluator.finishTemps();
+            evaluator.b.emit(ir::Ret);
+            m.verify();
+            ir::VM vm(m, true);
+            auto mask = vm.materialize(evaluator.out.name, d);
+            if (required && !initialized(var.type, mask))
+                fail(var.loc, "uninitialized subobject in constant initializer", "E.constexpr");
+        }
+        var.image = std::move(d);
+    } catch (const Error& ex) {
+        if (required)
+            fail(ex.loc ? ex.loc : var.loc,
+                 "constant initialization of '" + var.name + "' failed: " + ex.what(),
+                 "E.constexpr");
+    }
+}
 std::optional<Constant> tryConstant(Context& ctx, Expr e, bool required) {
     if (auto c = quick(e)) return c;
     if (!e || !e->type || (!e->type->scalar() && e->type->k != K::Void)) {
@@ -116,12 +175,7 @@ std::optional<Constant> tryConstant(Context& ctx, Expr e, bool required) {
         return {};
     }
     try {
-        ir::Module m;
-        m.target = {Target::VM, Target::Virtual};
-        m.dialect = ctx.opt.dialect;
-        addGlobals(ctx, m, false);
-        for (auto& fn : ctx.functions)
-            if (fn.constant && fn.body) Lower(ctx, m, true).function(fn);
+        auto m = evaluationContext(ctx);
         Lower evaluator(ctx, m, true);
         evaluator.out.name = ".Lcf.evaluate";
         evaluator.out.constant = true;
@@ -153,11 +207,45 @@ uint64_t constant(Context& ctx, Expr expr) {
         fail(expr->loc, "expected an integral constant expression", "E.constexpr");
     return c->bits;
 }
+namespace {
+bool needsDestruction(Ty t) {
+    if (t->array()) return needsDestruction(t->elem);
+    if (!t->object()) return false;
+    for (auto f : t->record->methods)
+        if (f->dtor) return true;
+    if (!t->record->isUnion)
+        for (auto v : t->record->fields)
+            if (needsDestruction(v->type)) return true;
+    return false;
+}
+} // namespace
 ir::Module lower(Context& ctx) {
     ir::Module module;
     module.target = ctx.opt.target;
     module.dialect = ctx.opt.dialect;
     addGlobals(ctx, module, true);
+    Vars begin, end;
+    for (auto& v : ctx.variables) {
+        if (v.storage != Storage::Global || v.external) continue;
+        if (needsDestruction(v.type)) {
+            v.finalizer = ".Lcf.destroy." + to_string(end.size());
+            end.push_back(&v);
+        }
+        if ((v.init && !v.image) || !v.finalizer.empty()) {
+            if (v.blockStatic)
+                module.data.push_back({v.symbol + ".guard", string(1, 0), 1, true});
+            else
+                begin.push_back(&v);
+        }
+    }
+    if (!begin.empty()) Lower(ctx, module).globals(begin);
+    if (!end.empty()) {
+        module.data.push_back({".Lcf.registered", string(8, 0), 8, true});
+        module.data.push_back({".Lcf.destructors", string(8 * end.size(), 0), 8, true});
+        for (auto v : end)
+            Lower(ctx, module).finalizer(*v);
+        Lower(ctx, module).finalizeAll();
+    }
     for (auto& f : ctx.functions)
         if (f.body && !f.immediate) Lower(ctx, module).function(f);
     module.verify();

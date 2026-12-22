@@ -52,6 +52,10 @@ struct Lower {
     void destroy(int p, Ty type);
     void cleanup(size_t keep);
     void declare(Variable* v);
+    void global(Variable& v);
+    void globals(const Vars& vars);
+    void finalizer(Variable& v);
+    void finalizeAll();
     void switchStatement(Expr e);
     void loop(Expr e);
     int allocate(Ty t);

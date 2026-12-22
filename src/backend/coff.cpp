@@ -19,13 +19,14 @@ uint16_t kind(Target t, Reloc r) {
 string coff(const Image& im) {
     Bytes out, names, symbols;
     out.u16(im.target.arch == Target::X64 ? 0x8664 : 0xaa64);
-    out.u16(3);
+    int count = im.sectionCount();
+    out.u16(count);
     out.u32(0);
     out.u32(0);
     out.u32(im.symbols.size());
     out.u16(0);
     out.u16(0);
-    out.pad(3 * 40);
+    out.pad(count * 40);
     names.u32(0);
     std::unordered_map<string, uint32_t> index;
     for (auto& s : im.symbols) {
@@ -42,7 +43,7 @@ string coff(const Image& im) {
         symbols.u8(s.local ? 3 : 2);
         symbols.u8(0);
     }
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < count; ++i) {
         auto& s = im.seg[i];
         out.align(16);
         uint32_t start = out.pos();
@@ -63,7 +64,8 @@ string coff(const Image& im) {
             }
         }
         Bytes hdr;
-        hdr.fixed(i == 0 ? ".text" : i == 1 ? ".rdata" : ".data", 8);
+        constexpr string_view sections[] = {".text", ".rdata", ".data", ".CRT$XCU", ".CRT$XPU"};
+        hdr.fixed(sections[i], 8);
         hdr.pad(8);
         hdr.u32(s.pos());
         hdr.u32(s.pos() ? start : 0);
@@ -72,6 +74,7 @@ string coff(const Image& im) {
         hdr.u16(overflow ? 0xffff : s.refs.size());
         hdr.u16(0);
         uint32_t flags = i == 0 ? 0x60500020 : i == 1 ? 0x40500040 : 0xc0500040;
+        if (i >= InitArray) flags = 0x40400040;
         hdr.u32(flags | (overflow ? 0x01000000 : 0));
         out.data.replace(20 + 40 * i, 40, hdr.data);
     }

@@ -22,8 +22,9 @@ uint32_t flags(Reloc r) {
 } // namespace
 string macho(const Image& im) {
     Bytes out, symbols, strings;
-    constexpr uint32_t segment = 72 + 3 * 80, commands = segment + 24 + 24 + 80;
-    constexpr uint32_t fileoff = 32 + commands;
+    int count = im.sectionCount();
+    uint32_t segment = 72 + count * 80, commands = segment + 24 + 24 + 80;
+    uint32_t fileoff = 32 + commands;
     out.u32(0xfeedfacf);
     out.u32(0x0100000c);
     out.u32(0);
@@ -33,8 +34,8 @@ string macho(const Image& im) {
     out.u32(0x2000);
     out.u32(0);
     out.pad(commands);
-    uint32_t start[3], reloc[3] = {};
-    for (int i = 0; i < 3; ++i) {
+    uint32_t start[Undefined], reloc[Undefined] = {};
+    for (int i = 0; i < count; ++i) {
         out.align(16);
         start[i] = out.pos();
         out.data += im.seg[i].data;
@@ -54,7 +55,7 @@ string macho(const Image& im) {
         symbols.u64(external ? 0 : start[s.section] - fileoff + s.offset);
         ++(s.local ? local : external ? undefined : defined);
     }
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < count; ++i) {
         auto refs = im.seg[i].refs;
         if (!refs.empty()) reloc[i] = out.pos();
         std::ranges::sort(refs, [](auto& a, auto& b) { return a.offset > b.offset; });
@@ -77,18 +78,20 @@ string macho(const Image& im) {
     c.u64(length);
     c.u32(7);
     c.u32(7);
-    c.u32(3);
+    c.u32(count);
     c.u32(0);
-    for (int i = 0; i < 3; ++i) {
-        c.fixed(i == 0 ? "__text" : i == 1 ? "__const" : "__data", 16);
-        c.fixed(i == 2 ? "__DATA" : "__TEXT", 16);
+    for (int i = 0; i < count; ++i) {
+        constexpr string_view sections[] = {"__text", "__const", "__data", "__mod_init_func",
+                                            "__mod_term_func"};
+        c.fixed(sections[i], 16);
+        c.fixed(i >= 2 ? "__DATA" : "__TEXT", 16);
         c.u64(start[i] - fileoff);
         c.u64(im.seg[i].pos());
         c.u32(start[i]);
-        c.u32(4);
+        c.u32(i >= InitArray ? 3 : 4);
         c.u32(reloc[i]);
         c.u32(im.seg[i].refs.size());
-        c.u32(i == 0 ? 0x80000400 : 0);
+        c.u32(i == Text ? 0x80000400 : i == InitArray ? 9 : i == FiniArray ? 10 : 0);
         c.pad(12);
     }
     c.u32(0x32);

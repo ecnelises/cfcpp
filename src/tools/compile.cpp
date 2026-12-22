@@ -11,6 +11,7 @@ int compile(const Options& opt) {
     if (opt.inputs.size() != 1 && opt.action != Link && opt.action != Check && opt.action != Vm)
         fail("expected one source for this output mode");
     vector<ir::Module> units;
+    string entryName = opt.entry;
     vector<string> objects;
     Json::Array checked;
     for (auto& path : opt.inputs) {
@@ -25,6 +26,7 @@ int compile(const Options& opt) {
             auto m = ir::loadImage(Json::parse(readFile(path)), entry);
             if (opt.targetSet && m.target != opt.target)
                 fail("input target does not match command line");
+            if (entryName.empty() && !entry.empty()) entryName = entry;
             units.push_back(std::move(m));
             continue;
         }
@@ -65,10 +67,15 @@ int compile(const Options& opt) {
                           {"sources", std::move(checked)}});
         return 0;
     }
+    if (units.size() > 1) {
+        auto merged = ir::merge(std::move(units));
+        units.clear();
+        units.push_back(std::move(merged));
+    }
     if (opt.action == Vm) {
         if (units.size() != 1) fail("execution needs one module");
         ir::VM vm(units.front());
-        auto result = vm.run(opt.entry.empty() ? "main" : opt.entry, opt.arguments);
+        auto result = vm.run(entryName.empty() ? "main" : entryName, opt.arguments);
         if (opt.json) {
             opt.sendJson(
                 {{"result", int64_t(result)}, {"stdout", vm.output}, {"steps", int64_t(vm.steps)}});
@@ -77,6 +84,10 @@ int compile(const Options& opt) {
         std::cout << vm.output;
         return result & 255;
     }
+    if (opt.action == Link && !units.empty() && opt.entry.empty() &&
+        (opt.sysroot.empty() || opt.freestanding || opt.nostdlib) &&
+        (units.front().target.os == Target::Darwin || units.front().target.os == Target::Windows))
+        ir::wrapMain(units.front());
     return emitNative(opt, units, objects);
 }
 } // namespace cf

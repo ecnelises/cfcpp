@@ -100,6 +100,9 @@ void Module::verify() const {
         std::set<int> offsets;
         for (auto& r : d.fixups) {
             symbol(r.symbol);
+            if (r.lo < 0 || r.hi < -1 || (r.hi < 0 && r.lo != 0) ||
+                (r.hi >= 0 && (r.lo > r.addend || r.addend > r.hi)))
+                reject("invalid relocation bounds in '" + d.name + "'");
             if (r.offset < 0 || size_t(r.offset) + 8 > d.bytes.size() ||
                 !offsets.insert(r.offset).second)
                 reject("invalid relocation in '" + d.name + "'");
@@ -113,6 +116,9 @@ void Module::verify() const {
     for (auto& f : functions) {
         define(f.name);
         decls[f.name] = &f;
+        if (f.startup && ((f.startup != 1 && f.startup != -1) || f.result != Void ||
+                          !f.params.empty() || f.variadic))
+            reject("invalid static lifetime routine");
         if (f.local && f.weak) reject("a local definition cannot be weak");
         if (f.code.empty() || f.code.size() > 4000000)
             reject("invalid function size in '" + f.name + "'");

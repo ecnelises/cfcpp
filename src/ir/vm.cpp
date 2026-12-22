@@ -135,6 +135,12 @@ VM::VM(const Module& m, bool constexprMode)
             auto& r = memory.at(address(d.name));
             auto p = pointer(address(fix.symbol));
             r.bytes.replace(fix.offset, 8, pack(p.bits + fix.addend, 8));
+            if (fix.hi >= 0) {
+                if (uint64_t(fix.hi) > p.origin.hi - p.bits)
+                    error("invalid subobject in constant pointer relocation");
+                p.origin.lo = p.bits + fix.lo;
+                p.origin.hi = p.bits + fix.hi;
+            }
             r.pointers[fix.offset] = p.origin;
         }
 }
@@ -142,11 +148,57 @@ uint64_t VM::run(const string& name, const vector<uint64_t>& args) {
     vector<Value> params;
     for (auto v : args)
         params.emplace_back(v);
+    if (!strict)
+        for (auto& f : mod.functions)
+            if (f.startup == 1) invoke(f.name, {}, 0);
     auto result = invoke(name, params, 0);
+    if (!strict)
+        for (auto it = mod.functions.rbegin(); it != mod.functions.rend(); ++it)
+            if (it->startup == -1) invoke(it->name, {}, 0);
     if (strict)
         for (auto& [p, r] : memory)
             if (r.storage >= Heap) error("allocation was not released in constant evaluation");
     return result.bits;
+}
+// The synthesized initializer constructs the result in a caller-owned
+// region. Pointers must survive this evaluation. Export symbol + offset
+// relocations, never the addresses chosen by the interpreter.
+string VM::materialize(const string& initializer, Data& dest) {
+    if (!strict) error("constant evaluator required");
+    auto out = alloc(dest.bytes.size(), Automatic);
+    out.type = Ptr;
+    invoke(initializer, {out}, 0);
+    for (auto& [p, r] : memory)
+        if (r.storage >= Heap) error("allocation was not released in constant evaluation");
+    auto& r = memory.at(out.bits);
+    dest.bytes = r.bytes;
+    dest.fixups.clear();
+    for (auto& [off, provenance] : r.pointers) {
+        uint64_t bits = 0;
+        for (int i = 7; i >= 0; --i)
+            bits = (bits << 8) | uint8_t(r.bytes[off + i]);
+        auto owner = provenance.owner;
+        string name;
+        if (owner == out.bits)
+            name = dest.name;
+        else
+            for (auto& [symbol, addr] : addresses)
+                if (addr == owner) {
+                    name = symbol;
+                    break;
+                }
+        if (name.empty() || bits < provenance.lo || bits > provenance.hi)
+            error("constant initializer refers to expired or transient storage");
+        auto bounds = pointer(owner).origin;
+        Fixup fix{int(off), name, int64_t(bits - owner)};
+        if (provenance.lo != bounds.lo || provenance.hi != bounds.hi) {
+            fix.lo = provenance.lo - owner;
+            fix.hi = provenance.hi - owner;
+        }
+        dest.fixups.push_back(std::move(fix));
+        dest.bytes.replace(off, 8, 8, '\0');
+    }
+    return r.initialized;
 }
 VM::Value VM::builtin(const string& name, const vector<Value>& args) {
     if (!strict) {
@@ -289,6 +341,7 @@ VM::Value VM::invoke(const string& name, const vector<Value>& args, int depth) {
                 if (x.imm == 2)
                     ub("missing-return", "flowed off the end of a value-returning function");
                 if (x.imm == 3) ub("precondition", "standard library precondition violated");
+                if (x.imm == 4) ub("recursive-init", "recursive initialization of a local static");
                 ub("guard", "failed a semantic check");
             }
             continue;

@@ -150,6 +150,7 @@ Expr Parser::declaration(bool global, bool field) {
         string name = global && !member ? qualify(d.name) : d.name;
         auto v = ctx.variable(name, d.type, d.loc, storage);
         v->constant = spec.constant;
+        v->blockStatic = spec.isStatic && !global;
         v->mutableField = spec.mutableField;
         v->isStatic = spec.isStatic || (spec.constant && global && !spec.inlineDecl) ||
                       (!field && global && d.type->isConst && !spec.external && !spec.inlineDecl);
@@ -224,7 +225,24 @@ Expr Parser::declaration(bool global, bool field) {
             auto c = tryConstant(ctx, v->init, spec.constant || spec.init);
             if (c && c->address.empty()) v->folded = ctx.literal(d.loc, type->plain, c->bits);
         }
-        if (storage == Storage::Local) {
+        if (spec.init && storage != Storage::Global)
+            diagnostic(d.loc, "constinit requires static or thread storage duration",
+                       "E.init.constinit");
+        if (storage == Storage::Global && type->ref() && v->init &&
+            (v->init->kind == N::Construct || v->init->kind == N::Init)) {
+            // Materialized temporaries bound to static references have static duration.
+            auto name = ".Lcf.temporary." + to_string(ctx.unique++);
+            auto tmp = ctx.variable(name, v->init->type, d.loc, Storage::Global);
+            tmp->symbol = name;
+            tmp->isStatic = true;
+            tmp->constant = spec.constant;
+            tmp->init = v->init;
+            staticInitialize(ctx, *tmp, spec.constant || spec.init);
+            v->init = ctx.use(tmp, d.loc);
+        }
+        if (storage == Storage::Global || (spec.constant && (type->aggregate() || type->ref())))
+            staticInitialize(ctx, *v, spec.constant || spec.init);
+        if (storage == Storage::Local || v->blockStatic) {
             auto node = ctx.make(N::Decl, d.loc, nullptr, v->init ? Args{v->init} : Args{});
             node->var = v;
             declarations.push_back(node);

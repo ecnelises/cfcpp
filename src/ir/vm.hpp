@@ -57,6 +57,7 @@ class VM {
     string output, input, errors;
     size_t inputPosition = 0;
     uint64_t run(const string& name, const vector<uint64_t>& args = {});
+    string materialize(const string& initializer, Data& dest);
     uint64_t address(const string& sym) const;
     string read(uint64_t p, size_t n);
     void write(uint64_t p, string_view bytes);

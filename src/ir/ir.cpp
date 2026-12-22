@@ -90,9 +90,14 @@ Json Module::json() const {
         put(obj, "readonly", d.readonly);
         if (!d.fixups.empty()) {
             Json::Array refs;
-            for (auto& r : d.fixups)
-                refs.emplace_back(
-                    Json{{"offset", r.offset}, {"symbol", r.symbol}, {"addend", r.addend}});
+            for (auto& r : d.fixups) {
+                Json ref{{"offset", r.offset}, {"symbol", r.symbol}, {"addend", r.addend}};
+                if (r.hi >= 0) {
+                    ref["lo"] = r.lo;
+                    ref["hi"] = r.hi;
+                }
+                refs.push_back(std::move(ref));
+            }
             obj["fixups"] = std::move(refs);
         }
         objects.push_back(std::move(obj));
@@ -126,6 +131,7 @@ Json Module::json() const {
         put(fn, "weak", f.weak);
         put(fn, "variadic", f.variadic);
         put(fn, "constexpr", f.constant);
+        if (f.startup) fn["startup"] = f.startup;
         fns.push_back(std::move(fn));
     }
     return {{"format", "cfcpp.ir/1"},
@@ -150,7 +156,9 @@ Module Module::parse(const Json& j) {
             if (!v.get("fixups").null())
                 for (auto& r : v.at("fixups").array()) {
                     d.fixups.push_back({r.at("offset").integer(), r.at("symbol").str(),
-                                        r.get("addend").null() ? 0 : r.at("addend").number()});
+                                        r.get("addend").null() ? 0 : r.at("addend").number(),
+                                        r.get("lo").null() ? 0 : r.at("lo").number(),
+                                        r.get("hi").null() ? -1 : r.at("hi").number()});
                 }
         }
     for (auto& v : j.at("functions").array()) {
@@ -161,6 +169,7 @@ Module Module::parse(const Json& j) {
         f.weak = flag(v, "weak");
         f.variadic = flag(v, "variadic");
         f.constant = flag(v, "constexpr");
+        if (!v.get("startup").null()) f.startup = v.at("startup").integer();
         for (auto& p : v.at("params").array())
             f.params.push_back(parseType(p.str()));
         for (auto& entry : v.at("code").array()) {

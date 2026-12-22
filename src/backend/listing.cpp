@@ -18,15 +18,23 @@ string Image::assembly() const {
             return quote(s);
         return s;
     };
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < sectionCount(); ++i) {
         auto& s = seg[i];
         if (s.data.empty()) continue;
-        text += i == 0   ? ".text\n"
-                : i == 2 ? ".data\n"
-                : darwin ? ".section __TEXT,__const\n"
-                : win    ? ".section .rdata,\"dr\"\n"
-                         : ".section .rodata\n";
-        text += ".p2align 4\n";
+        if (i >= InitArray) {
+            text += darwin ? (i == InitArray ? ".section __DATA,__mod_init_func,mod_init_funcs\n"
+                                             : ".section __DATA,__mod_term_func,mod_term_funcs\n")
+                    : win  ? (i == InitArray ? ".section .CRT$XCU,\"dr\"\n"
+                                             : ".section .CRT$XPU,\"dr\"\n")
+                           : (i == InitArray ? ".section .init_array,\"aw\",%init_array\n"
+                                             : ".section .fini_array,\"aw\",%fini_array\n");
+        } else
+            text += i == 0   ? ".text\n"
+                    : i == 2 ? ".data\n"
+                    : darwin ? ".section __TEXT,__const\n"
+                    : win    ? ".section .rdata,\"dr\"\n"
+                             : ".section .rodata\n";
+        text += i >= InitArray ? ".p2align 3\n" : ".p2align 4\n";
         std::map<uint32_t, string> labels;
         std::map<uint32_t, const Reference*> refs;
         for (auto& def : symbols)

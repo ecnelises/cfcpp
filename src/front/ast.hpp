@@ -170,7 +170,10 @@ struct Variable {
     int offset = 0;
     Expr init = nullptr;
     Expr folded = nullptr;
+    std::optional<ir::Data> image;
     bool constant = false, isStatic = false, external = false, mutableField = false;
+    bool blockStatic = false;
+    string finalizer;
     Json json() const;
 };
 struct Function {
@@ -255,6 +258,7 @@ struct Constant {
     string address;
     int64_t offset = 0;
 };
+void staticInitialize(Context& ctx, Variable& var, bool required);
 std::optional<Constant> tryConstant(Context& ctx, Expr expr, bool required = false);
 uint64_t constant(Context& ctx, Expr expr);
 ir::Module lower(Context& ctx);

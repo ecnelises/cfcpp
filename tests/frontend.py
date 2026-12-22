@@ -17,6 +17,8 @@ def suite(tool):
                 "examples/sum.cpp": (45, ""), "examples/geometry.cpp": (42, "hello cfcpp\n"),
                 "tests/programs/functions.cpp": (17, ""), "tests/programs/lifetime.cpp": (4, ""),
                 "tests/programs/value.cpp": (37, ""),
+                "tests/programs/global.cpp": (42, "1234!dca"),
+                "tests/programs/static.cpp": (42, ""),
                 "tests/programs/temporaries.cpp": (0, ""),
                 "tests/programs/vec.cpp": (42, ""),
                 "tests/programs/sort.cpp": (26, ""),
@@ -68,6 +70,65 @@ def suite(tool):
                             from emulate import execute
                             self.assertEqual(execute(exe, target), 37)
 
+        def test_cross_startup(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                for target in TARGETS:
+                    with self.subTest(target=target):
+                        linker = ("ld" if target == "x86_64-linux" else "ld.lld" if target.endswith("linux")
+                                  else "ld64.lld" if target.endswith("darwin") else "lld-link")
+                        if not shutil.which(linker):
+                            continue
+                        exe = Path(tmp) / "startup"
+                        tool("", "-ffreestanding", "-O2", "--target=" + target,
+                             ROOT / "tests/programs/startup.cpp", "-o", exe)
+                        if target.endswith("linux"):
+                            emu = "qemu-" + target.split("-")[0]
+                            if target != "x86_64-linux" and not shutil.which(emu):
+                                continue
+                            cmd = [exe] if target == "x86_64-linux" else [emu, exe]
+                            self.assertEqual(subprocess.run(cmd, timeout=3).returncode, 42)
+                        elif __import__("importlib.util").util.find_spec("unicorn"):
+                            from emulate import execute
+                            self.assertEqual(execute(exe, target), 42)
+
+        def test_static_initialization_traps(self):
+            src = "int f(){ static int n=f(); return n; } int main(){return f();}"
+            diag = json.loads(tool("", "--run", "--json", "-", input=src, ok=False))
+            self.assertEqual(diag["code"], "E.vm.ub.recursive-init")
+            src = ("struct Pair {int x;int y;}; constexpr Pair p{1,2};"
+                   "constexpr const int* first=&p.x; int main(){return first[1];}")
+            diag = json.loads(tool("", "--run", "--json", "-", input=src, ok=False))
+            self.assertEqual(diag["code"], "E.vm.ub.bounds")
+
+        def test_multiple_units(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                first = root / "first.cpp"
+                last = root / "last.cpp"
+                exe = root / "app"
+                common = '#include <string_view>\ninline int add(int n){return n+1;}\n'
+                first.write_text(common + 'static int x = 4; constexpr std::string_view v="first";'
+                                 'int f(){return add(x)+v.size();}')
+                last.write_text(common + 'static int x = 25; constexpr std::string_view v="second";'
+                                'int f();int main(){return f()+add(x)+v.size();}')
+                result = json.loads(tool("", "--run", "--json", first, last))
+                self.assertEqual(result["result"], 42)
+                for target in ("vm", "x86_64-linux"):
+                    tool("", "-O2", "--target=" + target, first, last, "-o", exe)
+                    if target == "vm":
+                        self.assertEqual(json.loads(tool("vm", exe))["result"], 42)
+                    else:
+                        self.assertEqual(subprocess.run([exe], timeout=3).returncode, 42)
+                objects = []
+                for f in [first, last]:
+                    out = f.with_suffix(".o")
+                    tool("", "-c", f, "-o", out)
+                    objects.append(out)
+                tool("", *objects, "-o", exe)
+                self.assertEqual(subprocess.run([exe], timeout=3).returncode, 42)
+                err = json.loads(tool("", "--run", "--json", first, first, last, ok=False))
+                self.assertEqual(err["code"], "E.link.odr")
+
         def test_semantics(self):
             samples = [
                 ("int main(){ int x=4; int y=0; return x ? 42 : 1/y; }", 42),
@@ -88,6 +149,9 @@ def suite(tool):
 
         def test_ill_formed(self):
             bad = [
+                "struct B{int* x;}; constexpr B f(){int n=1;return {&n};} constexpr B b=f();",
+                "struct B{int n;constexpr B(){}};constexpr B b{};",
+                "int f(); constinit int bad = f();", "int main(){constinit int n=0;}",
                 "static_assert(2+2==5);", "int main(){return missing;}",
                 "int main(){const int x=1;x=2;}", "int main(){int x{4.3};}",
                 "constexpr int n = 1/0;", "int main(){int x; int x;}",
