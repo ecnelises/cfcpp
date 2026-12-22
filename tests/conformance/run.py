@@ -63,7 +63,7 @@ def report_row(job, verdict, lookup):
     return {"configuration": f"{role}.c++{case.year}.{job.target}{suffix}", "role": role,
             "id": case.id, "source": "cases/" + case.id + ".cpp",
             "source_sha256": case.sha256, "draft": draft, "standard": f"c++{case.year}",
-            "mode": case.mode, "purpose": case.purpose, "clauses": refs,
+            "mode": case.mode, "purpose": case.purpose, "clauses": refs, "hosted": case.hosted,
             "target": job.target, "optimization": job.level,
             "expect": {"code": case.code, "line": case.line, "column": case.column} if case.code
             else {"result": case.result, "stdout": case.stdout, "stderr": case.stderr}
@@ -81,13 +81,27 @@ def probe_reference(exe):
     return available
 
 
-def schedule(cases, host, targets, levels, oracle):
+def runtime_roots(options, targets, host):
+    result = {}
+    for value in options:
+        target, sep, raw = value.partition("=")
+        require(sep and raw and target in targets and target.endswith("-linux") and target != host,
+                f"expected a selected cross Linux target and sysroot: {value}")
+        require(target not in result, "duplicate sysroot for " + target)
+        path = Path(raw).resolve()
+        require(path.is_dir(), "sysroot directory unavailable: " + raw)
+        result[target] = path
+    return result
+
+
+def schedule(cases, host, targets, levels, oracle, roots=None):
     for case in cases:
         for target in targets:
             if case.mode in VM_MODES and target != "vm":
                 continue
             for level in levels if case.mode in (VM_MODES | {"run"}) else (None,):
-                yield Invocation(case, target, level)
+                root = (roots or {}).get(target) if case.hosted else None
+                yield Invocation(case, target, level, sysroot=root)
         if oracle and case.mode not in VM_MODES:
             yield Invocation(case, host, 0 if case.mode == "run" else None, oracle)
 
@@ -101,6 +115,8 @@ def main():
     parser.add_argument("--filter", default="", help="regular expression on case identifiers")
     parser.add_argument("-j", "--jobs", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=20)
+    parser.add_argument("--sysroot", action="append", default=[], metavar="TARGET=DIR",
+                        help="use this libc sysroot and QEMU prefix for a hosted Linux cross target")
     parser.add_argument("--reference", help="GCC/Clang differential check on defined behavior")
     parser.add_argument("--json", type=Path)
     parser.add_argument("--junit", type=Path)
@@ -141,7 +157,8 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         require(oracle, "reference compiler is unavailable")
         oracle = str(Path(oracle).absolute())
         reference_modes = probe_reference(oracle)
-    plan = list(schedule(cases, host, targets, levels, oracle))
+    roots = runtime_roots(args.sysroot, targets, host)
+    plan = list(schedule(cases, host, targets, levels, oracle, roots))
     require(plan, "no applicable tests for the selected targets")
     run = partial(run_one, binary=binary, host=host, timeout=args.timeout)
 
@@ -175,6 +192,7 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
                                  "unreferenced_count": len(lookup[y].keys() - labels)}
     data = {"format": "cfcpp.tests/1", "compiler": version,
             "binary_sha256": hashes["tools"]["cfcpp"], "snapshot_sha256": hashes,
+            "cross_sysroots": {target: str(root) for target, root in roots.items()},
             "clause_index_sha256": hashes["clause_index"],
             "case_files": len({r["id"] for r in results}), "counts": counts(results),
             "by": by, "references": references, "results": results}

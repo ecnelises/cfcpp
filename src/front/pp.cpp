@@ -21,7 +21,15 @@ Preprocessor::Preprocessor(const Options& opts) : opt(opts), search(opt.include)
         search.push_back(opt.resources / "c++/include");
         search.push_back(opt.resources / "runtime/include");
     }
-    if (!opt.sysroot.empty() && !opt.nostdinc) search.push_back(opt.sysroot / "usr/include");
+    if (!opt.sysroot.empty() && !opt.nostdinc) {
+        if (opt.target.os == Target::Linux) {
+            auto triple = opt.target.name() + "-gnu";
+            search.push_back(opt.sysroot / "usr/include" / triple);
+            search.push_back(opt.sysroot / "usr" / triple / "include");
+        }
+        search.push_back(opt.sysroot / "usr/include");
+        search.push_back(opt.sysroot / "include");
+    }
     auto stamp = std::time(nullptr);
     if (auto env = std::getenv("SOURCE_DATE_EPOCH")) {
         string_view text = env;

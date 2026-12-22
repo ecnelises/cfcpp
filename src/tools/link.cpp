@@ -80,6 +80,7 @@ int emitNative(const Options& opt, const vector<ir::Module>& modules,
             auto root = opt.sysroot.empty() ? fs::path("/") : fs::absolute(opt.sysroot);
             vector<fs::path> dirs = {root / "usr/lib" / triple(t),
                                      root / "lib" / triple(t),
+                                     root / "usr" / triple(t) / "lib",
                                      root / "usr/lib64",
                                      root / "lib64",
                                      root / "usr/lib",
@@ -98,6 +99,28 @@ int emitNative(const Options& opt, const vector<ir::Module>& modules,
             for (auto& dir : dirs)
                 if (fs::is_directory(dir)) args.push_back("-L" + dir.string());
             tail = {"-lc", crt("crtn.o")};
+            // A relocated Debian cross prefix can be used as its own sysroot.
+            // Its glibc script still names /usr/<triple>/lib. Reproduce that
+            // group inside this root without rewriting the user's files.
+            if (!opt.sysroot.empty()) {
+                auto lib = root / "lib";
+                auto script = lib / "libc.so";
+                auto dynamic = lib / fs::path(loader).filename();
+                if (fs::is_regular_file(script) && fs::file_size(script) < 8192 &&
+                    fs::is_regular_file(lib / "libc.so.6") && fs::is_regular_file(dynamic) &&
+                    fs::is_regular_file(lib / "libc_nonshared.a") &&
+                    readFile(script).contains("/usr/" + triple(t) + "/lib/libc.so.6")) {
+                    tail = {"--start-group",
+                            (lib / "libc.so.6").string(),
+                            (lib / "libc_nonshared.a").string(),
+                            "--push-state",
+                            "--as-needed",
+                            dynamic.string(),
+                            "--pop-state",
+                            "--end-group",
+                            crt("crtn.o")};
+                }
+            }
         } else if (!opt.nostdlib && opt.entry.empty()) {
             args.push_back(tmp.put("crt0.o", backend::startup(t).object()));
         }

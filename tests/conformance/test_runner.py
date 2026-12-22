@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from runner.execute import Verdict, compare, diagnostic, outcome
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
-from run import counts, junit, schedule
+from run import counts, junit, schedule, runtime_roots
 
 
 class TestHarness(unittest.TestCase):
@@ -57,6 +57,27 @@ class TestHarness(unittest.TestCase):
             second.mkdir()
             with self.assertRaises(ValueError):
                 snapshot(source, [case], second, base)
+
+    def test_cross_libc_selection(self):
+        cross, host = "riscv64-linux", "x86_64-linux"
+        targets = [host, cross, "vm", "aarch64-windows"]
+        with TemporaryDirectory() as work:
+            option = cross + "=" + work
+            roots = runtime_roots([option], targets, host)
+            case = replace(self.case, mode="run", hosted=True)
+            jobs = list(schedule([case, replace(case, hosted=False)], host, targets,
+                                 [0, 2], "/ref", roots))
+            with_root = [job for job in jobs if job.sysroot]
+            self.assertEqual(len(with_root), 2)
+            for job in with_root:
+                self.assertEqual(job.case, case)
+                self.assertEqual(job.target, cross)
+                self.assertEqual(job.sysroot, Path(work).resolve())
+                self.assertFalse(job.reference)
+            for invalid in ([option, option], ["vm=" + work], [host + "=" + work],
+                            [cross + "="], ["aarch64-windows=" + work]):
+                with self.assertRaises(ValueError):
+                    runtime_roots(invalid, targets, host)
 
     def test_negative_oracle(self):
         serialize = lambda: json.dumps(self.record).encode()

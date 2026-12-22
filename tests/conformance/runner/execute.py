@@ -16,6 +16,7 @@ class Invocation:
     target: str
     level: int | None
     reference: str = ""
+    sysroot: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -91,13 +92,18 @@ def compare(case, status, out, err, phase="execute"):
     return Verdict("PASS", phase)
 
 
-def native_command(host, target, program):
+def native_command(host, target, program, sysroot=None):
     if target == host:
         return [program], ""
     if target.endswith("-linux"):
         emulator = "qemu-" + target.split("-")[0]
         if not shutil.which(emulator):
             return [], "missing " + emulator
+        if sysroot:
+            prefix = sysroot / "usr" / (target + "-gnu")
+            if not (prefix / "lib/crt1.o").is_file():
+                prefix = sysroot
+            return [emulator, "-L", prefix, program], ""
         return [emulator, program], ""
     if not importlib.util.find_spec("unicorn"):
         return [], "Unicorn CPU emulator is unavailable"
@@ -106,7 +112,7 @@ def native_command(host, target, program):
 
 
 def native(job, exe, host, tmp, timeout):
-    cmd, why = native_command(host, job.target, exe)
+    cmd, why = native_command(host, job.target, exe, job.sysroot)
     if why:
         return Verdict("SKIP", "execute", why)
     proc = invoke(cmd, tmp, timeout)
@@ -156,6 +162,8 @@ def run_one(job, binary, host, timeout):
                 return invoke([binary / f"cfcpp-{name}", "--json", *args], tmp, timeout, input)
 
             args = [f"--target={target}", f"-std=c++{case.year}", case.path]
+            if job.sysroot:
+                args.insert(0, f"--sysroot={job.sysroot}")
             if case.mode == "diagnose":
                 phase = "check"
                 return diagnostic(tool("check", *args), phase, case, True)
@@ -184,7 +192,7 @@ def run_one(job, binary, host, timeout):
             if target != "vm":
                 if case.mode in VM_MODES:
                     return error(phase, "refusing native execution of checked-only case")
-                if case.hosted and target != host:
+                if case.hosted and target != host and not job.sysroot:
                     return Verdict("SKIP", phase, "hosted cross runtime unavailable")
                 if target != host:
                     ld = ("ld64.lld" if target.endswith("-darwin") else "lld-link"
@@ -193,6 +201,8 @@ def run_one(job, binary, host, timeout):
                         return Verdict("SKIP", phase, f"missing linker {ld}")
             exe = tmp / ("test.cfvm" if target == "vm" else "test")
             flags = [] if case.hosted or target == "vm" else ["-ffreestanding"]
+            if job.sysroot:
+                flags.append(f"--sysroot={job.sysroot}")
             binary_output = tool("codegen", "--link", *flags, "-o", exe, "-", input=optimized.stdout)
             if binary_output.returncode:
                 text = excerpt(binary_output.stderr)
