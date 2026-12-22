@@ -11,7 +11,8 @@ bool substitution_failure(const Error &e) {
          e.code == "E.template.disabled" || e.code.starts_with("E.type.") ||
          e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
          e.code == "E.init.aggregate" || e.code == "E.init.narrowing" ||
-         e.code == "E.ctor.deleted" || e.code.starts_with("E.dtor.") ||
+         e.code == "E.ctor.deleted" || e.code == "E.copy.deleted" ||
+         e.code == "E.assign.deleted" || e.code.starts_with("E.dtor.") ||
          e.code.starts_with("E.member.") || e.code == "E.compare.operands" ||
          e.code == "E.compare.equality";
 }

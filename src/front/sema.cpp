@@ -211,8 +211,11 @@ bool Parser::better_pointer_conversion(Expr arg, Ty first, Ty second) const {
 
 int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (!e->type) {
-    if (e->kind == N::MemberAddress)
+    if (e->kind == N::MemberAddress && !(to->ref() ? to->elem : to)->ptr())
       return select_member(e, to) ? 0 : 99;
+    if (e->kind == N::Function || e->kind == N::Address ||
+        e->kind == N::MemberAddress)
+      return select_address(e, to) ? 0 : 99;
     if (e->kind != N::Init)
       return 99;
     auto target = to->ref() ? to->elem : to;
@@ -326,6 +329,21 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
                  "E.init.explicit");
     return init;
   }
+  if (!e->type &&
+      (e->kind == N::Function || e->kind == N::Address ||
+       (e->kind == N::MemberAddress && (to->ref() ? to->elem : to)->ptr()))) {
+    auto f = select_address(e, to);
+    if (!f)
+      diagnostic(e->loc, "target type does not select a unique function",
+                 "E.overload.address");
+    if (f->is_deleted)
+      diagnostic(e->loc, "use of deleted function '" + f->name + "'",
+                 "E.overload.deleted");
+    auto selected = ctx.make(N::Function, e->loc, f->type(ty), {}, f->name);
+    selected->fn = f;
+    selected->lvalue = true;
+    e = e->kind != N::Function ? address(selected, e->loc) : selected;
+  }
   if (!e->type && e->kind == N::MemberAddress) {
     auto selected = select_member(e, to);
     if (!selected)
@@ -411,6 +429,8 @@ void Parser::modifiable(Expr value, Loc loc) {
     diagnostic(loc, "expression is not a modifiable lvalue", "E.type.modify");
 }
 Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
+  if (!e->type && op == "&" && e->kind == N::Function)
+    return ctx.make(N::Address, loc, nullptr, {e}, op);
   if (!e->type)
     diagnostic(loc, "unresolved unary operand");
   if (e->type->object()) {

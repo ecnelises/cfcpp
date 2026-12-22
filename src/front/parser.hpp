@@ -130,6 +130,7 @@ class Parser {
   bool starts_member_pointer(size_t offset = 0) const;
   Ty pointer_ops(Ty type);
   Expr member_address(Loc loc);
+  Function *select_address(Expr expression, Ty target = nullptr);
   Expr select_member(Expr expression, Ty target);
   Expr bind_member(Expr object, Expr pointer, bool arrow, Loc loc);
   Expr convert_member(Expr value, Ty to, bool explicit_cast);

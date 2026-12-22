@@ -94,7 +94,15 @@ Expr Parser::named(string name, Loc loc) {
       explicit_template_args[e] = template_args();
     if (imports && imports->size() > 1)
       additional_sets[e].assign(imports->begin() + 1, imports->end());
-    else if (set.size() == 1) {
+    else if (generic && !is("(") && explicit_template_args.contains(e)) {
+      // With a complete explicit argument list even an undeduced target
+      // can denote a single specialization (e.g. auto p = &f<int>).
+      if (auto chosen = select_address(e)) {
+        e->fn = chosen;
+        e->type = chosen->type(ty);
+        e->lvalue = true;
+      }
+    } else if (set.size() == 1 && (!generic || is("("))) {
       e->fn = set.front();
       e->type = e->fn->type(ty);
       e->lvalue = true;

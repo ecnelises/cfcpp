@@ -47,6 +47,66 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   return result;
 }
 
+// [over.over] Match the target function type, allowing the function
+// pointer conversion that discards noexcept. There are no conversions
+// of individual arguments as there would be for a call expression.
+Function *Parser::select_address(Expr e, Ty target) {
+  bool address_of = e->kind == N::Address;
+  if (address_of)
+    e = e->arg();
+  if (e->kind != N::Function && e->kind != N::MemberAddress)
+    return nullptr;
+  address_of |= e->kind == N::MemberAddress;
+  Args args;
+  if (target) {
+    if (target->ref())
+      target = target->elem;
+    if (target->ptr())
+      target = target->elem;
+    else if (address_of)
+      return nullptr;
+    if (target->k != K::Fn)
+      return nullptr;
+    for (auto t : target->params) {
+      auto arg = ctx.make(N::Empty, e->loc, t->ref() ? t->elem : t);
+      arg->lvalue = t->k == K::Ref;
+      arg->xvalue = t->k == K::RRef;
+      args.push_back(arg);
+    }
+  }
+  auto list = explicit_template_args.contains(e) ? &explicit_template_args.at(e)
+                                                 : nullptr;
+  auto set = block_calls.contains(e) ? block_calls.at(e)
+                                     : functions(e->text, args, e->loc, list);
+  if (auto extra = additional_sets.find(e); extra != additional_sets.end())
+    for (auto &path : extra->second) {
+      auto more = functions(path, args, e->loc, list);
+      set.insert(set.end(), more.begin(), more.end());
+    }
+  Function *chosen = nullptr;
+  int best = -1;
+  bool tied = false;
+  for (auto f : set) {
+    if (f->method() || f == chosen)
+      continue;
+    if (f->result->placeholder())
+      require_body(f, e->loc);
+    auto actual = f->type(ty);
+    if (target && actual != target &&
+        (!f->no_throw ||
+         ty.signature(actual, false, false, K::Void, false) != target))
+      continue;
+    int rank = f->function_template ? 0 : 1;
+    if (rank > best) {
+      chosen = f;
+      best = rank;
+      tied = false;
+    } else if (rank == best)
+      tied = true;
+  }
+  return tied ? nullptr : chosen;
+}
+
 namespace {
 // [basic.lookup.argdep] Only the innermost non-inline namespace and its
 // inline namespace set participate. In particular using-directives at the
