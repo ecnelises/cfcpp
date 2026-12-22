@@ -87,7 +87,9 @@ public:
   constexpr optional(__cf::OptionalMap tag, F &&f, U &&arg)
       : __storage(tag, static_cast<F &&>(f), static_cast<U &&>(arg)),
         __engaged(true) {}
-  constexpr optional() noexcept = default;
+  // Disengaged storage can be a union with no default member initializer.
+  // Const optional objects still permit default-initialization.
+  constexpr optional() noexcept {}
   constexpr optional(nullopt_t) noexcept {}
   constexpr optional(const optional &)
     requires(is_trivially_copy_constructible_v<T>)

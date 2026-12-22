@@ -410,10 +410,10 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     } else if (!member && !v->external) {
       if (type->ref())
         diagnostic(d.loc, "reference must have an initializer");
-      if (type->aggregate())
-        v->init = default_initialize(type, d.loc);
-      else if (spec.constant || type->is_const)
-        diagnostic(d.loc, "const object requires an initializer");
+      if (spec.constant && !type->aggregate())
+        diagnostic(d.loc, "constexpr object requires an initializer",
+                   "E.init.const");
+      v->init = default_initialize(type, d.loc);
     }
     if (member) {
       if (owner->field(name))

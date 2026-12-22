@@ -1,4 +1,7 @@
 #pragma once
+#if __cplusplus >= 202302L
+#include <__cf/version_concepts>
+#endif
 #include <type_traits>
 
 namespace std {

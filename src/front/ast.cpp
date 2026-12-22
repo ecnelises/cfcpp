@@ -297,6 +297,7 @@ Json Record::json() const {
           {"aggregate", aggregate()},
           {"abstract", abstract},
           {"default_constructor", default_ctor.json()},
+          {"const_default_constructible", const_default},
           {"destructor", destructor.json()},
           {"fields", members}};
 }

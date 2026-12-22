@@ -279,6 +279,7 @@ struct SpecialMember {
 };
 SpecialMember destruction_of(Ty type);
 SpecialMember default_construction_of(Ty type);
+bool const_default_constructible(Ty type, int year);
 
 struct Record {
   string name;
@@ -289,6 +290,7 @@ struct Record {
   bool lambda = false, captureless = false;
   bool is_final = false, abstract = false, virtual_destructor = false;
   SpecialMember default_ctor, destructor;
+  bool const_default = false;
   Record *enclosing = nullptr;
   Function *enclosing_function = nullptr;
   std::unordered_set<const Record *> friend_classes;
@@ -323,7 +325,9 @@ struct Transfer {
   bool no_throw = true;
   bool move = false;
   bool const_source = false;
+  bool bind_copy = false;
 };
+Transfer implicit_transfer(Ty type, bool rvalue, bool const_source);
 bool transfer_member(const Function &f);
 Transfer transfer_for(Ty type, bool assignment, bool rvalue, bool const_source);
 struct Scope {

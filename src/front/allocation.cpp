@@ -87,17 +87,15 @@ Expr Parser::allocation(Loc loc, bool construct_at) {
     if (!known || known->bits != elements.size()) {
       if (braces || parens)
         children[1] = initialize(type, ctx.make(N::Init, loc), braces);
-      else if (type->aggregate())
+      else
         children[1] = default_initialize(type, loc);
     }
     for (auto element : elements)
       children.push_back(initialize(type, element, braces));
   } else if (is("{") || is("("))
     children[1] = initializer(type, true);
-  else if (type->aggregate())
+  else
     children[1] = default_initialize(type, loc);
-  else if (type->is_const)
-    diagnostic(loc, "uninitialized const object", "E.new.const");
   if (!placement && !nothrow && ctx.names.contains("std::bad_alloc"))
     ctx.exceptions = true;
   auto node = ctx.make(N::New, loc, ty.ptr(type), std::move(children),

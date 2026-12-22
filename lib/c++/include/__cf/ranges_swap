@@ -1,0 +1,73 @@
+// Included by <concepts> within namespace std. Keep the deleted overload
+// local to the ADL probe, away from the public customization point object.
+namespace __cf_swap {
+template <class T> void swap(T &, T &) = delete;
+template <class T>
+concept ClassOrEnum =
+    is_class_v<remove_cvref_t<T>> || is_union_v<remove_cvref_t<T>> ||
+    is_enum_v<remove_cvref_t<T>>;
+template <class T, class U>
+concept Adl = (ClassOrEnum<T> || ClassOrEnum<U>) && requires(T &&x, U &&y) {
+  swap(static_cast<T &&>(x), static_cast<U &&>(y));
+};
+template <class T, class U>
+concept Arrays =
+    is_lvalue_reference_v<T> && is_lvalue_reference_v<U> &&
+    is_bounded_array_v<remove_reference_t<T>> &&
+    is_bounded_array_v<remove_reference_t<U>> &&
+    (extent_v<remove_reference_t<T>> == extent_v<remove_reference_t<U>>);
+template <class T> using Element = remove_extent_t<remove_reference_t<T>> &;
+
+template <class T, class U> constexpr bool available() {
+  if constexpr (Adl<T, U>)
+    return true;
+  else if constexpr (Arrays<T, U>)
+    return available<Element<T>, Element<U>>();
+  else
+    return is_lvalue_reference_v<T> && same_as<T, U> &&
+           move_constructible<remove_reference_t<T>> &&
+           assignable_from<T, remove_reference_t<T>>;
+}
+template <class T, class U> constexpr bool nonthrowing() {
+  if constexpr (Adl<T, U>)
+    return noexcept(swap(std::declval<T>(), std::declval<U>()));
+  else if constexpr (Arrays<T, U>)
+    return nonthrowing<Element<T>, Element<U>>();
+  else
+    return is_nothrow_move_constructible_v<remove_reference_t<T>> &&
+           is_nothrow_move_assignable_v<remove_reference_t<T>>;
+}
+
+struct Swap {
+  template <class T, class U>
+    requires(available<T &&, U &&>())
+  constexpr void operator()(T &&x, U &&y) const
+      noexcept(nonthrowing<T &&, U &&>()) {
+    if constexpr (Adl<T &&, U &&>)
+      static_cast<void>(swap(static_cast<T &&>(x), static_cast<U &&>(y)));
+    else if constexpr (Arrays<T &&, U &&>) {
+      for (size_t i = 0; i < extent_v<remove_reference_t<T>>; ++i)
+        (*this)(x[i], y[i]);
+    } else {
+      using V = remove_reference_t<T>;
+      V tmp(static_cast<V &&>(x));
+      x = static_cast<V &&>(y);
+      y = static_cast<V &&>(tmp);
+    }
+  }
+};
+} // namespace __cf_swap
+
+namespace ranges {
+inline constexpr __cf_swap::Swap swap{};
+} // namespace ranges
+
+template <class T>
+concept swappable = requires(T &a, T &b) { ranges::swap(a, b); };
+template <class T, class U>
+concept swappable_with = common_reference_with<T, U> && requires(T &&t, U &&u) {
+  ranges::swap(static_cast<T &&>(t), static_cast<T &&>(t));
+  ranges::swap(static_cast<U &&>(u), static_cast<U &&>(u));
+  ranges::swap(static_cast<T &&>(t), static_cast<U &&>(u));
+  ranges::swap(static_cast<U &&>(u), static_cast<T &&>(t));
+};

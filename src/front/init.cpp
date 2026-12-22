@@ -9,11 +9,19 @@ namespace cf::front {
 // the selected default constructor is not user-provided.
 Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   Depth guard(*this);
+  if (!zero && type->is_const &&
+      !const_default_constructible(type, ctx.opt.dialect.year))
+    diagnostic(loc,
+               "const object of type '" + type->name +
+                   "' requires an initializer",
+               "E.init.const");
   if (type->array()) {
-    auto element = default_initialize(type->elem, loc);
-    if (!element && !zero)
+    // Value-initialization of an array value-initializes each element.
+    // A user-provided element constructor must not observe a blanket fill.
+    auto element = default_initialize(type->elem, loc, zero);
+    if (!element)
       return nullptr;
-    auto result = ctx.make(N::Init, loc, type, {}, zero ? "value" : "default");
+    auto result = ctx.make(N::Init, loc, type, {}, "default");
     if (element) {
       result->children.push_back(element);
       result->bits = type->count;
@@ -23,8 +31,6 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   if (!type->object()) {
     if (type->ref())
       diagnostic(loc, "reference must have an initializer");
-    if (type->is_const && !zero)
-      diagnostic(loc, "const object requires an initializer");
     return zero ? ctx.literal(loc, type, 0) : nullptr;
   }
   auto &r = *type->record;
@@ -296,8 +302,20 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       (value->type->ptr() || value->type->member()))
     diagnostic(loc, "narrowing pointer conversion", "E.init.narrowing");
   auto result = convert(value, type);
-  if (type->object() && (result->lvalue || result->xvalue))
+  if (type->object() && (result->lvalue || result->xvalue)) {
+    auto plan = implicit_transfer(type, result->xvalue, result->type->is_const);
+    if (plan.bind_copy) {
+      if (plan.deleted)
+        diagnostic(loc,
+                   "no non-explicit constructor for copy-initialization of '" +
+                       type->name + "'",
+                   "E.init.explicit");
+      result = ctx.make(N::Cast, loc, ty.qualify(type->plain, true), {result},
+                        "reference");
+      result->lvalue = true;
+    }
     prepare_transfer(type, false, result->xvalue, result->type->is_const, loc);
+  }
   return result;
 }
 Expr Parser::initializer(Ty type, bool direct) {

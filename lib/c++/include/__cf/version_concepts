@@ -1,0 +1,6 @@
+#pragma once
+#if __cplusplus >= 202302L
+#define __cpp_lib_concepts 202207L
+#else
+#define __cpp_lib_concepts 202002L
+#endif

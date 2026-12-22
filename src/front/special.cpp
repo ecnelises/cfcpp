@@ -45,6 +45,13 @@ SpecialMember default_construction_of(Ty type) {
   return elem->object() ? elem->record->default_ctor : SpecialMember{};
 }
 
+bool const_default_constructible(Ty type, int year) {
+  auto elem = element_type(type);
+  if (elem->k == K::Null)
+    return year >= 26;
+  return elem->object() && elem->record->const_default;
+}
+
 void Parser::require_destructor(Ty type, const Loc &loc) {
   if (type->incomplete())
     return;
@@ -94,6 +101,10 @@ void Parser::complete_special_members(Record &r) {
   const bool initialized_union =
       r.is_union &&
       std::ranges::any_of(r.fields, [](auto field) { return field->init; });
+  // [dcl.init] A user-provided constructor can leave a member
+  // uninitialized. Otherwise every subobject needs its own initializer
+  // or the same const-default-constructibility guarantee.
+  r.const_default = !r.is_union || r.fields.empty() || initialized_union;
   bool all_const = r.is_union && !r.fields.empty();
   for (auto field : r.fields) {
     Ty t = field->type;
@@ -129,11 +140,16 @@ void Parser::complete_special_members(Record &r) {
     ctor.trivial &= sub_ctor.trivial;
     ctor.no_throw &= sub_ctor.no_throw;
     ctor.deleted |= sub_ctor.deleted || (r.is_union && !sub_ctor.trivial);
-    if (!r.is_union && elem->is_const && !elem->object())
-      ctor.deleted = true;
+    if (!r.is_union && !const_default_constructible(t, ctx.opt.dialect.year)) {
+      r.const_default = false;
+      if (elem->is_const)
+        ctor.deleted = true;
+    }
   }
   ctor.deleted |= all_const && !relaxed_union;
   finish(ctor);
+  if (ctor.method && !ctor.method->defaulted && !ctor.method->is_deleted)
+    r.const_default = true;
   if (relaxed_union && (ctor.deleted || !ctor.trivial))
     dtor.deleted = true;
   finish(dtor);

@@ -88,6 +88,20 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
   return result;
 }
 
+Transfer implicit_transfer(Ty type, bool rvalue, bool const_source) {
+  auto plan = transfer_for(type, false, rvalue, const_source);
+  if (!plan.selected || !plan.selected->explicit_ctor)
+    return plan;
+  // [over.match.ctor] Copy-initialization excludes explicit constructors.
+  // A viable non-explicit const copy may still bind an xvalue (or a
+  // non-const lvalue for which the preferred copy was explicit).
+  auto copy = transfer_for(type, false, false, true);
+  if (copy.selected && copy.selected->explicit_ctor)
+    copy.deleted = true;
+  copy.bind_copy = true;
+  return copy;
+}
+
 void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
                      bool const_source) {
   auto plan = transfer_for(type, assignment, rvalue, const_source);

@@ -429,6 +429,10 @@ int Lower::value(Expr e) {
   if (e->lvalue || e->xvalue) {
     auto p = place(e);
     b.loc = e->loc;
+    // [conv.lval] Converting a nullptr_t glvalue yields the null pointer
+    // constant without reading the stored representation.
+    if (e->type->k == K::Null)
+      return b.literal(0, e->type->ir_type());
     return load(p, e->type);
   }
   auto t = e->type ? e->type->ir_type() : ir::Void;

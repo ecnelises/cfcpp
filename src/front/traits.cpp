@@ -162,6 +162,9 @@ Expr Parser::trait() {
   auto test = [&]() -> bool {
     if (op == "is_same")
       return t == other();
+    if (op == "can_default_initialize")
+      return !t->is_const ||
+             const_default_constructible(t, ctx.opt.dialect.year);
     if (op == "is_void")
       return t->k == K::Void;
     if (op == "is_null_pointer")
@@ -257,7 +260,7 @@ Expr Parser::trait() {
         return false;
       if (dest->object() && dest->plain == expr->type->plain) {
         auto plan =
-            transfer_for(dest, false, !expr->lvalue, expr->type->is_const);
+            implicit_transfer(dest, !expr->lvalue, expr->type->is_const);
         return !plan.deleted && available(plan.selected) &&
                available(destruction_of(dest).method) &&
                !destruction_of(dest).deleted &&
