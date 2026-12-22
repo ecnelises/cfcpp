@@ -146,7 +146,9 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
     ub("alignment", "misaligned object access");
   if (writing && !r.writable)
     ub("const", "modification of a read-only object");
-  if (strict && r.storage == Static && r.writable)
+  // [expr.const] Forming an address or moving within an array does not
+  // read its value. A later load or store still checks the static object.
+  if (strict && n && r.storage == Static && r.writable)
     error("access to mutable static storage in constant evaluation");
   return {&r, off};
 }
@@ -549,7 +551,9 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
       continue;
     }
     case Bounds:
-      resolve(a, x.imm, false, 1, true);
+      resolve(a, 0);
+      if (uint64_t(x.imm) > a.origin.hi - a.bits)
+        ub("bounds", "subobject extends past its enclosing object");
       v = {a.bits, {a.origin.owner, a.bits, a.bits + uint64_t(x.imm)}};
       break;
     case Distance:

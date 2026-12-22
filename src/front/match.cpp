@@ -102,15 +102,14 @@ bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
     }
   } else if (param.pack) {
     if (pack_position < pack_values.size())
-      return constant(parser.ctx, pack_values[pack_position]) ==
-             constant(parser.ctx, arg.value);
+      return equivalent_values(parser.ctx, pack_values[pack_position],
+                               arg.value);
     if (pack_position != pack_values.size())
       return false;
     pack_values.push_back(arg.value);
   } else {
     auto [it, inserted] = values.emplace(param.name, arg.value);
-    if (!inserted &&
-        constant(parser.ctx, it->second) != constant(parser.ctx, arg.value))
+    if (!inserted && !equivalent_values(parser.ctx, it->second, arg.value))
       return false;
   }
   return true;
@@ -127,7 +126,7 @@ bool TemplateMatch::fixed(Tokens form, TemplateArgument arg) {
   try {
     if (arg.value) {
       auto v = p.expression();
-      return p.done() && constant(p.ctx, v) == constant(p.ctx, arg.value);
+      return p.done() && equivalent_values(p.ctx, v, arg.value);
     }
     auto t = p.type_id();
     return p.done() && t == arg.type;

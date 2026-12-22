@@ -2,6 +2,13 @@
 #include "front/parser.hpp"
 
 namespace cf::front {
+struct TemplateValue {
+  Expr expression;
+  string key;
+};
+TemplateValue template_value(Context &ctx, Expr expression);
+bool equivalent_values(Context &ctx, Expr left, Expr right);
+
 // Match type and value parameters structurally. A call leaves conversions
 // of non-dependent parameters to overload resolution; partial class patterns
 // require an exact match instead.

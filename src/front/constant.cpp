@@ -21,6 +21,8 @@ Maybe quick(Expr e) {
     return {};
   case N::IsConstant:
     return Constant{1};
+  case N::ConstantAddress:
+    return Constant{0, e->text, int64_t(e->bits)};
   case N::Address: {
     auto child = e->arg();
     if (child->kind == N::String)

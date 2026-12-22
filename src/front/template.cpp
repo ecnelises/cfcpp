@@ -108,11 +108,29 @@ void Parser::template_parameters(Template &def) {
       ++end;
     if (end == 0)
       diagnostic(loc, "invalid template parameter");
+    size_t name_index = end;
     if (end > 1 && part[end - 1].id())
-      param.name = part[end - 1].text;
+      name_index = end - 1;
+    if (!param.type) {
+      // The identifier in a pointer or reference to a function appears
+      // inside the parenthesized declarator, before its parameter list.
+      for (size_t i = 2; i + 1 < end; ++i) {
+        if (!part[i].id() || !part[i + 1].is(")"))
+          continue;
+        auto prev = i - 1;
+        if (part[prev].is("...") && prev)
+          --prev;
+        if (part[prev].is("*") || part[prev].is("&")) {
+          name_index = i;
+          break;
+        }
+      }
+    }
+    if (name_index != end)
+      param.name = part[name_index].text;
     param.pack = std::any_of(part.begin(), part.begin() + end,
                              [](auto &t) { return t.is("..."); });
-    if (!param.type && end >= 2 && !param.name.empty()) {
+    if (!param.type && end >= 2 && name_index == end - 1) {
       size_t stop = end - 1;
       if (part[stop - 1].is("..."))
         --stop;
@@ -127,7 +145,8 @@ void Parser::template_parameters(Template &def) {
       }
     }
     if (!param.type && !param.name.empty()) {
-      param.declared = Tokens(part.begin(), part.begin() + end - 1);
+      param.declared = Tokens(part.begin(), part.begin() + end);
+      param.declared.erase(param.declared.begin() + name_index);
       std::erase_if(param.declared, [](auto &t) { return t.is("..."); });
     }
     if (param.name.empty())
@@ -479,6 +498,48 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     template_order = 2 * deduction.order - int(expanding);
   }
   string key = def.name + "<";
+  auto bind_value = [&](const TemplateParam &param, const string &name,
+                        Expr expr) {
+    bool deduced_type = std::ranges::any_of(
+        param.declared, [](const Token &token) { return token.is("auto"); });
+    Ty declared = nullptr;
+    if (!param.declared.empty() &&
+        !(param.declared.size() == 1 && deduced_type)) {
+      Parser type(ctx, param.declared);
+      type.ns = def.scope;
+      type.owner = def.friend_class ? def.friend_class : def.owner;
+      type.scopes = def.environment;
+      type.scopes.push_back(scopes.back());
+      type.template_depth = template_depth;
+      declared = type.type_id();
+      if (deduced_type)
+        declared = type.deduce(declared, expr, loc);
+      if (declared->k == K::Fn || declared->array())
+        declared = ty.decay(declared);
+      expr = type.initialize(declared, expr, true);
+    } else
+      expr = decay(expr);
+    bool reference = declared && declared->ref();
+    if (reference && !expr->lvalue)
+      diagnostic(expr->loc,
+                 "template reference requires an lvalue with static storage",
+                 "E.template.address");
+    auto argument =
+        template_value(ctx, reference ? address(expr, expr->loc) : expr);
+    if (reference) {
+      argument.expression->type = ty.ptr(declared->elem);
+      argument.expression = deref(argument.expression, expr->loc);
+    }
+    auto v =
+        ctx.variable(name, reference ? declared : argument.expression->type,
+                     loc, Storage::Enumerator);
+    v->constant = true;
+    v->folded = argument.expression;
+    scopes.back().vars[name] = v;
+    if (deduced_type)
+      key += v->type->plain->name + "=";
+    key += argument.key;
+  };
   for (size_t i = 0; i < def.params.size(); ++i) {
     auto &param = def.params[i];
     if (param.pack) {
@@ -511,12 +572,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         } else {
           auto expr =
               input.done() ? deduction.pack_values.at(j) : input.expression();
-          auto number = constant(ctx, expr);
-          auto v = ctx.variable(name, expr->type, loc, Storage::Enumerator);
-          v->constant = true;
-          v->folded = ctx.literal(loc, expr->type, number);
-          scopes.back().vars[name] = v;
-          key += to_string(number);
+          bind_value(param, name, expr);
         }
         if (!input.done())
           input.error("unexpected tokens in template pack argument");
@@ -579,26 +635,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         expression = value.expression();
       if (!expression)
         return {};
-      if (!param.declared.empty() && !param.declared.front().is("auto")) {
-        Parser type(ctx, param.declared);
-        type.ns = def.scope;
-        type.owner = def.friend_class ? def.friend_class : def.owner;
-        type.scopes = def.environment;
-        type.scopes.push_back(scopes.back());
-        type.template_depth = template_depth;
-        auto t = type.type_id();
-        if (t->integral() || t->k == K::Enum)
-          expression = type.initialize(t, expression, true);
-      }
-      auto number = constant(ctx, expression);
-      auto v =
-          ctx.variable(param.name, expression->type, loc, Storage::Enumerator);
-      v->constant = true;
-      v->folded = ctx.literal(loc, v->type, number);
-      scopes.back().vars[param.name] = v;
-      if (!param.declared.empty() && param.declared.front().is("auto"))
-        key += expression->type->name + "=";
-      key += to_string(number);
+      bind_value(param, param.name, expression);
     }
   }
   if (variadic)

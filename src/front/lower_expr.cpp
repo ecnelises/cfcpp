@@ -462,6 +462,9 @@ int Lower::value(Expr e) {
     return load(variable(e->var), e->type);
   case N::Address:
     return place(e->arg());
+  case N::ConstantAddress:
+    return offset(b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->text),
+                  int64_t(e->bits));
   case N::Unary: {
     auto x = value(e->arg());
     b.loc = e->loc;

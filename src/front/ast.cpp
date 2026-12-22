@@ -16,6 +16,7 @@ string_view node_name(N n) {
                                           "conditional",
                                           "cast",
                                           "address",
+                                          "constant_address",
                                           "deref",
                                           "member_address",
                                           "member_access",
@@ -242,7 +243,7 @@ Json Node::json() const {
     j["type"] = type->name;
     j["category"] = lvalue ? "lvalue" : xvalue ? "xvalue" : "prvalue";
   }
-  if (kind == N::Literal || kind == N::Case)
+  if (kind == N::Literal || kind == N::Case || kind == N::ConstantAddress)
     j["bits"] = int64_t(bits);
   if (!text.empty())
     j["text"] = text;

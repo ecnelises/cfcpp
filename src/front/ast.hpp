@@ -147,6 +147,7 @@ enum class N {
   Conditional,
   Cast,
   Address,
+  ConstantAddress,
   Deref,
   MemberAddress,
   MemberAccess,
@@ -404,6 +405,7 @@ struct Context {
   std::deque<Template> templates;
   Map<Ty> names;
   Map<Variable *> globals;
+  Map<Variable *> parameter_objects;
   Map<std::pair<Record *, Access>> type_access;
   std::unordered_map<Ty, Vars> enumerators;
   Map<Overloads> overloads;
