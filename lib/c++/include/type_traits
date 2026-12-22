@@ -107,12 +107,16 @@ __CF_CONSTRUCT(is_trivially_move_constructible, is_trivially_constructible,
                add_rvalue_reference_t<T>)
 #undef __CF_CONSTRUCT
 
-template <bool B, class T = void> struct enable_if {
-    using type = __builtin_cfcpp_type(enable_if, B, T);
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> {
+    using type = T;
 };
 template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
 template <bool B, class T, class F> struct conditional {
-    using type = __builtin_cfcpp_type(conditional, B, T, F);
+    using type = T;
+};
+template <class T, class F> struct conditional<false, T, F> {
+    using type = F;
 };
 template <bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
 template <class T, class U = T> struct common_type {

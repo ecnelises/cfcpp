@@ -372,19 +372,29 @@ Overloads Parser::specialize(const string& name, const vector<Tokens>& explicitA
             p.scopes = scopes;
             p.ns = scopeName();
             p.push();
-            auto key = p.bind(*def, explicitArgs, args, loc);
-            if (key.empty()) continue;
-            key += "@" + to_string(def->loc.line) + "." + to_string(def->loc.column);
-            if (!ctx.instantiated.contains(key)) {
-                p.ns = def->scope;
-                p.owner = def->owner;
-                auto bindings = std::move(p.scopes.back());
-                p.scopes = def->environment;
-                p.scopes.push_back(std::move(bindings));
-                p.specialization = key;
-                p.translationUnit();
+            // Only the immediate substitution context participates here.
+            // Bodies are instantiated by requireBody after overload selection.
+            try {
+                auto key = p.bind(*def, explicitArgs, args, loc);
+                if (key.empty()) continue;
+                key += "@" + to_string(def->loc.line) + "." + to_string(def->loc.column);
+                if (!ctx.instantiated.contains(key)) {
+                    p.ns = def->scope;
+                    p.owner = def->owner;
+                    auto bindings = std::move(p.scopes.back());
+                    p.scopes = def->environment;
+                    p.scopes.push_back(std::move(bindings));
+                    p.specialization = key;
+                    p.translationUnit();
+                }
+                if (ctx.instantiated.contains(key)) result.push_back(ctx.instantiated.at(key));
+            } catch (const Error& e) {
+                if (!e.notes.empty() ||
+                    !(e.code == "E.template.disabled" || e.code == "E.lookup.type" ||
+                      e.code == "E.type.array" || e.code == "E.type.reference" ||
+                      e.code == "E.type.conversion" || e.code == "E.trait"))
+                    throw;
             }
-            if (ctx.instantiated.contains(key)) result.push_back(ctx.instantiated.at(key));
         }
     return result;
 }
