@@ -215,7 +215,7 @@ Ty Parser::pointer_ops(Ty t) {
     auto op = pop();
     if (op.is("*")) {
       if (t->ref())
-        diagnostic(op.loc, "pointer to reference");
+        diagnostic(op.loc, "pointer to reference", "E.type.reference");
       t = member_of ? ty.member(member_of, t) : ty.ptr(t);
       attributes();
       while (is("const") || is("volatile")) {

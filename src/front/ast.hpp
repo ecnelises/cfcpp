@@ -244,6 +244,7 @@ struct Function {
   bool is_const = false, is_static = false, c_link = false, is_deleted = false,
        ctor = false, dtor = false;
   bool instantiated = false, defined = false, defaulted = false;
+  bool body_requested = false;
   bool function_template = false, explicit_ctor = false;
   bool no_throw = false, explicit_noexcept = false, constrained = false;
   int template_order = 0;

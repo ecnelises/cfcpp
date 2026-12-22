@@ -814,8 +814,15 @@ void Parser::skip_ctor_initializers() {
   }
 }
 void Parser::require_body(Function *f, const Loc &use) {
-  if (!f || f->body || !ctx.delayed.contains(f))
+  if (!f || f->body)
     return;
+  // An inline static data initializer can take a member's address
+  // before record_body installs the saved definition environments.
+  if (!ctx.delayed.contains(f)) {
+    if (f->owner && !f->owner->complete)
+      f->body_requested = true;
+    return;
+  }
   auto saved = std::move(ctx.delayed.at(f));
   ctx.delayed.erase(f); // recursive calls see the existing declaration
   Parser p(ctx, std::move(saved.tokens));
