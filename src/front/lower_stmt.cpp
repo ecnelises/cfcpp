@@ -178,11 +178,8 @@ void Lower::declare(Variable *v) {
 }
 void Lower::destroy(int p, Ty type) {
   if (type->object()) {
-    for (auto f : type->record->methods)
-      if (f->dtor) {
-        external(f->symbol, ir::Void, {p});
-        break;
-      }
+    if (auto f = type->record->destructor.method; f && !f->defaulted)
+      external(f->symbol, ir::Void, {p});
     if (!type->record->is_union)
       for (auto it = type->record->fields.rbegin();
            it != type->record->fields.rend(); ++it) {
@@ -194,7 +191,7 @@ void Lower::destroy(int p, Ty type) {
           destroy(address, f->type);
         }
       }
-  } else if (type->array() && type->elem->object()) {
+  } else if (type->array() && type->elem->aggregate()) {
     for (int i = type->count - 1; i >= 0; --i)
       destroy(offset(p, int64_t(i) * type->elem->size()), type->elem);
   }

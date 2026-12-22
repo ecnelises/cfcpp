@@ -68,6 +68,7 @@ Expr Parser::allocation(Loc loc, bool construct_at) {
   }
   Args children{count, nullptr, placement};
   if (array) {
+    require_destructor(type, loc);
     bool braces = is("{"), parens = is("(");
     Args elements;
     if (braces)
@@ -146,6 +147,7 @@ Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc) {
                "E.dtor.type");
   need("(");
   need(")");
+  require_destructor(object, id.loc);
   return ctx.make(N::Delete, loc, ty[K::Void], {p}, "destroy");
 }
 

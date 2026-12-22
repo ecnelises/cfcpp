@@ -15,6 +15,7 @@ Expr Parser::throw_expression(Loc loc) {
     if (type->object() && (operand->lvalue || operand->xvalue))
       prepare_transfer(type, false, operand->xvalue, operand->type->is_const,
                        loc);
+    require_destructor(type, loc);
     type->needs_info = true;
     result->children.push_back(operand);
   }
@@ -44,6 +45,7 @@ Expr Parser::try_block() {
            type->elem->incomplete()))
         diagnostic(at, "invalid exception handler type '" + t->name + "'",
                    "E.catch.type");
+      require_destructor(t, at);
       auto v = ctx.variable(decl.name, t, at, Storage::Local);
       if (!decl.name.empty())
         declare(v);

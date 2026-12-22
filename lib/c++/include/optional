@@ -40,7 +40,11 @@ inline constexpr bool accepts_whole =
 template <class T> union OptionalStorage {
   char empty;
   remove_cv_t<T> item;
+#if __cplusplus >= 202603L
+  constexpr OptionalStorage() noexcept = default;
+#else
   constexpr OptionalStorage() noexcept : empty() {}
+#endif
   template <class... Args>
   constexpr OptionalStorage(in_place_t, Args &&...args)
       : item(static_cast<Args &&>(args)...) {}

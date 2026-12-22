@@ -162,6 +162,7 @@ Expr Parser::lambda() {
     }
   }
   closure.size = int(align_up(std::max(1, closure.size), closure.align));
+  complete_special_members(closure);
   closure.complete = true;
 
   // Keep the defining scope's type aliases and template bindings. Ordinary

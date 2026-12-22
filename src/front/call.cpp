@@ -489,6 +489,10 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       auto f = resolve(set, args, nullptr, loc, name);
       return invoke(f, std::move(args), nullptr, loc);
     }
+    if (args.empty() && t->record->default_ctor.deleted)
+      diagnostic(loc,
+                 "use of deleted default constructor for '" + t->name + "'",
+                 "E.ctor.deleted");
   }
   return initialize(t, ctx.make(N::Init, loc, nullptr, std::move(args)), false);
 }

@@ -343,6 +343,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                  "E.class.abstract");
     if (!v->external && type->incomplete())
       diagnostic(d.loc, "incomplete object type '" + type->name + "'");
+    if (!member && !v->external)
+      require_destructor(type, d.loc);
     if (spec.align && spec.align < type->align())
       diagnostic(d.loc, "alignas weakens natural alignment");
     if (init) {
@@ -453,6 +455,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.ctor = ctor;
   current.dtor = dtor;
   current.is_virtual = spec.is_virtual;
+  if (dtor && (!d.params.empty() || current.variadic || current.is_static))
+    diagnostic(d.loc, "invalid destructor declaration", "E.dtor.signature");
   if (current.is_virtual && (!current.method() || ctor || owner->is_union))
     diagnostic(d.loc,
                "virtual requires a non-static member function other than a "
@@ -490,6 +494,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     self = ctx.variable("this", t, d.loc, Storage::Parameter);
   }
   if (take("noexcept")) {
+    current.explicit_noexcept = true;
     current.no_throw = true;
     if (take("(")) {
       current.no_throw = constant(ctx, expression());

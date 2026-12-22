@@ -112,6 +112,8 @@ class Parser {
   void skip_ctor_initializers();
   Ty enumeration(bool define);
   void record_body(Record *r);
+  void complete_special_members(Record &record);
+  void require_destructor(Ty type, const Loc &loc);
   void base_clause(Record *r);
   Expr base_cast(Expr e, Ty target, int offset);
   Expr dynamic_conversion(Expr e, Ty target, Loc loc);

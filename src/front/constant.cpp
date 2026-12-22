@@ -352,14 +352,7 @@ bool needs_destruction(Ty t) {
     return needs_destruction(t->elem);
   if (!t->object())
     return false;
-  for (auto f : t->record->methods)
-    if (f->dtor)
-      return true;
-  if (!t->record->is_union)
-    for (auto v : t->record->fields)
-      if (needs_destruction(v->type))
-        return true;
-  return false;
+  return !t->record->destructor.trivial;
 }
 ir::Module lower(Context &ctx) {
   ir::Module module;

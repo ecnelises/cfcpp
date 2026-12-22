@@ -118,6 +118,7 @@ void Parser::record_body(Record *r) {
       declaration(true, true);
     }
   }
+  complete_special_members(*r);
   r->layout_dispatch();
   r->size = int(align_up(std::max(1, r->size), r->align));
   r->complete = true;
@@ -128,7 +129,8 @@ void Parser::record_body(Record *r) {
     auto plan = transfer_for(r->type, !method->ctor, param->k == K::RRef,
                              param->elem->is_const);
     method->is_deleted = plan.deleted;
-    method->no_throw |= plan.no_throw;
+    if (!method->explicit_noexcept)
+      method->no_throw = plan.no_throw;
     if (plan.deleted)
       method->body = nullptr;
   }
@@ -136,6 +138,8 @@ void Parser::record_body(Record *r) {
   // body. A class specialization does not instantiate every member.
   for (size_t i = pending_start; i < deferred.size(); ++i) {
     auto &[func, body] = deferred[i];
+    if (func->is_deleted)
+      continue;
     ctx.delayed.emplace(
         func, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
   }

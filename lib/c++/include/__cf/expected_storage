@@ -9,7 +9,11 @@ template <class T, class E> union ExpectedStorage {
   char empty;
   remove_cv_t<T> item;
   E error;
+#if __cplusplus >= 202603L
+  constexpr ExpectedStorage() noexcept = default;
+#else
   constexpr ExpectedStorage() noexcept : empty() {}
+#endif
   constexpr ExpectedStorage(const ExpectedStorage &) = default;
   constexpr ExpectedStorage(ExpectedStorage &&) = default;
   constexpr ExpectedStorage &operator=(const ExpectedStorage &) = default;

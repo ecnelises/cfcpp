@@ -232,7 +232,7 @@ struct Function {
        ctor = false, dtor = false;
   bool instantiated = false, defined = false, defaulted = false;
   bool function_template = false, explicit_ctor = false;
-  bool no_throw = false, constrained = false;
+  bool no_throw = false, explicit_noexcept = false, constrained = false;
   int template_order = 0;
   K ref_qualifier = K::Void;
   bool is_virtual = false, is_override = false, is_final = false, pure = false;
@@ -256,6 +256,18 @@ struct DispatchTable {
   vector<DispatchSlot> slots;
   string symbol;
 };
+// The semantic properties of a parameterless special member are fixed at
+// class completion. Arrays inherit these properties from their elements.
+struct SpecialMember {
+  Function *method = nullptr;
+  bool deleted = false;
+  bool trivial = true;
+  bool no_throw = true;
+  Json json() const;
+};
+SpecialMember destruction_of(Ty type);
+SpecialMember default_construction_of(Ty type);
+
 struct Record {
   string name;
   Loc loc;
@@ -264,6 +276,7 @@ struct Record {
   bool complete = false, is_union = false, is_class = false;
   bool lambda = false, captureless = false;
   bool is_final = false, abstract = false, virtual_destructor = false;
+  SpecialMember default_ctor, destructor;
   Vars bases;
   vector<DispatchTable> tables;
   bool polymorphic() const { return !tables.empty(); }

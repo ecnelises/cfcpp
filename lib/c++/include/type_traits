@@ -86,6 +86,7 @@ __CF_TRAIT(is_unsigned)
 __CF_TRAIT(is_bounded_array)
 __CF_TRAIT(is_unbounded_array)
 __CF_TRAIT(is_destructible)
+__CF_TRAIT(is_nothrow_destructible)
 #undef __CF_TRAIT
 
 #define __CF_RELATION(name)                                                    \

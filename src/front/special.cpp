@@ -1,0 +1,137 @@
+#include "front/parser.hpp"
+#include <algorithm>
+
+namespace cf::front {
+namespace {
+Ty element_type(Ty t) {
+  while (t->array())
+    t = t->elem;
+  return t;
+}
+void finish(SpecialMember &operation) {
+  auto f = operation.method;
+  if (!f)
+    return;
+  if (f->defaulted) {
+    f->is_deleted |= operation.deleted;
+    if (!f->explicit_noexcept)
+      f->no_throw = operation.no_throw;
+    if (f->is_deleted)
+      f->body = nullptr;
+    else
+      f->constant = true;
+  } else {
+    operation.trivial = false;
+    if (f->dtor && !f->explicit_noexcept)
+      f->no_throw = operation.no_throw;
+  }
+  operation.deleted = f->is_deleted;
+  operation.no_throw = f->no_throw;
+}
+} // namespace
+
+SpecialMember destruction_of(Ty type) {
+  if (type->ref())
+    return {};
+  if (type->incomplete())
+    return {.deleted = true};
+  auto elem = element_type(type);
+  return elem->object() ? elem->record->destructor : SpecialMember{};
+}
+SpecialMember default_construction_of(Ty type) {
+  if (type->ref() || type->incomplete())
+    return {.deleted = true};
+  auto elem = element_type(type);
+  return elem->object() ? elem->record->default_ctor : SpecialMember{};
+}
+
+void Parser::require_destructor(Ty type, const Loc &loc) {
+  if (type->incomplete())
+    return;
+  if (destruction_of(type).deleted)
+    diagnostic(loc, "use of deleted destructor for '" + type->name + "'",
+               "E.dtor.deleted");
+}
+
+// [class.default.ctor], [class.dtor], [except.spec]. A body which contains a
+// throw does not by itself make a destructor potentially throwing. The
+// implicit specification depends on the bases and non-static data members.
+void Parser::complete_special_members(Record &r) {
+  auto &ctor = r.default_ctor;
+  auto &dtor = r.destructor;
+  bool virtual_dtor = false;
+  bool declared_ctor = false;
+  bool dynamic = false;
+  for (auto f : r.methods) {
+    dynamic |= f->is_virtual;
+    if (f->dtor) {
+      dtor.method = f;
+      virtual_dtor |= f->is_virtual;
+    }
+    if (f->ctor) {
+      declared_ctor = true;
+      if (f->params.empty() || f->params.front()->init) {
+        if (ctor.method)
+          ctor.deleted = true;
+        ctor.method = f;
+      }
+    }
+  }
+  for (auto base : r.bases) {
+    dynamic |= base->type->record->polymorphic();
+    virtual_dtor |= base->type->record->virtual_destructor;
+  }
+  ctor.deleted |=
+      (declared_ctor && !ctor.method) || (r.lambda && !r.captureless);
+  ctor.trivial = !dynamic;
+  dtor.trivial = !virtual_dtor;
+  const bool relaxed_union = r.is_union && ctx.opt.dialect.year >= 26;
+  const bool initialized_union =
+      r.is_union &&
+      std::ranges::any_of(r.fields, [](auto field) { return field->init; });
+  bool all_const = r.is_union && !r.fields.empty();
+  for (auto field : r.fields) {
+    Ty t = field->type;
+    auto elem = element_type(t);
+    auto sub_dtor = destruction_of(t);
+    dtor.no_throw &= sub_dtor.no_throw;
+    if (!relaxed_union) {
+      dtor.trivial &= sub_dtor.trivial;
+      dtor.deleted |= sub_dtor.deleted || (r.is_union && !sub_dtor.trivial);
+    } else if (field->init && !sub_dtor.trivial)
+      dtor.deleted = true;
+
+    all_const &= elem->is_const;
+    if (!relaxed_union || field->init)
+      ctor.deleted |= sub_dtor.deleted;
+    if (field->init) {
+      ctor.trivial = false;
+      ctor.no_throw &= !can_throw(field->init);
+      continue;
+    }
+    if (r.is_union && (initialized_union || relaxed_union))
+      continue;
+    auto sub_ctor = default_construction_of(t);
+    ctor.trivial &= sub_ctor.trivial;
+    ctor.no_throw &= sub_ctor.no_throw;
+    ctor.deleted |= sub_ctor.deleted || (r.is_union && !sub_ctor.trivial);
+    if (!r.is_union && elem->is_const && !elem->object())
+      ctor.deleted = true;
+  }
+  ctor.deleted |= all_const && !relaxed_union;
+  finish(ctor);
+  if (relaxed_union && (ctor.deleted || !ctor.trivial))
+    dtor.deleted = true;
+  finish(dtor);
+  if (!dtor.no_throw && !dtor.deleted) {
+    for (auto base : r.bases) {
+      auto parent = base->type->record;
+      if (parent->virtual_destructor && parent->destructor.no_throw)
+        diagnostic(dtor.method ? dtor.method->loc : r.loc,
+                   "potentially throwing destructor overrides a non-throwing "
+                   "virtual destructor",
+                   "E.virtual.signature");
+    }
+  }
+}
+} // namespace cf::front

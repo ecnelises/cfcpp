@@ -7,8 +7,8 @@ bool substitution_failure(const Error &e) {
   return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||
          e.code == "E.template.disabled" || e.code.starts_with("E.type.") ||
          e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
-         e.code.starts_with("E.member.") || e.code == "E.compare.operands" ||
-         e.code == "E.compare.equality";
+         e.code.starts_with("E.dtor.") || e.code.starts_with("E.member.") ||
+         e.code == "E.compare.operands" || e.code == "E.compare.equality";
 }
 } // namespace
 Tokens Parser::requires_clause() {
@@ -71,6 +71,12 @@ bool Parser::can_throw(Expr e) const {
        !(e->arg()->type->k == K::Fn ? e->arg()->type : e->arg()->type->elem)
             ->no_throw) ||
       (e->kind == N::Cast && e->text == "dynamic" && !e->type->ptr()))
+    return true;
+  if (e->kind == N::Delete && e->text != "storage" &&
+      !destruction_of(e->arg()->type->elem).no_throw)
+    return true;
+  if (e->type && e->type->object() && !e->lvalue && !e->xvalue &&
+      !destruction_of(e->type).no_throw)
     return true;
   if ((e->kind == N::Call || e->kind == N::Construct) && e->fn &&
       !e->fn->no_throw)

@@ -21,21 +21,19 @@ bool aggregate(Ty t) {
       return false;
   return true;
 }
-bool trivial(Ty t, bool copy_only, bool destruction_only = false) {
+bool trivial(Ty t, bool copy_only) {
   if (t->array())
-    return trivial(t->elem, copy_only, destruction_only);
+    return trivial(t->elem, copy_only);
   if (!t->object())
     return t->scalar() || t->ref();
-  if (destruction_only ? t->record->virtual_destructor
-                       : t->record->polymorphic())
+  if (t->record->polymorphic() || t->record->destructor.deleted ||
+      !t->record->destructor.trivial)
     return false;
   for (auto f : t->record->methods) {
     if (f->is_deleted || f->defaulted)
       continue;
     if (f->dtor)
       return false;
-    if (destruction_only)
-      continue;
     if (f->ctor || f->name.ends_with("::operator=")) {
       if (!copy_only)
         return false;
@@ -45,8 +43,7 @@ bool trivial(Ty t, bool copy_only, bool destruction_only = false) {
     }
   }
   for (auto f : t->record->fields)
-    if ((!copy_only && !destruction_only && f->init) ||
-        !trivial(f->type, copy_only, destruction_only))
+    if ((!copy_only && f->init) || !trivial(f->type, copy_only))
       return false;
   return true;
 }
@@ -238,8 +235,13 @@ Expr Parser::trait() {
       return !t->ref() && trivial(t, false);
     if (op == "is_trivially_copyable")
       return !t->ref() && trivial(t, true);
-    if (op == "is_trivially_destructible")
-      return !t->incomplete() && trivial(t, true, true);
+    if (op == "is_destructible" || op == "is_nothrow_destructible" ||
+        op == "is_trivially_destructible") {
+      auto plan = destruction_of(t);
+      return !plan.deleted &&
+             (op != "is_nothrow_destructible" || plan.no_throw) &&
+             (op != "is_trivially_destructible" || plan.trivial);
+    }
     if (op == "is_polymorphic")
       return t->object() && t->record->polymorphic();
     if (op == "is_abstract")
@@ -310,22 +312,24 @@ Expr Parser::trait() {
              !(origin->object() && target->object() &&
                origin->record->offset_to(target->record, true) >= 0);
     }
-    if (op == "is_destructible") {
-      if (t->ref())
-        return true;
-      auto object = scalar_base(t);
-      if (t->incomplete())
-        return false;
-      if (object->object())
-        for (auto f : object->record->methods)
-          if (f->dtor && f->is_deleted)
-            return false;
-      return true;
-    }
     if (op == "is_constructible" || op == "is_trivially_constructible" ||
         op == "is_nothrow_constructible") {
       if (t->incomplete() || (t->object() && t->record->abstract))
         return false;
+      auto destruction = destruction_of(t);
+      if (destruction.deleted ||
+          (op == "is_nothrow_constructible" && !destruction.no_throw) ||
+          (op == "is_trivially_constructible" && !destruction.trivial))
+        return false;
+      auto elem = scalar_base(t);
+      if (rest.empty() && elem->object() &&
+          !ctx.generic.contains(elem->record->name +
+                                "::" + unqualified(elem->record->name))) {
+        auto plan = default_construction_of(t);
+        return !plan.deleted &&
+               (op != "is_trivially_constructible" || plan.trivial) &&
+               (op != "is_nothrow_constructible" || plan.no_throw);
+      }
       if (rest.size() == 1 && (t->ref() || t->scalar())) {
         auto value = arg(rest.front());
         if (auto method = conversion_function(value, t, true))

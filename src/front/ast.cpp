@@ -267,12 +267,19 @@ Json Function::json() const {
          {"params", std::move(parameters)},
          {"constexpr", constant},
          {"consteval", immediate},
+         {"noexcept", no_throw},
          {"variadic", variadic}};
   if (ref_qualifier != K::Void)
     j["ref_qualifier"] = ref_qualifier == K::Ref ? "&" : "&&";
   if (body)
     j["body"] = body->json();
   return j;
+}
+Json SpecialMember::json() const {
+  return {{"implicit", !method},
+          {"deleted", deleted},
+          {"trivial", trivial},
+          {"noexcept", no_throw}};
 }
 Json Record::json() const {
   Json::Array members;
@@ -284,6 +291,8 @@ Json Record::json() const {
           {"alignment", align},
           {"polymorphic", polymorphic()},
           {"abstract", abstract},
+          {"default_constructor", default_ctor.json()},
+          {"destructor", destructor.json()},
           {"fields", members}};
 }
 Json Context::json() const {

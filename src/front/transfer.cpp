@@ -73,6 +73,8 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     result.no_throw &= sub.no_throw;
     result.trivial &= sub.trivial;
   }
+  if (selected && selected->explicit_noexcept)
+    result.no_throw = selected->no_throw;
   // An implicitly generated move whose definition would be deleted is
   // ignored by overload resolution. A const copy may still be viable.
   if (result.move && result.deleted && !selected)

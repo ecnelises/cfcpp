@@ -109,7 +109,7 @@ void Record::layout_dispatch() {
           fail(f->loc, "cannot override final member '" + parent->name + "'",
                "E.virtual.final");
         if (f->is_static || parent->result != f->result ||
-            (parent->no_throw && !f->no_throw && !f->dtor))
+            (parent->no_throw && !f->no_throw))
           fail(f->loc, "incompatible override of '" + parent->name + "'",
                "E.virtual.signature");
         matched = true;

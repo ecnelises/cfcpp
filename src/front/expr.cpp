@@ -329,6 +329,7 @@ Expr Parser::prefix() {
     if (ctx.opt.dialect.year >= 26 && arg->type->elem->incomplete())
       diagnostic(t.loc, "deleting an incomplete class type",
                  "E.delete.incomplete");
+    require_destructor(arg->type->elem, t.loc);
     auto n = ctx.make(N::Delete, t.loc, ty[K::Void], {arg});
     n->bits = array;
     return n;
@@ -434,8 +435,11 @@ Expr Parser::primary() {
         need("(");
         init = ctx.make(N::Init, t.loc, nullptr, list(")"), "direct");
       }
-      return initialize(deduce_class(type, init, t.loc), init, list_init);
+      type = deduce_class(type, init, t.loc);
+      require_destructor(type, t.loc);
+      return initialize(type, init, list_init);
     }
+    require_destructor(type, t.loc);
     if (is("{"))
       return initialize(type, braced(), true);
     if (take("(")) {

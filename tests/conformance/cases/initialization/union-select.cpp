@@ -12,8 +12,9 @@ union Slot {
     Item item;
     constexpr Slot() {}
     constexpr Slot(int x) : item(x) {}
+    constexpr ~Slot() {}
 };
 static_assert(Slot{}.tag == 41);
 static_assert(Slot{42}.item.x == 42);
-union Alternate { int i; long l = 42; };
+union Alternate { int i; long l = 42; constexpr ~Alternate() {} };
 static_assert(Alternate{}.l == 42);
