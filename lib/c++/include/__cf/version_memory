@@ -1,6 +1,11 @@
 #pragma once
 #define __cpp_lib_addressof_constexpr 201603L
+#define __cpp_lib_enable_shared_from_this 201603L
 #define __cpp_lib_make_unique 201304L
+#define __cpp_lib_shared_ptr_weak_type 201606L
+#if __cplusplus >= 202603L
+#define __cpp_lib_smart_ptr_owner_equality 202306L
+#endif
 #if __cplusplus >= 202302L
 #define __cpp_lib_allocate_at_least 202302L
 #endif

@@ -1,0 +1,92 @@
+#pragma once
+#include <__cf/allocator>
+#include <atomic>
+#include <typeinfo>
+
+namespace std {
+class bad_weak_ptr : public exception {
+public:
+  const char *what() const noexcept override { return "std::bad_weak_ptr"; }
+};
+
+namespace __cf {
+struct AdoptOwner {};
+
+// The weak count includes one reference while the strong count is nonzero.
+// Dispose the managed object before dropping that reference. A weak pointer
+// held by the managed object itself can thus safely die during disposal.
+class SharedControl {
+  atomic<long> strong{1};
+  atomic<long> weak{1};
+
+public:
+  virtual ~SharedControl() = default;
+  virtual void dispose() noexcept = 0;
+  virtual void *query(const type_info &) noexcept { return nullptr; }
+  virtual void destroy() noexcept { delete this; }
+
+  long count() const noexcept { return strong.load(memory_order_relaxed); }
+  void share() noexcept { strong.fetch_add(1, memory_order_relaxed); }
+  void watch() noexcept { weak.fetch_add(1, memory_order_relaxed); }
+  bool lock() noexcept {
+    long value = count();
+    while (value != 0) {
+      if (strong.compare_exchange_weak(value, value + 1, memory_order_acquire,
+                                       memory_order_relaxed))
+        return true;
+    }
+    return false;
+  }
+  void unwatch() noexcept {
+    if (weak.fetch_sub(1, memory_order_acq_rel) == 1)
+      destroy();
+  }
+  void release() noexcept {
+    if (strong.fetch_sub(1, memory_order_acq_rel) == 1) {
+      dispose();
+      unwatch();
+    }
+  }
+};
+
+template <class P, class D> struct ExternalControl : SharedControl {
+  P pointer;
+  D deleter;
+  ExternalControl(P p, D &&d) : pointer(p), deleter(static_cast<D &&>(d)) {}
+  void dispose() noexcept override { deleter(pointer); }
+  void *query(const type_info &type) noexcept override {
+    return typeid(D) == type ? std::addressof(deleter) : nullptr;
+  }
+};
+
+template <class T> union SharedStorage {
+  char empty;
+  T object;
+  SharedStorage() : empty() {}
+  ~SharedStorage() {}
+};
+
+template <class T> struct InplaceControl : SharedControl {
+  SharedStorage<T> storage;
+  template <class... Args> explicit InplaceControl(Args &&...args) {
+    auto raw = const_cast<remove_cv_t<T> *>(std::addressof(storage.object));
+    ::new (static_cast<void *>(raw)) T(static_cast<Args &&>(args)...);
+  }
+  void dispose() noexcept override {
+    std::destroy_at(std::addressof(storage.object));
+  }
+};
+
+template <class Y, class T>
+inline constexpr bool shared_raw =
+    is_convertible_v<Y *, remove_extent_t<T> *> &&
+    (!is_array_v<T> ||
+     is_same_v<remove_cv_t<Y>, remove_cv_t<remove_extent_t<T>>>);
+
+template <class From, class To>
+inline constexpr bool shared_convert =
+    is_convertible_v<From *, To *> ||
+    (is_bounded_array_v<From> && is_unbounded_array_v<To> &&
+     shared_raw<remove_extent_t<From>, To>);
+} // namespace __cf
+} // namespace std

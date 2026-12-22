@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/shared_ptr>
 #include <__cf/unique_ptr>
 #include <__cf/version_memory>
 
