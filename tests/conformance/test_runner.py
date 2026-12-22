@@ -7,9 +7,10 @@ import hashlib
 from runner.snapshot import snapshot, TOOLS
 from subprocess import CompletedProcess
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from runner.execute import Verdict, compare, diagnostic, outcome
+from runner.execute import Invocation, Verdict, compare, diagnostic, outcome, run_one
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
 from run import counts, junit, schedule, runtime_roots, report_row, reference_skip
 
@@ -61,6 +62,22 @@ class TestHarness(unittest.TestCase):
             second.mkdir()
             with self.assertRaises(ValueError):
                 snapshot(source, [case], second, base)
+
+    def test_frontend_and_link_agree_on_runtime(self):
+        host = "x86_64-linux"
+        module = json.dumps({"format": "cfcpp.ir/1", "standard": "c++20", "target": host}).encode()
+        for hosted, flags in ((False, ["-ffreestanding"]), (True, ["--sysroot=/sysroot"])):
+            case = replace(self.case, mode="run", result=0, hosted=hosted)
+            job = Invocation(case, host, 0, sysroot=Path("/sysroot") if hosted else None)
+            replies = (module, b'{"valid":true}', module, b"", b"")
+            with patch("runner.execute.invoke",
+                       side_effect=[CompletedProcess([], 0, data, b"") for data in replies]) as log:
+                self.assertEqual(run_one(job, Path("bin"), host, 1).status, "PASS")
+                for index, name in ((0, "cfcpp-fe"), (3, "cfcpp-codegen")):
+                    command = log.call_args_list[index].args[0]
+                    self.assertEqual(command[0].name, name)
+                    self.assertEqual([arg for arg in command[1:] if str(arg).startswith(
+                        ("-ffreestanding", "--sysroot="))], flags)
 
     def test_cross_libc_selection(self):
         cross, host = "riscv64-linux", "x86_64-linux"

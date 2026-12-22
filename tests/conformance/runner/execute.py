@@ -184,9 +184,14 @@ def run_one(job, binary, host, timeout):
             def tool(name, *args, input=None):
                 return invoke([binary / f"cfcpp-{name}", "--json", *args], tmp, timeout, input)
 
-            args = [f"--target={target}", f"-std={job.standard}", case.path]
+            # The front end embeds runtime calls and __STDC_HOSTED__ in
+            # the IR. Its environment must agree with the final link.
+            flags = []
+            if target != "vm" and case.mode == "run" and not case.hosted:
+                flags.append("-ffreestanding")
             if job.sysroot:
-                args.insert(0, f"--sysroot={job.sysroot}")
+                flags.append(f"--sysroot={job.sysroot}")
+            args = [*flags, f"--target={target}", f"-std={job.standard}", case.path]
             if case.mode == "diagnose":
                 phase = "check"
                 return diagnostic(tool("check", *args), phase, case, True)
@@ -224,9 +229,6 @@ def run_one(job, binary, host, timeout):
                     if not shutil.which(ld):
                         return Verdict("SKIP", phase, f"missing linker {ld}")
             exe = tmp / ("test.cfvm" if target == "vm" else "test")
-            flags = [] if case.hosted or target == "vm" else ["-ffreestanding"]
-            if job.sysroot:
-                flags.append(f"--sysroot={job.sysroot}")
             binary_output = tool("codegen", "--link", *flags, "-o", exe, "-", input=optimized.stdout)
             if binary_output.returncode:
                 text = excerpt(binary_output.stderr)
