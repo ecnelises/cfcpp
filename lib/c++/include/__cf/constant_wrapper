@@ -1,0 +1,177 @@
+#pragma once
+#include <__cf/invoke>
+#include <__cf/sequence>
+
+namespace std {
+namespace __cf {
+// [const.wrap.class] Retain the extent and the actual values of array
+// arguments. A literal's address cannot be a template argument.
+template <class T> struct FixedValue {
+  using type = T;
+  constexpr FixedValue(T v) noexcept : data(v) {}
+  T data;
+};
+
+template <class T, size_t N> struct FixedValue<T[N]> {
+  using type = T[N];
+  T data[N];
+  template <size_t... I>
+  constexpr FixedValue(T (&v)[N], index_sequence<I...>) noexcept
+      : data{v[I]...} {}
+  constexpr FixedValue(T (&v)[N]) noexcept
+      : FixedValue(v, make_index_sequence<N>{}) {}
+};
+template <class T, size_t N> FixedValue(T (&)[N]) -> FixedValue<T[N]>;
+} // namespace __cf
+
+template <__cf::FixedValue X, class = typename decltype(X)::type>
+struct constant_wrapper;
+
+namespace __cf {
+template <class T>
+concept ConstexprParameter = requires { typename constant_wrapper<T::value>; };
+
+struct ConstantOperators {
+#define __CF_CW_UNARY(OP)                                                      \
+  template <ConstexprParameter T>                                              \
+  friend constexpr auto operator OP(T) noexcept                                \
+      -> constant_wrapper<(OP T::value)> {                                     \
+    return {};                                                                 \
+  }
+  __CF_CW_UNARY(+)
+  __CF_CW_UNARY(-)
+  __CF_CW_UNARY(~)
+  __CF_CW_UNARY(!)
+  __CF_CW_UNARY(&)
+  __CF_CW_UNARY(*)
+#undef __CF_CW_UNARY
+#define __CF_CW_BINARY(OP)                                                     \
+  template <ConstexprParameter L, ConstexprParameter R>                        \
+  friend constexpr auto operator OP(L, R) noexcept                             \
+      -> constant_wrapper<(L::value OP R::value)> {                            \
+    return {};                                                                 \
+  }
+  __CF_CW_BINARY(+)
+  __CF_CW_BINARY(-)
+  __CF_CW_BINARY(*)
+  __CF_CW_BINARY(/)
+  __CF_CW_BINARY(%)
+  __CF_CW_BINARY(<<)
+  __CF_CW_BINARY(>>)
+  __CF_CW_BINARY(&)
+  __CF_CW_BINARY(|)
+  __CF_CW_BINARY(^)
+  __CF_CW_BINARY(<=>)
+  __CF_CW_BINARY(<)
+  __CF_CW_BINARY(<=)
+  __CF_CW_BINARY(==)
+  __CF_CW_BINARY(!=)
+  __CF_CW_BINARY(>)
+  __CF_CW_BINARY(>=)
+  __CF_CW_BINARY(->*)
+#undef __CF_CW_BINARY
+#define __CF_CW_LOGICAL(OP)                                                    \
+  template <ConstexprParameter L, ConstexprParameter R>                        \
+    requires(!is_constructible_v<bool, decltype(L::value)> ||                  \
+             !is_constructible_v<bool, decltype(R::value)>)                    \
+  friend constexpr auto operator OP(L, R) noexcept                             \
+      -> constant_wrapper<(L::value OP R::value)> {                            \
+    return {};                                                                 \
+  }
+  __CF_CW_LOGICAL(&&)
+  __CF_CW_LOGICAL(||)
+#undef __CF_CW_LOGICAL
+  template <ConstexprParameter L, ConstexprParameter R>
+  friend constexpr auto operator,(L, R) noexcept = delete;
+};
+} // namespace __cf
+
+template <__cf::FixedValue X, class T>
+struct constant_wrapper : __cf::ConstantOperators {
+  static constexpr const auto &value = X.data;
+  using type = constant_wrapper;
+  using value_type = typename decltype(X)::type;
+  constexpr operator decltype(value)() const noexcept { return value; }
+
+  // The wrapped operation must itself produce a structural constant.
+  // These operators never modify the wrapper's storage.
+#define __CF_CW_MUTATE(OP)                                                     \
+  template <__cf::ConstexprParameter R>                                        \
+    requires requires { typename constant_wrapper<(value OP R::value)>; }      \
+  constexpr auto operator OP(R) const noexcept                                 \
+      -> constant_wrapper<(value OP R::value)> {                               \
+    return {};                                                                 \
+  }
+  __CF_CW_MUTATE(=)
+  __CF_CW_MUTATE(+=)
+  __CF_CW_MUTATE(-=)
+  __CF_CW_MUTATE(*=)
+  __CF_CW_MUTATE(/=)
+  __CF_CW_MUTATE(%=)
+  __CF_CW_MUTATE(&=)
+  __CF_CW_MUTATE(|=)
+  __CF_CW_MUTATE(^=)
+  __CF_CW_MUTATE(<<=)
+  __CF_CW_MUTATE(>>=)
+#undef __CF_CW_MUTATE
+#define __CF_CW_STEP(OP)                                                       \
+  template <class Self = constant_wrapper>                                     \
+    requires requires { typename constant_wrapper<(OP Self::value)>; }         \
+  constexpr auto operator OP() const noexcept                                  \
+      -> constant_wrapper<(OP Self::value)> {                                  \
+    return {};                                                                 \
+  }                                                                            \
+  template <class Self = constant_wrapper>                                     \
+    requires requires { typename constant_wrapper<(Self::value OP)>; }         \
+  constexpr auto operator OP(int) const noexcept                               \
+      -> constant_wrapper<(Self::value OP)> {                                  \
+    return {};                                                                 \
+  }
+  __CF_CW_STEP(++)
+  __CF_CW_STEP(--)
+#undef __CF_CW_STEP
+private:
+  template <class... A> static constexpr bool constant_call() {
+    if constexpr ((... && __cf::ConstexprParameter<remove_cvref_t<A>>))
+      return requires {
+        typename constant_wrapper<std::invoke(value,
+                                              remove_cvref_t<A>::value...)>;
+      };
+    else
+      return false;
+  }
+  template <class... A> static constexpr bool constant_subscript() {
+    if constexpr ((... && __cf::ConstexprParameter<remove_cvref_t<A>>))
+      return requires {
+        typename constant_wrapper<value[remove_cvref_t<A>::value...]>;
+      };
+    else
+      return false;
+  }
+
+public:
+  template <class... A>
+    requires(constant_call<A...>() || is_invocable_v<decltype(value), A...>)
+  static constexpr decltype(auto) operator()(A &&...args) noexcept(
+      constant_call<A...>() || is_nothrow_invocable_v<decltype(value), A...>) {
+    if constexpr (constant_call<A...>())
+      return constant_wrapper<std::invoke(value,
+                                          remove_cvref_t<A>::value...)>{};
+    else
+      return std::invoke(value, static_cast<A &&>(args)...);
+  }
+
+  template <class... A>
+    requires(constant_subscript<A...>() ||
+             requires { value[std::declval<A>()...]; })
+  static constexpr decltype(auto)
+  operator[](A &&...args) noexcept(constant_subscript<A...>() ||
+                                   noexcept(value[std::declval<A>()...])) {
+    if constexpr (constant_subscript<A...>())
+      return constant_wrapper<value[remove_cvref_t<A>::value...]>{};
+    else
+      return value[static_cast<A &&>(args)...];
+  }
+};
+template <__cf::FixedValue X> inline constexpr auto cw = constant_wrapper<X>{};
+} // namespace std

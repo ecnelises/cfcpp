@@ -2,6 +2,7 @@
 #define __cpp_lib_as_const 201510L
 #define __cpp_lib_exchange_function 201304L
 #if __cplusplus >= 202603L
+#define __cpp_lib_constant_wrapper 202603L
 #define __cpp_lib_integer_sequence 202511L
 #else
 #define __cpp_lib_integer_sequence 201304L

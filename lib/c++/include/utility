@@ -226,3 +226,6 @@ template <class A, class B> constexpr bool cmp_greater_equal(A a, B b) {
 [[noreturn]] inline void unreachable() noexcept { __builtin_unreachable(); }
 #endif
 } // namespace std
+#if __cplusplus >= 202603L
+#include <__cf/constant_wrapper>
+#endif
