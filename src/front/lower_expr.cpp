@@ -435,6 +435,8 @@ int Lower::value(Expr e) {
                         ir::Void, {p});
     }
     case N::Trap:
+        if (e->text == "constant-diagnostic" && eval)
+            return external("__cf_constexpr_error", ir::Void, {value(e->arg())});
         if (e->text == "precondition") {
             int valid = value(e->arg());
             b.loc = e->loc;

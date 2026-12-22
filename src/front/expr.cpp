@@ -289,6 +289,12 @@ Expr Parser::primary() {
     if (take("__builtin_cfcpp_atomic")) return atomicExpression(t.loc);
     if (take("__builtin_cfcpp_bit_cast")) return bitCast(t.loc);
     if (is("__builtin_cfcpp_trait")) return trait();
+    if (take("__builtin_cfcpp_constexpr_error")) {
+        need("(");
+        auto message = convert(expression(2), ty.ptr(ty.qualify(ty[K::Char], true)));
+        need(")");
+        return ctx.make(N::Trap, t.loc, ty[K::Void], {message}, "constant-diagnostic");
+    }
     if (take("__builtin_cfcpp_precondition")) {
         need("(");
         auto cond = boolean(expression());

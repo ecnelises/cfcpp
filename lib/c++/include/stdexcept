@@ -1,0 +1,86 @@
+#pragma once
+#include <exception>
+#include <string>
+
+namespace std {
+namespace __cf {
+struct error_text {
+    unsigned owners;
+    char* bytes;
+};
+
+inline error_text* copy_text(const char* message) {
+    size_t length = 0;
+    while (message[length])
+        ++length;
+    auto p = new error_text{1, new char[length + 1]};
+    for (size_t i = 0; i <= length; ++i)
+        p->bytes[i] = message[i];
+    return p;
+}
+inline error_text* retain(error_text* p) noexcept {
+    unsigned old = __builtin_cfcpp_atomic(load, &p->owners);
+    while (!__builtin_cfcpp_atomic(compare, &p->owners, &old, old + 1)) {
+    }
+    return p;
+}
+inline void release(error_text* p) noexcept {
+    unsigned old = __builtin_cfcpp_atomic(load, &p->owners);
+    while (!__builtin_cfcpp_atomic(compare, &p->owners, &old, old - 1)) {
+    }
+    if (old == 1) {
+        delete[] p->bytes;
+        delete p;
+    }
+}
+} // namespace __cf
+#define __CF_ERROR_BASE(name)                                                                      \
+    class name : public exception {                                                                \
+        __cf::error_text* __message;                                                               \
+                                                                                                   \
+      public:                                                                                      \
+        explicit name(const char* text) : __message(__cf::copy_text(text)) {                       \
+        }                                                                                          \
+        explicit name(const string& text) : __message(__cf::copy_text(text.c_str())) {             \
+        }                                                                                          \
+        name(const name& other) noexcept : __message(__cf::retain(other.__message)) {              \
+        }                                                                                          \
+        name& operator=(const name& other) noexcept {                                              \
+            auto incoming = __cf::retain(other.__message);                                         \
+            __cf::release(__message);                                                              \
+            __message = incoming;                                                                  \
+            return *this;                                                                          \
+        }                                                                                          \
+        ~name() noexcept override {                                                                \
+            __cf::release(__message);                                                              \
+        }                                                                                          \
+        const char* what() const noexcept override {                                               \
+            return __message->bytes;                                                               \
+        }                                                                                          \
+    };
+__CF_ERROR_BASE(logic_error)
+__CF_ERROR_BASE(runtime_error)
+#undef __CF_ERROR_BASE
+#define __CF_ERROR_DERIVED(name, base)                                                             \
+    class name : public base {                                                                     \
+      public:                                                                                      \
+        explicit name(const char* text) : base(text) {                                             \
+        }                                                                                          \
+        explicit name(const string& text) : base(text) {                                           \
+        }                                                                                          \
+        name(const name& other) noexcept : base(other) {                                           \
+        }                                                                                          \
+        name& operator=(const name& other) noexcept {                                              \
+            base::operator=(other);                                                                \
+            return *this;                                                                          \
+        }                                                                                          \
+    };
+__CF_ERROR_DERIVED(domain_error, logic_error)
+__CF_ERROR_DERIVED(invalid_argument, logic_error)
+__CF_ERROR_DERIVED(length_error, logic_error)
+__CF_ERROR_DERIVED(out_of_range, logic_error)
+__CF_ERROR_DERIVED(range_error, runtime_error)
+__CF_ERROR_DERIVED(overflow_error, runtime_error)
+__CF_ERROR_DERIVED(underflow_error, runtime_error)
+#undef __CF_ERROR_DERIVED
+} // namespace std

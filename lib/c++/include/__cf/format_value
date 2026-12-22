@@ -1,0 +1,89 @@
+#pragma once
+#include <cstdint>
+#include <stdexcept>
+#include <type_traits>
+
+namespace std {
+class format_error : public runtime_error {
+  public:
+    explicit format_error(const char* text) : runtime_error(text) {}
+    explicit format_error(const string& text) : runtime_error(text) {}
+    format_error(const format_error& other) noexcept : runtime_error(other) {}
+    format_error& operator=(const format_error& other) noexcept {
+        runtime_error::operator=(other);
+        return *this;
+    }
+};
+namespace __fmt {
+enum tag { unknown, sint, uint, boolean, character, text, real32, real64, pointer };
+struct value {
+    tag kind;
+    bool negative;
+    unsigned long long number;
+    double real;
+    const char* chars;
+    size_t length;
+};
+[[noreturn]] constexpr void fail(const char* message) {
+    if (__builtin_is_constant_evaluated())
+        __builtin_cfcpp_constexpr_error(message);
+    else
+        throw format_error(message);
+}
+template <class T> constexpr tag kind_of() {
+    using U = __builtin_cfcpp_type(decay, T);
+    if constexpr (__builtin_cfcpp_trait(is_same, U, char)) return character;
+    if constexpr (__builtin_cfcpp_trait(is_same, U, bool)) return boolean;
+    if constexpr (__builtin_cfcpp_trait(is_integral, U)) {
+        if constexpr (__builtin_cfcpp_trait(is_signed, U))
+            return sint;
+        else
+            return uint;
+    }
+    if constexpr (__builtin_cfcpp_trait(is_same, U, float)) return real32;
+    if constexpr (__builtin_cfcpp_trait(is_floating_point, U)) return real64;
+    if constexpr (__builtin_cfcpp_trait(is_same, U, const char*) ||
+                  __builtin_cfcpp_trait(is_same, U, char*) ||
+                  __builtin_cfcpp_trait(is_same, U, string) ||
+                  __builtin_cfcpp_trait(is_same, U, string_view))
+        return text;
+    if constexpr (__builtin_cfcpp_trait(is_same, U, void*) ||
+                  __builtin_cfcpp_trait(is_same, U, const void*) ||
+                  __builtin_cfcpp_trait(is_null_pointer, U))
+        return pointer;
+    return unknown;
+}
+template <class T> constexpr value type_value() {
+    value v{};
+    v.kind = kind_of<T>();
+    return v;
+}
+template <class T> constexpr value wrap(T& data) {
+    auto v = type_value<T>();
+    if constexpr (kind_of<T>() == text) {
+        if constexpr (__builtin_cfcpp_trait(is_pointer, __builtin_cfcpp_type(decay, T))) {
+            v.chars = data;
+            if (!v.chars) fail("null string argument");
+            while (v.chars[v.length])
+                ++v.length;
+        } else {
+            v.chars = data.data();
+            v.length = data.size();
+        }
+    } else if constexpr (kind_of<T>() == real32 || kind_of<T>() == real64) {
+        v.real = data;
+    } else if constexpr (kind_of<T>() == pointer) {
+        v.number = reinterpret_cast<uintptr_t>(data);
+    } else if constexpr (kind_of<T>() != unknown) {
+        v.number = static_cast<unsigned long long>(data);
+        if (data < 0) {
+            v.number = 0ull - v.number;
+            v.negative = true;
+        }
+    } else {
+        static_assert(false, "this argument has no enabled formatter");
+    }
+    return v;
+}
+} // namespace __fmt
+} // namespace std

@@ -201,6 +201,8 @@ string VM::materialize(const string& initializer, Data& dest) {
     return r.initialized;
 }
 VM::Value VM::builtin(const string& name, const vector<Value>& args) {
+    if (strict && name == "__cf_constexpr_error" && args.size() == 1)
+        fail(loc, cstring(args.front(), 1024), "E.constexpr");
     if (name == "__cf_eh_state" && args.empty()) {
         if (!exceptionState.bits) exceptionState = alloc(32, Automatic, true);
         return exceptionState;

@@ -1,0 +1,165 @@
+#pragma once
+#include <__cf/format_value>
+
+namespace std {
+namespace __fmt {
+constexpr bool digit(char c) {
+    return c >= '0' && c <= '9';
+}
+constexpr bool align_char(char c) {
+    return c == '<' || c == '>' || c == '^';
+}
+constexpr bool one_of(char c, const char* options) {
+    for (size_t i = 0; options[i]; ++i)
+        if (c == options[i]) return true;
+    return false;
+}
+struct field {
+    size_t index;
+    char fill;
+    char align;
+    char sign;
+    char presentation;
+    bool alternate;
+    bool zero;
+    int width;
+    int precision;
+};
+struct cursor {
+    const char* data;
+    size_t size;
+    const value* args;
+    size_t count;
+    bool checking;
+    size_t pos;
+    size_t next;
+    int mode;
+
+    constexpr char peek(size_t n = 0) const { return pos + n < size ? data[pos + n] : '\0'; }
+    constexpr char read() {
+        if (pos == size) fail("incomplete format field");
+        return data[pos++];
+    }
+    constexpr int digits() {
+        if (!digit(peek())) fail("expected a numeric field");
+        int n = 0;
+        do {
+            int d = read() - '0';
+            if (n > (2147483647 - d) / 10) fail("format field is too large");
+            n = n * 10 + d;
+        } while (digit(peek()));
+        return n;
+    }
+    constexpr size_t index() {
+        bool manual = digit(peek());
+        int now = manual ? 2 : 1;
+        if (mode != 0 && mode != now) fail("mixed automatic and manual argument indices");
+        mode = now;
+        if (peek() == '0' && digit(peek(1))) fail("leading zero in argument index");
+        size_t id = manual ? static_cast<size_t>(digits()) : next++;
+        if (id >= count) fail("argument index out of range");
+        if (args[id].kind == unknown) fail("argument is not formattable");
+        return id;
+    }
+    constexpr int dimension() {
+        if (peek() != '{') return digits();
+        read();
+        auto id = index();
+        if (read() != '}') fail("invalid nested replacement field");
+        const auto& v = args[id];
+        if (v.kind != uint && v.kind != sint) fail("width or precision must be integral");
+        if (checking) return 1;
+        if (v.negative || v.number > 2147483647u) fail("invalid width or precision");
+        return static_cast<int>(v.number);
+    }
+    // The same grammar and type checks are used for immediate construction
+    // of basic_format_string and for vformat with a runtime string.
+    constexpr field replacement() {
+        field f{};
+        f.fill = ' ';
+        f.precision = -1;
+        f.index = index();
+        if (peek() == ':') {
+            read();
+            if (peek() != '}' && align_char(peek(1))) {
+                if (peek() == '{') fail("invalid fill character");
+                f.fill = read();
+                f.align = read();
+            } else if (align_char(peek()))
+                f.align = read();
+            if (one_of(peek(), "+- ")) f.sign = read();
+            if (peek() == '#') {
+                f.alternate = true;
+                read();
+            }
+            if (peek() == '0') {
+                f.zero = true;
+                read();
+            }
+            if (digit(peek()) || peek() == '{') f.width = dimension();
+            if (peek() == '.') {
+                read();
+                f.precision = dimension();
+            }
+            if (peek() != '}') f.presentation = read();
+        }
+        if (read() != '}') fail("invalid format specification");
+        auto k = args[f.index].kind;
+        auto type = f.presentation;
+        bool numeric = one_of(type, "bBdoxX");
+        bool real = k == real32 || k == real64;
+        bool plain = k == text || (k == boolean && !numeric) || (k == character && !numeric);
+        bool ok = !type;
+        if (real)
+            ok = ok || one_of(type, "aAeEfFgG");
+        else if (k == text)
+            ok = ok || type == 's';
+        else if (k == boolean)
+            ok = ok || numeric || type == 's';
+        else if (k == pointer)
+            ok = ok || type == 'p';
+        else
+            ok = ok || numeric || type == 'c';
+#if __cplusplus >= 202302L
+        if ((k == text || k == character) && type == '?') ok = true;
+#endif
+#if __cplusplus >= 202603L
+        if (k == pointer && type == 'P') ok = true;
+#endif
+        if (!ok) fail("incompatible presentation type");
+        if ((plain || type == 'c' || k == pointer) && (f.sign || f.alternate))
+            fail("sign and alternate form require a numeric presentation");
+        if (f.zero && (plain || type == 'c')) fail("zero padding requires a numeric presentation");
+        if (f.precision >= 0 && !real && k != text) fail("precision not allowed for this argument");
+        return f;
+    }
+    constexpr bool escaped(char c) {
+        if (c != '{' && c != '}') return true;
+        if (peek() == c) {
+            read();
+            return true;
+        }
+        if (c == '}') fail("unmatched closing brace");
+        return false;
+    }
+};
+constexpr void validate(string_view fmt, const value* args, size_t length) {
+    cursor c{fmt.data(), fmt.size(), args, length, true, 0, 0, 0};
+    while (c.pos < c.size) {
+        char ch = c.read();
+        if (!c.escaped(ch)) c.replacement();
+    }
+}
+} // namespace __fmt
+template <class C, class... Args> class basic_format_string {
+    basic_string_view<C> __view;
+
+  public:
+    consteval basic_format_string(const C* s) : __view(s) {
+        __fmt::value types[1 + sizeof...(Args)] = {__fmt::type_value<Args>()...};
+        __fmt::validate(__view, types, sizeof...(Args));
+    }
+    constexpr basic_string_view<C> get() const noexcept { return __view; }
+};
+template <class... Args> using format_string = basic_format_string<char, Args...>;
+} // namespace std
