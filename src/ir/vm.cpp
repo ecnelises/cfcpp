@@ -381,7 +381,33 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
         error("output limit exceeded", "E.vm.limit");
       return name == "putchar" ? int(uint8_t(args[0].bits)) : 0;
     }
-    if (args.size() == 2 && name == "strcmp")
+    if (args.size() == 1 && name == "strerror") {
+      // The virtual target starts in the C locale. Use guest-owned static
+      // storage so the returned pointer never aliases a host address.
+      if (!error_buffer.bits)
+        error_buffer = alloc(96, Static, true, false);
+      auto code = int32_t(args[0].bits);
+      static const std::unordered_map<int, string> descriptions = {
+          {0, "Success"},
+          {1, "Operation not permitted"},
+          {2, "No such file or directory"},
+          {5, "Input/output error"},
+          {9, "Bad file descriptor"},
+          {12, "Cannot allocate memory"},
+          {13, "Permission denied"},
+          {17, "File exists"},
+          {22, "Invalid argument"},
+          {28, "No space left on device"},
+          {33, "Numerical argument out of domain"},
+          {34, "Numerical result out of range"}};
+      auto it = descriptions.find(code);
+      string message =
+          it != descriptions.end() ? it->second : "Error " + to_string(code);
+      message.push_back(0);
+      memory.at(error_buffer.bits).bytes.replace(0, message.size(), message);
+      return error_buffer;
+    }
+    if (args.size() == 2 && (name == "strcmp" || name == "strcoll"))
       return cstring(args[0]).compare(cstring(args[1]));
     if (args.size() == 2 && name == "calloc") {
       if (args[0].bits && args[1].bits > memory_limit / args[0].bits)
@@ -418,8 +444,26 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
       }
       if (name == "memcmp")
         return read_bytes(a, n).compare(read_bytes(b, n));
-      if (name == "strncmp")
+      if (name == "strncmp") {
+        if (!n) {
+          resolve(a, 0);
+          resolve(b, 0);
+        }
         return cstring(a, n).compare(cstring(b, n));
+      }
+      if (name == "strxfrm") {
+        auto text = cstring(b);
+        auto size = text.size();
+        if (n) {
+          text.push_back(0);
+          if (a.origin.owner == b.origin.owner &&
+              (a.bits >= b.bits ? a.bits - b.bits < text.size()
+                                : b.bits - a.bits < std::min(n, text.size())))
+            ub("overlap", "overlapping strxfrm ranges");
+          put(a, string_view(text).substr(0, n), {});
+        }
+        return size;
+      }
     }
   }
   if (args.size() == 1) {

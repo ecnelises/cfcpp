@@ -16,8 +16,8 @@ Tokens line_tokens(string_view text, Dialect d) {
   return tokens;
 }
 } // namespace
-Preprocessor::Preprocessor(const Options &opts)
-    : opt(opts), search(opt.include) {
+Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
+    : opt(opts), headers(cache ? *cache : local_cache), search(opt.include) {
   if (!opt.nostdinc && !opt.resources.empty()) {
     search.push_back(opt.resources / "c++/include");
     search.push_back(opt.resources / "runtime/include");
@@ -51,6 +51,7 @@ Preprocessor::Preprocessor(const Options &opts)
   };
   auto t = opt.target;
   add("__CFCPP__");
+  add("__cpp_modules", "201907L");
   add("__cplusplus", to_string(opt.dialect.macro()) + "L");
   if (opt.dialect.future) {
     add("__CFCPP_FUTURE__");
@@ -261,6 +262,28 @@ void Preprocessor::file(const fs::path &path, string_view source) {
     bool active = groups.empty() || groups.back().active;
     size_t stop = std::min(ts.size(), end + 1);
     if (begin == end || (!ts[begin].is("#") && !ts[begin].is("%:"))) {
+      auto keyword = begin + (ts[begin].is("export") ? 1 : 0);
+      if (active && keyword < end && ts[keyword].is("module") &&
+          keyword + 1 < end && ts[keyword + 1].id()) {
+        for (auto j = keyword + 1; j < end && ts[j].id(); j += 2) {
+          auto found = macros.find(ts[j].text);
+          if ((found != macros.end() && !found->second.function) ||
+              (j + 1 < end && ts[j + 1].is("(")))
+            fail(ts[j].loc, "macro in module name", "E.module.macro");
+          if (j + 1 == end || (!ts[j + 1].is(".") && !ts[j + 1].is(":")))
+            break;
+        }
+      }
+      if (active && keyword < end && ts[keyword].is("import") &&
+          ts[end - 1].is(";")) {
+        flush();
+        if (import_header(ts, begin, end)) {
+          if (stop > end)
+            result.tokens.push_back(ts[end]);
+          begin = stop;
+          continue;
+        }
+      }
       if (active)
         pending.insert(pending.end(), ts.begin() + begin, ts.begin() + stop);
       begin = stop;
@@ -310,7 +333,7 @@ void Preprocessor::file(const fs::path &path, string_view source) {
             t.text = alternative(t.text);
         define(line);
       } else if (op == "undef")
-        macros.erase(single());
+        undefine(single());
       else if (op == "include" || op == "embed")
         include(std::move(line), loc, op == "embed");
       else if (op == "error")

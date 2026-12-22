@@ -45,7 +45,7 @@ class VM {
   std::unordered_map<string, uint64_t> addresses;
   std::unordered_map<uint64_t, string> indirect;
   std::map<uint64_t, Region> memory;
-  Value exception_state;
+  Value exception_state, error_buffer;
   uint64_t next = 0x10000, used = 0, registers = 0;
   [[noreturn]] void error(string message, string code = "E.vm") const;
   [[noreturn]] void ub(string reason, string message) const;

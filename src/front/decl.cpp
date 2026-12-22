@@ -1,4 +1,5 @@
 #include "front/diagnostic.hpp"
+#include "front/modules.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 #include <climits>
@@ -16,7 +17,10 @@ void Parser::namespace_decl(bool inlined) {
   if (take("=")) {
     string target = qualified_id();
     need(";");
-    ctx.namespace_alias[name] = target;
+    auto qualified = qualify(name);
+    ctx.namespace_alias[qualified] = target;
+    if (exporting && module_scope)
+      module_scope->binding(qualified).namespace_alias = target;
     return;
   }
   auto qualified = qualify(name);
@@ -26,6 +30,10 @@ void Parser::namespace_decl(bool inlined) {
     ctx.inline_namespaces[prev].push_back(qualified);
   ns = qualified;
   ctx.namespaces.insert(ns);
+  if (exporting && name == "__anonymous")
+    diagnostic(loc, "an unnamed namespace cannot be exported",
+               "E.module.export");
+  publish(ns);
   need("{");
   push();
   while (!take("}"))
@@ -46,6 +54,7 @@ void Parser::using_decl() {
       auto &table = fn ? scopes.back().vars : ctx.globals;
       auto [it, inserted] =
           table.emplace(fn ? member->name : qualify(member->name), member);
+      publish(qualify(member->name), nullptr, member);
       if (!inserted && it->second != member)
         diagnostic(loc, "conflicting using enum declaration",
                    "E.enum.conflict");
@@ -72,6 +81,7 @@ void Parser::using_decl() {
     } else if (auto v = lookup(name)) {
       require_access(*v, loc);
       scopes.back().vars[unqualified(name)] = v;
+      publish(qualify(unqualified(name)), nullptr, v);
     } else {
       auto id = unqualified(name);
       bool found = false;
@@ -87,10 +97,16 @@ void Parser::using_decl() {
               if (std::ranges::find(sequence, item) == sequence.end())
                 sequence.push_back(item);
           };
-          if (!set.empty())
+          if (!set.empty()) {
             add(ctx.overloads[qualify(id)], set);
-          if (visible_template(path))
+            for (auto f : set)
+              publish(qualify(id), nullptr, nullptr, f);
+          }
+          if (visible_template(path)) {
             add(ctx.generic[qualify(id)], ctx.generic.at(path));
+            for (auto def : ctx.generic.at(path))
+              publish(qualify(id), nullptr, nullptr, nullptr, def);
+          }
         }
         found = true;
         break;
@@ -125,12 +141,20 @@ void Parser::item() {
   attributes();
   if (take(";"))
     return;
-  if (take("export")) {
+  if (is("export")) {
+    auto start = pop().loc;
+    if (exporting || !module_scope || !module_scope->interface ||
+        module_scope->private_fragment || ns.contains("__anonymous"))
+      diagnostic(start, "export requires namespace scope in a module interface",
+                 "E.module.export");
+    exporting = true;
     if (take("{")) {
       while (!take("}"))
         item();
-      return;
-    }
+    } else
+      item();
+    exporting = false;
+    return;
   }
   if (is("namespace") || (is("inline") && is("namespace", 1))) {
     namespace_decl(take("inline"));
@@ -163,9 +187,9 @@ void Parser::item() {
     c_link = old;
     return;
   }
-  if (is("module") || is("import"))
-    diagnostic(peek().loc, "module declaration requires a module build context",
-               "E.module");
+  if ((is("module") || is("import")) && !lookup_type(peek().text))
+    diagnostic(peek().loc, "module directive requires global namespace scope",
+               "E.module.scope");
   // A constructor or destructor defined outside its class has no return
   // type. Resolve the qualifier before entering the member parameter scope.
   if (!owner) {
@@ -291,6 +315,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         if (def.params.empty())
           diagnostic(d.loc, "unsupported abbreviated template", "E.template");
         ctx.generic[def.name].push_back(&def);
+        publish(def.name, nullptr, nullptr, nullptr, &def);
       } else {
         auto previous = owner;
         if (!owner && d.name.contains("::"))
@@ -329,6 +354,17 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                    (spec.constant && global && !spec.inline_decl) ||
                    (!field && global && d.type->is_const && !spec.external &&
                     !spec.inline_decl);
+    if (module_scope && !field && global && !module_scope->private_fragment &&
+        !ns.contains("__anonymous")) {
+      if (exporting && ctx.globals.contains(name) &&
+          !ctx.modules->exported_names.contains(name))
+        diagnostic(d.loc, "export follows non-exported variable declaration",
+                   "E.module.redeclaration");
+      if (spec.is_static && exporting)
+        diagnostic(d.loc, "cannot export a variable with internal linkage",
+                   "E.module.linkage");
+      v->is_static = spec.is_static;
+    }
     if (storage == Storage::Global) {
       v->inline_storage =
           (global && (spec.inline_decl || (field && spec.constant)) &&
@@ -364,6 +400,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       else
         declare(v);
     }
+    if (global && !field)
+      publish(name, nullptr, v);
     Expr init = nullptr;
     Ty type = d.type;
     if (direct && is("(")) {
@@ -500,6 +538,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (friend_class && spec.friend_decl)
     current.hidden_in.push_back(friend_class);
   current.local = (!owner && spec.is_static) || ns.contains("__anonymous");
+  if (exporting && !owner && current.local)
+    diagnostic(d.loc, "cannot export a function with internal linkage",
+               "E.module.linkage");
   if (owner && owner->lambda)
     current.local = true;
   for (auto v : current.params) {
@@ -643,6 +684,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                    "E.class.ref");
       continue;
     }
+    if (exporting && !owner && !friend_class && !prev->exported)
+      diagnostic(d.loc, "export follows non-exported function declaration",
+                 "E.module.redeclaration");
     if (prev->result != current.result || prev->constant != current.constant ||
         prev->immediate != current.immediate)
       diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");
@@ -686,6 +730,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       prev->hidden_in.push_back(friend_class);
     current.hidden_in = prev->hidden_in;
     f = prev;
+    current.exported = prev->exported;
     if (defined)
       *f = std::move(current);
     break;
@@ -702,6 +747,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (f->owner)
       f->owner->methods.push_back(f);
   }
+  if (!block)
+    publish(f->name, nullptr, nullptr, f);
   if (friend_class && spec.friend_decl)
     friend_class->friend_functions.insert(f);
   if (f->function_template)

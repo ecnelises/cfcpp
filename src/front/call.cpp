@@ -86,6 +86,10 @@ Expr Parser::named(string name, Loc loc) {
   // have been parsed, even when it names a template-id ([temp.names]).
   if (generic || !set.empty() || (unqualified_id && (is("(") || is("<")))) {
     auto e = ctx.make(N::Function, loc, nullptr, {}, name);
+    // A failed ordinary lookup only permits ADL. Do not reopen the
+    // global overload set after parsing the arguments.
+    if (!generic && set.empty())
+      block_calls[e] = {};
     if ((generic || unqualified_id) && is("<"))
       explicit_template_args[e] = template_args();
     if (imports && imports->size() > 1)
@@ -264,8 +268,18 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         size_t index = i - size_t(object != nullptr);
         if (index >= a.fn->params.size() || index >= b.fn->params.size())
           continue;
-        x = a.fn->params[index]->type->k;
-        y = b.fn->params[index]->type->k;
+        auto first = a.fn->params[index]->type;
+        auto second = b.fn->params[index]->type;
+        if (a.score[i] < 4) {
+          if (better_pointer_conversion(args[index], second, first))
+            return false;
+          if (better_pointer_conversion(args[index], first, second)) {
+            less = true;
+            continue;
+          }
+        }
+        x = first->k;
+        y = second->k;
         // Function lvalues may also bind to an rvalue reference.
         // In that case [over.ics.rank] prefers the lvalue reference.
         if (args[index]->type && args[index]->type->k == K::Fn)
@@ -416,8 +430,9 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     if (unqualified_calls.contains(callee) && !callee->parenthesized) {
       set = argument_lookup(unqualified(name), args, loc, explicit_list,
                             std::move(set));
-      if (set.empty() && !visible_template(name) &&
-          visible_functions(name).empty())
+      if (set.empty() &&
+          (block_calls.contains(callee) ||
+           (!visible_template(name) && visible_functions(name).empty())))
         diagnostic(callee->loc, "use of undeclared identifier '" + name + "'",
                    "E.lookup.name");
     }

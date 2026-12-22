@@ -31,6 +31,15 @@ class Case:
     stderr: str = ""
     hosted: bool = False
     reference_requires: tuple[tuple[str, int], ...] = ()
+    units: tuple[tuple[str, str], ...] = ()
+
+    def extra_sources(self):
+        return [self.path.parent / name for name, _ in self.units]
+
+    @property
+    def uses_modules(self):
+        return bool(self.units) or any(c.startswith(("module.", "std.modules", "cpp.import"))
+                                       for c in self.clauses)
 
 
 @dataclass(frozen=True)
@@ -81,7 +90,21 @@ def parse_case(path, root, lookup):
     purpose = data.get("purpose")
     require(type(purpose) is str and len(purpose.strip()) >= 12, "describe the normative property")
     years = editions(data)
-    fields = FIELDS | {"purpose", "years"} | {f"cxx{year}" for year in years}
+    extra = data.get("units", [])
+    require(isinstance(extra, list) and all(isinstance(f, str) for f in extra) and
+            len(set(extra)) == len(extra), "invalid or duplicate extra translation unit")
+    units = []
+    for name in extra:
+        require(re.fullmatch(r"(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.(cppm|cppu|cc)", name),
+                "extra translation units must use relative .cppm, .cppu or .cc paths")
+        unit = path.parent / name
+        require(unit.is_file() and unit.resolve().is_relative_to(root.resolve()),
+                f"missing or external translation unit: {name}")
+        source_bytes = unit.read_bytes()
+        require(source_bytes.strip() and b"// cf-fail" not in source_bytes,
+                "place expected failures only in the primary source")
+        units.append((name, hashlib.sha256(source_bytes).hexdigest()))
+    fields = FIELDS | {"purpose", "years", "units"} | {f"cxx{year}" for year in years}
     require(not (data.keys() - fields), f"unknown fields {sorted(data.keys() - fields)}")
     expected = [i for i, s in enumerate(text.splitlines(), 1)
                 if re.search(r"//\s*cf-fail\b", s)]
@@ -131,7 +154,8 @@ def parse_case(path, root, lookup):
                 require(y >= 26, "erroneous behavior is a C++26 category")
         require(cfg.keys() <= fields, f"irrelevant fields in {mode} case {sorted(cfg.keys()-fields)}")
         variants.append(Case(ident, path, hashlib.sha256(raw).hexdigest(), purpose, y,
-                             mode, tuple(labels), reference_requires=tuple(sorted(features.items())), **cfg))
+                             mode, tuple(labels), units=tuple(units),
+                             reference_requires=tuple(sorted(features.items())), **cfg))
     require(not expected or any(c.line for c in variants), "unused cf-fail marker")
     return variants
 

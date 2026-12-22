@@ -1,5 +1,4 @@
-#include "front/parser.hpp"
-#include "front/pp.hpp"
+#include "front/modules.hpp"
 #include "ir/vm.hpp"
 #include "tools/link.hpp"
 #include <iostream>
@@ -47,9 +46,14 @@ Result<int> compile(const Options &opt) {
   if (opt.inputs.empty())
     return failure("expected a C++ source file");
   if (opt.inputs.size() != 1 && opt.action != Link && opt.action != Check &&
-      opt.action != Vm)
+      opt.action != Vm && opt.action != EmitIR && opt.action != Analyze)
     return failure("expected one source for this output mode");
+  if (!opt.module_output.empty() &&
+      (opt.inputs.size() != 1 || opt.action == EmitBMI ||
+       opt.module_output == opt.output))
+    return failure("use distinct object and module outputs with one source");
   vector<ir::Module> units;
+  front::ModuleGraph graph(opt);
   string entry_name = opt.entry;
   vector<string> objects;
   Json::Array checked;
@@ -77,29 +81,40 @@ Result<int> compile(const Options &opt) {
       units.push_back(std::move(m));
       continue;
     }
-    auto pp = front::Preprocessor(opt).run(path);
+    graph.add(path);
+  }
+  auto &order = graph.plan();
+  if (order.empty() && (opt.action == EmitBMI || !opt.module_output.empty()))
+    return failure("module output requires a C++ source file");
+  for (auto source : order) {
     front::Context ctx(opt);
-    front::Parser parser(ctx, pp.parser_tokens());
-    parser.translation_unit();
+    auto exported = graph.translate(ctx, *source);
+    if (opt.action == EmitBMI)
+      return opt.send_json(graph.image(*source, exported));
+    if (!opt.module_output.empty()) {
+      auto data = graph.image(*source, exported).dump(opt.pretty);
+      if (auto result = write_file(opt.module_output, data + "\n"); !result)
+        return std::unexpected(std::move(result).error());
+    }
     if (opt.action == EmitAST) {
-      return opt.send_json(ctx.json());
+      auto info = ctx.json();
+      if (!source->directives.empty())
+        info["module"] = source->summary();
+      return opt.send_json(info);
     }
     if (opt.action == Check) {
-      checked.push_back({{"source", path},
-                         {"status", "accepted"},
-                         {"functions", int(ctx.functions.size())},
-                         {"records", int(ctx.records.size())},
-                         {"warnings", int(pp.warnings.size())}});
+      Json info{{"source", source->path},
+                {"status", "accepted"},
+                {"functions", int(ctx.functions.size())},
+                {"records", int(ctx.records.size())},
+                {"warnings", int(source->warnings.size())}};
+      if (!source->directives.empty())
+        info["module"] = source->summary();
+      checked.push_back(std::move(info));
       continue;
     }
     auto module = front::lower(ctx);
     ir::optimize(module, opt.level);
-    if (opt.action == EmitIR) {
-      return opt.send_json(module.json());
-    }
-    if (opt.action == Analyze) {
-      return opt.send_json(ir::analyze(module));
-    }
     units.push_back(std::move(module));
   }
   if (opt.action == Check) {
@@ -115,6 +130,13 @@ Result<int> compile(const Options &opt) {
     auto merged = ir::merge(std::move(units));
     units.clear();
     units.push_back(std::move(merged));
+  }
+  if (opt.action == EmitIR || opt.action == Analyze) {
+    if (units.empty())
+      return failure("expected an input module");
+    auto &module = units.front();
+    return opt.send_json(opt.action == EmitIR ? module.json()
+                                              : ir::analyze(module));
   }
   if (opt.action == Vm) {
     if (units.size() != 1)

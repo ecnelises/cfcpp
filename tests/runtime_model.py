@@ -116,7 +116,24 @@ class Runtime:
             return dest
         if name == "strlen":
             return len(read_string(m, a))
-        if name == "strcmp":
+        if name == "strerror":
+            msg = f"Error {a & 0xffffffff}".encode() + bytes(1)
+            m.mem_write(GLOBALS+256, msg)
+            return GLOBALS+256
+        if name == "strxfrm":
+            text = read_string(m, b)
+            if c:
+                m.mem_write(a, (text + bytes(1))[:c])
+            return len(text)
+        if name == "strncmp":
+            for i in range(min(c, 1 << 20)):
+                x, y = m.mem_read(a+i, 1)[0], m.mem_read(b+i, 1)[0]
+                if x != y or x == 0:
+                    return x-y
+            if c > (1 << 20):
+                raise ValueError("string comparison limit")
+            return 0
+        if name in ("strcmp", "strcoll"):
             lhs, rhs = read_string(m, a), read_string(m, b)
             return (lhs > rhs) - (lhs < rhs)
         if name in ("memmove", "memcpy", "memset", "memcmp"):

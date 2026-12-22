@@ -338,6 +338,9 @@ void Parser::template_decl() {
               def.body[1].is("(") &&
               std::ranges::any_of(def.body, [](auto &t) { return t.is("->"); });
   invent_parameters(def);
+  if (exporting && !owner && def.partial)
+    diagnostic(loc, "a partial specialization cannot be exported",
+               "E.module.export");
   auto &declarations = ctx.generic[def.name];
   if (def.record && !def.partial) {
     for (auto &previous : declarations) {
@@ -371,11 +374,18 @@ void Parser::template_decl() {
               break;
             }
       }
+      if (exporting && !owner && !previous->exported)
+        diagnostic(loc,
+                   "export follows non-exported class template declaration",
+                   "E.module.redeclaration");
+      keep.exported = previous->exported;
       previous = &keep;
+      publish(keep.name, nullptr, nullptr, nullptr, &keep);
       return;
     }
   }
   declarations.push_back(&def);
+  publish(def.name, nullptr, nullptr, nullptr, &def);
 }
 string Parser::bind(const Template &def, vector<Tokens> args,
                     const Args &call_args, Loc loc, const Parser &use) {
@@ -673,9 +683,13 @@ Overloads Parser::specialize(const string &name,
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
+  bool foreign =
+      associated && (foreign_module(name) || hidden_header_name(name));
   auto patterns = ctx.generic.at(name);
   for (size_t i = 0; i < patterns.size(); ++i) {
     auto def = patterns[i];
+    if (foreign && !def->exported && !def->friend_class)
+      continue;
     if (def->friend_class &&
         (!associated || !associated->contains(def->friend_class)))
       continue;

@@ -63,6 +63,31 @@ class TestHarness(unittest.TestCase):
             with self.assertRaises(ValueError):
                 snapshot(source, [case], second, base)
 
+    def test_multi_unit_metadata(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            directory = root / "suite"
+            directory.mkdir()
+            provider = directory / "provider.cppm"
+            provider.write_text("export module provider;")
+            path = directory / "test.cpp"
+            def fixture(units):
+                path.write_text('/* cf-test\npurpose = "import a module provider"\n'
+                                'clauses = ["module.import"]\nmode = "accept"\n'
+                                f'units = {json.dumps(units)}\n*/\nimport provider;\n')
+                return load_cases(root)[0][0]
+            case = fixture(["provider.cppm"])
+            self.assertEqual(case.extra_sources(), [provider])
+            self.assertEqual(dict(case.units)["provider.cppm"],
+                             hashlib.sha256(provider.read_bytes()).hexdigest())
+            for invalid in [["../provider.cppm"], [str(provider)], ["missing.cppm"],
+                            ["test.cpp"], ["provider.cppm"] * 2, [42], "provider.cppm"]:
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    fixture(invalid)
+            provider.write_text("// cf-fail")
+            with self.assertRaises(ValueError):
+                fixture(["provider.cppm"])
+
     def test_frontend_and_link_agree_on_runtime(self):
         host = "x86_64-linux"
         module = json.dumps({"format": "cfcpp.ir/1", "standard": "c++20", "target": host}).encode()

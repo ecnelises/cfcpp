@@ -58,6 +58,8 @@ cfcpp-check --headers -std=c++26 > build/headers.json
 
 Run `cfcpp --help` for available options. The `-std=c++20`, `-std=c++23`, and `-std=c++26` modes use [N4861](https://timsong-cpp.github.io/cppwp/n4861/), [N4950](https://timsong-cpp.github.io/cppwp/n4950/), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/) respectively. Select [experimental mode](docs/future.md) explicitly with `-std=future`. It uses C++26 as its baseline. The proposal registry is currently empty.
 
+The [module example and interface format](docs/modules.md) show how to scan, precompile, import, and link four source files. Run `cfcpp --run --json examples/modules/*.cpp examples/modules/*.cppm` to try the example.
+
 ## Targets
 
 | `--target` | Output | Linking and current execution coverage |

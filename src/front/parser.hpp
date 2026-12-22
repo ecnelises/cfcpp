@@ -18,7 +18,16 @@ struct Declarator {
   Vars params;
   bool function = false, variadic = false;
 };
+struct ModuleScope;
 class Parser {
+  friend class ModuleGraph;
+  ModuleScope *module_scope = nullptr;
+  bool exporting = false;
+  string module_prefix() const;
+  bool hidden_header_name(const string &path) const;
+  bool foreign_module(const string &path) const;
+  void publish(const string &name, Ty type = nullptr, Variable *value = nullptr,
+               Function *function = nullptr, Template *definition = nullptr);
   friend struct TemplateMatch;
   Context &ctx;
   TypeSystem &ty;
@@ -212,6 +221,7 @@ class Parser {
   Function *conversion_function(Expr object, Ty target,
                                 bool explicit_cast = false);
   int rank(Expr arg, Ty to, bool user_conversion = true);
+  bool better_pointer_conversion(Expr arg, Ty first, Ty second) const;
   enum class OverloadFailure { NoMatch, Ambiguous, Deleted };
   using Selection = std::expected<Function *, OverloadFailure>;
   Selection best_overload(const Overloads &set, const Args &args, Expr object,

@@ -154,6 +154,8 @@ from checked import make_checked
 from preprocessing import make_pp
 from future import make_future
 from frontend import suite
+from modules import module_suite
+Modules = module_suite(tool)
 Future = make_future(tool)
 Source = suite(tool)
 Translation = make_pp(tool)

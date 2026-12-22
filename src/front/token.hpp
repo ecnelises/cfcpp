@@ -16,6 +16,7 @@ using Tokens = vector<Token>;
 Tokens lex(string_view text, string path, Dialect dialect);
 string render(const Tokens &ts, bool keep_space = false);
 string alternative(string_view word);
+bool keyword(const string &word);
 string string_literal(string_view bytes);
 struct Quoted {
   string prefix, bytes, suffix;

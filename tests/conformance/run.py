@@ -62,7 +62,8 @@ def report_row(job, verdict, lookup):
     role = "reference" if job.reference else "cfcpp"
     return {"configuration": f"{role}.{job.standard}.{job.target}{suffix}", "role": role,
             "id": case.id, "source": "cases/" + case.id + ".cpp",
-            "source_sha256": case.sha256, "draft": draft, "standard": job.standard,
+            "source_sha256": case.sha256, "unit_sha256": dict(case.units),
+            "draft": draft, "standard": job.standard,
             "mode": case.mode, "purpose": case.purpose, "clauses": refs, "hosted": case.hosted,
             "target": job.target, "optimization": job.level,
             "reference_requires": dict(case.reference_requires),

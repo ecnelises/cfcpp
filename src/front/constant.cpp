@@ -147,7 +147,8 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
   emit_exceptions(ctx, module, !complete);
   emit_tables(ctx, module, !complete);
   for (auto &v : ctx.variables) {
-    if (v.storage != Storage::Global || v.external || v.binding)
+    if (v.storage != Storage::Global || v.external || v.binding ||
+        (complete && v.imported))
       continue;
     if (v.image) {
       auto &d = module.data.emplace_back(*v.image);
@@ -363,7 +364,7 @@ ir::Module lower(Context &ctx) {
   add_globals(ctx, module, true);
   Vars begin, end;
   for (auto &v : ctx.variables) {
-    if (v.storage != Storage::Global || v.external || v.binding)
+    if (v.storage != Storage::Global || v.external || v.binding || v.imported)
       continue;
     if (needs_destruction(v.type)) {
       v.finalizer = ".Lcf.destroy." + to_string(end.size());
@@ -393,7 +394,7 @@ ir::Module lower(Context &ctx) {
     Lower(ctx, module).finalize_all();
   }
   for (auto &f : ctx.functions)
-    if (f.body && !f.immediate)
+    if (f.body && !f.immediate && !f.imported)
       Lower(ctx, module).function(f);
   module.verify();
   select_definitions(module, ctx.opt.entry);

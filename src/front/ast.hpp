@@ -221,6 +221,7 @@ struct Variable {
   bool constant = false, is_static = false, external = false,
        mutable_field = false;
   bool block_static = false, inline_storage = false;
+  bool imported = false;
   bool is_base = false;
   Record *owner = nullptr;
   Access access = Access::Public;
@@ -251,7 +252,7 @@ struct Function {
   // Empty for a namespace-visible declaration. A friend first declared
   // in a class is otherwise found only through an associated class.
   vector<Record *> hidden_in;
-  bool block_only = false;
+  bool block_only = false, imported = false, exported = false;
   bool can_propagate = false;
   int vslot = -1;
   Function *conversion = nullptr;
@@ -376,14 +377,24 @@ struct Template {
   Ty placeholder(TypeSystem &types);
   bool partial = false, forward = false;
   bool is_concept = false, guide = false, constructor = false;
+  bool exported = false;
   bool record = false, alias = false, variable = false;
   Record *owner = nullptr;
   Record *friend_class = nullptr;
   Access access = Access::Public;
   vector<Scope> environment;
 };
+// Textual inclusions and header units declare entities in the global
+// module. Keep their identity shared, but track which units can name them.
+using FileSet = std::unordered_set<string>;
+struct ModuleVisibility {
+  Map<FileSet> origins;
+  Map<FileSet> visible;
+  FileSet headers, exported_names;
+};
 struct Context {
   const Options &opt;
+  std::optional<ModuleVisibility> modules;
   TypeSystem types;
   std::deque<Node> nodes;
   std::deque<Variable> variables;

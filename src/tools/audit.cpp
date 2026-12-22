@@ -1,27 +1,32 @@
-#include "front/parser.hpp"
-#include "front/pp.hpp"
+#include "front/modules.hpp"
 #include "tools/options.hpp"
 
 namespace cf {
 namespace {
 // This probe deliberately does not instantiate arbitrary library templates.
 // A successful #include says nothing about the completeness of a header.
+Json inspect(const Options &opt, front::ModuleGraph &graph,
+             front::ModuleUnit &pp, bool lower) {
+  graph.plan(&pp);
+  front::Context ctx(opt);
+  graph.translate(ctx, pp);
+  if (lower)
+    front::lower(ctx);
+  Json result{{"status", "accepted"},
+              {"warnings", pp.warnings},
+              {"functions", int(ctx.functions.size())},
+              {"records", int(ctx.records.size())},
+              {"templates", int(ctx.templates.size())}};
+  if (!pp.includes.empty())
+    result["include"] = pp.includes.front().path;
+  return result;
+}
+
 Json probe(const Options &opt, const string &path, string_view text,
            bool lower) {
   try {
-    auto pp = front::Preprocessor(opt).run(path, text);
-    front::Context ctx(opt);
-    front::Parser(ctx, pp.parser_tokens()).translation_unit();
-    if (lower)
-      front::lower(ctx);
-    Json result{{"status", "accepted"},
-                {"warnings", std::move(pp.warnings)},
-                {"functions", int(ctx.functions.size())},
-                {"records", int(ctx.records.size())},
-                {"templates", int(ctx.templates.size())}};
-    if (!pp.includes.empty())
-      result["include"] = pp.includes.front().path;
-    return result;
+    front::ModuleGraph graph(opt);
+    return inspect(opt, graph, graph.add(path, text), lower);
   } catch (const Error &ex) {
     return {{"status", "rejected"}, {"diagnostic", ex.json()}};
   }
@@ -88,21 +93,52 @@ Result<int> audit(const Options &opt) {
   vector<Dialect> versions{{20}, {23}, {26}};
   if (opt.dialect.future)
     versions.push_back(opt.dialect);
-  Json::Array sources;
+  // Read each file (including standard input) once. Within each dialect
+  // resolve providers together and diagnose unrelated roots independently.
+  vector<std::optional<string>> inputs;
   for (auto &path : opt.inputs) {
+    if (path.ends_with(".cfmi")) {
+      inputs.emplace_back();
+      continue;
+    }
     auto text = read_file(path);
     if (!text)
       return std::unexpected(std::move(text).error());
-    Json::Array modes;
-    for (auto &dialect : versions) {
-      Options opts = opt;
-      opts.dialect = dialect;
-      Json info = dialect.describe(probe(opts, path, *text, false));
-      info["draft"] = opts.dialect.draft();
-      modes.push_back(std::move(info));
-    }
-    sources.push_back({{"path", path}, {"modes", std::move(modes)}});
+    inputs.emplace_back(std::move(*text));
   }
+  vector<Json::Array> results(inputs.size());
+  for (auto &dialect : versions) {
+    Options opts = opt;
+    opts.dialect = dialect;
+    front::ModuleGraph graph(opts);
+    vector<front::ModuleUnit *> units(inputs.size());
+    auto record = [&](size_t index, Json info) {
+      info["draft"] = dialect.draft();
+      results[index].push_back(dialect.describe(std::move(info)));
+    };
+    auto reject = [&](size_t index, const Error &ex) {
+      record(index, {{"status", "rejected"}, {"diagnostic", ex.json()}});
+    };
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      try {
+        units[i] = &graph.add(opt.inputs[i], inputs[i]);
+      } catch (const Error &ex) {
+        reject(i, ex);
+      }
+    }
+    for (size_t i = 0; i < inputs.size(); ++i)
+      if (units[i]) {
+        try {
+          record(i, inspect(opts, graph, *units[i], false));
+        } catch (const Error &ex) {
+          reject(i, ex);
+        }
+      }
+  }
+  Json::Array sources;
+  for (size_t i = 0; i < opt.inputs.size(); ++i)
+    sources.push_back(
+        {{"path", opt.inputs[i]}, {"modes", std::move(results[i])}});
   return opt.send_json({{"format", "cfcpp.matrix/1"},
                         {"target", opt.target.name()},
                         {"method", "front-end acceptance by language mode"},

@@ -9,6 +9,11 @@ Ty Parser::record(bool define) {
                             : "__anonymous_record_" + to_string(ctx.unique++);
   auto full = qualify(name);
   Ty t = lookup_type(name);
+  if (exporting && !owner && define && t && t->name == full &&
+      (is("{") || is(";") || is(":") || is("final")) &&
+      !ctx.modules->exported_names.contains(full))
+    diagnostic(key.loc, "export follows non-exported class declaration",
+               "E.module.redeclaration");
   if (!t || ((is("{") || is("final")) && t->name != full)) {
     if (!define && name.contains("::"))
       diagnostic(key.loc, "unknown class '" + name + "'");
@@ -29,6 +34,8 @@ Ty Parser::record(bool define) {
   }
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
+  if (define)
+    publish(full, t);
   if (take("final"))
     t->record->is_final = true;
   if (take(":"))
@@ -306,6 +313,7 @@ Ty Parser::enumeration(bool define) {
       else if (!ctx.globals.emplace(qualify(v->name), v).second)
         diagnostic(v->loc, "redefinition of '" + v->name + "'",
                    "E.decl.redefinition");
+      publish(qualify(v->name), nullptr, v);
     }
   }
   return t;

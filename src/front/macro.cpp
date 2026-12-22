@@ -81,11 +81,11 @@ void Preprocessor::define(const Tokens &line) {
   }
   if (auto it = macros.find(name); it != macros.end()) {
     auto &other = it->second;
-    if (other.function != def.function || other.variadic != def.variadic ||
-        other.params != def.params ||
-        render(other.body, true) != render(def.body, true))
+    if (conflicts.contains(name) || !other.compatible(def))
       bad(origin.loc, "conflicting macro redefinition of '" + name + "'");
   }
+  if (!files.empty())
+    definitions[name].active.insert(std::make_shared<Macro>(def));
   macros[name] = std::move(def);
 }
 Tokens Preprocessor::substitute(const Token &origin, const Macro &macro,
@@ -322,6 +322,8 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
       out.push_back(std::move(t));
       continue;
     }
+    if (conflicts.contains(t.text))
+      bad(t.loc, "inconsistent imported definitions of '" + t.text + "'");
     auto list = substitute(t, it->second, args, depth);
     if (list.empty()) {
       space = t.space;

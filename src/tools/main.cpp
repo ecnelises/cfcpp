@@ -13,7 +13,7 @@ namespace {
 string usage() {
   return R"(cfcpp 0.1 (experimental)
   cfcpp [options] source.cpp... [-o file]
-  cfcpp-fe [-std=c++20|c++23|c++26|future] [--target=arch-os] source.cpp
+  cfcpp-fe [-std=c++20|c++23|c++26|future] [--target=arch-os] source.cpp...
   cfcpp-opt [-O0|-O1|-O2|--verify|--analyze] [module.json|-]
   cfcpp-codegen [-c|-S] [module.json|-] -o file
   cfcpp-vm [--entry=name] [--arg=integer ...] [module.json|-] [-- program-args...]
@@ -22,6 +22,8 @@ string usage() {
   cfcpp-check [-std=c++23] source...
   cfcpp-check --matrix source...
   cfcpp-check --headers [-std=c++23]
+  --precompile [-o name.cfmi]  --module-file=[name=]file.cfmi
+  --module-path=dir  --module-output=name.cfmi
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
@@ -58,7 +60,8 @@ Result<void> Options::parse(int argc, char **argv) {
     // keeps a missing argument on the ordinary diagnostic path.
     if (a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-L" ||
         a == "-l" || a == "--entry" || a == "--proposal" || a == "--target" ||
-        a == "-target") {
+        a == "--module-file" || a == "--module-path" ||
+        a == "--module-output" || a == "-target") {
       if (++i >= argc)
         return failure("missing argument to '" + a + "'");
       if (a == "-target")
@@ -119,7 +122,24 @@ Result<void> Options::parse(int argc, char **argv) {
       action = Action::Verify;
     else if (a == "--analyze")
       action = Action::Analyze;
-    else if (a == "--emit-ir" || a == "-emit-ir")
+    else if (a == "--precompile" || a == "--emit-bmi")
+      action = Action::EmitBMI;
+    else if (a.starts_with("--module-file=") ||
+             a.starts_with("-fmodule-file=")) {
+      if (value().empty())
+        return failure("missing module interface file");
+      module_files.push_back(value());
+    } else if (a.starts_with("--module-path=") ||
+               a.starts_with("-fprebuilt-module-path=")) {
+      if (value().empty())
+        return failure("missing module search path");
+      module_paths.emplace_back(value());
+    } else if (a.starts_with("--module-output=") ||
+               a.starts_with("-fmodule-output=")) {
+      if (value().empty())
+        return failure("missing module output path");
+      module_output = value();
+    } else if (a == "--emit-ir" || a == "-emit-ir")
       action = Action::EmitIR;
     else if (a == "--emit-ast")
       action = Action::EmitAST;

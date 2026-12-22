@@ -1,4 +1,4 @@
-#include "front/pp.hpp"
+#include "front/modules.hpp"
 #include <algorithm>
 #include <set>
 
@@ -24,111 +24,35 @@ struct Scan {
                        {"system", f.system},
                        {"embedded", f.embedded}});
     }
-    string primary;
-    auto require = [&](string name, string lookup, Loc loc, bool reexport) {
-      if (!imports.insert(name).second)
+    auto require = [&](const ModuleDirective &d) {
+      if (!imports.insert(d.name).second)
         return;
-      Json req{{"logical-name", name}};
-      if (!lookup.empty()) {
-        req["lookup-method"] = lookup;
+      Json req{{"logical-name", d.name}};
+      if (!d.lookup.empty()) {
+        req["lookup-method"] = d.lookup;
         req["unique-on-source-path"] = true;
-        vector<fs::path> dirs = opt.include;
-        if (lookup == "include-quote")
-          dirs.insert(dirs.begin(), fs::path(loc.file).parent_path());
-        if (!opt.nostdinc)
-          dirs.push_back(opt.resources / "c++/include");
-        for (auto &dir : dirs) {
-          auto file = dir / name.substr(1, name.size() - 2);
-          if (fs::is_regular_file(file)) {
-            req["source-path"] = file.lexically_normal().string();
-            break;
-          }
-        }
+        auto file = header_path(opt, d);
+        if (!file.empty())
+          req["source-path"] = file.string();
       }
       if (full) {
-        req["location"] = loc.json();
-        req["reexport"] = reexport;
+        req["location"] = d.loc.json();
+        req["reexport"] = d.exported;
       }
       needs.push_back(std::move(req));
     };
-    int depth = 0;
-    bool start = true;
-    auto is = [&](size_t i, string_view word) {
-      return i < ts.size() && ts[i].is(word);
-    };
-    for (size_t i = 0; i < ts.size(); ++i) {
-      if (is(i, "{")) {
-        ++depth;
-        start = false;
-        continue;
-      }
-      if (is(i, "}")) {
-        --depth;
-        start = true;
-        continue;
-      }
-      if (depth)
-        continue;
-      if (is(i, ";")) {
-        start = true;
-        continue;
-      }
-      if (!start)
-        continue;
-      start = false;
-      size_t k = i;
-      bool exported = is(k, "export");
-      k += exported;
-      bool mod = is(k, "module");
-      if (!mod && !is(k, "import"))
-        continue;
-      Loc loc = ts[k++].loc;
-      if (k >= ts.size() || is(k, ";") || (is(k, ":") && is(k + 1, "private")))
-        continue;
-      string name, lookup;
-      if (!mod && ts[k].kind == Kind::String) {
-        name = ts[k++].text;
-        lookup = "include-quote";
-      } else if (!mod && is(k, "<")) {
-        lookup = "include-angle";
-        while (k < ts.size() && !is(k, ">"))
-          name += ts[k++].text;
-        if (k == ts.size())
-          fail(loc, "unterminated header import", "E.scan");
-        name += ts[k++].text;
-      } else {
-        if (is(k, ":") && !mod) {
-          if (primary.empty())
-            fail(loc, "partition import without a module declaration",
-                 "E.scan");
-          name = primary + ":";
-          ++k;
-        }
-        if (k >= ts.size() || !ts[k].id())
-          continue;
-        name += ts[k++].text;
-        while (k + 1 < ts.size() && (is(k, ".") || is(k, ":")) &&
-               ts[k + 1].id()) {
-          name += ts[k++].text;
-          name += ts[k++].text;
-        }
-      }
-      if (!is(k, ";") && !is(k, "["))
-        continue;
-      if (mod) {
-        primary = name.substr(0, name.find(':'));
-        if (exported || name.contains(':')) {
-          Json info{{"logical-name", name},
-                    {"is-interface", exported},
-                    {"source-path", path}};
-          if (full)
-            info["location"] = loc.json();
-          supplies.push_back(std::move(info));
-        } else
-          require(name, "", loc, false);
-      } else
-        require(name, lookup, loc, exported);
-      i = k - 1;
+    for (auto &d : module_directives(ts, false)) {
+      if (d.kind == ModuleDirective::Named &&
+          (d.exported || d.name.contains(':'))) {
+        Json info{{"logical-name", d.name},
+                  {"is-interface", d.exported},
+                  {"source-path", path}};
+        if (full)
+          info["location"] = d.loc.json();
+        supplies.push_back(std::move(info));
+      } else if (d.kind == ModuleDirective::Import ||
+                 d.kind == ModuleDirective::Named)
+        require(d);
     }
     Json rule{{"primary-output", object}};
     if (!supplies.empty())

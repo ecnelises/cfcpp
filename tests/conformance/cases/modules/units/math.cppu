@@ -1,0 +1,2 @@
+module example.math;
+int scale(int n) { return ::factor(n); }

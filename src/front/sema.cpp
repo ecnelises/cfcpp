@@ -191,6 +191,24 @@ Function *Parser::conversion_function(Expr object, Ty target,
     return nullptr;
   return best_overload(choices, {}, object, false).value_or(nullptr);
 }
+// [over.ics.rank] Compare two viable standard pointer conversions.
+// Converting a null pointer constant does not add a qualification
+// conversion, so nullptr cannot break the tie between T* and const T*.
+bool Parser::better_pointer_conversion(Expr arg, Ty first, Ty second) const {
+  if (!first->ptr() || !second->ptr() || !arg->type ||
+      (!arg->type->ptr() && !arg->type->array()))
+    return false;
+  auto a = first->elem, b = second->elem;
+  if (a == b)
+    return false;
+  if (qualification_conversion(a, b))
+    return true;
+  if (arg->type->elem->object() && a->object())
+    return b->k == K::Void || (b->object() && a->plain != b->plain &&
+                               a->record->offset_to(b->record, false) >= 0);
+  return false;
+}
+
 int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (!e->type) {
     if (e->kind == N::MemberAddress)

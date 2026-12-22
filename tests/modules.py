@@ -1,0 +1,196 @@
+"""Check module artifacts and the driver protocol separately from [module] cases."""
+import copy
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+def module_suite(tool):
+    class Modules(unittest.TestCase):
+        def setUp(self):
+            root = tempfile.TemporaryDirectory(prefix="cfcpp-modules-")
+            self.addCleanup(root.cleanup)
+            self.path = Path(root.name)
+            self.sources = Path(__file__).resolve().parent / "conformance/cases/modules"
+
+        def write(self, name, text):
+            (self.path / name).write_text(text + "\n")
+
+        def fixture(self, name):
+            relative = name if name.endswith(".cpp") else "units/" + name
+            self.write(name, (self.sources / relative).read_text())
+
+        def invoke(self, name, *args, **kwargs):
+            return tool(name, *args, cwd=self.path, **kwargs)
+
+        def diagnostic(self, code, *args):
+            problem = json.loads(self.invoke("", "--json", *args, ok=False))
+            self.assertEqual((problem["severity"], problem["code"]), ("error", code))
+            return problem
+
+        def check_result(self, *args, expected=42):
+            result = json.loads(self.invoke("", "--run", "--json", *args))
+            self.assertEqual((result["result"], result["stdout"], result["stderr"]),
+                             (expected, "", ""))
+
+        def test_separate_compilation(self):
+            for path in ("math.cppm", "math.cppu", "implementation.cpp"):
+                self.fixture(path)
+            file = self.path / "example.math.cfmi"
+            self.invoke("", "-c", "math.cppm", "-o", "math.o", "--module-output", file)
+            metadata = json.loads(file.read_text())
+            self.assertEqual(metadata["format"], "cfcpp.bmi/1")
+            self.assertEqual(metadata["module"], "example.math")
+            exported = {entry["name"] for entry in metadata["exports"]}
+            self.assertTrue({"scale", "data", "multiply", "arithmetic::plus"} <= exported)
+            self.assertNotIn("factor", exported)
+            self.assertEqual(metadata, json.loads(self.invoke("", "--emit-bmi", "math.cppm")))
+            (self.path / "math.cppm").unlink()
+            self.invoke("", "-O2", "-c", "math.cppu", "--module-path=.", "-o", "impl.o")
+            self.invoke("", "-O2", "-c", "implementation.cpp", "-o", "main.o",
+                        "-fmodule-file=example.math=example.math.cfmi")
+            for args in (["main.o", "math.o", "impl.o"],
+                         ["implementation.cpp", "math.cppu", file]):
+                self.invoke("", *args, "-o", "example")
+                p = subprocess.run([self.path / "example"], cwd=self.path,
+                                   timeout=15, capture_output=True)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (42, b"", b""))
+
+        def test_bundle_of_partitions(self):
+            for path in ("core.cppm", "calc.cppm", "partition.cpp"):
+                self.fixture(path)
+            self.invoke("", "--target=vm", "--precompile", "core.cppm", "-o", "calc-core.cfmi")
+            data = self.invoke("", "--target=vm", "--module-path=.", "--precompile", "calc.cppm")
+            image = json.loads(data)
+            self.assertEqual([u["name"] for u in image["units"]], ["calc:core", "calc"])
+            for file in ("core.cppm", "calc.cppm"):
+                (self.path / file).unlink()
+            self.write("calc.cfmi", data)
+            self.check_result("partition.cpp", "calc.cfmi", "calc-core.cfmi")
+            # An image used for lookup carries transitive declaration data.
+            # Its code still belongs to the object of its original unit.
+            (self.path / "calc-core.cfmi").unlink()
+            ast = json.loads(self.invoke("", "--target=vm", "-fprebuilt-module-path=.",
+                                         "--emit-ast", "partition.cpp"))
+            self.assertEqual(ast["module"]["imports"][0]["name"], "calc")
+            for change in ("type", "file", "edge", "unit", "version"):
+                invalid = copy.deepcopy(image)
+                if change == "type":
+                    invalid["units"][0]["tokens"][0][0] = -1
+                elif change == "file":
+                    invalid["units"][0]["tokens"][0][2] = 999999
+                elif change == "edge":
+                    invalid["units"][1]["imports"][0]["unit"] = "calc"
+                elif change == "unit":
+                    invalid["units"][0]["name"] = "wrong"
+                else:
+                    invalid["format"] = "cfcpp.bmi/2"
+                self.write("broken.cfmi", json.dumps(invalid))
+                with self.subTest(change=change):
+                    self.diagnostic("E.module.image", "--target=vm", "-fsyntax-only",
+                                    "--module-file=broken.cfmi", "partition.cpp")
+
+        def test_incompatible_interfaces(self):
+            self.fixture("entities.cppm")
+            self.write("input.cpp", "import entities;")
+            self.invoke("", "--precompile", "entities.cppm", "-o", "entities.cfmi")
+            for flag, code in (("--target=vm", "target"), ("-ffreestanding", "dialect"),
+                               ("-std=c++26", "dialect"), ("-std=future", "dialect")):
+                with self.subTest(flag=flag):
+                    self.diagnostic("E.module." + code, flag, "-fsyntax-only",
+                                    "--module-file", "entities.cfmi", "input.cpp")
+            self.diagnostic("E.module.name", "-fsyntax-only", "--module-file=x=entities.cfmi",
+                            "input.cpp")
+            self.write("ordinary.cpp", "int main(){}")
+            self.diagnostic("E.module.interface", "--precompile", "ordinary.cpp")
+
+        def test_dependency_diagnostics(self):
+            self.write("a.cppm", "export module A;\nimport B;")
+            self.write("b.cppm", "export module B;\nimport A;")
+            self.write("dup.cppm", "export module B;")
+            self.diagnostic("E.module.cycle", "-fsyntax-only", "a.cppm", "b.cppm")
+            self.diagnostic("E.module.duplicate", "-fsyntax-only", "b.cppm", "dup.cppm")
+            self.diagnostic("E.module.missing", "-fsyntax-only", "a.cppm")
+            self.write("cyclic.hpp", 'import "cyclic.hpp";')
+            self.write("loop.cpp", 'import "cyclic.hpp";')
+            self.diagnostic("E.module.cycle", "-fsyntax-only", "loop.cpp")
+            self.write("bad.hpp", "int strong(){return 1;}")
+            self.write("bad.cpp", 'import "bad.hpp";')
+            self.diagnostic("E.module.header.definition", "-fsyntax-only", "bad.cpp")
+
+        def test_matrix_resolves_its_inputs(self):
+            self.fixture("entities.cppm")
+            self.fixture("adl-private.cpp")
+            self.write("ok.cpp", "import entities;\nint get(){return api::delta;}")
+            self.write("missing.cpp", "import unavailable;")
+            self.write("broken.cpp", "#error failed unit")
+            report = json.loads(self.invoke("check", "--matrix", "missing.cpp", "ok.cpp",
+                                            "adl-private.cpp", "entities.cppm", "broken.cpp"))
+            for unit, expected in zip(report["sources"],
+                                      ["E.module.missing", "", "E.lookup.name", "", "E.cpp"],
+                                      strict=True):
+                self.assertEqual(len(unit["modes"]), 3)
+                for entry in unit["modes"]:
+                    self.assertEqual(entry.get("diagnostic", {}).get("code", ""), expected)
+                    self.assertEqual(entry["status"], "rejected" if expected else "accepted")
+
+        def test_header_imports_and_macros(self):
+            self.write("a.hpp", "#define A 1\n#undef A\n#define Y 45\n#define Z a\n"
+                       "#ifdef LOCAL\n#error independent environment required\n#endif\n"
+                       "inline int offset(){ return 3; }")
+            self.write("c.hpp", "#define Y 45\n#define Z c")
+            self.write("d.hpp", 'import "c.hpp";')
+            self.write("input.cpp", '#define LOCAL 1\n#define HEADER "a.hpp"\n'
+                       'import HEADER;\nimport "d.hpp";\n'
+                       '#if defined(A) || Y!=45\n#error import failed\n#endif\n'
+                       '#undef Z\nint main(){return Y-offset();}')
+            self.check_result("input.cpp")
+            self.write("ambiguous.cpp", 'import "a.hpp";\nimport "d.hpp";\nint x=Z;')
+            problem = self.diagnostic("E.cpp.macro", "-E", "ambiguous.cpp")
+            self.assertEqual(problem["location"]["line"], 3)
+            self.write("again.cpp", 'import "a.hpp";\n#undef Y\nimport "a.hpp";\n'
+                       '#ifdef Y\n#error repeated definition\n#endif\n'
+                       'int main(){return 45-offset();}')
+            self.check_result("again.cpp")
+            self.write("b.hpp", 'import "a.hpp";\n#undef Y')
+            for index, order in enumerate((("a", "b"), ("b", "a"))):
+                self.write("diamond.cpp", "".join(f'import "{x}.hpp";\n' for x in order) +
+                           '#ifdef Y\n#error imported undefinition\n#endif\n'
+                           'int main(){return 45-offset();}')
+                with self.subTest(order=index):
+                    self.check_result("diamond.cpp")
+            self.write("bridge.cppm", 'export module Bridge;\nexport import "a.hpp";\n'
+                       'export int initial(){return Y;}')
+            self.write("client.cpp", 'import Bridge;\n#ifdef Y\n#error macro escaped\n#endif\n'
+                       'int main(){return initial()-offset();}')
+            self.check_result("client.cpp", "bridge.cppm")
+
+        def test_standard_header_unit(self):
+            self.write("headers.cpp", "import <array>;\nimport <version>;\n"
+                       "#if __cpp_modules != 201907L || __cpp_lib_modules != 202207L\n"
+                       "#error incorrect module version\n#endif\n"
+                       "int main(){std::array<int,2> xs{40,2};return xs[0]+xs[1];}")
+            self.check_result("headers.cpp")
+            self.write("std.cpp", "import std;\nint main(){return ::puts(\"hidden\");}")
+            self.diagnostic("E.module.standard", "-std=c++20", "-fsyntax-only", "std.cpp")
+            self.diagnostic("E.lookup.name", "-std=c++23", "-fsyntax-only", "std.cpp")
+            self.write("std.hpp", "#include <version>\n#ifdef __cpp_lib_modules\n#error C++20\n#endif")
+            self.invoke("", "-std=c++20", "-E", "std.hpp")
+
+        def test_modular_outputs_per_target(self):
+            self.fixture("foreign.cppm")
+            self.write("use.cpp", "import interop;\nint main(){return scale(21);}")
+            for target in self.invoke("", "--list-targets").splitlines():
+                flags = ["--target=" + target]
+                with self.subTest(target=target):
+                    self.invoke("", *flags, "--precompile", "foreign.cppm", "-o", "interop.cfmi")
+                    meta = json.loads((self.path / "interop.cfmi").read_text())
+                    self.assertEqual(meta["target"], target)
+                    self.assertEqual(meta["exports"][0]["functions"], ["scale"])
+                    ir = self.invoke("fe", *flags, "use.cpp", "interop.cfmi")
+                    self.assertEqual(json.loads(ir)["target"], target)
+                    self.assertTrue(json.loads(self.invoke("opt", "--verify", "-", input=ir))["valid"])
+
+    return Modules

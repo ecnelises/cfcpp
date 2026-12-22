@@ -1,6 +1,7 @@
 #pragma once
 #include "front/token.hpp"
 #include "tools/options.hpp"
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -21,11 +22,34 @@ struct Macro {
   bool function = false, variadic = false;
   vector<string> params;
   Tokens body;
+  bool compatible(const Macro &other) const;
+};
+// [cpp.import] Each #define denotes a distinct definition. Multiple paths
+// through a diamond import the same definition and its first #undef.
+struct MacroHistory {
+  using Definition = std::shared_ptr<const Macro>;
+  std::unordered_set<Definition> active, removed;
+  void merge(const MacroHistory &from);
+};
+using MacroTable = std::unordered_map<string, MacroHistory>;
+struct HeaderSource {
+  Preprocessed source;
+  MacroTable macros;
+};
+struct HeaderCache {
+  std::unordered_map<string, HeaderSource> sources;
+  std::unordered_set<string> active;
 };
 class Preprocessor {
   const Options &opt;
   std::unordered_map<string, Macro> macros;
-  std::unordered_set<string> once;
+  std::unordered_set<string> once, conflicts;
+  MacroTable definitions;
+  HeaderCache local_cache;
+  HeaderCache &headers;
+  void undefine(const string &id);
+  void merge_macros(const MacroTable &table);
+  bool import_header(const Tokens &tokens, size_t begin, size_t end);
   vector<fs::path> files, search;
   Preprocessed result;
   size_t expansions = 0;
@@ -49,7 +73,7 @@ class Preprocessor {
   bool defined(string_view name) const;
 
 public:
-  explicit Preprocessor(const Options &opts);
+  explicit Preprocessor(const Options &opts, HeaderCache *cache = nullptr);
   Preprocessed run(const fs::path &path);
   Preprocessed run(const fs::path &path, string_view source);
 };

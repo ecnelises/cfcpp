@@ -1,0 +1,78 @@
+#pragma once
+#include "front/ast.hpp"
+#include "front/pp.hpp"
+#include <deque>
+#include <map>
+#include <set>
+
+namespace cf::front {
+struct ModuleUnit;
+struct ModuleDirective {
+  enum Kind { Global, Named, Private, Import } kind;
+  size_t begin, end;
+  Loc loc;
+  bool exported = false;
+  string name, lookup;
+  ModuleUnit *provider = nullptr;
+};
+
+// Shared between P1689 scanning and actual compilation.
+vector<ModuleDirective> module_directives(const Tokens &tokens, bool strict);
+fs::path header_path(const Options &opt, const ModuleDirective &directive);
+
+struct ModuleUnit {
+  string path, name;
+  Tokens tokens;
+  vector<ModuleDirective> directives;
+  vector<Json> warnings;
+  vector<Include> includes;
+  bool interface = false, header = false, primary_input = false;
+  Loc location;
+  bool partition() const { return name.contains(':') && !header; }
+  bool provides() const { return header || interface || partition(); }
+  string primary() const { return name.substr(0, name.find(':')); }
+  void describe();
+  Json summary() const;
+};
+
+struct ModuleBinding {
+  Ty type = nullptr;
+  Variable *value = nullptr;
+  Overloads functions;
+  vector<Template *> templates;
+  bool is_namespace = false;
+  string namespace_alias;
+};
+using PublicNames = std::map<string, ModuleBinding, std::less<>>;
+
+struct ModuleScope {
+  string prefix;
+  bool interface = false, private_fragment = false;
+  PublicNames published;
+
+  ModuleBinding &binding(const string &name);
+  void expose(Context &ctx, const PublicNames &names, bool reexport, Loc loc);
+};
+
+// A graph owns the preprocessed sources for one driver invocation.
+// Semantic types, template bindings and IR always belong to one Context.
+class ModuleGraph {
+  const Options &opt;
+  HeaderCache headers;
+  std::deque<ModuleUnit> units;
+  Map<ModuleUnit *> providers;
+  std::unordered_set<ModuleUnit *> visiting, completed;
+  vector<ModuleUnit *> roots, ordered;
+  ModuleUnit &register_unit(ModuleUnit unit, bool dependency = false);
+  ModuleUnit &read_interface(const fs::path &path, string_view expected = {});
+  ModuleUnit &resolve(ModuleDirective &directive);
+  void visit(ModuleUnit &unit, const Loc &use);
+
+public:
+  explicit ModuleGraph(const Options &opts) : opt(opts) {}
+  ModuleUnit &add(string path, std::optional<string_view> source = {});
+  const vector<ModuleUnit *> &plan(ModuleUnit *only = nullptr);
+  PublicNames translate(Context &ctx, const ModuleUnit &root);
+  Json image(const ModuleUnit &root, const PublicNames &exports) const;
+};
+} // namespace cf::front

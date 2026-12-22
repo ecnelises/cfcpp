@@ -24,12 +24,14 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
+  bool foreign =
+      associated && (foreign_module(name) || hidden_header_name(name));
   Overloads result;
   if (auto it = ctx.overloads.find(name); it != ctx.overloads.end()) {
     for (auto f : it->second) {
       if (f->block_only || explicit_list || (generic && f->function_template))
         continue;
-      if (f->hidden_in.empty() ||
+      if ((f->hidden_in.empty() && (!foreign || f->exported)) ||
           (associated && std::ranges::any_of(f->hidden_in, [&](auto r) {
              return associated->contains(r);
            })))

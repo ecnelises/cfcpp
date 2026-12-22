@@ -40,88 +40,7 @@ Token Parser::need(string_view s) {
   return pop();
 }
 Token Parser::identifier() {
-  static const std::unordered_set<string> keywords = {"alignas",
-                                                      "alignof",
-                                                      "asm",
-                                                      "auto",
-                                                      "bool",
-                                                      "break",
-                                                      "case",
-                                                      "catch",
-                                                      "char",
-                                                      "char8_t",
-                                                      "char16_t",
-                                                      "char32_t",
-                                                      "class",
-                                                      "concept",
-                                                      "const",
-                                                      "consteval",
-                                                      "constexpr",
-                                                      "constinit",
-                                                      "const_cast",
-                                                      "continue",
-                                                      "co_await",
-                                                      "co_return",
-                                                      "co_yield",
-                                                      "decltype",
-                                                      "default",
-                                                      "delete",
-                                                      "do",
-                                                      "double",
-                                                      "dynamic_cast",
-                                                      "else",
-                                                      "enum",
-                                                      "explicit",
-                                                      "export",
-                                                      "extern",
-                                                      "false",
-                                                      "float",
-                                                      "for",
-                                                      "friend",
-                                                      "goto",
-                                                      "if",
-                                                      "inline",
-                                                      "int",
-                                                      "long",
-                                                      "mutable",
-                                                      "namespace",
-                                                      "new",
-                                                      "noexcept",
-                                                      "nullptr",
-                                                      "operator",
-                                                      "private",
-                                                      "protected",
-                                                      "public",
-                                                      "register",
-                                                      "reinterpret_cast",
-                                                      "requires",
-                                                      "return",
-                                                      "short",
-                                                      "signed",
-                                                      "sizeof",
-                                                      "static",
-                                                      "static_assert",
-                                                      "static_cast",
-                                                      "struct",
-                                                      "switch",
-                                                      "template",
-                                                      "this",
-                                                      "thread_local",
-                                                      "throw",
-                                                      "true",
-                                                      "try",
-                                                      "typedef",
-                                                      "typeid",
-                                                      "typename",
-                                                      "union",
-                                                      "unsigned",
-                                                      "using",
-                                                      "virtual",
-                                                      "void",
-                                                      "volatile",
-                                                      "wchar_t",
-                                                      "while"};
-  if (!peek().id() || keywords.contains(peek().text))
+  if (!peek().id() || keyword(peek().text))
     error("expected an identifier");
   return pop();
 }
@@ -206,6 +125,8 @@ string Parser::qualify(string_view name) const {
 vector<string> Parser::paths(const string &name) const {
   vector<string> result;
   auto append = [&](string path) {
+    if (hidden_header_name(path))
+      return;
     // Class-qualified lookup can find static data, nested types and
     // member templates in a base even without an object expression.
     if (path.contains("::")) {
@@ -237,6 +158,9 @@ vector<string> Parser::paths(const string &name) const {
     }
   };
   if (name.starts_with("::")) {
+    auto prefix = module_prefix();
+    if (!prefix.empty() && !name.starts_with("::__cf_module_"))
+      append(prefix + name);
     append(name.substr(2));
     return result;
   }
@@ -335,8 +259,13 @@ string Parser::qualified_id(bool ops) {
       break;
     if (auto type = lookup_type(name))
       name = type->plain->name;
-    if (ctx.namespace_alias.contains(name))
-      name = ctx.namespace_alias.at(name);
+    if (!ctx.namespace_alias.empty())
+      for (auto &candidate : paths(name))
+        if (auto it = ctx.namespace_alias.find(candidate);
+            it != ctx.namespace_alias.end()) {
+          name = it->second;
+          break;
+        }
     name += "::";
     take("template");
   }
@@ -403,6 +332,7 @@ void Parser::alias(string name, Ty t, Loc loc) {
   if (table.contains(name) && table.at(name) != t)
     diagnostic(loc, "conflicting type alias '" + name + "'");
   table[name] = t;
+  publish(name, t);
   if (owner && !fn)
     ctx.type_access[name] = {owner, member_access};
 }
@@ -423,8 +353,13 @@ bool Parser::type_start() const {
     return false;
   name += peek(i++).text;
   while (is("::", i) && peek(i + 1).id()) {
-    if (ctx.namespace_alias.contains(name))
-      name = ctx.namespace_alias.at(name);
+    if (!ctx.namespace_alias.empty())
+      for (auto &candidate : paths(name))
+        if (auto it = ctx.namespace_alias.find(candidate);
+            it != ctx.namespace_alias.end()) {
+          name = it->second;
+          break;
+        }
     if (auto type = lookup_type(name))
       name = type->plain->name;
     name += "::" + peek(i + 1).text;

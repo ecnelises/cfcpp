@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 import importlib.util
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -153,8 +154,37 @@ def reference(job, tmp, timeout):
     if case.mode in VM_MODES:
         raise ValueError("checked-only behavior cannot be sent to a reference compiler")
     exe = tmp / "oracle"
-    args = [job.reference, *job.reference_args, f"-std=c++{case.year}", "-pedantic-errors", case.path]
-    args += ["-O0", "-o", exe] if case.mode == "run" else ["-fsyntax-only"]
+    flags = [job.reference, *job.reference_args, f"-std=c++{case.year}", "-pedantic-errors"]
+    objects = []
+    if case.uses_modules:
+        # Keep all reference BMIs and objects in the per-case directory.
+        info = invoke([*flags, "-dM", "-E", "-x", "c++", "-"], tmp, timeout, b"")
+        if info.returncode:
+            return error("reference", excerpt(info.stderr))
+        clang = b"#define __clang__ " in info.stdout
+        if not clang and b"#define __GNUC__ " in info.stdout and "-fmodules-ts" not in flags:
+            flags.append("-fmodules-ts")
+        for index, path in enumerate(case.extra_sources()):
+            obj = tmp / f"unit{index}.o"
+            objects.append(obj)
+            if clang and path.suffix == ".cppm":
+                bmi = obj.with_suffix(".pcm")
+                p = invoke([*flags, "-x", "c++-module", "--precompile", path, "-o", bmi],
+                           tmp, timeout)
+                if p.returncode:
+                    return error("reference-module", excerpt(p.stderr))
+                p = invoke([*flags, "-c", bmi, "-o", obj], tmp, timeout)
+                module = re.search(r"^(?:export +)?module +([A-Za-z0-9_.:]+)\s*;",
+                                   path.read_text(encoding="utf-8"), re.MULTILINE)
+                if not module:
+                    return error("reference-module", f"cannot identify module in {path}")
+                flags.append(f"-fmodule-file={module[1]}={bmi}")
+            else:
+                p = invoke([*flags, "-x", "c++", "-c", path, "-o", obj], tmp, timeout)
+            if p.returncode:
+                return error("reference-unit", excerpt(p.stderr))
+    args = [*flags, case.path]
+    args += [*objects, "-O0", "-o", exe] if case.mode == "run" else ["-fsyntax-only"]
     p = invoke(args, tmp, timeout)
     if p.returncode < 0 or b"internal compiler error" in p.stderr:
         return error("reference", "reference compiler fault / " + excerpt(p.stderr))
@@ -191,7 +221,8 @@ def run_one(job, binary, host, timeout):
                 flags.append("-ffreestanding")
             if job.sysroot:
                 flags.append(f"--sysroot={job.sysroot}")
-            args = [*flags, f"--target={target}", f"-std={job.standard}", case.path]
+            args = [*flags, f"--target={target}", f"-std={job.standard}", case.path,
+                    *case.extra_sources()]
             if case.mode == "diagnose":
                 phase = "check"
                 return diagnostic(tool("check", *args), phase, case, True)

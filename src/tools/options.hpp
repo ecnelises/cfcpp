@@ -14,6 +14,7 @@ enum class Action {
   Headers,
   Scan,
   EmitIR,
+  EmitBMI,
   EmitAST,
   Optimize,
   Analyze,
@@ -40,7 +41,9 @@ struct Options {
   std::optional<string> vm_input, vm_input_file, program_name;
   uint64_t vm_steps = 1000000, vm_memory = 64ull << 20;
   int vm_depth = 512;
-  vector<fs::path> include;
+  vector<fs::path> include, module_paths;
+  vector<string> module_files;
+  string module_output;
   vector<std::pair<char, string>> defines;
   fs::path resources, sysroot;
   vector<string> link;

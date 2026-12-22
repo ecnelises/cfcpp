@@ -46,9 +46,13 @@ def snapshot(source, cases, destination, base=BASE):
     frozen = destination / "cases"
     shutil.copytree(base / "cases", frozen)
     files = {case.path: frozen / case.path.relative_to(base / "cases") for case in cases}
-    hashes = {file: digest(file) for file in files.values()}
+    helpers = {files[c.path].parent / name for c in cases for name, _ in c.units}
+    hashes = {file: digest(file) for file in set(files.values()) | helpers}
     for case in cases:
         require(hashes[files[case.path]] == case.sha256, f"source changed during setup: {case.id}")
+        for name, expected in case.units:
+            require(hashes[files[case.path].parent / name] == expected,
+                    f"translation unit changed during setup: {case.id} / {name}")
     artifacts = {"tools": {name: digest(binary / name) for name in TOOLS},
                  "library": tree_digest(library), "cases": tree_digest(frozen),
                  "emulator_models": tree_digest(models),
