@@ -51,3 +51,9 @@ def execute(path, target):
     if u.reg_read(UC_X86_REG_RIP if x64 else UC_ARM64_REG_PC) != end:
         raise RuntimeError("emulation did not return")
     return u.reg_read(UC_X86_REG_RAX if x64 else UC_ARM64_REG_X0) & 0xffffffff
+
+
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+    print(execute(Path(sys.argv[1]), sys.argv[2]))

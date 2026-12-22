@@ -1,0 +1,213 @@
+"""Run only defined behavior on native machines or a reference compiler."""
+from dataclasses import dataclass
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+from .plan import BASE, VM_MODES
+
+
+@dataclass(frozen=True)
+class Invocation:
+    case: object
+    target: str
+    level: int | None
+    reference: str = ""
+
+
+@dataclass(frozen=True)
+class Verdict:
+    status: str
+    phase: str
+    detail: str = ""
+    code: str = ""
+
+
+def outcome(verdict, gap=None):
+    if not gap or verdict.status in ("ERROR", "SKIP"):
+        return verdict
+    if verdict.status == "PASS":
+        return Verdict("XPASS", verdict.phase, "retire or narrow known gap: " + gap.reason)
+    if (verdict.phase, verdict.code) == (gap.phase, gap.code) and gap.detail in verdict.detail:
+        return Verdict("XFAIL", verdict.phase, gap.reason + " / " + verdict.detail, verdict.code)
+    return verdict
+
+
+def failure(phase, text, code=""):
+    return Verdict("FAIL", phase, text, code)
+
+
+def error(phase, text):
+    return Verdict("ERROR", phase, text)
+
+
+def invoke(command, cwd, timeout, data=None):
+    return subprocess.run(command, cwd=cwd, capture_output=True, input=data, timeout=timeout,
+                          stdin=subprocess.DEVNULL if data is None else None)
+
+
+def excerpt(data):
+    return data[:1800].decode("utf-8", "backslashreplace")
+
+
+def diagnostic(p, phase, case, expected=False):
+    if p.returncode < 0:
+        return error(phase, f"compiler terminated by signal {-p.returncode}")
+    if p.returncode == 0:
+        if expected:
+            return failure(phase, f"expected {case.code} on line {case.line}, succeeded")
+        return None
+    if p.returncode != 1:
+        return error(phase, f"unexpected tool exit {p.returncode} / {excerpt(p.stderr)}")
+    try:
+        records = [json.loads(line) for line in p.stderr.splitlines()]
+        errors = [r for r in records if r["severity"] == "error"]
+        if len(errors) != 1:
+            return error(phase, f"expected exactly one structured error / {excerpt(p.stderr)}")
+        detail = errors[0]
+        code, loc = detail["code"], detail["location"]
+        file, line, col = loc["file"], loc["line"], loc["column"]
+        message = f"{file}:{line}:{col} {code} / " + detail["message"]
+    except (KeyError, AttributeError, ValueError, TypeError):
+        return error(phase, "invalid diagnostic / " + excerpt(p.stderr))
+    if code.startswith(("E.input", "E.ir.", "E.driver")):
+        return error(phase, message)
+    if not expected:
+        return failure(phase, message, code)
+    if code != case.code or file != str(case.path) or line != case.line or col < 1 or (
+            case.column and case.column != col):
+        return failure(phase, f"expected {case.code} at {case.path}:{case.line} / got {message}", code)
+    return Verdict("PASS", phase, code=code)
+
+
+def compare(case, status, out, err, phase="execute"):
+    actual = (status, out, err)
+    expected = (case.result, case.stdout.encode(), case.stderr.encode())
+    if actual != expected:
+        return failure(phase, f"expected {expected!r}, got {repr(actual)[:1600]}")
+    return Verdict("PASS", phase)
+
+
+def native_command(host, target, program):
+    if target == host:
+        return [program], ""
+    if target.endswith("-linux"):
+        emulator = "qemu-" + target.split("-")[0]
+        if not shutil.which(emulator):
+            return [], "missing " + emulator
+        return [emulator, program], ""
+    if not importlib.util.find_spec("unicorn"):
+        return [], "Unicorn CPU emulator is unavailable"
+    import sys
+    return [sys.executable, BASE.parent / "emulate.py", program, target], ""
+
+
+def native(job, exe, host, tmp, timeout):
+    cmd, why = native_command(host, job.target, exe)
+    if why:
+        return Verdict("SKIP", "execute", why)
+    proc = invoke(cmd, tmp, timeout)
+    if proc.returncode < 0:
+        return failure("execute", f"program terminated by signal {-proc.returncode}")
+    if job.target.endswith(("-windows", "-darwin")) and proc.returncode != 0:
+        return error("emulate", excerpt(proc.stderr))
+    if job.target.endswith(("-windows", "-darwin")):
+        return compare(job.case, int(proc.stdout), b"", proc.stderr)
+    return compare(job.case, proc.returncode, proc.stdout, proc.stderr)
+
+
+def reference(job, tmp, timeout):
+    case = job.case
+    if case.mode in VM_MODES:
+        raise ValueError("checked-only behavior cannot be sent to a reference compiler")
+    exe = tmp / "oracle"
+    args = [job.reference, f"-std=c++{case.year}", "-pedantic-errors", case.path]
+    args += ["-O0", "-o", exe] if case.mode == "run" else ["-fsyntax-only"]
+    p = invoke(args, tmp, timeout)
+    if p.returncode < 0 or b"internal compiler error" in p.stderr:
+        return error("reference", "reference compiler fault / " + excerpt(p.stderr))
+    if case.mode == "diagnose":
+        marker = f"{case.path}:{case.line}:".encode()
+        if p.returncode == 1 and marker in p.stderr:
+            return Verdict("PASS", "reference")
+        return failure("reference", "missing reference diagnostic on marked line / " + excerpt(p.stderr))
+    if p.returncode:
+        return failure("reference", excerpt(p.stderr))
+    if case.mode != "run":
+        return Verdict("PASS", "reference")
+    run = invoke([exe], tmp, timeout)
+    return compare(case, run.returncode, run.stdout, run.stderr, "reference-execute")
+
+
+def run_one(job, binary, host, timeout):
+    case, target = job.case, job.target
+    phase = "prepare"
+    try:
+        with TemporaryDirectory(prefix="cfcpp-case-") as work:
+            tmp = Path(work)
+            if job.reference:
+                phase = "reference"
+                return reference(job, tmp, timeout)
+
+            def tool(name, *args, input=None):
+                return invoke([binary / f"cfcpp-{name}", "--json", *args], tmp, timeout, input)
+
+            args = [f"--target={target}", f"-std=c++{case.year}", case.path]
+            if case.mode == "diagnose":
+                phase = "check"
+                return diagnostic(tool("check", *args), phase, case, True)
+
+            phase = "front"
+            fe = tool("fe", *args)
+            fail = diagnostic(fe, phase, case)
+            if fail:
+                return fail
+            ir = json.loads(fe.stdout)
+            if (ir["format"], ir["standard"], ir["target"]) != (
+                    "cfcpp.ir/1", f"c++{case.year}", target):
+                return error(phase, "unexpected module metadata")
+            phase = "verify"
+            verification = tool("opt", "--verify", "-", input=fe.stdout)
+            if verification.returncode or json.loads(verification.stdout) != {"valid": True}:
+                return error(phase, excerpt(verification.stderr))
+            if case.mode in {"constexpr", "accept"}:
+                return Verdict("PASS", phase)
+
+            phase = "opt"
+            optimized = tool("opt", f"-O{job.level}", "-", input=fe.stdout)
+            if optimized.returncode:
+                return error(phase, excerpt(optimized.stderr))
+            phase = "link"
+            if target != "vm":
+                if case.mode in VM_MODES:
+                    return error(phase, "refusing native execution of checked-only case")
+                if case.hosted and target != host:
+                    return Verdict("SKIP", phase, "hosted cross runtime unavailable")
+                if target != host:
+                    ld = ("ld64.lld" if target.endswith("-darwin") else "lld-link"
+                          if target.endswith("-windows") else "ld.lld")
+                    if not shutil.which(ld):
+                        return Verdict("SKIP", phase, f"missing linker {ld}")
+            exe = tmp / ("test.cfvm" if target == "vm" else "test")
+            flags = [] if case.hosted or target == "vm" else ["-ffreestanding"]
+            binary_output = tool("codegen", "--link", *flags, "-o", exe, "-", input=optimized.stdout)
+            if binary_output.returncode:
+                text = excerpt(binary_output.stderr)
+                return (error if binary_output.returncode < 0 else failure)(phase, text)
+            phase = "execute"
+            if target != "vm":
+                return native(job, exe, host, tmp, timeout)
+            proc = tool("vm", exe)
+            verdict = diagnostic(proc, phase, case, case.mode in VM_MODES)
+            if verdict:
+                return verdict
+            result = json.loads(proc.stdout)
+            return compare(case, result["result"], result["stdout"].encode(),
+                           result.get("stderr", "").encode())
+    except subprocess.TimeoutExpired:
+        return error(phase, f"timeout after {timeout}s")
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        return error(phase, str(exc))

@@ -71,6 +71,7 @@ class Parser {
     bool declStart() const;
     Ty specifiers(Spec& spec, bool allowDefinition = false);
     Ty typeId();
+    Ty enclosedType();
     Ty pointerOps(Ty type);
     Ty deduce(Ty pattern, Expr init, const Loc& loc);
     Declarator declarator(Ty base, bool parameter = false, bool abstract = false);

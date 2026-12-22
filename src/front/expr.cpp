@@ -96,6 +96,21 @@ Expr Parser::stringValue() {
         diagnostic(first.loc, "unknown string literal suffix '" + joined.suffix + "'");
     return ctx.stringNode(first, joined);
 }
+// A type name alone does not distinguish a cast from the beginning of a
+// parenthesized expression, e.g. (Widget{1}, Widget{2}). Prefer the type-id
+// interpretation only when it consumes the complete operand.
+Ty Parser::enclosedType() {
+    if (!typeStart()) return nullptr;
+    size_t saved = pos;
+    try {
+        auto type = typeId();
+        if (is(")")) return type;
+    } catch (const Error& ex) {
+        if (ex.code != "E.parse" && ex.code != "E.lookup.type") throw;
+    }
+    pos = saved;
+    return nullptr;
+}
 Expr Parser::prefix() {
     Depth guard(*this);
     auto t = peek();
@@ -106,9 +121,8 @@ Expr Parser::prefix() {
     if (take("sizeof") || take("alignof")) {
         Ty type = nullptr;
         if (take("(")) {
-            if (typeStart())
-                type = typeId();
-            else {
+            type = enclosedType();
+            if (!type) {
                 ++unevaluated;
                 type = expression()->type;
                 --unevaluated;
@@ -144,8 +158,7 @@ Expr Parser::prefix() {
     }
     if (is("(")) {
         ++pos;
-        if (typeStart()) {
-            auto type = typeId();
+        if (auto type = enclosedType()) {
             need(")");
             return convert(prefix(), type, true);
         }

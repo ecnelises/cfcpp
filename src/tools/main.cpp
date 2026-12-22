@@ -228,8 +228,13 @@ int run(const Options& opt) {
                 {{"result", int64_t(result)}, {"stdout", vm.output}, {"steps", int64_t(vm.steps)}});
             return 0;
         }
-        if (opt.action == Link || opt.action == Codegen || opt.action == Assembly)
+        if (opt.action == Link || opt.action == Codegen || opt.action == Assembly) {
+            if (opt.action == Link && opt.entry.empty() &&
+                (opt.sysroot.empty() || opt.freestanding || opt.nostdlib) &&
+                (m.target.os == Target::Darwin || m.target.os == Target::Windows))
+                ir::wrapMain(m);
             return emitNative(opt, {m});
+        }
         fail("invalid IR action");
     }
     if (opt.action == Matrix || opt.action == Headers) return audit(opt);

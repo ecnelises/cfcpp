@@ -9,7 +9,7 @@ OBJECTS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(SOURCES))
 TOOLS := cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check
 BIN := $(BUILD)/bin
 
-.PHONY: all clean test check install
+.PHONY: all clean test check install regression conformance conformance-all conformance-strict
 all: $(BIN)/cfcpp $(TOOLS:%=$(BIN)/%)
 
 $(BIN)/cfcpp: $(OBJECTS)
@@ -25,8 +25,22 @@ $(BUILD)/obj/%.o: src/%.cpp
 
 -include $(OBJECTS:.o=.d)
 
-test check: all
+test check: regression conformance
+
+regression: all
 	python3 tests/run.py $(BIN)
+
+TESTS := python3 tests/conformance/run.py --bin $(BIN)
+conformance: all
+	python3 tests/conformance/test_runner.py
+	$(TESTS) --json $(BUILD)/conformance.json --junit $(BUILD)/conformance.xml $(TEST_FLAGS)
+
+conformance-all: all
+	python3 tests/conformance/test_runner.py
+	$(TESTS) --targets all --json $(BUILD)/matrix.json --junit $(BUILD)/matrix.xml $(TEST_FLAGS)
+
+conformance-strict: all
+	$(TESTS) --strict --json $(BUILD)/strict.json --junit $(BUILD)/strict.xml $(TEST_FLAGS)
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/cfcpp
@@ -36,3 +50,4 @@ install: all
 
 clean:
 	$(RM) -r $(BUILD)/obj $(BUILD)/bin
+	$(RM) $(foreach report,conformance matrix strict,$(BUILD)/$(report).json $(BUILD)/$(report).xml)

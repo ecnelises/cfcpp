@@ -1,0 +1,84 @@
+"""Regression tests for the test oracles themselves."""
+from dataclasses import replace
+import json
+from pathlib import Path
+from subprocess import CompletedProcess
+import unittest
+import xml.etree.ElementTree as ET
+
+from runner.execute import Verdict, compare, diagnostic, outcome
+from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
+from run import counts, junit, schedule
+
+
+class TestHarness(unittest.TestCase):
+    def setUp(self):
+        self.case = Case("suite/example", Path("fixture.cpp"), "", "unit test", 20, "diagnose",
+                         ("dcl.pre",), "E.static_assert", 7, 3)
+        self.record = {"code": self.case.code, "severity": "error", "message": "assertion failed",
+                       "location": {"file": "fixture.cpp", "line": 7, "column": 3}}
+
+    def verdict(self, data, rc=1):
+        p = CompletedProcess([], rc, b"", data)
+        return diagnostic(p, "check", self.case, True).status
+
+    def test_negative_oracle(self):
+        serialize = lambda: json.dumps(self.record).encode()
+        self.assertEqual(self.verdict(serialize()), "PASS")
+        self.assertEqual(self.verdict(b"", 0), "FAIL")
+        self.assertEqual(self.verdict(serialize(), -11), "ERROR")
+        self.assertEqual(self.verdict(serialize() + b"\n" + serialize()), "ERROR")
+        self.assertEqual(self.verdict(b"not structured"), "ERROR")
+        for key, value in [("line", 6), ("column", 1), ("file", "wrong.hpp")]:
+            before = self.record["location"][key]
+            self.record["location"][key] = value
+            self.assertEqual(self.verdict(serialize()), "FAIL")
+            self.record["location"][key] = before
+        self.record["code"] = "E.parse"
+        self.assertEqual(self.verdict(serialize()), "FAIL")
+        self.record["code"] = "E.input"
+        self.assertEqual(self.verdict(serialize()), "ERROR")
+
+    def test_execution_oracle(self):
+        case = replace(self.case, mode="run", stdout="hi\n", result=4)
+        self.assertEqual(compare(case, 4, b"hi\n", b"").status, "PASS")
+        for args in [(5, b"hi\n", b""), (4, b"hi", b""), (4, b"hi\n", b"x")]:
+            self.assertEqual(compare(case, *args).status, "FAIL")
+
+    def test_known_failure_narrowness(self):
+        gap = Gap("front", "E.parse", "feature missing", "virtual method")
+        failure = Verdict("FAIL", "front", "unsupported virtual method", "E.parse")
+        self.assertEqual(outcome(failure, gap).status, "XFAIL")
+        for other in [replace(failure, code="E.sema"), replace(failure, phase="execute"),
+                      replace(failure, detail="missing brace")]:
+            self.assertEqual(outcome(other, gap).status, "FAIL")
+        for status in ("SKIP", "ERROR"):
+            self.assertEqual(outcome(replace(failure, status=status), gap).status, status)
+        self.assertEqual(outcome(Verdict("PASS", "execute"), gap).status, "XPASS")
+
+    def test_no_native_or_reference_ub_execution(self):
+        jobs = list(schedule([replace(self.case, mode=mode) for mode in VM_MODES],
+                             "host", ["host", "vm"], [0, 2], "g++"))
+        self.assertEqual(len(jobs), 2 * len(VM_MODES))
+        self.assertTrue(all(job.target == "vm" and not job.reference for job in jobs))
+
+    def test_reports_distinguish_gaps(self):
+        results = [dict(status=s, id="case", configuration="cfg", clauses={}, phase="front",
+                        detail="<failure>") for s in ["PASS", "FAIL", "ERROR", "XFAIL", "XPASS", "SKIP"]]
+        root = ET.fromstring(junit({"results": results, "counts": counts(results)}))
+        self.assertEqual(root.attrib["tests"], "6")
+        self.assertEqual(root.attrib["failures"], "2")
+        self.assertEqual(root.attrib["skipped"], "2")
+        self.assertEqual(root.attrib["errors"], "1")
+
+    def test_edition_index(self):
+        cases, data = load_cases()
+        load_gaps(cases)
+        self.assertNotIn("expr.assign", data[23])
+        self.assertEqual(data[26]["expr.assign"], "7.6.19")
+        self.assertNotIn("cpp.embed", data[20])
+        self.assertEqual(data[26]["cpp.embed"], "15.4")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
