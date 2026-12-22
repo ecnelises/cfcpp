@@ -53,6 +53,7 @@ int main(int argc, char* argv[]) {
                 "tests/programs/static.cpp": (42, ""),
                 "tests/programs/temporaries.cpp": (0, ""),
                 "tests/programs/vec.cpp": (42, ""),
+                "tests/programs/shared_storage.cpp": (0, ""),
                 "tests/programs/sort.cpp": (26, ""),
                 "tests/programs/numeric.cpp": (29, ""),
                 "tests/programs/hello.cpp": (0, "hello cfcpp, answer = 42 ff\n"),

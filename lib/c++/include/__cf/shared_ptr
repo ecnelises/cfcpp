@@ -1,5 +1,5 @@
 #pragma once
-#include <__cf/shared_control>
+#include <__cf/allocated_control>
 #include <__cf/unique_ptr>
 
 namespace std {
@@ -38,7 +38,7 @@ public:
   }
 
   template <class Y>
-    requires(__cf::shared_raw<Y, T>)
+    requires(!is_void_v<Y> && __cf::shared_raw<Y, T>)
   explicit shared_ptr(Y *p) : __ptr(p) {
     if constexpr (is_array_v<T>)
       __manage(p, default_delete<Y[]>{});
@@ -47,13 +47,38 @@ public:
     __enable(p);
   }
   template <class Y, class D>
-    requires(__cf::shared_raw<Y, T>)
+    requires(__cf::shared_raw<Y, T> && __cf::SharedDelete<D, Y *>)
   shared_ptr(Y *p, D d) : __ptr(p) {
     __manage(p, std::move(d));
     __enable(p);
   }
-  template <class D> shared_ptr(nullptr_t, D d) {
+  template <class D>
+    requires(__cf::SharedDelete<D, nullptr_t>)
+  shared_ptr(nullptr_t, D d) {
     __manage(nullptr, std::move(d));
+  }
+  template <class Y, class D, class A>
+    requires(__cf::shared_raw<Y, T> && __cf::SharedDelete<D, Y *>)
+  shared_ptr(Y *p, D d, A alloc) : __ptr(p) {
+    using Block = __cf::AllocatedExternal<Y *, D, A>;
+    try {
+      __owner = __cf::create_control<Block>(alloc, 1, p, std::move(d));
+    } catch (...) {
+      d(p);
+      throw;
+    }
+    __enable(p);
+  }
+  template <class D, class A>
+    requires(__cf::SharedDelete<D, nullptr_t>)
+  shared_ptr(nullptr_t, D d, A alloc) {
+    using Block = __cf::AllocatedExternal<nullptr_t, D, A>;
+    try {
+      __owner = __cf::create_control<Block>(alloc, 1, nullptr, std::move(d));
+    } catch (...) {
+      d(nullptr);
+      throw;
+    }
   }
   template <class Y>
   shared_ptr(const shared_ptr<Y> &other, element_type *p) noexcept
@@ -148,6 +173,9 @@ public:
   template <class Y> void reset(Y *p) { shared_ptr(p).swap(*this); }
   template <class Y, class D> void reset(Y *p, D d) {
     shared_ptr(p, std::move(d)).swap(*this);
+  }
+  template <class Y, class D, class A> void reset(Y *p, D d, A alloc) {
+    shared_ptr(p, std::move(d), alloc).swap(*this);
   }
   element_type *get() const noexcept { return __ptr; }
   add_lvalue_reference_t<T> operator*() const noexcept
@@ -285,6 +313,28 @@ public:
   }
 };
 
+template <class T, class A, class... Args>
+  requires(!is_array_v<T>)
+shared_ptr<T> allocate_shared(const A &alloc, Args &&...args) {
+  using Block = __cf::AllocatedControl<T, A, false>;
+  auto block =
+      __cf::create_control<Block>(alloc, 1, static_cast<Args &&>(args)...);
+  shared_ptr<T> result(std::addressof(block->storage.object), block,
+                       __cf::AdoptOwner{});
+  result.__enable(result.get());
+  return result;
+}
+template <class T, class A>
+  requires(!is_array_v<T>)
+shared_ptr<T> allocate_shared_for_overwrite(const A &alloc) {
+  using Block = __cf::AllocatedControl<T, A, true>;
+  auto block = __cf::create_control<Block>(alloc, 1);
+  shared_ptr<T> result(std::addressof(block->storage.object), block,
+                       __cf::AdoptOwner{});
+  result.__enable(result.get());
+  return result;
+}
+
 template <class T, class... Args>
   requires(!is_array_v<T>)
 shared_ptr<T> make_shared(Args &&...args) {
@@ -295,34 +345,88 @@ shared_ptr<T> make_shared(Args &&...args) {
   return result;
 }
 
+namespace __cf {
+template <class T, bool Overwrite, class A, class... Args>
+shared_ptr<T> new_array(const A &a, size_t count, const Args &...args) {
+  using Block = ArrayControl<T, A, Overwrite>;
+  using Element = remove_extent_t<T>;
+  if (count > (static_cast<size_t>(-1) - sizeof(Block)) / sizeof(Element))
+    throw bad_array_new_length{};
+  size_t bytes = count * sizeof(Element);
+  size_t units = 1 + bytes / sizeof(Block) + (bytes % sizeof(Block) != 0);
+  auto block = __cf::create_control<Block>(a, units, units, count, args...);
+  return shared_ptr<T>(block->data(), block, AdoptOwner{});
+}
+template <class T>
+using ArrayAllocator = allocator<remove_cv_t<remove_all_extents_t<T>>>;
+} // namespace __cf
+
+template <class T, class A>
+  requires(is_unbounded_array_v<T>)
+shared_ptr<T> allocate_shared(const A &a, size_t count) {
+  return __cf::new_array<T, false>(a, count);
+}
+template <class T, class A>
+  requires(is_unbounded_array_v<T>)
+shared_ptr<T> allocate_shared(const A &a, size_t count,
+                              const remove_extent_t<T> &value) {
+  return __cf::new_array<T, false>(a, count, value);
+}
+template <class T, class A>
+  requires(is_bounded_array_v<T>)
+shared_ptr<T> allocate_shared(const A &a) {
+  return __cf::new_array<T, false>(a, extent_v<T>);
+}
+template <class T, class A>
+  requires(is_bounded_array_v<T>)
+shared_ptr<T> allocate_shared(const A &a, const remove_extent_t<T> &value) {
+  return __cf::new_array<T, false>(a, extent_v<T>, value);
+}
+template <class T, class A>
+  requires(is_unbounded_array_v<T>)
+shared_ptr<T> allocate_shared_for_overwrite(const A &a, size_t count) {
+  return __cf::new_array<T, true>(a, count);
+}
+template <class T, class A>
+  requires(is_bounded_array_v<T>)
+shared_ptr<T> allocate_shared_for_overwrite(const A &a) {
+  return __cf::new_array<T, true>(a, extent_v<T>);
+}
 template <class T>
   requires(is_unbounded_array_v<T>)
 shared_ptr<T> make_shared(size_t count) {
-  using E = remove_extent_t<T>;
-  return shared_ptr<T>(new E[count]());
+  return __cf::new_array<T, false>(__cf::ArrayAllocator<T>{}, count);
+}
+template <class T>
+  requires(is_unbounded_array_v<T>)
+shared_ptr<T> make_shared(size_t count, const remove_extent_t<T> &value) {
+  return __cf::new_array<T, false>(__cf::ArrayAllocator<T>{}, count, value);
 }
 template <class T>
   requires(is_bounded_array_v<T>)
 shared_ptr<T> make_shared() {
-  using E = remove_extent_t<T>;
-  return shared_ptr<T>(new E[extent_v<T>]());
+  return __cf::new_array<T, false>(__cf::ArrayAllocator<T>{}, extent_v<T>);
+}
+template <class T>
+  requires(is_bounded_array_v<T>)
+shared_ptr<T> make_shared(const remove_extent_t<T> &value) {
+  return __cf::new_array<T, false>(__cf::ArrayAllocator<T>{}, extent_v<T>,
+                                   value);
 }
 template <class T>
   requires(!is_array_v<T>)
 shared_ptr<T> make_shared_for_overwrite() {
-  return shared_ptr<T>(new T);
+  return std::allocate_shared_for_overwrite<T>(allocator<remove_cv_t<T>>{});
 }
 template <class T>
   requires(is_bounded_array_v<T>)
 shared_ptr<T> make_shared_for_overwrite() {
-  using E = remove_extent_t<T>;
-  return shared_ptr<T>(new E[extent_v<T>]);
+  return __cf::new_array<T, true>(__cf::ArrayAllocator<T>{}, extent_v<T>);
 }
 template <class T>
   requires(is_unbounded_array_v<T>)
 shared_ptr<T> make_shared_for_overwrite(size_t count) {
-  using E = remove_extent_t<T>;
-  return shared_ptr<T>(new E[count]);
+  return __cf::new_array<T, true>(__cf::ArrayAllocator<T>{}, count);
 }
 
 template <class T> void swap(shared_ptr<T> &a, shared_ptr<T> &b) noexcept {

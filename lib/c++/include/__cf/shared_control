@@ -11,6 +11,9 @@ public:
 
 namespace __cf {
 struct AdoptOwner {};
+template <class D, class P>
+concept SharedDelete =
+    is_move_constructible_v<D> && requires(D &deleter, P p) { deleter(p); };
 
 // The weak count includes one reference while the strong count is nonzero.
 // Dispose the managed object before dropping that reference. A weak pointer

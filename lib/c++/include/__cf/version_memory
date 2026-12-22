@@ -3,7 +3,9 @@
 #define __cpp_lib_enable_shared_from_this 201603L
 #define __cpp_lib_make_unique 201304L
 #define __cpp_lib_to_address 201711L
+#define __cpp_lib_shared_ptr_arrays 201707L
 #define __cpp_lib_shared_ptr_weak_type 201606L
+#define __cpp_lib_smart_ptr_for_overwrite 202002L
 #if __cplusplus >= 202603L
 #define __cpp_lib_smart_ptr_owner_equality 202306L
 #endif

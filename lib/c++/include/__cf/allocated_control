@@ -1,0 +1,126 @@
+#pragma once
+#include <__cf/shared_control>
+
+namespace std {
+namespace __cf {
+template <class Control, class A, class... Args>
+Control *create_control(const A &source, size_t units, Args &&...args) {
+  using Traits = typename allocator_traits<A>::template rebind_traits<Control>;
+  typename Traits::allocator_type alloc(source);
+  if (units > Traits::max_size(alloc))
+    throw bad_array_new_length{};
+  auto storage = Traits::allocate(alloc, units);
+  try {
+    return std::construct_at(std::to_address(storage), source,
+                             static_cast<Args &&>(args)...);
+  } catch (...) {
+    Traits::deallocate(alloc, storage, units);
+    throw;
+  }
+}
+
+template <class Control, class A>
+void free_control(Control *block, const A &source, size_t units = 1) noexcept {
+  using Traits = typename allocator_traits<A>::template rebind_traits<Control>;
+  typename Traits::allocator_type alloc(source);
+  auto storage = pointer_traits<typename Traits::pointer>::pointer_to(*block);
+  std::destroy_at(block);
+  Traits::deallocate(alloc, storage, units);
+}
+
+template <class P, class D, class A>
+struct AllocatedExternal : ExternalControl<P, D> {
+  A allocator;
+  AllocatedExternal(const A &a, P p, D &&d)
+      : ExternalControl(p, static_cast<D &&>(d)), allocator(a) {}
+  void destroy() noexcept override { __cf::free_control(this, allocator); }
+};
+
+template <class T, class A, bool Overwrite>
+struct AllocatedControl : SharedControl {
+  using Traits =
+      typename allocator_traits<A>::template rebind_traits<remove_cv_t<T>>;
+  typename Traits::allocator_type allocator;
+  SharedStorage<remove_cv_t<T>> storage;
+  template <class... Args>
+  explicit AllocatedControl(const A &a, Args &&...args) : allocator(a) {
+    auto p = std::addressof(storage.object);
+    if constexpr (Overwrite)
+      ::new (static_cast<void *>(p)) T;
+    else
+      Traits::construct(allocator, p, static_cast<Args &&>(args)...);
+  }
+  void dispose() noexcept override {
+    if constexpr (Overwrite)
+      std::destroy_at(std::addressof(storage.object));
+    else
+      Traits::destroy(allocator, std::addressof(storage.object));
+  }
+  void destroy() noexcept override { __cf::free_control(this, allocator); }
+};
+// Count constructed scalar elements so a throw at any nested array
+// index can unwind precisely the initialized prefix in reverse order.
+template <class T, class A, bool Overwrite>
+struct ArrayControl : SharedControl {
+  using Element = remove_extent_t<T>;
+  using Leaf = remove_cv_t<remove_all_extents_t<T>>;
+  using Traits = typename allocator_traits<A>::template rebind_traits<Leaf>;
+  typename Traits::allocator_type allocator;
+  Leaf *storage;
+  size_t units;
+  // The trailing elements start at the next complete block boundary.
+  // Raising the block alignment keeps this address suitable for Leaf.
+  alignas(Leaf) char alignment;
+  size_t initialized = 0;
+
+  template <class U> void fill(const U &value) {
+    if constexpr (is_array_v<U>) {
+      for (const auto &item : value)
+        fill(item);
+    } else {
+      Traits::construct(allocator, storage + initialized, value);
+      ++initialized;
+    }
+  }
+
+  template <class... Args>
+  ArrayControl(const A &a, size_t length, size_t count, const Args &...args)
+      : allocator(a), storage(reinterpret_cast<Leaf *>(this + 1)),
+        units(length) {
+    size_t capacity = count * (sizeof(Element) / sizeof(Leaf));
+    try {
+      if constexpr (sizeof...(Args) != 0) {
+        for (size_t i = 0; i < count; ++i)
+          fill(args...);
+      } else {
+        for (; initialized < capacity; ++initialized) {
+          Leaf *p = storage + initialized;
+          if constexpr (Overwrite)
+            ::new (static_cast<void *>(p)) Leaf;
+          else
+            Traits::construct(allocator, p);
+        }
+      }
+    } catch (...) {
+      dispose();
+      throw;
+    }
+  }
+  Element *data() const noexcept {
+    return reinterpret_cast<Element *>(storage);
+  }
+  void dispose() noexcept override {
+    while (initialized) {
+      Leaf *p = storage + --initialized;
+      if constexpr (Overwrite)
+        std::destroy_at(p);
+      else
+        Traits::destroy(allocator, p);
+    }
+  }
+  void destroy() noexcept override {
+    __cf::free_control(this, allocator, units);
+  }
+};
+} // namespace __cf
+} // namespace std
