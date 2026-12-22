@@ -18,6 +18,7 @@ def suite(tool):
                 "tests/programs/functions.cpp": (17, ""), "tests/programs/lifetime.cpp": (4, ""),
                 "tests/programs/value.cpp": (37, ""),
                 "tests/programs/lambda.cpp": (42, ""),
+                "tests/programs/traits.cpp": (42, ""),
                 "tests/programs/callback.cpp": (42, ""),
                 "tests/programs/global.cpp": (42, "1234!dca"),
                 "tests/programs/static.cpp": (42, ""),

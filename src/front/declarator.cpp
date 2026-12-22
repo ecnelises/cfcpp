@@ -101,6 +101,10 @@ Ty Parser::specifiers(Spec& spec, bool allowDefinition) {
             t = enumeration(allowDefinition);
             continue;
         }
+        if (is("__builtin_cfcpp_type")) {
+            t = transform();
+            continue;
+        }
         if (take("decltype")) {
             need("(");
             if (take("auto"))

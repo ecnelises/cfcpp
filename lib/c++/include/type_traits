@@ -1,0 +1,130 @@
+#pragma once
+#include <cstddef>
+
+namespace std {
+template <class T, T V> struct integral_constant {
+    static constexpr T value = V;
+    using value_type = T;
+    using type = integral_constant;
+    constexpr operator value_type() const noexcept { return value; }
+    constexpr value_type operator()() const noexcept { return value; }
+};
+template <bool B> using bool_constant = integral_constant<bool, B>;
+using true_type = bool_constant<true>;
+using false_type = bool_constant<false>;
+
+#define __CF_TRANSFORM(name)                                                                       \
+    template <class T> struct name {                                                               \
+        using type = __builtin_cfcpp_type(name, T);                                                \
+    };                                                                                             \
+    template <class T> using name##_t = typename name<T>::type;
+
+__CF_TRANSFORM(type_identity)
+__CF_TRANSFORM(add_cv)
+__CF_TRANSFORM(add_const)
+__CF_TRANSFORM(add_volatile)
+__CF_TRANSFORM(remove_cv)
+__CF_TRANSFORM(remove_cvref)
+__CF_TRANSFORM(remove_const)
+__CF_TRANSFORM(remove_volatile)
+__CF_TRANSFORM(remove_reference)
+__CF_TRANSFORM(add_lvalue_reference)
+__CF_TRANSFORM(add_rvalue_reference)
+__CF_TRANSFORM(make_signed)
+__CF_TRANSFORM(make_unsigned)
+__CF_TRANSFORM(remove_extent)
+__CF_TRANSFORM(remove_all_extents)
+__CF_TRANSFORM(add_pointer)
+__CF_TRANSFORM(remove_pointer)
+__CF_TRANSFORM(decay)
+__CF_TRANSFORM(underlying_type)
+#undef __CF_TRANSFORM
+
+#define __CF_TRAIT(name)                                                                           \
+    template <class T> inline constexpr bool name##_v = __builtin_cfcpp_trait(name, T);            \
+    template <class T> using name = bool_constant<name##_v<T>>;
+
+__CF_TRAIT(is_void)
+__CF_TRAIT(is_null_pointer)
+__CF_TRAIT(is_integral)
+__CF_TRAIT(is_floating_point)
+__CF_TRAIT(is_array)
+__CF_TRAIT(is_enum)
+#if __cplusplus >= 202302L
+__CF_TRAIT(is_scoped_enum)
+#endif
+__CF_TRAIT(is_union)
+__CF_TRAIT(is_class)
+__CF_TRAIT(is_function)
+__CF_TRAIT(is_pointer)
+__CF_TRAIT(is_lvalue_reference)
+__CF_TRAIT(is_rvalue_reference)
+__CF_TRAIT(is_reference)
+__CF_TRAIT(is_arithmetic)
+__CF_TRAIT(is_fundamental)
+__CF_TRAIT(is_object)
+__CF_TRAIT(is_scalar)
+__CF_TRAIT(is_compound)
+__CF_TRAIT(is_const)
+__CF_TRAIT(is_volatile)
+__CF_TRAIT(is_trivial)
+__CF_TRAIT(is_trivially_copyable)
+__CF_TRAIT(is_trivially_destructible)
+__CF_TRAIT(is_empty)
+__CF_TRAIT(is_aggregate)
+__CF_TRAIT(is_signed)
+__CF_TRAIT(is_unsigned)
+__CF_TRAIT(is_bounded_array)
+__CF_TRAIT(is_unbounded_array)
+__CF_TRAIT(is_destructible)
+#undef __CF_TRAIT
+
+#define __CF_RELATION(name)                                                                        \
+    template <class A, class B>                                                                    \
+    inline constexpr bool name##_v = __builtin_cfcpp_trait(name, A, B);                            \
+    template <class A, class B> using name = bool_constant<name##_v<A, B>>;
+__CF_RELATION(is_same)
+__CF_RELATION(is_convertible)
+__CF_RELATION(is_base_of)
+__CF_RELATION(is_assignable)
+#undef __CF_RELATION
+
+#define __CF_CONSTRUCT(name, test, ...)                                                            \
+    template <class T>                                                                             \
+    inline constexpr bool name##_v = __builtin_cfcpp_trait(test, T __VA_OPT__(, ) __VA_ARGS__);    \
+    template <class T> using name = bool_constant<name##_v<T>>;
+__CF_CONSTRUCT(is_default_constructible, is_constructible)
+__CF_CONSTRUCT(is_copy_constructible, is_constructible, add_lvalue_reference_t<add_const_t<T>>)
+__CF_CONSTRUCT(is_move_constructible, is_constructible, add_rvalue_reference_t<T>)
+__CF_CONSTRUCT(is_trivially_default_constructible, is_trivially_constructible)
+__CF_CONSTRUCT(is_trivially_copy_constructible, is_trivially_constructible,
+               add_lvalue_reference_t<add_const_t<T>>)
+__CF_CONSTRUCT(is_trivially_move_constructible, is_trivially_constructible,
+               add_rvalue_reference_t<T>)
+#undef __CF_CONSTRUCT
+
+template <bool B, class T = void> struct enable_if {
+    using type = __builtin_cfcpp_type(enable_if, B, T);
+};
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <bool B, class T, class F> struct conditional {
+    using type = __builtin_cfcpp_type(conditional, B, T, F);
+};
+template <bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
+template <class T, class U = T> struct common_type {
+    using type = __builtin_cfcpp_type(common_type, T, U);
+};
+template <class T, class U = T> using common_type_t = typename common_type<T, U>::type;
+template <class T> inline constexpr size_t rank_v = __builtin_cfcpp_trait(rank, T);
+template <class T> using rank = integral_constant<size_t, rank_v<T>>;
+template <class T, unsigned I = 0>
+inline constexpr size_t extent_v = __builtin_cfcpp_trait(extent, T, I);
+template <class T, unsigned I = 0> using extent = integral_constant<size_t, extent_v<T, I>>;
+template <class T> inline constexpr size_t alignment_of_v = alignof(T);
+template <class T> using alignment_of = integral_constant<size_t, alignment_of_v<T>>;
+
+template <class T> add_rvalue_reference_t<T> declval() noexcept;
+constexpr bool is_constant_evaluated() noexcept {
+    return __builtin_is_constant_evaluated();
+}
+} // namespace std

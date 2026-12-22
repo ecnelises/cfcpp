@@ -217,13 +217,37 @@ string Parser::operatorId() {
     if (typeStart()) return "operator " + typeId()->name;
     error("expected an operator");
 }
+bool Parser::followsTemplateScope() const {
+    int depth = 0, parens = 0;
+    for (size_t i = 0; pos + i < tokens.size(); ++i) {
+        if (is("(", i) || is("{", i) || is("[", i)) ++parens;
+        if (is(")", i) || is("}", i) || is("]", i)) --parens;
+        if (parens < 0) return false;
+        if (parens > 0) continue;
+        if (is("<", i))
+            ++depth;
+        else if (is(">", i))
+            --depth;
+        else if (is(">>", i))
+            depth -= 2;
+        if (depth <= 0) return depth == 0 && is("::", i + 1);
+        if (is(";", i)) return false;
+    }
+    return false;
+}
 string Parser::qualifiedId(bool ops) {
     string name = take("::") ? "::" : "";
     for (;;) {
         if (ops && is("operator")) return name + operatorId();
         if (ops && take("~")) name += "~";
-        name += identifier().text;
+        auto part = identifier();
+        name += part.text;
+        if (is("<") && followsTemplateScope()) {
+            auto type = templateType(name, part.loc);
+            name = type->plain->name;
+        }
         if (!take("::")) break;
+        if (auto type = lookupType(name)) name = type->plain->name;
         if (ctx.namespaceAlias.contains(name)) name = ctx.namespaceAlias.at(name);
         name += "::";
         take("template");
@@ -276,6 +300,7 @@ void Parser::alias(string name, Ty t, Loc loc) {
     table[name] = t;
 }
 bool Parser::typeStart() const {
+    if (is("__builtin_cfcpp_type")) return true;
     if (is("const") || is("volatile") || is("signed") || is("unsigned") || is("decltype") ||
         is("typename") || is("class") || is("struct") || is("enum") || is("union"))
         return true;
@@ -289,6 +314,7 @@ bool Parser::typeStart() const {
     name += peek(i++).text;
     while (is("::", i) && peek(i + 1).id()) {
         if (ctx.namespaceAlias.contains(name)) name = ctx.namespaceAlias.at(name);
+        if (auto type = lookupType(name)) name = type->plain->name;
         name += "::" + peek(i + 1).text;
         i += 2;
     }

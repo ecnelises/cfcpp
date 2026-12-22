@@ -27,6 +27,9 @@ Expr Parser::named(string name, Loc loc) {
     for (auto& path : paths(name)) {
         generic = ctx.generic.contains(path);
         if (ctx.overloads.contains(path)) set = ctx.overloads.at(path);
+        if (generic && is("<"))
+            for (auto def : ctx.generic.at(path))
+                if (def->variable) return templateVariable(*def, loc);
         if (generic || !set.empty()) {
             name = path;
             break;

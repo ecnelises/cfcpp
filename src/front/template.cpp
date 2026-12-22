@@ -133,12 +133,17 @@ void Parser::templateDecl() {
             else
                 pop();
         }
-        if (is("{"))
+        if (is("{")) {
             group("{", "}");
-        else
+            if (def.variable) need(";");
+        } else
             need(";");
     }
     def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
+    if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
+        def.body.front().text = "bool";
+        def.body.insert(def.body.begin(), Token{Kind::Id, "constexpr", def.loc});
+    }
     inventParameters(def);
     ctx.generic[def.name].push_back(&def);
 }
@@ -210,6 +215,37 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
     }
     return key + ">";
 }
+Expr Parser::templateVariable(Template& def, Loc loc) {
+    if (templateDepth > 96) diagnostic(loc, "template instantiation depth exceeded");
+    auto args = templateArgs();
+    Parser p(ctx, def.body);
+    p.scopes = scopes;
+    p.ns = ns;
+    p.templateDepth = templateDepth + 1;
+    p.push();
+    auto key = p.bind(def, args, {}, loc);
+    if (key.empty())
+        diagnostic(loc, "no matching variable template '" + def.name + "'", "E.template");
+    if (!ctx.globals.contains(key)) {
+        auto binding = std::move(p.scopes.back());
+        p.scopes = def.environment;
+        p.scopes.push_back(std::move(binding));
+        p.ns = def.scope;
+        p.specialization = key;
+        for (auto& t : p.tokens)
+            if (t.is(unqualified(def.name))) {
+                t.text += key.substr(def.name.size());
+                break;
+            }
+        p.translationUnit();
+    }
+    if (!ctx.globals.contains(key))
+        diagnostic(loc, "failed to instantiate '" + key + "'", "E.template");
+    auto v = ctx.globals.at(key);
+    v->isStatic = true;
+    if (v->image) v->image->local = true;
+    return ctx.use(v, loc);
+}
 Ty Parser::templateType(string name, Loc loc) {
     if (templateDepth > 96) diagnostic(loc, "template instantiation depth exceeded");
     auto args = templateArgs();
@@ -228,7 +264,9 @@ Ty Parser::templateType(string name, Loc loc) {
                     if (ctx.typeInstances.contains(key)) return ctx.typeInstances.at(key);
                     if (ctx.names.contains(key)) return ctx.names.at(key);
                     p.ns = def->scope;
-                    p.scopes = {p.scopes.back()};
+                    auto bindings = std::move(p.scopes.back());
+                    p.scopes = def->environment;
+                    p.scopes.push_back(std::move(bindings));
                     auto label = unqualified(def->name) + key.substr(def->name.size());
                     for (auto& token : p.tokens)
                         if (token.is(unqualified(def->name))) {

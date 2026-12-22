@@ -218,6 +218,7 @@ Expr Parser::primary() {
         need(")");
         return e;
     }
+    if (is("__builtin_cfcpp_trait")) return trait();
     if (take("__builtin_cfcpp_precondition")) {
         need("(");
         auto cond = boolean(expression());
@@ -233,6 +234,12 @@ Expr Parser::primary() {
         need("(");
         need(")");
         return ctx.make(N::Trap, t.loc, ty[K::Void]);
+    }
+    if (typeStart() && (is("::", 1) || is("::") || is("<", 1))) {
+        auto start = pos;
+        auto name = qualifiedId(true);
+        if (lookup(name) || !candidates(name).empty()) return named(name, t.loc);
+        pos = start;
     }
     if (typeStart()) {
         Spec spec;

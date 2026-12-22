@@ -185,7 +185,7 @@ Expr Parser::declaration(bool global, bool field) {
         if (storage == Storage::Global) {
             v->symbol = global ? (cLink ? unqualified(name) : name)
                                : ".Lcf.local." + to_string(ctx.unique++);
-            if (v->symbol.contains("::"))
+            if (v->symbol.contains("::") || v->symbol.contains("<"))
                 v->symbol = "_ZN" + to_string(name.size()) + hexBytes(name) + "E";
         }
         bool equal = take("=");

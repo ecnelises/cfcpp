@@ -123,6 +123,10 @@ class Parser {
     void templateDecl();
     string bind(const Template& def, vector<Tokens> args, const Args& callArgs, Loc loc);
     Ty templateType(string name, Loc loc);
+    Expr templateVariable(Template& def, Loc loc);
+    bool followsTemplateScope() const;
+    Ty transform();
+    Expr trait();
     vector<Tokens> templateArgs();
     Overloads specialize(const string& name, const vector<Tokens>& explicitArgs, const Args& args,
                          Loc loc);
