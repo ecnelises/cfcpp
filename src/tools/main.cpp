@@ -18,6 +18,11 @@ string usage() {
   cfcpp-vm [--entry=name] [--arg=integer ...] [module.json|-]
   cfcpp-scan-deps [--format=p1689|full] source...
   cfcpp-check [-std=c++23] source...
+  cfcpp-check --matrix source...
+  cfcpp-check --headers [-std=c++23]
+  --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
+  -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
+  --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
   --list-targets  --version  --json  --pretty  --help
 )";
 }
@@ -97,6 +102,10 @@ void Options::parse(int argc, char** argv) {
             action = Action::Tokens;
         else if (a == "-fsyntax-only" || a == "--check")
             action = Action::Check;
+        else if (a == "--matrix")
+            action = Action::Matrix;
+        else if (a == "--headers")
+            action = Action::Headers;
         else if (a == "--scan-deps")
             action = Action::Scan;
         else if (a == "-E")
@@ -223,6 +232,7 @@ int run(const Options& opt) {
             return emitNative(opt, {m});
         fail("invalid IR action");
     }
+    if (opt.action == Matrix || opt.action == Headers) return audit(opt);
     if (opt.action == Preprocess || opt.action == Tokens) return front::preprocessCommand(opt);
     if (opt.action == Scan) {
         opt.sendJson(front::scan(opt));

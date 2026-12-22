@@ -100,6 +100,39 @@ def suite(tool):
                     self.assertEqual(diag["severity"], "error")
                     self.assertEqual(diag["location"]["line"], 1)
 
+        def test_headers(self):
+            for year, count in [(20, 124), (23, 134), (26, 144)]:
+                with self.subTest(year=year):
+                    data = json.loads(tool("check", "--headers", f"-std=c++{year}"))
+                    self.assertEqual(data["total"], count)
+                    self.assertEqual(count, data["missing"] + data["rejected"] + data["accepted"])
+                    self.assertEqual([h for h in data["headers"] if h["status"] == "rejected"], [])
+                    self.assertEqual(len({h["name"] for h in data["headers"]}), count)
+                    self.assertTrue({"array", "string", "vector", "iostream", "stdio.h"} <=
+                                    {h["name"] for h in data["headers"] if h["status"] == "accepted"})
+            without = json.loads(tool("check", "--headers", "-nostdinc"))
+            self.assertEqual(without["total"], without["missing"])
+
+        def test_matrix(self):
+            src = "constexpr int f(){ if consteval {return 2;} return 1; }"
+            modes = json.loads(tool("check", "--matrix", "-", input=src))["sources"][0]["modes"]
+            self.assertEqual([m["status"] for m in modes], ["rejected", "accepted", "accepted"])
+            self.assertEqual(modes[0]["diagnostic"]["code"], "E.version")
+
+        def test_c_headers(self):
+            src = """#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <iso646.h>
+#include <assert.h>
+#define NDEBUG
+#include <assert.h>
+int main(){ int32_t n = -42; assert(++n); if(true and n < 0) printf("%d", abs(n)); }
+"""
+            result = json.loads(tool("", "--run", "--json", "-", input=src))
+            self.assertEqual((result["result"], result["stdout"]), (0, "42"))
+
         def test_library_diagnostics(self):
             for header, src, reason in [
                 ("vector", "std::vector<int> v{1, 2}; return v[2];", "precondition"),

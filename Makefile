@@ -32,7 +32,7 @@ install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/cfcpp
 	install -m 755 $(BIN)/cfcpp $(DESTDIR)$(PREFIX)/bin/
 	for name in $(TOOLS); do ln -sf cfcpp $(DESTDIR)$(PREFIX)/bin/$$name; done
-	cp -R lib/c++ lib/runtime $(DESTDIR)$(PREFIX)/lib/cfcpp/
+	cp -R lib/c++ lib/runtime lib/drafts.json $(DESTDIR)$(PREFIX)/lib/cfcpp/
 
 clean:
 	$(RM) -r $(BUILD)/obj $(BUILD)/bin
