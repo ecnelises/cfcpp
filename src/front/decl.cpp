@@ -32,7 +32,18 @@ void Parser::namespaceDecl() {
 }
 void Parser::usingDecl() {
     auto loc = need("using").loc;
-    if (take("namespace")) {
+    if (take("enum")) {
+        auto name = qualifiedId();
+        auto type = lookupType(name);
+        if (!type || type->k != K::Enum || !ctx.enumerators.contains(type->plain))
+            diagnostic(loc, "using enum requires a defined enumeration", "E.enum.using");
+        for (auto member : ctx.enumerators.at(type->plain)) {
+            auto& table = fn ? scopes.back().vars : ctx.globals;
+            auto [it, inserted] = table.emplace(fn ? member->name : qualify(member->name), member);
+            if (!inserted && it->second != member)
+                diagnostic(loc, "conflicting using enum declaration", "E.enum.conflict");
+        }
+    } else if (take("namespace")) {
         auto name = qualifiedId();
         for (auto& p : paths(name))
             if (ctx.namespaces.contains(p)) {

@@ -268,6 +268,7 @@ struct Context {
     std::deque<Template> templates;
     Map<Ty> names;
     Map<Variable*> globals;
+    std::unordered_map<Ty, Vars> enumerators;
     Map<Overloads> overloads;
     Map<vector<Template*>> generic;
     Map<Function*> instantiated;

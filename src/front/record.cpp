@@ -113,45 +113,124 @@ void Parser::recordBody(Record* r) {
     leave();
     owner = previous;
 }
+namespace {
+bool fitsEnumerator(Ty type, uint64_t n, bool negative) {
+    auto kind = type->irType();
+    return ir::normalize(n, kind) == n && (ir::sign(kind) && int64_t(n) < 0) == negative;
+}
+} // namespace
 Ty Parser::enumeration(bool define) {
     auto loc = need("enum").loc;
     bool scoped = take("class") || take("struct");
     attributes();
-    string id = peek().id() ? identifier().text : "__anonymous_enum_" + to_string(ctx.unique++);
+    bool named = peek().id();
+    if (scoped && !named) diagnostic(loc, "scoped enumeration requires a name", "E.enum.name");
+    string id = named ? identifier().text : "__anonymous_enum_" + to_string(ctx.unique++);
     string full = qualify(id);
     Ty base = ty[K::Int];
-    if (take(":")) {
+    bool explicitBase = take(":");
+    if (explicitBase) {
         Spec spec;
-        base = specifiers(spec);
-        if (!base->integral()) diagnostic(loc, "underlying enum type must be integral");
+        base = specifiers(spec)->plain;
+        if (!base->integral())
+            diagnostic(loc, "underlying enum type must be integral", "E.enum.base");
     }
+    bool fixed = scoped || explicitBase;
+    bool body = define && is("{");
     Ty t = lookupType(id);
+    if (body && t && ((fn && !scopes.back().names.contains(id)) || (!fn && t->name != full)))
+        t = nullptr;
     if (!t) {
+        if (!body && !fixed)
+            diagnostic(loc, "opaque enumeration needs a fixed underlying type", "E.enum.base");
+        if (fn) full += ".__local." + to_string(ctx.unique++);
         t = ty.add({K::Enum, full, base->size(), base->align()});
         t->elem = base;
         t->scoped = scoped;
         alias(id, t, loc);
     }
     if (t->k != K::Enum) diagnostic(loc, "name is not an enumeration");
-    if (define && take("{")) {
-        uint64_t next = 0;
-        while (!take("}")) {
-            auto item = identifier();
-            attributes();
-            if (take("=")) next = constant(ctx, expression(2));
-            auto v = ctx.variable(item.text, t, item.loc, Storage::Enumerator);
-            v->constant = true;
-            v->folded = ctx.literal(item.loc, t, next++);
-            if (!ctx.globals.emplace(full + "::" + item.text, v).second)
-                diagnostic(item.loc, "duplicate enumerator");
-            if (!scoped) {
-                if (fn)
-                    declare(v);
-                else
-                    ctx.globals[qualify(item.text)] = v;
+    if ((body || scoped || explicitBase) && (scoped != t->scoped || (fixed && base != t->elem)))
+        diagnostic(loc, "inconsistent enumeration redeclaration", "E.enum.base");
+    if (!body) return t;
+    if (ctx.enumerators.contains(t))
+        diagnostic(loc, "enumeration is already defined", "E.decl.redefinition");
+    auto& members = ctx.enumerators[t];
+    need("{");
+    // Before the closing brace a fixed enumeration's enumerators have the
+    // underlying type. Their names are visible even in a scoped enumeration.
+    push();
+    uint64_t previous = 0, largest = 0;
+    int64_t smallest = 0;
+    Ty pending = base;
+    while (!take("}")) {
+        auto item = identifier();
+        attributes();
+        uint64_t bits = 0;
+        bool negative = false;
+        if (take("=")) {
+            auto init = expression(2);
+            Ty type = init->type;
+            if (!type || !(type->integral() || (type->k == K::Enum && !type->scoped)))
+                diagnostic(item.loc, "expected an integral constant expression", "E.enum.init");
+            bits = constant(ctx, init);
+            negative = ir::sign(type->irType()) && int64_t(bits) < 0;
+            if (!fixed) pending = type->k == K::Enum ? type->elem : type->plain;
+        } else if (!members.empty()) {
+            bool prevNegative = ir::sign(pending->irType()) && int64_t(previous) < 0;
+            if (!prevNegative && previous == UINT64_MAX)
+                diagnostic(item.loc, "no integer type represents the next enumerator",
+                           "E.enum.range");
+            bits = previous + 1;
+            negative = prevNegative && bits != 0;
+        }
+        if (!fitsEnumerator(pending, bits, negative)) {
+            if (fixed)
+                diagnostic(item.loc, "enumerator outside underlying type range", "E.enum.range");
+            for (auto k : {K::Int, K::UInt, K::Long, K::ULong, K::LLong, K::ULLong}) {
+                if (fitsEnumerator(ty[k], bits, negative)) {
+                    pending = ty[k];
+                    break;
+                }
             }
-            if (take("}")) break;
-            need(",");
+        }
+        if (negative)
+            smallest = std::min(smallest, int64_t(bits));
+        else
+            largest = std::max(largest, bits);
+        previous = bits;
+        auto v = ctx.variable(item.text, pending, item.loc, Storage::Enumerator);
+        v->constant = true;
+        v->folded = ctx.literal(item.loc, pending, bits);
+        if (!ctx.globals.emplace(t->name + "::" + item.text, v).second)
+            diagnostic(item.loc, "duplicate enumerator", "E.decl.redefinition");
+        declare(v);
+        members.push_back(v);
+        if (take("}")) break;
+        need(",");
+    }
+    leave();
+    if (!fixed) {
+        base = nullptr;
+        for (auto k : {K::Int, K::UInt, K::Long, K::ULong, K::LLong, K::ULLong})
+            if (fitsEnumerator(ty[k], largest, false) &&
+                fitsEnumerator(ty[k], uint64_t(smallest), smallest < 0)) {
+                base = ty[k];
+                break;
+            }
+        if (!base) diagnostic(loc, "no integer type represents all enumerators", "E.enum.range");
+        t->elem = base;
+        t->bytes = base->size();
+        t->alignment = base->align();
+    }
+    for (auto v : members) {
+        v->type = t;
+        v->folded = ctx.literal(v->loc, t, v->folded->bits);
+        if (!scoped) {
+            if (fn)
+                declare(v);
+            else if (!ctx.globals.emplace(qualify(v->name), v).second)
+                diagnostic(v->loc, "redefinition of '" + v->name + "'", "E.decl.redefinition");
         }
     }
     return t;
