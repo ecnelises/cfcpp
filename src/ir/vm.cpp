@@ -68,8 +68,17 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   return true;
 }
 [[noreturn]] void VM::error(string s, string code) const {
-  Error ex(loc, std::move(s), strict ? "E.constexpr" : std::move(code));
-  for (size_t i = trace.size(); i && ex.notes.size() < 16; --i) {
+  // A library precondition is violated at the call. Keep the site of
+  // the check as a note and use the caller's location for the diagnostic.
+  size_t frames = trace.size();
+  bool at_call = code == "E.vm.ub.precondition" && frames && trace.back().first;
+  Error ex(at_call ? trace.back().first : loc, std::move(s),
+           strict ? "E.constexpr" : std::move(code));
+  if (at_call) {
+    ex.notes.emplace_back(loc, "precondition checked here");
+    --frames;
+  }
+  for (size_t i = frames; i && ex.notes.size() < 16; --i) {
     auto &[where, function] = trace[i - 1];
     if (where)
       ex.notes.emplace_back(where, "in call to '" + function + "'");
