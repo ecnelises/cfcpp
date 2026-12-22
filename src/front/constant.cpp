@@ -60,7 +60,9 @@ Maybe quick(Expr e) {
 }
 bool dataInit(Context& ctx, ir::Data& d, size_t pos, Ty type, Expr init) {
     if (!init) return true;
-    if (type->ref() || init->text == "initializer_list") return false;
+    if (type->ref() || init->text == "initializer_list" ||
+        (type->object() && type->record->polymorphic()))
+        return false;
     if (init->kind == N::String && type->array()) {
         auto it = std::ranges::find(ctx.strings, init->text, &ir::Data::name);
         if (it == ctx.strings.end()) return false;
@@ -96,6 +98,7 @@ ir::Data storage(const Variable& v) {
 }
 void addGlobals(Context& ctx, ir::Module& module, bool complete) {
     module.data = ctx.strings;
+    emitTables(ctx, module, !complete);
     for (auto& v : ctx.variables) {
         if (v.storage != Storage::Global || v.external || v.binding) continue;
         if (v.image) {

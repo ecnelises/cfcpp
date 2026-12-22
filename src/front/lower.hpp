@@ -2,6 +2,7 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+void emitTables(Context& ctx, ir::Module& module, bool eval);
 ir::Op operation(const string& op);
 struct Lower {
     Context& ctx;
@@ -50,6 +51,9 @@ struct Lower {
     int external(const string& symbol, ir::Type t, vector<int> args);
     void init(int p, Ty type, Expr e);
     void destroy(int p, Ty type);
+    void setDynamicType(int p, Record* r);
+    int adjustPointer(int pointer, int64_t adjustment);
+    int dynamicCast(Expr e);
     void cleanup(size_t keep);
     void declare(Variable* v);
     void global(Variable& v);

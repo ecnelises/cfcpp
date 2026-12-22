@@ -187,6 +187,7 @@ Expr Parser::declaration(bool global, bool field) {
             return empty(loc);
         }
         if (d.type->k == K::Void) diagnostic(d.loc, "object cannot have type void");
+        if (spec.isVirtual) diagnostic(d.loc, "virtual requires a function", "E.virtual.member");
         if (spec.immediate) diagnostic(d.loc, "consteval requires a function");
         bool member = field && !spec.isStatic;
         auto storage = member                    ? Storage::Field
@@ -240,6 +241,9 @@ Expr Parser::declaration(bool global, bool field) {
             type = ty.array(type->elem, n, d.loc);
         }
         v->type = type;
+        if (!v->external && type->object() && type->record->abstract)
+            diagnostic(d.loc, "object of abstract class type '" + type->name + "'",
+                       "E.class.abstract");
         if (!v->external && type->incomplete())
             diagnostic(d.loc, "incomplete object type '" + type->name + "'");
         if (spec.align && spec.align < type->align())
@@ -320,6 +324,10 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     current.cLink = cLink && !owner;
     current.ctor = ctor;
     current.dtor = dtor;
+    current.isVirtual = spec.isVirtual;
+    if (current.isVirtual && (!current.method() || ctor || owner->isUnion))
+        diagnostic(d.loc, "virtual requires a non-static member function other than a constructor",
+                   "E.virtual.member");
     current.instantiated = !specialization.empty();
     current.weak =
         !current.local && (spec.inlineDecl || current.constant || owner || current.instantiated);
@@ -340,6 +348,12 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     if (take("->")) {
         if (current.result->k != K::Auto) diagnostic(d.loc, "trailing return type requires auto");
         current.result = typeId();
+    }
+    while (owner && (is("override") || is("final"))) {
+        auto keyword = pop();
+        auto& flag = keyword.is("override") ? current.isOverride : current.isFinal;
+        if (flag) diagnostic(keyword.loc, "duplicate virtual specifier", "E.virtual.member");
+        flag = true;
     }
     if (current.name == "main") {
         if (current.result != ty[K::Int] || current.constant || current.local || current.weak)
@@ -392,11 +406,20 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     if (take(";")) return f;
     f->defined = true;
     if (take("=")) {
-        if (take("delete"))
+        if (take("0")) {
+            if (!owner)
+                diagnostic(d.loc, "pure specifier requires virtual member", "E.virtual.member");
+            f->pure = true;
+            f->defined = false;
+        } else if (take("delete"))
             f->isDeleted = true;
         else if (take("default")) {
             if (!ctor && !dtor) diagnostic(d.loc, "unsupported defaulted member");
-            f->body = ctx.make(N::Block, d.loc);
+            if (ctor && owner && !owner->complete)
+                deferred.emplace_back(f,
+                                      Tokens{{Kind::Punct, "{", d.loc}, {Kind::Punct, "}", d.loc}});
+            else
+                f->body = ctx.make(N::Block, d.loc);
         } else
             error("expected default or delete");
         need(";");
@@ -442,7 +465,12 @@ void Parser::functionBody(Function* f) {
                 init[id.text] = initializer(field->type, true);
             } while (take(","));
         }
+        bool setDynamic = f->owner->polymorphic();
         for (auto field : f->owner->fields) {
+            if (setDynamic && !field->isBase) {
+                prelude.push_back(ctx.make(N::SetDynamic, f->loc));
+                setDynamic = false;
+            }
             auto value = init.contains(field->name) ? init.at(field->name) : field->init;
             if (!value && field->type->object()) value = construct(field->type, {}, field->loc);
             if (!value && field->type->ref()) diagnostic(f->loc, "uninitialized reference member");
@@ -452,6 +480,7 @@ void Parser::functionBody(Function* f) {
                 prelude.push_back(n);
             }
         }
+        if (setDynamic) prelude.push_back(ctx.make(N::SetDynamic, f->loc));
     }
     f->body = compound(false);
     f->body->children.insert(f->body->children.begin(), prelude.begin(), prelude.end());

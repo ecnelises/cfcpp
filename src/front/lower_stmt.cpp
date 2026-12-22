@@ -64,13 +64,16 @@ void Lower::init(int p, Ty type, Expr e) {
                 init(offset(p, field->offset), field->type, child);
             }
         }
+        if (type->object()) setDynamicType(p, type->record);
     } else if (type->array() && e->kind == N::String) {
         b.emit(ir::Copy, ir::Void, {p, place(e)}, e->type->size());
         if (type->size() > e->type->size())
             b.emit(ir::Fill, ir::Void, {offset(p, e->type->size()), b.literal(0, ir::U8)},
                    type->size() - e->type->size());
-    } else
+    } else {
         store(p, value(e), type);
+        if (type->object()) setDynamicType(p, type->record);
+    }
 }
 void Lower::globals(const Vars& vars) {
     out.name = ".Lcf.init";
@@ -174,7 +177,11 @@ void Lower::destroy(int p, Ty type) {
         if (!type->record->isUnion)
             for (auto it = type->record->fields.rbegin(); it != type->record->fields.rend(); ++it) {
                 auto f = *it;
-                if (f->type->aggregate()) destroy(offset(p, f->offset), f->type);
+                if (f->type->aggregate()) {
+                    int address = offset(p, f->offset);
+                    if (f->isBase) setDynamicType(address, f->type->record);
+                    destroy(address, f->type);
+                }
             }
     } else if (type->array() && type->elem->object()) {
         for (int i = type->count - 1; i >= 0; --i)
@@ -310,6 +317,9 @@ void Lower::statement(Expr e) {
         }
         break;
     }
+    case N::SetDynamic:
+        setDynamicType(object, source->owner);
+        break;
     case N::Decl:
         if (e->var->storage == Storage::Field)
             init(offset(object, e->var->offset), e->var->type, e->arg());

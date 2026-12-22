@@ -2,6 +2,22 @@
 #include <algorithm>
 
 namespace cf::front {
+namespace {
+Record* memberOwner(Context& ctx, Record* r, const string& name, Loc loc) {
+    auto q = r->name + "::" + name;
+    if (r->field(name) || ctx.globals.contains(q) || ctx.overloads.contains(q) ||
+        ctx.generic.contains(q))
+        return r;
+    Record* result = nullptr;
+    for (auto base : r->bases) {
+        auto found = memberOwner(ctx, base->type->record, name, loc);
+        if (!found) continue;
+        if (result) fail(loc, "ambiguous inherited member '" + name + "'", "E.class.ambiguous");
+        result = found;
+    }
+    return result;
+}
+} // namespace
 Expr Parser::named(string name, Loc loc) {
     if (auto v = lookup(name)) {
         if (v->storage == Storage::Field) {
@@ -11,6 +27,9 @@ Expr Parser::named(string name, Loc loc) {
         if (v->storage == Storage::Enumerator) return v->folded;
         return ctx.use(v, loc);
     }
+    if (self && owner && !owner->bases.empty() && !name.contains("::") &&
+        memberOwner(ctx, owner, name, loc))
+        return member(ctx.use(self, loc), name, loc, true);
     if (owner && owner->lambda && owner->field("__cf_host")) {
         auto host = named("__cf_host", loc);
         Ty type = host->type->ptr() ? host->type->elem : host->type;
@@ -43,8 +62,16 @@ Expr Parser::named(string name, Loc loc) {
             e->type = e->fn->type(ty);
             e->lvalue = true;
         }
-        if (self && !set.empty() && set.front()->owner)
-            e->children = {deref(ctx.use(self, loc), loc)};
+        if (self && !set.empty() && set.front()->owner) {
+            auto obj = deref(ctx.use(self, loc), loc);
+            auto base = set.front()->owner;
+            if (base != owner && owner && owner->offsetTo(base, false) >= 0) {
+                obj = baseCast(obj, ty.qualify(base->type, obj->type->isConst),
+                               owner->offsetTo(base, false));
+                e->bits = 1;
+            }
+            e->children = {obj};
+        }
         return e;
     }
     diagnostic(loc, "use of undeclared identifier '" + name + "'", "E.lookup.name");
@@ -60,6 +87,24 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow) {
     if (!object->type || !object->type->object())
         diagnostic(loc, "member access requires a class object");
     auto record = object->type->record;
+    bool qualifiedCall = name.contains("::");
+    Record* ownerType = nullptr;
+    if (qualifiedCall) {
+        auto selected = lookupType(scopeOf(name));
+        if (!selected || !selected->object()) diagnostic(loc, "invalid member qualifier");
+        ownerType = selected->record;
+        name = unqualified(name);
+    } else if (!record->bases.empty())
+        ownerType = memberOwner(ctx, record, name, loc);
+    if (ownerType && ownerType != record) {
+        int delta = record->offsetTo(ownerType, owner != record);
+        if (delta < 0)
+            diagnostic(loc, "ambiguous or inaccessible base member", "E.class.conversion");
+        object = baseCast(
+            object, ty.qualify(ownerType->type, object->type->isConst, object->type->isVolatile),
+            delta);
+        record = ownerType;
+    }
     if (auto field = record->field(name)) {
         auto type = field->type;
         if (type->ref())
@@ -79,6 +124,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow) {
         diagnostic(loc, "'" + record->name + "' has no member named '" + name + "'",
                    "E.lookup.member");
     auto result = ctx.make(N::Function, loc, nullptr, {object}, qualified);
+    result->bits = qualifiedCall;
     if (ctx.generic.contains(qualified) && is("<")) explicitTemplateArgs[result] = templateArgs();
     return result;
 }
@@ -194,7 +240,9 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
         }
         auto object = callee->children.empty() ? nullptr : callee->arg();
         auto chosen = resolve(set, args, object, loc, name);
-        return invoke(chosen, std::move(args), object, loc);
+        auto result = invoke(chosen, std::move(args), object, loc);
+        if (chosen->isVirtual && result->kind == N::Call) result->bits = callee->bits;
+        return result;
     }
     if (callee->type && callee->type->object()) {
         auto method = member(callee, "operator()", loc, false);

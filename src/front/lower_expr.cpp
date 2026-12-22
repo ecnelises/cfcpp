@@ -110,6 +110,7 @@ int Lower::place(Expr e) {
     case N::Deref:
         return value(e->arg());
     case N::Cast:
+        if (e->text == "base") return offset(place(e->arg()), int64_t(e->bits));
         return place(e->arg());
     case N::Assign: {
         int dest = 0, rhs = 0;
@@ -274,7 +275,17 @@ int Lower::call(Expr e, int destination) {
     if (constructor)
         args.push_back(destination);
     else if (!indirect && e->fn->method()) {
-        args.push_back(place(e->arg()));
+        int self = place(e->arg());
+        if (e->fn->isVirtual && !e->bits) {
+            int table = b.emit(ir::Load, ir::Ptr, {self});
+            int entry = offset(table, 24 + e->fn->vslot * 16);
+            int code = b.emit(ir::Load, ir::Ptr, {entry});
+            int delta = b.emit(ir::Load, ir::I64, {offset(entry, 8)});
+            self = b.emit(ir::Add, ir::Ptr, {self, delta});
+            args.insert(args.begin(), code);
+            indirect = true;
+        }
+        args.push_back(self);
         ++first;
     }
     size_t fixed = signature->params.size() + args.size() - indirect;
@@ -327,6 +338,7 @@ int Lower::value(Expr e) {
     case N::Cast: {
         auto v = value(e->arg());
         b.loc = e->loc;
+        if (e->text == "base") return adjustPointer(v, int64_t(e->bits));
         return cast(v, e->arg()->type->irType(), t);
     }
     case N::Binary:
@@ -375,6 +387,17 @@ int Lower::value(Expr e) {
             auto body = b.label(), end = b.label();
             b.branch(cast(p, ir::Ptr, ir::Bool), body, end);
             b.mark(body);
+            if (t->record->virtualDestructor) {
+                int table = b.emit(ir::Load, ir::Ptr, {p});
+                int delta = b.emit(ir::Load, ir::I64, {table});
+                int top = b.emit(ir::Add, ir::Ptr, {p, delta});
+                int destructor = b.emit(ir::Load, ir::Ptr, {offset(table, 8)});
+                b.emit(ir::Indirect, ir::Void, {destructor, top});
+                external(checked ? "__cf_delete" : "free", ir::Void, {top});
+                b.jump(end);
+                b.mark(end);
+                return 0;
+            }
             destroy(p, t);
             b.jump(end);
             b.mark(end);

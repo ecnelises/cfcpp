@@ -47,6 +47,9 @@ int Parser::rank(Expr e, Ty to) const {
         if (to->k == K::Ref && !t->isConst && !e->lvalue) return 99;
         if (from->isConst && !t->isConst) return 99;
         if (from->plain == t->plain) return from == t ? 0 : 1;
+        if (from->object() && t->object() &&
+            from->record->offsetTo(t->record, owner != from->record) >= 0)
+            return 2;
         if (!t->isConst) return 99;
         to = t;
     }
@@ -61,6 +64,14 @@ int Parser::rank(Expr e, Ty to) const {
             if (f->type(ty) == to->elem) return 4;
         return 99;
     }
+    if (to->object() && from->object() &&
+        from->record->offsetTo(to->record, owner != from->record) >= 0)
+        return 2;
+    if (from->ptr() && to->ptr() && from->elem->object() && to->elem->object() &&
+        (!from->elem->isConst || to->elem->isConst) &&
+        (!from->elem->isVolatile || to->elem->isVolatile) &&
+        from->elem->record->offsetTo(to->elem->record, owner != from->elem->record) >= 0)
+        return 2;
     if (compatiblePtr(from, to)) return to->elem->k == K::Void ? 2 : 1;
     if (from->number() && to->number() && to->k != K::Enum) {
         if (ty.promote(from) == to->plain || (from->k == K::Float && to->k == K::Double)) return 1;
@@ -105,6 +116,21 @@ Expr Parser::convert(Expr e, Ty to, bool explicitCast) {
     }
     e = decay(e);
     Ty from = e->type;
+    bool pointerPair = to->ptr() && from->ptr();
+    Ty src = pointerPair ? from->elem : from;
+    Ty dst = pointerPair ? to->elem : to;
+    if (src->object() && dst->object() && src->plain != dst->plain) {
+        int delta = src->record->offsetTo(dst->record, owner != src->record);
+        if (delta >= 0 && (!pointerPair || !src->isConst || dst->isConst))
+            return baseCast(e, to, delta);
+        if (explicitCast) {
+            int down = dst->record->offsetTo(src->record, owner != dst->record);
+            if (down >= 0) return baseCast(e, to, -down);
+        }
+        if (delta < -1)
+            diagnostic(loc, "ambiguous or inaccessible base '" + dst->name + "'",
+                       "E.class.conversion");
+    }
     if (to->object()) {
         if (from->plain == to->plain) return e;
         return construct(to, {e}, loc);

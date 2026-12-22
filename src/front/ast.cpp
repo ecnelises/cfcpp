@@ -4,18 +4,43 @@
 
 namespace cf::front {
 string_view nodeName(N n) {
-    static constexpr string_view table[] = {"literal",     "name",   "string",
-                                            "function",    "this",   "unary",
-                                            "binary",      "assign", "update",
-                                            "conditional", "cast",   "address",
-                                            "deref",       "field",  "call",
-                                            "indirect",    "init",   "construct",
-                                            "new",         "delete", "is_constant_evaluated",
-                                            "unresolved",  "empty",  "block",
-                                            "declaration", "return", "if",
-                                            "for",         "while",  "do",
-                                            "switch",      "case",   "break",
-                                            "continue",    "goto",   "label",
+    static constexpr string_view table[] = {"literal",
+                                            "name",
+                                            "string",
+                                            "function",
+                                            "this",
+                                            "unary",
+                                            "binary",
+                                            "assign",
+                                            "update",
+                                            "conditional",
+                                            "cast",
+                                            "address",
+                                            "deref",
+                                            "field",
+                                            "call",
+                                            "indirect",
+                                            "init",
+                                            "construct",
+                                            "new",
+                                            "delete",
+                                            "is_constant_evaluated",
+                                            "unresolved",
+                                            "empty",
+                                            "block",
+                                            "declaration",
+                                            "return",
+                                            "if",
+                                            "for",
+                                            "while",
+                                            "do",
+                                            "switch",
+                                            "case",
+                                            "break",
+                                            "continue",
+                                            "goto",
+                                            "label",
+                                            "set_dynamic_type",
                                             "trap"};
     static_assert(std::size(table) == int(N::Trap) + 1);
     return table[int(n)];
@@ -205,10 +230,8 @@ Json Record::json() const {
     Json::Array members;
     for (auto f : fields)
         members.push_back(f->json());
-    return {{"name", name},
-            {"location", loc.json()},
-            {"size", size},
-            {"alignment", align},
+    return {{"name", name},       {"location", loc.json()},       {"size", size},
+            {"alignment", align}, {"polymorphic", polymorphic()}, {"abstract", abstract},
             {"fields", members}};
 }
 Json Context::json() const {

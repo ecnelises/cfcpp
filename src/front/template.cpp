@@ -239,6 +239,9 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
                 if (j) key += ",";
                 Parser input(ctx, i + j < args.size() ? args[i + j] : Tokens{});
                 input.scopes = scopes;
+                // Explicit arguments are looked up at the point of use. Earlier
+                // parameter bindings belong only to the template definition.
+                input.scopes.pop_back();
                 input.ns = ns;
                 input.templateDepth = templateDepth;
                 if (param.type) {
@@ -264,6 +267,7 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
         Parser value(ctx, std::move(input));
         value.ns = ns;
         value.scopes = scopes;
+        if (i < args.size()) value.scopes.pop_back();
         value.templateDepth = templateDepth;
         if (param.type) {
             Ty type = i >= args.size() && deduced.contains(param.name) ? deduced.at(param.name)

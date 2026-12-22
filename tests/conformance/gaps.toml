@@ -9,14 +9,6 @@ detail = "expected an identifier before 'try'"
 reason = "Typed exception propagation and stack unwinding are not implemented."
 
 [[gap]]
-id = "language/virtual"
-years = [20, 23, 26]
-phase = "front"
-code = "E.parse"
-detail = "expected an identifier before 'virtual'"
-reason = "Virtual dispatch and base class layouts are missing."
-
-[[gap]]
 id = "library/atomic-load"
 years = [20, 23, 26]
 phase = "front"

@@ -22,8 +22,8 @@ Ty Parser::record(bool define) {
             ctx.names[full] = t;
     }
     if (!t->object()) diagnostic(key.loc, "name is not a class type");
-    take("final");
-    if (is(":")) diagnostic(peek().loc, "base classes are not supported yet", "E.unsupported.base");
+    if (take("final")) t->record->isFinal = true;
+    if (take(":")) baseClause(t->record);
     if (is("{") && define) recordBody(t->record);
     return t;
 }
@@ -62,11 +62,14 @@ void Parser::recordBody(Record* r) {
         }
         auto saved = pos;
         Spec spec;
-        while (is("constexpr") || is("explicit") || is("inline") || is("consteval")) {
+        while (is("constexpr") || is("explicit") || is("inline") || is("consteval") ||
+               is("virtual")) {
             if (take("constexpr"))
                 spec.constant = true;
             else if (take("consteval"))
                 spec.immediate = true;
+            else if (take("virtual"))
+                spec.isVirtual = true;
             else if (take("explicit"))
                 spec.explicitCtor = true;
             else
@@ -93,6 +96,7 @@ void Parser::recordBody(Record* r) {
             declaration(true, true);
         }
     }
+    r->layoutDispatch();
     r->size = int(alignUp(std::max(1, r->size), r->align));
     r->complete = true;
     for (size_t i = pendingStart; i < deferred.size(); ++i) {

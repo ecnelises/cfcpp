@@ -6,6 +6,7 @@ struct Spec {
     bool constant = false, immediate = false, inlineDecl = false, isStatic = false,
          external = false;
     bool friendDecl = false, mutableField = false, init = false, explicitCtor = false;
+    bool isVirtual = false;
     int align = 0;
 };
 struct Declarator {
@@ -79,6 +80,9 @@ class Parser {
     Ty record(bool define);
     Ty enumeration(bool define);
     void recordBody(Record* r);
+    void baseClause(Record* r);
+    Expr baseCast(Expr e, Ty target, int offset);
+    Expr dynamicCast(Expr e, Ty target, Loc loc);
     void item();
     void namespaceDecl();
     void usingDecl();

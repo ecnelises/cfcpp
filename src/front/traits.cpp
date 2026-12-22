@@ -10,7 +10,9 @@ Ty scalarBase(Ty t) {
 }
 bool aggregate(Ty t) {
     if (t->array()) return true;
-    if (!t->object() || t->record->lambda) return false;
+    if (!t->object() || t->record->lambda || t->record->polymorphic()) return false;
+    for (auto base : t->record->bases)
+        if (base->hiddenBase) return false;
     for (auto f : t->record->methods)
         if (f->ctor) return false;
     return true;
@@ -18,6 +20,7 @@ bool aggregate(Ty t) {
 bool trivial(Ty t, bool copyOnly, bool destructionOnly = false) {
     if (t->array()) return trivial(t->elem, copyOnly, destructionOnly);
     if (!t->object()) return t->scalar() || t->ref();
+    if (destructionOnly ? t->record->virtualDestructor : t->record->polymorphic()) return false;
     for (auto f : t->record->methods) {
         if (f->isDeleted) continue;
         if (f->dtor) return false;
@@ -168,8 +171,13 @@ Expr Parser::trait() {
         if (op == "is_trivial") return !t->ref() && trivial(t, false);
         if (op == "is_trivially_copyable") return !t->ref() && trivial(t, true);
         if (op == "is_trivially_destructible") return !t->incomplete() && trivial(t, true, true);
+        if (op == "is_polymorphic") return t->object() && t->record->polymorphic();
+        if (op == "is_abstract") return t->object() && t->record->abstract;
+        if (op == "is_final") return t->object() && t->record->isFinal;
+        if (op == "has_virtual_destructor") return t->object() && t->record->virtualDestructor;
         if (op == "is_empty")
-            return t->object() && !t->record->isUnion && t->record->fields.empty();
+            return t->object() && !t->record->isUnion && !t->record->polymorphic() &&
+                   t->record->fields.empty();
         if (op == "is_aggregate") return aggregate(t);
         if (op == "is_signed") return t->real() || (t->integral() && ir::sign(t->irType()));
         if (op == "is_unsigned") return t->integral() && !ir::sign(t->irType());
@@ -177,7 +185,8 @@ Expr Parser::trait() {
         if (op == "is_unbounded_array") return t->array() && t->count == 0;
         if (op == "is_base_of") {
             auto u = other();
-            return t->object() && !t->record->isUnion && t->plain == u->plain;
+            return t->object() && !t->record->isUnion && u->object() &&
+                   u->record->offsetTo(t->record, false) != -1;
         }
         if (op == "is_convertible") {
             auto dest = other();

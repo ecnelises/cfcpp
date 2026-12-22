@@ -40,6 +40,10 @@ Ty Parser::specifiers(Spec& spec, bool allowDefinition) {
             spec.inlineDecl = true;
             continue;
         }
+        if (take("virtual")) {
+            spec.isVirtual = true;
+            continue;
+        }
         if (take("static")) {
             spec.isStatic = true;
             continue;

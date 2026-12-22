@@ -144,6 +144,7 @@ enum class N {
     Continue,
     Goto,
     Label,
+    SetDynamic,
     Trap
 };
 string_view nodeName(N n);
@@ -176,6 +177,7 @@ struct Variable {
     std::optional<ir::Data> image;
     bool constant = false, isStatic = false, external = false, mutableField = false;
     bool blockStatic = false;
+    bool isBase = false, hiddenBase = false;
     string finalizer;
     Json json() const;
 };
@@ -192,10 +194,21 @@ struct Function {
          dtor = false;
     bool instantiated = false, defined = false;
     bool noThrow = false, constrained = false;
+    bool isVirtual = false, isOverride = false, isFinal = false, pure = false;
+    int vslot = -1;
     Function* conversion = nullptr;
     bool method() const { return owner && !isStatic; }
     Ty type(TypeSystem& types) const;
     Json json() const;
+};
+struct DispatchSlot {
+    Function* target;
+    int adjustment;
+};
+struct DispatchTable {
+    int offset = 0;
+    vector<DispatchSlot> slots;
+    string symbol;
 };
 struct Record {
     string name;
@@ -204,6 +217,12 @@ struct Record {
     int size = 0, align = 1;
     bool complete = false, isUnion = false, isClass = false;
     bool lambda = false, captureless = false;
+    bool isFinal = false, abstract = false, virtualDestructor = false;
+    Vars bases;
+    vector<DispatchTable> tables;
+    bool polymorphic() const { return !tables.empty(); }
+    int offsetTo(const Record* base, bool publicOnly = true) const;
+    void layoutDispatch();
     Vars fields;
     Overloads methods;
     Variable* field(string_view name) const;

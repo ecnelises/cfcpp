@@ -191,6 +191,8 @@ Expr Parser::prefix() {
         Spec spec;
         auto type = pointerOps(specifiers(spec));
         if (type->incomplete() || type->ref()) diagnostic(t.loc, "invalid allocated type");
+        if (type->object() && type->record->abstract)
+            diagnostic(t.loc, "cannot allocate abstract class", "E.class.abstract");
         bool array = take("[");
         Expr count = nullptr;
         if (array) {
@@ -322,6 +324,8 @@ Expr Parser::postfix(Expr e) {
         } else if (take(".") || take("->")) {
             take("template");
             auto id = is("operator") ? operatorId() : identifier().text;
+            while (take("::"))
+                id += "::" + identifier().text;
             e = member(e, id, t.loc, t.is("->"));
         } else if (take("++") || take("--"))
             e = unary(t.text, e, t.loc, true);
