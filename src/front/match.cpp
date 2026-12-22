@@ -187,7 +187,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call, bool 
     auto removeCV = [&](bool c, bool v) {
         if (!c && !v) return true;
         if (!call && ((c && !actual->isConst) || (v && !actual->isVolatile))) return false;
-        if ((actual->isConst && c) || (actual->isVolatile && v)) ++order;
+        order += int(actual->isConst && c) + int(actual->isVolatile && v);
         actual = ty.qualify(actual->plain, actual->isConst && !c, actual->isVolatile && !v);
         cv = true;
         return true;
@@ -197,7 +197,8 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call, bool 
         if (it->is("const")) c = true;
         if (it->is("volatile")) v = true;
         if (it->is("*")) {
-            if (!removeCV(c, v) || !actual->ptr()) return false;
+            if (!removeCV(c, v) || !actual->ptr() || (!call && actual != actual->plain))
+                return false;
             actual = actual->elem;
             c = v = false;
             ++stars;
@@ -206,6 +207,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call, bool 
     }
     if (!removeCV(c, v)) return false;
     if (!name.empty()) {
+        if (!call && actual != actual->plain) return false;
         auto it = parser.ctx.instances.find(actual->plain);
         if (it == parser.ctx.instances.end() || unqualified(it->second.name) != name) {
             // Implicit deduction guides for initializer-list constructors

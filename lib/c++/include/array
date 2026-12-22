@@ -1,5 +1,5 @@
 #pragma once
-#include <cstddef>
+#include <__cf/tuple_meta>
 namespace std {
 template <class T, size_t N> struct array {
     using value_type = T;
@@ -56,6 +56,28 @@ template <class T, size_t N> struct array {
     }
 };
 template <class T, class... U>
-    requires (__builtin_cfcpp_trait(is_same, T, U) && ...)
+    requires(__builtin_cfcpp_trait(is_same, T, U) && ...)
 array(T, U...) -> array<T, 1 + sizeof...(U)>;
+template <class T, size_t N> struct tuple_size<array<T, N>> : integral_constant<size_t, N> {};
+template <size_t I, class T, size_t N> struct tuple_element<I, array<T, N>> {
+    static_assert(I < N);
+    using type = T;
+};
+template <size_t I, class T, size_t N>
+constexpr tuple_element_t<I, array<T, N>>& get(array<T, N>& obj) noexcept {
+    return obj[I];
+}
+template <size_t I, class T, size_t N>
+constexpr tuple_element_t<I, const array<T, N>>& get(const array<T, N>& obj) noexcept {
+    return obj[I];
+}
+template <size_t I, class T, size_t N>
+constexpr tuple_element_t<I, array<T, N>>&& get(array<T, N>&& obj) noexcept {
+    return static_cast<tuple_element_t<I, array<T, N>>&&>(obj[I]);
+}
+template <size_t I, class T, size_t N>
+constexpr tuple_element_t<I, const array<T, N>>&& get(const array<T, N>&& obj) noexcept {
+    return static_cast<tuple_element_t<I, const array<T, N>>&&>(obj[I]);
+}
+
 } // namespace std

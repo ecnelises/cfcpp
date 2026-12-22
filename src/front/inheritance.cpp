@@ -57,7 +57,8 @@ namespace {
 bool overrides(Function* f, Function* base) {
     if (f->dtor || base->dtor) return f->dtor && base->dtor;
     if (unqualified(f->name) != unqualified(base->name) || f->isConst != base->isConst ||
-        f->params.size() != base->params.size() || f->variadic != base->variadic)
+        f->refQualifier != base->refQualifier || f->params.size() != base->params.size() ||
+        f->variadic != base->variadic)
         return false;
     for (size_t i = 0; i < f->params.size(); ++i)
         if (f->params[i]->type->plain != base->params[i]->type->plain) return false;

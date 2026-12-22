@@ -205,6 +205,7 @@ struct Function {
     bool instantiated = false, defined = false;
     bool noThrow = false, constrained = false;
     int templateOrder = 0;
+    K refQualifier = K::Void;
     bool isVirtual = false, isOverride = false, isFinal = false, pure = false;
     bool canPropagate = false;
     int vslot = -1;

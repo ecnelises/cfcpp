@@ -138,6 +138,16 @@ void Parser::templateDecl() {
     } else {
         size_t match = pos;
         while (!is(";") && !is("{") && !is("=")) {
+            if (is("operator") && peek(1).kind == Kind::Punct) {
+                // Store the full operator-function-id as one name, just as
+                // for the synthesized call operator of a generic lambda.
+                size_t first = pos;
+                auto id = operatorId();
+                tokens[first].text = std::move(id);
+                tokens.erase(tokens.begin() + first + 1, tokens.begin() + pos);
+                pos = first + 1;
+                continue;
+            }
             if (is("(")) {
                 if (pos > start && tokens[pos - 1].id() && tokens[pos - 1].text != "decltype") {
                     match = pos - 1;

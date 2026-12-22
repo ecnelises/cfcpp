@@ -49,6 +49,11 @@ int Lower::variable(Variable* v) {
         return p;
     }
     if (eval && v->init && (v->constant || v->folded)) {
+        if (v->type->ref()) {
+            int p = place(v->init);
+            locals[v] = p;
+            return p;
+        }
         int p = allocate(v->type);
         locals[v] = p;
         init(p, v->type, v->init);

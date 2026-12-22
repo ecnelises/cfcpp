@@ -1,0 +1,176 @@
+#pragma once
+#include <utility>
+namespace std {
+template <class... T> struct tuple;
+template <> struct tuple<> {
+    constexpr void swap(tuple&) noexcept {}
+    constexpr bool operator==(const tuple&) const noexcept { return true; }
+};
+template <class H, class... T> struct tuple<H, T...> {
+    H __head;
+    tuple<T...> __tail;
+
+    constexpr tuple() : __head(), __tail() {}
+    constexpr tuple(H h, T... t) : __head(static_cast<H&&>(h)), __tail(static_cast<T&&>(t)...) {}
+    constexpr tuple& operator=(const tuple& other) {
+        __head = other.__head;
+        if constexpr (sizeof...(T) != 0) __tail = other.__tail;
+        return *this;
+    }
+    template <class U, class... V>
+        requires(sizeof...(V) == sizeof...(T))
+    constexpr tuple& operator=(const tuple<U, V...>& other) {
+        __head = other.__head;
+        if constexpr (sizeof...(T) != 0) __tail = other.__tail;
+        return *this;
+    }
+    template <class U, class V>
+        requires(sizeof...(T) == 1)
+    constexpr tuple& operator=(const pair<U, V>& other) {
+        __head = other.first;
+        __tail.__head = other.second;
+        return *this;
+    }
+    constexpr void swap(tuple& x) {
+        std::swap(__head, x.__head);
+        __tail.swap(x.__tail);
+    }
+    constexpr bool operator==(const tuple& x) const {
+        return __head == x.__head && __tail == x.__tail;
+    }
+};
+template <class... T> tuple(T...) -> tuple<T...>;
+
+template <class... T> struct tuple_size<tuple<T...>> : integral_constant<size_t, sizeof...(T)> {};
+template <size_t I, class H, class... T> struct tuple_element<I, tuple<H, T...>> {
+    static_assert(I <= sizeof...(T));
+    using type = tuple_element_t<I - 1, tuple<T...>>;
+};
+template <class H, class... T> struct tuple_element<0, tuple<H, T...>> {
+    using type = H;
+};
+template <class U, class... T> constexpr size_t __tuple_index() {
+    bool match[] = {is_same_v<U, T>...};
+    for (size_t i = 0; i < sizeof...(T); ++i)
+        if (match[i]) return i;
+    return sizeof...(T);
+}
+
+template <size_t I, class... T>
+constexpr tuple_element_t<I, tuple<T...>>& get(tuple<T...>& obj) noexcept {
+    if constexpr (I == 0)
+        return obj.__head;
+    else
+        return std::get<I - 1>(obj.__tail);
+}
+template <size_t I, class... T>
+constexpr tuple_element_t<I, const tuple<T...>>& get(const tuple<T...>& obj) noexcept {
+    if constexpr (I == 0)
+        return obj.__head;
+    else
+        return std::get<I - 1>(obj.__tail);
+}
+template <size_t I, class... T>
+constexpr tuple_element_t<I, tuple<T...>>&& get(tuple<T...>&& obj) noexcept {
+    if constexpr (I == 0)
+        return static_cast<tuple_element_t<I, tuple<T...>>&&>(obj.__head);
+    else
+        return std::get<I - 1>(static_cast<decltype(obj.__tail)&&>(obj.__tail));
+}
+template <size_t I, class... T>
+constexpr tuple_element_t<I, const tuple<T...>>&& get(const tuple<T...>&& obj) noexcept {
+    if constexpr (I == 0)
+        return static_cast<tuple_element_t<I, const tuple<T...>>&&>(obj.__head);
+    else
+        return std::get<I - 1>(static_cast<const decltype(obj.__tail)&&>(obj.__tail));
+}
+template <class U, class... T>
+    requires((0 + ... + int(is_same_v<U, T>)) == 1)
+constexpr U& get(tuple<T...>& obj) noexcept {
+    return std::get<__tuple_index<U, T...>()>(obj);
+}
+template <class U, class... T>
+    requires((0 + ... + int(is_same_v<U, T>)) == 1)
+constexpr const U& get(const tuple<T...>& obj) noexcept {
+    return std::get<__tuple_index<U, T...>()>(obj);
+}
+template <class U, class... T>
+    requires((0 + ... + int(is_same_v<U, T>)) == 1)
+constexpr U&& get(tuple<T...>&& obj) noexcept {
+    return std::get<__tuple_index<U, T...>()>(static_cast<tuple<T...>&&>(obj));
+}
+template <class U, class... T>
+    requires((0 + ... + int(is_same_v<U, T>)) == 1)
+constexpr const U&& get(const tuple<T...>&& obj) noexcept {
+    return std::get<__tuple_index<U, T...>()>(static_cast<const tuple<T...>&&>(obj));
+}
+
+template <class... T> constexpr tuple<decay_t<T>...> make_tuple(T&&... args) {
+    return tuple<decay_t<T>...>(static_cast<T&&>(args)...);
+}
+struct __ignore_assignment {
+    template <class U> constexpr const __ignore_assignment& operator=(const U&) const noexcept {
+        return *this;
+    }
+};
+inline constexpr __ignore_assignment ignore{};
+template <class... T> constexpr tuple<T&...> tie(T&... args) noexcept {
+    return tuple<T&...>(args...);
+}
+template <class... T> constexpr tuple<T&&...> forward_as_tuple(T&&... args) noexcept {
+    return tuple<T&&...>(static_cast<T&&>(args)...);
+}
+template <class F, class T, size_t... I>
+constexpr decltype(auto) __apply(F&& f, T&& args, integer_sequence<size_t, I...>) {
+    return static_cast<F&&>(f)(std::get<I>(static_cast<T&&>(args))...);
+}
+template <class F, class T> constexpr decltype(auto) apply(F&& f, T&& args) {
+    return std::__apply(static_cast<F&&>(f), static_cast<T&&>(args),
+                        make_index_sequence<tuple_size_v<remove_reference_t<T>>>{});
+}
+template <class R, class T, size_t... I>
+constexpr R __from_tuple(T&& args, integer_sequence<size_t, I...>) {
+    return R(std::get<I>(static_cast<T&&>(args))...);
+}
+template <class R, class T> constexpr R make_from_tuple(T&& args) {
+    return std::__from_tuple<R>(static_cast<T&&>(args),
+                                make_index_sequence<tuple_size_v<remove_reference_t<T>>>{});
+}
+// Form the result's declared element types independently of the forwarding
+// categories of the two operands; reference elements remain references.
+template <size_t I, class A, class B, bool Left = (I < tuple_size_v<A>)> struct __cat_element {
+    using type = tuple_element_t<I, A>;
+};
+template <size_t I, class A, class B> struct __cat_element<I, A, B, false> {
+    using type = tuple_element_t<I - tuple_size_v<A>, B>;
+};
+template <size_t I, class A, class B>
+using __cat_element_t = typename __cat_element<I, remove_cvref_t<A>, remove_cvref_t<B>>::type;
+template <size_t I, class A, class B> constexpr decltype(auto) __cat_pick(A&& a, B&& b) {
+    if constexpr (I < tuple_size_v<remove_cvref_t<A>>)
+        return std::get<I>(static_cast<A&&>(a));
+    else
+        return std::get<I - tuple_size_v<remove_cvref_t<A>>>(static_cast<B&&>(b));
+}
+template <class A, class B, size_t... I>
+constexpr auto __cat_pair(A&& a, B&& b, integer_sequence<size_t, I...>) {
+    using Result = tuple<__cat_element_t<I, A, B>...>;
+    return Result(std::__cat_pick<I>(static_cast<A&&>(a), static_cast<B&&>(b))...);
+}
+constexpr tuple<> tuple_cat() {
+    return tuple<>{};
+}
+template <class A> constexpr auto tuple_cat(A&& a) {
+    return std::__cat_pair(static_cast<A&&>(a), tuple<>{},
+                           make_index_sequence<tuple_size_v<remove_cvref_t<A>>>{});
+}
+template <class A, class B, class... R> constexpr auto tuple_cat(A&& a, B&& b, R&&... rest) {
+    constexpr size_t n = tuple_size_v<remove_cvref_t<A>> + tuple_size_v<remove_cvref_t<B>>;
+    if constexpr (sizeof...(R) == 0)
+        return std::__cat_pair(static_cast<A&&>(a), static_cast<B&&>(b), make_index_sequence<n>{});
+    else
+        return std::tuple_cat(
+            std::__cat_pair(static_cast<A&&>(a), static_cast<B&&>(b), make_index_sequence<n>{}),
+            static_cast<R&&>(rest)...);
+}
+} // namespace std

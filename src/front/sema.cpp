@@ -166,9 +166,9 @@ void Parser::modifiable(Expr value, Loc loc) {
 Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
     if (!e->type) diagnostic(loc, "unresolved unary operand");
     if (e->type->object()) {
-        auto methods = candidates(e->type->plain->name + "::operator" + op);
         Args args;
         if (post) args.push_back(literal(loc, 0));
+        auto methods = functions(e->type->plain->name + "::operator" + op, args, loc);
         if (!methods.empty()) return invoke(resolve(methods, args, e, loc, op), args, e, loc);
     }
     if (op == "+" && e->type->object() && e->type->record->captureless &&
@@ -200,18 +200,18 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
     if (a->type->object() || b->type->object() || a->type->k == K::Enum || b->type->k == K::Enum) {
         string name = "operator" + op;
         if (a->type->object()) {
-            auto methods = candidates(a->type->plain->name + "::" + name);
+            auto methods = functions(a->type->plain->name + "::" + name, {b}, loc);
             std::erase_if(methods, [&](Function* f) {
                 return f->params.size() != 1 || rank(b, f->params[0]->type) >= 99 ||
                        (a->type->isConst && !f->isConst);
             });
             if (!methods.empty()) return invoke(resolve(methods, {b}, a, loc, name), {b}, a, loc);
         }
-        auto set = candidates(name);
+        auto set = functions(name, {a, b}, loc);
         if (set.empty()) {
             for (auto t : {a->type, b->type})
                 if ((t->object() || t->k == K::Enum) && !scopeOf(t->plain->name).empty()) {
-                    set = candidates(scopeOf(t->plain->name) + "::" + name);
+                    set = functions(scopeOf(t->plain->name) + "::" + name, {a, b}, loc);
                     if (!set.empty()) break;
                 }
         }
@@ -264,11 +264,11 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
                     {convert(a, t), convert(b, t)}, op);
 }
 Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
-    modifiable(a, loc);
-    if (a->type->object()) {
-        auto methods = candidates(a->type->plain->name + "::operator" + op);
+    if (a->type && a->type->object()) {
+        auto methods = functions(a->type->plain->name + "::operator" + op, {b}, loc);
         if (!methods.empty()) return invoke(resolve(methods, {b}, a, loc, op), {b}, a, loc);
     }
+    modifiable(a, loc);
     if (op != "=") b = binary(op.substr(0, op.size() - 1), a, b, loc);
     auto e = ctx.make(N::Assign, loc, a->type, {a, convert(b, a->type)}, op);
     e->lvalue = true;

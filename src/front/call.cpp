@@ -137,6 +137,10 @@ Function* Parser::resolve(const Overloads& set, const Args& args, Expr object, L
     for (auto f : set) {
         if (f->method() && !object && !f->ctor) continue;
         if (f->method() && object && object->type->isConst && !f->isConst && !f->ctor) continue;
+        if (f->method() && object) {
+            if (f->refQualifier == K::RRef && object->lvalue) continue;
+            if (f->refQualifier == K::Ref && !object->lvalue && !f->isConst) continue;
+        }
         if (args.size() > f->params.size() && !f->variadic) continue;
         if (args.size() < f->params.size() && !f->params[args.size()]->init) continue;
         vector<int> score;
@@ -160,11 +164,31 @@ Function* Parser::resolve(const Overloads& set, const Args& args, Expr object, L
         }
         diagnostic(loc, "no viable overload for '" + signature + ")'", "E.overload.none");
     }
-    auto better = [](const Match& a, const Match& b) {
+    auto better = [&](const Match& a, const Match& b) {
         bool less = false;
         for (size_t i = 0; i < a.score.size(); ++i) {
             if (a.score[i] > b.score[i]) return false;
-            less |= a.score[i] < b.score[i];
+            if (a.score[i] < b.score[i]) {
+                less = true;
+                continue;
+            }
+            // [over.ics.rank] prefers the rvalue reference binding when
+            // both candidates bind references to an rvalue object.
+            K x = K::Void, y = K::Void;
+            if (object && i == 0) {
+                if (object->lvalue) continue;
+                x = a.fn->refQualifier;
+                y = b.fn->refQualifier;
+            } else {
+                size_t index = i - size_t(object != nullptr);
+                if (args[index]->lvalue || index >= a.fn->params.size() ||
+                    index >= b.fn->params.size())
+                    continue;
+                x = a.fn->params[index]->type->k;
+                y = b.fn->params[index]->type->k;
+            }
+            if (x == K::Ref && y == K::RRef) return false;
+            if (x == K::RRef && y == K::Ref) less = true;
         }
         if (less) return true;
         if (a.fn->instantiated != b.fn->instantiated) return !a.fn->instantiated;
@@ -247,18 +271,21 @@ Expr Parser::invoke(Function* f, Args args, Expr object, Loc loc) {
     }
     return e;
 }
+Overloads Parser::functions(const string& name, const Args& args, Loc loc,
+                            const vector<Tokens>* explicitList) {
+    if (!ctx.generic.contains(name)) return candidates(name);
+    auto specialized = specialize(name, explicitList ? *explicitList : vector<Tokens>{}, args, loc);
+    auto set = candidates(name);
+    std::erase_if(set, [&](Function* f) { return f->instantiated || explicitList; });
+    set.insert(set.end(), specialized.begin(), specialized.end());
+    return set;
+}
 Expr Parser::call(Expr callee, Args args, Loc loc) {
     if (callee->kind == N::Function) {
         string name = callee->text;
-        bool explicitList = explicitTemplateArgs.contains(callee);
-        Overloads specialized;
-        if (ctx.generic.contains(name))
-            specialized = specialize(name, explicitTemplateArgs[callee], args, loc);
-        auto set = candidates(name);
-        if (ctx.generic.contains(name)) {
-            std::erase_if(set, [&](Function* f) { return f->instantiated || explicitList; });
-            set.insert(set.end(), specialized.begin(), specialized.end());
-        }
+        auto set = functions(
+            name, args, loc,
+            explicitTemplateArgs.contains(callee) ? &explicitTemplateArgs.at(callee) : nullptr);
         auto object = callee->children.empty() ? nullptr : callee->arg();
         auto chosen = resolve(set, args, object, loc, name);
         auto result = invoke(chosen, std::move(args), object, loc);

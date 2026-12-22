@@ -155,9 +155,12 @@ string component(string_view s) {
     }
     return to_string(safe.size()) + safe;
 }
-string path(string_view name, bool c = false, bool ctor = false, bool dtor = false) {
+string path(string_view name, bool c = false, bool ctor = false, bool dtor = false,
+            K refQualifier = K::Void) {
     if (!name.contains("::")) return component(name);
     string out = c ? "NK" : "N";
+    if (refQualifier == K::Ref) out += "R";
+    if (refQualifier == K::RRef) out += "O";
     while (name.contains("::")) {
         auto pos = name.find("::");
         out += component(name.substr(0, pos));
@@ -186,7 +189,7 @@ string typeCode(Ty t) {
 }
 string Context::mangle(const Function& f) const {
     if (f.cLink || f.name == "main") return unqualified(f.name);
-    string s = "_Z" + path(f.name, f.isConst, f.ctor, f.dtor);
+    string s = "_Z" + path(f.name, f.isConst, f.ctor, f.dtor, f.refQualifier);
     if (f.params.empty() && !f.variadic) s += "v";
     for (auto v : f.params)
         s += typeCode(v->type->plain);
@@ -230,6 +233,7 @@ Json Function::json() const {
            {"constexpr", constant},
            {"consteval", immediate},
            {"variadic", variadic}};
+    if (refQualifier != K::Void) j["ref_qualifier"] = refQualifier == K::Ref ? "&" : "&&";
     if (body) j["body"] = body->json();
     return j;
 }

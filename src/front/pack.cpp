@@ -73,6 +73,21 @@ void Parser::expandPacks() {
         bool unaryLeft = before.is("(") && foldOperator(after);
         bool unaryRight = after.is(")") && foldOperator(before);
         bool binary = foldOperator(before) && foldOperator(after) && before.text == after.text;
+        // A template-id can end immediately before an ellipsis, as in
+        // Box<Wrap<T>...>. Its '>' is a delimiter, not a fold operator.
+        if (before.is(">") || before.is(">>")) {
+            int angles = 0;
+            for (auto j = i; j > 0;) {
+                auto& t = tokens[--j];
+                if (t.is(">") || t.is(">>"))
+                    angles += t.is(">") ? 1 : 2;
+                else if (t.is("<") && --angles == 0) {
+                    if (j && tokens[j - 1].id()) unaryRight = binary = false;
+                    break;
+                } else if (t.is(";") || t.is("(") || t.is("{"))
+                    break;
+            }
+        }
         if (unaryLeft || unaryRight || binary) {
             size_t first = i, last = i + 1;
             int nested = 0;

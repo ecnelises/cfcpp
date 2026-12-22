@@ -1,5 +1,6 @@
 #pragma once
-#include <cstddef>
+#include <__cf/sequence>
+#include <__cf/tuple_meta>
 namespace std {
 template <class T> constexpr void swap(T& a, T& b) {
     T tmp = static_cast<T&&>(a);
@@ -36,6 +37,72 @@ template <class A, class B> struct pair {
         return first < rhs.first || (!(rhs.first < first) && second < rhs.second);
     }
 };
+template <class A, class B> struct tuple_size<pair<A, B>> : integral_constant<size_t, 2> {};
+template <size_t I, class A, class B> struct tuple_element<I, pair<A, B>> {
+    static_assert(I < 2);
+    using type = conditional_t<I == 0, A, B>;
+};
+template <size_t I, class A, class B>
+constexpr tuple_element_t<I, pair<A, B>>& get(pair<A, B>& obj) noexcept {
+    if constexpr (I == 0)
+        return obj.first;
+    else
+        return obj.second;
+}
+template <size_t I, class A, class B>
+constexpr tuple_element_t<I, const pair<A, B>>& get(const pair<A, B>& obj) noexcept {
+    if constexpr (I == 0)
+        return obj.first;
+    else
+        return obj.second;
+}
+template <size_t I, class A, class B>
+constexpr tuple_element_t<I, pair<A, B>>&& get(pair<A, B>&& obj) noexcept {
+    if constexpr (I == 0)
+        return static_cast<tuple_element_t<I, pair<A, B>>&&>(obj.first);
+    else
+        return static_cast<tuple_element_t<I, pair<A, B>>&&>(obj.second);
+}
+template <size_t I, class A, class B>
+constexpr tuple_element_t<I, const pair<A, B>>&& get(const pair<A, B>&& obj) noexcept {
+    if constexpr (I == 0)
+        return static_cast<tuple_element_t<I, const pair<A, B>>&&>(obj.first);
+    else
+        return static_cast<tuple_element_t<I, const pair<A, B>>&&>(obj.second);
+}
+template <class U, class A, class B>
+    requires(is_same_v<U, A> != is_same_v<U, B>)
+constexpr U& get(pair<A, B>& obj) noexcept {
+    if constexpr (is_same_v<U, A>)
+        return std::get<0>(obj);
+    else
+        return std::get<1>(obj);
+}
+template <class U, class A, class B>
+    requires(is_same_v<U, A> != is_same_v<U, B>)
+constexpr const U& get(const pair<A, B>& obj) noexcept {
+    if constexpr (is_same_v<U, A>)
+        return std::get<0>(obj);
+    else
+        return std::get<1>(obj);
+}
+template <class U, class A, class B>
+    requires(is_same_v<U, A> != is_same_v<U, B>)
+constexpr U&& get(pair<A, B>&& obj) noexcept {
+    if constexpr (is_same_v<U, A>)
+        return std::get<0>(static_cast<pair<A, B>&&>(obj));
+    else
+        return std::get<1>(static_cast<pair<A, B>&&>(obj));
+}
+template <class U, class A, class B>
+    requires(is_same_v<U, A> != is_same_v<U, B>)
+constexpr const U&& get(const pair<A, B>&& obj) noexcept {
+    if constexpr (is_same_v<U, A>)
+        return std::get<0>(static_cast<const pair<A, B>&&>(obj));
+    else
+        return std::get<1>(static_cast<const pair<A, B>&&>(obj));
+}
+
 template <class A, class B> constexpr pair<A, B> make_pair(A a, B b) {
     return pair<A, B>{a, b};
 }

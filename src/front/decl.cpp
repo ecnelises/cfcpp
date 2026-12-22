@@ -355,7 +355,12 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     if (current.isConst && !current.method())
         diagnostic(d.loc, "const qualifier requires a non-static member function");
     if (current.method()) {
-        take("&") || take("&&");
+        if (take("&"))
+            current.refQualifier = K::Ref;
+        else if (take("&&"))
+            current.refQualifier = K::RRef;
+        if ((ctor || dtor) && current.refQualifier != K::Void)
+            diagnostic(d.loc, "invalid ref-qualifier on special member", "E.class.ref");
     }
     if (take("noexcept")) {
         current.noThrow = true;
@@ -420,6 +425,12 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
         for (size_t i = 0; i < d.params.size(); ++i)
             if (prev->params[i]->type->plain != d.params[i]->type->plain) matches = false;
         if (!matches) continue;
+        if (prev->refQualifier != current.refQualifier) {
+            if (prev->refQualifier == K::Void || current.refQualifier == K::Void)
+                diagnostic(d.loc, "cannot mix ref-qualified and unqualified member overloads",
+                           "E.class.ref");
+            continue;
+        }
         if (prev->result != current.result || prev->constant != current.constant ||
             prev->immediate != current.immediate)
             diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");

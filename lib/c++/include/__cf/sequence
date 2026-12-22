@@ -1,0 +1,47 @@
+#pragma once
+#include <__cf/tuple_meta>
+
+namespace std {
+template <class T, T... I> struct integer_sequence {
+    static_assert(is_integral_v<T>);
+    using value_type = T;
+    static constexpr size_t size() noexcept { return sizeof...(I); }
+};
+template <size_t... I> using index_sequence = integer_sequence<size_t, I...>;
+
+template <class T, size_t N, class Half> struct __join_seq;
+template <class T, size_t N, T... I> struct __join_seq<T, N, integer_sequence<T, I...>> {
+    using type = conditional_t<
+        N % 2 == 0, integer_sequence<T, I..., static_cast<T>(I + N / 2)...>,
+        integer_sequence<T, I..., static_cast<T>(I + N / 2)..., static_cast<T>(N - 1)>>;
+};
+template <class T, size_t N> struct __build_seq {
+    using type = typename __join_seq<T, N, typename __build_seq<T, N / 2>::type>::type;
+};
+template <class T> struct __build_seq<T, 0> {
+    using type = integer_sequence<T>;
+};
+template <class T, T N> struct __checked_seq {
+    static_assert(N >= 0);
+    using type = typename __build_seq<T, N>::type;
+};
+template <class T, T N> using make_integer_sequence = typename __checked_seq<T, N>::type;
+template <size_t N> using make_index_sequence = make_integer_sequence<size_t, N>;
+template <class... T> using index_sequence_for = make_index_sequence<sizeof...(T)>;
+#if __cplusplus >= 202603L
+template <class T, T... V>
+struct tuple_size<integer_sequence<T, V...>> : integral_constant<size_t, sizeof...(V)> {};
+template <size_t I, class T, T... V> struct tuple_element<I, integer_sequence<T, V...>> {
+    static_assert(I < sizeof...(V));
+    using type = T;
+};
+template <size_t I, class T, T... V> struct tuple_element<I, const integer_sequence<T, V...>> {
+    static_assert(I < sizeof...(V));
+    using type = T;
+};
+template <size_t I, class T, T... V> constexpr T get(integer_sequence<T, V...>) noexcept {
+    static_assert(I < sizeof...(V));
+    return V...[I];
+}
+#endif
+} // namespace std

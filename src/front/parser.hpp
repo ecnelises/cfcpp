@@ -66,6 +66,8 @@ class Parser {
     Ty lookupType(const string& name) const;
     Variable* lookup(const string& name) const;
     Overloads candidates(const string& name) const;
+    Overloads functions(const string& name, const Args& args, Loc loc,
+                        const vector<Tokens>* explicitList = nullptr);
     void declare(Variable* v);
     void alias(string name, Ty t, Loc loc);
     void push() { scopes.emplace_back(); }
