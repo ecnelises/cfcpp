@@ -14,10 +14,11 @@ all: $(BIN)/cfcpp $(TOOLS:%=$(BIN)/%)
 
 $(BIN)/cfcpp: $(OBJECTS)
 	@mkdir -p $(@D)
-	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@.tmp
+	mv -f $@.tmp $@
 
 $(BIN)/cfcpp-%: $(BIN)/cfcpp
-	ln -sf cfcpp $@
+	ln -sfn cfcpp $@
 
 $(BUILD)/obj/%.o: src/%.cpp
 	@mkdir -p $(@D)

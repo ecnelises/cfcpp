@@ -5,9 +5,9 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from functools import partial
-import hashlib
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import re
 import shutil
 import subprocess
@@ -15,6 +15,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from runner.execute import Invocation, Verdict, outcome, run_one
+from runner.snapshot import snapshot
 from runner.plan import BASE, DRAFTS, VM_MODES, YEARS, load_cases, load_gaps, require
 
 STATUSES = ("PASS", "FAIL", "ERROR", "XFAIL", "XPASS", "SKIP")
@@ -60,7 +61,7 @@ def report_row(job, verdict, lookup):
     suffix = f".O{job.level}" if job.level is not None else ""
     role = "reference" if job.reference else "cfcpp"
     return {"configuration": f"{role}.c++{case.year}.{job.target}{suffix}", "role": role,
-            "id": case.id, "source": str(case.path.relative_to(BASE)),
+            "id": case.id, "source": "cases/" + case.id + ".cpp",
             "source_sha256": case.sha256, "draft": draft, "standard": f"c++{case.year}",
             "mode": case.mode, "purpose": case.purpose, "clauses": refs,
             "target": job.target, "optimization": job.level,
@@ -121,7 +122,12 @@ def main():
             print(case.id, DRAFTS[case.year], case.mode, *case.clauses)
         return 0
 
-    binary = args.bin.resolve()
+    with TemporaryDirectory(prefix="cfcpp-snapshot-") as work:
+        binary, frozen, hashes = snapshot(args.bin.resolve(), cases, Path(work))
+        return execute(args, frozen, gaps, binary, lookup, levels, years, hashes)
+
+
+def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
     driver = binary / "cfcpp"
     version = json.loads(subprocess.check_output([driver, "--version", "--json"]))
     host = version["host"]
@@ -168,8 +174,8 @@ def main():
         references[DRAFTS[y]] = {"indexed_labels": len(lookup[y]), "referenced_labels": sorted(labels),
                                  "unreferenced_count": len(lookup[y].keys() - labels)}
     data = {"format": "cfcpp.tests/1", "compiler": version,
-            "binary_sha256": hashlib.sha256(driver.read_bytes()).hexdigest(),
-            "clause_index_sha256": hashlib.sha256((BASE / "clauses.tsv").read_bytes()).hexdigest(),
+            "binary_sha256": hashes["tools"]["cfcpp"], "snapshot_sha256": hashes,
+            "clause_index_sha256": hashes["clause_index"],
             "case_files": len({r["id"] for r in results}), "counts": counts(results),
             "by": by, "references": references, "results": results}
     if oracle:

@@ -27,6 +27,8 @@ python3 tests/conformance/run.py --bin build/bin --targets vm \
 - `make conformance-strict` accepts only all PASS. Use `TEST_FLAGS='--targets all'` to extend to all targets. Normal mode allows precisely registered XFAIL and explicit SKIP, so that other regressions can be detected while unimplemented features remain.
 - `build/conformance.json` and `build/conformance.xml` are the machine report and the JUnit report, respectively. The full-target and strict-mode outputs are written to the `matrix` and `strict` files in the same directory. Each JSON record includes the draft, clause tag, number, original link, test case summary, target, optimization level, and observations. Different configurations reuse the same source code, so counts must distinguish between the number of unique test cases and the number of runs.
 
+On each run, the compiler, tools, target standard library, and test cases are first copied to an independent temporary directory, and the integrity of the files under test and the parsed metadata is verified by checking that their digests match, after which concurrent tasks are started. Rebuilds during execution do not replace the files used in that round. The `snapshot_sha256` in the JSON records the digests of the tools, standard library directory, test case directory, clause index, and known gaps table. Directory digests are computed by sorting relative paths and sequentially appending the UTF-8 path, a zero byte, and the raw SHA-256 bytes of the corresponding file. The system linker, simulator, and reference compiler are provided by the execution environment.
+
 ## Determination rules
 
 | Use Case Mode | Passing conditions |

@@ -2,6 +2,9 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import hashlib
+from runner.snapshot import snapshot, TOOLS
 from subprocess import CompletedProcess
 import unittest
 import xml.etree.ElementTree as ET
@@ -21,6 +24,39 @@ class TestHarness(unittest.TestCase):
     def verdict(self, data, rc=1):
         p = CompletedProcess([], rc, b"", data)
         return diagnostic(p, "check", self.case, True).status
+
+    def test_snapshot_isolated(self):
+        with TemporaryDirectory() as work:
+            prefix = Path(work)
+            source = prefix / "install/bin"
+            source.mkdir(parents=True)
+            (source / "cfcpp").write_bytes(b"first compiler")
+            for name in TOOLS[1:]:
+                (source / name).symlink_to("cfcpp")
+            headers = prefix / "install/lib/cfcpp/c++/include"
+            headers.mkdir(parents=True)
+            (headers / "string").write_bytes(b"first header")
+            base = prefix / "tests/conformance"
+            (base / "cases").mkdir(parents=True)
+            for file in ("clauses.tsv", "gaps.toml"):
+                (base / file).write_bytes(b"data")
+            file = base / "cases/valid.cpp"
+            file.write_bytes(b"first case")
+            case = replace(self.case, path=file, sha256=hashlib.sha256(file.read_bytes()).hexdigest())
+            root = prefix / "snapshot"
+            root.mkdir()
+            binary, frozen, hashes = snapshot(source, [case], root, base)
+            (source / "cfcpp").write_bytes(b"second compiler")
+            (headers / "string").write_bytes(b"second header")
+            file.write_bytes(b"second case")
+            self.assertEqual((binary / "cfcpp-fe").read_bytes(), b"first compiler")
+            self.assertEqual((root / "lib/cfcpp/c++/include/string").read_bytes(), b"first header")
+            self.assertEqual(frozen[0].path.read_bytes(), b"first case")
+            self.assertEqual(hashes["tools"]["cfcpp-vm"], hashes["tools"]["cfcpp"])
+            second = prefix / "new"
+            second.mkdir()
+            with self.assertRaises(ValueError):
+                snapshot(source, [case], second, base)
 
     def test_negative_oracle(self):
         serialize = lambda: json.dumps(self.record).encode()
