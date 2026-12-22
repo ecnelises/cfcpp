@@ -1,0 +1,33 @@
+{
+  "format":"cfcpp.ir/1", "target":"x86_64-linux",
+  "functions":[
+    {"name":"sum", "return":"i32", "params":["i32"], "code":[
+      {"op":"arg","imm":0,"type":"i32","id":1},
+      {"op":"alloc","imm":4,"extra":4,"type":"ptr","id":2},
+      {"op":"alloc","imm":4,"extra":4,"type":"ptr","id":3},
+      {"op":"const","type":"i32","id":4,"imm":0},
+      {"op":"const","type":"i32","id":5,"imm":1},
+      {"op":"store","args":[2,1]},
+      {"op":"store","args":[3,4]},
+      {"op":"label","imm":1},
+      {"op":"load","type":"i32","id":6,"args":[2]},
+      {"op":"gt","type":"bool","id":7,"args":[6,4]},
+      {"op":"branch","args":[7],"imm":2,"extra":3},
+      {"op":"label","imm":2},
+      {"op":"load","type":"i32","id":8,"args":[3]},
+      {"op":"add","type":"i32","id":9,"args":[8,6]},
+      {"op":"store","args":[3,9]},
+      {"op":"sub","type":"i32","id":10,"args":[6,5]},
+      {"op":"store","args":[2,10]},
+      {"op":"jump","imm":1},
+      {"op":"label","imm":3},
+      {"op":"load","type":"i32","id":11,"args":[3]},
+      {"op":"ret","args":[11]}
+    ]},
+    {"name":"main","return":"i32","params":[],"code":[
+      {"op":"const","type":"i32","id":1,"imm":9},
+      {"op":"call","type":"i32","id":2,"args":[1],"symbol":"sum"},
+      {"op":"ret","args":[2]}
+    ]}
+  ]
+}

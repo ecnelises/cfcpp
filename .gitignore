@@ -1,0 +1,10 @@
+/build*/
+/out/
+/.cache/
+*.o
+*.obj
+*.exe
+*.d
+*.pyc
+__pycache__/
+a.out

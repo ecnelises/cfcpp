@@ -1,0 +1,139 @@
+#include "base/base.hpp"
+#include <cerrno>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace cf {
+Json Loc::json() const {
+    return {{"file", file}, {"line", line}, {"column", column}};
+}
+string Loc::str() const {
+    return file + (line ? ":" + to_string(line) + ":" + to_string(column) : "");
+}
+Json Error::json() const {
+    return {{"severity", "error"}, {"code", code}, {"message", what()}, {"location", loc.json()}};
+}
+string readFile(const fs::path& path) {
+    std::ifstream f;
+    if (path != "-") {
+        f.open(path, std::ios::binary);
+        if (!f) fail("cannot open '" + path.string() + "': " + std::strerror(errno));
+    }
+    std::istream& in = path == "-" ? std::cin : f;
+    string bytes;
+    char buf[65536];
+    while (in.read(buf, sizeof(buf)) || in.gcount())
+        bytes.append(buf, in.gcount());
+    if (in.bad()) fail("cannot read '" + path.string() + "'");
+    return bytes;
+}
+void writeFile(const fs::path& path, string_view bytes) {
+    if (path == "-") {
+        std::cout.write(bytes.data(), bytes.size()).flush();
+        if (!std::cout) fail("cannot write standard output");
+        return;
+    }
+    std::ofstream f(path, std::ios::binary);
+    if (!f) fail("cannot write '" + path.string() + "': " + std::strerror(errno));
+    f.write(bytes.data(), bytes.size());
+    f.close();
+    if (!f) fail("error writing '" + path.string() + "'");
+}
+int spawn(const vector<string>& args, bool verbose) {
+    if (args.empty()) fail("empty command");
+    vector<char*> argv;
+    for (auto& arg : args) {
+        if (arg.contains('\0')) fail("NUL byte in command argument");
+        argv.push_back(const_cast<char*>(arg.c_str()));
+        if (verbose) std::cerr << quote(arg) << ' ';
+    }
+    if (verbose) std::cerr << '\n';
+    argv.push_back(nullptr);
+    pid_t child;
+    int rc = posix_spawnp(&child, argv[0], nullptr, nullptr, argv.data(), environ);
+    if (rc) fail("cannot run '" + args[0] + "': " + std::strerror(rc));
+    int status;
+    while (waitpid(child, &status, 0) < 0)
+        if (errno != EINTR) fail("cannot wait for '" + args[0] + "'");
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+string hexBytes(string_view bytes) {
+    constexpr auto digits = "0123456789abcdef";
+    string result;
+    result.reserve(bytes.size() * 2);
+    for (unsigned char c : bytes) {
+        result += digits[c >> 4];
+        result += digits[c & 15];
+    }
+    return result;
+}
+string unhex(string_view text) {
+    if (text.size() % 2) fail("odd number of hex digits");
+    auto decode = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        fail("invalid hex digit");
+    };
+    string result;
+    result.reserve(text.size() / 2);
+    for (size_t i = 0; i < text.size(); i += 2)
+        result += char(decode(text[i]) * 16 + decode(text[i + 1]));
+    return result;
+}
+uint64_t alignUp(uint64_t v, uint64_t a) {
+    if (!a || (a & (a - 1)) || v > UINT64_MAX - (a - 1)) fail("invalid alignment or size");
+    return (v + a - 1) & ~(a - 1);
+}
+string Target::name() const {
+    return string(arch == X64     ? "x86_64"
+                  : arch == ARM64 ? "aarch64"
+                                  : "riscv64") +
+           "-" +
+           (os == Linux    ? "linux"
+            : os == Darwin ? "darwin"
+                           : "windows");
+}
+string Target::symbol(string_view s) const {
+    return (os == Darwin ? "_" : "") + string(s);
+}
+string Target::format() const {
+    return os == Linux ? "elf" : os == Darwin ? "mach-o" : "coff";
+}
+Target Target::parse(string name) {
+    if (name.starts_with("arm64-")) name.replace(0, 6, "aarch64-");
+    for (auto target : targets) {
+        auto n = target.name();
+        auto a = n.substr(0, n.find('-'));
+        if (name == n) return target;
+        if (target.os == Linux && (name == n + "-gnu" || name == a + "-unknown-linux-gnu"))
+            return target;
+        if (target.os == Windows &&
+            (name == n + "-gnu" || name == a + "-w64-mingw32" || name == a + "-pc-windows-gnu"))
+            return target;
+        if (target.os == Darwin && name == a + "-apple-darwin") return target;
+    }
+    fail("unsupported target '" + name + "'");
+}
+Target Target::host() {
+#if defined(__aarch64__) && defined(__APPLE__)
+    return {ARM64, Darwin};
+#elif defined(__aarch64__)
+    return {ARM64, Linux};
+#elif defined(__riscv)
+    return {RV64, Linux};
+#else
+    return {X64, Linux};
+#endif
+}
+Dialect Dialect::parse(string_view s) {
+    if (s == "20" || s == "c++20") return {20};
+    if (s == "23" || s == "c++23") return {23};
+    if (s == "26" || s == "c++26" || s == "c++2c") return {26};
+    fail("unsupported language version '" + string(s) + "'");
+}
+} // namespace cf

@@ -1,0 +1,185 @@
+#include "ir/ir.hpp"
+#include <algorithm>
+#include <array>
+
+namespace cf::ir {
+namespace {
+constexpr string_view types[] = {"void", "bool", "i8",  "u8",  "i16", "u16", "i32",
+                                 "u32",  "i64",  "u64", "ptr", "f32", "f64"};
+constexpr string_view ops[] = {"nop",   "label", "arg",      "const", "alloc",  "addr", "load",
+                               "store", "copy",  "fill",     "cast",  "neg",    "not",  "add",
+                               "sub",   "mul",   "div",      "mod",   "and",    "or",   "xor",
+                               "shl",   "shr",   "eq",       "ne",    "lt",     "le",   "gt",
+                               "ge",    "call",  "indirect", "jump",  "branch", "ret",  "trap"};
+static_assert(std::size(types) == F64 + 1 && std::size(ops) == Trap + 1);
+bool flag(const Json& node, string_view key) {
+    auto& v = node.get(key);
+    return !v.null() && v.boolean();
+}
+void put(Json& j, string key, bool b) {
+    if (b) j[std::move(key)] = true;
+}
+} // namespace
+string_view name(Type t) {
+    return types[t];
+}
+string_view name(Op op) {
+    return ops[op];
+}
+Type parseType(string_view s) {
+    for (int i = 0; i <= F64; ++i)
+        if (types[i] == s) return Type(i);
+    fail({}, "unknown IR type '" + string(s) + "'", "E.ir");
+}
+Op parseOp(string_view s) {
+    for (int i = 0; i <= Trap; ++i)
+        if (ops[i] == s) return Op(i);
+    fail({}, "unknown IR operation '" + string(s) + "'", "E.ir");
+}
+uint64_t normalize(uint64_t v, Type t) {
+    switch (t) {
+    case Void:
+        return 0;
+    case Bool:
+        return v != 0;
+    case I8:
+        return int8_t(v);
+    case U8:
+        return uint8_t(v);
+    case I16:
+        return int16_t(v);
+    case U16:
+        return uint16_t(v);
+    case I32:
+        return int32_t(v);
+    case U32:
+    case F32:
+        return uint32_t(v);
+    default:
+        return v;
+    }
+}
+int Function::maxId() const {
+    int n = 0;
+    for (auto& inst : code)
+        n = std::max(n, inst.dst);
+    return n;
+}
+vector<Type> Function::types() const {
+    vector<Type> result(maxId() + 1, Void);
+    for (auto& inst : code)
+        if (inst.dst) result[inst.dst] = inst.type;
+    return result;
+}
+std::unordered_map<int, int> Function::labels() const {
+    std::unordered_map<int, int> out;
+    for (size_t i = 0; i < code.size(); ++i)
+        if (code[i].op == Label) out.emplace(code[i].imm, i);
+    return out;
+}
+int Builder::emit(Op op, Type t, vector<int> args, int64_t n, int e, string s) {
+    int dst = t == Void ? 0 : ++id;
+    fn.code.push_back({op, t, dst, std::move(args), n, e, std::move(s), loc});
+    return dst;
+}
+Json Module::json() const {
+    Json::Array fns, objects;
+    for (auto& d : data) {
+        Json obj{{"name", d.name}, {"bytes", hexBytes(d.bytes)}, {"align", d.align}};
+        put(obj, "local", d.local);
+        put(obj, "readonly", d.readonly);
+        if (!d.fixups.empty()) {
+            Json::Array refs;
+            for (auto& r : d.fixups)
+                refs.emplace_back(
+                    Json{{"offset", r.offset}, {"symbol", r.symbol}, {"addend", r.addend}});
+            obj["fixups"] = std::move(refs);
+        }
+        objects.push_back(std::move(obj));
+    }
+    for (auto& f : functions) {
+        Json::Array params, code;
+        for (auto t : f.params)
+            params.emplace_back(name(t));
+        for (auto& in : f.code) {
+            Json n{{"op", name(in.op)}};
+            if (in.dst) n["id"] = in.dst;
+            if (in.type != Void) n["type"] = name(in.type);
+            if (!in.args.empty()) {
+                Json::Array a;
+                for (int r : in.args)
+                    a.emplace_back(r);
+                n["args"] = std::move(a);
+            }
+            if (in.imm || in.op == Const || in.op == Arg) n["imm"] = in.imm;
+            if (in.extra) n["extra"] = in.extra;
+            if (!in.symbol.empty()) n["symbol"] = in.symbol;
+            if (in.loc) n["loc"] = in.loc.json();
+            put(n, "volatile", in.vol);
+            code.push_back(std::move(n));
+        }
+        Json fn{{"name", f.name},
+                {"return", name(f.result)},
+                {"params", std::move(params)},
+                {"code", std::move(code)}};
+        put(fn, "local", f.local);
+        put(fn, "weak", f.weak);
+        put(fn, "variadic", f.variadic);
+        put(fn, "constexpr", f.constant);
+        fns.push_back(std::move(fn));
+    }
+    return {{"format", "cfcpp.ir/1"},
+            {"target", target.name()},
+            {"standard", dialect.name()},
+            {"data", std::move(objects)},
+            {"functions", std::move(fns)}};
+}
+Module Module::parse(const Json& j) {
+    if (j.at("format").str() != "cfcpp.ir/1") fail({}, "expected cfcpp.ir/1", "E.ir");
+    Module m;
+    m.target = Target::parse(j.at("target").str());
+    if (!j.get("standard").null()) m.dialect = Dialect::parse(j.at("standard").str());
+    if (!j.get("data").null())
+        for (auto& v : j.at("data").array()) {
+            auto& d = m.data.emplace_back();
+            d.name = v.at("name").str();
+            d.bytes = unhex(v.at("bytes").str());
+            if (!v.get("align").null()) d.align = v.at("align").integer();
+            d.local = flag(v, "local");
+            d.readonly = flag(v, "readonly");
+            if (!v.get("fixups").null())
+                for (auto& r : v.at("fixups").array()) {
+                    d.fixups.push_back({r.at("offset").integer(), r.at("symbol").str(),
+                                        r.get("addend").null() ? 0 : r.at("addend").number()});
+                }
+        }
+    for (auto& v : j.at("functions").array()) {
+        auto& f = m.functions.emplace_back();
+        f.name = v.at("name").str();
+        f.result = parseType(v.at("return").str());
+        f.local = flag(v, "local");
+        f.weak = flag(v, "weak");
+        f.variadic = flag(v, "variadic");
+        f.constant = flag(v, "constexpr");
+        for (auto& p : v.at("params").array())
+            f.params.push_back(parseType(p.str()));
+        for (auto& entry : v.at("code").array()) {
+            auto& n = f.code.emplace_back();
+            n.op = parseOp(entry.at("op").str());
+            if (!entry.get("type").null()) n.type = parseType(entry.at("type").str());
+            if (!entry.get("id").null()) n.dst = entry.at("id").integer();
+            if (!entry.get("args").null())
+                for (auto& a : entry.at("args").array())
+                    n.args.push_back(a.integer());
+            if (!entry.get("imm").null()) n.imm = entry.at("imm").number();
+            if (!entry.get("extra").null()) n.extra = entry.at("extra").integer();
+            if (!entry.get("symbol").null()) n.symbol = entry.at("symbol").str();
+            n.vol = flag(entry, "volatile");
+            if (auto& l = entry.get("loc"); !l.null())
+                n.loc = {l.at("file").str(), l.at("line").integer(), l.at("column").integer()};
+        }
+    }
+    m.verify();
+    return m;
+}
+} // namespace cf::ir

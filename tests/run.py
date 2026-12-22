@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""End-to-end tests. Execute from the source root with make test."""
+import copy
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BIN = Path(sys.argv.pop(1) if len(sys.argv) > 1 else "build/bin").resolve()
+ROOT = Path(__file__).resolve().parents[1]
+LOOP = ROOT / "tests/ir/loop.json"
+
+
+def tool(name, *args, input=None, ok=True, cwd=None):
+    cmd = [str(BIN / ("cfcpp" + ("-" + name if name else ""))), *map(str, args)]
+    p = subprocess.run(cmd, input=input, capture_output=True, text=True, timeout=20, cwd=cwd)
+    if p.returncode != (0 if ok else 1):
+        raise AssertionError(f"{cmd} returned {p.returncode}\n{p.stdout[:1000]}\n{p.stderr[:2000]}")
+    return p.stdout if ok else p.stderr
+
+
+class IR(unittest.TestCase):
+    def test_pipe(self):
+        for level in ("-O0", "-O1", "-O2"):
+            module = tool("opt", level, LOOP)
+            self.assertTrue(json.loads(tool("opt", "--verify", input=module))["valid"])
+            for n in (0, 1, 100, -7):
+                r = tool("vm", "--entry=sum", f"--arg={n}", input=module)
+                self.assertEqual(json.loads(r)["result"], n * (n + 1) // 2 if n > 0 else 0)
+            self.assertEqual(json.loads(tool("vm", input=module))["result"], 45)
+
+    def test_graph(self):
+        summary = json.loads(tool("opt", "--analyze", LOOP))["functions"]
+        self.assertEqual(summary[0]["blocks"][2]["back_edges"], [1])
+        self.assertEqual(summary[1]["calls"], ["sum"])
+
+    def test_bad_input(self):
+        original = json.loads(LOOP.read_text())
+        for index, change in [(9, {"args": [8, 4]}), (11, {"imm": 42}),
+                              (11, {"imm": 1}), (0, {"id": -2}), (20, {"args": [2]}),
+                              (3, {"id": 999999999}), (13, {"args": [9, 6]})]:
+            bad = copy.deepcopy(original)
+            bad["functions"][0]["code"][index].update(change)
+            err = tool("opt", "--json", input=json.dumps(bad), ok=False)
+            self.assertEqual(json.loads(err)["code"], "E.ir.verify")
+        for bad in ('{"a":1,"a":2}', '[] trailing', '"\\ud800"', '[' * 10000):
+            self.assertIn("JSON", tool("opt", input=bad, ok=False))
+
+    def test_vm_traps(self):
+        module = json.loads(LOOP.read_text())
+        code = module['functions'][0]['code']
+        code[5] = {"op": "nop"}
+        self.assertIn("uninitialized", tool("vm", input=json.dumps(module), ok=False))
+        code[5] = {"op": "store", "args": [2, 1]}
+        code[13] = {"op": "div", "id": 9, "type": "i32", "args": [8, 4]}
+        self.assertIn("division by zero", tool("vm", input=json.dumps(module), ok=False))
+
+    def test_target_list(self):
+        listing = json.loads(tool("", "--list-targets", "--json"))
+        self.assertEqual(len(listing), 6)
+        self.assertEqual({x["format"] for x in listing}, {"elf", "coff", "mach-o"})
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
