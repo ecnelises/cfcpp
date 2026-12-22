@@ -65,6 +65,8 @@ class IR(unittest.TestCase):
 
 from backend import make_suite
 from checked import make_checked
+from preprocessing import make_pp
+Translation = make_pp(tool)
 Checked = make_checked(tool)
 Backend = make_suite(tool, LOOP)
 

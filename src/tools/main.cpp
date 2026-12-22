@@ -1,3 +1,4 @@
+#include "front/pp.hpp"
 #include "ir/ir.hpp"
 #include "ir/vm.hpp"
 #include "tools/link.hpp"
@@ -218,6 +219,11 @@ int run(const Options& opt) {
         if (opt.action == Link || opt.action == Codegen || opt.action == Assembly)
             return emitNative(opt, {m});
         fail("invalid IR action");
+    }
+    if (opt.action == Preprocess || opt.action == Tokens) return front::preprocessCommand(opt);
+    if (opt.action == Scan) {
+        opt.sendJson(front::scan(opt));
+        return 0;
     }
     fail("no source selected");
 }
