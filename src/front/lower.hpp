@@ -4,6 +4,7 @@
 namespace cf::front {
 void emitTables(Context& ctx, ir::Module& module, bool eval);
 void emitRTTI(Context& ctx, ir::Module& module, bool eval);
+void emitExceptions(Context& ctx, ir::Module& module, bool eval);
 ir::Op operation(const string& op);
 struct Lower {
     Context& ctx;
@@ -30,7 +31,17 @@ struct Lower {
         int label;
         size_t keep;
     };
-    vector<Destination> exits, next;
+    vector<Destination> exits, next, handlers;
+    vector<std::pair<int, Ty>> constructing;
+    int exceptionState();
+    void tryBlock(Expr e);
+    void throwExpression(Expr e);
+    void throwObject(Ty type, Expr operand, Loc loc);
+    void throwStandard(string name, Loc loc);
+    void propagate(int frame);
+    void checkException();
+    void endHandler(int frame);
+    void releaseException(int frame);
     std::unordered_map<Expr, int> cases;
     Map<int> labels;
     std::unordered_set<string> defined;

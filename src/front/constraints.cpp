@@ -57,7 +57,9 @@ bool Parser::satisfies(const Template& def) {
 }
 bool Parser::canThrow(Expr e) const {
     if (!e) return false;
-    if (e->kind == N::New || e->kind == N::Indirect) return true;
+    if (e->kind == N::Throw || e->kind == N::New || e->kind == N::Indirect ||
+        (e->kind == N::Cast && e->text == "dynamic" && !e->type->ptr()))
+        return true;
     if ((e->kind == N::Call || e->kind == N::Construct) && e->fn && !e->fn->noThrow) return true;
     for (auto child : e->children)
         if (canThrow(child)) return true;

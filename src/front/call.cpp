@@ -191,6 +191,7 @@ Function* Parser::resolve(const Overloads& set, const Args& args, Expr object, L
 }
 Expr Parser::invoke(Function* f, Args args, Expr object, Loc loc) {
     if (f->result->k == K::Auto) diagnostic(loc, "call before return type deduction");
+    if (!f->defined && !f->cLink && !f->noThrow) ctx.exceptions = true;
     while (args.size() < f->params.size())
         args.push_back(f->params[args.size()]->init);
     for (size_t i = 0; i < args.size(); ++i) {

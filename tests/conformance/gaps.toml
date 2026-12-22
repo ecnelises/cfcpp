@@ -1,14 +1,6 @@
 # Exact, edition-specific implementation gaps. See README.md.
 
 [[gap]]
-id = "language/catch"
-years = [20, 23, 26]
-phase = "front"
-code = "E.parse"
-detail = "expected an identifier before 'try'"
-reason = "Typed exception propagation and stack unwinding are not implemented."
-
-[[gap]]
 id = "library/atomic-load"
 years = [20, 23, 26]
 phase = "front"

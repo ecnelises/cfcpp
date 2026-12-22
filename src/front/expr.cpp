@@ -167,6 +167,13 @@ Expr Parser::prefix() {
         need(")");
         return literal(t.loc, !canThrow(value), K::Bool);
     }
+    if (take("throw")) return throwExpression(t.loc);
+    if (take("__builtin_cfcpp_uncaught")) {
+        need("(");
+        need(")");
+        ctx.exceptions = true;
+        return ctx.make(N::Uncaught, t.loc, ty[K::Int]);
+    }
     if (take("typeid")) return postfix(typeIdExpression(t.loc));
     if (take("dynamic_cast")) {
         need("<");

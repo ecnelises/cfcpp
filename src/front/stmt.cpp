@@ -21,6 +21,7 @@ Expr Parser::statement() {
     attributes();
     auto loc = peek().loc;
     if (is("{")) return compound();
+    if (is("try")) return tryBlock();
     if (take(";")) return empty(loc);
     if (take("return")) {
         Expr e = nullptr;

@@ -201,6 +201,16 @@ string VM::materialize(const string& initializer, Data& dest) {
     return r.initialized;
 }
 VM::Value VM::builtin(const string& name, const vector<Value>& args) {
+    if (name == "__cf_eh_state" && args.empty()) {
+        if (!exceptionState.bits) exceptionState = alloc(32, Automatic, true);
+        return exceptionState;
+    }
+    if (name == "__cf_eh_allocate" && args.size() == 1) {
+        if (strict && mod.dialect.year < 26)
+            error("throw-expression in constant evaluation before C++26");
+        return alloc(args.front().bits, ScalarNew, true);
+    }
+    if (name == "__cf_terminate") error("std::terminate called", "E.vm.terminate");
     if (!strict) {
         if (name == "abort") error("abort called", "E.vm.abort");
         if (name == "fflush" && args.size() == 1) return 0;

@@ -132,6 +132,26 @@ def suite(tool):
                 err = json.loads(tool("", "--run", "--json", first, first, last, ok=False))
                 self.assertEqual(err["code"], "E.link.odr")
 
+        def test_cross_unit_exceptions(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                common = "struct Error { int code; }; "
+                files = [root / name for name in ("first.cpp", "second.cpp", "last.cpp")]
+                files[0].write_text(common + "void raise_error() { throw Error{42}; }")
+                files[1].write_text("void raise_error(); int call() { raise_error(); return 1; }")
+                files[2].write_text(common + "int call(); int main() { try { return call(); } "
+                                    "catch (const Error& e) { return e.code; } }")
+                result = json.loads(tool("", "--run", "--json", *files))
+                self.assertEqual(result["result"], 42)
+                objects = []
+                for file in files:
+                    obj = file.with_suffix(".o")
+                    tool("", "-O2", "-c", file, "-o", obj)
+                    objects.append(obj)
+                exe = root / "app"
+                tool("", *objects, "-o", exe)
+                self.assertEqual(subprocess.run([exe], timeout=5).returncode, 42)
+
         def test_semantics(self):
             samples = [
                 ("constexpr auto add(auto x,auto y){return x+y;} static_assert(add(20,22)==42); int main(){return add(41,1L);}",42),

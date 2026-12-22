@@ -98,6 +98,7 @@ ir::Data storage(const Variable& v) {
 }
 void addGlobals(Context& ctx, ir::Module& module, bool complete) {
     module.data = ctx.strings;
+    emitExceptions(ctx, module, !complete);
     emitTables(ctx, module, !complete);
     for (auto& v : ctx.variables) {
         if (v.storage != Storage::Global || v.external || v.binding) continue;

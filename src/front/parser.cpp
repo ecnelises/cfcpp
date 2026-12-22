@@ -147,6 +147,15 @@ void Parser::skipStatement() {
         group("{", "}");
         return;
     }
+    if (take("try")) {
+        group("{", "}");
+        do {
+            need("catch");
+            group("(", ")");
+            group("{", "}");
+        } while (is("catch"));
+        return;
+    }
     if (take("if")) {
         take("constexpr");
         if (is("("))

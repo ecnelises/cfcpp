@@ -267,6 +267,13 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
 }
 Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
     if (!yes->type || !no->type) diagnostic(loc, "untyped operand to conditional");
+    if (yes->kind == N::Throw || no->kind == N::Throw) {
+        auto other = yes->kind == N::Throw ? no : yes;
+        auto result = ctx.make(N::Conditional, loc, other->type, {boolean(cond), yes, no});
+        result->lvalue = other->lvalue;
+        result->xvalue = other->xvalue;
+        return result;
+    }
     Ty t = yes->type;
     bool lvalue = yes->lvalue && no->lvalue && t == no->type;
     if (!lvalue) {

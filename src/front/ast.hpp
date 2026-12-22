@@ -147,6 +147,10 @@ enum class N {
     Label,
     SetDynamic,
     TypeId,
+    Try,
+    Handler,
+    Throw,
+    Uncaught,
     Trap
 };
 string_view nodeName(N n);
@@ -197,6 +201,7 @@ struct Function {
     bool instantiated = false, defined = false;
     bool noThrow = false, constrained = false;
     bool isVirtual = false, isOverride = false, isFinal = false, pure = false;
+    bool canPropagate = false;
     int vslot = -1;
     Function* conversion = nullptr;
     bool method() const { return owner && !isStatic; }
@@ -269,6 +274,7 @@ struct Context {
     std::unordered_set<string> namespaces;
     vector<ir::Data> strings;
     Map<string> literals;
+    bool exceptions = false;
     int unique = 0;
     explicit Context(const Options& options)
         : opt(options), types(opt.target), names(types.builtins) {}

@@ -112,6 +112,13 @@ int Lower::place(Expr e) {
     case N::TypeId: {
         if (e->children.empty()) return b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->text);
         auto address = place(e->arg());
+        if (e->arg()->kind == N::Deref) {
+            int valid = b.label(), invalid = b.label();
+            b.branch(cast(address, ir::Ptr, ir::Bool), valid, invalid);
+            b.mark(invalid);
+            throwStandard("std::bad_typeid", e->loc);
+            b.mark(valid);
+        }
         int table = b.emit(ir::Load, ir::Ptr, {address});
         return b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
     }
@@ -204,7 +211,9 @@ int Lower::select(Expr e, bool address, int destination) {
             v = b.literal(truth, ir::Bool);
         else {
             auto arm = e->arg(logical || truth ? 1 : 2);
-            if (destination)
+            if (arm->kind == N::Throw)
+                throwExpression(arm);
+            else if (destination)
                 init(destination, e->type, arm);
             else
                 v = address ? place(arm) : value(arm);
@@ -311,6 +320,9 @@ int Lower::call(Expr e, int destination) {
     auto id = b.emit(indirect ? ir::Indirect : ir::Call, ret->object() ? ir::Void : ret->irType(),
                      std::move(args), 0, signature->variadic ? int(fixed + 1) : 0,
                      indirect ? "" : e->fn->symbol);
+    if (ctx.exceptions &&
+        (!e->fn || (!e->fn->noThrow && (e->fn->canPropagate || e->fn->isVirtual))))
+        checkException();
     if (materialize) temps.push_back({destination, ret, e});
     return ret->object() || constructor ? destination : id;
 }
@@ -328,6 +340,11 @@ int Lower::value(Expr e) {
     switch (e->kind) {
     case N::Literal:
         return b.literal(e->bits, t);
+    case N::Throw:
+        throwExpression(e);
+        return 0;
+    case N::Uncaught:
+        return b.emit(ir::Load, ir::I32, {offset(exceptionState(), 16)});
     case N::IsConstant:
         return b.literal(eval, ir::Bool);
     case N::Name:

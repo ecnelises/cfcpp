@@ -30,6 +30,7 @@ Expr Parser::typeIdExpression(Loc loc) {
     if (operand && (operand->lvalue || operand->xvalue) && type->object() &&
         type->record->polymorphic())
         result->children.push_back(operand);
+    if (!result->children.empty() && operand->kind == N::Deref) ctx.exceptions = true;
     result->lvalue = true;
     return result;
 }
@@ -56,6 +57,7 @@ Expr Parser::dynamicCast(Expr e, Ty target, Loc loc) {
         q.bytes = dest->plain->name;
         result->children.push_back(ctx.stringNode({Kind::String, "", loc}, q));
     }
+    if (ref) ctx.exceptions = true;
     result->lvalue = target->k == K::Ref;
     result->xvalue = target->k == K::RRef;
     return result;
@@ -147,7 +149,8 @@ void emitRTTI(Context& ctx, ir::Module& module, bool eval) {
         module.data.push_back(std::move(d));
     }
     if (std::ranges::any_of(ctx.nodes, [](auto& e) {
-            return e.kind == N::Cast && e.text == "dynamic" && e.children.size() > 1;
+            return (e.kind == N::Cast && e.text == "dynamic" && e.children.size() > 1) ||
+                   (e.kind == N::Handler && e.var);
         }))
         emitFind(ctx, module, eval);
 }
@@ -175,7 +178,7 @@ int Lower::dynamicCast(Expr e) {
         int success = b.label(), error = b.label();
         b.branch(cast(address, ir::Ptr, ir::Bool), success, error);
         b.mark(error);
-        b.emit(ir::Trap);
+        throwStandard("std::bad_cast", e->loc);
         b.mark(success);
     }
     return address;

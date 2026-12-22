@@ -94,6 +94,8 @@ class Parser {
     Function* function(const Declarator& d, const Spec& spec, bool ctor = false, bool dtor = false);
     void functionBody(Function* f);
     Expr statement();
+    Expr tryBlock();
+    Expr throwExpression(Loc loc);
     Expr compound(bool scope = true);
     Expr forLoop(Loc loc);
     Expr condition();

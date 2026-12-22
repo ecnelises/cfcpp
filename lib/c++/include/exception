@@ -10,6 +10,9 @@ class bad_exception : public exception {
   public:
     const char* what() const noexcept override { return "std::bad_exception"; }
 };
+inline int uncaught_exceptions() noexcept {
+    return __builtin_cfcpp_uncaught();
+}
 [[noreturn]] inline void terminate() noexcept {
     __builtin_trap();
 }

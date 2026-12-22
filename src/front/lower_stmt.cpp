@@ -215,6 +215,10 @@ void Lower::extend(Expr e, size_t start) {
     }
 }
 void Lower::endLifetime(Lifetime life) {
+    if (!life.type) {
+        endHandler(life.address);
+        return;
+    }
     int p = life.address, done = 0;
     if (life.conditional) {
         int body = b.label();
@@ -317,13 +321,18 @@ void Lower::statement(Expr e) {
         }
         break;
     }
+    case N::Try:
+        tryBlock(e);
+        break;
     case N::SetDynamic:
         setDynamicType(object, source->owner);
         break;
     case N::Decl:
-        if (e->var->storage == Storage::Field)
-            init(offset(object, e->var->offset), e->var->type, e->arg());
-        else
+        if (e->var->storage == Storage::Field) {
+            int slot = offset(object, e->var->offset);
+            init(slot, e->var->type, e->arg());
+            if (e->var->type->aggregate()) constructing.emplace_back(slot, e->var->type);
+        } else
             declare(e->var);
         finishTemps();
         break;
