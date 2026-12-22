@@ -3,99 +3,94 @@
 #include <iosfwd>
 namespace std {
 class ostream {
-    bool __boolalpha;
-    int __base;
-    constexpr unsigned __radix() const { return __base == 0 ? 10 : __base; }
-    ostream& __unsigned(unsigned long long n) {
-        char buf[66];
-        int k = 0;
-        do {
-            buf[k++] = "0123456789abcdef"[n % __radix()];
-            n /= __radix();
-        } while (n != 0);
-        while (k)
-            put(buf[--k]);
-        return *this;
+  bool __boolalpha;
+  int __base;
+  constexpr unsigned __radix() const { return __base == 0 ? 10 : __base; }
+  ostream &__unsigned(unsigned long long n) {
+    char buf[66];
+    int k = 0;
+    do {
+      buf[k++] = "0123456789abcdef"[n % __radix()];
+      n /= __radix();
+    } while (n != 0);
+    while (k)
+      put(buf[--k]);
+    return *this;
+  }
+  ostream &__signed(long long n) {
+    if (n < 0 && __radix() == 10) {
+      put('-');
+      return __unsigned(0ULL - static_cast<unsigned long long>(n));
     }
-    ostream& __signed(long long n) {
-        if (n < 0 && __radix() == 10) {
-            put('-');
-            return __unsigned(0ULL - static_cast<unsigned long long>(n));
-        }
-        return __unsigned(static_cast<unsigned long long>(n));
-    }
+    return __unsigned(static_cast<unsigned long long>(n));
+  }
 
-  public:
-    ostream& put(char ch) {
-        std::putchar(ch);
-        return *this;
-    }
-    ostream& write(const char* p, streamsize count) {
-        for (streamsize i = 0; i < count; ++i)
-            put(p[i]);
-        return *this;
-    }
-    ostream& flush() {
-        std::fflush(nullptr);
-        return *this;
-    }
-    ostream& operator<<(char c) { return put(c); }
-    ostream& operator<<(signed char c) { return put(c); }
-    ostream& operator<<(unsigned char c) { return put(c); }
-    ostream& operator<<(const char* s) {
-        while (*s)
-            put(*s++);
-        return *this;
-    }
-    ostream& operator<<(bool b) {
-        if (__boolalpha) return *this << (b ? "true" : "false");
-        return put(b ? '1' : '0');
-    }
-    ostream& operator<<(int v) { return __signed(v); }
-    ostream& operator<<(short v) { return __signed(v); }
-    ostream& operator<<(long v) { return __signed(v); }
-    ostream& operator<<(long long v) { return __signed(v); }
-    ostream& operator<<(unsigned v) { return __unsigned(v); }
-    ostream& operator<<(unsigned short v) { return __unsigned(v); }
-    ostream& operator<<(unsigned long v) { return __unsigned(v); }
-    ostream& operator<<(unsigned long long v) { return __unsigned(v); }
-    ostream& operator<<(double v) {
-        std::printf("%.6g", v);
-        return *this;
-    }
-    ostream& operator<<(float v) { return *this << static_cast<double>(v); }
-    ostream& operator<<(ostream& (*op)(ostream&)) { return op(*this); }
-    void __setbase(int b) { __base = b; }
-    void __alpha(bool value) { __boolalpha = value; }
+public:
+  ostream &put(char ch) {
+    std::putchar(ch);
+    return *this;
+  }
+  ostream &write(const char *p, streamsize count) {
+    for (streamsize i = 0; i < count; ++i)
+      put(p[i]);
+    return *this;
+  }
+  ostream &flush() {
+    std::fflush(nullptr);
+    return *this;
+  }
+  ostream &operator<<(char c) { return put(c); }
+  ostream &operator<<(signed char c) { return put(c); }
+  ostream &operator<<(unsigned char c) { return put(c); }
+  ostream &operator<<(const char *s) {
+    while (*s)
+      put(*s++);
+    return *this;
+  }
+  ostream &operator<<(bool b) {
+    if (__boolalpha)
+      return *this << (b ? "true" : "false");
+    return put(b ? '1' : '0');
+  }
+  ostream &operator<<(int v) { return __signed(v); }
+  ostream &operator<<(short v) { return __signed(v); }
+  ostream &operator<<(long v) { return __signed(v); }
+  ostream &operator<<(long long v) { return __signed(v); }
+  ostream &operator<<(unsigned v) { return __unsigned(v); }
+  ostream &operator<<(unsigned short v) { return __unsigned(v); }
+  ostream &operator<<(unsigned long v) { return __unsigned(v); }
+  ostream &operator<<(unsigned long long v) { return __unsigned(v); }
+  ostream &operator<<(double v) {
+    std::printf("%.6g", v);
+    return *this;
+  }
+  ostream &operator<<(float v) { return *this << static_cast<double>(v); }
+  ostream &operator<<(ostream &(*op)(ostream &)) { return op(*this); }
+  void __setbase(int b) { __base = b; }
+  void __alpha(bool value) { __boolalpha = value; }
 };
-inline ostream& endl(ostream& os) {
-    return os.put('\n').flush();
+inline ostream &endl(ostream &os) { return os.put('\n').flush(); }
+inline ostream &ends(ostream &os) { return os.put('\0'); }
+inline ostream &flush(ostream &os) { return os.flush(); }
+inline ostream &hex(ostream &os) {
+  os.__setbase(16);
+  return os;
 }
-inline ostream& ends(ostream& os) {
-    return os.put('\0');
+inline ostream &oct(ostream &os) {
+  os.__setbase(8);
+  return os;
 }
-inline ostream& flush(ostream& os) {
-    return os.flush();
+inline ostream &dec(ostream &os) {
+  os.__setbase(10);
+  return os;
 }
-inline ostream& hex(ostream& os) {
-    os.__setbase(16);
-    return os;
+inline ostream &boolalpha(ostream &os) {
+  os.__alpha(true);
+  return os;
 }
-inline ostream& oct(ostream& os) {
-    os.__setbase(8);
-    return os;
-}
-inline ostream& dec(ostream& os) {
-    os.__setbase(10);
-    return os;
-}
-inline ostream& boolalpha(ostream& os) {
-    os.__alpha(true);
-    return os;
-}
-inline ostream& noboolalpha(ostream& os) {
-    os.__alpha(false);
-    return os;
+inline ostream &noboolalpha(ostream &os) {
+  os.__alpha(false);
+  return os;
 }
 } // namespace std
 #define __CF_OSTREAM 1

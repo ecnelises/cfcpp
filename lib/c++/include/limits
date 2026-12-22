@@ -4,130 +4,136 @@
 #include <type_traits>
 namespace std {
 enum float_round_style {
-    round_indeterminate = -1,
-    round_toward_zero = 0,
-    round_to_nearest = 1,
-    round_toward_infinity = 2,
-    round_toward_neg_infinity = 3
+  round_indeterminate = -1,
+  round_toward_zero = 0,
+  round_to_nearest = 1,
+  round_toward_infinity = 2,
+  round_toward_neg_infinity = 3
 };
-enum float_denorm_style { denorm_indeterminate = -1, denorm_absent = 0, denorm_present = 1 };
+enum float_denorm_style {
+  denorm_indeterminate = -1,
+  denorm_absent = 0,
+  denorm_present = 1
+};
 
 template <class U> constexpr int __numeric_digits() {
-    if constexpr (is_floating_point_v<U>)
-        return is_same_v<U, float> ? 24 : 53;
-    else if constexpr (is_same_v<U, bool>)
-        return 1;
-    else if constexpr (is_integral_v<U>)
-        return static_cast<int>(sizeof(U) * 8) - is_signed_v<U>;
-    else
-        return 0;
+  if constexpr (is_floating_point_v<U>)
+    return is_same_v<U, float> ? 24 : 53;
+  else if constexpr (is_same_v<U, bool>)
+    return 1;
+  else if constexpr (is_integral_v<U>)
+    return static_cast<int>(sizeof(U) * 8) - is_signed_v<U>;
+  else
+    return 0;
 }
 template <class T> struct numeric_limits {
-  private:
-    using U = remove_cv_t<T>;
-    static constexpr bool __binary = is_floating_point_v<U>;
-    static constexpr bool __single = is_same_v<U, float>;
-    static constexpr bool __bool = is_same_v<U, bool>;
+private:
+  using U = remove_cv_t<T>;
+  static constexpr bool __binary = is_floating_point_v<U>;
+  static constexpr bool __single = is_same_v<U, float>;
+  static constexpr bool __bool = is_same_v<U, bool>;
 
-  public:
-    static constexpr bool is_specialized = is_arithmetic_v<U>;
-    static constexpr int digits = __numeric_digits<U>();
-    static constexpr int digits10 = __binary ? (__single ? 6 : 15) : digits * 301 / 1000;
-    static constexpr int max_digits10 = __binary ? (__single ? 9 : 17) : 0;
-    static constexpr bool is_signed = is_signed_v<U>;
-    static constexpr bool is_integer = is_integral_v<U>;
-    static constexpr bool is_exact = is_integer;
-    static constexpr int radix = is_specialized ? 2 : 0;
-    static constexpr int min_exponent = __binary ? (__single ? -125 : -1021) : 0;
-    static constexpr int min_exponent10 = __binary ? (__single ? -37 : -307) : 0;
-    static constexpr int max_exponent = __binary ? (__single ? 128 : 1024) : 0;
-    static constexpr int max_exponent10 = __binary ? (__single ? 38 : 308) : 0;
-    static constexpr bool has_infinity = __binary;
-    static constexpr bool has_quiet_NaN = __binary;
-    static constexpr bool has_signaling_NaN = __binary;
-    static constexpr float_denorm_style has_denorm = __binary ? denorm_present : denorm_absent;
-    static constexpr bool has_denorm_loss = false;
-    static constexpr bool is_iec559 = __binary;
-    static constexpr bool is_bounded = is_specialized;
-    static constexpr bool is_modulo = is_integer && !is_signed && !__bool;
-    static constexpr bool traps = is_integer && !__bool;
-    static constexpr bool tinyness_before = false;
-    static constexpr float_round_style round_style =
-        __binary ? round_to_nearest : round_toward_zero;
+public:
+  static constexpr bool is_specialized = is_arithmetic_v<U>;
+  static constexpr int digits = __numeric_digits<U>();
+  static constexpr int digits10 =
+      __binary ? (__single ? 6 : 15) : digits * 301 / 1000;
+  static constexpr int max_digits10 = __binary ? (__single ? 9 : 17) : 0;
+  static constexpr bool is_signed = is_signed_v<U>;
+  static constexpr bool is_integer = is_integral_v<U>;
+  static constexpr bool is_exact = is_integer;
+  static constexpr int radix = is_specialized ? 2 : 0;
+  static constexpr int min_exponent = __binary ? (__single ? -125 : -1021) : 0;
+  static constexpr int min_exponent10 = __binary ? (__single ? -37 : -307) : 0;
+  static constexpr int max_exponent = __binary ? (__single ? 128 : 1024) : 0;
+  static constexpr int max_exponent10 = __binary ? (__single ? 38 : 308) : 0;
+  static constexpr bool has_infinity = __binary;
+  static constexpr bool has_quiet_NaN = __binary;
+  static constexpr bool has_signaling_NaN = __binary;
+  static constexpr float_denorm_style has_denorm =
+      __binary ? denorm_present : denorm_absent;
+  static constexpr bool has_denorm_loss = false;
+  static constexpr bool is_iec559 = __binary;
+  static constexpr bool is_bounded = is_specialized;
+  static constexpr bool is_modulo = is_integer && !is_signed && !__bool;
+  static constexpr bool traps = is_integer && !__bool;
+  static constexpr bool tinyness_before = false;
+  static constexpr float_round_style round_style =
+      __binary ? round_to_nearest : round_toward_zero;
 
-    static constexpr U min() noexcept {
-        if constexpr (__single)
-            return FLT_MIN;
-        else if constexpr (__binary)
-            return DBL_MIN;
-        else if constexpr (is_signed)
-            return static_cast<U>(1ull << digits);
-        else
-            return U();
-    }
-    static constexpr U max() noexcept {
-        if constexpr (__single)
-            return FLT_MAX;
-        else if constexpr (__binary)
-            return DBL_MAX;
-        else if constexpr (__bool)
-            return true;
-        else if constexpr (is_integer)
-            return static_cast<U>(~0ull >> (64 - digits));
-        else
-            return U();
-    }
-    static constexpr U lowest() noexcept {
-        if constexpr (__binary)
-            return -max();
-        else
-            return min();
-    }
-    static constexpr U epsilon() noexcept {
-        if constexpr (__single)
-            return FLT_EPSILON;
-        else if constexpr (__binary)
-            return DBL_EPSILON;
-        else
-            return U();
-    }
-    static constexpr U round_error() noexcept {
-        if constexpr (__binary)
-            return static_cast<U>(0.5);
-        else
-            return U();
-    }
-    static constexpr U infinity() noexcept {
-        if constexpr (__single)
-            return std::bit_cast<float>(0x7f800000u);
-        else if constexpr (__binary)
-            return std::bit_cast<double>(0x7ff0000000000000ull);
-        else
-            return U();
-    }
-    static constexpr U quiet_NaN() noexcept {
-        if constexpr (__single)
-            return std::bit_cast<float>(0x7fc00000u);
-        else if constexpr (__binary)
-            return std::bit_cast<double>(0x7ff8000000000000ull);
-        else
-            return U();
-    }
-    static constexpr U signaling_NaN() noexcept {
-        if constexpr (__single)
-            return std::bit_cast<float>(0x7f800001u);
-        else if constexpr (__binary)
-            return std::bit_cast<double>(0x7ff0000000000001ull);
-        else
-            return U();
-    }
-    static constexpr U denorm_min() noexcept {
-        if constexpr (__single)
-            return FLT_TRUE_MIN;
-        else if constexpr (__binary)
-            return DBL_TRUE_MIN;
-        else
-            return U();
-    }
+  static constexpr U min() noexcept {
+    if constexpr (__single)
+      return FLT_MIN;
+    else if constexpr (__binary)
+      return DBL_MIN;
+    else if constexpr (is_signed)
+      return static_cast<U>(1ull << digits);
+    else
+      return U();
+  }
+  static constexpr U max() noexcept {
+    if constexpr (__single)
+      return FLT_MAX;
+    else if constexpr (__binary)
+      return DBL_MAX;
+    else if constexpr (__bool)
+      return true;
+    else if constexpr (is_integer)
+      return static_cast<U>(~0ull >> (64 - digits));
+    else
+      return U();
+  }
+  static constexpr U lowest() noexcept {
+    if constexpr (__binary)
+      return -max();
+    else
+      return min();
+  }
+  static constexpr U epsilon() noexcept {
+    if constexpr (__single)
+      return FLT_EPSILON;
+    else if constexpr (__binary)
+      return DBL_EPSILON;
+    else
+      return U();
+  }
+  static constexpr U round_error() noexcept {
+    if constexpr (__binary)
+      return static_cast<U>(0.5);
+    else
+      return U();
+  }
+  static constexpr U infinity() noexcept {
+    if constexpr (__single)
+      return std::bit_cast<float>(0x7f800000u);
+    else if constexpr (__binary)
+      return std::bit_cast<double>(0x7ff0000000000000ull);
+    else
+      return U();
+  }
+  static constexpr U quiet_NaN() noexcept {
+    if constexpr (__single)
+      return std::bit_cast<float>(0x7fc00000u);
+    else if constexpr (__binary)
+      return std::bit_cast<double>(0x7ff8000000000000ull);
+    else
+      return U();
+  }
+  static constexpr U signaling_NaN() noexcept {
+    if constexpr (__single)
+      return std::bit_cast<float>(0x7f800001u);
+    else if constexpr (__binary)
+      return std::bit_cast<double>(0x7ff0000000000001ull);
+    else
+      return U();
+  }
+  static constexpr U denorm_min() noexcept {
+    if constexpr (__single)
+      return FLT_TRUE_MIN;
+    else if constexpr (__binary)
+      return DBL_TRUE_MIN;
+    else
+      return U();
+  }
 };
 } // namespace std

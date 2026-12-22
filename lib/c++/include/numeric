@@ -2,71 +2,80 @@
 #include <iterator>
 namespace std {
 template <class I, class T> constexpr T accumulate(I first, I last, T init) {
-    for (; first != last; ++first)
-        init = init + *first;
-    return init;
+  for (; first != last; ++first)
+    init = init + *first;
+  return init;
 }
-template <class I, class T, class F> constexpr T accumulate(I first, I last, T init, F op) {
-    for (; first != last; ++first)
-        init = op(init, *first);
-    return init;
+template <class I, class T, class F>
+constexpr T accumulate(I first, I last, T init, F op) {
+  for (; first != last; ++first)
+    init = op(init, *first);
+  return init;
 }
 template <class I, class T> constexpr void iota(I first, I last, T value) {
-    for (; first != last; ++first, ++value)
-        *first = value;
+  for (; first != last; ++first, ++value)
+    *first = value;
 }
-template <class I, class J, class T> constexpr T inner_product(I first, I last, J other, T init) {
-    for (; first != last; ++first, ++other)
-        init = init + *first * *other;
-    return init;
+template <class I, class J, class T>
+constexpr T inner_product(I first, I last, J other, T init) {
+  for (; first != last; ++first, ++other)
+    init = init + *first * *other;
+  return init;
 }
 template <class I, class O> constexpr O partial_sum(I first, I last, O out) {
-    if (first == last) return out;
-    auto total = *first;
-    *out = total;
-    while (++first != last) {
-        total += *first;
-        *++out = total;
-    }
-    return ++out;
+  if (first == last)
+    return out;
+  auto total = *first;
+  *out = total;
+  while (++first != last) {
+    total += *first;
+    *++out = total;
+  }
+  return ++out;
 }
-template <class I, class O> constexpr O adjacent_difference(I first, I last, O out) {
-    if (first == last) return out;
-    auto previous = *first;
-    *out = previous;
-    while (++first != last) {
-        auto next = *first;
-        *++out = next - previous;
-        previous = next;
-    }
-    return ++out;
+template <class I, class O>
+constexpr O adjacent_difference(I first, I last, O out) {
+  if (first == last)
+    return out;
+  auto previous = *first;
+  *out = previous;
+  while (++first != last) {
+    auto next = *first;
+    *++out = next - previous;
+    previous = next;
+  }
+  return ++out;
 }
 template <class I, class T> constexpr T reduce(I first, I last, T init) {
-    return std::accumulate(first, last, init);
+  return std::accumulate(first, last, init);
 }
-template <class I, class T, class F> constexpr T reduce(I first, I last, T init, F op) {
-    return std::accumulate(first, last, init, op);
+template <class I, class T, class F>
+constexpr T reduce(I first, I last, T init, F op) {
+  return std::accumulate(first, last, init, op);
 }
 template <class M, class N> constexpr auto gcd(M m, N n) {
-    auto a = m + N(0);
-    auto b = n + M(0);
-    if (a < 0) a = -a;
-    if (b < 0) b = -b;
-    while (b != 0) {
-        auto r = a % b;
-        a = b;
-        b = r;
-    }
-    return a;
+  auto a = m + N(0);
+  auto b = n + M(0);
+  if (a < 0)
+    a = -a;
+  if (b < 0)
+    b = -b;
+  while (b != 0) {
+    auto r = a % b;
+    a = b;
+    b = r;
+  }
+  return a;
 }
 template <class M, class N> constexpr auto lcm(M m, N n) {
-    auto g = std::gcd(m, n);
-    auto value = g == 0 ? g : (m / g) * n;
-    return value < 0 ? -value : value;
+  auto g = std::gcd(m, n);
+  auto value = g == 0 ? g : (m / g) * n;
+  return value < 0 ? -value : value;
 }
 template <class T> constexpr T midpoint(T a, T b) noexcept {
-    using W = unsigned long long;
-    if (a < b) return a + static_cast<T>((static_cast<W>(b) - static_cast<W>(a)) / 2);
-    return a - static_cast<T>((static_cast<W>(a) - static_cast<W>(b)) / 2);
+  using W = unsigned long long;
+  if (a < b)
+    return a + static_cast<T>((static_cast<W>(b) - static_cast<W>(a)) / 2);
+  return a - static_cast<T>((static_cast<W>(a) - static_cast<W>(b)) / 2);
 }
 } // namespace std

@@ -6,64 +6,66 @@ namespace cf::ir {
 // A pointer's numeric representation travels separately from the allocation
 // and subobject it designates. No source address is ever a host pointer.
 class VM {
-    struct Provenance {
-        uint64_t owner = 0, lo = 0, hi = 0;
-        bool operator==(const Provenance&) const = default;
-    };
-    struct Value {
-        uint64_t bits = 0;
-        Provenance origin;
-        Type type = Void;
-        Value() = default;
-        Value(uint64_t n) : bits(n) {}
-        Value(uint64_t n, Provenance p) : bits(n), origin(p) {}
-    };
-    enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew };
-    struct Region {
-        string bytes, initialized;
-        bool writable;
-        Storage storage;
-        std::map<size_t, Provenance> pointers;
-        void forget(size_t at, size_t size);
-    };
-    const Module& mod;
-    bool strict, checked;
-    Loc loc;
-    vector<std::pair<Loc, string>> trace;
-    std::unordered_map<string, const Function*> fns;
-    std::unordered_map<string, uint64_t> addresses;
-    std::unordered_map<uint64_t, string> indirect;
-    std::map<uint64_t, Region> memory;
-    Value exceptionState;
-    uint64_t next = 0x10000, used = 0, registers = 0;
-    [[noreturn]] void error(string message, string code = "E.vm") const;
-    [[noreturn]] void ub(string reason, string message) const;
-    Value alloc(size_t n, Storage storage, bool initialized = false, bool writable = true);
-    Value pointer(uint64_t addr) const;
-    void release(uint64_t p);
-    std::pair<Region*, size_t> resolve(Value p, size_t n, bool writing = false,
-                                       size_t alignment = 1);
-    string readBytes(Value p, size_t n);
-    void put(Value p, string_view bytes, Provenance origin);
-    Value invoke(const string& name, const vector<Value>& args, int depth);
-    void copy(Value dest, Value source, size_t n);
-    string cstring(Value p, size_t max = SIZE_MAX);
-    Value print(const string& name, const vector<Value>& args);
-    Value builtin(const string& name, const vector<Value>& args);
+  struct Provenance {
+    uint64_t owner = 0, lo = 0, hi = 0;
+    bool operator==(const Provenance &) const = default;
+  };
+  struct Value {
+    uint64_t bits = 0;
+    Provenance origin;
+    Type type = Void;
+    Value() = default;
+    Value(uint64_t n) : bits(n) {}
+    Value(uint64_t n, Provenance p) : bits(n), origin(p) {}
+  };
+  enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew };
+  struct Region {
+    string bytes, initialized;
+    bool writable;
+    Storage storage;
+    std::map<size_t, Provenance> pointers;
+    void forget(size_t at, size_t size);
+  };
+  const Module &mod;
+  bool strict, checked;
+  Loc loc;
+  vector<std::pair<Loc, string>> trace;
+  std::unordered_map<string, const Function *> fns;
+  std::unordered_map<string, uint64_t> addresses;
+  std::unordered_map<uint64_t, string> indirect;
+  std::map<uint64_t, Region> memory;
+  Value exception_state;
+  uint64_t next = 0x10000, used = 0, registers = 0;
+  [[noreturn]] void error(string message, string code = "E.vm") const;
+  [[noreturn]] void ub(string reason, string message) const;
+  Value alloc(size_t n, Storage storage, bool initialized = false,
+              bool writable = true);
+  Value pointer(uint64_t addr) const;
+  void release(uint64_t p);
+  std::pair<Region *, size_t> resolve(Value p, size_t n, bool writing = false,
+                                      size_t alignment = 1);
+  string read_bytes(Value p, size_t n);
+  void put(Value p, string_view bytes, Provenance origin);
+  Value invoke(const string &name, const vector<Value> &args, int depth);
+  void copy(Value dest, Value source, size_t n);
+  string cstring(Value p, size_t max = SIZE_MAX);
+  Value print(const string &name, const vector<Value> &args);
+  Value builtin(const string &name, const vector<Value> &args);
 
-  public:
-    explicit VM(const Module& m, bool constexprMode = false, uint64_t memoryBytes = 64ull << 20);
-    uint64_t steps = 0, limit = 1000000, memoryLimit = 64ull << 20;
-    int depthLimit = 512;
-    string output, input, errors;
-    vector<string> programArguments;
-    size_t inputPosition = 0;
-    uint64_t run(const string& name, const vector<uint64_t>& args = {});
-    string materialize(const string& initializer, Data& dest);
-    uint64_t address(const string& sym) const;
-    string read(uint64_t p, size_t n);
-    void write(uint64_t p, string_view bytes);
+public:
+  explicit VM(const Module &m, bool constexpr_mode = false,
+              uint64_t memory_bytes = 64ull << 20);
+  uint64_t steps = 0, limit = 1000000, memory_limit = 64ull << 20;
+  int depth_limit = 512;
+  string output, input, errors;
+  vector<string> program_arguments;
+  size_t input_position = 0;
+  uint64_t run(const string &name, const vector<uint64_t> &args = {});
+  string materialize(const string &initializer, Data &dest);
+  uint64_t address(const string &sym) const;
+  string read(uint64_t p, size_t n);
+  void write(uint64_t p, string_view bytes);
 };
-Json vmImage(const Module& m, string entry = "main");
-Module loadImage(const Json& j, string& entry);
+Json vm_image(const Module &m, string entry = "main");
+Module load_image(const Json &j, string &entry);
 } // namespace cf::ir

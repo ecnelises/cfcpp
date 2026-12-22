@@ -6,178 +6,173 @@
 namespace cf::ir {
 enum Type { Void, Bool, I8, U8, I16, U16, I32, U32, I64, U64, Ptr, F32, F64 };
 string_view name(Type t);
-Type parseType(string_view s);
-constexpr bool floating(Type t) {
-    return t == F32 || t == F64;
-}
+Type parse_type(string_view s);
+constexpr bool floating(Type t) { return t == F32 || t == F64; }
 constexpr bool sign(Type t) {
-    return t == I8 || t == I16 || t == I32 || t == I64;
+  return t == I8 || t == I16 || t == I32 || t == I64;
 }
 constexpr int size(Type t) {
-    switch (t) {
-    case Void:
-        return 0;
-    case Bool:
-    case I8:
-    case U8:
-        return 1;
-    case I16:
-    case U16:
-        return 2;
-    case I32:
-    case U32:
-    case F32:
-        return 4;
-    default:
-        return 8;
-    }
+  switch (t) {
+  case Void:
+    return 0;
+  case Bool:
+  case I8:
+  case U8:
+    return 1;
+  case I16:
+  case U16:
+    return 2;
+  case I32:
+  case U32:
+  case F32:
+    return 4;
+  default:
+    return 8;
+  }
 }
 uint64_t normalize(uint64_t value, Type type);
 enum Op {
-    Nop,
-    Label,
-    Arg,
-    Const,
-    Alloc,
-    Addr,
-    Load,
-    Store,
-    Copy,
-    Fill,
-    Cast,
-    Neg,
-    Not,
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    BitAnd,
-    BitOr,
-    BitXor,
-    Shl,
-    Shr,
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Call,
-    Indirect,
-    BitCast,
-    AtomicLoad,
-    AtomicStore,
-    AtomicExchange,
-    AtomicCompare,
-    AtomicFence,
-    End,
-    Freeze,
-    Bounds,
-    Distance,
-    Guard,
-    Jump,
-    Branch,
-    Ret,
-    Trap
+  Nop,
+  Label,
+  Arg,
+  Const,
+  Alloc,
+  Addr,
+  Load,
+  Store,
+  Copy,
+  Fill,
+  Cast,
+  Neg,
+  Not,
+  Add,
+  Sub,
+  Mul,
+  Div,
+  Mod,
+  BitAnd,
+  BitOr,
+  BitXor,
+  Shl,
+  Shr,
+  Eq,
+  Ne,
+  Lt,
+  Le,
+  Gt,
+  Ge,
+  Call,
+  Indirect,
+  BitCast,
+  AtomicLoad,
+  AtomicStore,
+  AtomicExchange,
+  AtomicCompare,
+  AtomicFence,
+  End,
+  Freeze,
+  Bounds,
+  Distance,
+  Guard,
+  Jump,
+  Branch,
+  Ret,
+  Trap
 };
 string_view name(Op op);
-Op parseOp(string_view s);
-inline bool terminal(Op op) {
-    return op >= Jump;
-}
-inline bool atomic(Op op) {
-    return op >= AtomicLoad && op <= AtomicFence;
-}
-inline bool binary(Op op) {
-    return op >= Add && op <= Ge;
-}
-inline bool comparison(Op op) {
-    return op >= Eq && op <= Ge;
-}
+Op parse_op(string_view s);
+inline bool terminal(Op op) { return op >= Jump; }
+inline bool atomic(Op op) { return op >= AtomicLoad && op <= AtomicFence; }
+inline bool binary(Op op) { return op >= Add && op <= Ge; }
+inline bool comparison(Op op) { return op >= Eq && op <= Ge; }
 struct Inst {
-    Op op = Nop;
-    Type type = Void;
-    int dst = 0;
-    vector<int> args;
-    int64_t imm = 0;
-    int extra = 0;
-    string symbol;
-    Loc loc;
-    bool vol = false;
+  Op op = Nop;
+  Type type = Void;
+  int dst = 0;
+  vector<int> args;
+  int64_t imm = 0;
+  int extra = 0;
+  string symbol;
+  Loc loc;
+  bool vol = false;
 };
 struct Function {
-    string name;
-    Type result = Void;
-    vector<Type> params;
-    vector<Inst> code;
-    bool local = false;
-    bool weak = false;
-    bool variadic = false;
-    bool constant = false;
-    int startup = 0; // +1 for initialization, -1 for termination.
-    int maxId() const;
-    vector<Type> types() const;
-    std::unordered_map<int, int> labels() const;
+  string name;
+  Type result = Void;
+  vector<Type> params;
+  vector<Inst> code;
+  bool local = false;
+  bool weak = false;
+  bool variadic = false;
+  bool constant = false;
+  int startup = 0; // +1 for initialization, -1 for termination.
+  int max_id() const;
+  vector<Type> types() const;
+  std::unordered_map<int, int> labels() const;
 };
 struct Fixup {
-    int offset;
-    string symbol;
-    int64_t addend = 0;
-    // Optional half-open subobject range, relative to the symbol.
-    int64_t lo = 0, hi = -1;
+  int offset;
+  string symbol;
+  int64_t addend = 0;
+  // Optional half-open subobject range, relative to the symbol.
+  int64_t lo = 0, hi = -1;
 };
 struct Data {
-    string name;
-    string bytes;
-    int align = 1;
-    bool local = false;
-    bool readonly = false;
-    vector<Fixup> fixups;
-    bool weak = false;
+  string name;
+  string bytes;
+  int align = 1;
+  bool local = false;
+  bool readonly = false;
+  vector<Fixup> fixups;
+  bool weak = false;
 };
 struct Module {
-    Target target = Target::host();
-    Dialect dialect;
-    vector<Function> functions;
-    vector<Data> data;
-    Json json() const;
-    static Module parse(const Json&);
-    void verify() const;
+  Target target = Target::host();
+  Dialect dialect;
+  vector<Function> functions;
+  vector<Data> data;
+  Json json() const;
+  static Module parse(const Json &);
+  void verify() const;
 };
 struct Builder {
-    Function& fn;
-    int id = 0;
-    int labelId = 0;
-    Loc loc;
-    int emit(Op op, Type type = Void, vector<int> args = {}, int64_t imm = 0, int extra = 0,
-             string symbol = {});
-    int literal(uint64_t n, Type t = I32) { return emit(Const, t, {}, int64_t(n)); }
-    int alloc(int size, int align) { return emit(Alloc, Ptr, {}, size, align); }
-    int label() { return ++labelId; }
-    void mark(int target) { emit(Label, Void, {}, target); }
-    bool ended() const { return !fn.code.empty() && terminal(fn.code.back().op); }
-    void jump(int target) {
-        if (!ended()) emit(Jump, Void, {}, target);
-    }
-    void branch(int cond, int yes, int no) { emit(Branch, Void, {cond}, yes, no); }
+  Function &fn;
+  int id = 0;
+  int label_id = 0;
+  Loc loc;
+  int emit(Op op, Type type = Void, vector<int> args = {}, int64_t imm = 0,
+           int extra = 0, string symbol = {});
+  int literal(uint64_t n, Type t = I32) {
+    return emit(Const, t, {}, int64_t(n));
+  }
+  int alloc(int size, int align) { return emit(Alloc, Ptr, {}, size, align); }
+  int label() { return ++label_id; }
+  void mark(int target) { emit(Label, Void, {}, target); }
+  bool ended() const { return !fn.code.empty() && terminal(fn.code.back().op); }
+  void jump(int target) {
+    if (!ended())
+      emit(Jump, Void, {}, target);
+  }
+  void branch(int cond, int yes, int no) {
+    emit(Branch, Void, {cond}, yes, no);
+  }
 };
 struct Block {
-    int begin = 0, end = 0;
-    vector<int> pred, succ;
-    bool live = false;
-    int idom = -1;
+  int begin = 0, end = 0;
+  vector<int> pred, succ;
+  bool live = false;
+  int idom = -1;
 };
 struct Graph {
-    vector<Block> blocks;
-    vector<int> which;
-    explicit Graph(const Function& fn);
-    bool dominates(int a, int b) const;
+  vector<Block> blocks;
+  vector<int> which;
+  explicit Graph(const Function &fn);
+  bool dominates(int a, int b) const;
 };
-std::optional<uint64_t> evaluate(Op op, Type from, Type to, uint64_t a, uint64_t b = 0,
-                                 bool strict = false);
+std::optional<uint64_t> evaluate(Op op, Type from, Type to, uint64_t a,
+                                 uint64_t b = 0, bool strict = false);
 Module merge(vector<Module> units);
-void wrapMain(Module& m);
-void optimize(Module& m, int level);
-Json analyze(const Module& m);
+void wrap_main(Module &m);
+void optimize(Module &m, int level);
+Json analyze(const Module &m);
 } // namespace cf::ir

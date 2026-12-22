@@ -2,133 +2,136 @@
 #include <__cf/sequence>
 #include <__cf/tuple_meta>
 namespace std {
-template <class T> constexpr void swap(T& a, T& b) {
-    T tmp = static_cast<T&&>(a);
-    a = static_cast<T&&>(b);
-    b = static_cast<T&&>(tmp);
+template <class T> constexpr void swap(T &a, T &b) {
+  T tmp = static_cast<T &&>(a);
+  a = static_cast<T &&>(b);
+  b = static_cast<T &&>(tmp);
 }
-template <class T> constexpr T&& move(T& x) noexcept {
-    return static_cast<T&&>(x);
+template <class T> constexpr T &&move(T &x) noexcept {
+  return static_cast<T &&>(x);
 }
-template <class T> constexpr T&& forward(T& x) noexcept {
-    return static_cast<T&&>(x);
+template <class T> constexpr T &&forward(T &x) noexcept {
+  return static_cast<T &&>(x);
 }
-template <class T> constexpr const T& as_const(T& x) noexcept {
-    return x;
-}
-template <class T, class U> constexpr T exchange(T& a, U b) {
-    T old = static_cast<T&&>(a);
-    a = static_cast<U&&>(b);
-    return old;
+template <class T> constexpr const T &as_const(T &x) noexcept { return x; }
+template <class T, class U> constexpr T exchange(T &a, U b) {
+  T old = static_cast<T &&>(a);
+  a = static_cast<U &&>(b);
+  return old;
 }
 template <class A, class B> struct pair {
-    using first_type = A;
-    using second_type = B;
-    A first;
-    B second;
-    constexpr void swap(pair& rhs) {
-        std::swap(first, rhs.first);
-        std::swap(second, rhs.second);
-    }
-    constexpr bool operator==(const pair& rhs) const {
-        return first == rhs.first && second == rhs.second;
-    }
-    constexpr bool operator<(const pair& rhs) const {
-        return first < rhs.first || (!(rhs.first < first) && second < rhs.second);
-    }
+  using first_type = A;
+  using second_type = B;
+  A first;
+  B second;
+  constexpr void swap(pair &rhs) {
+    std::swap(first, rhs.first);
+    std::swap(second, rhs.second);
+  }
+  constexpr bool operator==(const pair &rhs) const {
+    return first == rhs.first && second == rhs.second;
+  }
+  constexpr bool operator<(const pair &rhs) const {
+    return first < rhs.first || (!(rhs.first < first) && second < rhs.second);
+  }
 };
-template <class A, class B> struct tuple_size<pair<A, B>> : integral_constant<size_t, 2> {};
+template <class A, class B>
+struct tuple_size<pair<A, B>> : integral_constant<size_t, 2> {};
 template <size_t I, class A, class B> struct tuple_element<I, pair<A, B>> {
-    static_assert(I < 2);
-    using type = conditional_t<I == 0, A, B>;
+  static_assert(I < 2);
+  using type = conditional_t<I == 0, A, B>;
 };
 template <size_t I, class A, class B>
-constexpr tuple_element_t<I, pair<A, B>>& get(pair<A, B>& obj) noexcept {
-    if constexpr (I == 0)
-        return obj.first;
-    else
-        return obj.second;
+constexpr tuple_element_t<I, pair<A, B>> &get(pair<A, B> &obj) noexcept {
+  if constexpr (I == 0)
+    return obj.first;
+  else
+    return obj.second;
 }
 template <size_t I, class A, class B>
-constexpr tuple_element_t<I, const pair<A, B>>& get(const pair<A, B>& obj) noexcept {
-    if constexpr (I == 0)
-        return obj.first;
-    else
-        return obj.second;
+constexpr tuple_element_t<I, const pair<A, B>> &
+get(const pair<A, B> &obj) noexcept {
+  if constexpr (I == 0)
+    return obj.first;
+  else
+    return obj.second;
 }
 template <size_t I, class A, class B>
-constexpr tuple_element_t<I, pair<A, B>>&& get(pair<A, B>&& obj) noexcept {
-    if constexpr (I == 0)
-        return static_cast<tuple_element_t<I, pair<A, B>>&&>(obj.first);
-    else
-        return static_cast<tuple_element_t<I, pair<A, B>>&&>(obj.second);
+constexpr tuple_element_t<I, pair<A, B>> &&get(pair<A, B> &&obj) noexcept {
+  if constexpr (I == 0)
+    return static_cast<tuple_element_t<I, pair<A, B>> &&>(obj.first);
+  else
+    return static_cast<tuple_element_t<I, pair<A, B>> &&>(obj.second);
 }
 template <size_t I, class A, class B>
-constexpr tuple_element_t<I, const pair<A, B>>&& get(const pair<A, B>&& obj) noexcept {
-    if constexpr (I == 0)
-        return static_cast<tuple_element_t<I, const pair<A, B>>&&>(obj.first);
-    else
-        return static_cast<tuple_element_t<I, const pair<A, B>>&&>(obj.second);
+constexpr tuple_element_t<I, const pair<A, B>> &&
+get(const pair<A, B> &&obj) noexcept {
+  if constexpr (I == 0)
+    return static_cast<tuple_element_t<I, const pair<A, B>> &&>(obj.first);
+  else
+    return static_cast<tuple_element_t<I, const pair<A, B>> &&>(obj.second);
 }
 template <class U, class A, class B>
-    requires(is_same_v<U, A> != is_same_v<U, B>)
-constexpr U& get(pair<A, B>& obj) noexcept {
-    if constexpr (is_same_v<U, A>)
-        return std::get<0>(obj);
-    else
-        return std::get<1>(obj);
+  requires(is_same_v<U, A> != is_same_v<U, B>)
+constexpr U &get(pair<A, B> &obj) noexcept {
+  if constexpr (is_same_v<U, A>)
+    return std::get<0>(obj);
+  else
+    return std::get<1>(obj);
 }
 template <class U, class A, class B>
-    requires(is_same_v<U, A> != is_same_v<U, B>)
-constexpr const U& get(const pair<A, B>& obj) noexcept {
-    if constexpr (is_same_v<U, A>)
-        return std::get<0>(obj);
-    else
-        return std::get<1>(obj);
+  requires(is_same_v<U, A> != is_same_v<U, B>)
+constexpr const U &get(const pair<A, B> &obj) noexcept {
+  if constexpr (is_same_v<U, A>)
+    return std::get<0>(obj);
+  else
+    return std::get<1>(obj);
 }
 template <class U, class A, class B>
-    requires(is_same_v<U, A> != is_same_v<U, B>)
-constexpr U&& get(pair<A, B>&& obj) noexcept {
-    if constexpr (is_same_v<U, A>)
-        return std::get<0>(static_cast<pair<A, B>&&>(obj));
-    else
-        return std::get<1>(static_cast<pair<A, B>&&>(obj));
+  requires(is_same_v<U, A> != is_same_v<U, B>)
+constexpr U &&get(pair<A, B> &&obj) noexcept {
+  if constexpr (is_same_v<U, A>)
+    return std::get<0>(static_cast<pair<A, B> &&>(obj));
+  else
+    return std::get<1>(static_cast<pair<A, B> &&>(obj));
 }
 template <class U, class A, class B>
-    requires(is_same_v<U, A> != is_same_v<U, B>)
-constexpr const U&& get(const pair<A, B>&& obj) noexcept {
-    if constexpr (is_same_v<U, A>)
-        return std::get<0>(static_cast<const pair<A, B>&&>(obj));
-    else
-        return std::get<1>(static_cast<const pair<A, B>&&>(obj));
+  requires(is_same_v<U, A> != is_same_v<U, B>)
+constexpr const U &&get(const pair<A, B> &&obj) noexcept {
+  if constexpr (is_same_v<U, A>)
+    return std::get<0>(static_cast<const pair<A, B> &&>(obj));
+  else
+    return std::get<1>(static_cast<const pair<A, B> &&>(obj));
 }
 
 template <class A, class B> constexpr pair<A, B> make_pair(A a, B b) {
-    return pair<A, B>{a, b};
+  return pair<A, B>{a, b};
 }
 template <class A, class B> constexpr bool cmp_equal(A a, B b) {
-    if ((a < 0) != (b < 0)) return false;
-    return static_cast<unsigned long long>(a) == static_cast<unsigned long long>(b);
+  if ((a < 0) != (b < 0))
+    return false;
+  return static_cast<unsigned long long>(a) ==
+         static_cast<unsigned long long>(b);
 }
 template <class A, class B> constexpr bool cmp_less(A a, B b) {
-    if ((a < 0) != (b < 0)) return a < 0;
-    return static_cast<unsigned long long>(a) < static_cast<unsigned long long>(b);
+  if ((a < 0) != (b < 0))
+    return a < 0;
+  return static_cast<unsigned long long>(a) <
+         static_cast<unsigned long long>(b);
 }
 template <class A, class B> constexpr bool cmp_not_equal(A a, B b) {
-    return !cmp_equal(a, b);
+  return !cmp_equal(a, b);
 }
 template <class A, class B> constexpr bool cmp_greater(A a, B b) {
-    return cmp_less(b, a);
+  return cmp_less(b, a);
 }
 template <class A, class B> constexpr bool cmp_less_equal(A a, B b) {
-    return !cmp_less(b, a);
+  return !cmp_less(b, a);
 }
 template <class A, class B> constexpr bool cmp_greater_equal(A a, B b) {
-    return !cmp_less(a, b);
+  return !cmp_less(a, b);
 }
 #if __cplusplus >= 202302L
-[[noreturn]] inline void unreachable() noexcept {
-    __builtin_unreachable();
-}
+[[noreturn]] inline void unreachable() noexcept { __builtin_unreachable(); }
 #endif
 } // namespace std

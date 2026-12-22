@@ -1,57 +1,61 @@
 #include "front/parser.hpp"
 
 namespace cf::front {
-Expr Parser::throwExpression(Loc loc) {
-    ctx.exceptions = true;
-    auto result = ctx.make(N::Throw, loc, ty[K::Void]);
-    if (!is(";") && !is(":") && !is(",") && !is(")") && !is("]") && !is("}")) {
-        auto operand = decay(expression(2));
-        auto type = operand->type->plain;
-        if (type->incomplete() || (type->object() && type->record->abstract) ||
-            (type->ptr() && type->elem->k != K::Void && type->elem->k != K::Fn &&
-             type->elem->incomplete()))
-            diagnostic(loc, "invalid exception object type '" + type->name + "'", "E.throw.type");
-        type->needsInfo = true;
-        result->children.push_back(operand);
-    }
-    return result;
+Expr Parser::throw_expression(Loc loc) {
+  ctx.exceptions = true;
+  auto result = ctx.make(N::Throw, loc, ty[K::Void]);
+  if (!is(";") && !is(":") && !is(",") && !is(")") && !is("]") && !is("}")) {
+    auto operand = decay(expression(2));
+    auto type = operand->type->plain;
+    if (type->incomplete() || (type->object() && type->record->abstract) ||
+        (type->ptr() && type->elem->k != K::Void && type->elem->k != K::Fn &&
+         type->elem->incomplete()))
+      diagnostic(loc, "invalid exception object type '" + type->name + "'",
+                 "E.throw.type");
+    type->needs_info = true;
+    result->children.push_back(operand);
+  }
+  return result;
 }
-Expr Parser::tryBlock() {
-    ctx.exceptions = true;
-    auto loc = need("try").loc;
-    auto attempt = ctx.make(N::Try, loc, nullptr, {compound()});
-    do {
-        auto at = need("catch").loc;
-        need("(");
-        push();
-        auto handler = ctx.make(N::Handler, at);
-        bool any = take("...");
-        if (!any) {
-            Spec spec;
-            auto base = specifiers(spec);
-            auto decl = declarator(base, true);
-            auto t = decl.type;
-            if (t->array() || t->k == K::Fn) t = ty.decay(t);
-            auto type = t->ref() ? t->elem : t;
-            if (t->k == K::RRef || type->incomplete() ||
-                (type->object() && !t->ref() && type->record->abstract) ||
-                (type->ptr() && type->elem->k != K::Void && type->elem->k != K::Fn &&
-                 type->elem->incomplete()))
-                diagnostic(at, "invalid exception handler type '" + t->name + "'", "E.catch.type");
-            auto v = ctx.variable(decl.name, t, at, Storage::Local);
-            if (!decl.name.empty()) declare(v);
-            handler->var = v;
-            Quoted q;
-            q.bytes = type->plain->name;
-            handler->children.push_back(ctx.stringNode({Kind::String, "", at}, q));
-        }
-        need(")");
-        handler->children.insert(handler->children.begin(), compound(false));
-        attempt->children.push_back(handler);
-        leave();
-        if (any && is("catch"))
-            diagnostic(at, "a catch-all must be the last handler", "E.catch.order");
-    } while (is("catch"));
-    return attempt;
+Expr Parser::try_block() {
+  ctx.exceptions = true;
+  auto loc = need("try").loc;
+  auto attempt = ctx.make(N::Try, loc, nullptr, {compound()});
+  do {
+    auto at = need("catch").loc;
+    need("(");
+    push();
+    auto handler = ctx.make(N::Handler, at);
+    bool any = take("...");
+    if (!any) {
+      Spec spec;
+      auto base = specifiers(spec);
+      auto decl = declarator(base, true);
+      auto t = decl.type;
+      if (t->array() || t->k == K::Fn)
+        t = ty.decay(t);
+      auto type = t->ref() ? t->elem : t;
+      if (t->k == K::RRef || type->incomplete() ||
+          (type->object() && !t->ref() && type->record->abstract) ||
+          (type->ptr() && type->elem->k != K::Void && type->elem->k != K::Fn &&
+           type->elem->incomplete()))
+        diagnostic(at, "invalid exception handler type '" + t->name + "'",
+                   "E.catch.type");
+      auto v = ctx.variable(decl.name, t, at, Storage::Local);
+      if (!decl.name.empty())
+        declare(v);
+      handler->var = v;
+      Quoted q;
+      q.bytes = type->plain->name;
+      handler->children.push_back(ctx.string_node({Kind::String, "", at}, q));
+    }
+    need(")");
+    handler->children.insert(handler->children.begin(), compound(false));
+    attempt->children.push_back(handler);
+    leave();
+    if (any && is("catch"))
+      diagnostic(at, "a catch-all must be the last handler", "E.catch.order");
+  } while (is("catch"));
+  return attempt;
 }
 } // namespace cf::front

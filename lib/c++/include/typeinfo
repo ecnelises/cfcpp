@@ -3,49 +3,50 @@
 #include <exception>
 namespace std {
 class type_info {
-    const char* __name;
+  const char *__name;
 
-  public:
-    virtual ~type_info() = default;
-    type_info(const type_info&) = delete;
-    type_info& operator=(const type_info&) = delete;
-    const char* name() const noexcept { return __name; }
+public:
+  virtual ~type_info() = default;
+  type_info(const type_info &) = delete;
+  type_info &operator=(const type_info &) = delete;
+  const char *name() const noexcept { return __name; }
 #if __cplusplus >= 202302L
-    constexpr
+  constexpr
 #endif
-        bool
-        operator==(const type_info& other) const noexcept {
-        size_t i = 0;
-        while (__name[i] && __name[i] == other.__name[i])
-            ++i;
-        return __name[i] == other.__name[i];
-    }
+      bool
+      operator==(const type_info &other) const noexcept {
+    size_t i = 0;
+    while (__name[i] && __name[i] == other.__name[i])
+      ++i;
+    return __name[i] == other.__name[i];
+  }
 #if __cplusplus >= 202302L
-    constexpr
+  constexpr
 #endif
-        bool
-        operator!=(const type_info& other) const noexcept {
-        return !(*this == other);
-    }
-    bool before(const type_info& other) const noexcept {
-        size_t i = 0;
-        while (__name[i] && __name[i] == other.__name[i])
-            ++i;
-        return static_cast<unsigned char>(__name[i]) < static_cast<unsigned char>(other.__name[i]);
-    }
-    size_t hash_code() const noexcept {
-        size_t h = 0;
-        for (size_t i = 0; __name[i]; ++i)
-            h = 31 * h + static_cast<unsigned char>(__name[i]);
-        return h;
-    }
+      bool
+      operator!=(const type_info &other) const noexcept {
+    return !(*this == other);
+  }
+  bool before(const type_info &other) const noexcept {
+    size_t i = 0;
+    while (__name[i] && __name[i] == other.__name[i])
+      ++i;
+    return static_cast<unsigned char>(__name[i]) <
+           static_cast<unsigned char>(other.__name[i]);
+  }
+  size_t hash_code() const noexcept {
+    size_t h = 0;
+    for (size_t i = 0; __name[i]; ++i)
+      h = 31 * h + static_cast<unsigned char>(__name[i]);
+    return h;
+  }
 };
 class bad_cast : public exception {
-  public:
-    const char* what() const noexcept override { return "std::bad_cast"; }
+public:
+  const char *what() const noexcept override { return "std::bad_cast"; }
 };
 class bad_typeid : public exception {
-  public:
-    const char* what() const noexcept override { return "std::bad_typeid"; }
+public:
+  const char *what() const noexcept override { return "std::bad_typeid"; }
 };
 } // namespace std

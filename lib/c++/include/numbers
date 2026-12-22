@@ -2,11 +2,11 @@
 #include <type_traits>
 namespace std {
 namespace numbers {
-#define __CF_NUMBER(name, real)                                                                    \
-    template <class T>                                                                             \
-        requires is_floating_point_v<T>                                                            \
-    inline constexpr T name##_v = static_cast<T>(real);                                            \
-    inline constexpr double name = name##_v<double>;
+#define __CF_NUMBER(name, real)                                                \
+  template <class T>                                                           \
+    requires is_floating_point_v<T>                                            \
+  inline constexpr T name##_v = static_cast<T>(real);                          \
+  inline constexpr double name = name##_v<double>;
 
 __CF_NUMBER(e, 2.718281828459045235360287471352662498L)
 __CF_NUMBER(log2e, 1.442695040888963407359924681001892137L)

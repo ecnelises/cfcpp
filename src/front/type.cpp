@@ -4,232 +4,266 @@
 
 namespace cf::front {
 bool Type::incomplete() const {
-    if (k == K::Record) return !record->complete;
-    if (array()) return count == 0 || elem->incomplete();
-    return k == K::Void || k == K::Auto || k == K::Deduced || k == K::Fn;
+  if (k == K::Record)
+    return !record->complete;
+  if (array())
+    return count == 0 || elem->incomplete();
+  return k == K::Void || k == K::Auto || k == K::Deduced || k == K::Fn;
 }
 int Type::size() const {
-    if (object()) return record->size;
-    if (ref()) return elem->size();
-    return bytes;
+  if (object())
+    return record->size;
+  if (ref())
+    return elem->size();
+  return bytes;
 }
 int Type::align() const {
-    if (object()) return record->align;
-    if (ref()) return elem->align();
-    return alignment;
+  if (object())
+    return record->align;
+  if (ref())
+    return elem->align();
+  return alignment;
 }
 int Type::rank() const {
-    if (k == K::Enum) return elem->rank();
-    if (k == K::Bool) return 1;
-    if (k == K::Long || k == K::ULong) return 5;
-    if (k == K::LLong || k == K::ULLong) return 6;
-    if (real()) return int(k) - int(K::Float) + 7;
-    if (integral()) return size() == 1 ? 2 : size() == 2 ? 3 : 4;
-    return 0;
+  if (k == K::Enum)
+    return elem->rank();
+  if (k == K::Bool)
+    return 1;
+  if (k == K::Long || k == K::ULong)
+    return 5;
+  if (k == K::LLong || k == K::ULLong)
+    return 6;
+  if (real())
+    return int(k) - int(K::Float) + 7;
+  if (integral())
+    return size() == 1 ? 2 : size() == 2 ? 3 : 4;
+  return 0;
 }
-ir::Type Type::irType() const {
-    using enum K;
-    switch (k) {
-    case Void:
-    case Auto:
-        return ir::Void;
-    case Bool:
-        return ir::Bool;
-    case Char:
-        return elem->irType();
-    case SChar:
-        return ir::I8;
-    case Char8:
-    case UChar:
-        return ir::U8;
-    case Short:
-        return ir::I16;
-    case Char16:
-    case UShort:
-        return ir::U16;
-    case Int:
-        return ir::I32;
-    case UInt:
-    case Char32:
-        return ir::U32;
-    case WChar:
-        return bytes == 2 ? ir::U16 : ir::I32;
-    case Long:
-        return bytes == 4 ? ir::I32 : ir::I64;
-    case ULong:
-        return bytes == 4 ? ir::U32 : ir::U64;
-    case LLong:
-        return ir::I64;
-    case ULLong:
-        return ir::U64;
-    case Float:
-        return ir::F32;
-    case Double:
-    case LongDouble:
-        return ir::F64;
-    case Enum:
-        return elem->irType();
-    default:
-        return ir::Ptr;
-    }
+ir::Type Type::ir_type() const {
+  using enum K;
+  switch (k) {
+  case Void:
+  case Auto:
+    return ir::Void;
+  case Bool:
+    return ir::Bool;
+  case Char:
+    return elem->ir_type();
+  case SChar:
+    return ir::I8;
+  case Char8:
+  case UChar:
+    return ir::U8;
+  case Short:
+    return ir::I16;
+  case Char16:
+  case UShort:
+    return ir::U16;
+  case Int:
+    return ir::I32;
+  case UInt:
+  case Char32:
+    return ir::U32;
+  case WChar:
+    return bytes == 2 ? ir::U16 : ir::I32;
+  case Long:
+    return bytes == 4 ? ir::I32 : ir::I64;
+  case ULong:
+    return bytes == 4 ? ir::U32 : ir::U64;
+  case LLong:
+    return ir::I64;
+  case ULLong:
+    return ir::U64;
+  case Float:
+    return ir::F32;
+  case Double:
+  case LongDouble:
+    return ir::F64;
+  case Enum:
+    return elem->ir_type();
+  default:
+    return ir::Ptr;
+  }
 }
 Ty TypeSystem::add(Type type) {
-    auto& t = pool.emplace_back(std::move(type));
-    if (!t.plain) t.plain = &t;
-    return &t;
+  auto &t = pool.emplace_back(std::move(type));
+  if (!t.plain)
+    t.plain = &t;
+  return &t;
 }
 TypeSystem::TypeSystem(Target t) : target(t) {
-    auto make = [&](K k, string name, int n) {
-        auto type = add({k, name, n, std::max(n, 1)});
-        builtins[name] = basic[int(k)] = type;
-        return type;
-    };
-    using enum K;
-    make(Void, "void", 0);
-    make(Bool, "bool", 1);
-    make(SChar, "signed char", 1);
-    make(UChar, "unsigned char", 1);
-    make(Char, "char", 1)->elem =
-        (*this)[t.os == Target::Linux && t.arch != Target::X64 ? UChar : SChar];
-    make(Char8, "char8_t", 1);
-    make(Char16, "char16_t", 2);
-    make(Char32, "char32_t", 4);
-    make(WChar, "wchar_t", t.os == Target::Windows ? 2 : 4);
-    make(Short, "short", 2);
-    make(UShort, "unsigned short", 2);
-    make(Int, "int", 4);
-    make(UInt, "unsigned int", 4);
-    make(Long, "long", t.longSize());
-    make(ULong, "unsigned long", t.longSize());
-    make(LLong, "long long", 8);
-    make(ULLong, "unsigned long long", 8);
-    make(Float, "float", 4);
-    make(Double, "double", 8);
-    make(LongDouble, "long double", t.os == Target::Darwin ? 8 : 16);
-    make(Null, "decltype(nullptr)", 8);
-    make(Auto, "auto", 0);
-    decltypeAuto = add({K::Auto, "decltype(auto)"});
+  auto make = [&](K k, string name, int n) {
+    auto type = add({k, name, n, std::max(n, 1)});
+    builtins[name] = basic[int(k)] = type;
+    return type;
+  };
+  using enum K;
+  make(Void, "void", 0);
+  make(Bool, "bool", 1);
+  make(SChar, "signed char", 1);
+  make(UChar, "unsigned char", 1);
+  make(Char, "char", 1)->elem =
+      (*this)[t.os == Target::Linux && t.arch != Target::X64 ? UChar : SChar];
+  make(Char8, "char8_t", 1);
+  make(Char16, "char16_t", 2);
+  make(Char32, "char32_t", 4);
+  make(WChar, "wchar_t", t.os == Target::Windows ? 2 : 4);
+  make(Short, "short", 2);
+  make(UShort, "unsigned short", 2);
+  make(Int, "int", 4);
+  make(UInt, "unsigned int", 4);
+  make(Long, "long", t.long_size());
+  make(ULong, "unsigned long", t.long_size());
+  make(LLong, "long long", 8);
+  make(ULLong, "unsigned long long", 8);
+  make(Float, "float", 4);
+  make(Double, "double", 8);
+  make(LongDouble, "long double", t.os == Target::Darwin ? 8 : 16);
+  make(Null, "decltype(nullptr)", 8);
+  make(Auto, "auto", 0);
+  decltype_auto = add({K::Auto, "decltype(auto)"});
 }
 Ty TypeSystem::intern(Type t) {
-    string key = to_string(int(t.k)) + ":" + to_string(uintptr_t(t.elem)) + ":" +
-                 to_string(t.count) + ":" + to_string(t.variadic) + ":" +
-                 to_string(uintptr_t(t.plain)) + ":" + to_string(t.isConst) +
-                 to_string(t.isVolatile);
-    for (auto p : t.params)
-        key += ":" + to_string(uintptr_t(p));
-    auto& slot = structural[key];
-    if (!slot) slot = add(std::move(t));
-    return slot;
+  string key = to_string(int(t.k)) + ":" + to_string(uintptr_t(t.elem)) + ":" +
+               to_string(t.count) + ":" + to_string(t.variadic) + ":" +
+               to_string(uintptr_t(t.plain)) + ":" + to_string(t.is_const) +
+               to_string(t.is_volatile);
+  for (auto p : t.params)
+    key += ":" + to_string(uintptr_t(p));
+  auto &slot = structural[key];
+  if (!slot)
+    slot = add(std::move(t));
+  return slot;
 }
 Ty TypeSystem::qualify(Ty type, bool c, bool v) {
-    if (type->ref() || type->k == K::Fn) return type;
-    c |= type->isConst;
-    v |= type->isVolatile;
-    if (c == type->isConst && v == type->isVolatile) return type;
-    Type t = *type->plain;
-    t.isConst = c;
-    t.isVolatile = v;
-    if (t.array()) t.elem = qualify(t.elem, c, v);
-    t.name += (c ? " const" : string()) + (v ? " volatile" : string());
-    return intern(std::move(t));
+  if (type->ref() || type->k == K::Fn)
+    return type;
+  c |= type->is_const;
+  v |= type->is_volatile;
+  if (c == type->is_const && v == type->is_volatile)
+    return type;
+  Type t = *type->plain;
+  t.is_const = c;
+  t.is_volatile = v;
+  if (t.array())
+    t.elem = qualify(t.elem, c, v);
+  t.name += (c ? " const" : string()) + (v ? " volatile" : string());
+  return intern(std::move(t));
 }
 Ty TypeSystem::ptr(Ty t) {
-    Type result{K::Ptr, t->name + "*", 8, 8};
-    result.elem = t;
-    return intern(std::move(result));
+  Type result{K::Ptr, t->name + "*", 8, 8};
+  result.elem = t;
+  return intern(std::move(result));
 }
 Ty TypeSystem::ref(Ty t, bool rv) {
-    if (t->ref()) {
-        rv &= t->k == K::RRef;
-        t = t->elem;
-    }
-    Type result{rv ? K::RRef : K::Ref, t->name + (rv ? "&&" : "&"), 8, 8};
-    result.elem = t;
-    return intern(std::move(result));
+  if (t->ref()) {
+    rv &= t->k == K::RRef;
+    t = t->elem;
+  }
+  Type result{rv ? K::RRef : K::Ref, t->name + (rv ? "&&" : "&"), 8, 8};
+  result.elem = t;
+  return intern(std::move(result));
 }
 Ty TypeSystem::array(Ty t, int n, Loc loc) {
-    // Qualifying the element or qualifying the whole array gives the
-    // same array type. Preserve that identity through aliases and deduction.
-    if (t->isConst || t->isVolatile)
-        return qualify(array(t->plain,n,loc),t->isConst,t->isVolatile);
-    if (t->ref() || t->incomplete())
-        fail(loc, "invalid array element type '" + t->name + "'", "E.type.array");
-    if (n < 0 || int64_t(n) * t->size() > INT_MAX / 2)
-        fail(loc, "invalid array bound", "E.type.array");
-    Type result{K::Array, t->name + "[" + (n ? to_string(n) : "") + "]", n * t->size(), t->align()};
-    result.elem = t;
-    result.count = n;
-    return intern(std::move(result));
+  // Qualifying the element or qualifying the whole array gives the
+  // same array type. Preserve that identity through aliases and deduction.
+  if (t->is_const || t->is_volatile)
+    return qualify(array(t->plain, n, loc), t->is_const, t->is_volatile);
+  if (t->ref() || t->incomplete())
+    fail(loc, "invalid array element type '" + t->name + "'", "E.type.array");
+  if (n < 0 || int64_t(n) * t->size() > INT_MAX / 2)
+    fail(loc, "invalid array bound", "E.type.array");
+  Type result{K::Array, t->name + "[" + (n ? to_string(n) : "") + "]",
+              n * t->size(), t->align()};
+  result.elem = t;
+  result.count = n;
+  return intern(std::move(result));
 }
-Ty TypeSystem::function(Ty ret, const Types& params, bool var) {
-    string name = ret->name + " (";
-    for (size_t i = 0; i < params.size(); ++i) {
-        if (i) name += ", ";
-        name += params[i]->name;
-    }
-    if (var) name += params.empty() ? "..." : ", ...";
-    Type result{K::Fn, name + ")"};
-    result.elem = ret;
-    result.params = params;
-    result.variadic = var;
-    return intern(std::move(result));
+Ty TypeSystem::function(Ty ret, const Types &params, bool var) {
+  string name = ret->name + " (";
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (i)
+      name += ", ";
+    name += params[i]->name;
+  }
+  if (var)
+    name += params.empty() ? "..." : ", ...";
+  Type result{K::Fn, name + ")"};
+  result.elem = ret;
+  result.params = params;
+  result.variadic = var;
+  return intern(std::move(result));
 }
 Ty TypeSystem::decay(Ty t) {
-    if (t->ref()) t = t->elem;
-    if (t->array()) return ptr(t->elem);
-    if (t->k == K::Fn) return ptr(t);
-    return t->plain;
+  if (t->ref())
+    t = t->elem;
+  if (t->array())
+    return ptr(t->elem);
+  if (t->k == K::Fn)
+    return ptr(t);
+  return t->plain;
 }
 Ty TypeSystem::promote(Ty t) {
-    t = t->plain;
-    if (t->k == K::Enum && !t->scoped) t = t->elem;
-    if (t->integral() && t->rank() < 4) return (*this)[K::Int];
-    if (t->k == K::Char32) return (*this)[K::UInt];
-    if (t->k == K::WChar) return (*this)[K::Int];
-    return t;
+  t = t->plain;
+  if (t->k == K::Enum && !t->scoped)
+    t = t->elem;
+  if (t->integral() && t->rank() < 4)
+    return (*this)[K::Int];
+  if (t->k == K::Char32)
+    return (*this)[K::UInt];
+  if (t->k == K::WChar)
+    return (*this)[K::Int];
+  return t;
 }
-Ty TypeSystem::unsignedOf(Ty t) {
-    switch (t->k) {
-    case K::Char:
-    case K::SChar:
-        return (*this)[K::UChar];
-    case K::Short:
-        return (*this)[K::UShort];
-    case K::Int:
-        return (*this)[K::UInt];
-    case K::Long:
-        return (*this)[K::ULong];
-    case K::LLong:
-        return (*this)[K::ULLong];
-    default:
-        return t;
-    }
+Ty TypeSystem::unsigned_of(Ty t) {
+  switch (t->k) {
+  case K::Char:
+  case K::SChar:
+    return (*this)[K::UChar];
+  case K::Short:
+    return (*this)[K::UShort];
+  case K::Int:
+    return (*this)[K::UInt];
+  case K::Long:
+    return (*this)[K::ULong];
+  case K::LLong:
+    return (*this)[K::ULLong];
+  default:
+    return t;
+  }
 }
 Ty TypeSystem::common(Ty a, Ty b) {
-    a = promote(a);
-    b = promote(b);
-    if (a->rank() < b->rank()) std::swap(a, b);
-    if (a == b || a->real()) return a;
-    if (!ir::sign(a->irType()) || ir::sign(b->irType()) || a->size() > b->size()) return a;
-    return unsignedOf(a);
+  a = promote(a);
+  b = promote(b);
+  if (a->rank() < b->rank())
+    std::swap(a, b);
+  if (a == b || a->real())
+    return a;
+  if (!ir::sign(a->ir_type()) || ir::sign(b->ir_type()) ||
+      a->size() > b->size())
+    return a;
+  return unsigned_of(a);
 }
-Ty TypeSystem::integer(const Integer& n, const Loc& loc) {
-    using enum K;
-    constexpr K options[] = {Int, UInt, Long, ULong, LLong, ULLong};
-    if (n.length == 3) {
-        Ty t = n.unsign ? sizeType() : diffType();
-        if (!n.unsign && n.value > INT64_MAX) {
-            if (n.base == 10) fail(loc, "value exceeds signed size type");
-            return sizeType();
-        }
-        return t;
+Ty TypeSystem::integer(const Integer &n, const Loc &loc) {
+  using enum K;
+  constexpr K options[] = {Int, UInt, Long, ULong, LLong, ULLong};
+  if (n.length == 3) {
+    Ty t = n.unsign ? size_type() : diff_type();
+    if (!n.unsign && n.value > INT64_MAX) {
+      if (n.base == 10)
+        fail(loc, "value exceeds signed size type");
+      return size_type();
     }
-    for (int i = 2 * n.length; i < 6; ++i) {
-        if (n.unsign ? !(i & 1) : n.base == 10 && (i & 1)) continue;
-        auto t = (*this)[options[i]];
-        auto bits = t->size() * 8 - ir::sign(t->irType());
-        if (bits == 64 || n.value < (uint64_t(1) << bits)) return t;
-    }
-    fail(loc, "integer constant is outside the range of its type");
+    return t;
+  }
+  for (int i = 2 * n.length; i < 6; ++i) {
+    if (n.unsign ? !(i & 1) : n.base == 10 && (i & 1))
+      continue;
+    auto t = (*this)[options[i]];
+    auto bits = t->size() * 8 - ir::sign(t->ir_type());
+    if (bits == 64 || n.value < (uint64_t(1) << bits))
+      return t;
+  }
+  fail(loc, "integer constant is outside the range of its type");
 }
 } // namespace cf::front

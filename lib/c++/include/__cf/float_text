@@ -7,133 +7,149 @@ namespace __fp {
 // One bounded sink for to_chars and format. count includes bytes which do
 // not fit, so the caller can distinguish exact fit from a short range.
 struct sink {
-    char* data;
-    size_t capacity;
-    size_t count;
-    void put(char c) {
-        if (count < capacity) data[count] = c;
-        ++count;
+  char *data;
+  size_t capacity;
+  size_t count;
+  void put(char c) {
+    if (count < capacity)
+      data[count] = c;
+    ++count;
+  }
+  void zeros(size_t n) {
+    while (n && count < capacity) {
+      data[count++] = '0';
+      --n;
     }
-    void zeros(size_t n) {
-        while (n && count < capacity) {
-            data[count++] = '0';
-            --n;
-        }
-        count += n;
-    }
-    void exponent(char marker, int n, int width) {
-        put(marker);
-        put(n < 0 ? '-' : '+');
-        if (n < 0) n = -n;
-        char buffer[12];
-        int length = 0;
-        do {
-            buffer[length++] = static_cast<char>('0' + n % 10);
-            n /= 10;
-        } while (n);
-        if (length < width) zeros(width - length);
-        while (length)
-            put(buffer[--length]);
-    }
+    count += n;
+  }
+  void exponent(char marker, int n, int width) {
+    put(marker);
+    put(n < 0 ? '-' : '+');
+    if (n < 0)
+      n = -n;
+    char buffer[12];
+    int length = 0;
+    do {
+      buffer[length++] = static_cast<char>('0' + n % 10);
+      n /= 10;
+    } while (n);
+    if (length < width)
+      zeros(width - length);
+    while (length)
+      put(buffer[--length]);
+  }
 };
 
-inline void hex(sink& out, const binary& b, int precision, bool upper, bool alternate) {
-    const char* digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    word mantissa = b.significand;
-    int exponent = mantissa ? b.exponent + b.fraction : 0;
-    if (mantissa && precision < 0) {
-        while (mantissa < (1ull << b.fraction)) {
-            mantissa <<= 1;
-            --exponent;
-        }
+inline void hex(sink &out, const binary &b, int precision, bool upper,
+                bool alternate) {
+  const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+  word mantissa = b.significand;
+  int exponent = mantissa ? b.exponent + b.fraction : 0;
+  if (mantissa && precision < 0) {
+    while (mantissa < (1ull << b.fraction)) {
+      mantissa <<= 1;
+      --exponent;
     }
-    int places = (b.fraction + 3) / 4;
-    mantissa <<= 4 * places - b.fraction;
-    if (precision < 0) {
-        while (places && (mantissa & 15) == 0) {
-            --places;
-            mantissa >>= 4;
-        }
-        precision = places;
-    } else if (precision < places) {
-        int discard = 4 * (places - precision);
-        word half = 1ull << (discard - 1);
-        word residue = mantissa & (2 * half - 1);
-        mantissa >>= discard;
-        if (residue > half || (residue == half && (mantissa & 1))) ++mantissa;
-        places = precision;
+  }
+  int places = (b.fraction + 3) / 4;
+  mantissa <<= 4 * places - b.fraction;
+  if (precision < 0) {
+    while (places && (mantissa & 15) == 0) {
+      --places;
+      mantissa >>= 4;
     }
-    out.put(digits[mantissa >> (places * 4)]);
-    if (precision || alternate) out.put('.');
-    for (int i = places; i > 0; --i)
-        out.put(digits[(mantissa >> (4 * (i - 1))) & 15]);
-    out.zeros(precision - places);
-    out.exponent(upper ? 'P' : 'p', exponent, 1);
+    precision = places;
+  } else if (precision < places) {
+    int discard = 4 * (places - precision);
+    word half = 1ull << (discard - 1);
+    word residue = mantissa & (2 * half - 1);
+    mantissa >>= discard;
+    if (residue > half || (residue == half && (mantissa & 1)))
+      ++mantissa;
+    places = precision;
+  }
+  out.put(digits[mantissa >> (places * 4)]);
+  if (precision || alternate)
+    out.put('.');
+  for (int i = places; i > 0; --i)
+    out.put(digits[(mantissa >> (4 * (i - 1))) & 15]);
+  out.zeros(precision - places);
+  out.exponent(upper ? 'P' : 'p', exponent, 1);
 }
 
-inline bool use_exponent(const decimal& d) {
-    int exponent = d.point - 1;
-    int exponent_width = exponent <= -100 || exponent >= 100 ? 3 : 2;
-    int scientific = d.length + (d.length > 1 ? 1 : 0) + 2 + exponent_width;
-    int fixed = (d.point < 1 ? 1 : d.point) + (d.length > d.point ? d.length - d.point + 1 : 0);
-    return scientific < fixed;
+inline bool use_exponent(const decimal &d) {
+  int exponent = d.point - 1;
+  int exponent_width = exponent <= -100 || exponent >= 100 ? 3 : 2;
+  int scientific = d.length + (d.length > 1 ? 1 : 0) + 2 + exponent_width;
+  int fixed = (d.point < 1 ? 1 : d.point) +
+              (d.length > d.point ? d.length - d.point + 1 : 0);
+  return scientific < fixed;
 }
 
 // With no precision, select the shortest decimal that rounds back to the
 // source type. With a precision, round the exact value once (ties to even).
-inline void write(sink& out, const binary& b, char style, int precision, bool alternate) {
-    bool upper = style >= 'A' && style <= 'Z';
-    if (b.infinite || b.nan) {
-        const char* name = b.nan ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
-        for (int i = 0; i < 3; ++i)
-            out.put(name[i]);
-        return;
-    }
-    if (upper) style = static_cast<char>(style - 'A' + 'a');
-    if (style == 'a') {
-        hex(out, b, precision, upper, alternate);
-        return;
-    }
-    decimal d;
-    d.assign(b.significand, b.exponent);
-    bool scientific = style == 'e';
-    long long fraction = 0;
-    if (precision < 0) {
-        decimal exact = d;
-        d.shortest(b);
-        if (style == 'g')
-            scientific = d.point <= -4 || d.point > 6;
-        else if (!style)
-            scientific = use_exponent(d);
-        // In fixed notation trailing integer zeroes cost as much as
-        // nonzero digits. Among equal-length forms prefer the closest.
-        if (!scientific && exact.point >= exact.length && d.point > d.length) d = exact;
-        fraction = d.length - (scientific ? 1 : d.point);
-        if (fraction < 0) fraction = 0;
-    } else if (style == 'f' || style == 'e') {
-        int keep = precision > 1200 ? d.length : precision + (scientific ? 1 : d.point);
-        d.round(keep, d.nearer_up(keep));
-        fraction = precision;
-    } else {
-        int keep = precision ? precision : 1;
-        d.round(keep, d.nearer_up(keep));
-        scientific = d.point <= -4 || d.point > keep;
-        int places = scientific ? 1 : d.point;
-        int total = alternate ? keep : d.length;
-        fraction = total > places ? static_cast<long long>(total) - places : 0;
-    }
-    int start = scientific ? 1 : d.point;
-    if (start <= 0) out.put('0');
-    for (int i = 0; i < start; ++i)
-        out.put(d.at(i));
-    if (fraction || alternate) out.put('.');
-    int written = 0;
-    while (written < fraction && start + written < d.length) {
-        out.put(d.at(start + written));
-        ++written;
-    }
-    out.zeros(fraction - written);
-    if (scientific) out.exponent(upper ? 'E' : 'e', d.point - 1, 2);
+inline void write(sink &out, const binary &b, char style, int precision,
+                  bool alternate) {
+  bool upper = style >= 'A' && style <= 'Z';
+  if (b.infinite || b.nan) {
+    const char *name =
+        b.nan ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
+    for (int i = 0; i < 3; ++i)
+      out.put(name[i]);
+    return;
+  }
+  if (upper)
+    style = static_cast<char>(style - 'A' + 'a');
+  if (style == 'a') {
+    hex(out, b, precision, upper, alternate);
+    return;
+  }
+  decimal d;
+  d.assign(b.significand, b.exponent);
+  bool scientific = style == 'e';
+  long long fraction = 0;
+  if (precision < 0) {
+    decimal exact = d;
+    d.shortest(b);
+    if (style == 'g')
+      scientific = d.point <= -4 || d.point > 6;
+    else if (!style)
+      scientific = use_exponent(d);
+    // In fixed notation trailing integer zeroes cost as much as
+    // nonzero digits. Among equal-length forms prefer the closest.
+    if (!scientific && exact.point >= exact.length && d.point > d.length)
+      d = exact;
+    fraction = d.length - (scientific ? 1 : d.point);
+    if (fraction < 0)
+      fraction = 0;
+  } else if (style == 'f' || style == 'e') {
+    int keep =
+        precision > 1200 ? d.length : precision + (scientific ? 1 : d.point);
+    d.round(keep, d.nearer_up(keep));
+    fraction = precision;
+  } else {
+    int keep = precision ? precision : 1;
+    d.round(keep, d.nearer_up(keep));
+    scientific = d.point <= -4 || d.point > keep;
+    int places = scientific ? 1 : d.point;
+    int total = alternate ? keep : d.length;
+    fraction = total > places ? static_cast<long long>(total) - places : 0;
+  }
+  int start = scientific ? 1 : d.point;
+  if (start <= 0)
+    out.put('0');
+  for (int i = 0; i < start; ++i)
+    out.put(d.at(i));
+  if (fraction || alternate)
+    out.put('.');
+  int written = 0;
+  while (written < fraction && start + written < d.length) {
+    out.put(d.at(start + written));
+    ++written;
+  }
+  out.zeros(fraction - written);
+  if (scientific)
+    out.exponent(upper ? 'E' : 'e', d.point - 1, 2);
 }
 } // namespace __fp
 } // namespace std

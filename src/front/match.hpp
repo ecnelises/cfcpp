@@ -6,22 +6,23 @@ namespace cf::front {
 // of non-dependent parameters to overload resolution; partial class patterns
 // require an exact match instead.
 struct TemplateMatch {
-    Parser& parser;
-    const Template& def;
-    size_t explicitCount = 0;
-    int order = 0;
-    Map<Ty> types;
-    Map<Expr> values;
-    Types packTypes;
-    Args packValues;
+  Parser &parser;
+  const Template &def;
+  size_t explicit_count = 0;
+  int order = 0;
+  Map<Ty> types;
+  Map<Expr> values;
+  Types pack_types;
+  Args pack_values;
 
-    const TemplateParam* parameter(const Token& token) const;
-    bool any(const Tokens& form) const;
-    bool argument(Tokens form, TemplateArgument arg, bool call = false, bool lvalue = false);
-    bool list(const vector<Tokens>& forms, const vector<TemplateArgument>& args);
-    bool capture(const TemplateParam& param, TemplateArgument arg);
-    bool bindPartial(Scope& binding, const Loc& loc) const;
-    bool fixed(Tokens form, TemplateArgument arg);
+  const TemplateParam *parameter(const Token &token) const;
+  bool any(const Tokens &form) const;
+  bool argument(Tokens form, TemplateArgument arg, bool call = false,
+                bool lvalue = false);
+  bool list(const vector<Tokens> &forms, const vector<TemplateArgument> &args);
+  bool capture(const TemplateParam &param, TemplateArgument arg);
+  bool bind_partial(Scope &binding, const Loc &loc) const;
+  bool fixed(Tokens form, TemplateArgument arg);
 };
-TemplateInstance templateInstance(const Template& def, const Scope& binding);
+TemplateInstance template_instance(const Template &def, const Scope &binding);
 } // namespace cf::front

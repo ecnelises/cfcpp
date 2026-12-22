@@ -2,117 +2,132 @@
 #include <__cf/format_parse>
 namespace std {
 namespace __fmt {
-inline void repeat(string& out, char c, size_t n) {
-    if (n > 0) {
-        size_t start = out.size();
-        if (n > out.max_size() - start) throw length_error("formatted string too long");
-        out.resize(start + n, c);
-    }
+inline void repeat(string &out, char c, size_t n) {
+  if (n > 0) {
+    size_t start = out.size();
+    if (n > out.max_size() - start)
+      throw length_error("formatted string too long");
+    out.resize(start + n, c);
+  }
 }
-inline void pad(string& out, const field& f, const char* bytes, size_t n, size_t width, bool number,
-                const char* prefix, size_t prefix_size) {
-    size_t total = width + prefix_size;
-    size_t extra = static_cast<size_t>(f.width) > total ? f.width - total : 0;
-    char align = f.align ? f.align : number ? '>' : '<';
-    bool zeros = number && f.zero && !f.align;
-    size_t left = zeros || align == '<' ? 0 : align == '^' ? extra / 2 : extra;
-    repeat(out, f.fill, left);
-    if (prefix_size) out.append(prefix, prefix_size);
-    if (zeros) repeat(out, '0', extra);
-    if (n) out.append(bytes, n);
-    if (!zeros) repeat(out, f.fill, extra - left);
+inline void pad(string &out, const field &f, const char *bytes, size_t n,
+                size_t width, bool number, const char *prefix,
+                size_t prefix_size) {
+  size_t total = width + prefix_size;
+  size_t extra = static_cast<size_t>(f.width) > total ? f.width - total : 0;
+  char align = f.align ? f.align : number ? '>' : '<';
+  bool zeros = number && f.zero && !f.align;
+  size_t left = zeros || align == '<' ? 0 : align == '^' ? extra / 2 : extra;
+  repeat(out, f.fill, left);
+  if (prefix_size)
+    out.append(prefix, prefix_size);
+  if (zeros)
+    repeat(out, '0', extra);
+  if (n)
+    out.append(bytes, n);
+  if (!zeros)
+    repeat(out, f.fill, extra - left);
 }
-inline void escape(string& out, const char* bytes, size_t length, char quote) {
-    const char* digits = "0123456789abcdef";
-    out.push_back(quote);
-    for (size_t i = 0; i < length; ++i) {
-        unsigned char c = bytes[i];
-        if (c == '\n')
-            out.append("\\n");
-        else if (c == '\t')
-            out.append("\\t");
-        else if (c == '\r')
-            out.append("\\r");
-        else if (c == '\\' || c == quote) {
-            out.push_back('\\');
-            out.push_back(c);
-        } else if (c < 32 || c == 127) {
-            out.append("\\u{");
-            if (c > 15) out.push_back(digits[c / 16]);
-            out.push_back(digits[c % 16]);
-            out.push_back('}');
-        } else
-            out.push_back(c);
-    }
-    out.push_back(quote);
+inline void escape(string &out, const char *bytes, size_t length, char quote) {
+  const char *digits = "0123456789abcdef";
+  out.push_back(quote);
+  for (size_t i = 0; i < length; ++i) {
+    unsigned char c = bytes[i];
+    if (c == '\n')
+      out.append("\\n");
+    else if (c == '\t')
+      out.append("\\t");
+    else if (c == '\r')
+      out.append("\\r");
+    else if (c == '\\' || c == quote) {
+      out.push_back('\\');
+      out.push_back(c);
+    } else if (c < 32 || c == 127) {
+      out.append("\\u{");
+      if (c > 15)
+        out.push_back(digits[c / 16]);
+      out.push_back(digits[c % 16]);
+      out.push_back('}');
+    } else
+      out.push_back(c);
+  }
+  out.push_back(quote);
 }
 
-inline void format_text(string& out, const field& f, const char* bytes, size_t n, char quote) {
-    string debug;
-    if (f.presentation == '?') {
-        escape(debug, bytes, n, quote);
-        bytes = debug.data();
-        n = debug.size();
+inline void format_text(string &out, const field &f, const char *bytes,
+                        size_t n, char quote) {
+  string debug;
+  if (f.presentation == '?') {
+    escape(debug, bytes, n, quote);
+    bytes = debug.data();
+    n = debug.size();
+  }
+  size_t width = 0, length = 0;
+  while (length < n) {
+    unsigned char lead = bytes[length];
+    size_t size = lead < 192 ? 1 : lead < 224 ? 2 : lead < 240 ? 3 : 4;
+    unsigned point = size == 1   ? lead
+                     : size == 2 ? lead & 31
+                     : size == 3 ? lead & 15
+                                 : lead & 7;
+    if (length + size > n)
+      size = 1;
+    for (size_t i = 1; i < size; ++i) {
+      unsigned char continuation = bytes[length + i];
+      if ((continuation & 192) != 128) {
+        size = 1;
+        break;
+      }
+      point = point * 64 + (continuation & 63);
     }
-    size_t width = 0, length = 0;
-    while (length < n) {
-        unsigned char lead = bytes[length];
-        size_t size = lead < 192 ? 1 : lead < 224 ? 2 : lead < 240 ? 3 : 4;
-        unsigned point = size == 1   ? lead
-                         : size == 2 ? lead & 31
-                         : size == 3 ? lead & 15
-                                     : lead & 7;
-        if (length + size > n) size = 1;
-        for (size_t i = 1; i < size; ++i) {
-            unsigned char continuation = bytes[length + i];
-            if ((continuation & 192) != 128) {
-                size = 1;
-                break;
-            }
-            point = point * 64 + (continuation & 63);
-        }
-        size_t columns = 1;
-        if ((point >= 0x1100 && point <= 0x115f) || (point >= 0x2e80 && point <= 0xa4cf) ||
-            (point >= 0xac00 && point <= 0xd7a3) || (point >= 0xf900 && point <= 0xfaff) ||
-            (point >= 0xff01 && point <= 0xff60) || (point >= 0x1f300 && point <= 0x1faff) ||
-            (point >= 0x20000 && point <= 0x3fffd))
-            columns = 2;
-        if (width && ((point >= 0x300 && point <= 0x36f) || (point >= 0xfe00 && point <= 0xfe0f)))
-            columns = 0;
-        if (f.precision >= 0 && width + columns > static_cast<size_t>(f.precision)) break;
-        length += size;
-        width += columns;
-    }
-    pad(out, f, bytes, length, width, false, nullptr, 0);
+    size_t columns = 1;
+    if ((point >= 0x1100 && point <= 0x115f) ||
+        (point >= 0x2e80 && point <= 0xa4cf) ||
+        (point >= 0xac00 && point <= 0xd7a3) ||
+        (point >= 0xf900 && point <= 0xfaff) ||
+        (point >= 0xff01 && point <= 0xff60) ||
+        (point >= 0x1f300 && point <= 0x1faff) ||
+        (point >= 0x20000 && point <= 0x3fffd))
+      columns = 2;
+    if (width && ((point >= 0x300 && point <= 0x36f) ||
+                  (point >= 0xfe00 && point <= 0xfe0f)))
+      columns = 0;
+    if (f.precision >= 0 && width + columns > static_cast<size_t>(f.precision))
+      break;
+    length += size;
+    width += columns;
+  }
+  pad(out, f, bytes, length, width, false, nullptr, 0);
 }
-inline size_t sign_prefix(char* prefix, bool negative, char sign) {
-    if (!negative && sign != '+' && sign != ' ') return 0;
-    prefix[0] = negative ? '-' : sign;
-    return 1;
+inline size_t sign_prefix(char *prefix, bool negative, char sign) {
+  if (!negative && sign != '+' && sign != ' ')
+    return 0;
+  prefix[0] = negative ? '-' : sign;
+  return 1;
 }
-inline void format_integer(string& out, const field& f, const value& v) {
-    char code = f.presentation;
-    char prefix[3];
-    size_t count = sign_prefix(prefix, v.negative, f.sign);
-    bool upper = code == 'X' || code == 'B' || code == 'P';
-    int base = (v.kind == pointer || code == 'x' || code == 'X') ? 16
-               : code == 'o'                                     ? 8
-               : (code == 'b' || code == 'B')                    ? 2
-                                                                 : 10;
-    if (v.kind == pointer || (f.alternate && (base == 2 || base == 16))) {
-        prefix[count++] = '0';
-        prefix[count++] = base == 16 ? (upper ? 'X' : 'x') : (upper ? 'B' : 'b');
-    } else if (f.alternate && base == 8 && v.number != 0)
-        prefix[count++] = '0';
-    const char* alphabet = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    char digits[64];
-    int first = 64;
-    auto number = v.number;
-    do {
-        digits[--first] = alphabet[number % base];
-        number /= base;
-    } while (number != 0);
-    pad(out, f, digits + first, 64 - first, 64 - first, true, prefix, count);
+inline void format_integer(string &out, const field &f, const value &v) {
+  char code = f.presentation;
+  char prefix[3];
+  size_t count = sign_prefix(prefix, v.negative, f.sign);
+  bool upper = code == 'X' || code == 'B' || code == 'P';
+  int base = (v.kind == pointer || code == 'x' || code == 'X') ? 16
+             : code == 'o'                                     ? 8
+             : (code == 'b' || code == 'B')                    ? 2
+                                                               : 10;
+  if (v.kind == pointer || (f.alternate && (base == 2 || base == 16))) {
+    prefix[count++] = '0';
+    prefix[count++] = base == 16 ? (upper ? 'X' : 'x') : (upper ? 'B' : 'b');
+  } else if (f.alternate && base == 8 && v.number != 0)
+    prefix[count++] = '0';
+  const char *alphabet = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+  char digits[64];
+  int first = 64;
+  auto number = v.number;
+  do {
+    digits[--first] = alphabet[number % base];
+    number /= base;
+  } while (number != 0);
+  pad(out, f, digits + first, 64 - first, 64 - first, true, prefix, count);
 }
 } // namespace __fmt
 } // namespace std

@@ -3,287 +3,301 @@
 
 namespace std {
 template <class C> class basic_string {
-    C* __data;
-    size_t __length;
-    size_t __capacity;
+  C *__data;
+  size_t __length;
+  size_t __capacity;
 
-    constexpr void __set(size_t n) {
-        __length = n;
-        __data[n] = C();
+  constexpr void __set(size_t n) {
+    __length = n;
+    __data[n] = C();
+  }
+  constexpr void __grow(size_t n) {
+    __builtin_cfcpp_precondition(n < npos / sizeof(C));
+    if (n > __capacity) {
+      size_t next = __capacity > 0 ? __capacity * 2 : 8;
+      reserve(n > next ? n : next);
     }
-    constexpr void __grow(size_t n) {
-        __builtin_cfcpp_precondition(n < npos / sizeof(C));
-        if (n > __capacity) {
-            size_t next = __capacity > 0 ? __capacity * 2 : 8;
-            reserve(n > next ? n : next);
-        }
-    }
-    constexpr void __replace(C* p, size_t n, size_t cap) {
-        delete[] __data;
-        __data = p;
-        __capacity = cap;
-        __set(n);
-    }
+  }
+  constexpr void __replace(C *p, size_t n, size_t cap) {
+    delete[] __data;
+    __data = p;
+    __capacity = cap;
+    __set(n);
+  }
 
-  public:
-    using value_type = C;
-    using size_type = size_t;
-    using difference_type = ptrdiff_t;
-    using reference = C&;
-    using const_reference = const C&;
-    using pointer = C*;
-    using const_pointer = const C*;
-    using iterator = C*;
-    using const_iterator = const C*;
-    static constexpr size_t npos = static_cast<size_t>(-1);
+public:
+  using value_type = C;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using reference = C &;
+  using const_reference = const C &;
+  using pointer = C *;
+  using const_pointer = const C *;
+  using iterator = C *;
+  using const_iterator = const C *;
+  static constexpr size_t npos = static_cast<size_t>(-1);
 
-    constexpr basic_string() : __data(new C[1]{}), __length(0), __capacity(0) {}
-    constexpr basic_string(const C* s) : __data(nullptr), __length(0), __capacity(0) {
-        while (s[__length] != C())
-            ++__length;
-        __capacity = __length;
-        __data = new C[__length + 1];
-        for (size_t i = 0; i <= __length; ++i)
-            __data[i] = s[i];
+  constexpr basic_string() : __data(new C[1]{}), __length(0), __capacity(0) {}
+  constexpr basic_string(const C *s)
+      : __data(nullptr), __length(0), __capacity(0) {
+    while (s[__length] != C())
+      ++__length;
+    __capacity = __length;
+    __data = new C[__length + 1];
+    for (size_t i = 0; i <= __length; ++i)
+      __data[i] = s[i];
+  }
+  constexpr basic_string(const C *s, size_t n)
+      : __data(new C[n + 1]), __length(n), __capacity(n) {
+    for (size_t i = 0; i < n; ++i)
+      __data[i] = s[i];
+    __data[n] = C();
+  }
+  constexpr basic_string(size_t n, C ch)
+      : __data(new C[n + 1]), __length(n), __capacity(n) {
+    for (size_t i = 0; i < n; ++i)
+      __data[i] = ch;
+    __data[n] = C();
+  }
+  constexpr basic_string(const basic_string &rhs)
+      : __data(new C[rhs.size() + 1]), __length(rhs.size()),
+        __capacity(rhs.size()) {
+    for (size_t i = 0; i <= __length; ++i)
+      __data[i] = rhs.__data[i];
+  }
+  constexpr basic_string(basic_string &&rhs)
+      : __data(rhs.__data), __length(rhs.__length), __capacity(rhs.__capacity) {
+    rhs.__data = new C[1]{};
+    rhs.__length = 0;
+    rhs.__capacity = 0;
+  }
+  constexpr ~basic_string() { delete[] __data; }
+  constexpr basic_string &operator=(const basic_string &rhs) {
+    if (this != &rhs) {
+      reserve(rhs.size());
+      for (size_t i = 0; i < rhs.size(); ++i)
+        __data[i] = rhs[i];
+      __set(rhs.size());
     }
-    constexpr basic_string(const C* s, size_t n)
-        : __data(new C[n + 1]), __length(n), __capacity(n) {
-        for (size_t i = 0; i < n; ++i)
-            __data[i] = s[i];
-        __data[n] = C();
+    return *this;
+  }
+  constexpr basic_string &operator=(const C *rhs) {
+    basic_string tmp(rhs);
+    swap(tmp);
+    return *this;
+  }
+  constexpr basic_string &operator=(C ch) {
+    clear();
+    push_back(ch);
+    return *this;
+  }
+  constexpr C *data() noexcept { return __data; }
+  constexpr const C *data() const noexcept { return __data; }
+  constexpr const C *c_str() const noexcept { return __data; }
+  constexpr size_t size() const noexcept { return __length; }
+  constexpr size_t length() const noexcept { return __length; }
+  constexpr size_t capacity() const noexcept { return __capacity; }
+  constexpr size_t max_size() const noexcept { return npos / sizeof(C) - 1; }
+  constexpr bool empty() const noexcept { return __length == 0; }
+  constexpr C *begin() noexcept { return __data; }
+  constexpr const C *begin() const noexcept { return __data; }
+  constexpr C *end() noexcept { return __data + __length; }
+  constexpr const C *end() const noexcept { return __data + __length; }
+  constexpr const C *cbegin() const noexcept { return __data; }
+  constexpr const C *cend() const noexcept { return __data + __length; }
+  constexpr C &operator[](size_t i) {
+    __builtin_cfcpp_precondition(i <= __length);
+    return __data[i];
+  }
+  constexpr const C &operator[](size_t i) const {
+    __builtin_cfcpp_precondition(i <= __length);
+    return __data[i];
+  }
+  constexpr C &at(size_t i) {
+    if (i >= __length)
+      __builtin_trap();
+    return __data[i];
+  }
+  constexpr const C &at(size_t i) const {
+    if (i >= __length)
+      __builtin_trap();
+    return __data[i];
+  }
+  constexpr C &front() { return at(0); }
+  constexpr const C &front() const { return at(0); }
+  constexpr C &back() { return at(__length - 1); }
+  constexpr const C &back() const { return at(__length - 1); }
+  constexpr void clear() noexcept { __set(0); }
+  constexpr void reserve(size_t cap) {
+    if (cap <= __capacity)
+      return;
+    __builtin_cfcpp_precondition(cap <= max_size());
+    C *p = new C[cap + 1];
+    for (size_t i = 0; i < __length; ++i)
+      p[i] = __data[i];
+    __replace(p, __length, cap);
+  }
+  constexpr void resize(size_t n, C c = C()) {
+    __grow(n);
+    for (size_t i = __length; i < n; ++i)
+      __data[i] = c;
+    __set(n);
+  }
+  constexpr void shrink_to_fit() {
+    if (__length < __capacity) {
+      basic_string tmp(*this);
+      swap(tmp);
     }
-    constexpr basic_string(size_t n, C ch) : __data(new C[n + 1]), __length(n), __capacity(n) {
-        for (size_t i = 0; i < n; ++i)
-            __data[i] = ch;
-        __data[n] = C();
+  }
+  constexpr void push_back(C c) {
+    __grow(__length + 1);
+    __data[__length] = c;
+    __set(__length + 1);
+  }
+  constexpr void pop_back() {
+    __builtin_cfcpp_precondition(!empty());
+    __set(__length - 1);
+  }
+  constexpr void swap(basic_string &other) noexcept {
+    std::swap(__data, other.__data);
+    std::swap(__length, other.__length);
+    std::swap(__capacity, other.__capacity);
+  }
+  constexpr basic_string &append(const C *s, size_t n) {
+    __builtin_cfcpp_precondition(n <= max_size() - __length);
+    if (__length + n > __capacity) {
+      size_t cap = __capacity * 2;
+      if (cap < __length + n)
+        cap = __length + n;
+      C *p = new C[cap + 1];
+      for (size_t i = 0; i < __length; ++i)
+        p[i] = __data[i];
+      for (size_t i = 0; i < n; ++i)
+        p[__length + i] = s[i];
+      __replace(p, __length + n, cap);
+    } else {
+      for (size_t i = 0; i < n; ++i)
+        __data[__length + i] = s[i];
+      __set(__length + n);
     }
-    constexpr basic_string(const basic_string& rhs)
-        : __data(new C[rhs.size() + 1]), __length(rhs.size()), __capacity(rhs.size()) {
-        for (size_t i = 0; i <= __length; ++i)
-            __data[i] = rhs.__data[i];
-    }
-    constexpr basic_string(basic_string&& rhs)
-        : __data(rhs.__data), __length(rhs.__length), __capacity(rhs.__capacity) {
-        rhs.__data = new C[1]{};
-        rhs.__length = 0;
-        rhs.__capacity = 0;
-    }
-    constexpr ~basic_string() { delete[] __data; }
-    constexpr basic_string& operator=(const basic_string& rhs) {
-        if (this != &rhs) {
-            reserve(rhs.size());
-            for (size_t i = 0; i < rhs.size(); ++i)
-                __data[i] = rhs[i];
-            __set(rhs.size());
-        }
-        return *this;
-    }
-    constexpr basic_string& operator=(const C* rhs) {
-        basic_string tmp(rhs);
-        swap(tmp);
-        return *this;
-    }
-    constexpr basic_string& operator=(C ch) {
-        clear();
-        push_back(ch);
-        return *this;
-    }
-    constexpr C* data() noexcept { return __data; }
-    constexpr const C* data() const noexcept { return __data; }
-    constexpr const C* c_str() const noexcept { return __data; }
-    constexpr size_t size() const noexcept { return __length; }
-    constexpr size_t length() const noexcept { return __length; }
-    constexpr size_t capacity() const noexcept { return __capacity; }
-    constexpr size_t max_size() const noexcept { return npos / sizeof(C) - 1; }
-    constexpr bool empty() const noexcept { return __length == 0; }
-    constexpr C* begin() noexcept { return __data; }
-    constexpr const C* begin() const noexcept { return __data; }
-    constexpr C* end() noexcept { return __data + __length; }
-    constexpr const C* end() const noexcept { return __data + __length; }
-    constexpr const C* cbegin() const noexcept { return __data; }
-    constexpr const C* cend() const noexcept { return __data + __length; }
-    constexpr C& operator[](size_t i) {
-        __builtin_cfcpp_precondition(i <= __length);
-        return __data[i];
-    }
-    constexpr const C& operator[](size_t i) const {
-        __builtin_cfcpp_precondition(i <= __length);
-        return __data[i];
-    }
-    constexpr C& at(size_t i) {
-        if (i >= __length) __builtin_trap();
-        return __data[i];
-    }
-    constexpr const C& at(size_t i) const {
-        if (i >= __length) __builtin_trap();
-        return __data[i];
-    }
-    constexpr C& front() { return at(0); }
-    constexpr const C& front() const { return at(0); }
-    constexpr C& back() { return at(__length - 1); }
-    constexpr const C& back() const { return at(__length - 1); }
-    constexpr void clear() noexcept { __set(0); }
-    constexpr void reserve(size_t cap) {
-        if (cap <= __capacity) return;
-        __builtin_cfcpp_precondition(cap <= max_size());
-        C* p = new C[cap + 1];
-        for (size_t i = 0; i < __length; ++i)
-            p[i] = __data[i];
-        __replace(p, __length, cap);
-    }
-    constexpr void resize(size_t n, C c = C()) {
-        __grow(n);
-        for (size_t i = __length; i < n; ++i)
-            __data[i] = c;
-        __set(n);
-    }
-    constexpr void shrink_to_fit() {
-        if (__length < __capacity) {
-            basic_string tmp(*this);
-            swap(tmp);
-        }
-    }
-    constexpr void push_back(C c) {
-        __grow(__length + 1);
-        __data[__length] = c;
-        __set(__length + 1);
-    }
-    constexpr void pop_back() {
-        __builtin_cfcpp_precondition(!empty());
-        __set(__length - 1);
-    }
-    constexpr void swap(basic_string& other) noexcept {
-        std::swap(__data, other.__data);
-        std::swap(__length, other.__length);
-        std::swap(__capacity, other.__capacity);
-    }
-    constexpr basic_string& append(const C* s, size_t n) {
-        __builtin_cfcpp_precondition(n <= max_size() - __length);
-        if (__length + n > __capacity) {
-            size_t cap = __capacity * 2;
-            if (cap < __length + n) cap = __length + n;
-            C* p = new C[cap + 1];
-            for (size_t i = 0; i < __length; ++i)
-                p[i] = __data[i];
-            for (size_t i = 0; i < n; ++i)
-                p[__length + i] = s[i];
-            __replace(p, __length + n, cap);
-        } else {
-            for (size_t i = 0; i < n; ++i)
-                __data[__length + i] = s[i];
-            __set(__length + n);
-        }
-        return *this;
-    }
-    constexpr basic_string& append(const C* s) {
-        size_t n = 0;
-        while (s[n] != C())
-            ++n;
-        return append(s, n);
-    }
-    constexpr basic_string& append(const basic_string& s) { return append(s.data(), s.size()); }
-    constexpr basic_string& operator+=(C c) {
-        push_back(c);
-        return *this;
-    }
-    constexpr basic_string& operator+=(const C* s) { return append(s); }
-    constexpr basic_string& operator+=(const basic_string& s) { return append(s); }
-    constexpr basic_string operator+(const C* s) const {
-        basic_string out(*this);
-        out += s;
-        return out;
-    }
-    constexpr basic_string operator+(C c) const {
-        basic_string out(*this);
-        out += c;
-        return out;
-    }
-    constexpr basic_string operator+(const basic_string& s) const {
-        basic_string out(*this);
-        out += s;
-        return out;
-    }
-    constexpr basic_string& erase(size_t pos = 0, size_t n = npos) {
-        __builtin_cfcpp_precondition(pos <= __length);
-        if (n > __length - pos) n = __length - pos;
-        for (size_t i = pos; i + n < __length; ++i)
-            __data[i] = __data[i + n];
-        __set(__length - n);
-        return *this;
-    }
-    constexpr basic_string& insert(size_t pos, const basic_string& s) {
-        __builtin_cfcpp_precondition(pos <= __length);
-        basic_string out(__data, pos);
-        out += s;
-        out.append(__data + pos, __length - pos);
-        swap(out);
-        return *this;
-    }
-    constexpr basic_string substr(size_t pos = 0, size_t n = npos) const {
-        __builtin_cfcpp_precondition(pos <= __length);
-        if (n > __length - pos) n = __length - pos;
-        return basic_string(__data + pos, n);
-    }
-    constexpr basic_string_view<C> __view() const { return basic_string_view<C>(__data, __length); }
-    constexpr operator basic_string_view<C>() const noexcept { return __view(); }
-    constexpr bool operator==(const basic_string& other) const {
-        return __view() == other.__view();
-    }
-    constexpr bool operator!=(const basic_string& other) const {
-        return __view() != other.__view();
-    }
-    constexpr bool operator==(const C* s) const { return __view() == s; }
-    constexpr bool operator!=(const C* s) const { return __view() != s; }
-    constexpr bool operator<(const basic_string& other) const { return __view() < other.__view(); }
-    constexpr size_t find(C c, size_t pos = 0) const { return __view().find(c, pos); }
-    constexpr size_t find(basic_string_view<C> part, size_t pos = 0) const {
-        return __view().find(part, pos);
-    }
-    constexpr bool starts_with(basic_string_view<C> part) const {
-        return __view().starts_with(part);
-    }
-    constexpr bool ends_with(basic_string_view<C> part) const { return __view().ends_with(part); }
+    return *this;
+  }
+  constexpr basic_string &append(const C *s) {
+    size_t n = 0;
+    while (s[n] != C())
+      ++n;
+    return append(s, n);
+  }
+  constexpr basic_string &append(const basic_string &s) {
+    return append(s.data(), s.size());
+  }
+  constexpr basic_string &operator+=(C c) {
+    push_back(c);
+    return *this;
+  }
+  constexpr basic_string &operator+=(const C *s) { return append(s); }
+  constexpr basic_string &operator+=(const basic_string &s) {
+    return append(s);
+  }
+  constexpr basic_string operator+(const C *s) const {
+    basic_string out(*this);
+    out += s;
+    return out;
+  }
+  constexpr basic_string operator+(C c) const {
+    basic_string out(*this);
+    out += c;
+    return out;
+  }
+  constexpr basic_string operator+(const basic_string &s) const {
+    basic_string out(*this);
+    out += s;
+    return out;
+  }
+  constexpr basic_string &erase(size_t pos = 0, size_t n = npos) {
+    __builtin_cfcpp_precondition(pos <= __length);
+    if (n > __length - pos)
+      n = __length - pos;
+    for (size_t i = pos; i + n < __length; ++i)
+      __data[i] = __data[i + n];
+    __set(__length - n);
+    return *this;
+  }
+  constexpr basic_string &insert(size_t pos, const basic_string &s) {
+    __builtin_cfcpp_precondition(pos <= __length);
+    basic_string out(__data, pos);
+    out += s;
+    out.append(__data + pos, __length - pos);
+    swap(out);
+    return *this;
+  }
+  constexpr basic_string substr(size_t pos = 0, size_t n = npos) const {
+    __builtin_cfcpp_precondition(pos <= __length);
+    if (n > __length - pos)
+      n = __length - pos;
+    return basic_string(__data + pos, n);
+  }
+  constexpr basic_string_view<C> __view() const {
+    return basic_string_view<C>(__data, __length);
+  }
+  constexpr operator basic_string_view<C>() const noexcept { return __view(); }
+  constexpr bool operator==(const basic_string &other) const {
+    return __view() == other.__view();
+  }
+  constexpr bool operator!=(const basic_string &other) const {
+    return __view() != other.__view();
+  }
+  constexpr bool operator==(const C *s) const { return __view() == s; }
+  constexpr bool operator!=(const C *s) const { return __view() != s; }
+  constexpr bool operator<(const basic_string &other) const {
+    return __view() < other.__view();
+  }
+  constexpr size_t find(C c, size_t pos = 0) const {
+    return __view().find(c, pos);
+  }
+  constexpr size_t find(basic_string_view<C> part, size_t pos = 0) const {
+    return __view().find(part, pos);
+  }
+  constexpr bool starts_with(basic_string_view<C> part) const {
+    return __view().starts_with(part);
+  }
+  constexpr bool ends_with(basic_string_view<C> part) const {
+    return __view().ends_with(part);
+  }
 #if __cplusplus >= 202302L
-    constexpr bool contains(basic_string_view<C> part) const { return __view().contains(part); }
-    constexpr bool contains(C c) const { return __view().contains(c); }
+  constexpr bool contains(basic_string_view<C> part) const {
+    return __view().contains(part);
+  }
+  constexpr bool contains(C c) const { return __view().contains(c); }
 #endif
 };
 using string = basic_string<char>;
-inline string operator+(const char* a, const string& b) {
-    string result(a);
-    result += b;
-    return result;
+inline string operator+(const char *a, const string &b) {
+  string result(a);
+  result += b;
+  return result;
 }
 inline string __cf_decimal(unsigned long long n, bool negative) {
-    char data[24];
-    int k = 24;
-    do {
-        data[--k] = static_cast<char>('0' + n % 10);
-        n /= 10;
-    } while (n);
-    if (negative) data[--k] = '-';
-    return string(data + k, 24 - k);
+  char data[24];
+  int k = 24;
+  do {
+    data[--k] = static_cast<char>('0' + n % 10);
+    n /= 10;
+  } while (n);
+  if (negative)
+    data[--k] = '-';
+  return string(data + k, 24 - k);
 }
 inline string to_string(long long n) {
-    return __cf_decimal(n < 0 ? 0ULL - static_cast<unsigned long long>(n)
-                              : static_cast<unsigned long long>(n),
-                        n < 0);
+  return __cf_decimal(n < 0 ? 0ULL - static_cast<unsigned long long>(n)
+                            : static_cast<unsigned long long>(n),
+                      n < 0);
 }
-inline string to_string(int n) {
-    return to_string(static_cast<long long>(n));
-}
-inline string to_string(long n) {
-    return to_string(static_cast<long long>(n));
-}
-inline string to_string(unsigned n) {
-    return __cf_decimal(n, false);
-}
-inline string to_string(unsigned long n) {
-    return __cf_decimal(n, false);
-}
-inline string to_string(unsigned long long n) {
-    return __cf_decimal(n, false);
-}
+inline string to_string(int n) { return to_string(static_cast<long long>(n)); }
+inline string to_string(long n) { return to_string(static_cast<long long>(n)); }
+inline string to_string(unsigned n) { return __cf_decimal(n, false); }
+inline string to_string(unsigned long n) { return __cf_decimal(n, false); }
+inline string to_string(unsigned long long n) { return __cf_decimal(n, false); }
 } // namespace std
 #define __CF_STRING 1
 #ifdef __CF_OSTREAM

@@ -2,55 +2,41 @@
 #include <cstddef>
 #include <initializer_list>
 namespace std {
-template <class R> constexpr auto begin(R& r) {
-    return r.begin();
+template <class R> constexpr auto begin(R &r) { return r.begin(); }
+template <class R> constexpr auto end(R &r) { return r.end(); }
+template <class R> constexpr auto cbegin(const R &r) { return r.begin(); }
+template <class R> constexpr auto cend(const R &r) { return r.end(); }
+template <class R> constexpr auto data(R &r) { return r.data(); }
+template <class R> constexpr auto size(const R &r) { return r.size(); }
+template <class R> constexpr auto ssize(const R &r) {
+  return static_cast<ptrdiff_t>(r.size());
 }
-template <class R> constexpr auto end(R& r) {
-    return r.end();
-}
-template <class R> constexpr auto cbegin(const R& r) {
-    return r.begin();
-}
-template <class R> constexpr auto cend(const R& r) {
-    return r.end();
-}
-template <class R> constexpr auto data(R& r) {
-    return r.data();
-}
-template <class R> constexpr auto size(const R& r) {
-    return r.size();
-}
-template <class R> constexpr auto ssize(const R& r) {
-    return static_cast<ptrdiff_t>(r.size());
-}
-template <class R> constexpr bool empty(const R& r) {
-    return r.empty();
-}
+template <class R> constexpr bool empty(const R &r) { return r.empty(); }
 template <class I> constexpr ptrdiff_t distance(I first, I last) {
-    ptrdiff_t n = 0;
-    while (first != last) {
-        ++first;
-        ++n;
-    }
-    return n;
+  ptrdiff_t n = 0;
+  while (first != last) {
+    ++first;
+    ++n;
+  }
+  return n;
 }
-template <class I, class D> constexpr void advance(I& iter, D n) {
-    while (n > 0) {
-        ++iter;
-        --n;
-    }
-    while (n < 0) {
-        --iter;
-        ++n;
-    }
+template <class I, class D> constexpr void advance(I &iter, D n) {
+  while (n > 0) {
+    ++iter;
+    --n;
+  }
+  while (n < 0) {
+    --iter;
+    ++n;
+  }
 }
 template <class I> constexpr I next(I iter, ptrdiff_t n = 1) {
-    std::advance(iter, n);
-    return iter;
+  std::advance(iter, n);
+  return iter;
 }
 template <class I> constexpr I prev(I iter, ptrdiff_t n = 1) {
-    std::advance(iter, -n);
-    return iter;
+  std::advance(iter, -n);
+  return iter;
 }
 struct input_iterator_tag {};
 struct output_iterator_tag {};

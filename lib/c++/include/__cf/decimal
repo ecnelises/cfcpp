@@ -8,172 +8,181 @@ namespace std {
 namespace __fp {
 using word = unsigned long long;
 struct binary {
-    word significand;
-    int exponent;
-    int fraction;
-    bool negative;
-    bool narrow_lower;
-    bool infinite;
-    bool nan;
+  word significand;
+  int exponent;
+  int fraction;
+  bool negative;
+  bool narrow_lower;
+  bool infinite;
+  bool nan;
 };
 inline binary decode(double x, bool single) {
-    int fraction = single ? 23 : 52;
-    int bias = single ? 127 : 1023;
-    word bits = single ? __builtin_cfcpp_bit_cast(uint32_t, static_cast<float>(x))
-                       : __builtin_cfcpp_bit_cast(uint64_t, x);
-    word one = 1ull << fraction;
-    word mantissa = bits & (one - 1);
-    int all = 2 * bias + 1;
-    int exponent = static_cast<int>((bits >> fraction) & all);
-    bool negative = (bits >> (single ? 31 : 63)) != 0;
-    bool special = exponent == all;
-    return binary{mantissa + (exponent ? one : 0ull),
-                  (exponent ? exponent : 1) - bias - fraction,
-                  fraction,
-                  negative,
-                  mantissa == 0 && exponent > 1,
-                  special && !mantissa,
-                  special && mantissa != 0};
+  int fraction = single ? 23 : 52;
+  int bias = single ? 127 : 1023;
+  word bits = single ? __builtin_cfcpp_bit_cast(uint32_t, static_cast<float>(x))
+                     : __builtin_cfcpp_bit_cast(uint64_t, x);
+  word one = 1ull << fraction;
+  word mantissa = bits & (one - 1);
+  int all = 2 * bias + 1;
+  int exponent = static_cast<int>((bits >> fraction) & all);
+  bool negative = (bits >> (single ? 31 : 63)) != 0;
+  bool special = exponent == all;
+  return binary{mantissa + (exponent ? one : 0ull),
+                (exponent ? exponent : 1) - bias - fraction,
+                fraction,
+                negative,
+                mantissa == 0 && exponent > 1,
+                special && !mantissa,
+                special && mantissa != 0};
 }
 
 struct coefficient {
-    uint32_t limb[96];
-    int size;
-    void assign(word v) {
-        size = 0;
-        do {
-            limb[size++] = static_cast<uint32_t>(v % 1000000000ull);
-            v /= 1000000000ull;
-        } while (v);
+  uint32_t limb[96];
+  int size;
+  void assign(word v) {
+    size = 0;
+    do {
+      limb[size++] = static_cast<uint32_t>(v % 1000000000ull);
+      v /= 1000000000ull;
+    } while (v);
+  }
+  void multiply(word factor) {
+    word carry = 0;
+    for (int i = 0; i < size; ++i) {
+      word v = factor * limb[i] + carry;
+      limb[i] = static_cast<uint32_t>(v % 1000000000ull);
+      carry = v / 1000000000ull;
     }
-    void multiply(word factor) {
-        word carry = 0;
-        for (int i = 0; i < size; ++i) {
-            word v = factor * limb[i] + carry;
-            limb[i] = static_cast<uint32_t>(v % 1000000000ull);
-            carry = v / 1000000000ull;
-        }
-        while (carry) {
-            limb[size++] = static_cast<uint32_t>(carry % 1000000000ull);
-            carry /= 1000000000ull;
-        }
+    while (carry) {
+      limb[size++] = static_cast<uint32_t>(carry % 1000000000ull);
+      carry /= 1000000000ull;
     }
+  }
 };
 struct decimal {
-    char digits[800];
-    int length;
-    int point;
-    bool zero() const { return length == 1 && digits[0] == '0'; }
-    char at(int i) const { return i < 0 || i >= length ? '0' : digits[i]; }
-    void trim() {
-        while (length > 1 && digits[length - 1] == '0')
-            --length;
+  char digits[800];
+  int length;
+  int point;
+  bool zero() const { return length == 1 && digits[0] == '0'; }
+  char at(int i) const { return i < 0 || i >= length ? '0' : digits[i]; }
+  void trim() {
+    while (length > 1 && digits[length - 1] == '0')
+      --length;
+  }
+  void assign(word significand, int exponent) {
+    if (!significand) {
+      digits[0] = '0';
+      point = 1;
+      length = 1;
+      return;
     }
-    void assign(word significand, int exponent) {
-        if (!significand) {
-            digits[0] = '0';
-            point = 1;
-            length = 1;
-            return;
-        }
-        while (exponent < 0 && (significand & 1) == 0) {
-            ++exponent;
-            significand >>= 1;
-        }
-        int scale = exponent < 0 ? exponent : 0;
-        coefficient n;
-        n.assign(significand);
-        while (exponent >= 34) {
-            n.multiply(1ull << 34);
-            exponent -= 34;
-        }
-        if (exponent > 0) n.multiply(1ull << exponent);
-        while (exponent <= -14) {
-            n.multiply(6103515625ull); // 5^14
-            exponent += 14;
-        }
-        if (exponent < 0) {
-            word factor = 1;
-            while (exponent++ < 0)
-                factor *= 5;
-            n.multiply(factor);
-        }
-        length = 0;
-        for (int i = n.size - 1; i >= 0; --i) {
-            uint32_t v = n.limb[i];
-            uint32_t power = 100000000u;
-            if (i == n.size - 1)
-                while (power > 1 && power > v)
-                    power /= 10;
-            while (power) {
-                digits[length++] = static_cast<char>('0' + v / power);
-                v %= power;
-                power /= 10;
-            }
-        }
-        point = length + scale;
-        trim();
+    while (exponent < 0 && (significand & 1) == 0) {
+      ++exponent;
+      significand >>= 1;
     }
-    bool nearer_up(int keep) const {
-        if (keep < 0 || keep >= length) return false;
-        if (digits[keep] != '5') return digits[keep] > '5';
-        return keep + 1 < length || (keep > 0 && (digits[keep - 1] & 1));
+    int scale = exponent < 0 ? exponent : 0;
+    coefficient n;
+    n.assign(significand);
+    while (exponent >= 34) {
+      n.multiply(1ull << 34);
+      exponent -= 34;
     }
-    void round(int keep, bool up) {
-        if (keep >= length) return;
-        if (keep <= 0) {
-            digits[0] = up ? '1' : '0';
-            length = 1;
-            point = up ? point + 1 : 1;
-            return;
+    if (exponent > 0)
+      n.multiply(1ull << exponent);
+    while (exponent <= -14) {
+      n.multiply(6103515625ull); // 5^14
+      exponent += 14;
+    }
+    if (exponent < 0) {
+      word factor = 1;
+      while (exponent++ < 0)
+        factor *= 5;
+      n.multiply(factor);
+    }
+    length = 0;
+    for (int i = n.size - 1; i >= 0; --i) {
+      uint32_t v = n.limb[i];
+      uint32_t power = 100000000u;
+      if (i == n.size - 1)
+        while (power > 1 && power > v)
+          power /= 10;
+      while (power) {
+        digits[length++] = static_cast<char>('0' + v / power);
+        v %= power;
+        power /= 10;
+      }
+    }
+    point = length + scale;
+    trim();
+  }
+  bool nearer_up(int keep) const {
+    if (keep < 0 || keep >= length)
+      return false;
+    if (digits[keep] != '5')
+      return digits[keep] > '5';
+    return keep + 1 < length || (keep > 0 && (digits[keep - 1] & 1));
+  }
+  void round(int keep, bool up) {
+    if (keep >= length)
+      return;
+    if (keep <= 0) {
+      digits[0] = up ? '1' : '0';
+      length = 1;
+      point = up ? point + 1 : 1;
+      return;
+    }
+    length = keep;
+    if (up) {
+      int i = keep;
+      while (i > 0 && digits[i - 1] == '9')
+        --i;
+      if (i == 0) {
+        digits[0] = '1';
+        ++point;
+        length = 1;
+      } else {
+        ++digits[i - 1];
+        length = i;
+      }
+    }
+    trim();
+  }
+  int compare(const decimal &other) const {
+    if (zero() || other.zero())
+      return int(other.zero()) - int(zero());
+    if (point != other.point)
+      return point < other.point ? -1 : 1;
+    int count = length < other.length ? length : other.length;
+    for (int i = 0; i < count; ++i)
+      if (digits[i] != other.digits[i])
+        return digits[i] < other.digits[i] ? -1 : 1;
+    return length < other.length ? -1 : length == other.length ? 0 : 1;
+  }
+  // The shortest decimal is the nearest coefficient at the first
+  // precision whose rounding interval contains the requested binary value.
+  // At powers of two the lower interval has half the usual width.
+  void shortest(const binary &b) {
+    if (length == 1 || !b.significand)
+      return;
+    decimal lower, upper;
+    lower.assign(4 * b.significand - (b.narrow_lower ? 1 : 2), b.exponent - 2);
+    upper.assign(4 * b.significand + 2, b.exponent - 2);
+    bool inclusive = (b.significand & 1) == 0;
+    for (int keep = 1; keep < length && keep <= 17; ++keep) {
+      bool near = nearer_up(keep);
+      for (int pass = 0; pass < (b.narrow_lower ? 2 : 1); ++pass) {
+        decimal trial = *this;
+        trial.round(keep, pass ? !near : near);
+        int lo = trial.compare(lower);
+        int hi = trial.compare(upper);
+        if ((lo > 0 || (lo == 0 && inclusive)) &&
+            (hi < 0 || (hi == 0 && inclusive))) {
+          *this = trial;
+          return;
         }
-        length = keep;
-        if (up) {
-            int i = keep;
-            while (i > 0 && digits[i - 1] == '9')
-                --i;
-            if (i == 0) {
-                digits[0] = '1';
-                ++point;
-                length = 1;
-            } else {
-                ++digits[i - 1];
-                length = i;
-            }
-        }
-        trim();
+      }
     }
-    int compare(const decimal& other) const {
-        if (zero() || other.zero()) return int(other.zero()) - int(zero());
-        if (point != other.point) return point < other.point ? -1 : 1;
-        int count = length < other.length ? length : other.length;
-        for (int i = 0; i < count; ++i)
-            if (digits[i] != other.digits[i]) return digits[i] < other.digits[i] ? -1 : 1;
-        return length < other.length ? -1 : length == other.length ? 0 : 1;
-    }
-    // The shortest decimal is the nearest coefficient at the first
-    // precision whose rounding interval contains the requested binary value.
-    // At powers of two the lower interval has half the usual width.
-    void shortest(const binary& b) {
-        if (length == 1 || !b.significand) return;
-        decimal lower, upper;
-        lower.assign(4 * b.significand - (b.narrow_lower ? 1 : 2), b.exponent - 2);
-        upper.assign(4 * b.significand + 2, b.exponent - 2);
-        bool inclusive = (b.significand & 1) == 0;
-        for (int keep = 1; keep < length && keep <= 17; ++keep) {
-            bool near = nearer_up(keep);
-            for (int pass = 0; pass < (b.narrow_lower ? 2 : 1); ++pass) {
-                decimal trial = *this;
-                trial.round(keep, pass ? !near : near);
-                int lo = trial.compare(lower);
-                int hi = trial.compare(upper);
-                if ((lo > 0 || (lo == 0 && inclusive)) && (hi < 0 || (hi == 0 && inclusive))) {
-                    *this = trial;
-                    return;
-                }
-            }
-        }
-    }
+  }
 };
 } // namespace __fp
 } // namespace std

@@ -3,12 +3,14 @@
 #ifdef NDEBUG
 #define assert(...) static_cast<void>(0)
 #else
-#define assert(...) (static_cast<bool>((__VA_ARGS__)) ? static_cast<void>(0) : __builtin_trap())
+#define assert(...)                                                            \
+  (static_cast<bool>((__VA_ARGS__)) ? static_cast<void>(0) : __builtin_trap())
 #endif
 #else
 #ifdef NDEBUG
 #define assert(expr) static_cast<void>(0)
 #else
-#define assert(expr) (static_cast<bool>(expr) ? static_cast<void>(0) : __builtin_trap())
+#define assert(expr)                                                           \
+  (static_cast<bool>(expr) ? static_cast<void>(0) : __builtin_trap())
 #endif
 #endif

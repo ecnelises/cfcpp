@@ -181,12 +181,12 @@
 inline int __cf_errno = 0;
 #define errno __cf_errno
 #elif defined(_WIN32)
-extern "C" int* _errno() noexcept;
+extern "C" int *_errno() noexcept;
 #define errno (*_errno())
 #elif defined(__APPLE__)
-extern "C" int* __error() noexcept;
+extern "C" int *__error() noexcept;
 #define errno (*__error())
 #else
-extern "C" int* __errno_location() noexcept;
+extern "C" int *__errno_location() noexcept;
 #define errno (*__errno_location())
 #endif

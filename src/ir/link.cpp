@@ -5,125 +5,141 @@
 namespace cf::ir {
 namespace {
 using Names = std::unordered_set<string>;
-[[noreturn]] void conflict(const string& name) {
-    fail({}, "multiple definitions of '" + name + "'", "E.link.odr");
+[[noreturn]] void conflict(const string &name) {
+  fail({}, "multiple definitions of '" + name + "'", "E.link.odr");
 }
 // A translation unit owns its private names, including address constants
 // stored inside other data definitions. Keep external spellings untouched.
-void privatize(Module& m, Names& used, size_t unit) {
-    std::unordered_map<string, string> mapping;
-    auto local = [&](auto& def) {
-        if (!def.local) return;
-        auto name = ".Lcf." + to_string(unit) + "." + def.name;
-        while (!used.insert(name).second)
-            name += "_";
-        mapping[def.name] = name;
-        def.name = std::move(name);
-    };
-    for (auto& f : m.functions)
-        local(f);
-    for (auto& d : m.data)
-        local(d);
-    auto rewrite = [&](string& symbol) {
-        if (auto it = mapping.find(symbol); it != mapping.end()) symbol = it->second;
-    };
-    for (auto& f : m.functions)
-        for (auto& op : f.code)
-            if (!op.symbol.empty()) rewrite(op.symbol);
-    for (auto& d : m.data)
-        for (auto& ref : d.fixups)
-            rewrite(ref.symbol);
+void privatize(Module &m, Names &used, size_t unit) {
+  std::unordered_map<string, string> mapping;
+  auto local = [&](auto &def) {
+    if (!def.local)
+      return;
+    auto name = ".Lcf." + to_string(unit) + "." + def.name;
+    while (!used.insert(name).second)
+      name += "_";
+    mapping[def.name] = name;
+    def.name = std::move(name);
+  };
+  for (auto &f : m.functions)
+    local(f);
+  for (auto &d : m.data)
+    local(d);
+  auto rewrite = [&](string &symbol) {
+    if (auto it = mapping.find(symbol); it != mapping.end())
+      symbol = it->second;
+  };
+  for (auto &f : m.functions)
+    for (auto &op : f.code)
+      if (!op.symbol.empty())
+        rewrite(op.symbol);
+  for (auto &d : m.data)
+    for (auto &ref : d.fixups)
+      rewrite(ref.symbol);
 }
 } // namespace
 Module merge(vector<Module> modules) {
-    if (modules.empty()) fail("no input modules");
-    if (modules.size() == 1) return std::move(modules.front());
-    Module out;
-    out.target = modules.front().target;
-    out.dialect = modules.front().dialect;
-    Names used;
-    std::unordered_map<string, size_t> objects;
-    for (auto& m : modules) {
-        m.verify();
-        if (m.target != out.target) fail("cannot link different targets");
-        if (m.dialect != out.dialect)
-            fail({}, "cannot merge IR from different language modes", "E.ir.dialect");
-        for (auto& d : m.data) {
-            used.insert(d.name);
-            for (auto& fix : d.fixups)
-                used.insert(fix.symbol);
-        }
-        for (auto& f : m.functions) {
-            used.insert(f.name);
-            for (auto& x : f.code)
-                if (!x.symbol.empty()) used.insert(x.symbol);
-        }
+  if (modules.empty())
+    fail("no input modules");
+  if (modules.size() == 1)
+    return std::move(modules.front());
+  Module out;
+  out.target = modules.front().target;
+  out.dialect = modules.front().dialect;
+  Names used;
+  std::unordered_map<string, size_t> objects;
+  for (auto &m : modules) {
+    m.verify();
+    if (m.target != out.target)
+      fail("cannot link different targets");
+    if (m.dialect != out.dialect)
+      fail({}, "cannot merge IR from different language modes", "E.ir.dialect");
+    for (auto &d : m.data) {
+      used.insert(d.name);
+      for (auto &fix : d.fixups)
+        used.insert(fix.symbol);
     }
-    std::unordered_map<string, size_t> funcs;
-    for (size_t unit = 0; unit < modules.size(); ++unit) {
-        auto& m = modules[unit];
-        privatize(m, used, unit);
-        for (auto& d : m.data) {
-            if (funcs.contains(d.name)) conflict(d.name);
-            auto [it, fresh] = objects.emplace(d.name, out.data.size());
-            if (fresh) {
-                out.data.push_back(std::move(d));
-                continue;
-            }
-            auto& other = out.data[it->second];
-            if ((!d.weak && !other.weak) || d.align != other.align ||
-                d.bytes.size() != other.bytes.size())
-                conflict(d.name);
-            if (!d.weak) other = std::move(d);
-        }
-        for (auto& f : m.functions) {
-            if (objects.contains(f.name)) conflict(f.name);
-            auto [it, fresh] = funcs.emplace(f.name, out.functions.size());
-            if (fresh) {
-                out.functions.push_back(std::move(f));
-                continue;
-            }
-            auto& other = out.functions[it->second];
-            if ((!f.weak && !other.weak) || f.result != other.result || f.params != other.params ||
-                f.variadic != other.variadic || f.startup != other.startup)
-                conflict(f.name);
-            if (!f.weak) other = std::move(f);
-        }
+    for (auto &f : m.functions) {
+      used.insert(f.name);
+      for (auto &x : f.code)
+        if (!x.symbol.empty())
+          used.insert(x.symbol);
     }
-    out.verify();
-    return out;
+  }
+  std::unordered_map<string, size_t> funcs;
+  for (size_t unit = 0; unit < modules.size(); ++unit) {
+    auto &m = modules[unit];
+    privatize(m, used, unit);
+    for (auto &d : m.data) {
+      if (funcs.contains(d.name))
+        conflict(d.name);
+      auto [it, fresh] = objects.emplace(d.name, out.data.size());
+      if (fresh) {
+        out.data.push_back(std::move(d));
+        continue;
+      }
+      auto &other = out.data[it->second];
+      if ((!d.weak && !other.weak) || d.align != other.align ||
+          d.bytes.size() != other.bytes.size())
+        conflict(d.name);
+      if (!d.weak)
+        other = std::move(d);
+    }
+    for (auto &f : m.functions) {
+      if (objects.contains(f.name))
+        conflict(f.name);
+      auto [it, fresh] = funcs.emplace(f.name, out.functions.size());
+      if (fresh) {
+        out.functions.push_back(std::move(f));
+        continue;
+      }
+      auto &other = out.functions[it->second];
+      if ((!f.weak && !other.weak) || f.result != other.result ||
+          f.params != other.params || f.variadic != other.variadic ||
+          f.startup != other.startup)
+        conflict(f.name);
+      if (!f.weak)
+        other = std::move(f);
+    }
+  }
+  out.verify();
+  return out;
 }
 
 // Without an operating-system CRT or a dynamic loader, initialize around
 // the program's main. Hosted objects retain platform startup sections.
-void wrapMain(Module& m) {
-    vector<string> before, after;
-    Function* main = nullptr;
-    for (auto& f : m.functions) {
-        if (f.name == "main") main = &f;
-        if (f.startup == 1) before.push_back(f.name);
-        if (f.startup == -1) after.push_back(f.name);
-    }
-    if (!main || (before.empty() && after.empty())) return;
-    for (auto& f : m.functions)
-        f.startup = 0;
-    main->name = ".Lcf.main";
-    main->local = true;
-    Function entry;
-    entry.name = "main";
-    entry.result = main->result;
-    entry.params = main->params;
-    Builder b{entry};
-    vector<int> args;
-    for (size_t i = 0; i < entry.params.size(); ++i)
-        args.push_back(b.emit(Arg, entry.params[i], {}, i));
-    for (auto& name : before)
-        b.emit(Call, Void, {}, 0, 0, name);
-    int status = b.emit(Call, main->result, args, 0, 0, main->name);
-    for (auto it = after.rbegin(); it != after.rend(); ++it)
-        b.emit(Call, Void, {}, 0, 0, *it);
-    b.emit(Ret, Void, status ? vector<int>{status} : vector<int>{});
-    m.functions.push_back(std::move(entry));
-    m.verify();
+void wrap_main(Module &m) {
+  vector<string> before, after;
+  Function *main = nullptr;
+  for (auto &f : m.functions) {
+    if (f.name == "main")
+      main = &f;
+    if (f.startup == 1)
+      before.push_back(f.name);
+    if (f.startup == -1)
+      after.push_back(f.name);
+  }
+  if (!main || (before.empty() && after.empty()))
+    return;
+  for (auto &f : m.functions)
+    f.startup = 0;
+  main->name = ".Lcf.main";
+  main->local = true;
+  Function entry;
+  entry.name = "main";
+  entry.result = main->result;
+  entry.params = main->params;
+  Builder b{entry};
+  vector<int> args;
+  for (size_t i = 0; i < entry.params.size(); ++i)
+    args.push_back(b.emit(Arg, entry.params[i], {}, i));
+  for (auto &name : before)
+    b.emit(Call, Void, {}, 0, 0, name);
+  int status = b.emit(Call, main->result, args, 0, 0, main->name);
+  for (auto it = after.rbegin(); it != after.rend(); ++it)
+    b.emit(Call, Void, {}, 0, 0, *it);
+  b.emit(Ret, Void, status ? vector<int>{status} : vector<int>{});
+  m.functions.push_back(std::move(entry));
+  m.verify();
 }
 } // namespace cf::ir

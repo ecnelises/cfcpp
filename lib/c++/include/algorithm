@@ -3,324 +3,365 @@
 #include <iterator>
 
 namespace std {
-template <class T> constexpr const T& min(const T& a, const T& b) {
-    return b < a ? b : a;
+template <class T> constexpr const T &min(const T &a, const T &b) {
+  return b < a ? b : a;
 }
-template <class T> constexpr const T& max(const T& a, const T& b) {
-    return a < b ? b : a;
-}
-template <class T, class Compare> constexpr const T& min(const T& a, const T& b, Compare cmp) {
-    return cmp(b, a) ? b : a;
-}
-template <class T, class Compare> constexpr const T& max(const T& a, const T& b, Compare cmp) {
-    return cmp(a, b) ? b : a;
-}
-template <class T> constexpr const T& clamp(const T& v, const T& lo, const T& hi) {
-    return v < lo ? lo : (hi < v ? hi : v);
+template <class T> constexpr const T &max(const T &a, const T &b) {
+  return a < b ? b : a;
 }
 template <class T, class Compare>
-constexpr const T& clamp(const T& v, const T& lo, const T& hi, Compare cmp) {
-    return cmp(v, lo) ? lo : (cmp(hi, v) ? hi : v);
+constexpr const T &min(const T &a, const T &b, Compare cmp) {
+  return cmp(b, a) ? b : a;
 }
-template <class I, class T> constexpr I find(I first, I last, const T& v) {
-    while (first != last && !(*first == v))
-        ++first;
-    return first;
+template <class T, class Compare>
+constexpr const T &max(const T &a, const T &b, Compare cmp) {
+  return cmp(a, b) ? b : a;
+}
+template <class T>
+constexpr const T &clamp(const T &v, const T &lo, const T &hi) {
+  return v < lo ? lo : (hi < v ? hi : v);
+}
+template <class T, class Compare>
+constexpr const T &clamp(const T &v, const T &lo, const T &hi, Compare cmp) {
+  return cmp(v, lo) ? lo : (cmp(hi, v) ? hi : v);
+}
+template <class I, class T> constexpr I find(I first, I last, const T &v) {
+  while (first != last && !(*first == v))
+    ++first;
+  return first;
 }
 template <class I, class F> constexpr I find_if(I first, I last, F pred) {
-    while (first != last && !pred(*first))
-        ++first;
-    return first;
+  while (first != last && !pred(*first))
+    ++first;
+  return first;
 }
 template <class I, class F> constexpr I find_if_not(I first, I last, F pred) {
-    while (first != last && pred(*first))
-        ++first;
-    return first;
+  while (first != last && pred(*first))
+    ++first;
+  return first;
 }
 template <class I, class F> constexpr bool all_of(I first, I last, F pred) {
-    return std::find_if_not(first, last, pred) == last;
+  return std::find_if_not(first, last, pred) == last;
 }
 template <class I, class F> constexpr bool any_of(I first, I last, F pred) {
-    return std::find_if(first, last, pred) != last;
+  return std::find_if(first, last, pred) != last;
 }
 template <class I, class F> constexpr bool none_of(I first, I last, F pred) {
-    return std::find_if(first, last, pred) == last;
+  return std::find_if(first, last, pred) == last;
 }
 template <class I, class F> constexpr F for_each(I first, I last, F op) {
-    for (; first != last; ++first)
-        op(*first);
-    return op;
+  for (; first != last; ++first)
+    op(*first);
+  return op;
 }
-template <class I, class T> constexpr ptrdiff_t count(I first, I last, const T& v) {
-    ptrdiff_t n = 0;
-    for (; first != last; ++first)
-        if (*first == v) ++n;
-    return n;
+template <class I, class T>
+constexpr ptrdiff_t count(I first, I last, const T &v) {
+  ptrdiff_t n = 0;
+  for (; first != last; ++first)
+    if (*first == v)
+      ++n;
+  return n;
 }
-template <class I, class F> constexpr ptrdiff_t count_if(I first, I last, F pred) {
-    ptrdiff_t n = 0;
-    for (; first != last; ++first)
-        if (pred(*first)) ++n;
-    return n;
+template <class I, class F>
+constexpr ptrdiff_t count_if(I first, I last, F pred) {
+  ptrdiff_t n = 0;
+  for (; first != last; ++first)
+    if (pred(*first))
+      ++n;
+  return n;
 }
 template <class I, class J> constexpr bool equal(I a, I end, J b) {
-    for (; a != end; ++a, ++b)
-        if (!(*a == *b)) return false;
-    return true;
+  for (; a != end; ++a, ++b)
+    if (!(*a == *b))
+      return false;
+  return true;
 }
 template <class I, class J> constexpr bool equal(I a, I end, J b, J stop) {
-    while (a != end && b != stop) {
-        if (!(*a == *b)) return false;
-        ++a;
-        ++b;
-    }
-    return a == end && b == stop;
+  while (a != end && b != stop) {
+    if (!(*a == *b))
+      return false;
+    ++a;
+    ++b;
+  }
+  return a == end && b == stop;
 }
-template <class I, class J> constexpr bool lexicographical_compare(I a, I end, J b, J stop) {
-    while (a != end && b != stop) {
-        if (*a < *b) return true;
-        if (*b < *a) return false;
-        ++a;
-        ++b;
-    }
-    return a == end && b != stop;
+template <class I, class J>
+constexpr bool lexicographical_compare(I a, I end, J b, J stop) {
+  while (a != end && b != stop) {
+    if (*a < *b)
+      return true;
+    if (*b < *a)
+      return false;
+    ++a;
+    ++b;
+  }
+  return a == end && b != stop;
 }
 template <class I, class O> constexpr O copy(I first, I last, O out) {
-    while (first != last)
-        *out++ = *first++;
-    return out;
+  while (first != last)
+    *out++ = *first++;
+  return out;
 }
 template <class I, class D, class O> constexpr O copy_n(I first, D n, O out) {
-    while (n > 0) {
-        *out++ = *first++;
-        --n;
-    }
-    return out;
+  while (n > 0) {
+    *out++ = *first++;
+    --n;
+  }
+  return out;
 }
-template <class I, class O, class P> constexpr O copy_if(I first, I last, O out, P pred) {
-    for (; first != last; ++first)
-        if (pred(*first)) *out++ = *first;
-    return out;
+template <class I, class O, class P>
+constexpr O copy_if(I first, I last, O out, P pred) {
+  for (; first != last; ++first)
+    if (pred(*first))
+      *out++ = *first;
+  return out;
 }
 template <class I, class O> constexpr O copy_backward(I first, I last, O out) {
-    while (first != last)
-        *--out = *--last;
-    return out;
+  while (first != last)
+    *--out = *--last;
+  return out;
 }
-template <class I, class T> constexpr void fill(I first, I last, const T& value) {
-    while (first != last)
-        *first++ = value;
+template <class I, class T>
+constexpr void fill(I first, I last, const T &value) {
+  while (first != last)
+    *first++ = value;
 }
-template <class I, class D, class T> constexpr I fill_n(I first, D n, const T& value) {
-    while (n > 0) {
-        *first++ = value;
-        --n;
-    }
-    return first;
+template <class I, class D, class T>
+constexpr I fill_n(I first, D n, const T &value) {
+  while (n > 0) {
+    *first++ = value;
+    --n;
+  }
+  return first;
 }
 template <class I, class F> constexpr void generate(I first, I last, F op) {
-    while (first != last)
-        *first++ = op();
+  while (first != last)
+    *first++ = op();
 }
-template <class I, class O, class F> constexpr O transform(I first, I last, O dst, F op) {
-    while (first != last)
-        *dst++ = op(*first++);
-    return dst;
+template <class I, class O, class F>
+constexpr O transform(I first, I last, O dst, F op) {
+  while (first != last)
+    *dst++ = op(*first++);
+  return dst;
 }
 template <class I, class J, class O, class F>
 constexpr O transform(I first, I last, J other, O dst, F op) {
-    while (first != last)
-        *dst++ = op(*first++, *other++);
-    return dst;
+  while (first != last)
+    *dst++ = op(*first++, *other++);
+  return dst;
 }
 template <class I, class T>
-constexpr void replace(I first, I last, const T& oldValue, const T& newValue) {
-    for (; first != last; ++first)
-        if (*first == oldValue) *first = newValue;
+constexpr void replace(I first, I last, const T &oldValue, const T &newValue) {
+  for (; first != last; ++first)
+    if (*first == oldValue)
+      *first = newValue;
 }
-template <class I, class T> constexpr I remove(I first, I last, const T& v) {
-    auto out = first;
-    for (; first != last; ++first)
-        if (!(*first == v)) {
-            if (out != first) *out = std::move(*first);
-            ++out;
-        }
-    return out;
+template <class I, class T> constexpr I remove(I first, I last, const T &v) {
+  auto out = first;
+  for (; first != last; ++first)
+    if (!(*first == v)) {
+      if (out != first)
+        *out = std::move(*first);
+      ++out;
+    }
+  return out;
 }
 template <class I, class F> constexpr I remove_if(I first, I last, F pred) {
-    auto out = first;
-    for (; first != last; ++first)
-        if (!pred(*first)) {
-            if (out != first) *out = std::move(*first);
-            ++out;
-        }
-    return out;
+  auto out = first;
+  for (; first != last; ++first)
+    if (!pred(*first)) {
+      if (out != first)
+        *out = std::move(*first);
+      ++out;
+    }
+  return out;
 }
 template <class I> constexpr I unique(I first, I last) {
-    if (first == last) return last;
-    I previous = first;
-    while (++first != last)
-        if (!(*previous == *first)) {
-            if (++previous != first) *previous = std::move(*first);
-        }
-    return ++previous;
+  if (first == last)
+    return last;
+  I previous = first;
+  while (++first != last)
+    if (!(*previous == *first)) {
+      if (++previous != first)
+        *previous = std::move(*first);
+    }
+  return ++previous;
 }
 template <class I, class J> constexpr void iter_swap(I a, J b) {
-    std::swap(*a, *b);
+  std::swap(*a, *b);
 }
 template <class I, class J> constexpr J swap_ranges(I first, I last, J out) {
-    for (; first != last; ++first, ++out)
-        std::iter_swap(first, out);
-    return out;
+  for (; first != last; ++first, ++out)
+    std::iter_swap(first, out);
+  return out;
 }
 template <class I> constexpr void reverse(I first, I last) {
-    while (first != last && first != --last) {
-        std::iter_swap(first, last);
-        ++first;
-    }
+  while (first != last && first != --last) {
+    std::iter_swap(first, last);
+    ++first;
+  }
 }
 template <class I, class O> constexpr O reverse_copy(I first, I last, O out) {
-    while (first != last)
-        *out++ = *--last;
-    return out;
+  while (first != last)
+    *out++ = *--last;
+  return out;
 }
 template <class I> constexpr I rotate(I first, I middle, I last) {
-    if (first == middle) return last;
-    if (middle == last) return first;
-    auto second = middle;
-    do {
-        std::iter_swap(first, second);
-        ++first;
-        ++second;
-        if (first == middle) middle = second;
-    } while (second != last);
-    auto out = first;
-    second = middle;
-    while (second != last) {
-        std::iter_swap(first, second);
-        ++first;
-        ++second;
-        if (first == middle)
-            middle = second;
-        else if (second == last)
-            second = middle;
-    }
-    return out;
+  if (first == middle)
+    return last;
+  if (middle == last)
+    return first;
+  auto second = middle;
+  do {
+    std::iter_swap(first, second);
+    ++first;
+    ++second;
+    if (first == middle)
+      middle = second;
+  } while (second != last);
+  auto out = first;
+  second = middle;
+  while (second != last) {
+    std::iter_swap(first, second);
+    ++first;
+    ++second;
+    if (first == middle)
+      middle = second;
+    else if (second == last)
+      second = middle;
+  }
+  return out;
 }
 
 template <class I, class C> constexpr I min_element(I first, I last, C less) {
-    if (first == last) return last;
-    auto out = first;
-    while (++first != last)
-        if (less(*first, *out)) out = first;
-    return out;
+  if (first == last)
+    return last;
+  auto out = first;
+  while (++first != last)
+    if (less(*first, *out))
+      out = first;
+  return out;
 }
 template <class I> constexpr I min_element(I first, I last) {
-    if (first == last) return last;
-    auto out = first;
-    while (++first != last)
-        if (*first < *out) out = first;
-    return out;
+  if (first == last)
+    return last;
+  auto out = first;
+  while (++first != last)
+    if (*first < *out)
+      out = first;
+  return out;
 }
 template <class I> constexpr I max_element(I first, I last) {
-    if (first == last) return last;
-    auto out = first;
-    while (++first != last)
-        if (*out < *first) out = first;
-    return out;
+  if (first == last)
+    return last;
+  auto out = first;
+  while (++first != last)
+    if (*out < *first)
+      out = first;
+  return out;
 }
-template <class I, class T> constexpr I lower_bound(I first, I last, const T& v) {
-    auto count = std::distance(first, last);
-    while (count > 0) {
-        auto half = count / 2;
-        auto mid = std::next(first, half);
-        if (*mid < v) {
-            first = ++mid;
-            count -= half + 1;
-        } else
-            count = half;
-    }
-    return first;
+template <class I, class T>
+constexpr I lower_bound(I first, I last, const T &v) {
+  auto count = std::distance(first, last);
+  while (count > 0) {
+    auto half = count / 2;
+    auto mid = std::next(first, half);
+    if (*mid < v) {
+      first = ++mid;
+      count -= half + 1;
+    } else
+      count = half;
+  }
+  return first;
 }
-template <class I, class T> constexpr I upper_bound(I first, I last, const T& v) {
-    auto count = std::distance(first, last);
-    while (count > 0) {
-        auto half = count / 2;
-        auto mid = std::next(first, half);
-        if (!(v < *mid)) {
-            first = ++mid;
-            count -= half + 1;
-        } else
-            count = half;
-    }
-    return first;
+template <class I, class T>
+constexpr I upper_bound(I first, I last, const T &v) {
+  auto count = std::distance(first, last);
+  while (count > 0) {
+    auto half = count / 2;
+    auto mid = std::next(first, half);
+    if (!(v < *mid)) {
+      first = ++mid;
+      count -= half + 1;
+    } else
+      count = half;
+  }
+  return first;
 }
-template <class I, class T> constexpr bool binary_search(I first, I last, const T& v) {
-    auto it = std::lower_bound(first, last, v);
-    return it != last && !(v < *it);
+template <class I, class T>
+constexpr bool binary_search(I first, I last, const T &v) {
+  auto it = std::lower_bound(first, last, v);
+  return it != last && !(v < *it);
 }
-template <class I, class T> constexpr pair<I, I> equal_range(I first, I last, const T& v) {
-    return {std::lower_bound(first, last, v), std::upper_bound(first, last, v)};
+template <class I, class T>
+constexpr pair<I, I> equal_range(I first, I last, const T &v) {
+  return {std::lower_bound(first, last, v), std::upper_bound(first, last, v)};
 }
 template <class I> constexpr bool is_sorted(I first, I last) {
-    if (first == last) return true;
-    auto prior = first;
-    while (++first != last) {
-        if (*first < *prior) return false;
-        prior = first;
-    }
+  if (first == last)
     return true;
+  auto prior = first;
+  while (++first != last) {
+    if (*first < *prior)
+      return false;
+    prior = first;
+  }
+  return true;
 }
 
 // Restore a binary heap rooted at parent in the half-open range [0,n).
 template <class I, class C>
 constexpr void __cf_sift(I first, ptrdiff_t parent, ptrdiff_t n, C cmp) {
-    while (parent < n / 2) {
-        ptrdiff_t child = 2 * parent + 1;
-        if (child + 1 < n && cmp(first[child], first[child + 1])) ++child;
-        if (!cmp(first[parent], first[child])) return;
-        std::swap(first[parent], first[child]);
-        parent = child;
-    }
+  while (parent < n / 2) {
+    ptrdiff_t child = 2 * parent + 1;
+    if (child + 1 < n && cmp(first[child], first[child + 1]))
+      ++child;
+    if (!cmp(first[parent], first[child]))
+      return;
+    std::swap(first[parent], first[child]);
+    parent = child;
+  }
 }
 template <class I, class C> constexpr void make_heap(I first, I last, C cmp) {
-    ptrdiff_t n = last - first;
-    for (ptrdiff_t i = n / 2; i != 0;)
-        std::__cf_sift(first, --i, n, cmp);
+  ptrdiff_t n = last - first;
+  for (ptrdiff_t i = n / 2; i != 0;)
+    std::__cf_sift(first, --i, n, cmp);
 }
 template <class I, class C> constexpr void sort_heap(I first, I last, C cmp) {
-    ptrdiff_t n = last - first;
-    while (n > 1) {
-        std::swap(first[0], first[--n]);
-        std::__cf_sift(first, 0, n, cmp);
-    }
+  ptrdiff_t n = last - first;
+  while (n > 1) {
+    std::swap(first[0], first[--n]);
+    std::__cf_sift(first, 0, n, cmp);
+  }
 }
 template <class I, class C> constexpr void sort(I first, I last, C cmp) {
-    std::make_heap(first, last, cmp);
-    std::sort_heap(first, last, cmp);
+  std::make_heap(first, last, cmp);
+  std::sort_heap(first, last, cmp);
 }
 template <class I> constexpr void sort(I first, I last) {
-    std::less<decltype(*first)> cmp;
-    std::sort(first, last, cmp);
+  std::less<decltype(*first)> cmp;
+  std::sort(first, last, cmp);
 }
 template <class I> constexpr bool next_permutation(I first, I last) {
-    if (first == last) return false;
-    auto i = last;
-    if (first == --i) return false;
-    for (;;) {
-        auto right = i;
-        if (*--i < *right) {
-            auto j = last;
-            while (!(*i < *--j)) {
-            }
-            std::iter_swap(i, j);
-            std::reverse(right, last);
-            return true;
-        }
-        if (i == first) {
-            std::reverse(first, last);
-            return false;
-        }
+  if (first == last)
+    return false;
+  auto i = last;
+  if (first == --i)
+    return false;
+  for (;;) {
+    auto right = i;
+    if (*--i < *right) {
+      auto j = last;
+      while (!(*i < *--j)) {
+      }
+      std::iter_swap(i, j);
+      std::reverse(right, last);
+      return true;
     }
+    if (i == first) {
+      std::reverse(first, last);
+      return false;
+    }
+  }
 }
 } // namespace std

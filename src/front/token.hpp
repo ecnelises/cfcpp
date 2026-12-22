@@ -4,29 +4,29 @@
 namespace cf::front {
 enum class Kind { Id, Number, Character, String, Punct, Newline, End, Empty };
 struct Token {
-    Kind kind = Kind::End;
-    string text;
-    Loc loc;
-    bool space = false;
-    bool is(string_view word) const { return text == word; }
-    bool id() const { return kind == Kind::Id; }
-    Json json() const;
+  Kind kind = Kind::End;
+  string text;
+  Loc loc;
+  bool space = false;
+  bool is(string_view word) const { return text == word; }
+  bool id() const { return kind == Kind::Id; }
+  Json json() const;
 };
 using Tokens = vector<Token>;
 Tokens lex(string_view text, string path, Dialect dialect);
-string render(const Tokens& ts, bool keepSpace = false);
+string render(const Tokens &ts, bool keep_space = false);
 string alternative(string_view word);
-string stringLiteral(string_view bytes);
+string string_literal(string_view bytes);
 struct Quoted {
-    string prefix, bytes, suffix;
-    vector<uint32_t> units;
+  string prefix, bytes, suffix;
+  vector<uint32_t> units;
 };
-Quoted decode(const Token& t, Dialect d);
+Quoted decode(const Token &t, Dialect d);
 struct Integer {
-    uint64_t value;
-    int base;
-    bool unsign;
-    int length; // 0, long, long long or size suffix
+  uint64_t value;
+  int base;
+  bool unsign;
+  int length; // 0, long, long long or size suffix
 };
-Integer integerLiteral(const Token& t, Dialect d);
+Integer integer_literal(const Token &t, Dialect d);
 } // namespace cf::front

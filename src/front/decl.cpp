@@ -3,574 +3,648 @@
 #include <climits>
 
 namespace cf::front {
-void Parser::translationUnit() {
-    while (!done())
-        item();
+void Parser::translation_unit() {
+  while (!done())
+    item();
 }
-void Parser::namespaceDecl() {
-    auto loc = need("namespace").loc;
-    attributes();
-    auto prev = ns;
-    string name = is("{") ? "__anonymous" : qualifiedId();
-    if (take("=")) {
-        string target = qualifiedId();
-        need(";");
-        ctx.namespaceAlias[name] = target;
-        return;
-    }
-    auto qualified = qualify(name);
-    if (name == "__anonymous") scopes.back().usingNS.push_back(qualified);
-    ns = qualified;
-    ctx.namespaces.insert(ns);
-    need("{");
-    push();
-    while (!take("}"))
-        item();
-    leave();
-    ns = prev;
-    (void)loc;
-}
-void Parser::usingDecl() {
-    auto loc = need("using").loc;
-    if (take("enum")) {
-        auto name = qualifiedId();
-        auto type = lookupType(name);
-        if (!type || type->k != K::Enum || !ctx.enumerators.contains(type->plain))
-            diagnostic(loc, "using enum requires a defined enumeration", "E.enum.using");
-        for (auto member : ctx.enumerators.at(type->plain)) {
-            auto& table = fn ? scopes.back().vars : ctx.globals;
-            auto [it, inserted] = table.emplace(fn ? member->name : qualify(member->name), member);
-            if (!inserted && it->second != member)
-                diagnostic(loc, "conflicting using enum declaration", "E.enum.conflict");
-        }
-    } else if (take("namespace")) {
-        auto name = qualifiedId();
-        for (auto& p : paths(name))
-            if (ctx.namespaces.contains(p)) {
-                name = p;
-                break;
-            }
-        scopes.back().usingNS.push_back(name);
-    } else {
-        take("typename");
-        auto name = qualifiedId();
-        if (take("="))
-            alias(name, typeId(), loc);
-        else if (auto t = lookupType(name))
-            alias(unqualified(name), t, loc);
-        else if (auto v = lookup(name))
-            scopes.back().vars[unqualified(name)] = v;
-        else if (!candidates(name).empty())
-            ctx.overloads[qualify(unqualified(name))] = candidates(name);
-        else
-            diagnostic(loc, "unknown name in using declaration '" + name + "'");
-    }
+void Parser::namespace_decl() {
+  auto loc = need("namespace").loc;
+  attributes();
+  auto prev = ns;
+  string name = is("{") ? "__anonymous" : qualified_id();
+  if (take("=")) {
+    string target = qualified_id();
     need(";");
+    ctx.namespace_alias[name] = target;
+    return;
+  }
+  auto qualified = qualify(name);
+  if (name == "__anonymous")
+    scopes.back().using_ns.push_back(qualified);
+  ns = qualified;
+  ctx.namespaces.insert(ns);
+  need("{");
+  push();
+  while (!take("}"))
+    item();
+  leave();
+  ns = prev;
+  (void)loc;
 }
-void Parser::staticAssert() {
-    auto start = need("static_assert");
-    need("(");
-    auto cond = boolean(expression(2));
-    string reason;
-    if (take(",")) {
-        if (peek().kind != Kind::String) error("expected a static assertion string");
-        while (peek().kind == Kind::String)
-            reason += decode(pop(), ctx.opt.dialect).bytes;
+void Parser::using_decl() {
+  auto loc = need("using").loc;
+  if (take("enum")) {
+    auto name = qualified_id();
+    auto type = lookup_type(name);
+    if (!type || type->k != K::Enum || !ctx.enumerators.contains(type->plain))
+      diagnostic(loc, "using enum requires a defined enumeration",
+                 "E.enum.using");
+    for (auto member : ctx.enumerators.at(type->plain)) {
+      auto &table = fn ? scopes.back().vars : ctx.globals;
+      auto [it, inserted] =
+          table.emplace(fn ? member->name : qualify(member->name), member);
+      if (!inserted && it->second != member)
+        diagnostic(loc, "conflicting using enum declaration",
+                   "E.enum.conflict");
     }
-    need(")");
-    need(";");
-    if (!constant(ctx, cond))
-        diagnostic(start.loc, "static assertion failed" + (reason.empty() ? "" : ": " + reason),
-                   "E.static_assert");
+  } else if (take("namespace")) {
+    auto name = qualified_id();
+    for (auto &p : paths(name))
+      if (ctx.namespaces.contains(p)) {
+        name = p;
+        break;
+      }
+    scopes.back().using_ns.push_back(name);
+  } else {
+    take("typename");
+    auto name = qualified_id();
+    if (take("="))
+      alias(name, type_id(), loc);
+    else if (auto t = lookup_type(name))
+      alias(unqualified(name), t, loc);
+    else if (auto v = lookup(name))
+      scopes.back().vars[unqualified(name)] = v;
+    else if (!candidates(name).empty())
+      ctx.overloads[qualify(unqualified(name))] = candidates(name);
+    else
+      diagnostic(loc, "unknown name in using declaration '" + name + "'");
+  }
+  need(";");
+}
+void Parser::parse_static_assert() {
+  auto start = need("static_assert");
+  need("(");
+  auto cond = boolean(expression(2));
+  string reason;
+  if (take(",")) {
+    if (peek().kind != Kind::String)
+      error("expected a static assertion string");
+    while (peek().kind == Kind::String)
+      reason += decode(pop(), ctx.opt.dialect).bytes;
+  }
+  need(")");
+  need(";");
+  if (!constant(ctx, cond))
+    diagnostic(start.loc,
+               "static assertion failed" +
+                   (reason.empty() ? "" : ": " + reason),
+               "E.static_assert");
 }
 void Parser::item() {
-    Depth guard(*this);
-    attributes();
-    if (take(";")) return;
-    if (take("export")) {
-        if (take("{")) {
-            while (!take("}"))
-                item();
-            return;
-        }
+  Depth guard(*this);
+  attributes();
+  if (take(";"))
+    return;
+  if (take("export")) {
+    if (take("{")) {
+      while (!take("}"))
+        item();
+      return;
     }
-    if (is("namespace") || (is("inline") && is("namespace", 1))) {
-        take("inline");
-        namespaceDecl();
-        return;
-    }
-    if (is("using")) {
-        usingDecl();
-        return;
-    }
-    if (is("static_assert")) {
-        staticAssert();
-        return;
-    }
-    if (is("template")) {
-        templateDecl();
-        return;
-    }
-    if (is("extern") && peek(1).kind == Kind::String) {
-        pop();
-        auto language = pop();
-        if (!language.is("\"C\"") && !language.is("\"C++\""))
-            diagnostic(language.loc, "unknown language linkage");
-        bool old = cLink;
-        cLink = language.is("\"C\"");
-        if (take("{")) {
-            while (!take("}"))
-                item();
-        } else
-            item();
-        cLink = old;
-        return;
-    }
-    if (is("module") || is("import"))
-        diagnostic(peek().loc, "module declaration requires a module build context", "E.module");
-    if (peek().id() && is("(", 1) && deductionGuide()) return;
-    declaration(true);
+  }
+  if (is("namespace") || (is("inline") && is("namespace", 1))) {
+    take("inline");
+    namespace_decl();
+    return;
+  }
+  if (is("using")) {
+    using_decl();
+    return;
+  }
+  if (is("static_assert")) {
+    parse_static_assert();
+    return;
+  }
+  if (is("template")) {
+    template_decl();
+    return;
+  }
+  if (is("extern") && peek(1).kind == Kind::String) {
+    pop();
+    auto language = pop();
+    if (!language.is("\"C\"") && !language.is("\"C++\""))
+      diagnostic(language.loc, "unknown language linkage");
+    bool old = c_link;
+    c_link = language.is("\"C\"");
+    if (take("{")) {
+      while (!take("}"))
+        item();
+    } else
+      item();
+    c_link = old;
+    return;
+  }
+  if (is("module") || is("import"))
+    diagnostic(peek().loc, "module declaration requires a module build context",
+               "E.module");
+  if (peek().id() && is("(", 1) && deduction_guide())
+    return;
+  declaration(true);
 }
 Expr Parser::declaration(bool global, bool field) {
-    auto loc = peek().loc;
-    size_t declarationStart = pos;
-    bool typedefDecl = take("typedef");
-    Spec spec;
-    auto base = specifiers(spec, true);
-    if (take(";")) {
-        if (!base->object() && base->k != K::Enum)
-            diagnostic(loc, "declaration does not declare a name");
-        return empty(loc);
+  auto loc = peek().loc;
+  size_t declaration_start = pos;
+  bool typedef_decl = take("typedef");
+  Spec spec;
+  auto base = specifiers(spec, true);
+  if (take(";")) {
+    if (!base->object() && base->k != K::Enum)
+      diagnostic(loc, "declaration does not declare a name");
+    return empty(loc);
+  }
+  if (base->k == K::Auto) {
+    size_t save = pos;
+    auto pattern = pointer_ops(base);
+    if (is("[")) {
+      if (field || typedef_decl || base->plain == ty.decltype_auto)
+        error("invalid structured binding declaration");
+      auto names = binding_names();
+      bool brace = is("{"), paren = is("(");
+      if (!(brace || paren))
+        need("=");
+      if (paren || brace)
+        pop();
+      auto init = expression(2);
+      if (paren || brace)
+        need(paren ? ")" : "}");
+      need(";");
+      return decompose(names, pattern, spec, init, global);
     }
-    if (base->k == K::Auto) {
-        size_t save = pos;
-        auto pattern = pointerOps(base);
-        if (is("[")) {
-            if (field || typedefDecl || base->plain == ty.decltypeAuto)
-                error("invalid structured binding declaration");
-            auto names = bindingNames();
-            bool brace = is("{"), paren = is("(");
-            if (!(brace || paren)) need("=");
-            if (paren || brace) pop();
-            auto init = expression(2);
-            if (paren || brace) need(paren ? ")" : "}");
-            need(";");
-            return decompose(names, pattern, spec, init, global);
-        }
-        pos = save;
+    pos = save;
+  }
+  Args declarations;
+  do {
+    auto d = declarator(base);
+    if (typedef_decl) {
+      alias(d.name, d.type, d.loc);
+      continue;
     }
-    Args declarations;
-    do {
-        auto d = declarator(base);
-        if (typedefDecl) {
-            alias(d.name, d.type, d.loc);
-            continue;
+    if (d.function) {
+      if (!global)
+        diagnostic(d.loc,
+                   "block-scope function declarations are not supported");
+      bool abbreviated = false;
+      for (auto v : d.params) {
+        auto t = v->type;
+        while (t->ptr() || t->ref())
+          t = t->elem;
+        if (t->k == K::Auto)
+          abbreviated = true;
+      }
+      if (abbreviated) {
+        auto &def = ctx.templates.emplace_back();
+        def.name = qualify(d.name);
+        def.scope = scope_name();
+        def.owner = owner;
+        if (owner)
+          def.environment = scopes;
+        def.loc = d.loc;
+        while (!is(";") && !is("{")) {
+          if (is("("))
+            group("(", ")");
+          else
+            pop();
         }
-        if (d.function) {
-            if (!global) diagnostic(d.loc, "block-scope function declarations are not supported");
-            bool abbreviated = false;
-            for (auto v : d.params) {
-                auto t = v->type;
-                while (t->ptr() || t->ref())
-                    t = t->elem;
-                if (t->k == K::Auto) abbreviated = true;
-            }
-            if (abbreviated) {
-                auto& def = ctx.templates.emplace_back();
-                def.name = qualify(d.name);
-                def.scope = scopeName();
-                def.owner = owner;
-                if (owner) def.environment = scopes;
-                def.loc = d.loc;
-                while (!is(";") && !is("{")) {
-                    if (is("("))
-                        group("(", ")");
-                    else
-                        pop();
-                }
-                if (!take(";")) group("{", "}");
-                def.body = Tokens(tokens.begin() + declarationStart, tokens.begin() + pos);
-                inventParameters(def);
-                if (def.params.empty())
-                    diagnostic(d.loc, "unsupported abbreviated template", "E.template");
-                ctx.generic[def.name].push_back(&def);
-            } else
-                function(d, spec);
-            return empty(loc);
-        }
-        if (d.type->k == K::Void) diagnostic(d.loc, "object cannot have type void");
-        if (spec.isVirtual) diagnostic(d.loc, "virtual requires a function", "E.virtual.member");
-        if (spec.immediate) diagnostic(d.loc, "consteval requires a function");
-        bool member = field && !spec.isStatic;
-        auto storage = member                    ? Storage::Field
-                       : global || spec.isStatic ? Storage::Global
-                                                 : Storage::Local;
-        string name = global && !member ? qualify(d.name) : d.name;
-        auto v = ctx.variable(name, d.type, d.loc, storage);
-        v->constant = spec.constant;
-        v->blockStatic = spec.isStatic && !global;
-        v->mutableField = spec.mutableField;
-        v->isStatic = spec.isStatic || (spec.constant && global && !spec.inlineDecl) ||
-                      (!field && global && d.type->isConst && !spec.external && !spec.inlineDecl);
-        if (storage == Storage::Global) {
-            v->inlineStorage = (global && (spec.inlineDecl || (field && spec.constant)) &&
-                                (!spec.isStatic || field) && !ns.contains("__anonymous")) ||
-                               (v->blockStatic && fn && fn->weak);
-            if (v->inlineStorage) v->isStatic = false;
-            v->symbol = global ? (cLink ? unqualified(name) : name)
-                               : ".Lcf.local." + to_string(ctx.unique++);
-            if (v->blockStatic && v->inlineStorage)
-                v->symbol =
-                    "__cf_static_" + hexBytes(fn->symbol) + "_" + to_string(localStaticIndex++);
-            if (v->symbol.contains("::") || v->symbol.contains("<"))
-                v->symbol = "_ZN" + to_string(name.size()) + hexBytes(name) + "E";
-        }
-        bool equal = take("=");
-        bool direct = !equal && (is("{") || is("("));
-        v->external = spec.external && !equal && !direct;
-        if (!member) {
-            if (!global && spec.isStatic)
-                scopes.back().vars[v->name] = v;
-            else
-                declare(v);
-        }
-        Expr init = nullptr;
-        Ty type = d.type;
-        if (direct && is("(")) {
-            auto where = pop().loc;
-            auto args = list(")");
-            if (type->k == K::Auto || (type->ref() && type->elem->k == K::Auto)) {
-                if (args.size() != 1) diagnostic(where, "auto requires exactly one initializer");
-                init = args.front();
-            } else
-                init = ctx.make(N::Init, where, nullptr, std::move(args), "direct");
-        } else if (is("{"))
-            init = braced();
-        else if (equal)
-            init = expression(2);
-        if (type->k == K::Auto && init && init->kind == N::Init && !init->type) {
-            if (type == ty.decltypeAuto || init->children.size() != 1 || equal)
-                diagnostic(d.loc, "cannot deduce auto from this braced list");
-            init = init->arg();
-        }
-        type = deduce(type, init, d.loc);
-        if (spec.constant && !type->ref()) type = ty.qualify(type, true);
-        if (type->array() && !type->count && init) {
-            int n = init->kind == N::String ? init->type->count : int(init->children.size());
-            type = ty.array(type->elem, n, d.loc);
-        }
-        v->type = type;
-        if (!v->external && type->object() && type->record->abstract)
-            diagnostic(d.loc, "object of abstract class type '" + type->name + "'",
-                       "E.class.abstract");
-        if (!v->external && type->incomplete())
-            diagnostic(d.loc, "incomplete object type '" + type->name + "'");
-        if (spec.align && spec.align < type->align())
-            diagnostic(d.loc, "alignas weakens natural alignment");
-        if (init) {
-            bool listInit = init->kind == N::Init && init->text != "direct";
-            v->init = initialize(type, init, listInit);
-        } else if (!member && !v->external) {
-            if (type->ref()) diagnostic(d.loc, "reference must have an initializer");
-            if (type->object())
-                v->init = construct(type, {}, d.loc);
-            else if (spec.constant || type->isConst)
-                diagnostic(d.loc, "const object requires an initializer");
-        }
-        if (member) {
-            if (owner->field(name)) diagnostic(d.loc, "duplicate member '" + name + "'");
-            int alignment = std::max(type->ref() ? 8 : type->align(), spec.align);
-            int size = type->ref() ? 8 : type->size();
-            owner->align = std::max(owner->align, alignment);
-            v->offset = owner->isUnion ? 0 : int(alignUp(owner->size, alignment));
-            if (int64_t(v->offset) + size > INT_MAX / 2)
-                diagnostic(d.loc, "class size exceeds implementation limit");
-            owner->size = std::max(owner->size, v->offset + size);
-            owner->fields.push_back(v);
-            continue;
-        }
-        if (v->init && type->scalar() && (spec.constant || spec.init || type->isConst)) {
-            auto c = tryConstant(ctx, v->init, spec.constant || spec.init);
-            if (c && c->address.empty()) v->folded = ctx.literal(d.loc, type->plain, c->bits);
-        }
-        if (spec.init && storage != Storage::Global)
-            diagnostic(d.loc, "constinit requires static or thread storage duration",
-                       "E.init.constinit");
-        if (storage == Storage::Global && type->ref() && v->init &&
-            (v->init->kind == N::Construct || v->init->kind == N::Init)) {
-            // Materialized temporaries bound to static references have static duration.
-            auto name = ".Lcf.temporary." + to_string(ctx.unique++);
-            auto tmp = ctx.variable(name, v->init->type, d.loc, Storage::Global);
-            tmp->symbol = name;
-            tmp->isStatic = true;
-            tmp->constant = spec.constant;
-            tmp->init = v->init;
-            staticInitialize(ctx, *tmp, spec.constant || spec.init);
-            v->init = ctx.use(tmp, d.loc);
-        }
-        if (storage == Storage::Global || (spec.constant && (type->aggregate() || type->ref())))
-            staticInitialize(ctx, *v, spec.constant || spec.init);
-        if (storage == Storage::Local || v->blockStatic) {
-            auto node = ctx.make(N::Decl, d.loc, nullptr, v->init ? Args{v->init} : Args{});
-            node->var = v;
-            declarations.push_back(node);
-        }
-    } while (take(","));
-    need(";");
-    if (declarations.empty()) return empty(loc);
-    if (declarations.size() == 1) return declarations.front();
-    return ctx.make(N::Block, loc, nullptr, std::move(declarations), "declarations");
-}
-Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, bool dtor) {
-    Function current;
-    current.name = qualify(d.name);
-    current.params = d.params;
-    current.loc = d.loc;
-    current.result = d.type;
-    current.variadic = d.variadic;
-    current.constant = spec.constant || spec.immediate;
-    current.constrained = constrained;
-    current.templateOrder = templateOrder;
-    current.immediate = spec.immediate;
-    current.owner = owner;
-    current.local = (!owner && spec.isStatic) || ns.contains("__anonymous");
-    if (owner && owner->lambda) current.local = true;
-    for (auto v : current.params) {
-        auto param = v->type;
-        if (param->ref()) param = param->elem;
-        if (param->object() && param->record->lambda) current.local = true;
+        if (!take(";"))
+          group("{", "}");
+        def.body =
+            Tokens(tokens.begin() + declaration_start, tokens.begin() + pos);
+        invent_parameters(def);
+        if (def.params.empty())
+          diagnostic(d.loc, "unsupported abbreviated template", "E.template");
+        ctx.generic[def.name].push_back(&def);
+      } else
+        function(d, spec);
+      return empty(loc);
     }
-    current.isStatic = owner && spec.isStatic;
-    current.cLink = cLink && !owner;
-    current.ctor = ctor;
-    current.dtor = dtor;
-    current.isVirtual = spec.isVirtual;
-    if (current.isVirtual && (!current.method() || ctor || owner->isUnion))
-        diagnostic(d.loc, "virtual requires a non-static member function other than a constructor",
-                   "E.virtual.member");
-    current.instantiated = !specialization.empty();
-    current.weak =
-        !current.local && (spec.inlineDecl || current.constant || owner || current.instantiated);
-    current.isConst = take("const");
-    if (current.isConst && !current.method())
-        diagnostic(d.loc, "const qualifier requires a non-static member function");
-    if (current.method()) {
-        if (take("&"))
-            current.refQualifier = K::Ref;
-        else if (take("&&"))
-            current.refQualifier = K::RRef;
-        if ((ctor || dtor) && current.refQualifier != K::Void)
-            diagnostic(d.loc, "invalid ref-qualifier on special member", "E.class.ref");
+    if (d.type->k == K::Void)
+      diagnostic(d.loc, "object cannot have type void");
+    if (spec.is_virtual)
+      diagnostic(d.loc, "virtual requires a function", "E.virtual.member");
+    if (spec.immediate)
+      diagnostic(d.loc, "consteval requires a function");
+    bool member = field && !spec.is_static;
+    auto storage = member                     ? Storage::Field
+                   : global || spec.is_static ? Storage::Global
+                                              : Storage::Local;
+    string name = global && !member ? qualify(d.name) : d.name;
+    auto v = ctx.variable(name, d.type, d.loc, storage);
+    v->constant = spec.constant;
+    v->block_static = spec.is_static && !global;
+    v->mutable_field = spec.mutable_field;
+    v->is_static = spec.is_static ||
+                   (spec.constant && global && !spec.inline_decl) ||
+                   (!field && global && d.type->is_const && !spec.external &&
+                    !spec.inline_decl);
+    if (storage == Storage::Global) {
+      v->inline_storage =
+          (global && (spec.inline_decl || (field && spec.constant)) &&
+           (!spec.is_static || field) && !ns.contains("__anonymous")) ||
+          (v->block_static && fn && fn->weak);
+      if (v->inline_storage)
+        v->is_static = false;
+      v->symbol = global ? (c_link ? unqualified(name) : name)
+                         : ".Lcf.local." + to_string(ctx.unique++);
+      if (v->block_static && v->inline_storage)
+        v->symbol = "__cf_static_" + hex_bytes(fn->symbol) + "_" +
+                    to_string(local_static_index++);
+      if (v->symbol.contains("::") || v->symbol.contains("<"))
+        v->symbol = "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";
     }
-    if (take("noexcept")) {
-        current.noThrow = true;
-        if (take("(")) {
-            current.noThrow = constant(ctx, expression());
-            need(")");
-        }
-    }
-    attributes();
-    if (take("->")) {
-        if (current.result != ty[K::Auto]) diagnostic(d.loc, "trailing return type requires auto");
-        current.result = typeId();
-    }
-    if (is("requires")) {
-        if (!owner || !owner->name.contains("<"))
-            diagnostic(peek().loc, "constraints require a templated declaration",
-                       "E.constraint.context");
-        Parser p(ctx, requiresClause());
-        p.scopes = scopes;
-        p.owner = owner;
-        p.ns = ns;
-        p.templateDepth = templateDepth;
-        auto condition = p.expression();
-        if (!condition->type || condition->type->k != K::Bool)
-            diagnostic(condition->loc, "constraint expression must have type bool",
-                       "E.constraint.type");
-        if (!constant(ctx, condition)) {
-            if (is("{"))
-                group("{", "}");
-            else {
-                if (take("=")) pop();
-                need(";");
-            }
-            return nullptr;
-        }
-        current.constrained = true;
-    }
-    while (owner && (is("override") || is("final"))) {
-        auto keyword = pop();
-        auto& flag = keyword.is("override") ? current.isOverride : current.isFinal;
-        if (flag) diagnostic(keyword.loc, "duplicate virtual specifier", "E.virtual.member");
-        flag = true;
-    }
-    if (current.name == "main") {
-        if (current.result != ty[K::Int] || current.constant || current.local || current.weak)
-            diagnostic(d.loc, "invalid declaration of main");
-    }
-    if (current.result->array() || current.result->k == K::Fn)
-        diagnostic(d.loc, "invalid function return type");
-    bool defined = is("{") || is(":") || is("=");
-    current.symbol = ctx.mangle(current);
-    if (current.instantiated) current.symbol += "$I" + hexBytes(specialization);
-    auto& set = ctx.overloads[current.name];
-    Function* f = nullptr;
-    for (auto prev : set) {
-        if ((current.instantiated || prev->instantiated) && prev->symbol != current.symbol)
-            continue;
-        if (prev->isConst != current.isConst || prev->variadic != current.variadic ||
-            prev->params.size() != d.params.size())
-            continue;
-        bool matches = true;
-        for (size_t i = 0; i < d.params.size(); ++i)
-            if (prev->params[i]->type->plain != d.params[i]->type->plain) matches = false;
-        if (!matches) continue;
-        if (prev->refQualifier != current.refQualifier) {
-            if (prev->refQualifier == K::Void || current.refQualifier == K::Void)
-                diagnostic(d.loc, "cannot mix ref-qualified and unqualified member overloads",
-                           "E.class.ref");
-            continue;
-        }
-        if (prev->result != current.result || prev->constant != current.constant ||
-            prev->immediate != current.immediate)
-            diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");
-        if (defined && prev->defined)
-            diagnostic(d.loc, "redefinition of function '" + current.name + "'");
-        for (size_t i = 0; i < d.params.size(); ++i) {
-            auto& old = prev->params[i]->init;
-            auto& now = d.params[i]->init;
-            if (old && now) diagnostic(d.loc, "duplicate default argument");
-            if (old)
-                now = old;
-            else if (now)
-                old = now;
-        }
-        f = prev;
-        if (defined) *f = std::move(current);
-        break;
-    }
-    if (!f) {
-        if (!set.empty() && (current.cLink || current.name == "main"))
-            diagnostic(d.loc, "function cannot be overloaded");
-        f = &ctx.functions.emplace_back(std::move(current));
-        set.push_back(f);
-        if (owner) owner->methods.push_back(f);
-    }
-    if (f->instantiated && (!owner || ctx.generic.contains(f->name)))
-        ctx.instantiated[specialization] = f;
-    if (take(";")) return f;
-    f->defined = true;
-    if (take("=")) {
-        if (take("0")) {
-            if (!owner)
-                diagnostic(d.loc, "pure specifier requires virtual member", "E.virtual.member");
-            f->pure = true;
-            f->defined = false;
-        } else if (take("delete"))
-            f->isDeleted = true;
-        else if (take("default")) {
-            if (!ctor && !dtor) diagnostic(d.loc, "unsupported defaulted member");
-            if (ctor && owner && !owner->complete)
-                deferred.emplace_back(f,
-                                      Tokens{{Kind::Punct, "{", d.loc}, {Kind::Punct, "}", d.loc}});
-            else
-                f->body = ctx.make(N::Block, d.loc);
-        } else
-            error("expected default or delete");
-        need(";");
-        return f;
-    }
-    if ((owner && !owner->complete) || f->instantiated) {
-        size_t start = pos;
-        if (take(":")) {
-            do {
-                qualifiedId();
-                if (is("{"))
-                    group("{", "}");
-                else
-                    group("(", ")");
-            } while (take(","));
-        }
-        group("{", "}");
-        Tokens body(tokens.begin() + start, tokens.begin() + pos);
-        if (owner && !owner->complete)
-            deferred.emplace_back(f, std::move(body));
-        else
-            ctx.delayed.emplace(f, DelayedBody{std::move(body), scopes, ns, owner, templateDepth});
-    } else
-        functionBody(f);
-    return f;
-}
-void Parser::requireBody(Function* f, const Loc& use) {
-    if (!f || f->body || !ctx.delayed.contains(f)) return;
-    auto saved = std::move(ctx.delayed.at(f));
-    ctx.delayed.erase(f); // recursive calls see the existing declaration
-    Parser p(ctx, std::move(saved.tokens));
-    p.ns = std::move(saved.ns);
-    p.owner = saved.owner;
-    p.scopes = std::move(saved.scopes);
-    p.templateDepth = std::max(saved.depth, templateDepth);
-    try {
-        p.functionBody(f);
-        if (!p.done()) p.error("trailing tokens after function definition");
-    } catch (Error& ex) {
-        if (f->instantiated && ex.notes.size() < 24)
-            ex.notes.emplace_back(use, "in instantiation of '" + f->name + "'");
-        throw;
-    }
-}
-void Parser::functionBody(Function* f) {
-    auto oldFn = fn;
-    auto oldSelf = self;
-    fn = f;
-    if (f->result->placeholder()) f->returnPattern = f->result;
-    localStaticIndex = 0;
-    push();
-    if (f->method()) {
-        auto t = ty.ptr(ty.qualify(f->owner->type, f->isConst));
-        self = f->self = ctx.variable("this", t, f->loc, Storage::Parameter);
-    }
-    for (auto v : f->params)
+    bool equal = take("=");
+    bool direct = !equal && (is("{") || is("("));
+    v->external = spec.external && !equal && !direct;
+    if (!member) {
+      if (!global && spec.is_static)
+        scopes.back().vars[v->name] = v;
+      else
         declare(v);
-    Args prelude;
-    if (f->ctor) {
-        Map<Expr> init;
-        if (take(":")) {
-            do {
-                auto id = identifier();
-                auto field = f->owner->field(id.text);
-                if (!field || init.contains(id.text))
-                    diagnostic(id.loc, "unknown or duplicate member initializer '" + id.text + "'");
-                init[id.text] = initializer(field->type, true);
-            } while (take(","));
-        }
-        bool setDynamic = f->owner->polymorphic();
-        for (auto field : f->owner->fields) {
-            if (setDynamic && !field->isBase) {
-                prelude.push_back(ctx.make(N::SetDynamic, f->loc));
-                setDynamic = false;
-            }
-            auto value = init.contains(field->name) ? init.at(field->name) : field->init;
-            if (!value && field->type->object()) value = construct(field->type, {}, field->loc);
-            if (!value && field->type->ref()) diagnostic(f->loc, "uninitialized reference member");
-            if (value) {
-                auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
-                n->var = field;
-                prelude.push_back(n);
-            }
-        }
-        if (setDynamic) prelude.push_back(ctx.make(N::SetDynamic, f->loc));
     }
-    f->body = compound(false);
-    f->body->children.insert(f->body->children.begin(), prelude.begin(), prelude.end());
-    if (f->result->placeholder()) {
-        if (f->result->k != K::Auto)
-            diagnostic(f->loc, "cannot deduce return type from an empty return",
-                       "E.deduction.return");
-        f->result = ty[K::Void];
+    Expr init = nullptr;
+    Ty type = d.type;
+    if (direct && is("(")) {
+      auto where = pop().loc;
+      auto args = list(")");
+      if (type->k == K::Auto || (type->ref() && type->elem->k == K::Auto)) {
+        if (args.size() != 1)
+          diagnostic(where, "auto requires exactly one initializer");
+        init = args.front();
+      } else
+        init = ctx.make(N::Init, where, nullptr, std::move(args), "direct");
+    } else if (is("{"))
+      init = braced();
+    else if (equal)
+      init = expression(2);
+    if (type->k == K::Auto && init && init->kind == N::Init && !init->type) {
+      if (type == ty.decltype_auto || init->children.size() != 1 || equal)
+        diagnostic(d.loc, "cannot deduce auto from this braced list");
+      init = init->arg();
     }
-    leave();
-    fn = oldFn;
-    self = oldSelf;
+    type = deduce(type, init, d.loc);
+    if (spec.constant && !type->ref())
+      type = ty.qualify(type, true);
+    if (type->array() && !type->count && init) {
+      int n = init->kind == N::String ? init->type->count
+                                      : int(init->children.size());
+      type = ty.array(type->elem, n, d.loc);
+    }
+    v->type = type;
+    if (!v->external && type->object() && type->record->abstract)
+      diagnostic(d.loc, "object of abstract class type '" + type->name + "'",
+                 "E.class.abstract");
+    if (!v->external && type->incomplete())
+      diagnostic(d.loc, "incomplete object type '" + type->name + "'");
+    if (spec.align && spec.align < type->align())
+      diagnostic(d.loc, "alignas weakens natural alignment");
+    if (init) {
+      bool list_init = init->kind == N::Init && init->text != "direct";
+      v->init = initialize(type, init, list_init);
+    } else if (!member && !v->external) {
+      if (type->ref())
+        diagnostic(d.loc, "reference must have an initializer");
+      if (type->object())
+        v->init = construct(type, {}, d.loc);
+      else if (spec.constant || type->is_const)
+        diagnostic(d.loc, "const object requires an initializer");
+    }
+    if (member) {
+      if (owner->field(name))
+        diagnostic(d.loc, "duplicate member '" + name + "'");
+      int alignment = std::max(type->ref() ? 8 : type->align(), spec.align);
+      int size = type->ref() ? 8 : type->size();
+      owner->align = std::max(owner->align, alignment);
+      v->offset = owner->is_union ? 0 : int(align_up(owner->size, alignment));
+      if (int64_t(v->offset) + size > INT_MAX / 2)
+        diagnostic(d.loc, "class size exceeds implementation limit");
+      owner->size = std::max(owner->size, v->offset + size);
+      owner->fields.push_back(v);
+      continue;
+    }
+    if (v->init && type->scalar() &&
+        (spec.constant || spec.init || type->is_const)) {
+      auto c = try_constant(ctx, v->init, spec.constant || spec.init);
+      if (c && c->address.empty())
+        v->folded = ctx.literal(d.loc, type->plain, c->bits);
+    }
+    if (spec.init && storage != Storage::Global)
+      diagnostic(d.loc, "constinit requires static or thread storage duration",
+                 "E.init.constinit");
+    if (storage == Storage::Global && type->ref() && v->init &&
+        (v->init->kind == N::Construct || v->init->kind == N::Init)) {
+      // Materialized temporaries bound to static references have static
+      // duration.
+      auto name = ".Lcf.temporary." + to_string(ctx.unique++);
+      auto tmp = ctx.variable(name, v->init->type, d.loc, Storage::Global);
+      tmp->symbol = name;
+      tmp->is_static = true;
+      tmp->constant = spec.constant;
+      tmp->init = v->init;
+      static_initialize(ctx, *tmp, spec.constant || spec.init);
+      v->init = ctx.use(tmp, d.loc);
+    }
+    if (storage == Storage::Global ||
+        (spec.constant && (type->aggregate() || type->ref())))
+      static_initialize(ctx, *v, spec.constant || spec.init);
+    if (storage == Storage::Local || v->block_static) {
+      auto node =
+          ctx.make(N::Decl, d.loc, nullptr, v->init ? Args{v->init} : Args{});
+      node->var = v;
+      declarations.push_back(node);
+    }
+  } while (take(","));
+  need(";");
+  if (declarations.empty())
+    return empty(loc);
+  if (declarations.size() == 1)
+    return declarations.front();
+  return ctx.make(N::Block, loc, nullptr, std::move(declarations),
+                  "declarations");
+}
+Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
+                           bool dtor) {
+  Function current;
+  current.name = qualify(d.name);
+  current.params = d.params;
+  current.loc = d.loc;
+  current.result = d.type;
+  current.variadic = d.variadic;
+  current.constant = spec.constant || spec.immediate;
+  current.constrained = constrained;
+  current.template_order = template_order;
+  current.immediate = spec.immediate;
+  current.owner = owner;
+  current.local = (!owner && spec.is_static) || ns.contains("__anonymous");
+  if (owner && owner->lambda)
+    current.local = true;
+  for (auto v : current.params) {
+    auto param = v->type;
+    if (param->ref())
+      param = param->elem;
+    if (param->object() && param->record->lambda)
+      current.local = true;
+  }
+  current.is_static = owner && spec.is_static;
+  current.c_link = c_link && !owner;
+  current.ctor = ctor;
+  current.dtor = dtor;
+  current.is_virtual = spec.is_virtual;
+  if (current.is_virtual && (!current.method() || ctor || owner->is_union))
+    diagnostic(d.loc,
+               "virtual requires a non-static member function other than a "
+               "constructor",
+               "E.virtual.member");
+  current.instantiated = !specialization.empty();
+  current.weak = !current.local && (spec.inline_decl || current.constant ||
+                                    owner || current.instantiated);
+  current.is_const = take("const");
+  if (current.is_const && !current.method())
+    diagnostic(d.loc, "const qualifier requires a non-static member function");
+  if (current.method()) {
+    if (take("&"))
+      current.ref_qualifier = K::Ref;
+    else if (take("&&"))
+      current.ref_qualifier = K::RRef;
+    if ((ctor || dtor) && current.ref_qualifier != K::Void)
+      diagnostic(d.loc, "invalid ref-qualifier on special member",
+                 "E.class.ref");
+  }
+  if (take("noexcept")) {
+    current.no_throw = true;
+    if (take("(")) {
+      current.no_throw = constant(ctx, expression());
+      need(")");
+    }
+  }
+  attributes();
+  if (take("->")) {
+    if (current.result != ty[K::Auto])
+      diagnostic(d.loc, "trailing return type requires auto");
+    current.result = type_id();
+  }
+  if (is("requires")) {
+    if (!owner || !owner->name.contains("<"))
+      diagnostic(peek().loc, "constraints require a templated declaration",
+                 "E.constraint.context");
+    Parser p(ctx, requires_clause());
+    p.scopes = scopes;
+    p.owner = owner;
+    p.ns = ns;
+    p.template_depth = template_depth;
+    auto condition = p.expression();
+    if (!condition->type || condition->type->k != K::Bool)
+      diagnostic(condition->loc, "constraint expression must have type bool",
+                 "E.constraint.type");
+    if (!constant(ctx, condition)) {
+      if (is("{"))
+        group("{", "}");
+      else {
+        if (take("="))
+          pop();
+        need(";");
+      }
+      return nullptr;
+    }
+    current.constrained = true;
+  }
+  while (owner && (is("override") || is("final"))) {
+    auto keyword = pop();
+    auto &flag =
+        keyword.is("override") ? current.is_override : current.is_final;
+    if (flag)
+      diagnostic(keyword.loc, "duplicate virtual specifier",
+                 "E.virtual.member");
+    flag = true;
+  }
+  if (current.name == "main") {
+    if (current.result != ty[K::Int] || current.constant || current.local ||
+        current.weak)
+      diagnostic(d.loc, "invalid declaration of main");
+  }
+  if (current.result->array() || current.result->k == K::Fn)
+    diagnostic(d.loc, "invalid function return type");
+  bool defined = is("{") || is(":") || is("=");
+  current.symbol = ctx.mangle(current);
+  if (current.instantiated)
+    current.symbol += "$I" + hex_bytes(specialization);
+  auto &set = ctx.overloads[current.name];
+  Function *f = nullptr;
+  for (auto prev : set) {
+    if ((current.instantiated || prev->instantiated) &&
+        prev->symbol != current.symbol)
+      continue;
+    if (prev->is_const != current.is_const ||
+        prev->variadic != current.variadic ||
+        prev->params.size() != d.params.size())
+      continue;
+    bool matches = true;
+    for (size_t i = 0; i < d.params.size(); ++i)
+      if (prev->params[i]->type->plain != d.params[i]->type->plain)
+        matches = false;
+    if (!matches)
+      continue;
+    if (prev->ref_qualifier != current.ref_qualifier) {
+      if (prev->ref_qualifier == K::Void || current.ref_qualifier == K::Void)
+        diagnostic(d.loc,
+                   "cannot mix ref-qualified and unqualified member overloads",
+                   "E.class.ref");
+      continue;
+    }
+    if (prev->result != current.result || prev->constant != current.constant ||
+        prev->immediate != current.immediate)
+      diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");
+    if (defined && prev->defined)
+      diagnostic(d.loc, "redefinition of function '" + current.name + "'");
+    for (size_t i = 0; i < d.params.size(); ++i) {
+      auto &old = prev->params[i]->init;
+      auto &now = d.params[i]->init;
+      if (old && now)
+        diagnostic(d.loc, "duplicate default argument");
+      if (old)
+        now = old;
+      else if (now)
+        old = now;
+    }
+    f = prev;
+    if (defined)
+      *f = std::move(current);
+    break;
+  }
+  if (!f) {
+    if (!set.empty() && (current.c_link || current.name == "main"))
+      diagnostic(d.loc, "function cannot be overloaded");
+    f = &ctx.functions.emplace_back(std::move(current));
+    set.push_back(f);
+    if (owner)
+      owner->methods.push_back(f);
+  }
+  if (f->instantiated && (!owner || ctx.generic.contains(f->name)))
+    ctx.instantiated[specialization] = f;
+  if (take(";"))
+    return f;
+  f->defined = true;
+  if (take("=")) {
+    if (take("0")) {
+      if (!owner)
+        diagnostic(d.loc, "pure specifier requires virtual member",
+                   "E.virtual.member");
+      f->pure = true;
+      f->defined = false;
+    } else if (take("delete"))
+      f->is_deleted = true;
+    else if (take("default")) {
+      if (!ctor && !dtor)
+        diagnostic(d.loc, "unsupported defaulted member");
+      if (ctor && owner && !owner->complete)
+        deferred.emplace_back(
+            f, Tokens{{Kind::Punct, "{", d.loc}, {Kind::Punct, "}", d.loc}});
+      else
+        f->body = ctx.make(N::Block, d.loc);
+    } else
+      error("expected default or delete");
+    need(";");
+    return f;
+  }
+  if ((owner && !owner->complete) || f->instantiated) {
+    size_t start = pos;
+    if (take(":")) {
+      do {
+        qualified_id();
+        if (is("{"))
+          group("{", "}");
+        else
+          group("(", ")");
+      } while (take(","));
+    }
+    group("{", "}");
+    Tokens body(tokens.begin() + start, tokens.begin() + pos);
+    if (owner && !owner->complete)
+      deferred.emplace_back(f, std::move(body));
+    else
+      ctx.delayed.emplace(
+          f, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
+  } else
+    function_body(f);
+  return f;
+}
+void Parser::require_body(Function *f, const Loc &use) {
+  if (!f || f->body || !ctx.delayed.contains(f))
+    return;
+  auto saved = std::move(ctx.delayed.at(f));
+  ctx.delayed.erase(f); // recursive calls see the existing declaration
+  Parser p(ctx, std::move(saved.tokens));
+  p.ns = std::move(saved.ns);
+  p.owner = saved.owner;
+  p.scopes = std::move(saved.scopes);
+  p.template_depth = std::max(saved.depth, template_depth);
+  try {
+    p.function_body(f);
+    if (!p.done())
+      p.error("trailing tokens after function definition");
+  } catch (Error &ex) {
+    if (f->instantiated && ex.notes.size() < 24)
+      ex.notes.emplace_back(use, "in instantiation of '" + f->name + "'");
+    throw;
+  }
+}
+void Parser::function_body(Function *f) {
+  auto old_fn = fn;
+  auto old_self = self;
+  fn = f;
+  if (f->result->placeholder())
+    f->return_pattern = f->result;
+  local_static_index = 0;
+  push();
+  if (f->method()) {
+    auto t = ty.ptr(ty.qualify(f->owner->type, f->is_const));
+    self = f->self = ctx.variable("this", t, f->loc, Storage::Parameter);
+  }
+  for (auto v : f->params)
+    declare(v);
+  Args prelude;
+  if (f->ctor) {
+    Map<Expr> init;
+    if (take(":")) {
+      do {
+        auto id = identifier();
+        auto field = f->owner->field(id.text);
+        if (!field || init.contains(id.text))
+          diagnostic(id.loc, "unknown or duplicate member initializer '" +
+                                 id.text + "'");
+        init[id.text] = initializer(field->type, true);
+      } while (take(","));
+    }
+    bool set_dynamic = f->owner->polymorphic();
+    for (auto field : f->owner->fields) {
+      if (set_dynamic && !field->is_base) {
+        prelude.push_back(ctx.make(N::SetDynamic, f->loc));
+        set_dynamic = false;
+      }
+      auto value =
+          init.contains(field->name) ? init.at(field->name) : field->init;
+      if (!value && field->type->object())
+        value = construct(field->type, {}, field->loc);
+      if (!value && field->type->ref())
+        diagnostic(f->loc, "uninitialized reference member");
+      if (value) {
+        auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
+        n->var = field;
+        prelude.push_back(n);
+      }
+    }
+    if (set_dynamic)
+      prelude.push_back(ctx.make(N::SetDynamic, f->loc));
+  }
+  f->body = compound(false);
+  f->body->children.insert(f->body->children.begin(), prelude.begin(),
+                           prelude.end());
+  if (f->result->placeholder()) {
+    if (f->result->k != K::Auto)
+      diagnostic(f->loc, "cannot deduce return type from an empty return",
+                 "E.deduction.return");
+    f->result = ty[K::Void];
+  }
+  leave();
+  fn = old_fn;
+  self = old_self;
 }
 } // namespace cf::front

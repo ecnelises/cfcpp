@@ -1,4 +1,6 @@
 CXX ?= c++
+CLANG_FORMAT ?= clang-format
+CLANG_TIDY ?= clang-tidy
 BUILD ?= build
 PREFIX ?= /usr/local
 CPPFLAGS += -Isrc
@@ -60,6 +62,22 @@ install: all
 	install -m 755 $(BIN)/cfcpp $(BIN)/cfcpp-sysroot $(DESTDIR)$(PREFIX)/bin/
 	for name in $(TOOLS); do ln -sf cfcpp $(DESTDIR)$(PREFIX)/bin/$$name; done
 	cp -R lib/c++ lib/runtime lib/drafts.json $(DESTDIR)$(PREFIX)/lib/cfcpp/
+
+# Test fixtures are inputs to the lexer and diagnostics. Their spelling,
+# line breaks and columns are part of the test.
+STYLE_FILES := $(SOURCES) $(wildcard src/*/*.hpp examples/*.cpp lib/c++/include/* lib/c++/include/__cf/*)
+STYLE_FILES := $(filter-out lib/c++/include/__cf,$(STYLE_FILES))
+TIDY_CHECKS := $(addprefix tidy-,$(SOURCES))
+
+.PHONY: format format-check naming-check style $(TIDY_CHECKS)
+style: format-check naming-check
+format:
+	$(CLANG_FORMAT) -i $(STYLE_FILES)
+format-check:
+	$(CLANG_FORMAT) --dry-run --Werror $(STYLE_FILES)
+naming-check: $(TIDY_CHECKS)
+$(TIDY_CHECKS):
+	$(CLANG_TIDY) --quiet $(@:tidy-%=%) -- $(CPPFLAGS) -std=c++23
 
 clean:
 	$(RM) -r $(BUILD)/obj $(BUILD)/bin

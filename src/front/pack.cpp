@@ -2,193 +2,221 @@
 #include <algorithm>
 
 namespace cf::front {
-const vector<string>* Parser::pack(const string& name) const {
-    for (auto s = scopes.rbegin(); s != scopes.rend(); ++s)
-        if (auto p = s->packs.find(name); p != s->packs.end()) return &p->second;
-    return nullptr;
+const vector<string> *Parser::pack(const string &name) const {
+  for (auto s = scopes.rbegin(); s != scopes.rend(); ++s)
+    if (auto p = s->packs.find(name); p != s->packs.end())
+      return &p->second;
+  return nullptr;
 }
-string Parser::packIndex(const string& name, Loc loc) {
-    since(26, loc, "pack indexing");
-    need("...");
-    need("[");
-    Expr index = expression(2);
-    need("]");
-    if (!index->type || !index->type->integral())
-        diagnostic(loc, "pack index must be integral", "E.template.pack.index");
-    auto n = constant(ctx, index);
-    auto& elements = *pack(name);
-    if (n >= elements.size())
-        diagnostic(loc, "index outside parameter pack '" + name + "'", "E.template.pack.index");
-    return elements[n];
+string Parser::pack_index(const string &name, Loc loc) {
+  since(26, loc, "pack indexing");
+  need("...");
+  need("[");
+  Expr index = expression(2);
+  need("]");
+  if (!index->type || !index->type->integral())
+    diagnostic(loc, "pack index must be integral", "E.template.pack.index");
+  auto n = constant(ctx, index);
+  auto &elements = *pack(name);
+  if (n >= elements.size())
+    diagnostic(loc, "index outside parameter pack '" + name + "'",
+               "E.template.pack.index");
+  return elements[n];
 }
 namespace {
-bool foldOperator(const Token& t) {
-    static const std::unordered_set<string> ops = {
-        "+",   "-",  "*",  "/",  "%",  "^",  "&",  "|",  "=",  "<",  ">",
-        "<<",  ">>", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<=",
-        ">>=", "==", "!=", "<=", ">=", "&&", "||", ",",  ".*", "->*"};
-    return ops.contains(t.text);
+bool fold_operator(const Token &t) {
+  static const std::unordered_set<string> ops = {
+      "+",   "-",  "*",  "/",  "%",  "^",  "&",  "|",  "=",  "<",  ">",
+      "<<",  ">>", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<=",
+      ">>=", "==", "!=", "<=", ">=", "&&", "||", ",",  ".*", "->*"};
+  return ops.contains(t.text);
 }
-bool opening(const Token& t) {
-    return t.is("(") || t.is("[") || t.is("{");
-}
-bool closing(const Token& t) {
-    return t.is(")") || t.is("]") || t.is("}");
-}
+bool opening(const Token &t) { return t.is("(") || t.is("[") || t.is("{"); }
+bool closing(const Token &t) { return t.is(")") || t.is("]") || t.is("}"); }
 } // namespace
 
 // Specializations have a distinct type/variable binding for each element.
 // Expand each pattern in a private token stream before parsing the body so
 // ordinary overload resolution still applies to each expanded argument.
-void Parser::expandPacks() {
-    auto arity = [&](const Tokens& pattern) -> int {
-        int n = -1;
-        for (auto& t : pattern)
-            if (t.id()) {
-                auto p = pack(t.text);
-                if (!p) continue;
-                if (n >= 0 && int(p->size()) != n)
-                    diagnostic(t.loc, "parameter packs have unequal lengths", "E.template.pack");
-                n = int(p->size());
-            }
-        return n;
-    };
-    auto instantiate = [&](Tokens& result, const Tokens& pattern, int index) {
-        for (auto t : pattern) {
-            if (t.id())
-                if (auto p = pack(t.text)) t.text = p->at(index);
-            result.push_back(std::move(t));
-        }
-    };
-    auto replace = [&](size_t from, size_t to, const Tokens& result) {
-        if (tokens.size() + result.size() > 2000000) error("pack expansion token limit exceeded");
-        tokens.erase(tokens.begin() + from, tokens.begin() + to);
-        tokens.insert(tokens.begin() + from, result.begin(), result.end());
-    };
-    for (size_t i = std::max<size_t>(1, pos); i + 1 < tokens.size(); ++i) {
-        if (!tokens[i].is("...") || tokens[i - 1].is("sizeof") || tokens[i + 1].is("[")) continue;
-        auto dots = tokens[i];
-        Token left{Kind::Punct, "(", dots.loc}, right{Kind::Punct, ")", dots.loc};
-        auto before = tokens[i - 1], after = tokens[i + 1];
-        bool unaryLeft = before.is("(") && foldOperator(after);
-        bool unaryRight = after.is(")") && foldOperator(before);
-        bool binary = foldOperator(before) && foldOperator(after) && before.text == after.text;
-        // A template-id can end immediately before an ellipsis, as in
-        // Box<Wrap<T>...>. Its '>' is a delimiter, not a fold operator.
-        if (before.is(">") || before.is(">>")) {
-            int angles = 0;
-            for (auto j = i; j > 0;) {
-                auto& t = tokens[--j];
-                if (t.is(">") || t.is(">>"))
-                    angles += t.is(">") ? 1 : 2;
-                else if (t.is("<") && --angles == 0) {
-                    if (j && tokens[j - 1].id()) unaryRight = binary = false;
-                    break;
-                } else if (t.is(";") || t.is("(") || t.is("{"))
-                    break;
-            }
-        }
-        if (unaryLeft || unaryRight || binary) {
-            size_t first = i, last = i + 1;
-            int nested = 0;
-            while (first) {
-                auto& t = tokens[--first];
-                if (opening(t) && !nested) break;
-                nested += int(closing(t)) - int(opening(t));
-            }
-            nested = 0;
-            while (last < tokens.size()) {
-                auto& t = tokens[last];
-                if (closing(t) && !nested) break;
-                nested += int(opening(t)) - int(closing(t));
-                ++last;
-            }
-            if (last == tokens.size() || !tokens[first].is("(") || !tokens[last].is(")")) continue;
-            auto op = unaryLeft ? after : before;
-            Tokens lhs, rhs;
-            if (!unaryLeft) lhs.assign(tokens.begin() + first + 1, tokens.begin() + i - 1);
-            if (!unaryRight) rhs.assign(tokens.begin() + i + 2, tokens.begin() + last);
-            int a = arity(lhs), b = arity(rhs);
-            if (a < 0 && b < 0) continue;
-            if (a >= 0 && b >= 0)
-                diagnostic(dots.loc, "both operands of fold contain packs", "E.template.fold");
-            auto& pattern = a >= 0 ? lhs : rhs;
-            auto& initial = a >= 0 ? rhs : lhs;
-            int n = std::max(a, b);
-            int terms = n + int(binary);
-            if (terms > 512)
-                diagnostic(dots.loc, "fold expression nesting limit exceeded", "E.template.fold");
-            Tokens result;
-            if (!terms) {
-                if (op.is("&&") || op.is("||"))
-                    result.push_back({Kind::Id, op.is("&&") ? "true" : "false", dots.loc});
-                else if (op.is(",")) {
-                    result = lex("static_cast<void>(0)", dots.loc.file, ctx.opt.dialect);
-                    std::erase_if(result, [](auto& t) { return t.kind == Kind::Newline; });
-                    for (auto& t : result)
-                        t.loc = dots.loc;
-                } else
-                    diagnostic(dots.loc, "empty unary fold has no identity for '" + op.text + "'",
-                               "E.template.fold");
-            } else {
-                bool foldLeft = b >= 0;
-                if (foldLeft) result.insert(result.end(), terms - 1, left);
-                for (int k = 0; k < terms; ++k) {
-                    if (k) result.push_back(op);
-                    if (!foldLeft && k + 1 < terms) result.push_back(left);
-                    if (binary && (foldLeft ? k == 0 : k == terms - 1))
-                        result.insert(result.end(), initial.begin(), initial.end());
-                    else
-                        instantiate(result, pattern, k - (binary && foldLeft));
-                    if (foldLeft && k) result.push_back(right);
-                }
-                if (!foldLeft) result.insert(result.end(), terms - 1, right);
-            }
-            replace(first + 1, last, result);
-            i = first;
-            continue;
-        }
-        // A list expansion may include nested calls and template-ids.
-        size_t start = i, end = i + 1;
-        int nested = 0;
-        while (start) {
-            auto& t = tokens[start - 1];
-            if (!nested && (opening(t) || t.is("<") || t.is(",") || t.is(";") || t.is("="))) break;
-            if (closing(t) || t.is(">"))
-                ++nested;
-            else if (t.is(">>"))
-                nested += 2;
-            else if (opening(t) || t.is("<"))
-                --nested;
-            --start;
-        }
-        Tokens pattern(tokens.begin() + start, tokens.begin() + i);
-        int n = arity(pattern);
-        if (n < 0) continue;
-        if (after.id()) {
-            auto& names = scopes.back().packs[after.text];
-            names.clear();
-            for (int k = 0; k < n; ++k)
-                names.push_back("__cf_elements_" + after.text + "_" + to_string(k));
-            pattern.push_back(after);
-            ++end;
-        }
-        Tokens result;
-        if (size_t(n) * pattern.size() > 1000000)
-            diagnostic(dots.loc, "pack expansion size limit exceeded");
-        for (int k = 0; k < n; ++k) {
-            if (k) result.push_back({Kind::Punct, ",", dots.loc});
-            instantiate(result, pattern, k);
-        }
-        if (!n) {
-            if (start && tokens[start - 1].is(","))
-                --start;
-            else if (end < tokens.size() && tokens[end].is(","))
-                ++end;
-        }
-        replace(start, end, result);
-        i = start + result.size();
-        if (i) i--;
+void Parser::expand_packs() {
+  auto arity = [&](const Tokens &pattern) -> int {
+    int n = -1;
+    for (auto &t : pattern)
+      if (t.id()) {
+        auto p = pack(t.text);
+        if (!p)
+          continue;
+        if (n >= 0 && int(p->size()) != n)
+          diagnostic(t.loc, "parameter packs have unequal lengths",
+                     "E.template.pack");
+        n = int(p->size());
+      }
+    return n;
+  };
+  auto instantiate = [&](Tokens &result, const Tokens &pattern, int index) {
+    for (auto t : pattern) {
+      if (t.id())
+        if (auto p = pack(t.text))
+          t.text = p->at(index);
+      result.push_back(std::move(t));
     }
+  };
+  auto replace = [&](size_t from, size_t to, const Tokens &result) {
+    if (tokens.size() + result.size() > 2000000)
+      error("pack expansion token limit exceeded");
+    tokens.erase(tokens.begin() + from, tokens.begin() + to);
+    tokens.insert(tokens.begin() + from, result.begin(), result.end());
+  };
+  for (size_t i = std::max<size_t>(1, pos); i + 1 < tokens.size(); ++i) {
+    if (!tokens[i].is("...") || tokens[i - 1].is("sizeof") ||
+        tokens[i + 1].is("["))
+      continue;
+    auto dots = tokens[i];
+    Token left{Kind::Punct, "(", dots.loc}, right{Kind::Punct, ")", dots.loc};
+    auto before = tokens[i - 1], after = tokens[i + 1];
+    bool unary_left = before.is("(") && fold_operator(after);
+    bool unary_right = after.is(")") && fold_operator(before);
+    bool binary = fold_operator(before) && fold_operator(after) &&
+                  before.text == after.text;
+    // A template-id can end immediately before an ellipsis, as in
+    // Box<Wrap<T>...>. Its '>' is a delimiter, not a fold operator.
+    if (before.is(">") || before.is(">>")) {
+      int angles = 0;
+      for (auto j = i; j > 0;) {
+        auto &t = tokens[--j];
+        if (t.is(">") || t.is(">>"))
+          angles += t.is(">") ? 1 : 2;
+        else if (t.is("<") && --angles == 0) {
+          if (j && tokens[j - 1].id())
+            unary_right = binary = false;
+          break;
+        } else if (t.is(";") || t.is("(") || t.is("{"))
+          break;
+      }
+    }
+    if (unary_left || unary_right || binary) {
+      size_t first = i, last = i + 1;
+      int nested = 0;
+      while (first) {
+        auto &t = tokens[--first];
+        if (opening(t) && !nested)
+          break;
+        nested += int(closing(t)) - int(opening(t));
+      }
+      nested = 0;
+      while (last < tokens.size()) {
+        auto &t = tokens[last];
+        if (closing(t) && !nested)
+          break;
+        nested += int(opening(t)) - int(closing(t));
+        ++last;
+      }
+      if (last == tokens.size() || !tokens[first].is("(") ||
+          !tokens[last].is(")"))
+        continue;
+      auto op = unary_left ? after : before;
+      Tokens lhs, rhs;
+      if (!unary_left)
+        lhs.assign(tokens.begin() + first + 1, tokens.begin() + i - 1);
+      if (!unary_right)
+        rhs.assign(tokens.begin() + i + 2, tokens.begin() + last);
+      int a = arity(lhs), b = arity(rhs);
+      if (a < 0 && b < 0)
+        continue;
+      if (a >= 0 && b >= 0)
+        diagnostic(dots.loc, "both operands of fold contain packs",
+                   "E.template.fold");
+      auto &pattern = a >= 0 ? lhs : rhs;
+      auto &initial = a >= 0 ? rhs : lhs;
+      int n = std::max(a, b);
+      int terms = n + int(binary);
+      if (terms > 512)
+        diagnostic(dots.loc, "fold expression nesting limit exceeded",
+                   "E.template.fold");
+      Tokens result;
+      if (!terms) {
+        if (op.is("&&") || op.is("||"))
+          result.push_back(
+              {Kind::Id, op.is("&&") ? "true" : "false", dots.loc});
+        else if (op.is(",")) {
+          result = lex("static_cast<void>(0)", dots.loc.file, ctx.opt.dialect);
+          std::erase_if(result,
+                        [](auto &t) { return t.kind == Kind::Newline; });
+          for (auto &t : result)
+            t.loc = dots.loc;
+        } else
+          diagnostic(dots.loc,
+                     "empty unary fold has no identity for '" + op.text + "'",
+                     "E.template.fold");
+      } else {
+        bool fold_left = b >= 0;
+        if (fold_left)
+          result.insert(result.end(), terms - 1, left);
+        for (int k = 0; k < terms; ++k) {
+          if (k)
+            result.push_back(op);
+          if (!fold_left && k + 1 < terms)
+            result.push_back(left);
+          if (binary && (fold_left ? k == 0 : k == terms - 1))
+            result.insert(result.end(), initial.begin(), initial.end());
+          else
+            instantiate(result, pattern, k - (binary && fold_left));
+          if (fold_left && k)
+            result.push_back(right);
+        }
+        if (!fold_left)
+          result.insert(result.end(), terms - 1, right);
+      }
+      replace(first + 1, last, result);
+      i = first;
+      continue;
+    }
+    // A list expansion may include nested calls and template-ids.
+    size_t start = i, end = i + 1;
+    int nested = 0;
+    while (start) {
+      auto &t = tokens[start - 1];
+      if (!nested &&
+          (opening(t) || t.is("<") || t.is(",") || t.is(";") || t.is("=")))
+        break;
+      if (closing(t) || t.is(">"))
+        ++nested;
+      else if (t.is(">>"))
+        nested += 2;
+      else if (opening(t) || t.is("<"))
+        --nested;
+      --start;
+    }
+    Tokens pattern(tokens.begin() + start, tokens.begin() + i);
+    int n = arity(pattern);
+    if (n < 0)
+      continue;
+    if (after.id()) {
+      auto &names = scopes.back().packs[after.text];
+      names.clear();
+      for (int k = 0; k < n; ++k)
+        names.push_back("__cf_elements_" + after.text + "_" + to_string(k));
+      pattern.push_back(after);
+      ++end;
+    }
+    Tokens result;
+    if (size_t(n) * pattern.size() > 1000000)
+      diagnostic(dots.loc, "pack expansion size limit exceeded");
+    for (int k = 0; k < n; ++k) {
+      if (k)
+        result.push_back({Kind::Punct, ",", dots.loc});
+      instantiate(result, pattern, k);
+    }
+    if (!n) {
+      if (start && tokens[start - 1].is(","))
+        --start;
+      else if (end < tokens.size() && tokens[end].is(","))
+        ++end;
+    }
+    replace(start, end, result);
+    i = start + result.size();
+    if (i)
+      i--;
+  }
 }
 } // namespace cf::front

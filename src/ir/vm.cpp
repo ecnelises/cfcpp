@@ -6,485 +6,553 @@
 namespace cf::ir {
 namespace {
 string pack(uint64_t v, int n) {
-    string bytes;
-    for (int i = 0; i < n; ++i)
-        bytes += char(v >> (i * 8));
-    return bytes;
+  string bytes;
+  for (int i = 0; i < n; ++i)
+    bytes += char(v >> (i * 8));
+  return bytes;
 }
 } // namespace
-Json vmImage(const Module& m, string entry) {
-    m.verify();
-    if (m.target.arch != Target::VM) fail("VM image requires --target=vm");
-    return {{"format", "cfcpp.vm/1"},
-            {"model", "lp64-le-checked"},
-            {"entry", std::move(entry)},
-            {"module", m.json()}};
+Json vm_image(const Module &m, string entry) {
+  m.verify();
+  if (m.target.arch != Target::VM)
+    fail("VM image requires --target=vm");
+  return {{"format", "cfcpp.vm/1"},
+          {"model", "lp64-le-checked"},
+          {"entry", std::move(entry)},
+          {"module", m.json()}};
 }
-Module loadImage(const Json& j, string& entry) {
-    if (j.at("format").str() != "cfcpp.vm/1") return Module::parse(j);
-    if (j.at("model").str() != "lp64-le-checked") fail("unsupported VM profile");
-    if (entry.empty()) entry = j.at("entry").str();
-    auto m = Module::parse(j.at("module"));
-    if (m.target.arch != Target::VM) fail("native IR in VM image");
-    return m;
+Module load_image(const Json &j, string &entry) {
+  if (j.at("format").str() != "cfcpp.vm/1")
+    return Module::parse(j);
+  if (j.at("model").str() != "lp64-le-checked")
+    fail("unsupported VM profile");
+  if (entry.empty())
+    entry = j.at("entry").str();
+  auto m = Module::parse(j.at("module"));
+  if (m.target.arch != Target::VM)
+    fail("native IR in VM image");
+  return m;
 }
 void VM::Region::forget(size_t at, size_t size) {
-    if (!size) return;
-    auto first = pointers.lower_bound(at > 7 ? at - 7 : 0);
-    pointers.erase(first, pointers.lower_bound(at + size));
+  if (!size)
+    return;
+  auto first = pointers.lower_bound(at > 7 ? at - 7 : 0);
+  pointers.erase(first, pointers.lower_bound(at + size));
 }
 [[noreturn]] void VM::error(string s, string code) const {
-    Error ex(loc, std::move(s), strict ? "E.constexpr" : std::move(code));
-    for (size_t i = trace.size(); i && ex.notes.size() < 16; --i) {
-        auto& [where, function] = trace[i - 1];
-        if (where) ex.notes.emplace_back(where, "in call to '" + function + "'");
-    }
-    throw ex;
+  Error ex(loc, std::move(s), strict ? "E.constexpr" : std::move(code));
+  for (size_t i = trace.size(); i && ex.notes.size() < 16; --i) {
+    auto &[where, function] = trace[i - 1];
+    if (where)
+      ex.notes.emplace_back(where, "in call to '" + function + "'");
+  }
+  throw ex;
 }
 [[noreturn]] void VM::ub(string reason, string message) const {
-    error(std::move(message), "E.vm.ub." + reason);
+  error(std::move(message), "E.vm.ub." + reason);
 }
 VM::Value VM::alloc(size_t n, Storage storage, bool init, bool writable) {
-    if (used > memoryLimit || n > memoryLimit - used || memory.size() >= 1000000)
-        error("evaluation memory limit exceeded", "E.vm.limit");
-    uint64_t p = next;
-    next += alignUp(n, 16) + 16;
-    used += n;
-    memory.emplace(p, Region{string(n, '\0'), string(n, char(init)), writable, storage});
-    return {p, {p, p, p + n}};
+  if (used > memory_limit || n > memory_limit - used ||
+      memory.size() >= 1000000)
+    error("evaluation memory limit exceeded", "E.vm.limit");
+  uint64_t p = next;
+  next += align_up(n, 16) + 16;
+  used += n;
+  memory.emplace(
+      p, Region{string(n, '\0'), string(n, char(init)), writable, storage});
+  return {p, {p, p, p + n}};
 }
 void VM::release(uint64_t p) {
-    auto it = memory.find(p);
-    if (it == memory.end()) ub("lifetime", "storage lifetime already ended");
-    used -= it->second.bytes.size();
-    memory.erase(it);
+  auto it = memory.find(p);
+  if (it == memory.end())
+    ub("lifetime", "storage lifetime already ended");
+  used -= it->second.bytes.size();
+  memory.erase(it);
 }
 VM::Value VM::pointer(uint64_t p) const {
-    if (indirect.contains(p)) return {p, {p, p, p}};
-    auto it = memory.upper_bound(p);
-    if (it != memory.begin()) {
-        --it;
-        auto start = it->first, end = start + it->second.bytes.size();
-        if (p <= end) return {p, {start, start, end}};
-    }
-    return p;
+  if (indirect.contains(p))
+    return {p, {p, p, p}};
+  auto it = memory.upper_bound(p);
+  if (it != memory.begin()) {
+    --it;
+    auto start = it->first, end = start + it->second.bytes.size();
+    if (p <= end)
+      return {p, {start, start, end}};
+  }
+  return p;
 }
-std::pair<VM::Region*, size_t> VM::resolve(Value p, size_t n, bool writing, size_t alignment) {
-    if (!p.bits) ub("null", "null pointer access");
-    if (!checked && !p.origin.owner) p = pointer(p.bits);
-    if (!p.origin.owner) ub("provenance", "pointer has no associated object");
-    auto it = memory.find(p.origin.owner);
-    if (it == memory.end()) ub("lifetime", "access outside object lifetime");
-    auto& r = it->second;
-    size_t off = p.bits - it->first;
-    if (p.bits < p.origin.lo || p.bits > p.origin.hi || n > p.origin.hi - p.bits ||
-        off > r.bytes.size() || n > r.bytes.size() - off)
-        ub("bounds", "out-of-bounds access");
-    if (checked && p.bits % alignment) ub("alignment", "misaligned object access");
-    if (writing && !r.writable) ub("const", "modification of a read-only object");
-    if (strict && r.storage == Static && r.writable)
-        error("access to mutable static storage in constant evaluation");
-    return {&r, off};
+std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
+                                            size_t alignment) {
+  if (!p.bits)
+    ub("null", "null pointer access");
+  if (!checked && !p.origin.owner)
+    p = pointer(p.bits);
+  if (!p.origin.owner)
+    ub("provenance", "pointer has no associated object");
+  auto it = memory.find(p.origin.owner);
+  if (it == memory.end())
+    ub("lifetime", "access outside object lifetime");
+  auto &r = it->second;
+  size_t off = p.bits - it->first;
+  if (p.bits < p.origin.lo || p.bits > p.origin.hi ||
+      n > p.origin.hi - p.bits || off > r.bytes.size() ||
+      n > r.bytes.size() - off)
+    ub("bounds", "out-of-bounds access");
+  if (checked && p.bits % alignment)
+    ub("alignment", "misaligned object access");
+  if (writing && !r.writable)
+    ub("const", "modification of a read-only object");
+  if (strict && r.storage == Static && r.writable)
+    error("access to mutable static storage in constant evaluation");
+  return {&r, off};
 }
-string VM::readBytes(Value p, size_t n) {
-    auto [r, o] = resolve(p, n);
-    if (string_view(r->initialized).substr(o, n).contains('\0')) {
-        if (mod.dialect.year >= 26 && r->storage == Automatic && !strict)
-            error("read of erroneous bytes from uninitialized automatic storage",
-                  "E.vm.erroneous.uninitialized");
-        ub("uninitialized", "read of an uninitialized object");
-    }
-    return r->bytes.substr(o, n);
+string VM::read_bytes(Value p, size_t n) {
+  auto [r, o] = resolve(p, n);
+  if (string_view(r->initialized).substr(o, n).contains('\0')) {
+    if (mod.dialect.year >= 26 && r->storage == Automatic && !strict)
+      error("read of erroneous bytes from uninitialized automatic storage",
+            "E.vm.erroneous.uninitialized");
+    ub("uninitialized", "read of an uninitialized object");
+  }
+  return r->bytes.substr(o, n);
 }
 void VM::put(Value p, string_view bytes, Provenance origin) {
-    auto [r, o] = resolve(p, bytes.size(), true);
-    r->bytes.replace(o, bytes.size(), bytes);
-    r->initialized.replace(o, bytes.size(), bytes.size(), '\1');
-    r->forget(o, bytes.size());
-    if (origin.owner && bytes.size() == 8) r->pointers[o] = origin;
+  auto [r, o] = resolve(p, bytes.size(), true);
+  r->bytes.replace(o, bytes.size(), bytes);
+  r->initialized.replace(o, bytes.size(), bytes.size(), '\1');
+  r->forget(o, bytes.size());
+  if (origin.owner && bytes.size() == 8)
+    r->pointers[o] = origin;
 }
-string VM::read(uint64_t p, size_t n) {
-    return readBytes(pointer(p), n);
+string VM::read(uint64_t p, size_t n) { return read_bytes(pointer(p), n); }
+void VM::write(uint64_t p, string_view bytes) { put(pointer(p), bytes, {}); }
+uint64_t VM::address(const string &sym) const {
+  auto it = addresses.find(sym);
+  if (it == addresses.end())
+    error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
+  return it->second;
 }
-void VM::write(uint64_t p, string_view bytes) {
-    put(pointer(p), bytes, {});
-}
-uint64_t VM::address(const string& sym) const {
-    auto it = addresses.find(sym);
-    if (it == addresses.end()) error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
-    return it->second;
-}
-VM::VM(const Module& m, bool constexprMode, uint64_t memoryBytes)
-    : mod(m), strict(constexprMode), checked(strict || m.target.arch == Target::VM),
-      memoryLimit(memoryBytes) {
-    for (auto& f : m.functions) {
-        fns[f.name] = &f;
-        auto p = 0x4000000000000000ull + 16 * indirect.size();
-        indirect[p] = f.name;
-        addresses[f.name] = p;
+VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
+    : mod(m), strict(constexpr_mode),
+      checked(strict || m.target.arch == Target::VM),
+      memory_limit(memory_bytes) {
+  for (auto &f : m.functions) {
+    fns[f.name] = &f;
+    auto p = 0x4000000000000000ull + 16 * indirect.size();
+    indirect[p] = f.name;
+    addresses[f.name] = p;
+  }
+  for (auto &d : m.data) {
+    auto p = alloc(d.bytes.size(), Static, true, !d.readonly).bits;
+    addresses[d.name] = p;
+    memory.at(p).bytes = d.bytes;
+  }
+  for (auto &d : m.data)
+    for (auto &fix : d.fixups) {
+      auto &r = memory.at(address(d.name));
+      auto p = pointer(address(fix.symbol));
+      r.bytes.replace(fix.offset, 8, pack(p.bits + fix.addend, 8));
+      if (fix.hi >= 0) {
+        if (uint64_t(fix.hi) > p.origin.hi - p.bits)
+          error("invalid subobject in constant pointer relocation");
+        p.origin.lo = p.bits + fix.lo;
+        p.origin.hi = p.bits + fix.hi;
+      }
+      r.pointers[fix.offset] = p.origin;
     }
-    for (auto& d : m.data) {
-        auto p = alloc(d.bytes.size(), Static, true, !d.readonly).bits;
-        addresses[d.name] = p;
-        memory.at(p).bytes = d.bytes;
-    }
-    for (auto& d : m.data)
-        for (auto& fix : d.fixups) {
-            auto& r = memory.at(address(d.name));
-            auto p = pointer(address(fix.symbol));
-            r.bytes.replace(fix.offset, 8, pack(p.bits + fix.addend, 8));
-            if (fix.hi >= 0) {
-                if (uint64_t(fix.hi) > p.origin.hi - p.bits)
-                    error("invalid subobject in constant pointer relocation");
-                p.origin.lo = p.bits + fix.lo;
-                p.origin.hi = p.bits + fix.hi;
-            }
-            r.pointers[fix.offset] = p.origin;
-        }
 }
-uint64_t VM::run(const string& name, const vector<uint64_t>& args) {
-    vector<Value> params;
-    for (auto v : args)
-        params.emplace_back(v);
-    if (!strict && args.empty() && name == "main" && fns.contains(name) &&
-        fns.at(name)->params == vector<Type>{I32, Ptr}) {
-        if (programArguments.empty()) programArguments.emplace_back("cfcpp-vm");
-        auto count = programArguments.size();
-        // [basic.start.main] permits mutation of the strings. Allocate each
-        // separately so pointer arithmetic cannot run into its neighbor.
-        auto argv = alloc(8 * (count + 1), Static, true);
-        auto slot = argv;
-        for (auto& text : programArguments) {
-            auto arg = alloc(text.size() + 1, Static, true);
-            put(arg, text, {});
-            put(slot, pack(arg.bits, 8), arg.origin);
-            slot.bits += 8;
-        }
-        params.emplace_back(count);
-        params.push_back(argv);
+uint64_t VM::run(const string &name, const vector<uint64_t> &args) {
+  vector<Value> params;
+  for (auto v : args)
+    params.emplace_back(v);
+  if (!strict && args.empty() && name == "main" && fns.contains(name) &&
+      fns.at(name)->params == vector<Type>{I32, Ptr}) {
+    if (program_arguments.empty())
+      program_arguments.emplace_back("cfcpp-vm");
+    auto count = program_arguments.size();
+    // [basic.start.main] permits mutation of the strings. Allocate each
+    // separately so pointer arithmetic cannot run into its neighbor.
+    auto argv = alloc(8 * (count + 1), Static, true);
+    auto slot = argv;
+    for (auto &text : program_arguments) {
+      auto arg = alloc(text.size() + 1, Static, true);
+      put(arg, text, {});
+      put(slot, pack(arg.bits, 8), arg.origin);
+      slot.bits += 8;
     }
-    if (!strict)
-        for (auto& f : mod.functions)
-            if (f.startup == 1) invoke(f.name, {}, 0);
-    auto result = invoke(name, params, 0);
-    if (!strict)
-        for (auto it = mod.functions.rbegin(); it != mod.functions.rend(); ++it)
-            if (it->startup == -1) invoke(it->name, {}, 0);
-    if (strict)
-        for (auto& [p, r] : memory)
-            if (r.storage >= Heap) error("allocation was not released in constant evaluation");
-    return result.bits;
+    params.emplace_back(count);
+    params.push_back(argv);
+  }
+  if (!strict)
+    for (auto &f : mod.functions)
+      if (f.startup == 1)
+        invoke(f.name, {}, 0);
+  auto result = invoke(name, params, 0);
+  if (!strict)
+    for (auto it = mod.functions.rbegin(); it != mod.functions.rend(); ++it)
+      if (it->startup == -1)
+        invoke(it->name, {}, 0);
+  if (strict)
+    for (auto &[p, r] : memory)
+      if (r.storage >= Heap)
+        error("allocation was not released in constant evaluation");
+  return result.bits;
 }
 // The synthesized initializer constructs the result in a caller-owned
 // region. Pointers must survive this evaluation. Export symbol + offset
 // relocations, never the addresses chosen by the interpreter.
-string VM::materialize(const string& initializer, Data& dest) {
-    if (!strict) error("constant evaluator required");
-    auto out = alloc(dest.bytes.size(), Automatic);
-    out.type = Ptr;
-    invoke(initializer, {out}, 0);
-    for (auto& [p, r] : memory)
-        if (r.storage >= Heap) error("allocation was not released in constant evaluation");
-    auto& r = memory.at(out.bits);
-    dest.bytes = r.bytes;
-    dest.fixups.clear();
-    for (auto& [off, provenance] : r.pointers) {
-        uint64_t bits = 0;
-        for (int i = 7; i >= 0; --i)
-            bits = (bits << 8) | uint8_t(r.bytes[off + i]);
-        auto owner = provenance.owner;
-        string name;
-        if (owner == out.bits)
-            name = dest.name;
-        else
-            for (auto& [symbol, addr] : addresses)
-                if (addr == owner) {
-                    name = symbol;
-                    break;
-                }
-        if (name.empty() || bits < provenance.lo || bits > provenance.hi)
-            error("constant initializer refers to expired or transient storage");
-        auto bounds = pointer(owner).origin;
-        Fixup fix{int(off), name, int64_t(bits - owner)};
-        if (provenance.lo != bounds.lo || provenance.hi != bounds.hi) {
-            fix.lo = provenance.lo - owner;
-            fix.hi = provenance.hi - owner;
+string VM::materialize(const string &initializer, Data &dest) {
+  if (!strict)
+    error("constant evaluator required");
+  auto out = alloc(dest.bytes.size(), Automatic);
+  out.type = Ptr;
+  invoke(initializer, {out}, 0);
+  for (auto &[p, r] : memory)
+    if (r.storage >= Heap)
+      error("allocation was not released in constant evaluation");
+  auto &r = memory.at(out.bits);
+  dest.bytes = r.bytes;
+  dest.fixups.clear();
+  for (auto &[off, provenance] : r.pointers) {
+    uint64_t bits = 0;
+    for (int i = 7; i >= 0; --i)
+      bits = (bits << 8) | uint8_t(r.bytes[off + i]);
+    auto owner = provenance.owner;
+    string name;
+    if (owner == out.bits)
+      name = dest.name;
+    else
+      for (auto &[symbol, addr] : addresses)
+        if (addr == owner) {
+          name = symbol;
+          break;
         }
-        dest.fixups.push_back(std::move(fix));
-        dest.bytes.replace(off, 8, 8, '\0');
+    if (name.empty() || bits < provenance.lo || bits > provenance.hi)
+      error("constant initializer refers to expired or transient storage");
+    auto bounds = pointer(owner).origin;
+    Fixup fix{int(off), name, int64_t(bits - owner)};
+    if (provenance.lo != bounds.lo || provenance.hi != bounds.hi) {
+      fix.lo = provenance.lo - owner;
+      fix.hi = provenance.hi - owner;
     }
-    return r.initialized;
+    dest.fixups.push_back(std::move(fix));
+    dest.bytes.replace(off, 8, 8, '\0');
+  }
+  return r.initialized;
 }
-VM::Value VM::builtin(const string& name, const vector<Value>& args) {
-    if (strict && name == "__cf_constexpr_error" && args.size() == 1)
-        fail(loc, cstring(args.front(), 1024), "E.constexpr");
-    if (name == "__cf_eh_state" && args.empty()) {
-        if (!exceptionState.bits) exceptionState = alloc(32, Automatic, true);
-        return exceptionState;
+VM::Value VM::builtin(const string &name, const vector<Value> &args) {
+  if (strict && name == "__cf_constexpr_error" && args.size() == 1)
+    fail(loc, cstring(args.front(), 1024), "E.constexpr");
+  if (name == "__cf_eh_state" && args.empty()) {
+    if (!exception_state.bits)
+      exception_state = alloc(32, Automatic, true);
+    return exception_state;
+  }
+  if (name == "__cf_eh_allocate" && args.size() == 1) {
+    if (strict && mod.dialect.year < 26)
+      error("throw-expression in constant evaluation before C++26");
+    return alloc(args.front().bits, ScalarNew, true);
+  }
+  if (name == "__cf_terminate")
+    error("std::terminate called", "E.vm.terminate");
+  if (!strict) {
+    if (name == "abort")
+      error("abort called", "E.vm.abort");
+    if (name == "fflush" && args.size() == 1)
+      return 0;
+    if (name == "getchar" && args.empty())
+      return input_position < input.size()
+                 ? int(uint8_t(input[input_position++]))
+                 : -1;
+    if (name == "printf" || name == "snprintf" || name == "sprintf")
+      return print(name, args);
+    if (args.size() == 1 &&
+        (name == "putchar" || name == "puts" || name == "strlen")) {
+      if (name == "strlen")
+        return cstring(args[0]).size();
+      if (name == "putchar")
+        output += char(args[0].bits);
+      else
+        output += cstring(args[0]) + "\n";
+      if (output.size() > memory_limit)
+        error("output limit exceeded", "E.vm.limit");
+      return name == "putchar" ? int(uint8_t(args[0].bits)) : 0;
     }
-    if (name == "__cf_eh_allocate" && args.size() == 1) {
-        if (strict && mod.dialect.year < 26)
-            error("throw-expression in constant evaluation before C++26");
-        return alloc(args.front().bits, ScalarNew, true);
+    if (args.size() == 2 && name == "strcmp")
+      return cstring(args[0]).compare(cstring(args[1]));
+    if (args.size() == 2 && name == "calloc") {
+      if (args[0].bits && args[1].bits > memory_limit / args[0].bits)
+        return 0;
+      return alloc(args[0].bits * args[1].bits, Heap, true);
     }
-    if (name == "__cf_terminate") error("std::terminate called", "E.vm.terminate");
-    if (!strict) {
-        if (name == "abort") error("abort called", "E.vm.abort");
-        if (name == "fflush" && args.size() == 1) return 0;
-        if (name == "getchar" && args.empty())
-            return inputPosition < input.size() ? int(uint8_t(input[inputPosition++])) : -1;
-        if (name == "printf" || name == "snprintf" || name == "sprintf") return print(name, args);
-        if (args.size() == 1 && (name == "putchar" || name == "puts" || name == "strlen")) {
-            if (name == "strlen") return cstring(args[0]).size();
-            if (name == "putchar")
-                output += char(args[0].bits);
-            else
-                output += cstring(args[0]) + "\n";
-            if (output.size() > memoryLimit) error("output limit exceeded", "E.vm.limit");
-            return name == "putchar" ? int(uint8_t(args[0].bits)) : 0;
-        }
-        if (args.size() == 2 && name == "strcmp") return cstring(args[0]).compare(cstring(args[1]));
-        if (args.size() == 2 && name == "calloc") {
-            if (args[0].bits && args[1].bits > memoryLimit / args[0].bits) return 0;
-            return alloc(args[0].bits * args[1].bits, Heap, true);
-        }
-        if (args.size() == 2 && name == "realloc") {
-            auto p = args[0];
-            auto fresh = alloc(args[1].bits, Heap);
-            if (p.bits) {
-                if (p.origin.owner != p.bits || !memory.contains(p.bits) ||
-                    memory.at(p.bits).storage != Heap)
-                    ub("deallocation", "invalid realloc argument");
-                copy(fresh, p, std::min<size_t>(args[1].bits, memory.at(p.bits).bytes.size()));
-                release(p.bits);
-            }
-            return fresh;
-        }
-        if (args.size() == 3) {
-            auto a = args[0], b = args[1];
-            auto n = args[2].bits;
-            if (name == "memcpy" || name == "memmove") {
-                if (name == "memcpy" && a.origin.owner == b.origin.owner &&
-                    std::max(a.bits, b.bits) - std::min(a.bits, b.bits) < n)
-                    ub("overlap", "overlapping memcpy ranges");
-                copy(a, b, n);
-                return a;
-            }
-            if (name == "memset") {
-                resolve(a, n, true);
-                put(a, string(n, char(b.bits)), {});
-                return a;
-            }
-            if (name == "memcmp") return readBytes(a, n).compare(readBytes(b, n));
-            if (name == "strncmp") return cstring(a, n).compare(cstring(b, n));
-        }
+    if (args.size() == 2 && name == "realloc") {
+      auto p = args[0];
+      auto fresh = alloc(args[1].bits, Heap);
+      if (p.bits) {
+        if (p.origin.owner != p.bits || !memory.contains(p.bits) ||
+            memory.at(p.bits).storage != Heap)
+          ub("deallocation", "invalid realloc argument");
+        copy(fresh, p,
+             std::min<size_t>(args[1].bits, memory.at(p.bits).bytes.size()));
+        release(p.bits);
+      }
+      return fresh;
     }
-    if (args.size() == 1) {
-        Value v = args[0];
-        if (name == "malloc" && !strict) return alloc(v.bits, Heap);
-        if (name == "__cf_new") return alloc(v.bits, ScalarNew);
-        if (name == "__cf_new_array") return alloc(v.bits, ArrayNew);
-        if ((name == "free" && !strict) || name == "__cf_delete" || name == "__cf_delete_array") {
-            if (v.bits) {
-                Storage expected = name == "free"          ? Heap
-                                   : name == "__cf_delete" ? ScalarNew
-                                                           : ArrayNew;
-                if (v.bits != v.origin.owner || !memory.contains(v.bits) ||
-                    memory.at(v.bits).storage != expected)
-                    ub("deallocation", "invalid, mismatched, or repeated deallocation");
-                release(v.bits);
-            }
-            return 0;
-        }
+    if (args.size() == 3) {
+      auto a = args[0], b = args[1];
+      auto n = args[2].bits;
+      if (name == "memcpy" || name == "memmove") {
+        if (name == "memcpy" && a.origin.owner == b.origin.owner &&
+            std::max(a.bits, b.bits) - std::min(a.bits, b.bits) < n)
+          ub("overlap", "overlapping memcpy ranges");
+        copy(a, b, n);
+        return a;
+      }
+      if (name == "memset") {
+        resolve(a, n, true);
+        put(a, string(n, char(b.bits)), {});
+        return a;
+      }
+      if (name == "memcmp")
+        return read_bytes(a, n).compare(read_bytes(b, n));
+      if (name == "strncmp")
+        return cstring(a, n).compare(cstring(b, n));
     }
-    error("call to unavailable function '" + name + "'", "E.vm.unresolved");
+  }
+  if (args.size() == 1) {
+    Value v = args[0];
+    if (name == "malloc" && !strict)
+      return alloc(v.bits, Heap);
+    if (name == "__cf_new")
+      return alloc(v.bits, ScalarNew);
+    if (name == "__cf_new_array")
+      return alloc(v.bits, ArrayNew);
+    if ((name == "free" && !strict) || name == "__cf_delete" ||
+        name == "__cf_delete_array") {
+      if (v.bits) {
+        Storage expected = name == "free"          ? Heap
+                           : name == "__cf_delete" ? ScalarNew
+                                                   : ArrayNew;
+        if (v.bits != v.origin.owner || !memory.contains(v.bits) ||
+            memory.at(v.bits).storage != expected)
+          ub("deallocation", "invalid, mismatched, or repeated deallocation");
+        release(v.bits);
+      }
+      return 0;
+    }
+  }
+  error("call to unavailable function '" + name + "'", "E.vm.unresolved");
 }
-VM::Value VM::invoke(const string& name, const vector<Value>& args, int depth) {
-    if (depth >= depthLimit) error("evaluation call depth exceeded", "E.vm.limit");
-    if (!fns.contains(name)) return builtin(name, args);
-    auto& f = *fns.at(name);
-    if (strict && !f.constant && depth > 0) error("call to non-constexpr function '" + name + "'");
-    if (args.size() < f.params.size() || (!f.variadic && args.size() != f.params.size()))
-        error("argument count mismatch for '" + name + "'");
-    trace.emplace_back(depth ? loc : Loc{}, name);
-    registers += f.maxId() + 1;
-    if (registers > memoryLimit / sizeof(Value))
-        error("evaluation register limit exceeded", "E.vm.limit");
-    auto labels = f.labels();
-    auto types = f.types();
-    vector<Value> values(types.size());
-    vector<uint64_t> slots(types.size());
-    for (size_t pc = 0; pc < f.code.size();) {
-        auto& x = f.code[pc++];
-        loc = x.loc;
-        if (++steps > limit) error("evaluation step limit exceeded", "E.vm.limit");
-        if (x.vol && strict) error("volatile access in a constant expression");
-        int r = x.args.empty() ? 0 : x.args[0], s = x.args.size() < 2 ? 0 : x.args[1];
-        Value a = values[r], b = values[s], v;
-        switch (x.op) {
-        case Nop:
-        case Label:
-            continue;
-        case Arg:
-            v = args.at(x.imm);
-            break;
-        case Const:
-            v = x.imm;
-            break;
-        case Alloc:
-            if (slots[x.dst] && memory.contains(slots[x.dst])) release(slots[x.dst]);
-            v = alloc(x.imm, Automatic);
-            slots[x.dst] = v.bits;
-            break;
-        case End:
-            if (a.bits != a.origin.owner || !memory.contains(a.bits) ||
-                memory.at(a.bits).storage != Automatic)
-                ub("lifetime", "invalid end of object lifetime");
-            release(a.bits);
-            continue;
-        case Freeze: {
-            auto [m, o] = resolve(a, 0);
-            if (o != 0) error("cannot freeze a partial object");
-            m->writable = false;
-            continue;
-        }
-        case Bounds:
-            resolve(a, x.imm);
-            v = {a.bits, {a.origin.owner, a.bits, a.bits + uint64_t(x.imm)}};
-            break;
-        case Distance:
-            if (a.origin != b.origin || (!a.origin.owner && (a.bits || b.bits)))
-                ub("pointer-difference", "subtraction of pointers into different objects");
-            if (a.origin.owner) {
-                resolve(a, 0);
-                resolve(b, 0);
-            }
-            v = a.bits - b.bits;
-            break;
-        case Guard:
-            if (!a.bits) {
-                if (x.imm == 1)
-                    ub("unsequenced", "unsequenced modifications or access to the same object");
-                if (x.imm == 2)
-                    ub("missing-return", "flowed off the end of a value-returning function");
-                if (x.imm == 3) ub("precondition", "standard library precondition violated");
-                if (x.imm == 4) ub("recursive-init", "recursive initialization of a local static");
-                if (x.imm == 5) error("bit_cast of this type is not a constant expression");
-                ub("guard", "failed a semantic check");
-            }
-            continue;
-        case Addr:
-            v = pointer(address(x.symbol));
-            v.bits += x.imm;
-            if (checked && x.imm) resolve(v, 0);
-            break;
-        case BitCast:
-            v = a.bits;
-            if (checked && x.type == Bool && (v.bits & 255) > 1)
-                ub("representation", "invalid bool representation");
-            break;
-        case AtomicFence:
-            continue;
-        case AtomicCompare:
-        case AtomicExchange:
-        case AtomicLoad:
-        case Load: {
-            int n = size(x.type);
-            auto [m, o] = resolve(a, n, false, n);
-            auto bytes = readBytes(a, n);
-            for (int i = n - 1; i >= 0; --i)
-                v.bits = (v.bits << 8) | uint8_t(bytes[i]);
-            if (checked && x.type == Bool && v.bits > 1)
-                ub("representation", "invalid bool representation");
-            if (n == 8 && m->pointers.contains(o)) v.origin = m->pointers.at(o);
-            if (x.op == AtomicExchange ||
-                (x.op == AtomicCompare && normalize(v.bits, x.type) == b.bits)) {
-                auto desired = values[x.args.back()];
-                resolve(a, n, true, n);
-                put(a, pack(desired.bits, n), desired.origin);
-            }
-            break;
-        }
-        case AtomicStore:
-        case Store: {
-            int n = size(types[s]);
-            resolve(a, n, true, n);
-            put(a, pack(b.bits, n), b.origin);
-            continue;
-        }
-        case Copy:
-            copy(a, b, x.imm);
-            continue;
-        case Fill:
-            resolve(a, x.imm, true);
-            put(a, string(x.imm, char(b.bits)), {});
-            continue;
-        case Call:
-        case Indirect: {
-            vector<Value> params;
-            for (size_t k = x.op == Indirect; k < x.args.size(); ++k)
-                params.push_back(values[x.args[k]]);
-            if (x.op == Indirect) {
-                if (!indirect.contains(a.bits) || (checked && a.origin.owner != a.bits))
-                    ub("function-pointer", "invalid indirect call");
-                auto& fn = *fns.at(indirect.at(a.bits));
-                if (checked) {
-                    if (fn.result != x.type || params.size() < fn.params.size() ||
-                        (!fn.variadic && params.size() != fn.params.size()))
-                        ub("call-type", "incompatible function call");
-                    for (size_t i = 0; i < fn.params.size(); ++i)
-                        if (fn.params[i] != types[x.args[i + 1]])
-                            ub("call-type", "incompatible argument in indirect call");
-                }
-            }
-            v = invoke(x.op == Indirect ? indirect.at(a.bits) : x.symbol, params, depth + 1);
-            break;
-        }
-        case Jump:
-            pc = labels.at(x.imm);
-            continue;
-        case Branch:
-            pc = labels.at(a.bits ? x.imm : x.extra);
-            continue;
-        case Ret:
-            for (auto p : slots)
-                if (p && memory.contains(p)) release(p);
-            trace.pop_back();
-            registers -= values.size();
-            return a;
-        case Trap:
-            error("execution reached a trap in '" + name + "'", "E.vm.trap");
-        default: {
-            if (x.op == Add && x.type == Ptr) {
-                v = {a.bits + b.bits, a.origin};
-                if (checked && (a.bits || b.bits)) resolve(v, 0);
-                break;
-            }
-            Type from = types[r];
-            if (checked && (x.op == Div || x.op == Mod) &&
-                (b.bits == 0 ||
-                 (floating(from) && b.bits == (uint64_t(1) << (8 * size(from) - 1)))))
-                ub("division", "division by zero");
-            auto result = evaluate(x.op, from, x.type, a.bits, b.bits,
-                                   strict || (checked && !floating(from)));
-            if (!result) {
-                if (x.op == Shl || x.op == Shr) ub("shift", "negative or excessive shift count");
-                if (x.op == Cast) ub("conversion", "out-of-range floating-to-integral conversion");
-                if (x.op == Div || x.op == Mod)
-                    ub("division", "division by zero or unrepresentable quotient");
-                ub("overflow", "signed arithmetic overflow in '" + string(ir::name(x.op)) + "'");
-            }
-            v = *result;
-            if (x.op == Cast && size(x.type) == 8 && a.bits == v.bits) v.origin = a.origin;
-            break;
-        }
-        }
-        if (x.dst) {
-            v.bits = normalize(v.bits, x.type);
-            v.type = x.type;
-            values[x.dst] = v;
-        }
+VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
+  if (depth >= depth_limit)
+    error("evaluation call depth exceeded", "E.vm.limit");
+  if (!fns.contains(name))
+    return builtin(name, args);
+  auto &f = *fns.at(name);
+  if (strict && !f.constant && depth > 0)
+    error("call to non-constexpr function '" + name + "'");
+  if (args.size() < f.params.size() ||
+      (!f.variadic && args.size() != f.params.size()))
+    error("argument count mismatch for '" + name + "'");
+  trace.emplace_back(depth ? loc : Loc{}, name);
+  registers += f.max_id() + 1;
+  if (registers > memory_limit / sizeof(Value))
+    error("evaluation register limit exceeded", "E.vm.limit");
+  auto labels = f.labels();
+  auto types = f.types();
+  vector<Value> values(types.size());
+  vector<uint64_t> slots(types.size());
+  for (size_t pc = 0; pc < f.code.size();) {
+    auto &x = f.code[pc++];
+    loc = x.loc;
+    if (++steps > limit)
+      error("evaluation step limit exceeded", "E.vm.limit");
+    if (x.vol && strict)
+      error("volatile access in a constant expression");
+    int r = x.args.empty() ? 0 : x.args[0],
+        s = x.args.size() < 2 ? 0 : x.args[1];
+    Value a = values[r], b = values[s], v;
+    switch (x.op) {
+    case Nop:
+    case Label:
+      continue;
+    case Arg:
+      v = args.at(x.imm);
+      break;
+    case Const:
+      v = x.imm;
+      break;
+    case Alloc:
+      if (slots[x.dst] && memory.contains(slots[x.dst]))
+        release(slots[x.dst]);
+      v = alloc(x.imm, Automatic);
+      slots[x.dst] = v.bits;
+      break;
+    case End:
+      if (a.bits != a.origin.owner || !memory.contains(a.bits) ||
+          memory.at(a.bits).storage != Automatic)
+        ub("lifetime", "invalid end of object lifetime");
+      release(a.bits);
+      continue;
+    case Freeze: {
+      auto [m, o] = resolve(a, 0);
+      if (o != 0)
+        error("cannot freeze a partial object");
+      m->writable = false;
+      continue;
     }
-    error("execution reached the end of '" + name + "'");
+    case Bounds:
+      resolve(a, x.imm);
+      v = {a.bits, {a.origin.owner, a.bits, a.bits + uint64_t(x.imm)}};
+      break;
+    case Distance:
+      if (a.origin != b.origin || (!a.origin.owner && (a.bits || b.bits)))
+        ub("pointer-difference",
+           "subtraction of pointers into different objects");
+      if (a.origin.owner) {
+        resolve(a, 0);
+        resolve(b, 0);
+      }
+      v = a.bits - b.bits;
+      break;
+    case Guard:
+      if (!a.bits) {
+        if (x.imm == 1)
+          ub("unsequenced",
+             "unsequenced modifications or access to the same object");
+        if (x.imm == 2)
+          ub("missing-return",
+             "flowed off the end of a value-returning function");
+        if (x.imm == 3)
+          ub("precondition", "standard library precondition violated");
+        if (x.imm == 4)
+          ub("recursive-init", "recursive initialization of a local static");
+        if (x.imm == 5)
+          error("bit_cast of this type is not a constant expression");
+        ub("guard", "failed a semantic check");
+      }
+      continue;
+    case Addr:
+      v = pointer(address(x.symbol));
+      v.bits += x.imm;
+      if (checked && x.imm)
+        resolve(v, 0);
+      break;
+    case BitCast:
+      v = a.bits;
+      if (checked && x.type == Bool && (v.bits & 255) > 1)
+        ub("representation", "invalid bool representation");
+      break;
+    case AtomicFence:
+      continue;
+    case AtomicCompare:
+    case AtomicExchange:
+    case AtomicLoad:
+    case Load: {
+      int n = size(x.type);
+      auto [m, o] = resolve(a, n, false, n);
+      auto bytes = read_bytes(a, n);
+      for (int i = n - 1; i >= 0; --i)
+        v.bits = (v.bits << 8) | uint8_t(bytes[i]);
+      if (checked && x.type == Bool && v.bits > 1)
+        ub("representation", "invalid bool representation");
+      if (n == 8 && m->pointers.contains(o))
+        v.origin = m->pointers.at(o);
+      if (x.op == AtomicExchange ||
+          (x.op == AtomicCompare && normalize(v.bits, x.type) == b.bits)) {
+        auto desired = values[x.args.back()];
+        resolve(a, n, true, n);
+        put(a, pack(desired.bits, n), desired.origin);
+      }
+      break;
+    }
+    case AtomicStore:
+    case Store: {
+      int n = size(types[s]);
+      resolve(a, n, true, n);
+      put(a, pack(b.bits, n), b.origin);
+      continue;
+    }
+    case Copy:
+      copy(a, b, x.imm);
+      continue;
+    case Fill:
+      resolve(a, x.imm, true);
+      put(a, string(x.imm, char(b.bits)), {});
+      continue;
+    case Call:
+    case Indirect: {
+      vector<Value> params;
+      for (size_t k = x.op == Indirect; k < x.args.size(); ++k)
+        params.push_back(values[x.args[k]]);
+      if (x.op == Indirect) {
+        if (!indirect.contains(a.bits) || (checked && a.origin.owner != a.bits))
+          ub("function-pointer", "invalid indirect call");
+        auto &fn = *fns.at(indirect.at(a.bits));
+        if (checked) {
+          if (fn.result != x.type || params.size() < fn.params.size() ||
+              (!fn.variadic && params.size() != fn.params.size()))
+            ub("call-type", "incompatible function call");
+          for (size_t i = 0; i < fn.params.size(); ++i)
+            if (fn.params[i] != types[x.args[i + 1]])
+              ub("call-type", "incompatible argument in indirect call");
+        }
+      }
+      v = invoke(x.op == Indirect ? indirect.at(a.bits) : x.symbol, params,
+                 depth + 1);
+      break;
+    }
+    case Jump:
+      pc = labels.at(x.imm);
+      continue;
+    case Branch:
+      pc = labels.at(a.bits ? x.imm : x.extra);
+      continue;
+    case Ret:
+      for (auto p : slots)
+        if (p && memory.contains(p))
+          release(p);
+      trace.pop_back();
+      registers -= values.size();
+      return a;
+    case Trap:
+      error("execution reached a trap in '" + name + "'", "E.vm.trap");
+    default: {
+      if (x.op == Add && x.type == Ptr) {
+        v = {a.bits + b.bits, a.origin};
+        if (checked && (a.bits || b.bits))
+          resolve(v, 0);
+        break;
+      }
+      Type from = types[r];
+      if (checked && (x.op == Div || x.op == Mod) &&
+          (b.bits == 0 ||
+           (floating(from) && b.bits == (uint64_t(1) << (8 * size(from) - 1)))))
+        ub("division", "division by zero");
+      auto result = evaluate(x.op, from, x.type, a.bits, b.bits,
+                             strict || (checked && !floating(from)));
+      if (!result) {
+        if (x.op == Shl || x.op == Shr)
+          ub("shift", "negative or excessive shift count");
+        if (x.op == Cast)
+          ub("conversion", "out-of-range floating-to-integral conversion");
+        if (x.op == Div || x.op == Mod)
+          ub("division", "division by zero or unrepresentable quotient");
+        ub("overflow",
+           "signed arithmetic overflow in '" + string(ir::name(x.op)) + "'");
+      }
+      v = *result;
+      if (x.op == Cast && size(x.type) == 8 && a.bits == v.bits)
+        v.origin = a.origin;
+      break;
+    }
+    }
+    if (x.dst) {
+      v.bits = normalize(v.bits, x.type);
+      v.type = x.type;
+      values[x.dst] = v;
+    }
+  }
+  error("execution reached the end of '" + name + "'");
 }
 } // namespace cf::ir

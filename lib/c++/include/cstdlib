@@ -5,16 +5,16 @@
 #define RAND_MAX 2147483647
 namespace std {
 struct div_t {
-    int quot;
-    int rem;
+  int quot;
+  int rem;
 };
 struct ldiv_t {
-    long quot;
-    long rem;
+  long quot;
+  long rem;
 };
 struct lldiv_t {
-    long long quot;
-    long long rem;
+  long long quot;
+  long long rem;
 };
 extern "C" {
 [[noreturn]] void abort() noexcept;
@@ -22,49 +22,33 @@ extern "C" {
 [[noreturn]] void _Exit(int) noexcept;
 [[noreturn]] void quick_exit(int) noexcept;
 int atexit(void (*)());
-void* malloc(size_t) noexcept;
-void* calloc(size_t, size_t) noexcept;
-void* aligned_alloc(size_t, size_t) noexcept;
-void* realloc(void*, size_t) noexcept;
-void free(void*) noexcept;
-double atof(const char*);
-int atoi(const char*);
-long atol(const char*);
-long long atoll(const char*);
-float strtof(const char*, char**);
-double strtod(const char*, char**);
-long strtol(const char*, char**, int);
-unsigned long strtoul(const char*, char**, int);
-long long strtoll(const char*, char**, int);
-unsigned long long strtoull(const char*, char**, int);
-char* getenv(const char*);
+void *malloc(size_t) noexcept;
+void *calloc(size_t, size_t) noexcept;
+void *aligned_alloc(size_t, size_t) noexcept;
+void *realloc(void *, size_t) noexcept;
+void free(void *) noexcept;
+double atof(const char *);
+int atoi(const char *);
+long atol(const char *);
+long long atoll(const char *);
+float strtof(const char *, char **);
+double strtod(const char *, char **);
+long strtol(const char *, char **, int);
+unsigned long strtoul(const char *, char **, int);
+long long strtoll(const char *, char **, int);
+unsigned long long strtoull(const char *, char **, int);
+char *getenv(const char *);
 int rand();
 void srand(unsigned);
-int system(const char*);
-void qsort(void*, size_t, size_t, int (*)(const void*, const void*));
+int system(const char *);
+void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 }
-constexpr int abs(int v) {
-    return v < 0 ? -v : v;
-}
-constexpr long abs(long v) {
-    return v < 0 ? -v : v;
-}
-constexpr long long abs(long long v) {
-    return v < 0 ? -v : v;
-}
-constexpr long labs(long v) {
-    return abs(v);
-}
-constexpr long long llabs(long long v) {
-    return abs(v);
-}
-constexpr div_t div(int a, int b) {
-    return {a / b, a % b};
-}
-constexpr ldiv_t ldiv(long a, long b) {
-    return {a / b, a % b};
-}
-constexpr lldiv_t lldiv(long long a, long long b) {
-    return {a / b, a % b};
-}
+constexpr int abs(int v) { return v < 0 ? -v : v; }
+constexpr long abs(long v) { return v < 0 ? -v : v; }
+constexpr long long abs(long long v) { return v < 0 ? -v : v; }
+constexpr long labs(long v) { return abs(v); }
+constexpr long long llabs(long long v) { return abs(v); }
+constexpr div_t div(int a, int b) { return {a / b, a % b}; }
+constexpr ldiv_t ldiv(long a, long b) { return {a / b, a % b}; }
+constexpr lldiv_t lldiv(long long a, long long b) { return {a / b, a % b}; }
 } // namespace std

@@ -4,113 +4,119 @@
 #include <map>
 
 namespace cf::backend {
-using namespace ir;
+using ir::Function;
+using ir::Inst;
+using ir::Module;
+using ir::Type;
+
 // Object writers and encoders always operate in target byte order. No host
 // executable-format structs, host ABI bit fields or unaligned word accesses.
 struct Bytes {
-    string data;
-    uint32_t pos() const;
-    void u8(uint8_t x) { data += char(x); }
-    void u16(uint16_t x) {
-        u8(x);
-        u8(x >> 8);
-    }
-    void u32(uint32_t x) {
-        u16(x);
-        u16(x >> 16);
-    }
-    void u64(uint64_t x) {
-        u32(x);
-        u32(x >> 32);
-    }
-    void pad(size_t count) { data.append(count, '\0'); }
-    void align(size_t n) { pad(alignUp(pos(), n) - pos()); }
-    void fixed(string_view s, size_t width);
-    uint32_t cstr(string_view s) {
-        auto at = pos();
-        data += s;
-        u8(0);
-        return at;
-    }
-    void patch(size_t offset, uint64_t value, int size = 4);
+  string data;
+  uint32_t pos() const;
+  void u8(uint8_t x) { data += char(x); }
+  void u16(uint16_t x) {
+    u8(x);
+    u8(x >> 8);
+  }
+  void u32(uint32_t x) {
+    u16(x);
+    u16(x >> 16);
+  }
+  void u64(uint64_t x) {
+    u32(x);
+    u32(x >> 32);
+  }
+  void pad(size_t count) { data.append(count, '\0'); }
+  void align(size_t n) { pad(align_up(pos(), n) - pos()); }
+  void fixed(string_view s, size_t width);
+  uint32_t cstr(string_view s) {
+    auto at = pos();
+    data += s;
+    u8(0);
+    return at;
+  }
+  void patch(size_t offset, uint64_t value, int size = 4);
 };
 enum Section { Text, RoData, Writable, InitArray, FiniArray, Undefined };
 enum Reloc { Absolute, CallTarget, Pc32, Page, PageOff, Hi20, Lo12 };
 struct Reference {
-    uint32_t offset;
-    Reloc kind;
-    string symbol;
-    int64_t addend;
+  uint32_t offset;
+  Reloc kind;
+  string symbol;
+  int64_t addend;
 };
 struct Symbol {
-    string name;
-    Section section;
-    uint32_t offset = 0, size = 0;
-    bool local = false, weak = false;
+  string name;
+  Section section;
+  uint32_t offset = 0, size = 0;
+  bool local = false, weak = false;
 };
 struct Segment : Bytes {
-    vector<Reference> refs;
-    std::map<uint32_t, string> notes;
-    void ref(Reloc kind, string symbol, int64_t addend = 0) {
-        refs.push_back({pos(), kind, std::move(symbol), addend});
-    }
+  vector<Reference> refs;
+  std::map<uint32_t, string> notes;
+  void ref(Reloc kind, string symbol, int64_t addend = 0) {
+    refs.push_back({pos(), kind, std::move(symbol), addend});
+  }
 };
 struct Image {
-    Target target;
-    std::array<Segment, Undefined> seg;
-    int sectionCount() const {
-        if (!seg[FiniArray].data.empty()) return 5;
-        if (!seg[InitArray].data.empty()) return 4;
-        return 3;
-    }
-    vector<Symbol> symbols;
-    bool listing = false;
-    void finish();
-    string object() const;
-    string assembly() const;
+  Target target;
+  std::array<Segment, Undefined> seg;
+  int section_count() const {
+    if (!seg[FiniArray].data.empty())
+      return 5;
+    if (!seg[InitArray].data.empty())
+      return 4;
+    return 3;
+  }
+  vector<Symbol> symbols;
+  bool listing = false;
+  void finish();
+  string object() const;
+  string assembly() const;
 };
 
-Image generate(const Module& m, bool listing = false);
+Image generate(const Module &m, bool listing = false);
 Image startup(Target t);
-string elf(const Image& im);
-string coff(const Image& im);
-string macho(const Image& im);
+string elf(const Image &im);
+string coff(const Image &im);
+string macho(const Image &im);
 
 struct Param {
-    int reg = -1;
-    int stack = 0;
-    bool fp = false;
-    int width = 8;
+  int reg = -1;
+  int stack = 0;
+  bool fp = false;
+  int width = 8;
 };
 struct Signature {
-    vector<Param> args;
-    int stack = 0, fp = 0;
-    Signature(Target t, const vector<Type>& args, int variadic = 0);
+  vector<Param> args;
+  int stack = 0, fp = 0;
+  Signature(Target t, const vector<Type> &args, int variadic = 0);
 };
 struct Frame {
-    const Function& fn;
-    Target target;
-    Signature incoming;
-    vector<Type> types;
-    vector<int> value, object;
-    int bytes = 0;
-    Frame(const Function& f, Target t);
-    Signature call(const Inst& x) const;
+  const Function &fn;
+  Target target;
+  Signature incoming;
+  vector<Type> types;
+  vector<int> value, object;
+  int bytes = 0;
+  Frame(const Function &f, Target t);
+  Signature call(const Inst &x) const;
 };
 struct Encoder {
-    Image& image;
-    Segment& out;
-    Target target;
-    Frame frame;
-    const vector<Type>& types;
-    std::unordered_map<int, uint32_t> labels;
-    vector<std::pair<uint32_t, int>> branches;
-    Encoder(Image& im, const Function& f)
-        : image(im), out(im.seg[Text]), target(im.target), frame(f, im.target), types(frame.types) {
-    }
-    void note(const Inst& x);
+  Image &image;
+  Segment &out;
+  Target target;
+  Frame frame;
+  const vector<Type> &types;
+  std::unordered_map<int, uint32_t> labels;
+  vector<std::pair<uint32_t, int>> branches;
+  Encoder(Image &im, const Function &f)
+      : image(im), out(im.seg[Text]), target(im.target), frame(f, im.target),
+        types(frame.types) {}
+  void note(const Inst &x);
 };
-void x64(Image& im, const Function& f);
-void arm64(Image& im, const Function& f);
-void rv64(Image& im, const Function& f);
+void x64(Image &im, const Function &f);
+void arm64(Image &im, const Function &f);
+void rv64(Image &im, const Function &f);
 } // namespace cf::backend

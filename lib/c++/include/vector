@@ -3,154 +3,163 @@
 #include <utility>
 namespace std {
 template <class T> class vector {
-    T* __storage;
-    size_t __size;
-    size_t __capacity;
+  T *__storage;
+  size_t __size;
+  size_t __capacity;
 
-    constexpr void __reallocate(size_t cap) {
-        __builtin_cfcpp_precondition(cap <= max_size());
-        T* next = cap == 0 ? nullptr : new T[cap];
-        for (size_t i = 0; i < __size; ++i)
-            next[i] = static_cast<T&&>(__storage[i]);
-        delete[] __storage;
-        __storage = next;
-        __capacity = cap;
-    }
+  constexpr void __reallocate(size_t cap) {
+    __builtin_cfcpp_precondition(cap <= max_size());
+    T *next = cap == 0 ? nullptr : new T[cap];
+    for (size_t i = 0; i < __size; ++i)
+      next[i] = static_cast<T &&>(__storage[i]);
+    delete[] __storage;
+    __storage = next;
+    __capacity = cap;
+  }
 
-  public:
-    using value_type = T;
-    using size_type = size_t;
-    using difference_type = ptrdiff_t;
-    using reference = T&;
-    using const_reference = const T&;
-    using pointer = T*;
-    using const_pointer = const T*;
-    using iterator = T*;
-    using const_iterator = const T*;
-    constexpr vector() noexcept : __storage(nullptr), __size(0), __capacity(0) {}
-    constexpr explicit vector(size_t count)
-        : __storage(new T[count]{}), __size(count), __capacity(count) {}
-    constexpr vector(size_t count, const T& value)
-        : __storage(new T[count]), __size(count), __capacity(count) {
-        for (size_t i = 0; i < count; ++i)
-            __storage[i] = value;
+public:
+  using value_type = T;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using reference = T &;
+  using const_reference = const T &;
+  using pointer = T *;
+  using const_pointer = const T *;
+  using iterator = T *;
+  using const_iterator = const T *;
+  constexpr vector() noexcept : __storage(nullptr), __size(0), __capacity(0) {}
+  constexpr explicit vector(size_t count)
+      : __storage(new T[count]{}), __size(count), __capacity(count) {}
+  constexpr vector(size_t count, const T &value)
+      : __storage(new T[count]), __size(count), __capacity(count) {
+    for (size_t i = 0; i < count; ++i)
+      __storage[i] = value;
+  }
+  constexpr vector(initializer_list<T> init)
+      : __storage(new T[init.size()]), __size(init.size()),
+        __capacity(init.size()) {
+    size_t i = 0;
+    for (const auto &x : init)
+      __storage[i++] = x;
+  }
+  constexpr vector(const vector &other)
+      : __storage(new T[other.size()]), __size(other.size()),
+        __capacity(other.size()) {
+    for (size_t i = 0; i < __size; ++i)
+      __storage[i] = other[i];
+  }
+  constexpr vector(vector &&other) noexcept
+      : __storage(other.__storage), __size(other.__size),
+        __capacity(other.__capacity) {
+    other.__storage = nullptr;
+    other.__size = 0;
+    other.__capacity = 0;
+  }
+  constexpr ~vector() { delete[] __storage; }
+  constexpr vector &operator=(const vector &other) {
+    if (this != &other) {
+      reserve(other.size());
+      for (size_t i = 0; i < other.size(); ++i)
+        __storage[i] = other[i];
+      __size = other.size();
     }
-    constexpr vector(initializer_list<T> init)
-        : __storage(new T[init.size()]), __size(init.size()), __capacity(init.size()) {
-        size_t i = 0;
-        for (const auto& x : init)
-            __storage[i++] = x;
-    }
-    constexpr vector(const vector& other)
-        : __storage(new T[other.size()]), __size(other.size()), __capacity(other.size()) {
-        for (size_t i = 0; i < __size; ++i)
-            __storage[i] = other[i];
-    }
-    constexpr vector(vector&& other) noexcept
-        : __storage(other.__storage), __size(other.__size), __capacity(other.__capacity) {
-        other.__storage = nullptr;
-        other.__size = 0;
-        other.__capacity = 0;
-    }
-    constexpr ~vector() { delete[] __storage; }
-    constexpr vector& operator=(const vector& other) {
-        if (this != &other) {
-            reserve(other.size());
-            for (size_t i = 0; i < other.size(); ++i)
-                __storage[i] = other[i];
-            __size = other.size();
-        }
-        return *this;
-    }
-    constexpr T* begin() noexcept { return __storage; }
-    constexpr const T* begin() const noexcept { return __storage; }
-    constexpr T* end() noexcept { return __storage + __size; }
-    constexpr const T* end() const noexcept { return __storage + __size; }
-    constexpr const T* cbegin() const noexcept { return __storage; }
-    constexpr const T* cend() const noexcept { return __storage + __size; }
-    constexpr T* data() noexcept { return __storage; }
-    constexpr const T* data() const noexcept { return __storage; }
-    constexpr size_t size() const noexcept { return __size; }
-    constexpr size_t capacity() const noexcept { return __capacity; }
-    constexpr size_t max_size() const noexcept { return 9223372036854775807ULL / sizeof(T); }
-    constexpr bool empty() const noexcept { return __size == 0; }
-    constexpr T& operator[](size_t i) {
-        __builtin_cfcpp_precondition(i < __size);
-        return __storage[i];
-    }
-    constexpr const T& operator[](size_t i) const {
-        __builtin_cfcpp_precondition(i < __size);
-        return __storage[i];
-    }
-    constexpr T& at(size_t i) { return (*this)[i]; }
-    constexpr const T& at(size_t i) const { return (*this)[i]; }
-    constexpr T& front() { return (*this)[0]; }
-    constexpr const T& front() const { return (*this)[0]; }
-    constexpr T& back() { return (*this)[__size - 1]; }
-    constexpr const T& back() const { return (*this)[__size - 1]; }
-    constexpr void reserve(size_t count) {
-        if (count > __capacity) __reallocate(count);
-    }
-    constexpr void shrink_to_fit() {
-        if (__size < __capacity) __reallocate(__size);
-    }
-    constexpr void resize(size_t count) {
-        reserve(count);
-        for (size_t i = __size; i < count; ++i)
-            __storage[i] = T();
-        __size = count;
-    }
-    constexpr void resize(size_t count, T value) {
-        reserve(count);
-        for (size_t i = __size; i < count; ++i)
-            __storage[i] = value;
-        __size = count;
-    }
-    constexpr void clear() noexcept { __size = 0; }
-    constexpr void push_back(const T& value) {
-        if (__size == __capacity) {
-            T copy = value;
-            reserve(__capacity == 0 ? 1 : __capacity * 2);
-            __storage[__size++] = copy;
-        } else
-            __storage[__size++] = value;
-    }
-    constexpr T& emplace_back(const T& value) {
-        push_back(value);
-        return back();
-    }
-    constexpr void pop_back() {
-        __builtin_cfcpp_precondition(__size > 0);
-        --__size;
-    }
-    constexpr T* insert(const T* pos, const T& value) {
-        auto n = pos - cbegin();
-        T copy = value;
-        push_back(copy);
-        for (size_t i = __size - 1; i > static_cast<size_t>(n); --i)
-            __storage[i] = __storage[i - 1];
-        __storage[n] = copy;
-        return __storage + n;
-    }
-    constexpr T* erase(const T* first, const T* last) {
-        auto n = first - cbegin();
-        auto k = last - first;
-        for (size_t i = n; i + k < __size; ++i)
-            __storage[i] = __storage[i + k];
-        __size -= k;
-        return __storage + n;
-    }
-    constexpr T* erase(const T* pos) { return erase(pos, pos + 1); }
-    constexpr void swap(vector& other) noexcept {
-        std::swap(__storage, other.__storage);
-        std::swap(__size, other.__size);
-        std::swap(__capacity, other.__capacity);
-    }
-    constexpr bool operator==(const vector& other) const {
-        if (__size != other.size()) return false;
-        for (size_t i = 0; i < __size; ++i)
-            if (__storage[i] != other[i]) return false;
-        return true;
-    }
+    return *this;
+  }
+  constexpr T *begin() noexcept { return __storage; }
+  constexpr const T *begin() const noexcept { return __storage; }
+  constexpr T *end() noexcept { return __storage + __size; }
+  constexpr const T *end() const noexcept { return __storage + __size; }
+  constexpr const T *cbegin() const noexcept { return __storage; }
+  constexpr const T *cend() const noexcept { return __storage + __size; }
+  constexpr T *data() noexcept { return __storage; }
+  constexpr const T *data() const noexcept { return __storage; }
+  constexpr size_t size() const noexcept { return __size; }
+  constexpr size_t capacity() const noexcept { return __capacity; }
+  constexpr size_t max_size() const noexcept {
+    return 9223372036854775807ULL / sizeof(T);
+  }
+  constexpr bool empty() const noexcept { return __size == 0; }
+  constexpr T &operator[](size_t i) {
+    __builtin_cfcpp_precondition(i < __size);
+    return __storage[i];
+  }
+  constexpr const T &operator[](size_t i) const {
+    __builtin_cfcpp_precondition(i < __size);
+    return __storage[i];
+  }
+  constexpr T &at(size_t i) { return (*this)[i]; }
+  constexpr const T &at(size_t i) const { return (*this)[i]; }
+  constexpr T &front() { return (*this)[0]; }
+  constexpr const T &front() const { return (*this)[0]; }
+  constexpr T &back() { return (*this)[__size - 1]; }
+  constexpr const T &back() const { return (*this)[__size - 1]; }
+  constexpr void reserve(size_t count) {
+    if (count > __capacity)
+      __reallocate(count);
+  }
+  constexpr void shrink_to_fit() {
+    if (__size < __capacity)
+      __reallocate(__size);
+  }
+  constexpr void resize(size_t count) {
+    reserve(count);
+    for (size_t i = __size; i < count; ++i)
+      __storage[i] = T();
+    __size = count;
+  }
+  constexpr void resize(size_t count, T value) {
+    reserve(count);
+    for (size_t i = __size; i < count; ++i)
+      __storage[i] = value;
+    __size = count;
+  }
+  constexpr void clear() noexcept { __size = 0; }
+  constexpr void push_back(const T &value) {
+    if (__size == __capacity) {
+      T copy = value;
+      reserve(__capacity == 0 ? 1 : __capacity * 2);
+      __storage[__size++] = copy;
+    } else
+      __storage[__size++] = value;
+  }
+  constexpr T &emplace_back(const T &value) {
+    push_back(value);
+    return back();
+  }
+  constexpr void pop_back() {
+    __builtin_cfcpp_precondition(__size > 0);
+    --__size;
+  }
+  constexpr T *insert(const T *pos, const T &value) {
+    auto n = pos - cbegin();
+    T copy = value;
+    push_back(copy);
+    for (size_t i = __size - 1; i > static_cast<size_t>(n); --i)
+      __storage[i] = __storage[i - 1];
+    __storage[n] = copy;
+    return __storage + n;
+  }
+  constexpr T *erase(const T *first, const T *last) {
+    auto n = first - cbegin();
+    auto k = last - first;
+    for (size_t i = n; i + k < __size; ++i)
+      __storage[i] = __storage[i + k];
+    __size -= k;
+    return __storage + n;
+  }
+  constexpr T *erase(const T *pos) { return erase(pos, pos + 1); }
+  constexpr void swap(vector &other) noexcept {
+    std::swap(__storage, other.__storage);
+    std::swap(__size, other.__size);
+    std::swap(__capacity, other.__capacity);
+  }
+  constexpr bool operator==(const vector &other) const {
+    if (__size != other.size())
+      return false;
+    for (size_t i = 0; i < __size; ++i)
+      if (__storage[i] != other[i])
+        return false;
+    return true;
+  }
 };
 } // namespace std
