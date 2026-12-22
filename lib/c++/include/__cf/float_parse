@@ -1,0 +1,230 @@
+#pragma once
+#include <__cf/decimal>
+
+namespace std {
+namespace __fp {
+// For binary64 the longest decimal half-ulp boundary has < 800 significant
+// digits. Retaining that many plus a sticky bit suffices for every rounding
+// decision. In-range numerators and scaled denominators fit in 3072 bits.
+struct natural {
+    unsigned limb[96];
+    int size;
+    void set(unsigned n) {
+        limb[0] = n;
+        size = 1;
+    }
+    int width() const {
+        unsigned top = limb[size - 1];
+        int n = (size - 1) * 32;
+        while (top) {
+            ++n;
+            top >>= 1;
+        }
+        return n;
+    }
+    void multiply(unsigned factor, unsigned add = 0) {
+        word carry = add;
+        for (int i = 0; i < size; ++i) {
+            word product = static_cast<word>(limb[i]) * factor + carry;
+            limb[i] = static_cast<unsigned>(product);
+            carry = product >> 32;
+        }
+        if (carry) limb[size++] = static_cast<unsigned>(carry);
+    }
+    void power_five(int exponent) {
+        while (exponent >= 13) {
+            multiply(1220703125u);
+            exponent -= 13;
+        }
+        unsigned scale = 1;
+        for (int i = 0; i < exponent; ++i)
+            scale *= 5;
+        if (scale != 1) multiply(scale);
+    }
+    void left(int shift) {
+        if (shift >= 32) {
+            int words = shift / 32;
+            for (int i = size - 1; i >= 0; --i)
+                limb[i + words] = limb[i];
+            for (int i = 0; i < words; ++i)
+                limb[i] = 0;
+            size += words;
+            shift %= 32;
+        }
+        if (shift) multiply(1u << shift);
+    }
+    int compare(const natural& other) const {
+        if (size != other.size) return size < other.size ? -1 : 1;
+        for (int i = size - 1; i >= 0; --i) {
+            if (limb[i] != other.limb[i]) return limb[i] < other.limb[i] ? -1 : 1;
+        }
+        return 0;
+    }
+    void subtract(const natural& other) {
+        word borrow = 0;
+        for (int i = 0; i < size; ++i) {
+            word a = limb[i];
+            word b = (i < other.size ? other.limb[i] : 0u) + borrow;
+            limb[i] = static_cast<unsigned>(a - b);
+            borrow = a < b;
+        }
+        while (size > 1 && limb[size - 1] == 0)
+            --size;
+    }
+};
+
+// Convert (n / d) * 2^scale, rounding directly at the requested binary
+// precision, including the narrower significand of a subnormal.
+inline word rounded(natural& n, natural& d, int scale, int fraction, int bias, bool sticky) {
+    int shift = n.width() - d.width();
+    if (shift < 0)
+        n.left(-shift);
+    else
+        d.left(shift);
+    if (n.compare(d) < 0) {
+        n.multiply(2);
+        --shift;
+    }
+    int exponent = shift + scale;
+    if (exponent < -bias - fraction || exponent > bias) return 0;
+    int normal = exponent < 1 - bias ? 1 - bias : exponent;
+    int bits = fraction + 1 + exponent - normal;
+    word mantissa = 0;
+    for (int i = 0; i < bits; ++i) {
+        mantissa <<= 1;
+        if (n.compare(d) >= 0) {
+            ++mantissa;
+            n.subtract(d);
+        }
+        n.multiply(2);
+    }
+    int half = n.compare(d);
+    if (half > 0 || (half == 0 && (sticky || (mantissa & 1)))) ++mantissa;
+    word result = (static_cast<word>(normal + bias - 1) << fraction) + mantissa;
+    if ((result >> fraction) == static_cast<word>(2 * bias + 1)) return 0;
+    return result;
+}
+
+inline bool prefix(const char* p, const char* last, const char* expected) {
+    while (*expected) {
+        if (p == last) return false;
+        char c = *p++;
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c != *expected++) return false;
+    }
+    return true;
+}
+struct parsed {
+    const char* end;
+    word bits;
+    bool range;
+};
+
+inline int value_of(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'z') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'Z') return ch - 'A' + 10;
+    return 36;
+}
+
+inline parsed read(const char* first, const char* last, char mode, bool single) {
+    auto p = first;
+    int fraction = single ? 23 : 52;
+    int bias = single ? 127 : 1023;
+    word sign = 0;
+    if (p != last && *p == '-') {
+        ++p;
+        sign = 1ull << (single ? 31 : 63);
+    }
+    word infinity = static_cast<word>(2 * bias + 1) << fraction;
+    if (prefix(p, last, "inf")) {
+        p += 3;
+        if (prefix(p, last, "inity")) p += 5;
+        return {p, sign | infinity, false};
+    }
+    if (prefix(p, last, "nan")) {
+        p += 3;
+        if (p != last && *p == '(') {
+            auto q = p + 1;
+            while (q != last && (*q == '_' || value_of(*q) != 36))
+                ++q;
+            if (q != last && *q == ')') p = q + 1;
+        }
+        return {p, sign | infinity | (1ull << (fraction - 1)), false};
+    }
+
+    bool hex = mode == 'a';
+    int base = hex ? 16 : 10;
+    bool dot = false, any = false, sticky = false;
+    long long point = 0;
+    int count = 0;
+    natural n;
+    n.set(0);
+    unsigned group = 0, factor = 1;
+    while (p != last) {
+        if (*p == '.' && !dot) {
+            ++p;
+            dot = true;
+            continue;
+        }
+        int digit = value_of(*p);
+        if (digit >= base) break;
+        ++p;
+        any = true;
+        if (!count && !digit) {
+            if (dot) --point;
+            continue;
+        }
+        if (!dot) ++point;
+        if (count < (hex ? 16 : 800)) {
+            ++count;
+            factor *= base;
+            group = group * base + digit;
+            if (factor >= 0x10000000u) {
+                n.multiply(factor, group);
+                factor = 1;
+                group = 0;
+            }
+        } else if (digit)
+            sticky = true;
+    }
+    if (!any) return {first, 0, false};
+    if (factor > 1) n.multiply(factor, group);
+    bool have_exp = false;
+    long long exponent = 0;
+    if (mode != 'f' && p != last && (hex ? (*p == 'p' || *p == 'P') : (*p == 'e' || *p == 'E'))) {
+        auto q = p + 1;
+        bool negative = q != last && *q == '-';
+        if (negative || (q != last && *q == '+')) ++q;
+        while (q != last && *q >= '0' && *q <= '9') {
+            have_exp = true;
+            if (exponent < 100000000000000000ll) exponent = exponent * 10 + (*q - '0');
+            ++q;
+        }
+        if (negative) exponent = -exponent;
+        if (have_exp) p = q;
+    }
+    if (mode == 'e' && !have_exp) return {first, 0, false};
+    if (!count) return {p, sign, false};
+
+    natural d;
+    d.set(1);
+    int scale = 0;
+    if (hex) {
+        long long adjusted = exponent + 4 * (point - count);
+        if (adjusted < -1140 || adjusted > 1024) return {p, 0, true};
+        scale = static_cast<int>(adjusted);
+    } else {
+        point += exponent;
+        if (point < -323 || point > 309) return {p, 0, true};
+        scale = static_cast<int>(point) - count;
+        if (scale < 0)
+            d.power_five(-scale);
+        else
+            n.power_five(scale);
+    }
+    word result = rounded(n, d, scale, fraction, bias, sticky);
+    return {p, sign | result, result == 0};
+}
+} // namespace __fp
+} // namespace std

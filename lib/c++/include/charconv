@@ -1,0 +1,166 @@
+#pragma once
+#include <__cf/errc>
+#include <__cf/float_parse>
+#include <__cf/float_text>
+#include <limits>
+#include <type_traits>
+
+namespace std {
+enum class chars_format { scientific = 1, fixed = 2, hex = 4, general = scientific | fixed };
+#define __CF_CHARS_OP(op)                                                                          \
+    constexpr chars_format operator op(chars_format a, chars_format b) noexcept {                  \
+        return static_cast<chars_format>(static_cast<int>(a) op static_cast<int>(b));              \
+    }                                                                                              \
+    constexpr chars_format& operator op##=(chars_format & a, chars_format b) noexcept {            \
+        return a = a op b;                                                                         \
+    }
+__CF_CHARS_OP(|)
+__CF_CHARS_OP(&)
+__CF_CHARS_OP(^)
+#undef __CF_CHARS_OP
+constexpr chars_format operator~(chars_format a) noexcept {
+    return static_cast<chars_format>(~static_cast<int>(a));
+}
+
+struct to_chars_result {
+    char* ptr;
+    errc ec;
+    constexpr bool operator==(const to_chars_result& r) const noexcept {
+        return ptr == r.ptr && ec == r.ec;
+    }
+    constexpr bool operator!=(const to_chars_result& r) const noexcept { return !(*this == r); }
+#if __cplusplus >= 202603L
+    constexpr explicit operator bool() const noexcept { return ec == errc{}; }
+#endif
+};
+struct from_chars_result {
+    const char* ptr;
+    errc ec;
+    constexpr bool operator==(const from_chars_result& r) const noexcept {
+        return ptr == r.ptr && ec == r.ec;
+    }
+    constexpr bool operator!=(const from_chars_result& r) const noexcept { return !(*this == r); }
+#if __cplusplus >= 202603L
+    constexpr explicit operator bool() const noexcept { return ec == errc{}; }
+#endif
+};
+
+namespace __conv {
+template <class T>
+concept integer = is_integral_v<T> && !is_same_v<T, bool> && !is_same_v<T, wchar_t> &&
+                  !is_same_v<T, char8_t> && !is_same_v<T, char16_t> && !is_same_v<T, char32_t>;
+constexpr int digit(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'z') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'Z') return ch - 'A' + 10;
+    return 36;
+}
+constexpr char style(chars_format fmt) {
+    __builtin_cfcpp_precondition(fmt == chars_format::general || fmt == chars_format::fixed ||
+                                 fmt == chars_format::scientific || fmt == chars_format::hex);
+    return fmt == chars_format::fixed        ? 'f'
+           : fmt == chars_format::scientific ? 'e'
+           : fmt == chars_format::hex        ? 'a'
+                                             : 'g';
+}
+
+inline to_chars_result floating(char* first, char* last, double x, bool single, char kind,
+                                int precision) noexcept {
+    auto binary = __fp::decode(x, single);
+    __fp::sink out{first, static_cast<size_t>(last - first), 0};
+    if (binary.negative) out.put('-');
+    __fp::write(out, binary, kind, precision, false);
+    if (out.count > out.capacity) return {last, errc::value_too_large};
+    return {first + out.count, errc{}};
+}
+} // namespace __conv
+
+#if __cplusplus >= 202302L
+#define __CF_CHARCONV_CX constexpr
+#else
+#define __CF_CHARCONV_CX inline
+#endif
+
+template <class T>
+    requires __conv::integer<T>
+__CF_CHARCONV_CX to_chars_result to_chars(char* first, char* last, T value,
+                                          int base = 10) noexcept {
+    __builtin_cfcpp_precondition(base >= 2 && base <= 36);
+    bool negative = value < 0;
+    auto magnitude = static_cast<unsigned long long>(value);
+    if (negative) magnitude = 0ull - magnitude;
+    char reverse[65]{};
+    int count = 0;
+    do {
+        int n = static_cast<int>(magnitude % base);
+        reverse[count++] = static_cast<char>(n < 10 ? '0' + n : 'a' + n - 10);
+        magnitude /= base;
+    } while (magnitude);
+    if (negative) reverse[count++] = '-';
+    if (last - first < count) return {last, errc::value_too_large};
+    while (count)
+        *first++ = reverse[--count];
+    return {first, errc{}};
+}
+template <class T>
+    requires __conv::integer<T>
+__CF_CHARCONV_CX from_chars_result from_chars(const char* first, const char* last, T& value,
+                                              int base = 10) noexcept {
+    __builtin_cfcpp_precondition(base >= 2 && base <= 36);
+    const char* start = first;
+    bool negative = is_signed_v<T> && first != last && *first == '-';
+    if (negative) ++first;
+    const char* digits = first;
+    auto limit = static_cast<unsigned long long>(numeric_limits<T>::max());
+    if (negative) ++limit;
+    auto cutoff = limit / base;
+    int final_digit = static_cast<int>(limit % base);
+    unsigned long long magnitude = 0;
+    bool overflow = false;
+    while (first != last) {
+        int n = __conv::digit(*first);
+        if (n >= base) break;
+        if (magnitude > cutoff || (magnitude == cutoff && n > final_digit))
+            overflow = true;
+        else if (!overflow)
+            magnitude = magnitude * base + n;
+        ++first;
+    }
+    if (first == digits) return {start, errc::invalid_argument};
+    if (overflow) return {first, errc::result_out_of_range};
+    value = static_cast<T>(negative ? 0ull - magnitude : magnitude);
+    return {first, errc{}};
+}
+#undef __CF_CHARCONV_CX
+template <class T>
+    requires is_floating_point_v<T>
+inline to_chars_result to_chars(char* first, char* last, T value) noexcept {
+    return __conv::floating(first, last, value, is_same_v<T, float>, 0, -1);
+}
+template <class T>
+    requires is_floating_point_v<T>
+inline to_chars_result to_chars(char* first, char* last, T value, chars_format fmt) noexcept {
+    return __conv::floating(first, last, value, is_same_v<T, float>, __conv::style(fmt), -1);
+}
+template <class T>
+    requires is_floating_point_v<T>
+inline to_chars_result to_chars(char* first, char* last, T value, chars_format fmt,
+                                int precision) noexcept {
+    char kind = __conv::style(fmt);
+    if (precision < 0 && kind != 'a') precision = 6;
+    return __conv::floating(first, last, value, is_same_v<T, float>, kind, precision);
+}
+template <class T>
+    requires is_floating_point_v<T>
+inline from_chars_result from_chars(const char* first, const char* last, T& value,
+                                    chars_format fmt = chars_format::general) noexcept {
+    auto parsed = __fp::read(first, last, __conv::style(fmt), is_same_v<T, float>);
+    if (parsed.end == first) return {first, errc::invalid_argument};
+    if (parsed.range) return {parsed.end, errc::result_out_of_range};
+    if constexpr (is_same_v<T, float>)
+        value = std::bit_cast<float>(static_cast<unsigned>(parsed.bits));
+    else
+        value = std::bit_cast<double>(parsed.bits);
+    return {parsed.end, errc{}};
+}
+} // namespace std

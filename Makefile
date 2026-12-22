@@ -9,7 +9,7 @@ OBJECTS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(SOURCES))
 TOOLS := cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check
 BIN := $(BUILD)/bin
 
-.PHONY: all clean test check install regression conformance conformance-all conformance-strict
+.PHONY: all clean test check install regression conformance conformance-all conformance-strict numeric
 all: $(BIN)/cfcpp $(TOOLS:%=$(BIN)/%) $(BIN)/cfcpp-sysroot
 
 $(BIN)/cfcpp-sysroot: scripts/sysroot.py
@@ -31,6 +31,10 @@ $(BUILD)/obj/%.o: src/%.cpp
 -include $(OBJECTS:.o=.d)
 
 test check: regression conformance
+
+numeric: all
+	python3 tests/charconv_exact.py --compiler $(BIN)/cfcpp --count 512
+	python3 tests/float_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) --count 8192
 
 regression: all
 	python3 tests/run.py $(BIN)
