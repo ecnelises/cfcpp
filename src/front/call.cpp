@@ -146,8 +146,8 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     explicit_template_args[result] = template_args();
   return result;
 }
-Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
-                          Loc loc, string name) {
+Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
+                                        Expr object, bool user_conversion) {
   struct Match {
     Function *fn;
     vector<int> score;
@@ -174,7 +174,9 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
       score.push_back(f->is_const && !object->type->is_const ? 1 : 0);
     bool ok = true;
     for (size_t i = 0; i < args.size(); ++i) {
-      int r = i < f->params.size() ? rank(args[i], f->params[i]->type) : 8;
+      int r = i < f->params.size()
+                  ? rank(args[i], f->params[i]->type, user_conversion)
+                  : 8;
       if (r >= 99) {
         ok = false;
         break;
@@ -184,16 +186,8 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
     if (ok)
       viable.push_back({f, std::move(score)});
   }
-  if (viable.empty()) {
-    string signature = name + "(";
-    for (size_t i = 0; i < args.size(); ++i) {
-      if (i)
-        signature += ", ";
-      signature += args[i]->type ? args[i]->type->name : "{...}";
-    }
-    diagnostic(loc, "no viable overload for '" + signature + ")'",
-               "E.overload.none");
-  }
+  if (viable.empty())
+    return std::unexpected(OverloadFailure::NoMatch);
   auto better = [&](const Match &a, const Match &b) {
     bool less = false;
     for (size_t i = 0; i < a.score.size(); ++i) {
@@ -267,12 +261,32 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
     }
   }
   if (!best)
+    return std::unexpected(OverloadFailure::Ambiguous);
+  if (best->is_deleted)
+    return std::unexpected(OverloadFailure::Deleted);
+  return best;
+}
+
+Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
+                          Loc loc, string name) {
+  auto selected = best_overload(set, args, object);
+  if (selected)
+    return *selected;
+  if (selected.error() == OverloadFailure::NoMatch) {
+    string signature = name + "(";
+    for (size_t i = 0; i < args.size(); ++i) {
+      if (i)
+        signature += ", ";
+      signature += args[i]->type ? args[i]->type->name : "{...}";
+    }
+    diagnostic(loc, "no viable overload for '" + signature + ")'",
+               "E.overload.none");
+  }
+  if (selected.error() == OverloadFailure::Ambiguous)
     diagnostic(loc, "ambiguous overload for '" + name + "'",
                "E.overload.ambiguous");
-  if (best->is_deleted)
-    diagnostic(loc, "use of deleted function '" + name + "'",
-               "E.overload.deleted");
-  return best;
+  diagnostic(loc, "use of deleted function '" + name + "'",
+             "E.overload.deleted");
 }
 Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
   if (!unevaluated || f->result->placeholder())

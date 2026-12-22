@@ -296,23 +296,18 @@ Expr Parser::trait() {
       if (!t->object())
         return rest.empty() ? !t->ref()
                             : rest.size() == 1 && rank(arg(rest[0]), t) < 99;
-      bool seen = false;
-      for (auto f : t->record->methods) {
-        if (!f->ctor)
-          continue;
-        seen = true;
-        if (f->is_deleted || f->params.size() < rest.size())
-          continue;
-        if (f->params.size() > rest.size() && !f->params[rest.size()]->init)
-          continue;
-        bool ok = true;
-        for (size_t i = 0; i < rest.size(); ++i)
-          if (rank(arg(rest[i]), f->params[i]->type) >= 99)
-            ok = false;
-        if (ok)
-          return op != "is_nothrow_constructible" || f->no_throw;
+      auto name = t->record->name + "::" + unqualified(t->record->name);
+      Args args;
+      for (auto type : rest)
+        args.push_back(arg(type));
+      auto set = functions(name, args, loc);
+      if (!set.empty() || ctx.generic.contains(name)) {
+        auto match = best_overload(set, args, nullptr);
+        return match &&
+               (op != "is_nothrow_constructible" || (*match)->no_throw) &&
+               (op != "is_trivially_constructible" || (*match)->defaulted);
       }
-      if (seen || rest.size() > t->record->fields.size())
+      if (rest.size() > t->record->fields.size())
         return false;
       for (size_t i = 0; i < rest.size(); ++i)
         if (rank(arg(rest[i]), t->record->fields[i]->type) >= 99)

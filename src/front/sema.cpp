@@ -53,7 +53,7 @@ Expr Parser::deref(Expr e, Loc loc) {
   result->lvalue = true;
   return result;
 }
-int Parser::rank(Expr e, Ty to) const {
+int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (!e->type) {
     if (e->kind != N::Init)
       return 99;
@@ -67,7 +67,7 @@ int Parser::rank(Expr e, Ty to) const {
       auto elem = target->record->fields[0]->type->elem;
       int worst = 0;
       for (auto arg : e->children)
-        worst = std::max(worst, rank(arg, elem));
+        worst = std::max(worst, rank(arg, elem, user_conversion));
       return worst;
     }
     if (!target->aggregate() && e->children.size() > 1)
@@ -127,6 +127,8 @@ int Parser::rank(Expr e, Ty to) const {
       return 1;
     return 2;
   }
+  if (!user_conversion)
+    return 99;
   if (from->object()) {
     for (auto f : from->record->methods)
       if (!f->explicit_ctor && !f->is_deleted && f->params.empty() &&
@@ -134,18 +136,12 @@ int Parser::rank(Expr e, Ty to) const {
           f->name.ends_with("::operator " + to->plain->name))
         return 4;
   }
-  if (to->object()) {
-    for (auto f : to->record->methods) {
-      if (!f->ctor || f->explicit_ctor || f->is_deleted || f->params.empty() ||
-          (f->params.size() > 1 && !f->params[1]->init))
-        continue;
-      auto arg = f->params[0]->type;
-      auto dest = arg->ref() ? arg->elem : arg;
-      if (dest->object())
-        continue;
-      if (rank(e, arg) < 99)
-        return 4;
-    }
+  if (to->object() && !to->incomplete()) {
+    const auto &record = to->record->name;
+    auto set = functions(record + "::" + unqualified(record), {e}, e->loc);
+    std::erase_if(set, [](auto f) { return f->explicit_ctor; });
+    if (best_overload(set, {e}, nullptr, false))
+      return 4;
   }
   return 99;
 }

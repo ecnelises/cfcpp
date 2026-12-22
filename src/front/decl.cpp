@@ -446,6 +446,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(condition->loc, "constraint expression must have type bool",
                  "E.constraint.type");
     if (!constant(ctx, condition)) {
+      if (ctor)
+        skip_ctor_initializers();
       if (is("{"))
         group("{", "}");
       else {

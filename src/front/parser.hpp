@@ -162,7 +162,13 @@ class Parser {
   Expr boolean(Expr value) {
     return convert(value, ty[K::Bool], value->type && value->type->object());
   }
-  int rank(Expr arg, Ty to) const;
+  // Nested tests of a converting constructor admit only standard
+  // conversions for its argument ([over.best.ics]).
+  int rank(Expr arg, Ty to, bool user_conversion = true);
+  enum class OverloadFailure { NoMatch, Ambiguous, Deleted };
+  using Selection = std::expected<Function *, OverloadFailure>;
+  Selection best_overload(const Overloads &set, const Args &args, Expr object,
+                          bool user_conversion = true);
   void modifiable(Expr value, Loc loc);
   Function *resolve(const Overloads &set, const Args &args, Expr object,
                     Loc loc, string name);
