@@ -6,6 +6,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import importlib.util
 
 TARGETS = {"x86_64-linux": 62, "aarch64-linux": 183, "riscv64-linux": 243,
            "x86_64-windows": 0x8664, "aarch64-windows": 0xaa64, "aarch64-darwin": 0x100000c}
@@ -102,6 +103,9 @@ def make_suite(tool, loop):
                                 tool("codegen", "--link", "-ffreestanding", opt, "-o", exe, input=text)
                                 self.assertTrue(exe.stat().st_size)
                                 if not name.endswith("linux"):
+                                    if importlib.util.find_spec("unicorn"):
+                                        from emulate import execute
+                                        self.assertEqual(execute(exe, name), json.loads(tool("vm", input=text))["result"] & 0xffffffff)
                                     continue
                                 prefix = []
                                 if name != "x86_64-linux":
