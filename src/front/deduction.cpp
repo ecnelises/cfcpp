@@ -1,3 +1,4 @@
+#include "front/diagnostic.hpp"
 #include "front/match.hpp"
 #include <algorithm>
 #include <climits>
@@ -84,7 +85,13 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
       break;
     }
   specialization = key;
-  translation_unit();
+  try {
+    translation_unit();
+  } catch (Error &error) {
+    if (error.code == "E.static_assert")
+      note_instantiation(error, ctx.opt, loc, key);
+    throw;
+  }
   if (!ctx.names.contains(key))
     diagnostic(loc, "failed to instantiate '" + key + "'");
   auto t = ctx.names.at(key);

@@ -1,3 +1,4 @@
+#include "front/diagnostic.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 #include <climits>
@@ -696,8 +697,8 @@ void Parser::require_body(Function *f, const Loc &use) {
     if (!p.done())
       p.error("trailing tokens after function definition");
   } catch (Error &ex) {
-    if (f->instantiated && ex.notes.size() < 24)
-      ex.notes.emplace_back(use, "in instantiation of '" + f->name + "'");
+    if (f->instantiated)
+      note_instantiation(ex, ctx.opt, use, f->name);
     throw;
   }
 }
