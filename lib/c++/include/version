@@ -11,3 +11,4 @@
 #include <__cf/version_tuple>
 #include <__cf/version_type_traits>
 #include <__cf/version_utility>
+#include <__cf/version_variant>

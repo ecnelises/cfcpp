@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/hash>
 #include <__cf/invoke>
 #include <__cf/range_enable>
 #include <__cf/value_traits>
@@ -361,4 +362,14 @@ constexpr void swap(optional<T> &a,
                     optional<T> &b) noexcept(noexcept(a.swap(b))) {
   a.swap(b);
 }
+
+template <class T>
+  requires __cf::EnabledHash<remove_const_t<T>>
+struct hash<optional<T>> {
+  size_t operator()(const optional<T> &value) const {
+    if (!value.has_value())
+      return static_cast<size_t>(-1);
+    return hash<remove_const_t<T>>{}(*value);
+  }
+};
 } // namespace std

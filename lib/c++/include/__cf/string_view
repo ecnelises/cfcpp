@@ -1,6 +1,7 @@
 #pragma once
 #include <__cf/char_traits>
 #include <__cf/exception_base>
+#include <__cf/hash>
 #include <cstddef>
 #include <utility>
 namespace std {
@@ -265,6 +266,12 @@ constexpr u32string_view operator""sv(const char32_t *s,
 }
 } // namespace string_view_literals
 } // namespace literals
+
+template <__cf::Character C> struct hash<basic_string_view<C>> {
+  size_t operator()(const basic_string_view<C> &value) const noexcept {
+    return __cf::hash_text(value.data(), value.size());
+  }
+};
 } // namespace std
 #define __CF_STRING_VIEW 1
 #ifdef __CF_OSTREAM

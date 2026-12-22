@@ -1,0 +1,51 @@
+// Included in namespace std by <variant>.
+namespace __cf {
+template <class T> struct VariantTag : false_type {};
+template <class T> struct VariantTag<in_place_type_t<T>> : true_type {};
+template <size_t I> struct VariantTag<in_place_index_t<I>> : true_type {};
+
+// [variant.ctor] Make one overload per alternative that admits copy-list
+// initialization of an array element. A separate base for each index keeps
+// repeated types ambiguous instead of hiding identical signatures.
+template <class T> struct VariantArray {
+  T elements[1];
+};
+template <class U, class T>
+inline constexpr bool variant_accepts = is_convertible_v<U, T> && requires {
+  VariantArray<T>{{std::declval<U>()}};
+};
+
+template <size_t I, class T> struct VariantTarget {
+  static constexpr size_t index = I;
+  using type = T;
+};
+template <class U, size_t I, class H> struct VariantCandidate {
+  static void select();
+  static VariantTarget<I, H> select(H)
+    requires(variant_accepts<U, H>);
+};
+template <class U, size_t I, class... T> struct VariantChoices;
+template <class U, size_t I> struct VariantChoices<U, I> {
+  static void select();
+};
+template <class U, size_t I, class H, class... T>
+struct VariantChoices<U, I, H, T...> : VariantCandidate<U, I, H>,
+                                       VariantChoices<U, I + 1, T...> {
+  using VariantCandidate<U, I, H>::select;
+  using VariantChoices<U, I + 1, T...>::select;
+};
+
+template <class U, class... T> constexpr auto variant_target() {
+  if constexpr (is_same_v<remove_cvref_t<U>, variant<T...>>)
+    return VariantTarget<variant_npos, void>{};
+  else if constexpr (requires {
+                       VariantChoices<U, 0, T...>::select(std::declval<U>());
+                     }) {
+    using R = decltype(VariantChoices<U, 0, T...>::select(std::declval<U>()));
+    return R{};
+  } else
+    return VariantTarget<variant_npos, void>{};
+}
+template <class U, class... T>
+using VariantSelection = decltype(variant_target<U, T...>());
+} // namespace __cf

@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/hash>
 #include <__cf/shared_ptr>
 #include <__cf/unique_ptr>
 #include <__cf/version_memory>
@@ -15,4 +16,19 @@ constexpr Iter destroy_n(Iter first, Size count) {
     std::destroy_at(std::addressof(*first));
   return first;
 }
+
+template <class T, class D>
+  requires __cf::EnabledHash<typename unique_ptr<T, D>::pointer>
+struct hash<unique_ptr<T, D>> {
+  size_t operator()(const unique_ptr<T, D> &value) const {
+    using Pointer = typename unique_ptr<T, D>::pointer;
+    return hash<Pointer>{}(value.get());
+  }
+};
+template <class T> struct hash<shared_ptr<T>> {
+  size_t operator()(const shared_ptr<T> &value) const noexcept {
+    using Pointer = typename shared_ptr<T>::element_type *;
+    return hash<Pointer>{}(value.get());
+  }
+};
 } // namespace std

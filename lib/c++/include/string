@@ -334,6 +334,12 @@ constexpr u32string operator""s(const char32_t *s, size_t count) {
 }
 } // namespace string_literals
 } // namespace literals
+
+template <__cf::Character C> struct hash<basic_string<C>> {
+  size_t operator()(const basic_string<C> &value) const noexcept {
+    return __cf::hash_text(value.data(), value.size());
+  }
+};
 } // namespace std
 #define __CF_STRING 1
 #ifdef __CF_OSTREAM

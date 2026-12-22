@@ -1,0 +1,111 @@
+// Included inside class variant. Each operation sets the discriminator
+// only after the alternative has finished construction.
+private:
+template <size_t I, class Source> constexpr void __copy_value(Source &&source) {
+  if (source.index() == I) {
+    if constexpr (is_lvalue_reference_v<Source>)
+      __construct<I>(source.template __ref<I>());
+    else
+      __construct<I>(std::move(source.template __ref<I>()));
+  } else if constexpr (I + 1 < sizeof...(T)) {
+    __copy_value<I + 1>(static_cast<Source &&>(source));
+  }
+}
+
+template <size_t I, class U> constexpr void __assign(U &&value) {
+  using Target = variant_alternative_t<I, variant>;
+  if (__index == I)
+    __ref<I>() = static_cast<U &&>(value);
+  else if constexpr (is_nothrow_constructible_v<Target, U> ||
+                     !is_nothrow_move_constructible_v<Target>) {
+    emplace<I>(static_cast<U &&>(value));
+  } else {
+    // Prepare first if copying may throw and the final move cannot.
+    Target ready(static_cast<U &&>(value));
+    emplace<I>(std::move(ready));
+  }
+}
+template <size_t I, class Source>
+constexpr void __assign_value(Source &&source) {
+  if (source.index() == I) {
+    if constexpr (is_lvalue_reference_v<Source>)
+      __assign<I>(source.template __ref<I>());
+    else
+      __assign<I>(std::move(source.template __ref<I>()));
+  } else if constexpr (I + 1 < sizeof...(T))
+    __assign_value<I + 1>(static_cast<Source &&>(source));
+  else
+    __reset();
+}
+template <size_t I> constexpr void __swap_value(variant &other) {
+  if (__index == I)
+    __cf::swap_values(__ref<I>(), other.template __ref<I>());
+  else if constexpr (I + 1 < sizeof...(T))
+    __swap_value<I + 1>(other);
+}
+
+public:
+constexpr variant(const variant &)
+  requires(is_trivially_copy_constructible_v<T> && ...)
+= default;
+constexpr variant(const variant &other) noexcept(
+    (is_nothrow_copy_constructible_v<T> && ...))
+  requires((is_copy_constructible_v<T> && ...) &&
+           !(is_trivially_copy_constructible_v<T> && ...))
+{
+  __copy_value<0>(other);
+}
+variant(const variant &)
+  requires(!(is_copy_constructible_v<T> && ...))
+= delete;
+constexpr variant(variant &&)
+  requires(is_trivially_move_constructible_v<T> && ...)
+= default;
+constexpr variant(variant &&other) noexcept(
+    (is_nothrow_move_constructible_v<T> && ...))
+  requires((is_move_constructible_v<T> && ...) &&
+           !(is_trivially_move_constructible_v<T> && ...))
+{
+  __copy_value<0>(std::move(other));
+}
+constexpr variant &operator=(const variant &)
+  requires(__cf::trivial_copy_assign<T> && ...)
+= default;
+constexpr variant &operator=(const variant &other)
+  requires((is_copy_constructible_v<T> && ...) &&
+           (is_copy_assignable_v<T> && ...) &&
+           !(__cf::trivial_copy_assign<T> && ...))
+{
+  __assign_value<0>(other);
+  return *this;
+}
+variant &operator=(const variant &)
+  requires(!(is_copy_constructible_v<T> && ...) ||
+           !(is_copy_assignable_v<T> && ...))
+= delete;
+constexpr variant &operator=(variant &&)
+  requires(__cf::trivial_move_assign<T> && ...)
+= default;
+constexpr variant &operator=(variant &&other) noexcept(
+    (is_nothrow_move_constructible_v<T> && ...) &&
+    (is_nothrow_move_assignable_v<T> && ...))
+  requires((is_move_constructible_v<T> && ...) &&
+           (is_move_assignable_v<T> && ...) &&
+           !(__cf::trivial_move_assign<T> && ...))
+{
+  __assign_value<0>(std::move(other));
+  return *this;
+}
+constexpr void
+swap(variant &other) noexcept((is_nothrow_move_constructible_v<T> && ...) &&
+                              (is_nothrow_swappable_v<T> && ...)) {
+  if (index() == other.index()) {
+    __swap_value<0>(other);
+    return;
+  }
+  variant backup(std::move(other));
+  other.__reset();
+  other.template __copy_value<0>(std::move(*this));
+  __reset();
+  __copy_value<0>(std::move(backup));
+}

@@ -1,0 +1,114 @@
+// Included in namespace std by <variant>.
+namespace __cf {
+template <class V>
+concept VariantLike = !is_volatile_v<remove_reference_t<V>> && requires {
+  typename remove_cvref_t<V>::__cf_variant_base;
+};
+
+template <class V> constexpr decltype(auto) as_variant(V &&v) {
+  using Base = typename remove_cvref_t<V>::__cf_variant_base;
+  using View =
+      conditional_t<is_const_v<remove_reference_t<V>>, const Base, Base>;
+  if constexpr (is_lvalue_reference_v<V>)
+    return static_cast<View &>(v);
+  else
+    return static_cast<View &&>(v);
+}
+
+template <class R, bool Exact, class F, class... A>
+constexpr R visit_invoke(F &&f, A &&...args) {
+  if constexpr (Exact)
+    static_assert(is_same_v<R, invoke_result_t<F, A...>>);
+  if constexpr (is_void_v<R>)
+    static_cast<void>(
+        std::invoke(static_cast<F &&>(f), static_cast<A &&>(args)...));
+  else
+    return std::invoke(static_cast<F &&>(f), static_cast<A &&>(args)...);
+}
+
+// [variant.visit] Dispatch a single variant in constant time. Every entry
+// instantiates the invocation, including alternatives not selected at runtime.
+template <size_t I, class R, bool Exact, class F, class V> struct VisitEntry {
+  static constexpr R apply(F &&f, V &&v) {
+    return visit_invoke<R, Exact>(static_cast<F &&>(f),
+                                  std::get<I>(static_cast<V &&>(v)));
+  }
+};
+template <class R, bool Exact, class F, class V, class Seq> struct VisitTable;
+template <class R, bool Exact, class F, class V, size_t... I>
+struct VisitTable<R, Exact, F, V, integer_sequence<size_t, I...>> {
+  using Function = R (*)(F &&, V &&);
+  static inline constexpr Function calls[] = {
+      &VisitEntry<I, R, Exact, F, V>::apply...};
+};
+
+template <class F, class A> struct BindAlternative {
+  F &&visitor;
+  A &&selected;
+  template <class... Rest> constexpr decltype(auto) operator()(Rest &&...rest) {
+    return std::invoke(static_cast<F &&>(visitor), static_cast<A &&>(selected),
+                       static_cast<Rest &&>(rest)...);
+  }
+};
+
+template <class R, bool Exact, class F, class... V> struct Visit;
+template <class R, bool Exact, class F> struct Visit<R, Exact, F> {
+  static constexpr R run(F &&f) {
+    return visit_invoke<R, Exact>(static_cast<F &&>(f));
+  }
+};
+template <class R, bool Exact, class F, class V> struct Visit<R, Exact, F, V> {
+  static constexpr R run(F &&f, V &&v) {
+    using Indices = make_index_sequence<variant_size_v<remove_cvref_t<V>>>;
+    using Table = VisitTable<R, Exact, F, V, Indices>;
+    return Table::calls[v.index()](static_cast<F &&>(f), static_cast<V &&>(v));
+  }
+};
+template <class R, bool Exact, class F, class V, class W, class... Rest>
+struct Visit<R, Exact, F, V, W, Rest...> {
+  template <size_t I>
+  static constexpr R pick(F &&f, V &&v, W &&w, Rest &&...rest) {
+    if (v.index() == I) {
+      auto &&item = std::get<I>(static_cast<V &&>(v));
+      using Bound = BindAlternative<F, decltype(item)>;
+      using Next = Visit<R, Exact, Bound, W, Rest...>;
+      return Next::run(
+          Bound{static_cast<F &&>(f), static_cast<decltype(item)>(item)},
+          static_cast<W &&>(w), static_cast<Rest &&>(rest)...);
+    }
+    if constexpr (I + 1 < variant_size_v<remove_cvref_t<V>>)
+      return pick<I + 1>(static_cast<F &&>(f), static_cast<V &&>(v),
+                         static_cast<W &&>(w), static_cast<Rest &&>(rest)...);
+    else
+      throw bad_variant_access{};
+  }
+  static constexpr R run(F &&f, V &&v, W &&w, Rest &&...rest) {
+    return pick<0>(static_cast<F &&>(f), static_cast<V &&>(v),
+                   static_cast<W &&>(w), static_cast<Rest &&>(rest)...);
+  }
+};
+template <class R, bool Exact, class F, class... V>
+constexpr R visit_many(F &&f, V &&...v) {
+  if ((v.valueless_by_exception() || ...))
+    throw bad_variant_access{};
+  using Dispatcher = Visit<R, Exact, F, V...>;
+  return Dispatcher::run(static_cast<F &&>(f), static_cast<V &&>(v)...);
+}
+} // namespace __cf
+
+template <class F, class... V>
+  requires(__cf::VariantLike<V> && ...)
+constexpr decltype(auto) visit(F &&f, V &&...v) {
+  using R = decltype(std::invoke(
+      static_cast<F &&>(f),
+      std::get<0>(__cf::as_variant(static_cast<V &&>(v)))...));
+  return __cf::visit_many<R, true>(static_cast<F &&>(f),
+                                   __cf::as_variant(static_cast<V &&>(v))...);
+}
+
+template <class R, class F, class... V>
+  requires(__cf::VariantLike<V> && ...)
+constexpr R visit(F &&f, V &&...v) {
+  return __cf::visit_many<R, false>(static_cast<F &&>(f),
+                                    __cf::as_variant(static_cast<V &&>(v))...);
+}

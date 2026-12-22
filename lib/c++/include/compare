@@ -2,6 +2,7 @@
 #if __cplusplus >= 202302L
 #include <__cf/version_concepts>
 #endif
+#include <concepts>
 #include <type_traits>
 
 namespace std {
@@ -124,6 +125,30 @@ template <class... T>
 using common_comparison_category_t =
     typename common_comparison_category<T...>::type;
 
+namespace __cf {
+template <class T, class Category>
+concept ComparesAs =
+    same_as<common_comparison_category_t<T, Category>, Category>;
+}
+template <class T, class Category = partial_ordering>
+concept three_way_comparable =
+    __cf::WeakEquality<T, T> && __cf::PartialOrder<T, T> &&
+    requires(const remove_reference_t<T> &a, const remove_reference_t<T> &b) {
+      { a <=> b } -> __cf::ComparesAs<Category>;
+    };
+template <class T, class U, class Category = partial_ordering>
+concept three_way_comparable_with =
+    three_way_comparable<T, Category> && three_way_comparable<U, Category> &&
+    __cf::CommonComparison<T, U> &&
+    three_way_comparable<common_reference_t<const remove_reference_t<T> &,
+                                            const remove_reference_t<U> &>,
+                         Category> &&
+    __cf::WeakEquality<T, U> && __cf::PartialOrder<T, U> &&
+    requires(const remove_reference_t<T> &t, const remove_reference_t<U> &u) {
+      { t <=> u } -> __cf::ComparesAs<Category>;
+      { u <=> t } -> __cf::ComparesAs<Category>;
+    };
+
 template <class T, class U = T> struct compare_three_way_result {};
 template <class T, class U>
   requires requires(const T &t, const U &u) { t <=> u; }
@@ -136,7 +161,10 @@ using compare_three_way_result_t =
     typename compare_three_way_result<T, U>::type;
 struct compare_three_way {
   using is_transparent = void;
-  template <class T, class U> constexpr auto operator()(T &&a, U &&b) const {
+  template <class T, class U>
+    requires three_way_comparable_with<T, U>
+  constexpr auto operator()(T &&a, U &&b) const
+      noexcept(noexcept(static_cast<T &&>(a) <=> static_cast<U &&>(b))) {
     return static_cast<T &&>(a) <=> static_cast<U &&>(b);
   }
 };

@@ -1,0 +1,77 @@
+// Included in namespace std by <variant>.
+namespace __cf {
+template <class U, class... T>
+inline constexpr size_t variant_count =
+    (size_t{0} + ... + static_cast<size_t>(is_same_v<U, T>));
+
+template <class U, class... T> constexpr size_t variant_position() {
+  static_assert(variant_count<U, T...> == 1);
+  bool matches[] = {is_same_v<U, T>...};
+  for (size_t i = 0; i < sizeof...(T); ++i)
+    if (matches[i])
+      return i;
+  return variant_npos;
+}
+
+template <class... T> union VariantStorage;
+template <> union VariantStorage<> {
+  char empty;
+};
+
+// Recursion gives every alternative its own lifetime, alignment and address.
+// The enclosing variant owns the discriminator and destroys the active item.
+template <class H, class... T> union VariantStorage<H, T...> {
+  char empty;
+  remove_cv_t<H> item;
+  VariantStorage<T...> tail;
+#if __cplusplus >= 202603L
+  constexpr VariantStorage() noexcept = default;
+#else
+  constexpr VariantStorage() noexcept : empty() {}
+#endif
+  constexpr VariantStorage(const VariantStorage &) = default;
+  constexpr VariantStorage(VariantStorage &&) = default;
+  constexpr VariantStorage &operator=(const VariantStorage &) = default;
+  constexpr VariantStorage &operator=(VariantStorage &&) = default;
+  template <class... Args>
+  constexpr VariantStorage(in_place_index_t<0>, Args &&...args)
+      : item(static_cast<Args &&>(args)...) {}
+  template <size_t I, class... Args>
+    requires(I != 0)
+  constexpr VariantStorage(in_place_index_t<I>, Args &&...args)
+      : tail(in_place_index_t<I - 1>{}, static_cast<Args &&>(args)...) {}
+  constexpr ~VariantStorage()
+    requires(is_trivially_destructible_v<H> &&
+             (is_trivially_destructible_v<T> && ...))
+  = default;
+  constexpr ~VariantStorage()
+    requires(!is_trivially_destructible_v<H> ||
+             (!is_trivially_destructible_v<T> || ...))
+  {}
+};
+
+template <size_t I, class H, class... T>
+constexpr decltype(auto) variant_item(VariantStorage<H, T...> &s) noexcept {
+  if constexpr (I == 0)
+    return (s.item);
+  else
+    return variant_item<I - 1>(s.tail);
+}
+template <size_t I, class H, class... T>
+constexpr decltype(auto)
+variant_item(const VariantStorage<H, T...> &s) noexcept {
+  if constexpr (I == 0)
+    return (s.item);
+  else
+    return variant_item<I - 1>(s.tail);
+}
+
+template <size_t I, class S, class... Args>
+constexpr void construct_variant(S &s, Args &&...args) {
+  if constexpr (I == 0)
+    std::construct_at(std::addressof(s.item), static_cast<Args &&>(args)...);
+  else
+    std::construct_at(std::addressof(s.tail), in_place_index_t<I - 1>{},
+                      static_cast<Args &&>(args)...);
+}
+} // namespace __cf

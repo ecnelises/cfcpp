@@ -1,0 +1,65 @@
+// Included in namespace std by <variant>.
+template <class U, class... T>
+constexpr bool holds_alternative(const variant<T...> &v) noexcept {
+  return v.index() == __cf::variant_position<U, T...>();
+}
+
+template <size_t I, class... T>
+constexpr variant_alternative_t<I, variant<T...>> *
+get_if(variant<T...> *v) noexcept {
+  if (!v || v->index() != I)
+    return nullptr;
+  return std::addressof(v->template __ref<I>());
+}
+template <size_t I, class... T>
+constexpr const variant_alternative_t<I, variant<T...>> *
+get_if(const variant<T...> *v) noexcept {
+  if (!v || v->index() != I)
+    return nullptr;
+  return std::addressof(v->template __ref<I>());
+}
+template <class U, class... T> constexpr U *get_if(variant<T...> *v) noexcept {
+  return std::get_if<__cf::variant_position<U, T...>()>(v);
+}
+template <class U, class... T>
+constexpr const U *get_if(const variant<T...> *v) noexcept {
+  return std::get_if<__cf::variant_position<U, T...>()>(v);
+}
+
+template <size_t I, class... T>
+constexpr variant_alternative_t<I, variant<T...>> &get(variant<T...> &v) {
+  if (v.index() != I)
+    throw bad_variant_access{};
+  return v.template __ref<I>();
+}
+template <size_t I, class... T>
+constexpr const variant_alternative_t<I, variant<T...>> &
+get(const variant<T...> &v) {
+  if (v.index() != I)
+    throw bad_variant_access{};
+  return v.template __ref<I>();
+}
+template <size_t I, class... T>
+constexpr variant_alternative_t<I, variant<T...>> &&get(variant<T...> &&v) {
+  return static_cast<variant_alternative_t<I, variant<T...>> &&>(
+      std::get<I>(v));
+}
+template <size_t I, class... T>
+constexpr const variant_alternative_t<I, variant<T...>> &&
+get(const variant<T...> &&v) {
+  return static_cast<const variant_alternative_t<I, variant<T...>> &&>(
+      std::get<I>(v));
+}
+template <class U, class... T> constexpr U &get(variant<T...> &v) {
+  return std::get<__cf::variant_position<U, T...>()>(v);
+}
+template <class U, class... T> constexpr const U &get(const variant<T...> &v) {
+  return std::get<__cf::variant_position<U, T...>()>(v);
+}
+template <class U, class... T> constexpr U &&get(variant<T...> &&v) {
+  return static_cast<U &&>(std::get<U>(v));
+}
+template <class U, class... T>
+constexpr const U &&get(const variant<T...> &&v) {
+  return static_cast<const U &&>(std::get<U>(v));
+}

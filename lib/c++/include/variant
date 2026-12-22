@@ -1,0 +1,242 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/hash>
+#include <__cf/invoke>
+#include <__cf/value_traits>
+#include <__cf/version_variant>
+#include <compare>
+#include <initializer_list>
+#include <utility>
+
+namespace std {
+struct monostate {
+  constexpr bool operator==(const monostate &) const noexcept = default;
+  constexpr strong_ordering
+  operator<=>(const monostate &) const noexcept = default;
+};
+class bad_variant_access : public exception {
+public:
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "bad variant access";
+  }
+};
+
+template <class... T> class variant;
+inline constexpr size_t variant_npos = static_cast<size_t>(-1);
+template <class T> struct variant_size;
+template <class... T>
+struct variant_size<variant<T...>> : integral_constant<size_t, sizeof...(T)> {};
+template <class T> struct variant_size<const T> : variant_size<T> {};
+template <class T> struct variant_size<volatile T> : variant_size<T> {};
+template <class T> struct variant_size<const volatile T> : variant_size<T> {};
+template <class T>
+inline constexpr size_t variant_size_v = variant_size<T>::value;
+
+template <size_t I, class T> struct variant_alternative;
+template <size_t I, class T>
+using variant_alternative_t = typename variant_alternative<I, T>::type;
+template <size_t I, class T> struct variant_alternative<I, const T> {
+  using type = add_const_t<variant_alternative_t<I, T>>;
+};
+template <size_t I, class T> struct variant_alternative<I, volatile T> {
+  using type = add_volatile_t<variant_alternative_t<I, T>>;
+};
+template <size_t I, class T> struct variant_alternative<I, const volatile T> {
+  using type = add_cv_t<variant_alternative_t<I, T>>;
+};
+template <size_t I, class H, class... T>
+struct variant_alternative<I, variant<H, T...>> {
+  static_assert(I <= sizeof...(T));
+  using type = variant_alternative_t<I - 1, variant<T...>>;
+};
+template <class H, class... T> struct variant_alternative<0, variant<H, T...>> {
+  using type = H;
+};
+
+#include <__cf/variant_get>
+#include <__cf/variant_select>
+#include <__cf/variant_storage>
+#include <__cf/variant_visit>
+
+template <class... T> class variant {
+  static_assert(sizeof...(T) > 0);
+  static_assert((is_object_v<T> && ...));
+  static_assert((!is_array_v<T> && ...));
+  static_assert((is_destructible_v<T> && ...));
+
+  using First = variant_alternative_t<0, variant>;
+  __cf::VariantStorage<T...> __storage;
+  size_t __index = variant_npos;
+
+  template <size_t I> constexpr void __destroy() {
+    if (__index == I)
+      std::destroy_at(std::addressof(__cf::variant_item<I>(__storage)));
+    else if constexpr (I + 1 < sizeof...(T))
+      __destroy<I + 1>();
+  }
+  constexpr void __reset() {
+    if (__index != variant_npos) {
+      __destroy<0>();
+      __index = variant_npos;
+    }
+  }
+  template <size_t I, class... Args>
+  constexpr variant_alternative_t<I, variant> &__construct(Args &&...args) {
+    __cf::construct_variant<I>(__storage, static_cast<Args &&>(args)...);
+    __index = I;
+    return __cf::variant_item<I>(__storage);
+  }
+
+public:
+  using __cf_variant_base = variant;
+
+#if __cplusplus >= 202603L
+#define __CF_VARIANT_VISIT(QUAL, SELF)                                         \
+  template <class F> constexpr decltype(auto) visit(F &&f) QUAL {              \
+    return std::visit(static_cast<F &&>(f), SELF);                             \
+  }                                                                            \
+  template <class R, class F> constexpr R visit(F &&f) QUAL {                  \
+    return std::visit<R>(static_cast<F &&>(f), SELF);                          \
+  }
+  __CF_VARIANT_VISIT(&, *this)
+  __CF_VARIANT_VISIT(const &, *this)
+  __CF_VARIANT_VISIT(&&, std::move(*this))
+  __CF_VARIANT_VISIT(const &&, std::move(*this))
+#undef __CF_VARIANT_VISIT
+#endif
+  constexpr variant() noexcept(is_nothrow_default_constructible_v<First>)
+    requires(is_default_constructible_v<First>)
+      : __storage(in_place_index_t<0>{}), __index(0) {}
+
+  template <size_t I, class... Args>
+    requires(I < sizeof...(T) &&
+             is_constructible_v<variant_alternative_t<I, variant>, Args...>)
+  constexpr explicit variant(in_place_index_t<I> tag, Args &&...args)
+      : __storage(tag, static_cast<Args &&>(args)...), __index(I) {}
+  template <class U, class... Args>
+    requires(__cf::variant_count<U, T...> == 1 &&
+             is_constructible_v<U, Args...>)
+  constexpr explicit variant(in_place_type_t<U>, Args &&...args)
+      : __storage(in_place_index_t<__cf::variant_position<U, T...>()>{},
+                  static_cast<Args &&>(args)...),
+        __index(__cf::variant_position<U, T...>()) {}
+
+  template <size_t I, class U, class... Args>
+    requires(I < sizeof...(T) &&
+             is_constructible_v<variant_alternative_t<I, variant>,
+                                initializer_list<U> &, Args...>)
+  constexpr explicit variant(in_place_index_t<I> tag, initializer_list<U> list,
+                             Args &&...args)
+      : __storage(tag, list, static_cast<Args &&>(args)...), __index(I) {}
+  template <class V, class U, class... Args>
+    requires(__cf::variant_count<V, T...> == 1 &&
+             is_constructible_v<V, initializer_list<U> &, Args...>)
+  constexpr explicit variant(in_place_type_t<V>, initializer_list<U> list,
+                             Args &&...args)
+      : __storage(in_place_index_t<__cf::variant_position<V, T...>()>{}, list,
+                  static_cast<Args &&>(args)...),
+        __index(__cf::variant_position<V, T...>()) {}
+
+  template <class U, class S = __cf::VariantSelection<U, T...>>
+    requires(!__cf::VariantTag<remove_cvref_t<U>>::value &&
+             S::index != variant_npos &&
+             is_constructible_v<typename S::type, U>)
+  constexpr variant(U &&value) noexcept(
+      is_nothrow_constructible_v<typename S::type, U>)
+      : __storage(in_place_index_t<S::index>{}, static_cast<U &&>(value)),
+        __index(S::index) {}
+
+  template <class U, class S = __cf::VariantSelection<U, T...>>
+    requires(S::index != variant_npos &&
+             is_constructible_v<typename S::type, U> &&
+             is_assignable_v<add_lvalue_reference_t<typename S::type>, U>)
+  constexpr variant &operator=(U &&value) noexcept(
+      is_nothrow_constructible_v<typename S::type, U> &&
+      is_nothrow_assignable_v<add_lvalue_reference_t<typename S::type>, U>) {
+    __assign<S::index>(static_cast<U &&>(value));
+    return *this;
+  }
+
+#include <__cf/variant_members>
+
+  constexpr ~variant()
+    requires(is_trivially_destructible_v<T> && ...)
+  = default;
+  constexpr ~variant()
+    requires(!is_trivially_destructible_v<T> || ...)
+  {
+    __reset();
+  }
+  constexpr size_t index() const noexcept { return __index; }
+  constexpr bool valueless_by_exception() const noexcept {
+    return __index == variant_npos;
+  }
+
+  template <size_t I>
+  constexpr variant_alternative_t<I, variant> &__ref() noexcept {
+    return __cf::variant_item<I>(__storage);
+  }
+  template <size_t I>
+  constexpr const variant_alternative_t<I, variant> &__ref() const noexcept {
+    return __cf::variant_item<I>(__storage);
+  }
+  template <size_t I, class... Args>
+    requires(I < sizeof...(T) &&
+             is_constructible_v<variant_alternative_t<I, variant>, Args...>)
+  constexpr variant_alternative_t<I, variant> &emplace(Args &&...args) {
+    __reset();
+    return __construct<I>(static_cast<Args &&>(args)...);
+  }
+  template <class U, class... Args>
+    requires(__cf::variant_count<U, T...> == 1 &&
+             is_constructible_v<U, Args...>)
+  constexpr U &emplace(Args &&...args) {
+    return emplace<__cf::variant_position<U, T...>()>(
+        static_cast<Args &&>(args)...);
+  }
+  template <size_t I, class U, class... Args>
+    requires(I < sizeof...(T) &&
+             is_constructible_v<variant_alternative_t<I, variant>,
+                                initializer_list<U> &, Args...>)
+  constexpr variant_alternative_t<I, variant> &emplace(initializer_list<U> list,
+                                                       Args &&...args) {
+    __reset();
+    return __construct<I>(list, static_cast<Args &&>(args)...);
+  }
+  template <class V, class U, class... Args>
+    requires(__cf::variant_count<V, T...> == 1 &&
+             is_constructible_v<V, initializer_list<U> &, Args...>)
+  constexpr V &emplace(initializer_list<U> list, Args &&...args) {
+    return emplace<__cf::variant_position<V, T...>()>(
+        list, static_cast<Args &&>(args)...);
+  }
+};
+
+template <class... T>
+  requires((is_move_constructible_v<T> && ...) && (is_swappable_v<T> && ...))
+constexpr void swap(variant<T...> &a,
+                    variant<T...> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+#include <__cf/variant_compare>
+
+template <> struct hash<monostate> {
+  size_t operator()(monostate) const noexcept { return 0; }
+};
+namespace __cf {
+struct HashAlternative {
+  template <class T> size_t operator()(const T &value) const {
+    return hash<T>{}(value);
+  }
+};
+} // namespace __cf
+template <class... T>
+  requires(__cf::EnabledHash<remove_const_t<T>> && ...)
+struct hash<variant<T...>> {
+  size_t operator()(const variant<T...> &value) const {
+    if (value.valueless_by_exception())
+      return variant_npos;
+    return std::visit(__cf::HashAlternative{}, value) * 65599u + value.index();
+  }
+};
+} // namespace std

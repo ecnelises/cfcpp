@@ -1,0 +1,49 @@
+// Included in namespace std by <variant>. Adding one orders variant_npos
+// before every active alternative. Equal active indices use the operator
+// requested by the caller, even for a type with an independent operator!=.
+#define __CF_VARIANT_RELATION(OP, NAME, PRED)                                  \
+  namespace __cf {                                                             \
+  template <class T>                                                           \
+  concept PRED = requires(const T &a, const T &b) {                            \
+    { a OP b } -> convertible_to<bool>;                                        \
+  };                                                                           \
+  template <size_t I, class V> constexpr bool NAME(const V &a, const V &b) {   \
+    if constexpr (I + 1 < variant_size_v<V>)                                   \
+      if (a.index() != I)                                                      \
+        return NAME<I + 1>(a, b);                                              \
+    return a.template __ref<I>() OP b.template __ref<I>();                     \
+  }                                                                            \
+  }                                                                            \
+  template <class... T>                                                        \
+    requires(__cf::PRED<T> && ...)                                             \
+  constexpr bool operator OP(const variant<T...> &a, const variant<T...> &b) { \
+    if (a.index() != b.index() || a.valueless_by_exception())                  \
+      return (a.index() + 1) OP(b.index() + 1);                                \
+    return __cf::NAME<0>(a, b);                                                \
+  }
+__CF_VARIANT_RELATION(==, variant_equal, VariantEqual)
+__CF_VARIANT_RELATION(!=, variant_not_equal, VariantNotEqual)
+__CF_VARIANT_RELATION(<, variant_less, VariantLess)
+__CF_VARIANT_RELATION(>, variant_greater, VariantGreater)
+__CF_VARIANT_RELATION(<=, variant_less_equal, VariantLessEqual)
+__CF_VARIANT_RELATION(>=, variant_greater_equal, VariantGreaterEqual)
+#undef __CF_VARIANT_RELATION
+
+namespace __cf {
+template <size_t I, class R, class V>
+constexpr R compare_variant(const V &a, const V &b) {
+  if constexpr (I + 1 < variant_size_v<V>)
+    if (a.index() != I)
+      return compare_variant<I + 1, R>(a, b);
+  return a.template __ref<I>() <=> b.template __ref<I>();
+}
+} // namespace __cf
+template <class... T>
+  requires(three_way_comparable<T> && ...)
+constexpr common_comparison_category_t<compare_three_way_result_t<T>...>
+operator<=>(const variant<T...> &a, const variant<T...> &b) {
+  using R = common_comparison_category_t<compare_three_way_result_t<T>...>;
+  if (a.index() != b.index() || a.valueless_by_exception())
+    return (a.index() + 1) <=> (b.index() + 1);
+  return __cf::compare_variant<0, R>(a, b);
+}
