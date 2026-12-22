@@ -163,6 +163,56 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
   }
   return true;
 }
+// An omitted argument of a nested template-id denotes that template's
+// default, not a wildcard. Check it in the primary's lexical environment
+// with the preceding actual arguments in scope ([temp.param]).
+bool TemplateMatch::default_arguments(const Template &primary,
+                                      const vector<TemplateArgument> &args,
+                                      size_t count) {
+  Scope bound;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (i >= primary.params.size() || primary.params[i].pack)
+      return false;
+    auto &param = primary.params[i];
+    auto &arg = args[i];
+    if (i >= count) {
+      if (param.fallback.empty())
+        return false;
+      Parser value(parser.ctx, param.fallback);
+      value.ns = primary.scope;
+      value.owner = primary.owner;
+      value.scopes = primary.environment;
+      value.scopes.push_back(bound);
+      value.template_depth = parser.template_depth;
+      try {
+        if (param.type) {
+          if (value.template_argument(param) != arg.type)
+            return false;
+        } else if (!arg.value || constant(value.ctx, value.expression()) !=
+                                     constant(value.ctx, arg.value)) {
+          return false;
+        }
+        if (!value.done())
+          return false;
+      } catch (const Error &e) {
+        if (e.code == "E.static_assert" || !e.notes.empty())
+          throw;
+        return false;
+      }
+      ++order;
+    }
+    if (param.type)
+      bound.names[param.name] = arg.type;
+    else {
+      auto var = parser.ctx.variable(param.name, arg.type, primary.loc,
+                                     Storage::Enumerator);
+      var->constant = true;
+      var->folded = arg.value;
+      bound.vars[param.name] = var;
+    }
+  }
+  return true;
+}
 bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
   auto put = [&](const string &name, Expr value) {
     auto var = parser.ctx.variable(name, value->type, loc, Storage::Enumerator);
@@ -372,6 +422,17 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     }
     ++order;
     auto args = it->second.args;
+    if (def.partial && args.size() > nested.size() &&
+        (nested.empty() || nested.back().empty() ||
+         !nested.back().back().is("..."))) {
+      auto &patterns = parser.ctx.generic.at(it->second.name);
+      auto primary = std::ranges::find_if(
+          patterns, [](auto def) { return def->record && !def->partial; });
+      if (primary == patterns.end() ||
+          !default_arguments(**primary, args, nested.size()))
+        return false;
+      args.resize(nested.size());
+    }
     return list(nested, args);
   }
   if (call && rv && !cv && !stars && !array_pattern && lvalue)

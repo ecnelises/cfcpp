@@ -24,6 +24,8 @@ struct TemplateMatch {
                 bool lvalue = false);
   bool list(const vector<Tokens> &forms, const vector<TemplateArgument> &args);
   bool capture(const TemplateParam &param, TemplateArgument arg);
+  bool default_arguments(const Template &primary,
+                         const vector<TemplateArgument> &args, size_t count);
   bool bind_partial(Scope &binding, const Loc &loc) const;
   bool fixed(Tokens form, TemplateArgument arg);
 };
