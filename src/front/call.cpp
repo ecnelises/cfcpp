@@ -190,6 +190,7 @@ Function* Parser::resolve(const Overloads& set, const Args& args, Expr object, L
     return best;
 }
 Expr Parser::invoke(Function* f, Args args, Expr object, Loc loc) {
+    if (!unevaluated || f->result->k == K::Auto) requireBody(f, loc);
     if (f->result->k == K::Auto) diagnostic(loc, "call before return type deduction");
     if (!f->defined && !f->cLink && !f->noThrow) ctx.exceptions = true;
     while (args.size() < f->params.size())

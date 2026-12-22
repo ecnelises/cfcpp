@@ -467,7 +467,7 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
         need(";");
         return f;
     }
-    if (owner && !owner->complete) {
+    if ((owner && !owner->complete) || f->instantiated) {
         size_t start = pos;
         if (take(":")) {
             do {
@@ -479,10 +479,32 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
             } while (take(","));
         }
         group("{", "}");
-        deferred.emplace_back(f, Tokens(tokens.begin() + start, tokens.begin() + pos));
+        Tokens body(tokens.begin() + start, tokens.begin() + pos);
+        if (owner && !owner->complete)
+            deferred.emplace_back(f, std::move(body));
+        else
+            ctx.delayed.emplace(f, DelayedBody{std::move(body), scopes, ns, owner, templateDepth});
     } else
         functionBody(f);
     return f;
+}
+void Parser::requireBody(Function* f, const Loc& use) {
+    if (!f || f->body || !ctx.delayed.contains(f)) return;
+    auto saved = std::move(ctx.delayed.at(f));
+    ctx.delayed.erase(f); // recursive calls see the existing declaration
+    Parser p(ctx, std::move(saved.tokens));
+    p.ns = std::move(saved.ns);
+    p.owner = saved.owner;
+    p.scopes = std::move(saved.scopes);
+    p.templateDepth = std::max(saved.depth, templateDepth);
+    try {
+        p.functionBody(f);
+        if (!p.done()) p.error("trailing tokens after function definition");
+    } catch (Error& ex) {
+        if (f->instantiated && ex.notes.size() < 24)
+            ex.notes.emplace_back(use, "in instantiation of '" + f->name + "'");
+        throw;
+    }
 }
 void Parser::functionBody(Function* f) {
     auto oldFn = fn;

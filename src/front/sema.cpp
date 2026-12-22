@@ -24,12 +24,14 @@ bool comparison(string_view s) {
 }
 } // namespace
 Expr Parser::decay(Expr e) {
+    if (e->kind == N::Function && !unevaluated) requireBody(e->fn, e->loc);
     if (!e->type) diagnostic(e->loc, "expression has no deduced type");
     if (e->type->array() || e->type->k == K::Fn)
         return ctx.make(N::Address, e->loc, ty.decay(e->type), {e}, "decay");
     return e;
 }
 Expr Parser::address(Expr e, Loc loc) {
+    if (e->kind == N::Function && !unevaluated) requireBody(e->fn, loc);
     if (!e->lvalue && e->kind != N::Function && !e->xvalue)
         diagnostic(loc, "address-of requires an lvalue");
     return ctx.make(N::Address, loc, ty.ptr(e->type), {e}, "&");

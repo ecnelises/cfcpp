@@ -207,12 +207,15 @@ Expr Parser::lambdaPointer(Expr e, Ty dest) {
         choices = rec->methods;
     Function* fn = nullptr;
     for (auto f : choices)
+        if (f->result->k == K::Auto) requireBody(f, e->loc);
+    for (auto f : choices)
         if (f->type(ty) == signature) {
             if (fn) diagnostic(e->loc, "ambiguous lambda-to-function conversion");
             fn = f;
         }
     if (!fn || !rec->captureless)
         diagnostic(e->loc, "cannot convert lambda to '" + dest->name + "'", "E.lambda.convert");
+    requireBody(fn, e->loc);
     if (!fn->conversion && fn->method()) {
         // The closure's non-static call operator has an implicit object
         // parameter. A conversion thunk provides an empty object for it.

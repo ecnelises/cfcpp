@@ -338,7 +338,38 @@ bool Parser::typeStart() const {
     return false;
 }
 bool Parser::declStart() const {
-    return typeStart() || is("static") || is("extern") || is("constexpr") || is("constinit") ||
-           is("inline") || is("typedef") || is("alignas") || is("thread_local");
+    if (is("static") || is("extern") || is("constexpr") || is("constinit") || is("inline") ||
+        is("typedef") || is("alignas") || is("thread_local"))
+        return true;
+    if (!typeStart()) return false;
+    // A simple type specifier followed immediately by a braced initializer
+    // is a functional conversion, even at the start of a statement.
+    size_t i = is("::") ? 1 : 0;
+    while (peek(i).id()) {
+        ++i;
+        if (is("<", i)) {
+            int nesting = 1, group = 0;
+            while (++i + pos < tokens.size()) {
+                if (is("(", i) || is("[", i) || is("{", i))
+                    ++group;
+                else if (is(")", i) || is("]", i) || is("}", i))
+                    --group;
+                else if (!group) {
+                    if (is("<", i)) ++nesting;
+                    if (is(">", i)) --nesting;
+                    if (is(">>", i)) nesting -= 2;
+                    if (nesting <= 0) {
+                        ++i;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!is("::", i)) break;
+        ++i;
+        if (is("template", i)) ++i;
+    }
+    if (is("{", i) || (is("(", i) && is(")", i + 1))) return false;
+    return true;
 }
 } // namespace cf::front

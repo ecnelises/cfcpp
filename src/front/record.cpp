@@ -99,15 +99,19 @@ void Parser::recordBody(Record* r) {
     r->layoutDispatch();
     r->size = int(alignUp(std::max(1, r->size), r->align));
     r->complete = true;
+    // Install all signatures and definition contexts before parsing any
+    // body. A class specialization does not instantiate every member.
     for (size_t i = pendingStart; i < deferred.size(); ++i) {
-        auto [func, body] = std::move(deferred[i]);
-        Parser p(ctx, std::move(body));
-        p.ns = ns;
-        p.owner = owner;
-        p.scopes = scopes;
-        p.templateDepth = templateDepth;
-        p.functionBody(func);
-        if (!p.done()) p.error("trailing tokens after function definition");
+        auto& [func, body] = deferred[i];
+        ctx.delayed.emplace(func, DelayedBody{std::move(body), scopes, ns, owner, templateDepth});
+    }
+    for (size_t i = pendingStart; i < deferred.size(); ++i) {
+        auto f = deferred[i].first;
+        bool copy = f->ctor && f->params.size() == 1 && f->params[0]->type->ref() &&
+                    f->params[0]->type->elem->plain == r->type;
+        // Vtable entries and implicit copy/destruction may first be used
+        // during lowering, after the parser has left the class scope.
+        if (!f->instantiated || f->isVirtual || f->dtor || copy) requireBody(f, f->loc);
     }
     deferred.resize(pendingStart);
     leave();

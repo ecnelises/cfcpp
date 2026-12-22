@@ -243,6 +243,13 @@ struct Scope {
     vector<string> usingNS;
     Map<vector<string>> packs;
 };
+struct DelayedBody {
+    Tokens tokens;
+    vector<Scope> scopes;
+    string ns;
+    Record* owner;
+    int depth;
+};
 struct TemplateParam {
     string name;
     bool type = true, pack = false;
@@ -272,6 +279,7 @@ struct Context {
     Map<Overloads> overloads;
     Map<vector<Template*>> generic;
     Map<Function*> instantiated;
+    std::unordered_map<Function*, DelayedBody> delayed;
     Map<Ty> typeInstances;
     Map<string> namespaceAlias;
     std::unordered_set<string> namespaces;
