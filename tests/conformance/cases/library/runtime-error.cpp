@@ -6,6 +6,7 @@ result = 42
 hosted = true
 */
 #include <stdexcept>
+#include <string>
 int main() {
     std::string s = "before";
     std::runtime_error a(s);

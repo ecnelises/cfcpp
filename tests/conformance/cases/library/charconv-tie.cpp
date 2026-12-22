@@ -2,6 +2,7 @@
 purpose = "A decimal just above the binary32 midpoint rounds up without a double rounding through binary64."
 clauses = ["charconv.from.chars"]
 mode = "run"
+reference_requires = { __cpp_lib_to_chars = 201611 }
 result = 0
 */
 #include <charconv>

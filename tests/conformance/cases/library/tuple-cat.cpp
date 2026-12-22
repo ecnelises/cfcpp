@@ -5,6 +5,7 @@ mode = "run"
 result = 42
 */
 #include <tuple>
+#include <utility>
 #include <array>
 #include <type_traits>
 int main() {

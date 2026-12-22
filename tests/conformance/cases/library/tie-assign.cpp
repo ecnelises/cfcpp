@@ -5,6 +5,7 @@ mode = "run"
 result = 42
 */
 #include <tuple>
+#include <utility>
 int main() {
     int a=1,b=2;
     std::tie(a,std::ignore,b)=std::tuple{14,999,28};

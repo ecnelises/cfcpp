@@ -65,19 +65,35 @@ def report_row(job, verdict, lookup):
             "source_sha256": case.sha256, "draft": draft, "standard": job.standard,
             "mode": case.mode, "purpose": case.purpose, "clauses": refs, "hosted": case.hosted,
             "target": job.target, "optimization": job.level,
+            "reference_requires": dict(case.reference_requires),
             "expect": {"code": case.code, "line": case.line, "column": case.column} if case.code
             else {"result": case.result, "stdout": case.stdout, "stderr": case.stderr}
             if case.mode == "run" else {"translation": "accepted"},
             **asdict(verdict)}
 
 
-def probe_reference(exe):
+def reference_skip(case, features):
+    if features.get("__cplusplus", 0) < {20: 202002, 23: 202302, 26: 202603}[case.year]:
+        return "compiler does not advertise the selected edition"
+    for key, minimum in case.reference_requires:
+        if features.get(key, 0) < minimum:
+            value = features.get(key, "absent")
+            return f"reference library requires {key} >= {minimum} (observed {value})"
+    return ""
+
+
+def probe_reference(exe, flags, required):
     available = {}
-    for year, macro in ((20, 202002), (23, 202302), (26, 202603)):
-        p = subprocess.run([exe, f"-std=c++{year}", "-x", "c++", "-dM", "-E", "-"],
-                           input=b"", capture_output=True, timeout=20)
-        match = re.search(rb"#define __cplusplus (\d+)", p.stdout)
-        available[year] = p.returncode == 0 and match and int(match[1]) >= macro
+    # Expand feature macros through the reference preprocessor. A library may
+    # define them in terms of another macro. No cfcpp invocation is gated.
+    source = "#if __has_include(<version>)\n#include <version>\n#endif\n"
+    for name in sorted({"__cplusplus", *required}):
+        source += f'#ifdef {name}\nCFCPP_PROBE "{name}" {name}\n#endif\n'
+    for year in YEARS:
+        p = subprocess.run([exe, *flags, f"-std=c++{year}", "-x", "c++", "-E", "-P", "-"],
+                           input=source.encode(), capture_output=True, timeout=20)
+        values = re.findall(rb'^CFCPP_PROBE "(\w+)"\s+(\d+)[Ll]?\s*$', p.stdout, re.MULTILINE)
+        available[year] = {k.decode(): int(v) for k, v in values} if not p.returncode else {}
     return available
 
 
@@ -94,7 +110,7 @@ def runtime_roots(options, targets, host):
     return result
 
 
-def schedule(cases, host, targets, levels, oracle, roots=None, future=False):
+def schedule(cases, host, targets, levels, oracle, roots=None, future=False, reference_args=()):
     require(not (oracle and future), "reference tests are limited to standard modes")
     for case in cases:
         require(not future or case.year == 26, "future needs C++26 baseline cases")
@@ -105,7 +121,8 @@ def schedule(cases, host, targets, levels, oracle, roots=None, future=False):
                 root = (roots or {}).get(target) if case.hosted else None
                 yield Invocation(case, target, level, sysroot=root, future=future)
         if oracle and case.mode not in VM_MODES:
-            yield Invocation(case, host, 0 if case.mode == "run" else None, oracle)
+            yield Invocation(case, host, 0 if case.mode == "run" else None, oracle,
+                             reference_args=tuple(reference_args))
 
 
 def main():
@@ -123,11 +140,14 @@ def main():
     parser.add_argument("--sysroot", action="append", default=[], metavar="TARGET=DIR",
                         help="use this libc sysroot and QEMU prefix for a hosted Linux cross target")
     parser.add_argument("--reference", help="GCC/Clang differential check on defined behavior")
+    parser.add_argument("--reference-arg", action="append", default=[],
+                        help="additional reference compiler argument (e.g. --reference-arg=-stdlib=libc++)")
     parser.add_argument("--json", type=Path)
     parser.add_argument("--junit", type=Path)
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--strict", action="store_true", help="fail on known gaps or skipped runs")
     args = parser.parse_args()
+    require(args.reference or not args.reference_arg, "--reference-arg requires --reference")
     cases, lookup = load_cases()
     gaps = load_gaps(cases)
     require(not (args.reference and args.future), "reference tests are limited to standard modes")
@@ -162,16 +182,18 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         oracle = shutil.which(args.reference)
         require(oracle, "reference compiler is unavailable")
         oracle = str(Path(oracle).absolute())
-        reference_modes = probe_reference(oracle)
+        required = {key for case in cases for key, _ in case.reference_requires}
+        reference_modes = probe_reference(oracle, args.reference_arg, required)
     roots = runtime_roots(args.sysroot, targets, host)
-    plan = list(schedule(cases, host, targets, levels, oracle, roots, args.future))
+    plan = list(schedule(cases, host, targets, levels, oracle, roots, args.future,
+                         args.reference_arg))
     require(plan, "no applicable tests for the selected targets")
     run = partial(run_one, binary=binary, host=host, timeout=args.timeout)
 
     def check(job):
         case = job.case
-        if job.reference and not reference_modes[case.year]:
-            v = Verdict("SKIP", "reference", "compiler does not advertise the selected edition")
+        if job.reference and (why := reference_skip(case, reference_modes[case.year])):
+            v = Verdict("SKIP", "reference", why)
         else:
             v = run(job)
         if not job.reference:
@@ -208,6 +230,8 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         data["experiment"] = {"standard": "future", "base_standard": "c++26",
                               "base_draft": DRAFTS[26], "proposals": []}
     if oracle:
+        data["reference_args"] = args.reference_arg
+        data["reference_features"] = reference_modes
         data["reference"] = subprocess.check_output([oracle, "--version"], text=True).splitlines()[0]
     if args.json:
         write(args.json, json.dumps(data, ensure_ascii=False, indent=2) + "\n")

@@ -2,11 +2,15 @@
 purpose = "allocate_at_least reports storage for at least the requested number of elements."
 clauses = ["allocator.members"]
 mode = "run"
+reference_requires = { __cpp_lib_allocate_at_least = 202302 }
 result = 42
 hosted = true
 years = [23,26]
 */
 #include <memory>
+#if __cpp_lib_allocate_at_least < 202302L
+#error missing feature-test macro in memory
+#endif
 int main() {
     std::allocator<int> a;
     auto [p,n]=a.allocate_at_least(3);

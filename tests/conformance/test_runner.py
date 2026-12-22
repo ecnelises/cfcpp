@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from runner.execute import Verdict, compare, diagnostic, outcome
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
-from run import counts, junit, schedule, runtime_roots, report_row
+from run import counts, junit, schedule, runtime_roots, report_row, reference_skip
 
 
 class TestHarness(unittest.TestCase):
@@ -103,6 +103,18 @@ class TestHarness(unittest.TestCase):
         row = report_row(variant, Verdict("PASS", "check"), {26: {"dcl.pre": "9"}})
         self.assertEqual(row["configuration"], "cfcpp.future.vm")
         self.assertEqual(row["draft"], "n5050")
+
+    def test_reference_features(self):
+        case = replace(self.case, year=23, mode="run",
+                       reference_requires=(("__cpp_lib_allocate_at_least", 202302),))
+        available = {"__cplusplus": 202302, "__cpp_lib_allocate_at_least": 202302}
+        self.assertFalse(reference_skip(case, available))
+        self.assertIn("edition", reference_skip(case, {}))
+        self.assertIn("absent", reference_skip(case, {"__cplusplus": 202302}))
+        self.assertIn("202207", reference_skip(case, dict(available, __cpp_lib_allocate_at_least=202207)))
+        jobs = list(schedule([case], "host", ["vm"], [0], "ref", reference_args=["-stdlib=libc++"]))
+        self.assertEqual(jobs[0].reference_args, ())
+        self.assertEqual(jobs[1].reference_args, ("-stdlib=libc++",))
 
     def test_negative_oracle(self):
         serialize = lambda: json.dumps(self.record).encode()

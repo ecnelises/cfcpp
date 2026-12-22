@@ -1,24 +1,36 @@
 #pragma once
 #include <__cf/sequence>
 #include <__cf/tuple_meta>
+#include <__cf/version_utility>
 namespace std {
 template <class T> constexpr void swap(T &a, T &b) {
   T tmp = static_cast<T &&>(a);
   a = static_cast<T &&>(b);
   b = static_cast<T &&>(tmp);
 }
-template <class T> constexpr T &&move(T &x) noexcept {
+template <class T> constexpr remove_reference_t<T> &&move(T &&x) noexcept {
+  return static_cast<remove_reference_t<T> &&>(x);
+}
+template <class T> constexpr T &&forward(remove_reference_t<T> &x) noexcept {
   return static_cast<T &&>(x);
 }
-template <class T> constexpr T &&forward(T &x) noexcept {
+template <class T> constexpr T &&forward(remove_reference_t<T> &&x) noexcept {
+  static_assert(!is_lvalue_reference_v<T>);
   return static_cast<T &&>(x);
 }
 template <class T> constexpr const T &as_const(T &x) noexcept { return x; }
-template <class T, class U> constexpr T exchange(T &a, U b) {
+template <class T> void as_const(const T &&) = delete;
+template <class T, class U = T> constexpr T exchange(T &a, U &&b) {
   T old = static_cast<T &&>(a);
   a = static_cast<U &&>(b);
   return old;
 }
+#if __cplusplus >= 202302L
+template <class T>
+constexpr underlying_type_t<T> to_underlying(T value) noexcept {
+  return static_cast<underlying_type_t<T>>(value);
+}
+#endif
 template <class A, class B> struct pair {
   using first_type = A;
   using second_type = B;

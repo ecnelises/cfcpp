@@ -73,6 +73,18 @@ Each error test case is permitted only one `// cf-fail` marker. Semantic diagnos
 
 The intensity of VM checks is part of this project's execution policy. Undefined behavior has no portable runtime result under the C++ standard. Such cases are not sent to the native backend for execution or handed to the reference compiler. Erroneous behavior in C++26 is counted separately. Well-defined cases can request differential verification via `--reference g++`, and are explicitly skipped if the language macros of the selected compiler do not reach the draft values. Diagnostic numbers from the reference compiler are not included in the comparison. Discrepancies must be judged against the standard clauses, and automatically rewriting expected results based on the output of any compiler is prohibited.
 
+### Reference compiler and library capabilities
+
+~~~sh
+python3 tests/conformance/run.py --standards 20,23 --reference g++ --json build/gcc.json
+python3 tests/conformance/run.py --standards 20,23 --reference clang++ \
+  --reference-arg=-stdlib=libc++ --json build/clang.json
+~~~
+
+If a test case requires the reference library to provide a specific standardized feature, it may specify `reference_requires = { __cpp_lib_allocate_at_least = 202302 }`. Before testing, the reference compiler preprocesses `<version>` to read the expanded values of these macros. Capabilities below the specified version or missing capabilities only cause the corresponding reference observations to be marked as SKIP. cfcpp is always tested under the selected standard, and strict mode still rejects SKIP. The reported `reference_features` and `reference_args` are used to verify the probing conditions. Do not add skip conditions for features that are claimed to be supported but yield different results.
+
+Two reproducible reference differences are noteworthy. In the Clang 19 and libc++ 19 combination tested here, a negative dynamic array length throws `bad_alloc`, whereas [expr.new](https://timsong-cpp.github.io/cppwp/n4950/expr.new) requires it to be catchable by `bad_array_new_length`. When applying `{:#.3g}` to `0.0001`, this combination yields `0.0001`, while the alternative form of g in [format.string.std](https://timsong-cpp.github.io/cppwp/n4950/format.string.std) should preserve trailing zeros corresponding to the precision. These two items are checked by `language/new-invalid-dynamic` and `library/format-general` respectively, and the discrepancies are retained as FAIL in the report.
+
 ## Reproducible floating-point differential tests
 
 `python3 tests/float_diff.py --reference g++ --count 8192 --seed 314159` On the build machine, generate reference outputs and cfcpp O0 and O2 outputs from the same C++23 program. The inputs include finite IEEE 754 binary32 and binary64 bit patterns, covering positive and negative zero, minimum and maximum finite numbers, subnormal numbers, and boundaries of adjacent binary exponents, along with random samples using a fixed seed. Each input checks ten format fields. The script verifies the total number of lines and fields, and prints the mismatched bit patterns, formats, and results from both sides. This differential result is counted separately from clause test cases to avoid treating repeated random sampling as clause coverage.

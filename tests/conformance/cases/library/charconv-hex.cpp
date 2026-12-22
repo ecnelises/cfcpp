@@ -2,6 +2,7 @@
 purpose = "Hexadecimal floating input and output omit the 0x prefix and use a binary exponent."
 clauses = ["charconv.from.chars","charconv.to.chars"]
 mode = "run"
+reference_requires = { __cpp_lib_to_chars = 201611 }
 result = 0
 */
 #include <charconv>

@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/version_memory>
 
 namespace std {
 template <class Iter> constexpr void destroy(Iter first, Iter last) {

@@ -10,7 +10,7 @@ DRAFTS = {20: "n4861", 23: "n4950", 26: "n5050"}
 YEARS = tuple(DRAFTS)
 VM_MODES = {"vm-ub", "vm-erroneous", "vm-policy"}
 MODES = {"diagnose", "constexpr", "accept", "run"} | VM_MODES
-FIELDS = {"mode", "clauses", "code", "column", "result", "stdout", "stderr", "hosted"}
+FIELDS = {"reference_requires", "mode", "clauses", "code", "column", "result", "stdout", "stderr", "hosted"}
 TAG = re.compile(r"^/\* cf-test\n(.*?)\n\*/\n", re.DOTALL)
 
 
@@ -30,6 +30,7 @@ class Case:
     stdout: str = ""
     stderr: str = ""
     hosted: bool = False
+    reference_requires: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,12 @@ def parse_case(path, root, lookup):
         cfg = {k: v for k, v in data.items() if k in FIELDS} | override
         mode = cfg.pop("mode", None)
         require(mode in MODES, f"invalid mode {mode!r}")
+        features = cfg.pop("reference_requires", {})
+        require(isinstance(features, dict) and
+                all(re.fullmatch(r"__cpp_lib_[a-z0-9_]+", key) and type(value) is int and
+                    199000 <= value <= 209912 and 1 <= value % 100 <= 12
+                    for key, value in features.items()), "invalid reference feature requirements")
+        require(not features or mode not in VM_MODES, "a checked-only case has no reference")
         labels = cfg.pop("clauses", None)
         require(isinstance(labels, list) and labels and len(set(labels)) == len(labels),
                 "declare a nonempty list of distinct clause labels")
@@ -124,7 +131,7 @@ def parse_case(path, root, lookup):
                 require(y >= 26, "erroneous behavior is a C++26 category")
         require(cfg.keys() <= fields, f"irrelevant fields in {mode} case {sorted(cfg.keys()-fields)}")
         variants.append(Case(ident, path, hashlib.sha256(raw).hexdigest(), purpose, y,
-                             mode, tuple(labels), **cfg))
+                             mode, tuple(labels), reference_requires=tuple(sorted(features.items())), **cfg))
     require(not expected or any(c.line for c in variants), "unused cf-fail marker")
     return variants
 

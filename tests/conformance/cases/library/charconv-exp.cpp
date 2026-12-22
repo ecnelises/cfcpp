@@ -2,6 +2,7 @@
 purpose = "Only scientific format requires an exponent, and fixed format stops before it."
 clauses = ["charconv.from.chars"]
 mode = "run"
+reference_requires = { __cpp_lib_to_chars = 201611 }
 result = 0
 */
 #include <charconv>

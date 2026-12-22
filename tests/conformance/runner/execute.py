@@ -18,6 +18,7 @@ class Invocation:
     reference: str = ""
     sysroot: Path | None = None
     future: bool = False
+    reference_args: tuple[str, ...] = ()
 
     @property
     def standard(self):
@@ -152,7 +153,7 @@ def reference(job, tmp, timeout):
     if case.mode in VM_MODES:
         raise ValueError("checked-only behavior cannot be sent to a reference compiler")
     exe = tmp / "oracle"
-    args = [job.reference, f"-std=c++{case.year}", "-pedantic-errors", case.path]
+    args = [job.reference, *job.reference_args, f"-std=c++{case.year}", "-pedantic-errors", case.path]
     args += ["-O0", "-o", exe] if case.mode == "run" else ["-fsyntax-only"]
     p = invoke(args, tmp, timeout)
     if p.returncode < 0 or b"internal compiler error" in p.stderr:
