@@ -1,9 +1,12 @@
+#include "front/constraints.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
 namespace cf::front {
 namespace {
 bool substitution_failure(const Error &e) {
+  if (!e.notes.empty())
+    return false;
   return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||
          e.code == "E.template.disabled" || e.code.starts_with("E.type.") ||
          e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
@@ -50,19 +53,100 @@ bool Parser::satisfies(const Template &def) {
   p.owner = def.friend_class ? def.friend_class : def.owner;
   p.template_depth = template_depth;
   p.expand_packs();
-  try {
-    auto condition = p.expression();
-    if (!p.done())
-      p.error("unexpected tokens in constraint");
-    if (!condition->type || condition->type->k != K::Bool)
-      diagnostic(condition->loc, "constraint expression must be of type bool",
-                 "E.constraint.type");
-    return constant(ctx, condition);
-  } catch (const Error &e) {
-    if (substitution_failure(e))
-      return false;
-    throw;
+  return p.constraint_expression(p.tokens);
+}
+
+ConstraintForm ConstraintForm::parse(std::span<const Token> source, int depth) {
+  if (depth > 256 && !source.empty())
+    fail(source.front().loc, "constraint nesting limit exceeded",
+         "E.constraint.depth");
+  vector<size_t> conjunction, disjunction;
+  int group = 0, angles = 0;
+  bool enclosed = !source.empty() && source.front().is("(");
+  for (size_t i = 0; i < source.size(); ++i) {
+    auto &t = source[i];
+    if (t.is("(") || t.is("[") || t.is("{")) {
+      ++group;
+      continue;
+    }
+    if (t.is(")") || t.is("]") || t.is("}")) {
+      if (--group == 0 && i + 1 < source.size())
+        enclosed = false;
+      continue;
+    }
+    if (group)
+      continue;
+    if (t.is("<") && i && source[i - 1].id()) {
+      // A lone relational '<' does not start a template argument list.
+      if (std::ranges::any_of(source.subspan(i + 1), [](const Token &x) {
+            return x.is(">") || x.is(">>");
+          }))
+        ++angles;
+    } else if (angles && (t.is(">") || t.is(">>")))
+      angles = std::max(0, angles - (t.is(">>") ? 2 : 1));
+    if (angles)
+      continue;
+    if ((t.is("&&") || t.is("||")) &&
+        ((i == 1 && source.front().is("...")) ||
+         (i + 2 == source.size() && source.back().is("..."))))
+      return {Atom, source};
+    if (t.is("?") || t.is(","))
+      return {Atom, source};
+    if (t.is("&&"))
+      conjunction.push_back(i);
+    if (t.is("||"))
+      disjunction.push_back(i);
   }
+  if (enclosed && !group && source.back().is(")"))
+    return parse(source.subspan(1, source.size() - 2), depth + 1);
+  if (disjunction.empty() && conjunction.empty())
+    return {Atom, source};
+  ConstraintForm result{disjunction.empty() ? All : Any, source};
+  size_t start = 0;
+  for (size_t split : disjunction.empty() ? conjunction : disjunction) {
+    result.operands.push_back(
+        parse(source.subspan(start, split - start), depth + 1));
+    start = split + 1;
+  }
+  result.operands.push_back(parse(source.subspan(start), depth + 1));
+  return result;
+}
+
+// [temp.constr.op] A failed substitution makes that atom false. It
+// need not make an enclosing disjunction false. Do not instantiate
+// tokens in a branch whose satisfaction cannot affect the result.
+bool Parser::constraint_expression(const Tokens &source) {
+  auto evaluate = [&](auto &&visit, const ConstraintForm &form) -> bool {
+    if (form.kind != ConstraintForm::Atom) {
+      bool all = form.kind == ConstraintForm::All;
+      for (auto &child : form.operands)
+        if (visit(visit, child) != all)
+          return !all;
+      return all;
+    }
+    Parser p(ctx, Tokens(form.tokens.begin(), form.tokens.end()));
+    p.scopes = scopes;
+    p.ns = ns;
+    p.owner = owner;
+    p.self = self;
+    p.fn = fn;
+    p.template_depth = template_depth;
+    p.unrelated_access = unrelated_access;
+    try {
+      auto value = p.expression();
+      if (!p.done())
+        p.error("unexpected tokens in constraint");
+      if (!value->type || value->type->k != K::Bool)
+        diagnostic(value->loc, "constraint expression must be of type bool",
+                   "E.constraint.type");
+      return constant(ctx, value);
+    } catch (const Error &e) {
+      if (template_depth && substitution_failure(e))
+        return false;
+      throw;
+    }
+  };
+  return evaluate(evaluate, ConstraintForm::parse(source));
 }
 bool Parser::can_throw(Expr e) const {
   if (!e)
@@ -107,8 +191,17 @@ bool Parser::requirements() {
     if (take("typename")) {
       type_id();
     } else if (take("requires")) {
-      auto value = expression();
-      if (!constant(ctx, boolean(value)))
+      auto start = pos;
+      while (!is(";")) {
+        if (is("("))
+          group("(", ")");
+        else if (is("{"))
+          group("{", "}");
+        else
+          pop();
+      }
+      if (!constraint_expression(
+              Tokens(tokens.begin() + start, tokens.begin() + pos)))
         return false;
     } else {
       bool compound = take("{");

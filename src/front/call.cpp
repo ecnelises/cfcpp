@@ -284,6 +284,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       return !a.fn->function_template;
     if (a.fn->template_order != b.fn->template_order)
       return a.fn->template_order > b.fn->template_order;
+    if (a.fn->constrained && b.fn->constrained && a.fn->pattern &&
+        b.fn->pattern)
+      return more_constrained(*a.fn->pattern, *b.fn->pattern);
     return a.fn->constrained && !b.fn->constrained;
   };
   Function *best = nullptr;

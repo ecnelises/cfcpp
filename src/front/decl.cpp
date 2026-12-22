@@ -572,11 +572,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     p.self = self;
     p.ns = ns;
     p.template_depth = template_depth;
-    auto condition = p.expression();
-    if (!condition->type || condition->type->k != K::Bool)
-      diagnostic(condition->loc, "constraint expression must have type bool",
-                 "E.constraint.type");
-    if (!constant(ctx, condition)) {
+    if (!p.constraint_expression(p.tokens)) {
       if (ctor)
         skip_ctor_initializers();
       if (is("{"))

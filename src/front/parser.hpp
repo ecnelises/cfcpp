@@ -222,6 +222,8 @@ class Parser {
   Tokens requires_clause();
   void add_constraint(Template &def, Tokens predicate);
   bool satisfies(const Template &def);
+  bool constraint_expression(const Tokens &source);
+  bool more_constrained(const Template &a, const Template &b) const;
   Expr requires_expression();
   bool requirements();
   bool can_throw(Expr e) const;

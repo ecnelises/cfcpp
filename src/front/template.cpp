@@ -297,8 +297,11 @@ void Parser::template_decl() {
     def.body.erase(def.body.begin() + omit, def.body.begin() + omit + omitted);
   if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
     def.is_concept = true;
-    def.body.front().text = "bool";
-    def.body.insert(def.body.begin(), Token{Kind::Id, "constexpr", def.loc});
+    auto equal = std::ranges::find(def.body, "=", &Token::text);
+    if (equal == def.body.end() || equal + 1 == def.body.end() - 1)
+      diagnostic(loc, "missing concept definition", "E.constraint.definition");
+    def.body.erase(def.body.begin(), equal + 1);
+    def.body.pop_back();
   }
   def.guide = !def.constructor && def.body.size() >= 4 &&
               def.body.front().is(unqualified(def.name)) &&
@@ -564,6 +567,19 @@ Expr Parser::template_variable(Template &def, Loc loc) {
   if (key.empty())
     diagnostic(loc, "no matching variable template '" + def.name + "'",
                "E.template");
+  if (def.is_concept) {
+    if (auto existing = ctx.concept_values.find(key);
+        existing != ctx.concept_values.end())
+      return literal(loc, existing->second, K::Bool);
+    auto binding = std::move(p.scopes.back());
+    p.scopes = def.environment;
+    p.scopes.push_back(std::move(binding));
+    p.ns = def.scope;
+    p.owner = def.owner;
+    bool value = p.constraint_expression(p.tokens);
+    ctx.concept_values.emplace(key, value);
+    return literal(loc, value, K::Bool);
+  }
   if (!ctx.globals.contains(key)) {
     auto instance = template_instance(def, p.scopes.back());
     auto choice = p.select_specialization(instance, key, loc);
@@ -678,8 +694,11 @@ Overloads Parser::specialize(const string &name,
           } else
             p.translation_unit();
         }
-        if (ctx.instantiated.contains(key))
-          result.push_back(ctx.instantiated.at(key));
+        if (ctx.instantiated.contains(key)) {
+          auto f = ctx.instantiated.at(key);
+          f->pattern = def;
+          result.push_back(f);
+        }
       } catch (const Error &e) {
         if (!e.notes.empty() ||
             !(e.code == "E.template.disabled" || e.code == "E.lookup.type" ||

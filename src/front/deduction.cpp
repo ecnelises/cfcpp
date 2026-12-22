@@ -7,9 +7,7 @@ namespace cf::front {
 std::optional<std::pair<const Template *, Scope>>
 Parser::select_specialization(const TemplateInstance &instance,
                               const string &key, Loc loc) {
-  const Template *best = nullptr;
-  Scope winning;
-  bool ambiguous = false;
+  vector<std::pair<const Template *, Scope>> finalists;
   int rank = -1;
   auto choices = ctx.generic.at(instance.name);
   for (auto candidate : choices) {
@@ -33,18 +31,21 @@ Parser::select_specialization(const TemplateInstance &instance,
                       : 2 * match.order + !candidate->constraint.empty();
     if (quality > rank) {
       rank = quality;
-      best = candidate;
-      winning = std::move(binding);
-      ambiguous = false;
-    } else if (quality == rank)
-      ambiguous = true;
+      finalists.clear();
+    }
+    if (quality == rank)
+      finalists.emplace_back(candidate, std::move(binding));
   }
-  if (ambiguous)
-    diagnostic(loc, "ambiguous partial specialization of '" + key + "'",
-               "E.template.ambiguous");
-  if (!best)
+  if (finalists.empty())
     return std::nullopt;
-  return std::pair{best, std::move(winning)};
+  for (auto &winner : finalists)
+    if (std::ranges::all_of(finalists, [&](auto &other) {
+          return winner.first == other.first ||
+                 more_constrained(*winner.first, *other.first);
+        }))
+      return std::move(winner);
+  diagnostic(loc, "ambiguous partial specialization of '" + key + "'",
+             "E.template.ambiguous");
 }
 
 Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {

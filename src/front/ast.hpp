@@ -244,6 +244,7 @@ struct Function {
   bool function_template = false, explicit_ctor = false;
   bool no_throw = false, explicit_noexcept = false, constrained = false;
   int template_order = 0;
+  const Template *pattern = nullptr;
   K ref_qualifier = K::Void;
   bool is_virtual = false, is_override = false, is_final = false, pure = false;
   // Empty for a namespace-visible declaration. A friend first declared
@@ -391,6 +392,7 @@ struct Context {
   Map<Overloads> overloads;
   Map<vector<Template *>> generic;
   Map<Function *> instantiated;
+  Map<bool> concept_values;
   std::unordered_map<Function *, DelayedBody> delayed;
   Map<Ty> type_instances;
   std::unordered_map<Ty, TemplateInstance> instances;
