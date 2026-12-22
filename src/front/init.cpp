@@ -89,6 +89,13 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       if (args.size() == 1 && args[0]->type &&
           args[0]->type->plain == type->plain)
         return initialize(type, args[0]);
+      if (r.is_union && args.empty())
+        for (auto field : r.fields)
+          if (field->init) {
+            auto result = ctx.make(N::Init, loc, type, {field->init});
+            result->var = field;
+            return result;
+          }
       size_t max =
           r.is_union ? std::min<size_t>(r.fields.size(), 1) : r.fields.size();
       // Appertainment of initializer clauses descends into aggregate

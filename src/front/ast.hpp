@@ -301,7 +301,7 @@ struct Template {
   vector<TemplateParam> params;
   Tokens body, constraint;
   vector<Tokens> pattern;
-  bool partial = false;
+  bool partial = false, forward = false;
   bool is_concept = false, guide = false, constructor = false;
   bool record = false, alias = false, variable = false;
   Record *owner = nullptr;

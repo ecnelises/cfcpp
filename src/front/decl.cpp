@@ -318,6 +318,15 @@ Expr Parser::declaration(bool global, bool field) {
     if (member) {
       if (owner->field(name))
         diagnostic(d.loc, "duplicate member '" + name + "'");
+      if (owner->is_union && type->ref())
+        diagnostic(d.loc, "union member cannot have reference type",
+                   "E.union.reference");
+      if (owner->is_union && v->init &&
+          std::ranges::any_of(owner->fields,
+                              [](auto field) { return field->init; }))
+        diagnostic(d.loc,
+                   "only one union member may have a default initializer",
+                   "E.union.initializer");
       int alignment = std::max(type->ref() ? 8 : type->align(), spec.align);
       int size = type->ref() ? 8 : type->size();
       owner->align = std::max(owner->align, alignment);
@@ -632,6 +641,9 @@ void Parser::function_body(Function *f) {
         if (!field || init.contains(id.text))
           diagnostic(id.loc, "unknown or duplicate member initializer '" +
                                  id.text + "'");
+        if (f->owner->is_union && !init.empty())
+          diagnostic(id.loc, "only one union member can be initialized",
+                     "E.union.initializer");
         init[id.text] = initializer(field->type, true);
       } while (take(","));
     }
@@ -643,6 +655,9 @@ void Parser::function_body(Function *f) {
       }
       auto value =
           init.contains(field->name) ? init.at(field->name) : field->init;
+      if (f->owner->is_union &&
+          (!value || (!init.empty() && !init.contains(field->name))))
+        continue;
       if (!value && field->type->object())
         value = construct(field->type, {}, field->loc);
       if (!value && field->type->ref())

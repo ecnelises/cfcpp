@@ -4,9 +4,15 @@
 
 namespace cf::front {
 Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
-  if (ctx.type_instances.contains(key))
-    return ctx.type_instances.at(key);
-  if (ctx.names.contains(key))
+  if (auto cached = ctx.type_instances.find(key);
+      cached != ctx.type_instances.end()) {
+    auto type = cached->second;
+    if (def.forward || !def.record || !type->incomplete())
+      return type;
+    // The forward declaration has since acquired a definition. Reuse
+    // its type identity so pointers already formed keep the right type.
+    ctx.type_instances.erase(cached);
+  } else if (ctx.names.contains(key))
     return ctx.names.at(key);
   TemplateInstance instance;
   if (def.record && !def.partial) {

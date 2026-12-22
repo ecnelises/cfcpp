@@ -146,6 +146,7 @@ void Parser::template_decl() {
       def.pattern = template_args();
       omitted = pos - start - omit;
     }
+    def.forward = def.record && is(";");
     while (!is(";")) {
       if (is("{"))
         group("{", "}");
@@ -229,7 +230,44 @@ void Parser::template_decl() {
               def.body[1].is("(") &&
               std::ranges::any_of(def.body, [](auto &t) { return t.is("->"); });
   invent_parameters(def);
-  ctx.generic[def.name].push_back(&def);
+  auto &declarations = ctx.generic[def.name];
+  if (def.record && !def.partial) {
+    for (auto &previous : declarations) {
+      if (!previous->record || previous->partial)
+        continue;
+      if (previous->params.size() != def.params.size())
+        diagnostic(loc, "inconsistent number of template parameters",
+                   "E.template.redecl");
+      if (!previous->forward && !def.forward)
+        diagnostic(loc, "redefinition of class template '" + def.name + "'",
+                   "E.template.redecl");
+      auto &keep = def.forward ? *previous : def;
+      auto &other = def.forward ? def : *previous;
+      for (size_t i = 0; i < def.params.size(); ++i) {
+        auto &target = keep.params[i];
+        auto &source = other.params[i];
+        if (target.type != source.type || target.pack != source.pack)
+          diagnostic(loc, "inconsistent template parameter kind",
+                     "E.template.redecl");
+        if (source.fallback.empty())
+          continue;
+        if (!target.fallback.empty())
+          diagnostic(loc, "redefinition of default template argument",
+                     "E.template.redecl");
+        target.fallback = source.fallback;
+        // A later definition may rename the earlier type parameters.
+        for (auto &token : target.fallback)
+          for (size_t j = 0; j < i; ++j)
+            if (token.is(other.params[j].name)) {
+              token.text = keep.params[j].name;
+              break;
+            }
+      }
+      previous = &keep;
+      return;
+    }
+  }
+  declarations.push_back(&def);
 }
 string Parser::bind(const Template &def, vector<Tokens> args,
                     const Args &call_args, Loc loc) {
