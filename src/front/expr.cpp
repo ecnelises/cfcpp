@@ -39,7 +39,21 @@ Args Parser::list(string_view end, bool trailing) {
 Expr Parser::braced() {
     Depth guard(*this);
     auto loc = need("{").loc;
-    return ctx.make(N::Init, loc, nullptr, list("}", true));
+    if (!is(".")) return ctx.make(N::Init, loc, nullptr, list("}", true));
+    Args members;
+    for (;;) {
+        if (!take("."))
+            diagnostic(peek().loc, "cannot mix designated and positional initializers",
+                       "E.init.designator");
+        auto field = identifier();
+        if (!is("{")) need("=");
+        auto value = is("{") ? braced() : expression(2);
+        members.push_back(ctx.make(N::Init, field.loc, nullptr, {value}, field.text));
+        if (take("}")) break;
+        need(",");
+        if (take("}")) break;
+    }
+    return ctx.make(N::Init, loc, nullptr, std::move(members), "designated");
 }
 Expr Parser::expression(int min) {
     Depth guard(*this);

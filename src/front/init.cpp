@@ -11,8 +11,41 @@ Expr Parser::initialize(Ty type, Expr value, bool listInit) {
     if (value->kind == N::Init && !value->type) {
         auto& args = value->children;
         if (type->ref()) {
-            if (args.size() == 1) return convert(args.front(), type);
+            if (args.size() == 1 && value->text != "designated") return convert(args.front(), type);
             return convert(initialize(type->elem, value, true), type);
+        }
+        if (value->text == "designated") {
+            if (!type->object() || !type->record->complete ||
+                !candidates(type->record->name + "::" + unqualified(type->record->name)).empty())
+                diagnostic(loc, "designated initialization requires an aggregate class",
+                           "E.init.designator");
+            auto& r = *type->record;
+            if (r.isUnion && args.size() != 1)
+                diagnostic(loc, "only one member of a union can be initialized",
+                           "E.init.designator");
+            Args members;
+            size_t next = 0;
+            for (auto field : r.fields) {
+                Expr init = nullptr;
+                if (next < args.size() && args[next]->text == field->name)
+                    init = args[next++]->arg();
+                if (r.isUnion) {
+                    if (!init) continue;
+                    auto n = ctx.make(N::Init, loc, type, {initialize(field->type, init, true)});
+                    n->var = field;
+                    return n;
+                }
+                if (!init) init = field->init;
+                if (!init && field->type->ref()) diagnostic(loc, "uninitialized reference member");
+                if (!init) init = ctx.make(N::Init, loc);
+                members.push_back(initialize(field->type, init, true));
+            }
+            if (next < args.size())
+                diagnostic(args[next]->loc,
+                           "unknown, duplicate, or out-of-order designator '" + args[next]->text +
+                               "'",
+                           "E.init.designator");
+            return ctx.make(N::Init, loc, type, std::move(members));
         }
         if (type->object()) {
             auto& r = *type->record;

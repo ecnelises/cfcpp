@@ -130,6 +130,22 @@ Expr Parser::declaration(bool global, bool field) {
             diagnostic(loc, "declaration does not declare a name");
         return empty(loc);
     }
+    if (base->k == K::Auto) {
+        size_t save = pos;
+        auto pattern = pointerOps(base);
+        if (is("[")) {
+            if (field || typedefDecl) error("invalid structured binding declaration");
+            auto names = bindingNames();
+            bool brace = is("{"), paren = is("(");
+            if (!(brace || paren)) need("=");
+            if (paren || brace) pop();
+            auto init = expression(2);
+            if (paren || brace) need(paren ? ")" : "}");
+            need(";");
+            return decompose(names, pattern, spec, init, global);
+        }
+        pos = save;
+    }
     Args declarations;
     do {
         auto d = declarator(base);

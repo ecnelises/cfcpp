@@ -60,7 +60,7 @@ void Lower::init(int p, Ty type, Expr e) {
             if (type->array())
                 init(offset(p, i * type->elem->size()), type->elem, child);
             else {
-                auto field = type->record->fields.at(i);
+                auto field = e->var ? e->var : type->record->fields.at(i);
                 init(offset(p, field->offset), field->type, child);
             }
         }

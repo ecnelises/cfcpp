@@ -170,6 +170,7 @@ struct Variable {
     int offset = 0;
     Expr init = nullptr;
     Expr folded = nullptr;
+    Expr binding = nullptr;
     std::optional<ir::Data> image;
     bool constant = false, isStatic = false, external = false, mutableField = false;
     bool blockStatic = false;

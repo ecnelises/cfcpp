@@ -84,6 +84,8 @@ class Parser {
     void usingDecl();
     void staticAssert();
     Expr declaration(bool global, bool field = false);
+    Tokens bindingNames();
+    Expr decompose(const Tokens& names, Ty pattern, const Spec& spec, Expr init, bool global);
     Function* function(const Declarator& d, const Spec& spec, bool ctor = false, bool dtor = false);
     void functionBody(Function* f);
     Expr statement();

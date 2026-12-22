@@ -69,7 +69,7 @@ bool dataInit(Context& ctx, ir::Data& d, size_t pos, Ty type, Expr init) {
     }
     if (init->kind == N::Init && type->aggregate()) {
         for (size_t j = 0; j < init->children.size(); ++j) {
-            auto f = type->array() ? nullptr : type->record->fields.at(j);
+            auto f = type->array() ? nullptr : init->var ? init->var : type->record->fields.at(j);
             auto elem = f ? f->type : type->elem;
             if (!dataInit(ctx, d, pos + (f ? size_t(f->offset) : j * elem->size()), elem,
                           init->arg(j)))
@@ -97,7 +97,7 @@ ir::Data storage(const Variable& v) {
 void addGlobals(Context& ctx, ir::Module& module, bool complete) {
     module.data = ctx.strings;
     for (auto& v : ctx.variables) {
-        if (v.storage != Storage::Global || v.external) continue;
+        if (v.storage != Storage::Global || v.external || v.binding) continue;
         if (v.image) {
             auto& d = module.data.emplace_back(*v.image);
             if (!complete && !v.constant && !v.folded && !v.type->ref()) d.readonly = false;
@@ -226,7 +226,7 @@ ir::Module lower(Context& ctx) {
     addGlobals(ctx, module, true);
     Vars begin, end;
     for (auto& v : ctx.variables) {
-        if (v.storage != Storage::Global || v.external) continue;
+        if (v.storage != Storage::Global || v.external || v.binding) continue;
         if (needsDestruction(v.type)) {
             v.finalizer = ".Lcf.destroy." + to_string(end.size());
             end.push_back(&v);

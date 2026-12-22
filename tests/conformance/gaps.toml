@@ -17,14 +17,6 @@ detail = "unknown type 'Box'"
 reason = "Implicit constructor deduction guides are missing."
 
 [[gap]]
-id = "language/designators"
-years = [20, 23, 26]
-phase = "front"
-code = "E.parse"
-detail = "expected an expression before '.'"
-reason = "Designated aggregate initializers are not parsed."
-
-[[gap]]
 id = "language/fold"
 years = [20, 23, 26]
 phase = "front"
@@ -47,14 +39,6 @@ phase = "front"
 code = "E.static_assert"
 detail = ":9:1 E.static_assert"
 reason = "Constrained candidate selection is missing."
-
-[[gap]]
-id = "language/structured-binding"
-years = [20, 23, 26]
-phase = "front"
-code = "E.parse"
-detail = "expected a declarator before '['"
-reason = "Bindings to decomposed aggregate members are missing."
 
 [[gap]]
 id = "language/virtual"

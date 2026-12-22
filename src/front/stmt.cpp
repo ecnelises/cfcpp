@@ -202,7 +202,16 @@ Expr Parser::forLoop(Loc loc) {
         if (range) {
             Spec spec;
             auto base = specifiers(spec);
-            auto d = declarator(base);
+            auto beginDecl = pos;
+            Declarator d;
+            Tokens names;
+            d.type = pointerOps(base);
+            if (is("["))
+                names = bindingNames();
+            else {
+                pos = beginDecl;
+                d = declarator(base);
+            }
             need(":");
             auto source = expression();
             auto type = source->type;
@@ -224,9 +233,13 @@ Expr Parser::forLoop(Loc loc) {
             cond = boolean(binary("!=", iterator, ctx.use(stop->var, loc), loc));
             step = unary("++", iterator, loc);
             auto element = unary("*", iterator, loc);
-            Ty deduced = deduce(d.type, element, loc);
-            binding = declareTemp(d.name, deduced, initialize(deduced, element));
-            declare(binding->var);
+            if (!names.empty())
+                binding = decompose(names, d.type, spec, element, false);
+            else {
+                Ty deduced = deduce(d.type, element, loc);
+                binding = declareTemp(d.name, deduced, initialize(deduced, element));
+                declare(binding->var);
+            }
         } else {
             pos = save;
             init = declaration(false);

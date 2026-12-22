@@ -41,6 +41,7 @@ int Lower::allocate(Ty type) {
     return b.alloc(type->size(), type->align());
 }
 int Lower::variable(Variable* v) {
+    if (v->binding) return place(v->binding);
     if (auto it = locals.find(v); it != locals.end()) return it->second;
     if (v->storage == Storage::Global) {
         int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v->symbol);
