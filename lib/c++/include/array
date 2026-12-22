@@ -1,0 +1,58 @@
+#pragma once
+#include <cstddef>
+namespace std {
+template <class T, size_t N> struct array {
+    using value_type = T;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T&;
+    using const_reference = const T&;
+    using pointer = T*;
+    using const_pointer = const T*;
+    using iterator = T*;
+    using const_iterator = const T*;
+    T __elems[N == 0 ? 1 : N];
+
+    constexpr T* begin() noexcept { return __elems; }
+    constexpr const T* begin() const noexcept { return __elems; }
+    constexpr T* end() noexcept { return __elems + N; }
+    constexpr const T* end() const noexcept { return __elems + N; }
+    constexpr const T* cbegin() const noexcept { return __elems; }
+    constexpr const T* cend() const noexcept { return __elems + N; }
+    constexpr size_t size() const noexcept { return N; }
+    constexpr size_t max_size() const noexcept { return N; }
+    constexpr bool empty() const noexcept { return N == 0; }
+    constexpr T* data() noexcept { return __elems; }
+    constexpr const T* data() const noexcept { return __elems; }
+    constexpr T& operator[](size_t i) { return __elems[i]; }
+    constexpr const T& operator[](size_t i) const { return __elems[i]; }
+    constexpr T& front() { return __elems[0]; }
+    constexpr const T& front() const { return __elems[0]; }
+    constexpr T& back() { return __elems[N - 1]; }
+    constexpr const T& back() const { return __elems[N - 1]; }
+    constexpr T& at(size_t i) {
+        if (i >= N) __builtin_trap();
+        return __elems[i];
+    }
+    constexpr const T& at(size_t i) const {
+        if (i >= N) __builtin_trap();
+        return __elems[i];
+    }
+    constexpr void fill(const T& value) {
+        for (size_t i = 0; i < N; ++i)
+            __elems[i] = value;
+    }
+    constexpr void swap(array& other) {
+        for (size_t i = 0; i < N; ++i) {
+            T tmp = __elems[i];
+            __elems[i] = other[i];
+            other[i] = tmp;
+        }
+    }
+    constexpr bool operator==(const array& other) const {
+        for (size_t i = 0; i < N; ++i)
+            if (__elems[i] != other[i]) return false;
+        return true;
+    }
+};
+} // namespace std

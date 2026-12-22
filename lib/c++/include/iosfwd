@@ -1,0 +1,8 @@
+#pragma once
+#include <cstddef>
+namespace std {
+using streamsize = ptrdiff_t;
+using streamoff = long long;
+class ostream;
+class istream;
+} // namespace std

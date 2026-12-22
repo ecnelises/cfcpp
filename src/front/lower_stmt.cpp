@@ -8,7 +8,44 @@ void Lower::init(int p, Ty type, Expr e) {
         b.emit(ir::Store, ir::Void, {p, place(e)});
         return;
     }
-    if (e->kind == N::Construct) {
+    if (e->kind == N::Init && e->text == "initializer_list") {
+        auto typeOf = type->record->fields[0]->type->elem;
+        int n = int(e->children.size());
+        auto data = n ? b.alloc(n * typeOf->size(), typeOf->align()) : b.literal(0, ir::Ptr);
+        for (int i = 0; i < n; ++i)
+            init(offset(data, i * typeOf->size()), typeOf, e->arg(i));
+        if (n) {
+            temps.push_back({data, ctx.types.array(typeOf, n, e->loc), e});
+            if (checked) b.emit(ir::Freeze, ir::Void, {data});
+        }
+        b.emit(ir::Store, ir::Void, {p, data});
+        b.emit(ir::Store, ir::Void, {offset(p, 8), b.literal(n, ir::U64)});
+        return;
+    }
+    if (type->object() && e->kind != N::Construct && e->kind != N::Init &&
+        (e->lvalue || e->xvalue)) {
+        Function* copy = nullptr;
+        for (auto fn : type->record->methods) {
+            if (!fn->ctor || fn->params.size() != 1) continue;
+            auto param = fn->params.front()->type;
+            if (!param->ref() || param->elem->plain != type->plain) continue;
+            if (param->k == K::RRef) {
+                if (e->xvalue) {
+                    copy = fn;
+                    break;
+                }
+            } else
+                copy = fn;
+        }
+        if (copy) {
+            if (copy->isDeleted) fail(e->loc, "copy uses a deleted constructor", "E.copy.deleted");
+            external(copy->symbol, ir::Void, {p, place(e)});
+            return;
+        }
+    }
+    if (e->kind == N::Conditional && type->object() && !e->lvalue && !e->xvalue) {
+        select(e, false, p);
+    } else if (e->kind == N::Construct) {
         if (e->fn)
             call(e, p);
         else
@@ -37,16 +74,18 @@ void Lower::init(int p, Ty type, Expr e) {
 }
 void Lower::declare(Variable* v) {
     b.loc = v->loc;
+    auto start = temps.size();
     if (v->type->ref()) {
-        int addr = place(v->init);
-        locals[v] = addr;
-        if (v->init->kind == N::Construct || v->init->kind == N::Init)
-            live.push_back({addr, v->type->elem});
+        locals[v] = place(v->init);
+        extend(v->init, start);
         return;
     }
     int p = allocate(v->type);
     locals[v] = p;
-    if (v->init) init(p, v->type, v->init);
+    if (v->init) {
+        init(p, v->type, v->init);
+        if (v->init->kind == N::Init) extend(v->init, start);
+    }
     if (checked && v->type->isConst && !v->type->object()) b.emit(ir::Freeze, ir::Void, {p});
     live.push_back({p, v->type});
 }
@@ -67,13 +106,61 @@ void Lower::destroy(int p, Ty type) {
             destroy(offset(p, int64_t(i) * type->elem->size()), type->elem);
     }
 }
+// A reference can extend a temporary through a subobject, a cast, a
+// conditional glvalue or the right operand of the built-in comma operator.
+// In particular, do not follow a reference returned from a function.
+void Lower::extend(Expr e, size_t start) {
+    if (!e) return;
+    if ((e->kind == N::Field && !e->var->type->ref()) || e->kind == N::Cast)
+        return extend(e->arg(), start);
+    if (e->kind == N::Conditional && (e->xvalue || e->lvalue)) {
+        extend(e->arg(1), start);
+        extend(e->arg(2), start);
+        return;
+    }
+    if (e->kind == N::Binary && e->text == ",") return extend(e->arg(1), start);
+    if (e->kind == N::Construct && !e->fn && e->text == "temporary") extend(e->arg(), start);
+    if (e->kind == N::Init && e->type->object() && e->text != "initializer_list") {
+        for (size_t i = 0; i < e->children.size(); ++i)
+            if (e->type->record->fields[i]->type->ref()) extend(e->arg(i), start);
+    }
+    for (auto it = temps.begin() + start; it != temps.end();) {
+        if (it->origin == e) {
+            live.push_back(*it);
+            it = temps.erase(it);
+        } else
+            ++it;
+    }
+}
+void Lower::endLifetime(Lifetime life) {
+    int p = life.address, done = 0;
+    if (life.conditional) {
+        int body = b.label();
+        done = b.label();
+        p = b.emit(ir::Load, ir::Ptr, {p});
+        b.branch(cast(p, ir::Ptr, ir::Bool), body, done);
+        b.mark(body);
+    }
+    destroy(p, life.type);
+    if (checked) b.emit(ir::End, ir::Void, {p});
+    if (done) b.mark(done);
+}
 void Lower::cleanup(size_t keep) {
     if (b.ended()) return;
-    for (size_t i = live.size(); i > keep; --i) {
-        auto [p, t] = live[i - 1];
-        destroy(p, t);
-        if (checked) b.emit(ir::End, ir::Void, {p});
-    }
+    for (size_t i = live.size(); i > keep; --i)
+        endLifetime(live[i - 1]);
+}
+void Lower::finishTemps(size_t keep) {
+    if (!b.ended())
+        for (size_t i = temps.size(); i > keep; --i)
+            endLifetime(temps[i - 1]);
+    temps.resize(keep);
+}
+int Lower::fullExpression(Expr expr) {
+    auto start = temps.size();
+    int id = value(expr);
+    finishTemps(start);
+    return id;
 }
 void Lower::loop(Expr e) {
     bool isFor = e->kind == N::For, post = e->kind == N::Do;
@@ -86,14 +173,14 @@ void Lower::loop(Expr e) {
     b.jump(post ? body : test);
     b.mark(test);
     if (cond)
-        b.branch(value(cond), body, end);
+        b.branch(fullExpression(cond), body, end);
     else
         b.jump(body);
     b.mark(body);
     statement(e->arg(isFor ? 3 : 1));
     b.jump(step);
     b.mark(step);
-    if (isFor && e->arg(2)) value(e->arg(2));
+    if (isFor && e->arg(2)) fullExpression(e->arg(2));
     b.jump(test);
     b.mark(end);
     exits.pop_back();
@@ -103,7 +190,7 @@ void Lower::loop(Expr e) {
 }
 void Lower::switchStatement(Expr e) {
     int end = b.label(), fallback = end;
-    int v = value(e->arg());
+    int v = fullExpression(e->arg());
     auto t = e->arg()->type->irType();
     std::unordered_set<uint64_t> seen;
     std::function<void(Expr)> gather = [&](Expr node) {
@@ -153,6 +240,7 @@ void Lower::statement(Expr e) {
             init(offset(object, e->var->offset), e->var->type, e->arg());
         else
             declare(e->var);
+        finishTemps();
         break;
     case N::Return: {
         int v = 0;
@@ -164,6 +252,7 @@ void Lower::statement(Expr e) {
             else
                 v = value(e->arg());
         }
+        finishTemps();
         cleanup(0);
         b.loc = e->loc;
         b.emit(ir::Ret, ir::Void, v ? vector<int>{v} : vector<int>{});
@@ -171,7 +260,7 @@ void Lower::statement(Expr e) {
     }
     case N::If: {
         int yes = b.label(), no = b.label(), end = b.label();
-        b.branch(value(e->arg()), yes, no);
+        b.branch(fullExpression(e->arg()), yes, no);
         b.mark(yes);
         statement(e->arg(1));
         b.jump(end);
@@ -215,10 +304,9 @@ void Lower::statement(Expr e) {
     default:
         if (e->lvalue && !e->type->isVolatile)
             place(e);
-        else if (e->type->object())
-            destroy(value(e), e->type);
         else
             value(e);
+        finishTemps();
     }
 }
 void Lower::function(Function& f) {
@@ -246,7 +334,7 @@ void Lower::function(Function& f) {
     for (auto v : f.params) {
         auto t = v->type;
         int param = argument(t->irType());
-        if (t->ref())
+        if (t->ref() || t->object())
             locals[v] = param;
         else {
             auto dst = locals[v] = allocate(t);

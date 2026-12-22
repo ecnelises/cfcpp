@@ -212,6 +212,12 @@ Expr Parser::primary() {
         need(")");
         return e;
     }
+    if (take("__builtin_cfcpp_precondition")) {
+        need("(");
+        auto cond = boolean(expression());
+        need(")");
+        return ctx.make(N::Trap, t.loc, ty[K::Void], {cond}, "precondition");
+    }
     if (take("__builtin_is_constant_evaluated")) {
         need("(");
         need(")");

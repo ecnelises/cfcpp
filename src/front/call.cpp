@@ -16,14 +16,16 @@ Expr Parser::named(string name, Loc loc) {
         q.bytes = unqualified(fn->name);
         return ctx.stringNode({Kind::String, "", loc}, q);
     }
-    auto set = candidates(name);
+    Overloads set;
     bool generic = false;
-    for (auto& path : paths(name))
-        if (ctx.generic.contains(path)) {
-            generic = true;
+    for (auto& path : paths(name)) {
+        generic = ctx.generic.contains(path);
+        if (ctx.overloads.contains(path)) set = ctx.overloads.at(path);
+        if (generic || !set.empty()) {
             name = path;
             break;
         }
+    }
     if (generic || !set.empty()) {
         auto e = ctx.make(N::Function, loc, nullptr, {}, name);
         if (generic && is("<")) explicitTemplateArgs[e] = templateArgs();

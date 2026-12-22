@@ -17,6 +17,14 @@ def suite(tool):
                 "examples/sum.cpp": (45, ""), "examples/geometry.cpp": (42, "hello cfcpp\n"),
                 "tests/programs/functions.cpp": (17, ""), "tests/programs/lifetime.cpp": (4, ""),
                 "tests/programs/value.cpp": (37, ""),
+                "tests/programs/temporaries.cpp": (0, ""),
+                "tests/programs/vec.cpp": (42, ""),
+                "tests/programs/sort.cpp": (26, ""),
+                "tests/programs/numeric.cpp": (29, ""),
+                "tests/programs/hello.cpp": (0, "hello cfcpp, answer = 42 ff\n"),
+                "tests/programs/view.cpp": (0, "world 3\n"),
+                "tests/programs/strings.cpp": (0, "cfcpp! value = -42\n"),
+                "tests/programs/stdio.cpp": (0, "'+0000042/0xff' -12 99 -1024 0.125 1e-08 %\n"),
             }
             with tempfile.TemporaryDirectory() as tmp:
                 for file, (rc, stdout) in samples.items():
@@ -91,6 +99,19 @@ def suite(tool):
                     diag = json.loads(tool("check", "-", input=src, ok=False))
                     self.assertEqual(diag["severity"], "error")
                     self.assertEqual(diag["location"]["line"], 1)
+
+        def test_library_diagnostics(self):
+            for header, src, reason in [
+                ("vector", "std::vector<int> v{1, 2}; return v[2];", "precondition"),
+                ("vector", "std::vector<int> v{1}; auto p=v.data(); v.reserve(9); return *p;", "lifetime"),
+                ("string", 'auto p=std::string("hi").data(); return *p;', "lifetime"),
+                ("string", 'auto p=std::string("hi").data(); p[0]=1;', "lifetime"),
+                ("cstdio", 'char b[2]; return std::snprintf(b,4,"hello");', "bounds"),
+            ]:
+                with self.subTest(code=src):
+                    text = f"#include <{header}>\nint main(){{{src}}}"
+                    diag = json.loads(tool("", "--run", "--json", "-", input=text, ok=False))
+                    self.assertEqual(diag["code"], "E.vm.ub." + reason)
 
         def test_ub(self):
             bad = [

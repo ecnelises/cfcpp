@@ -1,0 +1,19 @@
+#pragma once
+#include <cstddef>
+namespace std {
+template <class T> class initializer_list {
+    const T* __first;
+    size_t __count;
+
+  public:
+    using value_type = T;
+    using reference = const T&;
+    using const_reference = const T&;
+    using size_type = size_t;
+    using iterator = const T*;
+    using const_iterator = const T*;
+    constexpr size_t size() const noexcept { return __count; }
+    constexpr const T* begin() const noexcept { return __first; }
+    constexpr const T* end() const noexcept { return __first + __count; }
+};
+} // namespace std

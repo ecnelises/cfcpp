@@ -60,10 +60,20 @@ int Parser::rank(Expr e, Ty to) const {
         if (ty.promote(from) == to->plain || (from->k == K::Float && to->k == K::Double)) return 1;
         return 2;
     }
-    if (to->object()) return 4;
+    if (to->object()) {
+        for (auto f : to->record->methods) {
+            if (!f->ctor || f->params.empty() || (f->params.size() > 1 && !f->params[1]->init))
+                continue;
+            auto arg = f->params[0]->type;
+            auto dest = arg->ref() ? arg->elem : arg;
+            if (dest->object()) continue;
+            if (rank(e, arg) < 99) return 4;
+        }
+    }
     return 99;
 }
 Expr Parser::convert(Expr e, Ty to, bool explicitCast) {
+    Depth guard(*this);
     if (!e || !to) error("missing operand or type");
     if (e->kind == N::Init && !e->type) return initialize(to, e, true);
     if (!e->type) diagnostic(e->loc, "cannot convert an unresolved expression");
@@ -143,20 +153,28 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
 }
 Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
     if (!a->type || !b->type) diagnostic(loc, "unresolved operand to '" + op + "'");
-    if (a->type->object() || b->type->object()) {
+    if (a->type->object() || b->type->object() || a->type->k == K::Enum || b->type->k == K::Enum) {
         string name = "operator" + op;
         if (a->type->object()) {
             auto methods = candidates(a->type->plain->name + "::" + name);
+            std::erase_if(methods, [&](Function* f) {
+                return f->params.size() != 1 || rank(b, f->params[0]->type) >= 99 ||
+                       (a->type->isConst && !f->isConst);
+            });
             if (!methods.empty()) return invoke(resolve(methods, {b}, a, loc, name), {b}, a, loc);
         }
         auto set = candidates(name);
         if (set.empty()) {
             for (auto t : {a->type, b->type})
-                if (t->object() && !scopeOf(t->plain->name).empty()) {
+                if ((t->object() || t->k == K::Enum) && !scopeOf(t->plain->name).empty()) {
                     set = candidates(scopeOf(t->plain->name) + "::" + name);
                     if (!set.empty()) break;
                 }
         }
+        std::erase_if(set, [&](Function* f) {
+            return f->method() || f->params.size() != 2 || rank(a, f->params[0]->type) >= 99 ||
+                   rank(b, f->params[1]->type) >= 99;
+        });
         if (!set.empty())
             return invoke(resolve(set, {a, b}, nullptr, loc, name), {a, b}, nullptr, loc);
     }

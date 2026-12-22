@@ -1,0 +1,6 @@
+#pragma once
+namespace std {
+inline ostream& operator<<(ostream& out, const string& s) {
+    return out.write(s.data(), s.size());
+}
+} // namespace std

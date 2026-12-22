@@ -156,6 +156,7 @@ int Lower::place(Expr e) {
     case N::Init: {
         auto dest = allocate(e->type);
         init(dest, e->type, e);
+        temps.push_back({dest, e->type, e});
         return dest;
     }
     case N::Binary:
@@ -171,30 +172,56 @@ int Lower::place(Expr e) {
         int p = allocate(e->type);
         auto v = value(e);
         store(p, v, e->type);
+        temps.push_back({p, e->type, e});
         return p;
     }
     fail(e->loc, "expression has no storage", "E.lower");
 }
-int Lower::select(Expr e, bool address) {
+int Lower::select(Expr e, bool address, int destination) {
     bool logical = e->kind == N::Binary;
-    ir::Type t = address ? ir::Ptr : e->type->irType();
+    bool materialize = !address && e->type->object() && !destination;
+    if (materialize) destination = allocate(e->type);
+    ir::Type t = destination ? ir::Void : address ? ir::Ptr : e->type->irType();
     int result = t == ir::Void ? 0 : b.alloc(ir::size(t), ir::size(t));
     int yes = b.label(), no = b.label(), join = b.label();
     int c = value(e->arg());
+    auto split = out.code.size();
     b.branch(c, yes, no);
     for (bool truth : {true, false}) {
+        auto start = temps.size();
         b.mark(truth ? yes : no);
-        int v;
+        int v = 0;
         if (logical && ((e->text == "&&") != truth))
             v = b.literal(truth, ir::Bool);
         else {
             auto arm = e->arg(logical || truth ? 1 : 2);
-            v = address ? place(arm) : value(arm);
+            if (destination)
+                init(destination, e->type, arm);
+            else
+                v = address ? place(arm) : value(arm);
         }
         if (result && !b.ended()) b.emit(ir::Store, ir::Void, {result, v});
+        // Temporaries in a selected arm must survive until the enclosing
+        // full-expression ends. Null slots on the untaken path suppress
+        // cleanup. Move slot initialization into the dominating block.
+        if (b.ended()) temps.resize(start);
+        for (size_t i = start; i < temps.size(); ++i) {
+            auto& life = temps[i];
+            auto pos = out.code.size();
+            int slot = b.alloc(8, 8);
+            b.emit(ir::Store, ir::Void, {slot, b.literal(0, ir::Ptr)});
+            std::rotate(out.code.begin() + split, out.code.begin() + pos, out.code.end());
+            split += out.code.size() - pos;
+            int addr = life.conditional ? b.emit(ir::Load, ir::Ptr, {life.address}) : life.address;
+            b.emit(ir::Store, ir::Void, {slot, addr});
+            life.address = slot;
+            life.conditional = true;
+        }
         b.jump(join);
     }
     b.mark(join);
+    if (materialize) temps.push_back({destination, e->type, e});
+    if (destination) return destination;
     return result ? b.emit(ir::Load, t, {result}) : 0;
 }
 int Lower::binary(Expr e) {
@@ -232,6 +259,7 @@ int Lower::call(Expr e, int destination) {
     Ty signature = indirect ? e->arg()->type->elem : e->fn->type(ctx.types);
     Ty ret = signature->elem;
     bool constructor = e->kind == N::Construct;
+    bool materialize = ret->object() && !destination;
     vector<int> args;
     size_t first = 0;
     if (indirect) {
@@ -252,12 +280,19 @@ int Lower::call(Expr e, int destination) {
     for (size_t i = first; i < e->children.size(); ++i) {
         auto arg = e->arg(i);
         auto formal = i - first < signature->params.size() ? signature->params[i - first] : nullptr;
-        args.push_back(formal && formal->ref() ? place(arg) : value(arg));
+        if (formal && formal->object()) {
+            int copy = allocate(formal);
+            init(copy, formal, arg);
+            args.push_back(copy);
+            temps.push_back({copy, formal});
+        } else
+            args.push_back(formal && formal->ref() ? place(arg) : value(arg));
     }
     b.loc = e->loc;
     auto id = b.emit(indirect ? ir::Indirect : ir::Call, ret->object() ? ir::Void : ret->irType(),
                      std::move(args), 0, signature->variadic ? int(fixed + 1) : 0,
                      indirect ? "" : e->fn->symbol);
+    if (materialize) temps.push_back({destination, ret, e});
     return ret->object() || constructor ? destination : id;
 }
 int Lower::value(Expr e) {
@@ -347,6 +382,20 @@ int Lower::value(Expr e) {
                         ir::Void, {p});
     }
     case N::Trap:
+        if (e->text == "precondition") {
+            int valid = value(e->arg());
+            b.loc = e->loc;
+            if (checked)
+                b.emit(ir::Guard, ir::Void, {valid}, 3);
+            else {
+                int ok = b.label(), bad = b.label();
+                b.branch(valid, ok, bad);
+                b.mark(bad);
+                b.emit(ir::Trap);
+                b.mark(ok);
+            }
+            return 0;
+        }
         b.emit(ir::Trap);
         return 0;
     default:

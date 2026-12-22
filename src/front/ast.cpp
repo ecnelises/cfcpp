@@ -20,12 +20,25 @@ string_view nodeName(N n) {
     static_assert(std::size(table) == int(N::Trap) + 1);
     return table[int(n)];
 }
+static size_t lastScope(string_view name) {
+    size_t p = string_view::npos;
+    int depth = 0;
+    for (size_t i = 0; i + 1 < name.size(); ++i) {
+        if (name[i] == '<')
+            ++depth;
+        else if (name[i] == '>' && depth)
+            --depth;
+        else if (depth == 0 && name[i] == ':' && name[i + 1] == ':')
+            p = i++;
+    }
+    return p;
+}
 string unqualified(string_view name) {
-    auto p = name.rfind("::");
+    auto p = lastScope(name);
     return string(p == string_view::npos ? name : name.substr(p + 2));
 }
 string scopeOf(string_view name) {
-    auto p = name.rfind("::");
+    auto p = lastScope(name);
     return p == string_view::npos ? "" : string(name.substr(0, p));
 }
 Ty Function::type(TypeSystem& ts) const {

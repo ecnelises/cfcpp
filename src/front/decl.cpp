@@ -151,7 +151,7 @@ Expr Parser::declaration(bool global, bool field) {
         auto v = ctx.variable(name, d.type, d.loc, storage);
         v->constant = spec.constant;
         v->mutableField = spec.mutableField;
-        v->isStatic = spec.isStatic ||
+        v->isStatic = spec.isStatic || (spec.constant && global && !spec.inlineDecl) ||
                       (!field && global && d.type->isConst && !spec.external && !spec.inlineDecl);
         if (storage == Storage::Global) {
             v->symbol = global ? (cLink ? unqualified(name) : name)
@@ -177,7 +177,7 @@ Expr Parser::declaration(bool global, bool field) {
                 if (args.size() != 1) diagnostic(where, "auto requires exactly one initializer");
                 init = args.front();
             } else
-                init = ctx.make(N::Init, where, nullptr, std::move(args));
+                init = ctx.make(N::Init, where, nullptr, std::move(args), "direct");
         } else if (is("{"))
             init = braced();
         else if (equal)

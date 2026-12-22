@@ -13,6 +13,7 @@ class VM {
     struct Value {
         uint64_t bits = 0;
         Provenance origin;
+        Type type = Void;
         Value() = default;
         Value(uint64_t n) : bits(n) {}
         Value(uint64_t n, Provenance p) : bits(n), origin(p) {}
@@ -44,13 +45,17 @@ class VM {
     string readBytes(Value p, size_t n);
     void put(Value p, string_view bytes, Provenance origin);
     Value invoke(const string& name, const vector<Value>& args, int depth);
+    void copy(Value dest, Value source, size_t n);
+    string cstring(Value p, size_t max = SIZE_MAX);
+    Value print(const string& name, const vector<Value>& args);
     Value builtin(const string& name, const vector<Value>& args);
 
   public:
     explicit VM(const Module& m, bool constexprMode = false);
     uint64_t steps = 0, limit = 1000000, memoryLimit = 64ull << 20;
     int depthLimit = 512;
-    string output;
+    string output, input, errors;
+    size_t inputPosition = 0;
     uint64_t run(const string& name, const vector<uint64_t>& args = {});
     uint64_t address(const string& sym) const;
     string read(uint64_t p, size_t n);

@@ -126,7 +126,7 @@ std::optional<Constant> tryConstant(Context& ctx, Expr e, bool required) {
         evaluator.out.name = ".Lcf.evaluate";
         evaluator.out.constant = true;
         evaluator.out.result = e->type->irType();
-        auto id = evaluator.value(e);
+        auto id = evaluator.fullExpression(e);
         evaluator.b.emit(ir::Ret, ir::Void, id ? vector<int>{id} : vector<int>{});
         m.verify();
         ir::VM vm(m, true);

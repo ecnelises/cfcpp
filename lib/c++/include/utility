@@ -1,0 +1,67 @@
+#pragma once
+#include <cstddef>
+namespace std {
+template <class T> constexpr void swap(T& a, T& b) {
+    T tmp = static_cast<T&&>(a);
+    a = static_cast<T&&>(b);
+    b = static_cast<T&&>(tmp);
+}
+template <class T> constexpr T&& move(T& x) noexcept {
+    return static_cast<T&&>(x);
+}
+template <class T> constexpr T&& forward(T& x) noexcept {
+    return static_cast<T&&>(x);
+}
+template <class T> constexpr const T& as_const(T& x) noexcept {
+    return x;
+}
+template <class T, class U> constexpr T exchange(T& a, U b) {
+    T old = static_cast<T&&>(a);
+    a = static_cast<U&&>(b);
+    return old;
+}
+template <class A, class B> struct pair {
+    using first_type = A;
+    using second_type = B;
+    A first;
+    B second;
+    constexpr void swap(pair& rhs) {
+        std::swap(first, rhs.first);
+        std::swap(second, rhs.second);
+    }
+    constexpr bool operator==(const pair& rhs) const {
+        return first == rhs.first && second == rhs.second;
+    }
+    constexpr bool operator<(const pair& rhs) const {
+        return first < rhs.first || (!(rhs.first < first) && second < rhs.second);
+    }
+};
+template <class A, class B> constexpr pair<A, B> make_pair(A a, B b) {
+    return pair<A, B>{a, b};
+}
+template <class A, class B> constexpr bool cmp_equal(A a, B b) {
+    if ((a < 0) != (b < 0)) return false;
+    return static_cast<unsigned long long>(a) == static_cast<unsigned long long>(b);
+}
+template <class A, class B> constexpr bool cmp_less(A a, B b) {
+    if ((a < 0) != (b < 0)) return a < 0;
+    return static_cast<unsigned long long>(a) < static_cast<unsigned long long>(b);
+}
+template <class A, class B> constexpr bool cmp_not_equal(A a, B b) {
+    return !cmp_equal(a, b);
+}
+template <class A, class B> constexpr bool cmp_greater(A a, B b) {
+    return cmp_less(b, a);
+}
+template <class A, class B> constexpr bool cmp_less_equal(A a, B b) {
+    return !cmp_less(b, a);
+}
+template <class A, class B> constexpr bool cmp_greater_equal(A a, B b) {
+    return !cmp_less(a, b);
+}
+#if __cplusplus >= 202302L
+[[noreturn]] inline void unreachable() noexcept {
+    __builtin_unreachable();
+}
+#endif
+} // namespace std

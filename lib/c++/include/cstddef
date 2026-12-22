@@ -1,0 +1,31 @@
+#pragma once
+#define NULL nullptr
+namespace std {
+#if __SIZEOF_LONG__ == 8
+using size_t = unsigned long;
+using ptrdiff_t = long;
+#else
+using size_t = unsigned long long;
+using ptrdiff_t = long long;
+#endif
+using nullptr_t = decltype(nullptr);
+struct max_align_t {
+    alignas(16) unsigned char data[16];
+};
+enum class byte : unsigned char {};
+template <class Integer> constexpr Integer to_integer(byte b) noexcept {
+    return static_cast<Integer>(b);
+}
+constexpr byte operator|(byte a, byte b) noexcept {
+    return static_cast<byte>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
+}
+constexpr byte operator&(byte a, byte b) noexcept {
+    return static_cast<byte>(static_cast<unsigned>(a) & static_cast<unsigned>(b));
+}
+constexpr byte operator^(byte a, byte b) noexcept {
+    return static_cast<byte>(static_cast<unsigned>(a) ^ static_cast<unsigned>(b));
+}
+constexpr byte operator~(byte a) noexcept {
+    return static_cast<byte>(~static_cast<unsigned>(a));
+}
+} // namespace std

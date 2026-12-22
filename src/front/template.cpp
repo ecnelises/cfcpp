@@ -199,6 +199,7 @@ Ty Parser::templateType(string name, Loc loc) {
                     if (ctx.typeInstances.contains(key)) return ctx.typeInstances.at(key);
                     if (ctx.names.contains(key)) return ctx.names.at(key);
                     p.ns = def->scope;
+                    p.scopes = {p.scopes.back()};
                     auto label = unqualified(def->name) + key.substr(def->name.size());
                     for (auto& token : p.tokens)
                         if (token.is(unqualified(def->name))) {
@@ -231,6 +232,7 @@ Overloads Parser::specialize(const string& name, const vector<Tokens>& explicitA
             key += "@" + to_string(def->loc.line) + "." + to_string(def->loc.column);
             if (!ctx.instantiated.contains(key)) {
                 p.ns = def->scope;
+                p.scopes = {p.scopes.back()};
                 p.specialization = key;
                 p.translationUnit();
             }

@@ -1,0 +1,6 @@
+#undef assert
+#ifdef NDEBUG
+#define assert(...) static_cast<void>(0)
+#else
+#define assert(...) (static_cast<bool>((__VA_ARGS__)) ? static_cast<void>(0) : __builtin_trap())
+#endif

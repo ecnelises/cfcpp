@@ -16,8 +16,14 @@ struct Lower {
     struct Lifetime {
         int address;
         Ty type;
+        Expr origin = nullptr;
+        bool conditional = false;
     };
-    vector<Lifetime> live;
+    vector<Lifetime> live, temps;
+    void endLifetime(Lifetime lifetime);
+    void finishTemps(size_t keep = 0);
+    void extend(Expr expr, size_t start);
+    int fullExpression(Expr expr);
     struct Destination {
         int label;
         size_t keep;
@@ -39,7 +45,7 @@ struct Lower {
     void store(int p, int v, Ty t);
     int offset(int p, int64_t n);
     int binary(Expr e);
-    int select(Expr e, bool address);
+    int select(Expr e, bool address, int destination = 0);
     int call(Expr e, int destination = 0);
     int external(const string& symbol, ir::Type t, vector<int> args);
     void init(int p, Ty type, Expr e);

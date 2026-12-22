@@ -1,0 +1,36 @@
+#pragma once
+#include <utility>
+namespace std {
+#define __CF_FUNCTION_OBJECT(NAME, OP, RESULT)                                                     \
+    template <class T> struct NAME {                                                               \
+        constexpr RESULT operator()(const T& a, const T& b) const {                                \
+            return a OP b;                                                                         \
+        }                                                                                          \
+    };
+__CF_FUNCTION_OBJECT(less, <, bool)
+__CF_FUNCTION_OBJECT(greater, >, bool)
+__CF_FUNCTION_OBJECT(less_equal, <=, bool)
+__CF_FUNCTION_OBJECT(greater_equal, >=, bool)
+__CF_FUNCTION_OBJECT(equal_to, ==, bool)
+__CF_FUNCTION_OBJECT(not_equal_to, !=, bool)
+__CF_FUNCTION_OBJECT(logical_and, &&, bool)
+__CF_FUNCTION_OBJECT(logical_or, ||, bool)
+__CF_FUNCTION_OBJECT(plus, +, T)
+__CF_FUNCTION_OBJECT(minus, -, T)
+__CF_FUNCTION_OBJECT(multiplies, *, T)
+__CF_FUNCTION_OBJECT(divides, /, T)
+__CF_FUNCTION_OBJECT(modulus, %, T)
+__CF_FUNCTION_OBJECT(bit_and, &, T)
+__CF_FUNCTION_OBJECT(bit_or, |, T)
+__CF_FUNCTION_OBJECT(bit_xor, ^, T)
+#undef __CF_FUNCTION_OBJECT
+template <class T> struct negate {
+    constexpr T operator()(const T& v) const { return -v; }
+};
+template <class T> struct logical_not {
+    constexpr bool operator()(const T& v) const { return !v; }
+};
+template <class T> struct bit_not {
+    constexpr T operator()(const T& v) const { return ~v; }
+};
+} // namespace std

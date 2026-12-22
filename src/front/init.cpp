@@ -1,6 +1,7 @@
 #include "front/parser.hpp"
 #include <algorithm>
 #include <climits>
+#include <functional>
 
 namespace cf::front {
 Expr Parser::initialize(Ty type, Expr value, bool listInit) {
@@ -16,22 +17,68 @@ Expr Parser::initialize(Ty type, Expr value, bool listInit) {
         if (type->object()) {
             auto& r = *type->record;
             if (!r.complete) diagnostic(loc, "initializer for incomplete class '" + r.name + "'");
-            if (!candidates(r.name + "::" + unqualified(r.name)).empty())
+            if (r.name.starts_with("std::initializer_list<") && r.fields.size() == 2 &&
+                r.fields[0]->type->ptr()) {
+                if (args.size() == 1 && args.front()->type &&
+                    args.front()->type->plain == type->plain)
+                    return args.front();
+                Args items;
+                for (auto child : args)
+                    items.push_back(initialize(r.fields[0]->type->elem, child, true));
+                return ctx.make(N::Init, loc, type, std::move(items), "initializer_list");
+            }
+            auto constructors = candidates(r.name + "::" + unqualified(r.name));
+            if (!constructors.empty()) {
+                if (listInit && !args.empty())
+                    for (auto ctor : constructors)
+                        if (ctor->params.size() == 1) {
+                            auto param = ctor->params[0]->type;
+                            if (param->object() &&
+                                param->name.starts_with("std::initializer_list<"))
+                                return invoke(ctor, {initialize(param, value, true)}, nullptr, loc);
+                        }
                 return construct(type, args, loc);
+            }
             if (args.size() == 1 && args[0]->type && args[0]->type->plain == type->plain)
                 return args[0];
             size_t max = r.isUnion ? std::min<size_t>(r.fields.size(), 1) : r.fields.size();
-            if (args.size() > max)
-                diagnostic(loc, "too many initializers for '" + type->name + "'");
+            // Appertainment of initializer clauses descends into aggregate
+            // subobjects when the braces of a nested list have been elided.
+            size_t consumed = 0;
+            std::function<Expr(Ty)> clause = [&](Ty target) -> Expr {
+                if (consumed == args.size()) return nullptr;
+                auto next = args[consumed];
+                bool nested = target->aggregate() && next->kind != N::Init &&
+                              !(target->array() && next->kind == N::String) &&
+                              !(next->type && target->plain == next->type->plain);
+                if (nested && target->object() &&
+                    (!candidates(target->record->name + "::" + unqualified(target->record->name))
+                          .empty() ||
+                     target->record->fields.empty()))
+                    nested = false;
+                if (!nested) {
+                    ++consumed;
+                    return next;
+                }
+                Args group;
+                size_t n = target->array() ? size_t(target->count) : target->record->fields.size();
+                for (size_t i = 0; i < n && consumed < args.size(); ++i)
+                    group.push_back(
+                        clause(target->array() ? target->elem : target->record->fields[i]->type));
+                return ctx.make(N::Init, next->loc, nullptr, std::move(group));
+            };
             Args members;
             for (size_t i = 0; i < max; ++i) {
                 auto f = r.fields[i];
-                Expr init = i < args.size() ? args[i] : f->init;
+                Expr init = clause(f->type);
+                if (!init) init = f->init;
                 if (!init && f->type->ref())
                     diagnostic(loc, "missing initializer for reference member '" + f->name + "'");
                 if (!init) init = ctx.make(N::Init, loc);
                 members.push_back(initialize(f->type, init, listInit));
             }
+            if (consumed < args.size())
+                diagnostic(loc, "too many initializers for '" + type->name + "'");
             return ctx.make(N::Init, loc, type, std::move(members));
         }
         if (type->array()) {

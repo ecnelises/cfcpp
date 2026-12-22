@@ -149,21 +149,56 @@ uint64_t VM::run(const string& name, const vector<uint64_t>& args) {
     return result.bits;
 }
 VM::Value VM::builtin(const string& name, const vector<Value>& args) {
-    if (!strict && args.size() == 1 && (name == "puts" || name == "putchar" || name == "strlen")) {
-        if (output.size() >= memoryLimit) error("output limit exceeded", "E.vm.limit");
-        if (name == "putchar") {
-            output += char(args[0].bits);
-            return uint8_t(args[0].bits);
+    if (!strict) {
+        if (name == "abort") error("abort called", "E.vm.abort");
+        if (name == "fflush" && args.size() == 1) return 0;
+        if (name == "getchar" && args.empty())
+            return inputPosition < input.size() ? int(uint8_t(input[inputPosition++])) : -1;
+        if (name == "printf" || name == "snprintf" || name == "sprintf") return print(name, args);
+        if (args.size() == 1 && (name == "putchar" || name == "puts" || name == "strlen")) {
+            if (name == "strlen") return cstring(args[0]).size();
+            if (name == "putchar")
+                output += char(args[0].bits);
+            else
+                output += cstring(args[0]) + "\n";
+            if (output.size() > memoryLimit) error("output limit exceeded", "E.vm.limit");
+            return name == "putchar" ? int(uint8_t(args[0].bits)) : 0;
         }
-        auto p = args[0];
-        while (char ch = readBytes(p, 1)[0]) {
-            if (++steps > limit) error("evaluation step limit exceeded", "E.vm.limit");
-            if (name == "puts") output += ch;
-            ++p.bits;
+        if (args.size() == 2 && name == "strcmp") return cstring(args[0]).compare(cstring(args[1]));
+        if (args.size() == 2 && name == "calloc") {
+            if (args[0].bits && args[1].bits > memoryLimit / args[0].bits) return 0;
+            return alloc(args[0].bits * args[1].bits, Heap, true);
         }
-        if (name == "strlen") return p.bits - args[0].bits;
-        output += '\n';
-        return 0;
+        if (args.size() == 2 && name == "realloc") {
+            auto p = args[0];
+            auto fresh = alloc(args[1].bits, Heap);
+            if (p.bits) {
+                if (p.origin.owner != p.bits || !memory.contains(p.bits) ||
+                    memory.at(p.bits).storage != Heap)
+                    ub("deallocation", "invalid realloc argument");
+                copy(fresh, p, std::min<size_t>(args[1].bits, memory.at(p.bits).bytes.size()));
+                release(p.bits);
+            }
+            return fresh;
+        }
+        if (args.size() == 3) {
+            auto a = args[0], b = args[1];
+            auto n = args[2].bits;
+            if (name == "memcpy" || name == "memmove") {
+                if (name == "memcpy" && a.origin.owner == b.origin.owner &&
+                    std::max(a.bits, b.bits) - std::min(a.bits, b.bits) < n)
+                    ub("overlap", "overlapping memcpy ranges");
+                copy(a, b, n);
+                return a;
+            }
+            if (name == "memset") {
+                resolve(a, n, true);
+                put(a, string(n, char(b.bits)), {});
+                return a;
+            }
+            if (name == "memcmp") return readBytes(a, n).compare(readBytes(b, n));
+            if (name == "strncmp") return cstring(a, n).compare(cstring(b, n));
+        }
     }
     if (args.size() == 1) {
         Value v = args[0];
@@ -279,21 +314,9 @@ VM::Value VM::invoke(const string& name, const vector<Value>& args, int depth) {
             put(a, pack(b.bits, n), b.origin);
             continue;
         }
-        case Copy: {
-            auto [source, off] = resolve(b, x.imm);
-            auto [dest, pos] = resolve(a, x.imm, true);
-            auto bytes = source->bytes.substr(off, x.imm);
-            auto init = source->initialized.substr(off, x.imm);
-            std::map<size_t, Provenance> origins;
-            for (auto it = source->pointers.lower_bound(off);
-                 it != source->pointers.end() && it->first + 8 <= off + x.imm; ++it)
-                origins[pos + it->first - off] = it->second;
-            dest->forget(pos, x.imm);
-            dest->bytes.replace(pos, x.imm, bytes);
-            dest->initialized.replace(pos, x.imm, init);
-            dest->pointers.insert(origins.begin(), origins.end());
+        case Copy:
+            copy(a, b, x.imm);
             continue;
-        }
         case Fill:
             resolve(a, x.imm, true);
             put(a, string(x.imm, char(b.bits)), {});
@@ -360,6 +383,7 @@ VM::Value VM::invoke(const string& name, const vector<Value>& args, int depth) {
         }
         if (x.dst) {
             v.bits = normalize(v.bits, x.type);
+            v.type = x.type;
             values[x.dst] = v;
         }
     }
