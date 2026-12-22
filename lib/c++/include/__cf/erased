@@ -1,0 +1,148 @@
+#pragma once
+#include <__cf/allocator>
+#include <typeinfo>
+
+namespace std {
+namespace __cf {
+// Both function wrappers and any need to relocate without throwing.
+// Only a nothrow-movable target can live in the internal buffer.
+union ErasedBuffer {
+  void *heap;
+  alignas(16) unsigned char bytes[16];
+};
+
+struct ErasedOps {
+  bool local;
+  void (*destroy)(ErasedBuffer &) noexcept;
+  void (*move)(ErasedBuffer &, ErasedBuffer &) noexcept;
+  void (*copy)(ErasedBuffer &, const ErasedBuffer &);
+  const type_info &(*type)() noexcept;
+};
+
+template <class T, bool Copy> struct ErasedModel {
+  static constexpr bool local = sizeof(T) <= sizeof(ErasedBuffer) &&
+                                alignof(T) <= alignof(ErasedBuffer) &&
+                                is_nothrow_move_constructible_v<T>;
+
+  static T *get(ErasedBuffer &b) noexcept {
+    if constexpr (local)
+      return static_cast<T *>(static_cast<void *>(b.bytes));
+    else
+      return static_cast<T *>(b.heap);
+  }
+  static const T *get(const ErasedBuffer &b) noexcept {
+    if constexpr (local)
+      return static_cast<const T *>(static_cast<const void *>(b.bytes));
+    else
+      return static_cast<const T *>(b.heap);
+  }
+  template <class... A> static T &create(ErasedBuffer &b, A &&...a) {
+    if constexpr (local)
+      return *std::construct_at(get(b), static_cast<A &&>(a)...);
+    else {
+      T *p = new T(static_cast<A &&>(a)...);
+      // Reuse of the union may follow the end of an inline object's
+      // lifetime. Explicit construction starts the pointer member.
+      std::construct_at(&b.heap, static_cast<void *>(p));
+      return *p;
+    }
+  }
+  static void destroy(ErasedBuffer &b) noexcept {
+    if constexpr (local)
+      std::destroy_at(get(b));
+    else
+      delete get(b);
+  }
+  static void move(ErasedBuffer &to, ErasedBuffer &from) noexcept {
+    if constexpr (local) {
+      create(to, std::move(*get(from)));
+      destroy(from);
+    } else
+      std::construct_at(&to.heap, from.heap);
+  }
+  static void copy(ErasedBuffer &to, const ErasedBuffer &from) {
+    if constexpr (Copy)
+      create(to, *get(from));
+    else
+      __builtin_unreachable();
+  }
+  static const type_info &type() noexcept { return typeid(T); }
+  static inline constexpr ErasedOps ops{local, &destroy, &move, &copy, &type};
+};
+
+template <bool Copy> class Erased {
+  ErasedBuffer buffer{};
+  const ErasedOps *ops = nullptr;
+
+  void take(Erased &source) noexcept {
+    auto table = source.ops;
+    if (!table)
+      return;
+    source.ops = nullptr;
+    table->move(buffer, source.buffer);
+    ops = table;
+  }
+
+public:
+  constexpr Erased() noexcept = default;
+  Erased(const Erased &source)
+    requires Copy
+  {
+    if (source.ops) {
+      source.ops->copy(buffer, source.buffer);
+      ops = source.ops;
+    }
+  }
+  Erased(const Erased &)
+    requires(!Copy)
+  = delete;
+  Erased(Erased &&source) noexcept { take(source); }
+  ~Erased() { reset(); }
+  Erased &operator=(const Erased &) = delete;
+  Erased &operator=(Erased &&) = delete;
+
+  template <class T, class... A> T &emplace(A &&...a) {
+    using Model = ErasedModel<T, Copy>;
+    reset();
+    T &value = Model::create(buffer, static_cast<A &&>(a)...);
+    // Publish the manager only after construction succeeds.
+    ops = &Model::ops;
+    return value;
+  }
+  void reset() noexcept {
+    if (ops) {
+      auto table = ops;
+      ops = nullptr;
+      table->destroy(buffer);
+    }
+  }
+  void swap(Erased &other) noexcept {
+    if (this == &other)
+      return;
+    Erased temp(std::move(*this));
+    take(other);
+    other.take(temp);
+  }
+  bool engaged() const noexcept { return ops != nullptr; }
+  const type_info &type() const noexcept {
+    if (ops)
+      return ops->type();
+    return typeid(void);
+  }
+  void *data() noexcept {
+    if (!ops)
+      return nullptr;
+    if (ops->local)
+      return static_cast<void *>(buffer.bytes);
+    return buffer.heap;
+  }
+  const void *data() const noexcept {
+    if (!ops)
+      return nullptr;
+    if (ops->local)
+      return static_cast<const void *>(buffer.bytes);
+    return buffer.heap;
+  }
+};
+} // namespace __cf
+} // namespace std

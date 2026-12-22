@@ -1,0 +1,133 @@
+#pragma once
+#include <__cf/erased>
+#include <__cf/version_any>
+#include <initializer_list>
+
+namespace std {
+class bad_any_cast : public bad_cast {
+public:
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "std::bad_any_cast";
+  }
+};
+
+namespace __cf {
+template <class T> inline constexpr bool place_type = false;
+template <class T> inline constexpr bool place_type<in_place_type_t<T>> = true;
+template <class T, class... A>
+concept AnyConstructible =
+    is_copy_constructible_v<decay_t<T>> && is_constructible_v<decay_t<T>, A...>;
+} // namespace __cf
+
+class any {
+  __cf::Erased<true> storage;
+
+public:
+  constexpr any() noexcept = default;
+  any(const any &source) : storage(source.storage) {}
+  any(any &&source) noexcept : storage(std::move(source.storage)) {}
+  template <class T>
+    requires(!is_same_v<decay_t<T>, any> && !__cf::place_type<decay_t<T>> &&
+             is_copy_constructible_v<decay_t<T>>)
+  any(T &&value) {
+    storage.emplace<decay_t<T>>(static_cast<T &&>(value));
+  }
+  template <class T, class... A>
+    requires __cf::AnyConstructible<T, A...>
+  explicit any(in_place_type_t<T>, A &&...args) {
+    storage.emplace<decay_t<T>>(static_cast<A &&>(args)...);
+  }
+  template <class T, class U, class... A>
+    requires __cf::AnyConstructible<T, initializer_list<U> &, A...>
+  explicit any(in_place_type_t<T>, initializer_list<U> list, A &&...args) {
+    storage.emplace<decay_t<T>>(list, static_cast<A &&>(args)...);
+  }
+  ~any() = default;
+
+  any &operator=(const any &source) {
+    any(source).swap(*this);
+    return *this;
+  }
+  any &operator=(any &&source) noexcept {
+    any(std::move(source)).swap(*this);
+    return *this;
+  }
+  template <class T>
+    requires(!is_same_v<decay_t<T>, any> && is_copy_constructible_v<decay_t<T>>)
+  any &operator=(T &&value) {
+    any(static_cast<T &&>(value)).swap(*this);
+    return *this;
+  }
+
+  template <class T, class... A>
+    requires __cf::AnyConstructible<T, A...>
+  decay_t<T> &emplace(A &&...args) {
+    return storage.emplace<decay_t<T>>(static_cast<A &&>(args)...);
+  }
+  template <class T, class U, class... A>
+    requires __cf::AnyConstructible<T, initializer_list<U> &, A...>
+  decay_t<T> &emplace(initializer_list<U> list, A &&...args) {
+    return storage.emplace<decay_t<T>>(list, static_cast<A &&>(args)...);
+  }
+  void reset() noexcept { storage.reset(); }
+  void swap(any &other) noexcept { storage.swap(other.storage); }
+  bool has_value() const noexcept { return storage.engaged(); }
+  const type_info &type() const noexcept { return storage.type(); }
+
+  // Type comparison precedes every access, including pointer overloads.
+  template <class T> T *__get() noexcept {
+    if constexpr (!is_object_v<T>)
+      return nullptr;
+    else {
+      if (type() != typeid(remove_cv_t<T>))
+        return nullptr;
+      return static_cast<T *>(storage.data());
+    }
+  }
+};
+inline void swap(any &a, any &b) noexcept { a.swap(b); }
+
+template <class T, class... A> any make_any(A &&...args) {
+  return any(in_place_type<T>, static_cast<A &&>(args)...);
+}
+template <class T, class U, class... A>
+any make_any(initializer_list<U> list, A &&...args) {
+  return any(in_place_type<T>, list, static_cast<A &&>(args)...);
+}
+
+template <class T> T *any_cast(any *value) noexcept {
+#if __cplusplus >= 202603L
+  static_assert(!is_void_v<T>);
+#endif
+  if (!value)
+    return nullptr;
+  return value->__get<T>();
+}
+template <class T> const T *any_cast(const any *value) noexcept {
+  return std::any_cast<T>(const_cast<any *>(value));
+}
+template <class T> T any_cast(any &value) {
+  using U = remove_cvref_t<T>;
+  static_assert(is_constructible_v<T, U &>);
+  auto ptr = std::any_cast<U>(&value);
+  if (!ptr)
+    throw bad_any_cast{};
+  return static_cast<T>(*ptr);
+}
+template <class T> T any_cast(const any &value) {
+  using U = remove_cvref_t<T>;
+  static_assert(is_constructible_v<T, const U &>);
+  auto ptr = std::any_cast<U>(&value);
+  if (!ptr)
+    throw bad_any_cast{};
+  return static_cast<T>(*ptr);
+}
+template <class T> T any_cast(any &&value) {
+  using U = remove_cvref_t<T>;
+  static_assert(is_constructible_v<T, U>);
+  auto ptr = std::any_cast<U>(&value);
+  if (!ptr)
+    throw bad_any_cast{};
+  return static_cast<T>(std::move(*ptr));
+}
+} // namespace std

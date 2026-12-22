@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_any 201606L
