@@ -1,0 +1,41 @@
+// The map constructor initializes the union member directly from the
+// invocation. A prvalue result need not have a copy or move constructor.
+#define __CF_OPTIONAL_MAP(QUAL, VALUE)                                         \
+  template <class F> constexpr auto and_then(F &&f) QUAL {                     \
+    using R = remove_cvref_t<decltype(static_cast<F &&>(f)(VALUE))>;           \
+    static_assert(__cf::is_optional<R>);                                       \
+    if (has_value())                                                           \
+      return static_cast<F &&>(f)(VALUE);                                      \
+    return R();                                                                \
+  }                                                                            \
+  template <class F> constexpr auto transform(F &&f) QUAL {                    \
+    using U = remove_cv_t<decltype(static_cast<F &&>(f)(VALUE))>;              \
+    if (has_value())                                                           \
+      return optional<U>(__cf::OptionalMap{}, static_cast<F &&>(f), VALUE);    \
+    return optional<U>();                                                      \
+  }
+#define __CF_OPTIONAL_ELSE(QUAL, SELF, CONSTRAINT)                             \
+  template <class F>                                                           \
+    requires((CONSTRAINT) && requires(F &&f) { static_cast<F &&>(f)(); })      \
+  constexpr optional or_else(F &&f) QUAL {                                     \
+    static_assert(is_same_v<remove_cvref_t<decltype(static_cast<F &&>(f)())>,  \
+                            optional>);                                        \
+    if (has_value())                                                           \
+      return SELF;                                                             \
+    return static_cast<F &&>(f)();                                             \
+  }
+
+#ifdef __CF_OPTIONAL_REFERENCE
+__CF_OPTIONAL_MAP(const, *__ptr)
+__CF_OPTIONAL_ELSE(const, *this, true)
+#else
+__CF_OPTIONAL_MAP(&, static_cast<T &>(__storage.item))
+__CF_OPTIONAL_MAP(const &, static_cast<const T &>(__storage.item))
+__CF_OPTIONAL_MAP(&&, static_cast<T &&>(__storage.item))
+__CF_OPTIONAL_MAP(const &&, static_cast<const T &&>(__storage.item))
+__CF_OPTIONAL_ELSE(const &, *this, is_copy_constructible_v<T>)
+__CF_OPTIONAL_ELSE(&&, static_cast<optional &&>(*this),
+                   is_move_constructible_v<T>)
+#endif
+#undef __CF_OPTIONAL_MAP
+#undef __CF_OPTIONAL_ELSE

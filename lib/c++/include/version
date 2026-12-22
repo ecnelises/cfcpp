@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/version_memory>
+#include <__cf/version_optional>
 #include <__cf/version_tuple>
 #include <__cf/version_type_traits>
 #include <__cf/version_utility>

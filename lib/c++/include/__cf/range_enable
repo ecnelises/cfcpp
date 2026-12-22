@@ -1,0 +1,7 @@
+#pragma once
+namespace std {
+namespace ranges {
+template <class T> inline constexpr bool enable_view = false;
+template <class T> inline constexpr bool enable_borrowed_range = false;
+} // namespace ranges
+} // namespace std

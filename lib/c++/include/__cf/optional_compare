@@ -1,0 +1,63 @@
+// Included in namespace std. The contained type may support only a subset
+// of the relational operators, and may implement != independently of ==.
+#define __CF_OPTIONAL_CMP(OP, EMPTY_LEFT, EMPTY_RIGHT)                         \
+  template <class T, class U>                                                  \
+    requires requires(const T &x, const U &y) { x OP y; }                      \
+  constexpr bool operator OP(const optional<T> &x, const optional<U> &y) {     \
+    if (x && y)                                                                \
+      return *x OP * y;                                                        \
+    return x.has_value() OP y.has_value();                                     \
+  }                                                                            \
+  template <class T, class U>                                                  \
+    requires(!__cf::is_optional<U> &&                                          \
+             !is_same_v<remove_cvref_t<U>, nullopt_t> &&                       \
+             requires(const T &a, const U &b) { a OP b; })                     \
+  constexpr bool operator OP(const optional<T> &x, const U &y) {               \
+    if (x)                                                                     \
+      return *x OP y;                                                          \
+    return EMPTY_LEFT;                                                         \
+  }                                                                            \
+  template <class T, class U>                                                  \
+    requires(!__cf::is_optional<T> &&                                          \
+             !is_same_v<remove_cvref_t<T>, nullopt_t> &&                       \
+             requires(const T &a, const U &b) { a OP b; })                     \
+  constexpr bool operator OP(const T &x, const optional<U> &y) {               \
+    if (y)                                                                     \
+      return x OP * y;                                                         \
+    return EMPTY_RIGHT;                                                        \
+  }
+
+__CF_OPTIONAL_CMP(==, false, false)
+__CF_OPTIONAL_CMP(!=, true, true)
+__CF_OPTIONAL_CMP(<, true, false)
+__CF_OPTIONAL_CMP(>, false, true)
+__CF_OPTIONAL_CMP(<=, true, false)
+__CF_OPTIONAL_CMP(>=, false, true)
+#undef __CF_OPTIONAL_CMP
+
+template <class T>
+constexpr bool operator==(const optional<T> &x, nullopt_t) noexcept {
+  return !x.has_value();
+}
+template <class T>
+constexpr strong_ordering operator<=>(const optional<T> &x,
+                                      nullopt_t) noexcept {
+  return x.has_value() <=> false;
+}
+template <class T, class U>
+  requires requires(const T &x, const U &y) { x <=> y; }
+constexpr compare_three_way_result_t<T, U> operator<=>(const optional<T> &x,
+                                                       const optional<U> &y) {
+  if (x && y)
+    return *x <=> *y;
+  return x.has_value() <=> y.has_value();
+}
+template <class T, class U>
+  requires(!__cf::is_optional<U> && !is_same_v<remove_cvref_t<U>, nullopt_t> &&
+           requires(const T &x, const U &y) { x <=> y; })
+constexpr compare_three_way_result_t<T, U> operator<=>(const optional<T> &x,
+                                                       const U &y) {
+  if (x)
+    return *x <=> y;
+  return strong_ordering::less;
+}

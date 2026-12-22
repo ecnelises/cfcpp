@@ -1,0 +1,366 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/range_enable>
+#include <__cf/version_optional>
+#include <compare>
+#include <initializer_list>
+
+namespace std {
+namespace __cf {
+struct EmptyOptional {};
+struct OptionalMap {};
+} // namespace __cf
+struct nullopt_t {
+  explicit constexpr nullopt_t(__cf::EmptyOptional) noexcept {}
+};
+inline constexpr nullopt_t nullopt{__cf::EmptyOptional{}};
+class bad_optional_access : public exception {
+public:
+  const char *what() const noexcept override { return "bad optional access"; }
+};
+
+template <class T> class optional;
+namespace __cf {
+template <class T> struct IsOptional : false_type {};
+template <class T> struct IsOptional<optional<T>> : true_type {};
+template <class T>
+inline constexpr bool is_optional = IsOptional<remove_cvref_t<T>>::value;
+
+template <class T, class W>
+inline constexpr bool converts_from_any =
+    is_constructible_v<T, W &> || is_convertible_v<W &, T> ||
+    is_constructible_v<T, W> || is_convertible_v<W, T> ||
+    is_constructible_v<T, const W &> || is_convertible_v<const W &, T> ||
+    is_constructible_v<T, const W> || is_convertible_v<const W, T>;
+template <class T, class W>
+inline constexpr bool accepts_whole =
+    converts_from_any<T, W> || is_assignable_v<T &, W &> ||
+    is_assignable_v<T &, W &&> || is_assignable_v<T &, const W &> ||
+    is_assignable_v<T &, const W &&>;
+
+// Only the owner knows which member of this storage is active.
+template <class T> union OptionalStorage {
+  char empty;
+  remove_cv_t<T> item;
+  constexpr OptionalStorage() noexcept : empty() {}
+  template <class... Args>
+  constexpr OptionalStorage(in_place_t, Args &&...args)
+      : item(static_cast<Args &&>(args)...) {}
+  template <class F, class U>
+  constexpr OptionalStorage(OptionalMap, F &&f, U &&value)
+      : item(static_cast<F &&>(f)(static_cast<U &&>(value))) {}
+  constexpr ~OptionalStorage()
+    requires(is_trivially_destructible_v<T>)
+  = default;
+  constexpr ~OptionalStorage()
+    requires(!is_trivially_destructible_v<T>)
+  {}
+};
+
+template <class T>
+inline constexpr bool optional_copy =
+    is_trivially_destructible_v<T> && is_trivially_copy_constructible_v<T> &&
+    is_trivially_copy_assignable_v<T>;
+template <class T>
+inline constexpr bool optional_move =
+    is_trivially_destructible_v<T> && is_trivially_move_constructible_v<T> &&
+    is_trivially_move_assignable_v<T>;
+} // namespace __cf
+
+template <class T> class optional {
+  static_assert(is_object_v<T> && !is_array_v<T> && is_destructible_v<T>);
+  static_assert(!is_same_v<remove_cv_t<T>, nullopt_t> &&
+                !is_same_v<remove_cv_t<T>, in_place_t>);
+  __cf::OptionalStorage<T> __storage;
+  bool __engaged = false;
+
+  template <class... Args> constexpr T &__construct(Args &&...args) {
+    T *result = std::construct_at(std::addressof(__storage.item),
+                                  static_cast<Args &&>(args)...);
+    __engaged = true;
+    return *result;
+  }
+  template <class U> constexpr void __assign(U &&value) {
+    if (__engaged)
+      __storage.item = static_cast<U &&>(value);
+    else
+      __construct(static_cast<U &&>(value));
+  }
+
+public:
+  using value_type = T;
+  template <class F, class U>
+  constexpr optional(__cf::OptionalMap tag, F &&f, U &&arg)
+      : __storage(tag, static_cast<F &&>(f), static_cast<U &&>(arg)),
+        __engaged(true) {}
+  constexpr optional() noexcept = default;
+  constexpr optional(nullopt_t) noexcept {}
+  constexpr optional(const optional &)
+    requires(is_trivially_copy_constructible_v<T>)
+  = default;
+  constexpr optional(const optional &other)
+    requires(!is_trivially_copy_constructible_v<T> &&
+             is_copy_constructible_v<T>)
+  {
+    if (other)
+      __construct(*other);
+  }
+  optional(const optional &)
+    requires(!is_copy_constructible_v<T>)
+  = delete;
+  constexpr optional(optional &&)
+    requires(is_trivially_move_constructible_v<T>)
+  = default;
+  constexpr optional(optional &&other) noexcept(
+      is_nothrow_move_constructible_v<T>)
+    requires(!is_trivially_move_constructible_v<T> &&
+             is_move_constructible_v<T>)
+  {
+    if (other)
+      __construct(static_cast<T &&>(*other));
+  }
+
+  template <class... Args>
+    requires(is_constructible_v<T, Args...>)
+  constexpr explicit optional(in_place_t, Args &&...args)
+      : __storage(in_place, static_cast<Args &&>(args)...), __engaged(true) {}
+  template <class U, class... Args>
+    requires(is_constructible_v<T, initializer_list<U> &, Args...>)
+  constexpr explicit optional(in_place_t, initializer_list<U> list,
+                              Args &&...args)
+      : __storage(in_place, list, static_cast<Args &&>(args)...),
+        __engaged(true) {}
+  template <class U = T>
+    requires(!is_same_v<remove_cvref_t<U>, in_place_t> &&
+             !is_same_v<remove_cvref_t<U>, optional> &&
+             !(is_same_v<remove_cv_t<T>, bool> && __cf::is_optional<U>) &&
+             is_constructible_v<T, U>)
+  constexpr explicit(!is_convertible_v<U, T>) optional(U &&value)
+      : __storage(in_place, static_cast<U &&>(value)), __engaged(true) {}
+
+  template <class U>
+    requires(!is_same_v<T, U> &&
+             (is_same_v<remove_cv_t<T>, bool> ||
+              !__cf::converts_from_any<T, optional<U>>) &&
+             is_constructible_v<T, const U &>)
+  constexpr explicit(!is_convertible_v<const U &, T>)
+      optional(const optional<U> &other) {
+    if (other)
+      __construct(*other);
+  }
+  template <class U>
+    requires(!is_same_v<T, U> &&
+             (is_same_v<remove_cv_t<T>, bool> ||
+              !__cf::converts_from_any<T, optional<U>>) &&
+             is_constructible_v<T, U &&>)
+  constexpr explicit(!is_convertible_v<U &&, T>) optional(optional<U> &&other) {
+    if (other)
+      __construct(static_cast<U &&>(*other));
+  }
+
+  constexpr ~optional()
+    requires(is_trivially_destructible_v<T>)
+  = default;
+  constexpr ~optional()
+    requires(!is_trivially_destructible_v<T>)
+  {
+    reset();
+  }
+
+  constexpr optional &operator=(nullopt_t) noexcept {
+    reset();
+    return *this;
+  }
+  constexpr optional &operator=(const optional &)
+    requires(__cf::optional_copy<T>)
+  = default;
+  constexpr optional &operator=(const optional &other)
+    requires(!__cf::optional_copy<T> && is_copy_constructible_v<T> &&
+             is_copy_assignable_v<T>)
+  {
+    if (other)
+      __assign(*other);
+    else
+      reset();
+    return *this;
+  }
+  optional &operator=(const optional &)
+    requires(!is_copy_constructible_v<T> || !is_copy_assignable_v<T>)
+  = delete;
+  constexpr optional &operator=(optional &&)
+    requires(__cf::optional_move<T>)
+  = default;
+  constexpr optional &
+  operator=(optional &&other) noexcept(is_nothrow_move_constructible_v<T> &&
+                                       is_nothrow_move_assignable_v<T>)
+    requires(!__cf::optional_move<T> && is_move_constructible_v<T> &&
+             is_move_assignable_v<T>)
+  {
+    if (other)
+      __assign(static_cast<T &&>(*other));
+    else
+      reset();
+    return *this;
+  }
+  template <class U = T>
+    requires(!is_same_v<remove_cvref_t<U>, optional> &&
+             !(is_scalar_v<T> && is_same_v<T, decay_t<U>>) &&
+             is_constructible_v<T, U> && is_assignable_v<T &, U>)
+  constexpr optional &operator=(U &&value) {
+    __assign(static_cast<U &&>(value));
+    return *this;
+  }
+  template <class U>
+    requires(!is_same_v<U, T> && !__cf::accepts_whole<T, optional<U>> &&
+             is_constructible_v<T, const U &> &&
+             is_assignable_v<T &, const U &>)
+  constexpr optional &operator=(const optional<U> &other) {
+    if (other)
+      __assign(*other);
+    else
+      reset();
+    return *this;
+  }
+  template <class U>
+    requires(!is_same_v<U, T> && !__cf::accepts_whole<T, optional<U>> &&
+             is_constructible_v<T, U &&> && is_assignable_v<T &, U &&>)
+  constexpr optional &operator=(optional<U> &&other) {
+    if (other)
+      __assign(static_cast<U &&>(*other));
+    else
+      reset();
+    return *this;
+  }
+
+  template <class... Args>
+    requires(is_constructible_v<T, Args...>)
+  constexpr T &emplace(Args &&...args) {
+    reset();
+    return __construct(static_cast<Args &&>(args)...);
+  }
+  template <class U, class... Args>
+    requires(is_constructible_v<T, initializer_list<U> &, Args...>)
+  constexpr T &emplace(initializer_list<U> list, Args &&...args) {
+    reset();
+    return __construct(list, static_cast<Args &&>(args)...);
+  }
+  constexpr void reset() noexcept {
+    if (__engaged) {
+      std::destroy_at(std::addressof(__storage.item));
+      __engaged = false;
+    }
+  }
+  constexpr void
+  swap(optional &other) noexcept(is_nothrow_move_constructible_v<T> &&
+                                 is_nothrow_move_assignable_v<T>) {
+    if (__engaged && other.__engaged)
+      std::swap(__storage.item, other.__storage.item);
+    else if (__engaged) {
+      other.__construct(static_cast<T &&>(__storage.item));
+      reset();
+    } else if (other.__engaged) {
+      __construct(static_cast<T &&>(other.__storage.item));
+      other.reset();
+    }
+  }
+
+#if __cplusplus >= 202603L
+  using iterator = T *;
+  using const_iterator = const T *;
+  constexpr iterator begin() noexcept {
+    return __engaged ? std::addressof(__storage.item) : nullptr;
+  }
+  constexpr const_iterator begin() const noexcept {
+    return __engaged ? std::addressof(__storage.item) : nullptr;
+  }
+  constexpr iterator end() noexcept {
+    return __engaged ? begin() + 1 : begin();
+  }
+  constexpr const_iterator end() const noexcept {
+    return __engaged ? begin() + 1 : begin();
+  }
+#endif
+  constexpr explicit operator bool() const noexcept { return __engaged; }
+  constexpr bool has_value() const noexcept { return __engaged; }
+  constexpr T *operator->() noexcept {
+    __builtin_cfcpp_precondition(__engaged);
+    return std::addressof(__storage.item);
+  }
+  constexpr const T *operator->() const noexcept {
+    __builtin_cfcpp_precondition(__engaged);
+    return std::addressof(__storage.item);
+  }
+  constexpr T &operator*() & noexcept {
+    __builtin_cfcpp_precondition(__engaged);
+    return __storage.item;
+  }
+  constexpr const T &operator*() const & noexcept {
+    __builtin_cfcpp_precondition(__engaged);
+    return __storage.item;
+  }
+  constexpr T &&operator*() && noexcept {
+    __builtin_cfcpp_precondition(__engaged);
+    return static_cast<T &&>(__storage.item);
+  }
+  constexpr const T &&operator*() const && noexcept {
+    __builtin_cfcpp_precondition(__engaged);
+    return static_cast<const T &&>(__storage.item);
+  }
+  constexpr T &value() & {
+    if (!__engaged)
+      throw bad_optional_access{};
+    return __storage.item;
+  }
+  constexpr const T &value() const & {
+    if (!__engaged)
+      throw bad_optional_access{};
+    return __storage.item;
+  }
+  constexpr T &&value() && {
+    if (!__engaged)
+      throw bad_optional_access{};
+    return static_cast<T &&>(__storage.item);
+  }
+  constexpr const T &&value() const && {
+    if (!__engaged)
+      throw bad_optional_access{};
+    return static_cast<const T &&>(__storage.item);
+  }
+  template <class U = remove_cv_t<T>>
+  constexpr T value_or(U &&fallback) const & {
+    if (__engaged)
+      return __storage.item;
+    return static_cast<T>(static_cast<U &&>(fallback));
+  }
+  template <class U = remove_cv_t<T>> constexpr T value_or(U &&fallback) && {
+    if (__engaged)
+      return static_cast<T &&>(__storage.item);
+    return static_cast<T>(static_cast<U &&>(fallback));
+  }
+#if __cplusplus >= 202302L
+#include <__cf/optional_monadic>
+#endif
+};
+
+#if __cplusplus >= 202603L
+#include <__cf/optional_ref>
+#endif
+#include <__cf/optional_compare>
+template <class T> optional(T) -> optional<T>;
+template <class T> constexpr optional<decay_t<T>> make_optional(T &&value) {
+  return optional<decay_t<T>>(static_cast<T &&>(value));
+}
+template <class T, class... Args>
+constexpr optional<T> make_optional(Args &&...args) {
+  return optional<T>(in_place, static_cast<Args &&>(args)...);
+}
+template <class T, class U, class... Args>
+constexpr optional<T> make_optional(initializer_list<U> list, Args &&...args) {
+  return optional<T>(in_place, list, static_cast<Args &&>(args)...);
+}
+template <class T>
+constexpr void swap(optional<T> &a,
+                    optional<T> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+} // namespace std

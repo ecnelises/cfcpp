@@ -1,0 +1,99 @@
+// Included from <optional> in namespace std.
+namespace __cf {
+template <class T, class U>
+inline constexpr bool binds_lvalue =
+    is_lvalue_reference_v<U> && is_convertible_v<remove_reference_t<U> *, T *>;
+} // namespace __cf
+
+template <class T> class optional<T &> {
+  T *__ptr = nullptr;
+
+public:
+  using value_type = T;
+  using iterator = T *;
+  constexpr optional() noexcept = default;
+  constexpr optional(nullopt_t) noexcept {}
+  constexpr optional(const optional &) noexcept = default;
+  template <class Arg>
+    requires(__cf::binds_lvalue<T, Arg>)
+  constexpr explicit optional(in_place_t, Arg &&arg)
+      : __ptr(std::addressof(static_cast<T &>(arg))) {}
+  template <class U>
+    requires(!is_same_v<remove_cvref_t<U>, optional> &&
+             !is_same_v<remove_cvref_t<U>, in_place_t> &&
+             __cf::binds_lvalue<T, U>)
+  constexpr optional(U &&arg) noexcept
+      : __ptr(std::addressof(static_cast<T &>(arg))) {}
+  template <class U>
+    requires(!is_same_v<remove_cv_t<T>, optional<U>> && !is_same_v<T &, U> &&
+             __cf::binds_lvalue<T, U &>)
+  constexpr optional(optional<U> &rhs) noexcept {
+    if (rhs)
+      __ptr = std::addressof(*rhs);
+  }
+  template <class U>
+    requires(!is_same_v<remove_cv_t<T>, optional<U>> && !is_same_v<T &, U> &&
+             __cf::binds_lvalue<T, const U &>)
+  constexpr optional(const optional<U> &rhs) noexcept {
+    if (rhs)
+      __ptr = std::addressof(*rhs);
+  }
+  template <class U>
+    requires(!is_same_v<remove_cv_t<T>, optional<U>> && !is_same_v<T &, U> &&
+             !is_reference_v<U>)
+  constexpr optional(optional<U> &&) = delete;
+  template <class U>
+    requires(!is_same_v<remove_cv_t<T>, optional<U>> && !is_same_v<T &, U> &&
+             !is_reference_v<U>)
+  constexpr optional(const optional<U> &&) = delete;
+  template <class F, class U>
+  constexpr optional(__cf::OptionalMap, F &&f, U &&a)
+      : __ptr(std::addressof(static_cast<F &&>(f)(static_cast<U &&>(a)))) {}
+  constexpr optional &operator=(nullopt_t) noexcept {
+    reset();
+    return *this;
+  }
+  constexpr optional &operator=(const optional &) noexcept = default;
+  template <class U>
+    requires(__cf::binds_lvalue<T, U>)
+  constexpr T &emplace(U &&arg) noexcept {
+    __ptr = std::addressof(static_cast<T &>(arg));
+    return *__ptr;
+  }
+  constexpr void swap(optional &other) noexcept {
+    std::swap(__ptr, other.__ptr);
+  }
+  constexpr iterator begin() const noexcept { return __ptr; }
+  constexpr iterator end() const noexcept { return __ptr ? __ptr + 1 : __ptr; }
+  constexpr T *operator->() const noexcept {
+    __builtin_cfcpp_precondition(__ptr != nullptr);
+    return __ptr;
+  }
+  constexpr T &operator*() const noexcept {
+    __builtin_cfcpp_precondition(__ptr != nullptr);
+    return *__ptr;
+  }
+  constexpr explicit operator bool() const noexcept { return __ptr != nullptr; }
+  constexpr bool has_value() const noexcept { return __ptr != nullptr; }
+  constexpr T &value() const {
+    if (!__ptr)
+      throw bad_optional_access{};
+    return *__ptr;
+  }
+  template <class U = remove_cv_t<T>>
+  constexpr remove_cv_t<T> value_or(U &&fallback) const {
+    if (__ptr)
+      return *__ptr;
+    return static_cast<remove_cv_t<T>>(static_cast<U &&>(fallback));
+  }
+  constexpr void reset() noexcept { __ptr = nullptr; }
+#define __CF_OPTIONAL_REFERENCE
+#include <__cf/optional_monadic>
+#undef __CF_OPTIONAL_REFERENCE
+};
+
+namespace ranges {
+template <class T> inline constexpr bool enable_view<optional<T>> = true;
+template <class T>
+inline constexpr bool enable_borrowed_range<optional<T &>> = true;
+} // namespace ranges
