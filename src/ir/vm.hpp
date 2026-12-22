@@ -52,10 +52,11 @@ class VM {
     Value builtin(const string& name, const vector<Value>& args);
 
   public:
-    explicit VM(const Module& m, bool constexprMode = false);
+    explicit VM(const Module& m, bool constexprMode = false, uint64_t memoryBytes = 64ull << 20);
     uint64_t steps = 0, limit = 1000000, memoryLimit = 64ull << 20;
     int depthLimit = 512;
     string output, input, errors;
+    vector<string> programArguments;
     size_t inputPosition = 0;
     uint64_t run(const string& name, const vector<uint64_t>& args = {});
     string materialize(const string& initializer, Data& dest);

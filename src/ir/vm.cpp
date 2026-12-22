@@ -114,8 +114,9 @@ uint64_t VM::address(const string& sym) const {
     if (it == addresses.end()) error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
     return it->second;
 }
-VM::VM(const Module& m, bool constexprMode)
-    : mod(m), strict(constexprMode), checked(strict || m.target.arch == Target::VM) {
+VM::VM(const Module& m, bool constexprMode, uint64_t memoryBytes)
+    : mod(m), strict(constexprMode), checked(strict || m.target.arch == Target::VM),
+      memoryLimit(memoryBytes) {
     for (auto& f : m.functions) {
         fns[f.name] = &f;
         auto p = 0x4000000000000000ull + 16 * indirect.size();
@@ -145,6 +146,23 @@ uint64_t VM::run(const string& name, const vector<uint64_t>& args) {
     vector<Value> params;
     for (auto v : args)
         params.emplace_back(v);
+    if (!strict && args.empty() && name == "main" && fns.contains(name) &&
+        fns.at(name)->params == vector<Type>{I32, Ptr}) {
+        if (programArguments.empty()) programArguments.emplace_back("cfcpp-vm");
+        auto count = programArguments.size();
+        // [basic.start.main] permits mutation of the strings. Allocate each
+        // separately so pointer arithmetic cannot run into its neighbor.
+        auto argv = alloc(8 * (count + 1), Static, true);
+        auto slot = argv;
+        for (auto& text : programArguments) {
+            auto arg = alloc(text.size() + 1, Static, true);
+            put(arg, text, {});
+            put(slot, pack(arg.bits, 8), arg.origin);
+            slot.bits += 8;
+        }
+        params.emplace_back(count);
+        params.push_back(argv);
+    }
     if (!strict)
         for (auto& f : mod.functions)
             if (f.startup == 1) invoke(f.name, {}, 0);

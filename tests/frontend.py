@@ -12,6 +12,35 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def suite(tool):
     class Source(unittest.TestCase):
+        def test_vm_arguments_and_limits(self):
+            source = r"""
+#include <cstdio>
+int main(int argc, char* argv[]) {
+    if (argc != 4 || argv[4] != nullptr) return 1;
+    argv[1][0] = 'H';
+    std::printf("%s:%s%s:%s:%c", argv[0], argv[1], argv[2], argv[3], std::getchar());
+    return std::getchar() == EOF ? 42 : 1;
+}"""
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                src, exe, data = root / "args.cpp", root / "args.cfvm", root / "input"
+                src.write_text(source)
+                data.write_text("!")
+                args = ["--argv0=prog", "--", "hi", " with space", "--json"]
+                first = json.loads(tool("", "--run", "--json", "--input=!", src, *args))
+                self.assertEqual(first["stdout"], "prog:Hi with space:--json:!")
+                self.assertEqual(first["stderr"], "")
+                self.assertEqual(first["result"], 42)
+                tool("", "--target=vm", src, "-o", exe)
+                second = json.loads(tool("vm", "--stdin=" + str(data), exe, *args))
+                self.assertEqual(first, second)
+                for flag in ("--steps=1", "--memory=1", "--depth=1"):
+                    err = json.loads(tool("vm", "--json", flag, exe, *args, ok=False))
+                    self.assertEqual(err["code"], "E.vm.limit", flag)
+                err = json.loads(tool("", "--run", "--json", "--input=x", "--stdin=-",
+                                      src, ok=False))
+                self.assertEqual(err["code"], "E.driver")
+
         def test_end_to_end(self):
             samples = {
                 "examples/sum.cpp": (45, ""), "examples/geometry.cpp": (42, "hello cfcpp\n"),

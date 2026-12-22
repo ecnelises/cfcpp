@@ -3,6 +3,7 @@
 #include "ir/vm.hpp"
 #include "tools/link.hpp"
 #include "tools/options.hpp"
+#include <algorithm>
 #include <charconv>
 #include <iostream>
 #include <unistd.h>
@@ -15,7 +16,8 @@ string usage() {
   cfcpp-fe [-std=c++20|c++23|c++26] [--target=arch-os] source.cpp
   cfcpp-opt [-O0|-O1|-O2|--verify|--analyze] [module.json|-]
   cfcpp-codegen [-c|-S] [module.json|-] -o file
-  cfcpp-vm [--entry=name] [--arg=integer ...] [module.json|-]
+  cfcpp-vm [--entry=name] [--arg=integer ...] [module.json|-] [-- program-args...]
+  --stdin=file|-  --input=text  --argv0=name  --steps=n  --memory=bytes  --depth=n
   cfcpp-scan-deps [--format=p1689|full] source...
   cfcpp-check [-std=c++23] source...
   cfcpp-check --matrix source...
@@ -44,7 +46,7 @@ void Options::parse(int argc, char** argv) {
         action = Action::Check;
         json = true;
     }
-    for (int i = 1; i < argc; ++i)
+    for (int i = 1; i < argc && string_view(argv[i]) != "--"; ++i)
         if (string_view(argv[i]) == "--json" || string_view(argv[i]) == "-fdiagnostics-format=json")
             json = true;
     for (int i = 1; i < argc; ++i) {
@@ -55,8 +57,9 @@ void Options::parse(int argc, char** argv) {
         };
         auto value = [&] { return a.substr(a.find('=') + 1); };
         if (a == "--") {
+            auto& rest = action == Action::Vm && !inputs.empty() ? programArguments : inputs;
             while (++i < argc)
-                inputs.push_back(argv[i]);
+                rest.push_back(argv[i]);
             break;
         }
         if (a == "--run") {
@@ -130,7 +133,29 @@ void Options::parse(int argc, char** argv) {
             scanFormat = value();
         else if (a == "--entry" || a.starts_with("--entry="))
             entry = a == "--entry" ? next() : value();
-        else if (a.starts_with("--arg=")) {
+        else if (a.starts_with("--input="))
+            vmInput = value();
+        else if (a.starts_with("--stdin="))
+            vmInputFile = value();
+        else if (a.starts_with("--argv0="))
+            programName = value();
+        else if (a.starts_with("--steps=") || a.starts_with("--memory=") ||
+                 a.starts_with("--depth=")) {
+            auto text = value();
+            uint64_t n;
+            auto end = text.data() + text.size();
+            auto r = std::from_chars(text.data(), end, n);
+            if (r.ec != std::errc{} || r.ptr != end || !n || n > INT64_MAX)
+                fail("expected a positive VM limit");
+            if (a.starts_with("--steps="))
+                vmSteps = n;
+            else if (a.starts_with("--memory="))
+                vmMemory = n;
+            else {
+                if (n > 1024) fail("maximum VM call depth is 1024");
+                vmDepth = int(n);
+            }
+        } else if (a.starts_with("--arg=")) {
             auto text = value();
             int64_t n;
             auto r = std::from_chars(text.data(), text.data() + text.size(), n);
@@ -148,6 +173,9 @@ void Options::parse(int argc, char** argv) {
         else
             inputs.push_back(std::move(a));
     }
+    if (vmInput && vmInputFile) fail("choose either --stdin or --input");
+    if (vmInputFile == "-" && (inputs.empty() || std::ranges::find(inputs, "-") != inputs.end()))
+        fail("standard input cannot supply both VM input and source or IR");
     if (resources.empty()) {
         std::error_code ec;
         fs::path exe = fs::read_symlink("/proc/self/exe", ec);
@@ -221,13 +249,7 @@ int run(const Options& opt) {
             opt.sendJson(m.json());
             return 0;
         }
-        if (opt.action == Vm) {
-            ir::VM vm(m);
-            auto result = vm.run(entry.empty() ? "main" : entry, opt.arguments);
-            opt.sendJson(
-                {{"result", int64_t(result)}, {"stdout", vm.output}, {"steps", int64_t(vm.steps)}});
-            return 0;
-        }
+        if (opt.action == Vm) return executeVM(opt, m, entry, true);
         if (opt.action == Link || opt.action == Codegen || opt.action == Assembly) {
             if (opt.action == Link && opt.entry.empty() &&
                 (opt.sysroot.empty() || opt.freestanding || opt.nostdlib) &&

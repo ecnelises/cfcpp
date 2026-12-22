@@ -34,6 +34,10 @@ struct Options {
     int level = 0;
     string entry;
     vector<uint64_t> arguments;
+    vector<string> programArguments;
+    std::optional<string> vmInput, vmInputFile, programName;
+    uint64_t vmSteps = 1000000, vmMemory = 64ull << 20;
+    int vmDepth = 512;
     vector<fs::path> include;
     vector<std::pair<char, string>> defines;
     fs::path resources, sysroot;

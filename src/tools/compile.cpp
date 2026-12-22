@@ -5,6 +5,32 @@
 #include <iostream>
 
 namespace cf {
+int executeVM(const Options& opt, const ir::Module& m, string entry, bool json) {
+    ir::VM vm(m, false, opt.vmMemory);
+    vm.limit = opt.vmSteps;
+    vm.depthLimit = opt.vmDepth;
+    if (opt.vmInput) vm.input = *opt.vmInput;
+    if (opt.vmInputFile) vm.input = readFile(*opt.vmInputFile);
+    if (vm.input.size() > vm.memoryLimit) fail({}, "VM input exceeds memory limit", "E.vm.limit");
+    if (entry.empty()) entry = "main";
+    if (!opt.programArguments.empty() && (!opt.arguments.empty() || entry != "main"))
+        fail("main arguments cannot be combined with raw --arg or alternate entry points");
+    vm.programArguments.push_back(
+        opt.programName.value_or(opt.inputs.empty() ? "cfcpp-vm" : opt.inputs.front()));
+    for (auto& arg : opt.programArguments)
+        vm.programArguments.push_back(arg);
+    auto result = vm.run(entry, opt.arguments);
+    if (json) {
+        opt.sendJson({{"result", int64_t(result)},
+                      {"stdout", vm.output},
+                      {"stderr", vm.errors},
+                      {"steps", int64_t(vm.steps)}});
+        return 0;
+    }
+    std::cout << vm.output;
+    std::cerr << vm.errors;
+    return result & 255;
+}
 int compile(const Options& opt) {
     using enum Action;
     if (opt.inputs.empty()) fail("expected a C++ source file");
@@ -74,15 +100,7 @@ int compile(const Options& opt) {
     }
     if (opt.action == Vm) {
         if (units.size() != 1) fail("execution needs one module");
-        ir::VM vm(units.front());
-        auto result = vm.run(entryName.empty() ? "main" : entryName, opt.arguments);
-        if (opt.json) {
-            opt.sendJson(
-                {{"result", int64_t(result)}, {"stdout", vm.output}, {"steps", int64_t(vm.steps)}});
-            return 0;
-        }
-        std::cout << vm.output;
-        return result & 255;
+        return executeVM(opt, units.front(), entryName, opt.json);
     }
     if (opt.action == Link && !units.empty() && opt.entry.empty() &&
         (opt.sysroot.empty() || opt.freestanding || opt.nostdlib) &&
