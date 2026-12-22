@@ -1,4 +1,7 @@
 #pragma once
+#include <__cf/invoke>
+#include <__cf/reference_wrapper>
+#include <__cf/version_functional>
 #include <utility>
 namespace std {
 #define __CF_FUNCTION_OBJECT(NAME, OP, RESULT)                                 \

@@ -228,7 +228,9 @@ Expr Parser::lambda_pointer(Expr e, Ty dest) {
     if (f->result->placeholder())
       require_body(f, e->loc);
   for (auto f : choices)
-    if (f->type(ty) == signature) {
+    if (f->type(ty) == signature ||
+        (f->no_throw && ty.signature(f->type(ty), false, false, K::Void,
+                                     false) == signature)) {
       if (fn)
         diagnostic(e->loc, "ambiguous lambda-to-function conversion");
       fn = f;
@@ -245,6 +247,7 @@ Expr Parser::lambda_pointer(Expr e, Ty dest) {
     stub.loc = e->loc;
     stub.local = stub.defined = true;
     stub.constant = fn->constant;
+    stub.no_throw = fn->no_throw;
     stub.result = fn->result;
     Args args;
     for (auto t : signature->params) {

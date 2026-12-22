@@ -78,8 +78,9 @@ string scope_of(string_view name) {
 Ty Function::type(TypeSystem &ts) const {
   Types types;
   for (auto v : params)
-    types.push_back(v->type);
-  return ts.function(result, types, variadic);
+    types.push_back(v->type->plain);
+  return ts.signature(ts.function(result, types, variadic), false, false,
+                      K::Void, no_throw);
 }
 Variable *Record::field(string_view s) const {
   for (auto *v : fields)

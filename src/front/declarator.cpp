@@ -124,6 +124,11 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition) {
         --unevaluated;
         if (!e->parenthesized && (e->kind == N::Name || e->kind == N::Field))
           t = e->var->type;
+        else if (!e->parenthesized && e->kind == N::Function && e->type)
+          t = e->type;
+        else if (!e->type)
+          diagnostic(e->loc, "decltype of unresolved overloaded function",
+                     "E.type.decltype");
         else if (e->lvalue || e->xvalue)
           t = ty.ref(e->type, e->xvalue);
         else
@@ -289,7 +294,51 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
     d.type = ty.array(d.type, *it, d.loc);
   if (is("(")) {
     ++pos;
-    if (paren || abstract || is(")") || is("...") || type_start()) {
+    auto parameter_clause = [&] {
+      if (!type_start())
+        return false;
+      // A type-specifier at the start of a direct initializer can begin
+      // a functional conversion. Look through qualified and template names
+      // for tokens that rule out a parameter declaration ([dcl.ambig.res]).
+      int angles = 0, brackets = 0, nested = 0;
+      for (size_t i = 0; pos + i < tokens.size(); ++i) {
+        const auto &t = peek(i);
+        if (t.is("(")) {
+          if (!nested && !angles && !brackets && i &&
+              !peek(i - 1).is("decltype") &&
+              !peek(i - 1).is("__builtin_cfcpp_type")) {
+            const auto &next = peek(i + 1);
+            if (next.kind == Kind::Number || next.kind == Kind::String ||
+                next.kind == Kind::Character || next.is("true") ||
+                next.is("false") || next.is("nullptr") || next.is("{") ||
+                next.is("-") || next.is("+"))
+              return false;
+          }
+          ++nested;
+        } else if (t.is(")")) {
+          if (!nested)
+            break;
+          --nested;
+        } else if (!nested) {
+          if (t.is("["))
+            ++brackets;
+          if (t.is("]"))
+            --brackets;
+          if (!brackets) {
+            if (t.is("<"))
+              ++angles;
+            else if (t.is(">") || t.is(">>"))
+              angles -= t.is(">") ? 1 : 2;
+            else if (!angles && t.is("{"))
+              return false;
+            else if (!angles && (t.is("=") || t.is(";")))
+              break;
+          }
+        }
+      }
+      return true;
+    };
+    if (paren || abstract || is(")") || is("...") || parameter_clause()) {
       d.function = true;
       d.params = parameters(d.variadic);
       if (abstract || parameter || paren) {
@@ -340,6 +389,8 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
     if (!init->parenthesized &&
         (init->kind == N::Name || init->kind == N::Field))
       return init->var->type;
+    if (!init->parenthesized && init->kind == N::Function)
+      return init->type;
     return init->lvalue || init->xvalue ? ty.ref(init->type, init->xvalue)
                                         : init->type;
   }

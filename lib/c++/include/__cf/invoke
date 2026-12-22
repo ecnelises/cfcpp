@@ -1,0 +1,25 @@
+#pragma once
+#include <type_traits>
+namespace std {
+template <class F, class... Args>
+  requires(is_invocable_v<F, Args...>)
+constexpr invoke_result_t<F, Args...>
+invoke(F &&f, Args &&...args) noexcept(is_nothrow_invocable_v<F, Args...>) {
+  return std::__cf::dispatch(static_cast<F &&>(f),
+                             static_cast<Args &&>(args)...);
+}
+#if __cplusplus >= 202302L
+template <class R, class F, class... Args>
+  requires(is_invocable_r_v<R, F, Args...>)
+constexpr R
+invoke_r(F &&f,
+         Args &&...args) noexcept(is_nothrow_invocable_r_v<R, F, Args...>) {
+  if constexpr (is_void_v<R>)
+    static_cast<void>(std::__cf::dispatch(static_cast<F &&>(f),
+                                          static_cast<Args &&>(args)...));
+  else
+    return std::__cf::dispatch(static_cast<F &&>(f),
+                               static_cast<Args &&>(args)...);
+}
+#endif
+} // namespace std

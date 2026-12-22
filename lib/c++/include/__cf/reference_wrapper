@@ -1,0 +1,104 @@
+#pragma once
+#include <__cf/invoke>
+#if __cplusplus >= 202603L
+#include <compare>
+#endif
+
+namespace std {
+namespace __cf {
+template <class T> constexpr T &bind_ref(T &t) noexcept { return t; }
+template <class T> void bind_ref(T &&) = delete;
+} // namespace __cf
+
+template <class T> class reference_wrapper {
+  T *__ptr;
+
+public:
+  using type = T;
+  template <class U>
+    requires(!is_same_v<remove_cvref_t<U>, reference_wrapper> &&
+             requires { std::__cf::bind_ref<T>(std::declval<U>()); })
+  constexpr reference_wrapper(U &&value) noexcept(
+      noexcept(std::__cf::bind_ref<T>(static_cast<U &&>(value))))
+      : __ptr(__builtin_addressof(
+            std::__cf::bind_ref<T>(static_cast<U &&>(value)))) {}
+  constexpr reference_wrapper(const reference_wrapper &) noexcept = default;
+  constexpr reference_wrapper &
+  operator=(const reference_wrapper &) noexcept = default;
+
+  constexpr operator T &() const noexcept { return *__ptr; }
+  constexpr T &get() const noexcept { return *__ptr; }
+
+  template <class... Args>
+    requires(is_invocable_v<T &, Args...>)
+  constexpr invoke_result_t<T &, Args...> operator()(Args &&...args) const
+      noexcept(is_nothrow_invocable_v<T &, Args...>) {
+    return std::invoke(get(), static_cast<Args &&>(args)...);
+  }
+};
+template <class T> reference_wrapper(T &) -> reference_wrapper<T>;
+
+template <class T> constexpr reference_wrapper<T> ref(T &t) noexcept {
+  return reference_wrapper<T>(t);
+}
+template <class T> void ref(const T &&) = delete;
+template <class T>
+constexpr reference_wrapper<T> ref(reference_wrapper<T> t) noexcept {
+  return t;
+}
+
+template <class T>
+constexpr reference_wrapper<const T> cref(const T &t) noexcept {
+  return reference_wrapper<const T>(t);
+}
+template <class T> void cref(const T &&) = delete;
+template <class T>
+constexpr reference_wrapper<const T> cref(reference_wrapper<T> t) noexcept {
+  return reference_wrapper<const T>(t.get());
+}
+
+#if __cplusplus >= 202603L
+namespace __cf {
+template <class T, class U>
+  requires(
+      requires(T &x, U &y) { x <=> y; } ||
+      requires(T &x, U &y) {
+        x < y;
+        y < x;
+      })
+constexpr auto synth_compare(T &x, U &y) {
+  if constexpr (requires { x <=> y; })
+    return x <=> y;
+  else {
+    if (x < y)
+      return weak_ordering::less;
+    if (y < x)
+      return weak_ordering::greater;
+    return weak_ordering::equivalent;
+  }
+}
+} // namespace __cf
+template <class T, class U>
+  requires(is_same_v<remove_const_t<T>, remove_const_t<U>> &&
+           requires(T &x, U &y) { x == y; })
+constexpr bool operator==(reference_wrapper<T> x, reference_wrapper<U> y) {
+  return x.get() == y.get();
+}
+template <class T>
+  requires requires(T &x, const T &y) { x == y; }
+constexpr bool operator==(reference_wrapper<T> x, const T &y) {
+  return x.get() == y;
+}
+template <class T, class U>
+  requires(is_same_v<remove_const_t<T>, remove_const_t<U>> &&
+           requires(T &x, U &y) { std::__cf::synth_compare(x, y); })
+constexpr auto operator<=>(reference_wrapper<T> x, reference_wrapper<U> y) {
+  return std::__cf::synth_compare(x.get(), y.get());
+}
+template <class T>
+  requires requires(T &x, const T &y) { std::__cf::synth_compare(x, y); }
+constexpr auto operator<=>(reference_wrapper<T> x, const T &y) {
+  return std::__cf::synth_compare(x.get(), y);
+}
+#endif
+} // namespace std

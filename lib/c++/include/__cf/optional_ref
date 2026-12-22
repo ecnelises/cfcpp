@@ -2,7 +2,8 @@
 namespace __cf {
 template <class T, class U>
 inline constexpr bool binds_lvalue =
-    is_lvalue_reference_v<U> && is_convertible_v<remove_reference_t<U> *, T *>;
+    is_constructible_v<T &, U> &&
+    !reference_constructs_from_temporary_v<T &, U>;
 } // namespace __cf
 
 template <class T> class optional<T &> {
@@ -22,8 +23,9 @@ public:
     requires(!is_same_v<remove_cvref_t<U>, optional> &&
              !is_same_v<remove_cvref_t<U>, in_place_t> &&
              __cf::binds_lvalue<T, U>)
-  constexpr optional(U &&arg) noexcept
-      : __ptr(std::addressof(static_cast<T &>(arg))) {}
+  constexpr explicit(!is_convertible_v<U, T &>)
+      optional(U &&arg) noexcept(is_nothrow_constructible_v<T &, U>)
+      : __ptr(std::addressof(static_cast<T &>(static_cast<U &&>(arg)))) {}
   template <class U>
     requires(!is_same_v<remove_cv_t<T>, optional<U>> && !is_same_v<T &, U> &&
              __cf::binds_lvalue<T, U &>)
@@ -48,7 +50,8 @@ public:
   constexpr optional(const optional<U> &&) = delete;
   template <class F, class U>
   constexpr optional(__cf::OptionalMap, F &&f, U &&a)
-      : __ptr(std::addressof(static_cast<F &&>(f)(static_cast<U &&>(a)))) {}
+      : __ptr(std::addressof(
+            std::invoke(static_cast<F &&>(f), static_cast<U &&>(a)))) {}
   constexpr optional &operator=(nullopt_t) noexcept {
     reset();
     return *this;

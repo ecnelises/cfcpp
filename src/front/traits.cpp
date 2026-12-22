@@ -266,11 +266,49 @@ Expr Parser::trait() {
       return t->object() && !t->record->is_union && u->object() &&
              u->record->offset_to(t->record, false) != -1;
     }
-    if (op == "is_convertible") {
+    if (op == "is_convertible" || op == "is_nothrow_convertible") {
       auto dest = other();
       if (t->k == K::Void || dest->k == K::Void)
         return t->k == dest->k;
-      return !(dest->array() || dest->k == K::Fn) && rank(arg(t), dest) < 99;
+      auto expr = arg(t);
+      if (dest->array() || dest->k == K::Fn || rank(expr, dest) >= 99)
+        return false;
+      if (dest->object() && dest->plain == expr->type->plain) {
+        auto plan =
+            transfer_for(dest, false, !expr->lvalue, expr->type->is_const);
+        return !plan.deleted && (op == "is_convertible" || plan.no_throw);
+      }
+      if (op == "is_convertible")
+        return true;
+      if (auto f = conversion_function(expr, dest))
+        return f->no_throw;
+      if (dest->object()) {
+        const auto &name = dest->record->name;
+        auto set = functions(name + "::" + unqualified(name), {expr}, loc);
+        std::erase_if(set, [](auto method) { return method->explicit_ctor; });
+        auto match = best_overload(set, {expr}, nullptr, false);
+        return match && (*match)->no_throw;
+      }
+      return true;
+    }
+    if (op == "reference_constructs_from_temporary" ||
+        op == "reference_converts_from_temporary") {
+      auto source = other();
+      if (!t->ref() || source->k == K::Void)
+        return false;
+      auto expr = arg(source);
+      bool direct = op == "reference_constructs_from_temporary";
+      if (auto method = conversion_function(expr, t, direct))
+        source = method->result;
+      else if (rank(expr, t) >= 99)
+        return false;
+      if (!source->ref())
+        return source->k != K::Fn;
+      auto origin = source->elem;
+      auto target = t->elem;
+      return origin->plain != target->plain &&
+             !(origin->object() && target->object() &&
+               origin->record->offset_to(target->record, true) >= 0);
     }
     if (op == "is_destructible") {
       if (t->ref())
@@ -288,6 +326,12 @@ Expr Parser::trait() {
         op == "is_nothrow_constructible") {
       if (t->incomplete() || (t->object() && t->record->abstract))
         return false;
+      if (rest.size() == 1 && t->ref()) {
+        auto value = arg(rest.front());
+        if (auto method = conversion_function(value, t, true))
+          return op != "is_trivially_constructible" &&
+                 (op != "is_nothrow_constructible" || method->no_throw);
+      }
       if (rest.size() == 1 && t->object() &&
           arg(rest.front())->type->plain == t->plain) {
         auto input = arg(rest.front());

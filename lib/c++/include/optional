@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/invoke>
 #include <__cf/range_enable>
 #include <__cf/version_optional>
 #include <compare>
@@ -48,7 +49,7 @@ template <class T> union OptionalStorage {
       : item(static_cast<Args &&>(args)...) {}
   template <class F, class U>
   constexpr OptionalStorage(OptionalMap, F &&f, U &&value)
-      : item(static_cast<F &&>(f)(static_cast<U &&>(value))) {}
+      : item(std::invoke(static_cast<F &&>(f), static_cast<U &&>(value))) {}
   constexpr ~OptionalStorage()
     requires(is_trivially_destructible_v<T>)
   = default;

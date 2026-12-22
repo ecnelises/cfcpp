@@ -55,6 +55,62 @@ Expr Parser::deref(Expr e, Loc loc) {
   result->lvalue = true;
   return result;
 }
+// Test the final standard conversion independently of the implicit
+// object. In particular, operator T&() can bind a reference without
+// creating a temporary, even when the wrapper itself is a prvalue.
+Function *Parser::conversion_function(Expr object, Ty target,
+                                      bool explicit_cast) {
+  auto from = object->type;
+  if (!from->object())
+    return nullptr;
+  auto dest = target && target->ref() ? target->elem : target;
+  if (dest && dest->object() &&
+      from->record->offset_to(dest->record, false) >= 0)
+    return nullptr;
+  Overloads choices;
+  int best = 99;
+  for (auto method : from->record->methods) {
+    if (!method->method() || !method->params.empty() || method->ctor ||
+        method->dtor || (method->explicit_ctor && !explicit_cast) ||
+        !method->name.ends_with("::operator " + method->result->name))
+      continue;
+    auto result = method->result;
+    auto type = result->ref() ? result->elem : result;
+    if (method->explicit_ctor && type->plain != dest->plain)
+      continue;
+    // [over.match.ref] changed the set of permitted explicit results.
+    // N4861 requires a reference result. N4950 admits a prvalue for an
+    // rvalue reference. N5050 uses the conversion's value category.
+    if (method->explicit_ctor && target->ref() && dest->k != K::Fn) {
+      if (ctx.opt.dialect.year == 20 && !result->ref())
+        continue;
+      if (ctx.opt.dialect.year < 26 &&
+          ((target->k == K::Ref) != (result->k == K::Ref)))
+        continue;
+    }
+    if (!target && !type->scalar())
+      continue;
+    if ((from->is_const && !method->is_const) ||
+        (method->ref_qualifier == K::RRef && object->lvalue) ||
+        (method->ref_qualifier == K::Ref && !object->lvalue &&
+         !method->is_const))
+      continue;
+    Node value{N::Unresolved, object->loc, type};
+    value.lvalue = result->k == K::Ref;
+    value.xvalue = result->k == K::RRef;
+    int quality = target ? rank(&value, target, false) : 0;
+    if (quality >= 99 || quality > best)
+      continue;
+    if (quality < best) {
+      choices.clear();
+      best = quality;
+    }
+    choices.push_back(method);
+  }
+  if (choices.empty())
+    return nullptr;
+  return best_overload(choices, {}, object, false).value_or(nullptr);
+}
 int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (!e->type) {
     if (e->kind == N::MemberAddress)
@@ -79,20 +135,30 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     return 2;
   }
   Ty from = e->type;
+  if (user_conversion && to->ref() && from->object() &&
+      conversion_function(e, to))
+    return 4;
   if (to->ref()) {
     auto t = to->elem;
-    if (to->k == K::RRef && e->lvalue)
-      return 99;
-    if (to->k == K::Ref && !t->is_const && !e->lvalue)
-      return 99;
-    if (from->is_const && !t->is_const)
-      return 99;
-    if (from->plain == t->plain)
-      return from == t ? 0 : 1;
-    if (from->object() && t->object() &&
-        from->record->offset_to(t->record, owner != from->record) >= 0)
-      return 2;
-    if (!t->is_const)
+    bool same = from->plain == t->plain;
+    bool derived =
+        from->object() && t->object() &&
+        from->record->offset_to(t->record, owner != from->record) >= 0;
+    bool mutable_ref = to->k == K::Ref && (!t->is_const || t->is_volatile);
+    if (same || derived) {
+      if (to->k == K::RRef && e->lvalue && from->k != K::Fn)
+        return 99;
+      if (mutable_ref && !e->lvalue && from->k != K::Fn)
+        return 99;
+      if ((from->is_const && !t->is_const) ||
+          (from->is_volatile && !t->is_volatile))
+        return 99;
+      return same ? int(from != t) : 2;
+    }
+    // A conversion to an unrelated type can materialize a new object.
+    // Only an rvalue reference or a non-volatile const lvalue reference
+    // can bind to it.
+    if (mutable_ref)
       return 99;
     to = t;
   }
@@ -112,7 +178,9 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     if (ctx.generic.contains(from->record->name + "::operator()"))
       return 4;
     for (auto f : from->record->methods)
-      if (f->type(ty) == to->elem)
+      if (f->type(ty) == to->elem ||
+          (f->no_throw &&
+           ty.signature(f->type(ty), false, false, K::Void, false) == to->elem))
         return 4;
     return 99;
   }
@@ -125,6 +193,10 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
       from->elem->record->offset_to(to->elem->record,
                                     owner != from->elem->record) >= 0)
     return 2;
+  if (from->ptr() && to->ptr() && from->elem->k == K::Fn &&
+      from->elem->no_throw &&
+      ty.signature(from->elem, false, false, K::Void, false) == to->elem)
+    return 1;
   if (compatible_ptr(from, to))
     return to->elem->k == K::Void ? 2 : 1;
   if (from->number() && to->number() && to->k != K::Enum) {
@@ -135,13 +207,8 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   }
   if (!user_conversion)
     return 99;
-  if (from->object()) {
-    for (auto f : from->record->methods)
-      if (!f->explicit_ctor && !f->is_deleted && f->params.empty() &&
-          (!from->is_const || f->is_const) &&
-          f->name.ends_with("::operator " + to->plain->name))
-        return 4;
-  }
+  if (from->object() && conversion_function(e, to))
+    return 4;
   if (to->object() && !to->incomplete()) {
     const auto &record = to->record->name;
     auto set = functions(record + "::" + unqualified(record), {e}, e->loc);
@@ -177,6 +244,9 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
   auto loc = e->loc;
   if (to->k == K::Void && explicit_cast)
     return ctx.make(N::Cast, loc, to, {e});
+  if (e->type->object())
+    if (auto f = conversion_function(e, to, explicit_cast))
+      return convert(invoke(f, {}, e, loc), to);
   if (to->ref()) {
     Ty t = to->elem;
     if (rank(e, to) >= 99 && !explicit_cast)
@@ -217,16 +287,9 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
   }
   if (to->object() && from->plain == to->plain)
     return e;
-  if (from->object()) {
-    if (from->record->captureless && to->ptr() && to->elem->k == K::Fn)
-      return lambda_pointer(e, to);
-    auto methods =
-        candidates(from->plain->name + "::operator " + to->plain->name);
-    if (!explicit_cast)
-      std::erase_if(methods, [](auto f) { return f->explicit_ctor; });
-    if (!methods.empty())
-      return invoke(resolve(methods, {}, e, loc, "conversion"), {}, e, loc);
-  }
+  if (from->object() && from->record->captureless && to->ptr() &&
+      to->elem->k == K::Fn)
+    return lambda_pointer(e, to);
   if (to->object())
     return construct(to, {e}, loc, !explicit_cast);
   if (from->member() || to->member())
@@ -332,6 +395,12 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
   }
   if (op == "&&" || op == "||")
     return ctx.make(N::Binary, loc, ty[K::Bool], {boolean(a), boolean(b)}, op);
+  if (a->type->object())
+    if (auto f = conversion_function(a, nullptr))
+      a = invoke(f, {}, a, loc);
+  if (b->type->object())
+    if (auto f = conversion_function(b, nullptr))
+      b = invoke(f, {}, b, loc);
   if (op == "<=>" && a->type->array() && b->type->array())
     diagnostic(loc, "three-way comparison of two arrays", "E.compare.operands");
   a = decay(a);

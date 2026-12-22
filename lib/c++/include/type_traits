@@ -94,6 +94,11 @@ __CF_TRAIT(is_destructible)
   template <class A, class B> using name = bool_constant<name##_v<A, B>>;
 __CF_RELATION(is_same)
 __CF_RELATION(is_convertible)
+__CF_RELATION(is_nothrow_convertible)
+#if __cplusplus >= 202302L
+__CF_RELATION(reference_constructs_from_temporary)
+__CF_RELATION(reference_converts_from_temporary)
+#endif
 __CF_RELATION(is_base_of)
 __CF_RELATION(is_assignable)
 __CF_RELATION(is_nothrow_assignable)
@@ -223,6 +228,7 @@ using is_nothrow_move_assignable =
     bool_constant<is_nothrow_move_assignable_v<T>>;
 
 template <class T> add_rvalue_reference_t<T> declval() noexcept;
+#include <__cf/invoke_traits>
 constexpr bool is_constant_evaluated() noexcept {
   return __builtin_is_constant_evaluated();
 }

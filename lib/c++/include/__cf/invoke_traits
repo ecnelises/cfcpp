@@ -1,0 +1,142 @@
+// Included inside namespace std by <type_traits>.
+template <class T> class reference_wrapper;
+
+template <class T> struct unwrap_reference {
+  using type = T;
+};
+template <class U> struct unwrap_reference<reference_wrapper<U>> {
+  using type = U &;
+};
+template <class T>
+using unwrap_reference_t = typename unwrap_reference<T>::type;
+template <class T> struct unwrap_ref_decay : unwrap_reference<decay_t<T>> {};
+template <class T>
+using unwrap_ref_decay_t = typename unwrap_ref_decay<T>::type;
+
+namespace __cf {
+template <class T> inline constexpr bool is_wrapper = false;
+template <class T>
+inline constexpr bool is_wrapper<reference_wrapper<T>> = true;
+
+template <class C, class T>
+inline constexpr bool direct_target =
+    is_same_v<C, remove_cvref_t<T>> || is_base_of_v<C, remove_cvref_t<T>>;
+
+template <class C, class T>
+  requires(direct_target<C, T>)
+constexpr T &&target(T &&object) noexcept {
+  return static_cast<T &&>(object);
+}
+template <class C, class T>
+  requires(!direct_target<C, T> && is_wrapper<remove_cvref_t<T>>)
+constexpr decltype(auto) target(T &&object) noexcept {
+  return object.get();
+}
+template <class C, class T>
+  requires(!direct_target<C, T> && !is_wrapper<remove_cvref_t<T>> &&
+           requires(T &&obj) { *static_cast<T &&>(obj); })
+constexpr decltype(auto)
+target(T &&object) noexcept(noexcept(*static_cast<T &&>(object))) {
+  return *static_cast<T &&>(object);
+}
+
+// Use the same expressions for viability, exception specifications and
+// invocation, including the category of the object on the left of .*.
+template <class F, class... Args>
+  requires requires(F &&f, Args &&...args) {
+    static_cast<F &&>(f)(static_cast<Args &&>(args)...);
+  }
+constexpr decltype(auto) dispatch(F &&f, Args &&...args) noexcept(
+    noexcept(static_cast<F &&>(f)(static_cast<Args &&>(args)...))) {
+  return static_cast<F &&>(f)(static_cast<Args &&>(args)...);
+}
+
+template <class M, class C, class T>
+  requires(!is_function_v<M> &&
+           requires(M C::*p, T &&obj) {
+             std::__cf::target<C>(static_cast<T &&>(obj)).*p;
+           })
+constexpr decltype(auto) dispatch(M C::*p, T &&object) noexcept(
+    noexcept(std::__cf::target<C>(static_cast<T &&>(object)).*p)) {
+  return std::__cf::target<C>(static_cast<T &&>(object)).*p;
+}
+
+template <class M, class C, class T, class... Args>
+  requires(is_function_v<M> &&
+           requires(M C::*p, T &&obj, Args &&...args) {
+             (std::__cf::target<C>(static_cast<T &&>(obj)).*
+              p)(static_cast<Args &&>(args)...);
+           })
+constexpr decltype(auto) dispatch(M C::*p, T &&object, Args &&...args) noexcept(
+    noexcept((std::__cf::target<C>(static_cast<T &&>(object)).*
+              p)(static_cast<Args &&>(args)...))) {
+  return (std::__cf::target<C>(static_cast<T &&>(object)).*
+          p)(static_cast<Args &&>(args)...);
+}
+
+template <class R> void accept(R) noexcept;
+} // namespace __cf
+
+template <class F, class... Args>
+inline constexpr bool is_invocable_v = requires {
+  std::__cf::dispatch(std::declval<F>(), std::declval<Args>()...);
+};
+template <class F, class... Args>
+using is_invocable = bool_constant<is_invocable_v<F, Args...>>;
+
+template <class F, class... Args>
+inline constexpr bool is_nothrow_invocable_v = requires {
+  { std::__cf::dispatch(std::declval<F>(), std::declval<Args>()...) } noexcept;
+};
+template <class F, class... Args>
+using is_nothrow_invocable = bool_constant<is_nothrow_invocable_v<F, Args...>>;
+
+template <class F, class... Args> struct invoke_result {};
+template <class F, class... Args>
+  requires(is_invocable_v<F, Args...>)
+struct invoke_result<F, Args...> {
+  using type =
+      decltype(std::__cf::dispatch(std::declval<F>(), std::declval<Args>()...));
+};
+template <class F, class... Args>
+using invoke_result_t = typename invoke_result<F, Args...>::type;
+
+namespace __cf {
+template <class R, class F, class... Args>
+constexpr bool call_as(bool nonthrowing) {
+  if constexpr (is_void_v<R>) {
+    return nonthrowing ? is_nothrow_invocable_v<F, Args...>
+                       : is_invocable_v<F, Args...>;
+  } else if constexpr (is_array_v<R> || is_function_v<R> ||
+                       !is_invocable_v<F, Args...>) {
+    return false;
+#if __cplusplus >= 202302L
+  } else if constexpr (reference_converts_from_temporary_v<
+                           R, invoke_result_t<F, Args...>>) {
+    return false;
+#endif
+  } else {
+    if (nonthrowing)
+      return requires {
+        {
+          std::__cf::accept<R>(
+              std::__cf::dispatch(std::declval<F>(), std::declval<Args>()...))
+        } noexcept;
+      };
+    return requires {
+      std::__cf::accept<R>(
+          std::__cf::dispatch(std::declval<F>(), std::declval<Args>()...));
+    };
+  }
+}
+} // namespace __cf
+template <class R, class F, class... Args>
+inline constexpr bool is_invocable_r_v = __cf::call_as<R, F, Args...>(false);
+template <class R, class F, class... Args>
+using is_invocable_r = bool_constant<is_invocable_r_v<R, F, Args...>>;
+template <class R, class F, class... Args>
+inline constexpr bool is_nothrow_invocable_r_v =
+    __cf::call_as<R, F, Args...>(true);
+template <class R, class F, class... Args>
+using is_nothrow_invocable_r =
+    bool_constant<is_nothrow_invocable_r_v<R, F, Args...>>;

@@ -6,7 +6,8 @@ namespace {
 bool substitution_failure(const Error &e) {
   return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||
          e.code == "E.template.disabled" || e.code.starts_with("E.type.") ||
-         e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.");
+         e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
+         e.code.starts_with("E.member.");
 }
 } // namespace
 Tokens Parser::requires_clause() {

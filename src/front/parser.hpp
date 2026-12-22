@@ -173,6 +173,8 @@ class Parser {
   }
   // Nested tests of a converting constructor admit only standard
   // conversions for its argument ([over.best.ics]).
+  Function *conversion_function(Expr object, Ty target,
+                                bool explicit_cast = false);
   int rank(Expr arg, Ty to, bool user_conversion = true);
   enum class OverloadFailure { NoMatch, Ambiguous, Deleted };
   using Selection = std::expected<Function *, OverloadFailure>;

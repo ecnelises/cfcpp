@@ -13,8 +13,13 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
     auto &args = value->children;
     if (type->ref()) {
       if (args.size() == 1 && value->text != "designated" &&
-          !type->elem->array())
-        return convert(args.front(), type);
+          !type->elem->array()) {
+        auto arg = args.front();
+        if (value->text == "direct" && arg->type && arg->type->object())
+          if (auto conversion = conversion_function(arg, type, true))
+            arg = invoke(conversion, {}, arg, arg->loc);
+        return convert(arg, type);
+      }
       return convert(initialize(type->elem, value, true), type);
     }
     if (value->text == "designated") {

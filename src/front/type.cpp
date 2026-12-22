@@ -170,8 +170,13 @@ Ty TypeSystem::member(Record *owner, Ty t) {
   return intern(std::move(result));
 }
 Ty TypeSystem::signature(Ty function, bool c, bool v, K ref, bool no_throw) {
-  if (!c && !v && ref == K::Void && !no_throw)
+  if (c == function->function_const && v == function->function_volatile &&
+      ref == function->function_ref && no_throw == function->no_throw)
     return function;
+  if (function->function_const || function->function_volatile ||
+      function->function_ref != K::Void || function->no_throw)
+    function =
+        this->function(function->elem, function->params, function->variadic);
   Type result = *function;
   result.plain = nullptr;
   result.function_const = c;

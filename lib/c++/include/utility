@@ -136,8 +136,10 @@ constexpr const U &&get(const pair<A, B> &&obj) noexcept {
     return std::get<1>(static_cast<const pair<A, B> &&>(obj));
 }
 
-template <class A, class B> constexpr pair<A, B> make_pair(A a, B b) {
-  return pair<A, B>{a, b};
+template <class A, class B>
+constexpr pair<unwrap_ref_decay_t<A>, unwrap_ref_decay_t<B>> make_pair(A &&a,
+                                                                       B &&b) {
+  return {static_cast<A &&>(a), static_cast<B &&>(b)};
 }
 template <class A, class B> constexpr bool cmp_equal(A a, B b) {
   if ((a < 0) != (b < 0))

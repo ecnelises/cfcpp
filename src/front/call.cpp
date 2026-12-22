@@ -228,11 +228,16 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         y = b.fn->ref_qualifier;
       } else {
         size_t index = i - size_t(object != nullptr);
-        if (args[index]->lvalue || index >= a.fn->params.size() ||
-            index >= b.fn->params.size())
+        if (index >= a.fn->params.size() || index >= b.fn->params.size())
           continue;
         x = a.fn->params[index]->type->k;
         y = b.fn->params[index]->type->k;
+        // Function lvalues may also bind to an rvalue reference.
+        // In that case [over.ics.rank] prefers the lvalue reference.
+        if (args[index]->type && args[index]->type->k == K::Fn)
+          std::swap(x, y);
+        else if (args[index]->lvalue)
+          continue;
       }
       if (x == K::Ref && y == K::RRef)
         return false;

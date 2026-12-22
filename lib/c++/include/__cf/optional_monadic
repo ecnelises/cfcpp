@@ -2,14 +2,15 @@
 // invocation. A prvalue result need not have a copy or move constructor.
 #define __CF_OPTIONAL_MAP(QUAL, VALUE)                                         \
   template <class F> constexpr auto and_then(F &&f) QUAL {                     \
-    using R = remove_cvref_t<decltype(static_cast<F &&>(f)(VALUE))>;           \
+    using R =                                                                  \
+        remove_cvref_t<decltype(std::invoke(static_cast<F &&>(f), VALUE))>;    \
     static_assert(__cf::is_optional<R>);                                       \
     if (has_value())                                                           \
-      return static_cast<F &&>(f)(VALUE);                                      \
+      return std::invoke(static_cast<F &&>(f), VALUE);                         \
     return R();                                                                \
   }                                                                            \
   template <class F> constexpr auto transform(F &&f) QUAL {                    \
-    using U = remove_cv_t<decltype(static_cast<F &&>(f)(VALUE))>;              \
+    using U = remove_cv_t<decltype(std::invoke(static_cast<F &&>(f), VALUE))>; \
     if (has_value())                                                           \
       return optional<U>(__cf::OptionalMap{}, static_cast<F &&>(f), VALUE);    \
     return optional<U>();                                                      \

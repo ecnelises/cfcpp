@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/invoke>
 #include <__cf/version_tuple>
 #include <utility>
 namespace std {
@@ -116,8 +117,9 @@ constexpr const U &&get(const tuple<T...> &&obj) noexcept {
       static_cast<const tuple<T...> &&>(obj));
 }
 
-template <class... T> constexpr tuple<decay_t<T>...> make_tuple(T &&...args) {
-  return tuple<decay_t<T>...>(static_cast<T &&>(args)...);
+template <class... T>
+constexpr tuple<unwrap_ref_decay_t<T>...> make_tuple(T &&...args) {
+  return tuple<unwrap_ref_decay_t<T>...>(static_cast<T &&>(args)...);
 }
 struct __ignore_assignment {
   template <class U>
@@ -136,7 +138,8 @@ constexpr tuple<T &&...> forward_as_tuple(T &&...args) noexcept {
 template <class F, class T, size_t... I>
 constexpr decltype(auto) __apply(F &&f, T &&args,
                                  integer_sequence<size_t, I...>) {
-  return static_cast<F &&>(f)(std::get<I>(static_cast<T &&>(args))...);
+  return std::invoke(static_cast<F &&>(f),
+                     std::get<I>(static_cast<T &&>(args))...);
 }
 template <class F, class T> constexpr decltype(auto) apply(F &&f, T &&args) {
   return std::__apply(

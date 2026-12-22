@@ -543,6 +543,11 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (prev->result != current.result || prev->constant != current.constant ||
         prev->immediate != current.immediate)
       diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");
+    if (prev->no_throw != current.no_throw)
+      diagnostic(d.loc,
+                 "incompatible exception specification for '" + current.name +
+                     "'",
+                 "E.except.spec");
     if (defined && prev->defined)
       diagnostic(d.loc, "redefinition of function '" + current.name + "'");
     for (size_t i = 0; i < d.params.size(); ++i) {

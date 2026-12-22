@@ -369,7 +369,7 @@ Expr Parser::primary() {
   if (take("(")) {
     auto e = expression();
     need(")");
-    if (e->kind == N::Name || e->kind == N::Field)
+    if (e->kind == N::Name || e->kind == N::Field || e->kind == N::Function)
       e->parenthesized = true;
     return e;
   }
