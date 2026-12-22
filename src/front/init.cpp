@@ -75,15 +75,30 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       auto name = r.name + "::" + unqualified(r.name);
       auto constructors = candidates(name);
       if (!constructors.empty() || ctx.generic.contains(name)) {
-        if (list_init && !args.empty())
-          for (auto ctor : constructors)
-            if (ctor->params.size() == 1) {
-              auto param = ctor->params[0]->type;
-              if (param->object() &&
-                  param->name.starts_with("std::initializer_list<"))
-                return invoke(ctor, {initialize(param, value, true)}, nullptr,
-                              loc);
-            }
+        // [over.match.list] In phase one the *entire* braced list is
+        // the sole argument. If it cannot initialize any initializer_list
+        // parameter, retry with the clauses as separate arguments.
+        bool has_default = std::ranges::any_of(constructors, [](auto ctor) {
+          return ctor->params.empty() || ctor->params[0]->init;
+        });
+        if (list_init && (!args.empty() || !has_default)) {
+          auto list_ctors = functions(name, {value}, loc);
+          auto target = [](Function *ctor) {
+            auto type = ctor->params[0]->type;
+            return type->ref() ? type->elem->plain : type->plain;
+          };
+          std::erase_if(list_ctors, [&](auto ctor) {
+            return ctor->params.empty() ||
+                   (ctor->params.size() > 1 && !ctor->params[1]->init) ||
+                   !target(ctor)->name.starts_with("std::initializer_list<") ||
+                   rank(value, ctor->params[0]->type) >= 99;
+          });
+          if (!list_ctors.empty()) {
+            auto selected = resolve(list_ctors, {value}, nullptr, loc, name);
+            auto list = initialize(target(selected), value, true);
+            return invoke(selected, {list}, nullptr, loc);
+          }
+        }
         return construct(type, args, loc);
       }
       if (args.size() == 1 && args[0]->type &&
