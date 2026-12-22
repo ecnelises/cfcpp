@@ -40,7 +40,7 @@ struct Lower {
     int storage, address;
     Ty type;
     bool array, placement;
-    int constructed;
+    int constructed, bytes;
   };
   vector<Allocation> pending_allocations;
   int new_expression(Expr e);

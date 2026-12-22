@@ -202,10 +202,12 @@ int Lower::new_expression(Expr e) {
   int storage = 0, p = 0;
   if (placement) {
     storage = p = value(e->arg(2));
-    if (checked)
-      p = external(e->text == "construct_at" ? "__cf_construct_at"
-                                             : "__cf_placement",
-                   ir::Ptr, {p, n, b.literal(type->align(), ir::U64)});
+    if (checked) {
+      string op =
+          e->text == "construct_at" ? "__cf_construct_at$" : "__cf_placement$";
+      p = external(op + hex_bytes(type->plain->name), ir::Ptr,
+                   {p, n, b.literal(type->align(), ir::U64)});
+    }
   } else {
     int bytes =
         cookie ? b.emit(ir::Add, ir::U64, {n, b.literal(cookie_bytes, ir::U64)})
@@ -227,7 +229,7 @@ int Lower::new_expression(Expr e) {
       b.emit(ir::Store, ir::Void, {completed, b.literal(0, ir::U64)});
     }
     pending_allocations.push_back(
-        {storage, p, type, array, placement, completed});
+        {storage, p, type, array, placement, completed, n});
     for (size_t i = 0; i < listed; ++i) {
       init(offset(p, int64_t(i) * type->size()), type, e->arg(i + 3));
       if (completed)
@@ -279,7 +281,12 @@ void Lower::discard_allocation(const Allocation &allocation) {
     auto n = b.emit(ir::Load, ir::U64, {allocation.constructed});
     destroy_array(allocation.address, allocation.type, n);
   }
-  if (!allocation.placement)
+  if (allocation.placement && checked) {
+    // A constructor that exits by throwing did not establish a live
+    // object. Its caller still owns the storage and may try again.
+    external("__cf_object_end$" + hex_bytes(allocation.type->plain->name),
+             ir::Void, {allocation.address, allocation.bytes});
+  } else if (!allocation.placement)
     external(checked ? (allocation.array ? "__cf_delete_array" : "__cf_delete")
                      : "free",
              ir::Void, {allocation.storage});
@@ -327,7 +334,7 @@ int Lower::delete_expression(Expr e) {
   }
   if (explicit_call) {
     if (checked)
-      external("__cf_object_end", ir::Void,
+      external("__cf_object_end$" + hex_bytes(type->plain->name), ir::Void,
                {p, b.literal(type->size(), ir::U64)});
   } else
     external(checked ? (e->bits ? "__cf_delete_array" : "__cf_delete") : "free",

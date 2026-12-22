@@ -27,6 +27,15 @@ class VM {
     Storage storage;
     std::map<size_t, Provenance> pointers;
     void forget(size_t at, size_t size);
+    struct Placement {
+      size_t size;
+      string_view type;
+    };
+    // Byte states still reject accesses to destroyed members. Track their
+    // enclosing placement objects independently, even at the same offset.
+    std::map<size_t, vector<Placement>> active;
+    void begin_object(size_t at, size_t size, string_view type);
+    bool end_object(size_t at, size_t size, string_view type);
   };
   const Module &mod;
   bool strict, checked;

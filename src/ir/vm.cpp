@@ -39,6 +39,34 @@ void VM::Region::forget(size_t at, size_t size) {
   auto first = pointers.lower_bound(at > 7 ? at - 7 : 0);
   pointers.erase(first, pointers.lower_bound(at + size));
 }
+void VM::Region::begin_object(size_t at, size_t n, string_view type) {
+  if (!n)
+    return;
+  active.erase(active.upper_bound(at), active.lower_bound(at + n));
+  auto &objects = active[at];
+  // Replacing an object ends any still recorded subobjects of that object.
+  auto previous = std::ranges::find_if(objects, [&](const auto &item) {
+    return item.size < n || (item.size == n && item.type == type);
+  });
+  objects.erase(previous, objects.end());
+  objects.push_back({n, type});
+}
+bool VM::Region::end_object(size_t at, size_t n, string_view type) {
+  auto entry = active.find(at);
+  if (entry == active.end())
+    return false;
+  auto &objects = entry->second;
+  auto match = std::ranges::find_if(objects, [&](const auto &item) {
+    return item.size == n && item.type == type;
+  });
+  if (match == objects.end())
+    return false;
+  objects.erase(match, objects.end());
+  if (objects.empty())
+    active.erase(entry);
+  active.erase(active.upper_bound(at), active.lower_bound(at + n));
+  return true;
+}
 [[noreturn]] void VM::error(string s, string code) const {
   Error ex(loc, std::move(s), strict ? "E.constexpr" : std::move(code));
   for (size_t i = trace.size(); i && ex.notes.size() < 16; --i) {
@@ -265,22 +293,33 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
     std::ranges::fill(mask, Inactive);
     return p;
   }
-  if ((name == "__cf_construct_at" || name == "__cf_placement") &&
+  // Typed lifetime intrinsics encode the unqualified type in the call
+  // symbol. The string view refers to immutable module-owned IR. Accept
+  // earlier images whose intrinsics have no type suffix as well.
+  auto separator = name.find('$');
+  auto operation = string_view(name).substr(0, separator);
+  auto object_type = separator == string::npos
+                         ? string_view{}
+                         : string_view(name).substr(separator + 1);
+  if ((operation == "__cf_construct_at" || operation == "__cf_placement") &&
       args.size() == 3) {
-    if (strict && mod.dialect.year < 26 && name == "__cf_placement")
+    if (strict && mod.dialect.year < 26 && operation == "__cf_placement")
       error("placement new in constant evaluation requires C++26");
     auto p = args[0];
     auto n = args[1].bits, align = args[2].bits;
     if (!align || (align & (align - 1)) || align > 16)
       error("invalid object alignment");
     auto [r, off] = resolve(p, n, true, align, true);
+    r->begin_object(off, n, object_type);
     r->forget(off, n);
     r->initialized.replace(off, n, n, Uninitialized);
     return p;
   }
-  if (name == "__cf_object_end" && args.size() == 2) {
+  if (operation == "__cf_object_end" && args.size() == 2) {
     auto n = args[1].bits;
-    auto [r, off] = resolve(args[0], n);
+    auto [r, off] = resolve(args[0], n, false, 1, true);
+    if (!r->end_object(off, n, object_type))
+      resolve(args[0], n);
     r->initialized.replace(off, n, n, Inactive);
     r->forget(off, n);
     return 0;
