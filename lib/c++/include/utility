@@ -88,6 +88,26 @@ constexpr void swap(const pair<A, B> &a,
 
 template <class A, class B>
 struct tuple_size<pair<A, B>> : integral_constant<size_t, 2> {};
+namespace __cf {
+template <class A, class B> inline constexpr bool tuple_like<pair<A, B>> = true;
+} // namespace __cf
+#if __cplusplus >= 202302L
+template <class A, class B, class C, class D>
+  requires requires { typename pair<common_type_t<A, C>, common_type_t<B, D>>; }
+struct common_type<pair<A, B>, pair<C, D>> {
+  using type = pair<common_type_t<A, C>, common_type_t<B, D>>;
+};
+template <class A, class B, class C, class D, template <class> class TQ,
+          template <class> class UQ>
+  requires requires {
+    typename pair<common_reference_t<TQ<A>, UQ<C>>,
+                  common_reference_t<TQ<B>, UQ<D>>>;
+  }
+struct basic_common_reference<pair<A, B>, pair<C, D>, TQ, UQ> {
+  using type =
+      pair<common_reference_t<TQ<A>, UQ<C>>, common_reference_t<TQ<B>, UQ<D>>>;
+};
+#endif
 template <size_t I, class A, class B> struct tuple_element<I, pair<A, B>> {
   static_assert(I < 2);
   using type = conditional_t<I == 0, A, B>;

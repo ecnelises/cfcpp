@@ -58,9 +58,7 @@ Ty Parser::transform() {
       diagnostic(loc, "disabled type in substitution", "E.template.disabled");
     return choose ? a : b;
   }
-  Ty t = type_id(), u = nullptr;
-  if (take(","))
-    u = type_id();
+  Ty t = type_id();
   need(")");
   if (op == "remove_reference")
     return t->ref() ? t->elem : t;
@@ -110,21 +108,6 @@ Ty Parser::transform() {
     auto result =
         op == "make_unsigned" ? unsign : ty[static_cast<K>(int(unsign->k) - 1)];
     return ty.qualify(result, t->is_const, t->is_volatile);
-  }
-  if (op == "common_type" && u) {
-    t = ty.decay(t);
-    u = ty.decay(u);
-    if (t == u)
-      return t;
-    if (t->number() && u->number())
-      return ty.common(t, u);
-    if (t->ptr() && u->k == K::Null)
-      return t;
-    if (u->ptr() && t->k == K::Null)
-      return u;
-    if (t->ptr() && u->ptr() && t->elem->plain == u->elem->plain)
-      return ty.ptr(
-          ty.qualify(t->elem, u->elem->is_const, u->elem->is_volatile));
   }
   diagnostic(
       loc, "unavailable type transformation '" + op + "' for '" + t->name + "'",

@@ -142,11 +142,6 @@ template <class T, class F> struct conditional<false, T, F> {
 };
 template <bool B, class T, class F>
 using conditional_t = typename conditional<B, T, F>::type;
-template <class T, class U = T> struct common_type {
-  using type = __builtin_cfcpp_type(common_type, T, U);
-};
-template <class T, class U = T>
-using common_type_t = typename common_type<T, U>::type;
 template <class T>
 inline constexpr size_t rank_v = __builtin_cfcpp_trait(rank, T);
 template <class T> using rank = integral_constant<size_t, rank_v<T>>;
@@ -159,16 +154,35 @@ template <class T>
 using alignment_of = integral_constant<size_t, alignment_of_v<T>>;
 
 template <class... Ts> using void_t = void;
+template <class... Pred> struct conjunction : true_type {};
+template <class... Pred> struct disjunction : false_type {};
+namespace __cf {
+// Instantiate the tail only when the head does not determine the result.
+// Inherit from the selected predicate, retaining its member names and value
+// type.
+template <bool More, class Head, class... Tail> struct AndStep : Head {};
+template <class Head, class... Tail>
+struct AndStep<true, Head, Tail...> : conjunction<Tail...> {};
+template <bool More, class Head, class... Tail> struct OrStep : Head {};
+template <class Head, class... Tail>
+struct OrStep<true, Head, Tail...> : disjunction<Tail...> {};
+} // namespace __cf
+template <class T> struct conjunction<T> : T {};
+template <class T, class U, class... Tail>
+struct conjunction<T, U, Tail...>
+    : __cf::AndStep<static_cast<bool>(T::value), T, U, Tail...> {};
 template <class... Pred>
-inline constexpr bool conjunction_v = (Pred::value && ...);
+inline constexpr bool conjunction_v = conjunction<Pred...>::value;
+template <class T> struct disjunction<T> : T {};
+template <class T, class U, class... Tail>
+struct disjunction<T, U, Tail...>
+    : __cf::OrStep<!static_cast<bool>(T::value), T, U, Tail...> {};
 template <class... Pred>
-using conjunction = bool_constant<conjunction_v<Pred...>>;
-template <class... Pred>
-inline constexpr bool disjunction_v = (Pred::value || ...);
-template <class... Pred>
-using disjunction = bool_constant<disjunction_v<Pred...>>;
-template <class Pred> inline constexpr bool negation_v = !Pred::value;
-template <class Pred> using negation = bool_constant<negation_v<Pred>>;
+inline constexpr bool disjunction_v = disjunction<Pred...>::value;
+template <class Pred>
+struct negation : bool_constant<!static_cast<bool>(Pred::value)> {};
+template <class Pred> inline constexpr bool negation_v = negation<Pred>::value;
+
 template <class T, class... A>
 inline constexpr bool is_constructible_v =
     __builtin_cfcpp_trait(is_constructible, T, A...);
@@ -229,6 +243,7 @@ using is_nothrow_move_assignable =
     bool_constant<is_nothrow_move_assignable_v<T>>;
 
 template <class T> add_rvalue_reference_t<T> declval() noexcept;
+#include <__cf/common>
 #include <__cf/invoke_traits>
 #include <__cf/swap>
 constexpr bool is_constant_evaluated() noexcept {

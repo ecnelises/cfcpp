@@ -1,6 +1,7 @@
 #pragma once
 #define __cpp_lib_invoke 201411L
 #if __cplusplus >= 202302L
+#define __cpp_lib_common_reference_wrapper 202302L
 #define __cpp_lib_invoke_r 202106L
 #endif
 #if __cplusplus >= 202603L

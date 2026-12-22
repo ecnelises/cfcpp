@@ -107,6 +107,10 @@ template <class T, class... U>
 array(T, U...) -> array<T, 1 + sizeof...(U)>;
 template <class T, size_t N>
 struct tuple_size<array<T, N>> : integral_constant<size_t, N> {};
+namespace __cf {
+template <class T, size_t N>
+inline constexpr bool tuple_like<array<T, N>> = true;
+} // namespace __cf
 template <size_t I, class T, size_t N> struct tuple_element<I, array<T, N>> {
   static_assert(I < N);
   using type = T;

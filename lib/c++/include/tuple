@@ -82,6 +82,12 @@ struct tuple_element<I, tuple<H, T...>> {
 template <class H, class... T> struct tuple_element<0, tuple<H, T...>> {
   using type = H;
 };
+namespace __cf {
+template <class... T> inline constexpr bool tuple_like<tuple<T...>> = true;
+} // namespace __cf
+#if __cplusplus >= 202302L
+#include <__cf/tuple_common>
+#endif
 template <class U, class... T> constexpr size_t __tuple_index() {
   bool match[] = {is_same_v<U, T>...};
   for (size_t i = 0; i < sizeof...(T); ++i)

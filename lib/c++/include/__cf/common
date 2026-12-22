@@ -1,0 +1,140 @@
+// Included inside namespace std by <type_traits>. Keep each fallback in
+// a separate specialization so only the selected operation is instantiated.
+template <class... T> struct common_type {};
+template <class... T> using common_type_t = typename common_type<T...>::type;
+template <class... T> struct common_reference {};
+template <class... T>
+using common_reference_t = typename common_reference<T...>::type;
+template <class T, class U, template <class> class TQual,
+          template <class> class UQual>
+struct basic_common_reference {};
+
+namespace __cf {
+template <class T>
+using ConstRef = add_lvalue_reference_t<const remove_reference_t<T>>;
+template <class From, class To>
+using CopyConst = conditional_t<is_const_v<From>, add_const_t<To>, To>;
+template <class From, class To>
+using CopyCV =
+    conditional_t<is_volatile_v<From>, add_volatile_t<CopyConst<From, To>>,
+                  CopyConst<From, To>>;
+
+// Unlike declval<T>(), an expression of type T here must be a prvalue
+// when T is an object type. A declaration alone suffices under decltype.
+template <class T> T conditional_value() noexcept;
+template <class X, class Y>
+using CondResult =
+    decltype(false ? conditional_value<X>() : conditional_value<Y>());
+template <class T, class U>
+using DecayedResult =
+    decay_t<decltype(false ? std::declval<T>() : std::declval<U>())>;
+
+template <class T, class U> struct CommonConst {};
+template <class T, class U>
+  requires requires { typename CondResult<ConstRef<T>, ConstRef<U>>; }
+struct CommonConst<T, U> {
+  using type = decay_t<CondResult<ConstRef<T>, ConstRef<U>>>;
+};
+template <class T, class U> struct CommonDecay : CommonConst<T, U> {};
+template <class T, class U>
+  requires requires { typename DecayedResult<T, U>; }
+struct CommonDecay<T, U> {
+  using type = DecayedResult<T, U>;
+};
+template <class T, class U>
+struct CommonPair : common_type<decay_t<T>, decay_t<U>> {};
+template <class T, class U>
+  requires(is_same_v<decay_t<T>, T> && is_same_v<decay_t<U>, U>)
+struct CommonPair<T, U> : CommonDecay<T, U> {};
+} // namespace __cf
+
+template <class T> struct common_type<T> : common_type<T, T> {};
+template <class T, class U>
+struct common_type<T, U> : __cf::CommonPair<T, U> {};
+template <class T, class U, class V, class... Tail>
+  requires requires { typename common_type_t<T, U>; }
+struct common_type<T, U, V, Tail...>
+    : common_type<common_type_t<T, U>, V, Tail...> {};
+
+namespace __cf {
+template <class From> struct XRef {
+  template <class U>
+  using Apply = conditional_t<
+      is_lvalue_reference_v<From>,
+      add_lvalue_reference_t<CopyCV<remove_reference_t<From>, U>>,
+      conditional_t<is_rvalue_reference_v<From>,
+                    add_rvalue_reference_t<CopyCV<remove_reference_t<From>, U>>,
+                    CopyCV<From, U>>>;
+};
+
+template <class A, class B> struct SimpleRef {};
+template <class T, class U>
+using LvalueResult = CondResult<CopyCV<T, U> &, CopyCV<U, T> &>;
+template <class T, class U>
+  requires(is_reference_v<LvalueResult<T, U>>)
+struct SimpleRef<T &, U &> {
+  using type = LvalueResult<T, U>;
+};
+
+template <class A, class B>
+using SimpleRefType = typename SimpleRef<A, B>::type;
+template <class T, class U>
+using RvalueResult = remove_reference_t<SimpleRefType<T &, U &>> &&;
+template <class T, class U>
+  requires(is_convertible_v<T &&, RvalueResult<T, U>> &&
+           is_convertible_v<U &&, RvalueResult<T, U>>)
+struct SimpleRef<T &&, U &&> {
+  using type = RvalueResult<T, U>;
+};
+template <class T, class U>
+  requires(is_convertible_v<T &&, SimpleRefType<const T &, U &>>)
+struct SimpleRef<T &&, U &> {
+  using type = SimpleRefType<const T &, U &>;
+};
+template <class T, class U>
+struct SimpleRef<T &, U &&> : SimpleRef<U &&, T &> {};
+
+template <class T, class U>
+using CustomizedRef =
+    typename basic_common_reference<remove_cvref_t<T>, remove_cvref_t<U>,
+                                    XRef<T>::template Apply,
+                                    XRef<U>::template Apply>::type;
+
+template <class T, class U> struct ConditionalRef : common_type<T, U> {};
+template <class T, class U>
+  requires requires { typename CondResult<T, U>; }
+struct ConditionalRef<T, U> {
+  using type = CondResult<T, U>;
+};
+template <class T, class U> struct CustomRef : ConditionalRef<T, U> {};
+template <class T, class U>
+  requires requires { typename CustomizedRef<T, U>; }
+struct CustomRef<T, U> {
+  using type = CustomizedRef<T, U>;
+};
+
+template <class T, class U> struct ReferencePair : CustomRef<T, U> {};
+template <class T, class U>
+  requires requires {
+    typename SimpleRefType<T, U>;
+#if __cplusplus >= 202302L
+    requires is_convertible_v<add_pointer_t<T>,
+                              add_pointer_t<SimpleRefType<T, U>>>;
+    requires is_convertible_v<add_pointer_t<U>,
+                              add_pointer_t<SimpleRefType<T, U>>>;
+#endif
+  }
+struct ReferencePair<T, U> {
+  using type = SimpleRefType<T, U>;
+};
+} // namespace __cf
+
+template <class T> struct common_reference<T> {
+  using type = T;
+};
+template <class T, class U>
+struct common_reference<T, U> : __cf::ReferencePair<T, U> {};
+template <class T, class U, class V, class... Tail>
+  requires requires { typename common_reference_t<T, U>; }
+struct common_reference<T, U, V, Tail...>
+    : common_reference<common_reference_t<T, U>, V, Tail...> {};

@@ -57,6 +57,32 @@ constexpr reference_wrapper<const T> cref(reference_wrapper<T> t) noexcept {
   return reference_wrapper<const T>(t.get());
 }
 
+#if __cplusplus >= 202302L
+namespace __cf {
+template <class R, class RQ, class TQ>
+concept WrapperRef = is_wrapper<R> && requires {
+  typename common_reference_t<typename R::type &, TQ>;
+  requires is_convertible_v<RQ, common_reference_t<typename R::type &, TQ>>;
+  static_cast<common_reference_t<typename R::type &, TQ>>(std::declval<RQ>());
+};
+} // namespace __cf
+
+template <class R, class T, template <class> class RQ,
+          template <class> class TQ>
+  requires(__cf::WrapperRef<R, RQ<R>, TQ<T>> &&
+           !__cf::WrapperRef<T, TQ<T>, RQ<R>>)
+struct basic_common_reference<R, T, RQ, TQ> {
+  using type = common_reference_t<typename R::type &, TQ<T>>;
+};
+template <class T, class R, template <class> class TQ,
+          template <class> class RQ>
+  requires(__cf::WrapperRef<R, RQ<R>, TQ<T>> &&
+           !__cf::WrapperRef<T, TQ<T>, RQ<R>>)
+struct basic_common_reference<T, R, TQ, RQ> {
+  using type = common_reference_t<typename R::type &, TQ<T>>;
+};
+#endif
+
 #if __cplusplus >= 202603L
 namespace __cf {
 template <class T, class U>
