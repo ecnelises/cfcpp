@@ -122,7 +122,7 @@ struct Scan {
             rule["files"] = std::move(files);
             rule["includes"] = std::move(edges);
             rule["target"] = opt.target.name();
-            rule["standard"] = opt.dialect.name();
+            rule = opt.dialect.describe(std::move(rule));
         }
         rules.push_back(std::move(rule));
     }

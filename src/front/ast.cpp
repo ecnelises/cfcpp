@@ -256,9 +256,11 @@ Json Context::json() const {
     for (auto& t : templates)
         patterns.push_back(
             {{"name", t.name}, {"location", t.loc.json()}, {"definition", render(t.body)}});
-    return {{"format", "cfcpp.front/1"},       {"target", opt.target.name()},
-            {"standard", opt.dialect.name()},  {"functions", std::move(funcs)},
-            {"objects", std::move(objects)},   {"records", std::move(classes)},
-            {"templates", std::move(patterns)}};
+    return opt.dialect.describe({{"format", "cfcpp.front/1"},
+                                 {"target", opt.target.name()},
+                                 {"functions", std::move(funcs)},
+                                 {"objects", std::move(objects)},
+                                 {"records", std::move(classes)},
+                                 {"templates", std::move(patterns)}});
 }
 } // namespace cf::front

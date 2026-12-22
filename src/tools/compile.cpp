@@ -21,10 +21,10 @@ int executeVM(const Options& opt, const ir::Module& m, string entry, bool json) 
         vm.programArguments.push_back(arg);
     auto result = vm.run(entry, opt.arguments);
     if (json) {
-        opt.sendJson({{"result", int64_t(result)},
-                      {"stdout", vm.output},
-                      {"stderr", vm.errors},
-                      {"steps", int64_t(vm.steps)}});
+        opt.sendJson(m.dialect.describe({{"result", int64_t(result)},
+                                         {"stdout", vm.output},
+                                         {"stderr", vm.errors},
+                                         {"steps", int64_t(vm.steps)}}));
         return 0;
     }
     std::cout << vm.output;
@@ -50,6 +50,8 @@ int compile(const Options& opt) {
         if (path.ends_with(".cfvm") || path.ends_with(".cfir")) {
             string entry;
             auto m = ir::loadImage(Json::parse(readFile(path)), entry);
+            if (opt.stdSet && m.dialect != opt.dialect)
+                fail({}, "language mode does not match the module", "E.ir.dialect");
             if (opt.targetSet && m.target != opt.target)
                 fail("input target does not match command line");
             if (entryName.empty() && !entry.empty()) entryName = entry;
@@ -86,11 +88,10 @@ int compile(const Options& opt) {
     }
     if (opt.action == Check) {
         if (opt.json)
-            opt.sendJson({{"format", "cfcpp.check/1"},
-                          {"standard", opt.dialect.name()},
-                          {"draft", opt.dialect.draft()},
-                          {"target", opt.target.name()},
-                          {"sources", std::move(checked)}});
+            opt.sendJson(opt.dialect.describe({{"format", "cfcpp.check/1"},
+                                               {"draft", opt.dialect.draft()},
+                                               {"target", opt.target.name()},
+                                               {"sources", std::move(checked)}}));
         return 0;
     }
     if (units.size() > 1) {

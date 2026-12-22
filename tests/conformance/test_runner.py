@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from runner.execute import Verdict, compare, diagnostic, outcome
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
-from run import counts, junit, schedule, runtime_roots
+from run import counts, junit, schedule, runtime_roots, report_row
 
 
 class TestHarness(unittest.TestCase):
@@ -82,6 +82,27 @@ class TestHarness(unittest.TestCase):
                             [cross + "="], ["aarch64-windows=" + work]):
                 with self.assertRaises(ValueError):
                     runtime_roots(invalid, targets, host)
+
+    def test_future_isolation(self):
+        c = replace(self.case, year=26)
+        with self.assertRaises(ValueError):
+            list(schedule([self.case], "host", ["vm"], [0], "", future=True))
+        with self.assertRaises(ValueError):
+            list(schedule([c], "host", ["vm"], [0], "/ref", future=True))
+        plain = next(schedule([c], "host", ["vm"], [0], ""))
+        variant = next(schedule([c], "host", ["vm"], [0], "", future=True))
+        ordinary = {"target": "vm", "standard": "c++26", "format": "cfcpp.ir/1"}
+        experiment = dict(ordinary, standard="future", base_standard="c++26",
+                          base_draft="n5050", proposals=[])
+        self.assertTrue(plain.check_module(ordinary))
+        self.assertFalse(plain.check_module(experiment))
+        self.assertFalse(plain.check_module(dict(ordinary, proposals=[])))
+        self.assertTrue(variant.check_module(experiment))
+        self.assertFalse(variant.check_module(ordinary))
+        self.assertFalse(variant.check_module(dict(experiment, proposals=["P9999R0"])))
+        row = report_row(variant, Verdict("PASS", "check"), {26: {"dcl.pre": "9"}})
+        self.assertEqual(row["configuration"], "cfcpp.future.vm")
+        self.assertEqual(row["draft"], "n5050")
 
     def test_negative_oracle(self):
         serialize = lambda: json.dumps(self.record).encode()

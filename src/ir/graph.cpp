@@ -338,6 +338,8 @@ Json analyze(const Module& m) {
                              {"local_bytes", storage},
                              {"instructions", int(f.code.size())}});
     }
-    return {{"format", "cfcpp.analysis/1"}, {"functions", functions}, {"target", m.target.name()}};
+    return m.dialect.describe({{"format", "cfcpp.analysis/1"},
+                               {"functions", std::move(functions)},
+                               {"target", m.target.name()}});
 }
 } // namespace cf::ir

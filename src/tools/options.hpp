@@ -21,6 +21,7 @@ enum class Action {
     Vm,
     Codegen,
     Targets,
+    Proposals,
     Version,
     Help
 };

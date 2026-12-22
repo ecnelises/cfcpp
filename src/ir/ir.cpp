@@ -176,17 +176,16 @@ Json Module::json() const {
         if (f.startup) fn["startup"] = f.startup;
         fns.push_back(std::move(fn));
     }
-    return {{"format", "cfcpp.ir/1"},
-            {"target", target.name()},
-            {"standard", dialect.name()},
-            {"data", std::move(objects)},
-            {"functions", std::move(fns)}};
+    return dialect.describe({{"format", "cfcpp.ir/1"},
+                             {"target", target.name()},
+                             {"data", std::move(objects)},
+                             {"functions", std::move(fns)}});
 }
 Module Module::parse(const Json& j) {
     if (j.at("format").str() != "cfcpp.ir/1") fail({}, "expected cfcpp.ir/1", "E.ir");
     Module m;
     m.target = Target::parse(j.at("target").str());
-    if (!j.get("standard").null()) m.dialect = Dialect::parse(j.at("standard").str());
+    m.dialect = Dialect::fromIR(j);
     if (!j.get("data").null())
         for (auto& v : j.at("data").array()) {
             auto& d = m.data.emplace_back();

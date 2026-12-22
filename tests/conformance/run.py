@@ -60,9 +60,9 @@ def report_row(job, verdict, lookup):
                 "url": f"https://timsong-cpp.github.io/cppwp/{draft}/{s}"} for s in case.clauses}
     suffix = f".O{job.level}" if job.level is not None else ""
     role = "reference" if job.reference else "cfcpp"
-    return {"configuration": f"{role}.c++{case.year}.{job.target}{suffix}", "role": role,
+    return {"configuration": f"{role}.{job.standard}.{job.target}{suffix}", "role": role,
             "id": case.id, "source": "cases/" + case.id + ".cpp",
-            "source_sha256": case.sha256, "draft": draft, "standard": f"c++{case.year}",
+            "source_sha256": case.sha256, "draft": draft, "standard": job.standard,
             "mode": case.mode, "purpose": case.purpose, "clauses": refs, "hosted": case.hosted,
             "target": job.target, "optimization": job.level,
             "expect": {"code": case.code, "line": case.line, "column": case.column} if case.code
@@ -94,14 +94,16 @@ def runtime_roots(options, targets, host):
     return result
 
 
-def schedule(cases, host, targets, levels, oracle, roots=None):
+def schedule(cases, host, targets, levels, oracle, roots=None, future=False):
+    require(not (oracle and future), "reference tests are limited to standard modes")
     for case in cases:
+        require(not future or case.year == 26, "future needs C++26 baseline cases")
         for target in targets:
             if case.mode in VM_MODES and target != "vm":
                 continue
             for level in levels if case.mode in (VM_MODES | {"run"}) else (None,):
                 root = (roots or {}).get(target) if case.hosted else None
-                yield Invocation(case, target, level, sysroot=root)
+                yield Invocation(case, target, level, sysroot=root, future=future)
         if oracle and case.mode not in VM_MODES:
             yield Invocation(case, host, 0 if case.mode == "run" else None, oracle)
 
@@ -110,7 +112,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=BASE.parents[1] / "build/bin")
     parser.add_argument("--targets", default="vm,host", help="comma-separated targets or all")
-    parser.add_argument("--standards", default="20,23,26")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--standards", default="20,23,26")
+    modes.add_argument("--future", action="store_true",
+                       help="run only the experimental mode on C++26 baseline cases")
     parser.add_argument("--levels", default="0,2", help="comma-separated optimization levels")
     parser.add_argument("--filter", default="", help="regular expression on case identifiers")
     parser.add_argument("-j", "--jobs", type=int, default=4)
@@ -125,7 +130,8 @@ def main():
     args = parser.parse_args()
     cases, lookup = load_cases()
     gaps = load_gaps(cases)
-    years = [int(s) for s in args.standards.split(",")]
+    require(not (args.reference and args.future), "reference tests are limited to standard modes")
+    years = [26] if args.future else [int(s) for s in args.standards.split(",")]
     levels = [int(s) for s in args.levels.split(",")]
     require(set(years) <= set(YEARS) and len(set(years)) == len(years), "invalid standards")
     require(set(levels) <= {0, 1, 2, 3} and len(set(levels)) == len(levels), "invalid levels")
@@ -158,7 +164,7 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         oracle = str(Path(oracle).absolute())
         reference_modes = probe_reference(oracle)
     roots = runtime_roots(args.sysroot, targets, host)
-    plan = list(schedule(cases, host, targets, levels, oracle, roots))
+    plan = list(schedule(cases, host, targets, levels, oracle, roots, args.future))
     require(plan, "no applicable tests for the selected targets")
     run = partial(run_one, binary=binary, host=host, timeout=args.timeout)
 
@@ -198,12 +204,17 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
             "clause_index_sha256": hashes["clause_index"],
             "case_files": len({r["id"] for r in results}), "counts": counts(results),
             "by": by, "references": references, "results": results}
+    if args.future:
+        data["experiment"] = {"standard": "future", "base_standard": "c++26",
+                              "base_draft": DRAFTS[26], "proposals": []}
     if oracle:
         data["reference"] = subprocess.check_output([oracle, "--version"], text=True).splitlines()[0]
     if args.json:
         write(args.json, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     if args.junit:
         write(args.junit, junit(data))
+    if args.future:
+        print("experimental mode / future (C++26 baseline)")
     print(f"{data['case_files']} sources, {len(results)} observations")
     failed_ids = {r["id"] for r in results if r["status"] == "XFAIL"}
     for ident in sorted(failed_ids):

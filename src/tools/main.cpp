@@ -13,7 +13,7 @@ namespace {
 string usage() {
     return R"(cfcpp 0.1 (experimental)
   cfcpp [options] source.cpp... [-o file]
-  cfcpp-fe [-std=c++20|c++23|c++26] [--target=arch-os] source.cpp
+  cfcpp-fe [-std=c++20|c++23|c++26|future] [--target=arch-os] source.cpp
   cfcpp-opt [-O0|-O1|-O2|--verify|--analyze] [module.json|-]
   cfcpp-codegen [-c|-S] [module.json|-] -o file
   cfcpp-vm [--entry=name] [--arg=integer ...] [module.json|-] [-- program-args...]
@@ -25,11 +25,13 @@ string usage() {
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
+  --list-proposals  --proposal=PnnnnRn (requires -std=future)
   --list-targets  --version  --json  --pretty  --help
 )";
 }
 } // namespace
 void Options::parse(int argc, char** argv) {
+    vector<string> requested;
     tool = fs::path(argv[0]).filename();
     if (tool == "cfcpp-opt") {
         action = Action::Optimize;
@@ -71,6 +73,10 @@ void Options::parse(int argc, char** argv) {
             action = Action::Help;
         else if (a == "--version")
             action = Action::Version;
+        else if (a == "--list-proposals")
+            action = Action::Proposals;
+        else if (a == "--proposal" || a.starts_with("--proposal="))
+            requested.push_back(a == "--proposal" ? next() : value());
         else if (a == "--list-targets" || a == "--print-targets")
             action = Action::Targets;
         else if (a == "--json" || a == "-fdiagnostics-format=json")
@@ -173,6 +179,8 @@ void Options::parse(int argc, char** argv) {
         else
             inputs.push_back(std::move(a));
     }
+    for (auto& paper : requested)
+        dialect.enable(paper);
     if (vmInput && vmInputFile) fail("choose either --stdin or --input");
     if (vmInputFile == "-" && (inputs.empty() || std::ranges::find(inputs, "-") != inputs.end()))
         fail("standard input cannot supply both VM input and source or IR");
@@ -211,6 +219,10 @@ int run(const Options& opt) {
             opt.send("cfcpp 0.1 (experimental) " + Target::host().name() + "\n");
         return 0;
     }
+    if (opt.action == Proposals) {
+        opt.sendJson(Dialect::available());
+        return 0;
+    }
     if (opt.action == Targets) {
         Json::Array list;
         string text;
@@ -235,6 +247,8 @@ int run(const Options& opt) {
         string entry = opt.entry;
         auto m =
             ir::loadImage(Json::parse(readFile(opt.inputs.empty() ? "-" : opt.inputs[0])), entry);
+        if (opt.stdSet && m.dialect != opt.dialect)
+            fail({}, "language mode does not match the module", "E.ir.dialect");
         if (opt.targetSet && m.target != opt.target) fail("target does not match the module");
         if (opt.action == Verify) {
             opt.sendJson({{"valid", true}});

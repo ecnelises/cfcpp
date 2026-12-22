@@ -88,7 +88,9 @@ class IR(unittest.TestCase):
 from backend import make_suite
 from checked import make_checked
 from preprocessing import make_pp
+from future import make_future
 from frontend import suite
+Future = make_future(tool)
 Source = suite(tool)
 Translation = make_pp(tool)
 Checked = make_checked(tool)

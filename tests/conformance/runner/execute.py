@@ -17,6 +17,20 @@ class Invocation:
     level: int | None
     reference: str = ""
     sysroot: Path | None = None
+    future: bool = False
+
+    @property
+    def standard(self):
+        return "future" if self.future else f"c++{self.case.year}"
+
+    def check_module(self, ir):
+        if (ir["format"], ir["standard"], ir["target"]) != (
+                "cfcpp.ir/1", self.standard, self.target):
+            return False
+        if self.future:
+            return (ir["base_standard"], ir["base_draft"], ir["proposals"]) == (
+                "c++26", "n5050", [])
+        return not {"base_standard", "base_draft", "proposals"}.intersection(ir)
 
 
 @dataclass(frozen=True)
@@ -169,7 +183,7 @@ def run_one(job, binary, host, timeout):
             def tool(name, *args, input=None):
                 return invoke([binary / f"cfcpp-{name}", "--json", *args], tmp, timeout, input)
 
-            args = [f"--target={target}", f"-std=c++{case.year}", case.path]
+            args = [f"--target={target}", f"-std={job.standard}", case.path]
             if job.sysroot:
                 args.insert(0, f"--sysroot={job.sysroot}")
             if case.mode == "diagnose":
@@ -182,8 +196,7 @@ def run_one(job, binary, host, timeout):
             if fail:
                 return fail
             ir = json.loads(fe.stdout)
-            if (ir["format"], ir["standard"], ir["target"]) != (
-                    "cfcpp.ir/1", f"c++{case.year}", target):
+            if not job.check_module(ir):
                 return error(phase, "unexpected module metadata")
             phase = "verify"
             verification = tool("opt", "--verify", "-", input=fe.stdout)
@@ -196,6 +209,8 @@ def run_one(job, binary, host, timeout):
             optimized = tool("opt", f"-O{job.level}", "-", input=fe.stdout)
             if optimized.returncode:
                 return error(phase, excerpt(optimized.stderr))
+            if not job.check_module(json.loads(optimized.stdout)):
+                return error(phase, "optimizer changed the module language or target")
             phase = "link"
             if target != "vm":
                 if case.mode in VM_MODES:

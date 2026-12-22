@@ -60,9 +60,18 @@ inline constexpr Target targets[] = {
     {Target::VM, Target::Virtual}};
 struct Dialect {
     int year = 23;
+    bool future = false;
+    vector<string> proposals;
     int macro() const { return year == 20 ? 202002 : year == 23 ? 202302 : 202603; }
     string draft() const { return year == 20 ? "n4861" : year == 23 ? "n4950" : "n5050"; }
-    string name() const { return "c++" + to_string(year); }
+    string base() const { return "c++" + to_string(year); }
+    string name() const { return future ? "future" : base(); }
+    bool operator==(const Dialect&) const = default;
     static Dialect parse(string_view name);
+    static Dialect fromIR(const Json& module);
+    static Json available();
+    void enable(string paper);
+    bool enabled(string_view paper) const;
+    Json describe(Json info) const;
 };
 } // namespace cf

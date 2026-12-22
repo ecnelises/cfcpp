@@ -9,7 +9,7 @@ OBJECTS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(SOURCES))
 TOOLS := cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check
 BIN := $(BUILD)/bin
 
-.PHONY: all clean test check install regression conformance conformance-all conformance-strict numeric
+.PHONY: all clean test check install regression conformance conformance-all conformance-strict numeric future
 all: $(BIN)/cfcpp $(TOOLS:%=$(BIN)/%) $(BIN)/cfcpp-sysroot
 
 $(BIN)/cfcpp-sysroot: scripts/sysroot.py
@@ -40,6 +40,10 @@ regression: all
 	python3 tests/run.py $(BIN)
 
 TESTS := python3 tests/conformance/run.py --bin $(BIN)
+future: all
+	python3 tests/run.py $(BIN) Future
+	$(TESTS) --future --strict --json $(BUILD)/future.json --junit $(BUILD)/future.xml $(TEST_FLAGS)
+
 conformance: all
 	python3 tests/conformance/test_runner.py
 	$(TESTS) --json $(BUILD)/conformance.json --junit $(BUILD)/conformance.xml $(TEST_FLAGS)
@@ -59,4 +63,4 @@ install: all
 
 clean:
 	$(RM) -r $(BUILD)/obj $(BUILD)/bin
-	$(RM) $(foreach report,conformance matrix strict,$(BUILD)/$(report).json $(BUILD)/$(report).xml)
+	$(RM) $(foreach report,conformance matrix strict future,$(BUILD)/$(report).json $(BUILD)/$(report).xml)

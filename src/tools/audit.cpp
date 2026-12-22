@@ -54,7 +54,6 @@ Json headers(const Options& opt, const Json& index) {
     }
     return {{"format", "cfcpp.headers/1"},
             {"draft", opt.dialect.draft()},
-            {"standard", opt.dialect.name()},
             {"target", opt.target.name()},
             {"url", index.at("url")},
             {"sources", index.at("sources")},
@@ -72,19 +71,20 @@ int audit(const Options& opt) {
         if (!opt.inputs.empty()) fail("--headers takes no input files");
         if (opt.resources.empty()) fail("cannot locate drafts.json, use --resource-dir");
         auto index = Json::parse(readFile(opt.resources / "drafts.json"));
-        opt.sendJson(headers(opt, index.at(opt.dialect.name())));
+        opt.sendJson(opt.dialect.describe(headers(opt, index.at(opt.dialect.base()))));
         return 0;
     }
     if (opt.inputs.empty()) fail("--matrix expects at least one source file");
+    vector<Dialect> versions{{20}, {23}, {26}};
+    if (opt.dialect.future) versions.push_back(opt.dialect);
     Json::Array sources;
     for (auto& path : opt.inputs) {
         string text = readFile(path);
         Json::Array modes;
-        for (int year : {20, 23, 26}) {
+        for (auto& dialect : versions) {
             Options opts = opt;
-            opts.dialect.year = year;
-            Json info = probe(opts, path, text, false);
-            info["standard"] = opts.dialect.name();
+            opts.dialect = dialect;
+            Json info = dialect.describe(probe(opts, path, text, false));
             info["draft"] = opts.dialect.draft();
             modes.push_back(std::move(info));
         }

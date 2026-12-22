@@ -50,6 +50,11 @@ Preprocessor::Preprocessor(const Options& opts) : opt(opts), search(opt.include)
     auto t = opt.target;
     add("__CFCPP__");
     add("__cplusplus", to_string(opt.dialect.macro()) + "L");
+    if (opt.dialect.future) {
+        add("__CFCPP_FUTURE__");
+        for (const auto& paper : opt.dialect.proposals)
+            add("__CFCPP_PROPOSAL_" + paper + "__");
+    }
     add("__STDC_HOSTED__", opt.freestanding ? "0" : "1");
     add("__STDCPP_DEFAULT_NEW_ALIGNMENT__", "16UL");
     add("__SIZEOF_LONG__", to_string(t.longSize()));

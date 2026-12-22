@@ -46,8 +46,8 @@ Module merge(vector<Module> modules) {
     for (auto& m : modules) {
         m.verify();
         if (m.target != out.target) fail("cannot link different targets");
-        if (m.dialect.year != out.dialect.year)
-            fail("cannot merge IR from different language modes");
+        if (m.dialect != out.dialect)
+            fail({}, "cannot merge IR from different language modes", "E.ir.dialect");
         for (auto& d : m.data) {
             used.insert(d.name);
             for (auto& fix : d.fixups)

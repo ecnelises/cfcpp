@@ -142,6 +142,7 @@ Target Target::host() {
 #endif
 }
 Dialect Dialect::parse(string_view s) {
+    if (s == "future" || s == "c++future") return {26, true};
     if (s == "20" || s == "c++20") return {20};
     if (s == "23" || s == "c++23") return {23};
     if (s == "26" || s == "c++26" || s == "c++2c") return {26};
