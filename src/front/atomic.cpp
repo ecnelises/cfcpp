@@ -9,13 +9,33 @@ Expr Parser::bitCast(Loc loc) {
     auto operand = expression(2);
     need(")");
     auto valid = [](Ty t) {
-        return t && t->scalar() && !t->ptr() && t->k != K::Null &&
-               t->size() == ir::size(t->irType());
+        if (!t || t->incomplete() || t->ref()) return false;
+        return t->aggregate() || (t->scalar() && t->size() == ir::size(t->irType()));
     };
-    if (!valid(type) || !valid(operand->type) || type->size() != operand->type->size())
-        diagnostic(loc, "bit_cast requires equal-size arithmetic or enumeration types",
-                   "E.bit_cast");
-    return ctx.make(N::BitCast, loc, type, {operand});
+    Ty from = operand->type;
+    if (!valid(type) || !valid(from) || type->array() || type->size() != from->size())
+        diagnostic(loc, "bit_cast requires equal-size complete objects", "E.bit_cast");
+    auto permitted = [](auto&& self, Ty t) -> bool {
+        if (t->isVolatile || t->ptr() || t->ref() || t->k == K::Null) return false;
+        if (t->array()) return self(self, t->elem);
+        if (t->object()) {
+            if (t->record->isUnion) return false;
+            for (auto member : t->record->fields)
+                if (!self(self, member->type)) return false;
+        }
+        return true;
+    };
+    auto result = ctx.make(N::BitCast, loc, type, {operand});
+    // Aggregate and pointer representations go through storage, preserving
+    // shadow initialization and pointer provenance in the checked machine.
+    if (type->aggregate() || from->aggregate() || type->irType() == ir::Ptr ||
+        from->irType() == ir::Ptr)
+        result->bits = 1;
+    if (!permitted(permitted, type) || !permitted(permitted, from)) {
+        result->text = "runtime";
+        result->bits = 1;
+    }
+    return result;
 }
 Expr Parser::atomicExpression(Loc loc) {
     need("(");

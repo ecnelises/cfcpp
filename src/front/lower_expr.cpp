@@ -168,6 +168,16 @@ int Lower::place(Expr e) {
     case N::Call:
     case N::Indirect:
         return call(e);
+    case N::BitCast: {
+        if (!e->bits) break;
+        if (eval && e->text == "runtime") b.emit(ir::Guard, ir::Void, {b.literal(0, ir::Bool)}, 5);
+        int src = place(e->arg());
+        int dest = allocate(e->type);
+        b.loc = e->loc;
+        b.emit(ir::Copy, ir::Void, {dest, src}, e->type->size());
+        temps.push_back({dest, e->type, e});
+        return dest;
+    }
     case N::Construct:
     case N::Init: {
         auto dest = allocate(e->type);
@@ -346,6 +356,7 @@ int Lower::value(Expr e) {
     case N::Atomic:
         return atomicExpression(e);
     case N::BitCast:
+        if (e->bits) return load(place(e), e->type);
         return b.emit(ir::BitCast, t, {value(e->arg())});
     case N::ExceptionOp:
         return exceptionOperation(e);

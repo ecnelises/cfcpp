@@ -25,6 +25,7 @@ struct Loc {
 struct Error : std::runtime_error {
     Loc loc;
     string code;
+    vector<std::pair<Loc, string>> notes;
     Error(Loc loc, string message, string code)
         : std::runtime_error(std::move(message)), loc(std::move(loc)), code(std::move(code)) {}
     Json json() const;

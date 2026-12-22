@@ -1,0 +1,119 @@
+#pragma once
+#include <type_traits>
+
+namespace std {
+enum class endian { little, big, native = little };
+
+template <class To, class From>
+    requires(sizeof(To) == sizeof(From) && is_trivially_copyable_v<To> &&
+             is_trivially_copyable_v<From>)
+constexpr To bit_cast(const From& from) noexcept {
+    return __builtin_cfcpp_bit_cast(To, from);
+}
+
+#if __cplusplus >= 202302L
+template <class T>
+    requires is_integral_v<T>
+constexpr T byteswap(T v) noexcept {
+    if constexpr (sizeof(T) == 1)
+        return v;
+    else {
+        using U = make_unsigned_t<T>;
+        U input = static_cast<U>(v), result = 0;
+        for (size_t i = 0; i < sizeof(T); ++i) {
+            result = static_cast<U>((result << 8) | (input & 255u));
+            input >>= 8;
+        }
+        return static_cast<T>(result);
+    }
+}
+#endif
+
+template <class T>
+concept __bit_unsigned =
+    is_same_v<T, unsigned char> || is_same_v<T, unsigned short> || is_same_v<T, unsigned> ||
+    is_same_v<T, unsigned long> || is_same_v<T, unsigned long long>;
+
+template <class T>
+    requires __bit_unsigned<T>
+constexpr int countl_zero(T x) noexcept {
+    int n = sizeof(T) * 8;
+    while (x) {
+        --n;
+        x >>= 1;
+    }
+    return n;
+}
+template <class T>
+    requires __bit_unsigned<T>
+constexpr int countl_one(T x) noexcept {
+    return std::countl_zero(static_cast<T>(~x));
+}
+template <class T>
+    requires __bit_unsigned<T>
+constexpr int countr_zero(T x) noexcept {
+    if (!x) return sizeof(T) * 8;
+    int n = 0;
+    while (!(x & 1u)) {
+        ++n;
+        x >>= 1;
+    }
+    return n;
+}
+template <class T>
+    requires __bit_unsigned<T>
+constexpr int countr_one(T x) noexcept {
+    return std::countr_zero(static_cast<T>(~x));
+}
+template <class T>
+    requires __bit_unsigned<T>
+constexpr int popcount(T x) noexcept {
+    int n = 0;
+    while (x) {
+        x &= x - 1;
+        ++n;
+    }
+    return n;
+}
+
+template <class T>
+    requires __bit_unsigned<T>
+constexpr bool has_single_bit(T x) noexcept {
+    return x != 0 && (x & (x - 1)) == 0;
+}
+template <class T>
+    requires __bit_unsigned<T>
+constexpr int bit_width(T x) noexcept {
+    return static_cast<int>(sizeof(T) * 8) - std::countl_zero(x);
+}
+template <class T>
+    requires __bit_unsigned<T>
+constexpr T bit_floor(T x) noexcept {
+    if (!x) return 0;
+    return static_cast<T>(1ull << (std::bit_width(x) - 1));
+}
+template <class T>
+    requires __bit_unsigned<T>
+constexpr T bit_ceil(T x) noexcept {
+    if (x <= 1) return 1;
+    int shift = std::bit_width(static_cast<T>(x - 1));
+    if (shift == sizeof(T) * 8) __builtin_trap();
+    return static_cast<T>(1ull << shift);
+}
+
+template <class T>
+    requires __bit_unsigned<T>
+constexpr T rotl(T x, int s) noexcept {
+    int width = sizeof(T) * 8;
+    int rot = s % width;
+    if (!rot) return x;
+    if (rot < 0) rot += width;
+    auto value = static_cast<unsigned long long>(x);
+    return static_cast<T>((value << rot) | (value >> (width - rot)));
+}
+template <class T>
+    requires __bit_unsigned<T>
+constexpr T rotr(T x, int s) noexcept {
+    return std::rotl(x, -(s % static_cast<int>(sizeof(T) * 8)));
+}
+} // namespace std

@@ -29,7 +29,7 @@ class VM {
     const Module& mod;
     bool strict, checked;
     Loc loc;
-    vector<string> trace;
+    vector<std::pair<Loc, string>> trace;
     std::unordered_map<string, const Function*> fns;
     std::unordered_map<string, uint64_t> addresses;
     std::unordered_map<uint64_t, string> indirect;

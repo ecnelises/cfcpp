@@ -15,7 +15,15 @@ string Loc::str() const {
     return file + (line ? ":" + to_string(line) + ":" + to_string(column) : "");
 }
 Json Error::json() const {
-    return {{"severity", "error"}, {"code", code}, {"message", what()}, {"location", loc.json()}};
+    Json result = {
+        {"severity", "error"}, {"code", code}, {"message", what()}, {"location", loc.json()}};
+    if (!notes.empty()) {
+        Json::Array items;
+        for (auto& [where, message] : notes)
+            items.emplace_back(Json{{"location", where.json()}, {"message", message}});
+        result["notes"] = std::move(items);
+    }
+    return result;
 }
 string readFile(const fs::path& path) {
     std::ifstream f;

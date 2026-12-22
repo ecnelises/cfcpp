@@ -251,9 +251,12 @@ int main(int argc, char** argv) {
     auto diagnose = [&](const cf::Error& e) {
         if (opt.json)
             std::cerr << e.json().dump() << '\n';
-        else
+        else {
             std::cerr << (e.loc ? e.loc.str() : "cfcpp") << ": error [" << e.code
                       << "]: " << e.what() << '\n';
+            for (auto& [where, note] : e.notes)
+                std::cerr << (where ? where.str() : "cfcpp") << ": note: " << note << '\n';
+        }
         return 1;
     };
     try {

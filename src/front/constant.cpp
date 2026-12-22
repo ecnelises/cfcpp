@@ -133,6 +133,13 @@ bool initialized(Ty t, string_view mask) {
         return false;
     return true;
 }
+[[noreturn]] void constantFailure(const Error& cause, const Loc& use, string message) {
+    bool outer = !cause.loc || (use && use.file != cause.loc.file);
+    Error error(outer ? use : cause.loc, std::move(message) + cause.what(), "E.constexpr");
+    if (outer && cause.loc) error.notes.emplace_back(cause.loc, "constant evaluation failed here");
+    error.notes.insert(error.notes.end(), cause.notes.begin(), cause.notes.end());
+    throw error;
+}
 ir::Module evaluationContext(Context& ctx) {
     ir::Module m;
     m.target = {Target::VM, Target::Virtual};
@@ -168,9 +175,7 @@ void staticInitialize(Context& ctx, Variable& var, bool required) {
         var.image = std::move(d);
     } catch (const Error& ex) {
         if (required)
-            fail(ex.loc ? ex.loc : var.loc,
-                 "constant initialization of '" + var.name + "' failed: " + ex.what(),
-                 "E.constexpr");
+            constantFailure(ex, var.loc, "constant initialization of '" + var.name + "' failed: ");
     }
 }
 std::optional<Constant> tryConstant(Context& ctx, Expr e, bool required) {
@@ -201,9 +206,7 @@ std::optional<Constant> tryConstant(Context& ctx, Expr e, bool required) {
         }
         return Constant{value};
     } catch (const Error& ex) {
-        if (required)
-            fail(ex.loc ? ex.loc : e->loc, "not a constant expression: " + string(ex.what()),
-                 "E.constexpr");
+        if (required) constantFailure(ex, e->loc, "not a constant expression: ");
         return {};
     }
 }

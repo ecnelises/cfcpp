@@ -34,15 +34,12 @@ void VM::Region::forget(size_t at, size_t size) {
     pointers.erase(first, pointers.lower_bound(at + size));
 }
 [[noreturn]] void VM::error(string s, string code) const {
-    if (!trace.empty()) {
-        s += " [";
-        for (size_t i = trace.size(), n = 0; i && n < 8; ++n) {
-            if (n) s += " <- ";
-            s += trace[--i];
-        }
-        s += "]";
+    Error ex(loc, std::move(s), strict ? "E.constexpr" : std::move(code));
+    for (size_t i = trace.size(); i && ex.notes.size() < 16; --i) {
+        auto& [where, function] = trace[i - 1];
+        if (where) ex.notes.emplace_back(where, "in call to '" + function + "'");
     }
-    fail(loc, std::move(s), strict ? "E.constexpr" : std::move(code));
+    throw ex;
 }
 [[noreturn]] void VM::ub(string reason, string message) const {
     error(std::move(message), "E.vm.ub." + reason);
@@ -291,7 +288,7 @@ VM::Value VM::invoke(const string& name, const vector<Value>& args, int depth) {
     if (strict && !f.constant && depth > 0) error("call to non-constexpr function '" + name + "'");
     if (args.size() < f.params.size() || (!f.variadic && args.size() != f.params.size()))
         error("argument count mismatch for '" + name + "'");
-    trace.push_back(name);
+    trace.emplace_back(depth ? loc : Loc{}, name);
     registers += f.maxId() + 1;
     if (registers > memoryLimit / sizeof(Value))
         error("evaluation register limit exceeded", "E.vm.limit");
@@ -354,6 +351,7 @@ VM::Value VM::invoke(const string& name, const vector<Value>& args, int depth) {
                     ub("missing-return", "flowed off the end of a value-returning function");
                 if (x.imm == 3) ub("precondition", "standard library precondition violated");
                 if (x.imm == 4) ub("recursive-init", "recursive initialization of a local static");
+                if (x.imm == 5) error("bit_cast of this type is not a constant expression");
                 ub("guard", "failed a semantic check");
             }
             continue;
