@@ -2,6 +2,7 @@
 """End-to-end tests. Execute from the source root with make test."""
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,11 +12,14 @@ import unittest
 BIN = Path(sys.argv.pop(1) if len(sys.argv) > 1 else "build/bin").resolve()
 ROOT = Path(__file__).resolve().parents[1]
 LOOP = ROOT / "tests/ir/loop.json"
+TOOL_TIMEOUT = int(os.environ.get("CFCPP_TEST_TIMEOUT", "20"))
+if TOOL_TIMEOUT <= 0:
+    raise ValueError("CFCPP_TEST_TIMEOUT must be a positive number of seconds")
 
 
 def tool(name, *args, input=None, ok=True, cwd=None):
     cmd = [str(BIN / ("cfcpp" + ("-" + name if name else ""))), *map(str, args)]
-    p = subprocess.run(cmd, input=input, capture_output=True, text=True, timeout=20, cwd=cwd)
+    p = subprocess.run(cmd, input=input, capture_output=True, text=True, timeout=TOOL_TIMEOUT, cwd=cwd)
     if p.returncode != (0 if ok else 1):
         raise AssertionError(f"{cmd} returned {p.returncode}\n{p.stdout[:1000]}\n{p.stderr[:2000]}")
     return p.stdout if ok else p.stderr
