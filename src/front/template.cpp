@@ -1,4 +1,4 @@
-#include "front/parser.hpp"
+#include "front/match.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -77,6 +77,11 @@ void Parser::templateParameters(Template& def) {
                 }
         }
         param.pack = std::ranges::any_of(part, [](auto& t) { return t.is("..."); });
+        if (!param.type && !param.name.empty()) {
+            param.declared = Tokens(part.begin(), part.begin() + end - 1);
+            std::erase_if(param.declared, [](auto& t) { return t.is("..."); });
+        }
+        if (param.name.empty()) param.name = "__cf_unnamed_" + to_string(def.params.size());
         if (end < part.size()) param.fallback = Tokens(part.begin() + end + 1, part.end());
         def.params.push_back(std::move(param));
     }
@@ -117,6 +122,12 @@ void Parser::templateDecl() {
     if (def.record || def.alias) {
         pop();
         def.name = qualify(identifier().text);
+        if (def.record && is("<")) {
+            def.partial = true;
+            omit = pos - start;
+            def.pattern = templateArgs();
+            omitted = pos - start - omit;
+        }
         while (!is(";")) {
             if (is("{"))
                 group("{", "}");
@@ -177,8 +188,9 @@ void Parser::templateDecl() {
 string Parser::bind(const Template& def, vector<Tokens> args, const Args& callArgs, Loc loc) {
     bool variadic = !def.params.empty() && def.params.back().pack;
     if (!variadic && args.size() > def.params.size()) return {};
-    Map<Ty> deduced;
-    Types packTypes;
+    TemplateMatch deduction{*this, def, args.size()};
+    auto& deduced = deduction.types;
+    auto& packTypes = deduction.packTypes;
     if (!def.record && !def.alias && !def.variable &&
         (variadic || args.size() < def.params.size())) {
         Parser pattern(ctx, def.body);
@@ -193,40 +205,10 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
         for (size_t i = 0; i < count; ++i) {
             auto& form = forms[std::min(i, forms.size() - 1)];
             if (form.empty() || !callArgs[i]->type) continue;
-            size_t first = variadic ? std::min(args.size(), def.params.size() - 1) : args.size();
-            for (size_t j = first; j < def.params.size(); ++j) {
-                auto& param = def.params[j];
-                if (!param.type || param.name.empty()) continue;
-                auto it = std::ranges::find_if(form, [&](auto& tok) { return tok.is(param.name); });
-                if (it == form.end()) continue;
-                // Names to the left of the final scope qualifier form the
-                // non-deduced nested-name-specifier of a qualified-id.
-                if (std::ranges::any_of(it, form.end(), [](auto& token) { return token.is("::"); }))
-                    continue;
-                Ty t = callArgs[i]->type;
-                bool ref = false, cv = false, rref = false;
-                int stars = 0;
-                for (auto& tok : form) {
-                    if (tok.is("&") || tok.is("&&")) ref = true;
-                    if (tok.is("&&")) rref = true;
-                    if (tok.is("*")) ++stars;
-                    if (tok.is("const")) cv = true;
-                }
-                if (!ref) t = ty.decay(t);
-                if (rref && !cv && !stars && callArgs[i]->lvalue) t = ty.ref(t);
-                while (stars--) {
-                    if (!t->ptr()) return {};
-                    t = t->elem;
-                }
-                if (cv) t = t->plain;
-                if (param.pack) {
-                    packTypes.push_back(t);
-                    continue;
-                }
-                if (deduced.contains(param.name) && deduced.at(param.name) != t) return {};
-                deduced[param.name] = t;
-            }
+            if (!deduction.argument(form, {callArgs[i]->type}, true, callArgs[i]->lvalue))
+                return {};
         }
+        templateOrder = deduction.order;
     }
     string key = def.name + "<";
     for (size_t i = 0; i < def.params.size(); ++i) {
@@ -235,7 +217,8 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
             if (i + 1 != def.params.size())
                 diagnostic(loc, "only a trailing template parameter pack is supported",
                            "E.template.pack");
-            size_t count = std::max(packTypes.size(), args.size() > i ? args.size() - i : 0);
+            size_t inferred = param.type ? packTypes.size() : deduction.packValues.size();
+            size_t count = std::max(inferred, args.size() > i ? args.size() - i : 0);
             auto& names = scopes.back().packs[param.name];
             key += "...";
             for (size_t j = 0; j < count; ++j) {
@@ -254,8 +237,7 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
                     scopes.back().names[name] = type;
                     key += type->name;
                 } else {
-                    if (input.done()) return {};
-                    auto expr = input.expression();
+                    auto expr = input.done() ? deduction.packValues.at(j) : input.expression();
                     auto number = constant(ctx, expr);
                     auto v = ctx.variable(name, expr->type, loc, Storage::Enumerator);
                     v->constant = true;
@@ -291,13 +273,30 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
             scopes.back().names[param.name] = type;
             key += type->name;
         } else {
-            if (value.done()) return {};
-            auto expression = value.expression();
+            Expr expression = nullptr;
+            if (i >= args.size() && deduction.values.contains(param.name))
+                expression = deduction.values.at(param.name);
+            else if (!value.done())
+                expression = value.expression();
+            if (!expression) return {};
+            if (!param.declared.empty() && !param.declared.front().is("auto")) {
+                Parser type(ctx, param.declared);
+                type.ns = def.scope;
+                type.owner = def.owner;
+                type.scopes = def.environment;
+                type.scopes.push_back(scopes.back());
+                type.templateDepth = templateDepth;
+                auto t = type.typeId();
+                if (t->integral() || t->k == K::Enum)
+                    expression = type.initialize(t, expression, true);
+            }
             auto number = constant(ctx, expression);
             auto v = ctx.variable(param.name, expression->type, loc, Storage::Enumerator);
             v->constant = true;
             v->folded = ctx.literal(loc, v->type, number);
             scopes.back().vars[param.name] = v;
+            if (!param.declared.empty() && param.declared.front().is("auto"))
+                key += expression->type->name + "=";
             key += to_string(number);
         }
     }
@@ -348,7 +347,7 @@ Ty Parser::templateType(string name, Loc loc) {
         if (ctx.generic.contains(path)) {
             auto patterns = ctx.generic.at(path);
             for (auto def : patterns)
-                if (def->record || def->alias) {
+                if ((def->record && !def->partial) || def->alias) {
                     Parser p(ctx, def->body);
                     p.templateDepth = templateDepth + 1;
                     p.scopes = scopes;

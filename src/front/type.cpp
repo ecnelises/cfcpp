@@ -147,6 +147,10 @@ Ty TypeSystem::ref(Ty t, bool rv) {
     return intern(std::move(result));
 }
 Ty TypeSystem::array(Ty t, int n, Loc loc) {
+    // Qualifying the element or qualifying the whole array gives the
+    // same array type. Preserve that identity through aliases and deduction.
+    if (t->isConst || t->isVolatile)
+        return qualify(array(t->plain,n,loc),t->isConst,t->isVolatile);
     if (t->ref() || t->incomplete())
         fail(loc, "invalid array element type '" + t->name + "'", "E.type.array");
     if (n < 0 || int64_t(n) * t->size() > INT_MAX / 2)

@@ -202,6 +202,7 @@ struct Function {
          dtor = false;
     bool instantiated = false, defined = false;
     bool noThrow = false, constrained = false;
+    int templateOrder = 0;
     bool isVirtual = false, isOverride = false, isFinal = false, pure = false;
     bool canPropagate = false;
     int vslot = -1;
@@ -250,16 +251,28 @@ struct DelayedBody {
     Record* owner;
     int depth;
 };
+// Store argument identity independently of the diagnostic spelling of a
+// class specialization. A non-type argument has a folded value.
+struct TemplateArgument {
+    Ty type = nullptr;
+    Expr value = nullptr;
+};
+struct TemplateInstance {
+    string name;
+    vector<TemplateArgument> args;
+};
 struct TemplateParam {
     string name;
     bool type = true, pack = false;
-    Tokens fallback;
+    Tokens fallback, declared;
 };
 struct Template {
     string name, scope;
     Loc loc;
     vector<TemplateParam> params;
     Tokens body, constraint;
+    vector<Tokens> pattern;
+    bool partial = false;
     bool isConcept = false, guide = false;
     bool record = false, alias = false, variable = false;
     Record* owner = nullptr;
@@ -281,6 +294,7 @@ struct Context {
     Map<Function*> instantiated;
     std::unordered_map<Function*, DelayedBody> delayed;
     Map<Ty> typeInstances;
+    std::unordered_map<Ty, TemplateInstance> instances;
     Map<string> namespaceAlias;
     std::unordered_set<string> namespaces;
     vector<ir::Data> strings;

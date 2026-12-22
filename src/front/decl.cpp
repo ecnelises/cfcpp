@@ -329,6 +329,7 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     current.variadic = d.variadic;
     current.constant = spec.constant || spec.immediate;
     current.constrained = constrained;
+    current.templateOrder = templateOrder;
     current.immediate = spec.immediate;
     current.owner = owner;
     current.local = (!owner && spec.isStatic) || ns.contains("__anonymous");

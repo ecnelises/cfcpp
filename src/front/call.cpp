@@ -169,6 +169,8 @@ Function* Parser::resolve(const Overloads& set, const Args& args, Expr object, L
         }
         if (less) return true;
         if (a.fn->instantiated != b.fn->instantiated) return !a.fn->instantiated;
+        if (a.fn->templateOrder != b.fn->templateOrder)
+            return a.fn->templateOrder > b.fn->templateOrder;
         return a.fn->constrained && !b.fn->constrained;
     };
     Function* best = nullptr;

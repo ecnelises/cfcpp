@@ -1,10 +1,57 @@
-#include "front/parser.hpp"
+#include "front/match.hpp"
 #include <algorithm>
+#include <climits>
 
 namespace cf::front {
 Ty Parser::instantiateClass(const Template& def, const string& key, Loc loc) {
     if (ctx.typeInstances.contains(key)) return ctx.typeInstances.at(key);
     if (ctx.names.contains(key)) return ctx.names.at(key);
+    TemplateInstance instance;
+    if (def.record && !def.partial) {
+        instance = templateInstance(def, scopes.back());
+        const Template* best = nullptr;
+        Scope winning;
+        bool ambiguous = false;
+        int rank = -1;
+        auto choices = ctx.generic.at(def.name);
+        for (auto candidate : choices) {
+            if (!candidate->partial) continue;
+            TemplateMatch match{*this, *candidate};
+            if (!match.list(candidate->pattern, instance.args)) continue;
+            Scope binding;
+            if (!match.bindPartial(binding, loc)) continue;
+            if (!candidate->constraint.empty()) {
+                scopes.push_back(binding);
+                bool accepts = satisfies(*candidate);
+                leave();
+                if (!accepts) continue;
+            }
+            int quality = candidate->params.empty()
+                              ? INT_MAX
+                              : 2 * match.order + !candidate->constraint.empty();
+            if (quality > rank) {
+                rank = quality;
+                best = candidate;
+                winning = std::move(binding);
+                ambiguous = false;
+            } else if (quality == rank)
+                ambiguous = true;
+        }
+        if (ambiguous)
+            diagnostic(loc, "ambiguous partial specialization of '" + key + "'",
+                       "E.template.ambiguous");
+        if (best) {
+            Parser p(ctx, best->body);
+            p.templateDepth = templateDepth;
+            p.ns = best->scope;
+            p.scopes = best->environment;
+            p.scopes.push_back(std::move(winning));
+            p.expandPacks();
+            auto t = p.instantiateClass(*best, key, loc);
+            ctx.instances[t] = std::move(instance);
+            return t;
+        }
+    }
     ns = def.scope;
     auto bindings = std::move(scopes.back());
     scopes = def.environment;
@@ -18,7 +65,9 @@ Ty Parser::instantiateClass(const Template& def, const string& key, Loc loc) {
     specialization = key;
     translationUnit();
     if (!ctx.names.contains(key)) diagnostic(loc, "failed to instantiate '" + key + "'");
-    return ctx.typeInstances[key] = ctx.names.at(key);
+    auto t = ctx.names.at(key);
+    if (def.record && !def.partial) ctx.instances[t] = std::move(instance);
+    return ctx.typeInstances[key] = t;
 }
 
 bool Parser::deductionGuide() {

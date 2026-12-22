@@ -17,6 +17,7 @@ struct Declarator {
     bool function = false, variadic = false;
 };
 class Parser {
+    friend struct TemplateMatch;
     Context& ctx;
     TypeSystem& ty;
     Tokens tokens;
@@ -30,6 +31,7 @@ class Parser {
     bool cLink = false, constrained = false;
     int loops = 0, switches = 0, depth = 0, unevaluated = 0, templateDepth = 0;
     string specialization;
+    int templateOrder = 0;
     int localStaticIndex = 0;
     vector<std::pair<Function*, Tokens>> deferred;
     std::unordered_map<Expr, vector<Tokens>> explicitTemplateArgs;
