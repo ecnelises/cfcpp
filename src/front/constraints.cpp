@@ -10,9 +10,10 @@ bool substitution_failure(const Error &e) {
   return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||
          e.code == "E.template.disabled" || e.code.starts_with("E.type.") ||
          e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
-         e.code == "E.init.aggregate" || e.code == "E.ctor.deleted" ||
-         e.code.starts_with("E.dtor.") || e.code.starts_with("E.member.") ||
-         e.code == "E.compare.operands" || e.code == "E.compare.equality";
+         e.code == "E.init.aggregate" || e.code == "E.init.narrowing" ||
+         e.code == "E.ctor.deleted" || e.code.starts_with("E.dtor.") ||
+         e.code.starts_with("E.member.") || e.code == "E.compare.operands" ||
+         e.code == "E.compare.equality";
 }
 } // namespace
 bool Parser::concept_name(const string &name) const {
@@ -122,8 +123,33 @@ ConstraintForm ConstraintForm::parse(std::span<const Token> source, int depth) {
   if (depth > 256 && !source.empty())
     fail(source.front().loc, "constraint nesting limit exceeded",
          "E.constraint.depth");
-  vector<size_t> conjunction, disjunction;
+  // [temp.constr.op] A relational '<' before a disjunction or conjunction
+  // must not consume the closing bracket of a later template-id. Match
+  // nested angle brackets first, ignoring parenthesized expressions.
+  vector<size_t> pending, conjunction, disjunction;
+  vector<bool> opens(source.size());
   int group = 0, angles = 0;
+  for (size_t i = 0; i < source.size(); ++i) {
+    auto &t = source[i];
+    if (t.is("(") || t.is("[") || t.is("{"))
+      ++group;
+    else if (t.is(")") || t.is("]") || t.is("}"))
+      --group;
+    else if (!group && t.is("<") && i && source[i - 1].id())
+      pending.push_back(i);
+    else if (!group && (t.is(">") || t.is(">>"))) {
+      // A value immediately following '>' is an operand of a
+      // comparison or shift and cannot follow a template-id here.
+      if (i + 1 < source.size() &&
+          (source[i + 1].kind == front::Kind::Number || source[i + 1].id()))
+        continue;
+      for (int n = t.is(">>") ? 2 : 1; n && !pending.empty(); --n) {
+        opens[pending.back()] = true;
+        pending.pop_back();
+      }
+    }
+  }
+  group = 0;
   bool enclosed = !source.empty() && source.front().is("(");
   for (size_t i = 0; i < source.size(); ++i) {
     auto &t = source[i];
@@ -138,13 +164,9 @@ ConstraintForm ConstraintForm::parse(std::span<const Token> source, int depth) {
     }
     if (group)
       continue;
-    if (t.is("<") && i && source[i - 1].id()) {
-      // A lone relational '<' does not start a template argument list.
-      if (std::ranges::any_of(source.subspan(i + 1), [](const Token &x) {
-            return x.is(">") || x.is(">>");
-          }))
-        ++angles;
-    } else if (angles && (t.is(">") || t.is(">>")))
+    if (opens[i])
+      ++angles;
+    else if (angles && (t.is(">") || t.is(">>")))
       angles = std::max(0, angles - (t.is(">>") ? 2 : 1));
     if (angles)
       continue;

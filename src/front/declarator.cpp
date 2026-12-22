@@ -224,7 +224,7 @@ Ty Parser::pointer_ops(Ty t) {
       }
     } else {
       if (t->k == K::Void)
-        diagnostic(op.loc, "reference to void");
+        diagnostic(op.loc, "reference to void", "E.type.reference");
       t = ty.ref(t, op.is("&&"));
     }
   }

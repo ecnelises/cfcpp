@@ -543,8 +543,24 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       // nor can a literal supply a type. Discard the candidate only.
       if (param.type && !param.template_params && !value.type_start())
         return {};
-      if (!param.type && value.type_start() && value.tokens.size() == 1)
-        return {};
+      if (!param.template_params && value.type_start()) {
+        // Distinguish a complete type-id from an expression beginning
+        // with a type. A qualified type or pointer can span many tokens
+        // and a functional cast can still be a constant expression.
+        Parser probe(ctx, value.tokens);
+        use_context(probe);
+        probe.template_depth = template_depth;
+        try {
+          probe.type_id();
+          if (probe.done() != param.type)
+            return {};
+        } catch (const Error &e) {
+          if (!e.notes.empty() || e.code == "E.static_assert")
+            throw;
+          if (param.type)
+            return {};
+        }
+      }
     }
     if (param.type) {
       Ty type = i >= args.size() && deduced.contains(param.name)

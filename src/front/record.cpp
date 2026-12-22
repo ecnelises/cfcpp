@@ -34,6 +34,13 @@ Ty Parser::record(bool define) {
   }
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
+  // The injected-class-name denotes the current specialization even
+  // inside a base-clause or a member declaration. Its primary arguments
+  // are needed for deduction before the record is complete.
+  if (current_instance && full == specialization) {
+    ctx.instances[t] = std::move(*current_instance);
+    current_instance.reset();
+  }
   if (define)
     publish(full, t);
   if (take("final"))
@@ -67,6 +74,47 @@ Spec Parser::member_specifiers() {
   }
   return spec;
 }
+namespace {
+// [namespace.udecl] Merge functions from each using-declaration. A
+// corresponding declaration in the derived class hides the base method.
+// Functions from distinct bases are still distinct overload candidates.
+void merge_members(Context &ctx, Record &r) {
+  for (auto &[id, imports] : r.imports) {
+    auto dest = r.name + "::" + id;
+    for (auto &entry : imports) {
+      auto source = entry.declaring->name + "::" + id;
+      if (auto found = ctx.overloads.find(source);
+          found != ctx.overloads.end()) {
+        auto &members = found->second;
+        auto &set = ctx.overloads[dest];
+        for (auto method : members) {
+          auto hides = [&](Function *decl) {
+            if (method == decl)
+              return true;
+            return decl->owner == &r && method->is_const == decl->is_const &&
+                   method->variadic == decl->variadic &&
+                   method->ref_qualifier == decl->ref_qualifier &&
+                   std::ranges::equal(method->params, decl->params,
+                                      [](auto a, auto b) {
+                                        return a->type->plain == b->type->plain;
+                                      });
+          };
+          if (std::ranges::none_of(set, hides))
+            set.push_back(method);
+        }
+      }
+      if (auto found = ctx.generic.find(source); found != ctx.generic.end()) {
+        auto &members = found->second;
+        auto &set = ctx.generic[dest];
+        for (auto def : members)
+          if (std::ranges::find(set, def) == set.end())
+            set.push_back(def);
+      }
+    }
+  }
+}
+} // namespace
+
 void Parser::record_body(Record *r) {
   if (r->complete)
     diagnostic(r->loc, "redefinition of class '" + r->name + "'");
@@ -139,6 +187,7 @@ void Parser::record_body(Record *r) {
       declaration(true, true);
     }
   }
+  merge_members(ctx, *r);
   complete_special_members(*r);
   r->layout_dispatch();
   r->size = int(align_up(std::max(1, r->size), r->align));

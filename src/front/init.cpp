@@ -299,7 +299,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
                  "E.init.narrowing");
   }
   if (list_init && type->k == K::Bool && value->type &&
-      (value->type->ptr() || value->type->member()))
+      (value->type->ptr() || value->type->member() || value->type->array() ||
+       value->type->k == K::Fn))
     diagnostic(loc, "narrowing pointer conversion", "E.init.narrowing");
   auto result = convert(value, type);
   if (type->object() && (result->lvalue || result->xvalue)) {

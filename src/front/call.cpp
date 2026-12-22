@@ -376,6 +376,17 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
   if (f->method() && !f->ctor) {
     if (!object)
       diagnostic(loc, "call to non-static member requires an object");
+    if (object->type->object() && object->type->record != f->owner) {
+      auto delta =
+          member_offset(object->type->record, f->owner, unqualified(f->name));
+      if (delta < 0)
+        diagnostic(loc, "ambiguous or inaccessible base member",
+                   "E.class.conversion");
+      object = base_cast(object,
+                         ty.qualify(f->owner->type, object->type->is_const,
+                                    object->type->is_volatile),
+                         delta);
+    }
     args.insert(args.begin(), object);
   }
   auto t = f->result;

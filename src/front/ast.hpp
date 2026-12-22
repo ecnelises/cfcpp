@@ -301,7 +301,8 @@ struct Record {
     Record *declaring;
     Access access;
   };
-  Map<Import> imports;
+  Map<vector<Import>> imports;
+  const Import *introduced(Record *base, const string &id) const;
   bool permits(Access access, const Record *context, const Function *function,
                const Record *through = nullptr) const;
   bool aggregate() const;

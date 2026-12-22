@@ -98,10 +98,16 @@ int Parser::base_offset(Record *derived, Record *base) const {
   return delta;
 }
 
+const Record::Import *Record::introduced(Record *base, const string &id) const {
+  if (auto found = imports.find(id); found != imports.end())
+    for (auto &entry : found->second)
+      if (entry.declaring == base)
+        return &entry;
+  return nullptr;
+}
 int Parser::member_offset(Record *derived, Record *base,
                           const string &name) const {
-  if (auto found = derived->imports.find(name);
-      found != derived->imports.end() && found->second.declaring == base)
+  if (derived->introduced(base, name))
     return derived->offset_to(base, false);
   return base_offset(derived, base);
 }
@@ -133,17 +139,16 @@ bool Parser::import_member(const string &name, const Loc &loc) {
       for (auto def : items->second)
         require_access(def->owner, def->access, def->name, loc, owner);
   }
-  owner->imports[id] = {source, member_access};
+  owner->imports[id].push_back({source, member_access});
   return true;
 }
 
 void Parser::require_access(Record *declaring, Access access, string_view name,
                             const Loc &where, Record *through) const {
   if (declaring && through && !through->imports.empty()) {
-    auto it = through->imports.find(unqualified(name));
-    if (it != through->imports.end() && it->second.declaring == declaring) {
+    if (auto entry = through->introduced(declaring, unqualified(name))) {
       declaring = through;
-      access = it->second.access;
+      access = entry->access;
     }
   }
   if (!accessible(declaring, access, through))

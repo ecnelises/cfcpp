@@ -59,10 +59,9 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
     ctx.type_instances.erase(cached);
   } else if (ctx.names.contains(key))
     return ctx.names.at(key);
-  TemplateInstance instance;
   if (def.record && !def.partial) {
-    instance = template_instance(def, scopes.back());
-    if (auto choice = select_specialization(instance, key, loc)) {
+    current_instance = template_instance(def, scopes.back());
+    if (auto choice = select_specialization(*current_instance, key, loc)) {
       auto &[best, winning] = *choice;
       Parser p(ctx, best->body);
       p.template_depth = template_depth;
@@ -70,9 +69,8 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
       p.scopes = best->environment;
       p.scopes.push_back(std::move(winning));
       p.expand_packs();
-      auto t = p.instantiate_class(*best, key, loc);
-      ctx.instances[t] = std::move(instance);
-      return t;
+      p.current_instance = std::move(current_instance);
+      return p.instantiate_class(*best, key, loc);
     }
   }
   ns = def.scope;
@@ -98,8 +96,6 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   if (!ctx.names.contains(key))
     diagnostic(loc, "failed to instantiate '" + key + "'");
   auto t = ctx.names.at(key);
-  if (def.record && !def.partial)
-    ctx.instances[t] = std::move(instance);
   return ctx.type_instances[key] = t;
 }
 

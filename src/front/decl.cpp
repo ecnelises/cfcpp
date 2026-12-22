@@ -664,6 +664,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   auto &set = ctx.overloads[current.name];
   Function *f = nullptr;
   for (auto prev : set) {
+    if (current.owner && prev->owner != current.owner)
+      continue;
     if ((current.instantiated || prev->instantiated) &&
         prev->symbol != current.symbol)
       continue;
