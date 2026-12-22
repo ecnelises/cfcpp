@@ -15,8 +15,4 @@ constexpr Iter destroy_n(Iter first, Size count) {
     std::destroy_at(std::addressof(*first));
   return first;
 }
-template <class T> constexpr T *to_address(T *p) noexcept { return p; }
-template <class Pointer> constexpr auto to_address(const Pointer &p) noexcept {
-  return std::to_address(p.operator->());
-}
 } // namespace std

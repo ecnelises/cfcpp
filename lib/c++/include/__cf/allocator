@@ -1,10 +1,7 @@
 #pragma once
+#include <__cf/pointer_traits>
 #include <new>
-#include <utility>
 namespace std {
-template <class T> constexpr T *addressof(T &object) noexcept {
-  return __builtin_addressof(object);
-}
 template <class T, class... Args>
 constexpr T *construct_at(T *location, Args &&...args) {
   return __builtin_cfcpp_construct_at(location)
@@ -32,6 +29,9 @@ template <class T> struct allocator {
   using propagate_on_container_move_assignment = true_type;
   using is_always_equal = true_type;
 
+  constexpr allocator() noexcept = default;
+  template <class U> constexpr allocator(const allocator<U> &) noexcept {}
+
   [[nodiscard]] constexpr T *allocate(size_t count) {
     if (count > static_cast<size_t>(-1) / sizeof(T))
       throw bad_array_new_length{};
@@ -52,32 +52,82 @@ template <class T> struct allocator {
   }
 };
 
+namespace __cf {
+template <class A, class U> struct RebindAllocator : ReplaceFirst<A, U> {};
+template <class A, class U>
+  requires requires { typename A::template rebind<U>::other; }
+struct RebindAllocator<A, U> {
+  using type = typename A::template rebind<U>::other;
+};
+
+// Select an allocator's nested type without forming the fallback when
+// the allocator supplies the member itself.
+#define __CF_ALLOC_MEMBER(Name, member, ...)                                   \
+  template <class A> struct Name {                                             \
+    using type = __VA_ARGS__;                                                  \
+  };                                                                           \
+  template <class A>                                                           \
+    requires requires { typename A::member; }                                  \
+  struct Name<A> {                                                             \
+    using type = typename A::member;                                           \
+  };
+
+__CF_ALLOC_MEMBER(AllocPointer, pointer, typename A::value_type *)
+template <class A> using AllocPtr = typename AllocPointer<A>::type;
+__CF_ALLOC_MEMBER(ConstPointer, const_pointer,
+                  typename pointer_traits<AllocPtr<A>>::template rebind<
+                      const typename A::value_type>)
+__CF_ALLOC_MEMBER(VoidPointer, void_pointer,
+                  typename pointer_traits<AllocPtr<A>>::template rebind<void>)
+__CF_ALLOC_MEMBER(
+    ConstVoidPointer, const_void_pointer,
+    typename pointer_traits<AllocPtr<A>>::template rebind<const void>)
+__CF_ALLOC_MEMBER(AllocDifference, difference_type,
+                  typename pointer_traits<AllocPtr<A>>::difference_type)
+__CF_ALLOC_MEMBER(AllocSize, size_type,
+                  make_unsigned_t<typename AllocDifference<A>::type>)
+__CF_ALLOC_MEMBER(CopyPropagate, propagate_on_container_copy_assignment,
+                  false_type)
+__CF_ALLOC_MEMBER(MovePropagate, propagate_on_container_move_assignment,
+                  false_type)
+__CF_ALLOC_MEMBER(SwapPropagate, propagate_on_container_swap, false_type)
+__CF_ALLOC_MEMBER(AlwaysEqual, is_always_equal, is_empty<A>)
+#undef __CF_ALLOC_MEMBER
+} // namespace __cf
+
 template <class Alloc> struct allocator_traits {
   using allocator_type = Alloc;
   using value_type = typename Alloc::value_type;
-  using pointer = value_type *;
-  using const_pointer = const value_type *;
-  using void_pointer = void *;
-  using const_void_pointer = const void *;
-  using difference_type = ptrdiff_t;
-  using size_type = size_t;
-  using propagate_on_container_copy_assignment = false_type;
+  using pointer = __cf::AllocPtr<Alloc>;
+  using const_pointer = typename __cf::ConstPointer<Alloc>::type;
+  using void_pointer = typename __cf::VoidPointer<Alloc>::type;
+  using const_void_pointer = typename __cf::ConstVoidPointer<Alloc>::type;
+  using difference_type = typename __cf::AllocDifference<Alloc>::type;
+  using size_type = typename __cf::AllocSize<Alloc>::type;
+  using propagate_on_container_copy_assignment =
+      typename __cf::CopyPropagate<Alloc>::type;
   using propagate_on_container_move_assignment =
-      typename Alloc::propagate_on_container_move_assignment;
-  using propagate_on_container_swap = false_type;
-  using is_always_equal = typename Alloc::is_always_equal;
+      typename __cf::MovePropagate<Alloc>::type;
+  using propagate_on_container_swap = typename __cf::SwapPropagate<Alloc>::type;
+  using is_always_equal = typename __cf::AlwaysEqual<Alloc>::type;
+  template <class U>
+  using rebind_alloc = typename __cf::RebindAllocator<Alloc, U>::type;
+  template <class U> using rebind_traits = allocator_traits<rebind_alloc<U>>;
   [[nodiscard]] static constexpr pointer allocate(Alloc &alloc, size_t count) {
     return alloc.allocate(count);
   }
   [[nodiscard]] static constexpr pointer allocate(Alloc &alloc, size_t count,
-                                                  const_void_pointer) {
-    return alloc.allocate(count);
+                                                  const_void_pointer hint) {
+    if constexpr (requires { alloc.allocate(count, hint); })
+      return alloc.allocate(count, hint);
+    else
+      return alloc.allocate(count);
   }
   static constexpr void deallocate(Alloc &alloc, pointer p, size_t count) {
     alloc.deallocate(p, count);
   }
 #if __cplusplus >= 202302L
-  [[nodiscard]] static constexpr allocation_result<pointer>
+  [[nodiscard]] static constexpr allocation_result<pointer, size_type>
   allocate_at_least(Alloc &alloc, size_t count) {
     if constexpr (requires { alloc.allocate_at_least(count); })
       return alloc.allocate_at_least(count);
@@ -86,18 +136,32 @@ template <class Alloc> struct allocator_traits {
   }
 #endif
   template <class T, class... Args>
-  static constexpr void construct(Alloc &, T *p, Args &&...args) {
-    std::construct_at(p, static_cast<Args &&>(args)...);
+  static constexpr void construct(Alloc &alloc, T *p, Args &&...args) {
+    if constexpr (requires {
+                    alloc.construct(p, static_cast<Args &&>(args)...);
+                  })
+      alloc.construct(p, static_cast<Args &&>(args)...);
+    else
+      std::construct_at(p, static_cast<Args &&>(args)...);
   }
-  template <class T> static constexpr void destroy(Alloc &, T *p) {
-    std::destroy_at(p);
+  template <class T> static constexpr void destroy(Alloc &alloc, T *p) {
+    if constexpr (requires { alloc.destroy(p); })
+      alloc.destroy(p);
+    else
+      std::destroy_at(p);
   }
-  static constexpr size_type max_size(const Alloc &) noexcept {
-    return static_cast<size_t>(-1) / sizeof(value_type);
+  static constexpr size_type max_size(const Alloc &alloc) noexcept {
+    if constexpr (requires { alloc.max_size(); })
+      return alloc.max_size();
+    else
+      return static_cast<size_type>(-1) / sizeof(value_type);
   }
   static constexpr Alloc
   select_on_container_copy_construction(const Alloc &alloc) {
-    return alloc;
+    if constexpr (requires { alloc.select_on_container_copy_construction(); })
+      return alloc.select_on_container_copy_construction();
+    else
+      return alloc;
   }
 };
 } // namespace std

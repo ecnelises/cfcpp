@@ -98,6 +98,40 @@ template <class T, class Alloc = allocator<T>> class vector {
     }
     __commit(next, count, count);
   }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  constexpr void __range(Input first, Input last) {
+    try {
+      if constexpr (is_pointer_v<Input>) {
+        if (first != last)
+          reserve(static_cast<size_t>(last - first));
+      }
+      for (; first != last; ++first)
+        emplace_back(*first);
+    } catch (...) {
+      __release();
+      throw;
+    }
+  }
+  // Different non-propagating allocators cannot deallocate one
+  // another's buffers. Keep this vector intact until every new element
+  // is constructed, then destroy the moved-from elements at their owner.
+  constexpr void __move_elements(vector &other) {
+    size_t count = other.__size;
+    T *next = __allocate(count);
+    size_t built = 0;
+    try {
+      for (; built < count; ++built)
+        Traits::construct(__alloc, next + built,
+                          static_cast<T &&>(other.__storage[built]));
+    } catch (...) {
+      __destroy(next, built);
+      __free(next, count);
+      throw;
+    }
+    __commit(next, count, count);
+    other.clear();
+  }
   constexpr void __take(vector &other) noexcept {
     __storage = other.__storage;
     __size = other.__size;
@@ -180,20 +214,27 @@ public:
   constexpr vector(size_t count, const T &value) {
     __expand(count, count, value);
   }
+  constexpr vector(size_t count, const Alloc &alloc) : __alloc(alloc) {
+    __expand(count, count);
+  }
+  constexpr vector(size_t count, const T &value, const Alloc &alloc)
+      : __alloc(alloc) {
+    __expand(count, count, value);
+  }
   template <class Input>
     requires(!is_integral_v<Input>)
   constexpr vector(Input first, Input last) {
-    try {
-      if constexpr (is_pointer_v<Input>) {
-        if (first != last)
-          reserve(static_cast<size_t>(last - first));
-      }
-      for (; first != last; ++first)
-        emplace_back(*first);
-    } catch (...) {
-      __release();
-      throw;
-    }
+    __range(first, last);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  constexpr vector(Input first, Input last, const Alloc &alloc)
+      : __alloc(alloc) {
+    __range(first, last);
+  }
+  constexpr vector(initializer_list<T> init, const Alloc &alloc)
+      : __alloc(alloc) {
+    __copy(init.begin(), init.size());
   }
   constexpr vector(initializer_list<T> init) {
     __copy(init.begin(), init.size());
@@ -202,23 +243,51 @@ public:
       : __alloc(Traits::select_on_container_copy_construction(other.__alloc)) {
     __copy(other.data(), other.size());
   }
+  constexpr vector(const vector &other, const Alloc &alloc) : __alloc(alloc) {
+    __copy(other.data(), other.size());
+  }
+  constexpr vector(vector &&other, const Alloc &alloc) : __alloc(alloc) {
+    if constexpr (Traits::is_always_equal::value)
+      __take(other);
+    else if (__alloc == other.__alloc)
+      __take(other);
+    else
+      __move_elements(other);
+  }
   constexpr vector(vector &&other) noexcept
       : __alloc(static_cast<Alloc &&>(other.__alloc)) {
     __take(other);
   }
   constexpr ~vector() { __release(); }
   constexpr vector &operator=(const vector &other) {
-    if (this != &other)
+    if (this != &other) {
+      if constexpr (Traits::propagate_on_container_copy_assignment::value) {
+        if (!(__alloc == other.__alloc))
+          __release();
+        __alloc = other.__alloc;
+      }
       __copy(other.data(), other.size());
+    }
     return *this;
   }
-  constexpr vector &operator=(vector &&other) noexcept {
-    if (this != &other) {
+  constexpr vector &operator=(vector &&other) noexcept(
+      Traits::propagate_on_container_move_assignment::value ||
+      Traits::is_always_equal::value) {
+    if (this == &other)
+      return *this;
+    if constexpr (Traits::propagate_on_container_move_assignment::value) {
       __release();
-      if constexpr (Traits::propagate_on_container_move_assignment::value)
-        __alloc = static_cast<Alloc &&>(other.__alloc);
-      __take(other);
+      __alloc = static_cast<Alloc &&>(other.__alloc);
+    } else {
+      if constexpr (!Traits::is_always_equal::value) {
+        if (!(__alloc == other.__alloc)) {
+          __move_elements(other);
+          return *this;
+        }
+      }
+      __release();
     }
+    __take(other);
     return *this;
   }
   constexpr vector &operator=(initializer_list<T> init) {
@@ -226,13 +295,13 @@ public:
     return *this;
   }
   constexpr void assign(size_t count, const T &value) {
-    vector next(count, value);
+    vector next(count, value, __alloc);
     swap(next);
   }
   template <class Input>
     requires(!is_integral_v<Input>)
   constexpr void assign(Input first, Input last) {
-    vector next(first, last);
+    vector next(first, last, __alloc);
     swap(next);
   }
   constexpr void assign(initializer_list<T> init) {
@@ -250,7 +319,10 @@ public:
   constexpr size_t size() const noexcept { return __size; }
   constexpr size_t capacity() const noexcept { return __capacity; }
   constexpr size_t max_size() const noexcept {
-    return 9223372036854775807ULL / sizeof(T);
+    size_t difference_limit = 9223372036854775807ULL / sizeof(T);
+    auto allocation_limit = Traits::max_size(__alloc);
+    return allocation_limit < difference_limit ? allocation_limit
+                                               : difference_limit;
   }
   constexpr bool empty() const noexcept { return __size == 0; }
   constexpr T &operator[](size_t i) {
@@ -348,17 +420,17 @@ public:
     return emplace(pos, static_cast<T &&>(value));
   }
   constexpr T *insert(const T *pos, size_t count, const T &value) {
-    vector items(count, value);
+    vector items(count, value, __alloc);
     return __insert_all(__size == 0 ? 0 : pos - cbegin(), items);
   }
   template <class Input>
     requires(!is_integral_v<Input>)
   constexpr T *insert(const T *pos, Input first, Input last) {
-    vector items(first, last);
+    vector items(first, last, __alloc);
     return __insert_all(__size == 0 ? 0 : pos - cbegin(), items);
   }
   constexpr T *insert(const T *pos, initializer_list<T> init) {
-    vector items(init);
+    vector items(init, __alloc);
     return __insert_all(__size == 0 ? 0 : pos - cbegin(), items);
   }
   constexpr T *erase(const T *first, const T *last) {
@@ -377,6 +449,8 @@ public:
   constexpr void swap(vector &other) noexcept {
     if constexpr (Traits::propagate_on_container_swap::value)
       std::swap(__alloc, other.__alloc);
+    else if constexpr (!Traits::is_always_equal::value)
+      __builtin_cfcpp_precondition(__alloc == other.__alloc);
     std::swap(__storage, other.__storage);
     std::swap(__size, other.__size);
     std::swap(__capacity, other.__capacity);

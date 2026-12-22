@@ -1,0 +1,87 @@
+#pragma once
+#include <utility>
+
+namespace std {
+namespace __cf {
+struct VoidTarget;
+template <class T>
+using PointerTarget = conditional_t<is_void_v<T>, VoidTarget, T>;
+template <class T, class U> struct ReplaceFirst {};
+template <class U, template <class, class...> class P, class T, class... Args>
+struct ReplaceFirst<P<T, Args...>, U> {
+  using type = P<U, Args...>;
+};
+
+template <class P> struct FirstArgument {};
+template <template <class, class...> class P, class T, class... Args>
+struct FirstArgument<P<T, Args...>> {
+  using type = T;
+};
+
+template <class P> struct PointerElement : FirstArgument<P> {};
+template <class P>
+  requires requires { typename P::element_type; }
+struct PointerElement<P> {
+  using type = typename P::element_type;
+};
+
+template <class P, class U> struct RebindPointer : ReplaceFirst<P, U> {};
+template <class P, class U>
+  requires requires { typename P::template rebind<U>; }
+struct RebindPointer<P, U> {
+  using type = typename P::template rebind<U>;
+};
+
+template <class P> struct Difference {
+  using type = ptrdiff_t;
+};
+template <class P>
+  requires requires { typename P::difference_type; }
+struct Difference<P> {
+  using type = typename P::difference_type;
+};
+} // namespace __cf
+
+template <class T> constexpr T *addressof(T &object) noexcept {
+  return __builtin_addressof(object);
+}
+template <class T> const T *addressof(const T &&) = delete;
+
+template <class P> struct pointer_traits {};
+template <class P>
+  requires requires { typename __cf::PointerElement<P>::type; }
+struct pointer_traits<P> {
+  using pointer = P;
+  using element_type = typename __cf::PointerElement<P>::type;
+  using difference_type = typename __cf::Difference<P>::type;
+  template <class U> using rebind = typename __cf::RebindPointer<P, U>::type;
+  static pointer pointer_to(__cf::PointerTarget<element_type> &object)
+    requires(!is_void_v<element_type>)
+  {
+    return P::pointer_to(object);
+  }
+};
+
+template <class T> struct pointer_traits<T *> {
+  using pointer = T *;
+  using element_type = T;
+  using difference_type = ptrdiff_t;
+  template <class U> using rebind = U *;
+  static constexpr pointer pointer_to(__cf::PointerTarget<T> &object) noexcept
+    requires(!is_void_v<T>)
+  {
+    return std::addressof(object);
+  }
+};
+
+template <class T> constexpr T *to_address(T *p) noexcept {
+  static_assert(!is_function_v<T>);
+  return p;
+}
+template <class Pointer> constexpr auto to_address(const Pointer &p) noexcept {
+  if constexpr (requires { pointer_traits<Pointer>::to_address(p); })
+    return pointer_traits<Pointer>::to_address(p);
+  else
+    return std::to_address(p.operator->());
+}
+} // namespace std
