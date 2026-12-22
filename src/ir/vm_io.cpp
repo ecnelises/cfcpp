@@ -6,9 +6,45 @@
 #include <cmath>
 
 namespace cf::ir {
-void VM::copy(Value a, Value b, size_t n) {
-  auto [source, off] = resolve(b, n);
-  auto [dest, pos] = resolve(a, n, true);
+void VM::copy(Value a, Value b, size_t n, bool aggregate) {
+  auto [source, off] = resolve(b, n, false, 1, aggregate);
+  auto [dest, pos] = resolve(a, n, true, 1, aggregate);
+  // A trivial aggregate transfer copies representations, including inactive
+  // union storage. It does not read that storage as an object. Still reject
+  // transfers from or into a dead complete object.
+  if (aggregate && n) {
+    auto dead = [n](Region *r, size_t at) {
+      if (string_view(r->initialized)
+              .substr(at, n)
+              .find_first_not_of(Inactive) != string_view::npos)
+        return false;
+      auto i = r->active.find(at);
+      return i == r->active.end() ||
+             std::ranges::none_of(i->second, [n](const auto &object) {
+               return object.size == n;
+             });
+    };
+    if (dead(source, off) || dead(dest, pos))
+      ub("lifetime", "copy outside an object's lifetime");
+    // Preserve the destination's placement, replace only its subobjects.
+    std::map<size_t, vector<Region::Placement>> members;
+    for (auto it = source->active.lower_bound(off);
+         it != source->active.end() && it->first < off + n; ++it)
+      for (auto object : it->second)
+        if (object.size < n && object.size <= off + n - it->first)
+          members[pos + it->first - off].push_back(object);
+    dest->active.erase(dest->active.upper_bound(pos),
+                       dest->active.lower_bound(pos + n));
+    if (auto it = dest->active.find(pos); it != dest->active.end()) {
+      std::erase_if(it->second, [n](auto item) { return item.size < n; });
+      if (it->second.empty())
+        dest->active.erase(it);
+    }
+    for (auto &[at, items] : members) {
+      auto &objects = dest->active[at];
+      objects.insert(objects.end(), items.begin(), items.end());
+    }
+  }
   auto bytes = source->bytes.substr(off, n);
   auto init = source->initialized.substr(off, n);
   std::map<size_t, Provenance> origins;

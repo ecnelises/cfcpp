@@ -560,7 +560,7 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
       continue;
     }
     case Copy:
-      copy(a, b, x.imm);
+      copy(a, b, x.imm, true);
       continue;
     case Fill:
       resolve(a, x.imm, true);

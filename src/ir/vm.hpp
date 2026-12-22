@@ -59,7 +59,7 @@ class VM {
   string read_bytes(Value p, size_t n);
   void put(Value p, string_view bytes, Provenance origin);
   Value invoke(const string &name, const vector<Value> &args, int depth);
-  void copy(Value dest, Value source, size_t n);
+  void copy(Value dest, Value source, size_t n, bool aggregate = false);
   string cstring(Value p, size_t max = SIZE_MAX);
   Value print(const string &name, const vector<Value> &args);
   Value builtin(const string &name, const vector<Value> &args);
