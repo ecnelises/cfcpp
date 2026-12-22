@@ -148,8 +148,7 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition) {
         if (ctx.generic.contains(path)) {
           for (auto spec : ctx.generic.at(path))
             if (spec->record) {
-              t = ty.add({K::Deduced, path});
-              t->deduction = spec;
+              t = spec->placeholder(ty);
               break;
             }
           if (t)

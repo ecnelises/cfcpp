@@ -294,6 +294,8 @@ struct TemplateParam {
   string name;
   bool type = true, pack = false;
   Tokens fallback, declared;
+  std::optional<vector<TemplateParam>> template_params;
+  bool accepts(Ty type) const;
 };
 struct Template {
   string name, scope;
@@ -301,6 +303,8 @@ struct Template {
   vector<TemplateParam> params;
   Tokens body, constraint;
   vector<Tokens> pattern;
+  Ty template_name = nullptr;
+  Ty placeholder(TypeSystem &types);
   bool partial = false, forward = false;
   bool is_concept = false, guide = false, constructor = false;
   bool record = false, alias = false, variable = false;

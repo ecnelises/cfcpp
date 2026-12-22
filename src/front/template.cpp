@@ -55,6 +55,33 @@ vector<Tokens> Parser::template_args() {
   }
   error("unterminated template argument list");
 }
+Ty Template::placeholder(TypeSystem &types) {
+  if (!template_name) {
+    template_name = types.add({K::Deduced, name});
+    template_name->deduction = this;
+  }
+  return template_name;
+}
+
+Ty Parser::template_argument(const TemplateParam &param) {
+  if (!param.template_params)
+    return type_id();
+  if (!peek().id() && !is("::"))
+    return nullptr;
+  auto name = qualified_id();
+  if (auto type = lookup_type(name); type && type->k == K::Deduced)
+    return type;
+  for (auto &path : paths(name)) {
+    auto found = ctx.generic.find(path);
+    if (found == ctx.generic.end())
+      continue;
+    for (auto candidate : found->second)
+      if (candidate->alias || (candidate->record && !candidate->partial))
+        return candidate->placeholder(ty);
+  }
+  return nullptr;
+}
+
 void Parser::template_parameters(Template &def) {
   auto loc = def.loc;
   auto parameters = template_args();
@@ -62,6 +89,21 @@ void Parser::template_parameters(Template &def) {
     if (part.empty())
       diagnostic(loc, "empty template parameter");
     TemplateParam param;
+    if (part.front().is("template")) {
+      Parser nested(ctx, part);
+      nested.ns = ns;
+      nested.owner = owner;
+      nested.scopes = scopes;
+      nested.pop();
+      Template signature;
+      signature.loc = loc;
+      nested.template_parameters(signature);
+      if (!nested.is("class") && !nested.is("typename"))
+        nested.error(
+            "expected class or typename after template parameter list");
+      param.template_params = std::move(signature.params);
+      part.assign(nested.tokens.begin() + nested.pos, nested.tokens.end());
+    }
     param.type = part[0].is("class") || part[0].is("typename");
     size_t end = 0;
     while (end < part.size() && !part[end].is("="))
@@ -86,7 +128,8 @@ void Parser::template_parameters(Template &def) {
           break;
         }
     }
-    param.pack = std::ranges::any_of(part, [](auto &t) { return t.is("..."); });
+    param.pack = std::any_of(part.begin(), part.begin() + end,
+                             [](auto &t) { return t.is("..."); });
     if (!param.type && !param.name.empty()) {
       param.declared = Tokens(part.begin(), part.begin() + end - 1);
       std::erase_if(param.declared, [](auto &t) { return t.is("..."); });
@@ -352,7 +395,10 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         input.ns = ns;
         input.template_depth = template_depth;
         if (param.type) {
-          auto type = !input.done() ? input.type_id() : pack_types.at(j);
+          auto type =
+              !input.done() ? input.template_argument(param) : pack_types.at(j);
+          if (!param.accepts(type))
+            return {};
           scopes.back().names[name] = type;
           key += type->name;
         } else {
@@ -390,7 +436,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     if (i < args.size() && !def.record && !def.variable && !def.alias) {
       // An explicit type cannot supply a non-type template parameter,
       // nor can a literal supply a type. Discard the candidate only.
-      if (param.type && !value.type_start())
+      if (param.type && !param.template_params && !value.type_start())
         return {};
       if (!param.type && value.type_start() && value.tokens.size() == 1)
         return {};
@@ -398,9 +444,9 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     if (param.type) {
       Ty type = i >= args.size() && deduced.contains(param.name)
                     ? deduced.at(param.name)
-                : !value.done() ? value.type_id()
+                : !value.done() ? value.template_argument(param)
                                 : nullptr;
-      if (!type)
+      if (!param.accepts(type) || (i < args.size() && !value.done()))
         return {};
       scopes.back().names[param.name] = type;
       key += type->name;
@@ -483,6 +529,8 @@ Ty Parser::template_type(string name, Loc loc) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   auto args = template_args();
+  if (auto type = lookup_type(name); type && type->k == K::Deduced)
+    name = "::" + type->name;
   for (auto &path : paths(name))
     if (ctx.generic.contains(path)) {
       auto patterns = ctx.generic.at(path);

@@ -2,6 +2,45 @@
 #include <algorithm>
 
 namespace cf::front {
+namespace {
+bool accepts_parameters(const vector<TemplateParam> &expected,
+                        const vector<TemplateParam> &provided) {
+  size_t index = 0;
+  for (auto &param : expected) {
+    do {
+      if (index == provided.size())
+        return param.pack;
+      auto &arg = provided[index];
+      if (arg.type != param.type ||
+          bool(arg.template_params) != bool(param.template_params))
+        return false;
+      if (arg.template_params &&
+          !accepts_parameters(*param.template_params, *arg.template_params))
+        return false;
+      if (!arg.type && param.declared.size() == 1 && arg.declared.size() == 1 &&
+          !param.declared[0].is("auto") && !arg.declared[0].is("auto") &&
+          !param.declared[0].is(arg.declared[0].text))
+        return false;
+      if (arg.pack)
+        break;
+      ++index;
+    } while (param.pack);
+  }
+  return std::all_of(
+      provided.begin() + index, provided.end(),
+      [](const auto &param) { return param.pack || !param.fallback.empty(); });
+}
+} // namespace
+
+bool TemplateParam::accepts(Ty argument) const {
+  if (!argument)
+    return false;
+  if (!template_params)
+    return argument->k != K::Deduced;
+  return argument->k == K::Deduced && argument->deduction &&
+         accepts_parameters(*template_params, argument->deduction->params);
+}
+
 TemplateInstance template_instance(const Template &def, const Scope &binding) {
   TemplateInstance instance{def.name};
   auto add = [&](const string &name, bool type) {
@@ -42,6 +81,8 @@ bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
   if (param.type == bool(arg.value))
     return false;
   if (param.type) {
+    if (!param.accepts(arg.type))
+      return false;
     if (param.pack)
       pack_types.push_back(arg.type);
     else {
@@ -248,8 +289,19 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     if (!call && actual != actual->plain)
       return false;
     auto it = parser.ctx.instances.find(actual->plain);
-    if (it == parser.ctx.instances.end() ||
-        unqualified(it->second.name) != name) {
+    auto parameter = std::ranges::find_if(def.params, [&](const auto &p) {
+      return p.name == name && p.template_params;
+    });
+    if (it != parser.ctx.instances.end() && parameter != def.params.end()) {
+      // Deduce the primary template itself independently of its arguments.
+      auto &patterns = parser.ctx.generic.at(it->second.name);
+      auto primary = std::ranges::find_if(
+          patterns, [](auto def) { return def->record && !def->partial; });
+      if (primary == patterns.end() ||
+          !capture(*parameter, {(*primary)->placeholder(ty)}))
+        return false;
+    } else if (it == parser.ctx.instances.end() ||
+               unqualified(it->second.name) != name) {
       // Implicit deduction guides for initializer-list constructors
       // receive one expression per initializer-clause.
       if (call && name == "initializer_list" && nested.size() == 1)

@@ -131,6 +131,7 @@ class Parser {
   Expr lambda();
   Expr lambda_pointer(Expr e, Ty dest);
   void template_parameters(Template &def);
+  Ty template_argument(const TemplateParam &param);
   void invent_parameters(Template &def);
   const vector<string> *pack(const string &name) const;
   void expand_packs();
