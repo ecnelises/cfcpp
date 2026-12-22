@@ -331,6 +331,7 @@ struct Transfer {
   bool const_source = false;
   bool bind_copy = false;
 };
+bool implicit_operation_throws(Expr e, Ty result = nullptr);
 Transfer implicit_transfer(Ty type, bool rvalue, bool const_source);
 bool transfer_member(const Function &f);
 Transfer transfer_for(Ty type, bool assignment, bool rvalue, bool const_source);

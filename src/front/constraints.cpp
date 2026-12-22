@@ -236,7 +236,8 @@ bool Parser::constraint_expression(const Tokens &source) {
 bool Parser::can_throw(Expr e) const {
   if (!e)
     return false;
-  if (e->kind == N::Throw || e->kind == N::New ||
+  if (implicit_operation_throws(e) || e->kind == N::Throw ||
+      e->kind == N::New ||
       (e->kind == N::Indirect &&
        !(e->arg()->type->k == K::Fn ? e->arg()->type : e->arg()->type->elem)
             ->no_throw) ||

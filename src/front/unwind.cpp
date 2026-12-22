@@ -41,7 +41,7 @@ int adjust_count(Lower &l, int p, int delta) {
   b.emit(ir::Store, ir::Void, {p, next});
   return next;
 }
-bool escapes(Expr e) {
+bool escapes(Expr e, Ty result) {
   if (!e)
     return false;
   if ((e->kind == N::Decl && !destruction_of(e->var->type).no_throw) ||
@@ -50,16 +50,7 @@ bool escapes(Expr e) {
       (e->type && e->type->object() && !e->lvalue && !e->xvalue &&
        !destruction_of(e->type).no_throw))
     return true;
-  if (e->kind == N::Decl && !e->children.empty() && e->var->type->object() &&
-      (e->arg()->lvalue || e->arg()->xvalue) &&
-      !transfer_for(e->var->type, false, e->arg()->xvalue,
-                    e->arg()->type->is_const)
-           .no_throw)
-    return true;
-  if (e->kind == N::Assign && e->type->object() &&
-      !transfer_for(e->type, true, !e->arg(1)->lvalue,
-                    e->arg(1)->type->is_const)
-           .no_throw)
+  if (implicit_operation_throws(e, result))
     return true;
   if (e->kind == N::Throw || e->kind == N::Indirect || e->kind == N::New ||
       (e->kind == N::ExceptionOp && e->text == "rethrow") ||
@@ -72,7 +63,7 @@ bool escapes(Expr e) {
       !e->fn->no_throw && (e->fn->is_virtual || e->fn->can_propagate))
     return true;
   for (auto child : e->children)
-    if (escapes(child))
+    if (escapes(child, result))
       return true;
   return false;
 }
@@ -156,7 +147,7 @@ void emit_exceptions(Context &ctx, ir::Module &module, bool eval) {
   do {
     changed = false;
     for (auto &fn : ctx.functions) {
-      if (!fn.can_propagate && !fn.no_throw && escapes(fn.body)) {
+      if (!fn.can_propagate && !fn.no_throw && escapes(fn.body, fn.result)) {
         fn.can_propagate = true;
         changed = true;
       }

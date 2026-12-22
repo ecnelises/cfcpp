@@ -102,6 +102,65 @@ Transfer implicit_transfer(Ty type, bool rvalue, bool const_source) {
   return copy;
 }
 
+// A glvalue can initialize a by-value parameter, a subobject, a result
+// object or a temporary without an explicit constructor call in the HIR.
+// noexcept and the propagation pass must see the same implicit operations
+// as Lower::init, even when the selected function itself cannot throw.
+bool implicit_operation_throws(Expr e, Ty result) {
+  auto transfers = [](Ty type, Expr arg) {
+    return type && type->object() && arg && (arg->lvalue || arg->xvalue) &&
+           !transfer_for(type, false, arg->xvalue, arg->type->is_const)
+                .no_throw;
+  };
+  if (e->children.empty())
+    return false;
+  switch (e->kind) {
+  case N::Decl:
+    return transfers(e->var->type, e->arg());
+  case N::Return:
+    return transfers(result, e->arg());
+  case N::Assign:
+    return e->type->object() && !transfer_for(e->type, true, !e->arg(1)->lvalue,
+                                              e->arg(1)->type->is_const)
+                                     .no_throw;
+  case N::Construct:
+    if (!e->fn)
+      return transfers(e->type, e->arg());
+    [[fallthrough]];
+  case N::Indirect:
+  case N::Call: {
+    size_t first = !e->fn || (e->fn->method() && !e->fn->ctor);
+    Ty indirect = nullptr;
+    if (!e->fn)
+      indirect =
+          e->arg()->type->k == K::Fn ? e->arg()->type : e->arg()->type->elem;
+    auto count = indirect ? indirect->params.size() : e->fn->params.size();
+    for (size_t i = 0; i < count && first + i < e->children.size(); ++i) {
+      auto type = indirect ? indirect->params[i] : e->fn->params[i]->type;
+      if (type->object() && (transfers(type, e->arg(first + i)) ||
+                             !destruction_of(type).no_throw))
+        return true;
+    }
+    return false;
+  }
+  case N::Init:
+    if (!e->type || !e->type->aggregate())
+      return false;
+    for (size_t i = 0; i < e->children.size(); ++i) {
+      auto type = e->type->array() ? e->type->elem
+                  : e->text == "initializer_list"
+                      ? e->type->record->fields.front()->type->elem
+                  : e->var ? e->var->type
+                           : e->type->record->fields.at(i)->type;
+      if (transfers(type, e->arg(i)))
+        return true;
+    }
+    return false;
+  default:
+    return false;
+  }
+}
+
 void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
                      bool const_source) {
   auto plan = transfer_for(type, assignment, rvalue, const_source);
