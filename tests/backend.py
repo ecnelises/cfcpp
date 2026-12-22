@@ -85,6 +85,43 @@ def make_suite(tool, loop):
                         else:
                             self.assertEqual(struct.unpack_from("<II", binary), (0xfeedfacf, machine))
 
+        def test_inline_sections(self):
+            common = ("inline int shared=20; inline int& access(){static int n=22; return n;}"
+                      "inline int sum(){return shared+access();}")
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                first, last = root / "a.cpp", root / "b.cpp"
+                first.write_text(common + "int* get(){return &shared;} int* get2(){return &access();}"
+                                 "int first(){return sum();}")
+                last.write_text(common + "int* get(); int* get2(); int first();"
+                                "int main(){if(&shared!=get() || &access()!=get2() || sum()!=first())"
+                                "return 1; return sum();}")
+                for target in TARGETS:
+                    with self.subTest(target=target):
+                        linker = ("ld" if target == "x86_64-linux" else
+                                  "ld.lld" if target.endswith("linux") else
+                                  "lld-link" if target.endswith("windows") else "ld64.lld")
+                        if not shutil.which(linker):
+                            self.skipTest(f"{linker} unavailable")
+                        objects = []
+                        for src in (first, last):
+                            obj = src.with_suffix(".o")
+                            tool("", "--target=" + target, "-c", "-O2", src, "-o", obj)
+                            objects.append(obj)
+                        exe = root / ("joined-" + target)
+                        tool("", "--target=" + target, "-ffreestanding", *objects, "-o", exe)
+                        if target.endswith("linux"):
+                            command = [exe]
+                            if target != "x86_64-linux":
+                                emulator = "qemu-" + target.split("-")[0]
+                                if not shutil.which(emulator):
+                                    self.skipTest(f"{emulator} unavailable")
+                                command.insert(0, emulator)
+                            self.assertEqual(subprocess.run(command, timeout=5).returncode, 42)
+                        elif importlib.util.find_spec("unicorn"):
+                            from emulate import execute
+                            self.assertEqual(execute(exe, target), 42)
+
         def test_link(self):
             with tempfile.TemporaryDirectory() as tmp:
                 for name in TARGETS:

@@ -15,36 +15,115 @@ uint16_t kind(Target t, Reloc r) {
     }
     fail("unsupported COFF relocation");
 }
+constexpr string_view names[] = {".text", ".rdata", ".data", ".CRT$XCU", ".CRT$XPU"};
+struct Part {
+    Section section;
+    Segment segment;
+    bool comdat = false;
+};
+struct Location {
+    int section = 0;
+    uint32_t offset = 0;
+};
+// IMAGE_COMDAT_SELECT_ANY applies to an entire section. Give each weak
+// definition its own contribution and rebase both the symbols and fixups.
+// Keep all the startup hooks, including those without named definitions.
+struct Layout {
+    vector<Part> parts;
+    std::unordered_map<string, Location> locations;
+    explicit Layout(const Image& im) {
+        for (int k = 0; k < im.sectionCount(); ++k) {
+            auto section = Section(k);
+            auto& source = im.seg[section];
+            int primary = int(parts.size());
+            parts.push_back({section});
+            vector<const Symbol*> items;
+            for (auto& sym : im.symbols)
+                if (sym.section == section) items.push_back(&sym);
+            if (std::ranges::none_of(items, [](auto s) { return s->weak; })) {
+                parts.back().segment = source;
+                for (auto s : items)
+                    locations[s->name] = {primary + 1, s->offset};
+                continue;
+            }
+            std::ranges::sort(items, {}, &Symbol::offset);
+            auto refs = source.refs;
+            std::ranges::sort(refs, {}, &Reference::offset);
+            auto it = refs.begin();
+            for (auto sym : items) {
+                int index = primary;
+                if (sym->weak) {
+                    index = int(parts.size());
+                    parts.push_back({section, {}, true});
+                }
+                auto& dst = parts[index].segment;
+                dst.align(16);
+                auto at = dst.pos();
+                locations[sym->name] = {index + 1, at};
+                dst.data.append(source.data, sym->offset, sym->size);
+                while (it != refs.end() && it->offset < sym->offset + sym->size) {
+                    if (it->offset < sym->offset) fail("COFF relocation outside symbol");
+                    auto ref = *it++;
+                    ref.offset = ref.offset - sym->offset + at;
+                    dst.refs.push_back(std::move(ref));
+                }
+            }
+            if (it != refs.end()) fail("COFF relocation outside symbol");
+        }
+        if (parts.size() > 32767) fail("COFF section count exceeds small object format");
+    }
+};
 } // namespace
 string coff(const Image& im) {
-    Bytes out, names, symbols;
+    Layout layout(im);
+    Bytes out, strings, symbols;
     out.u16(im.target.arch == Target::X64 ? 0x8664 : 0xaa64);
-    int count = im.sectionCount();
+    int count = int(layout.parts.size());
     out.u16(count);
     out.u32(0);
     out.u32(0);
-    out.u32(im.symbols.size());
+    out.u32(0);
     out.u16(0);
     out.u16(0);
     out.pad(count * 40);
-    names.u32(0);
+    strings.u32(0);
     std::unordered_map<string, uint32_t> index;
+    for (int i = 0; i < count; ++i) {
+        auto& part = layout.parts[i];
+        if (!part.comdat) continue;
+        auto& s = part.segment;
+        symbols.fixed(names[part.section], 8);
+        symbols.u32(0);
+        symbols.u16(i + 1);
+        symbols.u16(0);
+        symbols.u8(3); // IMAGE_SYM_CLASS_STATIC
+        symbols.u8(1);
+        symbols.u32(s.pos());
+        symbols.u16(std::min<size_t>(s.refs.size(), 65535));
+        symbols.u16(0);
+        symbols.u32(0);
+        symbols.u16(i + 1);
+        symbols.u8(2); // IMAGE_COMDAT_SELECT_ANY
+        symbols.pad(3);
+    }
     for (auto& s : im.symbols) {
         index[s.name] = symbols.pos() / 18;
         if (s.name.size() <= 8)
             symbols.fixed(s.name, 8);
         else {
             symbols.u32(0);
-            symbols.u32(names.cstr(s.name));
+            symbols.u32(strings.cstr(s.name));
         }
-        symbols.u32(s.offset);
-        symbols.u16(s.section == Undefined ? 0 : int(s.section) + 1);
+        auto loc = s.section == Undefined ? Location{} : layout.locations.at(s.name);
+        symbols.u32(loc.offset);
+        symbols.u16(loc.section);
         symbols.u16(s.section == Text ? 0x20 : 0);
         symbols.u8(s.local ? 3 : 2);
         symbols.u8(0);
     }
     for (int i = 0; i < count; ++i) {
-        auto& s = im.seg[i];
+        auto& part = layout.parts[i];
+        auto& s = part.segment;
         out.align(16);
         uint32_t start = out.pos();
         out.data += s.data;
@@ -64,8 +143,7 @@ string coff(const Image& im) {
             }
         }
         Bytes hdr;
-        constexpr string_view sections[] = {".text", ".rdata", ".data", ".CRT$XCU", ".CRT$XPU"};
-        hdr.fixed(sections[i], 8);
+        hdr.fixed(names[part.section], 8);
         hdr.pad(8);
         hdr.u32(s.pos());
         hdr.u32(s.pos() ? start : 0);
@@ -73,15 +151,19 @@ string coff(const Image& im) {
         hdr.u32(0);
         hdr.u16(overflow ? 0xffff : s.refs.size());
         hdr.u16(0);
-        uint32_t flags = i == 0 ? 0x60500020 : i == 1 ? 0x40500040 : 0xc0500040;
-        if (i >= InitArray) flags = 0x40400040;
+        uint32_t flags = part.section == Text     ? 0x60500020
+                         : part.section == RoData ? 0x40500040
+                                                  : 0xc0500040;
+        if (part.section >= InitArray) flags = 0x40400040;
+        if (part.comdat) flags |= 0x00001000;
         hdr.u32(flags | (overflow ? 0x01000000 : 0));
         out.data.replace(20 + 40 * i, 40, hdr.data);
     }
     out.patch(8, out.pos());
-    names.patch(0, names.pos());
+    out.patch(12, symbols.pos() / 18);
+    strings.patch(0, strings.pos());
     out.data += symbols.data;
-    out.data += names.data;
+    out.data += strings.data;
     return std::move(out.data);
 }
 } // namespace cf::backend
