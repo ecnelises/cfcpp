@@ -17,22 +17,6 @@ detail = "unknown type 'Box'"
 reason = "Implicit constructor deduction guides are missing."
 
 [[gap]]
-id = "language/fold"
-years = [20, 23, 26]
-phase = "front"
-code = "E.overload.none"
-detail = "no viable overload for 'sum()'"
-reason = "Type parameter pack deduction and binary folds are missing."
-
-[[gap]]
-id = "language/pack-index"
-years = [26]
-phase = "front"
-code = "E.parse"
-detail = "expected ')' before 'args'"
-reason = "C++26 pack indexing is not implemented."
-
-[[gap]]
 id = "language/requires"
 years = [20, 23, 26]
 phase = "front"

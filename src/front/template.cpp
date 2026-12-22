@@ -148,19 +148,26 @@ void Parser::templateDecl() {
     ctx.generic[def.name].push_back(&def);
 }
 string Parser::bind(const Template& def, vector<Tokens> args, const Args& callArgs, Loc loc) {
-    if (args.size() > def.params.size()) return {};
+    bool variadic = !def.params.empty() && def.params.back().pack;
+    if (!variadic && args.size() > def.params.size()) return {};
     Map<Ty> deduced;
-    if (!def.record && !def.alias && !def.variable && args.size() < def.params.size()) {
+    Types packTypes;
+    if (!def.record && !def.alias && !def.variable &&
+        (variadic || args.size() < def.params.size())) {
         Parser pattern(ctx, def.body);
         while (!pattern.done() && !(pattern.is(unqualified(def.name)) && pattern.is("(", 1)))
             pattern.pop();
         if (pattern.done()) return {};
         pattern.pop();
         auto forms = split(pattern.group("(", ")"));
-        for (size_t i = 0; i < std::min(callArgs.size(), forms.size()); ++i) {
-            auto& form = forms[i];
+        bool expanding = !forms.empty() &&
+                         std::ranges::any_of(forms.back(), [](auto& t) { return t.is("..."); });
+        size_t count = expanding ? callArgs.size() : std::min(callArgs.size(), forms.size());
+        for (size_t i = 0; i < count; ++i) {
+            auto& form = forms[std::min(i, forms.size() - 1)];
             if (form.empty() || !callArgs[i]->type) continue;
-            for (size_t j = args.size(); j < def.params.size(); ++j) {
+            size_t first = variadic ? std::min(args.size(), def.params.size() - 1) : args.size();
+            for (size_t j = first; j < def.params.size(); ++j) {
                 auto& param = def.params[j];
                 if (!param.type || param.name.empty()) continue;
                 auto it = std::ranges::find_if(form, [&](auto& tok) { return tok.is(param.name); });
@@ -181,6 +188,10 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
                     t = t->elem;
                 }
                 if (cv) t = t->plain;
+                if (param.pack) {
+                    packTypes.push_back(t);
+                    continue;
+                }
                 if (deduced.contains(param.name) && deduced.at(param.name) != t) return {};
                 deduced[param.name] = t;
             }
@@ -189,6 +200,39 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
     string key = def.name + "<";
     for (size_t i = 0; i < def.params.size(); ++i) {
         auto& param = def.params[i];
+        if (param.pack) {
+            if (i + 1 != def.params.size())
+                diagnostic(loc, "only a trailing template parameter pack is supported",
+                           "E.template.pack");
+            size_t count = std::max(packTypes.size(), args.size() > i ? args.size() - i : 0);
+            auto& names = scopes.back().packs[param.name];
+            key += "...";
+            for (size_t j = 0; j < count; ++j) {
+                string name = "__cf_pack_" + param.name + "_" + to_string(j);
+                names.push_back(name);
+                if (j) key += ",";
+                Parser input(ctx, i + j < args.size() ? args[i + j] : Tokens{});
+                input.scopes = scopes;
+                input.ns = ns;
+                input.templateDepth = templateDepth;
+                if (param.type) {
+                    auto type = !input.done() ? input.typeId() : packTypes.at(j);
+                    scopes.back().names[name] = type;
+                    key += type->name;
+                } else {
+                    if (input.done()) return {};
+                    auto expr = input.expression();
+                    auto number = constant(ctx, expr);
+                    auto v = ctx.variable(name, expr->type, loc, Storage::Enumerator);
+                    v->constant = true;
+                    v->folded = ctx.literal(loc, expr->type, number);
+                    scopes.back().vars[name] = v;
+                    key += to_string(number);
+                }
+                if (!input.done()) input.error("unexpected tokens in template pack argument");
+            }
+            break;
+        }
         auto input = i < args.size() ? args[i] : param.fallback;
         if (i) key += ",";
         Parser value(ctx, std::move(input));
@@ -213,6 +257,7 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
             key += to_string(number);
         }
     }
+    if (variadic) expandPacks();
     return key + ">";
 }
 Expr Parser::templateVariable(Template& def, Loc loc) {

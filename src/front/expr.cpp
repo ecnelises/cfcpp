@@ -132,6 +132,15 @@ Expr Parser::prefix() {
         pop();
         return unary(t.text, prefix(), t.loc);
     }
+    if (is("sizeof") && is("...", 1)) {
+        pos += 2;
+        need("(");
+        auto id = identifier();
+        need(")");
+        auto entries = pack(id.text);
+        if (!entries) diagnostic(id.loc, "expected a parameter pack", "E.template.pack");
+        return ctx.literal(id.loc, ty.sizeType(), entries->size());
+    }
     if (take("sizeof") || take("alignof")) {
         Ty type = nullptr;
         if (take("(")) {

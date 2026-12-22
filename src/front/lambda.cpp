@@ -106,11 +106,6 @@ Expr Parser::lambda() {
         parameters = group("(", ")");
     else if (!is("{"))
         since(23, loc, "lambda specifiers without a parameter clause");
-    for (auto& t : parameters)
-        if (t.is("auto")) {
-            t.text = "__lambda_type_" + to_string(def.params.size());
-            def.params.push_back({t.text});
-        }
     bool isMutable = false, isStatic = false, immediate = false;
     while (is("constexpr") || is("mutable") || is("consteval") || is("static")) {
         if (take("mutable"))
@@ -178,6 +173,7 @@ Expr Parser::lambda() {
     if (!isStatic && !isMutable) word("const");
     dst.insert(dst.end(), qualifiers.begin(), qualifiers.end());
     dst.insert(dst.end(), body.begin(), body.end());
+    inventParameters(def);
     if (!def.params.empty()) {
         auto& saved = ctx.templates.emplace_back(std::move(def));
         ctx.generic[saved.name].push_back(&saved);

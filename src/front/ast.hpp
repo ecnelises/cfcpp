@@ -211,6 +211,7 @@ struct Scope {
     Map<Variable*> vars;
     Map<Ty> names;
     vector<string> usingNS;
+    Map<vector<string>> packs;
 };
 struct TemplateParam {
     string name;

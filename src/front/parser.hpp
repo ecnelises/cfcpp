@@ -103,6 +103,9 @@ class Parser {
     Expr lambdaPointer(Expr e, Ty dest);
     void templateParameters(Template& def);
     void inventParameters(Template& def);
+    const vector<string>* pack(const string& name) const;
+    void expandPacks();
+    string packIndex(const string& name, Loc loc);
     Expr postfix(Expr value);
     Expr named(string name, Loc loc);
     Expr stringValue();

@@ -4,8 +4,16 @@ namespace cf::front {
 Tokens Parser::bindingNames() {
     need("[");
     Tokens names;
+    bool hasPack = false;
     do {
+        bool pack = take("...");
+        if (pack) {
+            since(26, peek().loc, "structured binding pack");
+            if (hasPack) diagnostic(peek().loc, "multiple packs in binding list", "E.binding.pack");
+            hasPack = true;
+        }
         names.push_back(identifier());
+        if (pack) names.back().text = "..." + names.back().text;
         if (is("[") && is("[", 1)) {
             since(26, peek().loc, "attributes on structured binding identifiers");
             attributes();
@@ -45,13 +53,32 @@ Expr Parser::decompose(const Tokens& names, Ty pattern, const Spec& spec, Expr i
     if (!t->array() && (!t->object() || t->record->isUnion || !t->record->complete))
         diagnostic(loc, "cannot decompose '" + t->name + "'", "E.binding");
     size_t count = t->array() ? size_t(t->count) : t->record->fields.size();
-    if (count != names.size())
+    Tokens expanded;
+    bool hasPack = false;
+    for (auto id : names) {
+        if (!id.text.starts_with("...")) {
+            expanded.push_back(id);
+            continue;
+        }
+        hasPack = true;
+        if (names.size() - 1 > count)
+            diagnostic(id.loc, "too many non-pack bindings", "E.binding.arity");
+        auto base = id.text.substr(3);
+        auto& elements = scopes.back().packs[base];
+        size_t n = count - (names.size() - 1);
+        for (size_t j = 0; j < n; ++j) {
+            id.text = "__cf_binding_" + base + "_" + to_string(j);
+            expanded.push_back(id);
+            elements.push_back(id.text);
+        }
+    }
+    if (count != expanded.size())
         diagnostic(loc,
                    "binding list has " + to_string(names.size()) + " names for " +
                        to_string(count) + " elements",
                    "E.binding.arity");
     for (size_t i = 0; i < count; ++i) {
-        auto& id = names[i];
+        auto& id = expanded[i];
         auto field = t->array() ? nullptr : t->record->fields[i];
         auto element = field ? member(object, field->name, id.loc, false)
                              : deref(binary("+", object, literal(id.loc, i), id.loc), id.loc);
@@ -62,6 +89,7 @@ Expr Parser::decompose(const Tokens& names, Ty pattern, const Spec& spec, Expr i
         v->constant = spec.constant;
         declare(v);
     }
+    if (hasPack) expandPacks();
     if (global) return empty(loc);
     auto decl = ctx.make(N::Decl, loc, nullptr, {holder->init});
     decl->var = holder;

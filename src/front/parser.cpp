@@ -242,6 +242,7 @@ string Parser::qualifiedId(bool ops) {
         if (ops && take("~")) name += "~";
         auto part = identifier();
         name += part.text;
+        if (pack(name) && is("...") && is("[", 1)) name = packIndex(name, part.loc);
         if (is("<") && followsTemplateScope()) {
             auto type = templateType(name, part.loc);
             name = type->plain->name;
@@ -319,6 +320,8 @@ bool Parser::typeStart() const {
         i += 2;
     }
     if (lookupType(name)) return true;
+    if (auto items = pack(name); items && is("...", i) && is("[", i + 1))
+        return items->empty() || lookupType(items->front());
     if (is("<", i))
         for (auto& path : paths(name))
             if (ctx.generic.contains(path)) {
