@@ -1,14 +1,6 @@
 # Exact, edition-specific implementation gaps. See README.md.
 
 [[gap]]
-id = "library/atomic-load"
-years = [20, 23, 26]
-phase = "front"
-code = "E.cpp"
-detail = "cannot find 'atomic'"
-reason = "Atomic loads and stores are not yet available."
-
-[[gap]]
 id = "library/format"
 years = [20, 23, 26]
 phase = "front"

@@ -286,6 +286,8 @@ Expr Parser::primary() {
         need(")");
         return e;
     }
+    if (take("__builtin_cfcpp_atomic")) return atomicExpression(t.loc);
+    if (take("__builtin_cfcpp_bit_cast")) return bitCast(t.loc);
     if (is("__builtin_cfcpp_trait")) return trait();
     if (take("__builtin_cfcpp_precondition")) {
         need("(");

@@ -5,7 +5,7 @@ namespace cf::backend {
 namespace {
 struct RV64 : Encoder {
     using Encoder::Encoder;
-    // RV64IMFD, LP64D. t0/t1 hold operands, t2 is scratch. t6 is reserved
+    // RV64IMAFD, LP64D. t0/t1 hold operands, t2 is scratch. t6 is reserved
     // for address formation and never used as a live value across operations.
     enum Reg { zero = 0, ra = 1, sp = 2, a = 5, b = 6, c = 7, fp = 8, a0 = 10, temp = 31 };
     static uint32_t encI(int op, int rd, int f, int rs, int imm) {
@@ -80,6 +80,63 @@ struct RV64 : Encoder {
             i(a, a, n, 1);
             i(a, a, n | (sign(t) ? 0x400 : 0), 5);
         }
+    }
+    void fence() { out.u32(0x0330000f); } // fence rw,rw
+    void atomicMemory(const Inst& x) {
+        get(x.args[0]);
+        if (x.op == AtomicLoad || x.op == AtomicStore) {
+            fence();
+            if (x.op == AtomicLoad)
+                mem(true, a, a, 0, x.type);
+            else {
+                get(x.args[1], b);
+                mem(false, b, a, 0, types[x.args[1]]);
+            }
+            fence();
+            if (x.dst) save(x.dst);
+            return;
+        }
+        bool cas = x.op == AtomicCompare;
+        int bytes = size(x.type), width = bytes == 8 ? 3 : 2;
+        get(x.args.back(), b);
+        if (cas) get(x.args[1], c);
+        if (bytes >= 4) {
+            if (!cas)
+                r(a, a, b, width, 7, 0x2f); // amoswap.w/d.aqrl
+            else {
+                if (bytes == 4) i(c, c, 0, 0, 0x1b); // lr.w sign extends
+                int loop = out.pos();
+                r(28, a, zero, width, 11, 0x2f); // lr.w/d.aqrl
+                cond(28, c, 12, true);
+                r(29, a, b, width, 13, 0x2f); // sc.w/d.rl
+                cond(29, zero, loop - int(out.pos()), true);
+                i(a, 28, 0);
+            }
+        } else {
+            // Mask the target lane in a reserved aligned word. On contention
+            // retry the entire merge, including the neighboring bytes.
+            i(30, a, 3, 7);
+            i(30, 30, 3, 1);
+            i(a, a, -4, 7);
+            literal(temp, bytes == 1 ? 255 : 65535);
+            r(b, b, temp, 7);
+            if (cas) r(c, c, temp, 7);
+            r(b, b, 30, 1);
+            r(12, temp, 30, 1);
+            i(12, 12, -1, 4);
+            int loop = out.pos();
+            r(28, a, zero, 2, 11, 0x2f);
+            r(11, 28, 30, 5);
+            r(11, 11, temp, 7);
+            if (cas) cond(11, c, 20, true);
+            r(29, 28, 12, 7);
+            r(29, 29, b, 6);
+            r(13, a, 29, 2, 13, 0x2f);
+            cond(13, zero, loop - int(out.pos()), true);
+            i(a, 11, 0);
+        }
+        extend(x.type);
+        save(x.dst);
     }
     void arguments() {
         for (auto& x : frame.fn.code)
@@ -281,6 +338,20 @@ struct RV64 : Encoder {
                 save(x.dst);
                 break;
             }
+            case BitCast:
+                get(x.args[0]);
+                extend(x.type);
+                save(x.dst);
+                break;
+            case AtomicLoad:
+            case AtomicStore:
+            case AtomicExchange:
+            case AtomicCompare:
+                atomicMemory(x);
+                break;
+            case AtomicFence:
+                fence();
+                break;
             case Load:
                 get(x.args[0]);
                 mem(true, a, a, 0, x.type);

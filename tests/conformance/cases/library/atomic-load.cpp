@@ -3,7 +3,6 @@ purpose = "A load in the same thread observes a preceding store on an atomic int
 clauses = ["atomics.types.generic"]
 mode = "run"
 result = 42
-hosted = true
 */
 #include <atomic>
 int main() {

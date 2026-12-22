@@ -109,6 +109,34 @@ struct X64 : Encoder {
             break;
         }
     }
+    void atomicWrite(const Inst& x) {
+        bool compare = x.op == AtomicCompare;
+        Type type = types[x.args[1]];
+        int width = size(type);
+        get(x.args[0], cx);
+        get(x.args[1]);
+        if (compare) {
+            get(x.args[2], dx);
+            out.u8(0xf0); // lock cmpxchg [rcx],rdx
+        }
+        if (width == 2) out.u8(0x66);
+        if (width == 8) out.u8(0x48);
+        if (compare) {
+            bytes({0x0f, width == 1 ? 0xb0u : 0xb1u});
+            modrm(0, dx, cx);
+        } else {
+            // xchg with a memory operand is implicitly locked.
+            out.u8(width == 1 ? 0x86 : 0x87);
+            modrm(0, ax, cx);
+        }
+        if (x.dst) {
+            if (type == Bool)
+                bytes({0x0f, 0xb6, 0xc0});
+            else
+                extend(type);
+            save(x.dst);
+        }
+    }
     void store(Type t) {
         if (size(t) == 2) out.u8(0x66);
         if (size(t) == 8) out.u8(0x48);
@@ -376,6 +404,20 @@ struct X64 : Encoder {
                 }
                 save(x.dst);
                 break;
+            case BitCast:
+                get(x.args[0]);
+                extend(x.type);
+                save(x.dst);
+                break;
+            case AtomicStore:
+            case AtomicExchange:
+            case AtomicCompare:
+                atomicWrite(x);
+                break;
+            case AtomicFence:
+                bytes({0x0f, 0xae, 0xf0});
+                break;
+            case AtomicLoad:
             case Load:
                 get(x.args[0]);
                 load(x.type);

@@ -151,6 +151,8 @@ enum class N {
     Handler,
     Throw,
     ExceptionOp,
+    Atomic,
+    BitCast,
     Trap
 };
 string_view nodeName(N n);

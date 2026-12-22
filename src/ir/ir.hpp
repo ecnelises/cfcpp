@@ -65,6 +65,12 @@ enum Op {
     Ge,
     Call,
     Indirect,
+    BitCast,
+    AtomicLoad,
+    AtomicStore,
+    AtomicExchange,
+    AtomicCompare,
+    AtomicFence,
     End,
     Freeze,
     Bounds,
@@ -79,6 +85,9 @@ string_view name(Op op);
 Op parseOp(string_view s);
 inline bool terminal(Op op) {
     return op >= Jump;
+}
+inline bool atomic(Op op) {
+    return op >= AtomicLoad && op <= AtomicFence;
 }
 inline bool binary(Op op) {
     return op >= Add && op <= Ge;

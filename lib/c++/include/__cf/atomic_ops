@@ -1,0 +1,158 @@
+// Included inside atomic<T> and atomic_ref<T>.
+using value_type = T;
+using difference_type = __builtin_cfcpp_type(conditional, __builtin_cfcpp_trait(is_pointer, T),
+                                             ptrdiff_t, T);
+static constexpr bool is_always_lock_free = true;
+bool is_lock_free() const noexcept {
+    return true;
+}
+T load(memory_order order = memory_order_seq_cst) const noexcept {
+    __builtin_cfcpp_precondition(order != memory_order_release && order != memory_order_acq_rel);
+    return __builtin_cfcpp_atomic(load, &__data);
+}
+void store(T desired, memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept {
+    __builtin_cfcpp_precondition(order == memory_order_relaxed || order == memory_order_release ||
+                                 order == memory_order_seq_cst);
+    __builtin_cfcpp_atomic(store, &__data, desired);
+}
+operator T() const noexcept {
+    return load();
+}
+T operator=(T value) __CF_ATOMIC_MUT noexcept {
+    store(value);
+    return value;
+}
+T exchange(T desired, memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept {
+    return __builtin_cfcpp_atomic(exchange, &__data, desired);
+}
+bool compare_exchange_strong(T& expected, T desired, memory_order success,
+                             memory_order failure) __CF_ATOMIC_MUT noexcept {
+    __builtin_cfcpp_precondition(failure != memory_order_release &&
+                                 failure != memory_order_acq_rel);
+    return __builtin_cfcpp_atomic(compare, &__data, &expected, desired);
+}
+bool compare_exchange_strong(T& expected, T desired,
+                             memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept {
+    return compare_exchange_strong(expected, desired, order, __failure_order(order));
+}
+bool compare_exchange_weak(T& expected, T desired, memory_order success,
+                           memory_order failure) __CF_ATOMIC_MUT noexcept {
+    return compare_exchange_strong(expected, desired, success, failure);
+}
+bool compare_exchange_weak(T& expected, T desired,
+                           memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept {
+    return compare_exchange_strong(expected, desired, order);
+}
+
+#define __CF_INT (__builtin_cfcpp_trait(is_integral, T) && !__builtin_cfcpp_trait(is_same, T, bool))
+#define __CF_PTR                                                                                   \
+    (__builtin_cfcpp_trait(is_pointer, T) &&                                                       \
+     __builtin_cfcpp_trait(is_object, __builtin_cfcpp_type(remove_pointer, T)))
+#define __CF_ARITH (__CF_INT || __CF_PTR || __builtin_cfcpp_trait(is_floating_point, T))
+
+private:
+T __update(difference_type arg, memory_order order, int op, bool after) __CF_ATOMIC_MUT noexcept
+    requires(__CF_ARITH)
+{
+    T observed = load(memory_order_relaxed);
+    for (;;) {
+        T desired;
+        if constexpr (__CF_INT) {
+            using U = __builtin_cfcpp_type(make_unsigned, T);
+            U a = static_cast<U>(observed);
+            U b = static_cast<U>(arg);
+            if (op == 0)
+                desired = static_cast<T>(a + b);
+            else if (op == 1)
+                desired = static_cast<T>(a - b);
+            else if (op == 2)
+                desired = static_cast<T>(a & b);
+            else if (op == 3)
+                desired = static_cast<T>(a | b);
+            else if (op == 4)
+                desired = static_cast<T>(a ^ b);
+            else if (op == 5)
+                desired = observed < arg ? observed : arg;
+            else
+                desired = observed > arg ? observed : arg;
+        } else {
+            desired = op == 0 ? observed + arg : observed - arg;
+        }
+        if (compare_exchange_weak(observed, desired, order, memory_order_relaxed))
+            return after ? desired : observed;
+    }
+}
+
+public:
+T fetch_add(difference_type arg, memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept
+    requires(__CF_ARITH)
+{
+    return __update(arg, order, 0, false);
+}
+T fetch_sub(difference_type arg, memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept
+    requires(__CF_ARITH)
+{
+    return __update(arg, order, 1, false);
+}
+T operator+=(difference_type arg) __CF_ATOMIC_MUT noexcept
+    requires(__CF_ARITH)
+{
+    return __update(arg, memory_order_seq_cst, 0, true);
+}
+T operator-=(difference_type arg) __CF_ATOMIC_MUT noexcept
+    requires(__CF_ARITH)
+{
+    return __update(arg, memory_order_seq_cst, 1, true);
+}
+T operator++() __CF_ATOMIC_MUT noexcept
+    requires(__CF_INT || __CF_PTR)
+{
+    return __update(1, memory_order_seq_cst, 0, true);
+}
+T operator++(int) __CF_ATOMIC_MUT noexcept
+    requires(__CF_INT || __CF_PTR)
+{
+    return fetch_add(1);
+}
+T operator--() __CF_ATOMIC_MUT noexcept
+    requires(__CF_INT || __CF_PTR)
+{
+    return __update(1, memory_order_seq_cst, 1, true);
+}
+T operator--(int) __CF_ATOMIC_MUT noexcept
+    requires(__CF_INT || __CF_PTR)
+{
+    return fetch_sub(1);
+}
+#define __CF_FETCH(name, id)                                                                       \
+    T name(T arg, memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept              \
+        requires(__CF_INT)                                                                         \
+    {                                                                                              \
+        return __update(arg, order, id, false);                                                    \
+    }
+__CF_FETCH(fetch_and, 2)
+__CF_FETCH(fetch_or, 3)
+__CF_FETCH(fetch_xor, 4)
+#if __cplusplus >= 202603L
+__CF_FETCH(fetch_min, 5)
+__CF_FETCH(fetch_max, 6)
+#endif
+#undef __CF_FETCH
+T operator&=(T arg) __CF_ATOMIC_MUT noexcept
+    requires(__CF_INT)
+{
+    return __update(arg, memory_order_seq_cst, 2, true);
+}
+T operator|=(T arg) __CF_ATOMIC_MUT noexcept
+    requires(__CF_INT)
+{
+    return __update(arg, memory_order_seq_cst, 3, true);
+}
+T operator^=(T arg) __CF_ATOMIC_MUT noexcept
+    requires(__CF_INT)
+{
+    return __update(arg, memory_order_seq_cst, 4, true);
+}
+#undef __CF_ARITH
+#undef __CF_INT
+#undef __CF_PTR

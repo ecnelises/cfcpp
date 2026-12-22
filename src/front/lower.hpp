@@ -37,6 +37,7 @@ struct Lower {
     vector<int> partialExceptions;
     int exceptionState();
     int exceptionOperation(Expr e);
+    int atomicExpression(Expr e);
     void tryBlock(Expr e);
     void throwExpression(Expr e);
     void throwObject(Ty type, Expr operand, Loc loc);

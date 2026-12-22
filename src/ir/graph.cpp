@@ -233,10 +233,27 @@ void Module::verify() const {
                 arity(0);
                 check(t, "missing constant type");
                 break;
+            case BitCast:
+                arity(1);
+                check(t && size(t) == size(arg(0)) && t != Ptr && arg(0) != Ptr,
+                      "bitcast requires equal-width non-pointer representations");
+                break;
+            case AtomicFence:
+                arity(0);
+                check(!t, "atomic fence must not produce a value");
+                break;
+            case AtomicExchange:
+            case AtomicCompare:
+                arity(x.op == AtomicCompare ? 3 : 2);
+                check(t && arg(0) == Ptr && arg(1) == t && (x.op != AtomicCompare || arg(2) == t),
+                      "invalid atomic read-modify-write");
+                break;
+            case AtomicLoad:
             case Load:
                 arity(1);
                 check(t && arg(0) == Ptr, "invalid load");
                 break;
+            case AtomicStore:
             case Store:
                 arity(2);
                 check(!t && arg(0) == Ptr, "invalid store");

@@ -132,6 +132,15 @@ def suite(tool):
                 err = json.loads(tool("", "--run", "--json", first, first, last, ok=False))
                 self.assertEqual(err["code"], "E.link.odr")
 
+        def test_concurrent_atomic_updates(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = ROOT / "tests/programs/atomic_threads.cpp"
+                exe = Path(tmp) / "counter"
+                for opt in ("-O0", "-O2"):
+                    tool("", opt, src, "-o", exe)
+                    for _ in range(3):
+                        self.assertEqual(subprocess.run([exe], timeout=10).returncode, 0)
+
         def test_cross_unit_exceptions(self):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)

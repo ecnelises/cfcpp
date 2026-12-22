@@ -5,7 +5,7 @@
 namespace cf::ir {
 namespace {
 bool pure(const Inst& x) {
-    return x.dst && x.op != Call && x.op != Indirect && !x.vol;
+    return x.dst && x.op != Call && x.op != Indirect && !atomic(x.op) && !x.vol;
 }
 void prune(Function& f) {
     Graph graph(f);

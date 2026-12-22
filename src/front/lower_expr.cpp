@@ -343,6 +343,10 @@ int Lower::value(Expr e) {
     case N::Throw:
         throwExpression(e);
         return 0;
+    case N::Atomic:
+        return atomicExpression(e);
+    case N::BitCast:
+        return b.emit(ir::BitCast, t, {value(e->arg())});
     case N::ExceptionOp:
         return exceptionOperation(e);
     case N::IsConstant:

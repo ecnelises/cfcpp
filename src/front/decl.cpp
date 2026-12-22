@@ -349,6 +349,30 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
         if (current.result->k != K::Auto) diagnostic(d.loc, "trailing return type requires auto");
         current.result = typeId();
     }
+    if (is("requires")) {
+        if (!owner || !owner->name.contains("<"))
+            diagnostic(peek().loc, "constraints require a templated declaration",
+                       "E.constraint.context");
+        Parser p(ctx, requiresClause());
+        p.scopes = scopes;
+        p.owner = owner;
+        p.ns = ns;
+        p.templateDepth = templateDepth;
+        auto condition = p.expression();
+        if (!condition->type || condition->type->k != K::Bool)
+            diagnostic(condition->loc, "constraint expression must have type bool",
+                       "E.constraint.type");
+        if (!constant(ctx, condition)) {
+            if (is("{"))
+                group("{", "}");
+            else {
+                if (take("=")) pop();
+                need(";");
+            }
+            return nullptr;
+        }
+        current.constrained = true;
+    }
     while (owner && (is("override") || is("final"))) {
         auto keyword = pop();
         auto& flag = keyword.is("override") ? current.isOverride : current.isFinal;

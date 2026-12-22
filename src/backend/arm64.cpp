@@ -42,6 +42,37 @@ struct Arm64 : Encoder {
         } else if (size(t) < 8)
             word((sign(t) ? 0x93400129 : 0xd3400129) | ((size(t) * 8 - 1) << 10));
     }
+    void atomicMemory(const Inst& x) {
+        Type type = x.op == AtomicStore ? types[x.args[1]] : x.type;
+        unsigned w = std::countr_zero(unsigned(size(type)));
+        uint32_t width = w << 30;
+        get(x.args[0], 10);
+        if (x.op == AtomicLoad)
+            word(width | 0x08dffd49); // ldar x9,[x10]
+        else if (x.op == AtomicStore) {
+            get(x.args[1]);
+            word(width | 0x089ffd49); // stlr x9,[x10]
+            return;
+        } else {
+            get(x.args.back(), 11);
+            bool cas = x.op == AtomicCompare;
+            if (cas) {
+                get(x.args[1], 12);
+                if (w < 3) word(0xd340018c | ((size(type) * 8 - 1) << 10)); // truncate expected
+            }
+            int loop = out.pos();
+            word(width | 0x085ffd49); // ldaxr x9,[x10]
+            if (cas) {
+                word(0xeb0c013f); // cmp x9,x12
+                word(0x54000061); // b.ne clrex
+            }
+            word(width | 0x080dfd4b); // stlxr w13,x11,[x10]
+            word(0x3500000d | (((uint32_t(loop - out.pos()) >> 2) & 0x7ffff) << 5));
+            if (cas) word(0xd5033f5f); // clrex
+        }
+        if (sign(type)) extend(type);
+        save(x.dst);
+    }
     void jump(int label) {
         branches.emplace_back(out.pos(), label);
         word(0x14000000);
@@ -234,6 +265,20 @@ struct Arm64 : Encoder {
                     word(0x8b0a0129);
                 }
                 save(x.dst);
+                break;
+            case BitCast:
+                get(x.args[0]);
+                extend(x.type);
+                save(x.dst);
+                break;
+            case AtomicLoad:
+            case AtomicStore:
+            case AtomicExchange:
+            case AtomicCompare:
+                atomicMemory(x);
+                break;
+            case AtomicFence:
+                word(0xd5033bbf); // dmb ish
                 break;
             case Load:
                 get(x.args[0]);

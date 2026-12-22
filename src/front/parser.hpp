@@ -96,6 +96,8 @@ class Parser {
     Expr statement();
     Expr tryBlock();
     Expr throwExpression(Loc loc);
+    Expr atomicExpression(Loc loc);
+    Expr bitCast(Loc loc);
     Expr compound(bool scope = true);
     Expr forLoop(Loc loc);
     Expr condition();

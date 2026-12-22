@@ -360,6 +360,16 @@ VM::Value VM::invoke(const string& name, const vector<Value>& args, int depth) {
             v.bits += x.imm;
             if (checked && x.imm) resolve(v, 0);
             break;
+        case BitCast:
+            v = a.bits;
+            if (checked && x.type == Bool && (v.bits & 255) > 1)
+                ub("representation", "invalid bool representation");
+            break;
+        case AtomicFence:
+            continue;
+        case AtomicCompare:
+        case AtomicExchange:
+        case AtomicLoad:
         case Load: {
             int n = size(x.type);
             auto [m, o] = resolve(a, n, false, n);
@@ -369,8 +379,15 @@ VM::Value VM::invoke(const string& name, const vector<Value>& args, int depth) {
             if (checked && x.type == Bool && v.bits > 1)
                 ub("representation", "invalid bool representation");
             if (n == 8 && m->pointers.contains(o)) v.origin = m->pointers.at(o);
+            if (x.op == AtomicExchange ||
+                (x.op == AtomicCompare && normalize(v.bits, x.type) == b.bits)) {
+                auto desired = values[x.args.back()];
+                resolve(a, n, true, n);
+                put(a, pack(desired.bits, n), desired.origin);
+            }
             break;
         }
+        case AtomicStore:
         case Store: {
             int n = size(types[s]);
             resolve(a, n, true, n);
