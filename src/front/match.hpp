@@ -27,6 +27,8 @@ struct TemplateMatch {
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
+  std::optional<bool> function_pattern(const Tokens &form, Ty actual,
+                                       bool call);
   bool argument(Tokens form, TemplateArgument arg, bool call = false,
                 bool lvalue = false);
   bool list(const vector<Tokens> &forms, const vector<TemplateArgument> &args);

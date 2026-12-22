@@ -260,6 +260,9 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     return p && capture(*p, arg);
   }
 
+  if (auto matched = function_pattern(form, arg.type, call))
+    return *matched;
+
   // M C::* deduces both the member type and its declaring class.
   // For R (C::*)(Args...) match the result and parameter list separately.
   for (size_t i = 1; i + 2 < form.size(); ++i) {
