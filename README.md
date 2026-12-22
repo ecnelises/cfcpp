@@ -1,0 +1,92 @@
+# cfcpp
+
+cfcpp is an experimental C++ compiler that translates source code to machine code. It includes its own frontend, middle end, native code generator, checked virtual machine, and target standard library. The tools communicate through command-line interfaces, JSON, and object files. The default language mode is C++23.
+
+**Full C++20, C++23, and C++26 conformance is still pending.** [Implementation and verification status](docs/status.md) lists known limitations and verification methods. Conformance results are recorded by working draft, clause, language edition, target, and observable behavior.
+
+## Quick start
+
+The commands below were verified on x86-64 Linux. Building requires a host compiler and standard library with C++23 and `std::expected` support, GNU Make, and POSIX tools. Development uses GCC 14. Native linking on Linux requires GNU ld and the glibc development files. The test suite and sysroot tools require Python 3.11 or later. cfcpp translates target programs independently of GCC, Clang, and the LLVM frontend, optimizer, code generator, and assembler.
+
+~~~sh
+make -j4
+export PATH="$PWD/build/bin:$PATH"
+cfcpp --version
+cfcpp -std=c++23 -O2 examples/records.cpp -o build/records
+./build/records
+cfcpp --run --json examples/records.cpp
+~~~
+
+[records.cpp](examples/records.cpp) sorts records by priority and uses the label to break ties. The native program prints the following output.
+
+~~~text
+1 lime
+3 apple
+3 olive
+~~~
+
+`--run --json` executes the program in the standalone VM. On success, the tool exits with status 0 and reports the program's return value in the `result` field. Try `45` from [sum.cpp](examples/sum.cpp) and `42` from [geometry.cpp](examples/geometry.cpp). When the tool reports a diagnostic, check its nonzero exit status and the JSON on standard error. Run `make install PREFIX="$HOME/.local"` to install to a custom prefix. Add `DESTDIR` for a staged installation. Keep `bin/` and `lib/cfcpp/` together when moving an installation.
+
+## Tools and data flow
+
+| Tool | Input and output |
+|---|---|
+| `cfcpp` | Preprocesses, checks semantics, emits the frontend tree, optimizes, generates object files, links, or runs in the VM |
+| `cfcpp-fe` | Converts C++ source to CFIR with types, source locations, and target information |
+| `cfcpp-opt` | Reads CFIR to verify structure and types, analyze control flow, or optimize it |
+| `cfcpp-codegen` | Converts CFIR to native object files, machine-code listings, or VM images |
+| `cfcpp-vm` | Executes CFIR or VM images and reports detected runtime errors |
+| `cfcpp-scan-deps` | Emits P1689 rules or a `--format=full` report with file and include paths |
+| `cfcpp-check` | Checks source in the selected language mode or audits standard headers against a draft |
+| `cfcpp-sysroot` | Lists, downloads, and verifies glibc development environments for supported Linux targets |
+
+The command line is the integration interface. Several tools share the same implementation, so callers can use the compiler as a separate process. Tools can read the source analysis output in `cfcpp.front/1` format. Replayable compilation stages exchange data in `cfcpp.ir/1` format. See [loop.json](tests/ir/loop.json) for an example.
+
+~~~sh
+cfcpp --emit-ast examples/sum.cpp > build/sum.front.json
+cfcpp-fe --target=vm examples/sum.cpp > build/sum.cfir
+cfcpp-opt --verify build/sum.cfir
+cfcpp-opt --analyze build/sum.cfir > build/sum.cfg.json
+cfcpp-opt -O2 build/sum.cfir | cfcpp-vm --json -
+cfcpp-fe --target=aarch64-linux examples/sum.cpp |
+  cfcpp-opt -O2 - |
+  cfcpp-codegen -c - -o build/sum-arm.o
+cfcpp-scan-deps --format=full examples/records.cpp
+cfcpp-check --matrix examples/sum.cpp
+cfcpp-check --headers -std=c++26 > build/headers.json
+~~~
+
+Run `cfcpp --help` for available options. The `-std=c++20`, `-std=c++23`, and `-std=c++26` modes use [N4861](https://timsong-cpp.github.io/cppwp/n4861/), [N4950](https://timsong-cpp.github.io/cppwp/n4950/), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/) respectively. Select [experimental mode](docs/future.md) explicitly with `-std=future`. It uses C++26 as its baseline. The proposal registry is currently empty.
+
+## Targets
+
+| `--target` | Output | Linking and current execution coverage |
+|---|---|---|
+| `x86_64-linux` | ELF64 | Native GNU ld and glibc |
+| `aarch64-linux`, `riscv64-linux` | ELF64 | ld.lld, QEMU user mode, and target glibc |
+| `aarch64-darwin` | Mach-O | ld64.lld, Unicorn instruction emulation, and a partial libSystem interface model |
+| `x86_64-windows`, `aarch64-windows` | COFF and PE32+ | lld-link, MinGW-w64/UCRT-oriented imports, Unicorn, and a partial C interface model |
+| `vm` | Verified VM image | cfcpp-vm. See [VM semantics and limitations](docs/vm.md) |
+
+Use `-c` to generate cross-target object files. Linux cross-linking requires a matching runtime environment. Programs that only perform computation can use `-ffreestanding`. Windows and Darwin currently have minimal import declarations. Real operating systems, full startup runtimes, and third-party C++ ABI interoperability still need separate verification. See the [cross-target execution guide](tests/conformance/README.md).
+
+## Development and verification
+
+~~~sh
+make -j4 test TEST_FLAGS=--strict
+make future
+make numeric
+make -j4 style
+~~~
+
+`test` Run clause tests on the VM and build machine, including regression tests for the driver, frontend, target files, executor, and judge. Cross-platform testing requires additional linkers, simulators, and target runtimes. `future` Check experimental mode separately. `numeric` Perform independent rational number judgment and floating-point differential testing. `style` Requires clang-format and clang-tidy. For result interpretation and commands, see the [Clause Testing Manual](tests/conformance/README.md) and [Code Conventions](docs/coding-style.md).
+
+The repository uses the Git SHA-256 object format. To verify a repository restored from a complete bundle, run the following commands.
+
+~~~sh
+git clone -b main cfcpp.bundle cfcpp
+git -C cfcpp rev-parse --show-object-format
+git -C cfcpp fsck --full
+~~~
+
+A bundle contains commits and refs. When cloning from a local bundle, Git sets the bundle path as the new repository's `origin`. The original project remote is [ecnelises/cfcpp](https://github.com/ecnelises/cfcpp.git).

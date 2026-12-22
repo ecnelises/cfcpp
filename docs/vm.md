@@ -1,0 +1,52 @@
+# Standalone VM target
+
+`vm` is an executable check target. It allows constant evaluation and runtime checks to share a unified set of object storage, pointer, and arithmetic semantics. The goal is to immediately halt the actual execution path of a program when a modeled rule is violated, providing the source code location and call chain. The accuracy of the checks depends on the information preserved by the frontend, the implemented standard rules, and the execution paths that are traversed.
+
+## Operation
+
+Use the project root directory as the working directory and place `build/bin` at the beginning of `PATH`.
+
+~~~sh
+cfcpp -std=c++23 --target=vm examples/sum.cpp -o build/sum.cfvm
+cfcpp-vm --json build/sum.cfvm
+cfcpp --run --json examples/records.cpp
+printf '%s\n' 'extern "C" int twice(int x) { return 2*x; }' |
+  cfcpp --run --entry=twice --arg=21 --json -
+~~~
+
+The last command returns `result=42`. `--entry` uses link symbols, with the example fixing the name using `extern "C"`. `--arg` passes a decimal integer and can be used repeatedly. To test `main(int, char**)`, use `--argv0=name -- arg1 arg2`. Program input can be provided via `--input=TEXT` or `--stdin=FILE`, where the filename `-` indicates reading from standard input. Avoid reading both compilation units and program input from standard input simultaneously.
+
+Without `--json`, the output of the executed program is forwarded, and the process return value is the low eight bits of the program result. With it, a successfully executed tool returns 0, and the standard output is JSON containing `result`, `steps`, `stdout`, and `stderr`. Upon immediate stop, the tool returns a non-zero value, and diagnostics are written to standard error.
+
+| Control items | Default value | Meaning |
+|---|---|---|
+| `--steps` | 1000000 | Explain the execution instruction budget |
+| `--depth` | 512 | VM call depth, with a maximum limit of 1024 |
+| `--memory` | 67108864 | The storage budget for the interpreted program, in bytes |
+
+These restrictions constrain the partial execution resources of the VM, while compile time, parsing memory, and host overhead should be constrained separately; executing untrusted compiler input still requires the use of an isolated environment.
+
+## A Reproducible Trap
+
+[vector-pop.cpp](../tests/conformance/cases/vm/vector-pop.cpp) saves a pointer to an element before `pop_back` and then reads the value through it. The allocation still exists, but the element's lifetime has ended.
+
+~~~sh
+cfcpp --run --json tests/conformance/cases/vm/vector-pop.cpp
+~~~
+
+Observe `code=E.vm.ub.lifetime` and `location`. The native version of the same program has no portable expected output, so the clause test executes this negative case only in the VM. Another class of results `E.vm.limit` can be reproduced with `cfcpp --run --steps=8 --json examples/sum.cpp`.
+
+## Semantic Model
+
+* The frontend retains information about object boundaries, pointer provenance, scope termination, exception cleanup, and unsorted accesses. The target checks are inserted before optimization. The VM represents static objects, automatic objects, dynamic allocations, and exception objects as independent regions and virtual addresses.
+* Checks for null pointers, provenance, storage liveness, location, and alignment are performed during read and write operations. Pointers retain their provenance region and the allowed interval. Certain tail pointers may be formed, but access width checks are still required upon dereferencing. Pointer differences require compatible provenance.
+* Byte states distinguish between uninitialized, initialized, and no active object. An allocator can first obtain raw storage, `construct_at` begin the lifetime of an element, and `destroy_at` end the lifetime. The deallocation of the raw block and the destruction of the objects within it are checked separately.
+* Integer operation checks detect signed overflow, division by zero, unrepresentable quotients, and illegal shift amounts, while the VM also checks for out-of-range floating-point to integer conversions, illegal `bool` representations, indirect calls, and double frees.
+* Constant evaluation employs stricter access and external call constraints. When a static assertion or `constexpr` initialization fails, the frontend returns the evaluation error to the source program for diagnostics. In C++26, certain uninitialized reads in automatic storage are individually classified as `E.vm.erroneous.uninitialized`; see [for the expected differences among dialects](../tests/conformance/cases/vm/auto-indeterminate.cpp).
+* `cfcpp.vm/1` is a replayable JSON image containing CFIR. The interpreter validates the input, and the runtime only models a limited C interface. Unimplemented symbols, explicit traps, exceptional termination, and resource limits have distinct error types.
+
+## The Boundary with the Standard Abstract Machine
+
+[Clause intro.abstract](https://timsong-cpp.github.io/cppwp/n5050/intro.abstract) permits a specific implementation to choose its evaluation method, provided that the prescribed observable behavior is satisfied in a program with a definition. Reporting undefined behavior immediately upon encounter is the execution strategy of this target. The standard does not prescribe a unified checker interface for all undefined behavior. The criteria for determining violations of library contracts, erroneous behavior, unspecified results, implementation-defined choices, ill-formed programs, and runtime undefined behavior are each distinct.
+
+The current VM implements only a subset of this model, notably lacking all aliasing and dynamic type rules, overlapping subobjects, active union members, complete implicit lifetimes, all sequencing relationships, thread interleavings, data races, and arbitrary external library semantics. Existing checks may produce false negatives or false positives. A single run can only cover the selected paths and implementation choices. Determining whether an arbitrary program ultimately triggers undefined behavior across all inputs and executions is reducible to the halting problem. This limitation does not preclude continuing to improve the step-by-step interpreter's dynamic checks for specific executions.

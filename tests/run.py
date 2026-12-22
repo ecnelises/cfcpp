@@ -22,6 +22,25 @@ def tool(name, *args, input=None, ok=True, cwd=None):
 
 
 class Driver(unittest.TestCase):
+    def test_records_example(self):
+        source = ROOT / "examples/records.cpp"
+        expected = "1 lime\n3 apple\n3 olive\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp) / "records"
+            tool("", "-std=c++23", "-O2", source, "-o", program)
+            native = subprocess.run([program], check=True, text=True, capture_output=True, timeout=15)
+            self.assertEqual((native.stdout, native.stderr), (expected, ""))
+        cf = tool("fe", "--target=vm", source)
+        self.assertEqual(json.loads(tool("opt", "--verify", "-", input=cf)), {"valid": True})
+        optimized = tool("opt", "-O2", "-", input=cf)
+        result = json.loads(tool("vm", "--json", "-", input=optimized))
+        self.assertEqual((result["result"], result["stdout"], result["stderr"]), (0, expected, ""))
+
+    def test_checked_function(self):
+        code = 'extern "C" int twice(int x) { return 2*x; }'
+        result = json.loads(tool("", "--run", "--entry=twice", "--arg=21", "--json", "-", input=code))
+        self.assertEqual(result["result"], 42)
+
     def test_expected_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
