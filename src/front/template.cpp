@@ -14,6 +14,7 @@ vector<Tokens> split(const Tokens& ts) {
         }
         if (t.is("(") || t.is("[") || t.is("<") || t.is("{")) ++depth;
         if (t.is(")") || t.is("]") || t.is(">") || t.is("}")) --depth;
+        if (t.is(">>") && depth >= 2) depth -= 2;
         result.back().push_back(t);
     }
     return result;
@@ -198,6 +199,10 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
                 if (!param.type || param.name.empty()) continue;
                 auto it = std::ranges::find_if(form, [&](auto& tok) { return tok.is(param.name); });
                 if (it == form.end()) continue;
+                // Names to the left of the final scope qualifier form the
+                // non-deduced nested-name-specifier of a qualified-id.
+                if (std::ranges::any_of(it, form.end(), [](auto& token) { return token.is("::"); }))
+                    continue;
                 Ty t = callArgs[i]->type;
                 bool ref = false, cv = false, rref = false;
                 int stars = 0;

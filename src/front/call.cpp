@@ -222,6 +222,24 @@ Expr Parser::invoke(Function* f, Args args, Expr object, Loc loc) {
     e->lvalue = t->k == K::Ref;
     e->xvalue = t->k == K::RRef;
     if (f->immediate && !unevaluated && !(fn && fn->constant)) {
+        if (e->type->object()) {
+            // Materialize a prvalue produced by an immediate constructor or
+            // class-valued function, preserving any constant pointer fixups.
+            auto v = ctx.variable("<immediate>", e->type, loc, Storage::Global);
+            v->symbol = ".Lcf.immediate." + to_string(ctx.unique++);
+            v->constant = true;
+            v->isStatic = true;
+            v->init = e;
+            try {
+                staticInitialize(ctx, *v, true);
+            } catch (const Error& ex) {
+                diagnostic(loc, ex.what(), ex.code);
+            }
+            v->image->readonly = true;
+            auto result = ctx.use(v, loc);
+            result->lvalue = false;
+            return result;
+        }
         auto v = constant(ctx, e);
         return ctx.literal(loc, e->type, v);
     }
