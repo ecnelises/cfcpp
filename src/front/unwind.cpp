@@ -44,6 +44,12 @@ int adjust_count(Lower &l, int p, int delta) {
 bool escapes(Expr e) {
   if (!e)
     return false;
+  if ((e->kind == N::Decl && !destruction_of(e->var->type).no_throw) ||
+      (e->kind == N::Delete && e->text != "storage" &&
+       !destruction_of(e->arg()->type->elem).no_throw) ||
+      (e->type && e->type->object() && !e->lvalue && !e->xvalue &&
+       !destruction_of(e->type).no_throw))
+    return true;
   if (e->kind == N::Decl && !e->children.empty() && e->var->type->object() &&
       (e->arg()->lvalue || e->arg()->xvalue) &&
       !transfer_for(e->var->type, false, e->arg()->xvalue,
@@ -193,7 +199,7 @@ void emit_exceptions(Context &ctx, ir::Module &module, bool eval) {
     thunk.out.params = {ir::Ptr};
     thunk.b.loc = t->record->loc;
     int value = thunk.b.emit(ir::Arg, ir::Ptr);
-    thunk.destroy(value, t);
+    thunk.destroy_parts(value, t, 0);
     thunk.b.emit(ir::Ret);
   }
   if (module.target.arch != Target::VM)
@@ -209,16 +215,71 @@ void Lower::end_handler(int frame, int old) {
   b.emit(ir::Store, ir::Void, {offset(state, active), old});
   release_exception(frame);
 }
+void Lower::terminate_exception(int frame) {
+  // [except.terminate] The abandoned exception is considered handled
+  // when the selected termination function is entered.
+  int state = exception_state();
+  b.emit(ir::Store, ir::Void, {offset(state, active), frame});
+  adjust_count(*this, offset(state, uncaught), -1);
+  terminate(*this);
+}
+
+// [except.ctor] Finish destroying the remaining bases, members and array
+// elements after the first exception. Keep its frame out of the shared
+// propagation slot while those destructors execute. The count still
+// includes it, even if another exception is caught inside a destructor.
+// A missing slot marks a nonthrowing boundary or an unwind in progress.
+int Lower::begin_destruction(Ty type) {
+  if (!ctx.exceptions || unwinding || destruction_of(type).no_throw)
+    return 0;
+  int slot = b.alloc(8, 8);
+  b.emit(ir::Store, ir::Void, {slot, b.literal(0, ir::Ptr)});
+  return slot;
+}
+
+void Lower::defer_exception(int pending) {
+  int state = exception_state();
+  int frame = b.emit(ir::Load, ir::Ptr, {state});
+  int failed = b.label(), done = b.label();
+  b.branch(cast(frame, ir::Ptr, ir::Bool), failed, done);
+  b.mark(failed);
+  b.emit(ir::Store, ir::Void, {state, b.literal(0, ir::Ptr)});
+  if (pending) {
+    int stop = b.label(), save = b.label();
+    auto previous = b.emit(ir::Load, ir::Ptr, {pending});
+    b.branch(cast(previous, ir::Ptr, ir::Bool), stop, save);
+    b.mark(save);
+    b.emit(ir::Store, ir::Void, {pending, frame});
+    b.jump(done);
+    b.mark(stop);
+  }
+  terminate_exception(frame);
+  b.mark(done);
+}
+void Lower::finish_destruction(int pending) {
+  if (pending)
+    b.emit(ir::Store, ir::Void,
+           {exception_state(), b.emit(ir::Load, ir::Ptr, {pending})});
+}
 void Lower::propagate(int frame) {
   // A destructor may call other functions or throw and locally handle a
   // second exception. Keep this record in SSA until local unwinding ends.
-  for (auto i = temps.rbegin(); i != temps.rend(); ++i)
-    end_lifetime(*i);
-  for (auto i = transfer_cleanup.rbegin(); i != transfer_cleanup.rend(); ++i)
-    destroy(i->first, i->second);
-  for (auto it = pending_allocations.rbegin(); it != pending_allocations.rend();
-       ++it)
-    discard_allocation(*it);
+  unwinding = true;
+  size_t remaining = temp_limit.value_or(temps.size());
+  auto end_temps = [&](size_t keep) {
+    while (remaining > keep)
+      end_lifetime(temps[--remaining]);
+  };
+  for (auto it = rollback.rbegin(); it != rollback.rend(); ++it) {
+    end_temps(it->temporaries);
+    if (auto allocation = std::get_if<Allocation>(&it->action))
+      discard_allocation(*allocation);
+    else {
+      auto [address, type] = std::get<std::pair<int, Ty>>(it->action);
+      destroy_parts(address, type, 0);
+    }
+  }
+  end_temps(0);
   for (int partial : partial_exceptions)
     release_exception(partial);
   if (initializing_guard)
@@ -229,16 +290,10 @@ void Lower::propagate(int frame) {
     for (auto i = constructing.rbegin(); i != constructing.rend(); ++i)
       destroy(i->first, i->second);
   }
+  unwinding = false;
   if (handlers.empty() &&
-      (!source || source->no_throw || source->name == "main")) {
-    // [except.terminate] An implicit handler is active when terminate is
-    // entered because propagation cannot continue.
-    int state = exception_state();
-    b.emit(ir::Store, ir::Void, {offset(state, active), frame});
-    adjust_count(*this, offset(state, uncaught), -1);
-    terminate(*this);
-    return;
-  }
+      (!source || source->no_throw || source->name == "main"))
+    return terminate_exception(frame);
   b.emit(ir::Store, ir::Void, {exception_state(), frame});
   if (!handlers.empty())
     b.jump(handlers.back().label);

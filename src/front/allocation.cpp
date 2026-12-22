@@ -230,8 +230,8 @@ int Lower::new_expression(Expr e) {
       completed = b.alloc(8, 8);
       b.emit(ir::Store, ir::Void, {completed, b.literal(0, ir::U64)});
     }
-    pending_allocations.push_back(
-        {storage, p, type, array, placement, completed, n});
+    rollback.push_back({temps.size(), Allocation{storage, p, type, array,
+                                                 placement, completed, n}});
     for (size_t i = 0; i < listed; ++i) {
       init(offset(p, int64_t(i) * type->size()), type, e->arg(i + 3));
       if (completed)
@@ -252,7 +252,7 @@ int Lower::new_expression(Expr e) {
       b.mark(done);
     } else if (repeated)
       init(p, type, repeated);
-    pending_allocations.pop_back();
+    rollback.pop_back();
   }
   if (nothrow) {
     b.emit(ir::Store, ir::Void, {result, p});
@@ -263,6 +263,7 @@ int Lower::new_expression(Expr e) {
 }
 
 void Lower::destroy_array(int address, Ty type, int count) {
+  int pending = begin_destruction(type);
   int cursor = b.alloc(8, 8);
   b.emit(ir::Store, ir::Void, {cursor, count});
   auto top = b.label(), body = b.label(), done = b.label();
@@ -272,9 +273,10 @@ void Lower::destroy_array(int address, Ty type, int count) {
   b.mark(body);
   auto last = b.emit(ir::Sub, ir::U64, {n, b.literal(1, ir::U64)});
   b.emit(ir::Store, ir::Void, {cursor, last});
-  destroy(element_address(*this, address, last, type), type);
+  destroy_parts(element_address(*this, address, last, type), type, pending);
   b.jump(top);
   b.mark(done);
+  finish_destruction(pending);
 }
 
 void Lower::discard_allocation(const Allocation &allocation) {
@@ -341,6 +343,9 @@ int Lower::delete_expression(Expr e) {
   } else
     external(checked ? (e->bits ? "__cf_delete_array" : "__cf_delete") : "free",
              ir::Void, {storage});
+  // The deallocation function still runs when the destructor throws.
+  if (ctx.exceptions && !destruction_of(type).no_throw)
+    check_exception();
   b.mark(end);
   return 0;
 }

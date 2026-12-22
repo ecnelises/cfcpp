@@ -101,13 +101,13 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
     return;
   }
   // An exception from one member destroys the preceding members only.
-  size_t start = transfer_cleanup.size();
+  size_t start = rollback.size();
   auto member = [&](int delta, Ty part) {
     auto field = offset(dest, delta);
     transfer(field, offset(src, delta), part, assignment, plan.move,
              plan.const_source || part->is_const);
-    if (!assignment && needs_destruction(part))
-      transfer_cleanup.emplace_back(field, part);
+    if (!assignment)
+      completed_part(field, part);
   };
   if (type->array()) {
     for (int i = 0; i < type->count; ++i)
@@ -118,6 +118,6 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
     if (!assignment)
       set_dynamic_type(dest, type->record);
   }
-  transfer_cleanup.resize(start);
+  rollback.resize(start);
 }
 } // namespace cf::front

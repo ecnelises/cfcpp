@@ -48,7 +48,10 @@ SpecialMember default_construction_of(Ty type) {
 void Parser::require_destructor(Ty type, const Loc &loc) {
   if (type->incomplete())
     return;
-  if (destruction_of(type).deleted)
+  auto dtor = destruction_of(type);
+  if (!dtor.no_throw && !unevaluated)
+    ctx.exceptions = true;
+  if (dtor.deleted)
     diagnostic(loc, "use of deleted destructor for '" + type->name + "'",
                "E.dtor.deleted");
 }

@@ -3,6 +3,11 @@
 #include <functional>
 
 namespace cf::front {
+void Lower::completed_part(int address, Ty type) {
+  if (ctx.exceptions && needs_destruction(type))
+    rollback.push_back({temps.size(), std::pair{address, type}});
+}
+
 void Lower::init(int p, Ty type, Expr e) {
   if (type->ref()) {
     b.emit(ir::Store, ir::Void, {p, place(e)});
@@ -13,8 +18,13 @@ void Lower::init(int p, Ty type, Expr e) {
     int n = int(e->children.size());
     auto data = n ? b.alloc(n * type_of->size(), type_of->align())
                   : b.literal(0, ir::Ptr);
-    for (int i = 0; i < n; ++i)
-      init(offset(data, i * type_of->size()), type_of, e->arg(i));
+    auto start = rollback.size();
+    for (int i = 0; i < n; ++i) {
+      auto part = offset(data, i * type_of->size());
+      init(part, type_of, e->arg(i));
+      completed_part(part, type_of);
+    }
+    rollback.resize(start);
     if (n) {
       temps.push_back({data, ctx.types.array(type_of, n, e->loc), e});
       if (checked)
@@ -31,6 +41,12 @@ void Lower::init(int p, Ty type, Expr e) {
     transfer(p, src, type, false, e->xvalue, e->type->is_const);
     return;
   }
+  if (e->kind == N::Binary && e->text == "," && type->indirect_value()) {
+    // The result object of a comma prvalue is the result object of its
+    // right operand. Materializing a second temporary would destroy it twice.
+    value(e->arg());
+    return init(p, type, e->arg(1));
+  }
   if (e->kind == N::Conditional && type->indirect_value() && !e->lvalue &&
       !e->xvalue) {
     select(e, false, p);
@@ -45,15 +61,17 @@ void Lower::init(int p, Ty type, Expr e) {
     call(e, p);
   } else if (e->kind == N::Init && type->aggregate()) {
     b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
+    auto start = rollback.size();
     for (size_t i = 0; i < e->children.size(); ++i) {
-      auto child = e->arg(i);
-      if (type->array())
-        init(offset(p, i * type->elem->size()), type->elem, child);
-      else {
-        auto field = e->var ? e->var : type->record->fields.at(i);
-        init(offset(p, field->offset), field->type, child);
-      }
+      auto field = type->array() ? nullptr
+                   : e->var      ? e->var
+                                 : type->record->fields.at(i);
+      auto part = field ? field->type : type->elem;
+      int address = offset(p, field ? field->offset : i * part->size());
+      init(address, part, e->arg(i));
+      completed_part(address, part);
     }
+    rollback.resize(start);
     if (type->object())
       set_dynamic_type(p, type->record);
   } else if (type->array() && e->kind == N::String) {
@@ -81,7 +99,7 @@ void Lower::finalizer(Variable &v) {
   out.name = v.finalizer;
   out.local = true;
   b.loc = v.loc;
-  destroy(b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol), v.type);
+  destroy_parts(b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol), v.type, 0);
   b.emit(ir::Ret);
 }
 void Lower::finalize_all() {
@@ -177,9 +195,22 @@ void Lower::declare(Variable *v) {
   live.push_back({p, v->type});
 }
 void Lower::destroy(int p, Ty type) {
+  int pending = begin_destruction(type);
+  destroy_parts(p, type, pending);
+  finish_destruction(pending);
+}
+void Lower::destroy_parts(int p, Ty type, int pending) {
+  if (!needs_destruction(type))
+    return;
   if (type->object()) {
-    if (auto f = type->record->destructor.method; f && !f->defaulted)
+    auto &dtor = type->record->destructor;
+    if (dtor.no_throw)
+      pending = 0;
+    if (auto f = dtor.method; f && !f->defaulted) {
       external(f->symbol, ir::Void, {p});
+      if (ctx.exceptions && !f->no_throw && f->can_propagate)
+        defer_exception(pending);
+    }
     if (!type->record->is_union)
       for (auto it = type->record->fields.rbegin();
            it != type->record->fields.rend(); ++it) {
@@ -188,12 +219,13 @@ void Lower::destroy(int p, Ty type) {
           int address = offset(p, f->offset);
           if (f->is_base)
             set_dynamic_type(address, f->type->record);
-          destroy(address, f->type);
+          destroy_parts(address, f->type, pending);
         }
       }
   } else if (type->array() && type->elem->aggregate()) {
     for (int i = type->count - 1; i >= 0; --i)
-      destroy(offset(p, int64_t(i) * type->elem->size()), type->elem);
+      destroy_parts(offset(p, int64_t(i) * type->elem->size()), type->elem,
+                    pending);
   }
 }
 // A reference can extend a temporary through a subobject, a cast, a
@@ -243,19 +275,38 @@ void Lower::end_lifetime(Lifetime life) {
   destroy(p, life.type);
   if (checked)
     b.emit(ir::End, ir::Void, {p});
+  if (ctx.exceptions && !unwinding && !destruction_of(life.type).no_throw)
+    check_exception();
   if (done)
     b.mark(done);
 }
 void Lower::cleanup(size_t keep) {
   if (b.ended())
     return;
-  for (size_t i = live.size(); i > keep; --i)
+  auto saved = live_limit;
+  vector<Destination> exited;
+  for (size_t i = live_limit.value_or(live.size()); i > keep; --i) {
+    // A return or break can leave multiple enclosing try blocks.
+    // An outer local is destroyed outside the handlers already left.
+    while (!handlers.empty() && i <= handlers.back().keep) {
+      exited.push_back(handlers.back());
+      handlers.pop_back();
+    }
+    live_limit = i - 1;
     end_lifetime(live[i - 1]);
+  }
+  handlers.insert(handlers.end(), exited.rbegin(), exited.rend());
+  live_limit = saved;
 }
 void Lower::finish_temps(size_t keep) {
-  if (!b.ended())
-    for (size_t i = temps.size(); i > keep; --i)
+  auto saved = temp_limit;
+  if (!b.ended()) {
+    for (size_t i = temps.size(); i > keep; --i) {
+      temp_limit = i - 1;
       end_lifetime(temps[i - 1]);
+    }
+  }
+  temp_limit = saved;
   temps.resize(keep);
 }
 int Lower::full_expression(Expr expr) {
@@ -375,8 +426,12 @@ void Lower::statement(Expr e) {
       else
         v = value(e->arg());
     }
+    auto start = rollback.size();
+    if (result_address)
+      completed_part(result_address, source->result);
     finish_temps();
     cleanup(0);
+    rollback.resize(start);
     b.loc = e->loc;
     b.emit(ir::Ret, ir::Void, v ? vector<int>{v} : vector<int>{});
     break;

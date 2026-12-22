@@ -1,5 +1,6 @@
 #pragma once
 #include "front/ast.hpp"
+#include <variant>
 
 namespace cf::front {
 void emit_tables(Context &ctx, ir::Module &module, bool eval);
@@ -25,6 +26,15 @@ struct Lower {
     int previous_handler = 0;
   };
   vector<Lifetime> live, temps;
+  // A cleanup can itself exit by throwing. On that edge, only the prefix
+  // that has not started destruction remains eligible for unwinding.
+  std::optional<size_t> live_limit, temp_limit;
+  bool unwinding = false;
+  int begin_destruction(Ty type);
+  void destroy_parts(int p, Ty type, int pending);
+  void defer_exception(int pending);
+  void finish_destruction(int pending);
+  void terminate_exception(int frame);
   void end_lifetime(Lifetime lifetime);
   void finish_temps(size_t keep = 0);
   void extend(Expr expr, size_t start);
@@ -34,7 +44,7 @@ struct Lower {
     size_t keep;
   };
   vector<Destination> exits, next, handlers;
-  vector<std::pair<int, Ty>> constructing, transfer_cleanup;
+  vector<std::pair<int, Ty>> constructing;
   vector<int> partial_exceptions;
   struct Allocation {
     int storage, address;
@@ -42,7 +52,14 @@ struct Lower {
     bool array, placement;
     int constructed, bytes;
   };
-  vector<Allocation> pending_allocations;
+  // Keep the order of completion relative to temporaries, including an
+  // allocation inside a subobject initializer or the result of a return.
+  struct Rollback {
+    size_t temporaries;
+    std::variant<std::pair<int, Ty>, Allocation> action;
+  };
+  vector<Rollback> rollback;
+  void completed_part(int address, Ty type);
   int new_expression(Expr e);
   int delete_expression(Expr e);
   void destroy_array(int address, Ty type, int count);
