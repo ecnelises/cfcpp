@@ -212,6 +212,40 @@ uint64_t constant(Context& ctx, Expr expr) {
     return c->bits;
 }
 namespace {
+// Preserve every externally defined function or object and static lifetime
+// routine. Internal entities, implicit template instantiations and inline
+// definitions need code or data only if reachable (possibly via a relocation).
+void selectDefinitions(ir::Module& m, const string& entry) {
+    std::unordered_set<string> used;
+    vector<string> pending;
+    Map<const ir::Function*> functions;
+    Map<const ir::Data*> data;
+    auto mark = [&](const string& name) {
+        if (!name.empty() && used.insert(name).second) pending.push_back(name);
+    };
+    mark(entry);
+    for (auto& f : m.functions) {
+        functions[f.name] = &f;
+        if ((!f.local && !f.weak) || f.startup) mark(f.name);
+    }
+    for (auto& d : m.data) {
+        data[d.name] = &d;
+        if (!d.local) mark(d.name);
+    }
+    while (!pending.empty()) {
+        auto name = std::move(pending.back());
+        pending.pop_back();
+        if (auto it = functions.find(name); it != functions.end())
+            for (auto& insn : it->second->code)
+                mark(insn.symbol);
+        if (auto it = data.find(name); it != data.end())
+            for (auto& fix : it->second->fixups)
+                mark(fix.symbol);
+    }
+    auto unused = [&](const auto& def) { return !used.contains(def.name); };
+    std::erase_if(m.functions, unused);
+    std::erase_if(m.data, unused);
+}
 bool needsDestruction(Ty t) {
     if (t->array()) return needsDestruction(t->elem);
     if (!t->object()) return false;
@@ -253,6 +287,7 @@ ir::Module lower(Context& ctx) {
     for (auto& f : ctx.functions)
         if (f.body && !f.immediate) Lower(ctx, module).function(f);
     module.verify();
+    selectDefinitions(module, ctx.opt.entry);
     return module;
 }
 } // namespace cf::front
