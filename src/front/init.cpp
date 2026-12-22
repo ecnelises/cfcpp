@@ -134,7 +134,8 @@ Expr Parser::initialize(Ty type, Expr value, bool listInit) {
             diagnostic(loc, "string is too long for the destination array");
         return value;
     }
-    if (listInit && value->type && value->type->number() && type->number()) {
+    if (listInit && value->type && value->type->plain != type->plain &&
+        value->type->number() && type->number()) {
         auto from = value->type;
         bool narrowing = false;
         if (from->real() && !type->real())
