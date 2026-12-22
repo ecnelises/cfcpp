@@ -166,7 +166,11 @@ int Lower::place(Expr e) {
       bound.erase(e->arg());
     }
     b.loc = e->loc;
-    store(dest, rhs, e->type);
+    if (e->type->object())
+      transfer(dest, rhs, e->type, true, !e->arg(1)->lvalue,
+               e->arg(1)->type->is_const);
+    else
+      store(dest, rhs, e->type);
     return dest;
   }
   case N::Update: {

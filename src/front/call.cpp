@@ -361,6 +361,19 @@ Expr Parser::construct(Ty t, Args args, Loc loc) {
   if (t->object()) {
     string name = t->record->name + "::" + unqualified(t->record->name);
     auto set = candidates(name);
+    if (args.size() == 1 && args.front()->type &&
+        args.front()->type->plain == t->plain) {
+      auto arg = args.front();
+      if (!arg->lvalue && !arg->xvalue)
+        return arg;
+      auto plan = transfer_for(t, false, arg->xvalue, arg->type->is_const);
+      if (plan.deleted)
+        diagnostic(loc, "use of deleted copy or move constructor",
+                   "E.copy.deleted");
+      if (!plan.method)
+        return ctx.make(N::Construct, loc, t, {arg}, "memberwise");
+      return invoke(plan.method, std::move(args), nullptr, loc);
+    }
     if (!set.empty()) {
       auto f = resolve(set, args, nullptr, loc, name);
       return invoke(f, std::move(args), nullptr, loc);

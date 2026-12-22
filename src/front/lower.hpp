@@ -34,7 +34,7 @@ struct Lower {
     size_t keep;
   };
   vector<Destination> exits, next, handlers;
-  vector<std::pair<int, Ty>> constructing;
+  vector<std::pair<int, Ty>> constructing, transfer_cleanup;
   vector<int> partial_exceptions;
   struct Allocation {
     int storage, address;
@@ -79,6 +79,8 @@ struct Lower {
   int call(Expr e, int destination = 0);
   int external(const string &symbol, ir::Type t, vector<int> args);
   void init(int p, Ty type, Expr e);
+  void transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
+                bool const_source);
   void destroy(int p, Ty type);
   void set_dynamic_type(int p, Record *r);
   int adjust_pointer(int pointer, int64_t adjustment);

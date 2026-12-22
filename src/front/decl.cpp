@@ -532,9 +532,13 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     } else if (take("delete"))
       f->is_deleted = true;
     else if (take("default")) {
-      if (!ctor && !dtor)
+      if (!ctor && !dtor && !transfer_member(*f))
         diagnostic(d.loc, "unsupported defaulted member");
-      if (ctor && owner && !owner->complete)
+      f->defaulted = true;
+      if (transfer_member(*f)) {
+        f->body = ctx.make(N::Block, d.loc);
+        f->constant = true;
+      } else if (ctor && owner && !owner->complete)
         deferred.emplace_back(
             f, Tokens{{Kind::Punct, "{", d.loc}, {Kind::Punct, "}", d.loc}});
       else

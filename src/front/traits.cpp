@@ -278,9 +278,19 @@ Expr Parser::trait() {
             return false;
       return true;
     }
-    if (op == "is_constructible" || op == "is_trivially_constructible") {
-      if (t->incomplete())
+    if (op == "is_constructible" || op == "is_trivially_constructible" ||
+        op == "is_nothrow_constructible") {
+      if (t->incomplete() || (t->object() && t->record->abstract))
         return false;
+      if (rest.size() == 1 && t->object() &&
+          arg(rest.front())->type->plain == t->plain) {
+        auto input = arg(rest.front());
+        auto plan =
+            transfer_for(t, false, !input->lvalue, input->type->is_const);
+        return !plan.deleted &&
+               (op != "is_trivially_constructible" || plan.trivial) &&
+               (op != "is_nothrow_constructible" || plan.no_throw);
+      }
       if (op == "is_trivially_constructible" && !trivial(t, !rest.empty()))
         return false;
       if (!t->object())
@@ -300,14 +310,7 @@ Expr Parser::trait() {
           if (rank(arg(rest[i]), f->params[i]->type) >= 99)
             ok = false;
         if (ok)
-          return true;
-      }
-      if (rest.size() == 1 && arg(rest[0])->type->plain == t->plain) {
-        for (auto f : t->record->methods)
-          if (f->ctor && f->params.size() == 1 && f->params[0]->type->ref() &&
-              f->params[0]->type->elem->plain == t->plain && f->is_deleted)
-            return false;
-        return true;
+          return op != "is_nothrow_constructible" || f->no_throw;
       }
       if (seen || rest.size() > t->record->fields.size())
         return false;
@@ -316,10 +319,19 @@ Expr Parser::trait() {
           return false;
       return true;
     }
-    if (op == "is_assignable") {
-      auto source = other();
-      return t->k == K::Ref && !t->elem->is_const && !t->elem->array() &&
-             rank(arg(source), t->elem) < 99;
+    if (op == "is_assignable" || op == "is_nothrow_assignable" ||
+        op == "is_trivially_assignable") {
+      auto source = arg(other());
+      if (t->k != K::Ref || t->elem->is_const || t->elem->array())
+        return false;
+      if (t->elem->object() && t->elem->plain == source->type->plain) {
+        auto plan = transfer_for(t->elem, true, !source->lvalue,
+                                 source->type->is_const);
+        return !plan.deleted &&
+               (op != "is_trivially_assignable" || plan.trivial) &&
+               (op != "is_nothrow_assignable" || plan.no_throw);
+      }
+      return rank(source, t->elem) < 99;
     }
     diagnostic(loc, "unknown type query '" + op + "'", "E.trait");
   };

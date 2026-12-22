@@ -26,27 +26,10 @@ void Lower::init(int p, Ty type, Expr e) {
   }
   if (type->object() && e->kind != N::Construct && e->kind != N::Init &&
       (e->lvalue || e->xvalue)) {
-    Function *copy = nullptr;
-    for (auto fn : type->record->methods) {
-      if (!fn->ctor || fn->params.size() != 1)
-        continue;
-      auto param = fn->params.front()->type;
-      if (!param->ref() || param->elem->plain != type->plain)
-        continue;
-      if (param->k == K::RRef) {
-        if (e->xvalue) {
-          copy = fn;
-          break;
-        }
-      } else
-        copy = fn;
-    }
-    if (copy) {
-      if (copy->is_deleted)
-        fail(e->loc, "copy uses a deleted constructor", "E.copy.deleted");
-      external(copy->symbol, ir::Void, {p, place(e)});
-      return;
-    }
+    auto src = place(e);
+    b.loc = e->loc;
+    transfer(p, src, type, false, e->xvalue, e->type->is_const);
+    return;
   }
   if (e->kind == N::Conditional && type->object() && !e->lvalue && !e->xvalue) {
     select(e, false, p);
@@ -480,7 +463,14 @@ void Lower::function(Function &f) {
       live.push_back({dst, t});
     }
   }
-  statement(f.body);
+  if (f.defaulted && transfer_member(f)) {
+    auto param = f.params.front();
+    transfer(object, locals.at(param), f.owner->type, !f.ctor,
+             param->type->k == K::RRef, param->type->elem->is_const);
+    if (!f.ctor)
+      b.emit(ir::Ret, ir::Void, {object});
+  } else
+    statement(f.body);
   if (!b.ended()) {
     cleanup(0);
     b.loc = f.loc;

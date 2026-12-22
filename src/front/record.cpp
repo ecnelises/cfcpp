@@ -107,6 +107,17 @@ void Parser::record_body(Record *r) {
   r->layout_dispatch();
   r->size = int(align_up(std::max(1, r->size), r->align));
   r->complete = true;
+  for (auto method : r->methods) {
+    if (!method->defaulted || !transfer_member(*method))
+      continue;
+    auto param = method->params.front()->type;
+    auto plan = transfer_for(r->type, !method->ctor, param->k == K::RRef,
+                             param->elem->is_const);
+    method->is_deleted = plan.deleted;
+    method->no_throw |= plan.no_throw;
+    if (plan.deleted)
+      method->body = nullptr;
+  }
   // Install all signatures and definition contexts before parsing any
   // body. A class specialization does not instantiate every member.
   for (size_t i = pending_start; i < deferred.size(); ++i) {

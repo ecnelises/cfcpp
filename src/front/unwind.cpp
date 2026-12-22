@@ -31,6 +31,17 @@ int adjust_count(Lower &l, int p, int delta) {
 bool escapes(Expr e) {
   if (!e)
     return false;
+  if (e->kind == N::Decl && !e->children.empty() && e->var->type->object() &&
+      (e->arg()->lvalue || e->arg()->xvalue) &&
+      !transfer_for(e->var->type, false, e->arg()->xvalue,
+                    e->arg()->type->is_const)
+           .no_throw)
+    return true;
+  if (e->kind == N::Assign && e->type->object() &&
+      !transfer_for(e->type, true, !e->arg(1)->lvalue,
+                    e->arg(1)->type->is_const)
+           .no_throw)
+    return true;
   if (e->kind == N::Throw || e->kind == N::Indirect || e->kind == N::New ||
       (e->kind == N::ExceptionOp && e->text == "rethrow") ||
       (e->kind == N::Cast && e->text == "dynamic" &&
@@ -190,6 +201,8 @@ void Lower::propagate(int frame) {
   // second exception. Keep this record in SSA until local unwinding ends.
   for (auto i = temps.rbegin(); i != temps.rend(); ++i)
     end_lifetime(*i);
+  for (auto i = transfer_cleanup.rbegin(); i != transfer_cleanup.rend(); ++i)
+    destroy(i->first, i->second);
   for (auto it = pending_allocations.rbegin(); it != pending_allocations.rend();
        ++it)
     discard_allocation(*it);

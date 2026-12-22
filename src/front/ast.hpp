@@ -214,7 +214,7 @@ struct Function {
        weak = false;
   bool is_const = false, is_static = false, c_link = false, is_deleted = false,
        ctor = false, dtor = false;
-  bool instantiated = false, defined = false;
+  bool instantiated = false, defined = false, defaulted = false;
   bool no_throw = false, constrained = false;
   int template_order = 0;
   K ref_qualifier = K::Void;
@@ -253,6 +253,19 @@ struct Record {
   Variable *field(string_view name) const;
   Json json() const;
 };
+// [class.copy.ctor] and [class.copy.assign] share the selection of a
+// subobject operation. Implicit and explicitly defaulted functions use the
+// properties of the selected operations of every direct base and member.
+struct Transfer {
+  Function *method = nullptr;
+  bool deleted = false;
+  bool trivial = true;
+  bool no_throw = true;
+  bool move = false;
+  bool const_source = false;
+};
+bool transfer_member(const Function &f);
+Transfer transfer_for(Ty type, bool assignment, bool rvalue, bool const_source);
 struct Scope {
   Map<Variable *> vars;
   Map<Ty> names;
