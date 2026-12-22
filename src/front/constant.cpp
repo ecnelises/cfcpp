@@ -31,8 +31,14 @@ Maybe quick(Expr e) {
   case N::Cast:
   case N::Unary: {
     auto a = quick(e->arg());
-    if (!a || !a->address.empty())
+    if (!a)
       return {};
+    if (!a->address.empty()) {
+      if (e->kind == N::Cast && e->type->ptr() &&
+          e->arg()->type->plain == e->type->plain)
+        return a;
+      return {};
+    }
     if (e->text == "+")
       return a;
     if (e->text == "!")
@@ -183,10 +189,41 @@ ir::Module evaluation_context(Context &ctx) {
   m.target = {Target::VM, Target::Virtual};
   m.dialect = ctx.opt.dialect;
   add_globals(ctx, m, false);
-  for (auto &fn : ctx.functions)
-    if (fn.constant && fn.body)
-      Lower(ctx, m, true).function(fn);
   return m;
+}
+
+// Only compile the constexpr functions reachable from this evaluation.
+// Instructions include function addresses as well as direct calls. Static
+// relocations may also supply a function pointer or a virtual dispatch slot.
+void complete_evaluation(Context &ctx, ir::Module &m) {
+  std::unordered_map<string_view, Function *> available;
+  for (auto &fn : ctx.functions)
+    available.emplace(fn.symbol, &fn);
+  vector<Function *> pending;
+  auto request = [&](const string &symbol) {
+    if (!symbol.empty()) {
+      auto it = available.find(symbol);
+      if (it != available.end()) {
+        pending.push_back(it->second);
+        available.erase(it);
+      }
+    }
+  };
+  size_t next_function = 0, next_data = 0;
+  for (;;) {
+    while (next_data < m.data.size())
+      for (auto &fixup : m.data[next_data++].fixups)
+        request(fixup.symbol);
+    while (next_function < m.functions.size())
+      for (auto &inst : m.functions[next_function++].code)
+        request(inst.symbol);
+    if (pending.empty())
+      break;
+    auto *fn = pending.back();
+    pending.pop_back();
+    Lower(ctx, m, true).function(*fn);
+  }
+  m.verify();
 }
 } // namespace
 void static_initialize(Context &ctx, Variable &var, bool required) {
@@ -206,9 +243,9 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       evaluator.init(dest, var.type, init);
       evaluator.finish_temps();
       evaluator.b.emit(ir::Ret);
-      m.verify();
+      complete_evaluation(ctx, m);
       ir::VM vm(m, true);
-      auto mask = vm.materialize(evaluator.out.name, d);
+      auto mask = vm.materialize(".Lcf.initialize", d);
       if (required && !initialized(var.type, mask))
         fail(var.loc, "uninitialized subobject in constant initializer",
              "E.constexpr");
@@ -238,7 +275,7 @@ std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
     evaluator.out.result = e->type->ir_type();
     auto id = evaluator.full_expression(e);
     evaluator.b.emit(ir::Ret, ir::Void, id ? vector<int>{id} : vector<int>{});
-    m.verify();
+    complete_evaluation(ctx, m);
     ir::VM vm(m, true);
     uint64_t value = vm.run(".Lcf.evaluate");
     if (e->type->ptr() && value) {
@@ -247,6 +284,9 @@ std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
         if (value >= addr && value - addr <= d.bytes.size())
           return Constant{0, d.name, int64_t(value - addr)};
       }
+      for (auto &f : m.functions)
+        if (value == vm.address(f.name))
+          return Constant{0, f.name};
       fail(e->loc, "pointer is not a constant address", "E.constexpr");
     }
     return Constant{value};

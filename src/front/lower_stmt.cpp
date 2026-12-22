@@ -444,6 +444,20 @@ void Lower::function(Function &f) {
   out.weak = f.weak;
   out.constant = f.constant;
   b.loc = f.loc;
+  // A function address is a constant even if a call to the function
+  // would be invalid in constant evaluation. Keep only the signature
+  // for these declarations, so the checked VM rejects an actual call.
+  if (eval && (!f.constant || !f.body)) {
+    if (f.result->object())
+      out.params.push_back(ir::Ptr);
+    if (f.method())
+      out.params.push_back(ir::Ptr);
+    for (auto v : f.params)
+      out.params.push_back(v->type->ir_type());
+    out.constant = false;
+    b.emit(ir::Trap);
+    return;
+  }
   auto argument = [&](ir::Type t) {
     int number = out.params.size();
     out.params.push_back(t);
