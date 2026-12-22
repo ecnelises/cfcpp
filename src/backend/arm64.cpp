@@ -1,0 +1,298 @@
+#include "backend/backend.hpp"
+#include <bit>
+
+namespace cf::backend {
+namespace {
+struct Arm64 : Encoder {
+    using Encoder::Encoder;
+    // x9 and x10 hold operands, x11 and x12 are temporaries. x15 materializes
+    // large addresses without disturbing the argument registers x0..x7.
+    void word(uint32_t w) { out.u32(w); }
+    void literal(uint64_t v, int rd = 9) {
+        bool inverted = std::popcount(v) > 32;
+        if (inverted) v = ~v;
+        word((inverted ? 0x92800000 : 0xd2800000) | ((v & 65535) << 5) | rd);
+        for (int i = 1; i < 4; ++i)
+            if (uint16_t(v >> (16 * i))) {
+                uint16_t part = (inverted ? ~v : v) >> (16 * i);
+                word(0xf2800000 | (i << 21) | (part << 5) | rd);
+            }
+    }
+    void mem(bool load, int reg, int base, int offset, int width, bool fp = false) {
+        auto shift = std::countr_zero(unsigned(width));
+        if (offset % width || offset / width >= 4096) {
+            literal(offset, 15);
+            word(0x8b2f600f | (base << 5)); // add x15,base,x15
+            base = 15;
+            offset = 0;
+        }
+        word(0x39000000u | (uint32_t(shift) << 30) | (uint32_t(fp) << 26) | (uint32_t(load) << 22) |
+             ((offset / width) << 10) | (base << 5) | reg);
+    }
+    void get(int v, int reg = 9) { mem(true, reg, 31, frame.value[v], 8); }
+    void save(int v, int reg = 9) { mem(false, reg, 31, frame.value[v], 8); }
+    void fp(bool load, int v, int reg = 0) {
+        mem(load, reg, 31, frame.value[v], size(types[v]), true);
+    }
+    void cset(int cc) { word(0x9a9f07e9 | ((cc ^ 1) << 12)); }
+    void extend(Type t) {
+        if (t == Bool) {
+            word(0xf100013f);
+            cset(1);
+        } else if (size(t) < 8)
+            word((sign(t) ? 0x93400129 : 0xd3400129) | ((size(t) * 8 - 1) << 10));
+    }
+    void jump(int label) {
+        branches.emplace_back(out.pos(), label);
+        word(0x14000000);
+    }
+    void copy(const Inst& x) {
+        get(x.args[0]);
+        get(x.args[1], 10);
+        literal(x.imm, 11);
+        uint32_t loop = out.pos();
+        if (x.op == Copy) word(0x3840154c); // ldrb w12,[x10],#1
+        word(0x38001520 | (x.op == Copy ? 12 : 10));
+        word(0xf100056b);
+        word(0x54000001 | (((loop - out.pos()) >> 2 & 0x7ffff) << 5));
+    }
+    void arguments() {
+        for (auto& x : frame.fn.code)
+            if (x.op == Arg) {
+                auto& p = frame.incoming.args.at(x.imm);
+                if (p.fp)
+                    fp(false, x.dst, p.reg);
+                else {
+                    if (p.reg < 0)
+                        mem(true, 9, 29, p.stack + 16, p.width);
+                    else
+                        word(0xaa0003e9 | (p.reg << 16));
+                    extend(x.type == Bool ? U8 : x.type);
+                    save(x.dst);
+                }
+            }
+    }
+    void call(const Inst& x) {
+        auto sig = frame.call(x);
+        for (size_t i = 0; i < sig.args.size(); ++i) {
+            int a = x.args[i + (x.op == Indirect)];
+            auto& p = sig.args[i];
+            if (p.fp)
+                fp(true, a, p.reg);
+            else if (p.reg < 0) {
+                get(a);
+                mem(false, 9, 31, p.stack, p.width);
+            } else
+                get(a, p.reg);
+        }
+        if (x.op == Call) {
+            out.ref(CallTarget, x.symbol);
+            word(0x94000000);
+        } else {
+            get(x.args[0]);
+            word(0xd63f0120);
+        }
+        if (floating(x.type))
+            fp(false, x.dst);
+        else if (x.dst) {
+            word(0xaa0003e9);
+            extend(x.type == Bool ? U8 : x.type);
+            save(x.dst);
+        }
+    }
+    void cast(const Inst& x) {
+        Type from = types[x.args[0]], to = x.type;
+        if (floating(from)) {
+            fp(true, x.args[0]);
+            if (floating(to)) {
+                if (from != to) word(to == F32 ? 0x1e624000 : 0x1e22c000);
+            } else if (to == Bool) {
+                word(from == F32 ? 0x1e202008 : 0x1e602008); // fcmp #0.0
+                cset(1);
+            } else {
+                word(0x9e380009 | (from == F64 ? 0x400000 : 0) | (sign(to) ? 0 : 0x10000));
+                extend(to);
+            }
+        } else {
+            get(x.args[0]);
+            if (floating(to))
+                word(0x9e220120 | (to == F64 ? 0x400000 : 0) | (sign(from) ? 0 : 0x10000));
+            else
+                extend(to);
+        }
+        if (floating(to))
+            fp(false, x.dst);
+        else
+            save(x.dst);
+    }
+    void arithmetic(const Inst& x) {
+        int a = x.args[0];
+        Type t = types[a];
+        if (floating(t)) {
+            fp(true, a);
+            if (binary(x.op)) fp(true, x.args[1], 1);
+            uint32_t fmt = t == F32 ? 0 : 0x400000;
+            if (comparison(x.op)) {
+                word(0x1e212000 | fmt);
+                constexpr int cc[] = {0, 1, 4, 9, 12, 10};
+                cset(cc[x.op - Eq]);
+                save(x.dst);
+            } else {
+                constexpr uint32_t codes[] = {0x1e212800, 0x1e213800, 0x1e210800, 0x1e211800};
+                word(fmt | (x.op == Neg ? 0x1e214000 : codes[x.op - Add]));
+                fp(false, x.dst);
+            }
+            return;
+        }
+        get(a);
+        if (binary(x.op)) get(x.args[1], 10);
+        switch (x.op) {
+        case Neg:
+            word(0xcb0903e9);
+            break;
+        case Not:
+            word(0xaa2903e9);
+            break;
+        case Add:
+            word(0x8b0a0129);
+            break;
+        case Sub:
+            word(0xcb0a0129);
+            break;
+        case Mul:
+            word(0x9b0a7d29);
+            break;
+        case Div:
+        case Mod:
+            word((sign(t) ? 0x9aca0d20 : 0x9aca0920) | (x.op == Div ? 9 : 11));
+            if (x.op == Mod) word(0x9b0aa569);
+            break;
+        case BitAnd:
+            word(0x8a0a0129);
+            break;
+        case BitOr:
+            word(0xaa0a0129);
+            break;
+        case BitXor:
+            word(0xca0a0129);
+            break;
+        case Shl:
+            word(0x9aca2129);
+            break;
+        case Shr:
+            word(sign(t) ? 0x9aca2929 : 0x9aca2529);
+            break;
+        default: {
+            constexpr int sc[] = {0, 1, 11, 13, 12, 10}, uc[] = {0, 1, 3, 9, 8, 2};
+            word(0xeb0a013f);
+            cset((sign(t) ? sc : uc)[x.op - Eq]);
+        }
+        }
+        if (!comparison(x.op)) extend(t);
+        save(x.dst);
+    }
+    void run() {
+        word(0xa9bf7bfd);
+        word(0x910003fd); // save fp,lr
+        if (frame.bytes >= 4096) {
+            literal(frame.bytes, 15);
+            word(0xcb2f63ff);
+        } else if (frame.bytes)
+            word(0xd10003ff | (frame.bytes << 10));
+        arguments();
+        for (auto& x : frame.fn.code) {
+            note(x);
+            switch (x.op) {
+            case Arg:
+            case Nop:
+                break;
+            case Label:
+                labels[x.imm] = out.pos();
+                break;
+            case Const:
+                literal(normalize(x.imm, x.type));
+                save(x.dst);
+                break;
+            case Alloc: {
+                int offset = frame.object[x.dst];
+                if (offset < 4096)
+                    word(0x910003e9 | (offset << 10));
+                else {
+                    literal(offset, 15);
+                    word(0x8b2f63e9);
+                }
+                save(x.dst);
+                break;
+            }
+            case Addr:
+                out.ref(Page, x.symbol);
+                word(0x90000009); // adrp x9,symbol
+                out.ref(PageOff, x.symbol);
+                word(0x91000129); // add x9,x9,:lo12:symbol
+                if (x.imm) {
+                    literal(x.imm, 10);
+                    word(0x8b0a0129);
+                }
+                save(x.dst);
+                break;
+            case Load:
+                get(x.args[0]);
+                mem(true, 9, 9, 0, size(x.type));
+                if (sign(x.type)) extend(x.type);
+                save(x.dst);
+                break;
+            case Store:
+                get(x.args[0]);
+                get(x.args[1], 10);
+                mem(false, 10, 9, 0, size(types[x.args[1]]));
+                break;
+            case Copy:
+            case Fill:
+                copy(x);
+                break;
+            case Cast:
+                cast(x);
+                break;
+            case Call:
+            case Indirect:
+                call(x);
+                break;
+            case Jump:
+                jump(x.imm);
+                break;
+            case Branch:
+                get(x.args[0]);
+                word(0xb4000049);
+                jump(x.imm);
+                jump(x.extra);
+                break;
+            case Trap:
+                word(0xd4200000);
+                break;
+            case Ret:
+                if (!x.args.empty()) {
+                    if (floating(frame.fn.result))
+                        fp(true, x.args[0]);
+                    else
+                        get(x.args[0], 0);
+                }
+                word(0x910003bf);
+                word(0xa8c17bfd);
+                word(0xd65f03c0);
+                break;
+            default:
+                arithmetic(x);
+            }
+        }
+        for (auto [offset, label] : branches) {
+            int64_t delta = int64_t(labels.at(label)) - offset;
+            if (delta < -(1 << 27) || delta >= (1 << 27)) fail("arm64 branch out of range");
+            out.patch(offset, 0x14000000 | ((delta >> 2) & 0x3ffffff));
+        }
+    }
+};
+} // namespace
+void arm64(Image& im, const Function& f) {
+    Arm64(im, f).run();
+}
+} // namespace cf::backend

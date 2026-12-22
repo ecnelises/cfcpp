@@ -1,5 +1,6 @@
 #include "ir/ir.hpp"
 #include "ir/vm.hpp"
+#include "tools/link.hpp"
 #include "tools/options.hpp"
 #include <charconv>
 #include <iostream>
@@ -52,7 +53,9 @@ void Options::parse(int argc, char** argv) {
                 inputs.push_back(argv[i]);
             break;
         }
-        if (a == "--help" || a == "-h")
+        if (a == "--link")
+            action = Action::Link;
+        else if (a == "--help" || a == "-h")
             action = Action::Help;
         else if (a == "--version")
             action = Action::Version;
@@ -209,6 +212,8 @@ int run(const Options& opt) {
                 {{"result", int64_t(result)}, {"stdout", vm.output}, {"steps", int64_t(vm.steps)}});
             return 0;
         }
+        if (opt.action == Link || opt.action == Codegen || opt.action == Assembly)
+            return emitNative(opt, {m});
         fail("invalid IR action");
     }
     fail("no source selected");

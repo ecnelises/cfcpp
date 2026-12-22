@@ -63,5 +63,8 @@ class IR(unittest.TestCase):
         self.assertEqual({x["format"] for x in listing}, {"elf", "coff", "mach-o"})
 
 
+from backend import make_suite
+Backend = make_suite(tool, LOOP)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

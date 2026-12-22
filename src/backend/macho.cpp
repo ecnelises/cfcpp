@@ -1,0 +1,122 @@
+#include "backend/backend.hpp"
+#include <algorithm>
+
+namespace cf::backend {
+namespace {
+uint32_t flags(Reloc r) {
+    // External relocation: symbol index in the low 24 bits, followed by
+    // r_pcrel, r_length, r_extern and r_type.
+    switch (r) {
+    case Absolute:
+        return 0x0e000000;
+    case CallTarget:
+        return 0x2d000000;
+    case Page:
+        return 0x3d000000;
+    case PageOff:
+        return 0x4c000000;
+    default:
+        fail("unsupported arm64 Mach-O relocation");
+    }
+}
+} // namespace
+string macho(const Image& im) {
+    Bytes out, symbols, strings;
+    constexpr uint32_t segment = 72 + 3 * 80, commands = segment + 24 + 24 + 80;
+    constexpr uint32_t fileoff = 32 + commands;
+    out.u32(0xfeedfacf);
+    out.u32(0x0100000c);
+    out.u32(0);
+    out.u32(1);
+    out.u32(4);
+    out.u32(commands);
+    out.u32(0x2000);
+    out.u32(0);
+    out.pad(commands);
+    uint32_t start[3], reloc[3] = {};
+    for (int i = 0; i < 3; ++i) {
+        out.align(16);
+        start[i] = out.pos();
+        out.data += im.seg[i].data;
+    }
+    uint32_t length = out.pos() - fileoff;
+    out.align(8);
+    strings.u8(0);
+    std::unordered_map<string, uint32_t> index;
+    uint32_t local = 0, defined = 0, undefined = 0;
+    for (auto& s : im.symbols) {
+        index[s.name] = symbols.pos() / 16;
+        symbols.u32(strings.cstr(im.target.symbol(s.name)));
+        bool external = s.section == Undefined;
+        symbols.u8(external ? 1 : s.local ? 0xe : 0xf);
+        symbols.u8(external ? 0 : int(s.section) + 1);
+        symbols.u16(s.weak ? 0x80 : 0);
+        symbols.u64(external ? 0 : start[s.section] - fileoff + s.offset);
+        ++(s.local ? local : external ? undefined : defined);
+    }
+    for (int i = 0; i < 3; ++i) {
+        auto refs = im.seg[i].refs;
+        if (!refs.empty()) reloc[i] = out.pos();
+        std::ranges::sort(refs, [](auto& a, auto& b) { return a.offset > b.offset; });
+        for (auto& r : refs) {
+            out.u32(r.offset);
+            out.u32(flags(r.kind) | index.at(r.symbol));
+            if (r.addend) {
+                if (r.kind != Absolute) fail("nonzero Mach-O instruction addend");
+                out.patch(start[i] + r.offset, r.addend, 8);
+            }
+        }
+    }
+    Bytes c;
+    c.u32(0x19);
+    c.u32(segment);
+    c.pad(16);
+    c.u64(0);
+    c.u64(length);
+    c.u64(fileoff);
+    c.u64(length);
+    c.u32(7);
+    c.u32(7);
+    c.u32(3);
+    c.u32(0);
+    for (int i = 0; i < 3; ++i) {
+        c.fixed(i == 0 ? "__text" : i == 1 ? "__const" : "__data", 16);
+        c.fixed(i == 2 ? "__DATA" : "__TEXT", 16);
+        c.u64(start[i] - fileoff);
+        c.u64(im.seg[i].pos());
+        c.u32(start[i]);
+        c.u32(4);
+        c.u32(reloc[i]);
+        c.u32(im.seg[i].refs.size());
+        c.u32(i == 0 ? 0x80000400 : 0);
+        c.pad(12);
+    }
+    c.u32(0x32);
+    c.u32(24);
+    c.u32(1);
+    c.u32(11 << 16);
+    c.u32(11 << 16);
+    c.u32(0);
+    c.u32(2);
+    c.u32(24);
+    c.u32(out.pos());
+    c.u32(im.symbols.size());
+    out.data += symbols.data;
+    strings.align(8);
+    c.u32(out.pos());
+    c.u32(strings.pos());
+    out.data += strings.data;
+    c.u32(0xb);
+    c.u32(80);
+    c.u32(0);
+    c.u32(local);
+    c.u32(local);
+    c.u32(defined);
+    c.u32(local + defined);
+    c.u32(undefined);
+    c.pad(48);
+    if (c.pos() != commands) fail("internal Mach-O command size mismatch");
+    out.data.replace(32, commands, c.data);
+    return std::move(out.data);
+}
+} // namespace cf::backend
