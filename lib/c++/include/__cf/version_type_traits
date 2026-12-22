@@ -6,6 +6,7 @@
 #define __cpp_lib_is_invocable 201703L
 #define __cpp_lib_is_nothrow_convertible 201806L
 #define __cpp_lib_is_null_pointer 201309L
+#define __cpp_lib_is_swappable 201603L
 #define __cpp_lib_remove_cvref 201711L
 #define __cpp_lib_type_identity 201806L
 #define __cpp_lib_unwrap_ref 201811L

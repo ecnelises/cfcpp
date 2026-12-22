@@ -6,6 +6,9 @@ namespace std {
 template <class... T> struct tuple;
 template <> struct tuple<> {
   constexpr void swap(tuple &) noexcept {}
+#if __cplusplus >= 202302L
+  constexpr void swap(const tuple &) const noexcept {}
+#endif
   constexpr bool operator==(const tuple &) const noexcept { return true; }
 };
 template <class H, class... T> struct tuple<H, T...> {
@@ -36,15 +39,38 @@ template <class H, class... T> struct tuple<H, T...> {
     __tail.__head = other.second;
     return *this;
   }
-  constexpr void swap(tuple &x) {
-    std::swap(__head, x.__head);
+  constexpr void swap(tuple &x) noexcept(is_nothrow_swappable_v<H> &&
+                                         (is_nothrow_swappable_v<T> && ...)) {
+    __cf::swap_values(__head, x.__head);
     __tail.swap(x.__tail);
   }
+#if __cplusplus >= 202302L
+  constexpr void swap(const tuple &x) const
+      noexcept(is_nothrow_swappable_v<const H> &&
+               (is_nothrow_swappable_v<const T> && ...)) {
+    __cf::swap_values(__head, x.__head);
+    __tail.swap(x.__tail);
+  }
+#endif
   constexpr bool operator==(const tuple &x) const {
     return __head == x.__head && __tail == x.__tail;
   }
 };
 template <class... T> tuple(T...) -> tuple<T...>;
+template <class... T>
+  requires(is_swappable_v<T> && ...)
+constexpr void swap(tuple<T...> &a,
+                    tuple<T...> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+#if __cplusplus >= 202302L
+template <class... T>
+  requires(is_swappable_v<const T> && ...)
+constexpr void swap(const tuple<T...> &a,
+                    const tuple<T...> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+#endif
 
 template <class... T>
 struct tuple_size<tuple<T...>> : integral_constant<size_t, sizeof...(T)> {};

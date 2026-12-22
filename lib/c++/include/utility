@@ -16,11 +16,6 @@ template <size_t I> struct in_place_index_t {
 };
 template <size_t I> inline constexpr in_place_index_t<I> in_place_index{};
 
-template <class T> constexpr void swap(T &a, T &b) {
-  T tmp = static_cast<T &&>(a);
-  a = static_cast<T &&>(b);
-  b = static_cast<T &&>(tmp);
-}
 template <class T> constexpr remove_reference_t<T> &&move(T &&x) noexcept {
   return static_cast<remove_reference_t<T> &&>(x);
 }
@@ -56,10 +51,19 @@ template <class A, class B> struct pair {
   using second_type = B;
   A first;
   B second;
-  constexpr void swap(pair &rhs) {
-    std::swap(first, rhs.first);
-    std::swap(second, rhs.second);
+  constexpr void swap(pair &rhs) noexcept(is_nothrow_swappable_v<A> &&
+                                          is_nothrow_swappable_v<B>) {
+    __cf::swap_values(first, rhs.first);
+    __cf::swap_values(second, rhs.second);
   }
+#if __cplusplus >= 202302L
+  constexpr void swap(const pair &rhs) const
+      noexcept(is_nothrow_swappable_v<const A> &&
+               is_nothrow_swappable_v<const B>) {
+    __cf::swap_values(first, rhs.first);
+    __cf::swap_values(second, rhs.second);
+  }
+#endif
   constexpr bool operator==(const pair &rhs) const {
     return first == rhs.first && second == rhs.second;
   }
@@ -67,6 +71,21 @@ template <class A, class B> struct pair {
     return first < rhs.first || (!(rhs.first < first) && second < rhs.second);
   }
 };
+template <class A, class B>
+  requires(is_swappable_v<A> && is_swappable_v<B>)
+constexpr void swap(pair<A, B> &a,
+                    pair<A, B> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+#if __cplusplus >= 202302L
+template <class A, class B>
+  requires(is_swappable_v<const A> && is_swappable_v<const B>)
+constexpr void swap(const pair<A, B> &a,
+                    const pair<A, B> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+#endif
+
 template <class A, class B>
 struct tuple_size<pair<A, B>> : integral_constant<size_t, 2> {};
 template <size_t I, class A, class B> struct tuple_element<I, pair<A, B>> {

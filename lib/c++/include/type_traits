@@ -229,6 +229,7 @@ using is_nothrow_move_assignable =
 
 template <class T> add_rvalue_reference_t<T> declval() noexcept;
 #include <__cf/invoke_traits>
+#include <__cf/swap>
 constexpr bool is_constant_evaluated() noexcept {
   return __builtin_is_constant_evaluated();
 }

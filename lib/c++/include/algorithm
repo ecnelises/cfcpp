@@ -188,7 +188,8 @@ template <class I> constexpr I unique(I first, I last) {
   return ++previous;
 }
 template <class I, class J> constexpr void iter_swap(I a, J b) {
-  std::swap(*a, *b);
+  using std::swap;
+  swap(*a, *b);
 }
 template <class I, class J> constexpr J swap_ranges(I first, I last, J out) {
   for (; first != last; ++first, ++out)
@@ -318,7 +319,7 @@ constexpr void __cf_sift(I first, ptrdiff_t parent, ptrdiff_t n, C cmp) {
       ++child;
     if (!cmp(first[parent], first[child]))
       return;
-    std::swap(first[parent], first[child]);
+    std::iter_swap(first + parent, first + child);
     parent = child;
   }
 }
@@ -330,7 +331,7 @@ template <class I, class C> constexpr void make_heap(I first, I last, C cmp) {
 template <class I, class C> constexpr void sort_heap(I first, I last, C cmp) {
   ptrdiff_t n = last - first;
   while (n > 1) {
-    std::swap(first[0], first[--n]);
+    std::iter_swap(first, first + --n);
     std::__cf_sift(first, 0, n, cmp);
   }
 }

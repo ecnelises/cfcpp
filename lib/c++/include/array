@@ -45,9 +45,9 @@ template <class T, size_t N> struct array {
     for (size_t i = 0; i < N; ++i)
       __elems[i] = value;
   }
-  constexpr void swap(array &other) {
+  constexpr void swap(array &other) noexcept(is_nothrow_swappable_v<T>) {
     for (size_t i = 0; i < N; ++i) {
-      std::swap(__elems[i], other[i]);
+      __cf::swap_values(__elems[i], other[i]);
     }
   }
   constexpr bool operator==(const array &other) const {
@@ -97,7 +97,9 @@ template <class T> struct array<T, 0> {
   constexpr bool operator==(const array &) const { return true; }
 };
 template <class T, size_t N>
-constexpr void swap(array<T, N> &a, array<T, N> &b) {
+  requires(N == 0 || is_swappable_v<T>)
+constexpr void swap(array<T, N> &a,
+                    array<T, N> &b) noexcept(noexcept(a.swap(b))) {
   a.swap(b);
 }
 template <class T, class... U>

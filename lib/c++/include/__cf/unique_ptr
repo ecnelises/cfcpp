@@ -186,8 +186,8 @@ public:
     reset(pointer());
   }
   __CF_MEMORY_CXX23 void swap(unique_ptr &other) noexcept {
-    std::swap(__ptr, other.__ptr);
-    std::swap(__deleter, other.__deleter);
+    __cf::swap_values(__ptr, other.__ptr);
+    __cf::swap_values(__deleter, other.__deleter);
   }
 };
 

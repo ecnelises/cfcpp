@@ -448,10 +448,10 @@ public:
   constexpr T *erase(const T *pos) { return erase(pos, pos + 1); }
   constexpr void swap(vector &other) noexcept {
     if constexpr (Traits::propagate_on_container_swap::value)
-      std::swap(__alloc, other.__alloc);
+      __cf::swap_values(__alloc, other.__alloc);
     else if constexpr (!Traits::is_always_equal::value)
       __builtin_cfcpp_precondition(__alloc == other.__alloc);
-    std::swap(__storage, other.__storage);
+    __cf::swap_values(__storage, other.__storage);
     std::swap(__size, other.__size);
     std::swap(__capacity, other.__capacity);
   }

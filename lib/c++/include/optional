@@ -253,9 +253,9 @@ public:
   }
   constexpr void
   swap(optional &other) noexcept(is_nothrow_move_constructible_v<T> &&
-                                 is_nothrow_move_assignable_v<T>) {
+                                 is_nothrow_swappable_v<T>) {
     if (__engaged && other.__engaged)
-      std::swap(__storage.item, other.__storage.item);
+      __cf::swap_values(__storage.item, other.__storage.item);
     else if (__engaged) {
       other.__construct(static_cast<T &&>(__storage.item));
       reset();
@@ -360,6 +360,8 @@ constexpr optional<T> make_optional(initializer_list<U> list, Args &&...args) {
   return optional<T>(in_place, list, static_cast<Args &&>(args)...);
 }
 template <class T>
+  requires(is_reference_v<T> ||
+           (is_move_constructible_v<T> && is_swappable_v<T>))
 constexpr void swap(optional<T> &a,
                     optional<T> &b) noexcept(noexcept(a.swap(b))) {
   a.swap(b);
