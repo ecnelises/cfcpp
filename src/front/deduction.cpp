@@ -158,6 +158,14 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
       }
       auto start = scan.pos;
       bool field = true;
+      Template member;
+      if (scan.take("template")) {
+        field = false;
+        member.loc = scan.peek().loc;
+        scan.template_parameters(member);
+        if (scan.is("requires"))
+          scan.add_constraint(member, scan.requires_clause());
+      }
       size_t end = start;
       while (!scan.done() && !scan.is("}") && !scan.is(";")) {
         if (scan.is("static") || scan.is("using") || scan.is("template") ||
@@ -171,6 +179,29 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
             auto params = scan.group("(", ")", true);
             sig.insert(sig.end(), params.begin(), params.end());
             implicit(std::move(sig));
+            if (!member.params.empty()) {
+              // Deduce both parameter lists, but instantiate the class with
+              // only its own arguments. Keep the priority of an implicit guide.
+              auto &guide = guides.back();
+              guide.constructor = true;
+              guide.params.insert(guide.params.end(), member.params.begin(),
+                                  member.params.end());
+              if (!member.constraint.empty())
+                add_constraint(guide, member.constraint);
+              auto &out = guide.body;
+              out.push_back({Kind::Punct, "->", loc});
+              out.push_back({Kind::Id, name, loc});
+              out.push_back({Kind::Punct, "<", loc});
+              for (size_t i = 0; i < def.params.size(); ++i) {
+                if (i)
+                  out.push_back({Kind::Punct, ",", loc});
+                out.push_back({Kind::Id, def.params[i].name, loc});
+                if (def.params[i].pack)
+                  out.push_back({Kind::Punct, "...", loc});
+              }
+              out.push_back({Kind::Punct, ">", loc});
+              out.push_back({Kind::Punct, ";", loc});
+            }
           } else
             scan.group("(", ")");
           field = false;
@@ -249,7 +280,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
     if (std::ranges::any_of(ranks, [](int r) { return r >= 99; }))
       continue;
     Tokens result;
-    if (guide.guide) {
+    if (guide.guide || guide.constructor) {
       g.need("->");
       result.assign(g.tokens.begin() + g.pos, g.tokens.end());
     }

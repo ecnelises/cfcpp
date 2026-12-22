@@ -1,6 +1,7 @@
 #include "front/parser.hpp"
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -99,6 +100,37 @@ Expr Parser::expression(int min) {
 Expr Parser::number(const Token &t) {
   auto s = t.text;
   bool hex = s.starts_with("0x") || s.starts_with("0X");
+  size_t pos = hex || s.starts_with("0b") || s.starts_with("0B") ? 2 : 0;
+  auto digits = [&](bool hexadecimal) {
+    while (pos < s.size() &&
+           (s[pos] == '\'' ||
+            (hexadecimal ? std::isxdigit(static_cast<unsigned char>(s[pos]))
+                         : std::isdigit(static_cast<unsigned char>(s[pos])))))
+      ++pos;
+  };
+  digits(hex);
+  bool floating = false;
+  if (pos < s.size() && s[pos] == '.') {
+    floating = true;
+    ++pos;
+    digits(hex);
+  }
+  if (pos < s.size() && (hex ? (s[pos] == 'p' || s[pos] == 'P')
+                             : (s[pos] == 'e' || s[pos] == 'E'))) {
+    floating = true;
+    ++pos;
+    if (pos < s.size() && (s[pos] == '+' || s[pos] == '-'))
+      ++pos;
+    digits(false);
+  }
+  if (pos < s.size()) {
+    auto tail = string_view(s).substr(pos);
+    auto ordinary = floating ? "fFlL" : "uUlLzZ";
+    if (tail.find_first_not_of(ordinary) != tail.npos &&
+        (tail.starts_with('_') ||
+         std::isalpha(static_cast<unsigned char>(tail.front()))))
+      return numeric_literal(t, pos, floating);
+  }
   if (!s.contains('.') && s.find_first_of(hex ? "pP" : "eE") == s.npos) {
     auto n = integer_literal(t, ctx.opt.dialect);
     return ctx.literal(t.loc, ty.integer(n, t.loc), n.value);
@@ -134,13 +166,19 @@ Expr Parser::string_value() {
     joined.units.insert(joined.units.end(), next.units.begin(),
                         next.units.end());
     joined.bytes += next.bytes;
-    if (!next.suffix.empty())
+    if (!next.suffix.empty()) {
+      if (!joined.suffix.empty() && joined.suffix != next.suffix)
+        diagnostic(first.loc,
+                   "different suffixes in concatenated string literals",
+                   "E.literal.concat");
       joined.suffix = next.suffix;
+    }
   }
-  if (!joined.suffix.empty())
-    diagnostic(first.loc,
-               "unknown string literal suffix '" + joined.suffix + "'");
-  return ctx.string_node(first, joined);
+  auto string = ctx.string_node(first, joined);
+  if (joined.suffix.empty())
+    return string;
+  auto length = ctx.literal(first.loc, ty.size_type(), string->type->count - 1);
+  return user_literal(first, joined.suffix, {string, length});
 }
 // A type name alone does not distinguish a cast from the beginning of a
 // parenthesized expression, e.g. (Widget{1}, Widget{2}). Prefer the type-id
@@ -296,14 +334,15 @@ Expr Parser::primary() {
     return number(pop());
   if (t.kind == Kind::Character) {
     auto q = decode(pop(), ctx.opt.dialect);
-    if (q.units.size() != 1 || !q.suffix.empty())
+    if (q.units.size() != 1)
       diagnostic(t.loc, "unsupported character literal");
     K kind = q.prefix == "u8"  ? K::Char8
              : q.prefix == "u" ? K::Char16
              : q.prefix == "U" ? K::Char32
              : q.prefix == "L" ? K::WChar
                                : K::Char;
-    return literal(t.loc, q.units[0], kind);
+    auto value = literal(t.loc, q.units[0], kind);
+    return q.suffix.empty() ? value : user_literal(t, q.suffix, {value});
   }
   if (t.kind == Kind::String)
     return string_value();

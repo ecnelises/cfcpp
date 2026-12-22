@@ -98,7 +98,7 @@ class Parser {
   Expr dynamic_conversion(Expr e, Ty target, Loc loc);
   Expr type_id_expression(Loc loc);
   void item();
-  void namespace_decl();
+  void namespace_decl(bool inlined);
   void using_decl();
   void parse_static_assert();
   Expr declaration(bool global, bool field = false);
@@ -138,6 +138,8 @@ class Parser {
   Expr named(string name, Loc loc);
   Expr string_value();
   Expr number(const Token &token);
+  Expr user_literal(const Token &token, const string &suffix, Args args);
+  Expr numeric_literal(const Token &token, size_t suffix, bool floating);
   Expr member(Expr object, string name, Loc loc, bool arrow,
               bool read_arguments = true);
   Expr overload_binary(const string &op, Expr a, Expr b, Loc loc);

@@ -1,0 +1,100 @@
+#pragma once
+#include <compare>
+#include <cstdint>
+#include <iosfwd>
+namespace std {
+namespace __cf {
+template <class C, class Int, class Position> struct CharacterTraits {
+  using char_type = C;
+  using int_type = Int;
+  using off_type = streamoff;
+  using pos_type = Position;
+  using state_type = mbstate_t;
+  using comparison_category = strong_ordering;
+
+  static constexpr void assign(C &lhs, const C &rhs) noexcept { lhs = rhs; }
+  static constexpr bool eq(C a, C b) noexcept { return a == b; }
+  static constexpr bool lt(C a, C b) noexcept {
+    if constexpr (is_same_v<C, char>)
+      return static_cast<unsigned char>(a) < static_cast<unsigned char>(b);
+    else
+      return a < b;
+  }
+  static constexpr int compare(const C *a, const C *b, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+      if (lt(a[i], b[i]))
+        return -1;
+      if (lt(b[i], a[i]))
+        return 1;
+    }
+    return 0;
+  }
+  static constexpr size_t length(const C *s) {
+    size_t n = 0;
+    while (!eq(s[n], C()))
+      ++n;
+    return n;
+  }
+  static constexpr const C *find(const C *s, size_t n, const C &ch) {
+    for (size_t i = 0; i < n; ++i)
+      if (eq(s[i], ch))
+        return s + i;
+    return nullptr;
+  }
+  static constexpr C *move(C *dest, const C *source, size_t count) {
+    if (dest == source || !count)
+      return dest;
+    // Pointer ordering is not a constant expression for separate arrays.
+    // Equality inside the source range is sufficient to select a direction.
+    for (size_t i = 1; i < count; ++i)
+      if (source + i == dest) {
+        for (size_t n = count; n; --n)
+          dest[n - 1] = source[n - 1];
+        return dest;
+      }
+    for (size_t i = 0; i < count; ++i)
+      dest[i] = source[i];
+    return dest;
+  }
+  static constexpr C *copy(C *dest, const C *source, size_t count) {
+    for (size_t i = 0; i < count; ++i)
+      dest[i] = source[i];
+    return dest;
+  }
+  static constexpr C *assign(C *dest, size_t n, C ch) {
+    for (size_t i = 0; i < n; ++i)
+      dest[i] = ch;
+    return dest;
+  }
+  static constexpr Int eof() noexcept { return static_cast<Int>(-1); }
+  static constexpr bool eq_int_type(Int a, Int b) noexcept { return a == b; }
+  static constexpr Int not_eof(Int value) noexcept {
+    return eq_int_type(value, eof()) ? 0 : value;
+  }
+  static constexpr C to_char_type(Int value) noexcept {
+    return static_cast<C>(value);
+  }
+  static constexpr Int to_int_type(C ch) noexcept {
+    if constexpr (is_same_v<C, char>)
+      return static_cast<unsigned char>(ch);
+    else
+      return static_cast<Int>(ch);
+  }
+};
+} // namespace __cf
+
+template <>
+struct char_traits<char> : __cf::CharacterTraits<char, int, streampos> {};
+template <>
+struct char_traits<wchar_t>
+    : __cf::CharacterTraits<wchar_t, wint_t, wstreampos> {};
+template <>
+struct char_traits<char8_t>
+    : __cf::CharacterTraits<char8_t, unsigned int, u8streampos> {};
+template <>
+struct char_traits<char16_t>
+    : __cf::CharacterTraits<char16_t, uint_least16_t, u16streampos> {};
+template <>
+struct char_traits<char32_t>
+    : __cf::CharacterTraits<char32_t, uint_least32_t, u32streampos> {};
+} // namespace std

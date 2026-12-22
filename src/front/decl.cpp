@@ -7,7 +7,7 @@ void Parser::translation_unit() {
   while (!done())
     item();
 }
-void Parser::namespace_decl() {
+void Parser::namespace_decl(bool inlined) {
   auto loc = need("namespace").loc;
   attributes();
   auto prev = ns;
@@ -21,6 +21,8 @@ void Parser::namespace_decl() {
   auto qualified = qualify(name);
   if (name == "__anonymous")
     scopes.back().using_ns.push_back(qualified);
+  if (inlined && !ctx.namespaces.contains(qualified))
+    ctx.inline_namespaces[prev].push_back(qualified);
   ns = qualified;
   ctx.namespaces.insert(ns);
   need("{");
@@ -57,7 +59,7 @@ void Parser::using_decl() {
     scopes.back().using_ns.push_back(name);
   } else {
     take("typename");
-    auto name = qualified_id();
+    auto name = qualified_id(true);
     if (take("="))
       alias(name, type_id(), loc);
     else if (auto t = lookup_type(name))
@@ -103,8 +105,7 @@ void Parser::item() {
     }
   }
   if (is("namespace") || (is("inline") && is("namespace", 1))) {
-    take("inline");
-    namespace_decl();
+    namespace_decl(take("inline"));
     return;
   }
   if (is("using")) {

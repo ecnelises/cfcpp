@@ -222,6 +222,19 @@ vector<string> Parser::paths(const string &name) const {
       }
     }
     result.push_back(std::move(path));
+    if (ctx.inline_namespaces.empty())
+      return;
+    // [namespace.def] The implicit using-directive of an inline namespace
+    // survives leaving the namespace body and applies to qualified lookup.
+    size_t first = result.size() - 1;
+    for (size_t i = first; i < result.size(); ++i) {
+      auto it = ctx.inline_namespaces.find(scope_of(result[i]));
+      if (it == ctx.inline_namespaces.end())
+        continue;
+      auto id = unqualified(result[i]);
+      for (auto &child : it->second)
+        result.push_back(child + "::" + id);
+    }
   };
   if (name.starts_with("::")) {
     append(name.substr(2));
@@ -240,6 +253,15 @@ vector<string> Parser::paths(const string &name) const {
 }
 string Parser::operator_id() {
   need("operator");
+  if (peek().kind == Kind::String) {
+    auto token = pop();
+    auto literal = decode(token, ctx.opt.dialect);
+    if (!literal.prefix.empty() || !literal.units.empty())
+      diagnostic(token.loc, "literal operator requires an empty string",
+                 "E.literal.operator");
+    auto suffix = literal.suffix.empty() ? identifier().text : literal.suffix;
+    return "operator\"\"" + suffix;
+  }
   if (take("[")) {
     need("]");
     return "operator[]";
@@ -413,6 +435,7 @@ bool Parser::decl_start() const {
   // A simple type specifier followed immediately by a braced initializer
   // is a functional conversion, even at the start of a statement.
   size_t i = is("::") ? 1 : 0;
+  bool template_scope = false;
   while (peek(i).id()) {
     ++i;
     if (is("<", i)) {
@@ -438,12 +461,27 @@ bool Parser::decl_start() const {
     }
     if (!is("::", i))
       break;
+    template_scope |= i && (is(">", i - 1) || is(">>", i - 1));
     ++i;
     if (is("template", i))
       ++i;
   }
   if (is("{", i) || (is("(", i) && is(")", i + 1)))
     return false;
+  if (template_scope && is("(", i)) {
+    // The leading class template is a type, but its final qualified name
+    // can denote a static function. Resolve just the nested name.
+    Parser probe(ctx, Tokens(tokens.begin() + pos, tokens.begin() + pos + i));
+    probe.scopes = scopes;
+    probe.owner = owner;
+    probe.ns = ns;
+    probe.template_depth = template_depth;
+    auto member = probe.qualified_id(true);
+    if (!probe.lookup_type(member) &&
+        (!probe.candidates(member).empty() || ctx.generic.contains(member) ||
+         probe.lookup(member)))
+      return false;
+  }
   return true;
 }
 } // namespace cf::front

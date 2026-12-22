@@ -1,8 +1,49 @@
 #pragma once
+#include <__cf/mbstate>
 #include <cstddef>
 namespace std {
 using streamsize = ptrdiff_t;
 using streamoff = long long;
+template <class State> class fpos {
+  streamoff __offset;
+  State __state;
+
+public:
+  constexpr fpos(streamoff offset = 0) : __offset(offset), __state() {}
+  constexpr State state() const { return __state; }
+  constexpr void state(State value) { __state = value; }
+  constexpr operator streamoff() const { return __offset; }
+  constexpr fpos &operator+=(streamoff n) {
+    __offset += n;
+    return *this;
+  }
+  constexpr fpos &operator-=(streamoff n) {
+    __offset -= n;
+    return *this;
+  }
+  constexpr fpos operator+(streamoff n) const {
+    auto result = *this;
+    result += n;
+    return result;
+  }
+  constexpr fpos operator-(streamoff n) const {
+    auto result = *this;
+    result -= n;
+    return result;
+  }
+  constexpr streamoff operator-(const fpos &other) const {
+    return __offset - other.__offset;
+  }
+  constexpr bool operator==(const fpos &other) const {
+    return __offset == other.__offset;
+  }
+};
+using streampos = fpos<mbstate_t>;
+using wstreampos = fpos<mbstate_t>;
+using u8streampos = fpos<mbstate_t>;
+using u16streampos = fpos<mbstate_t>;
+using u32streampos = fpos<mbstate_t>;
+template <class C> struct char_traits;
 class ostream;
 class istream;
 } // namespace std

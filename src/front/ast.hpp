@@ -326,6 +326,7 @@ struct Context {
   std::unordered_map<Ty, TemplateInstance> instances;
   Map<string> namespace_alias;
   std::unordered_set<string> namespaces;
+  Map<vector<string>> inline_namespaces;
   vector<ir::Data> strings;
   Map<string> literals;
   bool exceptions = false;

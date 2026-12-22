@@ -285,6 +285,10 @@ public:
 #endif
 };
 using string = basic_string<char>;
+using wstring = basic_string<wchar_t>;
+using u8string = basic_string<char8_t>;
+using u16string = basic_string<char16_t>;
+using u32string = basic_string<char32_t>;
 inline string operator+(const char *a, const string &b) {
   string result(a);
   result += b;
@@ -311,6 +315,25 @@ inline string to_string(long n) { return to_string(static_cast<long long>(n)); }
 inline string to_string(unsigned n) { return __cf_decimal(n, false); }
 inline string to_string(unsigned long n) { return __cf_decimal(n, false); }
 inline string to_string(unsigned long long n) { return __cf_decimal(n, false); }
+inline namespace literals {
+inline namespace string_literals {
+constexpr string operator""s(const char *s, size_t count) {
+  return string(s, count);
+}
+constexpr wstring operator""s(const wchar_t *s, size_t count) {
+  return wstring(s, count);
+}
+constexpr u8string operator""s(const char8_t *s, size_t count) {
+  return u8string(s, count);
+}
+constexpr u16string operator""s(const char16_t *s, size_t count) {
+  return u16string(s, count);
+}
+constexpr u32string operator""s(const char32_t *s, size_t count) {
+  return u32string(s, count);
+}
+} // namespace string_literals
+} // namespace literals
 } // namespace std
 #define __CF_STRING 1
 #ifdef __CF_OSTREAM
