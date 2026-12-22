@@ -188,6 +188,7 @@ Expr Parser::prefix() {
 }
 Expr Parser::primary() {
     Token t = peek();
+    if (is("[")) return lambda();
     if (t.kind == Kind::Number) return number(pop());
     if (t.kind == Kind::Character) {
         auto q = decode(pop(), ctx.opt.dialect);
@@ -205,6 +206,11 @@ Expr Parser::primary() {
     if (take("nullptr")) return literal(t.loc, 0, K::Null);
     if (take("this")) {
         if (!self) diagnostic(t.loc, "invalid use of 'this'");
+        if (owner && owner->lambda) {
+            if (!owner->field("__cf_host")) diagnostic(t.loc, "'this' is not captured");
+            auto host = named("__cf_host", t.loc);
+            return host->type->ptr() ? host : address(host, t.loc);
+        }
         return ctx.use(self, t.loc);
     }
     if (take("(")) {

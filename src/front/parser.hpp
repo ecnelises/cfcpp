@@ -96,6 +96,10 @@ class Parser {
     Expr expression(int minimum = 1);
     Expr prefix();
     Expr primary();
+    Expr lambda();
+    Expr lambdaPointer(Expr e, Ty dest);
+    void templateParameters(Template& def);
+    void inventParameters(Template& def);
     Expr postfix(Expr value);
     Expr named(string name, Loc loc);
     Expr stringValue();

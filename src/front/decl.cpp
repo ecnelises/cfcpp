@@ -121,6 +121,7 @@ void Parser::item() {
 }
 Expr Parser::declaration(bool global, bool field) {
     auto loc = peek().loc;
+    size_t declarationStart = pos;
     bool typedefDecl = take("typedef");
     Spec spec;
     auto base = specifiers(spec, true);
@@ -138,7 +139,34 @@ Expr Parser::declaration(bool global, bool field) {
         }
         if (d.function) {
             if (!global) diagnostic(d.loc, "block-scope function declarations are not supported");
-            function(d, spec);
+            bool abbreviated = false;
+            for (auto v : d.params) {
+                auto t = v->type;
+                while (t->ptr() || t->ref())
+                    t = t->elem;
+                if (t->k == K::Auto) abbreviated = true;
+            }
+            if (abbreviated) {
+                auto& def = ctx.templates.emplace_back();
+                def.name = qualify(d.name);
+                def.scope = scopeName();
+                def.owner = owner;
+                if (owner) def.environment = scopes;
+                def.loc = d.loc;
+                while (!is(";") && !is("{")) {
+                    if (is("("))
+                        group("(", ")");
+                    else
+                        pop();
+                }
+                if (!take(";")) group("{", "}");
+                def.body = Tokens(tokens.begin() + declarationStart, tokens.begin() + pos);
+                inventParameters(def);
+                if (def.params.empty())
+                    diagnostic(d.loc, "unsupported abbreviated template", "E.template");
+                ctx.generic[def.name].push_back(&def);
+            } else
+                function(d, spec);
             return empty(loc);
         }
         if (d.type->k == K::Void) diagnostic(d.loc, "object cannot have type void");
@@ -264,6 +292,12 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     current.immediate = spec.immediate;
     current.owner = owner;
     current.local = (!owner && spec.isStatic) || ns.contains("__anonymous");
+    if (owner && owner->lambda) current.local = true;
+    for (auto v : current.params) {
+        auto param = v->type;
+        if (param->ref()) param = param->elem;
+        if (param->object() && param->record->lambda) current.local = true;
+    }
     current.isStatic = owner && spec.isStatic;
     current.cLink = cLink && !owner;
     current.ctor = ctor;
@@ -337,7 +371,8 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     }
     if (take(";")) return f;
     f->defined = true;
-    if (f->instantiated && !owner) ctx.instantiated[specialization] = f;
+    if (f->instantiated && (!owner || ctx.generic.contains(f->name)))
+        ctx.instantiated[specialization] = f;
     if (take("=")) {
         if (take("delete"))
             f->isDeleted = true;

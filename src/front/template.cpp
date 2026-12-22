@@ -48,12 +48,9 @@ vector<Tokens> Parser::templateArgs() {
     }
     error("unterminated template argument list");
 }
-void Parser::templateDecl() {
-    auto loc = need("template").loc;
+void Parser::templateParameters(Template& def) {
+    auto loc = def.loc;
     auto parameters = templateArgs();
-    auto& def = ctx.templates.emplace_back();
-    def.scope = scopeName();
-    def.loc = loc;
     for (auto& part : parameters) {
         if (part.empty()) diagnostic(loc, "empty template parameter");
         TemplateParam param;
@@ -67,6 +64,35 @@ void Parser::templateDecl() {
         if (end < part.size()) param.fallback = Tokens(part.begin() + end + 1, part.end());
         def.params.push_back(std::move(param));
     }
+}
+void Parser::inventParameters(Template& def) {
+    if (def.record || def.variable || def.alias) return;
+    auto& tokens = def.body;
+    auto name = unqualified(def.name);
+    for (size_t i = 0; i + 1 < tokens.size(); ++i)
+        if (tokens[i].is(name) && tokens[i + 1].is("(")) {
+            int depth = 1;
+            for (i += 2; i < tokens.size() && depth; ++i) {
+                auto& t = tokens[i];
+                if (t.is("(")) ++depth;
+                if (t.is(")")) --depth;
+                if (depth != 1 || !t.is("auto")) continue;
+                t.text = "__cf_auto_" + to_string(def.params.size());
+                bool pack = (i + 1 < tokens.size() && tokens[i + 1].is("...")) ||
+                            (i + 2 < tokens.size() && tokens[i + 2].is("..."));
+                def.params.push_back({t.text, true, pack});
+            }
+            break;
+        }
+}
+void Parser::templateDecl() {
+    auto loc = need("template").loc;
+    auto& def = ctx.templates.emplace_back();
+    def.scope = scopeName();
+    def.loc = loc;
+    def.owner = owner;
+    if (owner) def.environment = scopes;
+    templateParameters(def);
     size_t start = pos;
     attributes();
     def.record = is("struct") || is("class") || is("union");
@@ -113,6 +139,7 @@ void Parser::templateDecl() {
             need(";");
     }
     def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
+    inventParameters(def);
     ctx.generic[def.name].push_back(&def);
 }
 string Parser::bind(const Template& def, vector<Tokens> args, const Args& callArgs, Loc loc) {
@@ -134,14 +161,16 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
                 auto it = std::ranges::find_if(form, [&](auto& tok) { return tok.is(param.name); });
                 if (it == form.end()) continue;
                 Ty t = callArgs[i]->type;
-                bool ref = false, cv = false;
+                bool ref = false, cv = false, rref = false;
                 int stars = 0;
                 for (auto& tok : form) {
                     if (tok.is("&") || tok.is("&&")) ref = true;
+                    if (tok.is("&&")) rref = true;
                     if (tok.is("*")) ++stars;
                     if (tok.is("const")) cv = true;
                 }
                 if (!ref) t = ty.decay(t);
+                if (rref && !cv && !stars && callArgs[i]->lvalue) t = ty.ref(t);
                 while (stars--) {
                     if (!t->ptr()) return {};
                     t = t->elem;
@@ -232,7 +261,10 @@ Overloads Parser::specialize(const string& name, const vector<Tokens>& explicitA
             key += "@" + to_string(def->loc.line) + "." + to_string(def->loc.column);
             if (!ctx.instantiated.contains(key)) {
                 p.ns = def->scope;
-                p.scopes = {p.scopes.back()};
+                p.owner = def->owner;
+                auto bindings = std::move(p.scopes.back());
+                p.scopes = def->environment;
+                p.scopes.push_back(std::move(bindings));
                 p.specialization = key;
                 p.translationUnit();
             }

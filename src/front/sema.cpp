@@ -55,6 +55,12 @@ int Parser::rank(Expr e, Ty to) const {
     if (from->plain == to->plain) return 0;
     if (to->k == K::Bool && (from->ptr() || from->k == K::Null)) return 3;
     if (to->ptr() && nullConstant(e)) return 2;
+    if (to->ptr() && to->elem->k == K::Fn && from->object() && from->record->captureless) {
+        if (ctx.generic.contains(from->record->name + "::operator()")) return 4;
+        for (auto f : from->record->methods)
+            if (f->type(ty) == to->elem) return 4;
+        return 99;
+    }
     if (compatiblePtr(from, to)) return to->elem->k == K::Void ? 2 : 1;
     if (from->number() && to->number() && to->k != K::Enum) {
         if (ty.promote(from) == to->plain || (from->k == K::Float && to->k == K::Double)) return 1;
@@ -104,6 +110,8 @@ Expr Parser::convert(Expr e, Ty to, bool explicitCast) {
         return construct(to, {e}, loc);
     }
     if (from->object()) {
+        if (from->record->captureless && to->ptr() && to->elem->k == K::Fn)
+            return lambdaPointer(e, to);
         auto methods = candidates(from->plain->name + "::operator " + to->name);
         if (!methods.empty()) return invoke(resolve(methods, {}, e, loc, "conversion"), {}, e, loc);
     }
@@ -131,6 +139,10 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
         if (post) args.push_back(literal(loc, 0));
         if (!methods.empty()) return invoke(resolve(methods, args, e, loc, op), args, e, loc);
     }
+    if (op == "+" && e->type->object() && e->type->record->captureless &&
+        !ctx.generic.contains(e->type->record->name + "::operator()") &&
+        e->type->record->methods.size() == 1)
+        return lambdaPointer(e, ty.ptr(e->type->record->methods.front()->type(ty)));
     if (op == "&") return address(e, loc);
     if (op == "*") return deref(e, loc);
     if (op == "++" || op == "--") {

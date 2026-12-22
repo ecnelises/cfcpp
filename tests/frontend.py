@@ -17,6 +17,8 @@ def suite(tool):
                 "examples/sum.cpp": (45, ""), "examples/geometry.cpp": (42, "hello cfcpp\n"),
                 "tests/programs/functions.cpp": (17, ""), "tests/programs/lifetime.cpp": (4, ""),
                 "tests/programs/value.cpp": (37, ""),
+                "tests/programs/lambda.cpp": (42, ""),
+                "tests/programs/callback.cpp": (42, ""),
                 "tests/programs/global.cpp": (42, "1234!dca"),
                 "tests/programs/static.cpp": (42, ""),
                 "tests/programs/temporaries.cpp": (0, ""),
@@ -131,6 +133,9 @@ def suite(tool):
 
         def test_semantics(self):
             samples = [
+                ("constexpr auto add(auto x,auto y){return x+y;} static_assert(add(20,22)==42); int main(){return add(41,1L);}",42),
+                ("void increment(auto&& x){++x;}int main(){int n=41;increment(n);return n;}",42),
+                ("struct B{int sum(auto x,auto y){return x+y;}};int main(){B b; return b.sum(2,40);}",42),
                 ("int main(){ int x=4; int y=0; return x ? 42 : 1/y; }", 42),
                 ("int main(){ int a=5; int& r=a; r++; return a; }", 6),
                 ("int main(){ int *p=new int[2]{}; p[0]=5; int n=p[0]+p[1];delete[] p;return n;}", 5),
@@ -155,6 +160,10 @@ def suite(tool):
                 "static_assert(2+2==5);", "int main(){return missing;}",
                 "int main(){const int x=1;x=2;}", "int main(){int x{4.3};}",
                 "constexpr int n = 1/0;", "int main(){int x; int x;}",
+                "int main(){int n=1; return []{return n;}();}",
+                "int main(){int n=1; return [n]{return ++n;}();}",
+                "int main(){int n=1; return [n,n]{return n;}();}",
+                "int main(){int n=1; int (*p)()=[n]{return n;};}",
                 "int main(){int& p=42;}", "int main(){break;}", "int f(){return;}",
                 "consteval int f(int n){return n+1;}int main(){int x=1;return f(x);}",
             ]

@@ -11,6 +11,12 @@ Expr Parser::named(string name, Loc loc) {
         if (v->storage == Storage::Enumerator) return v->folded;
         return ctx.use(v, loc);
     }
+    if (owner && owner->lambda && owner->field("__cf_host")) {
+        auto host = named("__cf_host", loc);
+        Ty type = host->type->ptr() ? host->type->elem : host->type;
+        if (type->record->field(name) || ctx.overloads.contains(type->record->name + "::" + name))
+            return member(host, name, loc, host->type->ptr());
+    }
     if (name == "__func__" && fn) {
         Quoted q;
         q.bytes = unqualified(fn->name);

@@ -189,6 +189,7 @@ struct Function {
          dtor = false;
     bool instantiated = false, defined = false;
     bool noThrow = false;
+    Function* conversion = nullptr;
     bool method() const { return owner && !isStatic; }
     Ty type(TypeSystem& types) const;
     Json json() const;
@@ -199,10 +200,16 @@ struct Record {
     Ty type = nullptr;
     int size = 0, align = 1;
     bool complete = false, isUnion = false, isClass = false;
+    bool lambda = false, captureless = false;
     Vars fields;
     Overloads methods;
     Variable* field(string_view name) const;
     Json json() const;
+};
+struct Scope {
+    Map<Variable*> vars;
+    Map<Ty> names;
+    vector<string> usingNS;
 };
 struct TemplateParam {
     string name;
@@ -215,11 +222,8 @@ struct Template {
     vector<TemplateParam> params;
     Tokens body;
     bool record = false, alias = false, variable = false;
-};
-struct Scope {
-    Map<Variable*> vars;
-    Map<Ty> names;
-    vector<string> usingNS;
+    Record* owner = nullptr;
+    vector<Scope> environment;
 };
 struct Context {
     const Options& opt;
