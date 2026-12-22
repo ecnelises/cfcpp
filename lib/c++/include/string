@@ -1,5 +1,5 @@
 #pragma once
-#include <string_view>
+#include <__cf/string_view>
 
 namespace std {
 template <class C> class basic_string {
@@ -12,9 +12,12 @@ template <class C> class basic_string {
     __data[n] = C();
   }
   constexpr void __grow(size_t n) {
-    __builtin_cfcpp_precondition(n < npos / sizeof(C));
+    if (n > max_size())
+      __cf::throw_length("string size");
     if (n > __capacity) {
-      size_t next = __capacity > 0 ? __capacity * 2 : 8;
+      size_t next = __capacity > max_size() / 2
+                        ? max_size()
+                        : (__capacity > 0 ? __capacity * 2 : 8);
       reserve(n > next ? n : next);
     }
   }
@@ -97,7 +100,9 @@ public:
   constexpr size_t size() const noexcept { return __length; }
   constexpr size_t length() const noexcept { return __length; }
   constexpr size_t capacity() const noexcept { return __capacity; }
-  constexpr size_t max_size() const noexcept { return npos / sizeof(C) - 1; }
+  constexpr size_t max_size() const noexcept {
+    return (npos / 2) / sizeof(C) - 1;
+  }
   constexpr bool empty() const noexcept { return __length == 0; }
   constexpr C *begin() noexcept { return __data; }
   constexpr const C *begin() const noexcept { return __data; }
@@ -115,12 +120,12 @@ public:
   }
   constexpr C &at(size_t i) {
     if (i >= __length)
-      __builtin_trap();
+      __cf::throw_range("string::at");
     return __data[i];
   }
   constexpr const C &at(size_t i) const {
     if (i >= __length)
-      __builtin_trap();
+      __cf::throw_range("string::at");
     return __data[i];
   }
   constexpr C &front() { return at(0); }
@@ -131,7 +136,8 @@ public:
   constexpr void reserve(size_t cap) {
     if (cap <= __capacity)
       return;
-    __builtin_cfcpp_precondition(cap <= max_size());
+    if (cap > max_size())
+      __cf::throw_length("string::reserve");
     C *p = new C[cap + 1];
     for (size_t i = 0; i < __length; ++i)
       p[i] = __data[i];
@@ -164,9 +170,10 @@ public:
     std::swap(__capacity, other.__capacity);
   }
   constexpr basic_string &append(const C *s, size_t n) {
-    __builtin_cfcpp_precondition(n <= max_size() - __length);
+    if (n > max_size() - __length)
+      __cf::throw_length("string::append");
     if (__length + n > __capacity) {
-      size_t cap = __capacity * 2;
+      size_t cap = __capacity > max_size() / 2 ? max_size() : __capacity * 2;
       if (cap < __length + n)
         cap = __length + n;
       C *p = new C[cap + 1];
@@ -215,7 +222,8 @@ public:
     return out;
   }
   constexpr basic_string &erase(size_t pos = 0, size_t n = npos) {
-    __builtin_cfcpp_precondition(pos <= __length);
+    if (pos > __length)
+      __cf::throw_range("string position");
     if (n > __length - pos)
       n = __length - pos;
     for (size_t i = pos; i + n < __length; ++i)
@@ -224,7 +232,8 @@ public:
     return *this;
   }
   constexpr basic_string &insert(size_t pos, const basic_string &s) {
-    __builtin_cfcpp_precondition(pos <= __length);
+    if (pos > __length)
+      __cf::throw_range("string position");
     basic_string out(__data, pos);
     out += s;
     out.append(__data + pos, __length - pos);
@@ -232,10 +241,14 @@ public:
     return *this;
   }
   constexpr basic_string substr(size_t pos = 0, size_t n = npos) const {
-    __builtin_cfcpp_precondition(pos <= __length);
+    if (pos > __length)
+      __cf::throw_range("string position");
     if (n > __length - pos)
       n = __length - pos;
     return basic_string(__data + pos, n);
+  }
+  constexpr size_t copy(C *dest, size_t count, size_t pos = 0) const {
+    return __view().copy(dest, count, pos);
   }
   constexpr basic_string_view<C> __view() const {
     return basic_string_view<C>(__data, __length);
@@ -303,3 +316,4 @@ inline string to_string(unsigned long long n) { return __cf_decimal(n, false); }
 #ifdef __CF_OSTREAM
 #include <__cf/string_io>
 #endif
+#include <stdexcept>

@@ -75,4 +75,12 @@ __CF_ERROR_DERIVED(range_error, runtime_error)
 __CF_ERROR_DERIVED(overflow_error, runtime_error)
 __CF_ERROR_DERIVED(underflow_error, runtime_error)
 #undef __CF_ERROR_DERIVED
+namespace __cf {
+[[noreturn]] inline void throw_range(const char *message) {
+  throw out_of_range(message);
+}
+[[noreturn]] inline void throw_length(const char *message) {
+  throw length_error(message);
+}
+} // namespace __cf
 } // namespace std

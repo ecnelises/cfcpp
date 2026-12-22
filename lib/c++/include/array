@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/tuple_meta>
+#include <stdexcept>
 namespace std {
 template <class T, size_t N> struct array {
   using value_type = T;
@@ -11,7 +12,7 @@ template <class T, size_t N> struct array {
   using const_pointer = const T *;
   using iterator = T *;
   using const_iterator = const T *;
-  T __elems[N == 0 ? 1 : N];
+  T __elems[N];
 
   constexpr T *begin() noexcept { return __elems; }
   constexpr const T *begin() const noexcept { return __elems; }
@@ -32,12 +33,12 @@ template <class T, size_t N> struct array {
   constexpr const T &back() const { return __elems[N - 1]; }
   constexpr T &at(size_t i) {
     if (i >= N)
-      __builtin_trap();
+      __cf::throw_range("array::at");
     return __elems[i];
   }
   constexpr const T &at(size_t i) const {
     if (i >= N)
-      __builtin_trap();
+      __cf::throw_range("array::at");
     return __elems[i];
   }
   constexpr void fill(const T &value) {
@@ -46,9 +47,7 @@ template <class T, size_t N> struct array {
   }
   constexpr void swap(array &other) {
     for (size_t i = 0; i < N; ++i) {
-      T tmp = __elems[i];
-      __elems[i] = other[i];
-      other[i] = tmp;
+      std::swap(__elems[i], other[i]);
     }
   }
   constexpr bool operator==(const array &other) const {
@@ -58,6 +57,49 @@ template <class T, size_t N> struct array {
     return true;
   }
 };
+template <class T> struct array<T, 0> {
+  using value_type = T;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using reference = T &;
+  using const_reference = const T &;
+  using pointer = T *;
+  using const_pointer = const T *;
+  using iterator = T *;
+  using const_iterator = const T *;
+  constexpr T *begin() noexcept { return nullptr; }
+  constexpr const T *begin() const noexcept { return nullptr; }
+  constexpr T *end() noexcept { return nullptr; }
+  constexpr const T *end() const noexcept { return nullptr; }
+  constexpr const T *cbegin() const noexcept { return nullptr; }
+  constexpr const T *cend() const noexcept { return nullptr; }
+  constexpr T *data() noexcept { return nullptr; }
+  constexpr const T *data() const noexcept { return nullptr; }
+  constexpr size_t size() const noexcept { return 0; }
+  constexpr size_t max_size() const noexcept { return 0; }
+  constexpr bool empty() const noexcept { return true; }
+  constexpr T &operator[](size_t) {
+    __builtin_cfcpp_precondition(false);
+    return *data();
+  }
+  constexpr const T &operator[](size_t) const {
+    __builtin_cfcpp_precondition(false);
+    return *data();
+  }
+  constexpr T &front() { return (*this)[0]; }
+  constexpr const T &front() const { return (*this)[0]; }
+  constexpr T &back() { return (*this)[0]; }
+  constexpr const T &back() const { return (*this)[0]; }
+  constexpr T &at(size_t) { __cf::throw_range("array::at"); }
+  constexpr const T &at(size_t) const { __cf::throw_range("array::at"); }
+  constexpr void fill(const T &) {}
+  constexpr void swap(array &) noexcept {}
+  constexpr bool operator==(const array &) const { return true; }
+};
+template <class T, size_t N>
+constexpr void swap(array<T, N> &a, array<T, N> &b) {
+  a.swap(b);
+}
 template <class T, class... U>
   requires(__builtin_cfcpp_trait(is_same, T, U) && ...)
 array(T, U...) -> array<T, 1 + sizeof...(U)>;
