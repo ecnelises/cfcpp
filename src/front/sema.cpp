@@ -1,0 +1,236 @@
+#include "front/parser.hpp"
+#include <algorithm>
+#include <bit>
+
+namespace cf::front {
+namespace {
+bool nullConstant(Expr e) {
+    return e->type && (e->type->k == K::Null ||
+                       (e->kind == N::Literal && e->type->integral() && e->bits == 0));
+}
+bool compatiblePtr(Ty a, Ty b) {
+    return a->ptr() && b->ptr() && (a->elem->plain == b->elem->plain || b->elem->k == K::Void) &&
+           (!a->elem->isConst || b->elem->isConst) && (!a->elem->isVolatile || b->elem->isVolatile);
+}
+bool arithmetic(string_view s) {
+    return s == "+" || s == "-" || s == "*" || s == "/";
+}
+bool comparison(string_view s) {
+    return s == "==" || s == "!=" || s == "<" || s == ">" || s == "<=" || s == ">=";
+}
+} // namespace
+Expr Parser::decay(Expr e) {
+    if (!e->type) diagnostic(e->loc, "expression has no deduced type");
+    if (e->type->array() || e->type->k == K::Fn)
+        return ctx.make(N::Address, e->loc, ty.decay(e->type), {e}, "decay");
+    return e;
+}
+Expr Parser::address(Expr e, Loc loc) {
+    if (!e->lvalue && e->kind != N::Function && !e->xvalue)
+        diagnostic(loc, "address-of requires an lvalue");
+    return ctx.make(N::Address, loc, ty.ptr(e->type), {e}, "&");
+}
+Expr Parser::deref(Expr e, Loc loc) {
+    e = decay(e);
+    if (!e->type->ptr() || e->type->elem->k == K::Void)
+        diagnostic(loc, "indirection requires a pointer to an object or function");
+    auto result = ctx.make(N::Deref, loc, e->type->elem, {e}, "*");
+    result->lvalue = true;
+    return result;
+}
+int Parser::rank(Expr e, Ty to) const {
+    if (!e->type) return e->kind == N::Init ? 2 : 99;
+    Ty from = e->type;
+    if (to->ref()) {
+        auto t = to->elem;
+        if (to->k == K::RRef && e->lvalue) return 99;
+        if (to->k == K::Ref && !t->isConst && !e->lvalue) return 99;
+        if (from->isConst && !t->isConst) return 99;
+        if (from->plain == t->plain) return from == t ? 0 : 1;
+        if (!t->isConst) return 99;
+        to = t;
+    }
+    if (from->plain == to->plain) return 0;
+    from = ty.decay(from);
+    if (from->plain == to->plain) return 0;
+    if (to->k == K::Bool && (from->ptr() || from->k == K::Null)) return 3;
+    if (to->ptr() && nullConstant(e)) return 2;
+    if (compatiblePtr(from, to)) return to->elem->k == K::Void ? 2 : 1;
+    if (from->number() && to->number() && to->k != K::Enum) {
+        if (ty.promote(from) == to->plain || (from->k == K::Float && to->k == K::Double)) return 1;
+        return 2;
+    }
+    if (to->object()) return 4;
+    return 99;
+}
+Expr Parser::convert(Expr e, Ty to, bool explicitCast) {
+    if (!e || !to) error("missing operand or type");
+    if (e->kind == N::Init && !e->type) return initialize(to, e, true);
+    if (!e->type) diagnostic(e->loc, "cannot convert an unresolved expression");
+    auto loc = e->loc;
+    if (to->k == K::Void && explicitCast) return ctx.make(N::Cast, loc, to, {e});
+    if (to->ref()) {
+        Ty t = to->elem;
+        if (rank(e, to) >= 99 && !explicitCast)
+            diagnostic(loc, "cannot bind '" + to->name + "' to '" + e->type->name + "'",
+                       "E.type.reference");
+        if (e->type->plain != t->plain) e = convert(e, t, explicitCast);
+        if (!e->lvalue && !e->xvalue) {
+            e = ctx.make(N::Construct, loc, t, {e}, "temporary");
+            e->xvalue = true;
+        }
+        if (explicitCast) {
+            auto n = ctx.make(N::Cast, loc, t, {e}, "reference");
+            n->lvalue = to->k == K::Ref;
+            n->xvalue = !n->lvalue;
+            return n;
+        }
+        return e;
+    }
+    e = decay(e);
+    Ty from = e->type;
+    if (to->object()) {
+        if (from->plain == to->plain) return e;
+        return construct(to, {e}, loc);
+    }
+    if (from->object()) {
+        auto methods = candidates(from->plain->name + "::operator " + to->name);
+        if (!methods.empty()) return invoke(resolve(methods, {}, e, loc, "conversion"), {}, e, loc);
+    }
+    if (rank(e, to) >= 99 && !(explicitCast && from->scalar() && to->scalar() &&
+                               !((from->real() && to->ptr()) || (from->ptr() && to->real()))))
+        diagnostic(loc, "cannot convert '" + from->name + "' to '" + to->name + "'",
+                   "E.type.conversion");
+    if (from == to && !explicitCast) return e;
+    if (e->kind == N::Literal) {
+        auto n = ir::evaluate(ir::Cast, from->irType(), to->irType(), e->bits);
+        if (n) return ctx.literal(loc, to->plain, *n);
+    }
+    return ctx.make(N::Cast, loc, to->plain, {e}, explicitCast ? "explicit" : "implicit");
+}
+void Parser::modifiable(Expr value, Loc loc) {
+    if (!value->type || !value->lvalue || value->type->array() || value->type->isConst ||
+        value->type->k == K::Fn)
+        diagnostic(loc, "expression is not a modifiable lvalue", "E.type.modify");
+}
+Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
+    if (!e->type) diagnostic(loc, "unresolved unary operand");
+    if (e->type->object()) {
+        auto methods = candidates(e->type->plain->name + "::operator" + op);
+        Args args;
+        if (post) args.push_back(literal(loc, 0));
+        if (!methods.empty()) return invoke(resolve(methods, args, e, loc, op), args, e, loc);
+    }
+    if (op == "&") return address(e, loc);
+    if (op == "*") return deref(e, loc);
+    if (op == "++" || op == "--") {
+        modifiable(e, loc);
+        if ((!e->type->number() && !e->type->ptr()) || e->type->k == K::Bool ||
+            (e->type->ptr() && e->type->elem->incomplete()))
+            diagnostic(loc, "invalid increment or decrement");
+        auto n = ctx.make(N::Update, loc, e->type, {e}, op);
+        n->bits = post;
+        n->lvalue = !post;
+        return n;
+    }
+    e = decay(e);
+    if (op == "!") return ctx.make(N::Unary, loc, ty[K::Bool], {boolean(e)}, op);
+    if (op == "+" && e->type->ptr()) return e;
+    if (!e->type->number() || (op == "~" && e->type->real()))
+        diagnostic(loc, "invalid operand to '" + op + "'");
+    auto t = ty.promote(e->type);
+    return ctx.make(N::Unary, loc, t, {convert(e, t)}, op);
+}
+Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
+    if (!a->type || !b->type) diagnostic(loc, "unresolved operand to '" + op + "'");
+    if (a->type->object() || b->type->object()) {
+        string name = "operator" + op;
+        if (a->type->object()) {
+            auto methods = candidates(a->type->plain->name + "::" + name);
+            if (!methods.empty()) return invoke(resolve(methods, {b}, a, loc, name), {b}, a, loc);
+        }
+        auto set = candidates(name);
+        if (set.empty()) {
+            for (auto t : {a->type, b->type})
+                if (t->object() && !scopeOf(t->plain->name).empty()) {
+                    set = candidates(scopeOf(t->plain->name) + "::" + name);
+                    if (!set.empty()) break;
+                }
+        }
+        if (!set.empty())
+            return invoke(resolve(set, {a, b}, nullptr, loc, name), {a, b}, nullptr, loc);
+    }
+    if (op == ",") {
+        auto e = ctx.make(N::Binary, loc, b->type, {a, b}, op);
+        e->lvalue = b->lvalue;
+        e->xvalue = b->xvalue;
+        return e;
+    }
+    if (op == "&&" || op == "||")
+        return ctx.make(N::Binary, loc, ty[K::Bool], {boolean(a), boolean(b)}, op);
+    a = decay(a);
+    b = decay(b);
+    if (op == "+" && b->type->ptr() && a->type->integral()) std::swap(a, b);
+    Ty x = a->type, y = b->type;
+    if ((op == "+" || op == "-") && x->ptr() && !x->elem->incomplete()) {
+        if (y->integral())
+            return ctx.make(N::Binary, loc, x->plain, {a, convert(b, ty.diffType())}, op);
+        if (op == "-" && y->ptr() && x->elem->plain == y->elem->plain)
+            return ctx.make(N::Binary, loc, ty.diffType(), {a, b}, op);
+    }
+    if (comparison(op) && (x->ptr() || y->ptr() || x->k == K::Null || y->k == K::Null)) {
+        if (x->k == K::Null && y->k == K::Null) return literal(loc, op == "==", K::Bool);
+        if (x->ptr() && (compatiblePtr(y, x) || nullConstant(b)))
+            b = convert(b, x);
+        else if (y->ptr() && (compatiblePtr(x, y) || nullConstant(a)))
+            a = convert(a, y);
+        else
+            diagnostic(loc, "comparison between incompatible pointer types");
+        return ctx.make(N::Binary, loc, ty[K::Bool], {a, b}, op);
+    }
+    if (comparison(op) && x->k == K::Enum && x->plain == y->plain)
+        return ctx.make(N::Binary, loc, ty[K::Bool], {a, b}, op);
+    if (!x->number() || !y->number() ||
+        ((x->real() || y->real()) && !arithmetic(op) && !comparison(op)))
+        diagnostic(loc, "invalid operands '" + x->name + "' and '" + y->name + "' to '" + op + "'",
+                   "E.type.binary");
+    auto t = op == "<<" || op == ">>" ? ty.promote(x) : ty.common(x, y);
+    return ctx.make(N::Binary, loc, comparison(op) ? ty[K::Bool] : t,
+                    {convert(a, t), convert(b, t)}, op);
+}
+Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
+    modifiable(a, loc);
+    if (a->type->object()) {
+        auto methods = candidates(a->type->plain->name + "::operator" + op);
+        if (!methods.empty()) return invoke(resolve(methods, {b}, a, loc, op), {b}, a, loc);
+    }
+    if (op != "=") b = binary(op.substr(0, op.size() - 1), a, b, loc);
+    auto e = ctx.make(N::Assign, loc, a->type, {a, convert(b, a->type)}, op);
+    e->lvalue = true;
+    return e;
+}
+Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
+    if (!yes->type || !no->type) diagnostic(loc, "untyped operand to conditional");
+    Ty t = yes->type;
+    bool lvalue = yes->lvalue && no->lvalue && t == no->type;
+    if (!lvalue) {
+        yes = decay(yes);
+        no = decay(no);
+        t = yes->type;
+        auto u = no->type;
+        if (t->number() && u->number())
+            t = ty.common(t, u);
+        else if (u->ptr() && nullConstant(yes))
+            t = u;
+        else if (t->plain != u->plain && !(t->ptr() && nullConstant(no)))
+            diagnostic(loc, "incompatible conditional operands");
+        if (t->k != K::Void) {
+            yes = convert(yes, t);
+            no = convert(no, t);
+        }
+    }
+    auto e = ctx.make(N::Conditional, loc, t, {boolean(cond), yes, no});
+    e->lvalue = lvalue;
+    return e;
+}
+} // namespace cf::front

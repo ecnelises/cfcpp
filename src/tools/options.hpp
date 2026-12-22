@@ -44,5 +44,6 @@ struct Options {
     void send(string_view data) const;
     void sendJson(const Json& v) const;
 };
+int compile(const Options& opt);
 int run(const Options& opt);
 } // namespace cf

@@ -1,0 +1,218 @@
+#include "front/parser.hpp"
+#include <algorithm>
+
+namespace cf::front {
+Expr Parser::named(string name, Loc loc) {
+    if (auto v = lookup(name)) {
+        if (v->storage == Storage::Field) {
+            if (!self) diagnostic(loc, "non-static field '" + name + "' requires an object");
+            return member(ctx.use(self, loc), name, loc, true);
+        }
+        if (v->storage == Storage::Enumerator) return v->folded;
+        return ctx.use(v, loc);
+    }
+    if (name == "__func__" && fn) {
+        Quoted q;
+        q.bytes = unqualified(fn->name);
+        return ctx.stringNode({Kind::String, "", loc}, q);
+    }
+    auto set = candidates(name);
+    bool generic = false;
+    for (auto& path : paths(name))
+        if (ctx.generic.contains(path)) {
+            generic = true;
+            name = path;
+            break;
+        }
+    if (generic || !set.empty()) {
+        auto e = ctx.make(N::Function, loc, nullptr, {}, name);
+        if (generic && is("<")) explicitTemplateArgs[e] = templateArgs();
+        if (set.size() == 1) {
+            e->fn = set.front();
+            e->type = e->fn->type(ty);
+            e->lvalue = true;
+        }
+        if (self && !set.empty() && set.front()->owner)
+            e->children = {deref(ctx.use(self, loc), loc)};
+        return e;
+    }
+    diagnostic(loc, "use of undeclared identifier '" + name + "'", "E.lookup.name");
+}
+Expr Parser::member(Expr object, string name, Loc loc, bool arrow) {
+    if (arrow) {
+        if (object->type && object->type->object()) {
+            auto op = member(object, "operator->", loc, false);
+            object = call(op, {}, loc);
+        }
+        object = deref(object, loc);
+    }
+    if (!object->type || !object->type->object())
+        diagnostic(loc, "member access requires a class object");
+    auto record = object->type->record;
+    if (auto field = record->field(name)) {
+        auto type = field->type;
+        if (type->ref())
+            type = type->elem;
+        else
+            type = ty.qualify(type, object->type->isConst && !field->mutableField,
+                              object->type->isVolatile);
+        auto result = ctx.make(N::Field, loc, type, {object}, name);
+        result->var = field;
+        result->lvalue = object->lvalue || field->type->ref();
+        result->xvalue = !result->lvalue;
+        return result;
+    }
+    string qualified = record->name + "::" + name;
+    if (ctx.globals.contains(qualified)) return ctx.use(ctx.globals.at(qualified), loc);
+    if (!ctx.overloads.contains(qualified) && !ctx.generic.contains(qualified))
+        diagnostic(loc, "'" + record->name + "' has no member named '" + name + "'",
+                   "E.lookup.member");
+    auto result = ctx.make(N::Function, loc, nullptr, {object}, qualified);
+    if (ctx.generic.contains(qualified) && is("<")) explicitTemplateArgs[result] = templateArgs();
+    return result;
+}
+Function* Parser::resolve(const Overloads& set, const Args& args, Expr object, Loc loc,
+                          string name) {
+    struct Match {
+        Function* fn;
+        vector<int> score;
+    };
+    vector<Match> viable;
+    for (auto f : set) {
+        if (f->method() && !object && !f->ctor) continue;
+        if (f->method() && object && object->type->isConst && !f->isConst && !f->ctor) continue;
+        if (args.size() > f->params.size() && !f->variadic) continue;
+        if (args.size() < f->params.size() && !f->params[args.size()]->init) continue;
+        vector<int> score;
+        if (object) score.push_back(f->isConst && !object->type->isConst ? 1 : 0);
+        bool ok = true;
+        for (size_t i = 0; i < args.size(); ++i) {
+            int r = i < f->params.size() ? rank(args[i], f->params[i]->type) : 8;
+            if (r >= 99) {
+                ok = false;
+                break;
+            }
+            score.push_back(r);
+        }
+        if (ok) viable.push_back({f, std::move(score)});
+    }
+    if (viable.empty()) {
+        string signature = name + "(";
+        for (size_t i = 0; i < args.size(); ++i) {
+            if (i) signature += ", ";
+            signature += args[i]->type ? args[i]->type->name : "{...}";
+        }
+        diagnostic(loc, "no viable overload for '" + signature + ")'", "E.overload.none");
+    }
+    auto better = [](const Match& a, const Match& b) {
+        bool less = false;
+        for (size_t i = 0; i < a.score.size(); ++i) {
+            if (a.score[i] > b.score[i]) return false;
+            less |= a.score[i] < b.score[i];
+        }
+        return less || (!a.fn->instantiated && b.fn->instantiated);
+    };
+    Function* best = nullptr;
+    for (auto& a : viable) {
+        bool wins = true;
+        for (auto& b : viable)
+            if (a.fn != b.fn && !better(a, b)) {
+                wins = false;
+                break;
+            }
+        if (wins) {
+            best = a.fn;
+            break;
+        }
+    }
+    if (!best) diagnostic(loc, "ambiguous overload for '" + name + "'", "E.overload.ambiguous");
+    if (best->isDeleted)
+        diagnostic(loc, "use of deleted function '" + name + "'", "E.overload.deleted");
+    return best;
+}
+Expr Parser::invoke(Function* f, Args args, Expr object, Loc loc) {
+    if (f->result->k == K::Auto) diagnostic(loc, "call before return type deduction");
+    while (args.size() < f->params.size())
+        args.push_back(f->params[args.size()]->init);
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (i < f->params.size())
+            args[i] = convert(args[i], f->params[i]->type);
+        else {
+            args[i] = decay(args[i]);
+            auto t = args[i]->type;
+            if (t->k == K::Float)
+                args[i] = convert(args[i], ty[K::Double]);
+            else if (t->integral())
+                args[i] = convert(args[i], ty.promote(t));
+            else if (t->object())
+                diagnostic(loc, "unsupported class argument in ellipsis");
+        }
+    }
+    if (f->method() && !f->ctor) {
+        if (!object) diagnostic(loc, "call to non-static member requires an object");
+        args.insert(args.begin(), object);
+    }
+    auto t = f->result;
+    auto e = ctx.make(f->ctor ? N::Construct : N::Call, loc,
+                      f->ctor    ? f->owner->type
+                      : t->ref() ? t->elem
+                                 : t,
+                      std::move(args), f->name);
+    e->fn = f;
+    e->lvalue = t->k == K::Ref;
+    e->xvalue = t->k == K::RRef;
+    if (f->immediate && !unevaluated && !(fn && fn->constant)) {
+        auto v = constant(ctx, e);
+        return ctx.literal(loc, e->type, v);
+    }
+    return e;
+}
+Expr Parser::call(Expr callee, Args args, Loc loc) {
+    if (callee->kind == N::Function) {
+        string name = callee->text;
+        bool explicitList = explicitTemplateArgs.contains(callee);
+        Overloads specialized;
+        if (ctx.generic.contains(name))
+            specialized = specialize(name, explicitTemplateArgs[callee], args, loc);
+        auto set = candidates(name);
+        if (ctx.generic.contains(name)) {
+            std::erase_if(set, [&](Function* f) { return f->instantiated || explicitList; });
+            set.insert(set.end(), specialized.begin(), specialized.end());
+        }
+        auto object = callee->children.empty() ? nullptr : callee->arg();
+        auto chosen = resolve(set, args, object, loc, name);
+        return invoke(chosen, std::move(args), object, loc);
+    }
+    if (callee->type && callee->type->object()) {
+        auto method = member(callee, "operator()", loc, false);
+        return call(method, std::move(args), loc);
+    }
+    callee = decay(callee);
+    if (!callee->type->ptr() || callee->type->elem->k != K::Fn)
+        diagnostic(loc, "called expression is not a function");
+    auto type = callee->type->elem;
+    if (args.size() < type->params.size() ||
+        (!type->variadic && args.size() != type->params.size()))
+        diagnostic(loc, "wrong number of function pointer arguments");
+    for (size_t i = 0; i < type->params.size(); ++i)
+        args[i] = convert(args[i], type->params[i]);
+    args.insert(args.begin(), callee);
+    Ty t = type->elem;
+    auto e = ctx.make(N::Indirect, loc, t->ref() ? t->elem : t, std::move(args));
+    e->lvalue = t->k == K::Ref;
+    e->xvalue = t->k == K::RRef;
+    return e;
+}
+Expr Parser::construct(Ty t, Args args, Loc loc) {
+    if (t->incomplete()) diagnostic(loc, "cannot construct incomplete type '" + t->name + "'");
+    if (t->object()) {
+        string name = t->record->name + "::" + unqualified(t->record->name);
+        auto set = candidates(name);
+        if (!set.empty()) {
+            auto f = resolve(set, args, nullptr, loc, name);
+            return invoke(f, std::move(args), nullptr, loc);
+        }
+    }
+    return initialize(t, ctx.make(N::Init, loc, nullptr, std::move(args)), false);
+}
+} // namespace cf::front

@@ -1,0 +1,266 @@
+#include "front/parser.hpp"
+#include <algorithm>
+#include <bit>
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
+
+namespace cf::front {
+namespace {
+int precedence(string_view op) {
+    if (op == ",") return 1;
+    if (op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" ||
+        op == "&=" || op == "|=" || op == "^=" || op == "<<=" || op == ">>=" || op == "?")
+        return 2;
+    if (op == "||") return 3;
+    if (op == "&&") return 4;
+    if (op == "|") return 5;
+    if (op == "^") return 6;
+    if (op == "&") return 7;
+    if (op == "==" || op == "!=") return 8;
+    if (op == "<" || op == "<=" || op == ">" || op == ">=") return 9;
+    if (op == "<=>") return 10;
+    if (op == "<<" || op == ">>") return 11;
+    if (op == "+" || op == "-") return 12;
+    if (op == "*" || op == "/" || op == "%") return 13;
+    return 0;
+}
+} // namespace
+Args Parser::list(string_view end, bool trailing) {
+    Args args;
+    if (take(end)) return args;
+    for (;;) {
+        args.push_back(is("{") ? braced() : expression(2));
+        if (take(end)) return args;
+        need(",");
+        if (trailing && take(end)) return args;
+    }
+}
+Expr Parser::braced() {
+    Depth guard(*this);
+    auto loc = need("{").loc;
+    return ctx.make(N::Init, loc, nullptr, list("}", true));
+}
+Expr Parser::expression(int min) {
+    Depth guard(*this);
+    auto a = prefix();
+    for (;;) {
+        int prec = precedence(peek().text);
+        if (prec < min) break;
+        auto op = pop();
+        if (op.is("?")) {
+            auto yes = expression();
+            need(":");
+            a = conditional(a, yes, expression(2), op.loc);
+        } else if (prec == 2)
+            a = assign(op.text, a, is("{") ? braced() : expression(2), op.loc);
+        else
+            a = binary(op.text, a, expression(prec + 1), op.loc);
+    }
+    return a;
+}
+Expr Parser::number(const Token& t) {
+    auto s = t.text;
+    bool hex = s.starts_with("0x") || s.starts_with("0X");
+    if (!s.contains('.') && s.find_first_of(hex ? "pP" : "eE") == s.npos) {
+        auto n = integerLiteral(t, ctx.opt.dialect);
+        return ctx.literal(t.loc, ty.integer(n, t.loc), n.value);
+    }
+    std::erase(s, '\'');
+    bool small = s.ends_with('f') || s.ends_with('F'),
+         extended = s.ends_with('l') || s.ends_with('L');
+    if (small || extended) s.pop_back();
+    if (hex && s.find_first_of("pP") == s.npos)
+        diagnostic(t.loc, "hexadecimal floating literal requires a binary exponent");
+    char* end = nullptr;
+    errno = 0;
+    uint64_t bits = small ? std::bit_cast<uint32_t>(std::strtof(s.c_str(), &end))
+                          : std::bit_cast<uint64_t>(std::strtod(s.c_str(), &end));
+    if (end != s.data() + s.size() || errno == ERANGE)
+        diagnostic(t.loc, "invalid or out-of-range floating literal");
+    return literal(t.loc, bits, small ? K::Float : extended ? K::LongDouble : K::Double);
+}
+Expr Parser::stringValue() {
+    auto first = pop();
+    auto joined = decode(first, ctx.opt.dialect);
+    while (peek().kind == Kind::String) {
+        auto next = decode(pop(), ctx.opt.dialect);
+        if (joined.prefix.empty()) joined.prefix = next.prefix;
+        if (!next.prefix.empty() && next.prefix != joined.prefix)
+            diagnostic(first.loc, "incompatible string encodings");
+        joined.units.insert(joined.units.end(), next.units.begin(), next.units.end());
+        joined.bytes += next.bytes;
+        if (!next.suffix.empty()) joined.suffix = next.suffix;
+    }
+    if (!joined.suffix.empty())
+        diagnostic(first.loc, "unknown string literal suffix '" + joined.suffix + "'");
+    return ctx.stringNode(first, joined);
+}
+Expr Parser::prefix() {
+    Depth guard(*this);
+    auto t = peek();
+    if (is("+") || is("-") || is("!") || is("~") || is("*") || is("&") || is("++") || is("--")) {
+        pop();
+        return unary(t.text, prefix(), t.loc);
+    }
+    if (take("sizeof") || take("alignof")) {
+        Ty type = nullptr;
+        if (take("(")) {
+            if (typeStart())
+                type = typeId();
+            else {
+                ++unevaluated;
+                type = expression()->type;
+                --unevaluated;
+            }
+            need(")");
+        } else {
+            ++unevaluated;
+            type = prefix()->type;
+            --unevaluated;
+        }
+        if (!type || type->incomplete()) diagnostic(t.loc, t.text + " requires a complete type");
+        return ctx.literal(t.loc, ty.sizeType(), t.is("sizeof") ? type->size() : type->align());
+    }
+    if (take("noexcept")) {
+        need("(");
+        ++unevaluated;
+        auto value = expression();
+        --unevaluated;
+        need(")");
+        return literal(t.loc, value->kind != N::Call && value->kind != N::New, K::Bool);
+    }
+    if (take("static_cast") || take("reinterpret_cast") || take("const_cast")) {
+        need("<");
+        Ty target = typeId();
+        need(">");
+        need("(");
+        auto e = expression();
+        need(")");
+        if (t.is("static_cast") && ((target->ptr() && e->type->integral()) ||
+                                    (target->integral() && target->k != K::Bool && e->type->ptr())))
+            diagnostic(t.loc, "invalid static_cast involving a pointer");
+        return postfix(convert(e, target, true));
+    }
+    if (is("(")) {
+        ++pos;
+        if (typeStart()) {
+            auto type = typeId();
+            need(")");
+            return convert(prefix(), type, true);
+        }
+        --pos;
+    }
+    if (take("new")) {
+        Spec spec;
+        auto type = pointerOps(specifiers(spec));
+        if (type->incomplete() || type->ref()) diagnostic(t.loc, "invalid allocated type");
+        bool array = take("[");
+        Expr count = nullptr;
+        if (array) {
+            count = convert(expression(), ty.sizeType());
+            need("]");
+        }
+        Expr init = nullptr;
+        if (is("{") || is("(")) {
+            if (array) {
+                init = braced();
+                if (!init->children.empty())
+                    diagnostic(t.loc, "explicit array new elements not supported");
+            } else
+                init = initializer(type, true);
+        } else if (type->object())
+            init = construct(type, {}, t.loc);
+        auto n = ctx.make(N::New, t.loc, ty.ptr(type), {count, init});
+        n->bits = array;
+        return n;
+    }
+    if (take("delete")) {
+        bool array = take("[");
+        if (array) need("]");
+        auto arg = decay(prefix());
+        if (!arg->type->ptr()) diagnostic(t.loc, "delete requires a pointer");
+        auto n = ctx.make(N::Delete, t.loc, ty[K::Void], {arg});
+        n->bits = array;
+        return n;
+    }
+    return postfix(primary());
+}
+Expr Parser::primary() {
+    Token t = peek();
+    if (t.kind == Kind::Number) return number(pop());
+    if (t.kind == Kind::Character) {
+        auto q = decode(pop(), ctx.opt.dialect);
+        if (q.units.size() != 1 || !q.suffix.empty())
+            diagnostic(t.loc, "unsupported character literal");
+        K kind = q.prefix == "u8"  ? K::Char8
+                 : q.prefix == "u" ? K::Char16
+                 : q.prefix == "U" ? K::Char32
+                 : q.prefix == "L" ? K::WChar
+                                   : K::Char;
+        return literal(t.loc, q.units[0], kind);
+    }
+    if (t.kind == Kind::String) return stringValue();
+    if (take("true") || take("false")) return literal(t.loc, t.is("true"), K::Bool);
+    if (take("nullptr")) return literal(t.loc, 0, K::Null);
+    if (take("this")) {
+        if (!self) diagnostic(t.loc, "invalid use of 'this'");
+        return ctx.use(self, t.loc);
+    }
+    if (take("(")) {
+        auto e = expression();
+        need(")");
+        return e;
+    }
+    if (take("__builtin_is_constant_evaluated")) {
+        need("(");
+        need(")");
+        return ctx.make(N::IsConstant, t.loc, ty[K::Bool]);
+    }
+    if (take("__builtin_trap") || take("__builtin_unreachable")) {
+        need("(");
+        need(")");
+        return ctx.make(N::Trap, t.loc, ty[K::Void]);
+    }
+    if (typeStart()) {
+        Spec spec;
+        auto type = specifiers(spec);
+        if (is("{")) return initialize(type, braced(), true);
+        if (take("(")) {
+            auto args = list(")");
+            if (type->object()) return construct(type, args, t.loc);
+            if (args.empty()) return ctx.literal(t.loc, type, 0);
+            if (args.size() != 1) diagnostic(t.loc, "expected a single expression");
+            return convert(args[0], type, true);
+        }
+        error("expected a functional cast or braced initialization");
+    }
+    if (!t.id() && !is("::")) error("expected an expression");
+    auto name = qualifiedId(true);
+    return named(name, t.loc);
+}
+Expr Parser::postfix(Expr e) {
+    for (;;) {
+        auto t = peek();
+        if (take("("))
+            e = call(e, list(")"), t.loc);
+        else if (take("[")) {
+            auto index = expression();
+            need("]");
+            if (e->type && e->type->object()) {
+                auto op = member(e, "operator[]", t.loc, false);
+                e = call(op, {index}, t.loc);
+            } else
+                e = deref(binary("+", e, index, t.loc), t.loc);
+        } else if (take(".") || take("->")) {
+            take("template");
+            auto id = is("operator") ? operatorId() : identifier().text;
+            e = member(e, id, t.loc, t.is("->"));
+        } else if (take("++") || take("--"))
+            e = unary(t.text, e, t.loc, true);
+        else
+            break;
+    }
+    return e;
+}
+} // namespace cf::front

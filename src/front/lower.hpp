@@ -1,0 +1,55 @@
+#pragma once
+#include "front/ast.hpp"
+
+namespace cf::front {
+ir::Op operation(const string& op);
+struct Lower {
+    Context& ctx;
+    ir::Module& module;
+    bool eval, checked;
+    Function* source = nullptr;
+    ir::Function& out;
+    ir::Builder b;
+    int resultAddress = 0, object = 0;
+    std::unordered_map<Variable*, int> locals;
+    std::unordered_map<Expr, int> bound;
+    struct Lifetime {
+        int address;
+        Ty type;
+    };
+    vector<Lifetime> live;
+    struct Destination {
+        int label;
+        size_t keep;
+    };
+    vector<Destination> exits, next;
+    std::unordered_map<Expr, int> cases;
+    Map<int> labels;
+    std::unordered_set<string> defined;
+    Lower(Context& c, ir::Module& m, bool evaluate = false)
+        : ctx(c), module(m), eval(evaluate), checked(m.target.arch == Target::VM),
+          out(m.functions.emplace_back()), b{out} {}
+    void function(Function& f);
+    void statement(Expr e);
+    int value(Expr e);
+    int place(Expr e);
+    int variable(Variable* var);
+    int cast(int v, ir::Type from, ir::Type to);
+    int load(int p, Ty t);
+    void store(int p, int v, Ty t);
+    int offset(int p, int64_t n);
+    int binary(Expr e);
+    int select(Expr e, bool address);
+    int call(Expr e, int destination = 0);
+    int external(const string& symbol, ir::Type t, vector<int> args);
+    void init(int p, Ty type, Expr e);
+    void destroy(int p, Ty type);
+    void cleanup(size_t keep);
+    void declare(Variable* v);
+    void switchStatement(Expr e);
+    void loop(Expr e);
+    int allocate(Ty t);
+    void guard(int reason, Loc loc);
+    void checkSequencing(Expr a, Expr other, const Loc& loc);
+};
+} // namespace cf::front

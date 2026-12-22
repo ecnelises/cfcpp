@@ -1,0 +1,241 @@
+#include "front/parser.hpp"
+#include <algorithm>
+
+namespace cf::front {
+namespace {
+vector<Tokens> split(const Tokens& ts) {
+    if (ts.empty()) return {};
+    vector<Tokens> result(1);
+    int depth = 0;
+    for (auto& t : ts) {
+        if (t.is(",") && !depth) {
+            result.emplace_back();
+            continue;
+        }
+        if (t.is("(") || t.is("[") || t.is("<") || t.is("{")) ++depth;
+        if (t.is(")") || t.is("]") || t.is(">") || t.is("}")) --depth;
+        result.back().push_back(t);
+    }
+    return result;
+}
+} // namespace
+vector<Tokens> Parser::templateArgs() {
+    need("<");
+    Tokens result;
+    int nesting = 0;
+    while (!done()) {
+        if (is(">>")) {
+            Token more = peek();
+            more.text = ">";
+            ++more.loc.column;
+            tokens[pos].text = ">";
+            tokens.insert(tokens.begin() + pos + 1, more);
+        }
+        if (is(">") && nesting == 0) {
+            pop();
+            return split(result);
+        }
+        if (is("(") || is("{") || is("[")) {
+            auto g = is("(")   ? group("(", ")", true)
+                     : is("{") ? group("{", "}", true)
+                               : group("[", "]", true);
+            result.insert(result.end(), g.begin(), g.end());
+            continue;
+        }
+        if (is("<")) ++nesting;
+        if (is(">")) --nesting;
+        result.push_back(pop());
+    }
+    error("unterminated template argument list");
+}
+void Parser::templateDecl() {
+    auto loc = need("template").loc;
+    auto parameters = templateArgs();
+    auto& def = ctx.templates.emplace_back();
+    def.scope = scopeName();
+    def.loc = loc;
+    for (auto& part : parameters) {
+        if (part.empty()) diagnostic(loc, "empty template parameter");
+        TemplateParam param;
+        param.type = part[0].is("class") || part[0].is("typename");
+        size_t end = 0;
+        while (end < part.size() && !part[end].is("="))
+            ++end;
+        if (end == 0) diagnostic(loc, "invalid template parameter");
+        if (end > 1 && part[end - 1].id()) param.name = part[end - 1].text;
+        param.pack = std::ranges::any_of(part, [](auto& t) { return t.is("..."); });
+        if (end < part.size()) param.fallback = Tokens(part.begin() + end + 1, part.end());
+        def.params.push_back(std::move(param));
+    }
+    size_t start = pos;
+    attributes();
+    def.record = is("struct") || is("class") || is("union");
+    def.alias = is("using");
+    if (def.record || def.alias) {
+        pop();
+        def.name = qualify(identifier().text);
+        while (!is(";")) {
+            if (is("{"))
+                group("{", "}");
+            else
+                pop();
+        }
+        need(";");
+    } else {
+        size_t match = pos;
+        while (!is(";") && !is("{") && !is("=")) {
+            if (is("(")) {
+                if (pos > start && tokens[pos - 1].id() && tokens[pos - 1].text != "decltype") {
+                    match = pos - 1;
+                    break;
+                }
+                group("(", ")");
+                continue;
+            }
+            pop();
+        }
+        if (!is("(")) {
+            if (pos == start) error("expected template name");
+            match = pos - 1;
+            def.variable = true;
+        }
+        if (!tokens.at(match).id()) error("expected template name");
+        def.name = qualify(tokens[match].text);
+        while (!is(";") && !is("{")) {
+            if (is("("))
+                group("(", ")");
+            else
+                pop();
+        }
+        if (is("{"))
+            group("{", "}");
+        else
+            need(";");
+    }
+    def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
+    ctx.generic[def.name].push_back(&def);
+}
+string Parser::bind(const Template& def, vector<Tokens> args, const Args& callArgs, Loc loc) {
+    if (args.size() > def.params.size()) return {};
+    Map<Ty> deduced;
+    if (!def.record && !def.alias && !def.variable && args.size() < def.params.size()) {
+        Parser pattern(ctx, def.body);
+        while (!pattern.done() && !(pattern.is(unqualified(def.name)) && pattern.is("(", 1)))
+            pattern.pop();
+        if (pattern.done()) return {};
+        pattern.pop();
+        auto forms = split(pattern.group("(", ")"));
+        for (size_t i = 0; i < std::min(callArgs.size(), forms.size()); ++i) {
+            auto& form = forms[i];
+            if (form.empty() || !callArgs[i]->type) continue;
+            for (size_t j = args.size(); j < def.params.size(); ++j) {
+                auto& param = def.params[j];
+                if (!param.type || param.name.empty()) continue;
+                auto it = std::ranges::find_if(form, [&](auto& tok) { return tok.is(param.name); });
+                if (it == form.end()) continue;
+                Ty t = callArgs[i]->type;
+                bool ref = false, cv = false;
+                int stars = 0;
+                for (auto& tok : form) {
+                    if (tok.is("&") || tok.is("&&")) ref = true;
+                    if (tok.is("*")) ++stars;
+                    if (tok.is("const")) cv = true;
+                }
+                if (!ref) t = ty.decay(t);
+                while (stars--) {
+                    if (!t->ptr()) return {};
+                    t = t->elem;
+                }
+                if (cv) t = t->plain;
+                if (deduced.contains(param.name) && deduced.at(param.name) != t) return {};
+                deduced[param.name] = t;
+            }
+        }
+    }
+    string key = def.name + "<";
+    for (size_t i = 0; i < def.params.size(); ++i) {
+        auto& param = def.params[i];
+        auto input = i < args.size() ? args[i] : param.fallback;
+        if (i) key += ",";
+        Parser value(ctx, std::move(input));
+        value.ns = ns;
+        value.scopes = scopes;
+        value.templateDepth = templateDepth;
+        if (param.type) {
+            Ty type = i >= args.size() && deduced.contains(param.name) ? deduced.at(param.name)
+                      : !value.done()                                  ? value.typeId()
+                                                                       : nullptr;
+            if (!type) return {};
+            scopes.back().names[param.name] = type;
+            key += type->name;
+        } else {
+            if (value.done()) return {};
+            auto expression = value.expression();
+            auto number = constant(ctx, expression);
+            auto v = ctx.variable(param.name, expression->type, loc, Storage::Enumerator);
+            v->constant = true;
+            v->folded = ctx.literal(loc, v->type, number);
+            scopes.back().vars[param.name] = v;
+            key += to_string(number);
+        }
+    }
+    return key + ">";
+}
+Ty Parser::templateType(string name, Loc loc) {
+    if (templateDepth > 96) diagnostic(loc, "template instantiation depth exceeded");
+    auto args = templateArgs();
+    for (auto& path : paths(name))
+        if (ctx.generic.contains(path)) {
+            auto patterns = ctx.generic.at(path);
+            for (auto def : patterns)
+                if (def->record || def->alias) {
+                    Parser p(ctx, def->body);
+                    p.templateDepth = templateDepth + 1;
+                    p.scopes = scopes;
+                    p.ns = ns;
+                    p.push();
+                    auto key = p.bind(*def, args, {}, loc);
+                    if (key.empty()) continue;
+                    if (ctx.typeInstances.contains(key)) return ctx.typeInstances.at(key);
+                    if (ctx.names.contains(key)) return ctx.names.at(key);
+                    p.ns = def->scope;
+                    auto label = unqualified(def->name) + key.substr(def->name.size());
+                    for (auto& token : p.tokens)
+                        if (token.is(unqualified(def->name))) {
+                            token.text = label;
+                            break;
+                        }
+                    p.specialization = key;
+                    p.translationUnit();
+                    if (!ctx.names.contains(key))
+                        diagnostic(loc, "failed to instantiate '" + key + "'");
+                    return ctx.typeInstances[key] = ctx.names.at(key);
+                }
+        }
+    diagnostic(loc, "no matching class template '" + name + "'", "E.template");
+}
+Overloads Parser::specialize(const string& name, const vector<Tokens>& explicitArgs,
+                             const Args& args, Loc loc) {
+    if (templateDepth > 96) diagnostic(loc, "template instantiation depth exceeded");
+    Overloads result;
+    auto patterns = ctx.generic.at(name);
+    for (auto def : patterns)
+        if (!def->record && !def->alias && !def->variable) {
+            Parser p(ctx, def->body);
+            p.templateDepth = templateDepth + 1;
+            p.scopes = scopes;
+            p.ns = ns;
+            p.push();
+            auto key = p.bind(*def, explicitArgs, args, loc);
+            if (key.empty()) continue;
+            key += "@" + to_string(def->loc.line) + "." + to_string(def->loc.column);
+            if (!ctx.instantiated.contains(key)) {
+                p.ns = def->scope;
+                p.specialization = key;
+                p.translationUnit();
+            }
+            if (ctx.instantiated.contains(key)) result.push_back(ctx.instantiated.at(key));
+        }
+    return result;
+}
+} // namespace cf::front

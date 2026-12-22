@@ -54,7 +54,10 @@ void Options::parse(int argc, char** argv) {
                 inputs.push_back(argv[i]);
             break;
         }
-        if (a == "--link")
+        if (a == "--run") {
+            action = Action::Vm;
+            if (!targetSet) target = Target::parse("vm");
+        } else if (a == "--link")
             action = Action::Link;
         else if (a == "--help" || a == "-h")
             action = Action::Help;
@@ -225,7 +228,7 @@ int run(const Options& opt) {
         opt.sendJson(front::scan(opt));
         return 0;
     }
-    fail("no source selected");
+    return compile(opt);
 }
 } // namespace cf
 int main(int argc, char** argv) {
