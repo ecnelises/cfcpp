@@ -216,7 +216,7 @@ void Lower::extend(Expr e, size_t start) {
 }
 void Lower::endLifetime(Lifetime life) {
     if (!life.type) {
-        endHandler(life.address);
+        endHandler(life.address, life.previousHandler);
         return;
     }
     int p = life.address, done = 0;

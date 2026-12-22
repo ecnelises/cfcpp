@@ -168,11 +168,23 @@ Expr Parser::prefix() {
         return literal(t.loc, !canThrow(value), K::Bool);
     }
     if (take("throw")) return throwExpression(t.loc);
-    if (take("__builtin_cfcpp_uncaught")) {
+    if (take("__builtin_cfcpp_exception")) {
         need("(");
+        auto action = identifier().text;
+        auto type = ty[K::Void];
+        Args args;
+        if (action == "count")
+            type = ty[K::Int];
+        else if (action == "current")
+            type = ty.ptr(ty[K::Void]);
+        else if (action == "retain" || action == "release" || action == "rethrow") {
+            need(",");
+            args.push_back(convert(expression(2), ty.ptr(ty[K::Void])));
+        } else if (action != "terminate")
+            diagnostic(t.loc, "invalid exception operation");
         need(")");
         ctx.exceptions = true;
-        return ctx.make(N::Uncaught, t.loc, ty[K::Int]);
+        return ctx.make(N::ExceptionOp, t.loc, type, std::move(args), action);
     }
     if (take("typeid")) return postfix(typeIdExpression(t.loc));
     if (take("dynamic_cast")) {

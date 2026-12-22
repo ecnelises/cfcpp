@@ -343,8 +343,8 @@ int Lower::value(Expr e) {
     case N::Throw:
         throwExpression(e);
         return 0;
-    case N::Uncaught:
-        return b.emit(ir::Load, ir::I32, {offset(exceptionState(), 16)});
+    case N::ExceptionOp:
+        return exceptionOperation(e);
     case N::IsConstant:
         return b.literal(eval, ir::Bool);
     case N::Name:

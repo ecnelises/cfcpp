@@ -21,6 +21,7 @@ struct Lower {
         Ty type;
         Expr origin = nullptr;
         bool conditional = false;
+        int previousHandler = 0;
     };
     vector<Lifetime> live, temps;
     void endLifetime(Lifetime lifetime);
@@ -33,14 +34,16 @@ struct Lower {
     };
     vector<Destination> exits, next, handlers;
     vector<std::pair<int, Ty>> constructing;
+    vector<int> partialExceptions;
     int exceptionState();
+    int exceptionOperation(Expr e);
     void tryBlock(Expr e);
     void throwExpression(Expr e);
     void throwObject(Ty type, Expr operand, Loc loc);
     void throwStandard(string name, Loc loc);
     void propagate(int frame);
     void checkException();
-    void endHandler(int frame);
+    void endHandler(int frame, int previous);
     void releaseException(int frame);
     std::unordered_map<Expr, int> cases;
     Map<int> labels;

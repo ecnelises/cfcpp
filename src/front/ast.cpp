@@ -45,7 +45,7 @@ string_view nodeName(N n) {
                                             "try",
                                             "handler",
                                             "throw",
-                                            "uncaught_exceptions",
+                                            "exception_operation",
                                             "trap"};
     static_assert(std::size(table) == int(N::Trap) + 1);
     return table[int(n)];

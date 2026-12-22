@@ -9,7 +9,7 @@ namespace {
 // Each independent record holds descriptor, destructor, handler link, reference
 // count and aligned payload. The payload is never copied during propagation.
 constexpr int active = 8, uncaught = 16;
-constexpr int disposer = 8, previous = 16, refs = 24, payload = 32;
+constexpr int disposer = 8, refs = 24, payload = 32;
 constexpr auto stateName = "__cf_eh_state";
 constexpr auto reserveName = ".Lcf.eh.reserve";
 constexpr auto releaseName = ".Lcf.eh.release";
@@ -30,6 +30,7 @@ int adjustCount(Lower& l, int p, int delta) {
 bool escapes(Expr e) {
     if (!e) return false;
     if (e->kind == N::Throw || e->kind == N::Indirect ||
+        (e->kind == N::ExceptionOp && e->text == "rethrow") ||
         (e->kind == N::Cast && e->text == "dynamic" && (e->lvalue || e->xvalue)) ||
         (e->kind == N::TypeId && !e->children.empty() && e->arg()->kind == N::Deref))
         return true;
@@ -159,9 +160,8 @@ int Lower::exceptionState() {
 void Lower::releaseException(int frame) {
     external(releaseName, ir::Void, {frame});
 }
-void Lower::endHandler(int frame) {
+void Lower::endHandler(int frame, int old) {
     int state = exceptionState();
-    int old = b.emit(ir::Load, ir::Ptr, {offset(frame, previous)});
     b.emit(ir::Store, ir::Void, {offset(state, active), old});
     releaseException(frame);
 }
@@ -170,6 +170,8 @@ void Lower::propagate(int frame) {
     // second exception. Keep this record in SSA until local unwinding ends.
     for (auto i = temps.rbegin(); i != temps.rend(); ++i)
         endLifetime(*i);
+    for (int partial : partialExceptions)
+        releaseException(partial);
     cleanup(handlers.empty() ? 0 : handlers.back().keep);
     if (handlers.empty()) {
         for (auto i = constructing.rbegin(); i != constructing.rend(); ++i)
@@ -206,7 +208,8 @@ void Lower::throwObject(Ty type, Expr operand, Loc loc) {
     b.emit(ir::Store, ir::Void, {frame, descriptor});
     int callback = type->object() ? b.emit(ir::Addr, ir::Ptr, {}, 0, 0, destructorName(type))
                                   : b.literal(0, ir::Ptr);
-    b.emit(ir::Store, ir::Void, {offset(frame, disposer), callback});
+    b.emit(ir::Store, ir::Void, {offset(frame, disposer), b.literal(0, ir::Ptr)});
+    partialExceptions.push_back(frame);
     b.emit(ir::Store, ir::Void, {offset(frame, refs), b.literal(1)});
     auto slot = offset(frame, payload);
     if (operand)
@@ -215,6 +218,8 @@ void Lower::throwObject(Ty type, Expr operand, Loc loc) {
         b.emit(ir::Fill, ir::Void, {slot, b.literal(0, ir::U8)}, type->size());
         if (type->object()) setDynamicType(slot, type->record);
     }
+    partialExceptions.pop_back();
+    b.emit(ir::Store, ir::Void, {offset(frame, disposer), callback});
     b.loc = loc;
     adjustCount(*this, offset(exceptionState(), uncaught), 1);
     propagate(frame);
@@ -225,6 +230,32 @@ void Lower::throwStandard(string name, Loc loc) {
         return;
     }
     throwObject(ctx.names.at(name), nullptr, loc);
+}
+int Lower::exceptionOperation(Expr e) {
+    if (e->text == "count") return b.emit(ir::Load, ir::I32, {offset(exceptionState(), uncaught)});
+    if (e->text == "terminate") {
+        terminate(*this);
+        return 0;
+    }
+    int frame = e->text == "current" ? b.emit(ir::Load, ir::Ptr, {offset(exceptionState(), active)})
+                                     : value(e->arg());
+    int valid = b.label(), done = b.label();
+    b.branch(cast(frame, ir::Ptr, ir::Bool), valid, done);
+    b.mark(valid);
+    if (e->text == "release")
+        releaseException(frame);
+    else
+        adjustCount(*this, offset(frame, refs), 1);
+    if (e->text == "rethrow") {
+        adjustCount(*this, offset(exceptionState(), uncaught), 1);
+        propagate(frame);
+        b.mark(done);
+        terminate(*this);
+        return 0;
+    }
+    b.jump(done);
+    b.mark(done);
+    return e->text == "current" ? frame : 0;
 }
 void Lower::throwExpression(Expr e) {
     if (!e->children.empty()) {
@@ -272,10 +303,9 @@ void Lower::tryBlock(Expr e) {
             catchAll = true;
         auto link = offset(state, active);
         int old = b.emit(ir::Load, ir::Ptr, {link});
-        b.emit(ir::Store, ir::Void, {offset(frame, previous), old});
         b.emit(ir::Store, ir::Void, {link, frame});
         adjustCount(*this, offset(state, uncaught), -1);
-        live.push_back({frame, nullptr});
+        live.push_back({frame, nullptr, nullptr, false, old});
         if (var) {
             if (var->type->ref())
                 locals[var] = matched;

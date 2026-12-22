@@ -150,7 +150,7 @@ enum class N {
     Try,
     Handler,
     Throw,
-    Uncaught,
+    ExceptionOp,
     Trap
 };
 string_view nodeName(N n);
