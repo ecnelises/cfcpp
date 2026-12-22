@@ -10,7 +10,11 @@ TOOLS := cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check
 BIN := $(BUILD)/bin
 
 .PHONY: all clean test check install regression conformance conformance-all conformance-strict
-all: $(BIN)/cfcpp $(TOOLS:%=$(BIN)/%)
+all: $(BIN)/cfcpp $(TOOLS:%=$(BIN)/%) $(BIN)/cfcpp-sysroot
+
+$(BIN)/cfcpp-sysroot: scripts/sysroot.py
+	@mkdir -p $(@D)
+	install -m 755 $< $@
 
 $(BIN)/cfcpp: $(OBJECTS)
 	@mkdir -p $(@D)
@@ -45,7 +49,7 @@ conformance-strict: all
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/cfcpp
-	install -m 755 $(BIN)/cfcpp $(DESTDIR)$(PREFIX)/bin/
+	install -m 755 $(BIN)/cfcpp $(BIN)/cfcpp-sysroot $(DESTDIR)$(PREFIX)/bin/
 	for name in $(TOOLS); do ln -sf cfcpp $(DESTDIR)$(PREFIX)/bin/$$name; done
 	cp -R lib/c++ lib/runtime lib/drafts.json $(DESTDIR)$(PREFIX)/lib/cfcpp/
 

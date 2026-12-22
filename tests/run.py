@@ -22,6 +22,28 @@ def tool(name, *args, input=None, ok=True, cwd=None):
 
 
 class IR(unittest.TestCase):
+    def test_sysroot(self):
+        pins = json.loads(tool("sysroot", "--list"))
+        self.assertEqual({p["target"] for p in pins},
+                         {"x86_64-linux", "aarch64-linux", "riscv64-linux"})
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            out = work / "root"
+            target = pins[0]
+            flags = ["--offline", "--cache", work, "--target", target["target"], "-o", out]
+            diagnostic = json.loads(tool("sysroot", *flags, ok=False))
+            self.assertIn("missing", diagnostic["error"])
+            archive = work / Path(target["archives"][0]["url"]).name
+            archive.write_bytes(b"invalid")
+            diagnostic = json.loads(tool("sysroot", *flags, ok=False))
+            self.assertIn("integrity", diagnostic["error"])
+            self.assertFalse(out.exists())
+            out.mkdir()
+            (out / "keep").write_text("user content")
+            diagnostic = json.loads(tool("sysroot", *flags, ok=False))
+            self.assertIn("exists", diagnostic["error"])
+            self.assertEqual((out / "keep").read_text(), "user content")
+
     def test_pipe(self):
         for level in ("-O0", "-O1", "-O2"):
             module = tool("opt", level, LOOP)
