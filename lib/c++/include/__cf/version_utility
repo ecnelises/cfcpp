@@ -7,6 +7,7 @@
 #define __cpp_lib_integer_sequence 201304L
 #endif
 #if __cplusplus >= 202302L
+#define __cpp_lib_forward_like 202207L
 #define __cpp_lib_to_underlying 202102L
 #define __cpp_lib_unreachable 202202L
 #endif

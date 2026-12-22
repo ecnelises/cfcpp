@@ -1,0 +1,90 @@
+#pragma once
+#include <concepts>
+#include <utility>
+namespace std {
+#define __CF_BINARY_OPERATOR(NAME, OP, RESULT)                                 \
+  template <class T = void> struct NAME {                                      \
+    constexpr RESULT operator()(const T &x, const T &y) const {                \
+      return x OP y;                                                           \
+    }                                                                          \
+  };                                                                           \
+  template <> struct NAME<void> {                                              \
+    using is_transparent = void;                                               \
+    template <class T, class U>                                                \
+    constexpr auto operator()(T &&t, U &&u) const                              \
+        noexcept(noexcept(static_cast<T &&>(t) OP static_cast<U &&>(u)))       \
+            -> decltype(static_cast<T &&>(t) OP static_cast<U &&>(u)) {        \
+      return static_cast<T &&>(t) OP static_cast<U &&>(u);                     \
+    }                                                                          \
+  };
+__CF_BINARY_OPERATOR(less, <, bool)
+__CF_BINARY_OPERATOR(greater, >, bool)
+__CF_BINARY_OPERATOR(less_equal, <=, bool)
+__CF_BINARY_OPERATOR(greater_equal, >=, bool)
+__CF_BINARY_OPERATOR(equal_to, ==, bool)
+__CF_BINARY_OPERATOR(not_equal_to, !=, bool)
+__CF_BINARY_OPERATOR(logical_and, &&, bool)
+__CF_BINARY_OPERATOR(logical_or, ||, bool)
+__CF_BINARY_OPERATOR(plus, +, T)
+__CF_BINARY_OPERATOR(minus, -, T)
+__CF_BINARY_OPERATOR(multiplies, *, T)
+__CF_BINARY_OPERATOR(divides, /, T)
+__CF_BINARY_OPERATOR(modulus, %, T)
+__CF_BINARY_OPERATOR(bit_and, &, T)
+__CF_BINARY_OPERATOR(bit_or, |, T)
+__CF_BINARY_OPERATOR(bit_xor, ^, T)
+#undef __CF_BINARY_OPERATOR
+
+#define __CF_UNARY_OPERATOR(NAME, OP, RESULT)                                  \
+  template <class T = void> struct NAME {                                      \
+    constexpr RESULT operator()(const T &x) const { return OP x; }             \
+  };                                                                           \
+  template <> struct NAME<void> {                                              \
+    using is_transparent = void;                                               \
+    template <class T>                                                         \
+    constexpr auto operator()(T &&t) const                                     \
+        noexcept(noexcept(OP static_cast<T &&>(t)))                            \
+            -> decltype(OP static_cast<T &&>(t)) {                             \
+      return OP static_cast<T &&>(t);                                          \
+    }                                                                          \
+  };
+__CF_UNARY_OPERATOR(negate, -, T)
+__CF_UNARY_OPERATOR(logical_not, !, bool)
+__CF_UNARY_OPERATOR(bit_not, ~, T)
+#undef __CF_UNARY_OPERATOR
+
+struct identity {
+  using is_transparent = void;
+  template <class T> constexpr T &&operator()(T &&t) const noexcept {
+    return static_cast<T &&>(t);
+  }
+};
+
+// [range.cmp] Express the derived comparisons in terms of == and <,
+// including when an argument provides its own comparison operators.
+namespace ranges {
+#define __CF_RANGE_PREDICATE(NAME, CONSTRAINT, EXPRESSION)                     \
+  struct NAME {                                                                \
+    using is_transparent = void;                                               \
+    template <class T, class U>                                                \
+      requires CONSTRAINT<T, U>                                                \
+    constexpr bool operator()(T &&t, U &&u) const                              \
+        noexcept(noexcept(EXPRESSION)) {                                       \
+      return EXPRESSION;                                                       \
+    }                                                                          \
+  };
+__CF_RANGE_PREDICATE(equal_to, equality_comparable_with,
+                     static_cast<T &&>(t) == static_cast<U &&>(u))
+__CF_RANGE_PREDICATE(not_equal_to, equality_comparable_with,
+                     !equal_to{}(static_cast<T &&>(t), static_cast<U &&>(u)))
+__CF_RANGE_PREDICATE(less, totally_ordered_with,
+                     static_cast<T &&>(t) < static_cast<U &&>(u))
+__CF_RANGE_PREDICATE(greater, totally_ordered_with,
+                     less{}(static_cast<U &&>(u), static_cast<T &&>(t)))
+__CF_RANGE_PREDICATE(less_equal, totally_ordered_with,
+                     !less{}(static_cast<U &&>(u), static_cast<T &&>(t)))
+__CF_RANGE_PREDICATE(greater_equal, totally_ordered_with,
+                     !less{}(static_cast<T &&>(t), static_cast<U &&>(u)))
+#undef __CF_RANGE_PREDICATE
+} // namespace ranges
+} // namespace std

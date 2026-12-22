@@ -1,4 +1,5 @@
 #pragma once
+#define __cpp_lib_transparent_operators 201510L
 #define __cpp_lib_invoke 201411L
 #if __cplusplus >= 202302L
 #define __cpp_lib_common_reference_wrapper 202302L

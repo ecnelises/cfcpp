@@ -33,6 +33,24 @@ template <class T> constexpr T &&forward(remove_reference_t<T> &&x) noexcept {
   static_assert(!is_lvalue_reference_v<T>);
   return static_cast<T &&>(x);
 }
+namespace __cf {
+// [forward] The pattern supplies const and the reference category. Keep
+// any cv-qualification already present on the forwarded object.
+template <class T, class U> constexpr auto &&forward_like(U &&value) noexcept {
+  using U0 = remove_reference_t<U>;
+  using V =
+      conditional_t<is_const_v<remove_reference_t<T>>, add_const_t<U0>, U0>;
+  if constexpr (is_lvalue_reference_v<T &&>)
+    return static_cast<V &>(value);
+  else
+    return static_cast<V &&>(value);
+}
+} // namespace __cf
+#if __cplusplus >= 202302L
+template <class T, class U> constexpr auto &&forward_like(U &&value) noexcept {
+  return __cf::forward_like<T>(static_cast<U &&>(value));
+}
+#endif
 template <class T> constexpr const T &as_const(T &x) noexcept { return x; }
 template <class T> void as_const(const T &&) = delete;
 template <class T, class U = T> constexpr T exchange(T &a, U &&b) {
