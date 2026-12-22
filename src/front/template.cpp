@@ -270,9 +270,18 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
         auto input = i < args.size() ? args[i] : param.fallback;
         if (i) key += ",";
         Parser value(ctx, std::move(input));
-        value.ns = ns;
-        value.scopes = scopes;
-        if (i < args.size()) value.scopes.pop_back();
+        if (i < args.size()) {
+            value.ns = ns;
+            value.scopes = scopes;
+            value.scopes.pop_back();
+        } else {
+            // Defaults are written in the template's lexical context and
+            // may refer to parameters already bound on the left.
+            value.ns = def.scope;
+            value.owner = def.owner;
+            value.scopes = def.environment;
+            value.scopes.push_back(scopes.back());
+        }
         value.templateDepth = templateDepth;
         if (param.type) {
             Ty type = i >= args.size() && deduced.contains(param.name) ? deduced.at(param.name)
@@ -304,7 +313,7 @@ Expr Parser::templateVariable(Template& def, Loc loc) {
     auto args = templateArgs();
     Parser p(ctx, def.body);
     p.scopes = scopes;
-    p.ns = ns;
+    p.ns = scopeName();
     p.templateDepth = templateDepth + 1;
     p.push();
     auto key = p.bind(def, args, {}, loc);
@@ -343,7 +352,7 @@ Ty Parser::templateType(string name, Loc loc) {
                     Parser p(ctx, def->body);
                     p.templateDepth = templateDepth + 1;
                     p.scopes = scopes;
-                    p.ns = ns;
+                    p.ns = scopeName();
                     p.push();
                     auto key = p.bind(*def, args, {}, loc);
                     if (key.empty()) continue;
@@ -362,7 +371,7 @@ Overloads Parser::specialize(const string& name, const vector<Tokens>& explicitA
             Parser p(ctx, def->body);
             p.templateDepth = templateDepth + 1;
             p.scopes = scopes;
-            p.ns = ns;
+            p.ns = scopeName();
             p.push();
             auto key = p.bind(*def, explicitArgs, args, loc);
             if (key.empty()) continue;

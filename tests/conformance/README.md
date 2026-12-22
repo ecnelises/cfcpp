@@ -47,7 +47,7 @@ The intensity of VM checks is part of this project's execution policy. Undefined
 
 ## Reproducible floating-point differential tests
 
-`python3 tests/float_diff.py --reference g++ --count 8192 --seed 314159\` On the build machine, generate reference outputs and cfcpp O0 and O2 outputs from the same C++23 program. The inputs include a finite set of IEEE 754 binary32 and binary64 bit patterns, covering positive and negative zero, the smallest and largest finite numbers, subnormal numbers, and boundaries of adjacent binary exponents, along with random samples using a fixed seed. Each input checks ten format fields. The script verifies the total number of lines and fields, and prints the mismatched bit patterns, formats, and results from both sides. This differential result is counted separately from clause test cases to avoid treating repeated random sampling as clause coverage.
+`python3 tests/float_diff.py --reference g++ --count 8192 --seed 314159` On the build machine, generate reference outputs and cfcpp O0 and O2 outputs from the same C++23 program. The inputs include finite IEEE 754 binary32 and binary64 bit patterns, covering positive and negative zero, minimum and maximum finite numbers, subnormal numbers, and boundaries of adjacent binary exponents, along with random samples using a fixed seed. Each input checks ten format fields. The script verifies the total number of lines and fields, and prints the mismatched bit patterns, formats, and results from both sides. This differential result is counted separately from clause test cases to avoid treating repeated random sampling as clause coverage.
 
 ## Add or fix test cases
 

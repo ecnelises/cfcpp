@@ -12,6 +12,10 @@ bool compatiblePtr(Ty a, Ty b) {
     return a->ptr() && b->ptr() && (a->elem->plain == b->elem->plain || b->elem->k == K::Void) &&
            (!a->elem->isConst || b->elem->isConst) && (!a->elem->isVolatile || b->elem->isVolatile);
 }
+bool invalidEnumConversion(Ty a, Ty b) {
+    if (b->k == K::Enum) std::swap(a, b);
+    return a->k == K::Enum && (b->real() || (b->k == K::Enum && a->plain != b->plain));
+}
 bool arithmetic(string_view s) {
     return s == "+" || s == "-" || s == "*" || s == "/";
 }
@@ -250,6 +254,9 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
         ((x->real() || y->real()) && !arithmetic(op) && !comparison(op)))
         diagnostic(loc, "invalid operands '" + x->name + "' and '" + y->name + "' to '" + op + "'",
                    "E.type.binary");
+    if (op != "<<" && op != ">>" && ctx.opt.dialect.year >= 26 && invalidEnumConversion(x, y))
+        diagnostic(loc, "invalid enumeration operands to usual arithmetic conversions in C++26",
+                   "E.type.enum.arithmetic");
     auto t = op == "<<" || op == ">>" ? ty.promote(x) : ty.common(x, y);
     return ctx.make(N::Binary, loc, comparison(op) ? ty[K::Bool] : t,
                     {convert(a, t), convert(b, t)}, op);
@@ -275,15 +282,29 @@ Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
         return result;
     }
     Ty t = yes->type;
-    bool lvalue = yes->lvalue && no->lvalue && t == no->type;
-    if (!lvalue) {
+    bool lvalue = yes->lvalue && no->lvalue && t->plain == no->type->plain;
+    bool xvalue = yes->xvalue && no->xvalue && t->plain == no->type->plain;
+    if (lvalue || xvalue) {
+        t = ty.qualify(t, no->type->isConst, no->type->isVolatile);
+    } else {
         yes = decay(yes);
         no = decay(no);
         t = yes->type;
         auto u = no->type;
-        if (t->number() && u->number())
+        if (t->plain == u->plain)
+            t = t->object() ? t : t->plain;
+        else if (t->number() && u->number()) {
+            if (ctx.opt.dialect.year >= 26 && invalidEnumConversion(t, u))
+                diagnostic(loc, "invalid enumeration operands to conditional in C++26",
+                           "E.type.enum.arithmetic");
             t = ty.common(t, u);
-        else if (u->ptr() && nullConstant(yes))
+        } else if (t->ptr() && u->ptr() &&
+                   (t->elem->plain == u->elem->plain || t->elem->k == K::Void ||
+                    u->elem->k == K::Void)) {
+            auto element = t->elem->k == K::Void ? t->elem : u->elem;
+            t = ty.ptr(ty.qualify(element, t->elem->isConst || u->elem->isConst,
+                                  t->elem->isVolatile || u->elem->isVolatile));
+        } else if (u->ptr() && nullConstant(yes))
             t = u;
         else if (t->plain != u->plain && !(t->ptr() && nullConstant(no)))
             diagnostic(loc, "incompatible conditional operands");
@@ -294,6 +315,7 @@ Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
     }
     auto e = ctx.make(N::Conditional, loc, t, {boolean(cond), yes, no});
     e->lvalue = lvalue;
+    e->xvalue = xvalue;
     return e;
 }
 } // namespace cf::front
