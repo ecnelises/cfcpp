@@ -2,9 +2,9 @@
 #include <__cf/version_expected>
 #if __cplusplus >= 202302L
 #include <__cf/allocator>
+#include <__cf/exception_base>
 #include <__cf/invoke>
 #include <__cf/value_traits>
-#include <exception>
 #include <initializer_list>
 
 namespace std {

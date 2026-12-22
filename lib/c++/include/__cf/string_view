@@ -1,7 +1,7 @@
 #pragma once
 #include <__cf/char_traits>
+#include <__cf/exception_base>
 #include <cstddef>
-#include <exception>
 #include <utility>
 namespace std {
 namespace __cf {

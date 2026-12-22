@@ -1,29 +1,11 @@
 #pragma once
+#include <__cf/exception_base>
 #include <__cf/version_exception>
-#include <cstddef>
+#include <type_traits>
 #if __cplusplus >= 202603L
-#define __CF_EXCEPTION_CXX26 constexpr
-#else
-#define __CF_EXCEPTION_CXX26
+#include <optional>
 #endif
 namespace std {
-class exception {
-public:
-  __CF_EXCEPTION_CXX26 exception() noexcept = default;
-  __CF_EXCEPTION_CXX26 exception(const exception &) noexcept = default;
-  __CF_EXCEPTION_CXX26 exception &
-  operator=(const exception &) noexcept = default;
-  __CF_EXCEPTION_CXX26 virtual ~exception() noexcept = default;
-  __CF_EXCEPTION_CXX26 virtual const char *what() const noexcept {
-    return "std::exception";
-  }
-};
-class bad_exception : public exception {
-public:
-  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
-    return "std::bad_exception";
-  }
-};
 using terminate_handler = void (*)();
 inline terminate_handler get_terminate() noexcept {
   return __builtin_cfcpp_exception(get_terminate);
@@ -90,6 +72,29 @@ __CF_EXCEPTION_CXX26 exception_ptr make_exception_ptr(E object) noexcept {
     return exception_ptr(__builtin_cfcpp_exception(current), 0);
   }
 }
+#if __cplusplus >= 202603L
+template <class E>
+constexpr optional<const E &>
+exception_ptr_cast(const exception_ptr &p) noexcept {
+  static_assert(
+      is_same_v<E, remove_cv_t<E>> && is_object_v<E> && !is_array_v<E> &&
+          !is_pointer_v<E> && !is_member_pointer_v<E> && sizeof(E) != 0,
+      "exception_ptr_cast requires an unqualified non-pointer object type");
+  if (p) {
+    // This implementation rethrows the original exception object. The
+    // caller's exception_ptr retains it after the handler goes out of scope.
+    try {
+      std::rethrow_exception(p);
+    } catch (const E &e) {
+      return optional<const E &>(in_place, e);
+    } catch (...) {
+    }
+  }
+  return nullopt;
+}
+template <class E> void exception_ptr_cast(const exception_ptr &&) = delete;
+#endif
+
 class nested_exception {
   exception_ptr __saved;
 
@@ -109,11 +114,29 @@ public:
   }
   exception_ptr nested_ptr() const noexcept { return __saved; }
 };
-template <class T> void rethrow_if_nested(const T &t) {
-  if constexpr (__builtin_cfcpp_trait(is_polymorphic, T)) {
-    auto p = dynamic_cast<const nested_exception *>(&t);
-    if (p)
-      p->rethrow_nested();
+namespace __cf {
+template <class U> struct WithNested : public U, public nested_exception {
+  template <class T>
+  explicit WithNested(T &&value)
+      : U(static_cast<T &&>(value)), nested_exception() {}
+};
+} // namespace __cf
+
+template <class T> [[noreturn]] void throw_with_nested(T &&value) {
+  using U = decay_t<T>;
+  if constexpr (is_class_v<U> && !is_final_v<U> &&
+                !is_base_of_v<nested_exception, U>)
+    throw __cf::WithNested<U>(static_cast<T &&>(value));
+  else
+    throw static_cast<T &&>(value);
+}
+template <class E> void rethrow_if_nested(const E &e) {
+  if constexpr (is_polymorphic_v<E> &&
+                (!is_base_of_v<nested_exception, E> ||
+                 is_convertible_v<const E *, const nested_exception *>)) {
+    auto ptr = dynamic_cast<const nested_exception *>(__builtin_addressof(e));
+    if (ptr)
+      ptr->rethrow_nested();
   }
 }
 } // namespace std
