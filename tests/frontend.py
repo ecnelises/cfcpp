@@ -206,6 +206,37 @@ int main(int argc, char* argv[]) {
                 tool("", *objects, "-o", exe)
                 self.assertEqual(subprocess.run([exe], timeout=3).returncode, 42)
 
+        def test_cross_unit_termination(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                install = root / "install.cpp"
+                fail = root / "fail.cpp"
+                install.write_text("""#include <exception>
+#include <cstdlib>
+void stop() {
+    if (!std::current_exception()) std::_Exit(1);
+    try { throw; } catch(int n) { std::_Exit(n); }
+    std::_Exit(2);
+}
+void install() { std::set_terminate(stop); }
+""")
+                fail.write_text("""void install();
+void fail() { throw 42; }
+void violation() noexcept { fail(); }
+int main() { install(); violation(); return 1; }
+""")
+                result = json.loads(tool("", "--run", "--json", install, fail))
+                self.assertEqual(result["result"], 42)
+                objects = []
+                for source in (install, fail):
+                    obj = source.with_suffix(".o")
+                    tool("", "-O2", "-c", source, "-o", obj)
+                    objects.append(obj)
+                for order in (objects, objects[::-1]):
+                    exe = root / "app"
+                    tool("", *order, "-o", exe)
+                    self.assertEqual(subprocess.run([exe], timeout=5).returncode, 42)
+
         def test_cross_unit_exceptions(self):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)

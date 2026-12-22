@@ -256,7 +256,13 @@ Expr Parser::prefix() {
     auto action = identifier().text;
     auto type = ty[K::Void];
     Args args;
-    if (action == "count")
+    if (action == "get_terminate" || action == "set_terminate") {
+      type = ty.ptr(ty.function(ty[K::Void], {}));
+      if (action == "set_terminate") {
+        need(",");
+        args.push_back(convert(expression(2), type));
+      }
+    } else if (action == "count")
       type = ty[K::Int];
     else if (action == "current")
       type = ty.ptr(ty[K::Void]);

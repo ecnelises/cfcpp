@@ -8,7 +8,7 @@ namespace {
 // transit, the innermost handled exception and the uncaught exception count.
 // Each independent record holds descriptor, destructor, handler link, reference
 // count and aligned payload. The payload is never copied during propagation.
-constexpr int active = 8, uncaught = 16;
+constexpr int active = 8, uncaught = 16, terminate_slot = 24;
 constexpr int disposer = 8, refs = 24, payload = 32;
 constexpr auto state_name = "__cf_eh_state";
 constexpr auto reserve_name = ".Lcf.eh.reserve";
@@ -17,9 +17,22 @@ string destructor_name(Ty type) {
   return ".Lcf.eh.destroy." + hex_bytes(type->plain->name);
 }
 void terminate(Lower &l) {
+  // A null slot selects the default handler. Use the same atomic state for
+  // direct calls to terminate and for abandoned exception propagation.
+  auto &b = l.b;
+  int slot = l.offset(l.exception_state(), terminate_slot);
+  int handler = b.emit(ir::AtomicLoad, ir::Ptr, {slot});
+  int custom = b.label(), fallback = b.label();
+  b.branch(l.cast(handler, ir::Ptr, ir::Bool), custom, fallback);
+  b.mark(custom);
+  b.emit(ir::Indirect, ir::Void, {handler});
+  b.jump(fallback);
+  b.mark(fallback);
   if (l.checked)
     l.external("__cf_terminate", ir::Void, {});
-  l.b.emit(ir::Trap);
+  else if (!l.ctx.opt.freestanding && !l.ctx.opt.nostdlib)
+    l.external("abort", ir::Void, {});
+  b.emit(ir::Trap);
 }
 int adjust_count(Lower &l, int p, int delta) {
   auto &b = l.b;
@@ -218,6 +231,11 @@ void Lower::propagate(int frame) {
   }
   if (handlers.empty() &&
       (!source || source->no_throw || source->name == "main")) {
+    // [except.terminate] An implicit handler is active when terminate is
+    // entered because propagation cannot continue.
+    int state = exception_state();
+    b.emit(ir::Store, ir::Void, {offset(state, active), frame});
+    adjust_count(*this, offset(state, uncaught), -1);
     terminate(*this);
     return;
   }
@@ -274,6 +292,14 @@ void Lower::throw_standard(string name, Loc loc) {
   throw_object(ctx.names.at(name), nullptr, loc);
 }
 int Lower::exception_operation(Expr e) {
+  if (e->text == "get_terminate")
+    return b.emit(ir::AtomicLoad, ir::Ptr,
+                  {offset(exception_state(), terminate_slot)});
+  if (e->text == "set_terminate") {
+    int handler = value(e->arg());
+    return b.emit(ir::AtomicExchange, ir::Ptr,
+                  {offset(exception_state(), terminate_slot), handler});
+  }
   if (e->text == "count")
     return b.emit(ir::Load, ir::I32, {offset(exception_state(), uncaught)});
   if (e->text == "terminate") {

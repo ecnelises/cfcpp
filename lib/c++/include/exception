@@ -24,6 +24,13 @@ public:
     return "std::bad_exception";
   }
 };
+using terminate_handler = void (*)();
+inline terminate_handler get_terminate() noexcept {
+  return __builtin_cfcpp_exception(get_terminate);
+}
+inline terminate_handler set_terminate(terminate_handler f) noexcept {
+  return __builtin_cfcpp_exception(set_terminate, f);
+}
 inline int uncaught_exceptions() noexcept {
   return __builtin_cfcpp_exception(count);
 }

@@ -5,6 +5,9 @@
 
 namespace cf::ir {
 namespace {
+struct ImmediateExit {
+  uint32_t status;
+};
 string pack(uint64_t v, int n) {
   string bytes;
   for (int i = 0; i < n; ++i)
@@ -202,7 +205,7 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
       r.pointers[fix.offset] = p.origin;
     }
 }
-uint64_t VM::run(const string &name, const vector<uint64_t> &args) {
+uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
   vector<Value> params;
   for (auto v : args)
     params.emplace_back(v);
@@ -238,6 +241,9 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) {
       if (r.storage >= Heap)
         error("allocation was not released in constant evaluation");
   return result.bits;
+} catch (const ImmediateExit &stop) {
+  // _Exit leaves automatic and static objects untouched.
+  return stop.status;
 }
 // The synthesized initializer constructs the result in a caller-owned
 // region. Pointers must survive this evaluation. Export symbol + offset
@@ -351,6 +357,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
     return 0;
   }
   if (!strict) {
+    if (name == "_Exit" && args.size() == 1)
+      throw ImmediateExit{uint32_t(args.front().bits)};
     if (name == "abort")
       error("abort called", "E.vm.abort");
     if (name == "fflush" && args.size() == 1)
