@@ -231,6 +231,7 @@ struct Function {
   string name, symbol;
   Loc loc;
   Ty result = nullptr, return_pattern = nullptr;
+  Tokens return_constraint;
   Vars params;
   Expr body = nullptr;
   Record *owner = nullptr;
@@ -365,7 +366,7 @@ struct Template {
   string name, scope;
   Loc loc;
   vector<TemplateParam> params;
-  Tokens body, constraint;
+  Tokens body, constraint, trailing;
   vector<Tokens> pattern;
   Ty template_name = nullptr;
   Ty placeholder(TypeSystem &types);

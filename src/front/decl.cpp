@@ -276,7 +276,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
           def.environment = scopes;
         def.loc = d.loc;
         while (!is(";") && !is("{")) {
-          if (is("("))
+          if (is("requires"))
+            def.trailing = requires_clause();
+          else if (is("("))
             group("(", ")");
           else
             pop();
@@ -383,6 +385,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       init = init->arg();
     }
     type = deduce(type, init, d.loc);
+    constrain_deduction(spec.type_constraint, d.type, type, d.loc);
     if (spec.constant && !type->ref())
       type = ty.qualify(type, true);
     if (type->array() && !type->count && init) {
@@ -485,6 +488,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.params = d.params;
   current.loc = d.loc;
   current.result = d.type;
+  current.return_constraint = spec.type_constraint;
   current.variadic = d.variadic;
   current.constant = spec.constant || spec.immediate;
   current.constrained = constrained;
@@ -560,10 +564,13 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (take("->")) {
     if (current.result != ty[K::Auto])
       diagnostic(d.loc, "trailing return type requires auto");
-    current.result = type_id();
+    Spec trailing;
+    current.result = declarator(specifiers(trailing), false, true).type;
+    current.return_constraint = std::move(trailing.type_constraint);
   }
   if (is("requires")) {
-    if (!declaring_class || !declaring_class->name.contains("<"))
+    if (!current.function_template &&
+        (!declaring_class || !declaring_class->name.contains("<")))
       diagnostic(peek().loc, "constraints require a templated declaration",
                  "E.constraint.context");
     Parser p(ctx, requires_clause());
@@ -864,6 +871,8 @@ void Parser::function_body(Function *f) {
       diagnostic(f->loc, "cannot deduce return type from an empty return",
                  "E.deduction.return");
     f->result = ty[K::Void];
+    constrain_deduction(f->return_constraint, f->return_pattern, f->result,
+                        f->loc);
   }
   leave();
   fn = old_fn;

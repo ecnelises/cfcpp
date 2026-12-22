@@ -110,24 +110,22 @@ void Parser::template_parameters(Template &def) {
       diagnostic(loc, "invalid template parameter");
     if (end > 1 && part[end - 1].id())
       param.name = part[end - 1].text;
-    if (!param.type && end >= 2 && !param.name.empty()) {
-      string name;
-      for (size_t k = 0; k + 1 < end; ++k)
-        name += part[k].text;
-      for (auto &path : paths(name))
-        if (ctx.generic.contains(path) &&
-            ctx.generic.at(path).front()->is_concept) {
-          param.type = true;
-          Tokens predicate(part.begin(), part.begin() + end - 1);
-          predicate.push_back({Kind::Punct, "<", loc});
-          predicate.push_back(part[end - 1]);
-          predicate.push_back({Kind::Punct, ">", loc});
-          add_constraint(def, std::move(predicate));
-          break;
-        }
-    }
     param.pack = std::any_of(part.begin(), part.begin() + end,
                              [](auto &t) { return t.is("..."); });
+    if (!param.type && end >= 2 && !param.name.empty()) {
+      size_t stop = end - 1;
+      if (part[stop - 1].is("..."))
+        --stop;
+      string name;
+      for (size_t k = 0; k < stop && !part[k].is("<"); ++k)
+        name += part[k].text;
+      if (concept_name(name)) {
+        param.type = true;
+        add_constraint(
+            def, applied_constraint(Tokens(part.begin(), part.begin() + stop),
+                                    part[end - 1], param.pack));
+      }
+    }
     if (!param.type && !param.name.empty()) {
       param.declared = Tokens(part.begin(), part.begin() + end - 1);
       std::erase_if(param.declared, [](auto &t) { return t.is("..."); });
@@ -159,6 +157,38 @@ void Parser::invent_parameters(Template &def) {
         bool pack = (i + 1 < tokens.size() && tokens[i + 1].is("...")) ||
                     (i + 2 < tokens.size() && tokens[i + 2].is("..."));
         def.params.push_back({t.text, true, pack});
+        // The type-constraint belongs to the invented parameter,
+        // not to the spelling of its instantiated function parameter.
+        size_t last = i;
+        if (tokens[last - 1].is(">") || tokens[last - 1].is(">>")) {
+          int angles = 0;
+          do {
+            auto &token = tokens[--last];
+            if (token.is("<"))
+              --angles;
+            if (token.is(">") || token.is(">>"))
+              angles += token.is(">>") ? 2 : 1;
+          } while (last && angles);
+        }
+        if (last && tokens[last - 1].id()) {
+          size_t start = last - 1;
+          while (start >= 2 && tokens[start - 1].is("::") &&
+                 tokens[start - 2].id())
+            start -= 2;
+          if (start && tokens[start - 1].is("::"))
+            --start;
+          string prefix;
+          for (size_t j = start; j < last; ++j)
+            prefix += tokens[j].text;
+          if (concept_name(prefix)) {
+            add_constraint(def,
+                           applied_constraint(Tokens(tokens.begin() + start,
+                                                     tokens.begin() + i),
+                                              t, pack));
+            tokens.erase(tokens.begin() + start, tokens.begin() + i);
+            i = start;
+          }
+        }
       }
       break;
     }
@@ -277,9 +307,9 @@ void Parser::template_decl() {
         break;
       }
       if (is("requires") && !def.variable) {
-        omit = pos - start;
-        add_constraint(def, requires_clause());
-        omitted = pos - start - omit;
+        // Keep trailing constraints in the declaration. Their scope
+        // includes the function parameters and the implicit object.
+        def.trailing = requires_clause();
       } else if (is("("))
         group("(", ")");
       else if (is("{"))

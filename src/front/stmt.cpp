@@ -111,6 +111,7 @@ Expr Parser::statement() {
         diagnostic(loc, "cannot deduce return type from void",
                    "E.deduction.return");
       auto next = empty ? ty[K::Void] : deduce(pattern, e, loc);
+      constrain_deduction(fn->return_constraint, pattern, next, loc);
       if (!fn->result->placeholder() && fn->result != next)
         diagnostic(loc, "inconsistent deduced return types",
                    "E.deduction.return");
@@ -354,6 +355,7 @@ Expr Parser::for_loop(Loc loc) {
         binding = decompose(names, d.type, spec, element, false);
       else {
         Ty deduced = deduce(d.type, element, loc);
+        constrain_deduction(spec.type_constraint, d.type, deduced, d.loc);
         binding = declare_temp(d.name, deduced, initialize(deduced, element));
         declare(binding->var);
       }

@@ -110,8 +110,11 @@ Expr Parser::lambda() {
   def.loc = start.loc;
   def.owner = &closure;
   def.scope = ns;
-  if (is("<"))
+  if (is("<")) {
     template_parameters(def);
+    if (is("requires"))
+      add_constraint(def, requires_clause());
+  }
   auto loc = start.loc;
   attributes();
   Tokens parameters;
@@ -136,7 +139,9 @@ Expr Parser::lambda() {
                "E.lambda.capture");
   size_t begin = pos;
   while (!is("{")) {
-    if (is("("))
+    if (is("requires"))
+      def.trailing = requires_clause();
+    else if (is("("))
       group("(", ")");
     else
       pop();

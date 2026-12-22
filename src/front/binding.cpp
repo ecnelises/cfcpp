@@ -28,6 +28,9 @@ Tokens Parser::binding_names() {
 Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
                        Expr init, bool global) {
   auto loc = names.front().loc;
+  if (!spec.type_constraint.empty())
+    diagnostic(loc, "structured binding cannot have a type-constraint",
+               "E.binding.constraint");
   if (spec.constant)
     since(26, loc, "constexpr structured binding");
   if (!init->type || !(pattern->k == K::Auto ||

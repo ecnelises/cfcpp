@@ -432,6 +432,19 @@ bool Parser::type_start() const {
   }
   if (lookup_type(name))
     return true;
+  if (concept_name(name)) {
+    if (is("<", i)) {
+      int nesting = 0;
+      do {
+        if (is("<", i))
+          ++nesting;
+        if (is(">", i) || is(">>", i))
+          nesting -= is(">>", i) ? 2 : 1;
+        ++i;
+      } while (nesting > 0 && pos + i < tokens.size());
+    }
+    return is("auto", i) || is("decltype", i);
+  }
   // A variable or a constant template parameter can hide a class
   // template from an enclosing scope.
   if (lookup(name))

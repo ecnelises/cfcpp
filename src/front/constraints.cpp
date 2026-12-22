@@ -15,6 +15,68 @@ bool substitution_failure(const Error &e) {
          e.code == "E.compare.operands" || e.code == "E.compare.equality";
 }
 } // namespace
+bool Parser::concept_name(const string &name) const {
+  for (auto &path : paths(name))
+    if (auto found = ctx.generic.find(path);
+        found != ctx.generic.end() && !found->second.empty())
+      return found->second.front()->is_concept;
+  return false;
+}
+
+Tokens Parser::applied_constraint(Tokens prefix, const Token &param,
+                                  bool pack) {
+  auto loc = param.loc;
+  auto angle = std::ranges::find(prefix, "<", &Token::text);
+  if (angle == prefix.end()) {
+    prefix.push_back({Kind::Punct, "<", loc});
+    prefix.push_back(param);
+    prefix.push_back({Kind::Punct, ">", loc});
+  } else {
+    if (!(angle + 1)->is(">"))
+      prefix.insert(angle + 1, {param, {Kind::Punct, ",", loc}});
+    else
+      prefix.insert(angle + 1, param);
+  }
+  if (pack) {
+    prefix.insert(prefix.begin(), {Kind::Punct, "(", loc});
+    prefix.insert(prefix.end(), {{Kind::Punct, "&&", loc},
+                                 {Kind::Punct, "...", loc},
+                                 {Kind::Punct, ")", loc}});
+  }
+  return prefix;
+}
+
+void Parser::constrain_deduction(const Tokens &prefix, Ty pattern, Ty type,
+                                 Loc loc) {
+  if (prefix.empty())
+    return;
+  // [dcl.spec.auto] Test the replacement of the placeholder itself.
+  // Explicit cv-qualifiers and pointer declarators are not part of it.
+  if (pattern != ty.decltype_auto) {
+    bool forwarding = pattern->k == K::RRef && pattern->elem == ty[K::Auto] &&
+                      type->k == K::Ref;
+    if (!forwarding) {
+      if (pattern->ref() || pattern->ptr()) {
+        pattern = pattern->elem;
+        type = type->elem;
+      }
+      type = ty.qualify(type->plain, type->is_const && !pattern->is_const,
+                        type->is_volatile && !pattern->is_volatile);
+    }
+  }
+  Token param{Kind::Id, "__cf_placeholder_" + to_string(ctx.unique++), loc};
+  auto predicate = applied_constraint(prefix, param, false);
+  push();
+  scopes.back().names[param.text] = type;
+  bool satisfied = constraint_expression(predicate);
+  leave();
+  if (!satisfied)
+    diagnostic(loc,
+               "deduced type '" + type->name + "' does not satisfy '" +
+                   render(prefix, true) + "'",
+               "E.constraint.placeholder");
+}
+
 Tokens Parser::requires_clause() {
   need("requires");
   size_t start = pos;

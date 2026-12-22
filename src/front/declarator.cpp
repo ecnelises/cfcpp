@@ -146,7 +146,18 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition) {
     auto where = peek().loc;
     if (!peek().id() && !is("::"))
       error("expected a type");
+    size_t first = pos;
     string name = qualified_id();
+    if (concept_name(name)) {
+      if (is("<"))
+        template_args();
+      if (!is("auto") && !(is("decltype") && is("(", 1) && is("auto", 2)))
+        diagnostic(where, "expected placeholder after type-constraint",
+                   "E.constraint.placeholder");
+      spec.type_constraint =
+          Tokens(tokens.begin() + first, tokens.begin() + pos);
+      continue;
+    }
     t = is("<") ? template_type(name, where) : lookup_type(name);
     if (t)
       require_type_access(name, where);
@@ -266,6 +277,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   Declarator d;
   d.loc = peek().loc;
   d.type = pointer_ops(base);
+  if (parameter && d.type->placeholder())
+    take("...");
   bool paren =
       is("(") &&
       (is("*", 1) || is("&", 1) || is("&&", 1) || starts_member_pointer(1) ||

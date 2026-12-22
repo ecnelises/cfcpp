@@ -87,8 +87,11 @@ struct Subsumption {
 } // namespace
 
 bool Parser::more_constrained(const Template &a, const Template &b) const {
-  if (a.constraint.empty() || b.constraint.empty())
-    return !a.constraint.empty();
+  auto unconstrained = [](const Template &t) {
+    return t.constraint.empty() && t.trailing.empty();
+  };
+  if (unconstrained(a) || unconstrained(b))
+    return !unconstrained(a);
   size_t count = 0;
   auto normalize = [&](auto &&visit, const Template &def,
                        const ConstraintForm &form, const Mapping &arguments,
@@ -170,8 +173,12 @@ bool Parser::more_constrained(const Template &a, const Template &b) const {
     Mapping parameters;
     for (size_t i = 0; i < def.params.size(); ++i)
       parameters[def.params[i].name] = "$" + to_string(i);
-    return normalize(normalize, def, ConstraintForm::parse(def.constraint),
-                     parameters, 0);
+    Normal result{Normal::All};
+    for (const Tokens *part : {&def.constraint, &def.trailing})
+      if (!part->empty())
+        result.parts.push_back(normalize(
+            normalize, def, ConstraintForm::parse(*part), parameters, 0));
+    return result;
   };
   auto left = normalized(a), right = normalized(b);
   Subsumption test{.loc = a.loc};
