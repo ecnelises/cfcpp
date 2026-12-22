@@ -86,7 +86,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       }
       if (args.size() == 1 && args[0]->type &&
           args[0]->type->plain == type->plain)
-        return args[0];
+        return initialize(type, args[0]);
       size_t max =
           r.is_union ? std::min<size_t>(r.fields.size(), 1) : r.fields.size();
       // Appertainment of initializer clauses descends into aggregate
@@ -197,7 +197,10 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   }
   if (list_init && type->k == K::Bool && value->type && value->type->ptr())
     diagnostic(loc, "narrowing pointer conversion");
-  return convert(value, type);
+  auto result = convert(value, type);
+  if (type->object() && (result->lvalue || result->xvalue))
+    prepare_transfer(type, false, result->xvalue, result->type->is_const, loc);
+  return result;
 }
 Expr Parser::initializer(Ty type, bool direct) {
   auto loc = peek().loc;

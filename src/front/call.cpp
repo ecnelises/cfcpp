@@ -69,9 +69,13 @@ Expr Parser::named(string name, Loc loc) {
       e->type = e->fn->type(ty);
       e->lvalue = true;
     }
-    if (self && !set.empty() && set.front()->owner) {
+    // Before the first specialization there is no entry in the ordinary
+    // overload table. Its class template still supplies an implicit object.
+    auto base = !set.empty() ? set.front()->owner
+                : generic    ? ctx.generic.at(name).front()->owner
+                             : nullptr;
+    if (self && base) {
       auto obj = deref(ctx.use(self, loc), loc);
-      auto base = set.front()->owner;
       if (base != owner && owner && owner->offset_to(base, false) >= 0) {
         obj = base_cast(obj, ty.qualify(base->type, obj->type->is_const),
                         owner->offset_to(base, false));
@@ -192,6 +196,27 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
   auto better = [&](const Match &a, const Match &b) {
     bool less = false;
     for (size_t i = 0; i < a.score.size(); ++i) {
+      // [over.ics.rank] prefers list-initialization of an initializer_list.
+      if (i >= size_t(object != nullptr)) {
+        auto index = i - size_t(object != nullptr);
+        if (args[index]->kind == N::Init && !args[index]->type) {
+          auto list = [&](Function *f) {
+            if (index >= f->params.size())
+              return false;
+            auto t = f->params[index]->type;
+            if (t->ref())
+              t = t->elem;
+            return t->object() &&
+                   t->plain->name.starts_with("std::initializer_list<");
+          };
+          if (list(a.fn) != list(b.fn)) {
+            if (list(b.fn))
+              return false;
+            less = true;
+            continue;
+          }
+        }
+      }
       if (a.score[i] > b.score[i])
         return false;
       if (a.score[i] < b.score[i]) {
@@ -259,7 +284,7 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
     args.push_back(f->params[args.size()]->init);
   for (size_t i = 0; i < args.size(); ++i) {
     if (i < f->params.size())
-      args[i] = convert(args[i], f->params[i]->type);
+      args[i] = initialize(f->params[i]->type, args[i]);
     else {
       args[i] = decay(args[i]);
       auto t = args[i]->type;
@@ -355,6 +380,27 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
   e->xvalue = t->k == K::RRef;
   return e;
 }
+void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
+                              bool const_source, const Loc &loc) {
+  if (type->array())
+    return prepare_transfer(type->elem, assignment, rvalue, const_source, loc);
+  if (!type->object())
+    return;
+  auto plan = transfer_for(type, assignment, rvalue, const_source);
+  if (plan.deleted)
+    diagnostic(loc,
+               assignment ? "use of deleted assignment operator"
+                          : "use of deleted copy or move constructor",
+               assignment ? "E.assign.deleted" : "E.copy.deleted");
+  if (unevaluated || plan.trivial)
+    return;
+  if (plan.method)
+    return require_body(plan.method, loc);
+  for (auto field : type->record->fields)
+    prepare_transfer(field->type, assignment, plan.move,
+                     plan.const_source || field->type->is_const, loc);
+}
+
 Expr Parser::construct(Ty t, Args args, Loc loc) {
   if (t->incomplete())
     diagnostic(loc, "cannot construct incomplete type '" + t->name + "'");
@@ -370,8 +416,10 @@ Expr Parser::construct(Ty t, Args args, Loc loc) {
       if (plan.deleted)
         diagnostic(loc, "use of deleted copy or move constructor",
                    "E.copy.deleted");
-      if (!plan.method)
+      if (!plan.method) {
+        prepare_transfer(t, false, arg->xvalue, arg->type->is_const, loc);
         return ctx.make(N::Construct, loc, t, {arg}, "memberwise");
+      }
       return invoke(plan.method, std::move(args), nullptr, loc);
     }
     if (!set.empty()) {

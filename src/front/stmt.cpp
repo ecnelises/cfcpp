@@ -49,6 +49,15 @@ Expr Parser::statement() {
     } else {
       if (!e)
         diagnostic(loc, "missing return value", "E.return");
+      // A move-eligible local or parameter initializes the result as an
+      // xvalue. References to caller-owned lvalues are excluded.
+      if (fn->result->object() && e->kind == N::Name && e->var && e->type &&
+          e->type->plain == fn->result->plain && e->var->type->k != K::Ref &&
+          (e->var->storage == Storage::Local ||
+           e->var->storage == Storage::Parameter)) {
+        e->lvalue = false;
+        e->xvalue = true;
+      }
       e = initialize(fn->result, e, e->kind == N::Init);
     }
     return ctx.make(N::Return, loc, nullptr, e ? Args{e} : Args{});

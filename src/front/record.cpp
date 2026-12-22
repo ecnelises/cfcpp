@@ -127,11 +127,10 @@ void Parser::record_body(Record *r) {
   }
   for (size_t i = pending_start; i < deferred.size(); ++i) {
     auto f = deferred[i].first;
-    bool copy = f->ctor && f->params.size() == 1 && f->params[0]->type->ref() &&
-                f->params[0]->type->elem->plain == r->type;
-    // Vtable entries and implicit copy/destruction may first be used
-    // during lowering, after the parser has left the class scope.
-    if (!f->instantiated || f->is_virtual || f->dtor || copy)
+    // Ordinary class template members, including copy and move constructors,
+    // are instantiated only on use. The vtable and destruction still need
+    // definitions when the class is completed.
+    if (!f->instantiated || f->is_virtual || f->dtor)
       require_body(f, f->loc);
   }
   deferred.resize(pending_start);

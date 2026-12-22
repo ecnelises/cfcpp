@@ -12,6 +12,8 @@ Expr Parser::lambda() {
   closure.type->record = &closure;
   Args values;
   auto capture = [&](const Token &name, Ty t, Expr e) {
+    if (t->object() && (e->lvalue || e->xvalue))
+      prepare_transfer(t, false, e->xvalue, e->type->is_const, name.loc);
     if (closure.field(name.text))
       diagnostic(name.loc, "duplicate lambda capture '" + name.text + "'",
                  "E.lambda.capture");

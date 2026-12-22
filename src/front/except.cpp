@@ -12,6 +12,9 @@ Expr Parser::throw_expression(Loc loc) {
          type->elem->incomplete()))
       diagnostic(loc, "invalid exception object type '" + type->name + "'",
                  "E.throw.type");
+    if (type->object() && (operand->lvalue || operand->xvalue))
+      prepare_transfer(type, false, operand->xvalue, operand->type->is_const,
+                       loc);
     type->needs_info = true;
     result->children.push_back(operand);
   }

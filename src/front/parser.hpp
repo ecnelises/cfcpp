@@ -140,6 +140,8 @@ class Parser {
   Expr call(Expr callee, Args args, Loc loc);
   Expr invoke(Function *function, Args args, Expr object, Loc loc);
   Expr construct(Ty type, Args args, Loc loc);
+  void prepare_transfer(Ty type, bool assignment, bool rvalue,
+                        bool const_source, const Loc &loc);
   Expr unary(string op, Expr value, Loc loc, bool postfix = false);
   Expr binary(string op, Expr a, Expr b, Loc loc);
   Expr conditional(Expr cond, Expr yes, Expr no, Loc loc);

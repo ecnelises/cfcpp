@@ -54,8 +54,24 @@ Expr Parser::deref(Expr e, Loc loc) {
   return result;
 }
 int Parser::rank(Expr e, Ty to) const {
-  if (!e->type)
-    return e->kind == N::Init ? 2 : 99;
+  if (!e->type) {
+    if (e->kind != N::Init)
+      return 99;
+    auto target = to->ref() ? to->elem : to;
+    if (target->object() &&
+        target->plain->name.starts_with("std::initializer_list<") &&
+        !target->record->fields.empty() &&
+        target->record->fields[0]->type->ptr()) {
+      auto elem = target->record->fields[0]->type->elem;
+      int worst = 0;
+      for (auto arg : e->children)
+        worst = std::max(worst, rank(arg, elem));
+      return worst;
+    }
+    if (!target->aggregate() && e->children.size() > 1)
+      return 99;
+    return 2;
+  }
   Ty from = e->type;
   if (to->ref()) {
     auto t = to->elem;
@@ -340,7 +356,10 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
   modifiable(a, loc);
   if (op != "=")
     b = binary(op.substr(0, op.size() - 1), a, b, loc);
-  auto e = ctx.make(N::Assign, loc, a->type, {a, convert(b, a->type)}, op);
+  auto rhs = convert(b, a->type);
+  if (a->type->object())
+    prepare_transfer(a->type, true, !rhs->lvalue, rhs->type->is_const, loc);
+  auto e = ctx.make(N::Assign, loc, a->type, {a, rhs}, op);
   e->lvalue = true;
   return e;
 }

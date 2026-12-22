@@ -1,24 +1,119 @@
 #pragma once
+#include <__cf/allocator>
 #include <initializer_list>
-#include <utility>
-namespace std {
-template <class T> class vector {
-  T *__storage;
-  size_t __size;
-  size_t __capacity;
+#include <stdexcept>
 
-  constexpr void __reallocate(size_t cap) {
-    __builtin_cfcpp_precondition(cap <= max_size());
-    T *next = cap == 0 ? nullptr : new T[cap];
-    for (size_t i = 0; i < __size; ++i)
-      next[i] = static_cast<T &&>(__storage[i]);
-    delete[] __storage;
+namespace std {
+template <class T, class Alloc = allocator<T>> class vector {
+  using Traits = allocator_traits<Alloc>;
+  static_assert(is_same_v<typename Traits::value_type, T>);
+  Alloc __alloc;
+  T *__storage = nullptr;
+  size_t __size = 0;
+  size_t __capacity = 0;
+
+  constexpr size_t __growth(size_t count) const {
+    if (count > max_size())
+      throw length_error("vector capacity");
+    if (__capacity >= max_size() / 2)
+      return max_size();
+    return __capacity * 2 < count ? count : __capacity * 2;
+  }
+  constexpr T *__allocate(size_t count) {
+    if (count > max_size())
+      throw length_error("vector capacity");
+    return count ? Traits::allocate(__alloc, count) : nullptr;
+  }
+  constexpr void __destroy(T *p, size_t n) noexcept {
+    while (n)
+      Traits::destroy(__alloc, p + --n);
+  }
+  constexpr void __free(T *p, size_t cap) noexcept {
+    if (p)
+      Traits::deallocate(__alloc, p, cap);
+  }
+  constexpr void __release() noexcept {
+    __destroy(__storage, __size);
+    __free(__storage, __capacity);
+    __storage = nullptr;
+    __capacity = 0;
+    __size = 0;
+  }
+  constexpr void __commit(T *next, size_t n, size_t cap) noexcept {
+    __release();
     __storage = next;
+    __size = n;
     __capacity = cap;
+  }
+
+  // The inserted values may refer to the old elements. Construct them
+  // before moving the prefix or suffix. Until commit the old allocation
+  // remains owned by this vector.
+  constexpr void __relocate(T *next, size_t cap, size_t pos, size_t count) {
+    size_t left = 0, right = 0;
+    try {
+      for (; left < pos; ++left)
+        Traits::construct(__alloc, next + left,
+                          std::move_if_noexcept(__storage[left]));
+      for (; pos + right < __size; ++right)
+        Traits::construct(__alloc, next + pos + count + right,
+                          std::move_if_noexcept(__storage[pos + right]));
+    } catch (...) {
+      __destroy(next + pos + count, right);
+      __destroy(next, left);
+      __destroy(next + pos, count);
+      __free(next, cap);
+      throw;
+    }
+    __commit(next, __size + count, cap);
+  }
+  template <class... Args>
+  constexpr void __expand(size_t n, size_t cap, Args &&...args) {
+    T *next = cap != __capacity ? __allocate(cap) : __storage;
+    size_t i = __size;
+    try {
+      for (; i < n; ++i)
+        Traits::construct(__alloc, next + i, static_cast<Args &&>(args)...);
+    } catch (...) {
+      __destroy(next + __size, i - __size);
+      if (next != __storage)
+        __free(next, cap);
+      throw;
+    }
+    if (next != __storage)
+      __relocate(next, cap, __size, n - __size);
+    else
+      __size = n;
+  }
+  constexpr void __copy(const T *first, size_t count) {
+    T *next = __allocate(count);
+    size_t built = 0;
+    try {
+      for (; built < count; ++built)
+        Traits::construct(__alloc, next + built, first[built]);
+    } catch (...) {
+      __destroy(next, built);
+      __free(next, count);
+      throw;
+    }
+    __commit(next, count, count);
+  }
+  constexpr void __take(vector &other) noexcept {
+    __storage = other.__storage;
+    __size = other.__size;
+    __capacity = other.__capacity;
+    other.__storage = nullptr;
+    other.__size = 0;
+    other.__capacity = 0;
+  }
+  constexpr void __truncate(size_t count) noexcept {
+    while (__size > count)
+      Traits::destroy(__alloc, __storage + --__size);
   }
 
 public:
   using value_type = T;
+  using allocator_type = Alloc;
   using size_type = size_t;
   using difference_type = ptrdiff_t;
   using reference = T &;
@@ -27,44 +122,43 @@ public:
   using const_pointer = const T *;
   using iterator = T *;
   using const_iterator = const T *;
-  constexpr vector() noexcept : __storage(nullptr), __size(0), __capacity(0) {}
-  constexpr explicit vector(size_t count)
-      : __storage(new T[count]{}), __size(count), __capacity(count) {}
-  constexpr vector(size_t count, const T &value)
-      : __storage(new T[count]), __size(count), __capacity(count) {
-    for (size_t i = 0; i < count; ++i)
-      __storage[i] = value;
+  constexpr vector() noexcept {}
+  constexpr explicit vector(const Alloc &alloc) noexcept : __alloc(alloc) {}
+  constexpr explicit vector(size_t count) { __expand(count, count); }
+  constexpr vector(size_t count, const T &value) {
+    __expand(count, count, value);
   }
-  constexpr vector(initializer_list<T> init)
-      : __storage(new T[init.size()]), __size(init.size()),
-        __capacity(init.size()) {
-    size_t i = 0;
-    for (const auto &x : init)
-      __storage[i++] = x;
+  constexpr vector(initializer_list<T> init) {
+    __copy(init.begin(), init.size());
   }
   constexpr vector(const vector &other)
-      : __storage(new T[other.size()]), __size(other.size()),
-        __capacity(other.size()) {
-    for (size_t i = 0; i < __size; ++i)
-      __storage[i] = other[i];
+      : __alloc(Traits::select_on_container_copy_construction(other.__alloc)) {
+    __copy(other.data(), other.size());
   }
   constexpr vector(vector &&other) noexcept
-      : __storage(other.__storage), __size(other.__size),
-        __capacity(other.__capacity) {
-    other.__storage = nullptr;
-    other.__size = 0;
-    other.__capacity = 0;
+      : __alloc(static_cast<Alloc &&>(other.__alloc)) {
+    __take(other);
   }
-  constexpr ~vector() { delete[] __storage; }
+  constexpr ~vector() { __release(); }
   constexpr vector &operator=(const vector &other) {
+    if (this != &other)
+      __copy(other.data(), other.size());
+    return *this;
+  }
+  constexpr vector &operator=(vector &&other) noexcept {
     if (this != &other) {
-      reserve(other.size());
-      for (size_t i = 0; i < other.size(); ++i)
-        __storage[i] = other[i];
-      __size = other.size();
+      __release();
+      if constexpr (Traits::propagate_on_container_move_assignment::value)
+        __alloc = static_cast<Alloc &&>(other.__alloc);
+      __take(other);
     }
     return *this;
   }
+  constexpr vector &operator=(initializer_list<T> init) {
+    __copy(init.begin(), init.size());
+    return *this;
+  }
+  constexpr allocator_type get_allocator() const noexcept { return __alloc; }
   constexpr T *begin() noexcept { return __storage; }
   constexpr const T *begin() const noexcept { return __storage; }
   constexpr T *end() noexcept { return __storage + __size; }
@@ -87,68 +181,108 @@ public:
     __builtin_cfcpp_precondition(i < __size);
     return __storage[i];
   }
-  constexpr T &at(size_t i) { return (*this)[i]; }
-  constexpr const T &at(size_t i) const { return (*this)[i]; }
+  constexpr T &at(size_t i) {
+    if (i >= __size)
+      throw out_of_range("vector::at");
+    return __storage[i];
+  }
+  constexpr const T &at(size_t i) const {
+    if (i >= __size)
+      throw out_of_range("vector::at");
+    return __storage[i];
+  }
   constexpr T &front() { return (*this)[0]; }
   constexpr const T &front() const { return (*this)[0]; }
   constexpr T &back() { return (*this)[__size - 1]; }
   constexpr const T &back() const { return (*this)[__size - 1]; }
+
   constexpr void reserve(size_t count) {
     if (count > __capacity)
-      __reallocate(count);
+      __relocate(__allocate(count), count, __size, 0);
   }
   constexpr void shrink_to_fit() {
     if (__size < __capacity)
-      __reallocate(__size);
+      __relocate(__allocate(__size), __size, __size, 0);
   }
   constexpr void resize(size_t count) {
-    reserve(count);
-    for (size_t i = __size; i < count; ++i)
-      __storage[i] = T();
-    __size = count;
+    if (count <= __size)
+      __truncate(count);
+    else
+      __expand(count, count > __capacity ? __growth(count) : __capacity);
   }
-  constexpr void resize(size_t count, T value) {
-    reserve(count);
-    for (size_t i = __size; i < count; ++i)
-      __storage[i] = value;
-    __size = count;
+  constexpr void resize(size_t count, const T &value) {
+    if (count <= __size)
+      __truncate(count);
+    else
+      __expand(count, count > __capacity ? __growth(count) : __capacity, value);
   }
-  constexpr void clear() noexcept { __size = 0; }
-  constexpr void push_back(const T &value) {
-    if (__size == __capacity) {
-      T copy = value;
-      reserve(__capacity == 0 ? 1 : __capacity * 2);
-      __storage[__size++] = copy;
-    } else
-      __storage[__size++] = value;
-  }
-  constexpr T &emplace_back(const T &value) {
-    push_back(value);
+  constexpr void clear() noexcept { __truncate(0); }
+  template <class... Args> constexpr T &emplace_back(Args &&...args) {
+    if (__size == __capacity)
+      __expand(__size + 1, __growth(__size + 1), static_cast<Args &&>(args)...);
+    else {
+      Traits::construct(__alloc, __storage + __size,
+                        static_cast<Args &&>(args)...);
+      ++__size;
+    }
     return back();
+  }
+  constexpr void push_back(const T &value) { emplace_back(value); }
+  constexpr void push_back(T &&value) {
+    emplace_back(static_cast<T &&>(value));
   }
   constexpr void pop_back() {
     __builtin_cfcpp_precondition(__size > 0);
-    --__size;
+    Traits::destroy(__alloc, __storage + --__size);
   }
-  constexpr T *insert(const T *pos, const T &value) {
-    auto n = pos - cbegin();
-    T copy = value;
-    push_back(copy);
-    for (size_t i = __size - 1; i > static_cast<size_t>(n); --i)
-      __storage[i] = __storage[i - 1];
-    __storage[n] = copy;
+  template <class... Args> constexpr T *emplace(const T *pos, Args &&...args) {
+    if (pos == cend()) {
+      T &value = emplace_back(static_cast<Args &&>(args)...);
+      return std::addressof(value);
+    }
+    size_t n = pos - cbegin();
+    if (__size == __capacity) {
+      size_t cap = __growth(__size + 1);
+      T *next = __allocate(cap);
+      try {
+        Traits::construct(__alloc, next + n, static_cast<Args &&>(args)...);
+      } catch (...) {
+        __free(next, cap);
+        throw;
+      }
+      __relocate(next, cap, n, 1);
+    } else {
+      T value(static_cast<Args &&>(args)...);
+      Traits::construct(__alloc, __storage + __size, static_cast<T &&>(back()));
+      ++__size;
+      for (size_t i = __size - 2; i > n; --i)
+        __storage[i] = static_cast<T &&>(__storage[i - 1]);
+      __storage[n] = static_cast<T &&>(value);
+    }
     return __storage + n;
   }
+  constexpr T *insert(const T *pos, const T &value) {
+    return emplace(pos, value);
+  }
+  constexpr T *insert(const T *pos, T &&value) {
+    return emplace(pos, static_cast<T &&>(value));
+  }
   constexpr T *erase(const T *first, const T *last) {
-    auto n = first - cbegin();
-    auto k = last - first;
-    for (size_t i = n; i + k < __size; ++i)
-      __storage[i] = __storage[i + k];
-    __size -= k;
+    if (__size == 0)
+      return __storage;
+    size_t n = first - cbegin();
+    size_t k = last - first;
+    if (k) {
+      for (size_t i = n; i + k < __size; ++i)
+        __storage[i] = static_cast<T &&>(__storage[i + k]);
+      __truncate(__size - k);
+    }
     return __storage + n;
   }
   constexpr T *erase(const T *pos) { return erase(pos, pos + 1); }
   constexpr void swap(vector &other) noexcept {
+    if constexpr (Traits::propagate_on_container_swap::value)
+      std::swap(__alloc, other.__alloc);
     std::swap(__storage, other.__storage);
     std::swap(__size, other.__size);
     std::swap(__capacity, other.__capacity);
@@ -162,4 +296,8 @@ public:
     return true;
   }
 };
+template <class T, class Alloc>
+constexpr void swap(vector<T, Alloc> &a, vector<T, Alloc> &b) noexcept {
+  a.swap(b);
+}
 } // namespace std
