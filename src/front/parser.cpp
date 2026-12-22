@@ -417,6 +417,10 @@ bool Parser::type_start() const {
   }
   if (lookup_type(name))
     return true;
+  // A variable or a constant template parameter can hide a class
+  // template from an enclosing scope.
+  if (lookup(name))
+    return false;
   if (auto items = pack(name); items && is("...", i) && is("[", i + 1))
     return items->empty() || lookup_type(items->front());
   for (auto &path : paths(name))
