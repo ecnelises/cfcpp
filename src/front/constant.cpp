@@ -27,7 +27,10 @@ Maybe quick(Expr e) {
     auto child = e->arg();
     if (child->kind == N::String)
       return Constant{0, child->text};
-    if (child->kind == N::Name && child->var->storage == Storage::Global)
+    // The address of a reference expression designates its referent,
+    // never the storage used to implement the reference itself.
+    if (child->kind == N::Name && child->var->storage == Storage::Global &&
+        !child->var->type->ref())
       return Constant{0, child->var->symbol};
     if (child->kind == N::Function && child->fn)
       return Constant{0, child->fn->symbol};

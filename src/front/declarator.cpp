@@ -4,6 +4,32 @@
 #include <climits>
 
 namespace cf::front {
+Ty Parser::decltype_specifier() {
+  need("decltype");
+  Ty t = nullptr;
+  need("(");
+  if (take("auto"))
+    t = ty.decltype_auto;
+  else {
+    ++unevaluated;
+    Expr e = expression();
+    --unevaluated;
+    if (!e->parenthesized && (e->kind == N::Name || e->kind == N::Field))
+      t = e->var->type;
+    else if (!e->parenthesized && e->kind == N::Function && e->type)
+      t = e->type;
+    else if (!e->type)
+      diagnostic(e->loc, "decltype of unresolved overloaded function",
+                 "E.type.decltype");
+    else if (e->lvalue || e->xvalue)
+      t = ty.ref(e->type, e->xvalue);
+    else
+      t = e->type;
+  }
+  need(")");
+  return t;
+}
+
 Ty Parser::specifiers(Spec &spec, bool allow_definition) {
   Depth guard(*this);
   bool c = false, v = false, sg = false, us = false;
@@ -114,27 +140,8 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition) {
       t = transform();
       continue;
     }
-    if (take("decltype")) {
-      need("(");
-      if (take("auto"))
-        t = ty.decltype_auto;
-      else {
-        ++unevaluated;
-        Expr e = expression();
-        --unevaluated;
-        if (!e->parenthesized && (e->kind == N::Name || e->kind == N::Field))
-          t = e->var->type;
-        else if (!e->parenthesized && e->kind == N::Function && e->type)
-          t = e->type;
-        else if (!e->type)
-          diagnostic(e->loc, "decltype of unresolved overloaded function",
-                     "E.type.decltype");
-        else if (e->lvalue || e->xvalue)
-          t = ty.ref(e->type, e->xvalue);
-        else
-          t = e->type;
-      }
-      need(")");
+    if (is("decltype") && !followed_by_scope()) {
+      t = decltype_specifier();
       continue;
     }
     if (auto it = ty.builtins.find(peek().text); it != ty.builtins.end()) {

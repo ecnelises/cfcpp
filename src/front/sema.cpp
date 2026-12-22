@@ -381,7 +381,10 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
     }
     return e;
   }
-  e = decay(e);
+  // Constructor overload resolution can bind a reference to the source
+  // array or function. Parameter conversion performs decay when needed.
+  if (!to->object())
+    e = decay(e);
   Ty from = e->type;
   bool pointer_pair = to->ptr() && from->ptr();
   Ty src = pointer_pair ? from->elem : from;

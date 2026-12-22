@@ -253,7 +253,8 @@ class Parser {
   Ty deduce_class(Ty placeholder, Expr init, Loc loc);
   bool deduction_guide();
   Expr template_variable(Template &def, Loc loc);
-  bool follows_template_scope() const;
+  Ty decltype_specifier();
+  bool followed_by_scope() const;
   Ty transform();
   Expr trait();
   vector<Tokens> template_args();

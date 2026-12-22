@@ -418,7 +418,8 @@ Expr Parser::primary() {
     need(")");
     return ctx.make(N::Trap, t.loc, ty[K::Void]);
   }
-  if (type_start() && (is("::", 1) || is("::") || is("<", 1))) {
+  if (type_start() && (is("::", 1) || is("::") || is("<", 1) ||
+                       (is("decltype") && followed_by_scope()))) {
     auto start = pos;
     auto name = qualified_id(true);
     if (lookup(name) || !candidates(name).empty())

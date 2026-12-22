@@ -433,6 +433,13 @@ void Lower::statement(Expr e) {
   case N::Try:
     try_block(e);
     break;
+  case N::Delegate:
+    // [except.ctor] After the target constructor completes, unwinding
+    // must destroy the entire object, including its destructor body.
+    init(object, source->owner->type, e->arg());
+    constructing.emplace_back(object, source->owner->type);
+    finish_temps();
+    break;
   case N::SetDynamic:
     set_dynamic_type(object, source->owner);
     break;

@@ -69,6 +69,16 @@ int Lower::variable(Variable *v) {
       b.emit(ir::Freeze, ir::Void, {p});
     return p;
   }
+  if (eval && !source && v->type->object() && !v->type->incomplete() &&
+      (v->storage == Storage::Parameter || v->storage == Storage::Local)) {
+    // Naming an enclosing object and calling a constexpr member that
+    // never reads its state is valid. Allocate an identity without any
+    // initialized bytes, so every actual read or mutation still fails.
+    auto p = allocate(v->type);
+    locals[v] = p;
+    b.emit(ir::Freeze, ir::Void, {p});
+    return p;
+  }
   fail(b.loc, "cannot access '" + v->name + "' outside its scope",
        eval ? "E.constexpr" : "E.lower");
 }

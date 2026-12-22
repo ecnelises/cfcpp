@@ -216,9 +216,11 @@ string Parser::operator_id() {
     return "operator " + type_id()->name;
   error("expected an operator");
 }
-bool Parser::follows_template_scope() const {
+// Recognize a template-id or decltype-specifier in a nested-name-specifier
+// before deciding whether its final component names a type or a value.
+bool Parser::followed_by_scope() const {
   int depth = 0, parens = 0;
-  for (size_t i = 0; pos + i < tokens.size(); ++i) {
+  for (size_t i = is("decltype") ? 1 : 0; pos + i < tokens.size(); ++i) {
     if (is("(", i) || is("{", i) || is("[", i))
       ++parens;
     if (is(")", i) || is("}", i) || is("]", i))
@@ -242,6 +244,16 @@ bool Parser::follows_template_scope() const {
 }
 string Parser::qualified_id(bool ops) {
   string name = take("::") ? "::" : "";
+  if (is("decltype")) {
+    auto where = peek().loc;
+    auto type = decltype_specifier();
+    if (!type->object() && type->k != K::Enum)
+      diagnostic(where, "decltype does not name a class or enumeration",
+                 "E.type.decltype");
+    need("::");
+    take("template");
+    name = type->plain->name + "::";
+  }
   for (;;) {
     if (ops && is("operator"))
       return name + operator_id();
@@ -251,7 +263,7 @@ string Parser::qualified_id(bool ops) {
     name += part.text;
     if (pack(name) && is("...") && is("[", 1))
       name = pack_index(name, part.loc);
-    if (is("<") && follows_template_scope()) {
+    if (is("<") && followed_by_scope()) {
       auto type = template_type(name, part.loc);
       name = type->plain->name;
     }

@@ -13,6 +13,13 @@ bool aggregate(Ty t) {
     return true;
   return t->object() && t->record->aggregate();
 }
+bool empty_class(Ty t) {
+  if (!t->object() || t->record->is_union || t->record->polymorphic())
+    return false;
+  return std::ranges::all_of(t->record->fields, [](Variable *f) {
+    return f->is_base && empty_class(f->type);
+  });
+}
 bool trivial(Ty t, bool copy_only) {
   if (t->array())
     return trivial(t->elem, copy_only);
@@ -234,8 +241,7 @@ Expr Parser::trait() {
     if (op == "has_virtual_destructor")
       return t->object() && t->record->virtual_destructor;
     if (op == "is_empty")
-      return t->object() && !t->record->is_union && !t->record->polymorphic() &&
-             t->record->fields.empty();
+      return empty_class(t);
     if (op == "is_aggregate")
       return aggregate(t);
     if (op == "is_signed")

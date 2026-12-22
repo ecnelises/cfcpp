@@ -274,7 +274,13 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
                      std::ranges::any_of(guide.body, [](auto &t) {
                        return t.is("initializer_list");
                      });
-    auto key = g.bind(guide, {}, args, loc, *this);
+    // The first phase of list-initialization supplies a single braced
+    // argument. Deduce against all its elements, leaving a trailing
+    // allocator parameter to its default.
+    auto key = list_ctor
+                   ? g.bind(guide, {}, {ctx.make(N::Init, loc, nullptr, args)},
+                            loc, *this)
+                   : g.bind(guide, {}, args, loc, *this);
     if (key.empty())
       continue;
     g.need(name);

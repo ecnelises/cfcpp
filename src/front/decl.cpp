@@ -857,6 +857,7 @@ void Parser::function_body(Function *f) {
   Args prelude;
   if (f->ctor) {
     Map<Expr> init;
+    Expr delegate = nullptr;
     if (take(":")) {
       do {
         auto id = peek();
@@ -865,6 +866,30 @@ void Parser::function_body(Function *f) {
         if (is("<") || !field) {
           Ty selected =
               is("<") ? template_type(name, id.loc) : lookup_type(name);
+          if (selected && selected->plain == f->owner->type) {
+            // [class.base.init] A delegating constructor initializes the
+            // complete object and cannot have other mem-initializers.
+            delegate = initializer(selected->plain, true);
+            if (!init.empty() || is(","))
+              diagnostic(
+                  id.loc,
+                  "a delegating initializer must be the only initializer",
+                  "E.class.delegate");
+            auto target = delegate->fn;
+            while (target) {
+              if (target == f)
+                diagnostic(id.loc, "cyclic constructor delegation",
+                           "E.class.delegate_cycle");
+              auto body = target->body;
+              if (!body || body->children.empty() ||
+                  body->arg()->kind != N::Delegate)
+                break;
+              target = body->arg()->arg()->fn;
+            }
+            prelude.push_back(
+                ctx.make(N::Delegate, id.loc, nullptr, {delegate}));
+            break;
+          }
           // A direct base can be named by a typedef, a qualified
           // template-id or the injected class name of the specialization.
           for (auto base : f->owner->bases) {
@@ -890,34 +915,36 @@ void Parser::function_body(Function *f) {
         initializing_base = saved_base;
       } while (take(","));
     }
-    bool set_dynamic = f->owner->polymorphic();
-    for (auto field : f->owner->fields) {
-      if (set_dynamic && !field->is_base) {
+    if (!delegate) {
+      bool set_dynamic = f->owner->polymorphic();
+      for (auto field : f->owner->fields) {
+        if (set_dynamic && !field->is_base) {
+          prelude.push_back(ctx.make(N::SetDynamic, f->loc));
+          set_dynamic = false;
+        }
+        auto value =
+            init.contains(field->name) ? init.at(field->name) : field->init;
+        if (f->owner->is_union &&
+            (!value || (!init.empty() && !init.contains(field->name))))
+          continue;
+        if (!value && field->type->aggregate()) {
+          auto saved_base = initializing_base;
+          if (field->is_base)
+            initializing_base = field->type->record;
+          value = default_initialize(field->type, field->loc);
+          initializing_base = saved_base;
+        }
+        if (!value && field->type->ref())
+          diagnostic(f->loc, "uninitialized reference member");
+        if (value) {
+          auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
+          n->var = field;
+          prelude.push_back(n);
+        }
+      }
+      if (set_dynamic)
         prelude.push_back(ctx.make(N::SetDynamic, f->loc));
-        set_dynamic = false;
-      }
-      auto value =
-          init.contains(field->name) ? init.at(field->name) : field->init;
-      if (f->owner->is_union &&
-          (!value || (!init.empty() && !init.contains(field->name))))
-        continue;
-      if (!value && field->type->aggregate()) {
-        auto saved_base = initializing_base;
-        if (field->is_base)
-          initializing_base = field->type->record;
-        value = default_initialize(field->type, field->loc);
-        initializing_base = saved_base;
-      }
-      if (!value && field->type->ref())
-        diagnostic(f->loc, "uninitialized reference member");
-      if (value) {
-        auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
-        n->var = field;
-        prelude.push_back(n);
-      }
     }
-    if (set_dynamic)
-      prelude.push_back(ctx.make(N::SetDynamic, f->loc));
   }
   f->body = compound(false);
   f->body->children.insert(f->body->children.begin(), prelude.begin(),

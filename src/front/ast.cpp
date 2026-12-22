@@ -44,6 +44,7 @@ string_view node_name(N n) {
                                           "goto",
                                           "label",
                                           "set_dynamic_type",
+                                          "delegate",
                                           "typeid",
                                           "try",
                                           "handler",

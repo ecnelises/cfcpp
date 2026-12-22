@@ -260,6 +260,9 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     return p && capture(*p, arg);
   }
 
+  expand_alias(form);
+  if (!any(form))
+    return fixed(std::move(form), arg);
   if (auto matched = function_pattern(form, arg.type, call))
     return *matched;
 

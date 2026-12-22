@@ -452,6 +452,11 @@ string Parser::bind(const Template &def, vector<Tokens> args,
           depth -= 2;
       }
     }
+    // Reject an arity mismatch before substituting a dependent return
+    // type. In particular, unary and binary operator templates may share
+    // a name but have unrelated expression requirements.
+    if (!expanding && call_args.size() > forms.size())
+      return {};
     auto fixed_count = forms.size() - size_t(expanding);
     if (variadic && expanding && call_args.size() >= fixed_count &&
         !deduction.expansion(call_args.size() - fixed_count))
@@ -512,6 +517,11 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       type.scopes.push_back(scopes.back());
       type.template_depth = template_depth;
       declared = type.type_id();
+      // [temp.arg.nontype] A placeholder for a deduced class type uses
+      // deduction guides before the invented declaration is initialized.
+      // The deduced type participates in specialization identity even for
+      // values with identical object representations.
+      deduced_type |= declared->k == K::Deduced;
       if (deduced_type)
         declared = type.deduce(declared, expr, loc);
       if (declared->k == K::Fn || declared->array())

@@ -175,6 +175,7 @@ enum class N {
   Goto,
   Label,
   SetDynamic,
+  Delegate,
   TypeId,
   Try,
   Handler,
