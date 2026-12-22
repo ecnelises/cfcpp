@@ -447,61 +447,10 @@ int Lower::value(Expr e) {
   case N::Call:
   case N::Indirect:
     return call(e);
-  case N::New: {
-    Ty type = e->type->elem;
-    int n = b.literal(type->size(), ir::U64);
-    if (e->bits)
-      n = b.emit(ir::Mul, ir::U64, {n, value(e->arg())});
-    int p =
-        external(checked ? (e->bits ? "__cf_new_array" : "__cf_new") : "malloc",
-                 ir::Ptr, {n});
-    if (auto init_expr = e->arg(1)) {
-      if (!e->bits)
-        init(p, type, init_expr);
-      else {
-        int counter = b.alloc(8, 8);
-        b.emit(ir::Store, ir::Void, {counter, b.literal(0, ir::U64)});
-        auto top = b.label(), body = b.label(), end = b.label();
-        b.mark(top);
-        int index = b.emit(ir::Load, ir::U64, {counter});
-        b.branch(b.emit(ir::Lt, ir::Bool, {index, n}), body, end);
-        b.mark(body);
-        int addr = b.emit(ir::Add, ir::Ptr, {p, cast(index, ir::U64, ir::I64)});
-        b.emit(ir::Store, ir::Void, {addr, b.literal(0, ir::U8)});
-        int next = b.emit(ir::Add, ir::U64, {index, b.literal(1, ir::U64)});
-        b.emit(ir::Store, ir::Void, {counter, next});
-        b.jump(top);
-        b.mark(end);
-      }
-    }
-    return p;
-  }
-  case N::Delete: {
-    int p = value(e->arg());
-    auto t = e->arg()->type->elem;
-    if (t->object() && !e->bits) {
-      auto body = b.label(), end = b.label();
-      b.branch(cast(p, ir::Ptr, ir::Bool), body, end);
-      b.mark(body);
-      if (t->record->virtual_destructor) {
-        int table = b.emit(ir::Load, ir::Ptr, {p});
-        int delta = b.emit(ir::Load, ir::I64, {table});
-        int top = b.emit(ir::Add, ir::Ptr, {p, delta});
-        int destructor = b.emit(ir::Load, ir::Ptr, {offset(table, 8)});
-        b.emit(ir::Indirect, ir::Void, {destructor, top});
-        external(checked ? "__cf_delete" : "free", ir::Void, {top});
-        b.jump(end);
-        b.mark(end);
-        return 0;
-      }
-      destroy(p, t);
-      b.jump(end);
-      b.mark(end);
-    }
-    return external(checked ? (e->bits ? "__cf_delete_array" : "__cf_delete")
-                            : "free",
-                    ir::Void, {p});
-  }
+  case N::New:
+    return new_expression(e);
+  case N::Delete:
+    return delete_expression(e);
   case N::Trap:
     if (e->text == "constant-diagnostic" && eval)
       return external("__cf_constexpr_error", ir::Void, {value(e->arg())});

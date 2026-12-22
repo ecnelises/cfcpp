@@ -1,0 +1,103 @@
+#pragma once
+#include <new>
+#include <utility>
+namespace std {
+template <class T> constexpr T *addressof(T &object) noexcept {
+  return __builtin_addressof(object);
+}
+template <class T, class... Args>
+constexpr T *construct_at(T *location, Args &&...args) {
+  return __builtin_cfcpp_construct_at(location)
+      T(static_cast<Args &&>(args)...);
+}
+template <class T> constexpr void destroy_at(T *location) {
+  if constexpr (is_array_v<T>) {
+    for (auto &element : *location)
+      std::destroy_at(std::addressof(element));
+  } else
+    location->~T();
+}
+
+#if __cplusplus >= 202302L
+template <class Pointer, class SizeType = size_t> struct allocation_result {
+  Pointer ptr;
+  SizeType count;
+};
+#endif
+
+template <class T> struct allocator {
+  using value_type = T;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using propagate_on_container_move_assignment = true_type;
+  using is_always_equal = true_type;
+
+  [[nodiscard]] constexpr T *allocate(size_t count) {
+    if (count > static_cast<size_t>(-1) / sizeof(T))
+      throw bad_array_new_length{};
+    return __builtin_cfcpp_allocate(T, count);
+  }
+  constexpr void deallocate(T *storage, size_t count) {
+    __builtin_cfcpp_deallocate(storage, count);
+  }
+#if __cplusplus >= 202302L
+  [[nodiscard]] constexpr allocation_result<T *>
+  allocate_at_least(size_t count) {
+    return {allocate(count), count};
+  }
+#endif
+  template <class U>
+  constexpr bool operator==(const allocator<U> &) const noexcept {
+    return true;
+  }
+};
+
+template <class Alloc> struct allocator_traits {
+  using allocator_type = Alloc;
+  using value_type = typename Alloc::value_type;
+  using pointer = value_type *;
+  using const_pointer = const value_type *;
+  using void_pointer = void *;
+  using const_void_pointer = const void *;
+  using difference_type = ptrdiff_t;
+  using size_type = size_t;
+  using propagate_on_container_copy_assignment = false_type;
+  using propagate_on_container_move_assignment =
+      typename Alloc::propagate_on_container_move_assignment;
+  using propagate_on_container_swap = false_type;
+  using is_always_equal = typename Alloc::is_always_equal;
+  [[nodiscard]] static constexpr pointer allocate(Alloc &alloc, size_t count) {
+    return alloc.allocate(count);
+  }
+  [[nodiscard]] static constexpr pointer allocate(Alloc &alloc, size_t count,
+                                                  const_void_pointer) {
+    return alloc.allocate(count);
+  }
+  static constexpr void deallocate(Alloc &alloc, pointer p, size_t count) {
+    alloc.deallocate(p, count);
+  }
+#if __cplusplus >= 202302L
+  [[nodiscard]] static constexpr allocation_result<pointer>
+  allocate_at_least(Alloc &alloc, size_t count) {
+    if constexpr (requires { alloc.allocate_at_least(count); })
+      return alloc.allocate_at_least(count);
+    else
+      return {alloc.allocate(count), count};
+  }
+#endif
+  template <class T, class... Args>
+  static constexpr void construct(Alloc &, T *p, Args &&...args) {
+    std::construct_at(p, static_cast<Args &&>(args)...);
+  }
+  template <class T> static constexpr void destroy(Alloc &, T *p) {
+    std::destroy_at(p);
+  }
+  static constexpr size_type max_size(const Alloc &) noexcept {
+    return static_cast<size_t>(-1) / sizeof(value_type);
+  }
+  static constexpr Alloc
+  select_on_container_copy_construction(const Alloc &alloc) {
+    return alloc;
+  }
+};
+} // namespace std

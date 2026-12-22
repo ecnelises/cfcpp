@@ -82,7 +82,8 @@ VM::Value VM::pointer(uint64_t p) const {
   return p;
 }
 std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
-                                            size_t alignment) {
+                                            size_t alignment,
+                                            bool storage_only) {
   if (!p.bits)
     ub("null", "null pointer access");
   if (!checked && !p.origin.owner)
@@ -98,6 +99,9 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
       n > p.origin.hi - p.bits || off > r.bytes.size() ||
       n > r.bytes.size() - off)
     ub("bounds", "out-of-bounds access");
+  if (!storage_only && n &&
+      string_view(r.initialized).substr(off, n).contains(Inactive))
+    ub("lifetime", "access to storage outside an object's lifetime");
   if (checked && p.bits % alignment)
     ub("alignment", "misaligned object access");
   if (writing && !r.writable)
@@ -255,6 +259,49 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
   }
   if (name == "__cf_terminate")
     error("std::terminate called", "E.vm.terminate");
+  if (name == "__cf_allocate" && args.size() == 1) {
+    auto p = alloc(args.front().bits, Allocator);
+    auto &mask = memory.at(p.bits).initialized;
+    std::ranges::fill(mask, Inactive);
+    return p;
+  }
+  if ((name == "__cf_construct_at" || name == "__cf_placement") &&
+      args.size() == 3) {
+    if (strict && mod.dialect.year < 26 && name == "__cf_placement")
+      error("placement new in constant evaluation requires C++26");
+    auto p = args[0];
+    auto n = args[1].bits, align = args[2].bits;
+    if (!align || (align & (align - 1)) || align > 16)
+      error("invalid object alignment");
+    auto [r, off] = resolve(p, n, true, align, true);
+    r->forget(off, n);
+    r->initialized.replace(off, n, n, Uninitialized);
+    return p;
+  }
+  if (name == "__cf_object_end" && args.size() == 2) {
+    auto n = args[1].bits;
+    auto [r, off] = resolve(args[0], n);
+    r->initialized.replace(off, n, n, Inactive);
+    r->forget(off, n);
+    return 0;
+  }
+  if ((name == "__cf_array_size" && args.size() == 2) ||
+      (name == "__cf_deallocate" && args.size() == 3)) {
+    auto p = args[0];
+    auto stride = args.back().bits;
+    auto expected = name == "__cf_deallocate" ? Allocator : ArrayNew;
+    if (p.bits != p.origin.owner || !memory.contains(p.bits) ||
+        memory.at(p.bits).storage != expected || !stride ||
+        memory.at(p.bits).bytes.size() % stride)
+      ub("deallocation", "invalid array storage or element size");
+    auto count = memory.at(p.bits).bytes.size() / stride;
+    if (expected == ArrayNew)
+      return count;
+    if (count != args[1].bits)
+      ub("deallocation", "deallocate count differs from allocated size");
+    release(p.bits);
+    return 0;
+  }
   if (!strict) {
     if (name == "abort")
       error("abort called", "E.vm.abort");
@@ -402,7 +449,7 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
       continue;
     }
     case Bounds:
-      resolve(a, x.imm);
+      resolve(a, x.imm, false, 1, true);
       v = {a.bits, {a.origin.owner, a.bits, a.bits + uint64_t(x.imm)}};
       break;
     case Distance:

@@ -298,6 +298,7 @@ void select_definitions(ir::Module &m, const string &entry) {
   std::erase_if(m.functions, unused);
   std::erase_if(m.data, unused);
 }
+} // namespace
 bool needs_destruction(Ty t) {
   if (t->array())
     return needs_destruction(t->elem);
@@ -312,7 +313,6 @@ bool needs_destruction(Ty t) {
         return true;
   return false;
 }
-} // namespace
 ir::Module lower(Context &ctx) {
   ir::Module module;
   module.target = ctx.opt.target;

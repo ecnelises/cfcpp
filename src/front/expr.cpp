@@ -258,40 +258,28 @@ Expr Parser::prefix() {
     }
     --pos;
   }
-  if (take("new")) {
-    Spec spec;
-    auto type = pointer_ops(specifiers(spec));
-    if (type->incomplete() || type->ref())
-      diagnostic(t.loc, "invalid allocated type");
-    if (type->object() && type->record->abstract)
-      diagnostic(t.loc, "cannot allocate abstract class", "E.class.abstract");
-    bool array = take("[");
-    Expr count = nullptr;
-    if (array) {
-      count = convert(expression(), ty.size_type());
-      need("]");
-    }
-    Expr init = nullptr;
-    if (is("{") || is("(")) {
-      if (array) {
-        init = braced();
-        if (!init->children.empty())
-          diagnostic(t.loc, "explicit array new elements not supported");
-      } else
-        init = initializer(type, true);
-    } else if (type->object())
-      init = construct(type, {}, t.loc);
-    auto n = ctx.make(N::New, t.loc, ty.ptr(type), {count, init});
-    n->bits = array;
-    return n;
-  }
+  if (is("::") && (is("new", 1) || is("delete", 1)))
+    pop();
+  if (take("new"))
+    return allocation(t.loc, false);
+  if (take("__builtin_cfcpp_construct_at"))
+    return allocation(t.loc, true);
+  if (take("__builtin_cfcpp_allocate"))
+    return storage_operation(t.loc, false);
+  if (take("__builtin_cfcpp_deallocate"))
+    return storage_operation(t.loc, true);
   if (take("delete")) {
     bool array = take("[");
     if (array)
       need("]");
     auto arg = decay(prefix());
-    if (!arg->type->ptr())
-      diagnostic(t.loc, "delete requires a pointer");
+    if (!arg->type->ptr() || arg->type->elem->k == K::Void ||
+        arg->type->elem->k == K::Fn)
+      diagnostic(t.loc, "delete requires a pointer to object type",
+                 "E.delete.type");
+    if (ctx.opt.dialect.year >= 26 && arg->type->elem->incomplete())
+      diagnostic(t.loc, "deleting an incomplete class type",
+                 "E.delete.incomplete");
     auto n = ctx.make(N::Delete, t.loc, ty[K::Void], {arg});
     n->bits = array;
     return n;
@@ -340,6 +328,12 @@ Expr Parser::primary() {
     if (e->kind == N::Name || e->kind == N::Field)
       e->parenthesized = true;
     return e;
+  }
+  if (take("__builtin_addressof")) {
+    need("(");
+    auto object = expression(2);
+    need(")");
+    return address(object, t.loc);
   }
   if (take("__builtin_cfcpp_atomic"))
     return atomic_expression(t.loc);
@@ -425,6 +419,10 @@ Expr Parser::postfix(Expr e) {
       } else
         e = deref(binary("+", e, index, t.loc), t.loc);
     } else if (take(".") || take("->")) {
+      if (take("~")) {
+        e = explicit_destructor(e, t.is("->"), t.loc);
+        continue;
+      }
       take("template");
       auto id = is("operator") ? operator_id() : identifier().text;
       while (take("::"))

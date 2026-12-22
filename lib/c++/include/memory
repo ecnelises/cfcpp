@@ -1,0 +1,19 @@
+#pragma once
+#include <__cf/allocator>
+
+namespace std {
+template <class Iter> constexpr void destroy(Iter first, Iter last) {
+  for (; first != last; ++first)
+    std::destroy_at(std::addressof(*first));
+}
+template <class Iter, class Size>
+constexpr Iter destroy_n(Iter first, Size count) {
+  for (; count > 0; --count, ++first)
+    std::destroy_at(std::addressof(*first));
+  return first;
+}
+template <class T> constexpr T *to_address(T *p) noexcept { return p; }
+template <class Pointer> constexpr auto to_address(const Pointer &p) noexcept {
+  return std::to_address(p.operator->());
+}
+} // namespace std

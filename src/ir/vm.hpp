@@ -18,7 +18,9 @@ class VM {
     Value(uint64_t n) : bits(n) {}
     Value(uint64_t n, Provenance p) : bits(n), origin(p) {}
   };
-  enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew };
+  enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew, Allocator };
+  // The byte mask separates lack of a value from lack of a live object.
+  enum ByteState : char { Uninitialized = 0, Initialized = 1, Inactive = 2 };
   struct Region {
     string bytes, initialized;
     bool writable;
@@ -43,7 +45,8 @@ class VM {
   Value pointer(uint64_t addr) const;
   void release(uint64_t p);
   std::pair<Region *, size_t> resolve(Value p, size_t n, bool writing = false,
-                                      size_t alignment = 1);
+                                      size_t alignment = 1,
+                                      bool storage_only = false);
   string read_bytes(Value p, size_t n);
   void put(Value p, string_view bytes, Provenance origin);
   Value invoke(const string &name, const vector<Value> &args, int depth);

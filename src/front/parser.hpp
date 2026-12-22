@@ -121,6 +121,9 @@ class Parser {
   Args list(string_view end, bool trailing = false);
   Expr expression(int minimum = 1);
   Expr prefix();
+  Expr allocation(Loc loc, bool construct_at);
+  Expr storage_operation(Loc loc, bool release);
+  Expr explicit_destructor(Expr operand, bool arrow, Loc loc);
   Expr primary();
   Expr lambda();
   Expr lambda_pointer(Expr e, Ty dest);

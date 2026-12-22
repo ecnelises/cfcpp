@@ -1,0 +1,30 @@
+#pragma once
+#include <exception>
+
+namespace std {
+struct nothrow_t {
+  explicit constexpr nothrow_t() = default;
+};
+inline constexpr nothrow_t nothrow{};
+enum class align_val_t : size_t {};
+class bad_alloc : public exception {
+public:
+  const char *what() const noexcept override { return "std::bad_alloc"; }
+};
+class bad_array_new_length : public bad_alloc {
+public:
+  const char *what() const noexcept override {
+    return "std::bad_array_new_length";
+  }
+};
+template <class T> constexpr T *launder(T *p) noexcept { return p; }
+} // namespace std
+
+inline void *operator new(std::size_t, void *storage) noexcept {
+  return storage;
+}
+inline void *operator new[](std::size_t, void *storage) noexcept {
+  return storage;
+}
+inline void operator delete(void *, void *) noexcept {}
+inline void operator delete[](void *, void *) noexcept {}

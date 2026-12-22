@@ -6,6 +6,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval);
 void emit_rtti(Context &ctx, ir::Module &module, bool eval);
 void emit_exceptions(Context &ctx, ir::Module &module, bool eval);
 ir::Op operation(const string &op);
+bool needs_destruction(Ty type);
 struct Lower {
   Context &ctx;
   ir::Module &module;
@@ -35,6 +36,17 @@ struct Lower {
   vector<Destination> exits, next, handlers;
   vector<std::pair<int, Ty>> constructing;
   vector<int> partial_exceptions;
+  struct Allocation {
+    int storage, address;
+    Ty type;
+    bool array, placement;
+    int constructed;
+  };
+  vector<Allocation> pending_allocations;
+  int new_expression(Expr e);
+  int delete_expression(Expr e);
+  void destroy_array(int address, Ty type, int count);
+  void discard_allocation(const Allocation &allocation);
   int initializing_guard = 0;
   int exception_state();
   int exception_operation(Expr e);

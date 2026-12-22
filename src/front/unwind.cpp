@@ -31,7 +31,7 @@ int adjust_count(Lower &l, int p, int delta) {
 bool escapes(Expr e) {
   if (!e)
     return false;
-  if (e->kind == N::Throw || e->kind == N::Indirect ||
+  if (e->kind == N::Throw || e->kind == N::Indirect || e->kind == N::New ||
       (e->kind == N::ExceptionOp && e->text == "rethrow") ||
       (e->kind == N::Cast && e->text == "dynamic" &&
        (e->lvalue || e->xvalue)) ||
@@ -134,6 +134,15 @@ void emit_exceptions(Context &ctx, ir::Module &module, bool eval) {
   } while (changed);
   std::map<string, Ty> thrown;
   for (auto &e : ctx.nodes) {
+    if (e.kind == N::New) {
+      for (string name : {"std::bad_alloc", "std::bad_array_new_length"}) {
+        auto it = ctx.names.find(name);
+        if (it != ctx.names.end() && !it->second->incomplete()) {
+          it->second->needs_info = true;
+          thrown.emplace(name, it->second);
+        }
+      }
+    }
     Ty t = nullptr;
     if (e.kind == N::Throw && !e.children.empty())
       t = e.arg()->type->plain;
@@ -181,6 +190,9 @@ void Lower::propagate(int frame) {
   // second exception. Keep this record in SSA until local unwinding ends.
   for (auto i = temps.rbegin(); i != temps.rend(); ++i)
     end_lifetime(*i);
+  for (auto it = pending_allocations.rbegin(); it != pending_allocations.rend();
+       ++it)
+    discard_allocation(*it);
   for (int partial : partial_exceptions)
     release_exception(partial);
   if (initializing_guard)
