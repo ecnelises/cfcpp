@@ -55,5 +55,5 @@ public:
 };
 int64_t pp_expression(const Tokens &tokens, Dialect dialect, const Loc &loc);
 Json scan(const Options &opt);
-int preprocess_command(const Options &opt);
+Result<int> preprocess_command(const Options &opt);
 } // namespace cf::front

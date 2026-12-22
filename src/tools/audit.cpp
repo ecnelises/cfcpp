@@ -71,39 +71,41 @@ Json headers(const Options &opt, const Json &index) {
 }
 } // namespace
 
-int audit(const Options &opt) {
+Result<int> audit(const Options &opt) {
   if (opt.action == Action::Headers) {
     if (!opt.inputs.empty())
-      fail("--headers takes no input files");
+      return failure("--headers takes no input files");
     if (opt.resources.empty())
-      fail("cannot locate drafts.json, use --resource-dir");
-    auto index = Json::parse(read_file(opt.resources / "drafts.json"));
-    opt.send_json(
-        opt.dialect.describe(headers(opt, index.at(opt.dialect.base()))));
-    return 0;
+      return failure("cannot locate drafts.json, use --resource-dir");
+    auto index = read_json(opt.resources / "drafts.json");
+    if (!index)
+      return std::unexpected(std::move(index).error());
+    return opt.send_json(
+        opt.dialect.describe(headers(opt, index->at(opt.dialect.base()))));
   }
   if (opt.inputs.empty())
-    fail("--matrix expects at least one source file");
+    return failure("--matrix expects at least one source file");
   vector<Dialect> versions{{20}, {23}, {26}};
   if (opt.dialect.future)
     versions.push_back(opt.dialect);
   Json::Array sources;
   for (auto &path : opt.inputs) {
-    string text = read_file(path);
+    auto text = read_file(path);
+    if (!text)
+      return std::unexpected(std::move(text).error());
     Json::Array modes;
     for (auto &dialect : versions) {
       Options opts = opt;
       opts.dialect = dialect;
-      Json info = dialect.describe(probe(opts, path, text, false));
+      Json info = dialect.describe(probe(opts, path, *text, false));
       info["draft"] = opts.dialect.draft();
       modes.push_back(std::move(info));
     }
     sources.push_back({{"path", path}, {"modes", std::move(modes)}});
   }
-  opt.send_json({{"format", "cfcpp.matrix/1"},
-                 {"target", opt.target.name()},
-                 {"method", "front-end acceptance by language mode"},
-                 {"sources", std::move(sources)}});
-  return 0;
+  return opt.send_json({{"format", "cfcpp.matrix/1"},
+                        {"target", opt.target.name()},
+                        {"method", "front-end acceptance by language mode"},
+                        {"sources", std::move(sources)}});
 }
 } // namespace cf

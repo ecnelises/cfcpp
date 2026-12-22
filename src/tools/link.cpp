@@ -7,20 +7,32 @@ namespace cf {
 namespace {
 struct Temporary {
   fs::path path;
-  Temporary() {
-    auto pattern = (fs::temp_directory_path() / "cfcpp-XXXXXX").string();
+  Temporary() = default;
+  Temporary(const Temporary &) = delete;
+  Temporary &operator=(const Temporary &) = delete;
+
+  [[nodiscard]] Result<void> create() {
+    std::error_code ec;
+    const auto root = fs::temp_directory_path(ec);
+    if (ec)
+      return failure("cannot locate temporary directory: " + ec.message());
+    auto pattern = (root / "cfcpp-XXXXXX").string();
     if (!mkdtemp(pattern.data()))
-      fail("cannot create temporary directory");
+      return failure("cannot create temporary directory");
     path = pattern;
+    return {};
   }
   ~Temporary() {
     std::error_code ec;
-    fs::remove_all(path, ec);
+    if (!path.empty())
+      fs::remove_all(path, ec);
   }
-  string put(const string &name, string_view contents) const {
+  [[nodiscard]] Result<void> add(vector<string> &arguments, const string &name,
+                                 string_view contents) const {
     auto p = path / name;
-    write_file(p, contents);
-    return p.string();
+    return write_file(p, contents).transform([&] {
+      arguments.push_back(p.string());
+    });
   }
 };
 string default_output(const Options &opt, Target t) {
@@ -65,36 +77,40 @@ string triple(Target t) {
   return arch + "-linux-gnu";
 }
 } // namespace
-int emit_native(const Options &opt, const vector<ir::Module> &modules,
-                const vector<string> &objects) {
+Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
+                        const vector<string> &objects) {
   Target t = modules.empty() ? opt.target : modules.front().target;
   auto path = default_output(opt, t);
   if (t.arch == Target::VM) {
     if (!objects.empty() || modules.size() != 1)
-      fail("expected one VM translation unit");
+      return failure("expected one VM translation unit");
     if (opt.output.empty())
       path = "a.cfvm";
-    write_file(path, ir::vm_image(modules.front(),
-                                  opt.entry.empty() ? "main" : opt.entry)
-                             .dump(opt.pretty) +
-                         "\n");
-    return 0;
+    return write_file(path, ir::vm_image(modules.front(),
+                                         opt.entry.empty() ? "main" : opt.entry)
+                                    .dump(opt.pretty) +
+                                "\n")
+        .transform([] { return 0; });
   }
   if (opt.action != Action::Link) {
     if (!objects.empty() || modules.size() != 1)
-      fail("expected one translation unit");
+      return failure("expected one translation unit");
     bool listing = opt.action == Action::Assembly;
     auto im = backend::generate(modules[0], listing);
-    write_file(path, listing ? im.assembly() : im.object());
-    return 0;
+    return write_file(path, listing ? im.assembly() : im.object())
+        .transform([] { return 0; });
   }
   Temporary tmp;
+  if (auto status = tmp.create(); !status)
+    return std::unexpected(std::move(status).error());
   vector<string> inputs;
   for (size_t i = 0; i < modules.size(); ++i) {
     if (modules[i].target != t)
-      fail("cannot link modules for different targets");
-    inputs.push_back(
-        tmp.put(to_string(i) + ".o", backend::generate(modules[i]).object()));
+      return failure("cannot link modules for different targets");
+    if (auto status = tmp.add(inputs, to_string(i) + ".o",
+                              backend::generate(modules[i]).object());
+        !status)
+      return std::unexpected(std::move(status).error());
   }
   for (auto &file : objects)
     inputs.push_back(fs::absolute(file).string());
@@ -128,23 +144,30 @@ int emit_native(const Options &opt, const vector<ir::Module> &modules,
                                root / "usr/lib",
                                root / "lib",
                                root / triple(t) / "lib"};
-      auto crt = [&](string name) {
+      auto lookup = [&](string_view name) -> std::optional<string> {
         for (auto &dir : dirs)
           if (fs::is_regular_file(dir / name))
             return (dir / name).string();
-        fail("missing " + name + " for " + t.name() +
-             " (select a libc sysroot or use -ffreestanding)");
+        return std::nullopt;
       };
+      std::map<string, string> crt;
+      for (string name : {"crt1.o", "crti.o", "crtn.o"}) {
+        auto file = lookup(name);
+        if (!file)
+          return failure("missing " + name + " for " + t.name() +
+                         " (select a libc sysroot or use -ffreestanding)");
+        crt.emplace(name, std::move(*file));
+      }
       string loader = t.arch == Target::X64 ? "/lib64/ld-linux-x86-64.so.2"
                       : t.arch == Target::ARM64
                           ? "/lib/ld-linux-aarch64.so.1"
                           : "/lib/ld-linux-riscv64-lp64d.so.1";
-      args.insert(args.end(),
-                  {"-dynamic-linker", loader, crt("crt1.o"), crt("crti.o")});
+      args.insert(args.end(), {"-dynamic-linker", loader, crt.at("crt1.o"),
+                               crt.at("crti.o")});
       for (auto &dir : dirs)
         if (fs::is_directory(dir))
           args.push_back("-L" + dir.string());
-      tail = {"-lc", crt("crtn.o")};
+      tail = {"-lc", crt.at("crtn.o")};
       // A relocated Debian cross prefix can be used as its own sysroot.
       // Its glibc script still names /usr/<triple>/lib. Reproduce that
       // group inside this root without rewriting the user's files.
@@ -155,22 +178,26 @@ int emit_native(const Options &opt, const vector<ir::Module> &modules,
         if (fs::is_regular_file(script) && fs::file_size(script) < 8192 &&
             fs::is_regular_file(lib / "libc.so.6") &&
             fs::is_regular_file(dynamic) &&
-            fs::is_regular_file(lib / "libc_nonshared.a") &&
-            read_file(script).contains("/usr/" + triple(t) +
-                                       "/lib/libc.so.6")) {
-          tail = {"--start-group",
-                  (lib / "libc.so.6").string(),
-                  (lib / "libc_nonshared.a").string(),
-                  "--push-state",
-                  "--as-needed",
-                  dynamic.string(),
-                  "--pop-state",
-                  "--end-group",
-                  crt("crtn.o")};
+            fs::is_regular_file(lib / "libc_nonshared.a")) {
+          auto contents = read_file(script);
+          if (!contents)
+            return std::unexpected(std::move(contents).error());
+          if (contents->contains("/usr/" + triple(t) + "/lib/libc.so.6"))
+            tail = {"--start-group",
+                    (lib / "libc.so.6").string(),
+                    (lib / "libc_nonshared.a").string(),
+                    "--push-state",
+                    "--as-needed",
+                    dynamic.string(),
+                    "--pop-state",
+                    "--end-group",
+                    crt.at("crtn.o")};
         }
       }
     } else if (!opt.nostdlib && opt.entry.empty()) {
-      args.push_back(tmp.put("crt0.o", backend::startup(t).object()));
+      if (auto status = tmp.add(args, "crt0.o", backend::startup(t).object());
+          !status)
+        return std::unexpected(std::move(status).error());
     }
   } else if (t.os == Target::Darwin) {
     args = {linker("ld64.lld"),
@@ -209,11 +236,12 @@ int emit_native(const Options &opt, const vector<ir::Module> &modules,
     } else if (hosted) {
       auto def = opt.resources / "runtime/windows/ucrtbase.def";
       string archive = (tmp.path / "ucrtbase.lib").string();
-      int rc = spawn({linker("lld-link"), "/lib", "/def:" + def.string(),
-                      t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
-                      "/out:" + archive},
-                     opt.verbose);
-      if (rc)
+      auto rc =
+          spawn({linker("lld-link"), "/lib", "/def:" + def.string(),
+                 t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
+                 "/out:" + archive},
+                opt.verbose);
+      if (!rc || *rc != 0)
         return rc;
       tail.push_back(archive);
       args.push_back("/entry:" + entry("__cf_start"));
@@ -223,7 +251,10 @@ int emit_native(const Options &opt, const vector<ir::Module> &modules,
           for (auto &f : module.functions)
             if (f.name == "main")
               arguments = !f.params.empty();
-        inputs.push_back(tmp.put("entry.obj", ucrt_entry(t, arguments)));
+        if (auto status =
+                tmp.add(inputs, "entry.obj", ucrt_entry(t, arguments));
+            !status)
+          return std::unexpected(std::move(status).error());
       }
     } else
       args.push_back("/entry:" + entry("main"));

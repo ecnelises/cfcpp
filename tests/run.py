@@ -21,6 +21,47 @@ def tool(name, *args, input=None, ok=True, cwd=None):
     return p.stdout if ok else p.stderr
 
 
+class Driver(unittest.TestCase):
+    def test_expected_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = root / "absent"
+            source = "int main(){return 0;}"
+            checks = [
+                ("", ["-std=c++17", "-"], "unsupported language"),
+                ("", ["--target=unknown", "-"], "unsupported target"),
+                ("", ["--target"], "missing argument"),
+                ("", ["-o"], "missing argument"),
+                ("", ["-D"], "missing argument"),
+                ("", ["--entry"], "missing argument"),
+                ("", [missing], "cannot open"),
+                ("opt", [missing], "cannot open"),
+                ("", ["-c", "-", "-o", missing / "test.o"], "cannot write"),
+                ("", ["--target=vm", "-", "-o", root], "cannot write"),
+                ("", ["--ld=" + str(missing), "-", "-o", root / "test"], "cannot run"),
+                ("", ["--run", "--stdin=" + str(missing), "-"], "cannot open"),
+            ]
+            for name, args, message in checks:
+                with self.subTest(name=name, args=args):
+                    err = json.loads(tool(name, "--json", *args, input=source, ok=False))
+                    self.assertEqual(err["severity"], "error")
+                    self.assertEqual(err["code"], "E.driver")
+                    self.assertIn(message, err["message"])
+            err = json.loads(tool("vm", "--json", "-", input="{", ok=False))
+            self.assertEqual(err["code"], "E.input")
+            self.assertIn("JSON", err["message"])
+
+    def test_split_arguments(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "some file.h").write_text("constexpr int n=TOTAL;\n")
+            output = root / "saved image.cfvm"
+            source = '#include "some file.h"\nextern "C" int value(){return n;}'
+            tool("", "-target", "vm", "-D", "TOTAL=42", "-I", root, "--entry", "value",
+                 "-o", output, "-", input=source)
+            self.assertEqual(json.loads(tool("vm", output))["result"], 42)
+
+
 class IR(unittest.TestCase):
     def test_sysroot(self):
         pins = json.loads(tool("sysroot", "--list"))

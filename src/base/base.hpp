@@ -1,5 +1,6 @@
 #pragma once
 #include "base/json.hpp"
+#include <expected>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -31,6 +32,21 @@ struct Error : std::runtime_error {
         code(std::move(code)) {}
   Json json() const;
 };
+template <class T> using Result = std::expected<T, Error>;
+[[nodiscard]] inline auto failure(string message, string code = "E.driver",
+                                  Loc location = {}) {
+  return std::unexpected(
+      Error{std::move(location), std::move(message), std::move(code)});
+}
+
+// At a recursive parsing boundary a missing mandatory input terminates this
+// translation unit. Preserve its diagnostic, including all source notes.
+template <class T> T require_input(Result<T> result) {
+  if (!result)
+    throw std::move(result).error();
+  return *std::move(result);
+}
+
 [[noreturn]] inline void fail(Loc loc, string message,
                               string code = "E.frontend") {
   throw Error(std::move(loc), std::move(message), std::move(code));
@@ -38,9 +54,11 @@ struct Error : std::runtime_error {
 [[noreturn]] inline void fail(string message) {
   fail({}, std::move(message), "E.driver");
 }
-string read_file(const fs::path &path);
-void write_file(const fs::path &path, string_view data);
-int spawn(const vector<string> &args, bool verbose = false);
+[[nodiscard]] Result<string> read_file(const fs::path &path);
+[[nodiscard]] Result<Json> read_json(const fs::path &path);
+[[nodiscard]] Result<void> write_file(const fs::path &path, string_view data);
+[[nodiscard]] Result<int> spawn(const vector<string> &args,
+                                bool verbose = false);
 string hex_bytes(string_view bytes);
 string unhex(string_view text);
 uint64_t align_up(uint64_t value, uint64_t align);
@@ -51,7 +69,7 @@ struct Target {
   string symbol(string_view s) const;
   string format() const;
   int long_size() const { return os == Windows ? 4 : 8; }
-  static Target parse(string name);
+  [[nodiscard]] static Result<Target> parse(string name);
   static Target host();
   bool operator==(const Target &) const = default;
 };
@@ -73,10 +91,10 @@ struct Dialect {
   string base() const { return "c++" + to_string(year); }
   string name() const { return future ? "future" : base(); }
   bool operator==(const Dialect &) const = default;
-  static Dialect parse(string_view name);
-  static Dialect from_ir(const Json &module);
+  [[nodiscard]] static Result<Dialect> parse(string_view name);
+  [[nodiscard]] static Result<Dialect> from_ir(const Json &module);
   static Json available();
-  void enable(string paper);
+  [[nodiscard]] Result<void> enable(string paper);
   bool enabled(string_view paper) const;
   Json describe(Json info) const;
 };

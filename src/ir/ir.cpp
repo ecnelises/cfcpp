@@ -196,8 +196,8 @@ Module Module::parse(const Json &j) {
   if (j.at("format").str() != "cfcpp.ir/1")
     fail({}, "expected cfcpp.ir/1", "E.ir");
   Module m;
-  m.target = Target::parse(j.at("target").str());
-  m.dialect = Dialect::from_ir(j);
+  m.target = require_input(Target::parse(j.at("target").str()));
+  m.dialect = require_input(Dialect::from_ir(j));
   if (!j.get("data").null())
     for (auto &v : j.at("data").array()) {
       auto &d = m.data.emplace_back();

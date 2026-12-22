@@ -30,7 +30,7 @@ string usage() {
 )";
 }
 } // namespace
-void Options::parse(int argc, char **argv) {
+Result<void> Options::parse(int argc, char **argv) {
   vector<string> requested;
   tool = fs::path(argv[0]).filename();
   if (tool == "cfcpp-opt") {
@@ -54,11 +54,19 @@ void Options::parse(int argc, char **argv) {
       json = true;
   for (int i = 1; i < argc; ++i) {
     string a = argv[i];
-    auto next = [&]() -> string {
+    // Normalize options taking a separate argument before dispatch. This
+    // keeps a missing argument on the ordinary diagnostic path.
+    if (a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-L" ||
+        a == "-l" || a == "--entry" || a == "--proposal" || a == "--target" ||
+        a == "-target") {
       if (++i >= argc)
-        fail("missing argument to '" + a + "'");
-      return argv[i];
-    };
+        return failure("missing argument to '" + a + "'");
+      if (a == "-target")
+        a = "--target";
+      if (a.starts_with("--"))
+        a += '=';
+      a += argv[i];
+    }
     auto value = [&] { return a.substr(a.find('=') + 1); };
     if (a == "--") {
       auto &rest =
@@ -70,7 +78,7 @@ void Options::parse(int argc, char **argv) {
     if (a == "--run") {
       action = Action::Vm;
       if (!target_set)
-        target = Target::parse("vm");
+        target = {Target::VM, Target::Virtual};
     } else if (a == "--link")
       action = Action::Link;
     else if (a == "--help" || a == "-h")
@@ -79,8 +87,8 @@ void Options::parse(int argc, char **argv) {
       action = Action::Version;
     else if (a == "--list-proposals")
       action = Action::Proposals;
-    else if (a == "--proposal" || a.starts_with("--proposal="))
-      requested.push_back(a == "--proposal" ? next() : value());
+    else if (a.starts_with("--proposal="))
+      requested.push_back(value());
     else if (a == "--list-targets" || a == "--print-targets")
       action = Action::Targets;
     else if (a == "--json" || a == "-fdiagnostics-format=json")
@@ -89,8 +97,6 @@ void Options::parse(int argc, char **argv) {
       pretty = true;
     else if (a == "-v" || a == "--verbose")
       verbose = true;
-    else if (a == "-o")
-      output = next();
     else if (a.starts_with("-o"))
       output = a.substr(2);
     else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3")
@@ -98,11 +104,16 @@ void Options::parse(int argc, char **argv) {
     else if (a == "-O")
       level = 1;
     else if (a.starts_with("-std=") || a.starts_with("--std=")) {
-      dialect = Dialect::parse(value());
+      auto parsed = Dialect::parse(value());
+      if (!parsed)
+        return std::unexpected(std::move(parsed).error());
+      dialect = std::move(*parsed);
       std_set = true;
-    } else if (a.starts_with("--target=") || a == "-target" ||
-               a == "--target") {
-      target = Target::parse(a.contains('=') ? value() : next());
+    } else if (a.starts_with("--target=")) {
+      auto parsed = Target::parse(value());
+      if (!parsed)
+        return std::unexpected(std::move(parsed).error());
+      target = *parsed;
       target_set = true;
     } else if (a == "--verify")
       action = Action::Verify;
@@ -142,8 +153,8 @@ void Options::parse(int argc, char **argv) {
       linker = value();
     else if (a.starts_with("--format="))
       scan_format = value();
-    else if (a == "--entry" || a.starts_with("--entry="))
-      entry = a == "--entry" ? next() : value();
+    else if (a.starts_with("--entry="))
+      entry = value();
     else if (a.starts_with("--input="))
       vm_input = value();
     else if (a.starts_with("--stdin="))
@@ -157,14 +168,14 @@ void Options::parse(int argc, char **argv) {
       auto end = text.data() + text.size();
       auto r = std::from_chars(text.data(), end, n);
       if (r.ec != std::errc{} || r.ptr != end || !n || n > INT64_MAX)
-        fail("expected a positive VM limit");
+        return failure("expected a positive VM limit");
       if (a.starts_with("--steps="))
         vm_steps = n;
       else if (a.starts_with("--memory="))
         vm_memory = n;
       else {
         if (n > 1024)
-          fail("maximum VM call depth is 1024");
+          return failure("maximum VM call depth is 1024");
         vm_depth = int(n);
       }
     } else if (a.starts_with("--arg=")) {
@@ -172,26 +183,28 @@ void Options::parse(int argc, char **argv) {
       int64_t n;
       auto r = std::from_chars(text.data(), text.data() + text.size(), n);
       if (r.ec != std::errc{} || r.ptr != text.data() + text.size())
-        fail("expected integer --arg");
+        return failure("expected integer --arg");
       arguments.push_back(n);
     } else if (a.starts_with("-I"))
-      include.emplace_back(a.size() == 2 ? next() : a.substr(2));
+      include.emplace_back(a.substr(2));
     else if (a.starts_with("-D") || a.starts_with("-U"))
-      defines.emplace_back(a[1], a.size() == 2 ? next() : a.substr(2));
+      defines.emplace_back(a[1], a.substr(2));
     else if (a.starts_with("-l") || a.starts_with("-L"))
-      link.push_back(a.size() == 2 ? a + next() : a);
+      link.push_back(a);
     else if (a != "-" && a.starts_with('-'))
-      fail("unknown option '" + a + "'");
+      return failure("unknown option '" + a + "'");
     else
       inputs.push_back(std::move(a));
   }
   for (auto &paper : requested)
-    dialect.enable(paper);
+    if (auto result = dialect.enable(std::move(paper)); !result)
+      return result;
   if (vm_input && vm_input_file)
-    fail("choose either --stdin or --input");
+    return failure("choose either --stdin or --input");
   if (vm_input_file == "-" &&
       (inputs.empty() || std::ranges::find(inputs, "-") != inputs.end()))
-    fail("standard input cannot supply both VM input and source or IR");
+    return failure(
+        "standard input cannot supply both VM input and source or IR");
   if (resources.empty()) {
     std::error_code ec;
     fs::path exe = fs::read_symlink("/proc/self/exe", ec);
@@ -205,30 +218,33 @@ void Options::parse(int argc, char **argv) {
         break;
       }
   }
+  return {};
 }
-void Options::send(string_view data) const {
-  write_file(output.empty() ? "-" : output, data);
+Result<int> Options::send(string_view data) const {
+  return write_file(output.empty() ? "-" : output, data).transform([] {
+    return 0;
+  });
 }
-void Options::send_json(const Json &v) const { send(v.dump(pretty) + "\n"); }
-int run(const Options &opt) {
+Result<int> Options::send_json(const Json &v) const {
+  return send(v.dump(pretty) + "\n");
+}
+Result<int> run(const Options &opt) {
   using enum Action;
   if (opt.action == Help) {
-    opt.send(usage());
-    return 0;
+    return opt.send(usage());
   }
   if (opt.action == Version) {
     if (opt.json)
-      opt.send_json({{"name", "cfcpp"},
-                     {"version", "0.1"},
-                     {"host", Target::host().name()},
-                     {"ir", "cfcpp.ir/1"}});
+      return opt.send_json({{"name", "cfcpp"},
+                            {"version", "0.1"},
+                            {"host", Target::host().name()},
+                            {"ir", "cfcpp.ir/1"}});
     else
-      opt.send("cfcpp 0.1 (experimental) " + Target::host().name() + "\n");
-    return 0;
+      return opt.send("cfcpp 0.1 (experimental) " + Target::host().name() +
+                      "\n");
   }
   if (opt.action == Proposals) {
-    opt.send_json(Dialect::available());
-    return 0;
+    return opt.send_json(Dialect::available());
   }
   if (opt.action == Targets) {
     Json::Array list;
@@ -244,35 +260,32 @@ int run(const Options &opt) {
       text += t.name() + "\n";
     }
     if (opt.json)
-      opt.send_json(list);
+      return opt.send_json(list);
     else
-      opt.send(text);
-    return 0;
+      return opt.send(text);
   }
   if (opt.tool == "cfcpp-opt" || opt.tool == "cfcpp-codegen" ||
       opt.tool == "cfcpp-vm") {
     if (opt.inputs.size() > 1)
-      fail("expected one IR module");
+      return failure("expected one IR module");
     string entry = opt.entry;
-    auto m = ir::load_image(
-        Json::parse(read_file(opt.inputs.empty() ? "-" : opt.inputs[0])),
-        entry);
+    auto image = read_json(opt.inputs.empty() ? "-" : opt.inputs.front());
+    if (!image)
+      return std::unexpected(std::move(image).error());
+    auto m = ir::load_image(*image, entry);
     if (opt.std_set && m.dialect != opt.dialect)
-      fail({}, "language mode does not match the module", "E.ir.dialect");
+      return failure("language mode does not match the module", "E.ir.dialect");
     if (opt.target_set && m.target != opt.target)
-      fail("target does not match the module");
+      return failure("target does not match the module");
     if (opt.action == Verify) {
-      opt.send_json({{"valid", true}});
-      return 0;
+      return opt.send_json({{"valid", true}});
     }
     if (opt.action == Analyze) {
-      opt.send_json(ir::analyze(m));
-      return 0;
+      return opt.send_json(ir::analyze(m));
     }
     ir::optimize(m, opt.level);
     if (opt.action == Optimize) {
-      opt.send_json(m.json());
-      return 0;
+      return opt.send_json(m.json());
     }
     if (opt.action == Vm)
       return execute_vm(opt, m, entry, true);
@@ -283,15 +296,14 @@ int run(const Options &opt) {
         ir::wrap_main(m);
       return emit_native(opt, {m});
     }
-    fail("invalid IR action");
+    return failure("invalid IR action");
   }
   if (opt.action == Matrix || opt.action == Headers)
     return audit(opt);
   if (opt.action == Preprocess || opt.action == Tokens)
     return front::preprocess_command(opt);
   if (opt.action == Scan) {
-    opt.send_json(front::scan(opt));
-    return 0;
+    return opt.send_json(front::scan(opt));
   }
   return compile(opt);
 }
@@ -311,8 +323,8 @@ int main(int argc, char **argv) {
     return 1;
   };
   try {
-    opt.parse(argc, argv);
-    return cf::run(opt);
+    auto result = opt.parse(argc, argv).and_then([&] { return cf::run(opt); });
+    return result ? *result : diagnose(result.error());
   } catch (const cf::Error &e) {
     return diagnose(e);
   } catch (const std::exception &e) {

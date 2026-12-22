@@ -28,12 +28,13 @@ Json Error::json() const {
   }
   return result;
 }
-string read_file(const fs::path &path) {
+Result<string> read_file(const fs::path &path) {
   std::ifstream f;
   if (path != "-") {
     f.open(path, std::ios::binary);
     if (!f)
-      fail("cannot open '" + path.string() + "': " + std::strerror(errno));
+      return failure("cannot open '" + path.string() +
+                     "': " + std::strerror(errno));
   }
   std::istream &in = path == "-" ? std::cin : f;
   string bytes;
@@ -41,31 +42,42 @@ string read_file(const fs::path &path) {
   while (in.read(buf, sizeof(buf)) || in.gcount())
     bytes.append(buf, in.gcount());
   if (in.bad())
-    fail("cannot read '" + path.string() + "'");
+    return failure("cannot read '" + path.string() + "'");
   return bytes;
 }
-void write_file(const fs::path &path, string_view bytes) {
+Result<Json> read_json(const fs::path &path) {
+  return read_file(path).and_then([&](string contents) -> Result<Json> {
+    try {
+      return Json::parse(contents);
+    } catch (const std::runtime_error &e) {
+      return failure(path.string() + ": " + e.what(), "E.input");
+    }
+  });
+}
+Result<void> write_file(const fs::path &path, string_view bytes) {
   if (path == "-") {
     std::cout.write(bytes.data(), bytes.size()).flush();
     if (!std::cout)
-      fail("cannot write standard output");
-    return;
+      return failure("cannot write standard output");
+    return {};
   }
   std::ofstream f(path, std::ios::binary);
   if (!f)
-    fail("cannot write '" + path.string() + "': " + std::strerror(errno));
+    return failure("cannot write '" + path.string() +
+                   "': " + std::strerror(errno));
   f.write(bytes.data(), bytes.size());
   f.close();
   if (!f)
-    fail("error writing '" + path.string() + "'");
+    return failure("error writing '" + path.string() + "'");
+  return {};
 }
-int spawn(const vector<string> &args, bool verbose) {
+Result<int> spawn(const vector<string> &args, bool verbose) {
   if (args.empty())
-    fail("empty command");
+    return failure("empty command");
   vector<char *> argv;
   for (auto &arg : args) {
     if (arg.contains('\0'))
-      fail("NUL byte in command argument");
+      return failure("NUL byte in command argument");
     argv.push_back(const_cast<char *>(arg.c_str()));
     if (verbose)
       std::cerr << quote(arg) << ' ';
@@ -77,11 +89,11 @@ int spawn(const vector<string> &args, bool verbose) {
   int rc =
       posix_spawnp(&child, argv[0], nullptr, nullptr, argv.data(), environ);
   if (rc)
-    fail("cannot run '" + args[0] + "': " + std::strerror(rc));
+    return failure("cannot run '" + args[0] + "': " + std::strerror(rc));
   int status;
   while (waitpid(child, &status, 0) < 0)
     if (errno != EINTR)
-      fail("cannot wait for '" + args[0] + "'");
+      return failure("cannot wait for '" + args[0] + "'");
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 string hex_bytes(string_view bytes) {
@@ -136,7 +148,7 @@ string Target::format() const {
     return "cfcpp.vm/1";
   return os == Linux ? "elf" : os == Darwin ? "mach-o" : "coff";
 }
-Target Target::parse(string name) {
+Result<Target> Target::parse(string name) {
   if (name == "cfcpp-vm" || name == "vm64")
     name = "vm";
   if (name.starts_with("arm64-"))
@@ -156,7 +168,7 @@ Target Target::parse(string name) {
     if (target.os == Darwin && name == a + "-apple-darwin")
       return target;
   }
-  fail("unsupported target '" + name + "'");
+  return failure("unsupported target '" + name + "'");
 }
 Target Target::host() {
 #if defined(__aarch64__) && defined(__APPLE__)
@@ -169,15 +181,15 @@ Target Target::host() {
   return {X64, Linux};
 #endif
 }
-Dialect Dialect::parse(string_view s) {
+Result<Dialect> Dialect::parse(string_view s) {
   if (s == "future" || s == "c++future")
-    return {26, true};
+    return Dialect{26, true};
   if (s == "20" || s == "c++20")
-    return {20};
+    return Dialect{20};
   if (s == "23" || s == "c++23")
-    return {23};
+    return Dialect{23};
   if (s == "26" || s == "c++26" || s == "c++2c")
-    return {26};
-  fail("unsupported language version '" + string(s) + "'");
+    return Dialect{26};
+  return failure("unsupported language version '" + string(s) + "'");
 }
 } // namespace cf

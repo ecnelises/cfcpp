@@ -48,11 +48,11 @@ struct Options {
   string scan_format = "p1689";
   Target target = Target::host();
   Dialect dialect;
-  void parse(int argc, char **argv);
-  void send(string_view data) const;
-  void send_json(const Json &v) const;
+  Result<void> parse(int argc, char **argv);
+  Result<int> send(string_view data) const;
+  Result<int> send_json(const Json &v) const;
 };
-int audit(const Options &opt);
-int compile(const Options &opt);
-int run(const Options &opt);
+Result<int> audit(const Options &opt);
+Result<int> compile(const Options &opt);
+Result<int> run(const Options &opt);
 } // namespace cf

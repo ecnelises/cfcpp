@@ -168,7 +168,7 @@ void Preprocessor::include(Tokens tokens, const Loc &loc, bool embed) {
     if (h.count != tokens.size())
       bad(loc, "trailing tokens in #include");
     if (!once.contains(fs::weakly_canonical(path).string()))
-      file(path, read_file(path));
+      file(path, require_input(read_file(path)));
     return;
   }
   std::unordered_map<string, Tokens> params;
@@ -212,7 +212,7 @@ void Preprocessor::include(Tokens tokens, const Loc &loc, bool embed) {
   if (!n)
     append("if_empty");
   else {
-    auto bytes = read_file(path);
+    auto bytes = require_input(read_file(path));
     if (bytes.size() < n)
       bad(loc, "embedded resource changed during translation");
     append("prefix");
@@ -353,7 +353,7 @@ Preprocessed Preprocessor::run(const fs::path &path, string_view source) {
   return std::move(result);
 }
 Preprocessed Preprocessor::run(const fs::path &path) {
-  return run(path, read_file(path));
+  return run(path, require_input(read_file(path)));
 }
 Tokens Preprocessed::parser_tokens() const {
   Tokens out;
@@ -370,17 +370,16 @@ Tokens Preprocessed::parser_tokens() const {
     }
   return out;
 }
-int preprocess_command(const Options &opt) {
+Result<int> preprocess_command(const Options &opt) {
   if (opt.inputs.size() != 1)
-    fail("expected one source file");
+    return failure("expected one source file");
   auto unit = Preprocessor(opt).run(opt.inputs.front());
   if (opt.action == Action::Tokens) {
     Json::Array list;
     for (auto &t : unit.parser_tokens())
       list.push_back(t.json());
-    opt.send_json({{"format", "cfcpp.tokens/1"}, {"tokens", list}});
+    return opt.send_json({{"format", "cfcpp.tokens/1"}, {"tokens", list}});
   } else
-    opt.send(unit.text());
-  return 0;
+    return opt.send(unit.text());
 }
 } // namespace cf::front
