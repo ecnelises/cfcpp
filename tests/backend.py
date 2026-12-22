@@ -106,7 +106,7 @@ def make_suite(tool, loop):
                         objects = []
                         for src in (first, last):
                             obj = src.with_suffix(".o")
-                            tool("", "--target=" + target, "-c", "-O2", src, "-o", obj)
+                            tool("", "--target=" + target, "-ffreestanding", "-c", "-O2", src, "-o", obj)
                             objects.append(obj)
                         exe = root / ("joined-" + target)
                         tool("", "--target=" + target, "-ffreestanding", *objects, "-o", exe)
