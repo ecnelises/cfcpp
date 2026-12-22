@@ -284,6 +284,7 @@ Expr Parser::primary() {
     if (take("(")) {
         auto e = expression();
         need(")");
+        if (e->kind == N::Name || e->kind == N::Field) e->parenthesized = true;
         return e;
     }
     if (take("__builtin_cfcpp_atomic")) return atomicExpression(t.loc);

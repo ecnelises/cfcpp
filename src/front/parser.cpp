@@ -191,17 +191,37 @@ string Parser::qualify(string_view name) const {
     return s.empty() ? string(name) : s + "::" + string(name);
 }
 vector<string> Parser::paths(const string& name) const {
-    if (name.starts_with("::")) return {name.substr(2)};
     vector<string> result;
+    auto append = [&](string path) {
+        // Class-qualified lookup can find static data, nested types and
+        // member templates in a base even without an object expression.
+        if (path.contains("::")) {
+            auto it = ctx.names.find(scopeOf(path));
+            if (it != ctx.names.end() && it->second->object()) {
+                auto r = it->second->record;
+                if (!r->bases.empty()) {
+                    auto id = unqualified(path);
+                    if (auto found = memberOwner(r, id, peek().loc); found && found != r) {
+                        path = found->name + "::" + id;
+                    }
+                }
+            }
+        }
+        result.push_back(std::move(path));
+    };
+    if (name.starts_with("::")) {
+        append(name.substr(2));
+        return result;
+    }
     string base = scopeName();
     while (!base.empty()) {
-        result.push_back(base + "::" + name);
+        append(base + "::" + name);
         base = scopeOf(base);
     }
-    result.push_back(name);
+    append(name);
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
         for (auto& s : it->usingNS)
-            result.push_back(s + "::" + name);
+            append(s + "::" + name);
     return result;
 }
 string Parser::operatorId() {

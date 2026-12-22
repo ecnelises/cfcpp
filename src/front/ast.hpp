@@ -76,6 +76,7 @@ struct Type {
     bool object() const { return k == K::Record; }
     bool aggregate() const { return object() || array(); }
     bool scalar() const { return number() || ptr() || k == K::Null || k == K::Enum; }
+    bool placeholder() const { return k == K::Auto || ((ref() || ptr()) && elem->k == K::Auto); }
     bool incomplete() const;
     int size() const;
     int align() const;
@@ -86,6 +87,7 @@ struct TypeSystem {
     Target target;
     std::deque<Type> pool;
     Map<Ty> builtins;
+    Ty decltypeAuto = nullptr;
     Ty basic[int(K::Enum) + 1] = {};
     explicit TypeSystem(Target target);
     Ty add(Type type);
@@ -167,7 +169,7 @@ struct Node {
     Function* fn = nullptr;
     bool lvalue = false;
     bool xvalue = false;
-    bool checked = false;
+    bool checked = false, parenthesized = false;
     Expr arg(size_t index = 0) const { return children.at(index); }
     Json json() const;
 };
@@ -192,7 +194,7 @@ struct Variable {
 struct Function {
     string name, symbol;
     Loc loc;
-    Ty result = nullptr;
+    Ty result = nullptr, returnPattern = nullptr;
     Vars params;
     Expr body = nullptr;
     Record* owner = nullptr;

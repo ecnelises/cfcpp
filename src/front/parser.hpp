@@ -59,6 +59,7 @@ class Parser {
     void skipStatement();
     string qualify(string_view name) const;
     string scopeName() const;
+    Record* memberOwner(Record* record, const string& name, Loc loc) const;
     vector<string> paths(const string& name) const;
     string qualifiedId(bool allowOperator = false);
     string operatorId();

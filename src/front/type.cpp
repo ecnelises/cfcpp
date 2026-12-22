@@ -108,6 +108,7 @@ TypeSystem::TypeSystem(Target t) : target(t) {
     make(LongDouble, "long double", t.os == Target::Darwin ? 8 : 16);
     make(Null, "decltype(nullptr)", 8);
     make(Auto, "auto", 0);
+    decltypeAuto = add({K::Auto, "decltype(auto)"});
 }
 Ty TypeSystem::intern(Type t) {
     string key = to_string(int(t.k)) + ":" + to_string(uintptr_t(t.elem)) + ":" +

@@ -121,7 +121,7 @@ void Parser::templateDecl() {
     def.alias = is("using");
     if (def.record || def.alias) {
         pop();
-        def.name = qualify(identifier().text);
+        def.name = qualify(qualifiedId());
         if (def.record && is("<")) {
             def.partial = true;
             omit = pos - start;
@@ -265,6 +265,12 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
             value.scopes.push_back(scopes.back());
         }
         value.templateDepth = templateDepth;
+        if (i < args.size() && !def.record && !def.variable && !def.alias) {
+            // An explicit type cannot supply a non-type template parameter,
+            // nor can a literal supply a type. Discard the candidate only.
+            if (param.type && !value.typeStart()) return {};
+            if (!param.type && value.typeStart() && value.tokens.size() == 1) return {};
+        }
         if (param.type) {
             Ty type = i >= args.size() && deduced.contains(param.name) ? deduced.at(param.name)
                       : !value.done()                                  ? value.typeId()

@@ -146,7 +146,8 @@ Expr Parser::declaration(bool global, bool field) {
         size_t save = pos;
         auto pattern = pointerOps(base);
         if (is("[")) {
-            if (field || typedefDecl) error("invalid structured binding declaration");
+            if (field || typedefDecl || base->plain == ty.decltypeAuto)
+                error("invalid structured binding declaration");
             auto names = bindingNames();
             bool brace = is("{"), paren = is("(");
             if (!(brace || paren)) need("=");
@@ -248,7 +249,7 @@ Expr Parser::declaration(bool global, bool field) {
         else if (equal)
             init = expression(2);
         if (type->k == K::Auto && init && init->kind == N::Init && !init->type) {
-            if (init->children.size() != 1 || equal)
+            if (type == ty.decltypeAuto || init->children.size() != 1 || equal)
                 diagnostic(d.loc, "cannot deduce auto from this braced list");
             init = init->arg();
         }
@@ -365,7 +366,7 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     }
     attributes();
     if (take("->")) {
-        if (current.result->k != K::Auto) diagnostic(d.loc, "trailing return type requires auto");
+        if (current.result != ty[K::Auto]) diagnostic(d.loc, "trailing return type requires auto");
         current.result = typeId();
     }
     if (is("requires")) {
@@ -511,6 +512,7 @@ void Parser::functionBody(Function* f) {
     auto oldFn = fn;
     auto oldSelf = self;
     fn = f;
+    if (f->result->placeholder()) f->returnPattern = f->result;
     localStaticIndex = 0;
     push();
     if (f->method()) {
@@ -550,7 +552,12 @@ void Parser::functionBody(Function* f) {
     }
     f->body = compound(false);
     f->body->children.insert(f->body->children.begin(), prelude.begin(), prelude.end());
-    if (f->result->k == K::Auto) f->result = ty[K::Void];
+    if (f->result->placeholder()) {
+        if (f->result->k != K::Auto)
+            diagnostic(f->loc, "cannot deduce return type from an empty return",
+                       "E.deduction.return");
+        f->result = ty[K::Void];
+    }
     leave();
     fn = oldFn;
     self = oldSelf;

@@ -207,7 +207,7 @@ Expr Parser::lambdaPointer(Expr e, Ty dest) {
         choices = rec->methods;
     Function* fn = nullptr;
     for (auto f : choices)
-        if (f->result->k == K::Auto) requireBody(f, e->loc);
+        if (f->result->placeholder()) requireBody(f, e->loc);
     for (auto f : choices)
         if (f->type(ty) == signature) {
             if (fn) diagnostic(e->loc, "ambiguous lambda-to-function conversion");

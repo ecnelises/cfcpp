@@ -112,13 +112,12 @@ Ty Parser::specifiers(Spec& spec, bool allowDefinition) {
         if (take("decltype")) {
             need("(");
             if (take("auto"))
-                t = ty[K::Auto];
+                t = ty.decltypeAuto;
             else {
-                bool simple = peek().id() && !is("(", 1);
                 ++unevaluated;
                 Expr e = expression();
                 --unevaluated;
-                if (simple && (e->kind == N::Name || e->kind == N::Field))
+                if (!e->parenthesized && (e->kind == N::Name || e->kind == N::Field))
                     t = e->var->type;
                 else if (e->lvalue || e->xvalue)
                     t = ty.ref(e->type, e->xvalue);
@@ -280,6 +279,16 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
 }
 Ty Parser::deduce(Ty pattern, Expr init, const Loc& loc) {
     if (pattern->k == K::Deduced) return deduceClass(pattern, init, loc);
+    if (pattern->placeholder() && pattern != ty.decltypeAuto &&
+        ((pattern->k == K::Auto ? pattern : pattern->elem)->plain == ty.decltypeAuto))
+        diagnostic(loc, "decltype(auto) must be the entire declared type", "E.deduction.decltype");
+    if (pattern == ty.decltypeAuto) {
+        if (!init || !init->type)
+            diagnostic(loc, "decltype(auto) requires an expression", "E.deduction.decltype");
+        if (!init->parenthesized && (init->kind == N::Name || init->kind == N::Field))
+            return init->var->type;
+        return init->lvalue || init->xvalue ? ty.ref(init->type, init->xvalue) : init->type;
+    }
     if (pattern->k == K::Auto) {
         if (!init || !init->type || init->type->k == K::Void)
             diagnostic(loc, "cannot deduce auto without a typed initializer");

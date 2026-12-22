@@ -2,22 +2,21 @@
 #include <algorithm>
 
 namespace cf::front {
-namespace {
-Record* memberOwner(Context& ctx, Record* r, const string& name, Loc loc) {
+Record* Parser::memberOwner(Record* r, const string& name, Loc loc) const {
     auto q = r->name + "::" + name;
-    if (r->field(name) || ctx.globals.contains(q) || ctx.overloads.contains(q) ||
-        ctx.generic.contains(q))
+    if (r->field(name) || ctx.names.contains(q) || ctx.globals.contains(q) ||
+        ctx.overloads.contains(q) || ctx.generic.contains(q))
         return r;
     Record* result = nullptr;
     for (auto base : r->bases) {
-        auto found = memberOwner(ctx, base->type->record, name, loc);
+        auto found = memberOwner(base->type->record, name, loc);
         if (!found) continue;
-        if (result) fail(loc, "ambiguous inherited member '" + name + "'", "E.class.ambiguous");
+        if (result && result != found)
+            fail(loc, "ambiguous inherited member '" + name + "'", "E.class.ambiguous");
         result = found;
     }
     return result;
 }
-} // namespace
 Expr Parser::named(string name, Loc loc) {
     if (auto v = lookup(name)) {
         if (v->storage == Storage::Field) {
@@ -28,7 +27,7 @@ Expr Parser::named(string name, Loc loc) {
         return ctx.use(v, loc);
     }
     if (self && owner && !owner->bases.empty() && !name.contains("::") &&
-        memberOwner(ctx, owner, name, loc))
+        memberOwner(owner, name, loc))
         return member(ctx.use(self, loc), name, loc, true);
     if (owner && owner->lambda && owner->field("__cf_host")) {
         auto host = named("__cf_host", loc);
@@ -95,7 +94,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow) {
         ownerType = selected->record;
         name = unqualified(name);
     } else if (!record->bases.empty())
-        ownerType = memberOwner(ctx, record, name, loc);
+        ownerType = memberOwner(record, name, loc);
     if (ownerType && ownerType != record) {
         int delta = record->offsetTo(ownerType, owner != record);
         if (delta < 0)
@@ -192,8 +191,8 @@ Function* Parser::resolve(const Overloads& set, const Args& args, Expr object, L
     return best;
 }
 Expr Parser::invoke(Function* f, Args args, Expr object, Loc loc) {
-    if (!unevaluated || f->result->k == K::Auto) requireBody(f, loc);
-    if (f->result->k == K::Auto) diagnostic(loc, "call before return type deduction");
+    if (!unevaluated || f->result->placeholder()) requireBody(f, loc);
+    if (f->result->placeholder()) diagnostic(loc, "call before return type deduction");
     if (!f->defined && !f->cLink && !f->noThrow) ctx.exceptions = true;
     while (args.size() < f->params.size())
         args.push_back(f->params[args.size()]->init);

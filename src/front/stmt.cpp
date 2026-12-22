@@ -27,7 +27,15 @@ Expr Parser::statement() {
         Expr e = nullptr;
         if (!is(";")) e = is("{") ? braced() : expression();
         need(";");
-        if (fn->result->k == K::Auto) fn->result = e ? deduce(fn->result, e, loc) : ty[K::Void];
+        if (auto pattern = fn->returnPattern) {
+            bool empty = !e || (e->type && e->type->k == K::Void);
+            if (empty && pattern->k != K::Auto)
+                diagnostic(loc, "cannot deduce return type from void", "E.deduction.return");
+            auto next = empty ? ty[K::Void] : deduce(pattern, e, loc);
+            if (!fn->result->placeholder() && fn->result != next)
+                diagnostic(loc, "inconsistent deduced return types", "E.deduction.return");
+            fn->result = next;
+        }
         if (fn->result->k == K::Void) {
             if (e && (!e->type || e->type->k != K::Void || fn->ctor || fn->dtor))
                 diagnostic(loc, "value returned from a void function", "E.return");
