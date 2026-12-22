@@ -109,7 +109,14 @@ int Lower::place(Expr e) {
     }
     case N::Deref:
         return value(e->arg());
+    case N::TypeId: {
+        if (e->children.empty()) return b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->text);
+        auto address = place(e->arg());
+        int table = b.emit(ir::Load, ir::Ptr, {address});
+        return b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
+    }
     case N::Cast:
+        if (e->text == "dynamic") return dynamicCast(e);
         if (e->text == "base") return offset(place(e->arg()), int64_t(e->bits));
         return place(e->arg());
     case N::Assign: {
@@ -336,6 +343,7 @@ int Lower::value(Expr e) {
         return b.emit(e->text == "~" ? ir::Not : ir::Neg, t, {x});
     }
     case N::Cast: {
+        if (e->text == "dynamic") return dynamicCast(e);
         auto v = value(e->arg());
         b.loc = e->loc;
         if (e->text == "base") return adjustPointer(v, int64_t(e->bits));

@@ -3,6 +3,7 @@
 
 namespace cf::front {
 void emitTables(Context& ctx, ir::Module& module, bool eval);
+void emitRTTI(Context& ctx, ir::Module& module, bool eval);
 ir::Op operation(const string& op);
 struct Lower {
     Context& ctx;

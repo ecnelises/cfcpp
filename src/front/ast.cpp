@@ -41,6 +41,7 @@ string_view nodeName(N n) {
                                             "goto",
                                             "label",
                                             "set_dynamic_type",
+                                            "typeid",
                                             "trap"};
     static_assert(std::size(table) == int(N::Trap) + 1);
     return table[int(n)];

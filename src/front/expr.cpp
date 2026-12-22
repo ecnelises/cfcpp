@@ -167,6 +167,16 @@ Expr Parser::prefix() {
         need(")");
         return literal(t.loc, !canThrow(value), K::Bool);
     }
+    if (take("typeid")) return postfix(typeIdExpression(t.loc));
+    if (take("dynamic_cast")) {
+        need("<");
+        Ty target = typeId();
+        need(">");
+        need("(");
+        auto e = expression();
+        need(")");
+        return postfix(dynamicCast(e, target, t.loc));
+    }
     if (take("static_cast") || take("reinterpret_cast") || take("const_cast")) {
         need("<");
         Ty target = typeId();

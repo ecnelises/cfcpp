@@ -65,6 +65,7 @@ struct Type {
     bool variadic = false, scoped = false;
     Record* record = nullptr;
     Template* deduction = nullptr;
+    bool needsInfo = false;
 
     bool integral() const { return k >= K::Bool && k <= K::ULLong; }
     bool real() const { return k >= K::Float && k <= K::LongDouble; }
@@ -145,6 +146,7 @@ enum class N {
     Goto,
     Label,
     SetDynamic,
+    TypeId,
     Trap
 };
 string_view nodeName(N n);
@@ -279,6 +281,7 @@ struct Context {
     Json json() const;
 };
 string typeCode(Ty type);
+string infoSymbol(Ty type);
 string unqualified(string_view name);
 string scopeOf(string_view name);
 struct Constant {

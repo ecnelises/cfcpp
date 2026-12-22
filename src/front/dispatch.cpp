@@ -11,6 +11,7 @@ void integerAt(string& bytes, size_t pos, int64_t n) {
 // describe its complete object, followed by pairs of function pointers
 // and signed this-adjustments. All relocations use the target data model.
 void emitTables(Context& ctx, ir::Module& module, bool eval) {
+    emitRTTI(ctx, module, eval);
     for (auto& r : ctx.records) {
         if (!r.complete || !r.polymorphic()) continue;
         string destructor;
@@ -29,6 +30,7 @@ void emitTables(Context& ctx, ir::Module& module, bool eval) {
         for (auto& table : r.tables) {
             ir::Data d{table.symbol, string(24 + 16 * table.slots.size(), '\0'), 8, true, true};
             integerAt(d.bytes, 0, -table.offset);
+            d.fixups.push_back({16, infoSymbol(r.type), 0});
             if (!destructor.empty()) d.fixups.push_back({8, destructor, 0});
             for (size_t i = 0; i < table.slots.size(); ++i) {
                 auto slot = table.slots[i];

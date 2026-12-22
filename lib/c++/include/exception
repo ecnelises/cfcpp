@@ -1,0 +1,16 @@
+#pragma once
+namespace std {
+class exception {
+  public:
+    exception() noexcept = default;
+    virtual ~exception() noexcept = default;
+    virtual const char* what() const noexcept { return "std::exception"; }
+};
+class bad_exception : public exception {
+  public:
+    const char* what() const noexcept override { return "std::bad_exception"; }
+};
+[[noreturn]] inline void terminate() noexcept {
+    __builtin_trap();
+}
+} // namespace std

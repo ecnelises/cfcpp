@@ -83,6 +83,7 @@ class Parser {
     void baseClause(Record* r);
     Expr baseCast(Expr e, Ty target, int offset);
     Expr dynamicCast(Expr e, Ty target, Loc loc);
+    Expr typeIdExpression(Loc loc);
     void item();
     void namespaceDecl();
     void usingDecl();
