@@ -26,6 +26,7 @@ Expr Parser::named(string name, Loc loc) {
         diagnostic(loc, "non-static field '" + name + "' requires an object");
       return member(ctx.use(self, loc), name, loc, true);
     }
+    require_access(*v, loc);
     if (v->storage == Storage::Enumerator)
       return v->folded;
     return ctx.use(v, loc);
@@ -127,6 +128,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   if (!object->type || !object->type->object())
     diagnostic(loc, "member access requires a class object");
   auto record = object->type->record;
+  auto through = record;
   bool qualified_call = name.contains("::");
   Record *owner_type = nullptr;
   if (qualified_call) {
@@ -138,7 +140,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   } else if (!record->bases.empty())
     owner_type = member_owner(record, name, loc);
   if (owner_type && owner_type != record) {
-    int delta = record->offset_to(owner_type, owner != record);
+    int delta = member_offset(record, owner_type, name);
     if (delta < 0)
       diagnostic(loc, "ambiguous or inaccessible base member",
                  "E.class.conversion");
@@ -147,8 +149,10 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
                                   object->type->is_volatile),
                        delta);
     record = owner_type;
+    object->access_through = through;
   }
   if (auto field = record->field(name)) {
+    require_access(*field, loc, through);
     auto type = field->type;
     if (type->ref())
       type = type->elem;
@@ -162,8 +166,11 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     return result;
   }
   string qualified = record->name + "::" + name;
-  if (ctx.globals.contains(qualified))
-    return ctx.use(ctx.globals.at(qualified), loc);
+  if (ctx.globals.contains(qualified)) {
+    auto data = ctx.globals.at(qualified);
+    require_access(*data, loc, through);
+    return ctx.use(data, loc);
+  }
   if (!ctx.overloads.contains(qualified) && !ctx.generic.contains(qualified))
     diagnostic(loc, "'" + record->name + "' has no member named '" + name + "'",
                "E.lookup.member");
@@ -321,6 +328,10 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
              "E.overload.deleted");
 }
 Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
+  Record *through = object && object->type ? object->type->record : nullptr;
+  if (object && object->access_through)
+    through = object->access_through;
+  require_access(*f, loc, through);
   if (!unevaluated || f->result->placeholder())
     require_body(f, loc);
   if (f->result->placeholder())
@@ -449,6 +460,8 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
                assignment ? "use of deleted assignment operator"
                           : "use of deleted copy or move constructor",
                assignment ? "E.assign.deleted" : "E.copy.deleted");
+  if (plan.selected)
+    require_access(*plan.selected, loc, type->record);
   if (unevaluated || plan.trivial)
     return;
   if (plan.method)
@@ -462,6 +475,8 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
   if (t->incomplete())
     diagnostic(loc, "cannot construct incomplete type '" + t->name + "'");
   if (t->object()) {
+    if (args.empty())
+      return default_initialize(t, loc, true);
     string name = t->record->name + "::" + unqualified(t->record->name);
     auto set = functions(name, args, loc);
     if (implicit) {
@@ -489,10 +504,9 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       auto f = resolve(set, args, nullptr, loc, name);
       return invoke(f, std::move(args), nullptr, loc);
     }
-    if (args.empty() && t->record->default_ctor.deleted)
-      diagnostic(loc,
-                 "use of deleted default constructor for '" + t->name + "'",
-                 "E.ctor.deleted");
+    if (!args.empty() && !t->record->aggregate())
+      diagnostic(loc, "class '" + t->name + "' is not an aggregate",
+                 "E.init.aggregate");
   }
   return initialize(t, ctx.make(N::Init, loc, nullptr, std::move(args)), false);
 }

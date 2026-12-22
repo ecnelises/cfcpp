@@ -148,6 +148,8 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition) {
       error("expected a type");
     string name = qualified_id();
     t = is("<") ? template_type(name, where) : lookup_type(name);
+    if (t)
+      require_type_access(name, where);
     if (!t)
       for (auto &path : paths(name))
         if (ctx.generic.contains(path)) {
@@ -293,6 +295,10 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
     d.type = ty.array(d.type, *it, d.loc);
   if (is("(")) {
+    auto previous = owner;
+    if (!owner && d.name.contains("::"))
+      if (auto scope = lookup_type(scope_of(d.name)); scope && scope->object())
+        owner = scope->record;
     ++pos;
     auto parameter_clause = [&] {
       if (!type_start())
@@ -364,6 +370,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
       }
     } else
       --pos;
+    owner = previous;
   }
   if (paren) {
     size_t resume = pos;

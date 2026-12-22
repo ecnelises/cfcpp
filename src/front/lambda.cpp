@@ -8,6 +8,8 @@ Expr Parser::lambda() {
   string id = "__lambda_" + to_string(ctx.unique++);
   auto &closure = ctx.records.emplace_back(qualify(id), start.loc);
   closure.lambda = true;
+  closure.enclosing = owner;
+  closure.enclosing_function = fn;
   closure.type = ty.add({K::Record, closure.name});
   closure.type->record = &closure;
   Args values;

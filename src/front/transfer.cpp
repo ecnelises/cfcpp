@@ -21,6 +21,7 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     // Arrays have no operation of their own. The element function must be
     // invoked once for each subobject, even when the first address coincides.
     element.method = nullptr;
+    element.selected = nullptr;
     return element;
   }
   if (!type->object()) {
@@ -51,6 +52,7 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     result.move = false;
   auto selected = result.move ? move : copy;
   if (selected) {
+    result.selected = selected;
     auto param = selected->params.front()->type;
     if (selected->is_deleted ||
         ((const_source || (rvalue && !result.move)) && !param->elem->is_const))
@@ -70,6 +72,10 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     auto sub = transfer_for(field->type, assignment, result.move,
                             result.const_source || field->type->is_const);
     result.deleted |= sub.deleted || (record->is_union && !sub.trivial);
+    if (sub.selected && !sub.selected->owner->permits(
+                            sub.selected->access, record, selected,
+                            field->is_base ? record : sub.selected->owner))
+      result.deleted = true;
     result.no_throw &= sub.no_throw;
     result.trivial &= sub.trivial;
   }

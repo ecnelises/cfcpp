@@ -75,6 +75,8 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
     }
   }
   ns = def.scope;
+  owner = def.owner;
+  member_access = def.access;
   auto bindings = std::move(scopes.back());
   scopes = def.environment;
   scopes.push_back(std::move(bindings));

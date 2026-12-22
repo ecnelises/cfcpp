@@ -29,6 +29,9 @@ class Parser {
   Function *fn = nullptr;
   Record *owner = nullptr;
   Record *friend_class = nullptr;
+  Access member_access = Access::Public;
+  Record *initializing_base = nullptr;
+  bool unrelated_access = false;
   Variable *self = nullptr;
   bool c_link = false, constrained = false;
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
@@ -68,6 +71,19 @@ class Parser {
   string qualify(string_view name) const;
   string scope_name() const;
   Record *member_owner(Record *record, const string &name, Loc loc) const;
+  bool friend_type(Record &record, bool pattern);
+  void require_access(Record *declaring, Access access, string_view name,
+                      const Loc &where, Record *through = nullptr) const;
+  void require_access(const Function &f, const Loc &loc,
+                      Record *through = nullptr) const;
+  void require_access(const Variable &v, const Loc &loc,
+                      Record *through = nullptr) const;
+  void require_type_access(const string &name, const Loc &loc) const;
+  bool import_member(const string &name, const Loc &loc);
+  int member_offset(Record *derived, Record *base, const string &name) const;
+  int base_offset(Record *derived, Record *base) const;
+  bool accessible(Record *declaring, Access access,
+                  Record *through = nullptr) const;
   vector<string> paths(const string &name) const;
   string qualified_id(bool allow_operator = false);
   string operator_id();
@@ -172,6 +188,7 @@ class Parser {
   Expr call(Expr callee, Args args, Loc loc);
   Expr invoke(Function *function, Args args, Expr object, Loc loc);
   Expr construct(Ty type, Args args, Loc loc, bool implicit = false);
+  Expr default_initialize(Ty type, const Loc &loc, bool zero = false);
   void prepare_transfer(Ty type, bool assignment, bool rvalue,
                         bool const_source, const Loc &loc);
   Expr unary(string op, Expr value, Loc loc, bool postfix = false);

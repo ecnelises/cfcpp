@@ -49,6 +49,8 @@ void Parser::require_destructor(Ty type, const Loc &loc) {
   if (type->incomplete())
     return;
   auto dtor = destruction_of(type);
+  if (dtor.method)
+    require_access(*dtor.method, loc, dtor.method->owner);
   if (!dtor.no_throw && !unevaluated)
     ctx.exceptions = true;
   if (dtor.deleted)
@@ -97,6 +99,13 @@ void Parser::complete_special_members(Record &r) {
     Ty t = field->type;
     auto elem = element_type(t);
     auto sub_dtor = destruction_of(t);
+    auto unavailable = [&](Function *method, Function *caller) {
+      return method &&
+             !method->owner->permits(method->access, &r, caller,
+                                     field->is_base ? &r : method->owner);
+    };
+    if (unavailable(sub_dtor.method, dtor.method))
+      sub_dtor.deleted = true;
     dtor.no_throw &= sub_dtor.no_throw;
     if (!relaxed_union) {
       dtor.trivial &= sub_dtor.trivial;
@@ -115,6 +124,8 @@ void Parser::complete_special_members(Record &r) {
     if (r.is_union && (initialized_union || relaxed_union))
       continue;
     auto sub_ctor = default_construction_of(t);
+    if (unavailable(sub_ctor.method, ctor.method))
+      sub_ctor.deleted = true;
     ctor.trivial &= sub_ctor.trivial;
     ctor.no_throw &= sub_ctor.no_throw;
     ctor.deleted |= sub_ctor.deleted || (r.is_union && !sub_ctor.trivial);

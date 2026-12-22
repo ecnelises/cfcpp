@@ -4,6 +4,63 @@
 #include <functional>
 
 namespace cf::front {
+// [dcl.init] Default-initialization of an ordinary scalar leaves its
+// storage alone. Value-initialization supplies the zeroing step only when
+// the selected default constructor is not user-provided.
+Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
+  Depth guard(*this);
+  if (type->array()) {
+    auto element = default_initialize(type->elem, loc);
+    if (!element && !zero)
+      return nullptr;
+    auto result = ctx.make(N::Init, loc, type, {}, zero ? "value" : "default");
+    if (element) {
+      result->children.push_back(element);
+      result->bits = type->count;
+    }
+    return result;
+  }
+  if (!type->object()) {
+    if (type->ref())
+      diagnostic(loc, "reference must have an initializer");
+    if (type->is_const && !zero)
+      diagnostic(loc, "const object requires an initializer");
+    return zero ? ctx.literal(loc, type, 0) : nullptr;
+  }
+  auto &r = *type->record;
+  auto name = r.name + "::" + unqualified(r.name);
+  auto set = functions(name, {}, loc);
+  if (!set.empty() || ctx.generic.contains(name)) {
+    auto f = resolve(set, {}, nullptr, loc, name);
+    auto result = invoke(f, {}, nullptr, loc);
+    if (zero && f->defaulted)
+      result->bits = 1;
+    return result;
+  }
+  if (r.default_ctor.deleted)
+    diagnostic(loc,
+               "use of deleted default constructor for '" + type->name + "'",
+               "E.ctor.deleted");
+  auto result = ctx.make(N::Init, loc, type, {}, zero ? "value" : "default");
+  // An implicit default constructor initializes subobjects in the
+  // class's access context, including protected direct base constructors.
+  Parser body(ctx, {});
+  body.owner = &r;
+  body.ns = scope_of(r.name);
+  body.template_depth = template_depth;
+  body.unevaluated = unevaluated;
+  for (auto f : r.fields) {
+    if (r.is_union && !f->init)
+      continue;
+    body.initializing_base = f->is_base ? f->type->record : nullptr;
+    auto init = f->init ? f->init : body.default_initialize(f->type, loc);
+    if (r.is_union)
+      result->var = f;
+    result->children.push_back(init);
+  }
+  return result;
+}
+
 Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   Depth guard(*this);
   if (!value)
@@ -24,9 +81,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
     }
     if (value->text == "designated") {
       if (!type->object() || !type->record->complete ||
-          !candidates(type->record->name +
-                      "::" + unqualified(type->record->name))
-               .empty())
+          !type->record->aggregate())
         diagnostic(loc, "designated initialization requires an aggregate class",
                    "E.init.designator");
       auto &r = *type->record;
@@ -109,6 +164,12 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       if (args.size() == 1 && args[0]->type &&
           args[0]->type->plain == type->plain)
         return initialize(type, args[0]);
+      if (!r.aggregate()) {
+        if (!args.empty())
+          diagnostic(loc, "class '" + type->name + "' is not an aggregate",
+                     "E.init.aggregate");
+        return default_initialize(type, loc, true);
+      }
       if (r.is_union && args.empty())
         for (auto field : r.fields)
           if (field->init) {
@@ -172,7 +233,14 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       Args elements;
       for (auto arg : args)
         elements.push_back(initialize(type->elem, arg, list_init));
-      return ctx.make(N::Init, loc, type, std::move(elements));
+      auto result = ctx.make(N::Init, loc, type, std::move(elements));
+      auto missing = type->count - int(args.size());
+      if (missing && type->elem->aggregate()) {
+        auto tail = initialize(type->elem, ctx.make(N::Init, loc), true);
+        result->children.push_back(tail);
+        result->bits = missing;
+      }
+      return result;
     }
     if (args.empty())
       return ctx.literal(loc, type, 0);

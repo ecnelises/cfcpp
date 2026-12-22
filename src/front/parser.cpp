@@ -403,6 +403,8 @@ void Parser::alias(string name, Ty t, Loc loc) {
   if (table.contains(name) && table.at(name) != t)
     diagnostic(loc, "conflicting type alias '" + name + "'");
   table[name] = t;
+  if (owner && !fn)
+    ctx.type_access[name] = {owner, member_access};
 }
 bool Parser::type_start() const {
   if (is("__builtin_cfcpp_type"))

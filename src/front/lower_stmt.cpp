@@ -51,6 +51,8 @@ void Lower::init(int p, Ty type, Expr e) {
       !e->xvalue) {
     select(e, false, p);
   } else if (e->kind == N::Construct) {
+    if (e->fn && e->fn->defaulted && e->bits)
+      b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
     if (e->fn)
       call(e, p);
     else
@@ -60,9 +62,17 @@ void Lower::init(int p, Ty type, Expr e) {
              !e->xvalue) {
     call(e, p);
   } else if (e->kind == N::Init && type->aggregate()) {
-    b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
+    // Aggregate initialization initializes the elements individually.
+    // Zeroing the entire destination would mask an uninitialized scalar
+    // in a class element whose user-provided constructor did not write it.
+    if (e->text == "value" ||
+        (type->array() && !type->elem->aggregate() && e->text != "default"))
+      b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
     auto start = rollback.size();
-    for (size_t i = 0; i < e->children.size(); ++i) {
+    size_t listed = e->children.size() - size_t(type->array() && e->bits);
+    for (size_t i = 0; i < listed; ++i) {
+      if (!e->arg(i))
+        continue;
       auto field = type->array() ? nullptr
                    : e->var      ? e->var
                                  : type->record->fields.at(i);
@@ -71,6 +81,9 @@ void Lower::init(int p, Ty type, Expr e) {
       init(address, part, e->arg(i));
       completed_part(address, part);
     }
+    if (type->array() && e->bits)
+      init_elements(offset(p, listed * type->elem->size()), type->elem, e->bits,
+                    e->arg(listed));
     rollback.resize(start);
     if (type->object())
       set_dynamic_type(p, type->record);
@@ -223,9 +236,26 @@ void Lower::destroy_parts(int p, Ty type, int pending) {
         }
       }
   } else if (type->array() && type->elem->aggregate()) {
-    for (int i = type->count - 1; i >= 0; --i)
-      destroy_parts(offset(p, int64_t(i) * type->elem->size()), type->elem,
-                    pending);
+    if (type->count > 16) {
+      int cursor = b.alloc(8, 8);
+      b.emit(ir::Store, ir::Void, {cursor, b.literal(type->count, ir::I64)});
+      int top = b.label(), body = b.label(), done = b.label();
+      b.mark(top);
+      int i = b.emit(ir::Load, ir::I64, {cursor});
+      b.branch(cast(i, ir::I64, ir::Bool), body, done);
+      b.mark(body);
+      int last = b.emit(ir::Sub, ir::I64, {i, b.literal(1, ir::I64)});
+      b.emit(ir::Store, ir::Void, {cursor, last});
+      int delta = b.emit(ir::Mul, ir::I64,
+                         {last, b.literal(type->elem->size(), ir::I64)});
+      destroy_parts(b.emit(ir::Add, ir::Ptr, {p, delta}), type->elem, pending);
+      b.jump(top);
+      b.mark(done);
+    } else {
+      for (int i = type->count - 1; i >= 0; --i)
+        destroy_parts(offset(p, int64_t(i) * type->elem->size()), type->elem,
+                      pending);
+    }
   }
 }
 // A reference can extend a temporary through a subobject, a cast, a

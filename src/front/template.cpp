@@ -169,9 +169,14 @@ void Parser::template_decl() {
   def.scope = scope_name();
   def.loc = loc;
   def.owner = owner;
+  def.access = member_access;
   if (owner)
     def.environment = scopes;
   template_parameters(def);
+  if (owner && is("friend") && friend_type(*owner, true)) {
+    ctx.templates.pop_back();
+    return;
+  }
   if (is("requires"))
     add_constraint(def, requires_clause());
   size_t start = pos, omit = 0, omitted = 0;
@@ -601,6 +606,7 @@ Ty Parser::template_type(string name, Loc loc) {
       auto patterns = ctx.generic.at(path);
       for (auto def : patterns)
         if ((def->record && !def->partial) || def->alias) {
+          require_access(def->owner, def->access, def->name, loc);
           Parser p(ctx, def->body);
           p.template_depth = template_depth + 1;
           p.scopes = scopes;
@@ -656,6 +662,7 @@ Overloads Parser::specialize(const string &name,
           p.ns = def->scope;
           p.owner = def->owner;
           p.friend_class = def->friend_class;
+          p.member_access = def->access;
           auto bindings = std::move(p.scopes.back());
           p.scopes = def->environment;
           p.scopes.push_back(std::move(bindings));
@@ -677,7 +684,8 @@ Overloads Parser::specialize(const string &name,
         if (!e.notes.empty() ||
             !(e.code == "E.template.disabled" || e.code == "E.lookup.type" ||
               e.code == "E.type.array" || e.code == "E.type.reference" ||
-              e.code == "E.type.conversion" || e.code == "E.trait"))
+              e.code == "E.type.conversion" || e.code == "E.member.access" ||
+              e.code == "E.trait"))
           throw;
       }
     }

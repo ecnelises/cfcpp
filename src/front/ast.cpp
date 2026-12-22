@@ -228,6 +228,8 @@ Json Variable::json() const {
   Json obj{{"name", name}, {"type", type->name}, {"location", loc.json()}};
   if (!symbol.empty())
     obj["symbol"] = symbol;
+  if (owner)
+    obj["access"] = string(access_name(access));
   if (storage == Storage::Field)
     obj["offset"] = offset;
   if (constant)
@@ -269,6 +271,8 @@ Json Function::json() const {
          {"consteval", immediate},
          {"noexcept", no_throw},
          {"variadic", variadic}};
+  if (owner)
+    j["access"] = string(access_name(access));
   if (ref_qualifier != K::Void)
     j["ref_qualifier"] = ref_qualifier == K::Ref ? "&" : "&&";
   if (body)
@@ -290,6 +294,7 @@ Json Record::json() const {
           {"size", size},
           {"alignment", align},
           {"polymorphic", polymorphic()},
+          {"aggregate", aggregate()},
           {"abstract", abstract},
           {"default_constructor", default_ctor.json()},
           {"destructor", destructor.json()},

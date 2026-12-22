@@ -18,6 +18,10 @@ Ty Parser::record(bool define) {
     r.type = t;
     r.is_union = key.is("union");
     r.is_class = key.is("class");
+    r.enclosing = owner;
+    r.enclosing_function = fn;
+    if (owner && !fn)
+      ctx.type_access[full] = {owner, member_access};
     if (fn)
       scopes.back().names[name] = t;
     else
@@ -29,8 +33,10 @@ Ty Parser::record(bool define) {
     t->record->is_final = true;
   if (take(":"))
     base_clause(t->record);
-  if (is("{") && define)
+  if (is("{") && define) {
+    t->record->is_class = key.is("class");
     record_body(t->record);
+  }
   return t;
 }
 Spec Parser::member_specifiers() {
@@ -58,6 +64,8 @@ void Parser::record_body(Record *r) {
   if (r->complete)
     diagnostic(r->loc, "redefinition of class '" + r->name + "'");
   auto previous = owner;
+  auto previous_access = member_access;
+  member_access = r->is_class ? Access::Private : Access::Public;
   auto pending_start = deferred.size();
   owner = r;
   need("{");
@@ -70,7 +78,11 @@ void Parser::record_body(Record *r) {
     attributes();
     if (take(";"))
       continue;
-    if (take("private") || take("protected") || take("public")) {
+    if (is("private") || is("protected") || is("public")) {
+      auto label = pop();
+      member_access = label.is("public")      ? Access::Public
+                      : label.is("protected") ? Access::Protected
+                                              : Access::Private;
       need(":");
       continue;
     }
@@ -86,7 +98,9 @@ void Parser::record_body(Record *r) {
       template_decl();
       continue;
     }
-    if (is("friend") && !is("class", 1)) {
+    if (is("friend")) {
+      if (friend_type(*r, false))
+        continue;
       auto saved_friend = friend_class;
       friend_class = r;
       owner = nullptr;
@@ -155,6 +169,7 @@ void Parser::record_body(Record *r) {
   deferred.resize(pending_start);
   leave();
   owner = previous;
+  member_access = previous_access;
 }
 namespace {
 bool fits_enumerator(Ty type, uint64_t n, bool negative) {

@@ -196,9 +196,12 @@ struct Node {
   bool lvalue = false;
   bool xvalue = false;
   bool checked = false, parenthesized = false;
+  Record *access_through = nullptr;
   Expr arg(size_t index = 0) const { return children.at(index); }
   Json json() const;
 };
+enum class Access { Public, Protected, Private };
+string_view access_name(Access access);
 enum class Storage { Local, Parameter, Global, Field, Enumerator };
 struct Variable {
   string name;
@@ -214,7 +217,9 @@ struct Variable {
   bool constant = false, is_static = false, external = false,
        mutable_field = false;
   bool block_static = false, inline_storage = false;
-  bool is_base = false, hidden_base = false;
+  bool is_base = false;
+  Record *owner = nullptr;
+  Access access = Access::Public;
   string finalizer;
   Json json() const;
 };
@@ -225,6 +230,7 @@ struct Function {
   Vars params;
   Expr body = nullptr;
   Record *owner = nullptr;
+  Access access = Access::Public;
   Variable *self = nullptr;
   bool variadic = false, constant = false, immediate = false, local = false,
        weak = false;
@@ -277,6 +283,19 @@ struct Record {
   bool lambda = false, captureless = false;
   bool is_final = false, abstract = false, virtual_destructor = false;
   SpecialMember default_ctor, destructor;
+  Record *enclosing = nullptr;
+  Function *enclosing_function = nullptr;
+  std::unordered_set<const Record *> friend_classes;
+  std::unordered_set<const Function *> friend_functions;
+  std::unordered_set<string> friend_templates;
+  struct Import {
+    Record *declaring;
+    Access access;
+  };
+  Map<Import> imports;
+  bool permits(Access access, const Record *context, const Function *function,
+               const Record *through = nullptr) const;
+  bool aggregate() const;
   Vars bases;
   vector<DispatchTable> tables;
   bool polymorphic() const { return !tables.empty(); }
@@ -292,6 +311,7 @@ struct Record {
 // properties of the selected operations of every direct base and member.
 struct Transfer {
   Function *method = nullptr;
+  Function *selected = nullptr;
   bool deleted = false;
   bool trivial = true;
   bool no_throw = true;
@@ -349,6 +369,7 @@ struct Template {
   bool record = false, alias = false, variable = false;
   Record *owner = nullptr;
   Record *friend_class = nullptr;
+  Access access = Access::Public;
   vector<Scope> environment;
 };
 struct Context {
@@ -361,6 +382,7 @@ struct Context {
   std::deque<Template> templates;
   Map<Ty> names;
   Map<Variable *> globals;
+  Map<std::pair<Record *, Access>> type_access;
   std::unordered_map<Ty, Vars> enumerators;
   Map<Overloads> overloads;
   Map<vector<Template *>> generic;

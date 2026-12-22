@@ -48,7 +48,11 @@ Expr Parser::member_address(Loc loc) {
     auto parent = member_owner(type->record, id, loc);
     if (parent) {
       auto key = parent->name + "::" + id;
+      if (member_offset(type->record, parent, id) < 0)
+        diagnostic(loc, "ambiguous or inaccessible base member",
+                   "E.class.conversion");
       if (auto field = parent->field(id)) {
+        require_access(*field, loc, type->record);
         if (field->type->ref())
           diagnostic(loc, "cannot form a pointer to a reference member",
                      "E.member.reference");
@@ -61,6 +65,7 @@ Expr Parser::member_address(Loc loc) {
       auto set = candidates(key);
       if (set.size() == 1 && set.front()->method()) {
         auto method = set.front();
+        require_access(*method, loc, type->record);
         if (method->is_deleted || method->ctor || method->dtor)
           diagnostic(loc, "invalid address of a member function",
                      "E.member.address");
@@ -71,8 +76,11 @@ Expr Parser::member_address(Loc loc) {
         e->fn = method;
         return e;
       }
-      if (set.size() > 1)
-        return ctx.make(N::MemberAddress, loc, nullptr, {}, key);
+      if (set.size() > 1) {
+        auto e = ctx.make(N::MemberAddress, loc, nullptr, {}, key);
+        e->access_through = type->record;
+        return e;
+      }
     }
   }
   // Namespace members and static class members use ordinary address-of.
@@ -102,6 +110,7 @@ Expr Parser::select_member(Expr expression, Ty target) {
   }
   if (!chosen || chosen->is_deleted)
     return nullptr;
+  require_access(*chosen, expression->loc, expression->access_through);
   auto e = ctx.make(N::MemberAddress, expression->loc,
                     address_type(ty, *chosen), {}, expression->text);
   e->fn = chosen;
@@ -125,11 +134,11 @@ std::optional<int> Parser::member_delta(Ty from, Ty to,
                (source->is_volatile && !target->is_volatile))
       return {};
   }
-  int delta = to->record->offset_to(from->record, owner != to->record);
+  int delta = base_offset(to->record, from->record);
   if (delta >= 0)
     return delta;
   if (explicit_cast) {
-    delta = from->record->offset_to(to->record, owner != from->record);
+    delta = base_offset(from->record, to->record);
     if (delta >= 0)
       return -delta;
   }
@@ -166,7 +175,7 @@ Expr Parser::bind_member(Expr object, Expr pointer, bool arrow, Loc loc) {
         "E.member.operands");
   auto source = object->type;
   auto parent = pointer->type->record;
-  int delta = source->record->offset_to(parent, owner != source->record);
+  int delta = base_offset(source->record, parent);
   if (delta < 0)
     diagnostic(
         loc,

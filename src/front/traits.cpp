@@ -11,15 +11,7 @@ Ty scalar_base(Ty t) {
 bool aggregate(Ty t) {
   if (t->array())
     return true;
-  if (!t->object() || t->record->lambda || t->record->polymorphic())
-    return false;
-  for (auto base : t->record->bases)
-    if (base->hidden_base)
-      return false;
-  for (auto f : t->record->methods)
-    if (f->ctor)
-      return false;
-  return true;
+  return t->object() && t->record->aggregate();
 }
 bool trivial(Ty t, bool copy_only) {
   if (t->array())
@@ -179,6 +171,11 @@ Expr Parser::trait() {
     n->xvalue = u->k == K::RRef;
     return n;
   };
+  // Type traits perform access checking from an unrelated context, even
+  // if the query is written inside a member or a friend.
+  auto available = [](Function *method) {
+    return !method || (method->access == Access::Public && !method->is_deleted);
+  };
   auto test = [&]() -> bool {
     if (op == "is_same")
       return t == other();
@@ -238,7 +235,7 @@ Expr Parser::trait() {
     if (op == "is_destructible" || op == "is_nothrow_destructible" ||
         op == "is_trivially_destructible") {
       auto plan = destruction_of(t);
-      return !plan.deleted &&
+      return !plan.deleted && available(plan.method) &&
              (op != "is_nothrow_destructible" || plan.no_throw) &&
              (op != "is_trivially_destructible" || plan.trivial);
     }
@@ -278,18 +275,22 @@ Expr Parser::trait() {
       if (dest->object() && dest->plain == expr->type->plain) {
         auto plan =
             transfer_for(dest, false, !expr->lvalue, expr->type->is_const);
-        return !plan.deleted && (op == "is_convertible" || plan.no_throw);
+        return !plan.deleted && available(plan.selected) &&
+               available(destruction_of(dest).method) &&
+               !destruction_of(dest).deleted &&
+               (op == "is_convertible" || plan.no_throw);
       }
-      if (op == "is_convertible")
-        return true;
       if (auto f = conversion_function(expr, dest))
-        return f->no_throw;
-      if (dest->object()) {
+        return available(f) && (op == "is_convertible" || f->no_throw);
+      if (dest->object() && rank(expr, dest, false) >= 99) {
         const auto &name = dest->record->name;
         auto set = functions(name + "::" + unqualified(name), {expr}, loc);
         std::erase_if(set, [](auto method) { return method->explicit_ctor; });
         auto match = best_overload(set, {expr}, nullptr, false);
-        return match && (*match)->no_throw;
+        return match && available(*match) &&
+               available(destruction_of(dest).method) &&
+               !destruction_of(dest).deleted &&
+               (op == "is_convertible" || (*match)->no_throw);
       }
       return true;
     }
@@ -317,7 +318,7 @@ Expr Parser::trait() {
       if (t->incomplete() || (t->object() && t->record->abstract))
         return false;
       auto destruction = destruction_of(t);
-      if (destruction.deleted ||
+      if (destruction.deleted || !available(destruction.method) ||
           (op == "is_nothrow_constructible" && !destruction.no_throw) ||
           (op == "is_trivially_constructible" && !destruction.trivial))
         return false;
@@ -326,14 +327,14 @@ Expr Parser::trait() {
           !ctx.generic.contains(elem->record->name +
                                 "::" + unqualified(elem->record->name))) {
         auto plan = default_construction_of(t);
-        return !plan.deleted &&
+        return !plan.deleted && available(plan.method) &&
                (op != "is_trivially_constructible" || plan.trivial) &&
                (op != "is_nothrow_constructible" || plan.no_throw);
       }
       if (rest.size() == 1 && (t->ref() || t->scalar())) {
         auto value = arg(rest.front());
         if (auto method = conversion_function(value, t, true))
-          return op != "is_trivially_constructible" &&
+          return available(method) && op != "is_trivially_constructible" &&
                  (op != "is_nothrow_constructible" || method->no_throw);
       }
       if (rest.size() == 1 && t->object() &&
@@ -341,7 +342,7 @@ Expr Parser::trait() {
         auto input = arg(rest.front());
         auto plan =
             transfer_for(t, false, !input->lvalue, input->type->is_const);
-        return !plan.deleted &&
+        return !plan.deleted && available(plan.selected) &&
                (op != "is_trivially_constructible" || plan.trivial) &&
                (op != "is_nothrow_constructible" || plan.no_throw);
       }
@@ -357,11 +358,11 @@ Expr Parser::trait() {
       auto set = functions(name, args, loc);
       if (!set.empty() || ctx.generic.contains(name)) {
         auto match = best_overload(set, args, nullptr);
-        return match &&
+        return match && available(*match) &&
                (op != "is_nothrow_constructible" || (*match)->no_throw) &&
                (op != "is_trivially_constructible" || (*match)->defaulted);
       }
-      if (rest.size() > t->record->fields.size())
+      if (!t->record->aggregate() || rest.size() > t->record->fields.size())
         return false;
       for (size_t i = 0; i < rest.size(); ++i)
         if (rank(arg(rest[i]), t->record->fields[i]->type) >= 99)
@@ -381,7 +382,8 @@ Expr Parser::trait() {
         if (!target->lvalue || dest->is_const)
           return false;
         if (auto conversion = conversion_function(source, dest))
-          return !trivial_only && (!nonthrowing || conversion->no_throw);
+          return available(conversion) && !trivial_only &&
+                 (!nonthrowing || conversion->no_throw);
         return rank(source, dest, false) < 99;
       }
 
@@ -391,6 +393,8 @@ Expr Parser::trait() {
         auto set = functions(dest->record->name + "::operator=", {source}, loc);
         auto match = best_overload(set, {source}, target);
         if (match) {
+          if (!available(*match))
+            return false;
           if (trivial_only && !(*match)->defaulted)
             return false;
           if (!nonthrowing && !trivial_only)
@@ -408,7 +412,8 @@ Expr Parser::trait() {
         if (rank(source, dest) >= 99)
           return false;
         if (auto conversion = conversion_function(source, dest)) {
-          if (trivial_only || (nonthrowing && !conversion->no_throw))
+          if (!available(conversion) || trivial_only ||
+              (nonthrowing && !conversion->no_throw))
             return false;
         } else if (rank(source, dest, false) >= 99) {
           if (trivial_only)
@@ -419,7 +424,7 @@ Expr Parser::trait() {
                 functions(name + "::" + unqualified(name), {source}, loc);
             std::erase_if(ctors, [](auto f) { return f->explicit_ctor; });
             auto ctor = best_overload(ctors, {source}, nullptr, false);
-            if (!ctor || !(*ctor)->no_throw)
+            if (!ctor || !available(*ctor) || !(*ctor)->no_throw)
               return false;
           }
         }
@@ -430,11 +435,15 @@ Expr Parser::trait() {
           ((plan.method->ref_qualifier == K::RRef && target->lvalue) ||
            (plan.method->ref_qualifier == K::Ref && !target->lvalue)))
         return false;
-      return !plan.deleted && (!trivial_only || plan.trivial) &&
-             (!nonthrowing || plan.no_throw);
+      return !plan.deleted && available(plan.selected) &&
+             (!trivial_only || plan.trivial) && (!nonthrowing || plan.no_throw);
     }
     diagnostic(loc, "unknown type query '" + op + "'", "E.trait");
   };
-  return literal(loc, test(), K::Bool);
+  auto saved = unrelated_access;
+  unrelated_access = true;
+  bool result = test();
+  unrelated_access = saved;
+  return literal(loc, result, K::Bool);
 }
 } // namespace cf::front

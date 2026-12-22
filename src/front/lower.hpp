@@ -63,6 +63,7 @@ struct Lower {
   int new_expression(Expr e);
   int delete_expression(Expr e);
   void destroy_array(int address, Ty type, int count);
+  void init_elements(int address, Ty type, int count, Expr repeated);
   void discard_allocation(const Allocation &allocation);
   int initializing_guard = 0;
   int exception_state();

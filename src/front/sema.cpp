@@ -32,8 +32,11 @@ bool comparison(string_view s) {
 Expr Parser::decay(Expr e) {
   if (e->kind == N::MemberAccess && e->type->k == K::Fn)
     diagnostic(e->loc, "bound member function must be called", "E.member.call");
-  if (e->kind == N::Function && !unevaluated)
-    require_body(e->fn, e->loc);
+  if (e->kind == N::Function && e->fn) {
+    require_access(*e->fn, e->loc);
+    if (!unevaluated)
+      require_body(e->fn, e->loc);
+  }
   if (!e->type)
     diagnostic(e->loc, "expression has no deduced type");
   if (e->type->array() || e->type->k == K::Fn)
@@ -41,8 +44,11 @@ Expr Parser::decay(Expr e) {
   return e;
 }
 Expr Parser::address(Expr e, Loc loc) {
-  if (e->kind == N::Function && !unevaluated)
-    require_body(e->fn, loc);
+  if (e->kind == N::Function && e->fn) {
+    require_access(*e->fn, loc);
+    if (!unevaluated)
+      require_body(e->fn, loc);
+  }
   if (!e->lvalue && e->kind != N::Function && !e->xvalue)
     diagnostic(loc, "address-of requires an lvalue");
   return ctx.make(N::Address, loc, ty.ptr(e->type), {e}, "&");
@@ -141,9 +147,8 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (to->ref()) {
     auto t = to->elem;
     bool same = from->plain == t->plain;
-    bool derived =
-        from->object() && t->object() &&
-        from->record->offset_to(t->record, owner != from->record) >= 0;
+    bool derived = from->object() && t->object() &&
+                   base_offset(from->record, t->record) >= 0;
     bool mutable_ref = to->k == K::Ref && (!t->is_const || t->is_volatile);
     if (same || derived) {
       if (to->k == K::RRef && e->lvalue && from->k != K::Fn)
@@ -185,13 +190,12 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     return 99;
   }
   if (to->object() && from->object() &&
-      from->record->offset_to(to->record, owner != from->record) >= 0)
+      base_offset(from->record, to->record) >= 0)
     return 2;
   if (from->ptr() && to->ptr() && from->elem->object() && to->elem->object() &&
       (!from->elem->is_const || to->elem->is_const) &&
       (!from->elem->is_volatile || to->elem->is_volatile) &&
-      from->elem->record->offset_to(to->elem->record,
-                                    owner != from->elem->record) >= 0)
+      base_offset(from->elem->record, to->elem->record) >= 0)
     return 2;
   if (from->ptr() && to->ptr() && from->elem->k == K::Fn &&
       from->elem->no_throw &&
@@ -273,11 +277,11 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
   Ty src = pointer_pair ? from->elem : from;
   Ty dst = pointer_pair ? to->elem : to;
   if (src->object() && dst->object() && src->plain != dst->plain) {
-    int delta = src->record->offset_to(dst->record, owner != src->record);
+    int delta = base_offset(src->record, dst->record);
     if (delta >= 0 && (!pointer_pair || !src->is_const || dst->is_const))
       return base_cast(e, to, delta);
     if (explicit_cast) {
-      int down = dst->record->offset_to(src->record, owner != dst->record);
+      int down = base_offset(dst->record, src->record);
       if (down >= 0)
         return base_cast(e, to, -down);
     }

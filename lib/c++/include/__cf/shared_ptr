@@ -4,6 +4,9 @@
 
 namespace std {
 template <class T> class weak_ptr;
+namespace __cf {
+struct DeleterAccess;
+} // namespace __cf
 
 template <class T> class shared_ptr {
 public:
@@ -11,9 +14,12 @@ public:
   using weak_type = weak_ptr<T>;
 
 private:
+  template <class> friend class shared_ptr;
+  template <class> friend class weak_ptr;
   element_type *__ptr = nullptr;
   __cf::SharedControl *__owner = nullptr;
 
+  friend struct __cf::DeleterAccess;
   template <class Y, class D> void __manage(Y p, D &&d) {
     try {
       __owner = new __cf::ExternalControl<Y, D>(p, static_cast<D &&>(d));
@@ -204,6 +210,8 @@ public:
   using element_type = remove_extent_t<T>;
 
 private:
+  template <class> friend class shared_ptr;
+  template <class> friend class weak_ptr;
   element_type *__ptr = nullptr;
   __cf::SharedControl *__owner = nullptr;
 
@@ -435,8 +443,16 @@ template <class T> void swap(shared_ptr<T> &a, shared_ptr<T> &b) noexcept {
 template <class T> void swap(weak_ptr<T> &a, weak_ptr<T> &b) noexcept {
   a.swap(b);
 }
+namespace __cf {
+struct DeleterAccess {
+  template <class T>
+  static void *query(const shared_ptr<T> &p, const type_info &type) noexcept {
+    return p.__owner ? p.__owner->query(type) : nullptr;
+  }
+};
+} // namespace __cf
 template <class D, class T> D *get_deleter(const shared_ptr<T> &p) noexcept {
-  return p.__owner ? static_cast<D *>(p.__owner->query(typeid(D))) : nullptr;
+  return static_cast<D *>(__cf::DeleterAccess::query(p, typeid(D)));
 }
 template <class T, class U>
 bool operator==(const shared_ptr<T> &a, const shared_ptr<U> &b) noexcept {

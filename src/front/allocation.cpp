@@ -87,15 +87,15 @@ Expr Parser::allocation(Loc loc, bool construct_at) {
     if (!known || known->bits != elements.size()) {
       if (braces || parens)
         children[1] = initialize(type, ctx.make(N::Init, loc), braces);
-      else if (type->object() || (type->array() && needs_destruction(type)))
-        children[1] = construct(type, {}, loc);
+      else if (type->aggregate())
+        children[1] = default_initialize(type, loc);
     }
     for (auto element : elements)
       children.push_back(initialize(type, element, braces));
   } else if (is("{") || is("("))
     children[1] = initializer(type, true);
-  else if (type->object())
-    children[1] = construct(type, {}, loc);
+  else if (type->aggregate())
+    children[1] = default_initialize(type, loc);
   else if (type->is_const)
     diagnostic(loc, "uninitialized const object", "E.new.const");
   if (!placement && !nothrow && ctx.names.contains("std::bad_alloc"))
@@ -262,6 +262,28 @@ int Lower::new_expression(Expr e) {
   return p;
 }
 
+void Lower::init_elements(int address, Ty type, int count, Expr repeated) {
+  // Use a counted loop even for a large constant bound. During unwinding
+  // the cursor identifies exactly the prefix of completed elements.
+  int cursor = b.alloc(8, 8);
+  b.emit(ir::Store, ir::Void, {cursor, b.literal(0, ir::U64)});
+  int top = b.label(), body = b.label(), done = b.label();
+  b.mark(top);
+  int i = b.emit(ir::Load, ir::U64, {cursor});
+  b.branch(b.emit(ir::Lt, ir::Bool, {i, b.literal(count, ir::U64)}), body,
+           done);
+  b.mark(body);
+  auto start = temps.size();
+  rollback.push_back(
+      {start, Allocation{0, address, type, true, false, cursor, 0}});
+  init(element_address(*this, address, i, type), type, repeated);
+  b.emit(ir::Store, ir::Void,
+         {cursor, b.emit(ir::Add, ir::U64, {i, b.literal(1, ir::U64)})});
+  finish_temps(start);
+  rollback.pop_back();
+  b.jump(top);
+  b.mark(done);
+}
 void Lower::destroy_array(int address, Ty type, int count) {
   int pending = begin_destruction(type);
   int cursor = b.alloc(8, 8);
@@ -285,6 +307,8 @@ void Lower::discard_allocation(const Allocation &allocation) {
     auto n = b.emit(ir::Load, ir::U64, {allocation.constructed});
     destroy_array(allocation.address, allocation.type, n);
   }
+  if (!allocation.storage)
+    return;
   if (allocation.placement && checked) {
     // A constructor that exits by throwing did not establish a live
     // object. Its caller still owns the storage and may try again.

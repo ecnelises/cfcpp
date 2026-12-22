@@ -106,6 +106,8 @@ bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
     return true;
   }
   if (init->kind == N::Init && type->aggregate()) {
+    if (type->array() && init->bits)
+      return false;
     for (size_t j = 0; j < init->children.size(); ++j) {
       auto f = type->array() ? nullptr
                : init->var   ? init->var

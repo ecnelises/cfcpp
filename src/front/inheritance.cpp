@@ -8,12 +8,15 @@ void Parser::base_clause(Record *r) {
     diagnostic(r->loc, "invalid base clause", "E.class.base");
   do {
     auto loc = peek().loc;
-    bool hidden = r->is_class;
+    auto access = r->is_class ? Access::Private : Access::Public;
     while (is("virtual") || is("public") || is("protected") || is("private")) {
       if (take("virtual"))
         diagnostic(loc, "virtual base subobjects are not supported",
                    "E.unsupported.virtual-base");
-      hidden = !pop().is("public");
+      auto label = pop();
+      access = label.is("public")      ? Access::Public
+               : label.is("protected") ? Access::Protected
+                                       : Access::Private;
     }
     Spec spec;
     Ty t = specifiers(spec);
@@ -29,7 +32,8 @@ void Parser::base_clause(Record *r) {
                    "E.class.base");
     auto base = ctx.variable(unqualified(t->name), t, loc, Storage::Field);
     base->is_base = true;
-    base->hidden_base = hidden;
+    base->owner = r;
+    base->access = access;
     base->offset = int(align_up(r->size, t->align()));
     if (int64_t(base->offset) + t->size() > INT_MAX / 2)
       diagnostic(loc, "class size exceeds implementation limit");
@@ -55,7 +59,7 @@ int Record::offset_to(const Record *target, bool public_only) const {
       continue;
     if (delta == -2 || result != -1)
       return -2;
-    hidden = delta == -3 || (public_only && b->hidden_base);
+    hidden = delta == -3 || (public_only && b->access != Access::Public);
     result = hidden ? -3 : b->offset + delta;
   }
   return result;

@@ -63,11 +63,16 @@ void Parser::using_decl() {
     auto name = qualified_id(true);
     if (take("="))
       alias(name, type_id(), loc);
-    else if (auto t = lookup_type(name))
+    else if (auto t = lookup_type(name)) {
+      require_type_access(name, loc);
       alias(unqualified(name), t, loc);
-    else if (auto v = lookup(name))
+    } else if (owner && !fn && import_member(name, loc)) {
+      need(";");
+      return;
+    } else if (auto v = lookup(name)) {
+      require_access(*v, loc);
       scopes.back().vars[unqualified(name)] = v;
-    else {
+    } else {
       auto id = unqualified(name);
       bool found = false;
       for (auto &path : paths(name)) {
@@ -161,6 +166,38 @@ void Parser::item() {
   if (is("module") || is("import"))
     diagnostic(peek().loc, "module declaration requires a module build context",
                "E.module");
+  // A constructor or destructor defined outside its class has no return
+  // type. Resolve the qualifier before entering the member parameter scope.
+  if (!owner) {
+    size_t start = pos;
+    Spec spec;
+    while (is("constexpr") || is("consteval") || is("inline")) {
+      auto token = pop();
+      spec.inline_decl |= token.is("inline");
+      spec.constant |= token.is("constexpr");
+      spec.immediate |= token.is("consteval");
+    }
+    size_t i = 0;
+    while (peek(i).id() && is("::", i + 1) && is("::", i + 3))
+      i += 2;
+    bool dtor = is("~", i + 2);
+    if (peek(i).id() && is("::", i + 1) && is("(", i + 3 + dtor) &&
+        peek(i).text == peek(i + 2 + dtor).text) {
+      auto loc = peek().loc;
+      auto name = qualified_id(true);
+      auto scope = lookup_type(scope_of(name));
+      if (!scope || !scope->object() || !scope->record->complete)
+        diagnostic(loc, "expected a complete class", "E.member.definition");
+      owner = scope->record;
+      need("(");
+      Declarator d{ty[K::Void], name, loc};
+      d.params = parameters(d.variadic);
+      function(d, spec, !dtor, dtor);
+      owner = nullptr;
+      return;
+    }
+    pos = start;
+  }
   if (peek().id() && is("(", 1) && deduction_guide())
     return;
   declaration(true);
@@ -234,6 +271,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         def.name = qualify(d.name);
         def.scope = scope_name();
         def.owner = owner;
+        def.access = member_access;
         if (owner)
           def.environment = scopes;
         def.loc = d.loc;
@@ -251,8 +289,15 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         if (def.params.empty())
           diagnostic(d.loc, "unsupported abbreviated template", "E.template");
         ctx.generic[def.name].push_back(&def);
-      } else
+      } else {
+        auto previous = owner;
+        if (!owner && d.name.contains("::"))
+          if (auto scope = lookup_type(scope_of(d.name));
+              scope && scope->object())
+            owner = scope->record;
         function(d, spec);
+        owner = previous;
+      }
       return empty(loc);
     }
     if (d.type->k == K::Void)
@@ -267,6 +312,14 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                                               : Storage::Local;
     string name = global && !member ? qualify(d.name) : d.name;
     auto v = ctx.variable(name, d.type, d.loc, storage);
+    if (field && owner) {
+      v->owner = owner;
+      v->access = member_access;
+    } else if (global && d.name.contains("::") && ctx.globals.contains(name)) {
+      auto previous = ctx.globals.at(name);
+      v->owner = previous->owner;
+      v->access = previous->access;
+    }
     v->constant = spec.constant;
     v->block_static = spec.is_static && !global;
     v->mutable_field = spec.mutable_field;
@@ -354,8 +407,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     } else if (!member && !v->external) {
       if (type->ref())
         diagnostic(d.loc, "reference must have an initializer");
-      if (type->object())
-        v->init = construct(type, {}, d.loc);
+      if (type->aggregate())
+        v->init = default_initialize(type, d.loc);
       else if (spec.constant || type->is_const)
         diagnostic(d.loc, "const object requires an initializer");
     }
@@ -438,6 +491,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.template_order = template_order;
   current.immediate = spec.immediate;
   current.owner = block ? nullptr : owner;
+  if (current.owner)
+    current.access = member_access;
   if (friend_class && spec.friend_decl)
     current.hidden_in.push_back(friend_class);
   current.local = (!owner && spec.is_static) || ns.contains("__anonymous");
@@ -588,6 +643,19 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (prev->result != current.result || prev->constant != current.constant ||
         prev->immediate != current.immediate)
       diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");
+    if (current.owner && current.owner->complete && d.name.contains("::")) {
+      current.access = prev->access;
+      current.is_static = prev->is_static;
+      current.is_virtual = prev->is_virtual;
+      current.is_final = prev->is_final;
+      current.is_override = prev->is_override;
+      current.vslot = prev->vslot;
+      current.explicit_ctor = prev->explicit_ctor;
+      current.weak =
+          current.constant || spec.inline_decl || current.instantiated;
+      if (dtor && !current.explicit_noexcept)
+        current.no_throw = prev->no_throw;
+    }
     if (prev->no_throw != current.no_throw)
       diagnostic(d.loc,
                  "incompatible exception specification for '" + current.name +
@@ -620,6 +688,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     break;
   }
   if (!f) {
+    if (current.owner && current.owner->complete && d.name.contains("::") &&
+        !current.instantiated)
+      diagnostic(d.loc, "no matching declaration for '" + d.name + "'",
+                 "E.member.definition");
     if (!set.empty() && (current.c_link || current.name == "main"))
       diagnostic(d.loc, "function cannot be overloaded");
     f = &ctx.functions.emplace_back(std::move(current));
@@ -627,6 +699,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (f->owner)
       f->owner->methods.push_back(f);
   }
+  if (friend_class && spec.friend_decl)
+    friend_class->friend_functions.insert(f);
   if (f->function_template)
     ctx.instantiated[specialization] = f;
   if (take(";"))
@@ -750,7 +824,11 @@ void Parser::function_body(Function *f) {
         if (f->owner->is_union && !init.empty())
           diagnostic(id.loc, "only one union member can be initialized",
                      "E.union.initializer");
+        auto saved_base = initializing_base;
+        if (field->is_base)
+          initializing_base = field->type->record;
         init[field->name] = initializer(field->type, true);
+        initializing_base = saved_base;
       } while (take(","));
     }
     bool set_dynamic = f->owner->polymorphic();
@@ -764,8 +842,13 @@ void Parser::function_body(Function *f) {
       if (f->owner->is_union &&
           (!value || (!init.empty() && !init.contains(field->name))))
         continue;
-      if (!value && field->type->object())
-        value = construct(field->type, {}, field->loc);
+      if (!value && field->type->aggregate()) {
+        auto saved_base = initializing_base;
+        if (field->is_base)
+          initializing_base = field->type->record;
+        value = default_initialize(field->type, field->loc);
+        initializing_base = saved_base;
+      }
       if (!value && field->type->ref())
         diagnostic(f->loc, "uninitialized reference member");
       if (value) {
