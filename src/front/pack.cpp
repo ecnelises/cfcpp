@@ -5,7 +5,7 @@ namespace cf::front {
 const vector<string> *Parser::pack(const string &name) const {
   for (auto s = scopes.rbegin(); s != scopes.rend(); ++s)
     if (auto p = s->packs.find(name); p != s->packs.end())
-      return &p->second;
+      return &p->second.names;
   return nullptr;
 }
 string Parser::pack_index(const string &name, Loc loc) {
@@ -93,6 +93,23 @@ void Parser::expand_packs() {
         } else if (t.is(";") || t.is("(") || t.is("{"))
           break;
       }
+    }
+    // f(T&&...) declares an unnamed parameter pack. In (v && ...)
+    // the same punctuation makes a fold over a value pack. Preserve
+    // that distinction even if no elements were supplied.
+    if (unary_right && (before.is("&&") || before.is("&") || before.is("*"))) {
+      size_t type_end = i - 1;
+      while (type_end && (tokens[type_end - 1].is("const") ||
+                          tokens[type_end - 1].is("volatile") ||
+                          tokens[type_end - 1].is("*")))
+        --type_end;
+      if (type_end && tokens[type_end - 1].id())
+        for (auto s = scopes.rbegin(); s != scopes.rend(); ++s)
+          if (auto p = s->packs.find(tokens[type_end - 1].text);
+              p != s->packs.end()) {
+            unary_right = !p->second.type;
+            break;
+          }
     }
     if (unary_left || unary_right || binary) {
       size_t first = i, last = i + 1;
@@ -192,7 +209,7 @@ void Parser::expand_packs() {
     if (n < 0)
       continue;
     if (after.id()) {
-      auto &names = scopes.back().packs[after.text];
+      auto &names = scopes.back().packs[after.text].names;
       names.clear();
       for (int k = 0; k < n; ++k)
         names.push_back("__cf_elements_" + after.text + "_" + to_string(k));

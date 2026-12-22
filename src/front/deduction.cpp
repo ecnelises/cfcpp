@@ -3,6 +3,49 @@
 #include <climits>
 
 namespace cf::front {
+std::optional<std::pair<const Template *, Scope>>
+Parser::select_specialization(const TemplateInstance &instance,
+                              const string &key, Loc loc) {
+  const Template *best = nullptr;
+  Scope winning;
+  bool ambiguous = false;
+  int rank = -1;
+  auto choices = ctx.generic.at(instance.name);
+  for (auto candidate : choices) {
+    if (!candidate->partial)
+      continue;
+    TemplateMatch match{*this, *candidate};
+    if (!match.list(candidate->pattern, instance.args))
+      continue;
+    Scope binding;
+    if (!match.bind_partial(binding, loc))
+      continue;
+    if (!candidate->constraint.empty()) {
+      scopes.push_back(binding);
+      bool accepts = satisfies(*candidate);
+      leave();
+      if (!accepts)
+        continue;
+    }
+    int quality = candidate->params.empty()
+                      ? INT_MAX
+                      : 2 * match.order + !candidate->constraint.empty();
+    if (quality > rank) {
+      rank = quality;
+      best = candidate;
+      winning = std::move(binding);
+      ambiguous = false;
+    } else if (quality == rank)
+      ambiguous = true;
+  }
+  if (ambiguous)
+    diagnostic(loc, "ambiguous partial specialization of '" + key + "'",
+               "E.template.ambiguous");
+  if (!best)
+    return std::nullopt;
+  return std::pair{best, std::move(winning)};
+}
+
 Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   if (auto cached = ctx.type_instances.find(key);
       cached != ctx.type_instances.end()) {
@@ -17,42 +60,8 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   TemplateInstance instance;
   if (def.record && !def.partial) {
     instance = template_instance(def, scopes.back());
-    const Template *best = nullptr;
-    Scope winning;
-    bool ambiguous = false;
-    int rank = -1;
-    auto choices = ctx.generic.at(def.name);
-    for (auto candidate : choices) {
-      if (!candidate->partial)
-        continue;
-      TemplateMatch match{*this, *candidate};
-      if (!match.list(candidate->pattern, instance.args))
-        continue;
-      Scope binding;
-      if (!match.bind_partial(binding, loc))
-        continue;
-      if (!candidate->constraint.empty()) {
-        scopes.push_back(binding);
-        bool accepts = satisfies(*candidate);
-        leave();
-        if (!accepts)
-          continue;
-      }
-      int quality = candidate->params.empty()
-                        ? INT_MAX
-                        : 2 * match.order + !candidate->constraint.empty();
-      if (quality > rank) {
-        rank = quality;
-        best = candidate;
-        winning = std::move(binding);
-        ambiguous = false;
-      } else if (quality == rank)
-        ambiguous = true;
-    }
-    if (ambiguous)
-      diagnostic(loc, "ambiguous partial specialization of '" + key + "'",
-                 "E.template.ambiguous");
-    if (best) {
+    if (auto choice = select_specialization(instance, key, loc)) {
+      auto &[best, winning] = *choice;
       Parser p(ctx, best->body);
       p.template_depth = template_depth;
       p.ns = best->scope;
@@ -259,7 +268,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
                      std::ranges::any_of(guide.body, [](auto &t) {
                        return t.is("initializer_list");
                      });
-    auto key = g.bind(guide, {}, args, loc);
+    auto key = g.bind(guide, {}, args, loc, *this);
     if (key.empty())
       continue;
     g.need(name);

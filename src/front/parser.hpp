@@ -182,8 +182,11 @@ class Parser {
   bool requirements();
   bool can_throw(Expr e) const;
   string bind(const Template &def, vector<Tokens> args, const Args &call_args,
-              Loc loc);
+              Loc loc, const Parser &use);
   Ty template_type(string name, Loc loc);
+  std::optional<std::pair<const Template *, Scope>>
+  select_specialization(const TemplateInstance &instance, const string &key,
+                        Loc loc);
   Ty instantiate_class(const Template &def, const string &key, Loc loc);
   Ty deduce_class(Ty placeholder, Expr init, Loc loc);
   bool deduction_guide();

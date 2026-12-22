@@ -55,7 +55,7 @@ TemplateInstance template_instance(const Template &def, const Scope &binding) {
   for (auto &param : def.params) {
     if (param.pack) {
       if (binding.packs.contains(param.name))
-        for (auto &name : binding.packs.at(param.name))
+        for (auto &name : binding.packs.at(param.name).names)
           add(name, param.type);
     } else
       add(param.name, param.type);
@@ -151,7 +151,9 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
   };
   for (auto &p : def.params) {
     if (p.pack) {
-      auto &keys = binding.packs[p.name];
+      auto &bound_pack = binding.packs[p.name];
+      bound_pack.type = p.type;
+      auto &keys = bound_pack.names;
       for (size_t i = 0; i < (p.type ? pack_types.size() : pack_values.size());
            ++i) {
         auto name = "__cf_pack_" + p.name + "_" + to_string(i);

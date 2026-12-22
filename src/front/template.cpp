@@ -228,6 +228,27 @@ void Parser::template_decl() {
         error("expected template name");
       match = pos - 1;
       def.variable = true;
+      // A specialized variable has a template-id immediately before
+      // its initializer. Keep the primary argument list for matching.
+      if (tokens[match].is(">") || tokens[match].is(">>")) {
+        int depth = 0;
+        size_t open = pos;
+        while (open > start) {
+          auto &t = tokens[--open];
+          if (t.is(">") || t.is(">>"))
+            depth += t.is(">") ? 1 : 2;
+          else if (t.is("<") && --depth == 0)
+            break;
+        }
+        if (open == start || depth || !tokens[open - 1].id())
+          error("invalid variable template specialization");
+        pos = open;
+        match = open - 1;
+        def.partial = true;
+        omit = pos - start;
+        def.pattern = template_args();
+        omitted = pos - start - omit;
+      }
     }
     if (!tokens.at(match).id())
       error("expected template name");
@@ -313,7 +334,17 @@ void Parser::template_decl() {
   declarations.push_back(&def);
 }
 string Parser::bind(const Template &def, vector<Tokens> args,
-                    const Args &call_args, Loc loc) {
+                    const Args &call_args, Loc loc, const Parser &use) {
+  // Parse explicit arguments in their source context. An unevaluated
+  // operand can refer to the implicit object of the surrounding function.
+  auto use_context = [&](Parser &input) {
+    input.scopes = use.scopes;
+    input.ns = use.ns;
+    input.owner = use.owner;
+    input.self = use.self;
+    input.fn = use.fn;
+    input.unevaluated = use.unevaluated;
+  };
   bool variadic = !def.params.empty() && def.params.back().pack;
   if (!variadic && args.size() > def.params.size())
     return {};
@@ -368,7 +399,9 @@ string Parser::bind(const Template &def, vector<Tokens> args,
                               call_args[i]->lvalue))
         return {};
     }
-    template_order = deduction.order;
+    // For equally specific parameter patterns a fixed argument list
+    // wins over a trailing function parameter pack ([temp.deduct.partial]).
+    template_order = 2 * deduction.order - int(expanding);
   }
   string key = def.name + "<";
   for (size_t i = 0; i < def.params.size(); ++i) {
@@ -380,7 +413,9 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       size_t inferred =
           param.type ? pack_types.size() : deduction.pack_values.size();
       size_t count = std::max(inferred, args.size() > i ? args.size() - i : 0);
-      auto &names = scopes.back().packs[param.name];
+      auto &bound_pack = scopes.back().packs[param.name];
+      bound_pack.type = param.type;
+      auto &names = bound_pack.names;
       key += "...";
       for (size_t j = 0; j < count; ++j) {
         string name = "__cf_pack_" + param.name + "_" + to_string(j);
@@ -388,11 +423,8 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         if (j)
           key += ",";
         Parser input(ctx, i + j < args.size() ? args[i + j] : Tokens{});
-        input.scopes = scopes;
-        // Explicit arguments are looked up at the point of use. Earlier
-        // parameter bindings belong only to the template definition.
-        input.scopes.pop_back();
-        input.ns = ns;
+        if (!input.done())
+          use_context(input);
         input.template_depth = template_depth;
         if (param.type) {
           auto type =
@@ -421,9 +453,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       key += ",";
     Parser value(ctx, std::move(input));
     if (i < args.size()) {
-      value.ns = ns;
-      value.scopes = scopes;
-      value.scopes.pop_back();
+      use_context(value);
     } else {
       // Defaults are written in the template's lexical context and
       // may refer to parameters already bound on the left.
@@ -498,16 +528,24 @@ Expr Parser::template_variable(Template &def, Loc loc) {
   p.ns = scope_name();
   p.template_depth = template_depth + 1;
   p.push();
-  auto key = p.bind(def, args, {}, loc);
+  auto key = p.bind(def, args, {}, loc, *this);
   if (key.empty())
     diagnostic(loc, "no matching variable template '" + def.name + "'",
                "E.template");
   if (!ctx.globals.contains(key)) {
-    auto binding = std::move(p.scopes.back());
-    p.scopes = def.environment;
+    auto instance = template_instance(def, p.scopes.back());
+    auto choice = p.select_specialization(instance, key, loc);
+    auto &selected = choice ? *choice->first : def;
+    auto binding =
+        choice ? std::move(choice->second) : std::move(p.scopes.back());
+    p.scopes = selected.environment;
     p.scopes.push_back(std::move(binding));
-    p.ns = def.scope;
+    p.ns = selected.scope;
     p.specialization = key;
+    if (choice) {
+      p.tokens = selected.body;
+      p.expand_packs();
+    }
     for (auto &t : p.tokens)
       if (t.is(unqualified(def.name))) {
         t.text += key.substr(def.name.size());
@@ -541,7 +579,7 @@ Ty Parser::template_type(string name, Loc loc) {
           p.scopes = scopes;
           p.ns = scope_name();
           p.push();
-          auto key = p.bind(*def, args, {}, loc);
+          auto key = p.bind(*def, args, {}, loc, *this);
           if (key.empty())
             continue;
           return p.instantiate_class(*def, key, loc);
@@ -567,7 +605,7 @@ Overloads Parser::specialize(const string &name,
       // Only the immediate substitution context participates here.
       // Bodies are instantiated by require_body after overload selection.
       try {
-        auto key = p.bind(*def, explicit_args, args, loc);
+        auto key = p.bind(*def, explicit_args, args, loc, *this);
         if (key.empty())
           continue;
         key +=

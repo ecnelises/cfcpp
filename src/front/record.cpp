@@ -62,6 +62,10 @@ void Parser::record_body(Record *r) {
   owner = r;
   need("{");
   push();
+  // The injected class name is visible in nested template arguments and
+  // constraints, including the independent parser used for substitution.
+  auto injected = unqualified(r->name);
+  scopes.back().names[injected.substr(0, injected.find('<'))] = r->type;
   while (!take("}")) {
     attributes();
     if (take(";"))

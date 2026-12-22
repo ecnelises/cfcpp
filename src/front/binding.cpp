@@ -129,7 +129,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     if (names.size() - 1 > count)
       diagnostic(id.loc, "too many non-pack bindings", "E.binding.arity");
     auto base = id.text.substr(3);
-    auto &elements = scopes.back().packs[base];
+    auto &elements = scopes.back().packs[base].names;
     size_t n = count - (names.size() - 1);
     for (size_t j = 0; j < n; ++j) {
       id.text = "__cf_binding_" + base + "_" + to_string(j);

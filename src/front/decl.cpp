@@ -441,6 +441,16 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc, "invalid ref-qualifier on special member",
                  "E.class.ref");
   }
+  // Parameter scope extends through the exception specification,
+  // trailing return type and trailing requires-clause ([basic.scope.param]).
+  push();
+  for (auto v : current.params)
+    declare(v);
+  auto enclosing_self = self;
+  if (current.method()) {
+    auto t = ty.ptr(ty.qualify(current.owner->type, current.is_const));
+    self = ctx.variable("this", t, d.loc, Storage::Parameter);
+  }
   if (take("noexcept")) {
     current.no_throw = true;
     if (take("(")) {
@@ -461,6 +471,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     Parser p(ctx, requires_clause());
     p.scopes = scopes;
     p.owner = owner;
+    p.self = self;
     p.ns = ns;
     p.template_depth = template_depth;
     auto condition = p.expression();
@@ -477,10 +488,14 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
           pop();
         need(";");
       }
+      self = enclosing_self;
+      leave();
       return nullptr;
     }
     current.constrained = true;
   }
+  self = enclosing_self;
+  leave();
   while (owner && (is("override") || is("final"))) {
     auto keyword = pop();
     auto &flag =

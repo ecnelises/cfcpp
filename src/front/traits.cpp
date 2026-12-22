@@ -30,7 +30,7 @@ bool trivial(Ty t, bool copy_only, bool destruction_only = false) {
                        : t->record->polymorphic())
     return false;
   for (auto f : t->record->methods) {
-    if (f->is_deleted)
+    if (f->is_deleted || f->defaulted)
       continue;
     if (f->dtor)
       return false;

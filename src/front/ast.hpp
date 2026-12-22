@@ -271,7 +271,11 @@ struct Scope {
   Map<Variable *> vars;
   Map<Ty> names;
   vector<string> using_ns;
-  Map<vector<string>> packs;
+  struct Pack {
+    vector<string> names;
+    bool type = false;
+  };
+  Map<Pack> packs;
 };
 struct DelayedBody {
   Tokens tokens;
