@@ -468,6 +468,24 @@ bool Parser::decl_start() const {
   }
   if (is("{", i) || (is("(", i) && is(")", i + 1)))
     return false;
+  if (is("(", i) && !is("decltype") && !is("alignas")) {
+    // [stmt.ambig] A parenthesized declarator takes precedence only if
+    // the complete statement can be a declaration. For example, T(x);
+    // declares x while T(x).swap(y); begins with a conversion.
+    size_t close = i;
+    int depth = 0;
+    for (; close + pos < tokens.size(); ++close) {
+      if (is("(", close))
+        ++depth;
+      else if (is(")", close) && --depth == 0)
+        break;
+    }
+    if (is(".", close + 1) || is("->", close + 1))
+      return false;
+    if (!is("*", i + 1) && !is("&", i + 1) && !is("&&", i + 1) &&
+        !(peek(i + 1).id() && close == i + 2))
+      return false;
+  }
   if (template_scope && is("(", i)) {
     // The leading class template is a type, but its final qualified name
     // can denote a static function. Resolve just the nested name.

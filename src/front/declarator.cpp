@@ -250,7 +250,9 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   Declarator d;
   d.loc = peek().loc;
   d.type = pointer_ops(base);
-  bool paren = is("(") && (is("*", 1) || is("&", 1) || is("&&", 1));
+  bool paren =
+      is("(") && (is("*", 1) || is("&", 1) || is("&&", 1) ||
+                  (!abstract && !parameter && peek(1).id() && is(")", 2)));
   size_t open = pos;
   if (paren)
     group("(", ")");
