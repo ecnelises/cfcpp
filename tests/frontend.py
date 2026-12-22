@@ -170,6 +170,17 @@ int main(int argc, char* argv[]) {
                     for _ in range(3):
                         self.assertEqual(subprocess.run([exe], timeout=10).returncode, 0)
 
+        def test_shared_ownership_race(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = ROOT / "tests/programs/shared_threads.cpp"
+                exe = Path(tmp) / "promote"
+                for opt in ("-O0", "-O2"):
+                    tool("", opt, src, "-o", exe)
+                    for attempt in range(3):
+                        with self.subTest(opt=opt, attempt=attempt):
+                            result = subprocess.run([exe], timeout=12)
+                            self.assertEqual(result.returncode, 0)
+
         def test_inline_object_identity(self):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
