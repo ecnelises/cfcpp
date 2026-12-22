@@ -1,0 +1,142 @@
+#pragma once
+#include <__cf/invoke>
+#include <__cf/reference_wrapper>
+#include <tuple>
+
+namespace std {
+template <class T> struct is_bind_expression : false_type {};
+template <class T> struct is_placeholder : integral_constant<int, 0> {};
+template <class T>
+inline constexpr bool is_bind_expression_v = is_bind_expression<T>::value;
+template <class T>
+inline constexpr int is_placeholder_v = is_placeholder<T>::value;
+
+namespace __cf {
+template <int I> struct Placeholder {};
+struct DeducedReturn {};
+template <class R, class F, class Bound, class Sequence> struct Binder;
+} // namespace __cf
+
+namespace placeholders {
+inline constexpr __cf::Placeholder<1> _1{};
+inline constexpr __cf::Placeholder<2> _2{};
+inline constexpr __cf::Placeholder<3> _3{};
+inline constexpr __cf::Placeholder<4> _4{};
+inline constexpr __cf::Placeholder<5> _5{};
+inline constexpr __cf::Placeholder<6> _6{};
+inline constexpr __cf::Placeholder<7> _7{};
+inline constexpr __cf::Placeholder<8> _8{};
+inline constexpr __cf::Placeholder<9> _9{};
+inline constexpr __cf::Placeholder<10> _10{};
+inline constexpr __cf::Placeholder<11> _11{};
+inline constexpr __cf::Placeholder<12> _12{};
+inline constexpr __cf::Placeholder<13> _13{};
+inline constexpr __cf::Placeholder<14> _14{};
+inline constexpr __cf::Placeholder<15> _15{};
+inline constexpr __cf::Placeholder<16> _16{};
+} // namespace placeholders
+#define __CF_BIND_TRAITS(CV)                                                   \
+  template <int I>                                                             \
+  struct is_placeholder<CV __cf::Placeholder<I>> : integral_constant<int, I> { \
+  };                                                                           \
+  template <class R, class F, class B, class S>                                \
+  struct is_bind_expression<CV __cf::Binder<R, F, B, S>> : true_type {};
+__CF_BIND_TRAITS()
+__CF_BIND_TRAITS(const)
+__CF_BIND_TRAITS(volatile)
+__CF_BIND_TRAITS(const volatile)
+#undef __CF_BIND_TRAITS
+
+namespace __cf {
+// [func.bind.bind] Test the decayed stored type for customization, but
+// preserve the wrapper's cv-qualification when accessing a stored value.
+template <class T, class... A>
+  requires(
+      is_wrapper<remove_cv_t<T>> ||
+      (is_bind_expression_v<remove_cv_t<T>> && is_invocable_v<T &, A...>) ||
+      (!is_bind_expression_v<remove_cv_t<T>> &&
+       static_cast<size_t>(is_placeholder_v<remove_cv_t<T>>) <= sizeof...(A)))
+constexpr decltype(auto)
+bind_arg(T &stored,
+         tuple<A...> &input) noexcept(!is_bind_expression_v<remove_cv_t<T>> ||
+                                      is_nothrow_invocable_v<T &, A...>) {
+  using D = remove_cv_t<T>;
+  if constexpr (is_wrapper<D>)
+    return stored.get();
+  else if constexpr (is_bind_expression_v<D>)
+    return std::apply(stored, std::move(input));
+  else if constexpr (is_placeholder_v<D> > 0)
+    return std::get<is_placeholder_v<D> - 1>(std::move(input));
+  else
+    return (stored);
+}
+
+template <class R> struct BindResult {
+  template <class F, class... A>
+    requires is_invocable_r_v<R, F &, A...>
+  static constexpr R
+  call(F &f, A &&...a) noexcept(is_nothrow_invocable_r_v<R, F &, A...>) {
+    if constexpr (is_void_v<R>)
+      static_cast<void>(std::invoke(f, static_cast<A &&>(a)...));
+    else
+      return std::invoke(f, static_cast<A &&>(a)...);
+  }
+};
+template <> struct BindResult<DeducedReturn> {
+  template <class F, class... A>
+    requires is_invocable_v<F &, A...>
+  static constexpr decltype(auto)
+  call(F &f, A &&...a) noexcept(is_nothrow_invocable_v<F &, A...>) {
+    return std::invoke(f, static_cast<A &&>(a)...);
+  }
+};
+
+template <class R, class F, class Bound, size_t... I>
+struct Binder<R, F, Bound, integer_sequence<size_t, I...>> {
+  F target;
+  Bound arguments;
+#define __CF_BIND_RUN                                                          \
+  BindResult<R>::call(f, std::__cf::bind_arg(std::get<I>(stored), input)...)
+  template <class G, class B, class Input>
+    requires requires(G &f, B &stored, Input &&input) { __CF_BIND_RUN; }
+  static constexpr decltype(auto)
+  run(G &f, B &stored, Input &&input) noexcept(noexcept(__CF_BIND_RUN)) {
+    return __CF_BIND_RUN;
+  }
+#undef __CF_BIND_RUN
+
+#define __CF_BIND_EVAL                                                         \
+  run(target, arguments, std::forward_as_tuple(static_cast<A &&>(a)...))
+#define __CF_BIND_OP(CV)                                                       \
+  template <class... A>                                                        \
+    requires requires(CV F &target, CV Bound &arguments, A &&...a) {           \
+      __CF_BIND_EVAL;                                                          \
+    }                                                                          \
+  constexpr decltype(auto) operator()(A &&...a)                                \
+      CV noexcept(noexcept(__CF_BIND_EVAL)) {                                  \
+    return __CF_BIND_EVAL;                                                     \
+  }
+  __CF_BIND_OP()
+  __CF_BIND_OP(const)
+#undef __CF_BIND_OP
+#undef __CF_BIND_EVAL
+};
+
+template <class R, class F, class... A>
+constexpr auto make_binder(F &&f, A &&...a) {
+  static_assert(is_constructible_v<decay_t<F>, F>);
+  static_assert((is_constructible_v<decay_t<A>, A> && ...));
+  using Bound = tuple<decay_t<A>...>;
+  using Wrapper =
+      Binder<R, decay_t<F>, Bound, make_index_sequence<sizeof...(A)>>;
+  return Wrapper{static_cast<F &&>(f), Bound(static_cast<A &&>(a)...)};
+}
+} // namespace __cf
+template <class F, class... A> constexpr auto bind(F &&f, A &&...a) {
+  return __cf::make_binder<__cf::DeducedReturn>(static_cast<F &&>(f),
+                                                static_cast<A &&>(a)...);
+}
+template <class R, class F, class... A> constexpr auto bind(F &&f, A &&...a) {
+  return __cf::make_binder<R>(static_cast<F &&>(f), static_cast<A &&>(a)...);
+}
+} // namespace std

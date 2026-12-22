@@ -1,0 +1,71 @@
+#pragma once
+#include <__cf/invoke>
+#include <utility>
+
+namespace std {
+namespace __cf {
+template <class F> struct MemberCall {
+  F target;
+  template <class... A>
+    requires is_invocable_v<const F &, A...>
+  constexpr decltype(auto) operator()(A &&...args) const
+      noexcept(is_nothrow_invocable_v<const F &, A...>) {
+    return std::invoke(target, static_cast<A &&>(args)...);
+  }
+};
+
+// [func.require] A perfect forwarding wrapper forwards the category of
+// the wrapper itself to all its state, including its stored callable.
+template <class F> struct Negated {
+  F target;
+#define __CF_NEGATED(QUAL, REF)                                                \
+  template <class... A>                                                        \
+    requires requires(REF f, A &&...a) {                                       \
+      !std::invoke(static_cast<REF>(f), static_cast<A &&>(a)...);              \
+    }                                                                          \
+  constexpr decltype(auto) operator()(A &&...a) QUAL noexcept(noexcept(        \
+      !std::invoke(static_cast<REF>(target), static_cast<A &&>(a)...))) {      \
+    return !std::invoke(static_cast<REF>(target), static_cast<A &&>(a)...);    \
+  }                                                                            \
+  template <class... A> void operator()(A &&...) QUAL = delete;
+  __CF_NEGATED(&, F &)
+  __CF_NEGATED(const &, const F &)
+  __CF_NEGATED(&&, F &&)
+  __CF_NEGATED(const &&, const F &&)
+#undef __CF_NEGATED
+};
+
+#if __cplusplus >= 202603L
+template <auto Fn> struct StaticCall {
+  static_assert([] {
+    if constexpr (is_pointer_v<decltype(Fn)> ||
+                  is_member_pointer_v<decltype(Fn)>)
+      return Fn != nullptr;
+    else
+      return true;
+  }());
+  template <class... A>
+    requires is_invocable_v<decltype((Fn)), A...>
+  constexpr decltype(auto) operator()(A &&...args) const
+      noexcept(is_nothrow_invocable_v<decltype((Fn)), A...>) {
+    return std::invoke(Fn, static_cast<A &&>(args)...);
+  }
+};
+#endif
+} // namespace __cf
+
+template <class R, class T> constexpr auto mem_fn(R T::*p) noexcept {
+  return __cf::MemberCall<R T::*>{p};
+}
+
+template <class F> constexpr auto not_fn(F &&f) {
+  using FD = decay_t<F>;
+  static_assert(is_constructible_v<FD, F> && is_move_constructible_v<FD>);
+  return __cf::Negated<FD>{static_cast<F &&>(f)};
+}
+#if __cplusplus >= 202603L
+template <auto Fn> constexpr auto not_fn() noexcept {
+  return __cf::Negated<__cf::StaticCall<Fn>>{};
+}
+#endif
+} // namespace std

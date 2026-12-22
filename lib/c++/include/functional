@@ -1,4 +1,7 @@
 #pragma once
+#include <__cf/bind>
+#include <__cf/bind_partial>
+#include <__cf/call_adapters>
 #include <__cf/function_objects>
 #include <__cf/hash>
 #include <__cf/invoke>

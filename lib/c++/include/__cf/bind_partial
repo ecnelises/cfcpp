@@ -1,0 +1,88 @@
+#pragma once
+#include <__cf/call_adapters>
+#include <tuple>
+
+namespace std {
+namespace __cf {
+// [func.bind.partial] Use the same invocation expression for viability,
+// exception specification and evaluation. The two argument packs are
+// independent, including when either of them is empty.
+template <bool Front, class F, class Bound, class Sequence> struct BoundCall;
+template <bool Front, class F, class Bound, size_t... I>
+struct BoundCall<Front, F, Bound, integer_sequence<size_t, I...>> {
+  F target;
+  Bound bound;
+#define __CF_BOUND_PREFIX std::get<I>(static_cast<B &&>(b))...
+#define __CF_BOUND_ARGS static_cast<A &&>(a)...
+#define __CF_BOUND_INVOKE(...) std::invoke(static_cast<G &&>(g), __VA_ARGS__)
+
+#define __CF_BIND_DISPATCH(ORDER, ...)                                         \
+  template <class G, class B, class... A>                                      \
+    requires(ORDER && requires(G &&g, B &&b,                                   \
+                               A &&...a) { __CF_BOUND_INVOKE(__VA_ARGS__); })  \
+  static constexpr decltype(auto) call(G &&g, B &&b, A &&...a) noexcept(       \
+      noexcept(__CF_BOUND_INVOKE(__VA_ARGS__))) {                              \
+    return __CF_BOUND_INVOKE(__VA_ARGS__);                                     \
+  }
+  __CF_BIND_DISPATCH(Front, __CF_BOUND_PREFIX, __CF_BOUND_ARGS)
+  __CF_BIND_DISPATCH(!Front, __CF_BOUND_ARGS, __CF_BOUND_PREFIX)
+#undef __CF_BIND_DISPATCH
+#undef __CF_BOUND_INVOKE
+#undef __CF_BOUND_PREFIX
+#undef __CF_BOUND_ARGS
+
+#define __CF_BIND_CALL(FREF, BREF)                                             \
+  call(static_cast<FREF>(target), static_cast<BREF>(bound),                    \
+       static_cast<A &&>(a)...)
+#define __CF_BIND_QUALIFIER(QUAL, FREF, BREF)                                  \
+  template <class... A>                                                        \
+    requires requires(FREF target, BREF bound, A &&...a) {                     \
+      __CF_BIND_CALL(FREF, BREF);                                              \
+    }                                                                          \
+  constexpr decltype(auto) operator()(A &&...a)                                \
+      QUAL noexcept(noexcept(__CF_BIND_CALL(FREF, BREF))) {                    \
+    return __CF_BIND_CALL(FREF, BREF);                                         \
+  }                                                                            \
+  template <class... A> void operator()(A &&...) QUAL = delete;
+  __CF_BIND_QUALIFIER(&, F &, Bound &)
+  __CF_BIND_QUALIFIER(const &, const F &, const Bound &)
+  __CF_BIND_QUALIFIER(&&, F &&, Bound &&)
+  __CF_BIND_QUALIFIER(const &&, const F &&, const Bound &&)
+#undef __CF_BIND_QUALIFIER
+#undef __CF_BIND_CALL
+};
+
+template <bool Front, class F, class... A>
+constexpr auto bind_partial(F &&f, A &&...a) {
+  using FD = decay_t<F>;
+  static_assert(is_constructible_v<FD, F> && is_move_constructible_v<FD>);
+  static_assert((is_constructible_v<decay_t<A>, A> && ...));
+  static_assert((is_move_constructible_v<decay_t<A>> && ...));
+  using Bound = tuple<decay_t<A>...>;
+  using Wrapper =
+      BoundCall<Front, FD, Bound, make_index_sequence<sizeof...(A)>>;
+  return Wrapper{static_cast<F &&>(f), Bound(static_cast<A &&>(a)...)};
+}
+} // namespace __cf
+
+template <class F, class... A> constexpr auto bind_front(F &&f, A &&...a) {
+  return __cf::bind_partial<true>(static_cast<F &&>(f),
+                                  static_cast<A &&>(a)...);
+}
+#if __cplusplus >= 202302L
+template <class F, class... A> constexpr auto bind_back(F &&f, A &&...a) {
+  return __cf::bind_partial<false>(static_cast<F &&>(f),
+                                   static_cast<A &&>(a)...);
+}
+#endif
+#if __cplusplus >= 202603L
+template <auto Fn, class... A> constexpr auto bind_front(A &&...a) {
+  return __cf::bind_partial<true>(__cf::StaticCall<Fn>{},
+                                  static_cast<A &&>(a)...);
+}
+template <auto Fn, class... A> constexpr auto bind_back(A &&...a) {
+  return __cf::bind_partial<false>(__cf::StaticCall<Fn>{},
+                                   static_cast<A &&>(a)...);
+}
+#endif
+} // namespace std

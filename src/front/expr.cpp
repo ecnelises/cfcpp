@@ -423,6 +423,21 @@ Expr Parser::primary() {
     auto name = qualified_id(true);
     if (lookup(name) || !candidates(name).empty())
       return named(name, t.loc);
+    // A class template-id at the head of a qualified-id does not say
+    // whether its last component is a type. Before a static member
+    // template's first instantiation there is no ordinary overload yet.
+    for (auto &path : paths(name)) {
+      auto it = ctx.generic.find(path);
+      if (it == ctx.generic.end())
+        continue;
+      if (std::ranges::any_of(it->second, [](auto decl) {
+            return !decl->record && !decl->alias && !decl->guide &&
+                   !decl->constructor && !decl->is_concept &&
+                   !decl->friend_class;
+          }))
+        return named(name, t.loc);
+      break;
+    }
     pos = start;
   }
   if (type_start()) {
