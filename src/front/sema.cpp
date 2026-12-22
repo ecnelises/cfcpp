@@ -278,38 +278,30 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
   return ctx.make(N::Unary, loc, t, {convert(e, t)}, op);
 }
 Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
+  Depth guard(*this);
   if (!a->type || !b->type)
     diagnostic(loc, "unresolved operand to '" + op + "'");
   if (a->type->object() || b->type->object() || a->type->k == K::Enum ||
       b->type->k == K::Enum) {
-    string name = "operator" + op;
-    if (a->type->object()) {
-      auto methods = functions(a->type->plain->name + "::" + name, {b}, loc);
-      std::erase_if(methods, [&](Function *f) {
-        return f->params.size() != 1 || rank(b, f->params[0]->type) >= 99 ||
-               (a->type->is_const && !f->is_const);
-      });
-      if (!methods.empty())
-        return invoke(resolve(methods, {b}, a, loc, name), {b}, a, loc);
+    if (auto result = overload_binary(op, a, b, loc))
+      return result;
+    if (op == "==" || op == "!=") {
+      auto eq = op == "!=" ? overload_binary("==", a, b, loc) : nullptr;
+      if (!eq)
+        eq = overload_binary("==", b, a, loc);
+      if (eq) {
+        if (eq->type->k != K::Bool)
+          diagnostic(loc, "a rewritten equality candidate must return bool",
+                     "E.compare.equality");
+        return op == "==" ? eq : unary("!", eq, loc);
+      }
+    } else if (op == "<=>" || comparison(op)) {
+      if (op != "<=>")
+        if (auto cmp = overload_binary("<=>", a, b, loc))
+          return binary(op, cmp, literal(loc, 0), loc);
+      if (auto cmp = overload_binary("<=>", b, a, loc))
+        return binary(op, literal(loc, 0), cmp, loc);
     }
-    auto set = functions(name, {a, b}, loc);
-    if (set.empty()) {
-      for (auto t : {a->type, b->type})
-        if ((t->object() || t->k == K::Enum) &&
-            !scope_of(t->plain->name).empty()) {
-          set = functions(scope_of(t->plain->name) + "::" + name, {a, b}, loc);
-          if (!set.empty())
-            break;
-        }
-    }
-    std::erase_if(set, [&](Function *f) {
-      return f->method() || f->params.size() != 2 ||
-             rank(a, f->params[0]->type) >= 99 ||
-             rank(b, f->params[1]->type) >= 99;
-    });
-    if (!set.empty())
-      return invoke(resolve(set, {a, b}, nullptr, loc, name), {a, b}, nullptr,
-                    loc);
   }
   if (op == ",") {
     auto e = ctx.make(N::Binary, loc, b->type, {a, b}, op);
@@ -319,11 +311,56 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
   }
   if (op == "&&" || op == "||")
     return ctx.make(N::Binary, loc, ty[K::Bool], {boolean(a), boolean(b)}, op);
+  if (op == "<=>" && a->type->array() && b->type->array())
+    diagnostic(loc, "three-way comparison of two arrays", "E.compare.operands");
   a = decay(a);
   b = decay(b);
   if (op == "+" && b->type->ptr() && a->type->integral())
     std::swap(a, b);
   Ty x = a->type, y = b->type;
+  if (op == "<=>") {
+    if (x->k == K::Enum && x->plain == y->plain)
+      return binary(op, convert(a, x->elem, true), convert(b, y->elem, true),
+                    loc);
+    if ((x->k == K::Bool) != (y->k == K::Bool))
+      diagnostic(loc, "three-way comparison mixes bool and another type",
+                 "E.compare.operands");
+    if (x->ptr() && y->ptr() && x->elem->k != K::Fn && y->elem->k != K::Fn) {
+      if (compatible_ptr(x, y))
+        a = convert(a, y);
+      else if (compatible_ptr(y, x))
+        b = convert(b, x);
+      else if (rank(a, y) < 99)
+        a = convert(a, y);
+      else if (rank(b, x) < 99)
+        b = convert(b, x);
+      else
+        diagnostic(loc, "incompatible pointer operands to <=>",
+                   "E.compare.operands");
+    } else if (x->number() && y->number() && !invalid_enum_conversion(x, y)) {
+      auto common = ty.common(x, y);
+      // [expr.spaceship] permits the integral-to-floating case even
+      // when list-initialization would call that conversion narrowing.
+      a = initialize(common, a, !common->real());
+      b = initialize(common, b, !common->real());
+    } else
+      diagnostic(loc, "invalid operands to three-way comparison",
+                 "E.compare.operands");
+    auto category =
+        a->type->real() ? "std::partial_ordering" : "std::strong_ordering";
+    if (!ctx.names.contains(category) || ctx.names.at(category)->incomplete())
+      diagnostic(loc, string("include <compare> before using ") + category,
+                 "E.compare.header");
+    auto code = ctx.make(N::Binary, loc, ty[K::Int], {a, b}, op);
+    auto tag = ctx.names.find("std::__cf::Order");
+    if (tag == ctx.names.end() || !tag->second->object() ||
+        tag->second->record->fields.size() != 1 ||
+        tag->second->record->fields[0]->type != ty[K::Int])
+      diagnostic(loc, "invalid comparison category declaration",
+                 "E.compare.header");
+    auto value = ctx.make(N::Init, loc, tag->second, {code});
+    return construct(ctx.names.at(category), {value}, loc);
+  }
   if ((op == "+" || op == "-") && x->ptr() && !x->elem->incomplete()) {
     if (y->integral())
       return ctx.make(N::Binary, loc, x->plain, {a, convert(b, ty.diff_type())},

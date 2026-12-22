@@ -253,7 +253,13 @@ Expr Parser::declaration(bool global, bool field) {
     }
     bool equal = take("=");
     bool direct = !equal && (is("{") || is("("));
-    v->external = spec.external && !equal && !direct;
+    // An in-class, non-inline static member declaration may name the
+    // still incomplete enclosing type. Its definition follows the class.
+    v->external = (spec.external || (field && spec.is_static &&
+                                     !spec.inline_decl && !spec.constant)) &&
+                  !equal && !direct;
+    if (spec.constant && !v->type->placeholder() && !v->type->ref())
+      v->type = ty.qualify(v->type, true);
     if (!member) {
       if (!global && spec.is_static)
         scopes.back().vars[v->name] = v;
@@ -536,10 +542,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     } else if (take("delete"))
       f->is_deleted = true;
     else if (take("default")) {
-      if (!ctor && !dtor && !transfer_member(*f))
-        diagnostic(d.loc, "unsupported defaulted member");
       f->defaulted = true;
-      if (transfer_member(*f)) {
+      if (f->name.ends_with("operator<=>") || f->name.ends_with("operator=="))
+        declare_comparison(f);
+      else if (!ctor && !dtor && !transfer_member(*f))
+        diagnostic(d.loc, "unsupported defaulted member");
+      else if (transfer_member(*f)) {
         f->body = ctx.make(N::Block, d.loc);
         f->constant = true;
       } else if (ctor && owner && !owner->complete)

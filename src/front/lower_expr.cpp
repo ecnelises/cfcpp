@@ -307,6 +307,23 @@ int Lower::binary(Expr e) {
     check_sequencing(a, c, e->loc);
   int lhs = value(a), rhs = value(c);
   b.loc = e->loc;
+  if (op == "<=>") {
+    // Materialize each operand once. The three comparisons are mutually
+    // exclusive. When all are false the operands are unordered.
+    auto cmp = [&](ir::Op operation) {
+      return cast(b.emit(operation, ir::Bool, {lhs, rhs}), ir::Bool, ir::I32);
+    };
+    int less = cmp(ir::Lt), greater = cmp(ir::Gt);
+    int result = b.emit(ir::Sub, ir::I32, {greater, less});
+    if (!a->type->real())
+      return result;
+    int ordered = b.emit(ir::BitOr, ir::I32, {less, greater});
+    ordered = b.emit(ir::BitOr, ir::I32, {ordered, cmp(ir::Eq)});
+    int unordered = b.emit(ir::Sub, ir::I32, {b.literal(1), ordered});
+    return b.emit(
+        ir::Add, ir::I32,
+        {result, b.emit(ir::Mul, ir::I32, {unordered, b.literal(2)})});
+  }
   if (a->type->ptr() && (op == "+" || op == "-")) {
     auto scale = a->type->elem->size();
     if (c->type->ptr()) {

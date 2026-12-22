@@ -414,7 +414,7 @@ Expr Parser::postfix(Expr e) {
       auto index = expression();
       need("]");
       if (e->type && e->type->object()) {
-        auto op = member(e, "operator[]", t.loc, false);
+        auto op = member(e, "operator[]", t.loc, false, false);
         e = call(op, {index}, t.loc);
       } else
         e = deref(binary("+", e, index, t.loc), t.loc);

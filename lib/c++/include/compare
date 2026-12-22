@@ -1,0 +1,140 @@
+#pragma once
+#include <type_traits>
+
+namespace std {
+namespace __cf {
+struct ComparisonZero;
+using Zero = ComparisonZero *;
+struct Order {
+  int value;
+};
+} // namespace __cf
+
+// The front end constructs a category from -1, 0, 1 or the unordered
+// sentinel 2. A null pointer constant permits comparisons with literal zero.
+#define __CF_ORDER_BODY(Type)                                                  \
+  int __value;                                                                 \
+  constexpr explicit Type(__cf::Order code) noexcept : __value(code.value) {}  \
+  static const Type less;                                                      \
+  static const Type equivalent;                                                \
+  static const Type greater;                                                   \
+  constexpr bool operator==(Type rhs) const noexcept {                         \
+    return __value == rhs.__value;                                             \
+  }                                                                            \
+  constexpr bool operator!=(Type rhs) const noexcept {                         \
+    return __value != rhs.__value;                                             \
+  }                                                                            \
+  constexpr bool operator==(__cf::Zero) const noexcept {                       \
+    return __value == 0;                                                       \
+  }                                                                            \
+  constexpr bool operator!=(__cf::Zero) const noexcept {                       \
+    return __value != 0;                                                       \
+  }                                                                            \
+  constexpr bool operator<(__cf::Zero) const noexcept {                        \
+    return __value == -1;                                                      \
+  }                                                                            \
+  constexpr bool operator>(__cf::Zero) const noexcept { return __value == 1; } \
+  constexpr bool operator<=(__cf::Zero) const noexcept {                       \
+    return __value == -1 || __value == 0;                                      \
+  }                                                                            \
+  constexpr bool operator>=(__cf::Zero) const noexcept {                       \
+    return __value == 1 || __value == 0;                                       \
+  }                                                                            \
+  constexpr Type operator<=>(__cf::Zero) const noexcept { return *this; }
+
+#define __CF_ORDER_VALUES(Type)                                                \
+  inline constexpr Type Type::less{__cf::Order{-1}};                           \
+  inline constexpr Type Type::equivalent{__cf::Order{0}};                      \
+  inline constexpr Type Type::greater{__cf::Order{1}};                         \
+  constexpr bool operator==(__cf::Zero, Type value) noexcept {                 \
+    return value == 0;                                                         \
+  }                                                                            \
+  constexpr bool operator!=(__cf::Zero, Type value) noexcept {                 \
+    return value != 0;                                                         \
+  }                                                                            \
+  constexpr bool operator<(__cf::Zero, Type value) noexcept {                  \
+    return value > 0;                                                          \
+  }                                                                            \
+  constexpr bool operator>(__cf::Zero, Type value) noexcept {                  \
+    return value < 0;                                                          \
+  }                                                                            \
+  constexpr bool operator<=(__cf::Zero, Type value) noexcept {                 \
+    return value >= 0;                                                         \
+  }                                                                            \
+  constexpr bool operator>=(__cf::Zero, Type value) noexcept {                 \
+    return value <= 0;                                                         \
+  }                                                                            \
+  constexpr Type operator<=>(__cf::Zero, Type value) noexcept {                \
+    return Type(__cf::Order{value.__value == 2 ? 2 : -value.__value});         \
+  }
+
+struct partial_ordering {
+  __CF_ORDER_BODY(partial_ordering)
+  static const partial_ordering unordered;
+};
+__CF_ORDER_VALUES(partial_ordering)
+inline constexpr partial_ordering partial_ordering::unordered{__cf::Order{2}};
+
+struct weak_ordering {
+  __CF_ORDER_BODY(weak_ordering)
+  constexpr operator partial_ordering() const noexcept {
+    return partial_ordering(__cf::Order{__value});
+  }
+};
+__CF_ORDER_VALUES(weak_ordering)
+
+struct strong_ordering {
+  __CF_ORDER_BODY(strong_ordering)
+  static const strong_ordering equal;
+  constexpr operator weak_ordering() const noexcept {
+    return weak_ordering(__cf::Order{__value});
+  }
+  constexpr operator partial_ordering() const noexcept {
+    return partial_ordering(__cf::Order{__value});
+  }
+};
+__CF_ORDER_VALUES(strong_ordering)
+inline constexpr strong_ordering strong_ordering::equal{__cf::Order{0}};
+#undef __CF_ORDER_BODY
+#undef __CF_ORDER_VALUES
+
+constexpr bool is_eq(partial_ordering cmp) noexcept { return cmp == 0; }
+constexpr bool is_neq(partial_ordering cmp) noexcept { return cmp != 0; }
+constexpr bool is_lt(partial_ordering cmp) noexcept { return cmp < 0; }
+constexpr bool is_gt(partial_ordering cmp) noexcept { return cmp > 0; }
+constexpr bool is_lteq(partial_ordering cmp) noexcept { return cmp <= 0; }
+constexpr bool is_gteq(partial_ordering cmp) noexcept { return cmp >= 0; }
+
+template <class... T> struct common_comparison_category {
+  static constexpr bool __valid =
+      ((is_same_v<T, strong_ordering> || is_same_v<T, weak_ordering> ||
+        is_same_v<T, partial_ordering>) &&
+       ...);
+  static constexpr bool __partial = (is_same_v<T, partial_ordering> || ...);
+  static constexpr bool __weak = (is_same_v<T, weak_ordering> || ...);
+  using type = conditional_t<
+      !__valid, void,
+      conditional_t<__partial, partial_ordering,
+                    conditional_t<__weak, weak_ordering, strong_ordering>>>;
+};
+template <class... T>
+using common_comparison_category_t =
+    typename common_comparison_category<T...>::type;
+
+template <class T, class U = T> struct compare_three_way_result {};
+template <class T, class U>
+  requires requires(const T &t, const U &u) { t <=> u; }
+struct compare_three_way_result<T, U> {
+  using type =
+      decltype(std::declval<const T &>() <=> std::declval<const U &>());
+};
+template <class T, class U = T>
+using compare_three_way_result_t =
+    typename compare_three_way_result<T, U>::type;
+struct compare_three_way {
+  using is_transparent = void;
+  template <class T, class U> constexpr auto operator()(T &&a, U &&b) const {
+    return static_cast<T &&>(a) <=> static_cast<U &&>(b);
+  }
+};
+} // namespace std

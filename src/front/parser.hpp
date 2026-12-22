@@ -138,7 +138,12 @@ class Parser {
   Expr named(string name, Loc loc);
   Expr string_value();
   Expr number(const Token &token);
-  Expr member(Expr object, string name, Loc loc, bool arrow);
+  Expr member(Expr object, string name, Loc loc, bool arrow,
+              bool read_arguments = true);
+  Expr overload_binary(const string &op, Expr a, Expr b, Loc loc);
+  void declare_comparison(Function *comparison);
+  void define_comparisons(Record &record);
+  void define_comparison(Record &record, Function &comparison);
   Expr call(Expr callee, Args args, Loc loc);
   Expr invoke(Function *function, Args args, Expr object, Loc loc);
   Expr construct(Ty type, Args args, Loc loc, bool implicit = false);

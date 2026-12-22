@@ -88,10 +88,11 @@ Expr Parser::named(string name, Loc loc) {
   diagnostic(loc, "use of undeclared identifier '" + name + "'",
              "E.lookup.name");
 }
-Expr Parser::member(Expr object, string name, Loc loc, bool arrow) {
+Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
+                    bool read_arguments) {
   if (arrow) {
     if (object->type && object->type->object()) {
-      auto op = member(object, "operator->", loc, false);
+      auto op = member(object, "operator->", loc, false, false);
       object = call(op, {}, loc);
     }
     object = deref(object, loc);
@@ -141,7 +142,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow) {
                "E.lookup.member");
   auto result = ctx.make(N::Function, loc, nullptr, {object}, qualified);
   result->bits = qualified_call;
-  if (ctx.generic.contains(qualified) && is("<"))
+  if (read_arguments && ctx.generic.contains(qualified) && is("<"))
     explicit_template_args[result] = template_args();
   return result;
 }
@@ -363,7 +364,7 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     return result;
   }
   if (callee->type && callee->type->object()) {
-    auto method = member(callee, "operator()", loc, false);
+    auto method = member(callee, "operator()", loc, false, false);
     return call(method, std::move(args), loc);
   }
   callee = decay(callee);

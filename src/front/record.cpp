@@ -133,6 +133,7 @@ void Parser::record_body(Record *r) {
     ctx.delayed.emplace(
         func, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
   }
+  define_comparisons(*r);
   for (size_t i = pending_start; i < deferred.size(); ++i) {
     auto f = deferred[i].first;
     // Ordinary class template members, including copy and move constructors,

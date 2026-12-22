@@ -53,6 +53,8 @@ Maybe quick(Expr e) {
     return {};
   }
   case N::Binary: {
+    if (e->text == "<=>")
+      return {};
     auto a = quick(e->arg());
     if (!a)
       return {};

@@ -197,7 +197,11 @@ string Parser::qualify(string_view name) const {
   if (name.starts_with("::"))
     return string(name.substr(2));
   auto s = scope_name();
-  return s.empty() ? string(name) : s + "::" + string(name);
+  // qualified_id has already canonicalized a type in a nested-name-specifier.
+  // An out-of-class member definition keeps that type's enclosing namespace.
+  if (s.empty() || (name.contains("::") && ctx.names.contains(scope_of(name))))
+    return string(name);
+  return s + "::" + string(name);
 }
 vector<string> Parser::paths(const string &name) const {
   vector<string> result;

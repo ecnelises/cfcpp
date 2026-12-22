@@ -250,7 +250,7 @@ struct Record {
   int offset_to(const Record *base, bool public_only = true) const;
   void layout_dispatch();
   Vars fields;
-  Overloads methods;
+  Overloads methods, comparisons;
   Variable *field(string_view name) const;
   Json json() const;
 };
