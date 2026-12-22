@@ -346,7 +346,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
   auto use_context = [&](Parser &input) {
     input.scopes = use.scopes;
     input.ns = use.ns;
-    input.owner = use.owner;
+    input.owner = use.friend_class ? use.friend_class : use.owner;
     input.self = use.self;
     input.fn = use.fn;
     input.unevaluated = use.unevaluated;
@@ -485,7 +485,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       // Defaults are written in the template's lexical context and
       // may refer to parameters already bound on the left.
       value.ns = def.scope;
-      value.owner = def.owner;
+      value.owner = def.friend_class ? def.friend_class : def.owner;
       value.scopes = def.environment;
       value.scopes.push_back(scopes.back());
     }
@@ -518,7 +518,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       if (!param.declared.empty() && !param.declared.front().is("auto")) {
         Parser type(ctx, param.declared);
         type.ns = def.scope;
-        type.owner = def.owner;
+        type.owner = def.friend_class ? def.friend_class : def.owner;
         type.scopes = def.environment;
         type.scopes.push_back(scopes.back());
         type.template_depth = template_depth;

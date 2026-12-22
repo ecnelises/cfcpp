@@ -121,7 +121,7 @@ bool TemplateMatch::fixed(Tokens form, TemplateArgument arg) {
   Parser p(parser.ctx, std::move(form));
   p.scopes = def.environment;
   p.ns = def.scope;
-  p.owner = def.owner;
+  p.owner = def.friend_class ? def.friend_class : def.owner;
   p.template_depth = parser.template_depth;
   ++order;
   try {

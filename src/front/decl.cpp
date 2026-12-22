@@ -502,12 +502,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.result = type_id();
   }
   if (is("requires")) {
-    if (!owner || !owner->name.contains("<"))
+    if (!declaring_class || !declaring_class->name.contains("<"))
       diagnostic(peek().loc, "constraints require a templated declaration",
                  "E.constraint.context");
     Parser p(ctx, requires_clause());
     p.scopes = scopes;
-    p.owner = owner;
+    p.owner = declaring_class;
     p.self = self;
     p.ns = ns;
     p.template_depth = template_depth;

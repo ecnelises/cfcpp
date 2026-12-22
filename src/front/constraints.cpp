@@ -46,7 +46,7 @@ bool Parser::satisfies(const Template &def) {
   p.scopes = def.environment;
   p.scopes.push_back(scopes.back());
   p.ns = def.scope;
-  p.owner = def.owner;
+  p.owner = def.friend_class ? def.friend_class : def.owner;
   p.template_depth = template_depth;
   p.expand_packs();
   try {
@@ -149,7 +149,7 @@ Expr Parser::requires_expression() {
   p.ns = ns;
   p.fn = fn;
   p.self = self;
-  p.owner = owner;
+  p.owner = friend_class ? friend_class : owner;
   p.template_depth = template_depth;
   try {
     return literal(loc, p.requirements(), K::Bool);
