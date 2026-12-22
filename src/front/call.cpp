@@ -121,7 +121,9 @@ Function* Parser::resolve(const Overloads& set, const Args& args, Expr object, L
             if (a.score[i] > b.score[i]) return false;
             less |= a.score[i] < b.score[i];
         }
-        return less || (!a.fn->instantiated && b.fn->instantiated);
+        if (less) return true;
+        if (a.fn->instantiated != b.fn->instantiated) return !a.fn->instantiated;
+        return a.fn->constrained && !b.fn->constrained;
     };
     Function* best = nullptr;
     for (auto& a : viable) {

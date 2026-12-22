@@ -60,6 +60,21 @@ void Parser::templateParameters(Template& def) {
             ++end;
         if (end == 0) diagnostic(loc, "invalid template parameter");
         if (end > 1 && part[end - 1].id()) param.name = part[end - 1].text;
+        if (!param.type && end >= 2 && !param.name.empty()) {
+            string name;
+            for (size_t k = 0; k + 1 < end; ++k)
+                name += part[k].text;
+            for (auto& path : paths(name))
+                if (ctx.generic.contains(path) && ctx.generic.at(path).front()->isConcept) {
+                    param.type = true;
+                    Tokens predicate(part.begin(), part.begin() + end - 1);
+                    predicate.push_back({Kind::Punct, "<", loc});
+                    predicate.push_back(part[end - 1]);
+                    predicate.push_back({Kind::Punct, ">", loc});
+                    addConstraint(def, std::move(predicate));
+                    break;
+                }
+        }
         param.pack = std::ranges::any_of(part, [](auto& t) { return t.is("..."); });
         if (end < part.size()) param.fallback = Tokens(part.begin() + end + 1, part.end());
         def.params.push_back(std::move(param));
@@ -93,7 +108,8 @@ void Parser::templateDecl() {
     def.owner = owner;
     if (owner) def.environment = scopes;
     templateParameters(def);
-    size_t start = pos;
+    if (is("requires")) addConstraint(def, requiresClause());
+    size_t start = pos, omit = 0, omitted = 0;
     attributes();
     def.record = is("struct") || is("class") || is("union");
     def.alias = is("using");
@@ -127,20 +143,27 @@ void Parser::templateDecl() {
         }
         if (!tokens.at(match).id()) error("expected template name");
         def.name = qualify(tokens[match].text);
-        while (!is(";") && !is("{")) {
-            if (is("("))
+        while (!is(";") && (def.variable || !is("{"))) {
+            if (is("requires") && !def.variable) {
+                omit = pos - start;
+                addConstraint(def, requiresClause());
+                omitted = pos - start - omit;
+            } else if (is("("))
                 group("(", ")");
+            else if (is("{"))
+                group("{", "}");
             else
                 pop();
         }
-        if (is("{")) {
+        if (is("{"))
             group("{", "}");
-            if (def.variable) need(";");
-        } else
+        else
             need(";");
     }
     def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
+    if (omitted) def.body.erase(def.body.begin() + omit, def.body.begin() + omit + omitted);
     if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
+        def.isConcept = true;
         def.body.front().text = "bool";
         def.body.insert(def.body.begin(), Token{Kind::Id, "constexpr", def.loc});
     }
@@ -258,6 +281,10 @@ string Parser::bind(const Template& def, vector<Tokens> args, const Args& callAr
         }
     }
     if (variadic) expandPacks();
+    if (!def.constraint.empty()) {
+        if (!satisfies(def)) return {};
+        constrained = true;
+    }
     return key + ">";
 }
 Expr Parser::templateVariable(Template& def, Loc loc) {

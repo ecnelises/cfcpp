@@ -189,7 +189,7 @@ struct Function {
     bool isConst = false, isStatic = false, cLink = false, isDeleted = false, ctor = false,
          dtor = false;
     bool instantiated = false, defined = false;
-    bool noThrow = false;
+    bool noThrow = false, constrained = false;
     Function* conversion = nullptr;
     bool method() const { return owner && !isStatic; }
     Ty type(TypeSystem& types) const;
@@ -222,7 +222,8 @@ struct Template {
     string name, scope;
     Loc loc;
     vector<TemplateParam> params;
-    Tokens body;
+    Tokens body, constraint;
+    bool isConcept = false;
     bool record = false, alias = false, variable = false;
     Record* owner = nullptr;
     vector<Scope> environment;

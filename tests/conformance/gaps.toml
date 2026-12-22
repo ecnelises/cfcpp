@@ -17,14 +17,6 @@ detail = "unknown type 'Box'"
 reason = "Implicit constructor deduction guides are missing."
 
 [[gap]]
-id = "language/requires"
-years = [20, 23, 26]
-phase = "front"
-code = "E.static_assert"
-detail = ":9:1 E.static_assert"
-reason = "Constrained candidate selection is missing."
-
-[[gap]]
 id = "language/virtual"
 years = [20, 23, 26]
 phase = "front"

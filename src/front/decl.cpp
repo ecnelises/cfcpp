@@ -305,6 +305,7 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
     current.result = d.type;
     current.variadic = d.variadic;
     current.constant = spec.constant || spec.immediate;
+    current.constrained = constrained;
     current.immediate = spec.immediate;
     current.owner = owner;
     current.local = (!owner && spec.isStatic) || ns.contains("__anonymous");
@@ -385,10 +386,10 @@ Function* Parser::function(const Declarator& d, const Spec& spec, bool ctor, boo
         set.push_back(f);
         if (owner) owner->methods.push_back(f);
     }
-    if (take(";")) return f;
-    f->defined = true;
     if (f->instantiated && (!owner || ctx.generic.contains(f->name)))
         ctx.instantiated[specialization] = f;
+    if (take(";")) return f;
+    f->defined = true;
     if (take("=")) {
         if (take("delete"))
             f->isDeleted = true;

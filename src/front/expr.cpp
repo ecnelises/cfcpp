@@ -165,7 +165,7 @@ Expr Parser::prefix() {
         auto value = expression();
         --unevaluated;
         need(")");
-        return literal(t.loc, value->kind != N::Call && value->kind != N::New, K::Bool);
+        return literal(t.loc, !canThrow(value), K::Bool);
     }
     if (take("static_cast") || take("reinterpret_cast") || take("const_cast")) {
         need("<");
@@ -225,6 +225,7 @@ Expr Parser::prefix() {
 Expr Parser::primary() {
     Token t = peek();
     if (is("[")) return lambda();
+    if (is("requires")) return requiresExpression();
     if (t.kind == Kind::Number) return number(pop());
     if (t.kind == Kind::Character) {
         auto q = decode(pop(), ctx.opt.dialect);

@@ -26,7 +26,7 @@ class Parser {
     Function* fn = nullptr;
     Record* owner = nullptr;
     Variable* self = nullptr;
-    bool cLink = false;
+    bool cLink = false, constrained = false;
     int loops = 0, switches = 0, depth = 0, unevaluated = 0, templateDepth = 0;
     string specialization;
     vector<std::pair<Function*, Tokens>> deferred;
@@ -127,6 +127,12 @@ class Parser {
     void modifiable(Expr value, Loc loc);
     Function* resolve(const Overloads& set, const Args& args, Expr object, Loc loc, string name);
     void templateDecl();
+    Tokens requiresClause();
+    void addConstraint(Template& def, Tokens predicate);
+    bool satisfies(const Template& def);
+    Expr requiresExpression();
+    bool requirements();
+    bool canThrow(Expr e) const;
     string bind(const Template& def, vector<Tokens> args, const Args& callArgs, Loc loc);
     Ty templateType(string name, Loc loc);
     Expr templateVariable(Template& def, Loc loc);
