@@ -140,6 +140,8 @@ void Module::verify() const {
                 if (x.op == Label) ++labelCount;
                 if (x.op == Branch && !labels.contains(x.extra)) bad("invalid false label");
             }
+            if (x.op >= End && x.op <= Guard && target.arch != Target::VM)
+                bad("checked operation requires the VM target");
             if (x.op == Addr || x.op == Call)
                 symbol(x.symbol);
             else if (!x.symbol.empty())
@@ -185,6 +187,23 @@ void Module::verify() const {
             case Trap:
                 arity(0);
                 check(!t, "unexpected result");
+                break;
+            case End:
+            case Freeze:
+                arity(1);
+                check(!t && arg(0) == Ptr, "expected lifetime address");
+                break;
+            case Bounds:
+                arity(1);
+                check(t == Ptr && arg(0) == Ptr && x.imm > 0, "expected byte extent");
+                break;
+            case Distance:
+                arity(2);
+                check(t == I64 && arg(0) == Ptr && arg(1) == Ptr, "expected pointer difference");
+                break;
+            case Guard:
+                arity(1);
+                check(!t && arg(0) == Bool, "invalid semantic check");
                 break;
             case Branch:
                 arity(1);

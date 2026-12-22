@@ -3,33 +3,52 @@
 #include <map>
 
 namespace cf::ir {
-// Pointers are virtual byte addresses, never host process pointers. Allocation
-// IDs are monotonically increasing so a pointer into a dead frame stays stale.
+// A pointer's numeric representation travels separately from the allocation
+// and subobject it designates. No source address is ever a host pointer.
 class VM {
+    struct Provenance {
+        uint64_t owner = 0, lo = 0, hi = 0;
+        bool operator==(const Provenance&) const = default;
+    };
+    struct Value {
+        uint64_t bits = 0;
+        Provenance origin;
+        Value() = default;
+        Value(uint64_t n) : bits(n) {}
+        Value(uint64_t n, Provenance p) : bits(n), origin(p) {}
+    };
+    enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew };
     struct Region {
         string bytes, initialized;
         bool writable;
+        Storage storage;
+        std::map<size_t, Provenance> pointers;
+        void forget(size_t at, size_t size);
     };
     const Module& mod;
-    bool strict;
+    bool strict, checked;
     Loc loc;
+    vector<string> trace;
     std::unordered_map<string, const Function*> fns;
     std::unordered_map<string, uint64_t> addresses;
     std::unordered_map<uint64_t, string> indirect;
     std::map<uint64_t, Region> memory;
-    uint64_t next = 0x10000;
-    uint64_t used = 0;
-    [[noreturn]] void error(string message) const;
-    uint64_t alloc(size_t n, bool initialized = false, bool writable = true);
-    std::pair<Region*, size_t> resolve(uint64_t p, size_t n, bool writing = false);
-    uint64_t invoke(const string& name, const vector<uint64_t>& args, int depth);
-    uint64_t builtin(const string& name, const vector<uint64_t>& args);
+    uint64_t next = 0x10000, used = 0, registers = 0;
+    [[noreturn]] void error(string message, string code = "E.vm") const;
+    [[noreturn]] void ub(string reason, string message) const;
+    Value alloc(size_t n, Storage storage, bool initialized = false, bool writable = true);
+    Value pointer(uint64_t addr) const;
+    void release(uint64_t p);
+    std::pair<Region*, size_t> resolve(Value p, size_t n, bool writing = false,
+                                       size_t alignment = 1);
+    string readBytes(Value p, size_t n);
+    void put(Value p, string_view bytes, Provenance origin);
+    Value invoke(const string& name, const vector<Value>& args, int depth);
+    Value builtin(const string& name, const vector<Value>& args);
 
   public:
     explicit VM(const Module& m, bool constexprMode = false);
-    uint64_t steps = 0;
-    uint64_t limit = 1000000;
-    uint64_t memoryLimit = 64ull << 20;
+    uint64_t steps = 0, limit = 1000000, memoryLimit = 64ull << 20;
     int depthLimit = 512;
     string output;
     uint64_t run(const string& name, const vector<uint64_t>& args = {});
@@ -37,4 +56,6 @@ class VM {
     string read(uint64_t p, size_t n);
     void write(uint64_t p, string_view bytes);
 };
+Json vmImage(const Module& m, string entry = "main");
+Module loadImage(const Json& j, string& entry);
 } // namespace cf::ir

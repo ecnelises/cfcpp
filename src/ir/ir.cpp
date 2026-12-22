@@ -6,11 +6,11 @@ namespace cf::ir {
 namespace {
 constexpr string_view types[] = {"void", "bool", "i8",  "u8",  "i16", "u16", "i32",
                                  "u32",  "i64",  "u64", "ptr", "f32", "f64"};
-constexpr string_view ops[] = {"nop",   "label", "arg",      "const", "alloc",  "addr", "load",
-                               "store", "copy",  "fill",     "cast",  "neg",    "not",  "add",
-                               "sub",   "mul",   "div",      "mod",   "and",    "or",   "xor",
-                               "shl",   "shr",   "eq",       "ne",    "lt",     "le",   "gt",
-                               "ge",    "call",  "indirect", "jump",  "branch", "ret",  "trap"};
+constexpr string_view ops[] = {
+    "nop",      "label", "arg",    "const",  "alloc",    "addr",  "load", "store",  "copy", "fill",
+    "cast",     "neg",   "not",    "add",    "sub",      "mul",   "div",  "mod",    "and",  "or",
+    "xor",      "shl",   "shr",    "eq",     "ne",       "lt",    "le",   "gt",     "ge",   "call",
+    "indirect", "end",   "freeze", "bounds", "distance", "guard", "jump", "branch", "ret",  "trap"};
 static_assert(std::size(types) == F64 + 1 && std::size(ops) == Trap + 1);
 bool flag(const Json& node, string_view key) {
     auto& v = node.get(key);

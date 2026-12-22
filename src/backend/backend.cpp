@@ -164,6 +164,8 @@ Image generate(const Module& m, bool listing) {
         code.align(16);
         auto start = code.pos();
         switch (m.target.arch) {
+        case Target::VM:
+            fail("a VM image has no native instruction encoding");
         case Target::X64:
             x64(im, f);
             break;

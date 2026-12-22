@@ -1,5 +1,6 @@
 #include "tools/link.hpp"
 #include "backend/backend.hpp"
+#include "ir/vm.hpp"
 #include <cstdlib>
 
 namespace cf {
@@ -37,6 +38,15 @@ int emitNative(const Options& opt, const vector<ir::Module>& modules,
                const vector<string>& objects) {
     Target t = modules.empty() ? opt.target : modules.front().target;
     auto path = defaultOutput(opt, t);
+    if (t.arch == Target::VM) {
+        if (!objects.empty() || modules.size() != 1) fail("expected one VM translation unit");
+        if (opt.output.empty()) path = "a.cfvm";
+        writeFile(
+            path,
+            ir::vmImage(modules.front(), opt.entry.empty() ? "main" : opt.entry).dump(opt.pretty) +
+                "\n");
+        return 0;
+    }
     if (opt.action != Action::Link) {
         if (!objects.empty() || modules.size() != 1) fail("expected one translation unit");
         bool listing = opt.action == Action::Assembly;

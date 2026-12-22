@@ -141,7 +141,9 @@ void simplify(Function& f, int level) {
 } // namespace
 void optimize(Module& m, int level) {
     m.verify();
-    if (level <= 0) return;
+    // In the checked target, even an otherwise dead arithmetic or memory
+    // operation can trap. Keep all observations until a proof of safety exists.
+    if (level <= 0 || m.target.arch == Target::VM) return;
     for (auto& f : m.functions) {
         prune(f);
         for (int round = 0; round < (level == 1 ? 2 : 6); ++round) {

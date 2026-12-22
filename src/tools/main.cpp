@@ -177,9 +177,10 @@ int run(const Options& opt) {
             list.push_back({{"target", t.name()},
                             {"format", t.format()},
                             {"long_bytes", t.longSize()},
-                            {"abi", t.os == Target::Windows  ? "mingw-ucrt"
-                                    : t.os == Target::Darwin ? "darwin"
-                                                             : "sysv"}});
+                            {"abi", t.os == Target::Virtual   ? "checked-lp64"
+                                    : t.os == Target::Windows ? "mingw-ucrt"
+                                    : t.os == Target::Darwin  ? "darwin"
+                                                              : "sysv"}});
             text += t.name() + "\n";
         }
         if (opt.json)
@@ -190,7 +191,9 @@ int run(const Options& opt) {
     }
     if (opt.tool == "cfcpp-opt" || opt.tool == "cfcpp-codegen" || opt.tool == "cfcpp-vm") {
         if (opt.inputs.size() > 1) fail("expected one IR module");
-        auto m = ir::Module::parse(Json::parse(readFile(opt.inputs.empty() ? "-" : opt.inputs[0])));
+        string entry = opt.entry;
+        auto m =
+            ir::loadImage(Json::parse(readFile(opt.inputs.empty() ? "-" : opt.inputs[0])), entry);
         if (opt.targetSet && m.target != opt.target) fail("target does not match the module");
         if (opt.action == Verify) {
             opt.sendJson({{"valid", true}});
@@ -207,7 +210,7 @@ int run(const Options& opt) {
         }
         if (opt.action == Vm) {
             ir::VM vm(m);
-            auto result = vm.run(opt.entry.empty() ? "main" : opt.entry, opt.arguments);
+            auto result = vm.run(entry.empty() ? "main" : entry, opt.arguments);
             opt.sendJson(
                 {{"result", int64_t(result)}, {"stdout", vm.output}, {"steps", int64_t(vm.steps)}});
             return 0;

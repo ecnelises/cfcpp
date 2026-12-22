@@ -59,11 +59,13 @@ class IR(unittest.TestCase):
 
     def test_target_list(self):
         listing = json.loads(tool("", "--list-targets", "--json"))
-        self.assertEqual(len(listing), 6)
-        self.assertEqual({x["format"] for x in listing}, {"elf", "coff", "mach-o"})
+        self.assertEqual(len(listing), 7)
+        self.assertEqual({x["format"] for x in listing}, {"elf", "coff", "mach-o", "cfcpp.vm/1"})
 
 
 from backend import make_suite
+from checked import make_checked
+Checked = make_checked(tool)
 Backend = make_suite(tool, LOOP)
 
 if __name__ == "__main__":

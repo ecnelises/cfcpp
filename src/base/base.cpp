@@ -90,6 +90,7 @@ uint64_t alignUp(uint64_t v, uint64_t a) {
     return (v + a - 1) & ~(a - 1);
 }
 string Target::name() const {
+    if (arch == VM) return "vm";
     return string(arch == X64     ? "x86_64"
                   : arch == ARM64 ? "aarch64"
                                   : "riscv64") +
@@ -102,9 +103,11 @@ string Target::symbol(string_view s) const {
     return (os == Darwin ? "_" : "") + string(s);
 }
 string Target::format() const {
+    if (arch == VM) return "cfcpp.vm/1";
     return os == Linux ? "elf" : os == Darwin ? "mach-o" : "coff";
 }
 Target Target::parse(string name) {
+    if (name == "cfcpp-vm" || name == "vm64") name = "vm";
     if (name.starts_with("arm64-")) name.replace(0, 6, "aarch64-");
     for (auto target : targets) {
         auto n = target.name();
