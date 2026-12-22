@@ -1,0 +1,104 @@
+// Included in namespace std by <expected>. A public expected object always
+// holds exactly one alternative. The byte is used only during construction.
+namespace __cf {
+struct ExpectedEmpty {};
+struct MapValue {};
+struct MapError {};
+
+template <class T, class E> union ExpectedStorage {
+  char empty;
+  remove_cv_t<T> item;
+  E error;
+  constexpr ExpectedStorage() noexcept : empty() {}
+  constexpr ExpectedStorage(const ExpectedStorage &) = default;
+  constexpr ExpectedStorage(ExpectedStorage &&) = default;
+  constexpr ExpectedStorage &operator=(const ExpectedStorage &) = default;
+  constexpr ExpectedStorage &operator=(ExpectedStorage &&) = default;
+  template <class... Args>
+  constexpr ExpectedStorage(in_place_t, Args &&...args)
+      : item(static_cast<Args &&>(args)...) {}
+  template <class... Args>
+  constexpr ExpectedStorage(unexpect_t, Args &&...args)
+      : error(static_cast<Args &&>(args)...) {}
+  template <class F, class... Args>
+  constexpr ExpectedStorage(MapValue, F &&f, Args &&...args)
+      : item(std::invoke(static_cast<F &&>(f), static_cast<Args &&>(args)...)) {
+  }
+  template <class F, class G>
+  constexpr ExpectedStorage(MapError, F &&f, G &&e)
+      : error(std::invoke(static_cast<F &&>(f), static_cast<G &&>(e))) {}
+  constexpr ~ExpectedStorage()
+    requires(is_trivially_destructible_v<T> && is_trivially_destructible_v<E>)
+  = default;
+  constexpr ~ExpectedStorage()
+    requires(!is_trivially_destructible_v<T> || !is_trivially_destructible_v<E>)
+  {}
+};
+
+// [expected.object.assign] Delay destruction until construction is known
+// to succeed or a nonthrowing restoration is available. The caller commits
+// the discriminator only after this function returns.
+template <class New, class Old, class... Args>
+constexpr void replace_expected(New &next, Old &active, Args &&...args) {
+  if constexpr (is_nothrow_constructible_v<New, Args...>) {
+    std::destroy_at(std::addressof(active));
+    std::construct_at(std::addressof(next), static_cast<Args &&>(args)...);
+  } else if constexpr (is_nothrow_move_constructible_v<New>) {
+    New ready(static_cast<Args &&>(args)...);
+    std::destroy_at(std::addressof(active));
+    std::construct_at(std::addressof(next), static_cast<New &&>(ready));
+  } else {
+    static_assert(is_nothrow_move_constructible_v<Old>);
+    Old backup(static_cast<Old &&>(active));
+    std::destroy_at(std::addressof(active));
+    try {
+      std::construct_at(std::addressof(next), static_cast<Args &&>(args)...);
+    } catch (...) {
+      std::construct_at(std::addressof(active), static_cast<Old &&>(backup));
+      throw;
+    }
+  }
+}
+
+// [expected.object.swap] Back up whichever side can be restored without
+// an exception. After the first construction all remaining moves are safe.
+template <class A, class B>
+constexpr void exchange_expected(A &left, B &right, A &new_right, B &new_left) {
+  B backup(static_cast<B &&>(right));
+  std::destroy_at(std::addressof(right));
+  try {
+    std::construct_at(std::addressof(new_right), static_cast<A &&>(left));
+  } catch (...) {
+    std::construct_at(std::addressof(right), static_cast<B &&>(backup));
+    throw;
+  }
+  std::destroy_at(std::addressof(left));
+  std::construct_at(std::addressof(new_left), static_cast<B &&>(backup));
+}
+
+template <class T, class E>
+inline constexpr bool can_copy_expected =
+    is_copy_constructible_v<T> && is_copy_constructible_v<E>;
+template <class T, class E>
+inline constexpr bool can_move_expected =
+    is_move_constructible_v<T> && is_move_constructible_v<E>;
+template <class T, class E>
+inline constexpr bool restore_expected =
+    is_nothrow_move_constructible_v<T> || is_nothrow_move_constructible_v<E>;
+template <class T, class E>
+inline constexpr bool copy_assign_expected =
+    can_copy_expected<T, E> && is_copy_assignable_v<T> &&
+    is_copy_assignable_v<E> && restore_expected<T, E>;
+template <class T, class E>
+inline constexpr bool move_assign_expected =
+    can_move_expected<T, E> && is_move_assignable_v<T> &&
+    is_move_assignable_v<E> && restore_expected<T, E>;
+template <class T, class E>
+inline constexpr bool can_swap_expected =
+    can_move_expected<T, E> && restore_expected<T, E> && is_swappable_v<T> &&
+    is_swappable_v<E>;
+template <class T, class E>
+inline constexpr bool nothrow_swap_expected =
+    is_nothrow_move_constructible_v<T> && is_nothrow_move_constructible_v<E> &&
+    is_nothrow_swappable_v<T> && is_nothrow_swappable_v<E>;
+} // namespace __cf

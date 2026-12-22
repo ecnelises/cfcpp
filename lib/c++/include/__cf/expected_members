@@ -1,0 +1,231 @@
+// Shared by the object and cv void specializations. Value is the value type
+// or an empty placeholder for a successful expected<void, E>.
+static_assert(__cf::valid_error<E>,
+              "expected requires a cv-unqualified non-array error object");
+__cf::ExpectedStorage<Value, E> __storage;
+bool __has = true;
+
+template <class Other> constexpr void __init_from(Other &&other) {
+  if (other.has_value()) {
+    if constexpr (is_void_v<T>)
+      std::construct_at(std::addressof(__storage.item));
+    else
+      std::construct_at(std::addressof(__storage.item),
+                        *static_cast<Other &&>(other));
+  } else {
+    std::construct_at(std::addressof(__storage.error),
+                      static_cast<Other &&>(other).error());
+    __has = false;
+  }
+}
+
+constexpr void __destroy() noexcept {
+  if (__has)
+    std::destroy_at(std::addressof(__storage.item));
+  else
+    std::destroy_at(std::addressof(__storage.error));
+}
+
+template <class G> constexpr void __assign_error(G &&e) {
+  if (!__has) {
+    __storage.error = static_cast<G &&>(e);
+    return;
+  }
+  if constexpr (is_void_v<T>) {
+    try {
+      std::construct_at(std::addressof(__storage.error), static_cast<G &&>(e));
+    } catch (...) {
+      std::construct_at(std::addressof(__storage.item));
+      throw;
+    }
+  } else {
+    __cf::replace_expected(__storage.error, __storage.item,
+                           static_cast<G &&>(e));
+  }
+  __has = false;
+}
+template <class Other> constexpr void __assign_from(Other &&other) {
+  if (other.has_value()) {
+    if constexpr (is_void_v<T>)
+      emplace();
+    else
+      __assign_value(*static_cast<Other &&>(other));
+  } else {
+    __assign_error(static_cast<Other &&>(other).error());
+  }
+}
+
+public:
+using value_type = T;
+using error_type = E;
+using unexpected_type = unexpected<E>;
+template <class U> using rebind = expected<U, E>;
+
+constexpr expected() noexcept(is_nothrow_default_constructible_v<Value>)
+  requires(is_default_constructible_v<Value>)
+    : __storage(in_place) {}
+constexpr expected(const expected &)
+  requires(is_trivially_copy_constructible_v<Value> &&
+           is_trivially_copy_constructible_v<E>)
+= default;
+constexpr expected(const expected &other)
+  requires(__cf::can_copy_expected<Value, E> &&
+           (!is_trivially_copy_constructible_v<Value> ||
+            !is_trivially_copy_constructible_v<E>))
+{
+  __init_from(other);
+}
+expected(const expected &)
+  requires(!__cf::can_copy_expected<Value, E>)
+= delete;
+constexpr expected(expected &&)
+  requires(is_trivially_move_constructible_v<Value> &&
+           is_trivially_move_constructible_v<E>)
+= default;
+constexpr expected(expected &&other) noexcept(
+    is_nothrow_move_constructible_v<Value> &&
+    is_nothrow_move_constructible_v<E>)
+  requires(__cf::can_move_expected<Value, E> &&
+           (!is_trivially_move_constructible_v<Value> ||
+            !is_trivially_move_constructible_v<E>))
+{
+  __init_from(static_cast<expected &&>(other));
+}
+
+template <class G>
+  requires(is_constructible_v<E, const G &>)
+constexpr explicit(!is_convertible_v<const G &, E>)
+    expected(const unexpected<G> &e)
+    : __storage(unexpect, e.error()), __has(false) {}
+template <class G>
+  requires(is_constructible_v<E, G>)
+constexpr explicit(!is_convertible_v<G, E>) expected(unexpected<G> &&e)
+    : __storage(unexpect, static_cast<G &&>(e.error())), __has(false) {}
+template <class... Args>
+  requires(is_constructible_v<E, Args...>)
+constexpr explicit expected(unexpect_t, Args &&...args)
+    : __storage(unexpect, static_cast<Args &&>(args)...), __has(false) {}
+template <class U, class... Args>
+  requires(is_constructible_v<E, initializer_list<U> &, Args...>)
+constexpr explicit expected(unexpect_t, initializer_list<U> il, Args &&...args)
+    : __storage(unexpect, il, static_cast<Args &&>(args)...), __has(false) {}
+template <class F, class G>
+constexpr expected(__cf::MapError tag, F &&f, G &&e)
+    : __storage(tag, static_cast<F &&>(f), static_cast<G &&>(e)), __has(false) {
+}
+
+constexpr ~expected()
+  requires(is_trivially_destructible_v<Value> && is_trivially_destructible_v<E>)
+= default;
+constexpr ~expected()
+  requires(!is_trivially_destructible_v<Value> ||
+           !is_trivially_destructible_v<E>)
+{
+  __destroy();
+}
+
+constexpr expected &operator=(const expected &)
+  requires(__cf::trivial_copy_assign<Value> && __cf::trivial_copy_assign<E>)
+= default;
+constexpr expected &operator=(const expected &other)
+  requires(__cf::copy_assign_expected<Value, E> &&
+           (!__cf::trivial_copy_assign<Value> || !__cf::trivial_copy_assign<E>))
+{
+  __assign_from(other);
+  return *this;
+}
+expected &operator=(const expected &)
+  requires(!__cf::copy_assign_expected<Value, E>)
+= delete;
+constexpr expected &operator=(expected &&)
+  requires(__cf::trivial_move_assign<Value> && __cf::trivial_move_assign<E>)
+= default;
+constexpr expected &
+operator=(expected &&other) noexcept(is_nothrow_move_constructible_v<Value> &&
+                                     is_nothrow_move_assignable_v<Value> &&
+                                     is_nothrow_move_constructible_v<E> &&
+                                     is_nothrow_move_assignable_v<E>)
+  requires(__cf::move_assign_expected<Value, E> &&
+           (!__cf::trivial_move_assign<Value> || !__cf::trivial_move_assign<E>))
+{
+  __assign_from(static_cast<expected &&>(other));
+  return *this;
+}
+template <class G>
+  requires(is_constructible_v<E, const G &> &&
+           is_assignable_v<E &, const G &> &&
+           (is_nothrow_constructible_v<E, const G &> ||
+            __cf::restore_expected<Value, E>))
+constexpr expected &operator=(const unexpected<G> &e) {
+  __assign_error(e.error());
+  return *this;
+}
+template <class G>
+  requires(is_constructible_v<E, G> && is_assignable_v<E &, G> &&
+           (is_nothrow_constructible_v<E, G> ||
+            __cf::restore_expected<Value, E>))
+constexpr expected &operator=(unexpected<G> &&e) {
+  __assign_error(static_cast<G &&>(e.error()));
+  return *this;
+}
+
+constexpr void
+swap(expected &other) noexcept(__cf::nothrow_swap_expected<Value, E>)
+  requires(__cf::can_swap_expected<Value, E>)
+{
+  if (__has && other.__has) {
+    if constexpr (!is_void_v<T>)
+      __cf::swap_values(__storage.item, other.__storage.item);
+  } else if (!__has && !other.__has) {
+    __cf::swap_values(__storage.error, other.__storage.error);
+  } else if (!__has) {
+    other.swap(*this);
+  } else {
+    if constexpr (is_nothrow_move_constructible_v<E>)
+      __cf::exchange_expected(__storage.item, other.__storage.error,
+                              other.__storage.item, __storage.error);
+    else
+      __cf::exchange_expected(other.__storage.error, __storage.item,
+                              __storage.error, other.__storage.item);
+    __has = false;
+    other.__has = true;
+  }
+}
+friend constexpr void
+swap(expected &a, expected &b) noexcept(__cf::nothrow_swap_expected<Value, E>)
+  requires(__cf::can_swap_expected<Value, E>)
+{
+  a.swap(b);
+}
+
+constexpr bool has_value() const noexcept { return __has; }
+constexpr explicit operator bool() const noexcept { return __has; }
+constexpr E &error() & noexcept {
+  __builtin_cfcpp_precondition(!__has);
+  return __storage.error;
+}
+constexpr const E &error() const & noexcept {
+  __builtin_cfcpp_precondition(!__has);
+  return __storage.error;
+}
+constexpr E &&error() && noexcept {
+  __builtin_cfcpp_precondition(!__has);
+  return static_cast<E &&>(__storage.error);
+}
+constexpr const E &&error() const && noexcept {
+  __builtin_cfcpp_precondition(!__has);
+  return static_cast<const E &&>(__storage.error);
+}
+
+template <class G = E> constexpr E error_or(G &&fallback) const & {
+  static_assert(is_copy_constructible_v<E> && is_convertible_v<G, E>);
+  if (!__has)
+    return __storage.error;
+  return static_cast<G &&>(fallback);
+}
+template <class G = E> constexpr E error_or(G &&fallback) && {
+  static_assert(is_move_constructible_v<E> && is_convertible_v<G, E>);
+  if (!__has)
+    return static_cast<E &&>(__storage.error);
+  return static_cast<G &&>(fallback);
+}

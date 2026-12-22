@@ -1,0 +1,21 @@
+#pragma once
+#include <type_traits>
+namespace std {
+namespace __cf {
+template <class T, class W>
+inline constexpr bool converts_from_any =
+    is_constructible_v<T, W &> || is_convertible_v<W &, T> ||
+    is_constructible_v<T, W> || is_convertible_v<W, T> ||
+    is_constructible_v<T, const W &> || is_convertible_v<const W &, T> ||
+    is_constructible_v<T, const W> || is_convertible_v<const W, T>;
+
+template <class T>
+inline constexpr bool trivial_copy_assign =
+    is_trivially_destructible_v<T> && is_trivially_copy_constructible_v<T> &&
+    is_trivially_copy_assignable_v<T>;
+template <class T>
+inline constexpr bool trivial_move_assign =
+    is_trivially_destructible_v<T> && is_trivially_move_constructible_v<T> &&
+    is_trivially_move_assignable_v<T>;
+} // namespace __cf
+} // namespace std

@@ -1,0 +1,70 @@
+// Included in both specializations of expected. The optional last
+// argument is absent for a successful expected<void, E>. MapValue and
+// MapError initialize the active member directly from the invocation.
+#define __CF_EXPECTED_MONAD(QUAL, ERR, SOURCE, ...)                            \
+  template <class F>                                                           \
+    requires(is_constructible_v<E, ERR>)                                       \
+  constexpr auto and_then(F &&f) QUAL {                                        \
+    using R = remove_cvref_t<decltype(std::invoke(                             \
+        static_cast<F &&>(f) __VA_OPT__(, __VA_ARGS__)))>;                     \
+    static_assert(__cf::is_expected<R>,                                        \
+                  "callable must return an expected specialization");          \
+    static_assert(is_same_v<typename R::error_type, E>,                        \
+                  "and_then must preserve the error type");                    \
+    if (__has)                                                                 \
+      return std::invoke(static_cast<F &&>(f) __VA_OPT__(, __VA_ARGS__));      \
+    return R(unexpect, static_cast<ERR>(__storage.error));                     \
+  }                                                                            \
+  template <class F>                                                           \
+    requires(is_constructible_v<Value, SOURCE>)                                \
+  constexpr auto or_else(F &&f) QUAL {                                         \
+    using R = remove_cvref_t<invoke_result_t<F, ERR>>;                         \
+    static_assert(__cf::is_expected<R>,                                        \
+                  "callable must return an expected specialization");          \
+    static_assert(is_same_v<typename R::value_type, T>,                        \
+                  "or_else must preserve the value type");                     \
+    if (!__has)                                                                \
+      return std::invoke(static_cast<F &&>(f),                                 \
+                         static_cast<ERR>(__storage.error));                   \
+    return R(in_place __VA_OPT__(, __VA_ARGS__));                              \
+  }                                                                            \
+  template <class F>                                                           \
+    requires(is_constructible_v<E, ERR>)                                       \
+  constexpr auto transform(F &&f) QUAL {                                       \
+    using U = remove_cv_t<decltype(std::invoke(                                \
+        static_cast<F &&>(f) __VA_OPT__(, __VA_ARGS__)))>;                     \
+    if (!__has)                                                                \
+      return expected<U, E>(unexpect, static_cast<ERR>(__storage.error));      \
+    if constexpr (is_void_v<U>) {                                              \
+      std::invoke(static_cast<F &&>(f) __VA_OPT__(, __VA_ARGS__));             \
+      return expected<U, E>();                                                 \
+    } else {                                                                   \
+      return expected<U, E>(__cf::MapValue{},                                  \
+                            static_cast<F &&>(f) __VA_OPT__(, __VA_ARGS__));   \
+    }                                                                          \
+  }                                                                            \
+  template <class F>                                                           \
+    requires(is_constructible_v<Value, SOURCE>)                                \
+  constexpr auto transform_error(F &&f) QUAL {                                 \
+    using G = remove_cv_t<invoke_result_t<F, ERR>>;                            \
+    static_assert(__cf::valid_error<G>);                                       \
+    if (__has)                                                                 \
+      return expected<T, G>(in_place __VA_OPT__(, __VA_ARGS__));               \
+    return expected<T, G>(__cf::MapError{}, static_cast<F &&>(f),              \
+                          static_cast<ERR>(__storage.error));                  \
+  }
+
+#ifdef __CF_EXPECTED_VOID
+__CF_EXPECTED_MONAD(&, E &, Value &)
+__CF_EXPECTED_MONAD(const &, const E &, const Value &)
+__CF_EXPECTED_MONAD(&&, E &&, Value &&)
+__CF_EXPECTED_MONAD(const &&, const E &&, const Value &&)
+#else
+__CF_EXPECTED_MONAD(&, E &, T &, static_cast<T &>(__storage.item))
+__CF_EXPECTED_MONAD(const &, const E &, const T &,
+                    static_cast<const T &>(__storage.item))
+__CF_EXPECTED_MONAD(&&, E &&, T &&, static_cast<T &&>(__storage.item))
+__CF_EXPECTED_MONAD(const &&, const E &&, const T &&,
+                    static_cast<const T &&>(__storage.item))
+#endif
+#undef __CF_EXPECTED_MONAD

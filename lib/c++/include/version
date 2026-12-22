@@ -1,4 +1,6 @@
 #pragma once
+#include <__cf/version_exception>
+#include <__cf/version_expected>
 #include <__cf/version_functional>
 #include <__cf/version_memory>
 #include <__cf/version_optional>

@@ -9,11 +9,13 @@ inline constexpr nothrow_t nothrow{};
 enum class align_val_t : size_t {};
 class bad_alloc : public exception {
 public:
-  const char *what() const noexcept override { return "std::bad_alloc"; }
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "std::bad_alloc";
+  }
 };
 class bad_array_new_length : public bad_alloc {
 public:
-  const char *what() const noexcept override {
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
     return "std::bad_array_new_length";
   }
 };

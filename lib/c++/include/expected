@@ -1,0 +1,361 @@
+#pragma once
+#include <__cf/version_expected>
+#if __cplusplus >= 202302L
+#include <__cf/allocator>
+#include <__cf/invoke>
+#include <__cf/value_traits>
+#include <exception>
+#include <initializer_list>
+
+namespace std {
+template <class E> class unexpected;
+template <class T, class E> class expected;
+
+struct unexpect_t {
+  explicit constexpr unexpect_t() = default;
+};
+inline constexpr unexpect_t unexpect{};
+
+namespace __cf {
+#if __cplusplus >= 202603L
+template <class T, class U>
+inline constexpr bool expected_equal =
+    requires(const T &a, const U &b) { std::__cf::accept<bool>(a == b); };
+#endif
+#if __cplusplus >= 202603L
+template <class T> using ExpectedArgument = remove_cv_t<T>;
+#else
+template <class T> using ExpectedArgument = T;
+#endif
+template <class T> inline constexpr bool is_unexpected = false;
+template <class E> inline constexpr bool is_unexpected<unexpected<E>> = true;
+template <class T> inline constexpr bool is_expected = false;
+template <class T, class E>
+inline constexpr bool is_expected<expected<T, E>> = true;
+template <class E>
+inline constexpr bool valid_error =
+    is_object_v<E> && !is_array_v<E> && !is_unexpected<E> &&
+    is_same_v<remove_cv_t<E>, E> && is_destructible_v<E>;
+
+template <class E, class W>
+inline constexpr bool accepts_error =
+    is_constructible_v<unexpected<E>, W &> ||
+    is_constructible_v<unexpected<E>, const W &> ||
+    is_constructible_v<unexpected<E>, W> ||
+    is_constructible_v<unexpected<E>, const W>;
+} // namespace __cf
+
+template <class E> class unexpected {
+  static_assert(__cf::valid_error<E>,
+                "unexpected requires a cv-unqualified non-array error object");
+  E __error;
+
+public:
+  constexpr unexpected(const unexpected &) = default;
+  constexpr unexpected(unexpected &&) = default;
+  constexpr unexpected &operator=(const unexpected &) = default;
+  constexpr unexpected &operator=(unexpected &&) = default;
+
+  template <class Err = E>
+    requires(!is_same_v<remove_cvref_t<Err>, unexpected> &&
+             !is_same_v<remove_cvref_t<Err>, in_place_t> &&
+             is_constructible_v<E, Err>)
+  constexpr explicit unexpected(Err &&e) : __error(static_cast<Err &&>(e)) {}
+  template <class... Args>
+    requires(is_constructible_v<E, Args...>)
+  constexpr explicit unexpected(in_place_t, Args &&...args)
+      : __error(static_cast<Args &&>(args)...) {}
+  template <class U, class... Args>
+    requires(is_constructible_v<E, initializer_list<U> &, Args...>)
+  constexpr explicit unexpected(in_place_t, initializer_list<U> list,
+                                Args &&...args)
+      : __error(list, static_cast<Args &&>(args)...) {}
+
+  constexpr E &error() & noexcept { return __error; }
+  constexpr const E &error() const & noexcept { return __error; }
+  constexpr E &&error() && noexcept { return static_cast<E &&>(__error); }
+  constexpr const E &&error() const && noexcept {
+    return static_cast<const E &&>(__error);
+  }
+  constexpr void swap(unexpected &other) noexcept(is_nothrow_swappable_v<E>) {
+    static_assert(is_swappable_v<E>);
+    __cf::swap_values(__error, other.__error);
+  }
+  template <class G>
+  friend constexpr bool operator==(const unexpected &a,
+                                   const unexpected<G> &b) {
+    return a.error() == b.error();
+  }
+  friend constexpr void swap(unexpected &a,
+                             unexpected &b) noexcept(is_nothrow_swappable_v<E>)
+    requires(is_swappable_v<E>)
+  {
+    a.swap(b);
+  }
+};
+template <class E> unexpected(E) -> unexpected<E>;
+
+template <class E> class bad_expected_access;
+template <> class bad_expected_access<void> : public exception {
+protected:
+  __CF_EXCEPTION_CXX26 bad_expected_access() noexcept = default;
+  __CF_EXCEPTION_CXX26
+  bad_expected_access(const bad_expected_access &) noexcept = default;
+  __CF_EXCEPTION_CXX26
+  bad_expected_access(bad_expected_access &&) noexcept = default;
+  __CF_EXCEPTION_CXX26 bad_expected_access &
+  operator=(const bad_expected_access &) noexcept = default;
+  __CF_EXCEPTION_CXX26 bad_expected_access &
+  operator=(bad_expected_access &&) noexcept = default;
+  __CF_EXCEPTION_CXX26 ~bad_expected_access() = default;
+
+public:
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "bad expected access";
+  }
+};
+template <class E>
+class bad_expected_access : public bad_expected_access<void> {
+  E __error;
+
+public:
+  __CF_EXCEPTION_CXX26 explicit bad_expected_access(E value)
+      : __error(static_cast<E &&>(value)) {}
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "bad expected access";
+  }
+  __CF_EXCEPTION_CXX26 E &error() & noexcept { return __error; }
+  __CF_EXCEPTION_CXX26 const E &error() const & noexcept { return __error; }
+  __CF_EXCEPTION_CXX26 E &&error() && noexcept {
+    return static_cast<E &&>(__error);
+  }
+  __CF_EXCEPTION_CXX26 const E &&error() const && noexcept {
+    return static_cast<const E &&>(__error);
+  }
+};
+#include <__cf/expected_storage>
+
+template <class T, class E> class expected {
+  static_assert(is_object_v<T> && !is_array_v<T> && is_destructible_v<T>,
+                "expected requires a destructible non-array object or void as "
+                "its value type");
+  static_assert(!is_same_v<remove_cv_t<T>, in_place_t> &&
+                !is_same_v<remove_cv_t<T>, unexpect_t> &&
+                !__cf::is_unexpected<remove_cv_t<T>>);
+  using Value = T;
+  template <class U> constexpr void __assign_value(U &&value) {
+    if (__has) {
+      __storage.item = static_cast<U &&>(value);
+    } else {
+      __cf::replace_expected(__storage.item, __storage.error,
+                             static_cast<U &&>(value));
+      __has = true;
+    }
+  }
+#include <__cf/expected_members>
+
+  template <class U, class G>
+    requires(!is_void_v<U> && is_constructible_v<T, const U &> &&
+             is_constructible_v<E, const G &> &&
+             (is_same_v<remove_cv_t<T>, bool> ||
+              !__cf::converts_from_any<T, expected<U, G>>) &&
+             !__cf::accepts_error<E, expected<U, G>>)
+  constexpr explicit(!is_convertible_v<const U &, T> ||
+                     !is_convertible_v<const G &, E>)
+      expected(const expected<U, G> &other) {
+    __init_from(other);
+  }
+  template <class U, class G>
+    requires(!is_void_v<U> && is_constructible_v<T, U> &&
+             is_constructible_v<E, G> &&
+             (is_same_v<remove_cv_t<T>, bool> ||
+              !__cf::converts_from_any<T, expected<U, G>>) &&
+             !__cf::accepts_error<E, expected<U, G>>)
+  constexpr explicit(!is_convertible_v<U, T> || !is_convertible_v<G, E>)
+      expected(expected<U, G> &&other) {
+    __init_from(static_cast<expected<U, G> &&>(other));
+  }
+  template <class U = __cf::ExpectedArgument<T>>
+    requires(!is_same_v<remove_cvref_t<U>, in_place_t> &&
+             !is_same_v<remove_cvref_t<U>, expected> &&
+#if __cplusplus >= 202603L
+             !is_same_v<remove_cvref_t<U>, unexpect_t> &&
+#endif
+             !__cf::is_unexpected<remove_cvref_t<U>> &&
+             !(is_same_v<remove_cv_t<T>, bool> &&
+               __cf::is_expected<remove_cvref_t<U>>) &&
+             is_constructible_v<T, U>)
+  constexpr explicit(!is_convertible_v<U, T>) expected(U &&value)
+      : __storage(in_place, static_cast<U &&>(value)) {
+  }
+  template <class... Args>
+    requires(is_constructible_v<T, Args...>)
+  constexpr explicit expected(in_place_t, Args &&...args)
+      : __storage(in_place, static_cast<Args &&>(args)...) {}
+  template <class U, class... Args>
+    requires(is_constructible_v<T, initializer_list<U> &, Args...>)
+  constexpr explicit expected(in_place_t, initializer_list<U> list,
+                              Args &&...args)
+      : __storage(in_place, list, static_cast<Args &&>(args)...) {}
+  template <class F, class... Args>
+  constexpr expected(__cf::MapValue tag, F &&f, Args &&...args)
+      : __storage(tag, static_cast<F &&>(f), static_cast<Args &&>(args)...) {}
+
+  template <class U = __cf::ExpectedArgument<T>>
+    requires(!is_same_v<remove_cvref_t<U>, expected> &&
+             !__cf::is_unexpected<remove_cvref_t<U>> &&
+             is_constructible_v<T, U> && is_assignable_v<T &, U> &&
+             (is_nothrow_constructible_v<T, U> || __cf::restore_expected<T, E>))
+  constexpr expected &operator=(U &&value) {
+    __assign_value(static_cast<U &&>(value));
+    return *this;
+  }
+  template <class... Args>
+    requires(is_nothrow_constructible_v<T, Args...>)
+  constexpr T &emplace(Args &&...args) noexcept {
+    __destroy();
+    auto result = std::construct_at(std::addressof(__storage.item),
+                                    static_cast<Args &&>(args)...);
+    __has = true;
+    return *result;
+  }
+  template <class U, class... Args>
+    requires(is_nothrow_constructible_v<T, initializer_list<U> &, Args...>)
+  constexpr T &emplace(initializer_list<U> list, Args &&...args) noexcept {
+    __destroy();
+    auto result = std::construct_at(std::addressof(__storage.item), list,
+                                    static_cast<Args &&>(args)...);
+    __has = true;
+    return *result;
+  }
+  constexpr T *operator->() noexcept {
+    __builtin_cfcpp_precondition(__has);
+    return std::addressof(__storage.item);
+  }
+  constexpr const T *operator->() const noexcept {
+    __builtin_cfcpp_precondition(__has);
+    return std::addressof(__storage.item);
+  }
+  constexpr T &operator*() & noexcept {
+    __builtin_cfcpp_precondition(__has);
+    return __storage.item;
+  }
+  constexpr const T &operator*() const & noexcept {
+    __builtin_cfcpp_precondition(__has);
+    return __storage.item;
+  }
+  constexpr T &&operator*() && noexcept {
+    __builtin_cfcpp_precondition(__has);
+    return static_cast<T &&>(__storage.item);
+  }
+  constexpr const T &&operator*() const && noexcept {
+    __builtin_cfcpp_precondition(__has);
+    return static_cast<const T &&>(__storage.item);
+  }
+
+  constexpr T &value() & {
+    static_assert(is_copy_constructible_v<E>);
+    if (!__has)
+      throw bad_expected_access<E>(static_cast<const E &>(__storage.error));
+    return __storage.item;
+  }
+  constexpr const T &value() const & {
+    static_assert(is_copy_constructible_v<E>);
+    if (!__has)
+      throw bad_expected_access<E>(__storage.error);
+    return __storage.item;
+  }
+  constexpr T &&value() && {
+    static_assert(
+        is_copy_constructible_v<E> && is_move_constructible_v<E>,
+        "value() on an rvalue requires a copyable and movable error type");
+    if (!__has)
+      throw bad_expected_access<E>(static_cast<E &&>(__storage.error));
+    return static_cast<T &&>(__storage.item);
+  }
+  constexpr const T &&value() const && {
+    static_assert(is_copy_constructible_v<E> &&
+                  is_constructible_v<E, const E &&>);
+    if (!__has)
+      throw bad_expected_access<E>(static_cast<const E &&>(__storage.error));
+    return static_cast<const T &&>(__storage.item);
+  }
+
+#if __cplusplus >= 202603L
+  template <class U = remove_cv_t<T>>
+#else
+  template <class U>
+#endif
+
+  constexpr T value_or(U &&fallback) const & {
+    static_assert(is_copy_constructible_v<T> && is_convertible_v<U, T>);
+    if (__has)
+      return __storage.item;
+    return static_cast<T>(static_cast<U &&>(fallback));
+  }
+#if __cplusplus >= 202603L
+  template <class U = remove_cv_t<T>>
+#else
+  template <class U>
+#endif
+  constexpr T value_or(U &&fallback) && {
+    static_assert(is_move_constructible_v<T> && is_convertible_v<U, T>);
+    if (__has)
+      return static_cast<T &&>(__storage.item);
+    return static_cast<T>(static_cast<U &&>(fallback));
+  }
+#include <__cf/expected_compare>
+#include <__cf/expected_monadic>
+};
+
+template <class T, class E>
+  requires(is_void_v<T>)
+class expected<T, E> {
+  using Value = __cf::ExpectedEmpty;
+#include <__cf/expected_members>
+  constexpr explicit expected(in_place_t) noexcept : __storage(in_place) {}
+  template <class U, class G>
+    requires(is_void_v<U> && is_constructible_v<E, const G &> &&
+             !__cf::accepts_error<E, expected<U, G>>)
+  constexpr explicit(!is_convertible_v<const G &, E>)
+      expected(const expected<U, G> &other) {
+    __init_from(other);
+  }
+  template <class U, class G>
+    requires(is_void_v<U> && is_constructible_v<E, G> &&
+             !__cf::accepts_error<E, expected<U, G>>)
+  constexpr explicit(!is_convertible_v<G, E>) expected(expected<U, G> &&other) {
+    __init_from(static_cast<expected<U, G> &&>(other));
+  }
+  constexpr void emplace() noexcept {
+    if (!__has) {
+      std::destroy_at(std::addressof(__storage.error));
+      std::construct_at(std::addressof(__storage.item));
+      __has = true;
+    }
+  }
+  constexpr void operator*() const noexcept {
+    __builtin_cfcpp_precondition(__has);
+  }
+  constexpr void value() const & {
+    static_assert(is_copy_constructible_v<E>);
+    if (!__has)
+      throw bad_expected_access<E>(__storage.error);
+  }
+  constexpr void value() && {
+#if __cplusplus >= 202603L
+    static_assert(
+        is_copy_constructible_v<E> && is_move_constructible_v<E>,
+        "value() on an rvalue requires a copyable and movable error type");
+#endif
+    if (!__has)
+      throw bad_expected_access<E>(static_cast<E &&>(__storage.error));
+  }
+#define __CF_EXPECTED_VOID
+#include <__cf/expected_compare>
+#include <__cf/expected_monadic>
+#undef __CF_EXPECTED_VOID
+};
+
+} // namespace std
+#endif

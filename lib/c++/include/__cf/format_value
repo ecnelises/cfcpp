@@ -6,10 +6,14 @@
 namespace std {
 class format_error : public runtime_error {
 public:
-  explicit format_error(const char *text) : runtime_error(text) {}
-  explicit format_error(const string &text) : runtime_error(text) {}
-  format_error(const format_error &other) noexcept : runtime_error(other) {}
-  format_error &operator=(const format_error &other) noexcept {
+  __CF_EXCEPTION_CXX26 explicit format_error(const char *text)
+      : runtime_error(text) {}
+  __CF_EXCEPTION_CXX26 explicit format_error(const string &text)
+      : runtime_error(text) {}
+  __CF_EXCEPTION_CXX26 format_error(const format_error &other) noexcept
+      : runtime_error(other) {}
+  __CF_EXCEPTION_CXX26 format_error &
+  operator=(const format_error &other) noexcept {
     runtime_error::operator=(other);
     return *this;
   }

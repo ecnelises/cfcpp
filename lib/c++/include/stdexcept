@@ -4,29 +4,38 @@
 
 namespace std {
 namespace __cf {
-struct error_text {
+struct ErrorText {
   unsigned owners;
   char *bytes;
 };
 
-inline error_text *copy_text(const char *message) {
+__CF_EXCEPTION_CXX26 inline ErrorText *copy_text(const char *message) {
   size_t length = 0;
   while (message[length])
     ++length;
-  auto p = new error_text{1, new char[length + 1]};
+  auto p = new ErrorText{1, new char[length + 1]};
   for (size_t i = 0; i <= length; ++i)
     p->bytes[i] = message[i];
   return p;
 }
-inline error_text *retain(error_text *p) noexcept {
+__CF_EXCEPTION_CXX26 inline ErrorText *retain(ErrorText *p) noexcept {
+  if (__builtin_is_constant_evaluated()) {
+    ++p->owners;
+    return p;
+  }
   unsigned old = __builtin_cfcpp_atomic(load, &p->owners);
   while (!__builtin_cfcpp_atomic(compare, &p->owners, &old, old + 1)) {
   }
   return p;
 }
-inline void release(error_text *p) noexcept {
-  unsigned old = __builtin_cfcpp_atomic(load, &p->owners);
-  while (!__builtin_cfcpp_atomic(compare, &p->owners, &old, old - 1)) {
+__CF_EXCEPTION_CXX26 inline void release(ErrorText *p) noexcept {
+  unsigned old;
+  if (__builtin_is_constant_evaluated()) {
+    old = p->owners--;
+  } else {
+    old = __builtin_cfcpp_atomic(load, &p->owners);
+    while (!__builtin_cfcpp_atomic(compare, &p->owners, &old, old - 1)) {
+    }
   }
   if (old == 1) {
     delete[] p->bytes;
@@ -36,22 +45,27 @@ inline void release(error_text *p) noexcept {
 } // namespace __cf
 #define __CF_ERROR_BASE(name)                                                  \
   class name : public exception {                                              \
-    __cf::error_text *__message;                                               \
+    __cf::ErrorText *__message;                                                \
                                                                                \
   public:                                                                      \
-    explicit name(const char *text) : __message(__cf::copy_text(text)) {}      \
-    explicit name(const string &text)                                          \
+    __CF_EXCEPTION_CXX26 explicit name(const char *text)                       \
+        : __message(__cf::copy_text(text)) {}                                  \
+    __CF_EXCEPTION_CXX26 explicit name(const string &text)                     \
         : __message(__cf::copy_text(text.c_str())) {}                          \
-    name(const name &other) noexcept                                           \
+    __CF_EXCEPTION_CXX26 name(const name &other) noexcept                      \
         : __message(__cf::retain(other.__message)) {}                          \
-    name &operator=(const name &other) noexcept {                              \
+    __CF_EXCEPTION_CXX26 name &operator=(const name &other) noexcept {         \
       auto incoming = __cf::retain(other.__message);                           \
       __cf::release(__message);                                                \
       __message = incoming;                                                    \
       return *this;                                                            \
     }                                                                          \
-    ~name() noexcept override { __cf::release(__message); }                    \
-    const char *what() const noexcept override { return __message->bytes; }    \
+    __CF_EXCEPTION_CXX26 ~name() noexcept override {                           \
+      __cf::release(__message);                                                \
+    }                                                                          \
+    __CF_EXCEPTION_CXX26 const char *what() const noexcept override {          \
+      return __message->bytes;                                                 \
+    }                                                                          \
   };
 __CF_ERROR_BASE(logic_error)
 __CF_ERROR_BASE(runtime_error)
@@ -59,10 +73,10 @@ __CF_ERROR_BASE(runtime_error)
 #define __CF_ERROR_DERIVED(name, base)                                         \
   class name : public base {                                                   \
   public:                                                                      \
-    explicit name(const char *text) : base(text) {}                            \
-    explicit name(const string &text) : base(text) {}                          \
-    name(const name &other) noexcept : base(other) {}                          \
-    name &operator=(const name &other) noexcept {                              \
+    __CF_EXCEPTION_CXX26 explicit name(const char *text) : base(text) {}       \
+    __CF_EXCEPTION_CXX26 explicit name(const string &text) : base(text) {}     \
+    __CF_EXCEPTION_CXX26 name(const name &other) noexcept : base(other) {}     \
+    __CF_EXCEPTION_CXX26 name &operator=(const name &other) noexcept {         \
       base::operator=(other);                                                  \
       return *this;                                                            \
     }                                                                          \
@@ -76,10 +90,11 @@ __CF_ERROR_DERIVED(overflow_error, runtime_error)
 __CF_ERROR_DERIVED(underflow_error, runtime_error)
 #undef __CF_ERROR_DERIVED
 namespace __cf {
-[[noreturn]] inline void throw_range(const char *message) {
+[[noreturn]] __CF_EXCEPTION_CXX26 inline void throw_range(const char *message) {
   throw out_of_range(message);
 }
-[[noreturn]] inline void throw_length(const char *message) {
+[[noreturn]] __CF_EXCEPTION_CXX26 inline void
+throw_length(const char *message) {
   throw length_error(message);
 }
 } // namespace __cf

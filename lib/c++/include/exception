@@ -1,15 +1,28 @@
 #pragma once
+#include <__cf/version_exception>
 #include <cstddef>
+#if __cplusplus >= 202603L
+#define __CF_EXCEPTION_CXX26 constexpr
+#else
+#define __CF_EXCEPTION_CXX26
+#endif
 namespace std {
 class exception {
 public:
-  exception() noexcept = default;
-  virtual ~exception() noexcept = default;
-  virtual const char *what() const noexcept { return "std::exception"; }
+  __CF_EXCEPTION_CXX26 exception() noexcept = default;
+  __CF_EXCEPTION_CXX26 exception(const exception &) noexcept = default;
+  __CF_EXCEPTION_CXX26 exception &
+  operator=(const exception &) noexcept = default;
+  __CF_EXCEPTION_CXX26 virtual ~exception() noexcept = default;
+  __CF_EXCEPTION_CXX26 virtual const char *what() const noexcept {
+    return "std::exception";
+  }
 };
 class bad_exception : public exception {
 public:
-  const char *what() const noexcept override { return "std::bad_exception"; }
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "std::bad_exception";
+  }
 };
 inline int uncaught_exceptions() noexcept {
   return __builtin_cfcpp_exception(count);
@@ -21,42 +34,53 @@ class exception_ptr {
   void *__frame;
 
 public:
-  exception_ptr() noexcept : __frame(nullptr) {}
-  exception_ptr(nullptr_t) noexcept : __frame(nullptr) {}
-  exception_ptr(void *raw, int) noexcept : __frame(raw) {}
-  exception_ptr(const exception_ptr &other) noexcept : __frame(other.__frame) {
+  __CF_EXCEPTION_CXX26 exception_ptr() noexcept : __frame(nullptr) {}
+  __CF_EXCEPTION_CXX26 exception_ptr(nullptr_t) noexcept : __frame(nullptr) {}
+  __CF_EXCEPTION_CXX26 exception_ptr(void *raw, int) noexcept : __frame(raw) {}
+  __CF_EXCEPTION_CXX26 exception_ptr(const exception_ptr &other) noexcept
+      : __frame(other.__frame) {
     __builtin_cfcpp_exception(retain, __frame);
   }
-  exception_ptr(exception_ptr &&other) noexcept : __frame(other.__frame) {
+  __CF_EXCEPTION_CXX26 exception_ptr(exception_ptr &&other) noexcept
+      : __frame(other.__frame) {
     other.__frame = nullptr;
   }
-  ~exception_ptr() noexcept { __builtin_cfcpp_exception(release, __frame); }
-  exception_ptr &operator=(const exception_ptr &other) noexcept {
+  __CF_EXCEPTION_CXX26 ~exception_ptr() noexcept {
+    __builtin_cfcpp_exception(release, __frame);
+  }
+  __CF_EXCEPTION_CXX26 exception_ptr &
+  operator=(const exception_ptr &other) noexcept {
     __builtin_cfcpp_exception(retain, other.__frame);
     __builtin_cfcpp_exception(release, __frame);
     __frame = other.__frame;
     return *this;
   }
-  bool operator==(const exception_ptr &other) const noexcept {
+  __CF_EXCEPTION_CXX26 bool
+  operator==(const exception_ptr &other) const noexcept {
     return __frame == other.__frame;
   }
-  bool operator!=(const exception_ptr &other) const noexcept {
+  __CF_EXCEPTION_CXX26 bool
+  operator!=(const exception_ptr &other) const noexcept {
     return __frame != other.__frame;
   }
-  explicit operator bool() const noexcept { return __frame != nullptr; }
-  void *__get() const noexcept { return __frame; }
+  __CF_EXCEPTION_CXX26 explicit operator bool() const noexcept {
+    return __frame != nullptr;
+  }
+  __CF_EXCEPTION_CXX26 void *__get() const noexcept { return __frame; }
 };
 inline exception_ptr current_exception() noexcept {
   return exception_ptr(__builtin_cfcpp_exception(current), 0);
 }
-[[noreturn]] inline void rethrow_exception(exception_ptr p) {
+[[noreturn]] __CF_EXCEPTION_CXX26 inline void
+rethrow_exception(exception_ptr p) {
   __builtin_cfcpp_exception(rethrow, p.__get());
 }
-template <class E> exception_ptr make_exception_ptr(E object) noexcept {
+template <class E>
+__CF_EXCEPTION_CXX26 exception_ptr make_exception_ptr(E object) noexcept {
   try {
     throw object;
   } catch (...) {
-    return current_exception();
+    return exception_ptr(__builtin_cfcpp_exception(current), 0);
   }
 }
 class nested_exception {

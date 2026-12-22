@@ -1,0 +1,44 @@
+// Hidden friends inside expected. C++26 moved equality validity from
+// the mandates to constraints, so invalid comparisons leave the set.
+template <class G>
+#if __cplusplus >= 202603L
+  requires(__cf::expected_equal<E, G>)
+#endif
+friend constexpr bool operator==(const expected &a, const unexpected<G> &b) {
+  return !a.has_value() && a.error() == b.error();
+}
+
+#ifdef __CF_EXPECTED_VOID
+template <class U, class G>
+  requires(is_void_v<U>
+#if __cplusplus >= 202603L
+           && __cf::expected_equal<E, G>
+#endif
+           )
+friend constexpr bool operator==(const expected &a, const expected<U, G> &b) {
+  if (a.has_value() != b.has_value())
+    return false;
+  return a.has_value() || a.error() == b.error();
+}
+#else
+template <class U, class G>
+  requires(!is_void_v<U>
+#if __cplusplus >= 202603L
+           && __cf::expected_equal<T, U> && __cf::expected_equal<E, G>
+#endif
+           )
+friend constexpr bool operator==(const expected &a, const expected<U, G> &b) {
+  if (a.has_value() != b.has_value())
+    return false;
+  if (a.has_value())
+    return *a == *b;
+  return a.error() == b.error();
+}
+template <class U>
+#if __cplusplus >= 202603L
+  requires(!__cf::is_expected<U> && __cf::expected_equal<T, U>)
+#endif
+friend constexpr bool operator==(const expected &a, const U &b) {
+  return a.has_value() && *a == b;
+}
+#endif

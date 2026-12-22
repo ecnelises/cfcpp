@@ -2,6 +2,7 @@
 #include <__cf/allocator>
 #include <__cf/invoke>
 #include <__cf/range_enable>
+#include <__cf/value_traits>
 #include <__cf/version_optional>
 #include <compare>
 #include <initializer_list>
@@ -17,7 +18,9 @@ struct nullopt_t {
 inline constexpr nullopt_t nullopt{__cf::EmptyOptional{}};
 class bad_optional_access : public exception {
 public:
-  const char *what() const noexcept override { return "bad optional access"; }
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "bad optional access";
+  }
 };
 
 template <class T> class optional;
@@ -27,12 +30,6 @@ template <class T> struct IsOptional<optional<T>> : true_type {};
 template <class T>
 inline constexpr bool is_optional = IsOptional<remove_cvref_t<T>>::value;
 
-template <class T, class W>
-inline constexpr bool converts_from_any =
-    is_constructible_v<T, W &> || is_convertible_v<W &, T> ||
-    is_constructible_v<T, W> || is_convertible_v<W, T> ||
-    is_constructible_v<T, const W &> || is_convertible_v<const W &, T> ||
-    is_constructible_v<T, const W> || is_convertible_v<const W, T>;
 template <class T, class W>
 inline constexpr bool accepts_whole =
     converts_from_any<T, W> || is_assignable_v<T &, W &> ||
@@ -58,14 +55,6 @@ template <class T> union OptionalStorage {
   {}
 };
 
-template <class T>
-inline constexpr bool optional_copy =
-    is_trivially_destructible_v<T> && is_trivially_copy_constructible_v<T> &&
-    is_trivially_copy_assignable_v<T>;
-template <class T>
-inline constexpr bool optional_move =
-    is_trivially_destructible_v<T> && is_trivially_move_constructible_v<T> &&
-    is_trivially_move_assignable_v<T>;
 } // namespace __cf
 
 template <class T> class optional {
@@ -173,10 +162,10 @@ public:
     return *this;
   }
   constexpr optional &operator=(const optional &)
-    requires(__cf::optional_copy<T>)
+    requires(__cf::trivial_copy_assign<T>)
   = default;
   constexpr optional &operator=(const optional &other)
-    requires(!__cf::optional_copy<T> && is_copy_constructible_v<T> &&
+    requires(!__cf::trivial_copy_assign<T> && is_copy_constructible_v<T> &&
              is_copy_assignable_v<T>)
   {
     if (other)
@@ -189,12 +178,12 @@ public:
     requires(!is_copy_constructible_v<T> || !is_copy_assignable_v<T>)
   = delete;
   constexpr optional &operator=(optional &&)
-    requires(__cf::optional_move<T>)
+    requires(__cf::trivial_move_assign<T>)
   = default;
   constexpr optional &
   operator=(optional &&other) noexcept(is_nothrow_move_constructible_v<T> &&
                                        is_nothrow_move_assignable_v<T>)
-    requires(!__cf::optional_move<T> && is_move_constructible_v<T> &&
+    requires(!__cf::trivial_move_assign<T> && is_move_constructible_v<T> &&
              is_move_assignable_v<T>)
   {
     if (other)

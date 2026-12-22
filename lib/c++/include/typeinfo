@@ -43,10 +43,14 @@ public:
 };
 class bad_cast : public exception {
 public:
-  const char *what() const noexcept override { return "std::bad_cast"; }
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "std::bad_cast";
+  }
 };
 class bad_typeid : public exception {
 public:
-  const char *what() const noexcept override { return "std::bad_typeid"; }
+  __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
+    return "std::bad_typeid";
+  }
 };
 } // namespace std

@@ -1,11 +1,12 @@
 #pragma once
 #include <__cf/char_traits>
 #include <cstddef>
+#include <exception>
 #include <utility>
 namespace std {
 namespace __cf {
-[[noreturn]] inline void throw_range(const char *message);
-[[noreturn]] inline void throw_length(const char *message);
+[[noreturn]] __CF_EXCEPTION_CXX26 inline void throw_range(const char *message);
+[[noreturn]] __CF_EXCEPTION_CXX26 inline void throw_length(const char *message);
 } // namespace __cf
 template <class C, class Traits = char_traits<C>> class basic_string_view {
   const C *__ptr;
