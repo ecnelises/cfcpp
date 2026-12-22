@@ -39,6 +39,10 @@ def snapshot(source, cases, destination, base=BASE):
             (binary / name).symlink_to("cfcpp")
         else:
             shutil.copy2(path, binary / name)
+    models = destination / "models"
+    models.mkdir()
+    for name in ("emulate.py", "runtime_model.py"):
+        shutil.copy2(base.parent / name, models / name)
     frozen = destination / "cases"
     shutil.copytree(base / "cases", frozen)
     files = {case.path: frozen / case.path.relative_to(base / "cases") for case in cases}
@@ -47,5 +51,6 @@ def snapshot(source, cases, destination, base=BASE):
         require(hashes[files[case.path]] == case.sha256, f"source changed during setup: {case.id}")
     artifacts = {"tools": {name: digest(binary / name) for name in TOOLS},
                  "library": tree_digest(library), "cases": tree_digest(frozen),
+                 "emulator_models": tree_digest(models),
                  "clause_index": digest(base / "clauses.tsv"), "known_gaps": digest(base / "gaps.toml")}
     return binary, [replace(case, path=files[case.path]) for case in cases], artifacts

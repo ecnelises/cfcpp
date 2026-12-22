@@ -225,7 +225,15 @@ struct Arm64 : Encoder {
     void run() {
         word(0xa9bf7bfd);
         word(0x910003fd); // save fp,lr
-        if (frame.bytes >= 4096) {
+        if (target.os == Target::Windows && frame.bytes >= 4096) {
+            // Advance the Windows guard page without touching x0..x7.
+            literal(frame.bytes / 4096, 15);
+            word(0xd14007ff); // sub sp,sp,#4096
+            word(0xf90003ff); // str xzr,[sp]
+            word(0xf10005ef); // subs x15,x15,#1
+            word(0x54ffffa1); // b.ne -12
+            if (frame.bytes % 4096) word(0xd10003ff | ((frame.bytes % 4096) << 10));
+        } else if (frame.bytes >= 4096) {
             literal(frame.bytes, 15);
             word(0xcb2f63ff);
         } else if (frame.bytes)

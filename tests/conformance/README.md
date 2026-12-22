@@ -23,11 +23,11 @@ python3 tests/conformance/run.py --bin build/bin --targets vm \
 
 - `make regression` Run compiler, tool protocol, object file, and end-to-end regressions.
 - `make test` also tests the detector itself and runs clause tests for the VM and build machine targets.
-- `make conformance-all` Select all seven targets. Optional tools include lld, QEMU user, and the Python Unicorn package. The no-syscall use cases for Windows and Darwin run only on CPU simulators and cannot prove the availability of system loaders, SDKs, or actual system calls.
+- `make conformance-all` Select all seven targets. Optional tools include lld, QEMU user, and the Python Unicorn package. Windows and Darwin use CPU emulators, with runtime imports implemented by a limited test model.
 - `make conformance-strict` accepts only all PASS. Use `TEST_FLAGS='--targets all'` to extend to all targets. Normal mode allows precisely registered XFAIL and explicit SKIP, so that other regressions can be detected while unimplemented features remain.
 - `build/conformance.json` and `build/conformance.xml` are the machine report and the JUnit report, respectively. The full-target and strict-mode outputs are written to the `matrix` and `strict` files in the same directory. Each JSON record includes the draft, clause tag, number, original link, test case summary, target, optimization level, and observations. Different configurations reuse the same source code, so counts must distinguish between the number of unique test cases and the number of runs.
 
-On each run, the compiler, tools, target standard library, and test cases are first copied to an independent temporary directory, and the integrity of the files under test and the parsed metadata is verified by checking that their digests match, after which concurrent tasks are started. Rebuilds during execution do not replace the files used in that round. The `snapshot_sha256` in the JSON records the digests of the tools, standard library directory, test case directory, clause index, and known gaps table. Directory digests are computed by sorting relative paths and sequentially appending the UTF-8 path, a zero byte, and the raw SHA-256 bytes of the corresponding file. The system linker, simulator, and reference compiler are provided by the execution environment.
+On each run, the compiler, tools, target standard library, simulation loader, and test cases are first copied to an independent temporary directory, and the integrity of the files under test and the parsed metadata is verified by checking that their digests match, after which concurrent tasks are started. Rebuilds during execution do not replace the files used in that round. The `snapshot_sha256` in the JSON records the digests of the tools, standard library directory, test case directory, clause index, and known gap table. Directory digests are computed by sorting relative paths and sequentially appending the UTF-8 path, a zero byte, and the raw SHA-256 bytes of the corresponding file. The system linker, simulator, and reference compiler are provided by the execution environment.
 
 ### Linux Cross Execution
 
@@ -50,6 +50,12 @@ python3 tests/conformance/run.py --strict --targets aarch64-linux,riscv64-linux 
 ```
 
 Supports target prefixes containing `lib/crt1.o` directly and Debian cross-installation root directories containing `usr/<triple>/lib/crt1.o`. Explicitly specified sysroots are used only for the hosted use cases of the corresponding target. Incorrect directories, duplicate specifications, or usage for unselected targets will cause the entire configuration round to fail.
+
+### Validation boundaries for Windows and Darwin
+
+The linker generates PE32+ and Mach-O files using UCRT import declarations and the libSystem text interface, respectively. The test loader parses the PE import table, the Mach-O indirect symbol table, and the dynamic library ordinal, then executes the target machine code in Unicorn. The test model implements only a subset of the declared C interfaces, including heap allocation, basic string operations, and output. Actual calls to unmodeled interfaces result in test errors. The imports section of the report lists the names of functions imported by the file, including those on the execution path that were not called.
+
+Reports are grouped by engine. Native uses the build machine's system, qemu-user employs the Linux user-mode emulator, unicorn executes only target instructions, unicorn-c-abi-model additionally provides simulated C interfaces, and cfcpp-vm serves as an independent check target. Compile-time checks do not involve an execution engine. CPU simulation cannot verify the real system's loader, full CRT initialization and teardown, dynamic library export versions, exception unwinding, or operating system interfaces. Platform-native tests remain a separate verification requirement.
 
 ## Determination rules
 

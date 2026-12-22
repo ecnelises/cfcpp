@@ -29,6 +29,31 @@ string defaultOutput(const Options& opt, Target t) {
         opt.inputs.empty() || opt.inputs[0] == "-" ? "a" : fs::path(opt.inputs[0]).stem().string();
     return stem + (opt.action == Action::Assembly ? ".s" : t.os == Target::Windows ? ".obj" : ".o");
 }
+// The UCRT DLL performs its own process initialization. A no-SDK PE
+// entry point prepares argv if needed and exits through the CRT so that
+// buffered I/O and registered exit callbacks are processed.
+string ucrtEntry(Target t, bool arguments) {
+    using namespace ir;
+    Module module;
+    module.target = t;
+    auto& f = module.functions.emplace_back();
+    f.name = "__cf_start";
+    f.result = Void;
+    Builder b{f};
+    vector<int> args;
+    if (arguments) {
+        b.emit(Call, I32, {b.literal(1)}, 0, 0, "_configure_narrow_argv");
+        b.emit(Call, I32, {}, 0, 0, "_initialize_narrow_environment");
+        int argc = b.emit(Call, Ptr, {}, 0, 0, "__p___argc");
+        int argv = b.emit(Call, Ptr, {}, 0, 0, "__p___argv");
+        args = {b.emit(Load, I32, {argc}), b.emit(Load, Ptr, {argv})};
+    }
+    int status = b.emit(Call, I32, std::move(args), 0, 0, "main");
+    b.emit(Call, Void, {status}, 0, 0, "exit");
+    b.emit(Trap);
+    module.verify();
+    return backend::generate(module).object();
+}
 string triple(Target t) {
     auto arch = t.name().substr(0, t.name().find('-'));
     return arch + "-linux-gnu";
@@ -139,6 +164,10 @@ int emitNative(const Options& opt, const vector<ir::Module>& modules,
         if (!opt.sysroot.empty()) {
             args.insert(args.end(), {"-syslibroot", opt.sysroot.string()});
             if (hosted) tail.push_back("-lSystem");
+        } else if (hosted) {
+            // An interface-only text stub. The executable imports the
+            // system's actual libSystem at load time.
+            tail.push_back((opt.resources / "runtime/darwin/libSystem.tbd").string());
         }
     } else {
         args = {linker("lld-link"),
@@ -153,6 +182,23 @@ int emitNative(const Options& opt, const vector<ir::Module>& modules,
             args.push_back("/entry:" + entry("mainCRTStartup"));
             args.push_back((lib / "crt2.o").string());
             tail = {"libmingw32.a", "libmingwex.a", "libucrt.a", "libkernel32.a"};
+        } else if (hosted) {
+            auto def = opt.resources / "runtime/windows/ucrtbase.def";
+            string archive = (tmp.path / "ucrtbase.lib").string();
+            int rc = spawn({linker("lld-link"), "/lib", "/def:" + def.string(),
+                            t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
+                            "/out:" + archive},
+                           opt.verbose);
+            if (rc) return rc;
+            tail.push_back(archive);
+            args.push_back("/entry:" + entry("__cf_start"));
+            if (opt.entry.empty()) {
+                bool arguments = !objects.empty();
+                for (auto& module : modules)
+                    for (auto& f : module.functions)
+                        if (f.name == "main") arguments = !f.params.empty();
+                inputs.push_back(tmp.put("entry.obj", ucrtEntry(t, arguments)));
+            }
         } else
             args.push_back("/entry:" + entry("main"));
     }

@@ -1,5 +1,5 @@
 """Run only defined behavior on native machines or a reference compiler."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import importlib.util
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from .plan import BASE, VM_MODES
+from .plan import VM_MODES
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,8 @@ class Verdict:
     phase: str
     detail: str = ""
     code: str = ""
+    engine: str = ""
+    imports: tuple[str, ...] = ()
 
 
 def outcome(verdict, gap=None):
@@ -92,7 +94,7 @@ def compare(case, status, out, err, phase="execute"):
     return Verdict("PASS", phase)
 
 
-def native_command(host, target, program, sysroot=None):
+def native_command(host, target, program, sysroot, models):
     if target == host:
         return [program], ""
     if target.endswith("-linux"):
@@ -108,21 +110,27 @@ def native_command(host, target, program, sysroot=None):
     if not importlib.util.find_spec("unicorn"):
         return [], "Unicorn CPU emulator is unavailable"
     import sys
-    return [sys.executable, BASE.parent / "emulate.py", program, target], ""
+    return [sys.executable, models / "emulate.py", program, target, "--json"], ""
 
 
-def native(job, exe, host, tmp, timeout):
-    cmd, why = native_command(host, job.target, exe, job.sysroot)
+def native(job, exe, host, tmp, timeout, models):
+    cmd, why = native_command(host, job.target, exe, job.sysroot, models)
     if why:
         return Verdict("SKIP", "execute", why)
     proc = invoke(cmd, tmp, timeout)
     if proc.returncode < 0:
         return failure("execute", f"program terminated by signal {-proc.returncode}")
-    if job.target.endswith(("-windows", "-darwin")) and proc.returncode != 0:
-        return error("emulate", excerpt(proc.stderr))
-    if job.target.endswith(("-windows", "-darwin")):
-        return compare(job.case, int(proc.stdout), b"", proc.stderr)
-    return compare(job.case, proc.returncode, proc.stdout, proc.stderr)
+    if job.target != host and job.target.endswith(("-windows", "-darwin")):
+        if proc.returncode != 0 or proc.stderr:
+            return error("emulate", excerpt(proc.stderr))
+        report = json.loads(proc.stdout)
+        result = compare(job.case, report["result"], report["stdout"].encode(),
+                         report["stderr"].encode())
+        imports = tuple(report["imports"])
+        return replace(result, engine="unicorn-c-abi-model" if imports else "unicorn",
+                       imports=imports)
+    return replace(compare(job.case, proc.returncode, proc.stdout, proc.stderr),
+                   engine="native" if job.target == host else "qemu-user")
 
 
 def reference(job, tmp, timeout):
@@ -192,7 +200,7 @@ def run_one(job, binary, host, timeout):
             if target != "vm":
                 if case.mode in VM_MODES:
                     return error(phase, "refusing native execution of checked-only case")
-                if case.hosted and target != host and not job.sysroot:
+                if case.hosted and target.endswith("-linux") and target != host and not job.sysroot:
                     return Verdict("SKIP", phase, "hosted cross runtime unavailable")
                 if target != host:
                     ld = ("ld64.lld" if target.endswith("-darwin") else "lld-link"
@@ -209,14 +217,14 @@ def run_one(job, binary, host, timeout):
                 return (error if binary_output.returncode < 0 else failure)(phase, text)
             phase = "execute"
             if target != "vm":
-                return native(job, exe, host, tmp, timeout)
+                return native(job, exe, host, tmp, timeout, binary.parent / "models")
             proc = tool("vm", exe)
             verdict = diagnostic(proc, phase, case, case.mode in VM_MODES)
             if verdict:
-                return verdict
+                return replace(verdict, engine="cfcpp-vm")
             result = json.loads(proc.stdout)
-            return compare(case, result["result"], result["stdout"].encode(),
-                           result.get("stderr", "").encode())
+            return replace(compare(case, result["result"], result["stdout"].encode(),
+                                   result.get("stderr", "").encode()), engine="cfcpp-vm")
     except subprocess.TimeoutExpired:
         return error(phase, f"timeout after {timeout}s")
     except (OSError, KeyError, TypeError, ValueError) as exc:

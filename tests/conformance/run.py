@@ -179,6 +179,8 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
             results.append(row)
             for key in ("role", "standard", "mode", "target", "configuration"):
                 groups[key, row[key]].append(row)
+            if row["engine"]:
+                groups["engine", row["engine"]].append(row)
             if row["status"] in BAD:
                 print(row["status"], row["configuration"], row["id"], row["phase"], row["detail"])
     by = defaultdict(dict)

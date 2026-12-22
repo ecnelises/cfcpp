@@ -38,6 +38,8 @@ class TestHarness(unittest.TestCase):
             (headers / "string").write_bytes(b"first header")
             base = prefix / "tests/conformance"
             (base / "cases").mkdir(parents=True)
+            for file in ("emulate.py", "runtime_model.py"):
+                (base.parent / file).write_bytes(b"test model")
             for file in ("clauses.tsv", "gaps.toml"):
                 (base / file).write_bytes(b"data")
             file = base / "cases/valid.cpp"
@@ -46,6 +48,8 @@ class TestHarness(unittest.TestCase):
             root = prefix / "snapshot"
             root.mkdir()
             binary, frozen, hashes = snapshot(source, [case], root, base)
+            (base.parent / "emulate.py").write_bytes(b"changed test model")
+            self.assertEqual((root / "models/emulate.py").read_bytes(), b"test model")
             (source / "cfcpp").write_bytes(b"second compiler")
             (headers / "string").write_bytes(b"second header")
             file.write_bytes(b"second case")
