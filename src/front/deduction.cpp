@@ -456,126 +456,137 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
     vector<Ty> parameters;
     const Template *pattern;
     int order;
-    bool list;
     bool explicit_guide;
   };
   vector<Candidate> viable;
-  for (auto &[guide, visible] : guides) {
-    Parser g(ctx, guide.body);
-    auto used = expand_members(guide.body, aliases, visible);
-    g.template_depth = template_depth + 1;
-    g.ns = guide.scope;
-    g.scopes = guide.environment;
-    g.push();
-    bool list_ctor = list_init && !args.empty() &&
-                     std::ranges::any_of(guide.body, [](auto &t) {
-                       return t.is("initializer_list");
-                     });
-    // The first phase of list-initialization supplies a single braced
-    // argument. Deduce against all its elements, leaving a trailing
-    // allocator parameter to its default.
-    string key;
-    bool variadic = false;
-    bool explicit_guide = false;
-    Vars params;
-    try {
-      key = list_ctor
-                ? g.bind(guide, {}, {ctx.make(N::Init, loc, nullptr, args)},
-                         loc, *this)
-                : g.bind(guide, {}, args, loc, *this);
-      if (key.empty())
+  auto consider = [&](vector<Guide> &set, const Args &supplied,
+                      bool list_ctor) {
+    for (auto &[guide, visible] : set) {
+      Parser g(ctx, guide.body);
+      auto used = expand_members(guide.body, aliases, visible);
+      g.template_depth = template_depth + 1;
+      g.ns = guide.scope;
+      g.scopes = guide.environment;
+      g.push();
+      if (list_ctor && std::ranges::none_of(guide.body, [](auto &t) {
+            return t.is("initializer_list");
+          }))
         continue;
-      for (auto i : used) {
-        auto &alias = aliases[i];
-        Parser p(ctx, alias.type);
-        p.ns = g.ns;
-        p.scopes = g.scopes;
-        p.template_depth = g.template_depth;
-        // The spelling of a member alias is stored independently of
-        // the guide signature, so expand its packs after deduction too.
-        p.expand_packs();
-        g.scopes.back().names[alias.name] = p.type_id();
-      }
-      g.specialization = key;
-      if (g.take("explicit")) {
-        explicit_guide = true;
-        if (g.take("(")) {
-          explicit_guide = constant(ctx, g.boolean(g.expression()));
-          g.need(")");
-        }
-        if (copy && !list_init && explicit_guide)
-          continue;
-      }
-      g.need(name);
-      g.need("(");
-      params = g.parameters(variadic);
-    } catch (const Error &e) {
-      if (!invalid_signature(e))
-        throw;
-      continue;
-    }
-    vector<int> ranks;
-    vector<Ty> types;
-    if (list_ctor && params.size() == 1)
-      complete_class(params[0]->type, loc);
-    if (list_ctor && params.size() == 1 && params[0]->type->object() &&
-        params[0]->type->record->name.starts_with("std::initializer_list<") &&
-        !params[0]->type->record->fields.empty() &&
-        params[0]->type->record->fields[0]->type->ptr()) {
-      Ty element = params[0]->type->record->fields[0]->type->elem;
-      for (auto arg : args) {
-        types.push_back(element);
-        ranks.push_back(standard_rank(rank(arg, element), arg, element));
-      }
-    } else {
-      list_ctor = false;
-      if (args.size() > params.size() && !variadic)
-        continue;
-      if (args.size() < params.size() &&
-          !params[args.size()]->has_initializer() && has_ctor)
-        continue;
-      for (size_t i = 0; i < args.size(); ++i) {
-        auto type = i < params.size() ? params[i]->type : nullptr;
-        types.push_back(type);
-        ranks.push_back(type ? standard_rank(rank(args[i], type), args[i], type)
-                             : 8);
-      }
-    }
-    if (std::ranges::any_of(ranks, [](int r) { return r >= 99; }))
-      continue;
-    for (auto i : used)
-      g.scopes.back().names.erase(aliases[i].name);
-    if (guide.guide || guide.constructor) {
-      // [temp.deduct] Defaults and the trailing return type belong to
-      // the immediate context of the fictional function. Substitute the
-      // class arguments now, but instantiate only the winning class body.
-      g.need("->");
-      g.need(name);
-      auto arguments = g.template_args();
-      g.need(";");
-      Parser target(ctx, {});
-      target.template_depth = g.template_depth;
-      target.scopes = g.scopes;
-      target.ns = def.scope;
-      target.push();
+      string key;
+      bool variadic = false;
+      bool explicit_guide = false;
+      Vars params;
       try {
-        key = target.bind(def, std::move(arguments), {}, loc, g);
+        key = g.bind(guide, {}, supplied, loc, *this);
+        if (key.empty())
+          continue;
+        for (auto i : used) {
+          auto &alias = aliases[i];
+          Parser p(ctx, alias.type);
+          p.ns = g.ns;
+          p.scopes = g.scopes;
+          p.template_depth = g.template_depth;
+          // The spelling of a member alias is stored independently of
+          // the guide signature, so expand its packs after deduction too.
+          p.expand_packs();
+          g.scopes.back().names[alias.name] = p.type_id();
+        }
+        g.specialization = key;
+        if (g.take("explicit")) {
+          explicit_guide = true;
+          if (g.take("(")) {
+            explicit_guide = constant(ctx, g.boolean(g.expression()));
+            g.need(")");
+          }
+          if (copy && !list_init && explicit_guide)
+            continue;
+        }
+        g.need(name);
+        g.need("(");
+        params = g.parameters(variadic);
       } catch (const Error &e) {
         if (!invalid_signature(e))
           throw;
         continue;
       }
-      if (key.empty())
+      vector<int> ranks;
+      vector<Ty> types;
+      if (list_ctor) {
+        if (params.empty() ||
+            (params.size() > 1 && !params[1]->has_initializer()))
+          continue;
+        auto first = params[0]->type;
+        auto list = first->ref() ? first->elem->plain : first->plain;
+        if (!list->object() ||
+            !list->name.starts_with("std::initializer_list<"))
+          continue;
+      }
+      if (supplied.size() > params.size() && !variadic)
         continue;
-      g.scopes.back() = std::move(target.scopes.back());
+      if (supplied.size() < params.size() &&
+          !params[supplied.size()]->has_initializer() &&
+          (has_ctor || guide.guide))
+        continue;
+      for (size_t i = 0; i < supplied.size(); ++i) {
+        auto type = i < params.size() ? params[i]->type : nullptr;
+        types.push_back(type);
+        ranks.push_back(
+            type ? standard_rank(rank(supplied[i], type), supplied[i], type)
+                 : 8);
+      }
+      if (std::ranges::any_of(ranks, [](int r) { return r >= 99; }))
+        continue;
+      for (auto i : used)
+        g.scopes.back().names.erase(aliases[i].name);
+      if (guide.guide || guide.constructor) {
+        // [temp.deduct] Defaults and the trailing return type belong to
+        // the immediate context of the fictional function. Substitute the
+        // class arguments now, but instantiate only the winning class body.
+        g.need("->");
+        g.need(name);
+        auto arguments = g.template_args();
+        g.need(";");
+        Parser target(ctx, {});
+        target.template_depth = g.template_depth;
+        target.scopes = g.scopes;
+        target.ns = def.scope;
+        target.push();
+        try {
+          key = target.bind(def, std::move(arguments), {}, loc, g);
+        } catch (const Error &e) {
+          if (!invalid_signature(e))
+            throw;
+          continue;
+        }
+        if (key.empty())
+          continue;
+        g.scopes.back() = std::move(target.scopes.back());
+      }
+      viable.push_back({key, std::move(g.scopes.back()), std::move(ranks),
+                        std::move(types), &guide, g.template_order,
+                        explicit_guide});
     }
-    viable.push_back({key, std::move(g.scopes.back()), std::move(ranks),
-                      std::move(types), &guide, g.template_order, list_ctor,
-                      explicit_guide});
+  };
+  // [over.match.list] The list itself is the single argument in phase
+  // one. The first parameter may be a reference and every additional
+  // parameter must have a default. Keep the original parameter spellings
+  // for phase two since expanding dependent member aliases mutates them.
+  vector<Guide> list_guides;
+  if (list_init) {
+    list_guides = guides;
+    // An empty list selects a viable default constructor first. If
+    // there is none, even {} can supply an initializer_list argument.
+    if (args.empty())
+      consider(guides, args, false);
+    if (viable.empty()) {
+      consider(list_guides, {init}, true);
+      if (!viable.empty())
+        args = {init};
+    }
   }
+  if (viable.empty() && (!list_init || !args.empty()))
+    consider(guides, args, false);
   auto better = [&](const Candidate &a, const Candidate &b) {
-    if (a.list != b.list)
-      return a.list;
     bool less = false;
     for (size_t i = 0; i < a.rank.size(); ++i) {
       if (a.rank[i] > b.rank[i])
@@ -606,8 +617,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
     if (x.params.empty() != y.params.empty())
       return x.params.empty();
     if (!x.params.empty()) {
-      if (auto order =
-              order_call_templates(*this, x, y, a.list ? 1 : args.size())) {
+      if (auto order = order_call_templates(*this, x, y, args.size())) {
         if (*order > 0 || *order < 0)
           return *order > 0;
         if (*order == 0) {

@@ -273,6 +273,14 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
         target->plain->name.starts_with("std::initializer_list<") &&
         !target->record->fields.empty() &&
         target->record->fields[0]->type->ptr()) {
+      // [over.ics.list] A temporary list cannot bind to a non-const
+      // lvalue reference. A braced list object may bind directly.
+      if (to->k == K::Ref && (!target->is_const || target->is_volatile)) {
+        if (e->children.size() != 1 || !e->arg()->type ||
+            e->arg()->type->plain != target->plain)
+          return 99;
+        return rank(e->arg(), to, user_conversion);
+      }
       auto elem = target->record->fields[0]->type->elem;
       int worst = 0;
       for (auto arg : e->children)
