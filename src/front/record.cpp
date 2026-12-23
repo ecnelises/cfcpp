@@ -19,8 +19,9 @@ Ty Parser::record(bool define) {
     need(")");
     attributes();
   }
-  string name = peek().id() ? qualified_id()
-                            : "__anonymous_record_" + to_string(ctx.unique++);
+  bool unnamed = !peek().id();
+  string name = !unnamed ? qualified_id()
+                         : "__anonymous_record_" + to_string(ctx.unique++);
   auto full = qualify(name);
   Ty t = lookup_type(name);
   if (exporting && !owner && define && t && t->name == full &&
@@ -56,6 +57,22 @@ Ty Parser::record(bool define) {
   if (take(":"))
     base_clause(t->record);
   if (is("{") && define) {
+    if (owner && owner->anonymous_union)
+      diagnostic(key.loc, "nested type in an anonymous union",
+                 "E.union.anonymous");
+    // [class.union.anon] An unnamed type followed by a declarator
+    // declares ordinary objects, not an anonymous union object.
+    if (unnamed && key.is("union")) {
+      size_t depth = 0;
+      for (size_t i = pos; i + 1 < tokens.size(); ++i) {
+        if (tokens[i].is("{"))
+          ++depth;
+        else if (tokens[i].is("}") && --depth == 0) {
+          t->record->anonymous_union = tokens[i + 1].is(";");
+          break;
+        }
+      }
+    }
     t->record->is_class = key.is("class");
     record_body(t->record);
     if (alignment && t->record->align > alignment)
@@ -180,6 +197,12 @@ void Parser::record_body(Record *r) {
       parse_static_assert();
       continue;
     }
+    if (r->anonymous_union && (is("friend") || is("using") || is("template") ||
+                               is("typedef") || is("operator") || is("static")))
+      diagnostic(
+          peek().loc,
+          "an anonymous union can only declare public non-static data members",
+          "E.union.anonymous");
     if (is("using")) {
       using_decl();
       continue;
@@ -311,6 +334,9 @@ Ty Parser::enumeration(bool define) {
   }
   bool fixed = scoped || explicit_base;
   bool body = define && is("{");
+  if (owner && owner->anonymous_union && define && (body || is(";")))
+    diagnostic(loc, "nested enum declaration in an anonymous union",
+               "E.union.anonymous");
   Ty t = lookup_type(id);
   if (body && t &&
       ((fn && !scopes.back().names.contains(id)) || (!fn && t->name != full)))

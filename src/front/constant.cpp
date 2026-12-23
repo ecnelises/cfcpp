@@ -73,7 +73,7 @@ Maybe quick(Expr e) {
   }
   case N::Binary: {
     if (e->text == "<=>" ||
-        (e->arg()->type->member() && e->arg()->type->record->is_union))
+        (e->arg()->type->member() && (e->text == "==" || e->text == "!=")))
       return {};
     auto a = quick(e->arg());
     if (!a)

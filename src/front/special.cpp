@@ -153,7 +153,10 @@ void Parser::complete_special_members(Record &r) {
   finish(ctor);
   if (ctor.method && !ctor.method->defaulted && !ctor.method->is_deleted)
     r.const_default = true;
-  if (relaxed_union && (ctor.deleted || !ctor.trivial))
+  // [class.default.ctor] Anonymous unions have no implicitly declared
+  // default constructor. Their enclosing class initializes the variant
+  // itself. Do not apply a named union's constructor test to that slot.
+  if (relaxed_union && !r.anonymous_union && (ctor.deleted || !ctor.trivial))
     dtor.deleted = true;
   finish(dtor);
   if (!dtor.no_throw && !dtor.deleted) {

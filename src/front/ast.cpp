@@ -117,8 +117,18 @@ Ty Function::type(TypeSystem &ts) const {
                       K::Void, no_throw);
 }
 Variable *Record::field(string_view s) const {
-  for (auto *v : fields)
+  for (auto *v : fields) {
     if (v->name == s)
+      return v;
+    if (v->anonymous_union)
+      if (auto injected = v->type->record->field(s))
+        return injected;
+  }
+  return nullptr;
+}
+Variable *Record::anonymous_holder(string_view s) const {
+  for (auto *v : fields)
+    if (v->anonymous_union && v->type->record->field(s))
       return v;
   return nullptr;
 }

@@ -457,7 +457,10 @@ bool Parser::type_start() const {
   return false;
 }
 bool Parser::decl_start() const {
-  if (is("static") || is("extern") || is("mutable") || is("constexpr") ||
+  // A class-key cannot start a functional conversion. The opening brace
+  // of a local unnamed union belongs to its class definition.
+  if (is("union") || is("struct") || is("class") || is("enum") ||
+      is("static") || is("extern") || is("mutable") || is("constexpr") ||
       is("constinit") || is("inline") || is("typedef") || is("alignas") ||
       is("thread_local"))
     return true;

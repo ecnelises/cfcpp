@@ -114,9 +114,13 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
           diagnostic(loc,
                      "members of a decomposition must belong to a single class",
                      "E.binding.base");
-        for (auto f : r->fields)
+        for (auto f : r->fields) {
+          if (f->anonymous_union)
+            diagnostic(loc, "cannot decompose a class with an anonymous union",
+                       "E.binding.anonymous");
           if (!f->is_base)
             fields.push_back(f);
+        }
       };
       collect(collect, t->record);
       count = fields.size();

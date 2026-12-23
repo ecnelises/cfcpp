@@ -59,6 +59,12 @@ Expr Parser::named(string name, Loc loc) {
       return member(ctx.use(self, loc), name, loc, true);
     }
     require_access(*v, loc);
+    if (v->binding && v->binding->kind == N::Field &&
+        v->binding->arg()->kind == N::Name &&
+        v->binding->arg()->var->anonymous_union) {
+      auto object = ctx.use(v->binding->arg()->var, loc);
+      return member(object, v->binding->var->name, loc, false);
+    }
     if (v->storage == Storage::Enumerator) {
       // Preserve the use site for narrowing and other conversion diagnostics.
       if (v->type->k == K::Enum && v->folded->kind == N::Literal)
@@ -240,6 +246,12 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     record = owner_type;
   }
   if (auto field = record->field(name)) {
+    if (field->owner != record)
+      if (auto holder = record->anonymous_holder(name)) {
+        require_access(holder->owner, holder->access, name, loc, through);
+        auto inner = member(object, holder->name, loc, false);
+        return member(inner, name, loc, false);
+      }
     require_access(*field, loc, through);
     auto type = field->type;
     if (type->ref())

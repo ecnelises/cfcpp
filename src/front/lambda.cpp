@@ -5,6 +5,9 @@ namespace cf::front {
 Expr Parser::lambda() {
   Depth depth_guard(*this);
   auto start = need("[");
+  if (owner && owner->anonymous_union)
+    diagnostic(start.loc, "closure type in an anonymous union",
+               "E.union.anonymous");
   // [expr.prim.lambda.closure] The closure type participates in the
   // linkage names of template specializations, e.g. an erased call thunk.
   // Two units must not merge the first closure from unrelated functions.

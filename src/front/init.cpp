@@ -140,6 +140,9 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         Expr init = nullptr;
         if (next < args.size() && args[next]->text == field->name)
           init = args[next++]->arg();
+        else if (next < args.size() && field->anonymous_union &&
+                 field->type->record->field(args[next]->text))
+          init = ctx.make(N::Init, loc, nullptr, {args[next++]}, "designated");
         if (r.is_union) {
           if (!init)
             continue;

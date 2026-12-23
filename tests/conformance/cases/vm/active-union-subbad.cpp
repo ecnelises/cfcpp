@@ -1,11 +1,10 @@
 /* cf-test
 purpose = "Implicit array member creation does not initialize untouched array elements"
-clauses = ["class.union","basic.life","basic.indet"]
+clauses = ["class.union","basic.life","basic.memobj","basic.indet"]
 mode = "vm-ub"
 code = "E.vm.ub.uninitialized"
 [cxx26]
-mode = "vm-erroneous"
-code = "E.vm.erroneous.uninitialized"
+code = "E.vm.ub.lifetime"
 */
 union X {
   int j;

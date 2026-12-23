@@ -1,5 +1,6 @@
 #include "front/layout.hpp"
 #include "front/parser.hpp"
+#include "front/union.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -65,7 +66,8 @@ Expr Parser::member_relationship(Loc loc, bool pair) {
     return no();
   auto word = ty[K::ULLong];
   auto encoded = [&](Expr p) {
-    return ctx.make(N::Cast, loc, word, {p}, "member-encoding");
+    auto value = ctx.make(N::Cast, loc, word, {p}, "member-encoding");
+    return binary("&", value, ctx.literal(loc, word, displacement_mask), loc);
   };
   auto number = [&](uint64_t n) { return ctx.literal(loc, word, n); };
   if (!pair) {
@@ -110,6 +112,10 @@ Expr Parser::parse_offsetof(Loc loc) {
     if (base < 0)
       diagnostic(id.loc, "ambiguous or inaccessible base member",
                  "E.class.conversion");
+    if (auto holder = parent->anonymous_holder(id.text)) {
+      require_access(*holder, id.loc, record);
+      offset += holder->offset;
+    }
     offset += base + field->offset;
     type = field->type;
     while (take("[")) {
@@ -158,11 +164,20 @@ Expr Parser::member_address(Loc loc) {
         e->var = field;
         // All union fields have offset zero. Preserve the ordinal so
         // applying a pointer to member can still check its lifetime.
+        auto holder = parent->anonymous_holder(id);
+        if (holder)
+          require_access(*holder, loc, type->record);
+        auto direct = holder ? holder : field;
         auto displacement = parent->is_union
-                                ? std::ranges::find(parent->fields, field) -
+                                ? std::ranges::find(parent->fields, direct) -
                                       parent->fields.begin()
-                                : field->offset;
+                                : direct->offset;
         e->bits = member_bias + displacement;
+        if (holder) {
+          auto &fields = holder->type->record->fields;
+          auto index = std::ranges::find(fields, field) - fields.begin();
+          e->bits |= uint64_t(index + 1) << anonymous_shift;
+        }
         return e;
       }
       auto set = candidates(key);

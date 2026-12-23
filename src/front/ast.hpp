@@ -235,6 +235,9 @@ struct Variable {
   std::optional<ir::Data> image;
   bool constant = false, is_static = false, external = false,
        mutable_field = false;
+  // A nameless union object has a single layout slot even though its
+  // members are found by name in the enclosing scope.
+  bool anonymous_union = false;
   bool block_static = false, inline_storage = false;
   bool object_parameter = false;
   bool imported = false;
@@ -334,6 +337,7 @@ struct Record {
   Ty type = nullptr;
   int size = 0, align = 1;
   bool complete = false, is_union = false, is_class = false;
+  bool anonymous_union = false;
   bool lambda = false, captureless = false;
   // The presence of a constructor template affects aggregate status even
   // before any specialization has entered the method table.
@@ -373,6 +377,7 @@ struct Record {
   int unit_bytes = 0, used_bits = 0;
   Overloads methods, comparisons;
   Variable *field(string_view name) const;
+  Variable *anonymous_holder(string_view name) const;
   Json json() const;
 };
 // [class.copy.ctor] and [class.copy.assign] share the selection of a

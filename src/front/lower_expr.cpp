@@ -1,4 +1,5 @@
 #include "front/lower.hpp"
+#include "front/union.hpp"
 #include <algorithm>
 #include <bit>
 #include <map>
@@ -430,6 +431,11 @@ int Lower::binary(Expr e) {
     // compare equal even if they designate different members.
     return b.emit(operation(op), ir::Bool,
                   {cast(lhs, ir::I64, ir::Bool), cast(rhs, ir::I64, ir::Bool)});
+  }
+  if (a->type->member() && (op == "==" || op == "!=")) {
+    auto mask = b.literal(displacement_mask, ir::I64);
+    lhs = b.emit(ir::BitAnd, ir::I64, {lhs, mask});
+    rhs = b.emit(ir::BitAnd, ir::I64, {rhs, mask});
   }
   if (op == "<=>") {
     // Materialize each operand once. The three comparisons are mutually

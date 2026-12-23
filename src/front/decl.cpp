@@ -383,7 +383,17 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                    spec.inline_decl || typedef_decl))
     diagnostic(loc, "invalid specifier on a condition variable",
                "E.condition.specifier");
-  if (take(";")) {
+  bool anonymous = is(";") && base->object() && base->record->anonymous_union;
+  if (anonymous &&
+      (typedef_decl || spec.external || spec.mutable_field ||
+       (field && spec.is_static) ||
+       (global && !field && !ns.contains("__anonymous") && !spec.is_static)))
+    diagnostic(loc, "invalid storage class for an anonymous union",
+               "E.union.storage");
+  if (!anonymous && take(";")) {
+    if (field && owner->anonymous_union)
+      diagnostic(loc, "an anonymous union declaration must define a member",
+                 "E.union.anonymous");
     if (!base->object() && base->k != K::Enum)
       diagnostic(loc, "declaration does not declare a name");
     return empty(loc);
@@ -413,8 +423,16 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
   }
   Args declarations;
   do {
-    auto d =
-        field && is(":") ? Declarator{base, {}, peek().loc} : declarator(base);
+    auto d = anonymous
+                 ? Declarator{base, ".union." + to_string(ctx.unique++), loc}
+             : field && is(":") ? Declarator{base, {}, peek().loc}
+                                : declarator(base);
+    if (field && owner->anonymous_union &&
+        (spec.is_static || d.function || member_access != Access::Public ||
+         typedef_decl))
+      diagnostic(d.loc,
+                 "an anonymous union requires public non-static data members",
+                 "E.union.anonymous");
     if (spec.mutable_field) {
       Ty t = d.type;
       while (t->array())
@@ -471,6 +489,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       v->access = previous->access;
     }
     v->constant = spec.constant;
+    v->anonymous_union = anonymous;
     v->block_static = spec.is_static && !global;
     v->mutable_field = spec.mutable_field;
     v->is_static = spec.is_static ||
@@ -551,7 +570,31 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       else
         declare(v);
     }
-    if (global && !field)
+    if (anonymous) {
+      for (auto part : d.type->record->fields) {
+        if (member) {
+          if (owner->field(part->name) ||
+              ctx.globals.contains(owner->name + "::" + part->name) ||
+              ctx.overloads.contains(owner->name + "::" + part->name))
+            diagnostic(part->loc,
+                       "conflicting anonymous union member '" + part->name +
+                           "'",
+                       "E.union.conflict");
+          continue;
+        }
+        // The binding is a projection of one object. It must not
+        // allocate another slot or generate its own global symbol.
+        auto alias =
+            ctx.variable(global ? qualify(part->name) : part->name, part->type,
+                         part->loc, global ? Storage::Global : Storage::Local);
+        alias->binding =
+            this->member(ctx.use(v, part->loc), part->name, part->loc, false);
+        declare(alias);
+        if (global)
+          publish(alias->name, nullptr, alias);
+      }
+    }
+    if (global && !field && !anonymous)
       publish(name, nullptr, v);
     Expr init = nullptr;
     Ty type = d.type;
@@ -621,7 +664,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     }
     if (member) {
       if (owner->field(name))
-        diagnostic(d.loc, "duplicate member '" + name + "'");
+        diagnostic(d.loc, "duplicate member '" + name + "'",
+                   owner->anonymous_holder(name) ? "E.union.conflict"
+                                                 : "E.sema");
       if (owner->is_union && type->ref())
         diagnostic(d.loc, "union member cannot have reference type",
                    "E.union.reference");
@@ -1309,7 +1354,17 @@ void Parser::function_body(Function *f) {
         auto saved_base = initializing_base;
         if (field->is_base)
           initializing_base = field->type->record;
-        init[field->name] = initializer(field->type, true);
+        auto value = initializer(field->type, true);
+        if (auto holder = f->owner->anonymous_holder(field->name)) {
+          if (init.contains(holder->name))
+            diagnostic(id.loc,
+                       "only one anonymous union member can be initialized",
+                       "E.union.initializer");
+          auto inner = ctx.make(N::Init, id.loc, holder->type, {value});
+          inner->var = field;
+          init[holder->name] = inner;
+        } else
+          init[field->name] = value;
         initializing_base = saved_base;
       } while (take(","));
     }

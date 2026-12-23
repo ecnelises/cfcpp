@@ -76,17 +76,60 @@ int Lower::member_place(Expr e) {
   b.loc = e->loc;
   if (checked)
     b.emit(ir::Guard, ir::Void, {cast(encoded, ir::I64, ir::Bool)}, 6);
-  auto delta =
-      b.emit(ir::Sub, ir::I64, {encoded, b.literal(member_bias, ir::I64)});
+  int word = b.emit(ir::BitAnd, ir::I64,
+                    {encoded, b.literal(displacement_mask, ir::I64)});
+  int delta = b.emit(ir::Sub, ir::I64, {word, b.literal(member_bias, ir::I64)});
   auto record = e->arg(1)->type->record;
+  int raw = base;
   if (record->is_union) {
     if (!checked)
       return base;
     describe_union(module, *record);
-    return b.emit(ir::UnionField, ir::Ptr, {base, delta}, 0, 0, record->name);
-  }
-  auto address = b.emit(ir::Add, ir::Ptr, {base, delta});
-  if (checked && e->type->size() > 0)
+    raw = b.emit(ir::UnionField, ir::Ptr, {base, delta}, 0, 0, record->name);
+  } else
+    raw = b.emit(ir::Add, ir::Ptr, {base, delta});
+  if (!checked)
+    return raw;
+
+  // A dynamically loaded member pointer can denote either an ordinary
+  // field or any member of an anonymous union (including in a base).
+  int address = raw, slot = 0, selector = 0;
+  auto projections = [&](auto &&visit, Record *owner, int base_delta) -> void {
+    int index = 0;
+    for (auto field : owner->fields) {
+      auto at = base_delta + field->offset;
+      auto offset = owner->is_union ? index : at;
+      ++index;
+      if (field->is_base && !field->is_virtual_base)
+        visit(visit, field->type->record, at);
+      if (!field->anonymous_union)
+        continue;
+      if (!slot) {
+        slot = b.alloc(8, 8);
+        b.emit(ir::Store, ir::Void, {slot, raw});
+        selector = b.emit(ir::Shr, ir::I64,
+                          {encoded, b.literal(anonymous_shift, ir::I64)});
+      }
+      int match = b.emit(ir::Eq, ir::Bool, {delta, b.literal(offset, ir::I64)});
+      int tagged = cast(selector, ir::I64, ir::Bool);
+      auto selected = b.label(), next = b.label();
+      b.branch(b.emit(ir::BitAnd, ir::Bool, {match, tagged}), selected, next);
+      b.mark(selected);
+      auto inner = field->type->record;
+      describe_union(module, *inner);
+      auto ordinal =
+          b.emit(ir::Sub, ir::I64, {selector, b.literal(1, ir::I64)});
+      auto part =
+          b.emit(ir::UnionField, ir::Ptr, {raw, ordinal}, 0, 0, inner->name);
+      b.emit(ir::Store, ir::Void, {slot, part});
+      b.jump(next);
+      b.mark(next);
+    }
+  };
+  projections(projections, record, 0);
+  if (slot)
+    address = b.emit(ir::Load, ir::Ptr, {slot});
+  if (!record->is_union && e->type->size() > 0)
     address = b.emit(ir::Bounds, ir::Ptr, {address}, e->type->size());
   return address;
 }

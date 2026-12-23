@@ -149,3 +149,20 @@ On Linux x86-64, compile the variants in the table below item by item using C++2
 | `constexpr W w{};` | `w.a[1].n` | Accept | Accept | Accept | Accept |
 
 Run the same-group clause tests using `--filter '/const-object-'`. In EDG strict mode, three discrepancies were observed out of 123 observations across 41 source files, all originating from the third row of the table above and corresponding to C++20, 23, and 26 respectively. Additionally, six out-of-bounds write test cases are executed only in the check VM.
+
+## Anonymous union
+
+Re-verify in strict mode using `eccp` on the fixed EDG 7.0 commit, comparing only the translated diagnostic test cases and the execution of defined programs, while excluding the seven VM trap test cases from being run on external compilers.
+
+```sh
+python3 tests/conformance/run.py --reference /path/to/edg-build/bin/eccp \
+  --reference-only --filter anonymous-union- --json build/edg-union.json
+```
+
+Across 61 source files on applicable versions, there are 179 items in total, of which 163 meet expectations, 4 are skipped due to missing standard headers or feature macros, and 12 require explanation.
+
+* [Non-public members](../tests/conformance/cases/diagnostics/anonymous-union-private.cpp) and [member functions](../tests/conformance/cases/diagnostics/anonymous-union-method.cpp) are both rejected by EDG. EDG locates the primary error at the union declaration, whereas the test requires it to be located at the member declaration, involving 6 items.
+* EDG still requires `static` inside a [namespace with internal linkage](../tests/conformance/cases/language/anonymous-union-internal.cpp) in three cases. See the external linkage requirement in [class.union.anon](https://timsong-cpp.github.io/cppwp/n5050/class.union.anon#2).
+* EDG accepts [closure types](../tests/conformance/cases/diagnostics/anonymous-union-closure.cpp) in default member initializers in all three editions. N4861 and N4950 prohibit nested types. N5050 [class.union.anon](https://timsong-cpp.github.io/cppwp/n5050/class.union.anon#1) explicitly lists closure types.
+
+EDG accepts the [assertion that two member pointers to different variants are equal](../tests/conformance/cases/language/anonymous-union-member-equality.cpp). In C++23 mode GCC 14 accepts it and Clang 19 rejects it. The assertion follows [expr.eq](https://timsong-cpp.github.io/cppwp/n5050/expr.eq#4.5).

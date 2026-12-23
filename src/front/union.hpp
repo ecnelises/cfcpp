@@ -2,6 +2,13 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+// The biased 32-bit member displacement occupies 33 bits including
+// its carry. Preserve a one-based anonymous union selector above it.
+// Neither member pointer equality nor base adjustment observes that tag.
+inline constexpr int anonymous_shift = 33;
+inline constexpr int64_t displacement_mask =
+    (int64_t{1} << anonymous_shift) - 1;
+
 // Record the layout once for both fixed member accesses and dynamically
 // selected data members denoted by a pointer to member.
 void describe_union(ir::Module &module, Record &record);
