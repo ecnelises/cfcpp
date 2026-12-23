@@ -48,3 +48,52 @@ operator declares an inclusive nonnegative constant limit. The
 selected overload and reports `E.literal.range` at the token. An explicit
 call of the function can still take a runtime argument. A conflicting
 declaration or invalid limit reports `E.literal.limit`.
+
+## Clocks
+
+[`system_clock`](../lib/c++/include/__cf/chrono_clocks) uses signed
+nanoseconds since 1970-01-01 00:00:00 UTC, excluding leap seconds.
+`time_t` uses signed seconds. Conversion to seconds truncates toward the
+epoch, including for negative counts. A timestamp must fit the destination
+representation. In particular the range of a nanosecond time point is
+smaller than that of a calendar date. The distinct `file_clock` uses the
+same epoch and converts through `to_sys` and `from_sys` without changing
+the duration. `high_resolution_clock` names `steady_clock`.
+
+| Target | Wall clock | Steady clock |
+|---|---|---|
+| Linux and VM | [`CLOCK_REALTIME`](https://man7.org/linux/man-pages/man3/clock_gettime.3.html) | `CLOCK_MONOTONIC` |
+| Darwin | [`clock_gettime`](https://github.com/apple-oss-distributions/Libc/blob/main/include/_time.h) with ID 0 | `clock_gettime` with ID 6 |
+| Windows | [`GetSystemTimePreciseAsFileTime`](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimepreciseasfiletime) | [`QueryPerformanceCounter`](https://learn.microsoft.com/en-us/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter) |
+
+The [clock adapter](../lib/c++/include/__cf/clock) translates FILETIME
+ticks from the 1601 epoch and scales the fractional part of the performance
+counter with a two-word product. The linker builds import archives from the
+UCRT and [Kernel32](../lib/runtime/windows/kernel32.def) definitions when
+linking a hosted Windows executable without an external sysroot.
+The [test model](../tests/runtime_model.py) provides the selected imports
+for PE and Mach-O execution under Unicorn. Testing against those models
+does not establish behavior on a live Windows or macOS system.
+
+## C time functions
+
+[`<ctime>`](../lib/c++/include/ctime) and
+[`<time.h>`](../lib/runtime/include/time.h) share their types and
+functions. [C++26](https://timsong-cpp.github.io/cppwp/n5050/ctime.syn)
+adds `gmtime_r`, `localtime_r`, `timegm`, `timespec_getres` and the
+time header version macro. This implementation also supplies the
+optional `TIME_MONOTONIC` base. The older [deprecated formatting
+functions](https://timsong-cpp.github.io/cppwp/n5050/depr.ctime) continue
+to share a static character buffer.
+
+[UTC conversion](../lib/c++/include/__cf/time_conversion) uses the
+proleptic Gregorian calendar. Local conversions and `clock()` use the
+target C runtime, with its platform-specific date range, time zone
+configuration and clock semantics. The VM copies individual fields
+and time zone abbreviations into checked guest storage. The
+[transition test](../tests/programs/local_time.cpp) checks both sides of
+a spring gap and autumn overlap with explicit time zone rules. The
+[formatter](../lib/c++/include/__cf/time_format) handles the C locale
+including ISO week years, alternate modifiers and complete-field widths.
+Other locale data and platform-specific formatting extensions remain
+outside this implementation.

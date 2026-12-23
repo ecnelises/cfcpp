@@ -1,0 +1,73 @@
+#pragma once
+#include <cstddef>
+#if defined(_WIN32)
+#include <__cf/ratio_arithmetic>
+#endif
+
+namespace std {
+#if defined(_WIN32)
+using time_t = long long;
+using clock_t = long;
+#elif defined(__APPLE__)
+using time_t = long;
+using clock_t = unsigned long;
+#else
+using time_t = long;
+using clock_t = long;
+#endif
+struct timespec {
+  time_t tv_sec;
+  long tv_nsec;
+};
+
+namespace __cf {
+#if defined(_WIN32)
+extern "C" void GetSystemTimePreciseAsFileTime(unsigned long long *);
+extern "C" int QueryPerformanceFrequency(long long *);
+extern "C" int QueryPerformanceCounter(long long *);
+inline bool read_clock(timespec *out, bool steady, bool resolution) noexcept {
+  if (steady) {
+    long long frequency;
+    if (!QueryPerformanceFrequency(&frequency) || frequency <= 0)
+      return false;
+    long long ticks = 1;
+    if (!resolution && !QueryPerformanceCounter(&ticks))
+      return false;
+    out->tv_sec = ticks / frequency;
+    auto scaled = ratio_product(ticks % frequency, 1000000000);
+    auto parts = ratio_divmod(scaled, frequency);
+    out->tv_nsec =
+        static_cast<long>(parts.quotient + (resolution && parts.remainder));
+  } else {
+    // FILETIME counts 100 ns intervals since 1601-01-01.
+    unsigned long long ticks;
+    GetSystemTimePreciseAsFileTime(&ticks);
+    out->tv_sec =
+        resolution ? 0 : static_cast<time_t>(ticks / 10000000) - 11644473600LL;
+    out->tv_nsec = resolution ? 100 : static_cast<long>(ticks % 10000000) * 100;
+  }
+  return true;
+}
+#else
+extern "C" int clock_gettime(int, timespec *);
+extern "C" int clock_getres(int, timespec *);
+inline bool read_clock(timespec *out, bool steady, bool resolution) noexcept {
+#if defined(__APPLE__)
+  constexpr int monotonic = 6;
+#else
+  constexpr int monotonic = 1;
+#endif
+  int clock = steady ? monotonic : 0;
+  return (resolution ? clock_getres(clock, out) : clock_gettime(clock, out)) ==
+         0;
+}
+#endif
+
+inline long long clock_nanos(bool steady) noexcept {
+  timespec t;
+  if (!read_clock(&t, steady, false))
+    __builtin_cfcpp_precondition(false);
+  return t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+} // namespace __cf
+} // namespace std

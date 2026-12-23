@@ -1,0 +1,236 @@
+#pragma once
+#include <__cf/time_conversion>
+namespace std::__cf {
+inline constexpr const char *weekday_names[] = {
+    "Sunday",   "Monday", "Tuesday", "Wednesday",
+    "Thursday", "Friday", "Saturday"};
+inline constexpr const char *month_names[] = {
+    "January", "February", "March",     "April",   "May",      "June",
+    "July",    "August",   "September", "October", "November", "December"};
+
+struct IsoWeek {
+  long long year;
+  unsigned week;
+};
+constexpr IsoWeek iso_week(long long year, int yday, int wday) noexcept {
+  // A week belongs to the year containing its Thursday.
+  int thursday = yday + 3 - (wday + 6) % 7;
+  int count = 365 + leap_year(year);
+  if (thursday < 0) {
+    --year;
+    thursday += 365 + leap_year(year);
+  } else if (thursday >= count) {
+    thursday -= count;
+    ++year;
+  }
+  return {year, unsigned(thursday / 7 + 1)};
+}
+
+#if defined(_WIN32)
+extern "C" int _get_dstbias(long *);
+extern "C" int _get_timezone(long *);
+extern "C" int _get_tzname(size_t *, char *, size_t, int);
+#endif
+
+struct TimeWriter {
+  char *out;
+  size_t size;
+  size_t used;
+  void put(char c) {
+    if (used < size)
+      out[used++] = c;
+  }
+  void write(const char *s, size_t n = size_t(-1)) {
+    while (n && *s && used < size) {
+      put(*s++);
+      --n;
+    }
+  }
+  void number(long long x, int width = 2, char fill = '0') {
+    if (x < 0) {
+      put('-');
+      x = -x;
+    }
+    char digits[20];
+    int i = 0;
+    do {
+      digits[i++] = char('0' + x % 10);
+      x /= 10;
+    } while (x);
+    while (width-- > i)
+      put(fill);
+    while (i)
+      put(digits[--i]);
+  }
+  void zone(const tm &t, bool name) {
+    if (t.tm_isdst < 0)
+      return;
+#if defined(_WIN32)
+    if (name) {
+      char s[128];
+      size_t n;
+      if (!_get_tzname(&n, s, sizeof(s), t.tm_isdst > 0))
+        write(s);
+      return;
+    }
+    long seconds, bias = 0;
+    if (_get_timezone(&seconds) || (t.tm_isdst && _get_dstbias(&bias)))
+      return;
+    long long offset = -(static_cast<long long>(seconds) + bias);
+#else
+    if (name) {
+      if (t.tm_zone)
+        write(t.tm_zone);
+      return;
+    }
+    long long offset = t.tm_gmtoff;
+#endif
+    put(offset < 0 ? '-' : '+');
+    if (offset < 0)
+      offset = -offset;
+    number(offset / 3600);
+    number(offset / 60 % 60);
+  }
+  void format(const char *s, const tm &t) {
+    while (*s && used < size) {
+      if (*s != '%') {
+        put(*s++);
+        continue;
+      }
+      ++s;
+      // The C locale uses the same representations with E and O.
+      if (*s == 'E' || *s == 'O')
+        ++s;
+      if (!*s)
+        return;
+      char spec = *s++;
+      switch (spec) {
+      case '%':
+        put('%');
+        break;
+      case 'a':
+      case 'A':
+        if (unsigned(t.tm_wday) < 7)
+          write(weekday_names[t.tm_wday], spec == 'A' ? size_t(-1) : 3);
+        break;
+      case 'b':
+      case 'h':
+      case 'B':
+        if (unsigned(t.tm_mon) < 12)
+          write(month_names[t.tm_mon], spec == 'B' ? size_t(-1) : 3);
+        break;
+      case 'c':
+        format("%a %b %e %T %Y", t);
+        break;
+      case 'C':
+        number(floor_div(1900LL + t.tm_year, 100));
+        break;
+      case 'd':
+        number(t.tm_mday);
+        break;
+      case 'D':
+      case 'x':
+        format("%m/%d/%y", t);
+        break;
+      case 'e':
+        number(t.tm_mday, 2, ' ');
+        break;
+      case 'F':
+        format("%Y-%m-%d", t);
+        break;
+      case 'G':
+      case 'g':
+      case 'V': {
+        auto iso = iso_week(1900LL + t.tm_year, t.tm_yday, t.tm_wday);
+        if (spec == 'V')
+          number(iso.week);
+        else if (spec == 'g')
+          number(positive_mod(iso.year, 100));
+        else
+          number(iso.year, 4);
+        break;
+      }
+      case 'H':
+        number(t.tm_hour);
+        break;
+      case 'I':
+        number((t.tm_hour + 11) % 12 + 1);
+        break;
+      case 'j':
+        number(t.tm_yday + 1, 3);
+        break;
+      case 'm':
+        number(t.tm_mon + 1);
+        break;
+      case 'M':
+        number(t.tm_min);
+        break;
+      case 'n':
+        put('\n');
+        break;
+      case 'p':
+        write(t.tm_hour < 12 ? "AM" : "PM");
+        break;
+      case 'r':
+        format("%I:%M:%S %p", t);
+        break;
+      case 'R':
+        format("%H:%M", t);
+        break;
+      case 'S':
+        number(t.tm_sec);
+        break;
+      case 't':
+        put('\t');
+        break;
+      case 'T':
+      case 'X':
+        format("%H:%M:%S", t);
+        break;
+      case 'u':
+        number((t.tm_wday + 6) % 7 + 1, 1);
+        break;
+      case 'U':
+        number((t.tm_yday + 7 - t.tm_wday) / 7);
+        break;
+      case 'w':
+        number(t.tm_wday, 1);
+        break;
+      case 'W':
+        number((t.tm_yday + 7 - (t.tm_wday + 6) % 7) / 7);
+        break;
+      case 'y':
+        number(positive_mod(t.tm_year, 100));
+        break;
+      case 'Y':
+        number(1900LL + t.tm_year, 4);
+        break;
+      case 'z':
+      case 'Z':
+        zone(t, spec == 'Z');
+        break;
+      }
+    }
+  }
+};
+} // namespace std::__cf
+
+namespace std {
+inline size_t strftime(char *s, size_t size, const char *format, const tm *t) {
+  __cf::TimeWriter writer{s, size, 0};
+  writer.format(format, *t);
+  if (writer.used == size)
+    return 0;
+  s[writer.used] = '\0';
+  return writer.used;
+}
+inline char *asctime(const tm *t) {
+  static char buffer[26];
+  return strftime(buffer, sizeof(buffer), "%a %b %e %T %Y\n", t) ? buffer
+                                                                 : nullptr;
+}
+inline char *ctime(const time_t *seconds) {
+  auto t = localtime(seconds);
+  return t ? asctime(t) : nullptr;
+}
+} // namespace std

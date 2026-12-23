@@ -5,6 +5,7 @@ SDK. Only calls through import tables parsed from the executable get here.
 """
 import os
 import struct
+import time
 from stdio_model import Stdio
 from unicorn import UC_HOOK_CODE
 from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_SP
@@ -36,6 +37,7 @@ class Runtime:
         self.x64 = x64
         self.windows = windows
         self.rand_state = 1
+        self.zone_names = {}
         self.functions = {}
         self.data_imports = set()
         self.stdout = bytearray()
@@ -98,6 +100,19 @@ class Runtime:
         self.allocations[start] = n
         return start
 
+    def store_time(self, address, seconds):
+        t = time.localtime(seconds)
+        data = struct.pack("<9i", t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday,
+                           t.tm_mon - 1, t.tm_year - 1900, (t.tm_wday + 1) % 7,
+                           t.tm_yday - 1, t.tm_isdst)
+        if not self.windows:
+            zone = t.tm_zone.encode() + b"\0"
+            if zone not in self.zone_names:
+                self.zone_names[zone] = self.allocate(len(zone))
+                self.machine.mem_write(self.zone_names[zone], zone)
+            data += struct.pack("<4xqQ", t.tm_gmtoff, self.zone_names[zone])
+        self.machine.mem_write(address, data)
+
     def call(self, name, a, b, c, d):
         m = self.machine
         if name in ("exit", "_Exit", "quick_exit"):
@@ -111,6 +126,60 @@ class Runtime:
         if name == "__p___argv":
             return GLOBALS + 16
         if name in ("_configure_narrow_argv", "_initialize_narrow_environment"):
+            return 0
+        if name == "clock":
+            return time.process_time_ns() // (1000000 if self.windows else 1000)
+        if self.windows:
+            if name == "GetSystemTimePreciseAsFileTime":
+                m.mem_write(a, struct.pack("<Q", time.time_ns() // 100 + 116444736000000000))
+                return 0
+            if name == "QueryPerformanceCounter":
+                m.mem_write(a, struct.pack("<q", time.monotonic_ns() // 100))
+                return 1
+            if name == "QueryPerformanceFrequency":
+                m.mem_write(a, struct.pack("<q", 10000000))
+                return 1
+        elif name in ("clock_gettime", "clock_getres"):
+            if a not in (0, 6):
+                return -1
+            n = time.monotonic_ns() if a else time.time_ns()
+            if name == "clock_getres":
+                n = 1
+            if b or name == "clock_gettime":
+                m.mem_write(b, struct.pack("<qq", *divmod(n, 1000000000)))
+            return 0
+        if name == ("_localtime64_s" if self.windows else "localtime_r"):
+            src, dst = (b, a) if self.windows else (a, b)
+            seconds, = struct.unpack("<q", m.mem_read(src, 8))
+            if self.windows and seconds < 0:
+                return 22
+            try:
+                self.store_time(dst, seconds)
+            except (OverflowError, OSError, ValueError):
+                return 22 if self.windows else 0
+            return 0 if self.windows else dst
+        if name == ("_mktime64" if self.windows else "mktime"):
+            sec, minute, hour, day, month, year, _, _, dst = struct.unpack(
+                "<9i", m.mem_read(a, 36))
+            try:
+                seconds = int(time.mktime((year + 1900, month + 1, day,
+                                           hour, minute, sec, 0, 0, dst)))
+                if self.windows and seconds < 0:
+                    return -1
+                self.store_time(a, seconds)
+                return seconds
+            except (OverflowError, OSError, ValueError):
+                return -1
+        if self.windows and name in ("_get_timezone", "_get_dstbias"):
+            value = time.timezone if name == "_get_timezone" else time.altzone - time.timezone
+            m.mem_write(a, struct.pack("<i", value))
+            return 0
+        if self.windows and name == "_get_tzname":
+            zone = time.tzname[d & 1].encode() + b"\0"
+            m.mem_write(a, struct.pack("<Q", len(zone)))
+            if len(zone) > c:
+                return 34
+            m.mem_write(b, zone)
             return 0
         if name == "rand_s" and self.windows:
             m.mem_write(a, os.urandom(4))

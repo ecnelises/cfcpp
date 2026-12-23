@@ -1,0 +1,68 @@
+#pragma once
+namespace std::__cf {
+// A proleptic Gregorian year includes a year zero. Use Euclidean divisions
+// so that the cycle containing a date before the epoch starts on January 1.
+constexpr long long floor_div(long long n, long long d) noexcept {
+  return n / d - (n % d < 0);
+}
+constexpr int positive_mod(long long n, int d) noexcept {
+  int r = int(n % d);
+  return r < 0 ? r + d : r;
+}
+constexpr bool leap_year(long long y) noexcept {
+  return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+}
+constexpr unsigned last_day(long long y, unsigned m) noexcept {
+  if (m == 2)
+    return leap_year(y) ? 29 : 28;
+  return 30 + ((m + (m > 7)) & 1);
+}
+constexpr unsigned month_start(long long year, unsigned month) noexcept {
+  if (month <= 2)
+    return (month - 1) * 31;
+  // Starting in March, each five-month group contains 153 days.
+  return 59 + leap_year(year) + (153 * (month - 3) + 2) / 5;
+}
+constexpr long long civil_days(long long year, unsigned month,
+                               long long day) noexcept {
+  auto prior = year - 1;
+  auto completed = 365 * prior + floor_div(prior, 4) - floor_div(prior, 100) +
+                   floor_div(prior, 400);
+  return completed - 719162 + month_start(year, month) + day - 1;
+}
+
+struct CivilDate {
+  long long year;
+  unsigned month;
+  unsigned day;
+  unsigned yday;
+};
+constexpr CivilDate civil_date(long long days) noexcept {
+  // 1970-01-01 is 719162 days after 0001-01-01. Split before adding
+  // that offset so a full-width day count cannot overflow.
+  auto cycles = days / 146097;
+  unsigned left = unsigned(days % 146097 + 719162);
+  cycles += left / 146097;
+  left %= 146097;
+  // The last century and the last year of each leap cycle have one
+  // extra day. Keep that day with the preceding period.
+  unsigned centuries = left / 36524;
+  if (centuries == 4)
+    --centuries;
+  left -= centuries * 36524;
+  unsigned groups = left / 1461;
+  left %= 1461;
+  unsigned singles = left / 365;
+  if (singles == 4)
+    --singles;
+  left -= singles * 365;
+  auto year = cycles * 400 + centuries * 100 + groups * 4 + singles + 1;
+  unsigned march = 59 + leap_year(year);
+  unsigned month =
+      left < march ? (left < 31 ? 1 : 2) : 3 + (5 * (left - march) + 2) / 153;
+  return {year, month, left - month_start(year, month) + 1, left};
+}
+constexpr unsigned civil_weekday(long long days) noexcept {
+  return unsigned(positive_mod(days % 7 + 4, 7));
+}
+} // namespace std::__cf

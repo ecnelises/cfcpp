@@ -76,6 +76,16 @@ Allocations from a [polymorphic memory resource](memory-resources.md) establish 
 
 Consecutive non-zero-width bit-fields share a single memory location under [intro.memory](https://timsong-cpp.github.io/cppwp/n5050/intro.memory) even if they occupy different allocation units. The frontend can identify a subset of direct access paths that are free of ordering conflicts, distinguishing between zero-width bit-fields, ordinary members, and distinct outer objects. Dynamic aliasing, equivalence relations between different pointers, conditional execution, and multi-threaded races are not yet fully checked.
 
+## Time queries
+
+The [time adapter](../src/ir/vm_time.cpp) reads the host wall and
+monotonic clocks during runtime execution. Local time uses the host time
+zone. Raw clock queries accept only the two modeled guest clock IDs.
+The adapter converts between individual `tm` fields, skips input fields
+ignored by `mktime`, and copies each zone abbreviation to read-only
+storage with guest pointer provenance. The [time header](chrono.md)
+implements UTC conversion, normalization and formatting in target code.
+
 ## Lifetime of union members
 
 The VM records the currently active member within each storage block by offset and union type. Even when multiple members share the same address, pointers still carry the member path from the outermost to the innermost level. Taking the address of a member does not read the member. When accessing an object through a pointer, reference, or member pointer, the VM verifies this path level by level and reports `E.vm.ub.union` if an inactive member is accessed.

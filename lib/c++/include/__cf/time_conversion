@@ -1,0 +1,142 @@
+#pragma once
+#include <__cf/civil>
+#include <__cf/clock>
+#include <cerrno>
+#include <climits>
+
+#if defined(_WIN32)
+#define CLOCKS_PER_SEC 1000L
+#elif defined(__APPLE__)
+#define CLOCKS_PER_SEC 1000000UL
+#else
+#define CLOCKS_PER_SEC 1000000L
+#endif
+#define TIME_UTC 1
+#if __cplusplus >= 202603L
+#define __STDC_VERSION_TIME_H__ 202311L
+#define TIME_MONOTONIC 2
+#endif
+
+namespace std {
+struct tm {
+  int tm_sec;
+  int tm_min;
+  int tm_hour;
+  int tm_mday;
+  int tm_mon;
+  int tm_year;
+  int tm_wday;
+  int tm_yday;
+  int tm_isdst;
+#if !defined(_WIN32)
+  long tm_gmtoff;
+  const char *tm_zone;
+#endif
+};
+
+extern "C" clock_t clock();
+namespace __cf {
+inline bool write_utc(time_t seconds, tm *out) {
+  auto days = floor_div(seconds, 86400);
+  auto date = civil_date(days);
+  auto year = date.year - 1900;
+  if (year < INT_MIN || year > INT_MAX) {
+    errno = EOVERFLOW;
+    return false;
+  }
+  int rest = positive_mod(seconds, 86400);
+  out->tm_sec = rest % 60;
+  out->tm_min = rest / 60 % 60;
+  out->tm_hour = rest / 3600;
+  out->tm_mday = int(date.day);
+  out->tm_mon = int(date.month) - 1;
+  out->tm_year = int(year);
+  out->tm_wday = int(civil_weekday(days));
+  out->tm_yday = int(date.yday);
+  out->tm_isdst = 0;
+#if !defined(_WIN32)
+  out->tm_gmtoff = 0;
+  out->tm_zone = "UTC";
+#endif
+  return true;
+}
+inline time_t utc_seconds(tm *t) {
+  auto year = 1900LL + t->tm_year + floor_div(t->tm_mon, 12);
+  auto month = unsigned(positive_mod(t->tm_mon, 12) + 1);
+  auto days = civil_days(year, month, t->tm_mday);
+  auto result =
+      days * 86400 + t->tm_hour * 3600LL + t->tm_min * 60LL + t->tm_sec;
+  return write_utc(result, t) ? result : time_t(-1);
+}
+#if defined(_WIN32)
+extern "C" int _localtime64_s(tm *, const time_t *);
+extern "C" time_t _mktime64(tm *);
+inline tm *read_local(const time_t *t, tm *out) {
+  return _localtime64_s(out, t) ? nullptr : out;
+}
+#else
+extern "C" tm *localtime_r(const time_t *, tm *);
+inline tm *read_local(const time_t *t, tm *out) {
+  return __cf::localtime_r(t, out);
+}
+#endif
+inline tm *time_buffer() {
+  static tm value;
+  return &value;
+}
+inline int get_time_base(timespec *out, int base, bool resolution) {
+  bool steady = false;
+#if __cplusplus >= 202603L
+  steady = base == TIME_MONOTONIC;
+#endif
+  if (base != TIME_UTC && !steady)
+    return 0;
+  timespec temp;
+  if (!read_clock(&temp, steady, resolution))
+    return 0;
+  if (out)
+    *out = temp;
+  return base;
+}
+} // namespace __cf
+
+#if defined(_WIN32)
+inline time_t mktime(tm *t) { return __cf::_mktime64(t); }
+#else
+extern "C" time_t mktime(tm *);
+#endif
+inline time_t time(time_t *out) {
+  timespec t;
+  auto now = __cf::read_clock(&t, false, false) ? t.tv_sec : time_t(-1);
+  if (out)
+    *out = now;
+  return now;
+}
+inline double difftime(time_t end, time_t start) {
+  auto a = static_cast<unsigned long long>(end);
+  auto b = static_cast<unsigned long long>(start);
+  return end < start ? -double(b - a) : double(a - b);
+}
+inline int timespec_get(timespec *out, int base) {
+  return __cf::get_time_base(out, base, false);
+}
+inline tm *gmtime(const time_t *t) {
+  auto out = __cf::time_buffer();
+  return __cf::write_utc(*t, out) ? out : nullptr;
+}
+inline tm *localtime(const time_t *t) {
+  return __cf::read_local(t, __cf::time_buffer());
+}
+#if __cplusplus >= 202603L
+inline int timespec_getres(timespec *out, int base) {
+  return __cf::get_time_base(out, base, true);
+}
+inline tm *gmtime_r(const time_t *t, tm *out) {
+  return __cf::write_utc(*t, out) ? out : nullptr;
+}
+inline tm *localtime_r(const time_t *t, tm *out) {
+  return __cf::read_local(t, out);
+}
+inline time_t timegm(tm *t) { return __cf::utc_seconds(t); }
+#endif
+} // namespace std

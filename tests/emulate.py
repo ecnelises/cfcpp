@@ -31,7 +31,7 @@ def load_pe(data, runtime):
         if not library:
             break
         name = read_string(u, base + library)
-        if name.lower() != b"ucrtbase.dll":
+        if name.lower() not in (b"ucrtbase.dll", b"kernel32.dll"):
             raise ValueError(f"unexpected DLL {name!r}")
         lookup = lookup or iat
         while True:

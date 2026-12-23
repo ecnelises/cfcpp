@@ -1,9 +1,11 @@
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from backend import TARGETS
 
@@ -106,6 +108,23 @@ int main() { example::Site::record(); }
 
         def test_chrono_durations(self):
             self.check_native_model("chrono_durations", 20, "65536 tick conversions\n")
+
+        def test_local_time(self):
+            expected = ("2024-03-10 01:59:59 PST -0800\n"
+                        "2024-03-10 03:00:00 PDT -0700\n"
+                        "2024-11-03 01:30:00 PDT -0700\n"
+                        "2024-11-03 01:30:00 PST -0800\n")
+            src = ROOT / "tests/programs/local_time.cpp"
+            with patch.dict(os.environ, TZ="PST8PDT,M3.2.0,M11.1.0"):
+                self.check_native_model("local_time", 26, expected)
+                for opt in ("-O0", "-O2"):
+                    result = json.loads(tool("", "--run", "--json", "-std=c++26", opt, src))
+                    self.assertEqual((result["result"], result["stdout"]), (0, expected))
+            for call in ("clock_gettime", "clock_getres"):
+                bad = (f'extern "C" int {call}(int, void *);\n'
+                       f'int main() {{ char c; return {call}(0, &c); }}')
+                diag = json.loads(tool("", "--run", "--json", "-", input=bad, ok=False))
+                self.assertEqual(diag["code"], "E.vm.ub.bounds")
 
         def test_bit_counts(self):
             self.check_native_model("bit_counts", 20, "196864 bit count inputs\n")
@@ -776,6 +795,7 @@ int main() {
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
                     self.assertIn("chrono", accepted)
+                    self.assertTrue({"ctime", "time.h"} <= accepted)
                     self.assertEqual("mdspan" in accepted, year >= 23)
                     self.assertEqual("flat_map" in accepted, year >= 23)
                     self.assertEqual("flat_set" in accepted, year >= 23)

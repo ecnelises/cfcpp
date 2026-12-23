@@ -168,6 +168,8 @@ class VM {
     bool readable = false, writable = false, append = false, eof = false,
          error = false, reading = false, writing = false, touched = false;
   };
+  std::unordered_map<string, Value> zone_names;
+  std::optional<Value> time_call(const string &name, const vector<Value> &args);
   Value standard_streams[3], temporary_name;
   size_t file_bytes = 0;
   unsigned temporary_counter = 0;

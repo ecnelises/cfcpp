@@ -237,16 +237,18 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
       args.push_back((lib / "crt2.o").string());
       tail = {"libmingw32.a", "libmingwex.a", "libucrt.a", "libkernel32.a"};
     } else if (hosted) {
-      auto def = opt.resources / "runtime/windows/ucrtbase.def";
-      string archive = (tmp.path / "ucrtbase.lib").string();
-      auto rc =
-          spawn({linker("lld-link"), "/lib", "/def:" + def.string(),
-                 t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
-                 "/out:" + archive},
-                opt.verbose);
-      if (!rc || *rc != 0)
-        return rc;
-      tail.push_back(archive);
+      for (string library : {"ucrtbase", "kernel32"}) {
+        auto def = opt.resources / "runtime/windows" / (library + ".def");
+        string archive = (tmp.path / (library + ".lib")).string();
+        auto rc =
+            spawn({linker("lld-link"), "/lib", "/def:" + def.string(),
+                   t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
+                   "/out:" + archive},
+                  opt.verbose);
+        if (!rc || *rc != 0)
+          return rc;
+        tail.push_back(archive);
+      }
       args.push_back("/entry:" + entry("__cf_start"));
       if (opt.entry.empty()) {
         bool arguments = !objects.empty();

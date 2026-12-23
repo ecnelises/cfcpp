@@ -94,8 +94,11 @@ EXPORTS
     strcoll
     strxfrm
     clock
-    time
-    difftime
+    _localtime64_s
+    _mktime64
+    _get_timezone
+    _get_dstbias
+    _get_tzname
     sqrt
     sqrtf
     sin

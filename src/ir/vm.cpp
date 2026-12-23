@@ -813,6 +813,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       throw ImmediateExit{uint32_t(args.front().bits)};
     if (name == "abort")
       error("abort called", "E.vm.abort");
+    if (auto result = time_call(name, args))
+      return *result;
     if (name == "getentropy" && args.size() == 2) {
       auto size = args[1].bits;
       if (size > 256)

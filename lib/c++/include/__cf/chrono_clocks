@@ -1,0 +1,69 @@
+#pragma once
+#include <__cf/chrono_point>
+#include <__cf/clock>
+
+namespace std::chrono {
+class system_clock {
+public:
+  using duration = nanoseconds;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = chrono::time_point<system_clock, duration>;
+  static constexpr bool is_steady = false;
+
+  static time_point now() noexcept {
+    return time_point(duration(__cf::clock_nanos(false)));
+  }
+  static time_t to_time_t(const time_point &t) noexcept {
+    return static_cast<time_t>(
+        duration_cast<seconds>(t.time_since_epoch()).count());
+  }
+  static time_point from_time_t(time_t t) noexcept {
+    return time_point(seconds(t));
+  }
+};
+template <class D> using sys_time = time_point<system_clock, D>;
+using sys_seconds = sys_time<seconds>;
+using sys_days = sys_time<days>;
+
+class steady_clock {
+public:
+  using duration = nanoseconds;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = chrono::time_point<steady_clock, duration>;
+  static constexpr bool is_steady = true;
+
+  static time_point now() noexcept {
+    return time_point(duration(__cf::clock_nanos(true)));
+  }
+};
+using high_resolution_clock = steady_clock;
+
+class file_clock {
+public:
+  using duration = nanoseconds;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = chrono::time_point<file_clock, duration>;
+  static constexpr bool is_steady = false;
+
+  static time_point now() noexcept {
+    return time_point(system_clock::now().time_since_epoch());
+  }
+  template <class D>
+  static sys_time<D> to_sys(const chrono::time_point<file_clock, D> &t) {
+    return sys_time<D>(t.time_since_epoch());
+  }
+  template <class D>
+  static chrono::time_point<file_clock, D> from_sys(const sys_time<D> &t) {
+    return chrono::time_point<file_clock, D>(t.time_since_epoch());
+  }
+};
+template <class D> using file_time = time_point<file_clock, D>;
+
+struct local_t {};
+template <class D> using local_time = time_point<local_t, D>;
+using local_seconds = local_time<seconds>;
+using local_days = local_time<days>;
+} // namespace std::chrono
