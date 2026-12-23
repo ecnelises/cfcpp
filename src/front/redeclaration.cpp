@@ -2,6 +2,33 @@
 #include <algorithm>
 
 namespace cf::front {
+// An identifier following a complete type names a parameter. Do not strip
+// the last component of a qualified type, or the sole name in "const T".
+size_t parameter_id(const Tokens &form) {
+  bool type = false;
+  int depth = 0;
+  for (size_t i = 0; i < form.size(); ++i) {
+    auto &t = form[i];
+    if (!depth && t.id() && !keyword(t.text) && (!i || !form[i - 1].is("::")) &&
+        (i + 1 == form.size() || form[i + 1].is("[")) && type)
+      return i;
+    if (!depth && t.id() && !t.is("const") && !t.is("volatile") &&
+        !t.is("typename") && !t.is("class") && !t.is("struct") &&
+        !t.is("enum") && !t.is("union"))
+      type = true;
+    if (t.is("(") || t.is("<") || t.is("["))
+      ++depth;
+    if (depth && (t.is(")") || t.is(">") || t.is("]")))
+      --depth;
+    if (t.is(">>"))
+      depth = std::max(0, depth - 2);
+    if (i && i + 1 < form.size() && form[i + 1].is(")") &&
+        (form[i - 1].is("*") || form[i - 1].is("&")) && t.id())
+      return i;
+  }
+  return form.size();
+}
+
 namespace {
 // [temp.over.link] Preserve the dependent token sequence. Two templates
 // which happen to substitute to the same function type are still distinct.
@@ -44,33 +71,6 @@ struct Signature {
   vector<Tokens> defaults;
   Names names;
 };
-
-// An identifier following a complete type names a parameter. Do not strip
-// the last component of a qualified type, or the sole name in "const T".
-size_t parameter_id(const Tokens &form) {
-  bool type = false;
-  int depth = 0;
-  for (size_t i = 0; i < form.size(); ++i) {
-    auto &t = form[i];
-    if (!depth && t.id() && !keyword(t.text) && (!i || !form[i - 1].is("::")) &&
-        (i + 1 == form.size() || form[i + 1].is("[")) && type)
-      return i;
-    if (!depth && t.id() && !t.is("const") && !t.is("volatile") &&
-        !t.is("typename") && !t.is("class") && !t.is("struct") &&
-        !t.is("enum") && !t.is("union"))
-      type = true;
-    if (t.is("(") || t.is("<") || t.is("["))
-      ++depth;
-    if (depth && (t.is(")") || t.is(">") || t.is("]")))
-      --depth;
-    if (t.is(">>"))
-      depth = std::max(0, depth - 2);
-    if (i && i + 1 < form.size() && form[i + 1].is(")") &&
-        (form[i - 1].is("*") || form[i - 1].is("&")) && t.id())
-      return i;
-  }
-  return form.size();
-}
 
 std::optional<Signature> signature(const Template &def, Names mapping) {
   auto name = unqualified(def.name);

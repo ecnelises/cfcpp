@@ -117,6 +117,14 @@ Out-of-class definitions remain to be refined, encompassing all early diagnostic
 
 When generating a [constructor deduction guide](../src/front/deduction.cpp), the frontend expands injected class names and member aliases pointing to the current specialization within the parameters into their complete types, such as `X<T>` in `X(const X&, U)`. A [guide taking the injected name](../tests/conformance/cases/language/guide-injected-default.cpp) can therefore recover non-default arguments from the source object. Deduction guides share the same reference binding and standard conversion rank determinations as function overloads. For instance, when both pass-by-value and const reference are viable, identical conversion ranks may result in [ambiguity](../tests/conformance/cases/diagnostics/guide-injected-value-binding.cpp). Further validation is required for deduction involving template template arguments, inheriting constructors, and dependent qualified names.
 
+Implicit deduction guides check the class constraints first. They can use
+[member aliases in the constructor template head](../tests/conformance/cases/language/guide-ctor-alias-head.cpp)
+and [parameter names in trailing constraints](../tests/conformance/cases/language/guide-ctor-parameter.cpp).
+A [static bound](../tests/conformance/cases/language/guide-ctor-private-constant.cpp)
+in a constructor parameter is checked after deduction of the class
+arguments. Dependent access through inherited members and the timing of
+class instantiation during substitution still need verification.
+
 Aggregate deduction uses the members selected by the initializer.
 [Designators](../tests/conformance/cases/language/ctad-aggregate-designated.cpp)
 can skip earlier members, and

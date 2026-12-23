@@ -225,14 +225,17 @@ bool Parser::deduction_guide() {
 }
 
 namespace {
-struct MemberAlias {
+struct GuideMember {
   string name;
-  Tokens type;
+  Tokens spelling;
+  bool constant = false;
 };
 
 struct Guide {
   Template pattern;
-  size_t visible_aliases = 0;
+  size_t visible_members = 0;
+  Tokens head;
+  vector<size_t> parameter_names;
 };
 
 // [temp.local], [over.match.class.deduct] The fictional function is
@@ -274,29 +277,33 @@ void expand_injected(Tokens &tokens, const Tokens &type) {
 // does not make that parameter a non-deduced context. Walk declarations
 // backwards to resolve aliases of earlier aliases. Keep the real types
 // for overload resolution after the class arguments have been deduced.
-vector<size_t> expand_members(Tokens &body, const vector<MemberAlias> &aliases,
-                              size_t visible) {
+vector<size_t> expand_members(Tokens &body, const vector<GuideMember> &aliases,
+                              size_t visible, const Template &guide) {
   vector<size_t> used;
   for (size_t j = visible; j > 0; --j) {
     auto &alias = aliases[j - 1];
+    if (std::ranges::find(guide.params, alias.name, &TemplateParam::name) !=
+        guide.params.end())
+      continue;
     Tokens expanded;
     size_t start = 0;
     for (size_t i = 1; i < body.size(); ++i) {
       if (!body[i].is(alias.name) || body[i - 1].is("::") ||
           body[i - 1].is(".") || body[i - 1].is("->"))
         continue;
-      if (body.size() + expanded.size() + alias.type.size() > 65536)
+      if (body.size() + expanded.size() + alias.spelling.size() > 65536)
         fail(body[i].loc, "deduction guide alias expansion limit exceeded",
              "E.template");
       // Qualifiers in 'const Ptr &' apply to the whole pointer type.
       auto before = i;
-      if (alias.type.back().is("*"))
+      if (alias.spelling.back().is("*"))
         while (before > start && (body[before - 1].is("const") ||
                                   body[before - 1].is("volatile")))
           --before;
       expanded.insert(expanded.end(), body.begin() + start,
                       body.begin() + before);
-      expanded.insert(expanded.end(), alias.type.begin(), alias.type.end());
+      expanded.insert(expanded.end(), alias.spelling.begin(),
+                      alias.spelling.end());
       expanded.insert(expanded.end(), body.begin() + before, body.begin() + i);
       start = i + 1;
     }
@@ -333,7 +340,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
     return qualify_result(args[0]->type->plain);
 
   auto injected = injected_type(def, name, loc);
-  vector<MemberAlias> aliases;
+  vector<GuideMember> aliases;
   vector<Guide> guides;
   for (auto t : ctx.generic.at(def.name))
     if (t->guide)
@@ -343,7 +350,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
     auto &guide = guides.emplace_back(def);
     guide.pattern.record = false;
     guide.pattern.body = std::move(signature);
-    guide.visible_aliases = aliases.size();
+    guide.visible_members = aliases.size();
   };
 
   // Form implicit candidates from the uninstantiated member declarations.
@@ -400,8 +407,26 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
             sig.push_back(scan.tokens[scan.pos - 1]);
             auto params = scan.group("(", ")", true);
             expand_injected(params, injected);
+            size_t offset = sig.size() + 1;
             sig.insert(sig.end(), params.begin(), params.end());
             implicit(std::move(sig));
+            if (!aliases.empty()) {
+              auto forms =
+                  split_arguments(Tokens(params.begin() + 1, params.end() - 1));
+              for (auto &form : forms) {
+                auto next = offset + form.size() + 1;
+                form.erase(std::ranges::find(form, "=", &Token::text),
+                           form.end());
+                auto id = parameter_id(form);
+                if (id != form.size())
+                  guides.back().parameter_names.push_back(offset + id);
+                offset = next;
+              }
+            }
+            if (scan.take("noexcept") && scan.is("("))
+              scan.group("(", ")");
+            if (scan.is("requires"))
+              guides.back().pattern.trailing = scan.requires_clause();
             if (!member.params.empty()) {
               // Deduce both parameter lists, but instantiate the class with
               // only its own arguments. Keep the priority of an implicit guide.
@@ -409,8 +434,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
               guide.constructor = true;
               guide.params.insert(guide.params.end(), member.params.begin(),
                                   member.params.end());
-              if (!member.constraint.empty())
-                add_constraint(guide, member.constraint);
+              guides.back().head = std::move(member.constraint);
               auto &out = guide.body;
               out.push_back({Kind::Punct, "->", loc});
               out.insert(out.end(), injected.begin(), injected.end());
@@ -440,6 +464,19 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         aliases.push_back({first[1].text, Tokens(first + 3, last)});
       if (last - first >= 3 && first->is("typedef") && last[-1].id())
         aliases.push_back({last[-1].text, Tokens(first + 1, last - 1)});
+      // A static constant in a nested template-id is a non-deduced
+      // expression. Qualify it for matching, then look up its declaration
+      // only when this candidate's class parameters have been deduced.
+      auto init_pos = scan.tokens.begin() + end;
+      if (end > start && end < scan.pos && init_pos[-1].id() &&
+          (init_pos->is("=") || init_pos->is("{")) &&
+          std::ranges::find(first, init_pos, "static", &Token::text) !=
+              init_pos) {
+        auto qualified = injected;
+        qualified.push_back({Kind::Punct, "::", loc});
+        qualified.push_back(init_pos[-1]);
+        aliases.push_back({init_pos[-1].text, std::move(qualified), true});
+      }
       // [over.match.class.deduct] Each initializer contributes one
       // parameter. Designated initialization can skip earlier members,
       // including members whose types depend on default template arguments.
@@ -464,7 +501,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
   }
 
   for (auto &alias : aliases)
-    expand_injected(alias.type, injected);
+    expand_injected(alias.spelling, injected);
   struct Candidate {
     string key;
     Scope bindings;
@@ -477,9 +514,24 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
   vector<Candidate> viable;
   auto consider = [&](vector<Guide> &set, const Args &supplied,
                       bool list_ctor) {
-    for (auto &[guide, visible] : set) {
+    for (auto &[guide, visible, head, parameter_names] : set) {
       Parser g(ctx, guide.body);
-      auto used = expand_members(guide.body, aliases, visible);
+      // Keep parameter names in the declaration parsed for overload
+      // resolution. In the deduction pattern they must never expand to
+      // a class alias or constant with the same name.
+      for (auto id : parameter_names)
+        guide.body[id].text = "$P" + to_string(id);
+      auto used = expand_members(guide.body, aliases, visible, guide);
+      if (visible && (!head.empty() || !guide.trailing.empty())) {
+        Tokens predicates{{Kind::Punct, "(", loc}};
+        predicates.insert(predicates.end(), head.begin(), head.end());
+        predicates.insert(predicates.end(), guide.trailing.begin(),
+                          guide.trailing.end());
+        auto extra = expand_members(predicates, aliases, visible, guide);
+        used.insert(used.end(), extra.begin(), extra.end());
+        std::ranges::sort(used);
+        used.erase(std::unique(used.begin(), used.end()), used.end());
+      }
       g.template_depth = template_depth + 1;
       g.ns = guide.scope;
       g.scopes = guide.environment;
@@ -498,14 +550,40 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
           continue;
         for (auto i : used) {
           auto &alias = aliases[i];
-          Parser p(ctx, alias.type);
+          Parser p(ctx, alias.constant ? injected : alias.spelling);
           p.ns = g.ns;
           p.scopes = g.scopes;
           p.template_depth = g.template_depth;
           // The spelling of a member alias is stored independently of
           // the guide signature, so expand its packs after deduction too.
           p.expand_packs();
-          g.scopes.back().names[alias.name] = p.type_id();
+          auto type = p.type_id();
+          if (alias.constant) {
+            p.complete_class(type, loc);
+            g.owner = type->record;
+          } else
+            g.scopes.back().names[alias.name] = type;
+        }
+        auto satisfied = [&](const Tokens &condition, bool trailing) {
+          Parser p(ctx, condition);
+          p.ns = g.ns;
+          p.owner = g.owner;
+          p.scopes = g.scopes;
+          p.template_depth = g.template_depth;
+          if (trailing) {
+            p.push();
+            for (auto v : params)
+              p.declare(v);
+          }
+          p.expand_packs();
+          return p.constraint_expression(p.tokens);
+        };
+        // [over.match.class.deduct] Check the class constraints first,
+        // then the constructor's head and finally its trailing clause.
+        if (!head.empty()) {
+          if (!satisfied(head, false))
+            continue;
+          add_constraint(guide, head);
         }
         g.specialization = key;
         if (g.take("explicit")) {
@@ -520,6 +598,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         g.need(name);
         g.need("(");
         params = g.parameters(variadic);
+        if (!guide.trailing.empty() && !satisfied(guide.trailing, true))
+          continue;
       } catch (const Error &e) {
         if (!invalid_signature(e))
           throw;
@@ -553,7 +633,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       if (std::ranges::any_of(ranks, [](int r) { return r >= 99; }))
         continue;
       for (auto i : used)
-        g.scopes.back().names.erase(aliases[i].name);
+        if (!aliases[i].constant)
+          g.scopes.back().names.erase(aliases[i].name);
       if (guide.guide || guide.constructor) {
         // [temp.deduct] Defaults and the trailing return type belong to
         // the immediate context of the fictional function. Substitute the
@@ -561,6 +642,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         g.need("->");
         g.need(name);
         auto arguments = g.template_args();
+        if (g.is("requires"))
+          g.requires_clause();
         g.need(";");
         Parser target(ctx, {});
         target.template_depth = g.template_depth;
