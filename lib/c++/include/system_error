@@ -1,0 +1,250 @@
+#pragma once
+#include <__cf/errc>
+#include <compare>
+#include <cstring>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+
+namespace std {
+template <class T> struct is_error_code_enum : false_type {};
+template <class T> struct is_error_condition_enum : false_type {};
+template <> struct is_error_condition_enum<errc> : true_type {};
+template <class T>
+inline constexpr bool is_error_code_enum_v = is_error_code_enum<T>::value;
+template <class T>
+inline constexpr bool is_error_condition_enum_v =
+    is_error_condition_enum<T>::value;
+
+class error_code;
+class error_condition;
+class error_category {
+public:
+  constexpr error_category() noexcept = default;
+  virtual ~error_category() = default;
+  error_category(const error_category &) = delete;
+  error_category &operator=(const error_category &) = delete;
+  virtual const char *name() const noexcept = 0;
+  virtual error_condition default_error_condition(int ev) const noexcept;
+  virtual bool equivalent(int code, const error_condition &cond) const noexcept;
+  virtual bool equivalent(const error_code &code, int cond) const noexcept;
+  virtual string message(int ev) const = 0;
+  bool operator==(const error_category &other) const noexcept {
+    return this == &other;
+  }
+  strong_ordering operator<=>(const error_category &other) const noexcept {
+    return compare_three_way{}(this, &other);
+  }
+};
+
+inline const error_category &generic_category() noexcept;
+inline const error_category &system_category() noexcept;
+inline error_condition make_error_condition(errc e) noexcept;
+inline error_code make_error_code(errc e) noexcept;
+
+class error_condition {
+  int __value;
+  const error_category *__category;
+
+public:
+  error_condition() noexcept : error_condition(0, generic_category()) {}
+  error_condition(int value, const error_category &cat) noexcept
+      : __value(value), __category(&cat) {}
+  template <class E>
+    requires is_error_condition_enum_v<E>
+  error_condition(E e) noexcept {
+    error_condition cond = make_error_condition(e);
+    assign(cond.value(), cond.category());
+  }
+  void assign(int value, const error_category &cat) noexcept {
+    __value = value;
+    __category = &cat;
+  }
+  template <class E>
+    requires is_error_condition_enum_v<E>
+  error_condition &operator=(E e) noexcept {
+    error_condition cond = make_error_condition(e);
+    assign(cond.value(), cond.category());
+    return *this;
+  }
+  void clear() noexcept { assign(0, generic_category()); }
+  int value() const noexcept { return __value; }
+  const error_category &category() const noexcept { return *__category; }
+  string message() const { return category().message(value()); }
+  explicit operator bool() const noexcept { return value() != 0; }
+};
+class error_code {
+  int __value;
+  const error_category *__category;
+
+public:
+  error_code() noexcept : error_code(0, system_category()) {}
+  error_code(int value, const error_category &cat) noexcept
+      : __value(value), __category(&cat) {}
+  template <class E>
+    requires is_error_code_enum_v<E>
+  error_code(E e) noexcept {
+    error_code code = make_error_code(e);
+    assign(code.value(), code.category());
+  }
+  void assign(int value, const error_category &cat) noexcept {
+    __value = value;
+    __category = &cat;
+  }
+  template <class E>
+    requires is_error_code_enum_v<E>
+  error_code &operator=(E e) noexcept {
+    error_code code = make_error_code(e);
+    assign(code.value(), code.category());
+    return *this;
+  }
+  void clear() noexcept { assign(0, system_category()); }
+  int value() const noexcept { return __value; }
+  const error_category &category() const noexcept { return *__category; }
+  error_condition default_error_condition() const noexcept {
+    return category().default_error_condition(value());
+  }
+  string message() const { return category().message(value()); }
+  explicit operator bool() const noexcept { return value() != 0; }
+};
+
+inline error_code make_error_code(errc e) noexcept {
+  return error_code(static_cast<int>(e), generic_category());
+}
+inline error_condition make_error_condition(errc e) noexcept {
+  return error_condition(static_cast<int>(e), generic_category());
+}
+inline bool operator==(const error_code &lhs, const error_code &rhs) noexcept {
+  return lhs.category() == rhs.category() && lhs.value() == rhs.value();
+}
+inline bool operator==(const error_condition &lhs,
+                       const error_condition &rhs) noexcept {
+  return lhs.category() == rhs.category() && lhs.value() == rhs.value();
+}
+inline bool operator==(const error_code &lhs,
+                       const error_condition &rhs) noexcept {
+  return lhs.category().equivalent(lhs.value(), rhs) ||
+         rhs.category().equivalent(lhs, rhs.value());
+}
+inline strong_ordering operator<=>(const error_code &lhs,
+                                   const error_code &rhs) noexcept {
+  auto cmp = lhs.category() <=> rhs.category();
+  if (cmp != 0)
+    return cmp;
+  return lhs.value() <=> rhs.value();
+}
+inline strong_ordering operator<=>(const error_condition &lhs,
+                                   const error_condition &rhs) noexcept {
+  auto cmp = lhs.category() <=> rhs.category();
+  if (cmp != 0)
+    return cmp;
+  return lhs.value() <=> rhs.value();
+}
+
+inline error_condition
+error_category::default_error_condition(int ev) const noexcept {
+  return error_condition(ev, *this);
+}
+inline bool
+error_category::equivalent(int val,
+                           const error_condition &cond) const noexcept {
+  return default_error_condition(val) == cond;
+}
+inline bool error_category::equivalent(const error_code &code,
+                                       int cond) const noexcept {
+  return *this == code.category() && code.value() == cond;
+}
+
+namespace __cf {
+inline bool portable_error(int ev) noexcept {
+  // Distinct enumerators may denote the same number on a particular ABI.
+  constexpr int errors[] = {
+      0,           EAFNOSUPPORT, EADDRINUSE,   EADDRNOTAVAIL, EISCONN,
+      E2BIG,       EDOM,         EFAULT,       EBADF,         EBADMSG,
+      EPIPE,       ECONNABORTED, EALREADY,     ECONNREFUSED,  ECONNRESET,
+      EXDEV,       EDESTADDRREQ, EBUSY,        ENOTEMPTY,     ENOEXEC,
+      EEXIST,      EFBIG,        ENAMETOOLONG, ENOSYS,        EHOSTUNREACH,
+      EIDRM,       EILSEQ,       ENOTTY,       EINTR,         EINVAL,
+      ESPIPE,      EIO,          EISDIR,       EMSGSIZE,      ENETDOWN,
+      ENETRESET,   ENETUNREACH,  ENOBUFS,      ECHILD,        ENOLINK,
+      ENOLCK,      ENOMSG,       ENODATA,      ENOPROTOOPT,   ENOSPC,
+      ENOSR,       ENODEV,       ENXIO,        ENOENT,        ESRCH,
+      ENOTDIR,     ENOTSOCK,     ENOSTR,       ENOTCONN,      ENOMEM,
+      ENOTSUP,     ECANCELED,    EINPROGRESS,  EPERM,         EOPNOTSUPP,
+      EWOULDBLOCK, EOWNERDEAD,   EACCES,       EPROTO,        EPROTONOSUPPORT,
+      EROFS,       EDEADLK,      EAGAIN,       ERANGE,        ENOTRECOVERABLE,
+      ETIME,       ETXTBSY,      ETIMEDOUT,    EMFILE,        ENFILE,
+      EMLINK,      ELOOP,        EOVERFLOW,    EPROTOTYPE};
+  for (int value : errors)
+    if (value == ev)
+      return true;
+  return false;
+}
+class GenericCategory final : public error_category {
+public:
+  const char *name() const noexcept override { return "generic"; }
+  string message(int ev) const override {
+    const char *text = std::strerror(ev);
+    if (text)
+      return string(text);
+    return string("Unknown error ") + to_string(ev);
+  }
+};
+class SystemCategory final : public error_category {
+public:
+  const char *name() const noexcept override { return "system"; }
+  error_condition default_error_condition(int ev) const noexcept override {
+    if (portable_error(ev))
+      return error_condition(ev, generic_category());
+    return error_condition(ev, *this);
+  }
+  string message(int ev) const override {
+    return generic_category().message(ev);
+  }
+};
+} // namespace __cf
+
+inline const error_category &generic_category() noexcept {
+  static __cf::GenericCategory object;
+  return object;
+}
+inline const error_category &system_category() noexcept {
+  static __cf::SystemCategory object;
+  return object;
+}
+template <> struct hash<error_code> {
+  size_t operator()(const error_code &ec) const noexcept {
+    return hash<const error_category *>{}(&ec.category()) ^
+           (size_t(ec.value()) * 1099511628211ULL);
+  }
+};
+template <> struct hash<error_condition> {
+  size_t operator()(const error_condition &ec) const noexcept {
+    return hash<const error_category *>{}(&ec.category()) ^
+           (size_t(ec.value()) * 1099511628211ULL);
+  }
+};
+
+inline ostream &operator<<(ostream &os, const error_code &ec) {
+  return os << ec.category().name() << ':' << ec.value();
+}
+
+class system_error : public runtime_error {
+  error_code __code;
+
+public:
+  system_error(error_code ec, const string &what_arg)
+      : runtime_error(what_arg + ": " + ec.message()), __code(ec) {}
+  system_error(error_code ec, const char *what_arg)
+      : system_error(ec, string(what_arg)) {}
+  system_error(error_code ec) : runtime_error(ec.message()), __code(ec) {}
+  system_error(int ev, const error_category &cat, const string &what_arg)
+      : system_error(error_code(ev, cat), what_arg) {}
+  system_error(int ev, const error_category &cat, const char *what_arg)
+      : system_error(error_code(ev, cat), what_arg) {}
+  system_error(int ev, const error_category &cat)
+      : system_error(error_code(ev, cat)) {}
+  const error_code &code() const noexcept { return __code; }
+  const char *what() const noexcept override { return runtime_error::what(); }
+};
+} // namespace std
