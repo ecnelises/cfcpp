@@ -250,6 +250,10 @@ Vars Parser::parameters(bool &variadic) {
     pos += 2;
     return params;
   }
+  // [basic.scope.param] Names are visible in subsequent declarators
+  // and unevaluated default-argument operands. This scope is local to
+  // the parameter-clause, including nested function declarators.
+  push();
   bool defaults = false;
   for (;;) {
     if (take("...")) {
@@ -265,8 +269,24 @@ Vars Parser::parameters(bool &variadic) {
     if (d.type->array() || d.type->k == K::Fn)
       d.type = ty.decay(d.type);
     auto v = ctx.variable(d.name, d.type, d.loc, Storage::Parameter);
+    declare(v);
     if (take("=")) {
       v->init = initialize(v->type, is("{") ? braced() : expression(2));
+      // [dcl.fct.default] sizeof and decltype have already discarded
+      // their operands. A remaining use of a parameter is evaluated.
+      auto check = [&](auto &&visit, Expr e) -> void {
+        if (!e)
+          return;
+        if (e->kind == N::Name && e->var &&
+            e->var->storage == Storage::Parameter)
+          diagnostic(e->loc,
+                     "parameter '" + e->var->name +
+                         "' used in a default argument",
+                     "E.param.default");
+        for (auto child : e->children)
+          visit(visit, child);
+      };
+      check(check, v->init);
       defaults = true;
     } else if (defaults)
       diagnostic(d.loc,
@@ -277,6 +297,7 @@ Vars Parser::parameters(bool &variadic) {
     if (!is("..."))
       need(",");
   }
+  leave();
   return params;
 }
 Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {

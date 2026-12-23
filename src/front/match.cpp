@@ -349,19 +349,25 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   vector<Tokens> nested;
   string name;
   size_t left = form.size();
+  bool deferred_element = false;
   for (size_t i = 0; i < form.size(); ++i) {
     if (form[i].is("="))
       break;
-    if (form[i].is("decltype") || form[i].is("__builtin_cfcpp_type"))
-      return defer();
+    if (form[i].is("decltype") || form[i].is("__builtin_cfcpp_type")) {
+      deferred_element = true;
+      Parser operand(parser.ctx, Tokens(form.begin() + i + 1, form.end()));
+      operand.group("(", ")");
+      i += operand.pos;
+      continue;
+    }
     if (form[i].is("::") && i && parameter(form[i - 1]))
-      return defer();
+      deferred_element = true;
     if (form[i].is("<") && i && form[i - 1].id()) {
       name = form[i - 1].text;
       Parser arguments(parser.ctx, Tokens(form.begin() + i, form.end()));
       nested = arguments.template_args();
       if (arguments.is("::"))
-        return defer();
+        deferred_element = true;
       size_t rest = arguments.tokens.size() - arguments.pos;
       i = form.size() - rest - 1;
     } else if (form[i].is("[")) {
@@ -370,6 +376,10 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     } else
       outer.push_back(form[i]);
   }
+  // [temp.deduct.type] A non-deduced element type such as
+  // typename Id<T>::type still permits deduction of an array bound.
+  if (deferred_element && left == form.size())
+    return defer();
   Ty actual = arg.type;
   auto has = [&](string_view s) {
     return std::ranges::any_of(outer, [&](auto &t) { return t.is(s); });
@@ -405,6 +415,9 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     actual = actual->elem;
     ++order;
   }
+
+  if (deferred_element)
+    return defer();
 
   bool cv = false;
   int stars = 0;

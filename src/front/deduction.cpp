@@ -1,5 +1,6 @@
 #include "front/diagnostic.hpp"
 #include "front/match.hpp"
+#include "front/partial.hpp"
 #include <algorithm>
 #include <climits>
 
@@ -322,7 +323,9 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
     Scope bindings;
     Tokens result;
     vector<int> rank;
-    int priority;
+    const Template *pattern;
+    int order;
+    bool list;
   };
   vector<Candidate> viable;
   for (auto &[guide, visible] : guides) {
@@ -381,23 +384,44 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
       g.need("->");
       result.assign(g.tokens.begin() + g.pos, g.tokens.end());
     }
-    int priority =
-        int(list_ctor) * 4 + int(guide.guide) * 2 + int(guide.params.empty());
     for (auto i : used)
       g.scopes.back().names.erase(aliases[i].name);
     viable.push_back({key, std::move(g.scopes.back()), std::move(result),
-                      std::move(ranks), priority});
+                      std::move(ranks), &guide, g.template_order, list_ctor});
   }
-  auto better = [](const Candidate &a, const Candidate &b) {
-    if ((a.priority >= 4) != (b.priority >= 4))
-      return a.priority >= 4;
+  auto better = [&](const Candidate &a, const Candidate &b) {
+    if (a.list != b.list)
+      return a.list;
     bool less = false;
     for (size_t i = 0; i < a.rank.size(); ++i) {
       if (a.rank[i] > b.rank[i])
         return false;
       less |= a.rank[i] < b.rank[i];
     }
-    return less || a.priority > b.priority;
+    if (less)
+      return true;
+    // [over.match.best.general] Order the fictional functions before
+    // breaking ties by the origin of a deduction guide.
+    const auto &x = *a.pattern, &y = *b.pattern;
+    if (x.params.empty() != y.params.empty())
+      return x.params.empty();
+    if (!x.params.empty()) {
+      if (auto order =
+              order_call_templates(*this, x, y, a.list ? 1 : args.size())) {
+        if (*order > 0 || *order < 0)
+          return *order > 0;
+        if (*order == 0) {
+          if (more_constrained(x, y))
+            return true;
+          if (more_constrained(y, x))
+            return false;
+        }
+      } else if (a.order != b.order)
+        return a.order > b.order;
+    }
+    if (x.guide != y.guide)
+      return x.guide;
+    return !x.constructor && y.constructor;
   };
   for (auto &candidate : viable) {
     if (!std::ranges::all_of(viable, [&](auto &b) {

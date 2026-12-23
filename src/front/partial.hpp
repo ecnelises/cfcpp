@@ -8,6 +8,6 @@ class Parser;
 // represented by the structural comparison. Unordered means that deduction
 // actually failed in both directions.
 std::optional<std::partial_ordering>
-order_call_templates(Parser &parser, const Function &first,
-                     const Function &second, size_t arguments);
+order_call_templates(Parser &parser, const Template &first,
+                     const Template &second, size_t arguments);
 } // namespace cf::front

@@ -400,7 +400,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     if (a.fn->function_template != b.fn->function_template)
       return !a.fn->function_template;
     if (a.fn->pattern && b.fn->pattern) {
-      auto order = order_call_templates(*this, *a.fn, *b.fn, args.size());
+      auto order = order_call_templates(*this, *a.fn->pattern, *b.fn->pattern,
+                                        args.size());
       if (order) {
         if (*order != 0)
           return *order > 0;

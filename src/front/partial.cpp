@@ -39,6 +39,35 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
       type.expansion = true;
     else if (token.is("=") && outer)
       break;
+    else if (token.is("(") && outer && i + 1 < form.size() &&
+             (form[i + 1].is("&") || form[i + 1].is("&&"))) {
+      // Treat the element and each bound as independent components.
+      // Keep the reference and top-level cv outside the array pattern.
+      if (type.name.empty())
+        return {};
+      K ref = form[++i].is("&") ? K::Ref : K::RRef;
+      ++i;
+      if (i < form.size() && form[i].id())
+        ++i;
+      if (i + 1 >= form.size() || !form[i].is(")") || !form[i + 1].is("["))
+        return {};
+      Pattern array;
+      array.name = "[]";
+      array.reference = ref;
+      array.cv.back() = std::exchange(type.cv.back(), 0);
+      array.arguments.push_back(std::move(type));
+      while (i + 1 < form.size() && form[i + 1].is("[")) {
+        if (i + 3 >= form.size() || !form[i + 3].is("]"))
+          return {};
+        auto bound = read_type(match, {form[i + 2]}, index, false, depth + 1);
+        if (!bound)
+          return {};
+        array.arguments.push_back(std::move(*bound));
+        i += 3;
+      }
+      type = std::move(array);
+    } else if (!outer && form.size() == 1 && token.kind == Kind::Number)
+      type.name = token.text;
     else if (token.is("<")) {
       if (type.name.empty() || type.parameter)
         return {};
@@ -71,7 +100,8 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
         return {};
       type.name += "::";
     } else if (auto param = match.parameter(token)) {
-      if (!type.name.empty() || !param->type || param->template_params)
+      if (!type.name.empty() || (!param->type && outer) ||
+          param->template_params)
         return {};
       type.parameter = true;
       type.name = token.text;
@@ -202,10 +232,10 @@ bool accepts(const Signature &parameters, const Signature &arguments) {
 } // namespace
 
 std::optional<std::partial_ordering>
-order_call_templates(Parser &parser, const Function &first,
-                     const Function &second, size_t arguments) {
-  auto a = signature(parser, *first.pattern, arguments);
-  auto b = signature(parser, *second.pattern, arguments);
+order_call_templates(Parser &parser, const Template &first,
+                     const Template &second, size_t arguments) {
+  auto a = signature(parser, first, arguments);
+  auto b = signature(parser, second, arguments);
   if (!a || !b)
     return {};
   bool left = accepts(*b, *a), right = accepts(*a, *b);
