@@ -265,7 +265,8 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     return 2;
   }
   Ty from = e->type;
-  if (user_conversion && to->ref() && from->object() &&
+  bool reference = to->ref();
+  if (user_conversion && reference && from->object() &&
       conversion_function(e, to))
     return 4;
   if (to->ref()) {
@@ -337,7 +338,10 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   }
   if (!user_conversion)
     return 99;
-  if (from->object() && conversion_function(e, to))
+  // The reference candidate set was already tested with its actual
+  // binding category. Retrying after stripping the reference would let
+  // operator T&() bind to T&& via an invented copy ([dcl.init.ref]).
+  if (!reference && from->object() && conversion_function(e, to))
     return 4;
   if (to->object() && !to->incomplete()) {
     const auto &record = to->record->name;

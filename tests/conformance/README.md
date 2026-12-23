@@ -170,3 +170,7 @@ The same group checks what happens when destruction of a [local variable](cases/
 ### Default construction of range views
 
 [Version differences in view constraints](cases/library/subrange-view-policy.cpp) In C++20, the specification follows [range.view](https://timsong-cpp.github.io/cppwp/n4861/range.view#1) from `view<T>`N4861`default_initializable<T>`. [N4950](https://timsong-cpp.github.io/cppwp/n4950/range.view) and [N5050](https://timsong-cpp.github.io/cppwp/n5050/range.view) do not include this condition. The accompanying libraries for GCC 14 and Clang 19 also allow examples with deleted default constructors to satisfy `view` in C++20 mode. This version-specific reference difference is retained.
+
+### The result of a conversion function is bound to a reference
+
+GCC 14 accepts [initializing an int rvalue reference from a short lvalue](cases/language/rank-result-other.cpp) in C++20 and returns 42. Clang 19 rejects the call. Under [N4861 dcl.init.ref](https://timsong-cpp.github.io/cppwp/n4861/dcl.init.ref), indirect binding first selects a user-defined conversion and then directly initializes the reference from its result. A standard integer promotion is permitted and the reference can bind to the resulting `int` temporary. In the [same-type counterexample](cases/diagnostics/rank-result-reject.cpp), the conversion already returns an `int` lvalue and cannot create an additional same-type temporary by copying.

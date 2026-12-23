@@ -321,13 +321,53 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           continue;
         auto first = a.fn->params[index]->type;
         auto second = b.fn->params[index]->type;
-        if (a.score[i] < 4) {
-          if (better_pointer_conversion(args[index], second, first))
+        // [over.ics.rank] The final standard sequences are comparable
+        // only after the same user-defined conversion. Reference binding
+        // depends on the category produced by that conversion.
+        auto operand = args[index];
+        Node converted{N::Unresolved, operand->loc};
+        if (a.score[i] == 4) {
+          if (!operand->type)
+            continue;
+          auto fn = conversion_function(operand, first);
+          if (fn != conversion_function(operand, second))
+            continue;
+          Ty t;
+          if (fn)
+            t = fn->result;
+          else {
+            // Conversion by a constructor of the common destination
+            // class produces a prvalue, even from an lvalue argument.
+            auto a = first->ref() ? first->elem : first;
+            auto b = second->ref() ? second->elem : second;
+            if (!a->object() || a->plain != b->plain)
+              continue;
+            t = a->plain;
+          }
+          converted.type = t->ref() ? t->elem : t;
+          converted.lvalue = t->k == K::Ref;
+          converted.xvalue = t->k == K::RRef;
+          operand = &converted;
+          auto final_rank = [&](Ty dest) {
+            int r = rank(operand, dest, false);
+            if (r == 1 && dest->ref() &&
+                operand->type->plain == dest->elem->plain)
+              return 0;
+            return r;
+          };
+          int left = final_rank(first), right = final_rank(second);
+          if (left > right)
             return false;
-          if (better_pointer_conversion(args[index], first, second)) {
+          if (left < right) {
             less = true;
             continue;
           }
+        }
+        if (better_pointer_conversion(operand, second, first))
+          return false;
+        if (better_pointer_conversion(operand, first, second)) {
+          less = true;
+          continue;
         }
         x = first->k;
         y = second->k;
@@ -344,9 +384,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         }
         // Function lvalues may also bind to an rvalue reference.
         // In that case [over.ics.rank] prefers the lvalue reference.
-        if (args[index]->type && args[index]->type->k == K::Fn)
+        if (operand->type && operand->type->k == K::Fn)
           std::swap(x, y);
-        else if (args[index]->lvalue)
+        else if (operand->lvalue)
           continue;
       }
       if (x == K::Ref && y == K::RRef)
