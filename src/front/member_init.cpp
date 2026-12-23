@@ -6,8 +6,7 @@ namespace cf::front {
 // [class.mem.general], [temp.inst] Save a default member initializer
 // or default argument without instantiating names in its operands.
 // Balanced subexpressions such as lambda bodies can contain commas.
-void Parser::save_default(Variable *field, bool equal) {
-  bool parameter = field->storage == Storage::Parameter;
+Tokens Parser::capture_initializer(const Loc &loc, bool parameter, bool equal) {
   auto start = pos - size_t(equal);
   if (is("{"))
     group("{", "}");
@@ -48,7 +47,7 @@ void Parser::save_default(Variable *field, bool equal) {
       }
     }
     if (pos == expression_start && parameter)
-      diagnostic(field->loc, "expected default argument", "E.param.default");
+      diagnostic(loc, "expected default argument", "E.param.default");
     if (parameter) {
       // A direct id-expression in a default argument is potentially
       // evaluated, independently of template substitution. Leave
@@ -64,13 +63,17 @@ void Parser::save_default(Variable *field, bool equal) {
                    "E.param.default");
     }
     if (pos == expression_start)
-      diagnostic(field->loc, "expected member initializer", "E.init.member");
+      diagnostic(loc, "expected member initializer", "E.init.member");
   }
+  return Tokens(tokens.begin() + start, tokens.begin() + pos);
+}
+void Parser::save_default(Variable *field, bool equal) {
+  bool parameter = field->storage == Storage::Parameter;
+  auto code = capture_initializer(field->loc, parameter, equal);
   field->pending_default = true;
   ctx.default_initializers.emplace(
-      field, DelayedBody{Tokens(tokens.begin() + start, tokens.begin() + pos),
-                         parameter ? scopes : vector<Scope>{}, ns, owner,
-                         template_depth});
+      field, DelayedBody{std::move(code), parameter ? scopes : vector<Scope>{},
+                         ns, owner, template_depth});
 }
 
 Expr Parser::parameter_default(Variable *v, const Loc &use) {

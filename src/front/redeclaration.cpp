@@ -75,10 +75,12 @@ size_t parameter_id(const Tokens &form) {
 std::optional<Signature> signature(const Template &def, Names mapping) {
   auto name = unqualified(def.name);
   auto body = std::span(def.body);
-  size_t open = 1;
-  while (open < body.size() && !(body[open - 1].is(name) && body[open].is("(")))
+  auto width = 1 + def.conversion_type.size();
+  size_t open = width;
+  while (open < body.size() &&
+         !(body[open - width].is(name) && body[open].is("(")))
     ++open;
-  if (open == body.size())
+  if (open >= body.size())
     return {};
   Signature result;
   result.names = std::move(mapping);
@@ -154,6 +156,12 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   return result;
 }
 } // namespace
+
+bool equivalent_heads(const Template &a, const Template &b) {
+  Names left, right;
+  return equivalent(a.params, b.params, left, right) &&
+         key(a.constraint, left) == key(b.constraint, right);
+}
 
 void merge_template_defaults(Template &target, const Template &source,
                              Loc loc) {
@@ -293,6 +301,7 @@ bool Parser::merge_redeclaration(Template &def,
               def.body.insert(def.body.begin(), *it);
         }
         def.loc = previous->loc;
+        def.declared_at = previous->declared_at;
         def.exported = previous->exported;
         *previous = def;
         vector<std::pair<string, Function *>> pending;
@@ -336,7 +345,7 @@ bool Parser::merge_redeclaration(Template &def,
       publish(previous->name, nullptr, nullptr, nullptr, previous);
       return true;
     }
-    if (def.owner && external_member)
+    if (external_member)
       diagnostic(loc, "no matching declaration for '" + def.name + "'",
                  "E.member.definition");
   }

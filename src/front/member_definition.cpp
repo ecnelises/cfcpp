@@ -1,5 +1,5 @@
 #include "front/diagnostic.hpp"
-#include "front/parser.hpp"
+#include "front/match.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -21,7 +21,7 @@ void rename_parameters(Tokens &tokens, const Renames &names) {
 std::optional<Renames> match_class_head(const Template &record,
                                         const Template &head,
                                         vector<Tokens> args) {
-  if (!record.record || record.params.size() != head.params.size() ||
+  if (!record.record || !equivalent_heads(record, head) ||
       (record.partial ? record.pattern.size() : record.params.size()) !=
           args.size())
     return {};
@@ -29,9 +29,6 @@ std::optional<Renames> match_class_head(const Template &record,
   for (size_t i = 0; i < head.params.size(); ++i) {
     auto &a = record.params[i];
     auto &b = head.params[i];
-    if (a.type != b.type || a.pack != b.pack ||
-        a.template_params.has_value() != b.template_params.has_value())
-      return {};
     names.emplace(b.name, a.name);
   }
   for (size_t i = 0; i < args.size(); ++i) {
@@ -62,10 +59,10 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
       break;
     if (!body[i].is(id))
       continue;
-    if (!head.variable && !body[i + 1].is("("))
+    if (!head.variable && head.conversion_type.empty() && !body[i + 1].is("("))
       continue;
-    if (head.variable &&
-        !(body[i + 1].is("=") || body[i + 1].is(";") || body[i + 1].is("{")))
+    if (head.variable && !(body[i + 1].is("=") || body[i + 1].is(";") ||
+                           body[i + 1].is("[") || body[i + 1].is("{")))
       continue;
     size_t first = i - size_t(body[i - 1].is("~"));
     if (first >= 2 && body[first - 1].is("::")) {
@@ -76,6 +73,14 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
   if (!member)
     return false;
   size_t last = member - 1;
+  // A nested ordinary class belongs to the enclosing specialization.
+  // Keep its suffix until that specialization has been completed.
+  auto nested = last;
+  while (nested >= 3 && body[nested - 1].id() && body[nested - 2].is("::") &&
+         !keyword(body[nested - 1].text))
+    nested -= 2;
+  if (nested && (body[nested - 1].is(">") || body[nested - 1].is(">>")))
+    last = nested;
   size_t start = last - 1;
   bool dependent = body[start].is(">") || body[start].is(">>");
   if (dependent) {
@@ -119,9 +124,12 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
     // head for the member. Retain that head for ordinary redeclaration
     // matching in the member's own scope.
     auto type = lookup_type(name);
-    if (!type || !type->object())
-      return false;
-    in_scope(scope_of(type->plain->name));
+    auto space = type ? std::optional<string>{} : namespace_target(name);
+    if (!space && (!type || !type->object()))
+      diagnostic(body[start].loc,
+                 "expected a class or namespace name '" + name + "'",
+                 "E.lookup.name");
+    in_scope(space ? *space : scope_of(type->plain->name));
     auto saved = pos;
     pos = prefix;
     need("template");
@@ -130,6 +138,17 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
       requires_clause();
     Tokens full(tokens.begin() + prefix, tokens.begin() + pos);
     pos = saved;
+    if (space) {
+      // [namespace.def] Match an existing namespace member in that
+      // namespace, retaining the original parameter list and definition.
+      full.insert(full.end(), body.begin(), body.begin() + start);
+      full.insert(full.end(), body.begin() + member, body.end());
+      Parser p(ctx, std::move(full));
+      p.ns = *space;
+      p.external_member = true;
+      p.template_decl();
+      return true;
+    }
     size_t offset = full.size();
     full.insert(full.end(), body.begin(), body.end());
     define_member({std::move(full), offset + start, offset + member, true},
@@ -148,9 +167,19 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
       if (!names)
         continue;
       in_scope(record->scope);
+      // A non-dependent member name must be declared in the class.
+      // Even before substituting arguments we can rule out an absent
+      // identifier. Full signature matching follows class instantiation.
+      if (!id.starts_with("operator") &&
+          std::ranges::none_of(record->body,
+                               [&](const Token &t) { return t.is(id); }))
+        diagnostic(body[member].loc,
+                   "no member named '" + id + "' in '" + record->name + "'",
+                   "E.member.definition");
       auto &members = ctx.class_members[record];
-      auto &def = members.definitions.emplace_back(MemberDefinition{
-          body, start, member, body.front().is("template"), head.variable});
+      auto &def = members.definitions.emplace_back(
+          MemberDefinition{body, start, member, body.front().is("template"),
+                           head.variable, (member - 1 - last) / 2});
       rename_parameters(def.tokens, *names);
       // A specialization may already exist when its definition is read.
       // New specializations see this definition via register_class_members.
@@ -176,8 +205,23 @@ void Parser::register_class_members(const Template &def, Ty type) {
 }
 void Parser::define_member(const MemberDefinition &def, Ty type,
                            const Scope &binding) {
+  auto outer = type;
+  Scope current;
+  for (auto i = def.member - 2 * def.nested; i < def.member; i += 2) {
+    auto label = unqualified(type->name);
+    current.names[label.substr(0, label.find('<'))] = type;
+    auto &part = def.tokens[i];
+    auto nested = ctx.names.find(type->name + "::" + part.text);
+    if (nested == ctx.names.end() || !nested->second->object())
+      diagnostic(part.loc,
+                 "no nested class named '" + part.text + "' in '" + type->name +
+                     "'",
+                 "E.member.definition");
+    type = nested->second->plain;
+  }
   auto label = unqualified(type->name);
   auto name = label.substr(0, label.find('<'));
+  current.names[name] = current.names[label] = type;
   auto source = def.tokens;
   if (def.templated) {
     source.erase(source.begin() + def.qualifier, source.begin() + def.member);
@@ -203,18 +247,29 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
                      type->name + "'",
                  "E.member.definition");
     auto data = it->second;
+    if (def.tokens[def.member + 1].is(";") &&
+        (data->constant ||
+         (data->is_static && !data->inline_storage && data->init))) {
+      // The class supplied the initializer. Check the type of the
+      // namespace-scope declaration without scheduling a second initializer.
+      Parser p(ctx, std::move(source));
+      p.ns = scope_of(type->name);
+      p.external_member = true;
+      p.template_depth = template_depth;
+      p.scopes = {binding, std::move(current)};
+      p.specialization = outer->name;
+      p.item();
+      return;
+    }
     if (ctx.static_definitions.contains(data) || !data->external)
       diagnostic(id.loc, "redefinition of '" + qualified + "'",
                  "E.decl.redefinition");
-    Scope current;
-    current.names[name] = type;
-    current.names[label] = type;
-    ctx.static_definitions.emplace(data,
-                                   DelayedBody{std::move(source),
-                                               {binding, std::move(current)},
-                                               scope_of(type->name),
-                                               type->record,
-                                               template_depth});
+    ctx.static_definitions.emplace(
+        data, StaticDefinition{DelayedBody{std::move(source),
+                                           {binding, std::move(current)},
+                                           scope_of(type->name),
+                                           type->record,
+                                           template_depth}});
     if (data->definition_requested)
       require_static(data, id.loc);
     return;
@@ -224,14 +279,12 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
   p.external_member = true;
   p.template_depth = template_depth;
   p.scopes.push_back(binding);
-  p.scopes.emplace_back();
-  p.scopes.back().names[name] = type;
-  p.scopes.back().names[label] = type;
+  p.scopes.push_back(std::move(current));
   if (def.templated) {
     p.owner = type->record;
     p.template_decl();
   } else {
-    p.specialization = type->name;
+    p.specialization = outer->name;
     if (!binding.packs.empty())
       p.expand_packs();
     p.item();
@@ -247,7 +300,7 @@ Variable *Parser::require_static(Variable *data, const Loc &use) {
   auto item = ctx.static_definitions.extract(data);
   if (!item)
     return data;
-  auto &saved = item.mapped();
+  auto &saved = item.mapped().declaration;
   Parser p(ctx, std::move(saved.tokens));
   p.ns = std::move(saved.ns);
   p.scopes = std::move(saved.scopes);
@@ -255,9 +308,16 @@ Variable *Parser::require_static(Variable *data, const Loc &use) {
   p.specialization = saved.owner->name;
   p.external_member = true;
   try {
-    if (!p.scopes.front().packs.empty())
-      p.expand_packs();
-    p.item();
+    if (item.mapped().in_class) {
+      p.owner = saved.owner;
+      p.member_access = data->access;
+      p.static_initializer = data;
+      p.declaration(true, true);
+    } else {
+      if (!p.scopes.front().packs.empty())
+        p.expand_packs();
+      p.item();
+    }
     if (!p.done())
       p.error("trailing tokens after static member definition");
   } catch (Error &error) {

@@ -305,6 +305,49 @@ int main() {
                             from emulate import execute
                             self.assertEqual(execute(exe, target), 42)
 
+        def test_delayed_member_lookup(self):
+            # Compiler policy only. Changing lookup between the point of
+            # declaration and complete class scope can be IFNDR. Never run
+            # these sources or use an external compiler as a required oracle.
+            late_names = {
+                "call": ("get()", "static int get() { return 1; }"),
+                "data": ("n", "inline static T n = 1;"),
+            }
+            for year in (20, 23, 26):
+                option = f"-std=c++{year}"
+                for label, (use, declaration) in late_names.items():
+                    with self.subTest(year=year, kind=label):
+                        source = ("template<class T> struct X {\n"
+                                  f"  inline static T value = {use};\n"
+                                  f"  {declaration}\n"
+                                  "};\nint get_value() { return X<int>::value; }\n")
+                        diag = json.loads(tool("check", option, "--json", "-",
+                                               input=source, ok=False))
+                        self.assertEqual(diag["code"], "E.lookup.name")
+                        self.assertEqual(diag["location"]["line"], 2)
+                for definition in ("int X<T>::f() { return 0; }", "int X<T>::n = 0;"):
+                    with self.subTest(year=year, definition=definition):
+                        source = ("template<class T> struct X {};\n"
+                                  "template<class T> " + definition + "\n")
+                        diag = json.loads(tool("check", option, "--json", "-",
+                                               input=source, ok=False))
+                        self.assertEqual(diag["code"], "E.member.definition")
+                        self.assertEqual(diag["location"]["line"], 2)
+                source = """constexpr int f() { return 42; }
+template<class T> struct X {
+  static constexpr T a = f();
+  static constexpr int f() { return 1; }
+};
+static_assert(X<int>::a == 42);
+template<class T> struct Y {
+  static constexpr int f(long) { return 42; }
+  static constexpr T a = f(0);
+  static constexpr int f(int) { return 1; }
+};
+static_assert(Y<int>::a == 42);
+"""
+                tool("check", option, "--json", "-", input=source)
+
         def test_static_initialization_traps(self):
             src = "int f(){ static int n=f(); return n; } int main(){return f();}"
             diag = json.loads(tool("", "--run", "--json", "-", input=src, ok=False))

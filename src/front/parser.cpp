@@ -315,9 +315,16 @@ Ty Parser::lookup_type(const string &name) const {
   if (owner && (unqualified(owner->name) == name ||
                 unqualified(owner->name).starts_with(name + "<")))
     return owner->type;
-  for (auto &p : paths(name))
+  for (auto &p : paths(name)) {
+    if (static_initializer) {
+      auto &declared = static_initializer->owner->declared_types;
+      if (auto it = declared.find(p);
+          it != declared.end() && it->second > static_initializer->declared_at)
+        continue;
+    }
     if (ctx.names.contains(p))
       return ctx.names.at(p);
+  }
   return nullptr;
 }
 Variable *Parser::lookup(const string &name) const {
@@ -329,10 +336,11 @@ Variable *Parser::lookup(const string &name) const {
       return nullptr;
   }
   if (owner)
-    if (auto *v = owner->field(name))
+    if (auto *v = owner->field(name); v && !later_member(v))
       return v;
   for (auto &p : paths(name)) {
-    if (auto v = ctx.globals.find(p); v != ctx.globals.end())
+    if (auto v = ctx.globals.find(p);
+        v != ctx.globals.end() && !later_member(v->second))
       return v->second;
     // [basic.lookup.unqual] A nearer function declaration stops the
     // search even if a variable in an enclosing scope is callable.
@@ -354,10 +362,15 @@ void Parser::declare(Variable *v) {
   auto &table =
       v->storage == Storage::Global ? ctx.globals : scopes.back().vars;
   if (auto it = table.find(v->name); it != table.end()) {
-    if (v->storage == Storage::Global && it->second->type == v->type &&
+    auto prior = it->second->type;
+    bool completes_array = prior->array() && !prior->count &&
+                           v->type->array() && prior->elem == v->type->elem;
+    if (v->storage == Storage::Global &&
+        (prior == v->type || completes_array) &&
         (it->second->external || v->external)) {
       if (v->external)
         return;
+      v->declared_at = it->second->declared_at;
     } else
       diagnostic(v->loc, "redefinition of '" + v->name + "'",
                  "E.decl.redefinition");
@@ -372,8 +385,10 @@ void Parser::alias(string name, Ty t, Loc loc) {
     diagnostic(loc, "conflicting type alias '" + name + "'");
   table[name] = t;
   publish(name, t);
-  if (owner && !fn)
+  if (owner && !fn) {
     ctx.type_access[name] = {owner, member_access};
+    owner->declared_types.try_emplace(name, ++owner->declaration_count);
+  }
 }
 bool Parser::type_start() const {
   if (is("__builtin_cfcpp_type"))

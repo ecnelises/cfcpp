@@ -296,6 +296,21 @@ void Parser::item() {
     size_t i = 0;
     while (peek(i).id() && is("::", i + 1) && is("::", i + 3))
       i += 2;
+    if (peek(i).id() && is("::", i + 1) && is("operator", i + 2) &&
+        (peek(i + 3).id() || is("::", i + 3))) {
+      string class_name;
+      for (size_t j = 0; j <= i; ++j)
+        class_name += pop().text;
+      need("::");
+      auto type = lookup_type(class_name);
+      if (!type || !type->object() || !type->record->complete)
+        diagnostic(peek().loc, "expected a complete class",
+                   "E.member.definition");
+      owner = type->record;
+      conversion_declaration(spec, start);
+      owner = nullptr;
+      return;
+    }
     bool dtor = is("~", i + 2);
     if (peek(i).id() && is("::", i + 1) && is("(", i + 3 + dtor) &&
         peek(i).text == peek(i + 2 + dtor).text) {
@@ -422,7 +437,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     pos = save;
   }
   Args declarations;
+  auto first_declarator = pos;
   do {
+    auto declarator_start = pos;
     auto d = anonymous
                  ? Declarator{base, ".union." + to_string(ctx.unique++), loc}
              : field && is(":") ? Declarator{base, {}, peek().loc}
@@ -479,16 +496,47 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                    : global || spec.is_static ? Storage::Global
                                               : Storage::Local;
     string name = global && !member ? qualify(d.name) : d.name;
+    // [class.static.data] An in-class integral constant keeps its
+    // initializer when a definition supplies storage. The deprecated
+    // constexpr redeclaration similarly introduces no new object.
+    if (global && !field && !spec.is_static && d.name.contains("::") &&
+        is(";")) {
+      if (auto it = ctx.globals.find(name); it != ctx.globals.end()) {
+        auto prev = it->second;
+        if (prev->owner && ((prev->constant && spec.constant) ||
+                            (prev->is_static && !prev->inline_storage &&
+                             prev->init && prev->type->is_const))) {
+          auto type = spec.constant && !d.type->ref() ? ty.qualify(d.type, true)
+                                                      : d.type;
+          if (type != prev->type)
+            diagnostic(d.loc, "conflicting declaration of '" + name + "'",
+                       "E.decl.redefinition");
+          if (!prev->constant) {
+            prev->is_static = false;
+            prev->inline_storage = external_member;
+            if (prev->image) {
+              prev->image->local = false;
+              prev->image->weak = external_member;
+            }
+          }
+          continue;
+        }
+      }
+    }
     auto v = ctx.variable(name, d.type, d.loc, storage);
     if (field && owner) {
       v->owner = owner;
       v->access = member_access;
+      v->declared_at = ++owner->declaration_count;
     } else if (global && d.name.contains("::")) {
       if (auto previous = ctx.globals.find(name);
           previous != ctx.globals.end()) {
         v->owner = previous->second->owner;
         v->access = previous->second->access;
       }
+      if (v->owner && spec.is_static)
+        diagnostic(d.loc, "static cannot be repeated on a member definition",
+                   "E.member.definition");
       if (!v->owner && ctx.names.contains(scope_of(name)))
         diagnostic(d.loc,
                    "no static data member named '" + unqualified(name) +
@@ -564,11 +612,28 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                  "condition variable requires a brace-or-equal-initializer and "
                  "non-array type",
                  "E.condition.initializer");
+    bool in_class_constant = field && spec.is_static && !spec.inline_decl &&
+                             !spec.constant && (equal || direct);
+    if (in_class_constant && (!v->type->is_const || v->type->is_volatile ||
+                              !(v->type->integral() || v->type->k == K::Enum)))
+      diagnostic(d.loc,
+                 "initializer requires an inline member or a non-volatile "
+                 "const integral or enumeration type",
+                 "E.member.initializer");
     // An in-class, non-inline static member declaration may name the
     // still incomplete enclosing type. Its definition follows the class.
     v->external = (spec.external || (field && spec.is_static &&
                                      !spec.inline_decl && !spec.constant)) &&
                   !equal && !direct;
+    // [temp.inst] The declaration of an inline static member is needed
+    // before its initializer. A placeholder still needs its initializer
+    // now to determine the type of the member.
+    bool delay_data = field && spec.is_static &&
+                      (spec.inline_decl || spec.constant) && !external_member &&
+                      !specialization.empty() && !v->type->placeholder() &&
+                      v->type->k != K::Deduced &&
+                      (!v->type->ref() || !v->type->elem->placeholder());
+    v->external |= delay_data;
     if (!v->external)
       complete_class(d.type, d.loc);
     if (spec.constant && !v->type->placeholder() && !v->type->ref())
@@ -578,6 +643,21 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         scopes.back().vars[v->name] = v;
       else
         declare(v);
+    }
+    if (delay_data) {
+      Tokens source(tokens.begin() + declaration_start,
+                    tokens.begin() + first_declarator);
+      source.insert(source.end(), tokens.begin() + declarator_start,
+                    tokens.begin() + pos - size_t(equal));
+      if (equal || direct) {
+        auto init = capture_initializer(v->loc, false, equal);
+        source.insert(source.end(), init.begin(), init.end());
+      }
+      source.push_back({Kind::Punct, ";", v->loc});
+      ctx.static_definitions.emplace(
+          v, StaticDefinition{
+                 {std::move(source), scopes, ns, owner, template_depth}, true});
+      continue;
     }
     if (anonymous) {
       for (auto part : d.type->record->fields) {
@@ -728,7 +808,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     if (storage == Storage::Global ||
         (spec.constant &&
          (type->aggregate() || type->member_function() || type->ref())))
-      static_initialize(ctx, *v, spec.constant || spec.init);
+      static_initialize(ctx, *v,
+                        spec.constant || spec.init || in_class_constant);
     if (v->image)
       check_immediate_result(ctx, *v);
     else if (storage == Storage::Global)
@@ -1133,6 +1214,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     f = prev;
     current.exported = prev->exported;
     current.body_requested = prev->body_requested;
+    current.declared_at = prev->declared_at;
     if (defined)
       *f = std::move(current);
     break;
@@ -1145,6 +1227,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if ((current.c_link && std::ranges::any_of(set, &Function::c_link)) ||
         (!set.empty() && current.name == "main"))
       diagnostic(d.loc, "function cannot be overloaded");
+    if (current.owner && !current.owner->complete)
+      current.declared_at = ++current.owner->declaration_count;
     f = &ctx.functions.emplace_back(std::move(current));
     set.push_back(f);
     if (f->owner)

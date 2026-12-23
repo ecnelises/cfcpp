@@ -328,6 +328,8 @@ void Parser::template_decl() {
   def.loc = loc;
   def.owner = owner;
   def.access = member_access;
+  if (owner && !owner->complete)
+    def.declared_at = ++owner->declaration_count;
   if (owner)
     def.environment = scopes;
   template_parameters(def);
@@ -396,8 +398,9 @@ void Parser::template_decl() {
     size_t last_open = 0, last_end = 0;
     vector<Tokens> last_args;
     while (!is(";") && !is("{") && !is("=")) {
-      if (owner && is("operator") && (peek(1).id() || is("::", 1)) &&
-          !is("new", 1) && !is("delete", 1) && !is("co_await", 1)) {
+      if ((owner || (pos > start && tokens[pos - 1].is("::"))) &&
+          is("operator") && (peek(1).id() || is("::", 1)) && !is("new", 1) &&
+          !is("delete", 1) && !is("co_await", 1)) {
         match = pos++;
         auto first = pos;
         while (!done() && !is("(") && !is(";") && !is("{")) {
@@ -441,6 +444,14 @@ void Parser::template_decl() {
         last_end = pos;
         continue;
       }
+      if (is("[") && pos > start && tokens[pos - 1].id() && !is("[", 1)) {
+        // Array bounds belong to the declarator, not the template name.
+        match = pos - 1;
+        def.variable = true;
+        while (is("["))
+          group("[", "]");
+        break;
+      }
       if (is("(")) {
         if (pos > start && tokens[pos - 1].id() &&
             tokens[pos - 1].text != "decltype" &&
@@ -453,7 +464,7 @@ void Parser::template_decl() {
       }
       pop();
     }
-    if (!is("(")) {
+    if (!is("(") && !def.variable) {
       if (pos == start)
         error("expected template name");
       match = pos - 1;
@@ -1043,6 +1054,8 @@ Overloads Parser::specialize(const string &name,
   auto patterns = ctx.generic.at(name);
   for (size_t i = 0; i < patterns.size(); ++i) {
     auto def = patterns[i];
+    if (later_member(def))
+      continue;
     if (foreign && !def->exported && !def->friend_class)
       continue;
     if (def->friend_class &&

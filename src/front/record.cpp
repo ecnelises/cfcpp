@@ -40,8 +40,10 @@ Ty Parser::record(bool define) {
     r.is_class = key.is("class");
     r.enclosing = owner;
     r.enclosing_function = fn;
-    if (owner && !fn)
+    if (owner && !fn) {
       ctx.type_access[full] = {owner, member_access};
+      owner->declared_types.try_emplace(full, ++owner->declaration_count);
+    }
     if (fn)
       scopes.back().names[name] = t;
     else
@@ -88,6 +90,8 @@ void Parser::conversion_declaration(Spec spec, size_t start) {
   auto type_end = pos;
   need("(");
   Declarator d{result, "operator " + result->name, loc};
+  if (owner->complete && !instantiating_function)
+    d.name = owner->name + "::" + d.name;
   d.params = parameters(d.variadic);
   if (d.variadic ||
       (!d.params.empty() &&

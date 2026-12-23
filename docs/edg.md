@@ -178,3 +178,24 @@ Across 61 source files on applicable versions, there are 179 items in total, of 
 * EDG accepts [closure types](../tests/conformance/cases/diagnostics/anonymous-union-closure.cpp) in default member initializers in all three editions. N4861 and N4950 prohibit nested types. N5050 [class.union.anon](https://timsong-cpp.github.io/cppwp/n5050/class.union.anon#1) explicitly lists closure types.
 
 EDG accepts the [assertion that two member pointers to different variants are equal](../tests/conformance/cases/language/anonymous-union-member-equality.cpp). In C++23 mode GCC 14 accepts it and Clang 19 rejects it. The assertion follows [expr.eq](https://timsong-cpp.github.io/cppwp/n5050/expr.eq#4.5).
+
+## Out-of-class definitions and static members
+
+The following commands compare [out-of-class definitions of](../src/front/member_definition.cpp), in-class static initialization, nested classes, and conversion function templates. EDG 7.0 uses the fixed commit and strict mode described above.
+
+~~~sh
+python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/eccp" \
+  --reference-only --filter '/template-definition-' \
+  --json build/edg-template-definitions.json
+~~~
+
+85 source files produce 254 comparisons under the applicable standard versions, with 236 passing and the following six test cases exhibiting one discrepancy each across the three versions.
+
+| Use cases | The results of EDG 7.0 | Expected basis |
+| --- | --- | --- |
+| [Unused inline static members](../tests/conformance/cases/language/template-definition-inline-unused.cpp) and [constexpr members](../tests/conformance/cases/language/template-definition-constexpr-unused.cpp) | The check for `T::value` was performed when completing the class specialization, and an error was reported at `T = int`. | Declaration only, no initializer referenced |
+| [Incrementing the count](../tests/conformance/cases/language/template-definition-inline-once.cpp) and the [default constructor](../tests/conformance/cases/language/template-definition-unused-constructor.cpp) | Returns 44 | Static members that use only `X<int>` should have both the counter and member values equal to 1, returning 42 |
+| [Outer constraint lost](../tests/conformance/cases/diagnostics/template-definition-outer-constraint.cpp) | No expected error was generated. | [temp.class](https://timsong-cpp.github.io/cppwp/n5050/temp.class#3) specifies that the outer template-head shall be [equivalent](https://timsong-cpp.github.io/cppwp/n5050/temp.over.link) |
+| [volatile in-class initializer](../tests/conformance/cases/diagnostics/template-definition-volatile.cpp) | No expected error was generated. | [class.static.data](https://timsong-cpp.github.io/cppwp/n5050/class.static.data) The permitted non-inline in-class constant initializers for static data members must be non-volatile. |
+
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/temp.inst), [N4950](https://timsong-cpp.github.io/cppwp/n4950/temp.inst), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/temp.inst#4) all stipulate that initialization and the corresponding side effects occur only when the member is used in a manner that requires a static data member definition. All four runtime test cases return 42 in C++23 strict mode on both GCC 14 and Clang 19. These results describe only the actual configurations of these compilers and cannot be generalized to other products using the EDG frontend.

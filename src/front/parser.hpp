@@ -159,6 +159,7 @@ class Parser {
   Ty enumeration(bool define);
   void record_body(Record *r);
   void complete_special_members(Record &record);
+  Tokens capture_initializer(const Loc &loc, bool parameter, bool equal);
   void save_default(Variable *field, bool equal);
   Expr source_location(Ty type, const Loc &loc, string function);
   Expr default_at(Expr init, const Loc &loc, string_view function);
@@ -277,6 +278,14 @@ class Parser {
                     Loc loc, string name);
   void template_decl();
   bool external_member = false;
+  // A static data initializer is not a complete-class context. Retain
+  // its declaration point even when we parse it after completing the class.
+  const Variable *static_initializer = nullptr;
+  bool later_member(const auto *item) const {
+    return static_initializer && item &&
+           item->owner == static_initializer->owner &&
+           item->declared_at > static_initializer->declared_at;
+  }
   bool member_definition(const Template &head, size_t prefix);
   void register_class_members(const Template &def, Ty type);
   Variable *require_static(Variable *data, const Loc &use);

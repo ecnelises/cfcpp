@@ -240,6 +240,7 @@ struct Variable {
   bool anonymous_union = false;
   bool block_static = false, inline_storage = false;
   bool definition_requested = false;
+  size_t declared_at = 0;
   bool object_parameter = false;
   bool imported = false;
   bool is_base = false, is_virtual_base = false;
@@ -295,6 +296,7 @@ struct Function {
   bool can_propagate = false;
   int vslot = -1;
   Function *conversion = nullptr;
+  size_t declared_at = 0;
   bool method() const { return owner && !is_static; }
   bool explicit_object() const {
     return !params.empty() && params.front()->object_parameter;
@@ -357,6 +359,8 @@ struct Record {
     Access access;
   };
   Map<vector<Import>> imports;
+  size_t declaration_count = 0;
+  Map<size_t> declared_types;
   const Import *introduced(Record *base, const string &id) const;
   bool permits(Access access, const Record *context, const Function *function,
                const Record *through = nullptr) const;
@@ -463,6 +467,7 @@ struct Template {
   Record *friend_class = nullptr;
   Access access = Access::Public;
   vector<Scope> environment;
+  size_t declared_at = 0;
 };
 // Textual inclusions and header units declare entities in the global
 // module. Keep their identity shared, but track which units can name them.
@@ -476,6 +481,11 @@ struct MemberDefinition {
   Tokens tokens;
   size_t qualifier, member;
   bool templated, variable = false;
+  size_t nested = 0;
+};
+struct StaticDefinition {
+  DelayedBody declaration;
+  bool in_class = false;
 };
 struct ClassMembers {
   std::deque<MemberDefinition> definitions;
@@ -507,7 +517,7 @@ struct Context {
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;
-  std::unordered_map<Variable *, DelayedBody> static_definitions;
+  std::unordered_map<Variable *, StaticDefinition> static_definitions;
   Map<Ty> type_instances;
   std::unordered_map<Ty, ClassBinding> pending_classes;
   std::unordered_map<const Template *, ClassMembers> class_members;
