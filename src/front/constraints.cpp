@@ -24,10 +24,23 @@ bool substitution_failure(const Error &e) {
 }
 } // namespace
 bool Parser::concept_name(const string &name) const {
-  for (auto &path : paths(name))
-    if (auto found = ctx.generic.find(path);
-        found != ctx.generic.end() && !found->second.empty())
-      return found->second.front()->is_concept;
+  // [basic.lookup.unqual] A closer declaration can hide an outer concept.
+  // Respect the same stopping points when parsing a type-constraint as
+  // when deciding whether the token starts a type-id.
+  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+    if (it->names.contains(name) || it->vars.contains(name) ||
+        it->block_functions.contains(name) ||
+        it->using_functions.contains(name))
+      return false;
+  for (auto &path : paths(name)) {
+    if (ctx.names.contains(path) || ctx.globals.contains(path) ||
+        (ctx.overloads.contains(path) && !visible_functions(path).empty()))
+      return false;
+    if (auto found = ctx.generic.find(path); found != ctx.generic.end())
+      for (auto candidate : found->second)
+        if (!candidate->friend_class && !later_member(candidate))
+          return candidate->is_concept;
+  }
   return false;
 }
 

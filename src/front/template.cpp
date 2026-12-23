@@ -172,7 +172,9 @@ void Parser::template_parameters(Template &def) {
       string name;
       for (size_t k = 0; k < stop && !part[k].is("<"); ++k)
         name += part[k].text;
-      if (concept_name(name)) {
+      if (std::ranges::find(def.params, name, &TemplateParam::name) ==
+              def.params.end() &&
+          concept_name(name)) {
         param.type = true;
         add_constraint(
             def, applied_constraint(Tokens(part.begin(), part.begin() + stop),
