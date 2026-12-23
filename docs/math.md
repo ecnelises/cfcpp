@@ -61,3 +61,21 @@ to rounding modes, floating-point exception flags, NaN payload strings,
 the full set of error conditions and the complete elementary and special
 function families remain open. The library uses the target errno interface
 for the domain and range errors it reports.
+
+## Exponentials and logarithms
+
+[Range reduction](../lib/c++/include/__cf/math_exp) splits the natural
+logarithm of two into a high part and a residual. For exponentials the
+reduced argument has magnitude at most half the logarithm of two. The
+series starts with the quadratic term so that `expm1` can keep the
+leading argument separate. Logarithms normalize the significand close
+to one, then use the odd series for the inverse hyperbolic tangent.
+`log1p` compensates for the rounding of the sum near one.
+
+The elementary part of `make math-diff` can be run directly with
+`python3 tests/elementary_diff.py --count 4096`. It compares seven
+binary64 functions at two optimization levels with a 90-digit decimal
+model. The report gives the maximum distance between representable
+values for each function. The default two-step tolerance is a regression
+threshold. It does not imply correct rounding or an error bound over
+all inputs.

@@ -42,8 +42,8 @@ template <class F> std::optional<uint64_t> real(Op op, F x, F y, bool strict) {
       return {};
     return bits(std::sqrt(x));
   case Neg:
-    result = -x;
-    break;
+    // Negation only changes the sign bit, even for infinities and NaNs.
+    return bits(-x);
   case Eq:
     return x == y;
   case Ne:

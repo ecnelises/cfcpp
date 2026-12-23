@@ -1,0 +1,140 @@
+#pragma once
+#include <numbers>
+
+namespace std {
+namespace __cf_math {
+// The high part has enough trailing zero bits for multiplication by any
+// exponent encountered in a binary64 range reduction to be exact.
+inline constexpr double ln2_hi = 0x1.62e42fee00000p-1;
+inline constexpr double ln2_lo = 1.908214929270587816e-10;
+
+// On the reduced interval |z| <= log(2)/2, build exp(z)-1 directly
+// so that tiny arguments retain their significant digits.
+constexpr double exp_tail(double z) {
+  double p = 1;
+  for (int i = 17; i >= 3; --i)
+    p = 1 + z * p / i;
+  return 0.5 * z * z * p;
+}
+
+constexpr double exponential(double x, bool base_two, bool minus_one) {
+  if (std::isnan(x) || x == HUGE_VAL)
+    return x;
+  if (x == -HUGE_VAL)
+    return minus_one ? -1.0 : 0.0;
+  if (x == 0)
+    return minus_one ? x : 1.0;
+  if (x >= (base_two ? 1024.0 : 710.0)) {
+    report(ERANGE);
+    return HUGE_VAL;
+  }
+  if (x <= (base_two ? -1075.0 : -746.0)) {
+    if (minus_one)
+      return -1;
+    report(ERANGE);
+    return 0;
+  }
+  int k = static_cast<int>(
+      Binary<double>::nearest(base_two ? x : x * numbers::log2e));
+  double high = base_two ? (x - k) * ln2_hi : x - k * ln2_hi;
+  double low = base_two ? (x - k) * ln2_lo : -k * ln2_lo;
+  double z = high + low;
+  double tail = exp_tail(z);
+  tail += ((high - z) + low) * (1 + (z + tail));
+  if (minus_one) {
+    if (k == 0)
+      return z + tail;
+    if (k < -54)
+      return -1;
+    // When k == 1 the subtracted unit can cancel part of the
+    // reduced argument. Combine it before rounding the residual.
+    if (k == 1 && z < -0.25)
+      return 2 * ((0.5 + z) + tail);
+    if (k > 0 && k < 54)
+      return Binary<double>::scale(
+          (1 - Binary<double>::scale(1, -k)) + (z + tail), k);
+    if (k < 0)
+      return (Binary<double>::scale(1, k) - 1) +
+             Binary<double>::scale(z + tail, k);
+  }
+  double value = scale(1 + (z + tail), k);
+  return minus_one ? value - 1 : value;
+}
+
+// log(1+u) = 2 atanh(u/(2+u)). Keep the leading u separate so the
+// rounded division contributes only to the smaller correction term.
+constexpr double reduced_log(double u) {
+  double z = u / (2 + u);
+  double square = z * z;
+  double tail = 0;
+  for (int i = 25; i >= 3; i -= 2)
+    tail = square * (1.0 / i + tail);
+  return u - z * (u - 2 * tail);
+}
+
+constexpr double logarithm(double x, int base) {
+  if (std::isnan(x) || x == HUGE_VAL)
+    return x;
+  if (x == 0) {
+    report(ERANGE);
+    return -HUGE_VAL;
+  }
+  if (x < 0) {
+    report(EDOM);
+    return numeric_limits<double>::quiet_NaN();
+  }
+  int exponent = 0;
+  double part = Binary<double>::split(x, &exponent);
+  if (part < 0.5 * numbers::sqrt2) {
+    part *= 2;
+    --exponent;
+  }
+  double reduced = reduced_log(part - 1);
+  if (base == 2)
+    return exponent + reduced * numbers::log2e;
+  if (base == 10)
+    return exponent * 0x1.3441350900000p-2 +
+           (reduced * numbers::log10e + exponent * 0x1.ef3fde623e256p-35);
+  return exponent * ln2_hi + (reduced + exponent * ln2_lo);
+}
+constexpr double log_plus_one(double x) {
+  if (x == 0 || !std::isfinite(x))
+    return x == -HUGE_VAL ? logarithm(x, 0) : x;
+  if (x >= -0.25 && x <= 0.375)
+    return reduced_log(x);
+  double sum = 1 + x;
+  if (sum <= 0)
+    return logarithm(sum, 0);
+  double error = x > 1 ? (sum - x) - 1 : (sum - 1) - x;
+  return logarithm(sum, 0) - error / sum;
+}
+
+template <class R> constexpr R narrow(double value) {
+  R result = static_cast<R>(value);
+  if constexpr (is_same_v<R, float>) {
+    if (value != 0 && std::isfinite(value) &&
+        (result == 0 || std::isinf(result)))
+      report(ERANGE);
+  }
+  return result;
+}
+} // namespace __cf_math
+
+#define __CF_ELEMENTARY(name, expr)                                            \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  __CF_ROOT_CX __cf_math::Promote<T> name(T value) {                           \
+    double x = static_cast<double>(value);                                     \
+    return __cf_math::narrow<__cf_math::Promote<T>>(expr);                     \
+  }                                                                            \
+  __CF_ROOT_CX float name##f(float x) { return std::name(x); }                 \
+  __CF_ROOT_CX long double name##l(long double x) { return std::name(x); }
+__CF_ELEMENTARY(exp, __cf_math::exponential(x, false, false))
+__CF_ELEMENTARY(exp2, __cf_math::exponential(x, true, false))
+__CF_ELEMENTARY(expm1, __cf_math::exponential(x, false, true))
+__CF_ELEMENTARY(log, __cf_math::logarithm(x, 0))
+__CF_ELEMENTARY(log2, __cf_math::logarithm(x, 2))
+__CF_ELEMENTARY(log10, __cf_math::logarithm(x, 10))
+__CF_ELEMENTARY(log1p, __cf_math::log_plus_one(x))
+#undef __CF_ELEMENTARY
+} // namespace std

@@ -237,6 +237,7 @@ inline long double nanl(const char *) {
 }
 
 } // namespace std
+#include <__cf/math_exp>
 #include <__cf/math_remainder>
 #include <__cf/math_scale>
 #undef __CF_ROOT_CX
