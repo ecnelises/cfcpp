@@ -1,6 +1,11 @@
 LIBRARY kernel32.dll
 EXPORTS
+    CloseHandle
+    GetActiveProcessorCount
+    GetCurrentThreadId
     GetDynamicTimeZoneInformation
     GetSystemTimePreciseAsFileTime
     QueryPerformanceCounter
     QueryPerformanceFrequency
+    Sleep
+    WaitForSingleObject

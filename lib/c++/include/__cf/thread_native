@@ -1,0 +1,98 @@
+#pragma once
+#include <__cf/clock>
+#include <cerrno>
+
+namespace std::__cf {
+#if defined(_WIN32)
+using NativeThread = void *;
+using ThreadResult = unsigned;
+extern "C" size_t _beginthreadex(void *, unsigned, unsigned (*)(void *), void *,
+                                 unsigned, unsigned *);
+extern "C" unsigned long WaitForSingleObject(void *, unsigned long);
+extern "C" int CloseHandle(void *);
+extern "C" unsigned long GetCurrentThreadId();
+extern "C" unsigned long GetActiveProcessorCount(unsigned short);
+extern "C" void Sleep(unsigned long);
+
+inline size_t current_thread_id() noexcept { return GetCurrentThreadId(); }
+inline unsigned processors() noexcept {
+  return GetActiveProcessorCount(0xffff);
+}
+inline void yield_thread() noexcept { Sleep(0); }
+inline void sleep_thread(long long ns) noexcept {
+  // INFINITE has to be reserved for untimed waits.
+  auto ms = ns / 1000000 + (ns % 1000000 != 0);
+  while (ms > 0xfffffffe) {
+    Sleep(0xfffffffe);
+    ms -= 0xfffffffe;
+  }
+  Sleep(static_cast<unsigned long>(ms));
+}
+#else
+#if defined(__APPLE__)
+using NativeThread = void *;
+extern "C" int sysctlbyname(const char *, void *, size_t *, void *, size_t);
+inline unsigned processors() noexcept {
+  unsigned count = 0;
+  size_t len = sizeof(count);
+  return sysctlbyname("hw.logicalcpu", &count, &len, nullptr, 0) == 0 ? count
+                                                                      : 0;
+}
+inline size_t thread_number(NativeThread t) noexcept {
+  return reinterpret_cast<size_t>(t);
+}
+#else
+using NativeThread = unsigned long;
+extern "C" int get_nprocs();
+inline unsigned processors() noexcept { return get_nprocs(); }
+inline size_t thread_number(NativeThread t) noexcept { return t; }
+#endif
+using ThreadResult = void *;
+extern "C" int pthread_create(NativeThread *, const void *,
+                              ThreadResult (*)(void *), void *);
+extern "C" int pthread_join(NativeThread, void **);
+extern "C" int pthread_detach(NativeThread);
+extern "C" NativeThread pthread_self();
+extern "C" int sched_yield();
+extern "C" int nanosleep(const timespec *, timespec *);
+inline size_t current_thread_id() noexcept {
+  return thread_number(pthread_self());
+}
+inline void yield_thread() noexcept { sched_yield(); }
+inline void sleep_thread(long long ns) noexcept {
+  timespec time{ns / 1000000000, ns % 1000000000};
+  timespec remaining;
+  while (nanosleep(&time, &remaining) && errno == EINTR)
+    time = remaining;
+}
+#endif
+
+struct ThreadHandle {
+  NativeThread handle{};
+  size_t number{};
+  bool start(ThreadResult (*run)(void *), void *arg) noexcept {
+#if defined(_WIN32)
+    unsigned id;
+    auto h = _beginthreadex(nullptr, 0, run, arg, 0, &id);
+    if (!h)
+      return false;
+    handle = reinterpret_cast<void *>(h);
+    number = id;
+#else
+    if (pthread_create(&handle, nullptr, run, arg))
+      return false;
+    number = thread_number(handle);
+#endif
+    return true;
+  }
+  int release(bool wait) noexcept {
+#if defined(_WIN32)
+    if (wait && WaitForSingleObject(handle, 0xffffffff) != 0)
+      return ESRCH;
+    return CloseHandle(handle) ? 0 : ESRCH;
+#else
+    return wait ? pthread_join(handle, nullptr) : pthread_detach(handle);
+#endif
+  }
+};
+} // namespace std::__cf

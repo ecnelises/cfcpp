@@ -3,6 +3,7 @@ EXPORTS
     __p___argc
     __p___argv
     __acrt_iob_func
+    _beginthreadex
     _wfopen
     _fseeki64
     _ftelli64

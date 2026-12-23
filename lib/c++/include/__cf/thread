@@ -1,0 +1,180 @@
+#pragma once
+#include <__cf/chrono_clocks>
+#include <__cf/hash>
+#include <__cf/thread_native>
+#include <atomic>
+#include <exception>
+#include <system_error>
+#include <tuple>
+#if __cplusplus >= 202302L
+#include <__cf/format_render>
+#endif
+
+namespace std {
+namespace __cf {
+template <class F, class... Args> struct ThreadJob {
+  atomic<bool> ready{false};
+  decay_t<F> function;
+  tuple<decay_t<Args>...> arguments;
+
+  ThreadJob(F &&f, Args &&...args)
+      : function(static_cast<F &&>(f)),
+        arguments(static_cast<Args &&>(args)...) {}
+
+  static ThreadResult run(void *p) noexcept {
+    auto *job = static_cast<ThreadJob *>(p);
+    while (!job->ready.load(memory_order_acquire))
+      yield_thread();
+    std::apply(std::move(job->function), std::move(job->arguments));
+    delete job;
+    return {};
+  }
+};
+
+[[noreturn]] inline void thread_error(errc e) {
+  throw system_error(make_error_code(e));
+}
+} // namespace __cf
+
+class thread {
+  __cf::ThreadHandle __state;
+  void __release(bool wait) {
+    if (!joinable())
+      __cf::thread_error(errc::invalid_argument);
+    if (wait && __state.number == __cf::current_thread_id())
+      __cf::thread_error(errc::resource_deadlock_would_occur);
+    int error = __state.release(wait);
+    if (error)
+      __cf::thread_error(static_cast<errc>(error));
+    __state = {};
+  }
+
+public:
+  class id {
+    size_t __value{};
+
+  public:
+    id() noexcept = default;
+    static id __from(size_t v) noexcept {
+      id result;
+      result.__value = v;
+      return result;
+    }
+    size_t __number() const noexcept { return __value; }
+  };
+  using native_handle_type = __cf::NativeThread;
+
+  thread() noexcept = default;
+  template <class F, class... Args>
+    requires(!is_same_v<remove_cvref_t<F>, thread>)
+  explicit thread(F &&f, Args &&...args) {
+    static_assert(is_constructible_v<decay_t<F>, F>);
+    static_assert((is_constructible_v<decay_t<Args>, Args> && ...));
+    static_assert(is_invocable_v<decay_t<F>, decay_t<Args>...>);
+    using Job = __cf::ThreadJob<F, Args...>;
+    auto *job = new Job(static_cast<F &&>(f), static_cast<Args &&>(args)...);
+    if (!__state.start(&Job::run, job)) {
+      delete job;
+      __cf::thread_error(errc::resource_unavailable_try_again);
+    }
+    // Publish the handle before the callable can inspect its own thread.
+    job->ready.store(true, memory_order_release);
+  }
+  thread(thread &&t) noexcept { swap(t); }
+  thread(const thread &) = delete;
+  thread &operator=(const thread &) = delete;
+  thread &operator=(thread &&t) noexcept {
+    if (joinable())
+      std::terminate();
+    swap(t);
+    return *this;
+  }
+  ~thread() {
+    if (joinable())
+      std::terminate();
+  }
+  void swap(thread &t) noexcept { std::swap(__state, t.__state); }
+  bool joinable() const noexcept { return __state.number != 0; }
+  void join() { __release(true); }
+  void detach() { __release(false); }
+  id get_id() const noexcept { return id::__from(__state.number); }
+  native_handle_type native_handle() { return __state.handle; }
+  static unsigned hardware_concurrency() noexcept { return __cf::processors(); }
+};
+
+inline void swap(thread &a, thread &b) noexcept { a.swap(b); }
+inline bool operator==(thread::id a, thread::id b) noexcept {
+  return a.__number() == b.__number();
+}
+inline strong_ordering operator<=>(thread::id a, thread::id b) noexcept {
+  return a.__number() <=> b.__number();
+}
+template <> struct hash<thread::id> {
+  size_t operator()(thread::id t) const noexcept { return t.__number(); }
+};
+
+namespace __cf {
+template <class C> basic_string<C> id_text(thread::id id) {
+  C digits[20];
+  size_t first = 20;
+  auto value = id.__number();
+  do {
+    digits[--first] = static_cast<C>('0' + value % 10);
+    value /= 10;
+  } while (value);
+  return basic_string<C>(digits + first, 20 - first);
+}
+} // namespace __cf
+template <class C, class T>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &out, thread::id id) {
+  return out << __cf::id_text<C>(id).c_str();
+}
+#if __cplusplus >= 202302L
+template <class C> struct formatter<thread::id, C> {
+  __fmt::field<C> __outer;
+  template <class P> constexpr typename P::iterator parse(P &pc) {
+    auto &c = pc.__cursor();
+    __outer = __fmt::field<C>();
+    c.alignment(__outer);
+    if (!__outer.align)
+      __outer.align = '>';
+    if (c.peek() == '0')
+      __fmt::fail("invalid thread id width");
+    if (__fmt::digit(c.peek()) || c.peek() == '{')
+      __outer.width = c.dimension(__outer.width_arg);
+    if (c.pos < c.size && c.peek() != '}')
+      __fmt::fail("invalid thread id specifier");
+    return pc.begin();
+  }
+  template <class Context>
+  typename Context::iterator format(thread::id id, Context &ctx) const {
+    auto text = __cf::id_text<C>(id);
+    auto field = __fmt::resolve(__outer, ctx);
+    basic_string<C> out;
+    __fmt::format_text(out, field, text.data(), text.size(), '"');
+    return __fmt::copy_to(ctx.out(), out);
+  }
+};
+#endif
+
+namespace this_thread {
+inline thread::id get_id() noexcept {
+  return thread::id::__from(__cf::current_thread_id());
+}
+inline void yield() noexcept { __cf::yield_thread(); }
+template <class Rep, class Period>
+void sleep_for(const chrono::duration<Rep, Period> &d) {
+  if (d > d.zero())
+    __cf::sleep_thread(chrono::ceil<chrono::nanoseconds>(d).count());
+}
+template <class Clock, class Duration>
+void sleep_until(const chrono::time_point<Clock, Duration> &time) {
+  for (;;) {
+    auto now = Clock::now();
+    if (time <= now)
+      return;
+    this_thread::sleep_for(time - now);
+  }
+}
+} // namespace this_thread
+} // namespace std

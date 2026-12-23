@@ -71,7 +71,7 @@ class TestHarness(unittest.TestCase):
             (headers / "string").write_bytes(b"first header")
             base = prefix / "tests/conformance"
             (base / "cases").mkdir(parents=True)
-            for file in ("emulate.py", "runtime_model.py", "stdio_model.py"):
+            for file in ("emulate.py", "runtime_model.py", "stdio_model.py", "thread_model.py"):
                 (base.parent / file).write_bytes(b"test model")
             for file in ("clauses.tsv", "gaps.toml"):
                 (base / file).write_bytes(b"data")

@@ -551,6 +551,15 @@ static_assert(Y<int>::a == 42);
                             with self.subTest(name=name, opt=opt, attempt=attempt):
                                 self.assertEqual(subprocess.run([exe], timeout=30).returncode, 0)
 
+        def test_worker_threads(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = ROOT / "tests/programs/worker_threads.cpp"
+                exe = Path(tmp) / "workers"
+                for opt in ("-O0", "-O2"):
+                    with self.subTest(opt=opt):
+                        tool("", opt, src, "-o", exe)
+                        self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
+
         def test_thread_exceptions(self):
             with tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / "tests/programs/exception_threads.cpp"
@@ -830,6 +839,7 @@ int main() {
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
                     self.assertIn("chrono", accepted)
+                    self.assertIn("thread", accepted)
                     self.assertTrue({"ctime", "time.h"} <= accepted)
                     self.assertEqual("mdspan" in accepted, year >= 23)
                     self.assertEqual("flat_map" in accepted, year >= 23)

@@ -1,4 +1,46 @@
-# Thread storage duration
+# Threads and thread storage duration
+
+## Starting and joining threads
+
+[`<thread>`](../lib/c++/include/thread) starts a native worker in a hosted
+program. The caller materializes the decayed callable and arguments before
+starting the worker. Use `std::ref` or `std::cref` to pass a reference.
+The [entry point](../lib/c++/include/__cf/thread) waits for publication of the
+handle before invoking the stored values as rvalues. This also makes the
+handle available to a worker that refers to its own thread object.
+
+~~~cpp
+#include <functional>
+#include <thread>
+
+int main() {
+  int answer = 0;
+  std::thread worker([](int& x) { x = 42; }, std::ref(answer));
+  worker.join();
+  return answer;
+}
+~~~
+
+A successful [join](https://eel.is/c++draft/thread.thread.member)
+synchronizes with thread completion, including the destruction of the
+worker's thread-local objects. Detaching releases the handle. Callers
+must keep referenced objects alive until the last access by the worker.
+An exception escaping the invocation, destroying a joinable thread or
+overwriting a joinable thread calls `std::terminate`.
+
+| Target | Creation and handle | Waiting and release |
+| --- | --- | --- |
+| Linux and Darwin | `pthread_create` and `pthread_t` | `pthread_join` or `pthread_detach` |
+| Windows | [UCRT `_beginthreadex`](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/beginthread-beginthreadex) and a kernel handle | `WaitForSingleObject` and `CloseHandle` |
+| Checked VM | Simulated pthreads with a guest identifier | The [scheduler](vm.md#guest-threads) parks a joining thread until the worker exits |
+
+Thread identifiers have a decimal text representation in streams and,
+from C++23, in format strings. The default identifier prints as `0`.
+`hardware_concurrency()` is a hint. The VM reports one hardware thread.
+Relative sleeps use `nanosleep` with retry on interruption or Win32
+`Sleep` with millisecond rounding. Absolute waits recheck the supplied clock.
+
+## Thread storage duration
 
 A `thread_local` variable has one object per thread. The same declaration
 can yield different addresses on two threads. A pointer passed to another
@@ -98,18 +140,28 @@ fixed pool. This is a cfcpp-specific exception ABI.
 
 ~~~sh
 make conformance TEST_FLAGS='--strict --filter "/(thread-local-|block-extern-)"'
+python3 tests/run.py build/bin Checked.test_scheduled_threads Source.test_worker_threads
 python3 tests/run.py build/bin Checked.test_thread_storage_image \
   Source.test_thread_storage_duration Source.test_thread_exceptions \
   Backend.test_thread_sections \
   Backend.test_thread_callbacks
 ~~~
 
-The [native pthread test](../tests/programs/local_threads.cpp) checks
+The [worker test](../tests/programs/worker_threads.cpp) checks eight
+overlapping thread identities, argument transfer and publication by
+thread-local destructors in eight successive batches. The
+[VM capacity test](../tests/programs/thread_limit.cpp) fills every slot,
+checks cleanup after a failed start, joins the workers and starts a
+replacement. The [native pthread test](../tests/programs/local_threads.cpp) checks
 independent initialization, references, repeated calls, thread reuse and
 the destruction order of arrays and enclosing objects. The
 [object tests](../tests/backend.py) compile separately and link in both
 orders. PE and Mach-O tests use [instruction emulation](../tests/emulate.py)
 with explicit models of loader setup and thread-exit calls.
+The [import model](../tests/thread_model.py) uses separate register sets,
+stacks, TLS, error numbers and exit callbacks. It caps each program at 64
+thread creations including the initial thread. Worker stacks and handles
+consume the same bounded guest arena as other allocations.
 
 The object emitters support executable-local TLS with alignment up to 16.
 Dynamic loading, shared-library TLS models, mixed C++ runtime initialization

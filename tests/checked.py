@@ -31,7 +31,7 @@ def make_checked(tool):
         def test_scheduled_threads(self):
             programs = Path(__file__).parent / "programs"
             for stem, answer in (("local_threads", 0), ("exception_threads", 0),
-                                 ("scheduled_threads", 42)):
+                                 ("scheduled_threads", 42), ("thread_limit", 42)):
                 with self.subTest(stem=stem):
                     report = json.loads(tool("", "--run", "--json", "--steps=3000000",
                                              programs / f"{stem}.cpp"))

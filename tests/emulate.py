@@ -161,22 +161,67 @@ def load_program(path, target, stdin=b''):
     return runtime, start
 
 
-def invoke(runtime, start, *args):
+def prepare_call(runtime, top, args):
     u, x64 = runtime.machine, runtime.x64
     if x64:
-        u.reg_write(UC_X86_REG_RSP, TOP - 40)
-        u.mem_write(TOP - 40, struct.pack("<Q", END))
+        u.reg_write(UC_X86_REG_RSP, top - 40)
+        u.mem_write(top - 40, struct.pack("<Q", END))
         regs = [UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_R8]
     else:
-        u.reg_write(UC_ARM64_REG_SP, TOP)
+        u.reg_write(UC_ARM64_REG_SP, top)
         u.reg_write(UC_ARM64_REG_LR, END)
         regs = [UC_ARM64_REG_X0 + i for i in range(3)]
     for reg, value in zip(regs, args):
         u.reg_write(reg, value)
-    u.emu_start(start, END, count=20_000_000)
-    if runtime.status is not None:
-        return runtime.status
-    if u.reg_read(UC_X86_REG_RIP if x64 else UC_ARM64_REG_PC) != END:
+
+
+def invoke(runtime, start, *args):
+    u, x64 = runtime.machine, runtime.x64
+    pc = UC_X86_REG_RIP if x64 else UC_ARM64_REG_PC
+    prepare_call(runtime, TOP, args)
+    threads = runtime.threads
+    threads.current.top = TOP
+    budget = 20_000_000
+    threaded = any(f in ("pthread_create", "_beginthreadex")
+                   for f in runtime.functions.values())
+    while budget:
+        quantum = min(budget, 4096) if threaded else budget
+        budget -= quantum
+        u.emu_start(start, END, count=quantum)
+        if runtime.status is not None:
+            return runtime.status
+        t = threads.current
+        start = u.reg_read(pc)
+        if start == END:
+            if t.number == 1:
+                break
+            if runtime.thread_callback and not t.exiting:
+                t.exiting = True
+                prepare_call(runtime, t.top, (0, 3, 0))
+                start = runtime.thread_callback
+                continue
+            if t.finalizers:
+                start, context = t.finalizers.pop()
+                prepare_call(runtime, t.top, (context,))
+                continue
+            t.finished = True
+        other = threads.next()
+        if other is t:
+            continue
+        if not t.finished:
+            t.context = u.context_save()
+        threads.current = other
+        other.waiting = 0
+        if other.context is None:
+            other.top = runtime.allocate(1 << 20) + (1 << 20)
+            if runtime.thread_template:
+                activate_thread(runtime)
+            prepare_call(runtime, other.top, (other.arg,))
+            start = other.entry
+        else:
+            u.context_restore(other.context)
+            start = u.reg_read(pc)
+    else:
         raise RuntimeError("emulation did not return within the instruction limit")
     return u.reg_read(UC_X86_REG_RAX if x64 else UC_ARM64_REG_X0) & 0xffffffff
 

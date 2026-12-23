@@ -7,6 +7,7 @@ import os
 import struct
 import time
 from stdio_model import Stdio
+from thread_model import Threads
 from unicorn import UC_HOOK_CODE
 from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_SP
 from unicorn.x86_const import (UC_X86_REG_RAX, UC_X86_REG_RCX, UC_X86_REG_RDX,
@@ -37,9 +38,9 @@ class Runtime:
         self.x64 = x64
         self.windows = windows
         self.rand_state = 1
-        self.thread_block = self.thread_callback = 0
+        self.threads = Threads(self, GLOBALS)
+        self.thread_callback = 0
         self.thread_template = b""
-        self.thread_finalizers = []
         self.zone_names = {}
         self.functions = {}
         self.data_imports = set()
@@ -58,6 +59,18 @@ class Runtime:
         self.stdio = Stdio(self, GLOBALS, windows, read_string)
         machine.hook_add(UC_HOOK_CODE, self.dispatch, begin=STUBS, end=STUBS + 0xffff)
 
+    @property
+    def thread_block(self):
+        return self.threads.current.block
+
+    @thread_block.setter
+    def thread_block(self, address):
+        self.threads.current.block = address
+
+    @property
+    def thread_finalizers(self):
+        return self.threads.current.finalizers
+
     def symbol(self, name):
         if name in self.stdio.symbols:
             self.data_imports.add(name)
@@ -68,6 +81,11 @@ class Runtime:
         return address
 
     def dispatch(self, machine, address, size, data):
+        # emu_stop suspends before the stub's return instruction.
+        current = self.threads.current
+        if current.resume == address:
+            current.resume = 0
+            return
         if self.x64:
             if machine.reg_read(UC_X86_REG_RSP) % 16 != 8:
                 raise ValueError("misaligned x64 call")
@@ -79,6 +97,11 @@ class Runtime:
         args = [machine.reg_read(r) for r in regs]
         result = self.call(self.functions[address], *args)
         machine.reg_write(UC_X86_REG_RAX if self.x64 else UC_ARM64_REG_X0, result & ((1 << 64) - 1))
+
+        if self.threads.pause:
+            self.threads.pause = False
+            current.resume = address
+            machine.emu_stop()
 
     def argument(self, i):
         if self.x64:
@@ -118,6 +141,9 @@ class Runtime:
 
     def call(self, name, a, b, c, d):
         m = self.machine
+        thread_result = self.threads.call(name, a, b, c, d)
+        if thread_result is not None:
+            return thread_result
         if name == "_tlv_bootstrap" and not self.windows:
             key, offset = struct.unpack("<QQ", m.mem_read(a + 8, 16))
             if key != 1 or not self.thread_block or offset >= len(self.thread_template):
@@ -131,7 +157,7 @@ class Runtime:
             m.emu_stop()
             return 0
         if name in ("__error", "_errno"):
-            return GLOBALS
+            return self.threads.current.error
         if name == "__p___argc":
             return GLOBALS + 8
         if name == "__p___argv":
@@ -156,10 +182,10 @@ class Runtime:
                 m.mem_write(a + 172, key)
                 return 1
             if name == "GetSystemTimePreciseAsFileTime":
-                m.mem_write(a, struct.pack("<Q", time.time_ns() // 100 + 116444736000000000))
+                m.mem_write(a, struct.pack("<Q", (time.time_ns() + self.threads.offset) // 100 + 116444736000000000))
                 return 0
             if name == "QueryPerformanceCounter":
-                m.mem_write(a, struct.pack("<q", time.monotonic_ns() // 100))
+                m.mem_write(a, struct.pack("<q", (time.monotonic_ns() + self.threads.offset) // 100))
                 return 1
             if name == "QueryPerformanceFrequency":
                 m.mem_write(a, struct.pack("<q", 10000000))
@@ -167,7 +193,7 @@ class Runtime:
         elif name in ("clock_gettime", "clock_getres"):
             if a not in (0, 6):
                 return -1
-            n = time.monotonic_ns() if a else time.time_ns()
+            n = (time.monotonic_ns() if a else time.time_ns()) + self.threads.offset
             if name == "clock_getres":
                 n = 1
             if b or name == "clock_gettime":
