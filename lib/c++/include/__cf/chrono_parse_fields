@@ -1,0 +1,238 @@
+#pragma once
+#include <__cf/chrono_atomic>
+#include <__cf/chrono_dates>
+#include <__cf/chrono_hms>
+#include <__cf/time_format>
+
+namespace std::__cf {
+// Keep all representations until the entire input is available. A week
+// and a weekday can imply a date even when the month and day are absent.
+struct TimeFields {
+  static constexpr int unset = INT_MIN;
+  int year = unset, century = unset, short_year = unset;
+  int month = unset, day = unset, weekday = unset;
+  int iso_year = unset, short_iso = unset, week = unset;
+  int sunday = unset, monday = unset;
+  long long ordinal = unset;
+  int hour = unset, half = unset, pm = unset, minute = unset, second = unset;
+  int offset = unset;
+  uintmax_t fraction = 0, scale = 1;
+
+  static bool put(int &field, int x) {
+    if (field != unset && field != x)
+      return false;
+    field = x;
+    return true;
+  }
+  static int expand(int y) { return y + (y < 69 ? 2000 : 1900); }
+  static int suffix(int y) { return (y < 0 ? -y : y) % 100; }
+  bool derive(long long serial) {
+    auto date = civil_date(serial);
+    return put(year, int(date.year)) && put(month, int(date.month)) &&
+           put(day, int(date.day));
+  }
+  long long serial() const { return civil_days(year, month, day); }
+  bool has_date() const {
+    return year != unset || century != unset || short_year != unset ||
+           month != unset || day != unset || weekday != unset ||
+           week != unset || iso_year != unset || short_iso != unset ||
+           sunday != unset || monday != unset;
+  }
+  bool full_date() const {
+    return year != unset && month != unset && day != unset;
+  }
+  // Offset of the first Sunday or Monday relative to January 1.
+  int week_start(int start) const {
+    return positive_mod(start - int(civil_weekday(civil_days(year, 1, 1))), 7);
+  }
+  bool finish_date() {
+    if (year == unset && short_year != unset) {
+      if (century == unset)
+        year = expand(short_year);
+      else if (century < 0 && short_year)
+        year = (century + 1) * 100 - short_year;
+      else
+        year = century * 100 + short_year;
+    }
+    if (iso_year == unset && short_iso != unset)
+      iso_year = expand(short_iso);
+    if (iso_year != unset && week != unset && weekday != unset) {
+      // The Monday on or before January 4 starts ISO week 1.
+      auto jan4 = civil_days(iso_year, 1, 4);
+      auto start = jan4 - (civil_weekday(jan4) + 6) % 7;
+      if (!derive(start + (week - 1) * 7 + (weekday + 6) % 7))
+        return false;
+    }
+    if (year != unset) {
+      auto jan1 = civil_days(year, 1, 1);
+      if (ordinal != unset &&
+          (ordinal < 1 || ordinal > 366 || !derive(jan1 + ordinal - 1)))
+        return false;
+      if (weekday != unset) {
+        if (sunday != unset &&
+            !derive(jan1 + week_start(0) + (sunday - 1) * 7 + weekday))
+          return false;
+        if (monday != unset && !derive(jan1 + week_start(1) + (monday - 1) * 7 +
+                                       (weekday + 6) % 7))
+          return false;
+      }
+    }
+    if (year != unset &&
+        (year < -32767 || year > 32767 ||
+         (short_year != unset && short_year != suffix(year)) ||
+         (century != unset && century != floor_div(year, 100))))
+      return false;
+    if (month != unset && day != unset &&
+        unsigned(day) > last_day(year == unset ? 2000 : year, month))
+      return false;
+    if (!full_date())
+      return ordinal == unset && iso_year == unset && week == unset &&
+             monday == unset && sunday == unset &&
+             (century == unset || year != unset);
+    auto n = serial();
+    if (!put(weekday, int(civil_weekday(n))))
+      return false;
+    int index = int(n - civil_days(year, 1, 1));
+    auto iso = iso_week(year, index, weekday);
+    return (ordinal == unset || ordinal == index + 1) &&
+           (iso_year == unset || iso_year == iso.year) &&
+           (short_iso == unset || short_iso == suffix(int(iso.year))) &&
+           (week == unset || unsigned(week) == iso.week) &&
+           (sunday == unset || sunday == (index + 7 - week_start(0)) / 7) &&
+           (monday == unset || monday == (index + 7 - week_start(1)) / 7);
+  }
+  bool has_time() const {
+    return hour != unset || half != unset || pm != unset || minute != unset ||
+           second != unset;
+  }
+  bool finish_time() {
+    if (half != unset) {
+      if (hour != unset) {
+        if (half != (hour + 11) % 12 + 1)
+          return false;
+      } else if (pm != unset)
+        hour = half % 12 + 12 * pm;
+      else
+        return false;
+    }
+    if (pm != unset && (hour == unset || pm != int(hour >= 12)))
+      return false;
+    if (hour == unset)
+      hour = 0;
+    if (minute == unset)
+      minute = 0;
+    if (second == unset)
+      second = 0;
+    return true;
+  }
+  int time_of_day() const { return hour * 3600 + minute * 60 + second; }
+
+  template <class D> bool ticks(long long whole, D &out) const {
+    using R = typename D::rep;
+    using P = typename D::period;
+    if constexpr (is_integral_v<R>) {
+      // Separate decimal digits from complete seconds. Even the product
+      // of a wide epoch count and attoseconds fits in two words.
+      bool neg = whole < 0;
+      uintmax_t n = static_cast<uintmax_t>(whole), part = fraction;
+      if (neg) {
+        n = uintmax_t(0) - n;
+        if (part) {
+          --n;
+          part = scale - part;
+        }
+      }
+      auto decimal = ratio_divmod(ratio_product(part, P::den), scale);
+      auto wide = ratio_sum(ratio_product(n, P::den), {0, decimal.quotient});
+      if (wide.high >= P::num)
+        return false;
+      auto v = ratio_divmod(wide, P::num).quotient;
+      auto limit = neg ? uintmax_t(0) -
+                             static_cast<uintmax_t>(numeric_limits<R>::lowest())
+                       : static_cast<uintmax_t>(numeric_limits<R>::max());
+      if (v > limit)
+        return false;
+      out = D(static_cast<R>(neg ? uintmax_t(0) - v : v));
+    } else {
+      long double v = (whole + static_cast<long double>(fraction) / scale) *
+                      P::den / P::num;
+      if constexpr (is_floating_point_v<R>)
+        if (v < numeric_limits<R>::lowest() || v > numeric_limits<R>::max())
+          return false;
+      out = D(static_cast<R>(v));
+    }
+    return true;
+  }
+  template <class R, class P> bool assign(chrono::duration<R, P> &out) {
+    if (has_date() || (!has_time() && ordinal == unset) || !finish_time() ||
+        second == 60)
+      return false;
+    auto count = ordinal == unset ? 0 : ordinal;
+    if (count > (LLONG_MAX - time_of_day()) / 86400)
+      return false;
+    return ticks(count * 86400 + time_of_day(), out);
+  }
+  template <class Clock, class D>
+  bool assign(chrono::time_point<Clock, D> &out) {
+    if (!finish_date() || !full_date() || !finish_time())
+      return false;
+    auto whole = serial() * 86400 + time_of_day();
+    if constexpr (!is_same_v<Clock, chrono::local_t>)
+      if (offset != unset)
+        whole -= offset * 60;
+    if constexpr (is_same_v<Clock, chrono::utc_clock>) {
+      int prior = leaps_through(whole, false);
+      if (second == 60) {
+        if (!prior || leap_dates[prior - 1] != whole)
+          return false;
+        --prior;
+      }
+      whole += prior;
+    } else if (second == 60)
+      return false;
+    if constexpr (is_same_v<Clock, chrono::tai_clock>)
+      whole -= civil_days(1958, 1, 1) * 86400;
+    if constexpr (is_same_v<Clock, chrono::gps_clock>)
+      whole -= civil_days(1980, 1, 6) * 86400;
+    D value{};
+    if (!ticks(whole, value))
+      return false;
+    out = chrono::time_point<Clock, D>(value);
+    return true;
+  }
+  template <class T> bool assign(T &out) {
+    if (has_time() || !finish_date())
+      return false;
+    if constexpr (is_same_v<T, chrono::weekday>) {
+      if (weekday == unset)
+        return false;
+      out = T(weekday);
+    } else if constexpr (is_same_v<T, chrono::year>) {
+      if (year == unset)
+        return false;
+      out = T(year);
+    } else if constexpr (is_same_v<T, chrono::month>) {
+      if (month == unset)
+        return false;
+      out = T(month);
+    } else if constexpr (is_same_v<T, chrono::day>) {
+      if (day == unset)
+        return false;
+      out = T(day);
+    } else if constexpr (is_same_v<T, chrono::month_day>) {
+      if (month == unset || day == unset)
+        return false;
+      out = T(chrono::month(month), chrono::day(day));
+    } else if constexpr (is_same_v<T, chrono::year_month>) {
+      if (year == unset || month == unset)
+        return false;
+      out = T(chrono::year(year), chrono::month(month));
+    } else {
+      if (!full_date())
+        return false;
+      out = T(chrono::year(year), chrono::month(month), chrono::day(day));
+    }
+    return true;
+  }
+};
+} // namespace std::__cf

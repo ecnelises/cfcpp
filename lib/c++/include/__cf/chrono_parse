@@ -1,0 +1,189 @@
+#pragma once
+#include <__cf/chrono_parse_scan>
+
+namespace std::__cf {
+template <class D> constexpr unsigned parse_digits() {
+  using R = typename D::rep;
+  if constexpr (is_floating_point_v<R>)
+    return numeric_limits<R>::max_digits10;
+  else
+    return chrono::hh_mm_ss<D>::fractional_width;
+}
+template <class C, class Traits, class T, class Alloc>
+basic_istream<C, Traits> &read_time(basic_istream<C, Traits> &is, const C *fmt,
+                                    T &value,
+                                    basic_string<C, Traits, Alloc> *abbrev,
+                                    chrono::minutes *offset, unsigned digits) {
+  typename basic_istream<C, Traits>::sentry guard(is, true);
+  if (!guard)
+    return is;
+  ios_base::iostate bits = ios_base::goodbit;
+  try {
+    TimeScanner<C, Traits> scan(is, digits);
+    if (!scan.read(fmt) || !scan.fields.assign(value))
+      bits |= ios_base::failbit;
+    else {
+      if (abbrev && !scan.zone.empty())
+        abbrev->assign(scan.zone.data(), scan.zone.size());
+      if (offset && scan.fields.offset != TimeFields::unset)
+        *offset = chrono::minutes(scan.fields.offset);
+    }
+    if (scan.eof)
+      bits |= ios_base::eofbit;
+  } catch (...) {
+    is.__input_error();
+    return is;
+  }
+  if (bits)
+    is.setstate(bits);
+  return is;
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+template <class C, class Traits, class R, class P, class Alloc = allocator<C>>
+basic_istream<C, Traits> &
+from_stream(basic_istream<C, Traits> &is, const C *fmt, duration<R, P> &value,
+            basic_string<C, Traits, Alloc> *abbrev = nullptr,
+            minutes *offset = nullptr) {
+  return __cf::read_time(is, fmt, value, abbrev, offset,
+                         __cf::parse_digits<duration<R, P>>());
+}
+#define __CF_POINT_INPUT(name)                                                 \
+  template <class C, class Traits, class D, class Alloc = allocator<C>>        \
+  basic_istream<C, Traits> &from_stream(                                       \
+      basic_istream<C, Traits> &is, const C *fmt, name<D> &value,              \
+      basic_string<C, Traits, Alloc> *abbrev = nullptr,                        \
+      minutes *offset = nullptr) {                                             \
+    return __cf::read_time(is, fmt, value, abbrev, offset,                     \
+                           __cf::parse_digits<D>());                           \
+  }
+__CF_POINT_INPUT(sys_time)
+__CF_POINT_INPUT(utc_time)
+__CF_POINT_INPUT(tai_time)
+__CF_POINT_INPUT(gps_time)
+__CF_POINT_INPUT(file_time)
+__CF_POINT_INPUT(local_time)
+#undef __CF_POINT_INPUT
+#define __CF_DATE_INPUT(name)                                                  \
+  template <class C, class Traits, class Alloc = allocator<C>>                 \
+  basic_istream<C, Traits> &from_stream(                                       \
+      basic_istream<C, Traits> &is, const C *fmt, name &value,                 \
+      basic_string<C, Traits, Alloc> *abbrev = nullptr,                        \
+      minutes *offset = nullptr) {                                             \
+    return __cf::read_time(is, fmt, value, abbrev, offset, 0);                 \
+  }
+__CF_DATE_INPUT(day)
+__CF_DATE_INPUT(month)
+__CF_DATE_INPUT(year)
+__CF_DATE_INPUT(weekday)
+__CF_DATE_INPUT(month_day)
+__CF_DATE_INPUT(year_month)
+__CF_DATE_INPUT(year_month_day)
+#undef __CF_DATE_INPUT
+} // namespace std::chrono
+
+namespace std::__cf {
+// Keep the exact argument count for ADL. A user can provide just a
+// three-argument function or distinguish a null abbreviation pointer.
+template <class C, class Traits, class T, class Alloc, int Count>
+struct TimeParser {
+  using String = basic_string<C, Traits, Alloc>;
+  const C *fmt;
+  T &value;
+  String *abbrev;
+  chrono::minutes *offset;
+  TimeParser(const C *f, T &t, String *a = nullptr,
+             chrono::minutes *o = nullptr)
+      : fmt(f), value(t), abbrev(a), offset(o) {}
+  TimeParser(const TimeParser &) = delete;
+  TimeParser &operator=(const TimeParser &) = delete;
+};
+template <class C, class Traits, class T, class Alloc, int Count>
+basic_istream<C, Traits> &
+operator>>(basic_istream<C, Traits> &is,
+           TimeParser<C, Traits, T, Alloc, Count> &&p) {
+  using chrono::from_stream;
+  if constexpr (Count == 3)
+    from_stream(is, p.fmt, p.value);
+  else if constexpr (Count == 4)
+    from_stream(is, p.fmt, p.value, p.abbrev);
+  else
+    from_stream(is, p.fmt, p.value, p.abbrev, p.offset);
+  return is;
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+template <class C, class T>
+  requires requires(basic_istream<C> &is, const C *fmt, T &t) {
+    from_stream(is, fmt, t);
+  }
+auto parse(const C *fmt, T &value) {
+  return __cf::TimeParser<C, char_traits<C>, T, allocator<C>, 3>(fmt, value);
+}
+template <class C, class Traits, class Alloc, class T>
+  requires requires(basic_istream<C, Traits> &is, const C *fmt, T &t) {
+    from_stream(is, fmt, t);
+  }
+auto parse(const basic_string<C, Traits, Alloc> &fmt, T &value) {
+  return __cf::TimeParser<C, Traits, T, Alloc, 3>(fmt.c_str(), value);
+}
+
+template <class C, class Traits, class Alloc, class T>
+  requires requires(basic_istream<C, Traits> &is, const C *fmt, T &t,
+                    basic_string<C, Traits, Alloc> *a) {
+    from_stream(is, fmt, t, a);
+  }
+auto parse(const C *fmt, T &value, basic_string<C, Traits, Alloc> &abbrev) {
+  return __cf::TimeParser<C, Traits, T, Alloc, 4>(fmt, value,
+                                                  addressof(abbrev));
+}
+template <class C, class Traits, class Alloc, class T>
+  requires requires(basic_istream<C, Traits> &is, const C *fmt, T &t,
+                    basic_string<C, Traits, Alloc> *a) {
+    from_stream(is, fmt, t, a);
+  }
+auto parse(const basic_string<C, Traits, Alloc> &fmt, T &value,
+           basic_string<C, Traits, Alloc> &abbrev) {
+  return __cf::TimeParser<C, Traits, T, Alloc, 4>(fmt.c_str(), value,
+                                                  addressof(abbrev));
+}
+
+template <class C, class T>
+  requires requires(basic_istream<C> &is, const C *fmt, T &t,
+                    basic_string<C> *a,
+                    minutes *m) { from_stream(is, fmt, t, a, m); }
+auto parse(const C *fmt, T &value, minutes &offset) {
+  return __cf::TimeParser<C, char_traits<C>, T, allocator<C>, 5>(
+      fmt, value, nullptr, &offset);
+}
+template <class C, class Traits, class Alloc, class T>
+  requires requires(basic_istream<C, Traits> &is, const C *fmt, T &t,
+                    basic_string<C, Traits, Alloc> *a,
+                    minutes *m) { from_stream(is, fmt, t, a, m); }
+auto parse(const basic_string<C, Traits, Alloc> &fmt, T &value,
+           minutes &offset) {
+  return __cf::TimeParser<C, Traits, T, Alloc, 5>(fmt.c_str(), value, nullptr,
+                                                  &offset);
+}
+
+template <class C, class Traits, class Alloc, class T>
+  requires requires(basic_istream<C, Traits> &is, const C *fmt, T &t,
+                    basic_string<C, Traits, Alloc> *a,
+                    minutes *m) { from_stream(is, fmt, t, a, m); }
+auto parse(const C *fmt, T &value, basic_string<C, Traits, Alloc> &abbrev,
+           minutes &offset) {
+  return __cf::TimeParser<C, Traits, T, Alloc, 5>(fmt, value, addressof(abbrev),
+                                                  &offset);
+}
+template <class C, class Traits, class Alloc, class T>
+  requires requires(basic_istream<C, Traits> &is, const C *fmt, T &t,
+                    basic_string<C, Traits, Alloc> *a,
+                    minutes *m) { from_stream(is, fmt, t, a, m); }
+auto parse(const basic_string<C, Traits, Alloc> &fmt, T &value,
+           basic_string<C, Traits, Alloc> &abbrev, minutes &offset) {
+  return __cf::TimeParser<C, Traits, T, Alloc, 5>(fmt.c_str(), value,
+                                                  addressof(abbrev), &offset);
+}
+} // namespace std::chrono

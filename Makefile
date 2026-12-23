@@ -72,6 +72,10 @@ calendar-range: all
 zone-diff: all
 	python3 tests/zone_diff.py --compiler $(BIN)/cfcpp $(ZONE_FLAGS)
 
+.PHONY: chrono-parse
+chrono-parse: all
+	python3 tests/chrono_parse.py --compiler $(BIN)/cfcpp
+
 .PHONY: arithmetic
 arithmetic: all
 	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)

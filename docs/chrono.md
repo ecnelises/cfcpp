@@ -248,3 +248,40 @@ output against Python's TZif reader. It checks both boundaries of gaps
 and overlaps and discovers future changes independently by probing the
 reference clock. The 2026f run exercises 75,093 samples per optimization
 level, including dates in 2038, 2100, 2400 and 9998.
+
+## Parsing
+
+[`from_stream` and `parse`](../lib/c++/include/__cf/chrono_parse) accept
+durations, the seven calendar types with input overloads, and system, file,
+local, UTC, TAI and GPS time points. The manipulator passes its arguments
+to an unqualified `from_stream`, including the typed null pointer in the
+[offset-only overload](../tests/conformance/cases/library/chrono-parse-adl-extra.cpp).
+Only a temporary manipulator can be extracted. This limits the lifetime of
+its reference to a format string.
+
+The [scanner](../lib/c++/include/__cf/chrono_parse_scan) reads directly
+from the stream buffer after constructing an unformatted input sentry.
+Numeric widths limit consumption. The locale supplies whitespace
+classification and the decimal separator. Month names, weekday names,
+AM and PM and composite date formats currently use the classic locale.
+Alternative representations use the same digits and names. For `%S` the
+default width of an integral duration uses the fractional digit count
+of `hh_mm_ss`, following the interpretation discussed in
+[LWG 3962](https://cplusplus.github.io/LWG/issue3962). Floating
+representations allow up to `max_digits10` fractional positions by
+default. The decimal accumulator retains up to 18 fractional digits.
+
+[Field validation](../lib/c++/include/__cf/chrono_parse_fields) checks
+redundant fields and reconciles dates given by month and day, day of
+year, ISO week or Sunday and Monday week numbers. A failed conversion
+leaves the destination unchanged. The offset is subtracted before
+validating an inserted UTC second. Local times keep their wall time.
+An abbreviation is an output string and does not select a time zone.
+Integral tick conversion truncates toward zero and checks the result
+before storing it. The intermediate whole seconds must fit a signed
+64-bit integer.
+
+Run `make chrono-parse` to [compare native results](../tests/chrono_parse.py)
+with Python calendar data for all 146,097 days from 1800 through 2199.
+Each date has four independent calendar inputs and a timestamp with
+microseconds and an offset.

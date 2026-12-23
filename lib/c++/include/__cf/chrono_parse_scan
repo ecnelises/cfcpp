@@ -1,0 +1,326 @@
+#pragma once
+#include <__cf/chrono_parse_fields>
+#include <istream>
+
+namespace std::__cf {
+template <class C, class Traits> struct TimeScanner {
+  using Stream = basic_istream<C, Traits>;
+  using String = basic_string<C, Traits>;
+  basic_streambuf<C, Traits> *buf;
+  locale loc;
+  const ctype<C> &ct;
+  C point;
+  unsigned precision;
+  bool eof = false;
+  TimeFields fields;
+  String zone;
+
+  TimeScanner(Stream &s, unsigned digits)
+      : buf(s.rdbuf()), loc(s.getloc()), ct(use_facet<ctype<C>>(loc)),
+        point(use_facet<numpunct<C>>(loc).decimal_point()), precision(digits) {}
+  C next() {
+    if (!eof) {
+      auto c = buf->sgetc();
+      if (!Traits::eq_int_type(c, Traits::eof()))
+        return Traits::to_char_type(c);
+      eof = true;
+    }
+    return C{};
+  }
+  int peek() {
+    auto c = next();
+    return eof ? -1 : static_cast<unsigned char>(ct.narrow(c, 0));
+  }
+  void advance() { buf->sbumpc(); }
+  bool literal(C c) {
+    if (!Traits::eq(c, next()) || eof)
+      return false;
+    advance();
+    return true;
+  }
+  bool space() {
+    C c = next();
+    if (eof || !ct.is(ctype_base::space, c))
+      return false;
+    advance();
+    return true;
+  }
+  void spaces() {
+    while (space()) {
+    }
+  }
+  static bool digit(int c) { return c >= '0' && c <= '9'; }
+  // Stop before a delimiter. An exact width match never probes past
+  // its last character, even if that character ended the stream.
+  bool number(int &width, long long &n, bool sign = false) {
+    bool negative = false;
+    if (sign && (peek() == '-' || peek() == '+')) {
+      negative = peek() == '-';
+      advance();
+      --width;
+    }
+    int before = width;
+    n = 0;
+    while (width > 0) {
+      int c = peek();
+      if (!digit(c))
+        break;
+      int d = c - '0';
+      if (n > (LLONG_MAX - d) / 10)
+        return false;
+      n = n * 10 + d;
+      advance();
+      --width;
+    }
+    if (negative)
+      n = -n;
+    return width != before;
+  }
+  bool field(int &target, int width, int low, int high) {
+    long long n;
+    return number(width, n, low < 0) && n >= low && n <= high &&
+           TimeFields::put(target, int(n));
+  }
+  bool seconds(int width) {
+    bool decimal = width >= 3;
+    long long n;
+    if (!number(width, n) || n > 60)
+      return false;
+    uintmax_t part = 0, scale = 1;
+    if (decimal && width && Traits::eq(next(), point) && !eof) {
+      advance();
+      --width;
+      while (width > 0) {
+        auto c = peek();
+        if (!digit(c))
+          break;
+        if (scale < 1000000000000000000ULL) {
+          scale *= 10;
+          part = part * 10 + (c - '0');
+        }
+        --width;
+        advance();
+      }
+    }
+    while (scale > 1 && part % 10 == 0) {
+      part /= 10;
+      scale /= 10;
+    }
+    if (fields.second != TimeFields::unset &&
+        (fields.fraction != part || fields.scale != scale))
+      return false;
+    fields.fraction = part;
+    fields.scale = scale;
+    return TimeFields::put(fields.second, int(n));
+  }
+  bool offset(bool colon) {
+    int sign = 1;
+    if (peek() == '+' || peek() == '-') {
+      if (peek() == '-')
+        sign = -1;
+      advance();
+    }
+    long long h, m = 0;
+    int width = 2;
+    if (!number(width, h) || (!colon && width))
+      return false;
+    if (colon ? peek() == ':' : digit(peek())) {
+      if (colon)
+        advance();
+      width = 2;
+      if (!number(width, m) || width || m > 59)
+        return false;
+    }
+    return TimeFields::put(fields.offset, sign * int(h * 60 + m));
+  }
+  bool abbreviation() {
+    String value;
+    for (;;) {
+      int c = peek();
+      if (!(classify(c) & ctype_base::alnum) && c != '/' && c != '_' &&
+          c != '-' && c != '+')
+        break;
+      value.push_back(next());
+      advance();
+    }
+    if (value.empty() || (!zone.empty() && value != zone))
+      return false;
+    zone = std::move(value);
+    return true;
+  }
+  // An abbreviated name is complete after three characters. A longer
+  // prefix is accepted only if it reaches the end of the full name.
+  bool name(const char *const *table, int count, int &target, int base) {
+    unsigned possible = (1u << count) - 1;
+    for (int n = 0;; ++n) {
+      int c = lower_ascii(peek());
+      unsigned next_set = 0;
+      int completed = -1;
+      for (int i = 0; i < count; ++i) {
+        if (!(possible & (1u << i)))
+          continue;
+        auto ch = table[i][n];
+        if (n == 3 || !ch)
+          completed = i;
+        if (ch && lower_ascii(ch) == c)
+          next_set |= 1u << i;
+      }
+      if (!next_set)
+        return completed != -1 && TimeFields::put(target, base + completed);
+      advance();
+      possible = next_set;
+    }
+  }
+  bool group(const char *s) {
+    for (; *s; ++s) {
+      if (*s == '%') {
+        if (!command(*++s, 0, false))
+          return false;
+      } else if (*s == ' ')
+        spaces();
+      else if (!literal(ct.widen(*s)))
+        return false;
+    }
+    return true;
+  }
+  bool command(char flag, int width, bool modified) {
+    int w = width ? width : 2;
+    auto &f = fields;
+    switch (flag) {
+    case '%':
+      return literal(ct.widen('%'));
+    case 'a':
+    case 'A':
+      return name(weekday_names, 7, f.weekday, 0);
+    case 'b':
+    case 'B':
+    case 'h':
+      return name(month_names, 12, f.month, 1);
+    case 'c':
+      return group("%a %b %e %T %Y");
+    case 'C':
+      return field(f.century, w, -328, 327);
+    case 'd':
+    case 'e':
+      return field(f.day, w, 1, 31);
+    case 'D':
+    case 'x':
+      return group("%m/%d/%y");
+    case 'F':
+      return command('Y', width, false) && group("-%m-%d");
+    case 'g':
+      return field(f.short_iso, w, 0, 99);
+    case 'G':
+      return field(f.iso_year, width ? width : 4, -32768, 32768);
+    case 'H':
+      return field(f.hour, w, 0, 23);
+    case 'I':
+      return field(f.half, w, 1, 12);
+    case 'j': {
+      long long n;
+      if (!width)
+        width = 3;
+      if (!number(width, n) ||
+          (f.ordinal != TimeFields::unset && f.ordinal != n))
+        return false;
+      f.ordinal = n;
+      return true;
+    }
+    case 'm':
+      return field(f.month, w, 1, 12);
+    case 'M':
+      return field(f.minute, w, 0, 59);
+    case 'n':
+      return space();
+    case 'p': {
+      const char *meridiem[] = {"AM", "PM"};
+      return name(meridiem, 2, f.pm, 0);
+    }
+    case 'r':
+      return group("%I:%M:%S %p");
+    case 'R':
+      return group("%H:%M");
+    case 'S':
+      return seconds(width ? width : precision ? 3 + precision : 2);
+    case 't':
+      space();
+      return true;
+    case 'T':
+    case 'X':
+      return group("%H:%M:%S");
+    case 'u': {
+      int wd = TimeFields::unset;
+      return field(wd, width ? width : 1, 1, 7) &&
+             TimeFields::put(f.weekday, wd % 7);
+    }
+    case 'U':
+      return field(f.sunday, w, 0, 53);
+    case 'V':
+      return field(f.week, w, 1, 53);
+    case 'w':
+      return field(f.weekday, width ? width : 1, 0, 6);
+    case 'W':
+      return field(f.monday, w, 0, 53);
+    case 'y':
+      return field(f.short_year, w, 0, 99);
+    case 'Y':
+      return field(f.year, width ? width : 4, -32767, 32767);
+    case 'z':
+      return offset(modified);
+    case 'Z':
+      return abbreviation();
+    }
+    return false;
+  }
+  static bool accepts(char flag, const char *letters) {
+    for (; *letters; ++letters)
+      if (flag == *letters)
+        return true;
+    return false;
+  }
+  bool read(const C *fmt) {
+    while (*fmt) {
+      const C *start = fmt++;
+      if (ct.is(ctype_base::space, *start)) {
+        spaces();
+        continue;
+      }
+      if (!Traits::eq(*start, ct.widen('%'))) {
+        if (!literal(*start))
+          return false;
+        continue;
+      }
+      int width = 0;
+      while (digit(ct.narrow(*fmt, 0))) {
+        int d = ct.narrow(*fmt++, 0) - '0';
+        width = width > (INT_MAX - d) / 10 ? INT_MAX : width * 10 + d;
+      }
+      char mod = ct.narrow(*fmt, 0);
+      if (width == 0 && fmt == start + 1 && (mod == 'E' || mod == 'O'))
+        ++fmt;
+      else
+        mod = 0;
+      char flag = ct.narrow(*fmt, 0);
+      const char *allowed = mod == 'E'   ? "cCxXyYz"
+                            : mod == 'O' ? "deHImMSUwWyz"
+                            : width      ? "CdeFgGHIjmMSuUVwWyY"
+                            : fmt != start + 1
+                                ? ""
+                                : "%aAbBcCdeDFgGhHIjmMnprRStTuUVwWxXyYzZ";
+      if (accepts(flag, allowed)) {
+        ++fmt;
+        if (!command(flag, width, mod != 0))
+          return false;
+      } else {
+        // Unrecognized directives are literal text.
+        if (*fmt)
+          ++fmt;
+        while (start != fmt)
+          if (!literal(*start++))
+            return false;
+      }
+    }
+    return true;
+  }
+};
+} // namespace std::__cf
