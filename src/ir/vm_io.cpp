@@ -48,6 +48,7 @@ void VM::copy(Value a, Value b, size_t n, bool aggregate) {
     }
   }
   auto bytes = source->bytes.substr(off, n);
+  check_terminator(a, bytes);
   auto init = source->initialized.substr(off, n);
   std::map<size_t, Provenance> origins;
   for (auto it = source->pointers.lower_bound(off);

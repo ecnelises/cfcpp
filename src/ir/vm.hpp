@@ -24,6 +24,9 @@ class VM {
     uint64_t owner = 0, lo = 0, hi = 0;
     size_t path = 0;
     uint64_t allocation = 0;
+    // Width of a zero character at the end of an exposed string buffer.
+    // The library's private capacity pointers keep the original bounds.
+    uint8_t terminator = 0;
     bool operator==(const Provenance &) const = default;
   };
   struct Value {
@@ -103,6 +106,7 @@ class VM {
   uint64_t bit_access(Value p, Type type, int shift, int width,
                       std::optional<uint64_t> write);
   string read_bytes(Value p, size_t n);
+  void check_terminator(Value p, string_view bytes) const;
   void put(Value p, string_view bytes, Provenance origin);
   static string pack(uint64_t value, int size);
   uint64_t unpack(Value p, int size);

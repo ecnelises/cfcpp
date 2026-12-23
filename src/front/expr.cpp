@@ -450,6 +450,18 @@ Expr Parser::primary() {
     return ctx.make(N::Trap, t.loc, ty[K::Void], {message},
                     "constant-diagnostic");
   }
+  if (take("__builtin_cfcpp_string_data")) {
+    need("(");
+    auto data = decay(expression(2));
+    if (!data->type->ptr() || data->type->elem->incomplete() ||
+        data->type->elem->k == K::Fn || data->type->elem->k == K::Void)
+      diagnostic(t.loc, "expected a pointer to a complete character type",
+                 "E.string.data");
+    need(",");
+    auto count = convert(expression(2), ty.size_type());
+    need(")");
+    return ctx.make(N::StringData, t.loc, data->type, {data, count});
+  }
   if (take("__builtin_cfcpp_precondition")) {
     need("(");
     auto cond = boolean(expression());

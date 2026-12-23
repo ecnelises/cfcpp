@@ -189,6 +189,7 @@ enum class N {
   Atomic,
   VarArgs,
   BitCast,
+  StringData,
   Trap
 };
 string_view node_name(N n);

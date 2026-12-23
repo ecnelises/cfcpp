@@ -10,6 +10,12 @@ Copy construction call `select_on_container_copy_construction`. Assignment and s
 
 `assign`, `replace`, `append`, and `insert` share a common modification logic. When growth requires reallocation, the prefix, input, and suffix are first copied to a new buffer, after which the old allocation is released. For in-place growth, the suffix along with the terminating character is shifted to the right. If the input intersects with the original suffix, the input is divided into the portion that remains in its original location and the portion that has been moved, and these are read separately. Overlap detection relies solely on pointer equality comparisons to avoid performing size comparisons on unrelated array pointers during constant evaluation.
 
+## Checked buffer
+
+For built-in character types, addresses exposed by `data()`, `c_str()`, subscripting, and iterators carry their accessible range and terminator byte width in the VM and constant evaluator. The readable and writable range includes one terminator character. Writing `CharT()` back at that position is valid, and writing a nonzero byte reports `E.vm.ub.precondition`. The checks cover scalar writes, reference passing, `memcpy`, `memmove`, and `memset`. Under [string.accessors], callers can access only the current string contents and the terminator. Private capacity reserved by `reserve` does not extend the accessible range. Library code that changes the length or performs `resize_and_overwrite` uses the private buffer.
+
+[The constant evaluation strategy](../tests/checked.py)also rejects writes that would corrupt the terminating character. According to paragraph 4 of expr.const.core in [N5050](https://timsong-cpp.github.io/cppwp/n5050/expr.const.core#4), for undefined behavior specified only by library clauses, other implementations may make different choices. This strategy is not part of the reference compiler scoring. It has not been fully tracked whether old pointers become invalid after edits that do not involve reallocation.
+
 ## Version differences
 
 | Features | C++20 | C++23 | C++26 |

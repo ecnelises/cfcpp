@@ -241,8 +241,18 @@ string VM::read_bytes(Value p, size_t n) {
     uninitialized(*r);
   return r->bytes.substr(o, n);
 }
+void VM::check_terminator(Value p, string_view bytes) const {
+  if (!p.origin.terminator)
+    return;
+  auto first = p.origin.hi - p.origin.terminator;
+  auto skip = first > p.bits ? first - p.bits : 0;
+  if (skip < bytes.size() &&
+      bytes.find_first_not_of('\0', skip) != string_view::npos)
+    ub("precondition", "nonzero write to a basic_string terminator");
+}
 void VM::put(Value p, string_view bytes, Provenance origin) {
   auto [r, o] = resolve(p, bytes.size(), true);
+  check_terminator(p, bytes);
   r->bytes.replace(o, bytes.size(), bytes);
   r->initialized.replace(o, bytes.size(), bytes.size(), '\1');
   r->forget(o, bytes.size());
@@ -398,6 +408,18 @@ string VM::materialize(const string &initializer, Data &dest) {
 }
 VM::Value VM::builtin(const string &name, const vector<Value> &args,
                       const vector<string> &types) {
+  if (name == "__cf_string_data" && args.size() == 3) {
+    auto p = args[0];
+    auto count = args[1].bits, width = args[2].bits;
+    resolve(p, 0);
+    if ((width != 1 && width != 2 && width != 4) ||
+        count >= (p.origin.hi - p.bits) / width)
+      ub("bounds", "string data and terminator exceed allocated storage");
+    p.origin.lo = p.bits;
+    p.origin.hi = p.bits + (count + 1) * width;
+    p.origin.terminator = uint8_t(width);
+    return p;
+  }
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
   if (!strict && name == "__cf_operator_allocate" && args.size() == 2) {
@@ -904,8 +926,11 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
       resolve(a, 0);
       if (uint64_t(x.imm) > a.origin.hi - a.bits)
         ub("bounds", "subobject extends past its enclosing object");
-      v = {a.bits,
-           {a.origin.owner, a.bits, a.bits + uint64_t(x.imm), a.origin.path}};
+      v = a;
+      v.origin.lo = a.bits;
+      v.origin.hi = a.bits + uint64_t(x.imm);
+      if (v.origin.hi != a.origin.hi)
+        v.origin.terminator = 0;
       if (a.origin.path && !paths[a.origin.path].subobject) {
         auto path = paths[a.origin.path];
         path.subobject = true;

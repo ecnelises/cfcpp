@@ -575,6 +575,19 @@ int Lower::value(Expr e) {
     return b.emit(ir::BitCast, t, {value(e->arg())});
   case N::ExceptionOp:
     return exception_operation(e);
+  case N::StringData: {
+    int data = value(e->arg());
+    int count = value(e->arg(1));
+    Ty character = e->type->elem;
+    // The checked representation uses all-zero bytes for the value of
+    // charT() in the built-in character types. Other traits may differ.
+    if ((!checked && !eval) || character->k < K::Char ||
+        character->k > K::WChar)
+      return data;
+    b.loc = e->loc;
+    return external("__cf_string_data", ir::Ptr,
+                    {data, count, b.literal(character->size(), ir::U64)});
+  }
   case N::IsConstant:
     return b.literal(eval, ir::Bool);
   case N::Name:

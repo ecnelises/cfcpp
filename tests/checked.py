@@ -27,6 +27,25 @@ def make_checked(tool):
             else:
                 self.assertEqual(report["result"], 0)
 
+        def test_string_terminator_policy(self):
+            # [expr.const.core] The implementation may reject a violation
+            # of a library precondition during constant evaluation.
+            source = """#include <string>
+constexpr bool check() {
+  std::string s = "x";
+  s[1] = 'j';
+  return true;
+}
+static_assert(check());
+"""
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    report = json.loads(tool("check", f"-std=c++{year}", "--json",
+                                             "-", input=source, ok=False))
+                    self.assertEqual(report["code"], "E.constexpr")
+                    self.assertEqual((report["location"]["line"], report["location"]["column"]), (4, 8))
+                    self.assertIn("terminator", report["message"])
+
         def test_union_image(self):
             source = """
 union U { int a; int b; };

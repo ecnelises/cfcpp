@@ -47,9 +47,19 @@ private:
   C __local[__small + 1]{};
 
   constexpr bool __dynamic() const noexcept { return __cap > __small; }
+  constexpr C *__raw_data() noexcept {
+    if (__dynamic())
+      return std::to_address(__heap);
+    return __local;
+  }
+  constexpr const C *__raw_data() const noexcept {
+    if (__dynamic())
+      return std::to_address(__heap);
+    return __local;
+  }
   constexpr void __set(size_type n) noexcept {
     __len = n;
-    Traits::assign(data()[n], C());
+    Traits::assign(__raw_data()[n], C());
   }
   constexpr void __release() noexcept {
     if (__dynamic())
@@ -119,7 +129,7 @@ private:
       __cf::throw_length("string size");
     size_type n = __len - removed + count;
     size_type tail = __len - pos - removed;
-    C *old = data();
+    C *old = __raw_data();
     C *dest = old + pos;
     if (n > __cap) {
       size_type cap = __growth(n);
@@ -137,22 +147,27 @@ private:
     } else if (count > removed && tail) {
       // Move the suffix and terminator first. Locate the split by equality
       // because unrelated arrays have no total order in constant expressions.
-      size_type gap = count - removed;
       size_type split = count;
+      size_type offset = 0;
       if (src) {
         for (size_type i = 0; i < count; ++i)
           if (src + i == dest + removed)
             split = i;
         for (size_type j = 0; j <= tail; ++j)
-          if (dest + removed + j == src)
+          if (dest + removed + j == src) {
             split = 0;
+            offset = j;
+            break;
+          }
       }
       Traits::move(dest + count, dest + removed, tail + 1);
       if (src) {
         if (split)
           Traits::move(dest, src, split);
+        // Read the relocated suffix through the private buffer. The
+        // exposed source pointer still describes the previous string.
         if (split < count)
-          Traits::move(dest + split, src + (split + gap), count - split);
+          Traits::move(dest + split, dest + count + offset, count - split);
       } else {
         Traits::assign(dest, count, fill);
       }
@@ -309,14 +324,10 @@ public:
   constexpr allocator_type get_allocator() const noexcept { return __alloc; }
 
   constexpr C *data() noexcept {
-    if (__dynamic())
-      return std::to_address(__heap);
-    return __local;
+    return __builtin_cfcpp_string_data(__raw_data(), __len);
   }
   constexpr const C *data() const noexcept {
-    if (__dynamic())
-      return std::to_address(__heap);
-    return __local;
+    return __builtin_cfcpp_string_data(__raw_data(), __len);
   }
   constexpr const C *c_str() const noexcept { return data(); }
   constexpr operator View() const noexcept { return __view(); }
@@ -402,7 +413,7 @@ public:
   template <class Operation>
   constexpr void resize_and_overwrite(size_type n, Operation op) {
     reserve(n);
-    C *p = data();
+    C *p = __raw_data();
     size_type bound = n;
     auto count = std::move(op)(p, bound);
     __builtin_cfcpp_precondition(count >= 0 &&
@@ -413,7 +424,7 @@ public:
   constexpr void push_back(C ch) {
     if (__len == __cap)
       __reallocate(__growth(__len + 1));
-    Traits::assign(data()[__len], ch);
+    Traits::assign(__raw_data()[__len], ch);
     __set(__len + 1);
   }
   constexpr void pop_back() {
