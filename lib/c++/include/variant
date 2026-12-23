@@ -1,19 +1,15 @@
 #pragma once
 #include <__cf/allocator>
 #include <__cf/hash>
-#include <__cf/invoke>
+#include <__cf/monostate>
 #include <__cf/value_traits>
 #include <__cf/version_variant>
+#include <__cf/visit_invoke>
 #include <compare>
 #include <initializer_list>
 #include <utility>
 
 namespace std {
-struct monostate {
-  constexpr bool operator==(const monostate &) const noexcept = default;
-  constexpr strong_ordering
-  operator<=>(const monostate &) const noexcept = default;
-};
 class bad_variant_access : public exception {
 public:
   __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
@@ -220,9 +216,6 @@ constexpr void swap(variant<T...> &a,
 }
 #include <__cf/variant_compare>
 
-template <> struct hash<monostate> {
-  size_t operator()(monostate) const noexcept { return 0; }
-};
 namespace __cf {
 struct HashAlternative {
   template <class T> size_t operator()(const T &value) const {

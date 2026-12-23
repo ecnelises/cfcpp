@@ -15,17 +15,6 @@ template <class V> constexpr decltype(auto) as_variant(V &&v) {
     return static_cast<View &&>(v);
 }
 
-template <class R, bool Exact, class F, class... A>
-constexpr R visit_invoke(F &&f, A &&...args) {
-  if constexpr (Exact)
-    static_assert(is_same_v<R, invoke_result_t<F, A...>>);
-  if constexpr (is_void_v<R>)
-    static_cast<void>(
-        std::invoke(static_cast<F &&>(f), static_cast<A &&>(args)...));
-  else
-    return std::invoke(static_cast<F &&>(f), static_cast<A &&>(args)...);
-}
-
 // [variant.visit] Dispatch a single variant in constant time. Every entry
 // instantiates the invocation, including alternatives not selected at runtime.
 template <size_t I, class R, bool Exact, class F, class V> struct VisitEntry {

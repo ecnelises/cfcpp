@@ -1,3 +1,6 @@
 #pragma once
 #include <__cf/pair>
 #include <__cf/utility_base>
+#if __cplusplus >= 202603L
+#include <__cf/monostate>
+#endif
