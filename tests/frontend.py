@@ -535,6 +535,31 @@ inline int chosen() { return A{}.get(); }
                 diag = json.loads(tool("check", "-I", include, "--json", user, ok=False))
                 self.assertEqual(diag["code"], "E.lookup.name")
 
+        def test_target_inline_virtuals(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                include = root / "c++/include"
+                include.mkdir(parents=True)
+                (include / "fixture").write_text("""struct Parent {
+  virtual int value() const;
+  virtual ~Parent();
+};
+inline int Parent::value() const { return 1; }
+inline Parent::~Parent() {}
+struct Child : Parent {
+  int value() const override;
+};
+inline int Child::value() const { return 42; }
+""")
+                code = """#include <fixture>
+int read(const Parent &p) { return p.value(); }
+int main() { Child object; return read(object); }
+"""
+                for flags in ([], ["--eager-library"]):
+                    report = json.loads(tool("", f"--resource-dir={root}", *flags,
+                                             "--run", "--json", "-", input=code))
+                    self.assertEqual(report["result"], 42)
+
         def test_target_eager_parity(self):
             code = """#include <string>
 #include <stdexcept>
