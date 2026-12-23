@@ -41,6 +41,7 @@ class VM {
     string bytes, initialized;
     bool writable;
     Storage storage;
+    size_t new_alignment = 0;
     std::map<size_t, Provenance> pointers;
     // Keep ordinary bytes compact. Only partially written bytes need
     // an additional bit mask, which follows representation copies.

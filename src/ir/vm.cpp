@@ -400,6 +400,46 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
                       const vector<string> &types) {
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
+  if (!strict && name == "__cf_operator_allocate" && args.size() == 2) {
+    auto size = args[0].bits, alignment = args[1].bits;
+    if (alignment && !std::has_single_bit(alignment))
+      ub("precondition", "invalid alignment for operator new");
+    auto padding = alignment > 16 ? alignment - 1 : 0;
+    if (size > INT64_MAX || next > UINT64_MAX - padding ||
+        UINT64_MAX - (next + padding) < align_up(size, 16) + 16)
+      return 0;
+    if (padding)
+      next = align_up(next, alignment);
+    auto p = alloc(size, ScalarNew);
+    memory.at(p.bits).new_alignment = alignment;
+    return p;
+  }
+  if (!strict && ((name == "__cf_operator_array" && args.size() == 2) ||
+                  (name == "__cf_operator_check" && args.size() == 4))) {
+    auto p = args.front();
+    if (!p.bits)
+      return 0;
+    auto found = memory.find(p.bits);
+    // A replacement function can return storage from its own arena.
+    if (found == memory.end() || (found->second.storage != ScalarNew &&
+                                  found->second.storage != ArrayNew))
+      return 0;
+    auto &region = found->second;
+    if (name == "__cf_operator_array") {
+      // The default array overload delegates to its scalar counterpart.
+      // Keep the public allocation kind until that delegation is reversed.
+      bool allocating = args[1].bits;
+      if (region.storage != (allocating ? ScalarNew : ArrayNew))
+        ub("deallocation", "array deallocation does not match the allocation");
+      region.storage = allocating ? ArrayNew : ScalarNew;
+    } else {
+      if (args[3].bits && args[1].bits != region.bytes.size())
+        ub("deallocation", "sized delete differs from allocation size");
+      if (args[2].bits != region.new_alignment)
+        ub("deallocation", "delete alignment differs from allocation");
+    }
+    return 0;
+  }
   if (!strict && name.starts_with("__cf_pmr_"))
     return memory_resource(name, args);
   if (!strict && name == "__cf_coro_attach" && args.size() == 2) {

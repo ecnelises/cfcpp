@@ -693,6 +693,11 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   bool storage_operator =
       d.name == "operator new" || d.name == "operator new[]" ||
       d.name == "operator delete" || d.name == "operator delete[]";
+  if (storage_operator && !owner && (!ns.empty() || spec.is_static))
+    diagnostic(d.loc,
+               "a global allocation or deallocation function must have "
+               "external linkage in the global namespace",
+               "E.allocation.scope");
   current.is_static = owner && (spec.is_static || storage_operator);
   if (current.explicit_object()) {
     if (!owner || block || ctor || dtor || spec.friend_decl)
@@ -785,6 +790,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (is("("))
       exception_condition = group("(", ")");
   }
+  if (storage_operator && d.name.starts_with("operator delete") &&
+      !current.explicit_noexcept)
+    current.no_throw = true;
   attributes();
   if (take("->")) {
     if (current.result != ty[K::Auto])
@@ -959,8 +967,25 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (is("=") && is("delete", 1))
       diagnostic(d.loc, "deleted definition must be the first declaration",
                  "E.delete.redeclaration");
-    if (defined && prev->defined)
-      diagnostic(d.loc, "redefinition of function '" + current.name + "'");
+    if (defined && prev->defined) {
+      // The target header supplies weak defaults for the replaceable
+      // global forms. A user definition takes precedence in either order.
+      auto fallback = [&](const Function &op) {
+        return !ctx.opt.resources.empty() &&
+               op.loc.file == (ctx.opt.resources / "c++/include/new")
+                                  .lexically_normal()
+                                  .string();
+      };
+      bool placement = current.params.size() == 2 &&
+                       current.params.back()->type == ty.ptr(ty[K::Void]);
+      if (!storage_operator || owner || placement ||
+          fallback(*prev) == fallback(current))
+        diagnostic(d.loc, "redefinition of function '" + current.name + "'");
+      if (fallback(current)) {
+        group("{", "}");
+        return prev;
+      }
+    }
     for (size_t i = 0; i < d.params.size(); ++i) {
       auto old = prev->params[i];
       auto now = d.params[i];

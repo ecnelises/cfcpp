@@ -60,28 +60,15 @@ inline bool operator==(const memory_resource &a,
 namespace std::__cf {
 class NewDeleteResource final : public pmr::memory_resource {
   void *do_allocate(size_t bytes, size_t alignment) override {
-    if (alignment < alignof(void *))
-      alignment = alignof(void *);
-    if (!bytes)
-      bytes = 1;
-    // Leave room for the original allocation and the alignment padding.
-    auto extra = sizeof(void *) + alignment - 1;
-    if (bytes > static_cast<size_t>(-1) / 2 - extra ||
-        extra > static_cast<size_t>(-1) / 2)
-      throw bad_alloc{};
-    auto raw = new unsigned char[bytes + extra];
-    void *p = raw + sizeof(void *);
-    auto space = bytes + alignment - 1;
-    std::align(alignment, bytes, p, space);
-    auto slot = reinterpret_cast<unsigned char **>(
-        static_cast<unsigned char *>(p) - sizeof(void *));
-    std::construct_at(slot, raw);
-    return p;
+    if (alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+      return ::operator new(bytes, static_cast<align_val_t>(alignment));
+    return ::operator new(bytes);
   }
-  void do_deallocate(void *p, size_t, size_t) override {
-    auto slot = reinterpret_cast<unsigned char **>(
-        static_cast<unsigned char *>(p) - sizeof(void *));
-    delete[] *slot;
+  void do_deallocate(void *p, size_t bytes, size_t alignment) override {
+    if (alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+      ::operator delete(p, bytes, static_cast<align_val_t>(alignment));
+    else
+      ::operator delete(p, bytes);
   }
   bool do_is_equal(const pmr::memory_resource &other) const noexcept override {
     return this == &other;

@@ -1,12 +1,21 @@
 #pragma once
+#include <__cf/align>
 #include <__cf/exception_base>
+#include <__cf/version_new>
+#include <cstdlib>
 
 namespace std {
 struct nothrow_t {
   explicit constexpr nothrow_t() = default;
 };
 inline constexpr nothrow_t nothrow{};
+struct destroying_delete_t {
+  explicit constexpr destroying_delete_t() = default;
+};
+inline constexpr destroying_delete_t destroying_delete{};
 enum class align_val_t : size_t {};
+inline constexpr size_t hardware_destructive_interference_size = 64;
+inline constexpr size_t hardware_constructive_interference_size = 64;
 class bad_alloc : public exception {
 public:
   __CF_EXCEPTION_CXX26 const char *what() const noexcept override {
@@ -19,14 +28,189 @@ public:
     return "std::bad_array_new_length";
   }
 };
-template <class T> constexpr T *launder(T *p) noexcept { return p; }
+template <class T> constexpr T *launder(T *p) noexcept {
+  static_assert(!is_void_v<T> && !is_function_v<T>);
+  return p;
+}
+
+using new_handler = void (*)();
+namespace __cf {
+inline new_handler handler = nullptr;
+}
+inline new_handler get_new_handler() noexcept {
+  return __builtin_cfcpp_atomic(load, &__cf::handler);
+}
+inline new_handler set_new_handler(new_handler h) noexcept {
+  return __builtin_cfcpp_atomic(exchange, &__cf::handler, h);
+}
+
+namespace __cf {
+#ifdef __CFCPP_VM__
+extern "C" {
+void *__cf_operator_allocate(size_t, size_t) noexcept;
+void __cf_operator_check(void *, size_t, size_t, bool) noexcept;
+void __cf_operator_array(void *, bool) noexcept;
+void __cf_delete(void *) noexcept;
+}
+#endif
+inline void *try_new(size_t n, size_t alignment) noexcept {
+  if (n > static_cast<size_t>(-1) / 2)
+    return nullptr;
+#ifdef __CFCPP_VM__
+  return __cf_operator_allocate(n, alignment);
+#else
+  if (!n)
+    n = 1;
+  if (alignment <= __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+    return std::malloc(n);
+  auto extra = sizeof(void *) + alignment - 1;
+  if (extra > static_cast<size_t>(-1) / 2 ||
+      n > static_cast<size_t>(-1) / 2 - extra)
+    return nullptr;
+  auto raw = static_cast<unsigned char *>(std::malloc(n + extra));
+  if (!raw)
+    return nullptr;
+  void *p = raw + sizeof(void *);
+  auto space = n + alignment - 1;
+  std::align(alignment, n, p, space);
+  auto slot = reinterpret_cast<unsigned char **>(
+      static_cast<unsigned char *>(p) - sizeof(void *));
+  *slot = raw;
+  return p;
+#endif
+}
+inline void *allocate_bytes(size_t n, size_t alignment) {
+  for (;;) {
+    if (void *p = try_new(n, alignment))
+      return p;
+    auto fn = std::get_new_handler();
+    if (!fn)
+      throw bad_alloc{};
+    fn();
+  }
+}
+inline void free_bytes(void *p, size_t alignment) noexcept {
+#ifdef __CFCPP_VM__
+  __cf_operator_check(p, 0, alignment, false);
+  __cf_delete(p);
+#else
+  if (p && alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+    p = *reinterpret_cast<unsigned char **>(static_cast<unsigned char *>(p) -
+                                            sizeof(void *));
+  std::free(p);
+#endif
+}
+} // namespace __cf
 } // namespace std
 
-inline void *operator new(std::size_t, void *storage) noexcept {
+inline void *operator new(std::size_t n) {
+  return std::__cf::allocate_bytes(n, 0);
+}
+inline void *operator new(std::size_t n, std::align_val_t a) {
+  auto alignment = static_cast<std::size_t>(a);
+  __builtin_cfcpp_precondition(std::__cf::valid_alignment(alignment));
+  return std::__cf::allocate_bytes(n, alignment);
+}
+inline void operator delete(void *p) noexcept { std::__cf::free_bytes(p, 0); }
+inline void operator delete(void *p, std::align_val_t a) noexcept {
+  std::__cf::free_bytes(p, static_cast<std::size_t>(a));
+}
+inline void *operator new[](std::size_t n) {
+  void *p = ::operator new(n);
+#ifdef __CFCPP_VM__
+  std::__cf::__cf_operator_array(p, true);
+#endif
+  return p;
+}
+inline void *operator new[](std::size_t n, std::align_val_t a) {
+  void *p = ::operator new(n, a);
+#ifdef __CFCPP_VM__
+  std::__cf::__cf_operator_array(p, true);
+#endif
+  return p;
+}
+inline void operator delete[](void *p) noexcept {
+#ifdef __CFCPP_VM__
+  std::__cf::__cf_operator_array(p, false);
+#endif
+  ::operator delete(p);
+}
+inline void operator delete[](void *p, std::align_val_t a) noexcept {
+#ifdef __CFCPP_VM__
+  std::__cf::__cf_operator_array(p, false);
+#endif
+  ::operator delete(p, a);
+}
+
+inline void operator delete(void *p, std::size_t n) noexcept {
+#ifdef __CFCPP_VM__
+  std::__cf::__cf_operator_check(p, n, 0, true);
+#endif
+  ::operator delete(p);
+}
+inline void operator delete(void *p, std::size_t n,
+                            std::align_val_t a) noexcept {
+#ifdef __CFCPP_VM__
+  std::__cf::__cf_operator_check(p, n, static_cast<std::size_t>(a), true);
+#endif
+  ::operator delete(p, a);
+}
+inline void operator delete[](void *p, std::size_t n) noexcept {
+#ifdef __CFCPP_VM__
+  std::__cf::__cf_operator_check(p, n, 0, true);
+#endif
+  ::operator delete[](p);
+}
+inline void operator delete[](void *p, std::size_t n,
+                              std::align_val_t a) noexcept {
+#ifdef __CFCPP_VM__
+  std::__cf::__cf_operator_check(p, n, static_cast<std::size_t>(a), true);
+#endif
+  ::operator delete[](p, a);
+}
+
+#define __CF_NOTHROW_STORAGE(Suffix)                                           \
+  inline void *operator new Suffix(std::size_t n,                              \
+                                   const std::nothrow_t &) noexcept {          \
+    try {                                                                      \
+      return ::operator new Suffix(n);                                         \
+    } catch (...) {                                                            \
+      return nullptr;                                                          \
+    }                                                                          \
+  }                                                                            \
+  inline void *operator new Suffix(std::size_t n, std::align_val_t a,          \
+                                   const std::nothrow_t &) noexcept {          \
+    try {                                                                      \
+      return ::operator new Suffix(n, a);                                      \
+    } catch (...) {                                                            \
+      return nullptr;                                                          \
+    }                                                                          \
+  }                                                                            \
+  inline void operator delete Suffix(void *p,                                  \
+                                     const std::nothrow_t &) noexcept {        \
+    ::operator delete Suffix(p);                                               \
+  }                                                                            \
+  inline void operator delete Suffix(void *p, std::align_val_t a,              \
+                                     const std::nothrow_t &) noexcept {        \
+    ::operator delete Suffix(p, a);                                            \
+  }
+
+__CF_NOTHROW_STORAGE()
+__CF_NOTHROW_STORAGE([])
+#undef __CF_NOTHROW_STORAGE
+
+#if __cplusplus >= 202603L
+#define __CF_PLACEMENT constexpr
+#else
+#define __CF_PLACEMENT
+#endif
+inline __CF_PLACEMENT void *operator new(std::size_t, void *storage) noexcept {
   return storage;
 }
-inline void *operator new[](std::size_t, void *storage) noexcept {
+inline __CF_PLACEMENT void *operator new[](std::size_t,
+                                           void *storage) noexcept {
   return storage;
 }
-inline void operator delete(void *, void *) noexcept {}
-inline void operator delete[](void *, void *) noexcept {}
+inline __CF_PLACEMENT void operator delete(void *, void *) noexcept {}
+inline __CF_PLACEMENT void operator delete[](void *, void *) noexcept {}
+#undef __CF_PLACEMENT

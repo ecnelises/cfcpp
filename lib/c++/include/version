@@ -16,6 +16,7 @@
 #include <__cf/version_iterator>
 #include <__cf/version_memory>
 #include <__cf/version_memory_resource>
+#include <__cf/version_new>
 #include <__cf/version_optional>
 #include <__cf/version_ranges>
 #include <__cf/version_span>
