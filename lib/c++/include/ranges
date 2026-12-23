@@ -8,6 +8,7 @@
 #include <__cf/range_filter>
 #include <__cf/range_input>
 #include <__cf/range_iota>
+#include <__cf/range_istream>
 #include <__cf/range_repeat>
 #include <__cf/range_single>
 #include <__cf/range_slice>

@@ -1,0 +1,87 @@
+#pragma once
+#include <__cf/range_closure>
+#include <__cf/view_interface>
+#include <iosfwd>
+
+namespace std {
+namespace __cf_ranges {
+template <class V, class C, class Traits>
+concept StreamExtractable =
+    requires(basic_istream<C, Traits> &in, V &x) { in >> x; };
+
+// The extracted value belongs to the view. Advancing any iterator
+// replaces the value seen by every iterator into that view.
+template <class V, class C, class Traits> class StreamIterator {
+  basic_istream<C, Traits> *input = nullptr;
+  V *value = nullptr;
+
+public:
+  using iterator_concept = input_iterator_tag;
+  using difference_type = ptrdiff_t;
+  using value_type = V;
+
+#if __cplusplus < 202302L
+  StreamIterator() = default;
+#endif
+  constexpr StreamIterator(basic_istream<C, Traits> *s, V *x) noexcept
+      : input(s), value(x) {}
+  StreamIterator(const StreamIterator &) = delete;
+  StreamIterator(StreamIterator &&) = default;
+  StreamIterator &operator=(const StreamIterator &) = delete;
+  StreamIterator &operator=(StreamIterator &&) = default;
+  StreamIterator &operator++() {
+    *input >> *value;
+    return *this;
+  }
+  void operator++(int) { ++*this; }
+  V &operator*() const { return *value; }
+  friend bool operator==(const StreamIterator &i, default_sentinel_t) {
+    return !i.input || !*i.input;
+  }
+};
+} // namespace __cf_ranges
+namespace ranges {
+template <movable V, class C, class Traits = char_traits<C>>
+  requires default_initializable<V> &&
+           __cf_ranges::StreamExtractable<V, C, Traits>
+class basic_istream_view
+    : public view_interface<basic_istream_view<V, C, Traits>> {
+  basic_istream<C, Traits> *__stream = nullptr;
+  V __value{};
+
+public:
+#if __cplusplus < 202302L
+  basic_istream_view() = default;
+#endif
+  constexpr explicit basic_istream_view(basic_istream<C, Traits> &s)
+      : __stream(std::addressof(s)) {}
+  constexpr auto begin() {
+    if (__stream)
+      *__stream >> __value;
+    return __cf_ranges::StreamIterator<V, C, Traits>(__stream,
+                                                     std::addressof(__value));
+  }
+  constexpr default_sentinel_t end() const noexcept { return default_sentinel; }
+};
+template <class V> using istream_view = basic_istream_view<V, char>;
+template <class V> using wistream_view = basic_istream_view<V, wchar_t>;
+} // namespace ranges
+namespace __cf_ranges {
+template <class T> struct Istream {
+  template <class S>
+    requires derived_from<S, basic_istream<typename S::char_type,
+                                           typename S::traits_type>> &&
+             requires(S &s) {
+               ranges::basic_istream_view<T, typename S::char_type,
+                                          typename S::traits_type>(s);
+             }
+  constexpr auto operator()(S &in) const {
+    return ranges::basic_istream_view<T, typename S::char_type,
+                                      typename S::traits_type>(in);
+  }
+};
+} // namespace __cf_ranges
+namespace ranges::views {
+template <class T> inline constexpr __cf_ranges::Istream<T> istream{};
+} // namespace ranges::views
+} // namespace std

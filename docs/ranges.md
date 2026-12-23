@@ -22,7 +22,26 @@ int main() {
 - [`transform_view`](../lib/c++/include/__cf/range_transform) performs the conversion upon dereferencing, preserving the reference category of the returned value. The underlying iterator concepts are computed separately from the traditional `iterator_category`. If the conversion object returns by value, it does not guarantee stable lvalue references to legacy algorithms.
 - [`ranges::to`](../lib/c++/include/__cf/range_to) supports target types, class template deduction, and pipe closures for both. It attempts direct construction, `from_range` tag construction, legacy input iterator pairs, and element-wise addition in sequence. When elements cannot be implicitly converted but are still input ranges, it performs layer-by-layer conversion, such as for [three-dimensional arrays](../tests/conformance/cases/library/ranges-to-three-levels.cpp). [Move-only parameters](../tests/conformance/cases/library/ranges-to-move-bound.cpp) are forwarded from rvalue closures.
 
-[N4950](https://timsong-cpp.github.io/cppwp/n4950/range.utility.conv) specifies the incremental addition path using `back_inserter` or `inserter`. [N5050](https://timsong-cpp.github.io/cppwp/n5050/range.utility.conv) selects in the order of `emplace_back`, `push_back`, `emplace`, and `insert`, allowing space to be reserved with `reserve_hint`. The tests separately check the priority of each candidate, hints without exact length, the destruction of](../tests/conformance/cases/library/ranges-to-cleanup.cpp) when [throws an exception, and single-pass coroutine input.
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/range.utility.conv) specifies the incremental addition path using `back_inserter` or `inserter`. [N5050](https://timsong-cpp.github.io/cppwp/n5050/range.utility.conv) selects in the order of `emplace_back`, `push_back`, `emplace`, and `insert`, allowing space to be reserved with `reserve_hint`. The tests separately check the priority of each candidate, hints without exact length, [cleanup after a conversion throws](../tests/conformance/cases/library/ranges-to-cleanup.cpp), and single-pass coroutine input.
+
+## Input streams
+
+[`views::istream<T>`](../lib/c++/include/__cf/range_istream) accepts an
+lvalue input stream. Include the stream header that defines extraction for
+`T`. Calling `begin()` reads a value, as does advancing the move-only
+iterator. The view owns [one shared value](../tests/conformance/cases/library/view-istream-wide.cpp).
+A successful extraction that sets only `eofbit` still yields the last value.
+The sentinel compares equal after extraction fails. Keep the stream and
+the view alive for the whole traversal.
+
+C++20 follows [N4861](https://timsong-cpp.github.io/cppwp/n4861/range.istream.view)
+for default construction. A view without a stream produces an empty range.
+From C++23 the view requires a stream and its iterator no longer needs a
+default constructor, following [P2325R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2325r3.html).
+
+In C++23, [a pipeline](../tests/conformance/cases/library/view-istream-pipeline.cpp)
+can collect selected values directly in a vector. A [range formatter](../tests/conformance/cases/library/format-range-stream.cpp)
+can also consume the stream in one pass.
 
 ## Single-pass views in C++26
 
@@ -33,7 +52,7 @@ int main() {
 ## Re-test
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/view-(filter|transform|as-input|cache-latest)-|/ranges-to-"'
+make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest)-|/ranges-to-"'
 ~~~
 
 The `cf-test` marker for each test case lists the applicable version, clause, and expected result. External implementation comparisons additionally include `--reference g++`, and configurations where version macros or library feature macros have not yet reached the target value are reported as skipped. The individual tests constrain only specific observable behaviors and do not yet exhaustively constrain degradation, iterator combinations, exception paths, or complexity upper bounds.
