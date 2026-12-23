@@ -1,0 +1,482 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/allocator>
+#include <__cf/from_range>
+#include <__cf/move_iterator>
+#include <__cf/range_access>
+#include <__cf/ranges_size>
+#include <__cf/start_lifetime>
+#include <__cf/synth_compare>
+#include <__cf/value_traits>
+#include <__cf/version_inplace_vector>
+#include <compare>
+#include <initializer_list>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+
+namespace std {
+namespace __cf {
+// C++26 permits explicitly beginning the lifetime of the
+// array without initializing its elements. Only the prefix [0, used)
+// contains live elements. No allocation or pointer cast is needed.
+template <class T, size_t N> union InlineElements {
+  T items[N];
+  constexpr InlineElements() noexcept = default;
+  constexpr InlineElements(const InlineElements &) = default;
+  constexpr InlineElements(InlineElements &&) = default;
+  constexpr InlineElements &operator=(const InlineElements &) = default;
+  constexpr InlineElements &operator=(InlineElements &&) = default;
+  constexpr ~InlineElements()
+    requires(is_trivially_destructible_v<T>)
+  = default;
+  constexpr ~InlineElements()
+    requires(!is_trivially_destructible_v<T>)
+  {}
+};
+template <class T, size_t N> struct InlineStorage {
+  InlineElements<T, N> elements;
+  size_t used = 0;
+  constexpr InlineStorage() noexcept { std::start_lifetime(elements.items); }
+};
+template <class T> struct InlineStorage<T, 0> {};
+} // namespace __cf
+
+template <class T, size_t N>
+class inplace_vector : private __cf::InlineStorage<T, N> {
+public:
+  using value_type = T;
+  using pointer = T *;
+  using const_pointer = const T *;
+  using reference = T &;
+  using const_reference = const T &;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using iterator = T *;
+  using const_iterator = const T *;
+#include <__cf/reverse_members>
+
+private:
+  constexpr void __set_size(size_type n) noexcept {
+    if constexpr (N != 0)
+      this->used = n;
+  }
+  constexpr void __trim(size_type n) noexcept {
+    while (size() > n) {
+      auto i = size() - 1;
+      __set_size(i);
+      std::destroy_at(data() + i);
+    }
+  }
+  template <class... Args> constexpr T &__append(Args &&...args) {
+    auto i = size();
+    auto result = std::construct_at(data() + i, static_cast<Args &&>(args)...);
+    __set_size(i + 1);
+    return *result;
+  }
+  template <class... Args>
+  constexpr void __resize(size_type n, const Args &...args) {
+    reserve(n);
+    __trim(n);
+    auto old = size();
+    try {
+      while (size() < n)
+        __append(args...);
+    } catch (...) {
+      __trim(old);
+      throw;
+    }
+  }
+
+public:
+  constexpr inplace_vector() noexcept = default;
+  constexpr explicit inplace_vector(size_type n) { __resize(n); }
+  constexpr inplace_vector(size_type n, const T &v) { __resize(n, v); }
+  constexpr ~inplace_vector()
+    requires(N == 0 || is_trivially_destructible_v<T>)
+  = default;
+  constexpr ~inplace_vector()
+    requires(N != 0 && !is_trivially_destructible_v<T>)
+  {
+    clear();
+  }
+
+  constexpr bool empty() const noexcept { return size() == 0; }
+  constexpr size_type size() const noexcept {
+    if constexpr (N == 0)
+      return 0;
+    else
+      return this->used;
+  }
+  static constexpr size_type max_size() noexcept { return N; }
+  static constexpr size_type capacity() noexcept { return N; }
+  static constexpr void reserve(size_type n) {
+    if (n > N)
+      throw bad_alloc();
+  }
+  static constexpr void shrink_to_fit() noexcept {}
+  constexpr void resize(size_type n) { __resize(n); }
+  constexpr void resize(size_type n, const T &c) { __resize(n, c); }
+  constexpr T *data() noexcept {
+    if constexpr (N == 0)
+      return nullptr;
+    else
+      return this->elements.items;
+  }
+  constexpr const T *data() const noexcept {
+    if constexpr (N == 0)
+      return nullptr;
+    else
+      return this->elements.items;
+  }
+  constexpr iterator begin() noexcept { return data(); }
+  constexpr const_iterator begin() const noexcept { return data(); }
+  constexpr iterator end() noexcept { return data() + size(); }
+  constexpr const_iterator end() const noexcept { return data() + size(); }
+  constexpr const_iterator cbegin() const noexcept { return begin(); }
+  constexpr const_iterator cend() const noexcept { return end(); }
+  constexpr reference operator[](size_type i) {
+    __builtin_cfcpp_precondition(i < size());
+    return data()[i];
+  }
+  constexpr const_reference operator[](size_type i) const {
+    __builtin_cfcpp_precondition(i < size());
+    return data()[i];
+  }
+  constexpr reference at(size_type i) {
+    if (i >= size())
+      __cf::throw_range("inplace_vector::at");
+    return data()[i];
+  }
+  constexpr const_reference at(size_type i) const {
+    if (i >= size())
+      __cf::throw_range("inplace_vector::at");
+    return data()[i];
+  }
+  constexpr reference front() { return (*this)[0]; }
+  constexpr const_reference front() const { return (*this)[0]; }
+  constexpr reference back() { return (*this)[size() - 1]; }
+  constexpr const_reference back() const { return (*this)[size() - 1]; }
+  constexpr void pop_back() {
+    __builtin_cfcpp_precondition(!empty());
+    __trim(size() - 1);
+  }
+  constexpr void clear() noexcept { __trim(0); }
+  template <class... Args> constexpr reference emplace_back(Args &&...args) {
+    if (size() == N)
+      throw bad_alloc();
+    return __append(static_cast<Args &&>(args)...);
+  }
+  constexpr reference push_back(const T &x) { return emplace_back(x); }
+  constexpr reference push_back(T &&x) {
+    return emplace_back(static_cast<T &&>(x));
+  }
+  template <class... Args>
+  constexpr optional<reference> try_emplace_back(Args &&...args) {
+    if (size() == N)
+      return nullopt;
+    return optional<reference>(__append(static_cast<Args &&>(args)...));
+  }
+  constexpr optional<reference> try_push_back(const T &x) {
+    return try_emplace_back(x);
+  }
+  constexpr optional<reference> try_push_back(T &&x) {
+    return try_emplace_back(static_cast<T &&>(x));
+  }
+  template <class... Args>
+  constexpr reference unchecked_emplace_back(Args &&...args) {
+    __builtin_cfcpp_precondition(size() < N);
+    return __append(static_cast<Args &&>(args)...);
+  }
+  constexpr reference unchecked_push_back(const T &x) {
+    return unchecked_emplace_back(x);
+  }
+  constexpr reference unchecked_push_back(T &&x) {
+    return unchecked_emplace_back(static_cast<T &&>(x));
+  }
+
+private:
+  template <class I, class S> constexpr void __extend(I &first, S &last) {
+    auto old = size();
+    try {
+      for (; first != last; ++first) {
+        if (size() == N)
+          throw bad_alloc();
+        __append(*first);
+      }
+    } catch (...) {
+      __trim(old);
+      throw;
+    }
+  }
+  template <class I, class S> constexpr void __replace(I first, S last) {
+    size_t i = 0;
+    for (; first != last && i < size(); ++i, ++first)
+      data()[i] = *first;
+    __trim(i);
+    __extend(first, last);
+  }
+  template <class I, class S> constexpr void __append_from(I first, S last) {
+    __extend(first, last);
+  }
+
+public:
+  template <class I>
+    requires(!is_integral_v<I>)
+  constexpr inplace_vector(I first, I last) {
+    __extend(first, last);
+  }
+  constexpr inplace_vector(initializer_list<T> il) {
+    reserve(il.size());
+    __append_from(il.begin(), il.end());
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  constexpr inplace_vector(from_range_t, R &&rg) {
+    // [inplace.vector.cons] This is a mandate only for ranges whose
+    // size can be obtained without reading the argument's value.
+    if constexpr (requires {
+                    typename integral_constant<size_t, ranges::size(rg)>;
+                  })
+      static_assert(ranges::size(rg) <= N);
+    append_range(static_cast<R &&>(rg));
+  }
+  constexpr inplace_vector(const inplace_vector &)
+    requires(N == 0 || is_trivially_copy_constructible_v<T>)
+  = default;
+  constexpr inplace_vector(const inplace_vector &rhs)
+    requires(N != 0 && !is_trivially_copy_constructible_v<T> &&
+             is_copy_constructible_v<T>)
+  {
+    __append_from(rhs.begin(), rhs.end());
+  }
+  inplace_vector(const inplace_vector &)
+    requires(N != 0 && !is_copy_constructible_v<T>)
+  = delete;
+  constexpr inplace_vector(inplace_vector &&) noexcept
+    requires(N == 0 || is_trivially_move_constructible_v<T>)
+  = default;
+  constexpr inplace_vector(inplace_vector &&rhs) noexcept(
+      is_nothrow_move_constructible_v<T>)
+    requires(N != 0 && !is_trivially_move_constructible_v<T> &&
+             is_move_constructible_v<T>)
+  {
+    __append_from(std::make_move_iterator(rhs.begin()),
+                  std::make_move_iterator(rhs.end()));
+  }
+
+  constexpr inplace_vector &operator=(const inplace_vector &)
+    requires(N == 0 || __cf::trivial_copy_assign<T>)
+  = default;
+  constexpr inplace_vector &operator=(const inplace_vector &rhs)
+    requires(N != 0 && !__cf::trivial_copy_assign<T> &&
+             is_copy_constructible_v<T> && is_copy_assignable_v<T>)
+  {
+    if (this != &rhs)
+      __replace(rhs.begin(), rhs.end());
+    return *this;
+  }
+  inplace_vector &operator=(const inplace_vector &)
+    requires(N != 0 &&
+             (!is_copy_constructible_v<T> || !is_copy_assignable_v<T>))
+  = delete;
+  constexpr inplace_vector &operator=(inplace_vector &&)
+    requires(N == 0 || __cf::trivial_move_assign<T>)
+  = default;
+  constexpr inplace_vector &
+  operator=(inplace_vector &&rhs) noexcept(is_nothrow_move_constructible_v<T> &&
+                                           is_nothrow_move_assignable_v<T>)
+    requires(N != 0 && !__cf::trivial_move_assign<T> &&
+             is_move_constructible_v<T> && is_move_assignable_v<T>)
+  {
+    if (this != &rhs)
+      __replace(std::make_move_iterator(rhs.begin()),
+                std::make_move_iterator(rhs.end()));
+    return *this;
+  }
+  constexpr inplace_vector &operator=(initializer_list<T> il) {
+    assign(il);
+    return *this;
+  }
+  constexpr void assign(initializer_list<T> il) {
+    reserve(il.size());
+    __replace(il.begin(), il.end());
+  }
+  constexpr void assign(size_type n, const T &value) {
+    reserve(n);
+    if (!n) {
+      clear();
+      return;
+    }
+    // value can designate an element that will be replaced or erased.
+    T stable(value);
+    for (size_t i = 0; i < n && i < size(); ++i)
+      data()[i] = stable;
+    __resize(n, stable);
+  }
+  template <class I>
+    requires(!is_integral_v<I>)
+  constexpr void assign(I first, I last) {
+    __replace(first, last);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  constexpr void assign_range(R &&rg) {
+    __replace(ranges::begin(rg), ranges::end(rg));
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  constexpr void append_range(R &&rg) {
+    __append_from(ranges::begin(rg), ranges::end(rg));
+  }
+
+private:
+  constexpr size_type __offset(const_iterator pos) const {
+    auto i = pos == data() ? 0 : pos - data();
+    __builtin_cfcpp_precondition(i >= 0 && size_type(i) <= size());
+    return size_type(i);
+  }
+  constexpr void __reverse(size_type first, size_type last) {
+    while (first < last && first < --last) {
+      T tmp(static_cast<T &&>(data()[first]));
+      data()[first] = static_cast<T &&>(data()[last]);
+      data()[last] = static_cast<T &&>(tmp);
+      ++first;
+    }
+  }
+  // Form new elements before shifting the suffix. The source value may
+  // alias an existing element. Overflow rolls back just the new prefix.
+  constexpr iterator __place(size_type pos, size_type old) {
+    if (pos != old && old != size()) {
+      __reverse(pos, old);
+      __reverse(old, size());
+      __reverse(pos, size());
+    }
+    return begin() + pos;
+  }
+
+public:
+  template <class... Args>
+  constexpr iterator emplace(const_iterator position, Args &&...args) {
+    auto pos = __offset(position);
+    auto old = size();
+    emplace_back(static_cast<Args &&>(args)...);
+    return __place(pos, old);
+  }
+  constexpr iterator insert(const_iterator position, const T &x) {
+    return emplace(position, x);
+  }
+  constexpr iterator insert(const_iterator position, T &&x) {
+    return emplace(position, static_cast<T &&>(x));
+  }
+  constexpr iterator insert(const_iterator position, size_type n, const T &x) {
+    auto pos = __offset(position);
+    auto old = size();
+    if (n > N - old)
+      throw bad_alloc();
+    __resize(n + old, x);
+    return __place(pos, old);
+  }
+  template <class I>
+    requires(!is_integral_v<I>)
+  constexpr iterator insert(const_iterator position, I first, I last) {
+    auto pos = __offset(position);
+    auto old = size();
+    __extend(first, last);
+    return __place(pos, old);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  constexpr iterator insert_range(const_iterator position, R &&rg) {
+    auto pos = __offset(position);
+    auto old = size();
+    append_range(static_cast<R &&>(rg));
+    return __place(pos, old);
+  }
+  constexpr iterator insert(const_iterator position, initializer_list<T> il) {
+    return insert(position, il.begin(), il.end());
+  }
+  constexpr iterator erase(const_iterator first, const_iterator last) {
+    auto pos = __offset(first);
+    auto tail = __offset(last);
+    __builtin_cfcpp_precondition(pos <= tail);
+    if (pos != tail) {
+      auto i = pos;
+      for (; tail < size(); ++tail, ++i)
+        data()[i] = static_cast<T &&>(data()[tail]);
+      __trim(i);
+    }
+    return begin() + pos;
+  }
+  constexpr iterator erase(const_iterator position) {
+    __builtin_cfcpp_precondition(__offset(position) < size());
+    return erase(position, position + 1);
+  }
+  constexpr void swap(inplace_vector &x) noexcept(
+      N == 0 ||
+      (is_nothrow_swappable_v<T> && is_nothrow_move_constructible_v<T>)) {
+    if constexpr (N != 0) {
+      if (this == &x)
+        return;
+      size_t i = 0;
+      for (; i < size() && i < x.size(); ++i)
+        __cf::swap_values(data()[i], x.data()[i]);
+      auto m = i;
+      if (size() > m) {
+        for (; i < size(); ++i)
+          x.__append(static_cast<T &&>(data()[i]));
+        __trim(m);
+      } else {
+        for (; i < x.size(); ++i)
+          __append(static_cast<T &&>(x.data()[i]));
+        x.__trim(m);
+      }
+    }
+  }
+  friend constexpr void swap(inplace_vector &x, inplace_vector &y) noexcept(
+      N == 0 ||
+      (is_nothrow_swappable_v<T> && is_nothrow_move_constructible_v<T>)) {
+    x.swap(y);
+  }
+  friend constexpr bool operator==(const inplace_vector &x,
+                                   const inplace_vector &y) {
+    if (x.size() != y.size())
+      return false;
+    for (size_t i = 0; i < x.size(); ++i)
+      if (!(x[i] == y[i]))
+        return false;
+    return true;
+  }
+  friend constexpr auto operator<=>(const inplace_vector &x,
+                                    const inplace_vector &y)
+    requires requires(const T &t) { __cf::synth_compare(t, t); }
+  {
+    using Result = decltype(__cf::synth_compare(x[0], y[0]));
+    for (size_t i = 0; i < x.size() && i < y.size(); ++i) {
+      auto r = __cf::synth_compare(x[i], y[i]);
+      if (r != 0)
+        return r;
+    }
+    return static_cast<Result>(x.size() <=> y.size());
+  }
+};
+template <class T, size_t N, class Predicate>
+constexpr size_t erase_if(inplace_vector<T, N> &c, Predicate pred) {
+  auto dst = c.begin();
+  for (auto src = c.begin(); src != c.end(); ++src) {
+    if (!pred(*src)) {
+      if (dst != src)
+        *dst = static_cast<T &&>(*src);
+      ++dst;
+    }
+  }
+  auto n = dst == c.end() ? 0 : size_t(c.end() - dst);
+  c.erase(dst, c.end());
+  return n;
+}
+template <class T, size_t N, class U = T>
+constexpr size_t erase(inplace_vector<T, N> &c, const U &value) {
+  return std::erase_if(c, [&](const T &item) { return item == value; });
+}
+} // namespace std
+#endif
