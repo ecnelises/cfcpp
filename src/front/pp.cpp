@@ -249,6 +249,13 @@ void Preprocessor::file(const fs::path &path, string_view source) {
     bad({path.string(), 1, 1}, "include nesting limit exceeded");
   files.push_back(path);
   auto ts = lex(source, path.string(), opt.dialect);
+  // The physical include, not the presumed #line name or the header
+  // containing a macro definition, controls deferred library parsing.
+  bool library_body =
+      files.size() > 1 && !opt.eager_library && opt.action != Action::Headers &&
+      opt.action != Action::EmitAST && !opt.resources.empty() &&
+      path.lexically_normal().string().starts_with(
+          (opt.resources / "c++/include").lexically_normal().string() + "/");
   struct Group {
     bool parent, taken, active, otherwise;
     Loc loc;
@@ -259,6 +266,9 @@ void Preprocessor::file(const fs::path &path, string_view source) {
     if (pending.empty())
       return;
     auto out = expand(pending);
+    if (library_body)
+      for (auto &token : out)
+        token.library_body = true;
     result.tokens.insert(result.tokens.end(),
                          std::make_move_iterator(out.begin()),
                          std::make_move_iterator(out.end()));

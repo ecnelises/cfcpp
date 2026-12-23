@@ -257,7 +257,12 @@ void Parser::record_body(Record *r) {
       // Ordinary class template members, including copy and move constructors,
       // are instantiated only on use. The vtable and destruction still need
       // definitions when the class is completed.
-      if (!f->instantiated || f->is_virtual || f->dtor || f->body_requested)
+      auto saved = ctx.delayed.find(f);
+      bool library_body = saved != ctx.delayed.end() &&
+                          !saved->second.tokens.empty() &&
+                          saved->second.tokens.front().library_body;
+      if ((!f->instantiated && !library_body) || f->is_virtual || f->dtor ||
+          f->body_requested)
         require_body(f, f->loc);
     }
     deferred.resize(pending_start);

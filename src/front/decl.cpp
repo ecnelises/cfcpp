@@ -1120,7 +1120,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     need(";");
     return f;
   }
-  if ((declaring_class && !declaring_class->complete) || f->instantiated) {
+  if ((declaring_class && !declaring_class->complete) || f->instantiated ||
+      (f->weak && peek().library_body && !storage_operator)) {
     size_t start = pos;
     skip_ctor_initializers();
     group("{", "}");

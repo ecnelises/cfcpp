@@ -502,6 +502,53 @@ int main() { install(); violation(); return 1; }
                     self.assertEqual(diag["severity"], "error")
                     self.assertEqual(diag["location"]["line"], 1)
 
+        def test_target_inline_bodies(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                include = root / "c++/include"
+                include.mkdir(parents=True)
+                path = include / "fixture"
+                path.write_text("""#define DEFINE_USER inline int user() { return missing; }
+inline int dormant() { return missing; }
+struct A { int get() const { return 42; } };
+inline int chosen() { return A{}.get(); }
+""")
+                option = f"--resource-dir={root}"
+                main = '#include <fixture>\nint main() { return chosen(); }\n'
+                report = json.loads(tool("", option, "--run", "--json", "-", input=main))
+                self.assertEqual(report["result"], 42)
+                for flags, code in [(["--eager-library"], main),
+                                    ([], main.replace("return chosen()", "return dormant()"))]:
+                    diag = json.loads(tool("check", option, *flags, "--json", "-", input=code, ok=False))
+                    self.assertEqual(diag["code"], "E.lookup.name")
+                    self.assertEqual(Path(diag["location"]["file"]), path)
+                    self.assertEqual(diag["location"]["line"], 2)
+                # A presumed path or a macro defined in a target header must
+                # not change the checking of an unused function in user code.
+                for text in [f'#line 7 "{path}"\ninline int user() {{ return missing; }}\n',
+                             "#include <fixture>\nDEFINE_USER\n"]:
+                    diag = json.loads(tool("check", option, "--json", "-", input=text, ok=False))
+                    self.assertEqual(diag["code"], "E.lookup.name")
+                path.write_text("inline int bad() { return missing; }\n")
+                user = root / "user.cpp"
+                user.write_text('#include <fixture>\n')
+                diag = json.loads(tool("check", "-I", include, "--json", user, ok=False))
+                self.assertEqual(diag["code"], "E.lookup.name")
+
+        def test_target_eager_parity(self):
+            code = """#include <string>
+#include <stdexcept>
+int main() {
+  try {
+    std::string value = std::to_string(-42);
+    return -std::stoi(value);
+  } catch (const std::logic_error&) { return 1; }
+}
+"""
+            for flags in ([], ["--eager-library"]):
+                report = json.loads(tool("", *flags, "--run", "--json", "-", input=code))
+                self.assertEqual((report["result"], report["stdout"], report["stderr"]), (42, "", ""))
+
         def test_headers(self):
             for year, count in [(20, 124), (23, 134), (26, 144)]:
                 with self.subTest(year=year):

@@ -8,6 +8,7 @@ struct Token {
   string text;
   Loc loc;
   bool space = false;
+  bool library_body = false;
   bool is(string_view word) const { return text == word; }
   bool id() const { return kind == Kind::Id; }
   Json json() const;

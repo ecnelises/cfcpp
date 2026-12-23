@@ -22,6 +22,7 @@ string usage() {
   cfcpp-check [-std=c++23] source...
   cfcpp-check --matrix source...
   cfcpp-check --headers [-std=c++23]
+  --eager-library  check unused inline definitions in target C++ headers
   --precompile [-o name.cfmi]  --module-file=[name=]file.cfmi
   --module-path=dir  --module-output=name.cfmi
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
@@ -149,6 +150,8 @@ Result<void> Options::parse(int argc, char **argv) {
       action = Action::Check;
     else if (a == "--matrix")
       action = Action::Matrix;
+    else if (a == "--eager-library")
+      eager_library = true;
     else if (a == "--headers")
       action = Action::Headers;
     else if (a == "--scan-deps")
