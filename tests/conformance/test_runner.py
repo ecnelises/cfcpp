@@ -159,6 +159,7 @@ class TestHarness(unittest.TestCase):
             self.assertNotIn("-fmodules-ts", compile_unit + link)
             self.assertIn(compile_unit[-1], link)
             self.assertEqual(run[0], link[-1])
+            self.assertNotEqual(run[0].parent, calls.call_args_list[-1].args[1])
 
     def test_frontend_and_link_agree_on_runtime(self):
         host = "x86_64-linux"
@@ -170,6 +171,8 @@ class TestHarness(unittest.TestCase):
             with patch("runner.execute.invoke",
                        side_effect=[CompletedProcess([], 0, data, b"") for data in replies]) as log:
                 self.assertEqual(run_one(job, Path("bin"), host, 1).status, "PASS")
+                run = log.call_args_list[-1]
+                self.assertNotEqual(run.args[0][0].parent, run.args[1])
                 for index, name in ((0, "cfcpp-fe"), (3, "cfcpp-codegen")):
                     command = log.call_args_list[index].args[0]
                     self.assertEqual(command[0].name, name)
