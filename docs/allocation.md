@@ -32,7 +32,7 @@ C++26 [`std::start_lifetime`](vm.md#starting-only-the-array-lifetime) only begin
 
 ## Check boundaries
 
-The VM records newly created objects using allocation regions, offsets, and types, and separately verifies the size and alignment of global allocations, the scalar or array category of `new` expressions, and the element type and count of allocator blocks. There is no complete model for free-managed user memory pools, all object replacement scenarios, arbitrary aliasing, or cross-thread interleaving. The runtime does not prove that every unexecuted path is free of undefined behavior. Limitations remain regarding native class layout, target ABI compatibility, and cross-thread isolation when exceptions are thrown.
+The VM records newly created objects using allocation regions, offsets, and types, and separately verifies the size and alignment of global allocations, the scalar or array category of `new` expressions, and the element type and count of allocator blocks. There is no complete model for free-managed user memory pools, all object replacement scenarios, arbitrary aliasing, or cross-thread interleaving. The runtime does not prove that every unexecuted path is free of undefined behavior. [Exception records](threads.md#exceptions) can cross thread boundaries within a cfcpp program. Native class layout and target ABI compatibility remain incomplete.
 
 [Standard tests](../tests/conformance/README.md)and[implementation strategy regressions](../tests/frontend.py)are recorded separately. `std::allocator` The timing and number of calls to global functions, as well as whether coroutine frame allocation can be omitted, are determined by the implementation. The regression suite separately checks the number of calls currently chosen by cfcpp.
 

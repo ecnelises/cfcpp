@@ -62,7 +62,7 @@ to a static object or function.
 | RISC-V Linux | `tp` and [TPREL HI20, ADD and LO12_I relocations](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/) |
 | AArch64 Darwin | Mach-O [thread data and variable descriptors](https://github.com/apple-oss-distributions/cctools/blob/main/include/mach-o/loader.h), [TLV page relocations](https://github.com/apple-oss-distributions/cctools/blob/main/include/mach-o/arm64/reloc.h) and a dyld resolver |
 | x86-64 and AArch64 Windows | [PE TLS directory](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-tls-section), `_tls_index`, a section-relative offset and the thread environment block via `GS` or `X18` |
-| Checked VM | One initial thread per execution, with checked region identity and lifetime operations |
+| Checked VM | [Guest threads](vm.md#guest-threads) with independent data regions, saved call frames and lifetime checks |
 
 Hosted Linux executables use glibc's thread-exit mechanism. The
 [standalone Linux CRT](../src/backend/startup.cpp) reads the executable's
@@ -114,6 +114,6 @@ with explicit models of loader setup and thread-exit calls.
 The object emitters support executable-local TLS with alignment up to 16.
 Dynamic loading, shared-library TLS models, mixed C++ runtime initialization
 protocols and every nonlocal termination path remain outside this coverage.
-The VM does not simulate scheduling or detect inter-thread races. QEMU
+The VM exercises one schedule and does not detect inter-thread data races. QEMU
 tests use Linux user mode. The PE and Mach-O checks still need corresponding
 tests on the operating systems themselves.

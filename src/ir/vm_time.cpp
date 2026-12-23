@@ -26,6 +26,14 @@ std::optional<VM::Value> VM::time_call(const string &name,
     timespec t{};
     int rc = name == "clock_gettime" ? ::clock_gettime(clock, &t)
                                      : ::clock_getres(clock, &t);
+    if (!rc && name == "clock_gettime") {
+      t.tv_sec += time_offset / 1000000000;
+      t.tv_nsec += time_offset % 1000000000;
+      if (t.tv_nsec >= 1000000000) {
+        ++t.tv_sec;
+        t.tv_nsec -= 1000000000;
+      }
+    }
     if (rc == 0 && (args[1].bits || name == "clock_gettime"))
       put(args[1], pack(t.tv_sec, 8) + pack(t.tv_nsec, 8), {});
     return uint32_t(rc);

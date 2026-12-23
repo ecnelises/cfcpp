@@ -37,8 +37,8 @@ string &VM::contents(Stream &s) {
   }
 }
 void VM::file_error(int number) {
-  if (auto it = addresses.find("__cf_errno"); it != addresses.end())
-    put(pointer(it->second), pack(number, 4), {});
+  if (addresses.contains("__cf_errno"))
+    put(pointer(address("__cf_errno")), pack(number, 4), {});
 }
 void VM::drop_file(const std::shared_ptr<string> &file) {
   if (file && file.use_count() == 1)
@@ -166,8 +166,8 @@ std::optional<VM::Value> VM::stream_call(const string &name,
     if (!text.empty())
       text += ": ";
     int number = 0;
-    if (auto it = addresses.find("__cf_errno"); it != addresses.end())
-      number = int(unpack(pointer(it->second), 4));
+    if (addresses.contains("__cf_errno"))
+      number = int(unpack(pointer(address("__cf_errno")), 4));
     text += cstring(builtin("strerror", {Value(number)})) + "\n";
     stream_write(stream(standard_stream(2)), text);
     return Value(0);

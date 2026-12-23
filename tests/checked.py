@@ -1,5 +1,6 @@
 import copy
 import json
+from pathlib import Path
 import unittest
 
 
@@ -26,6 +27,51 @@ def make_checked(tool):
                 self.assertEqual(report["location"], loc)
             else:
                 self.assertEqual(report["result"], 0)
+
+        def test_scheduled_threads(self):
+            programs = Path(__file__).parent / "programs"
+            for stem, answer in (("local_threads", 0), ("exception_threads", 0),
+                                 ("scheduled_threads", 42)):
+                with self.subTest(stem=stem):
+                    report = json.loads(tool("", "--run", "--json", "--steps=3000000",
+                                             programs / f"{stem}.cpp"))
+                    self.assertEqual(report["result"], answer)
+
+        def test_thread_blocking(self):
+            sleep = """#include <ctime>
+extern "C" int nanosleep(const std::timespec *, std::timespec *);
+extern "C" int clock_gettime(int, std::timespec *);
+int main() {
+  std::timespec pause{86400, 15}, a{}, b{};
+  clock_gettime(1, &a);
+  if (nanosleep(&pause, nullptr))
+    return 1;
+  clock_gettime(1, &b);
+  return (b.tv_sec - a.tv_sec) * 1000000000LL + b.tv_nsec - a.tv_nsec >=
+                 86400000000015LL
+             ? 42
+             : 1;
+}
+"""
+            report = json.loads(tool("", "--run", "--json", "-", input=sleep))
+            self.assertEqual(report["result"], 42)
+            cycle = """extern "C" int pthread_create(unsigned long *, const void *, void *(*)(void *),
+                              void *);
+extern "C" int pthread_join(unsigned long, void **);
+extern "C" unsigned long pthread_self();
+void *worker(void *p) {
+  pthread_join(*static_cast<unsigned long *>(p), nullptr);
+  return p;
+}
+int main() {
+  unsigned long t, me = pthread_self();
+  pthread_create(&t, nullptr, worker, &me);
+  pthread_join(t, nullptr);
+  return 1;
+}
+"""
+            report = json.loads(tool("", "--run", "--json", "-", input=cycle, ok=False))
+            self.assertEqual(report["code"], "E.vm.deadlock")
 
         def test_thread_storage_image(self):
             source = ("thread_local int values[2] = {4, 41};"

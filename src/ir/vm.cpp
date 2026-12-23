@@ -99,6 +99,7 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   // Anchor a failure inside the target library at its user call. Stop
   // at a callback written by the user, even if another library wrapper
   // appears further up the stack. Keep the failing instruction as a note.
+  auto &trace = current->trace;
   size_t frames = trace.size();
   auto library = [&](size_t i) { return fns.at(trace[i].second)->library; };
   bool precondition = code == "E.vm.ub.precondition";
@@ -286,6 +287,9 @@ void VM::put(Value p, string_view bytes, Provenance origin) {
 string VM::read(uint64_t p, size_t n) { return read_bytes(pointer(p), n); }
 void VM::write(uint64_t p, string_view bytes) { put(pointer(p), bytes, {}); }
 uint64_t VM::address(const string &sym) const {
+  if (current->id != 1)
+    if (auto it = current->locals.find(sym); it != current->locals.end())
+      return it->second;
   auto it = addresses.find(sym);
   if (it == addresses.end())
     error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
@@ -295,45 +299,50 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
     : mod(m), strict(constexpr_mode),
       checked(strict || m.target.arch == Target::VM),
       memory_limit(memory_bytes) {
+  current = &threads[1];
   for (auto &f : m.functions) {
     fns[f.name] = &f;
     auto p = 0x4000000000000000ull + 16 * indirect.size();
     indirect[p] = f.name;
     addresses[f.name] = p;
   }
-  for (auto &d : m.data) {
-    auto p = alloc(d.bytes.size(), Static, true, !d.readonly).bits;
-    addresses[d.name] = p;
-    auto &region = memory.at(p);
-    region.bytes = d.bytes;
-    region.mutable_bits = d.mutable_bits;
-    for (size_t i = 0; i < d.inactive.size(); ++i)
-      if (d.inactive[i])
-        region.initialized[i] = d.inactive[i] == 1 ? Inactive : InactiveMember;
-    for (auto &member : d.active)
-      region.unions[{member.offset, member.type}] = {member.extent,
-                                                     member.index};
-  }
   for (auto &d : m.data)
-    for (auto &fix : d.fixups) {
-      auto &r = memory.at(address(d.name));
-      auto p = pointer(address(fix.symbol));
-      r.bytes.replace(fix.offset, 8, pack(p.bits + fix.addend, 8));
-      if (fix.hi >= 0) {
-        if (uint64_t(fix.hi) > p.origin.hi - p.bits)
-          error("invalid subobject in constant pointer relocation");
-        p.origin.lo = p.bits + fix.lo;
-        p.origin.hi = p.bits + fix.hi;
-      }
-      for (auto &state : fix.path) {
-        if (size_t(state.offset) + state.extent >
-            pointer(p.bits).origin.hi - p.bits)
-          error("invalid union in constant pointer relocation");
-        p.origin.path = intern({p.origin.path, size_t(state.offset), state.type,
-                                state.extent, state.index, state.subobject});
-      }
-      r.pointers[fix.offset] = p.origin;
+    addresses[d.name] = template_data(d);
+  for (auto &d : m.data)
+    relocate(d, address(d.name));
+}
+uint64_t VM::template_data(const Data &d) {
+  auto p = alloc(d.bytes.size(), Static, true, !d.readonly).bits;
+  auto &region = memory.at(p);
+  region.bytes = d.bytes;
+  region.mutable_bits = d.mutable_bits;
+  for (size_t i = 0; i < d.inactive.size(); ++i)
+    if (d.inactive[i])
+      region.initialized[i] = d.inactive[i] == 1 ? Inactive : InactiveMember;
+  for (auto &member : d.active)
+    region.unions[{member.offset, member.type}] = {member.extent, member.index};
+  return p;
+}
+void VM::relocate(const Data &d, uint64_t base) {
+  for (auto &fix : d.fixups) {
+    auto &r = memory.at(base);
+    auto p = pointer(address(fix.symbol));
+    r.bytes.replace(fix.offset, 8, pack(p.bits + fix.addend, 8));
+    if (fix.hi >= 0) {
+      if (uint64_t(fix.hi) > p.origin.hi - p.bits)
+        error("invalid subobject in constant pointer relocation");
+      p.origin.lo = p.bits + fix.lo;
+      p.origin.hi = p.bits + fix.hi;
     }
+    for (auto &state : fix.path) {
+      if (size_t(state.offset) + state.extent >
+          pointer(p.bits).origin.hi - p.bits)
+        error("invalid union in constant pointer relocation");
+      p.origin.path = intern({p.origin.path, size_t(state.offset), state.type,
+                              state.extent, state.index, state.subobject});
+    }
+    r.pointers[fix.offset] = p.origin;
+  }
 }
 uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
   vector<Value> params;
@@ -360,14 +369,14 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
   if (!strict)
     for (auto &f : mod.functions)
       if (f.startup == 1)
-        invoke(f.name, {}, 0);
-  auto result = invoke(name, params, 0);
+        invoke(f.name, {});
+  auto result = invoke(name, params);
   if (!strict && fns.contains("__cf_tls_fini"))
-    invoke("__cf_tls_fini", {Value{0}}, 0);
+    invoke("__cf_tls_fini", {Value{0}});
   if (!strict)
     for (auto it = mod.functions.rbegin(); it != mod.functions.rend(); ++it)
       if (it->startup == -1)
-        invoke(it->name, {}, 0);
+        invoke(it->name, {});
   if (strict)
     for (auto &[p, r] : memory)
       if (r.storage >= Heap)
@@ -385,7 +394,7 @@ string VM::materialize(const string &initializer, Data &dest) {
     error("constant evaluator required");
   auto out = alloc(dest.bytes.size(), Automatic);
   out.type = Ptr;
-  invoke(initializer, {out}, 0);
+  invoke(initializer, {out});
   for (auto &[p, r] : memory)
     if (r.storage >= Heap)
       error("allocation was not released in constant evaluation");
@@ -563,6 +572,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     return 0;
   }
   if (name == "__cf_eh_state" && args.empty()) {
+    auto &exception_state = current->exception_state;
     if (!exception_state.bits)
       exception_state = alloc(32, Automatic, true);
     return exception_state;
@@ -820,6 +830,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       throw ImmediateExit{uint32_t(args.front().bits)};
     if (name == "abort")
       error("abort called", "E.vm.abort");
+    if (auto result = thread_call(name, args))
+      return *result;
     if (auto result = time_call(name, args))
       return *result;
     if (name == "getentropy" && args.size() == 2) {
@@ -847,6 +859,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     if (args.size() == 1 && name == "strerror") {
       // The virtual target starts in the C locale. Use guest-owned static
       // storage so the returned pointer never aliases a host address.
+      auto &error_buffer = current->error_buffer;
       if (!error_buffer.bits)
         error_buffer = alloc(96, Static, true, false);
       auto code = int32_t(args[0].bits);
@@ -1015,29 +1028,21 @@ VM::Value VM::next_argument(Value list, Type requested, string_view spelling) {
   return result;
 }
 
-VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
-                     const vector<string> &variadic_types) {
-  if (depth >= depth_limit)
-    error("evaluation call depth exceeded", "E.vm.limit");
-  if (!fns.contains(name))
-    return builtin(name, args, variadic_types);
-  auto &f = *fns.at(name);
-  if (strict && !f.constant && depth > 0)
-    error("call to non-constexpr function '" + name + "'");
-  if (args.size() < f.params.size() ||
-      (!f.variadic && args.size() != f.params.size()))
-    error("argument count mismatch for '" + name + "'");
-  trace.emplace_back(depth ? loc : Loc{}, name);
-  registers += f.max_id() + 1;
-  if (registers > memory_limit / sizeof(Value))
-    error("evaluation register limit exceeded", "E.vm.limit");
-  auto labels = f.labels();
-  auto types = f.types();
-  vector<Value> values(types.size());
-  vector<uint64_t> slots(types.size());
-  Value argument_block;
-  bool started_list = false;
-  for (size_t pc = 0; pc < f.code.size();) {
+void VM::execute_frame() {
+  auto &frame = current->calls.back();
+  auto &f = *frame.function;
+  auto &name = f.name;
+  auto &pc = frame.pc;
+  auto &args = frame.args;
+  auto &values = frame.values;
+  auto &slots = frame.slots;
+  auto &argument_block = frame.argument_block;
+  auto &started_list = frame.started_list;
+  auto &types = frame.plan->types;
+  auto &labels = frame.plan->labels;
+  while (pc < f.code.size()) {
+    if (steps >= slice)
+      return;
     auto &x = f.code[pc++];
     loc = x.loc;
     if (++steps > limit)
@@ -1136,7 +1141,6 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
       continue;
     case ThreadAddr:
     case Addr:
-      // Thread data belongs to this VM instance's initial thread.
       if (x.op == Addr && !strict && !addresses.contains(x.symbol)) {
         int id = x.symbol == "stdin" || x.symbol == "__stdinp"     ? 0
                  : x.symbol == "stdout" || x.symbol == "__stdoutp" ? 1
@@ -1184,11 +1188,11 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
           argument_block = alloc(8 * count, Automatic);
           sequences.emplace(
               argument_block.bits,
-              ArgumentSequence{&args, &variadic_types, f.params.size()});
+              ArgumentSequence{&args, frame.variadic_types, f.params.size()});
         }
         put(a, pack(argument_block.bits, 8), argument_block.origin);
       }
-      active_lists[a.bits] = depth;
+      active_lists[a.bits] = frame.serial;
       started_list = true;
       continue;
     }
@@ -1200,8 +1204,8 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
     case VaEnd:
       if (strict)
         error("va_end in a constant expression");
-      if (checked &&
-          (!active_lists.contains(a.bits) || active_lists.at(a.bits) != depth))
+      if (checked && (!active_lists.contains(a.bits) ||
+                      active_lists.at(a.bits) != frame.serial))
         ub("va-list",
            "va_end does not match a va_start or va_copy in this function");
       active_lists.erase(a.bits);
@@ -1263,8 +1267,15 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
               ub("call-type", "incompatible argument in indirect call");
         }
       }
-      v = invoke(x.op == Indirect ? indirect.at(a.bits) : x.symbol, params,
-                 depth + 1, x.variadic_types);
+      const auto &callee = x.op == Indirect ? indirect.at(a.bits) : x.symbol;
+      if (auto it = fns.find(callee); it != fns.end()) {
+        enter(*current, *it->second, std::move(params), x.dst,
+              &x.variadic_types);
+        return;
+      }
+      if (current->calls.size() >= size_t(depth_limit))
+        error("evaluation call depth exceeded", "E.vm.limit");
+      v = builtin(callee, params, x.variadic_types);
       break;
     }
     case Jump:
@@ -1276,13 +1287,14 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
     case Ret:
       if (started_list) {
         if (checked && std::ranges::any_of(active_lists, [&](auto &item) {
-              return item.second == depth;
+              return item.second == frame.serial;
             }))
           ub("va-list",
              "missing va_end before returning from variadic argument handling");
         if (!checked)
-          std::erase_if(active_lists,
-                        [&](auto &item) { return item.second == depth; });
+          std::erase_if(active_lists, [&](auto &item) {
+            return item.second == frame.serial;
+          });
       }
       if (argument_block.bits) {
         sequences.erase(argument_block.bits);
@@ -1291,9 +1303,21 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
       for (auto p : slots)
         if (p && memory.contains(p))
           release(p);
-      trace.pop_back();
+      current->trace.pop_back();
       registers -= values.size();
-      return a;
+      {
+        int destination = frame.destination;
+        current->calls.pop_back();
+        if (current->calls.empty()) {
+          if (!current->finalizing)
+            current->result = a;
+        } else if (destination) {
+          a.bits = normalize(a.bits, f.result);
+          a.type = f.result;
+          current->calls.back().values[destination] = a;
+        }
+      }
+      return;
     case Trap:
       error("execution reached a trap in '" + name + "'", "E.vm.trap");
     default: {

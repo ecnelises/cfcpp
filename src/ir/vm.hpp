@@ -1,5 +1,6 @@
 #pragma once
 #include "ir/ir.hpp"
+#include <deque>
 #include <map>
 #include <memory>
 #include <span>
@@ -96,12 +97,52 @@ class VM {
   const Module &mod;
   bool strict, checked;
   Loc loc;
-  vector<std::pair<Loc, string>> trace;
+  // All guest threads share the address space and instruction budget. A
+  // call can yield without retaining a recursive invocation on the host.
+  struct Plan {
+    vector<Type> types;
+    std::unordered_map<int, int> labels;
+  };
+  struct CallFrame {
+    const Function *function;
+    const Plan *plan;
+    vector<Value> args, values;
+    vector<uint64_t> slots;
+    const vector<string> *variadic_types;
+    Value argument_block;
+    int destination;
+    uint64_t serial;
+    size_t pc = 0;
+    bool started_list = false;
+  };
+  struct Thread {
+    uint64_t id = 1;
+    std::deque<CallFrame> calls;
+    vector<std::pair<Loc, string>> trace;
+    std::unordered_map<string, uint64_t> locals;
+    Value result, exception_state, error_buffer, join_result;
+    uint64_t waiting_for = 0, joined_by = 0, wake = 0;
+    bool detached = false, finished = false, finalizing = false;
+  };
+  std::map<uint64_t, Thread> threads;
+  Thread *current = nullptr;
+  std::unordered_map<const Function *, Plan> plans;
+  uint64_t next_thread = 2, next_serial = 1, slice = UINT64_MAX;
+  uint64_t time_offset = 0;
+  uint64_t template_data(const Data &d);
+  void relocate(const Data &d, uint64_t address);
+  void enter(Thread &thread, const Function &function, vector<Value> args,
+             int destination = 0, const vector<string> *types = nullptr);
+  void execute_frame();
+  void schedule();
+  void finish_thread();
+  void join_result(Thread &thread, Value value);
+  std::optional<Value> thread_call(const string &name,
+                                   const vector<Value> &args);
   std::unordered_map<string, const Function *> fns;
   std::unordered_map<string, uint64_t> addresses;
   std::unordered_map<uint64_t, string> indirect;
   std::map<uint64_t, Region> memory;
-  Value exception_state, error_buffer;
   uint32_t rand_state = 1;
   uint64_t next = 0x10000, used = 0, registers = 0;
   [[noreturn]] void error(string message, string code = "E.vm") const;
@@ -134,7 +175,7 @@ class VM {
     size_t first;
   };
   std::unordered_map<uint64_t, ArgumentSequence> sequences;
-  std::unordered_map<uint64_t, int> active_lists;
+  std::unordered_map<uint64_t, uint64_t> active_lists;
   // Suspended frames retain independently tracked automatic objects.
   struct CoroutineFrame {
     uint64_t limit;
@@ -153,8 +194,7 @@ class VM {
   void check_allocation(uint64_t allocation) const;
   Value cursor(Value list);
   Value next_argument(Value list, Type type, string_view spelling);
-  Value invoke(const string &name, const vector<Value> &args, int depth,
-               const vector<string> &variadic_types = {});
+  Value invoke(const string &name, vector<Value> args);
   void copy(Value dest, Value source, size_t n, bool aggregate = false);
   string cstring(Value p, size_t max = SIZE_MAX);
   struct Stream {

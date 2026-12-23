@@ -178,7 +178,7 @@
 #endif
 
 #if defined(__CFCPP_VM__)
-inline int __cf_errno = 0;
+inline thread_local int __cf_errno = 0;
 #define errno __cf_errno
 #elif defined(_WIN32)
 extern "C" int *_errno() noexcept;

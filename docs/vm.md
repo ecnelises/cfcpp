@@ -28,6 +28,41 @@ When an operation within the target standard library triggers undefined behavior
 
 These restrictions constrain the partial execution resources of the VM, while compile time, parsing memory, and host overhead should be constrained separately; executing untrusted compiler input still requires the use of an isolated environment.
 
+## Guest threads
+
+The [interpreter](../src/ir/vm_thread.cpp) stores resumable call frames
+for each guest thread. All threads share one instruction budget and one
+guest address space. The call-depth limit applies separately to each
+thread. The interpreter checks up to 128 simultaneous threads, including
+joinable threads that have finished. Their entry points must be guest
+functions taking and returning a pointer.
+
+The initial thread and its workers use round-robin scheduling with a
+quantum of 256 CFIR instructions. Yielding or waiting for a join can
+switch threads earlier. Each worker gets a fresh copy of the
+[thread storage template](threads.md), its own error number and its
+own active exception context. Variadic argument cursors retain the
+identity of their originating call even across a
+[context switch](../tests/programs/scheduled_threads.cpp).
+
+Before releasing a worker's storage and unblocking its joiner, the
+interpreter runs registered thread destructors. Dereferencing a
+[returned address into that storage](../tests/conformance/cases/vm/thread-returned-address.cpp)
+then reports `E.vm.ub.lifetime`. A cycle of blocking joins with no runnable
+thread reports `E.vm.deadlock`. Busy waits can exhaust the step budget.
+A requested sleep advances a virtual clock offset without making the
+host wait. If other threads can run, they receive time slices until the
+sleep expires.
+
+~~~sh
+build/bin/cfcpp --run --json tests/programs/scheduled_threads.cpp
+build/bin/cfcpp --run --json --steps=3000000 tests/programs/exception_threads.cpp
+~~~
+
+This model covers selected pthread calls and one execution order.
+It does not enumerate schedules, reproduce hardware memory reordering
+or check every pair of conflicting accesses.
+
 ## A Reproducible Trap
 
 [vector-pop.cpp](../tests/conformance/cases/vm/vector-pop.cpp) saves a pointer to an element before `pop_back` and then reads the value through it. The allocation still exists, but the element's lifetime has ended.
@@ -134,4 +169,4 @@ In the VM image, the optional `element_size` for array member layout denotes the
 
 [Clause intro.abstract](https://timsong-cpp.github.io/cppwp/n5050/intro.abstract) permits a specific implementation to choose its evaluation method, provided that the prescribed observable behavior is satisfied in a program with a definition. Reporting undefined behavior immediately upon encounter is the execution strategy of this target. The standard does not prescribe a unified checker interface for all undefined behavior. The criteria for determining violations of library contracts, erroneous behavior, unspecified results, implementation-defined choices, ill-formed programs, and runtime undefined behavior are each distinct.
 
-The current VM implements only a subset of this model, notably lacking all aliasing and dynamic type rules, overlapping subobjects, complete implicit lifetimes, all sequencing relationships, thread interleavings, data races, and arbitrary external library semantics, which means existing checks may produce false negatives or false positives. A single run can only cover the selected paths and implementation choices. Determining whether an arbitrary program ultimately triggers undefined behavior across all inputs and executions is reducible to the halting problem. This limitation does not preclude continuing to improve the step-by-step interpreter's dynamic checks for specific executions.
+The current VM implements only a subset of this model, notably lacking all aliasing and dynamic type rules, overlapping subobjects, complete implicit lifetimes, all sequencing relationships, alternative thread interleavings, data races, and arbitrary external library semantics, which means existing checks may produce false negatives or false positives. A single run can only cover the selected paths and implementation choices. Determining whether an arbitrary program ultimately triggers undefined behavior across all inputs and executions is reducible to the halting problem. This limitation does not preclude continuing to improve the step-by-step interpreter's dynamic checks for specific executions.
