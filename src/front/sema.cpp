@@ -1,3 +1,4 @@
+#include "front/assignment.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 #include <bit>
@@ -629,10 +630,19 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
   if (a->type && a->type->object()) {
     auto methods =
         functions(a->type->plain->name + "::operator" + op, {b}, loc);
-    if (!methods.empty())
-      return invoke(resolve(methods, {b}, a, loc, op), {b}, a, loc);
+    if (!methods.empty()) {
+      if (op != "=")
+        return invoke(resolve(methods, {b}, a, loc, op), {b}, a, loc);
+      AssignmentCandidates set(ty, a->type, std::move(methods));
+      auto selected = resolve(set.all(), {b}, a, loc, op);
+      if (!set.implicit(selected))
+        return invoke(selected, {b}, a, loc);
+    }
   }
-  modifiable(a, loc);
+  // An unqualified implicit assignment operator also accepts an rvalue
+  // object. Built-in assignment still requires a modifiable lvalue.
+  if (op != "=" || !a->type || !a->type->object() || a->type->is_const)
+    modifiable(a, loc);
   if (op != "=")
     b = binary(op.substr(0, op.size() - 1), a, b, loc);
   auto rhs = convert(b, a->type);

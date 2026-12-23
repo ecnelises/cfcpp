@@ -1,3 +1,4 @@
+#include "front/assignment.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -381,10 +382,13 @@ Expr Parser::trait() {
 
       // [meta.rel] tests the assignment expression itself. A user may
       // provide operator=(U) even when U cannot be converted to the class.
-      if (dest->plain != source->type->plain || dest->is_const) {
-        auto set = functions(dest->record->name + "::operator=", {source}, loc);
-        auto match = best_overload(set, {source}, target);
-        if (match) {
+      auto methods =
+          functions(dest->record->name + "::operator=", {source}, loc);
+      if (!methods.empty() || dest->plain != source->type->plain ||
+          dest->is_const) {
+        AssignmentCandidates set(ty, dest, std::move(methods));
+        auto match = best_overload(set.all(), {source}, target);
+        if (match && !set.implicit(*match)) {
           if (!available(*match))
             return false;
           if (trivial_only && !(*match)->defaulted)
@@ -399,7 +403,7 @@ Expr Parser::trait() {
             return !probe.can_throw(expression);
           return rank(source, (*match)->params.front()->type, false) < 99;
         }
-        if (match.error() != OverloadFailure::NoMatch || dest->is_const)
+        if (!match || dest->is_const)
           return false;
         if (rank(source, dest) >= 99)
           return false;
