@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/math_bessel>
 #include <__cf/math_elliptic>
 #include <__cf/math_polynomial>
 #include <__cf/math_special_gamma>
@@ -36,6 +37,8 @@ __CF_ASSOCIATED(assoc_laguerre, __cf_math::hermite_laguerre(n, m, x, true))
 __CF_ASSOCIATED(assoc_legendre, __cf_math::legendre_value(n, m, x, false))
 __CF_ASSOCIATED(sph_legendre, __cf_math::legendre_value(n, m, x, true))
 #undef __CF_ASSOCIATED
+__CF_POLYNOMIAL(sph_bessel, __cf_math::bessel(n, x, false, false, true))
+__CF_POLYNOMIAL(sph_neumann, __cf_math::bessel(n, x, true, false, true))
 #undef __CF_POLYNOMIAL
 #define __CF_SPECIAL_UNARY(name, expression)                                   \
   template <class T>                                                           \
@@ -66,6 +69,10 @@ __CF_SPECIAL_BINARY(comp_ellint_3, __cf_math::elliptic(3, x, y, 0, true))
 __CF_SPECIAL_BINARY(ellint_1, __cf_math::elliptic(1, x, 0, y, false))
 __CF_SPECIAL_BINARY(ellint_2, __cf_math::elliptic(2, x, 0, y, false))
 #undef __CF_SPECIAL_UNARY
+__CF_SPECIAL_BINARY(cyl_bessel_j, __cf_math::bessel(x, y, false, false, false))
+__CF_SPECIAL_BINARY(cyl_neumann, __cf_math::bessel(x, y, true, false, false))
+__CF_SPECIAL_BINARY(cyl_bessel_i, __cf_math::bessel(x, y, false, true, false))
+__CF_SPECIAL_BINARY(cyl_bessel_k, __cf_math::bessel(x, y, true, true, false))
 #undef __CF_SPECIAL_BINARY
 
 template <class T, class U, class V>

@@ -1,0 +1,171 @@
+#pragma once
+#include <__cf/math_special_gamma>
+
+namespace std::__cf_math {
+struct BesselPair {
+  double current, next;
+};
+
+inline double bessel_overflow(double sign) {
+  report(ERANGE);
+  return Binary<double>::with_sign(HUGE_VAL, sign);
+}
+
+// Evaluate the entire factor starting at one, then apply the leading
+// power and the reciprocal gamma together. This keeps the spherical
+// factor finite even when the corresponding cylindrical value underflows.
+inline double regular_series(double nu, double x, bool modified,
+                             bool spherical) {
+  Wide ratio = Wide::product(0.5 * x, modified ? 0.5 * x : -0.5 * x);
+  Wide sum{1, 0}, term = sum;
+  // Negative orders can produce a second peak when a denominator
+  // approaches zero. Continue past that index before testing the tail.
+  int limit = 112 + (nu < 0 ? int(-nu) : 0);
+  for (int i = 1; i <= limit; ++i) {
+    Wide divisor = Wide::sum(nu, i).times({double(i), 0});
+    term = term.times(ratio).divided(divisor);
+    sum = sum.plus(term);
+    if (i > -nu && absolute(term.hi) < 0x1p-78 * absolute(sum.hi))
+      break;
+  }
+  if (!nu || (spherical && nu == 0.5))
+    return sum.hi;
+  if (!sum.hi)
+    return 0;
+  Wide log_x = precise_log(x).minus(zeta_logs[0]);
+  Wide factor;
+  if (spherical) {
+    // sqrt(pi)/2 * (x/2)^(nu-1/2) / Gamma(nu+1)
+    Wide log_root_pi{0x1.250d048e7a1bdp-1, 0x1.7abf2ad8d5088p-58};
+    factor = log_x.times({nu - 0.5, 0}).plus(log_root_pi).minus(zeta_logs[0]);
+  } else
+    factor = log_x.times({nu, 0});
+  if (nu < -1) {
+    // Only nonintegral negative orders use the reflected gamma.
+    factor = factor.minus(log_gamma(1 + nu));
+    if (int(-nu) & 1)
+      sum = {-sum.hi, -sum.lo};
+  } else
+    factor = factor.minus(positive_log_gamma(Wide::sum(nu, 1)));
+  Wide log_sum = precise_log(absolute(sum.hi)).plus({sum.lo / sum.hi, 0});
+  return Binary<double>::with_sign(precise_exp(factor.plus(log_sum)), sum.hi);
+}
+
+// Hankel's coefficients are shared by J, Y and exp(x) K for the two
+// initial orders. Restrict the asymptotic expansion to x >= 24.
+inline double bessel_asymptotic(double mu, double x, bool second,
+                                bool modified) {
+  double square = (2 * mu) * (2 * mu);
+  double term = 1;
+  Wide even{1, 0}, odd{};
+  for (int k = 1; k <= 48; ++k) {
+    double j = 2 * k - 1;
+    term *= ((square - j * j) / (8 * k)) / x;
+    if (modified)
+      even = even.plus({term, 0});
+    else {
+      double value = k & 2 ? -term : term;
+      if (k & 1)
+        odd = odd.plus({value, 0});
+      else
+        even = even.plus({value, 0});
+    }
+    if (absolute(term) < 0x1p-65)
+      break;
+  }
+  if (modified)
+    return std::sqrt(half_pi) / std::sqrt(x) * even.hi;
+  // Rotate a reduced x. Direct subtraction of the phase from a large
+  // argument can discard the entire phase shift.
+  Angle phase = reduce_angle(x);
+  Wide shift = Wide{half_pi, half_pi_lo}.times(Wide::sum(mu, 0.5));
+  Wide t = phase.radians.minus(shift);
+  double s = std::sin(t.hi), c = std::cos(t.hi);
+  Wide sine = Wide::sum(s, c * t.lo);
+  Wide cosine = Wide::sum(c, -s * t.lo);
+  if (phase.quadrant & 1) {
+    Wide tmp = sine;
+    sine = cosine;
+    cosine = {-tmp.hi, -tmp.lo};
+  }
+  if (phase.quadrant & 2) {
+    sine = {-sine.hi, -sine.lo};
+    cosine = {-cosine.hi, -cosine.lo};
+  }
+  Wide value = second ? sine.times(even).plus(cosine.times(odd))
+                      : cosine.times(even).minus(sine.times(odd));
+  return value.hi * (std::sqrt(2 * numbers::inv_pi) / std::sqrt(x));
+}
+
+// Upward recurrence is stable for the dominant solution. For J above
+// the turning point use Miller's recurrence, normalizing with whichever
+// of the two initial orders is farther from a zero.
+inline double regular_recurrence(BesselPair base, double mu, int n, double x) {
+  if (!n)
+    return base.current;
+  if (n == 1)
+    return base.next;
+  if (n + mu > x) {
+    Wide later{}, current{1, 0}, saved{};
+    for (int j = n + 72; j > 0; --j) {
+      if (j == n)
+        saved = current;
+      Wide step =
+          Wide::sum(2 * mu, 2 * j).times(current).divided({x, 0}).minus(later);
+      later = current;
+      current = step;
+    }
+    if (absolute(base.current) > absolute(base.next))
+      return saved.divided(current).times({base.current, 0}).hi;
+    return saved.divided(later).times({base.next, 0}).hi;
+  }
+  Wide prev{base.current, 0}, cur{base.next, 0};
+  for (int j = 1; j < n; ++j) {
+    Wide coefficient = x > 0x1p500 ? Wide{(2 * (mu + j)) / x, 0}
+                                   : Wide::sum(2 * mu, 2 * j).divided({x, 0});
+    Wide value = cur.times(coefficient).minus(prev);
+    prev = cur;
+    cur = value;
+  }
+  return cur.hi;
+}
+
+inline double dominant_recurrence(BesselPair base, double mu, int n, double x,
+                                  bool modified) {
+  if (!n)
+    return base.current;
+  Wide prev{base.current, 0}, cur{base.next, 0};
+  int exponent = 0;
+  for (int j = 1; j < n; ++j) {
+    if (!std::isfinite(cur.hi))
+      return cur.hi;
+    // Keep room for the next quotient and the splitter used to
+    // recover its residual. Both preceding terms share this scale.
+    if (absolute(cur.hi) > 0x1p768) {
+      prev = {prev.hi * 0x1p-512, prev.lo * 0x1p-512};
+      cur = {cur.hi * 0x1p-512, cur.lo * 0x1p-512};
+      exponent += 512;
+    }
+    Wide step;
+    if (x < 0x1p-128) {
+      int shift;
+      double part = Binary<double>::split(x, &shift);
+      step = Wide::sum(2 * mu, 2 * j).times(cur).divided({part, 0});
+      prev = {Binary<double>::scale(prev.hi, shift),
+              Binary<double>::scale(prev.lo, shift)};
+      cur = {Binary<double>::scale(cur.hi, shift),
+             Binary<double>::scale(cur.lo, shift)};
+      exponent -= shift;
+    } else if (x > 0x1p500) {
+      step = cur.times({(2 * (mu + j)) / x, 0});
+    } else
+      step = Wide::sum(2 * mu, 2 * j).times(cur).divided({x, 0});
+    Wide value = modified ? step.plus(prev) : step.minus(prev);
+    prev = cur;
+    cur = value;
+    if (exponent >= 1536 && absolute(cur.hi) >= 1)
+      return bessel_overflow(cur.hi);
+  }
+  return Binary<double>::scale(cur.hi, exponent, cur.lo);
+}
+} // namespace std::__cf_math

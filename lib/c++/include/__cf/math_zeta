@@ -2,23 +2,6 @@
 #include <__cf/math_special_gamma>
 
 namespace std::__cf_math {
-// A two-word exponential for the finite sum in the critical strip.
-// Terms there cancel the integral in the Euler-Maclaurin tail.
-inline Wide reduced_exponential(Wide x) {
-  int k = int(Binary<double>::nearest(x.hi * numbers::log2e));
-  Wide r = x.minus(zeta_logs[0].times({double(k), 0}));
-  // Only the leading terms need a low word after reduction.
-  double p = 1;
-  for (int j = 18; j >= 6; --j)
-    p = 1 + r.hi * p / j;
-  Wide result = Wide::quotient(1, {24, 0}).plus({r.hi * (p / 120), 0});
-  result = Wide::quotient(1, {6, 0}).plus(result.times(r));
-  result = Wide{0.5, 0}.plus(result.times(r));
-  result = Wide{1, 0}.plus(r).plus(result.times(r.times(r)));
-  return {Binary<double>::scale(result.hi, k),
-          Binary<double>::scale(result.lo, k)};
-}
-
 // Sum to 15 and complete the tail analytically. The largest ratio of
 // consecutive correction terms occurs at the upper end, where 16^-s
 // already makes the entire tail much smaller than a binary64 step.

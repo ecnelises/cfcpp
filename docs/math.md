@@ -77,8 +77,8 @@ the rounded product. The clause tests cover exceptional inputs separately.
 
 The current implementation has partial math coverage. Dynamic changes
 to rounding modes, floating-point exception flags, NaN payload strings,
-the full set of error conditions and the complete elementary and special
-function families remain open. The library uses the target errno interface
+extended floating-point types and the full set of error conditions
+remain open. The library uses the target errno interface
 for the domain and range errors it reports.
 
 ## Exponentials and logarithms
@@ -271,3 +271,49 @@ libquadmath. The reference integrates the defining functions with a
 tanh-sinh substitution. It changes the variable in the third integral
 for large negative characteristics. The [comparison](../tests/elliptic_diff.py)
 includes moduli and characteristics one binary64 step below one.
+
+## Cylindrical and spherical Bessel functions
+
+The [Bessel functions](../lib/c++/include/__cf/math_bessel) use real
+arguments at or above zero. The current implementation evaluates
+cylindrical orders with magnitude below 128 and spherical orders below
+128. Outside these ranges it returns a quiet NaN and reports a domain
+error. This leaves larger negative cylindrical orders unimplemented.
+The [special function header](../lib/c++/include/__cf/math_special)
+provides the arithmetic overloads and suffixed functions. The feature
+macro `__cpp_lib_math_special_functions` is visible through `<cmath>`
+and `<version>`.
+
+* The [regular series](../lib/c++/include/__cf/math_bessel_series)
+  applies the leading power and reciprocal gamma after summation. At
+  negative nonintegral orders it continues past potentially small
+  denominators before testing convergence. For large arguments it uses
+  [Hankel expansions](https://dlmf.nist.gov/10.17) for the starting
+  orders, retaining the reduced phase separately from the order shift.
+  The regular solution uses [backward recurrence](https://dlmf.nist.gov/10.74)
+  above the turning point and normalizes against the larger starting
+  value. The spherical recurrence retains a factor of the argument until
+  the final division.
+* The [second-kind series](../lib/c++/include/__cf/math_bessel_second)
+  propagates the divided difference between opposite fractional orders.
+  At integer order its initial value uses the limiting logarithm.
+  For the modified function of the second kind, a scaled
+  [integral representation](https://dlmf.nist.gov/10.32) at moderate
+  arguments connects the power series and the
+  [large-argument expansion](https://dlmf.nist.gov/10.40). The modified
+  first kind uses a continued fraction and the Wronskian at large
+  arguments.
+* The [range case](../tests/conformance/cases/library/cmath-bessel-range.cpp)
+  exercises rescaling in a high-order recurrence. The
+  [negative-order case](../tests/conformance/cases/library/cmath-bessel-negative.cpp)
+  checks a second peak in the power series near a negative integer.
+
+`make special-diff BESSEL_FLAGS='--count 1024'` includes a
+[Bessel comparison](../tests/bessel_diff.py) using MPFR 4.2 or later.
+It uses MPFR directly for integer cylinder functions of the first and
+second kind. Decimal series, harmonic sums and half-order factorials
+supply the remaining references. The precision grows with the argument
+to handle cancellation between modified functions of opposite orders.
+For oscillatory solutions past the turning point the test measures
+spacing at the amplitude when the value is near a zero. It reports
+the worst observed error separately for each family.

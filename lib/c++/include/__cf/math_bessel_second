@@ -1,0 +1,143 @@
+#pragma once
+#include <__cf/math_bessel_series>
+
+namespace std::__cf_math {
+// Each term includes (+/- x^2/4)^k / k!. Carry P and its symmetric
+// difference D, so the limits of Y and K at integer order are regular.
+// P = (x/2)^(-mu)/Gamma(k+1-mu), Q = P(-mu), D = (P-Q)/(2*mu).
+struct OrderDifference {
+  Wide power, difference;
+};
+
+inline Wide order_power(double mu, Wide log_half) {
+  Wide g = polynomial({-mu, 0}, log_gamma_terms);
+  return reduced_exponential(g.minus(log_half).times({mu, 0}))
+      .times(Wide::sum(1, -mu));
+}
+inline OrderDifference initial_difference(double mu, double x, double sinc) {
+  Wide log_half = precise_log(x).minus(zeta_logs[0]);
+  if (!mu)
+    return {{1, 0}, Wide{}.minus(euler_constant()).minus(log_half)};
+  Wide p = order_power(mu, log_half);
+  if (absolute(mu) >= 0x1p-8) {
+    Wide q = order_power(-mu, log_half);
+    return {p, p.minus(q).divided({2 * mu, 0})};
+  }
+  // B is (log P - log Q)/(2*mu). The odd part of log Gamma
+  // supplies B directly, even when the two powers round to one.
+  Wide square = Wide::product(mu, mu);
+  Wide odd{};
+  for (int k = 10; k >= 0; k -= 2) {
+    Wide coefficient =
+        log_gamma_terms[k].minus(Wide::quotient(1, {double(k + 1), 0}));
+    odd = odd.times(square).plus(coefficient);
+  }
+  Wide b = odd.minus(log_half);
+  double t = mu * b.hi;
+  double sinhc = absolute(t) < 0x1p-27 ? 1 : std::sinh(t) / t;
+  return {p, b.times({std::sqrt(sinc) * sinhc, 0})};
+}
+
+inline BesselPair second_series(double mu, double x, bool modified) {
+  double a = absolute(mu);
+  Wide pi{numbers::pi, 2 * half_pi_lo};
+  Wide angle = pi.times({a, 0});
+  Wide s = angle, c{1, 0};
+  if (a == 0.5) {
+    s = {1, 0};
+    c = {};
+  } else if (a >= 0x1p-28) {
+    PolarAngle reduced = polar_angle(angle.hi);
+    c = reduced.cosine.minus(reduced.sine.times({angle.lo, 0}));
+    s = reduced.sine.plus(reduced.cosine.times({angle.lo, 0}));
+  }
+  Wide sinc = a < 0x1p-28 ? Wide{1, 0} : s.divided(angle);
+  if (mu < 0)
+    s = {-s.hi, -s.lo};
+  auto initial = initial_difference(mu, x, sinc.hi);
+  Wide p = initial.power, d = initial.difference;
+  Wide total_p = p, total_d = d, weight_p{}, weight_d{};
+  Wide ratio = Wide::product(0.5 * x, modified ? 0.5 * x : -0.5 * x);
+  for (int k = 1; k <= 112; ++k) {
+    Wide kp = Wide::sum(k, mu), km = Wide::sum(k, -mu);
+    Wide common = ratio.divided({double(k), 0});
+    p = p.times(common).divided(km);
+    d = d.times(common).plus(p).divided(kp);
+    total_p = total_p.plus(p);
+    total_d = total_d.plus(d);
+    weight_p = weight_p.plus(p.times({2.0 * k, 0}));
+    weight_d = weight_d.plus(d.times({2.0 * k, 0}));
+    if (absolute(p.hi) <= 0x1p-80 * absolute(total_p.hi) &&
+        absolute(d.hi) <= 0x1p-80 * absolute(total_d.hi))
+      break;
+  }
+  double current, next_x;
+  if (modified) {
+    current = total_d.divided(sinc).hi;
+    next_x = total_p.minus(weight_d).divided(sinc).hi;
+  } else {
+    Wide t = s.divided(c.plus({1, 0}));
+    Wide u = Wide::quotient(2, pi.times(sinc)), v = u.times(c);
+    current = -total_p.times(t).plus(total_d.times(v)).hi;
+    next_x =
+        weight_p.times(t).plus(weight_d.times(v)).minus(total_p.times(u)).hi;
+  }
+  return {current, next_x / x};
+}
+
+// The integral for exp(x) K_mu(x) has a rapidly decaying even
+// integrand exp(-x*(cosh(t)-1))*cosh(mu*t). Use equally spaced
+// trapezoids on the real line for 1 <= x < 24.
+inline BesselPair modified_pair(double mu, double x) {
+  if (x >= 24)
+    return {bessel_asymptotic(mu, x, false, true),
+            bessel_asymptotic(mu + 1, x, false, true)};
+  Wide first{0.5, 0}, second = first;
+  for (int k = 1; k <= 48; ++k) {
+    double t = k * 0.125;
+    double sh = std::sinh(0.5 * t);
+    double a = x * (2 * sh * sh);
+    if (a > 54)
+      break;
+    double weight = std::exp(-a);
+    first = first.plus({weight * std::cosh(mu * t), 0});
+    second = second.plus({weight * std::cosh((mu + 1) * t), 0});
+  }
+  return {0.125 * first.hi, 0.125 * second.hi};
+}
+
+inline double modified_bessel(double nu, double x, bool second) {
+  if (!second && x < 24)
+    return regular_series(nu, x, true, false);
+  if (x > 800) {
+    if (!second)
+      return bessel_overflow(1);
+    report(ERANGE);
+    return 0;
+  }
+  int n = int(nu);
+  if (nu - n >= 0.5)
+    ++n;
+  double mu = nu - n;
+  if (x < 1) {
+    double result =
+        dominant_recurrence(second_series(mu, x, true), mu, n, x, true);
+    return std::isinf(result) ? bessel_overflow(1) : result;
+  }
+  BesselPair base = modified_pair(mu, x);
+  double k = dominant_recurrence(base, mu, n, x, true);
+  if (second)
+    return precise_exp(precise_log(k).minus({x, 0}));
+  // Backward evaluation of I_(nu+1)/I_nu, followed by the Wronskian
+  // with the scaled K pair. The exponential is applied only once.
+  double next = dominant_recurrence(base, mu, n + 1, x, true);
+  double ratio = 0;
+  int limit = 32 + int(8 * std::sqrt(x));
+  for (int i = limit; i > 0; --i)
+    ratio = x / (2 * (nu + i) + x * ratio);
+  Wide denominator = Wide::product(ratio, k).plus({next, 0}).times({x, 0});
+  Wide log_d =
+      precise_log(denominator.hi).plus({denominator.lo / denominator.hi, 0});
+  return precise_exp(Wide{x, 0}.minus(log_d));
+}
+} // namespace std::__cf_math

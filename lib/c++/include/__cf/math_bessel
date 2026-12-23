@@ -1,0 +1,75 @@
+#pragma once
+#include <__cf/math_bessel_second>
+
+namespace std::__cf_math {
+inline double positive_bessel(double nu, double x, bool second, bool modified,
+                              bool spherical) {
+  if (!x) {
+    if (second)
+      return bessel_overflow(modified ? 1 : -1);
+    return !nu ? 1 : 0;
+  }
+  if (std::isinf(x))
+    return modified && !second ? HUGE_VAL : 0;
+  if (modified)
+    return modified_bessel(nu, x, second);
+  if (!second && x < 24)
+    return regular_series(spherical ? nu + 0.5 : nu, x, false, spherical);
+  // Spherical recurrences can operate on x times the function,
+  // retaining the range of both components up to the final division.
+  int n = int(nu);
+  double mu;
+  BesselPair pair;
+  if (spherical) {
+    mu = 0.5;
+    double s = std::sin(x), c = std::cos(x);
+    pair = second ? BesselPair{-c, -c / x - s} : BesselPair{s, s / x - c};
+  } else {
+    if (nu - n >= 0.5)
+      ++n;
+    mu = nu - n;
+    if (x < 24)
+      pair = second_series(mu, x, false);
+    else
+      pair = {bessel_asymptotic(mu, x, second, false),
+              bessel_asymptotic(mu + 1, x, second, false)};
+  }
+  double result = second ? dominant_recurrence(pair, mu, n, x, false)
+                         : regular_recurrence(pair, mu, n, x);
+  if (spherical)
+    result /= x;
+  return std::isinf(result) ? bessel_overflow(result) : result;
+}
+
+inline double bessel(double nu, double x, bool second, bool modified,
+                     bool spherical) {
+  if (std::isnan(x) || std::isnan(nu))
+    return numeric_limits<double>::quiet_NaN();
+  if (x < 0 || absolute(nu) >= 128)
+    return special_domain();
+  if (nu >= 0 || (modified && second))
+    return positive_bessel(absolute(nu), x, second, modified, spherical);
+  // Use the parity identities directly at integer and half-integer
+  // orders. This also avoids zero times infinity at the origin.
+  double a = -nu;
+  int n = int(a);
+  double f = a - n;
+  double sign = (n & 1) ? -1.0 : 1.0;
+  if (!f)
+    return (modified ? 1.0 : sign) *
+           positive_bessel(a, x, second, modified, false);
+  if (second && a < 0.5 && x > 0 && x < 24)
+    return second_series(nu, x, false).current;
+  if (second && f == 0.5)
+    return sign * positive_bessel(a, x, false, false, false);
+  if (!second && x < 24)
+    return x ? regular_series(nu, x, modified, false) : bessel_overflow(sign);
+  double s = sign * std::sin(numbers::pi * (f > 0.5 ? 1 - f : f));
+  double c = sign * std::sin(numbers::pi * (0.5 - f));
+  double first = positive_bessel(a, x, false, modified, false);
+  double other = positive_bessel(a, x, true, modified, false);
+  if (modified)
+    return first + (2 * numbers::inv_pi * s) * other;
+  return second ? s * first + c * other : c * first - s * other;
+}
+} // namespace std::__cf_math

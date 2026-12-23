@@ -3,6 +3,22 @@
 #include <__cf/math_polynomial>
 
 namespace std::__cf_math {
+// A two-word exponential for bounded inputs with a normal result.
+inline Wide reduced_exponential(Wide x) {
+  int k = int(Binary<double>::nearest(x.hi * numbers::log2e));
+  Wide r = x.minus(zeta_logs[0].times({double(k), 0}));
+  // Only the leading terms need a low word after reduction.
+  double p = 1;
+  for (int j = 18; j >= 6; --j)
+    p = 1 + r.hi * p / j;
+  Wide result = Wide::quotient(1, {24, 0}).plus({r.hi * (p / 120), 0});
+  result = Wide::quotient(1, {6, 0}).plus(result.times(r));
+  result = Wide{0.5, 0}.plus(result.times(r));
+  result = Wide{1, 0}.plus(r).plus(result.times(r.times(r)));
+  return {Binary<double>::scale(result.hi, k),
+          Binary<double>::scale(result.lo, k)};
+}
+
 inline Wide euler_constant() { return Wide{1, 0}.minus(log_gamma_terms[0]); }
 
 // Only the leading word of psi(x) is needed to account for a small
