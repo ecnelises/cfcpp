@@ -418,12 +418,17 @@ void Parser::template_decl() {
            is("new", 1) || is("delete", 1) || is("co_await", 1))) {
         // Store the full operator-function-id as one name, just as
         // for the synthesized call operator of a generic lambda.
-        size_t first = pos;
+        match = pos;
         auto id = operator_id();
-        tokens[first].text = std::move(id);
-        tokens.erase(tokens.begin() + first + 1, tokens.begin() + pos);
-        pos = first + 1;
-        continue;
+        tokens[match].text = std::move(id);
+        // Drop the rest of the spelling only in the saved template
+        // body. Erasing here would shift every following declaration
+        // in the translation unit for each operator template.
+        omit = match + 1 - start;
+        omitted = pos - match - 1;
+        if (!is("("))
+          error("expected parameter list after operator-function-id");
+        break;
       }
       // Parentheses in a template-id belong to its arguments, not
       // the declarator. In particular, a partial variable template
