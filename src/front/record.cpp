@@ -117,6 +117,7 @@ void merge_members(Context &ctx, Record &r) {
             if (method == decl)
               return true;
             return decl->owner == &r && method->is_const == decl->is_const &&
+                   method->is_volatile == decl->is_volatile &&
                    method->variadic == decl->variadic &&
                    method->ref_qualifier == decl->ref_qualifier &&
                    std::ranges::equal(method->params, decl->params,

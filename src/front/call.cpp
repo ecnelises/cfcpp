@@ -278,15 +278,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
   for (auto f : set) {
     if (f->method() && !object && !f->ctor)
       continue;
-    if (f->implicit_object() && object && object->type->is_const &&
-        !f->is_const && !f->ctor)
+    if (object && !f->accepts_implicit_object(object))
       continue;
-    if (f->implicit_object() && object) {
-      if (f->ref_qualifier == K::RRef && object->lvalue)
-        continue;
-      if (f->ref_qualifier == K::Ref && !object->lvalue && !f->is_const)
-        continue;
-    }
     auto params = f->non_object_parameters();
     if (args.size() > params.size() && !f->variadic)
       continue;
@@ -311,8 +304,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
             (object->type->object() &&
              object->type->record->introduced(f->owner, unqualified(f->name))))
           type = object->type->plain;
-        receiver =
-            ty.ref(ty.qualify(type, f->is_const), f->ref_qualifier == K::RRef);
+        receiver = ty.ref(ty.qualify(type, f->is_const, f->is_volatile),
+                          f->ref_qualifier == K::RRef);
         if (object->type->plain != type)
           r = 2;
       }

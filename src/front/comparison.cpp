@@ -11,7 +11,7 @@ Expr Parser::overload_binary(const string &op, Expr a, Expr b, Loc loc) {
     std::erase_if(methods, [&](Function *f) {
       auto params = f->non_object_parameters();
       return params.size() != 1 || rank(b, params[0]->type) >= 99 ||
-             (f->implicit_object() && a->type->is_const && !f->is_const);
+             !f->accepts_implicit_object(a);
     });
     if (!methods.empty())
       return invoke(resolve(methods, {b}, a, loc, name), {b}, a, loc);
@@ -35,7 +35,8 @@ void Parser::declare_comparison(Function *f) {
                "E.compare.signature");
   };
   if (f->params.size() != (f->implicit_object() ? 1u : 2u) ||
-      (f->implicit_object() && (!f->is_const || f->ref_qualifier == K::RRef)))
+      (f->implicit_object() &&
+       (!f->is_const || f->is_volatile || f->ref_qualifier == K::RRef)))
     invalid();
   auto param = f->params.front()->type;
   auto type = param->ref() ? param->elem : param;

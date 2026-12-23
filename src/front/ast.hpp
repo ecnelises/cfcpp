@@ -255,8 +255,8 @@ struct Function {
   Variable *self = nullptr;
   bool variadic = false, constant = false, immediate = false, local = false,
        weak = false;
-  bool is_const = false, is_static = false, c_link = false, is_deleted = false,
-       ctor = false, dtor = false;
+  bool is_const = false, is_volatile = false, is_static = false, c_link = false,
+       is_deleted = false, ctor = false, dtor = false;
   bool instantiated = false, defined = false, defaulted = false;
   bool body_requested = false;
   bool function_template = false, explicit_ctor = false;
@@ -277,6 +277,7 @@ struct Function {
     return !params.empty() && params.front()->object_parameter;
   }
   bool implicit_object() const { return method() && !explicit_object(); }
+  bool accepts_implicit_object(Expr object) const;
   // Overload resolution supplies the object separately. Function types
   // and lowering keep the declared parameter list, including this T.
   std::span<Variable *const> non_object_parameters() const {

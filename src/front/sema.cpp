@@ -211,10 +211,7 @@ Function *Parser::conversion_function(Expr object, Ty target,
     }
     if (!target && !type->scalar())
       continue;
-    if ((method->implicit_object() && from->is_const && !method->is_const) ||
-        (method->ref_qualifier == K::RRef && object->lvalue) ||
-        (method->ref_qualifier == K::Ref && !object->lvalue &&
-         !method->is_const))
+    if (!method->accepts_implicit_object(object))
       continue;
     Node value{N::Unresolved, object->loc, type};
     value.lvalue = result->k == K::Ref;

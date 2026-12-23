@@ -33,9 +33,9 @@ bool Parser::starts_member_pointer(size_t index) const {
 
 namespace {
 Ty address_type(TypeSystem &types, const Function &function) {
-  auto signature =
-      types.signature(function.type(types), function.is_const, false,
-                      function.ref_qualifier, function.no_throw);
+  auto signature = types.signature(function.type(types), function.is_const,
+                                   function.is_volatile, function.ref_qualifier,
+                                   function.no_throw);
   return types.member(function.owner, signature);
 }
 } // namespace

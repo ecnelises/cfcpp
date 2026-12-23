@@ -84,6 +84,20 @@ string Function::deleted_diagnostic(string_view display) const {
   return message;
 }
 
+// [over.match.funcs] A member without a ref-qualifier additionally
+// accepts rvalues. An explicit & on a const volatile member does not.
+bool Function::accepts_implicit_object(Expr object) const {
+  if (!implicit_object() || ctor)
+    return true;
+  if ((object->type->is_const && !is_const) ||
+      (object->type->is_volatile && !is_volatile))
+    return false;
+  if (ref_qualifier == K::RRef)
+    return !object->lvalue;
+  return ref_qualifier != K::Ref || object->lvalue ||
+         (is_const && !is_volatile);
+}
+
 Ty Function::type(TypeSystem &ts) const {
   Types types;
   for (auto v : params)
@@ -178,10 +192,16 @@ string component(string_view s) {
 }
 string path(string_view name, bool c = false, bool ctor = false,
             bool dtor = false, K ref_qualifier = K::Void,
-            bool explicit_object = false) {
+            bool explicit_object = false, bool v = false) {
   if (!name.contains("::"))
     return component(name);
-  string out = explicit_object ? "NH" : c ? "NK" : "N";
+  string out = "N";
+  if (explicit_object)
+    out += "H";
+  if (v)
+    out += "V";
+  if (c)
+    out += "K";
   if (ref_qualifier == K::Ref)
     out += "R";
   if (ref_qualifier == K::RRef)
@@ -229,7 +249,7 @@ string Context::mangle(const Function &f) const {
   if (f.c_link || f.name == "main")
     return unqualified(f.name);
   string s = "_Z" + path(f.name, f.is_const, f.ctor, f.dtor, f.ref_qualifier,
-                         f.explicit_object());
+                         f.explicit_object(), f.is_volatile);
   if (f.params.empty() && !f.variadic)
     s += "v";
   for (auto v : f.params)
@@ -323,6 +343,10 @@ Json Function::json() const {
          {"variadic", variadic}};
   if (owner)
     j["access"] = string(access_name(access));
+  if (is_const)
+    j["const"] = true;
+  if (is_volatile)
+    j["volatile"] = true;
   if (explicit_object())
     j["explicit_object"] = true;
   if (ref_qualifier != K::Void)

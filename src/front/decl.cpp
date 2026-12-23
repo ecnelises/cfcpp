@@ -735,9 +735,18 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.weak =
       !current.local && (spec.inline_decl || current.constant || owner ||
                          friend_class || current.instantiated);
-  current.is_const = take("const");
-  if (current.is_const && !current.method())
-    diagnostic(d.loc, "const qualifier requires a non-static member function");
+  while (is("const") || is("volatile")) {
+    auto specifier = pop();
+    if (!current.method() || ctor || dtor)
+      diagnostic(specifier.loc,
+                 "cv-qualifier requires an ordinary non-static member function",
+                 "E.class.cv");
+    auto &cv = specifier.is("const") ? current.is_const : current.is_volatile;
+    if (cv)
+      diagnostic(specifier.loc, "duplicate function cv-qualifier",
+                 "E.class.cv");
+    cv = true;
+  }
   if (current.method()) {
     if (take("&"))
       current.ref_qualifier = K::Ref;
@@ -754,7 +763,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     declare(v);
   auto enclosing_self = self;
   if (current.implicit_object()) {
-    auto t = ty.ptr(ty.qualify(current.owner->type, current.is_const));
+    auto t = ty.ptr(
+        ty.qualify(current.owner->type, current.is_const, current.is_volatile));
     self = ctx.variable("this", t, d.loc, Storage::Parameter);
   }
   // A constrained-out specialization must not instantiate a dependent
@@ -877,7 +887,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                              })) {
         auto t = other.params.front()->type;
         auto object_type = t->ref() ? t->elem : t->plain;
-        auto implicit_type = ty.qualify(current.owner->type, implicit.is_const);
+        auto implicit_type = ty.qualify(current.owner->type, implicit.is_const,
+                                        implicit.is_volatile);
         if (implicit.is_static || (object_type == implicit_type &&
                                    (implicit.ref_qualifier == K::Void ||
                                     t->k == implicit.ref_qualifier)))
@@ -887,8 +898,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       }
       continue;
     }
-    if (prev->is_const != current.is_const ||
-        prev->variadic != current.variadic ||
+    if (prev->variadic != current.variadic ||
         prev->params.size() != d.params.size())
       continue;
     bool matches = true;
@@ -896,6 +906,15 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       if (prev->params[i]->type->plain != d.params[i]->type->plain)
         matches = false;
     if (!matches)
+      continue;
+    if (current.owner && prev->is_static != current.is_static &&
+        !(current.owner->complete && d.name.contains("::")))
+      diagnostic(d.loc,
+                 "static and non-static members cannot differ only in their "
+                 "object parameters",
+                 "E.object.conflict");
+    if (prev->is_const != current.is_const ||
+        prev->is_volatile != current.is_volatile)
       continue;
     if (prev->ref_qualifier != current.ref_qualifier) {
       if (prev->ref_qualifier == K::Void || current.ref_qualifier == K::Void)
@@ -1102,7 +1121,7 @@ void Parser::function_body(Function *f) {
   push();
   self = nullptr;
   if (f->implicit_object()) {
-    auto t = ty.ptr(ty.qualify(f->owner->type, f->is_const));
+    auto t = ty.ptr(ty.qualify(f->owner->type, f->is_const, f->is_volatile));
     self = f->self = ctx.variable("this", t, f->loc, Storage::Parameter);
   }
   for (auto v : f->params)

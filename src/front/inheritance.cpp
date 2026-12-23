@@ -68,8 +68,8 @@ namespace {
 bool overrides(Function *f, Function *base) {
   if (f->dtor || base->dtor)
     return f->dtor && base->dtor;
-  if (unqualified(f->name) != unqualified(base->name) ||
-      f->is_const != base->is_const ||
+  if (unqualified(f->name) != unqualified(base->name) || f->explicit_object() ||
+      f->is_const != base->is_const || f->is_volatile != base->is_volatile ||
       f->ref_qualifier != base->ref_qualifier ||
       f->params.size() != base->params.size() || f->variadic != base->variadic)
     return false;
