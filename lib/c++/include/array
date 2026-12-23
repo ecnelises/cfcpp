@@ -13,6 +13,7 @@ template <class T, size_t N> struct array {
   using const_pointer = const T *;
   using iterator = T *;
   using const_iterator = const T *;
+#include <__cf/reverse_members>
   T __elems[N];
 
   constexpr T *begin() noexcept { return __elems; }
@@ -68,6 +69,7 @@ template <class T> struct array<T, 0> {
   using const_pointer = const T *;
   using iterator = T *;
   using const_iterator = const T *;
+#include <__cf/reverse_members>
   constexpr T *begin() noexcept { return nullptr; }
   constexpr const T *begin() const noexcept { return nullptr; }
   constexpr T *end() noexcept { return nullptr; }

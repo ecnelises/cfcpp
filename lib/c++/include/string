@@ -39,6 +39,7 @@ public:
   using const_pointer = const C *;
   using iterator = C *;
   using const_iterator = const C *;
+#include <__cf/reverse_members>
   static constexpr size_t npos = static_cast<size_t>(-1);
 
   constexpr basic_string() : __data(new C[1]{}), __length(0), __capacity(0) {}

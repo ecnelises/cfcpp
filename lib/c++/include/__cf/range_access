@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/reverse_iterator>
 #include <__cf/version_iterator>
 #include <initializer_list>
 #include <type_traits>
@@ -19,6 +20,10 @@ __CF_RANGE_ACCESS(begin, )
 __CF_RANGE_ACCESS(begin, const)
 __CF_RANGE_ACCESS(end, )
 __CF_RANGE_ACCESS(end, const)
+__CF_RANGE_ACCESS(rbegin, )
+__CF_RANGE_ACCESS(rbegin, const)
+__CF_RANGE_ACCESS(rend, )
+__CF_RANGE_ACCESS(rend, const)
 __CF_RANGE_ACCESS(data, )
 __CF_RANGE_ACCESS(data, const)
 __CF_RANGE_ACCESS(size, const)
@@ -68,5 +73,33 @@ template <class C>
 constexpr auto cend(const C &c) noexcept(noexcept(std::end(c)))
     -> decltype(std::end(c)) {
   return std::end(c);
+}
+template <class T, size_t N>
+constexpr reverse_iterator<T *> rbegin(T (&a)[N]) noexcept {
+  return reverse_iterator<T *>(a + N);
+}
+template <class T, size_t N>
+constexpr reverse_iterator<T *> rend(T (&a)[N]) noexcept {
+  return reverse_iterator<T *>(a);
+}
+template <class T>
+constexpr reverse_iterator<const T *> rbegin(initializer_list<T> il) noexcept {
+  return reverse_iterator<const T *>(il.end());
+}
+template <class T>
+constexpr reverse_iterator<const T *> rend(initializer_list<T> il) noexcept {
+  return reverse_iterator<const T *>(il.begin());
+}
+template <class C>
+  requires requires(const C &c) { std::rbegin(c); }
+constexpr auto crbegin(const C &c) noexcept(noexcept(std::rbegin(c)))
+    -> decltype(std::rbegin(c)) {
+  return std::rbegin(c);
+}
+template <class C>
+  requires requires(const C &c) { std::rend(c); }
+constexpr auto crend(const C &c) noexcept(noexcept(std::rend(c)))
+    -> decltype(std::rend(c)) {
+  return std::rend(c);
 }
 } // namespace std

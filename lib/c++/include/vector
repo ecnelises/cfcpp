@@ -209,6 +209,7 @@ public:
   using const_pointer = const T *;
   using iterator = T *;
   using const_iterator = const T *;
+#include <__cf/reverse_members>
   constexpr vector() noexcept {}
   constexpr explicit vector(const Alloc &alloc) noexcept : __alloc(alloc) {}
   constexpr explicit vector(size_t count) { __expand(count, count); }

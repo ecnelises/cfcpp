@@ -1,3 +1,7 @@
 #pragma once
+#define __cpp_lib_make_reverse_iterator 201402L
 #define __cpp_lib_nonmember_container_access 201411L
 #define __cpp_lib_ssize 201902L
+#if __cplusplus >= 202302L
+#define __cpp_lib_move_iterator_concept 202207L
+#endif

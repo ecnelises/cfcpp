@@ -2,6 +2,7 @@
 #include <__cf/char_traits>
 #include <__cf/exception_base>
 #include <__cf/hash>
+#include <__cf/reverse_iterator>
 #include <cstddef>
 #include <utility>
 namespace std {
@@ -40,6 +41,9 @@ public:
   using const_reference = const C &;
   using iterator = const C *;
   using const_iterator = const C *;
+#define __CF_REVERSE_CONST_ONLY
+#include <__cf/reverse_members>
+#undef __CF_REVERSE_CONST_ONLY
   using size_type = size_t;
   using difference_type = ptrdiff_t;
   static constexpr size_t npos = static_cast<size_t>(-1);

@@ -1,0 +1,156 @@
+#pragma once
+#include <__cf/iter_swap>
+#include <compare>
+
+namespace std {
+template <class I> class reverse_iterator {
+  template <class> friend class reverse_iterator;
+  using Category = typename iterator_traits<I>::iterator_category;
+
+protected:
+  I current;
+
+public:
+  using iterator_type = I;
+  using iterator_concept =
+      conditional_t<random_access_iterator<I>, random_access_iterator_tag,
+                    bidirectional_iterator_tag>;
+  using iterator_category =
+      conditional_t<derived_from<Category, random_access_iterator_tag>,
+                    random_access_iterator_tag, Category>;
+  using value_type = iter_value_t<I>;
+  using difference_type = iter_difference_t<I>;
+  using pointer = typename iterator_traits<I>::pointer;
+  using reference = iter_reference_t<I>;
+
+  constexpr reverse_iterator() : current() {}
+  constexpr explicit reverse_iterator(I x) : current(x) {}
+  template <class U>
+    requires(!is_same_v<U, I> && convertible_to<const U &, I>)
+  constexpr reverse_iterator(const reverse_iterator<U> &other)
+      : current(other.current) {}
+  template <class U>
+    requires(!is_same_v<U, I> && convertible_to<const U &, I> &&
+             assignable_from<I &, const U &>)
+  constexpr reverse_iterator &operator=(const reverse_iterator<U> &other) {
+    current = other.current;
+    return *this;
+  }
+  constexpr I base() const { return current; }
+
+  constexpr reference operator*() const {
+    auto copy = current;
+    return *--copy;
+  }
+  constexpr pointer operator->() const
+    requires(is_pointer_v<I> || requires(const I i) { i.operator->(); })
+  {
+    auto copy = current;
+    --copy;
+    if constexpr (is_pointer_v<I>)
+      return copy;
+    else
+      return copy.operator->();
+  }
+  constexpr reference operator[](difference_type n) const {
+    return current[-n - 1];
+  }
+
+  constexpr reverse_iterator &operator++() {
+    --current;
+    return *this;
+  }
+  constexpr reverse_iterator operator++(int) {
+    auto old = *this;
+    --current;
+    return old;
+  }
+  constexpr reverse_iterator &operator--() {
+    ++current;
+    return *this;
+  }
+  constexpr reverse_iterator operator--(int) {
+    auto old = *this;
+    ++current;
+    return old;
+  }
+
+  constexpr reverse_iterator operator+(difference_type n) const {
+    return reverse_iterator(current - n);
+  }
+  constexpr reverse_iterator &operator+=(difference_type n) {
+    current -= n;
+    return *this;
+  }
+  constexpr reverse_iterator operator-(difference_type n) const {
+    return reverse_iterator(current + n);
+  }
+  constexpr reverse_iterator &operator-=(difference_type n) {
+    current += n;
+    return *this;
+  }
+
+  friend constexpr iter_rvalue_reference_t<I>
+  iter_move(const reverse_iterator &i) noexcept(
+      is_nothrow_copy_constructible_v<I> &&
+      noexcept(ranges::iter_move(--std::declval<I &>()))) {
+    auto tmp = i.base();
+    return ranges::iter_move(--tmp);
+  }
+  template <class U>
+    requires indirectly_swappable<U, I>
+  friend constexpr void
+  iter_swap(const reverse_iterator &a, const reverse_iterator<U> &b) noexcept(
+      is_nothrow_copy_constructible_v<I> &&
+      is_nothrow_copy_constructible_v<U> &&
+      noexcept(ranges::iter_swap(--std::declval<I &>(),
+                                 --std::declval<U &>()))) {
+    auto x = a.base();
+    auto y = b.base();
+    ranges::iter_swap(--x, --y);
+  }
+};
+#define __CF_REVERSE_COMPARE(OP, BASE)                                         \
+  template <class I, class J>                                                  \
+    requires requires(const reverse_iterator<I> &a,                            \
+                      const reverse_iterator<J> &b) {                          \
+      { a.base() BASE b.base() } -> convertible_to<bool>;                      \
+    }                                                                          \
+  constexpr bool operator OP(const reverse_iterator<I> &a,                     \
+                             const reverse_iterator<J> &b) {                   \
+    return a.base() BASE b.base();                                             \
+  }
+__CF_REVERSE_COMPARE(==, ==)
+__CF_REVERSE_COMPARE(!=, !=)
+__CF_REVERSE_COMPARE(<, >)
+__CF_REVERSE_COMPARE(>, <)
+__CF_REVERSE_COMPARE(<=, >=)
+__CF_REVERSE_COMPARE(>=, <=)
+#undef __CF_REVERSE_COMPARE
+
+template <class I, class J>
+  requires three_way_comparable_with<J, I>
+constexpr compare_three_way_result_t<I, J>
+operator<=>(const reverse_iterator<I> &a, const reverse_iterator<J> &b) {
+  return b.base() <=> a.base();
+}
+template <class I, class J>
+  requires requires(const I &i, const J &j) { j - i; }
+constexpr auto operator-(const reverse_iterator<I> &a,
+                         const reverse_iterator<J> &b)
+    -> decltype(b.base() - a.base()) {
+  return b.base() - a.base();
+}
+template <class I>
+constexpr reverse_iterator<I> operator+(iter_difference_t<I> n,
+                                        const reverse_iterator<I> &i) {
+  return reverse_iterator<I>(i.base() - n);
+}
+template <class I> constexpr reverse_iterator<I> make_reverse_iterator(I i) {
+  return reverse_iterator<I>(i);
+}
+template <class I, class J>
+  requires(!sized_sentinel_for<I, J>)
+inline constexpr bool
+    disable_sized_sentinel_for<reverse_iterator<I>, reverse_iterator<J>> = true;
+} // namespace std
