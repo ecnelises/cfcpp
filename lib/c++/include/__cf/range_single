@@ -1,0 +1,82 @@
+#pragma once
+#include <__cf/range_box>
+#include <__cf/range_closure>
+#include <__cf/view_interface>
+
+namespace std {
+namespace ranges {
+template <class T>
+  requires is_object_v<T>
+class empty_view : public view_interface<empty_view<T>> {
+public:
+  static constexpr T *begin() noexcept { return nullptr; }
+  static constexpr T *end() noexcept { return nullptr; }
+  static constexpr T *data() noexcept { return nullptr; }
+  static constexpr size_t size() noexcept { return 0; }
+  static constexpr bool empty() noexcept { return true; }
+};
+template <class T>
+inline constexpr bool enable_borrowed_range<empty_view<T>> = true;
+template <class T>
+  requires(is_object_v<T> &&
+#if __cplusplus < 202302L
+           copy_constructible<T>
+#else
+           move_constructible<T>
+#endif
+           )
+class single_view : public view_interface<single_view<T>> {
+  __cf_ranges::MovableBox<T> value;
+
+public:
+#if __cplusplus < 202302L
+  single_view() = default;
+#else
+  single_view()
+    requires default_initializable<T>
+  = default;
+#endif
+  constexpr explicit single_view(const T &t)
+    requires copy_constructible<T>
+      : value(in_place, t) {}
+  constexpr explicit single_view(T &&t) : value(in_place, std::move(t)) {}
+  template <class... Args>
+    requires constructible_from<T, Args...>
+  constexpr
+#if __cplusplus >= 202302L
+      explicit
+#endif
+      single_view(in_place_t, Args &&...args)
+      : value(in_place, std::forward<Args>(args)...) {
+  }
+  constexpr T *begin() noexcept { return data(); }
+  constexpr const T *begin() const noexcept { return data(); }
+  constexpr T *end() noexcept { return data() + 1; }
+  constexpr const T *end() const noexcept { return data() + 1; }
+#if __cplusplus >= 202603L
+  static constexpr bool empty() noexcept { return false; }
+#endif
+  static constexpr size_t size() noexcept { return 1; }
+  constexpr T *data() noexcept { return std::addressof(*value); }
+  constexpr const T *data() const noexcept { return std::addressof(*value); }
+};
+template <class T> single_view(T) -> single_view<T>;
+} // namespace ranges
+namespace __cf_ranges {
+struct Single {
+  template <class T>
+    requires requires(T &&t) {
+      ranges::single_view<decay_t<T>>(std::forward<T>(t));
+    }
+  constexpr auto operator()(T &&t) const {
+    return ranges::single_view<decay_t<T>>(std::forward<T>(t));
+  }
+};
+} // namespace __cf_ranges
+namespace ranges::views {
+template <class T>
+  requires is_object_v<T>
+inline constexpr empty_view<T> empty{};
+inline constexpr __cf_ranges::Single single{};
+} // namespace ranges::views
+} // namespace std

@@ -1,0 +1,126 @@
+#pragma once
+#include <concepts>
+#include <optional>
+
+namespace std {
+namespace __cf_ranges {
+template <class T>
+inline constexpr bool direct_storage =
+#if __cplusplus < 202302L
+    default_initializable<T> &&
+#endif
+    (copy_constructible<T>
+         ? (copyable<T> || (is_nothrow_copy_constructible_v<T> &&
+                            is_nothrow_move_constructible_v<T>))
+         : (movable<T> || is_nothrow_move_constructible_v<T>));
+
+// A nonassignable callable is replaced on assignment. Store just T
+// when reconstruction cannot fail. The fallback keeps an engagement
+// flag for the empty state after a throwing replacement.
+template <class T, bool Direct = direct_storage<T>> class MovableBox {
+  T value;
+
+public:
+  constexpr MovableBox() noexcept(is_nothrow_default_constructible_v<T>)
+    requires default_initializable<T>
+      : value() {}
+#if __cplusplus < 202302L
+  constexpr MovableBox()
+    requires(!default_initializable<T>)
+  = default;
+#endif
+  template <class... Args>
+    requires constructible_from<T, Args...>
+  constexpr explicit MovableBox(in_place_t, Args &&...args) noexcept(
+      is_nothrow_constructible_v<T, Args...>)
+      : value(std::forward<Args>(args)...) {}
+  MovableBox(const MovableBox &) = default;
+  MovableBox(MovableBox &&) = default;
+  MovableBox &operator=(const MovableBox &)
+    requires copyable<T>
+  = default;
+  constexpr MovableBox &operator=(const MovableBox &other) noexcept(
+      is_nothrow_copy_constructible_v<T>)
+    requires(copy_constructible<T> && !copyable<T>)
+  {
+    if (this != std::addressof(other)) {
+      std::destroy_at(std::addressof(value));
+      std::construct_at(std::addressof(value), other.value);
+    }
+    return *this;
+  }
+  MovableBox &operator=(MovableBox &&)
+    requires movable<T>
+  = default;
+  constexpr MovableBox &
+  operator=(MovableBox &&other) noexcept(is_nothrow_move_constructible_v<T>)
+    requires(!movable<T>)
+  {
+    if (this != std::addressof(other)) {
+      std::destroy_at(std::addressof(value));
+      std::construct_at(std::addressof(value), std::move(other.value));
+    }
+    return *this;
+  }
+  constexpr T &operator*() noexcept { return value; }
+  constexpr const T &operator*() const noexcept { return value; }
+  constexpr explicit operator bool() const noexcept { return true; }
+};
+
+template <class T> class MovableBox<T, false> {
+  optional<T> value;
+
+public:
+  constexpr MovableBox() noexcept(is_nothrow_default_constructible_v<T>)
+    requires default_initializable<T>
+      : value(in_place) {}
+#if __cplusplus < 202302L
+  constexpr MovableBox()
+    requires(!default_initializable<T>)
+  = default;
+#endif
+  template <class... Args>
+    requires constructible_from<T, Args...>
+  constexpr explicit MovableBox(in_place_t, Args &&...args) noexcept(
+      is_nothrow_constructible_v<T, Args...>)
+      : value(in_place, std::forward<Args>(args)...) {}
+  MovableBox(const MovableBox &) = default;
+  MovableBox(MovableBox &&) = default;
+  MovableBox &operator=(const MovableBox &)
+    requires copyable<T>
+  = default;
+  constexpr MovableBox &operator=(const MovableBox &other) noexcept(
+      is_nothrow_copy_constructible_v<T>)
+    requires(copy_constructible<T> && !copyable<T>)
+  {
+    if (this != std::addressof(other)) {
+      if (other.value)
+        value.emplace(*other.value);
+      else
+        value.reset();
+    }
+    return *this;
+  }
+  MovableBox &operator=(MovableBox &&)
+    requires movable<T>
+  = default;
+  constexpr MovableBox &
+  operator=(MovableBox &&other) noexcept(is_nothrow_move_constructible_v<T>)
+    requires(!movable<T>)
+  {
+    if (this != std::addressof(other)) {
+      if (other.value)
+        value.emplace(std::move(*other.value));
+      else
+        value.reset();
+    }
+    return *this;
+  }
+  constexpr T &operator*() noexcept { return *value; }
+  constexpr const T &operator*() const noexcept { return *value; }
+  constexpr explicit operator bool() const noexcept {
+    return value.has_value();
+  }
+};
+} // namespace __cf_ranges
+} // namespace std
