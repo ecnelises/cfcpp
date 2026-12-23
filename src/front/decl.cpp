@@ -620,13 +620,14 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     auto t = ty.ptr(ty.qualify(current.owner->type, current.is_const));
     self = ctx.variable("this", t, d.loc, Storage::Parameter);
   }
+  // A constrained-out specialization must not instantiate a dependent
+  // exception specification ([temp.inst], [except.spec]).
+  std::optional<Tokens> exception_condition;
   if (take("noexcept")) {
     current.explicit_noexcept = true;
     current.no_throw = true;
-    if (take("(")) {
-      current.no_throw = constant(ctx, expression());
-      need(")");
-    }
+    if (is("("))
+      exception_condition = group("(", ")");
   }
   attributes();
   if (take("->")) {
@@ -662,6 +663,18 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       return nullptr;
     }
     current.constrained = true;
+  }
+  if (exception_condition) {
+    Parser condition(ctx, std::move(*exception_condition));
+    condition.scopes = scopes;
+    condition.ns = ns;
+    condition.owner = owner;
+    condition.friend_class = friend_class;
+    condition.self = self;
+    condition.template_depth = template_depth;
+    current.no_throw = constant(ctx, condition.expression());
+    if (!condition.done())
+      condition.error("trailing tokens in exception specification");
   }
   self = enclosing_self;
   leave();
