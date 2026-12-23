@@ -33,32 +33,58 @@ vector<Tokens> split_arguments(const Tokens &ts) {
 }
 vector<Tokens> Parser::template_args() {
   need("<");
-  Tokens result;
+  vector<Tokens> result(1);
   int nesting = 0;
   while (!done()) {
     if (is(">>")) {
-      Token more = peek();
+      // [temp.names] A pair of closers frequently ends a nested argument.
+      // Splitting it in the source vector would move the rest of the
+      // translation unit on every occurrence. Keep both halves local if
+      // they are consumed by this call.
+      auto more = peek();
       more.text = ">";
+      if (nesting) {
+        ++pos;
+        result.back().push_back(more);
+        if (--nesting == 0)
+          return result;
+        ++more.loc.column;
+        more.space = false;
+        result.back().push_back(std::move(more));
+        --nesting;
+        continue;
+      }
+      // A surrounding parser will consume the second half. Preserve the
+      // first token for clients that capture the entire argument list.
       ++more.loc.column;
+      more.space = false;
       tokens[pos].text = ">";
-      tokens.insert(tokens.begin() + pos + 1, more);
+      tokens.insert(tokens.begin() + pos + 1, std::move(more));
     }
-    if (is(">") && nesting == 0) {
-      pop();
-      return split_arguments(result);
+    if (is(">") && !nesting) {
+      ++pos;
+      if (result.size() == 1 && result.front().empty())
+        return {};
+      return result;
+    }
+    if (!nesting && take(",")) {
+      result.emplace_back();
+      continue;
     }
     if (is("(") || is("{") || is("[")) {
       auto g = is("(")   ? group("(", ")", true)
                : is("{") ? group("{", "}", true)
                          : group("[", "]", true);
-      result.insert(result.end(), g.begin(), g.end());
+      result.back().insert(result.back().end(),
+                           std::make_move_iterator(g.begin()),
+                           std::make_move_iterator(g.end()));
       continue;
     }
     if (is("<"))
       ++nesting;
     if (is(">"))
       --nesting;
-    result.push_back(pop());
+    result.back().push_back(pop());
   }
   error("unterminated template argument list");
 }
