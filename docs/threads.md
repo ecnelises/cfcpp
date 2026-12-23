@@ -73,12 +73,34 @@ driver can still resolve the loader's TLV bootstrap through a
 [restricted text stub](../lib/runtime/darwin/tlv.tbd). Windows uses a
 loader callback for thread and process detach.
 
+## Exceptions
+
+The [native exception implementation](../src/front/unwind.cpp) stores
+the exception in transit, the active handler and the uncaught exception
+count in the current thread. A process-wide atomic slot holds the
+termination handler. Each exception record has an atomic reference count.
+The record can stay alive after the originating thread has terminated,
+and a thread catching a rethrow can still restore its outer handler.
+[Four workers](../tests/programs/exception_threads.cpp) repeatedly
+rethrow a shared object inside their own handlers and hand their
+individual objects back to the joining thread.
+
+A throwing translation unit has a shared pool of up to 16 slots and a
+one MiB limit per pool. Each successful reservation claims its own slot
+until the payload destructor has returned. Hosted builds can
+[retain more records](../tests/conformance/cases/library/exception-ptr-retained.cpp)
+by allocating them on the heap. The deallocation function travels with
+a heap record, so a release in another unit returns storage to its
+original allocator. A freestanding build traps on exhaustion of its
+fixed pool. This is a cfcpp-specific exception ABI.
+
 ## Verification and limits
 
 ~~~sh
 make conformance TEST_FLAGS='--strict --filter "/(thread-local-|block-extern-)"'
 python3 tests/run.py build/bin Checked.test_thread_storage_image \
-  Source.test_thread_storage_duration Backend.test_thread_sections \
+  Source.test_thread_storage_duration Source.test_thread_exceptions \
+  Backend.test_thread_sections \
   Backend.test_thread_callbacks
 ~~~
 

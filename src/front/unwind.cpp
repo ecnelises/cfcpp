@@ -4,12 +4,13 @@
 
 namespace cf::front {
 namespace {
-// State is shared across translation units. It contains the exception in
-// transit, the innermost handled exception and the uncaught exception count.
-// Each independent record holds descriptor, destructor, handler link, reference
-// count and aligned payload. The payload is never copied during propagation.
-constexpr int active = 8, uncaught = 16, terminate_slot = 24;
-constexpr int disposer = 8, refs = 24, payload = 32;
+// Propagation and the active handler belong to one thread. The termination
+// handler belongs to the process. A retained exception can outlive its thread
+// and travel to another one without moving or copying the payload.
+constexpr int active = 8, uncaught = 16;
+constexpr int disposer = 8, deallocator = 16, refs = 24, claimed = 28,
+              payload = 32;
+constexpr auto terminate_name = "__cf_eh_terminate";
 constexpr auto state_name = "__cf_eh_state";
 constexpr auto reserve_name = ".Lcf.eh.reserve";
 constexpr auto release_name = ".Lcf.eh.release";
@@ -20,7 +21,7 @@ void terminate(Lower &l) {
   // A null slot selects the default handler. Use the same atomic state for
   // direct calls to terminate and for abandoned exception propagation.
   auto &b = l.b;
-  int slot = l.offset(l.exception_state(), terminate_slot);
+  int slot = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, terminate_name);
   int handler = b.emit(ir::AtomicLoad, ir::Ptr, {slot});
   int custom = b.label(), fallback = b.label();
   b.branch(l.cast(handler, ir::Ptr, ir::Bool), custom, fallback);
@@ -39,6 +40,20 @@ int adjust_count(Lower &l, int p, int delta) {
   auto old = b.emit(ir::Load, ir::I32, {p});
   auto next = b.emit(ir::Add, ir::I32, {old, b.literal(delta)});
   b.emit(ir::Store, ir::Void, {p, next});
+  return next;
+}
+int adjust_references(Lower &l, int frame, int delta) {
+  auto address = l.offset(frame, refs);
+  if (l.eval)
+    return adjust_count(l, address, delta);
+  auto &b = l.b;
+  auto retry = b.label(), done = b.label();
+  b.mark(retry);
+  int current = b.emit(ir::AtomicLoad, ir::I32, {address});
+  int next = b.emit(ir::Add, ir::I32, {current, b.literal(delta)});
+  int observed = b.emit(ir::AtomicCompare, ir::I32, {address, current, next});
+  b.branch(b.emit(ir::Eq, ir::Bool, {observed, current}), done, retry);
+  b.mark(done);
   return next;
 }
 bool escapes(Expr e, Ty result) {
@@ -67,22 +82,25 @@ bool escapes(Expr e, Ty result) {
       return true;
   return false;
 }
-// A freestanding target need not have malloc. Each throwing unit owns a pool
-// whose records remain live in callers. Clearing the first word after the last
-// handler releases the record back to its originating pool.
+// Each throwing unit owns a process-wide pool. A slot becomes available
+// only after destruction of the payload. If the pool fills, hosted programs
+// can also keep records on the heap. The record carries its own releaser
+// because the last exception_ptr may disappear in a different unit.
 void native_state(Context &ctx, ir::Module &module, int stride) {
-  module.data.push_back({".Lcf.eh.state", string(32, 0), 16, true});
+  module.data.push_back({".Lcf.eh.state", string(24, 0), 8, true});
+  module.data.back().thread_storage = true;
   Lower state(ctx, module);
   state.out.name = state_name;
   state.out.result = ir::Ptr;
   state.out.weak = true;
-  auto address = state.b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.eh.state");
+  auto address =
+      state.b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, ".Lcf.eh.state");
   state.b.emit(ir::Ret, ir::Void, {address});
   if (!stride)
     return;
   if (stride > (1 << 20))
     fail("exception object exceeds native implementation limit");
-  int capacity = 16;
+  int capacity = std::min(16, (1 << 20) / stride);
   module.data.push_back(
       {".Lcf.eh.pool", string(capacity * stride, 0), 16, true});
   Lower pool(ctx, module);
@@ -98,16 +116,39 @@ void native_state(Context &ctx, ir::Module &module, int stride) {
   b.jump(test);
   b.mark(test);
   int p = b.emit(ir::Load, ir::Ptr, {slot});
-  b.branch(pool.cast(b.emit(ir::Load, ir::Ptr, {p}), ir::Ptr, ir::Bool), step,
-           success);
+  int old = b.emit(ir::AtomicCompare, ir::I32,
+                   {pool.offset(p, claimed), b.literal(0), b.literal(1)});
+  b.branch(pool.cast(old, ir::I32, ir::Bool), step, success);
   b.mark(step);
   int next = pool.offset(p, stride);
   b.emit(ir::Store, ir::Void, {slot, next});
   b.branch(b.emit(ir::Eq, ir::Bool, {next, limit}), full, test);
-  b.mark(full);
-  b.emit(ir::Trap);
   b.mark(success);
+  b.emit(ir::Store, ir::Void,
+         {pool.offset(p, deallocator), b.literal(0, ir::Ptr)});
   b.emit(ir::Ret, ir::Void, {p});
+  b.mark(full);
+  if (ctx.opt.freestanding || ctx.opt.nostdlib ||
+      (module.target.os == Target::Linux && module.target != Target::host() &&
+       ctx.opt.sysroot.empty())) {
+    b.emit(ir::Trap);
+    return;
+  }
+  int storage = pool.external("malloc", ir::Ptr, {b.literal(stride, ir::U64)});
+  int heap = b.label(), failed = b.label();
+  b.branch(pool.cast(storage, ir::Ptr, ir::Bool), heap, failed);
+  b.mark(failed);
+  terminate(pool);
+  b.mark(heap);
+  int cleanup = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.eh.free");
+  b.emit(ir::Store, ir::Void, {pool.offset(storage, deallocator), cleanup});
+  b.emit(ir::Ret, ir::Void, {storage});
+  Lower release(ctx, module);
+  release.out.name = ".Lcf.eh.free";
+  release.out.local = true;
+  release.out.params = {ir::Ptr};
+  release.external("free", ir::Void, {release.b.emit(ir::Arg, ir::Ptr)});
+  release.b.emit(ir::Ret);
 }
 void release_function(Context &ctx, ir::Module &module, bool eval) {
   Lower code(ctx, module, eval);
@@ -117,7 +158,7 @@ void release_function(Context &ctx, ir::Module &module, bool eval) {
   code.out.constant = true;
   auto &b = code.b;
   int p = b.emit(ir::Arg, ir::Ptr);
-  int count = adjust_count(code, code.offset(p, refs), -1);
+  int count = adjust_references(code, p, -1);
   int last = b.label(), destroy = b.label(), release = b.label(),
       done = b.label();
   b.branch(code.cast(count, ir::I32, ir::Bool), done, last);
@@ -130,8 +171,16 @@ void release_function(Context &ctx, ir::Module &module, bool eval) {
   b.mark(release);
   if (code.checked)
     code.external("__cf_delete", ir::Void, {p});
-  else
-    b.emit(ir::Store, ir::Void, {p, b.literal(0, ir::Ptr)});
+  else {
+    int cleanup = b.emit(ir::Load, ir::Ptr, {code.offset(p, deallocator)});
+    int heap = b.label(), pool = b.label();
+    b.branch(code.cast(cleanup, ir::Ptr, ir::Bool), heap, pool);
+    b.mark(heap);
+    b.emit(ir::Indirect, ir::Void, {cleanup, p});
+    b.jump(done);
+    b.mark(pool);
+    b.emit(ir::AtomicStore, ir::Void, {code.offset(p, claimed), b.literal(0)});
+  }
   b.jump(done);
   b.mark(done);
   b.emit(ir::Ret);
@@ -141,6 +190,8 @@ void release_function(Context &ctx, ir::Module &module, bool eval) {
 void emit_exceptions(Context &ctx, ir::Module &module, bool eval) {
   if (!ctx.exceptions)
     return;
+  module.data.push_back(
+      {terminate_name, string(8, 0), 8, false, false, {}, true});
   for (auto &fn : ctx.functions)
     fn.can_propagate = !fn.body && !fn.c_link && !fn.no_throw;
   bool changed;
@@ -347,11 +398,12 @@ void Lower::throw_standard(string name, Loc loc) {
 int Lower::exception_operation(Expr e) {
   if (e->text == "get_terminate")
     return b.emit(ir::AtomicLoad, ir::Ptr,
-                  {offset(exception_state(), terminate_slot)});
+                  {b.emit(ir::Addr, ir::Ptr, {}, 0, 0, terminate_name)});
   if (e->text == "set_terminate") {
     int handler = value(e->arg());
-    return b.emit(ir::AtomicExchange, ir::Ptr,
-                  {offset(exception_state(), terminate_slot), handler});
+    return b.emit(
+        ir::AtomicExchange, ir::Ptr,
+        {b.emit(ir::Addr, ir::Ptr, {}, 0, 0, terminate_name), handler});
   }
   if (e->text == "count")
     return b.emit(ir::Load, ir::I32, {offset(exception_state(), uncaught)});
@@ -368,7 +420,7 @@ int Lower::exception_operation(Expr e) {
   if (e->text == "release")
     release_exception(frame);
   else
-    adjust_count(*this, offset(frame, refs), 1);
+    adjust_references(*this, frame, 1);
   if (e->text == "rethrow") {
     adjust_count(*this, offset(exception_state(), uncaught), 1);
     propagate(frame);
@@ -392,7 +444,7 @@ void Lower::throw_expression(Expr e) {
   b.mark(invalid);
   terminate(*this);
   b.mark(valid);
-  adjust_count(*this, offset(frame, refs), 1);
+  adjust_references(*this, frame, 1);
   adjust_count(*this, offset(state, uncaught), 1);
   propagate(frame);
 }

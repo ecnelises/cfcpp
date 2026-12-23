@@ -296,12 +296,17 @@ void Lower::global(Variable &v) {
   else if (!v.finalizer.empty()) {
     int count = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.registered");
     int stack = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.destructors");
-    int used = b.emit(ir::Load, ir::I64, {count});
+    // Distinct local statics may finish concurrently on different threads.
+    int retry = b.label(), reserved = b.label();
+    b.mark(retry);
+    int used = b.emit(ir::AtomicLoad, ir::I64, {count});
+    int next = b.emit(ir::Add, ir::I64, {used, b.literal(8, ir::I64)});
+    int seen = b.emit(ir::AtomicCompare, ir::I64, {count, used, next});
+    b.branch(b.emit(ir::Eq, ir::Bool, {seen, used}), reserved, retry);
+    b.mark(reserved);
     int slot = b.emit(ir::Add, ir::Ptr, {stack, used});
     b.emit(ir::Store, ir::Void,
            {slot, b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.finalizer)});
-    int next = b.emit(ir::Add, ir::I64, {used, b.literal(8, ir::I64)});
-    b.emit(ir::Store, ir::Void, {count, next});
   }
   if (state) {
     b.emit(ir::AtomicStore, ir::Void, {state, b.literal(2, ir::U8)});

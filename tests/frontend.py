@@ -551,6 +551,16 @@ static_assert(Y<int>::a == 42);
                             with self.subTest(name=name, opt=opt, attempt=attempt):
                                 self.assertEqual(subprocess.run([exe], timeout=30).returncode, 0)
 
+        def test_thread_exceptions(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = ROOT / "tests/programs/exception_threads.cpp"
+                exe = Path(tmp) / "exceptions"
+                for opt in ("-O0", "-O2"):
+                    tool("", opt, src, "-o", exe)
+                    for attempt in range(3):
+                        with self.subTest(opt=opt, attempt=attempt):
+                            self.assertEqual(subprocess.run([exe], timeout=10).returncode, 0)
+
         def test_thread_storage_duration(self):
             with tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / "tests/programs/local_threads.cpp"
