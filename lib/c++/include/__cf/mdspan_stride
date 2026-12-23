@@ -1,0 +1,157 @@
+#pragma once
+#include <__cf/mdspan_layout>
+
+namespace std {
+struct layout_stride {
+  template <class E> class mapping {
+    static_assert(__cf::is_extents<E> && __cf::md_static_size<E>());
+    static constexpr size_t __rank = E::rank();
+
+  public:
+    __CF_MD_SLICE_FRIEND
+    using extents_type = E;
+    using index_type = typename E::index_type;
+    using size_type = typename E::size_type;
+    using rank_type = typename E::rank_type;
+    using layout_type = layout_stride;
+
+  private:
+    [[no_unique_address]] E __extents{};
+    array<index_type, __rank> __strides{};
+    template <class A> constexpr void __assign(const A &a) noexcept {
+      for (size_t r = 0; r < __rank; ++r) {
+        __strides[r] = __cf::md_index<index_type>(std::as_const(a[r]));
+        __builtin_cfcpp_precondition(__strides[r] > 0);
+      }
+      required_span_size();
+    }
+
+  public:
+    constexpr mapping() noexcept {
+      if constexpr (__rank > 0) {
+        layout_right::mapping<E> row;
+        for (size_t r = 0; r < __rank; ++r)
+          __strides[r] = row.stride(r);
+      }
+    }
+    template <class I>
+      requires __cf::MdIndex<typename E::index_type, const I &>
+    constexpr mapping(const E &e, span<I, E::rank()> s) noexcept
+        : __extents(e) {
+      __assign(s);
+    }
+    template <class I>
+      requires __cf::MdIndex<typename E::index_type, const I &>
+    constexpr mapping(const E &e, const array<I, E::rank()> &s) noexcept
+        : __extents(e) {
+      __assign(s);
+    }
+    template <class M>
+      requires(__cf::MdMapping<M> &&
+               is_constructible_v<E, typename M::extents_type> &&
+               M::is_always_unique() && M::is_always_strided())
+    constexpr explicit(!(is_convertible_v<typename M::extents_type, E> &&
+                         (__cf::MdMappingOf<M, layout_right> ||
+                          __cf::MdMappingOf<M, layout_left> ||
+                          __cf::MdPaddedMapping<M> ||
+                          __cf::MdMappingOf<M, layout_stride>)))
+        mapping(const M &m) noexcept
+        : __extents(m.extents()) {
+      __builtin_cfcpp_precondition(
+          __cf::md_origin(m, make_index_sequence<__rank>{}) == 0);
+      if constexpr (__rank > 0)
+        for (size_t r = 0; r < __rank; ++r) {
+          __strides[r] = __cf::md_index<index_type>(m.stride(r));
+          __builtin_cfcpp_precondition(__strides[r] > 0);
+        }
+      required_span_size();
+    }
+    constexpr const E &extents() const noexcept { return __extents; }
+    constexpr array<index_type, __rank> strides() const noexcept {
+      return __strides;
+    }
+    constexpr index_type stride(rank_type r) const noexcept {
+      __builtin_cfcpp_precondition(r < __rank);
+      return __strides[r];
+    }
+    constexpr index_type required_span_size() const noexcept {
+      if (__cf::md_empty(__extents))
+        return 0;
+      index_type count = 1;
+      for (size_t r = 0; r < __rank; ++r) {
+        index_type increment =
+            __cf::md_product(index_type(__extents.extent(r) - 1), stride(r));
+        __builtin_cfcpp_precondition(
+            count <= numeric_limits<index_type>::max() - increment);
+        count += increment;
+      }
+      return count;
+    }
+    template <class... I>
+      requires(sizeof...(I) == __rank && (__cf::MdIndex<index_type, I> && ...))
+    constexpr index_type operator()(I... values) const noexcept {
+      array<index_type, __rank> indices{
+          __cf::md_index<index_type>(std::move(values))...};
+      index_type result = 0;
+      for (size_t r = 0; r < __rank; ++r) {
+        __builtin_cfcpp_precondition(indices[r] < __extents.extent(r));
+        result += indices[r] * stride(r);
+      }
+      return result;
+    }
+    static constexpr bool is_always_unique() noexcept { return true; }
+    static constexpr bool is_always_strided() noexcept { return true; }
+    static constexpr bool is_always_exhaustive() noexcept {
+#if __cplusplus >= 202603L
+      if (__rank == 0)
+        return true;
+      for (size_t r = 0; r < __rank; ++r)
+        if (!E::static_extent(r))
+          return true;
+#endif
+      return false;
+    }
+    static constexpr bool is_unique() noexcept { return true; }
+    static constexpr bool is_strided() noexcept { return true; }
+    constexpr bool is_exhaustive() const noexcept {
+#if __cplusplus >= 202603L
+      if (__cf::md_empty(__extents))
+        return true;
+#endif
+      // Follow the required stride permutation. Unit dimensions must
+      // come first among equal strides because they leave it unchanged.
+      array<bool, __rank> used{};
+      index_type expected = 1;
+      for (size_t i = 0; i < __rank; ++i) {
+        size_t next = __rank;
+        for (size_t r = 0; r < __rank; ++r) {
+          if (used[r] || stride(r) != expected)
+            continue;
+          next = r;
+          if (__extents.extent(r) == 1)
+            break;
+        }
+        if (next == __rank)
+          return false;
+        used[next] = true;
+        if (i + 1 < __rank)
+          expected = __cf::md_product(expected, __extents.extent(next));
+      }
+      return true;
+    }
+    template <class M>
+      requires(__cf::MdMapping<M> && M::extents_type::rank() == __rank &&
+               M::is_always_strided())
+    friend constexpr bool operator==(const mapping &a, const M &b) noexcept {
+      if (!(a.extents() == b.extents()) ||
+          __cf::md_origin(b, make_index_sequence<__rank>{}) != 0)
+        return false;
+      if constexpr (__rank > 0)
+        for (size_t r = 0; r < __rank; ++r)
+          if (!std::cmp_equal(a.stride(r), b.stride(r)))
+            return false;
+      return true;
+    }
+  };
+};
+} // namespace std

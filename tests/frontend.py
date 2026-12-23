@@ -91,6 +91,9 @@ int main() { example::Site::record(); }
         def test_valarray_selections(self):
             self.check_native_model("valarray_selections", 20, "2048 array selections\n")
 
+        def test_mdspan_slices(self):
+            self.check_native_model("mdspan_slices", 26, "5120 multidimensional selections\n")
+
         def test_random_device(self):
             source = r"""#include <random>
 #include <stdexcept>
@@ -722,11 +725,12 @@ int main() {
                     self.assertEqual(count, data["missing"] + data["rejected"] + data["accepted"])
                     self.assertEqual([h for h in data["headers"] if h["status"] == "rejected"], [])
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
+                    accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
+                    self.assertEqual("mdspan" in accepted, year >= 23)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",
                                      "valarray", "map", "set",
-                                     "unordered_map", "unordered_set"} <=
-                                    {h["name"] for h in data["headers"] if h["status"] == "accepted"})
+                                     "unordered_map", "unordered_set"} <= accepted)
             without = json.loads(tool("check", "--headers", "-nostdinc"))
             self.assertEqual(without["total"], without["missing"])
 

@@ -1,0 +1,195 @@
+#pragma once
+#include <__cf/mdspan_extents>
+#if __cplusplus >= 202603L
+#include <__cf/mdspan_subextents>
+namespace std::__cf {
+template <class M> struct MdSubmap;
+}
+#define __CF_MD_SLICE_FRIEND                                                   \
+  template <class... S>                                                        \
+    requires(sizeof...(S) == E::rank() &&                                      \
+             (__cf::md_canonical<typename E::index_type, S>() && ...))         \
+  friend constexpr auto submdspan_mapping(const mapping &m, S... slices) {     \
+    return __cf::MdSubmap<mapping>::apply(m, slices...);                       \
+  }
+#else
+#define __CF_MD_SLICE_FRIEND
+#endif
+
+namespace std {
+struct layout_left;
+struct layout_right;
+struct layout_stride;
+
+namespace __cf {
+template <class M>
+concept MdMapping = requires {
+  requires is_extents<typename M::extents_type>;
+  { M::is_always_strided() } -> same_as<bool>;
+  { M::is_always_unique() } -> same_as<bool>;
+  { M::is_always_exhaustive() } -> same_as<bool>;
+  bool_constant<M::is_always_strided()>::value;
+  bool_constant<M::is_always_unique()>::value;
+  bool_constant<M::is_always_exhaustive()>::value;
+};
+template <class M, class L>
+concept MdMappingOf = requires {
+  typename M::extents_type;
+  requires is_same_v<M, typename L::template mapping<typename M::extents_type>>;
+};
+template <class E> constexpr bool md_empty(const E &e) noexcept {
+  for (size_t r = 0; r < E::rank(); ++r)
+    if (!e.extent(r))
+      return true;
+  return false;
+}
+template <class I> constexpr I md_product(I a, I b) noexcept {
+  __builtin_cfcpp_precondition(b == 0 || a <= numeric_limits<I>::max() / b);
+  return a * b;
+}
+template <class E> constexpr auto md_size(const E &e) noexcept {
+  using I = typename E::index_type;
+  if (md_empty(e))
+    return I(0);
+  I size = 1;
+  for (size_t r = 0; r < E::rank(); ++r)
+    size = md_product(size, e.extent(r));
+  return size;
+}
+template <class E> constexpr bool md_static_size() noexcept {
+  if constexpr (E::rank_dynamic() == 0)
+    md_size(E{});
+  return true;
+}
+template <class M, size_t... J>
+constexpr auto md_origin(const M &m, index_sequence<J...>) noexcept {
+  if (md_empty(m.extents()))
+    return typename M::index_type(0);
+  return m((0 * J)...);
+}
+template <class L> inline constexpr bool md_padded = false;
+template <class M>
+concept MdPaddedMapping = requires {
+  typename M::layout_type;
+  requires md_padded<typename M::layout_type>;
+  requires MdMappingOf<M, typename M::layout_type>;
+};
+template <class E, class M> constexpr bool md_dense_explicit() {
+#if __cplusplus < 202603L
+  if constexpr (MdMappingOf<M, layout_stride>)
+    return E::rank() > 0;
+#endif
+  return (MdMappingOf<M, layout_stride> && E::rank() > 0) ||
+         !is_convertible_v<typename M::extents_type, E>;
+}
+template <class E, class L, class M>
+concept MdDenseSource =
+    MdMapping<M> && is_constructible_v<E, typename M::extents_type> &&
+    (MdMappingOf<M, L> || MdMappingOf<M, layout_stride> ||
+     (MdPaddedMapping<M> && is_same_v<typename M::layout_type::__dense, L>) ||
+     (E::rank() <= 1 &&
+      (MdMappingOf<M, layout_left> || MdMappingOf<M, layout_right>)));
+
+template <class E, class L> class MdDense {
+  static_assert(is_extents<E> && md_static_size<E>());
+  [[no_unique_address]] E __extents{};
+  static constexpr bool __left = is_same_v<L, layout_left>;
+
+public:
+  using extents_type = E;
+  using index_type = typename E::index_type;
+  using size_type = typename E::size_type;
+  using rank_type = typename E::rank_type;
+  using layout_type = L;
+
+  constexpr MdDense() noexcept = default;
+  constexpr MdDense(const E &e) noexcept : __extents(e) { md_size(e); }
+  template <class M>
+    requires MdDenseSource<E, L, M>
+  constexpr explicit(md_dense_explicit<E, M>())
+      MdDense(const M &m) noexcept(!__left || !MdMappingOf<M, layout_stride>)
+      : __extents(m.extents()) {
+    md_size(__extents);
+    if constexpr (E::rank() > 1 && MdPaddedMapping<M>) {
+      constexpr auto width = E::static_extent(__left ? 0 : E::rank() - 1);
+      static_assert(width == dynamic_extent ||
+                    M::__static_stride == dynamic_extent ||
+                    M::__static_stride == width);
+    }
+    if constexpr (E::rank() > 0 &&
+                  (MdMappingOf<M, layout_stride> || MdPaddedMapping<M>))
+      for (size_t r = 0; r < E::rank(); ++r)
+        __builtin_cfcpp_precondition(std::cmp_equal(m.stride(r), stride(r)));
+  }
+  constexpr const E &extents() const noexcept { return __extents; }
+  constexpr index_type required_span_size() const noexcept {
+    return md_size(__extents);
+  }
+  static constexpr bool is_always_unique() noexcept { return true; }
+  static constexpr bool is_always_exhaustive() noexcept { return true; }
+  static constexpr bool is_always_strided() noexcept { return true; }
+  static constexpr bool is_unique() noexcept { return true; }
+  static constexpr bool is_exhaustive() noexcept { return true; }
+  static constexpr bool is_strided() noexcept { return true; }
+
+  constexpr index_type stride(rank_type i) const noexcept
+    requires(E::rank() > 0)
+  {
+    __builtin_cfcpp_precondition(i < E::rank());
+    index_type result = 1;
+    for (size_t r = __left ? 0 : i + 1; r < (__left ? i : E::rank()); ++r)
+      result = md_product(result, __extents.extent(r));
+    return result;
+  }
+  template <class... I>
+    requires(sizeof...(I) == E::rank() && (MdIndex<index_type, I> && ...))
+  constexpr index_type operator()(I... values) const noexcept {
+    array<index_type, E::rank()> indices{
+        md_index<index_type>(std::move(values))...};
+    index_type result = 0;
+    for (size_t i = 0; i < E::rank(); ++i) {
+      size_t r = __left ? E::rank() - 1 - i : i;
+      index_type extent = __extents.extent(r);
+      __builtin_cfcpp_precondition(indices[r] < extent);
+      result = result * extent + indices[r];
+    }
+    return result;
+  }
+};
+} // namespace __cf
+
+struct layout_left {
+  template <class E> class mapping : public __cf::MdDense<E, layout_left> {
+    using Base = __cf::MdDense<E, layout_left>;
+
+  public:
+    __CF_MD_SLICE_FRIEND
+    using Base::Base;
+    constexpr mapping() noexcept = default;
+    constexpr mapping(const E &e) noexcept : Base(e) {}
+    template <class F>
+      requires(E::rank() == F::rank())
+    friend constexpr bool operator==(const mapping &a,
+                                     const mapping<F> &b) noexcept {
+      return a.extents() == b.extents();
+    }
+  };
+};
+struct layout_right {
+  template <class E> class mapping : public __cf::MdDense<E, layout_right> {
+    using Base = __cf::MdDense<E, layout_right>;
+
+  public:
+    __CF_MD_SLICE_FRIEND
+    using Base::Base;
+    constexpr mapping() noexcept = default;
+    constexpr mapping(const E &e) noexcept : Base(e) {}
+    template <class F>
+      requires(E::rank() == F::rank())
+    friend constexpr bool operator==(const mapping &a,
+                                     const mapping<F> &b) noexcept {
+      return a.extents() == b.extents();
+    }
+  };
+};
+} // namespace std

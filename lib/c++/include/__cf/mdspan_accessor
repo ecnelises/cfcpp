@@ -1,0 +1,55 @@
+#pragma once
+#include <__cf/align>
+
+namespace std {
+template <class T> struct default_accessor {
+  static_assert(is_object_v<T> && !is_array_v<T> && !is_abstract_v<T> &&
+                sizeof(T) > 0);
+  using offset_policy = default_accessor;
+  using element_type = T;
+  using reference = T &;
+  using data_handle_type = T *;
+  constexpr default_accessor() noexcept = default;
+  template <class U>
+    requires is_convertible_v<U (*)[], T (*)[]>
+  constexpr default_accessor(default_accessor<U>) noexcept {}
+  constexpr reference access(data_handle_type p, size_t i) const noexcept {
+    return p[i];
+  }
+  constexpr data_handle_type offset(data_handle_type p,
+                                    size_t i) const noexcept {
+    return i ? p + i : p;
+  }
+};
+#if __cplusplus >= 202603L
+template <class T, size_t Alignment> struct aligned_accessor {
+  static_assert(is_object_v<T> && !is_array_v<T> && !is_abstract_v<T> &&
+                sizeof(T) > 0);
+  static_assert(__cf::valid_alignment(Alignment) && Alignment >= alignof(T));
+  using offset_policy = default_accessor<T>;
+  using element_type = T;
+  using reference = T &;
+  using data_handle_type = T *;
+  static constexpr size_t byte_alignment = Alignment;
+  constexpr aligned_accessor() noexcept = default;
+  template <class U, size_t Other>
+    requires(Other >= Alignment && is_convertible_v<U (*)[], T (*)[]>)
+  constexpr aligned_accessor(aligned_accessor<U, Other>) noexcept {}
+  template <class U>
+    requires is_convertible_v<U (*)[], T (*)[]>
+  constexpr explicit aligned_accessor(default_accessor<U>) noexcept {}
+  template <class U>
+    requires is_convertible_v<T (*)[], U (*)[]>
+  constexpr operator default_accessor<U>() const noexcept {
+    return {};
+  }
+  constexpr reference access(data_handle_type p, size_t i) const noexcept {
+    return std::assume_aligned<Alignment>(p)[i];
+  }
+  constexpr data_handle_type offset(data_handle_type p,
+                                    size_t i) const noexcept {
+    return std::assume_aligned<Alignment>(p) + i;
+  }
+};
+#endif
+} // namespace std

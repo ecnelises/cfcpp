@@ -1,0 +1,160 @@
+#pragma once
+#include <__cf/integer_arithmetic>
+#include <__cf/sequence>
+#include <span>
+
+namespace std {
+template <class Index, size_t... E> class extents;
+
+namespace __cf {
+template <class T> inline constexpr bool is_extents = false;
+template <class I, size_t... E>
+inline constexpr bool is_extents<extents<I, E...>> = true;
+
+template <class I, class T>
+concept MdIndex = is_convertible_v<T, I> && is_nothrow_constructible_v<I, T>;
+
+template <class I, class T> constexpr I md_index(T &&x) noexcept {
+  if constexpr (is_integral_v<remove_cvref_t<T>>)
+    __builtin_cfcpp_precondition(
+        x >= 0 && std::cmp_less_equal(x, numeric_limits<I>::max()));
+  I result = static_cast<I>(std::forward<T>(x));
+  __builtin_cfcpp_precondition(result >= 0);
+  return result;
+}
+
+template <class E, class F> constexpr bool md_compatible() noexcept {
+  if constexpr (E::rank() != F::rank())
+    return false;
+  for (size_t i = 0; i < E::rank(); ++i)
+    if (E::static_extent(i) != dynamic_extent &&
+        F::static_extent(i) != dynamic_extent &&
+        E::static_extent(i) != F::static_extent(i))
+      return false;
+  return true;
+}
+template <class E, class F> constexpr bool md_explicit() noexcept {
+  for (size_t i = 0; i < E::rank(); ++i)
+    if (E::static_extent(i) != dynamic_extent &&
+        F::static_extent(i) == dynamic_extent)
+      return true;
+  return std::cmp_less(numeric_limits<typename E::index_type>::max(),
+                       numeric_limits<typename F::index_type>::max());
+}
+template <size_t N>
+constexpr array<size_t, N>
+md_positions(const array<size_t, N> &values) noexcept {
+  array<size_t, N> positions{};
+  size_t next = 0;
+  for (size_t i = 0; i < N; ++i)
+    if (values[i] == dynamic_extent)
+      positions[i] = next++;
+  return positions;
+}
+template <class I, class S> struct DynamicExtents;
+template <class I, size_t... J> struct DynamicExtents<I, index_sequence<J...>> {
+  using type = extents<I, (dynamic_extent + 0 * J)...>;
+};
+template <class T> inline constexpr size_t md_dynamic = dynamic_extent;
+} // namespace __cf
+
+template <class Index, size_t... E> class extents {
+  static_assert(__cf_numeric::Integer<Index>);
+  static_assert(((E == dynamic_extent ||
+                  E <= size_t(numeric_limits<Index>::max())) &&
+                 ...));
+  static constexpr size_t __count =
+      (size_t(0) + ... + size_t(E == dynamic_extent));
+  static constexpr array<size_t, sizeof...(E)> __static{E...};
+  static constexpr auto __positions = __cf::md_positions(__static);
+
+public:
+  using index_type = Index;
+  using size_type = make_unsigned_t<index_type>;
+  using rank_type = size_t;
+
+  static constexpr rank_type rank() noexcept { return sizeof...(E); }
+  static constexpr rank_type rank_dynamic() noexcept { return __count; }
+  static constexpr size_t static_extent(rank_type r) noexcept {
+    __builtin_cfcpp_precondition(r < rank());
+    return __static[r];
+  }
+  constexpr index_type extent(rank_type r) const noexcept {
+    size_t value = static_extent(r);
+    if (value != dynamic_extent)
+      return static_cast<index_type>(value);
+    return __dynamic[__positions[r]];
+  }
+
+private:
+  [[no_unique_address]] array<index_type, __count> __dynamic{};
+  template <size_t N, class A> constexpr void __assign(const A &a) noexcept {
+    size_t pos = 0;
+    for (size_t i = 0; i < N; ++i) {
+      auto n = __cf::md_index<index_type>(a[i]);
+      if (N == rank_dynamic() || static_extent(i) == dynamic_extent)
+        __dynamic[pos++] = n;
+      else
+        __builtin_cfcpp_precondition(size_t(n) == static_extent(i));
+    }
+  }
+
+public:
+  constexpr extents() noexcept = default;
+  template <class I, size_t... F>
+    requires(__cf::md_compatible<extents, extents<I, F...>>())
+  constexpr explicit(__cf::md_explicit<extents, extents<I, F...>>())
+      extents(const extents<I, F...> &other) noexcept {
+    size_t pos = 0;
+    for (size_t i = 0; i < rank(); ++i) {
+      auto n = __cf::md_index<index_type>(other.extent(i));
+      if (static_extent(i) == dynamic_extent)
+        __dynamic[pos++] = n;
+      else
+        __builtin_cfcpp_precondition(size_t(n) == static_extent(i));
+    }
+  }
+  template <class... I>
+    requires((sizeof...(I) == rank_dynamic() || sizeof...(I) == rank()) &&
+             (__cf::MdIndex<index_type, I> && ...))
+  constexpr explicit extents(I... values) noexcept {
+    array<index_type, sizeof...(I)> a{
+        __cf::md_index<index_type>(std::move(values))...};
+    __assign<sizeof...(I)>(a);
+  }
+  template <class I, size_t N>
+    requires((N == rank_dynamic() || N == rank()) &&
+             __cf::MdIndex<index_type, const I &>)
+  constexpr explicit(N != rank_dynamic()) extents(span<I, N> a) noexcept {
+    __assign<N>(a);
+  }
+  template <class I, size_t N>
+    requires((N == rank_dynamic() || N == rank()) &&
+             __cf::MdIndex<index_type, const I &>)
+  constexpr explicit(N != rank_dynamic())
+      extents(const array<I, N> &a) noexcept {
+    __assign<N>(a);
+  }
+
+  template <class I, size_t... F>
+  friend constexpr bool operator==(const extents &a,
+                                   const extents<I, F...> &b) noexcept {
+    if (rank() != sizeof...(F))
+      return false;
+    for (size_t i = 0; i < rank(); ++i)
+      if (!std::cmp_equal(a.extent(i), b.extent(i)))
+        return false;
+    return true;
+  }
+};
+
+template <class... I>
+  requires(is_convertible_v<I, size_t> && ...)
+explicit extents(I...) -> extents<size_t, __cf::md_dynamic<I>...>;
+
+template <class I, size_t N>
+using dextents = typename __cf::DynamicExtents<I, make_index_sequence<N>>::type;
+#if __cplusplus >= 202603L
+template <size_t N, class I = size_t> using dims = dextents<I, N>;
+#endif
+} // namespace std

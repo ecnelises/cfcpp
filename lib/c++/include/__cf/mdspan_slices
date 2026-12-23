@@ -1,0 +1,181 @@
+#pragma once
+#include <__cf/constant_wrapper>
+#include <__cf/mdspan_extents>
+#include <tuple>
+
+namespace std {
+struct full_extent_t {
+  explicit full_extent_t() = default;
+};
+inline constexpr full_extent_t full_extent{};
+
+namespace __cf {
+template <class T>
+concept MdSliceIndex = __cf_numeric::Integer<T> || IntegralConstantLike<T>;
+}
+
+template <class O, class N, class S> struct extent_slice {
+  static_assert(__cf::MdSliceIndex<O> && __cf::MdSliceIndex<N> &&
+                __cf::MdSliceIndex<S>);
+  using offset_type = O;
+  using extent_type = N;
+  using stride_type = S;
+  [[no_unique_address]] O offset{};
+  [[no_unique_address]] N extent{};
+  [[no_unique_address]] S stride{};
+};
+template <class F, class L, class S = constant_wrapper<1zu>>
+struct range_slice {
+  static_assert(__cf::MdSliceIndex<F> && __cf::MdSliceIndex<L> &&
+                __cf::MdSliceIndex<S>);
+  [[no_unique_address]] F first{};
+  [[no_unique_address]] L last{};
+  [[no_unique_address]] S stride{};
+};
+
+template <class M> struct submdspan_mapping_result {
+  [[no_unique_address]] M mapping = M();
+  size_t offset{};
+};
+
+namespace __cf {
+template <class S> inline constexpr bool md_extent_slice = false;
+template <class O, class N, class S>
+inline constexpr bool md_extent_slice<extent_slice<O, N, S>> = true;
+template <class S> inline constexpr bool md_range_slice = false;
+template <class F, class L, class S>
+inline constexpr bool md_range_slice<range_slice<F, L, S>> = true;
+
+template <class I, class S> constexpr auto md_canonical_index(S s) {
+  if constexpr (IntegralConstantLike<S>) {
+    static_assert(S::value >= 0 &&
+                  size_t(S::value) <= size_t(numeric_limits<I>::max()));
+    return cw<I(S::value)>;
+  } else {
+    static_assert(is_convertible_v<S, I>);
+    if constexpr (is_integral_v<S>)
+      __builtin_cfcpp_precondition(
+          std::cmp_greater_equal(s, numeric_limits<I>::min()) &&
+          std::cmp_less_equal(s, numeric_limits<I>::max()));
+    return I(std::move(s));
+  }
+}
+
+template <class I, class O, class N, class S>
+constexpr auto md_canonical_range(O offset, N length, S step) {
+  if constexpr (is_same_v<N, constant_wrapper<I(0)>>)
+    return extent_slice{offset, length, cw<I(1)>};
+  else {
+    if constexpr (IntegralConstantLike<S>)
+      static_assert(S::value > 0);
+    else if (I(length) == 0)
+      step = I(1);
+    __builtin_cfcpp_precondition(I(step) > 0);
+    // Avoid rounding up the numerator, which may be the largest index.
+    if constexpr (IntegralConstantLike<N> && IntegralConstantLike<S>) {
+      constexpr I count = 1 + (N::value - 1) / S::value;
+      return extent_slice{offset, cw<count>, step};
+    } else {
+      I count = I(length) == 0 ? 0 : 1 + (I(length) - 1) / I(step);
+      return extent_slice{offset, count, step};
+    }
+  }
+}
+
+template <class I, class F, class L, class S>
+constexpr auto md_interval(F first, L last, S step) {
+  auto start = md_canonical_index<I>(std::move(first));
+  auto end = md_canonical_index<I>(std::move(last));
+  __builtin_cfcpp_precondition(I(start) >= 0 && I(start) <= I(end));
+  return md_canonical_range<I>(start, md_canonical_index<I>(end - start),
+                               md_canonical_index<I>(std::move(step)));
+}
+
+template <class I, class S> constexpr auto md_canonical_slice(S s) {
+  if constexpr (is_convertible_v<S, full_extent_t>)
+    return static_cast<full_extent_t>(std::move(s));
+  else if constexpr (is_convertible_v<S, I>)
+    return md_canonical_index<I>(std::move(s));
+  else if constexpr (md_extent_slice<S>)
+    return extent_slice{md_canonical_index<I>(std::move(s.offset)),
+                        md_canonical_index<I>(std::move(s.extent)),
+                        md_canonical_index<I>(std::move(s.stride))};
+  else if constexpr (md_range_slice<S>)
+    return md_interval<I>(std::move(s.first), std::move(s.last),
+                          std::move(s.stride));
+  else {
+    auto [first, last] = std::move(s);
+    return md_interval<I>(std::move(first), std::move(last), cw<I(1)>);
+  }
+}
+
+template <class T> constexpr size_t md_known(size_t fallback) {
+  if constexpr (IntegralConstantLike<T>)
+    return size_t(T::value);
+  return fallback;
+}
+template <class T> inline constexpr bool md_full = is_same_v<T, full_extent_t>;
+template <class T>
+inline constexpr bool md_retained = md_full<T> || md_extent_slice<T>;
+
+// For a partially static slice use the smallest possible offset, length
+// and spacing to reject impossible selections before computing a view.
+constexpr bool md_fits(size_t bound, size_t start, size_t n, size_t step) {
+  if (start > bound || n > bound)
+    return false;
+  if (n == 0)
+    return true;
+  if (start == bound)
+    return false;
+  return n == 1 || (step && n - 1 <= (bound - 1 - start) / step);
+}
+
+template <class I, class S>
+concept MdCanonicalIndex =
+    is_same_v<S, I> ||
+    (IntegralConstantLike<S> && is_same_v<S, constant_wrapper<I(S::value)>> &&
+     S::value >= 0);
+
+template <class I, class S> constexpr bool md_canonical() {
+  if constexpr (md_extent_slice<S>) {
+    using N = typename S::extent_type;
+    using T = typename S::stride_type;
+    return MdCanonicalIndex<I, typename S::offset_type> &&
+           MdCanonicalIndex<I, N> && MdCanonicalIndex<I, T> &&
+           (!IntegralConstantLike<N> || md_known<T>(1) != 0);
+  } else
+    return md_full<S> || MdCanonicalIndex<I, S>;
+}
+
+template <class E, size_t K, class S>
+constexpr void md_validate(const E &e, const S &s) {
+  static_assert(md_canonical<typename E::index_type, S>());
+  constexpr size_t bound = E::static_extent(K);
+  if constexpr (md_extent_slice<S>) {
+    static_assert(md_fits(bound, md_known<typename S::offset_type>(0),
+                          md_known<typename S::extent_type>(0),
+                          md_known<typename S::stride_type>(1)));
+    __builtin_cfcpp_precondition(
+        s.offset >= 0 && s.extent >= 0 && (s.extent < 2 || s.stride > 0) &&
+        md_fits(e.extent(K), s.offset, s.extent, s.stride));
+  } else if constexpr (!md_full<S>) {
+    if constexpr (IntegralConstantLike<S>)
+      static_assert(bound == dynamic_extent || size_t(S::value) < bound);
+    __builtin_cfcpp_precondition(s >= 0 && s < e.extent(K));
+  }
+}
+
+template <class E, size_t... K, class... S>
+constexpr auto md_slices(const E &e, index_sequence<K...>, S... slices) {
+  (md_validate<E, K>(e, slices), ...);
+  return std::make_tuple(slices...);
+}
+} // namespace __cf
+
+template <class I, size_t... V, class... S>
+  requires(sizeof...(S) == sizeof...(V))
+constexpr auto canonical_slices(const extents<I, V...> &src, S... slices) {
+  return __cf::md_slices(src, index_sequence_for<S...>{},
+                         __cf::md_canonical_slice<I>(std::move(slices))...);
+}
+} // namespace std

@@ -1,0 +1,166 @@
+#pragma once
+#include <__cf/mdspan_padded>
+#include <__cf/mdspan_view>
+
+namespace std::__cf {
+template <class S> constexpr bool md_unit_slice() {
+  if constexpr (md_extent_slice<S>)
+    return md_known<typename S::stride_type>(0) == 1;
+  return md_full<S>;
+}
+
+template <class I, class S> constexpr I md_lower(const S &s) {
+  if constexpr (md_full<S>)
+    return 0;
+  else if constexpr (md_extent_slice<S>)
+    return s.offset;
+  else
+    return s;
+}
+
+template <class I, size_t R, class S>
+constexpr void md_stride(array<I, R> &strides, size_t &pos, I source,
+                         const S &s) {
+  if constexpr (md_retained<S>) {
+    if constexpr (md_extent_slice<S>)
+      if (s.extent > 1)
+        source = md_product(source, I(s.stride));
+    // Empty dense mappings may have zero strides. A stride mapping
+    // requires positive values even when no index can observe them.
+    strides[pos++] = source ? source : 1;
+  }
+}
+
+template <class M> constexpr bool md_left() {
+  if constexpr (MdPaddedMapping<M>)
+    return is_same_v<typename M::layout_type::__dense, layout_left>;
+  else
+    return MdMappingOf<M, layout_left>;
+}
+
+template <class M> struct MdSubmap {
+  using E = typename M::extents_type;
+  using I = typename E::index_type;
+  static constexpr size_t rank = E::rank();
+  static constexpr bool left = md_left<M>();
+  static constexpr size_t axis(size_t k) { return left ? k : rank - 1 - k; }
+
+  // Walk from the fastest varying dimension outwards. Return zero
+  // for a dense result, the position of the second retained axis for
+  // a padded result, or dynamic_extent for arbitrary strides.
+  template <class... S> static constexpr size_t pitch_axis() {
+    if constexpr (MdMappingOf<M, layout_stride>)
+      return dynamic_extent;
+    constexpr size_t count = md_subrank<S...>;
+    if (count == 0)
+      return 0;
+    array<bool, rank> unit{md_unit_slice<S>()...};
+    array<bool, rank> full{md_full<S>...};
+    array<bool, rank> keep{md_retained<S>...};
+    if (!unit[axis(0)])
+      return dynamic_extent;
+    if (count == 1)
+      return 0;
+    size_t next = 1;
+    while (!keep[axis(next)])
+      ++next;
+    for (size_t k = next; k < next + count - 2; ++k)
+      if (!full[axis(k)])
+        return dynamic_extent;
+    if (!unit[axis(next + count - 2)])
+      return dynamic_extent;
+    if (!MdPaddedMapping<M> && next == 1 && full[axis(0)])
+      return 0;
+    return next;
+  }
+
+  static constexpr size_t static_pitch(size_t pos) {
+    size_t pitch = 1;
+    size_t k = 0;
+    if constexpr (MdPaddedMapping<M>) {
+      pitch = M::__static_stride;
+      ++k;
+    }
+    for (; k < pos; ++k) {
+      size_t factor = E::static_extent(axis(k));
+      if (pitch == dynamic_extent || factor == dynamic_extent)
+        return dynamic_extent;
+      pitch *= factor;
+    }
+    return pitch;
+  }
+
+  template <class... S>
+  static constexpr auto select(const M &m, const S &...slices) {
+    auto e = md_subextents(m.extents(), slices...);
+    using Sub = decltype(e);
+    constexpr size_t pitch = pitch_axis<S...>();
+    if constexpr (pitch == dynamic_extent) {
+      array<I, Sub::rank()> strides{};
+      size_t i = 0, k = 0;
+      (md_stride(strides, i, m.stride(k++), slices), ...);
+      return layout_stride::mapping<Sub>(e, strides);
+    } else if constexpr (pitch == 0) {
+      if constexpr (left)
+        return layout_left::mapping<Sub>(e);
+      else
+        return layout_right::mapping<Sub>(e);
+    } else {
+      constexpr size_t padding = static_pitch(pitch);
+      I stride = m.stride(axis(pitch));
+      using Layout = conditional_t<left, layout_left_padded<padding>,
+                                   layout_right_padded<padding>>;
+      // A zero-width source has zero pitch. The one-argument constructor
+      // represents this empty shape without requesting a zero multiple.
+      if (!stride)
+        return typename Layout::template mapping<Sub>(e);
+      return typename Layout::template mapping<Sub>(e, stride);
+    }
+  }
+
+  template <size_t... K, class... S>
+  static constexpr auto compute(const M &m, index_sequence<K...>,
+                                const S &...slices) {
+    (md_validate<E, K>(m.extents(), slices), ...);
+    if constexpr (rank == 0)
+      return submdspan_mapping_result<M>{m, 0};
+    else {
+      bool end = ((md_lower<I>(slices) == m.extents().extent(K)) || ...);
+      size_t offset = end ? m.required_span_size() : m(md_lower<I>(slices)...);
+      auto mapping = select(m, slices...);
+      return submdspan_mapping_result<decltype(mapping)>{mapping, offset};
+    }
+  }
+
+  template <class... S>
+  static constexpr auto apply(const M &m, const S &...slices) {
+    return compute(m, index_sequence_for<S...>{}, slices...);
+  }
+};
+
+template <class T> inline constexpr bool md_result = false;
+template <class M>
+inline constexpr bool md_result<submdspan_mapping_result<M>> = true;
+
+template <class M, size_t... K>
+constexpr bool md_sliceable(index_sequence<K...>) {
+  return requires(const M &m) {
+    requires md_result<decltype(submdspan_mapping(m,
+                                                  (void(K), full_extent)...))>;
+  };
+}
+} // namespace std::__cf
+
+namespace std {
+template <class T, class E, class L, class A, class... S>
+  requires(sizeof...(S) == E::rank() &&
+           __cf::md_sliceable<typename mdspan<T, E, L, A>::mapping_type>(
+               index_sequence_for<S...>{}))
+constexpr auto submdspan(const mdspan<T, E, L, A> &src, S... raw_slices) {
+  auto [... slices] =
+      std::canonical_slices(src.extents(), std::move(raw_slices)...);
+  auto result = submdspan_mapping(src.mapping(), slices...);
+  return mdspan(src.accessor().offset(src.data_handle(), result.offset),
+                result.mapping, typename A::offset_policy(src.accessor()));
+}
+} // namespace std

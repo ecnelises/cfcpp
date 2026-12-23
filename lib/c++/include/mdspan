@@ -1,0 +1,9 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/mdspan_view>
+#include <__cf/version_mdspan>
+#if __cplusplus >= 202603L
+#include <__cf/mdspan_submap>
+#endif
+#undef __CF_MD_SLICE_FRIEND
+#endif

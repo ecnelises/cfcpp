@@ -1,0 +1,246 @@
+#pragma once
+#include <__cf/mdspan_stride>
+
+namespace std::__cf {
+template <class I> constexpr I md_round_up(I n, I multiple) noexcept {
+  if (!n)
+    return 0;
+  __builtin_cfcpp_precondition(multiple > 0);
+  I units = 1 + (n - 1) / multiple;
+  return md_product(units, multiple);
+}
+
+template <class E, size_t P, bool Left>
+constexpr size_t md_padding_stride() noexcept {
+  if constexpr (E::rank() < 2)
+    return 0;
+  else {
+    constexpr size_t width = E::static_extent(Left ? 0 : E::rank() - 1);
+    if constexpr (P == dynamic_extent || width == dynamic_extent)
+      return dynamic_extent;
+    else {
+      using I = typename E::index_type;
+      I pitch = md_round_up(I(width), I(P));
+      if constexpr (E::rank_dynamic() == 0) {
+        E shape;
+        if (!md_empty(shape)) {
+          I count = pitch;
+          for (size_t i = 1; i < E::rank(); ++i)
+            count =
+                md_product(count, shape.extent(Left ? i : E::rank() - 1 - i));
+        }
+      }
+      return pitch;
+    }
+  }
+}
+template <class L, class M>
+concept MdSameOrientation =
+    MdMappingOf<M, typename L::__dense> ||
+    (MdPaddedMapping<M> &&
+     is_same_v<typename M::layout_type::__dense, typename L::__dense>);
+
+template <class E, class L, class M>
+concept MdPadSource =
+    MdMapping<M> && is_constructible_v<E, typename M::extents_type> &&
+    (MdSameOrientation<L, M> || MdMappingOf<M, layout_stride> ||
+     (E::rank() <= 1 && (MdPaddedMapping<M> || MdMappingOf<M, layout_left> ||
+                         MdMappingOf<M, layout_right>)));
+
+template <class E, class M, size_t P> constexpr bool md_padding_explicit() {
+  if constexpr (!is_convertible_v<typename M::extents_type, E>)
+    return true;
+  if constexpr (MdMappingOf<M, layout_stride>)
+    return E::rank() > 0;
+  if constexpr (E::rank() > 1 && MdPaddedMapping<M>)
+    return P != dynamic_extent || M::padding_value == dynamic_extent;
+  return false;
+}
+
+template <class E, class L, size_t P> class MdPadded {
+  static_assert(is_extents<E> && md_static_size<E>());
+  static constexpr size_t __rank = E::rank();
+  static constexpr bool __left = is_same_v<typename L::__dense, layout_left>;
+  static constexpr size_t __fast = __left ? 0 : __rank - 1;
+  static constexpr size_t __adjacent = __left ? 1 : __rank - 2;
+
+public:
+  using extents_type = E;
+  using index_type = typename E::index_type;
+  using size_type = typename E::size_type;
+  using rank_type = typename E::rank_type;
+  using layout_type = L;
+  static constexpr size_t padding_value = P;
+  static_assert(P == dynamic_extent ||
+                P <= size_t(numeric_limits<index_type>::max()));
+  static constexpr size_t __static_stride = md_padding_stride<E, P, __left>();
+
+private:
+  [[no_unique_address]] E __extents;
+  [[no_unique_address]] std::extents<index_type, __static_stride> __pitch;
+  static constexpr index_type __checked_padding(index_type p) noexcept {
+    __builtin_cfcpp_precondition(p > 0 &&
+                                 (P == dynamic_extent || size_t(p) == P));
+    return p;
+  }
+  static constexpr index_type __padded(const E &e, index_type p) noexcept {
+    if constexpr (__rank < 2)
+      return 0;
+    else
+      return md_round_up(e.extent(__fast), p);
+  }
+  template <class M>
+  static constexpr index_type __copy_pitch(const M &m) noexcept {
+    if constexpr (__rank < 2)
+      return 0;
+    else
+      return md_index<index_type>(m.stride(__adjacent));
+  }
+  constexpr index_type __blocks() const noexcept {
+    index_type blocks = 1;
+    for (size_t i = 1; i < __rank; ++i)
+      blocks =
+          md_product(blocks, __extents.extent(__left ? i : __rank - i - 1));
+    return blocks;
+  }
+  constexpr void __validate() const {
+    if constexpr (__rank > 1) {
+      __builtin_cfcpp_precondition(__pitch.extent(0) >=
+                                   __extents.extent(__fast));
+      if (!md_empty(__extents))
+        md_product(__blocks(), __pitch.extent(0));
+    }
+  }
+
+public:
+  constexpr MdPadded() noexcept : MdPadded(E{}) {}
+  constexpr MdPadded(const E &e)
+      : __extents(e),
+        __pitch(
+            __padded(e, P == dynamic_extent ? index_type(1) : index_type(P))) {
+    __validate();
+  }
+  template <class I>
+    requires MdIndex<index_type, I>
+  constexpr MdPadded(const E &e, I padding)
+      : __extents(e),
+        __pitch(__padded(
+            e, __checked_padding(md_index<index_type>(std::move(padding))))) {
+    __validate();
+  }
+  template <class M>
+    requires MdPadSource<E, L, M>
+  constexpr explicit(md_padding_explicit<E, M, P>())
+      MdPadded(const M &m) noexcept(!MdSameOrientation<L, M> &&
+                                    !MdMappingOf<M, layout_stride>)
+      : __extents(m.extents()), __pitch(__copy_pitch(m)) {
+    if constexpr (__rank > 1 && MdPaddedMapping<M>)
+      static_assert(P == dynamic_extent || M::padding_value == dynamic_extent ||
+                    P == M::padding_value);
+    if constexpr (__rank > 1 && MdMappingOf<M, typename L::__dense>)
+      static_assert(__static_stride == dynamic_extent ||
+                    M::extents_type::static_extent(__fast) == dynamic_extent ||
+                    __static_stride == M::extents_type::static_extent(__fast));
+    if constexpr (__rank > 1 && P != dynamic_extent)
+      __builtin_cfcpp_precondition(__padded(__extents, index_type(P)) ==
+                                   __pitch.extent(0));
+    __validate();
+    if constexpr (__rank > 0 && MdMappingOf<M, layout_stride>)
+      for (size_t r = 0; r < __rank; ++r)
+        __builtin_cfcpp_precondition(std::cmp_equal(stride(r), m.stride(r)));
+  }
+  constexpr const E &extents() const noexcept { return __extents; }
+  constexpr index_type required_span_size() const noexcept {
+    if constexpr (__rank < 2)
+      return md_size(__extents);
+    if (md_empty(__extents))
+      return 0;
+    // The final block ends at its last actual element.
+    return (__blocks() - 1) * __pitch.extent(0) + __extents.extent(__fast);
+  }
+  constexpr index_type stride(rank_type r) const noexcept {
+    __builtin_cfcpp_precondition(r < __rank);
+    if (r == __fast)
+      return 1;
+    index_type result = __pitch.extent(0);
+    for (size_t i = 1; i < (__left ? r : __rank - r - 1); ++i)
+      result =
+          md_product(result, __extents.extent(__left ? i : __rank - i - 1));
+    return result;
+  }
+  constexpr array<index_type, __rank> strides() const noexcept {
+    array<index_type, __rank> result{};
+    for (size_t r = 0; r < __rank; ++r)
+      result[r] = stride(r);
+    return result;
+  }
+  template <class... I>
+    requires(sizeof...(I) == __rank && (MdIndex<index_type, I> && ...))
+  constexpr index_type operator()(I... values) const noexcept {
+    array<index_type, __rank> indices{
+        md_index<index_type>(std::move(values))...};
+    index_type result = 0;
+    for (size_t i = 0; i < __rank; ++i) {
+      auto r = __left ? __rank - 1 - i : i;
+      auto n = __extents.extent(r);
+      __builtin_cfcpp_precondition(indices[r] < n);
+      result = result * (r == __fast && __rank > 1 ? __pitch.extent(0) : n) +
+               indices[r];
+    }
+    return result;
+  }
+  static constexpr bool is_always_unique() noexcept { return true; }
+  static constexpr bool is_always_strided() noexcept { return true; }
+  static constexpr bool is_always_exhaustive() noexcept {
+    if constexpr (__rank < 2)
+      return true;
+    return __static_stride != dynamic_extent &&
+           __static_stride == E::static_extent(__fast);
+  }
+  static constexpr bool is_unique() noexcept { return true; }
+  static constexpr bool is_strided() noexcept { return true; }
+  constexpr bool is_exhaustive() const noexcept {
+    if constexpr (__rank < 2)
+      return true;
+    return __pitch.extent(0) == __extents.extent(__fast);
+  }
+};
+} // namespace std::__cf
+
+namespace std {
+#define __CF_MD_PADDED(name, dense, left)                                      \
+  template <size_t P = dynamic_extent> struct name {                           \
+    using __dense = dense;                                                     \
+    template <class E> class mapping : public __cf::MdPadded<E, name<P>, P> {  \
+      using Base = __cf::MdPadded<E, name<P>, P>;                              \
+                                                                               \
+    public:                                                                    \
+      __CF_MD_SLICE_FRIEND                                                     \
+      using Base::Base;                                                        \
+      constexpr mapping() noexcept = default;                                  \
+      constexpr mapping(const E &e) : Base(e) {}                               \
+      template <class I>                                                       \
+        requires __cf::MdIndex<typename E::index_type, I>                      \
+      constexpr mapping(const E &e, I p) : Base(e, std::move(p)) {}            \
+      template <class M>                                                       \
+        requires(__cf::MdPaddedMapping<M> &&                                   \
+                 M::extents_type::rank() == E::rank() &&                       \
+                 is_same_v<typename M::layout_type::__dense, dense>)           \
+      friend constexpr bool operator==(const mapping &a,                       \
+                                       const M &b) noexcept {                  \
+        if (!(a.extents() == b.extents()))                                     \
+          return false;                                                        \
+        if constexpr (E::rank() < 2)                                           \
+          return true;                                                         \
+        constexpr size_t r = left ? 1 : E::rank() - 2;                         \
+        return std::cmp_equal(a.stride(r), b.stride(r));                       \
+      }                                                                        \
+    };                                                                         \
+  };                                                                           \
+  namespace __cf {                                                             \
+  template <size_t N> inline constexpr bool md_padded<name<N>> = true;         \
+  }
+__CF_MD_PADDED(layout_left_padded, layout_left, true)
+__CF_MD_PADDED(layout_right_padded, layout_right, false)
+#undef __CF_MD_PADDED
+} // namespace std

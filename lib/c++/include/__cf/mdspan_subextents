@@ -1,0 +1,68 @@
+#pragma once
+#include <__cf/mdspan_slices>
+
+namespace std::__cf {
+template <class... S>
+inline constexpr size_t md_subrank = (size_t(0) + ... + size_t(md_retained<S>));
+
+template <class S> constexpr size_t md_static_slice(size_t extent) {
+  if constexpr (md_full<S>)
+    return extent;
+  else if constexpr (md_extent_slice<S>)
+    return md_known<typename S::extent_type>(dynamic_extent);
+  else
+    return 0;
+}
+
+// Preserve static bounds in order, including bounds deduced from two
+// constant endpoints. Collapsing indices contribute no extent.
+template <class E, class... S> constexpr auto md_bounds() {
+  array<size_t, md_subrank<S...>> result{};
+  size_t i = 0, k = 0;
+  auto append = [&]<class T>() {
+    if constexpr (md_retained<T>)
+      result[i++] = md_static_slice<T>(E::static_extent(k));
+    ++k;
+  };
+  (append.template operator()<S>(), ...);
+  return result;
+}
+
+template <class E, class... S> struct MdSubshape {
+  using I = typename E::index_type;
+  static constexpr size_t rank = md_subrank<S...>;
+  static constexpr auto values = md_bounds<E, S...>();
+  template <size_t... R>
+  static constexpr auto shape(const array<I, rank> &sizes,
+                              index_sequence<R...>) {
+    return extents<I, values[R]...>(sizes);
+  }
+};
+
+template <class I, size_t R, class S>
+constexpr void md_append(array<I, R> &sizes, size_t &i, I bound,
+                         const S &slice) {
+  if constexpr (md_full<S>)
+    sizes[i++] = bound;
+  else if constexpr (md_extent_slice<S>)
+    sizes[i++] = slice.extent;
+}
+
+template <class E, class... S>
+constexpr auto md_subextents(const E &e, const S &...slices) {
+  using Shape = MdSubshape<E, S...>;
+  array<typename E::index_type, Shape::rank> sizes{};
+  size_t i = 0, k = 0;
+  (md_append(sizes, i, e.extent(k++), slices), ...);
+  return Shape::shape(sizes, make_index_sequence<Shape::rank>{});
+}
+} // namespace std::__cf
+
+namespace std {
+template <class I, size_t... V, class... S>
+  requires(sizeof...(V) == sizeof...(S))
+constexpr auto subextents(const extents<I, V...> &src, S... raw_slices) {
+  auto [... slices] = std::canonical_slices(src, std::move(raw_slices)...);
+  return __cf::md_subextents(src, slices...);
+}
+} // namespace std

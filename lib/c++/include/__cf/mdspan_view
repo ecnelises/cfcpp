@@ -1,0 +1,212 @@
+#pragma once
+#include <__cf/mdspan_accessor>
+#include <__cf/mdspan_stride>
+#include <__cf/swap>
+
+namespace std {
+template <class T, class E, class Layout = layout_right,
+          class Accessor = default_accessor<T>>
+class mdspan {
+  static_assert(is_object_v<T> && !is_array_v<T> && !is_abstract_v<T> &&
+                sizeof(T) > 0);
+  static_assert(__cf::is_extents<E> &&
+                is_same_v<T, typename Accessor::element_type>);
+
+public:
+  using extents_type = E;
+  using layout_type = Layout;
+  using accessor_type = Accessor;
+  using mapping_type = typename Layout::template mapping<E>;
+  using element_type = T;
+  using value_type = remove_cv_t<T>;
+  using index_type = typename E::index_type;
+  using size_type = typename E::size_type;
+  using rank_type = typename E::rank_type;
+  using data_handle_type = typename Accessor::data_handle_type;
+  using reference = typename Accessor::reference;
+  static constexpr rank_type rank() noexcept { return E::rank(); }
+  static constexpr rank_type rank_dynamic() noexcept {
+    return E::rank_dynamic();
+  }
+  static constexpr size_t static_extent(rank_type r) noexcept {
+    return E::static_extent(r);
+  }
+  constexpr index_type extent(rank_type r) const noexcept {
+    return extents().extent(r);
+  }
+
+private:
+  [[no_unique_address]] Accessor __accessor;
+  [[no_unique_address]] mapping_type __mapping;
+  data_handle_type __handle;
+  template <bool Checked, class I>
+  constexpr index_type __index(I &&value, size_t r) const {
+    if constexpr (is_integral_v<remove_cvref_t<I>>) {
+      if (value < 0 || !std::cmp_less(value, extent(r))) {
+        if constexpr (Checked)
+          __cf::throw_range("mdspan::at");
+        else
+          __builtin_cfcpp_precondition(false);
+      }
+      return static_cast<index_type>(value);
+    } else {
+      return __index<Checked>(static_cast<index_type>(std::forward<I>(value)),
+                              r);
+    }
+  }
+  template <bool Checked, class A, size_t... R>
+  constexpr reference __access(const A &a, index_sequence<R...>) const {
+    return __accessor.access(
+        __handle, __mapping(__index<Checked>(std::as_const(a[R]), R)...));
+  }
+  template <bool Checked, size_t... R, class... I>
+  constexpr reference __access_pack(index_sequence<R...>, I &&...values) const {
+    return __accessor.access(
+        __handle, __mapping(__index<Checked>(std::forward<I>(values), R)...));
+  }
+
+public:
+  constexpr mdspan()
+    requires(rank_dynamic() > 0 &&
+             is_default_constructible_v<data_handle_type> &&
+             is_default_constructible_v<mapping_type> &&
+             is_default_constructible_v<Accessor>)
+      : __accessor(), __mapping(), __handle() {}
+  constexpr mdspan(const mdspan &) = default;
+  constexpr mdspan(mdspan &&) = default;
+  constexpr mdspan &operator=(const mdspan &) = default;
+  constexpr mdspan &operator=(mdspan &&) = default;
+
+  template <class... I>
+    requires((sizeof...(I) == rank_dynamic() || sizeof...(I) == rank()) &&
+             (__cf::MdIndex<index_type, I> && ...) &&
+             is_constructible_v<mapping_type, E> &&
+             is_default_constructible_v<Accessor>)
+  constexpr explicit mdspan(data_handle_type p, I... sizes)
+      : __accessor(), __mapping(E(std::move(sizes)...)),
+        __handle(std::move(p)) {}
+  template <class I, size_t N>
+    requires((N == rank_dynamic() || N == rank()) &&
+             __cf::MdIndex<index_type, const I &> &&
+             is_constructible_v<mapping_type, E> &&
+             is_default_constructible_v<Accessor>)
+  constexpr explicit(N != rank_dynamic())
+      mdspan(data_handle_type p, span<I, N> sizes)
+      : __accessor(), __mapping(E(sizes)), __handle(std::move(p)) {}
+  template <class I, size_t N>
+    requires((N == rank_dynamic() || N == rank()) &&
+             __cf::MdIndex<index_type, const I &> &&
+             is_constructible_v<mapping_type, E> &&
+             is_default_constructible_v<Accessor>)
+  constexpr explicit(N != rank_dynamic())
+      mdspan(data_handle_type p, const array<I, N> &sizes)
+      : __accessor(), __mapping(E(sizes)), __handle(std::move(p)) {}
+  constexpr mdspan(data_handle_type p, const E &e)
+    requires(is_constructible_v<mapping_type, const E &> &&
+             is_default_constructible_v<Accessor>)
+      : __accessor(), __mapping(e), __handle(std::move(p)) {}
+  constexpr mdspan(data_handle_type p, const mapping_type &m)
+    requires is_default_constructible_v<Accessor>
+      : __accessor(), __mapping(m), __handle(std::move(p)) {}
+  constexpr mdspan(data_handle_type p, const mapping_type &m, const Accessor &a)
+      : __accessor(a), __mapping(m), __handle(std::move(p)) {}
+  template <class U, class F, class L, class A>
+    requires(is_constructible_v<mapping_type,
+                                const typename L::template mapping<F> &> &&
+             is_constructible_v<Accessor, const A &>)
+  constexpr explicit(!is_convertible_v<const typename L::template mapping<F> &,
+                                       mapping_type> ||
+                     !is_convertible_v<const A &, Accessor>)
+      mdspan(const mdspan<U, F, L, A> &other)
+      : __accessor(other.accessor()), __mapping(other.mapping()),
+        __handle(other.data_handle()) {
+    static_assert(is_constructible_v<data_handle_type,
+                                     const typename A::data_handle_type &> &&
+                  is_constructible_v<E, F>);
+  }
+
+#define __CF_MD_ACCESS(name, checked)                                          \
+  template <class... I>                                                        \
+    requires(sizeof...(I) == rank() && (__cf::MdIndex<index_type, I> && ...))  \
+  constexpr reference name(I... indices) const {                               \
+    return __access_pack<checked>(make_index_sequence<E::rank()>{},            \
+                                  std::move(indices)...);                      \
+  }                                                                            \
+  template <class I>                                                           \
+    requires __cf::MdIndex<index_type, const I &>                              \
+  constexpr reference name(span<I, E::rank()> a) const {                       \
+    return __access<checked>(a, make_index_sequence<E::rank()>{});             \
+  }                                                                            \
+  template <class I>                                                           \
+    requires __cf::MdIndex<index_type, const I &>                              \
+  constexpr reference name(const array<I, E::rank()> &a) const {               \
+    return __access<checked>(a, make_index_sequence<E::rank()>{});             \
+  }
+  __CF_MD_ACCESS(operator[], false)
+#if __cplusplus >= 202603L
+  __CF_MD_ACCESS(at, true)
+#endif
+#undef __CF_MD_ACCESS
+
+  constexpr size_type size() const noexcept {
+    if (empty())
+      return 0;
+    size_type count = 1;
+    for (size_t r = 0; r < rank(); ++r)
+      count = __cf::md_product(count, size_type(extent(r)));
+    return count;
+  }
+  [[nodiscard]] constexpr bool empty() const noexcept {
+    return __cf::md_empty(extents());
+  }
+  friend constexpr void swap(mdspan &a, mdspan &b) noexcept {
+    __cf::swap_values(a.__accessor, b.__accessor);
+    __cf::swap_values(a.__mapping, b.__mapping);
+    __cf::swap_values(a.__handle, b.__handle);
+  }
+  constexpr const E &extents() const noexcept { return __mapping.extents(); }
+  constexpr const data_handle_type &data_handle() const noexcept {
+    return __handle;
+  }
+  constexpr const mapping_type &mapping() const noexcept { return __mapping; }
+  constexpr const Accessor &accessor() const noexcept { return __accessor; }
+  static constexpr bool is_always_unique() {
+    return mapping_type::is_always_unique();
+  }
+  static constexpr bool is_always_exhaustive() {
+    return mapping_type::is_always_exhaustive();
+  }
+  static constexpr bool is_always_strided() {
+    return mapping_type::is_always_strided();
+  }
+  constexpr bool is_unique() const { return __mapping.is_unique(); }
+  constexpr bool is_exhaustive() const { return __mapping.is_exhaustive(); }
+  constexpr bool is_strided() const { return __mapping.is_strided(); }
+  constexpr index_type stride(rank_type r) const { return __mapping.stride(r); }
+};
+
+template <class Array>
+  requires(is_array_v<Array> && rank_v<Array> == 1)
+mdspan(Array &)
+    -> mdspan<remove_all_extents_t<Array>, extents<size_t, extent_v<Array, 0>>>;
+template <class P>
+  requires is_pointer_v<remove_reference_t<P>>
+mdspan(P &&)
+    -> mdspan<remove_pointer_t<remove_reference_t<P>>, extents<size_t>>;
+template <class T, class... I>
+  requires(sizeof...(I) > 0 && (is_convertible_v<I, size_t> && ...))
+explicit mdspan(T *, I...) -> mdspan<T, dextents<size_t, sizeof...(I)>>;
+template <class T, class I, size_t N>
+mdspan(T *, span<I, N>) -> mdspan<T, dextents<size_t, N>>;
+template <class T, class I, size_t N>
+mdspan(T *, const array<I, N> &) -> mdspan<T, dextents<size_t, N>>;
+template <class T, class I, size_t... E>
+mdspan(T *, const extents<I, E...> &) -> mdspan<T, extents<I, E...>>;
+template <class T, class M>
+mdspan(T *, const M &)
+    -> mdspan<T, typename M::extents_type, typename M::layout_type>;
+template <class M, class A>
+mdspan(const typename A::data_handle_type &, const M &, const A &)
+    -> mdspan<typename A::element_type, typename M::extents_type,
+              typename M::layout_type, A>;
+} // namespace std
