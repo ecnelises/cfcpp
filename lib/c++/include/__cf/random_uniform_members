@@ -1,0 +1,63 @@
+template <class T = __CF_DEFAULT_TYPE> class __CF_UNIFORM {
+#ifdef __CF_REAL
+  static_assert(is_floating_point_v<T>);
+#else
+  static_assert(is_integral_v<T> && !is_same_v<T, bool>);
+#endif
+public:
+  using result_type = T;
+  struct param_type {
+    using distribution_type = __CF_UNIFORM;
+
+  private:
+    T __a;
+    T __b;
+
+  public:
+    param_type() : __a(0), __b(__CF_UPPER) {}
+    explicit param_type(T a, T b = __CF_UPPER) : __a(a), __b(b) {}
+    T a() const { return __a; }
+    T b() const { return __b; }
+    bool operator==(const param_type &other) const {
+      return __a == other.__a && __b == other.__b;
+    }
+  };
+
+private:
+  param_type __param;
+
+public:
+  __CF_UNIFORM() = default;
+  explicit __CF_UNIFORM(T a, T b = __CF_UPPER) : __param(a, b) {}
+  explicit __CF_UNIFORM(const param_type &param) : __param(param) {}
+  void reset() {}
+  T a() const { return __param.a(); }
+  T b() const { return __param.b(); }
+  param_type param() const { return __param; }
+  void param(const param_type &value) { __param = value; }
+  result_type min() const { return a(); }
+  result_type max() const { return b(); }
+  template <class G> result_type operator()(G &gen) {
+    return (*this)(gen, __param);
+  }
+  template <class G> result_type operator()(G &gen, const param_type &param) {
+    return __cf::uniform_value(gen, param.a(), param.b());
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const {
+#ifdef __CF_REAL
+    out.precision(numeric_limits<T>::max_digits10);
+#endif
+    out << a() << out.widen(' ') << b();
+  }
+  template <class I> bool __read(I &in) {
+    T lower, upper;
+    if (!(in >> lower >> upper) || !(lower <= upper))
+      return false;
+    __param = param_type(lower, upper);
+    return true;
+  }
+};
+#undef __CF_UNIFORM
+#undef __CF_DEFAULT_TYPE
+#undef __CF_UPPER

@@ -51,5 +51,28 @@ Short seeded sequences and seed mixing digests were independently generated
 with GCC 14 and libstdc++. These tests check deterministic results and
 state transitions, without making claims about statistical quality.
 
-Distributions, `generate_canonical`, `random_device`, and complete
-constraint and stream coverage remain open.
+## Uniform distributions
+
+The integer distribution draws the minimum number of independent bits
+needed to represent the inclusive interval, rejecting offsets above the
+upper bound. Unsigned subtraction represents the distance even for an
+interval spanning both extrema of a signed type. Real distributions
+exclude the upper endpoint even when rounding would otherwise produce it.
+Bernoulli trials use a canonical double. Parameter overrides affect one
+call, and extraction preserves the previous parameters on failure.
+
+For C++20 and C++23, [generate_canonical](https://timsong-cpp.github.io/cppwp/n4950/rand.util.canonical)
+accumulates the digits in the requested floating type. C++26 uses
+[equal-sized integer groups](https://timsong-cpp.github.io/cppwp/n5050/rand.util.canonical)
+and rejects the excess. Only the final radix multiplication can exceed
+64 bits. The product is split into two words, with division performed
+before conversion to floating point.
+
+Run `make random-exact RANDOM_FLAGS='--count 128'` to compare the native
+results at both optimization levels against the [Python integer model](../tests/random_exact.py).
+It checks the binary64 representation and generator call count for 15
+radices and five precision requests. It also checks large Philox skips
+with nine word widths, including widths on both sides of 32 bits.
+
+Other distributions, `random_device`, and complete constraint and stream
+coverage remain open.

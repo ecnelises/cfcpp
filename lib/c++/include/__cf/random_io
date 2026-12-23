@@ -8,8 +8,9 @@ template <class Stream> struct RandomFormat {
   Stream &stream;
   typename Stream::fmtflags flags;
   typename Stream::char_type fill;
+  streamsize precision;
   RandomFormat(Stream &s, bool output)
-      : stream(s), flags(s.flags()), fill(s.fill()) {
+      : stream(s), flags(s.flags()), fill(s.fill()), precision(s.precision()) {
     s.flags(s.dec | (output ? s.left : s.skipws));
     if (output)
       s.fill(s.widen(' '));
@@ -17,6 +18,7 @@ template <class Stream> struct RandomFormat {
   ~RandomFormat() {
     stream.flags(flags);
     stream.fill(fill);
+    stream.precision(precision);
   }
 };
 template <class I, class T>

@@ -1,0 +1,84 @@
+#pragma once
+#include <__cf/high_product>
+#include <__cf/random_adaptor>
+#include <limits>
+
+namespace std {
+namespace __cf {
+#if __cplusplus >= 202603L
+// Only the final radix multiplication can exceed 64 bits. Before it,
+// both the accumulated digits and their place value are below 2^digits.
+struct CanonicalProduct {
+  uint64_t hi;
+  uint64_t lo;
+  CanonicalProduct(uint64_t x, uint64_t y, uint64_t add)
+      : hi(high_product(x, y)), lo(x * y + add) {
+    if (lo < add)
+      ++hi;
+  }
+  uint64_t divide(uint64_t divisor, size_t digits) const {
+    if (!hi)
+      return lo / divisor;
+    uint64_t result = 0;
+    uint64_t rem = (hi << (64 - digits)) | (lo >> digits);
+    for (size_t i = digits; i > 0; --i) {
+      rem = rem * 2 + ((lo >> (i - 1)) & 1);
+      result <<= 1;
+      if (rem >= divisor) {
+        rem -= divisor;
+        ++result;
+      }
+    }
+    return result;
+  }
+};
+#endif
+} // namespace __cf
+
+template <class Real, size_t Bits, class G> Real generate_canonical(G &gen) {
+  static_assert(is_floating_point_v<Real>);
+  constexpr size_t digits =
+      Bits < numeric_limits<Real>::digits ? Bits : numeric_limits<Real>::digits;
+  constexpr uint64_t target = uint64_t(1) << digits;
+  constexpr uint64_t range = __cf::generator_range<G>();
+#if __cplusplus >= 202603L
+  if constexpr (digits == 0)
+    return Real(0);
+  else if constexpr (range == 0) {
+    uint64_t x = uint64_t(gen()) - G::min();
+    return Real(x >> (64 - digits)) / Real(target);
+  } else {
+    uint64_t place = 1;
+    while (place <= (target - 1) / range)
+      place *= range;
+    __cf::CanonicalProduct total(place, range, 0);
+    uint64_t group = (total.hi << (64 - digits)) | (total.lo >> digits);
+    uint64_t limit = total.lo & ~(target - 1);
+    for (;;) {
+      uint64_t lower = 0;
+      for (uint64_t weight = 1; weight < place; weight *= range)
+        lower += (uint64_t(gen()) - G::min()) * weight;
+      __cf::CanonicalProduct value(place, uint64_t(gen()) - G::min(), lower);
+      if (value.hi < total.hi || (value.hi == total.hi && value.lo < limit))
+        return Real(value.divide(group, digits)) / Real(target);
+    }
+  }
+#else
+  Real sum = 0;
+  Real scale = 1;
+  Real radix = range ? Real(range) : Real(18446744073709551616.0);
+  uint64_t place = 1;
+  for (;;) {
+    sum += Real(uint64_t(gen()) - G::min()) * scale;
+    scale *= radix;
+    if (!range || place > (target - 1) / range)
+      break;
+    place *= range;
+  }
+  Real result = sum / scale;
+  if (result < Real(1))
+    return result;
+  return Real(1) - Real(1) / Real(uint64_t(1) << numeric_limits<Real>::digits);
+#endif
+}
+} // namespace std

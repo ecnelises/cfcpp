@@ -1,0 +1,17 @@
+#pragma once
+#include <cstdint>
+
+namespace std {
+namespace __cf {
+// Return the upper half of a 64 by 64 product using four 32-bit limbs.
+inline uint64_t high_product(uint64_t x, uint64_t y) {
+  uint64_t x0 = x & UINT32_MAX;
+  uint64_t y0 = y & UINT32_MAX;
+  uint64_t x1 = x >> 32;
+  uint64_t y1 = y >> 32;
+  uint64_t cross = x1 * y0 + ((x0 * y0) >> 32);
+  uint64_t middle = x0 * y1 + (cross & UINT32_MAX);
+  return x1 * y1 + (cross >> 32) + (middle >> 32);
+}
+} // namespace __cf
+} // namespace std

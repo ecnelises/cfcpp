@@ -1,0 +1,98 @@
+#pragma once
+#include <__cf/random_canonical>
+
+namespace std {
+namespace __cf {
+// Draw uniformly from [0, last]. A complete uint64_t interval needs
+// no rejection, and a singleton needs no entropy.
+template <class G> uint64_t uniform_index(G &gen, uint64_t last) {
+  if (!last)
+    return 0;
+  size_t width = std::bit_width(last);
+  uint64_t value;
+  do {
+    value = independent_bits(gen, width);
+  } while (value > last);
+  return value;
+}
+template <class T, class G> T uniform_value(G &gen, T a, T b) {
+  if constexpr (is_integral_v<T>) {
+    uint64_t span = uint64_t(b) - uint64_t(a);
+    return static_cast<T>(uint64_t(a) + uniform_index(gen, span));
+  } else {
+    if (a == b)
+      return a;
+    T fraction = std::generate_canonical<T, numeric_limits<T>::digits>(gen);
+    T value = a + (b - a) * fraction;
+    if (value < b)
+      return value;
+    // Rounding may reach the excluded endpoint even when fraction < 1.
+    if (b == 0)
+      return -numeric_limits<T>::denorm_min();
+    using Bits = conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
+    Bits bits = std::bit_cast<Bits>(b);
+    return std::bit_cast<T>(static_cast<Bits>(b > 0 ? bits - 1 : bits + 1));
+  }
+}
+} // namespace __cf
+
+#define __CF_UNIFORM uniform_int_distribution
+#define __CF_DEFAULT_TYPE int
+#define __CF_UPPER numeric_limits<T>::max()
+#include <__cf/random_uniform_members>
+#define __CF_UNIFORM uniform_real_distribution
+#define __CF_DEFAULT_TYPE double
+#define __CF_UPPER T(1)
+#define __CF_REAL
+#include <__cf/random_uniform_members>
+#undef __CF_REAL
+
+class bernoulli_distribution {
+public:
+  using result_type = bool;
+  struct param_type {
+    using distribution_type = bernoulli_distribution;
+
+  private:
+    double __p;
+
+  public:
+    explicit param_type(double p = 0.5) : __p(p) {}
+    double p() const { return __p; }
+    bool operator==(const param_type &other) const { return __p == other.__p; }
+  };
+
+private:
+  param_type __param;
+
+public:
+  bernoulli_distribution() = default;
+  explicit bernoulli_distribution(double p) : __param(p) {}
+  explicit bernoulli_distribution(const param_type &param) : __param(param) {}
+  void reset() {}
+  double p() const { return __param.p(); }
+  param_type param() const { return __param; }
+  void param(const param_type &value) { __param = value; }
+  result_type min() const { return false; }
+  result_type max() const { return true; }
+  template <class G> result_type operator()(G &gen) {
+    return (*this)(gen, __param);
+  }
+  template <class G> result_type operator()(G &gen, const param_type &param) {
+    return std::generate_canonical<double, numeric_limits<double>::digits>(
+               gen) < param.p();
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const {
+    out.precision(numeric_limits<double>::max_digits10);
+    out << p();
+  }
+  template <class I> bool __read(I &in) {
+    double probability;
+    if (!(in >> probability) || !(probability >= 0 && probability <= 1))
+      return false;
+    __param = param_type(probability);
+    return true;
+  }
+};
+} // namespace std
