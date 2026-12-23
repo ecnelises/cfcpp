@@ -968,6 +968,9 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
           error("bit_cast of this type is not a constant expression");
         if (x.imm == 6)
           ub("null-member", "application of a null pointer to member");
+        if (x.imm == 7)
+          error("constructing an object with virtual bases requires C++26 in "
+                "constant evaluation");
         ub("guard", "failed a semantic check");
       }
       continue;

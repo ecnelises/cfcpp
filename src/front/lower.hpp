@@ -12,6 +12,7 @@ struct Lower {
   Context &ctx;
   ir::Module &module;
   bool eval, checked;
+  bool base_constructor = false;
   Function *source = nullptr;
   ir::Function &out;
   ir::Builder b;
@@ -42,7 +43,7 @@ struct Lower {
   std::optional<size_t> live_limit, temp_limit;
   bool unwinding = false;
   int begin_destruction(Ty type);
-  void destroy_parts(int p, Ty type, int pending);
+  void destroy_parts(int p, Ty type, int pending, bool as_base = false);
   void defer_exception(int pending);
   void finish_destruction(int pending);
   void terminate_exception(int frame);
@@ -55,7 +56,12 @@ struct Lower {
     size_t keep;
   };
   vector<Destination> exits, next, handlers;
-  vector<std::pair<int, Ty>> constructing;
+  struct Subobject {
+    int address;
+    Ty type;
+    bool as_base = false;
+  };
+  vector<Subobject> constructing;
   vector<int> partial_exceptions;
   struct Allocation {
     int storage, address;
@@ -70,10 +76,10 @@ struct Lower {
   // allocation inside a subobject initializer or the result of a return.
   struct Rollback {
     size_t temporaries;
-    std::variant<std::pair<int, Ty>, Allocation> action;
+    std::variant<Subobject, Allocation> action = Subobject{0, nullptr, false};
   };
   vector<Rollback> rollback;
-  void completed_part(int address, Ty type);
+  void completed_part(int address, Ty type, bool as_base = false);
   int new_expression(Expr e);
   int delete_expression(Expr e);
   void destroy_array(int address, Ty type, int count);
@@ -100,7 +106,7 @@ struct Lower {
   Lower(Context &c, ir::Module &m, bool evaluate = false)
       : ctx(c), module(m), eval(evaluate), checked(m.target.arch == Target::VM),
         out(m.functions.emplace_back()), b{out} {}
-  void function(Function &f);
+  void function(Function &f, bool as_base = false);
   struct Suspension {
     int resume, cancel;
   };
@@ -137,15 +143,19 @@ struct Lower {
   int offset(int p, int64_t n);
   int binary(Expr e);
   int select(Expr e, bool address, int destination = 0);
-  int call(Expr e, int destination = 0, vector<int> *arguments = nullptr);
+  int call(Expr e, int destination = 0, vector<int> *arguments = nullptr,
+           bool as_base = false);
   int external(const string &symbol, ir::Type t, vector<int> args);
-  void init(int p, Ty type, Expr e);
+  void init(int p, Ty type, Expr e, bool as_base = false);
   void init_field(int base, int dest, Variable *field, Expr e);
   void transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
-                bool const_source);
-  void destroy(int p, Ty type);
+                bool const_source, bool as_base = false);
+  void destroy(int p, Ty type, bool as_base = false);
+  void link_bases(int p, Record *r);
+  void zero_base(int p, Record *r);
+  int subobject_address(int p, const Record *source, int delta);
   void set_dynamic_type(int p, Record *r);
-  int adjust_pointer(int pointer, int64_t adjustment);
+  int adjust_pointer(int pointer, int64_t adjustment, const Record *source);
   int dynamic_conversion(Expr e);
   void cleanup(size_t keep);
   void declare(Variable *v);

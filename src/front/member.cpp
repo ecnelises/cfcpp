@@ -249,11 +249,11 @@ std::optional<int> Parser::member_delta(Ty from, Ty to,
       return {};
   }
   int delta = base_offset(to->record, from->record);
-  if (delta >= 0)
+  if (delta >= 0 && !to->record->virtual_at(delta))
     return delta;
   if (explicit_cast) {
     delta = base_offset(from->record, to->record);
-    if (delta >= 0)
+    if (delta >= 0 && !from->record->virtual_at(delta))
       return -delta;
   }
   return {};
@@ -287,6 +287,7 @@ Expr Parser::bind_member(Expr object, Expr pointer, bool arrow, Loc loc) {
         "E.member.operands");
   auto source = object->type;
   auto parent = pointer->type->record;
+  complete_class(source, loc);
   int delta = base_offset(source->record, parent);
   if (delta < 0)
     diagnostic(

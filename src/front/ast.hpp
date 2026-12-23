@@ -237,7 +237,8 @@ struct Variable {
   bool block_static = false, inline_storage = false;
   bool object_parameter = false;
   bool imported = false;
-  bool is_base = false;
+  bool is_base = false, is_virtual_base = false;
+  int link_offset = 0;
   Record *owner = nullptr;
   Access access = Access::Public;
   string finalizer;
@@ -311,6 +312,7 @@ struct DispatchTable {
   int offset = 0;
   vector<DispatchSlot> slots;
   string symbol;
+  Variable *virtual_base = nullptr;
 };
 // The semantic properties of a parameterless special member are fixed at
 // class completion. Arrays inherit these properties from their elements.
@@ -353,7 +355,13 @@ struct Record {
   bool permits(Access access, const Record *context, const Function *function,
                const Record *through = nullptr) const;
   bool aggregate() const;
-  Vars bases;
+  // bases records the direct edges. fields is construction order, with
+  // one entry per shared virtual base at its front ([class.base.init]).
+  Vars bases, virtual_bases;
+  int embedded_size = 0;
+  int base_size() const { return embedded_size ? embedded_size : size; }
+  Variable *virtual_base(const Record *base) const;
+  Variable *virtual_at(int displacement) const;
   vector<DispatchTable> tables;
   bool polymorphic() const { return !tables.empty(); }
   int offset_to(const Record *base, bool public_only = true) const;

@@ -229,7 +229,8 @@ int Lower::place(Expr e) {
     if (e->text == "dynamic")
       return dynamic_conversion(e);
     if (e->text == "base")
-      return offset(place(e->arg()), int64_t(e->bits));
+      return subobject_address(place(e->arg()), e->arg()->type->record,
+                               int(e->bits));
     return place(e->arg());
   case N::Assign: {
     int dest = 0, rhs = 0;
@@ -450,7 +451,7 @@ int Lower::binary(Expr e) {
 int Lower::external(const string &symbol, ir::Type t, vector<int> args) {
   return b.emit(ir::Call, t, std::move(args), 0, 0, symbol);
 }
-int Lower::call(Expr e, int destination, vector<int> *arguments) {
+int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   bool indirect = e->kind == N::Indirect;
   bool member = indirect && e->arg()->kind == N::MemberAccess &&
                 e->arg()->type->k == K::Fn;
@@ -516,10 +517,13 @@ int Lower::call(Expr e, int destination, vector<int> *arguments) {
   if (arguments)
     *arguments = args;
   b.loc = e->loc;
-  auto id = b.emit(indirect ? ir::Indirect : ir::Call,
-                   ret->indirect_value() ? ir::Void : ret->ir_type(),
-                   std::move(args), 0, signature->variadic ? int(fixed + 1) : 0,
-                   indirect ? "" : e->fn->symbol);
+  auto symbol = indirect ? string{} : e->fn->symbol;
+  if (constructor && as_base && !e->fn->owner->virtual_bases.empty())
+    symbol += ".base";
+  auto id =
+      b.emit(indirect ? ir::Indirect : ir::Call,
+             ret->indirect_value() ? ir::Void : ret->ir_type(), std::move(args),
+             0, signature->variadic ? int(fixed + 1) : 0, symbol);
   if (signature->variadic)
     for (size_t i = first + signature->params.size(); i < e->children.size();
          ++i)
@@ -618,7 +622,7 @@ int Lower::value(Expr e) {
     if (e->text == "member-bool" && e->arg()->type->member_function())
       return member_present(v);
     if (e->text == "base")
-      return adjust_pointer(v, int64_t(e->bits));
+      return adjust_pointer(v, int64_t(e->bits), e->arg()->type->elem->record);
     return cast(v, e->arg()->type->ir_type(), t);
   }
   case N::Binary:

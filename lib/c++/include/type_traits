@@ -102,6 +102,9 @@ __CF_RELATION(reference_constructs_from_temporary)
 __CF_RELATION(reference_converts_from_temporary)
 #endif
 __CF_RELATION(is_base_of)
+#if __cplusplus >= 202603L
+__CF_RELATION(is_virtual_base_of)
+#endif
 __CF_RELATION(is_layout_compatible)
 __CF_RELATION(is_pointer_interconvertible_base_of)
 __CF_RELATION(is_assignable)

@@ -5,7 +5,8 @@
 
 namespace cf::front {
 bool empty_class(Ty type) {
-  if (!type->object() || type->record->is_union || type->record->polymorphic())
+  if (!type->object() || type->record->is_union ||
+      !type->record->virtual_bases.empty() || type->record->polymorphic())
     return false;
   for (auto [at, pad] : type->record->padding)
     if (pad->bit_width)
@@ -86,7 +87,7 @@ class Layout {
   std::map<std::pair<Ty, Ty>, bool> pairs;
 
   bool check(Record *r) {
-    if (r->polymorphic())
+    if (!r->virtual_bases.empty() || r->polymorphic())
       return false;
     Records bases;
     Record *owner = nullptr;

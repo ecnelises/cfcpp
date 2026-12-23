@@ -105,7 +105,8 @@ bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
     return true;
   if (type->ref() || type->member_function() ||
       init->text == "initializer_list" ||
-      (type->object() && type->record->polymorphic()))
+      (type->object() &&
+       (!type->record->virtual_bases.empty() || type->record->polymorphic())))
     return false;
   if (init->kind == N::String && type->array()) {
     auto it = std::ranges::find(ctx.strings, init->text, &ir::Data::name);
@@ -210,7 +211,8 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
     }
   }
 }
-bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0) {
+bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0,
+                 bool as_base = false) {
   if (t->array()) {
     for (int i = 0; i < t->count; ++i)
       if (!initialized(t->elem, mask, data, at + i * t->elem->size()))
@@ -219,7 +221,7 @@ bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0) {
     auto member_ready = [&](Variable *field) {
       int start = at + field->offset;
       if (!field->is_bit_field())
-        return initialized(field->type, mask, data, start);
+        return initialized(field->type, mask, data, start, field->is_base);
       auto bits = (UINT64_MAX >> (64 - field->value_bits()))
                   << field->bit_shift;
       for (int i = 0; i < field->type->size(); ++i)
@@ -234,7 +236,7 @@ bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0) {
       return true;
     }
     for (auto field : t->record->fields)
-      if (!member_ready(field))
+      if (!(as_base && field->is_virtual_base) && !member_ready(field))
         return false;
   } else if (mask.substr(at, t->ref() ? 8 : t->size())
                  .find_first_not_of(char(0xff)) != string_view::npos)
@@ -269,7 +271,11 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
   vector<Function *> pending;
   auto request = [&](const string &symbol) {
     if (!symbol.empty()) {
-      auto it = available.find(symbol);
+      // One source declaration owns both constructor entry points.
+      auto key = string_view(symbol);
+      if (key.ends_with(".base"))
+        key.remove_suffix(5);
+      auto it = available.find(key);
       if (it != available.end()) {
         pending.push_back(it->second);
         available.erase(it);
@@ -289,6 +295,8 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
     auto *fn = pending.back();
     pending.pop_back();
     Lower(ctx, m, true).function(*fn);
+    if (fn->ctor && !fn->owner->virtual_bases.empty())
+      Lower(ctx, m, true).function(*fn, true);
   }
   m.verify();
 }
@@ -455,8 +463,11 @@ ir::Module lower_unit(Context &ctx) {
     Lower(ctx, module).finalize_all();
   }
   for (auto &f : ctx.functions)
-    if (f.body && !f.immediate && !f.imported)
+    if (f.body && !f.immediate && !f.imported) {
       Lower(ctx, module).function(f);
+      if (f.ctor && !f.owner->virtual_bases.empty())
+        Lower(ctx, module).function(f, true);
+    }
   module.verify();
   return module;
 }

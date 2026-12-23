@@ -9,10 +9,17 @@ void Parser::base_clause(Record *r) {
   do {
     auto loc = peek().loc;
     auto access = r->is_class ? Access::Private : Access::Public;
+    bool is_virtual = false, explicit_access = false;
     while (is("virtual") || is("public") || is("protected") || is("private")) {
-      if (take("virtual"))
-        diagnostic(loc, "virtual base subobjects are not supported",
-                   "E.unsupported.virtual-base");
+      if (take("virtual")) {
+        if (is_virtual)
+          diagnostic(loc, "duplicate virtual specifier", "E.class.base");
+        is_virtual = true;
+        continue;
+      }
+      if (explicit_access)
+        diagnostic(loc, "multiple access specifiers for base", "E.class.base");
+      explicit_access = true;
       auto label = pop();
       access = label.is("public")      ? Access::Public
                : label.is("protected") ? Access::Protected
@@ -34,35 +41,114 @@ void Parser::base_clause(Record *r) {
     base->is_base = true;
     base->owner = r;
     base->access = access;
-    base->offset = int(align_up(r->size, t->align()));
-    if (int64_t(base->offset) + t->size() > INT_MAX / 2)
-      diagnostic(loc, "class size exceeds implementation limit");
-    r->size = base->offset + t->size();
+    base->is_virtual_base = is_virtual;
     r->align = std::max(r->align, t->align());
     r->bases.push_back(base);
-    r->fields.push_back(base);
+    if (!is_virtual) {
+      base->offset = int(align_up(r->size, t->align()));
+      auto bytes = t->record->base_size();
+      if (int64_t(base->offset) + bytes > INT_MAX / 2)
+        diagnostic(loc, "class size exceeds implementation limit");
+      r->size = base->offset + bytes;
+      r->fields.push_back(base);
+    }
   } while (take(","));
   if (!is("{"))
     error("expected a class definition after base clause");
+  // [class.base.init] The inherited lists are already in depth-first,
+  // left-to-right order. The first encounter owns the one initializer.
+  auto include_base = [&](Variable *edge) {
+    auto type = edge->type;
+    if (r->virtual_base(type->record))
+      return;
+    for (auto direct : r->bases)
+      if (direct->is_virtual_base && direct->type == type) {
+        r->virtual_bases.push_back(direct);
+        return;
+      }
+    auto base = ctx.variable(edge->name, type, edge->loc, Storage::Field);
+    base->owner = r;
+    base->is_base = base->is_virtual_base = true;
+    r->virtual_bases.push_back(base);
+  };
+  for (auto direct : r->bases) {
+    for (auto v : direct->type->record->virtual_bases)
+      include_base(v);
+    if (direct->is_virtual_base)
+      include_base(direct);
+  }
+  r->fields.insert(r->fields.begin(), r->virtual_bases.begin(),
+                   r->virtual_bases.end());
 }
 
-// Nonnegative offsets identify a unique subobject. Distinguish ambiguity
-// from absence, even when one of the paths is inaccessible.
-int Record::offset_to(const Record *target, bool public_only) const {
-  if (target == this)
-    return 0;
-  int result = -1;
-  bool hidden = false;
-  for (auto b : bases) {
-    int delta = b->type->record->offset_to(target, public_only);
-    if (delta == -1)
+Variable *Record::virtual_base(const Record *base) const {
+  for (auto field : virtual_bases)
+    if (field->type->record == base)
+      return field;
+  return nullptr;
+}
+
+Variable *Record::virtual_at(int displacement) const {
+  for (auto field : virtual_bases)
+    if (displacement >= field->offset &&
+        displacement - field->offset < field->type->record->base_size())
+      return field;
+  return nullptr;
+}
+
+namespace {
+// Keep a path relative to the last virtual edge it traverses. Paths to
+// the same virtual subobject join, with access through either path.
+// Coincident byte offsets alone cannot identify a shared subobject.
+struct BasePath {
+  const Record *shared = nullptr;
+  int delta = -1;
+  bool accessible = true;
+};
+BasePath find_base(const Record *source, const Record *target) {
+  if (source == target)
+    return {nullptr, 0};
+  BasePath result;
+  for (auto edge : source->bases) {
+    auto parent = edge->type->record;
+    auto path = find_base(parent, target);
+    if (path.delta == -1)
       continue;
-    if (delta == -2 || result != -1)
-      return -2;
-    hidden = delta == -3 || (public_only && b->access != Access::Public);
-    result = hidden ? -3 : b->offset + delta;
+    if (path.delta == -2)
+      return path;
+    if (!path.shared) {
+      if (edge->is_virtual_base)
+        path.shared = parent;
+      else
+        path.delta += edge->offset;
+    }
+    path.accessible &= edge->access == Access::Public;
+    if (result.delta < 0)
+      result = path;
+    else if (path.shared && path.shared == result.shared &&
+             path.delta == result.delta)
+      result.accessible |= path.accessible;
+    else
+      return {nullptr, -2};
   }
   return result;
+}
+} // namespace
+
+// Negative results distinguish absent, ambiguous and inaccessible bases.
+int Record::offset_to(const Record *target, bool public_only) const {
+  auto path = find_base(this, target);
+  if (path.delta < 0)
+    return path.delta;
+  if (public_only && !path.accessible)
+    return -3;
+  if (path.shared) {
+    auto base = virtual_base(path.shared);
+    if (!base)
+      return -1;
+    return base->offset + path.delta;
+  }
+  return path.delta;
 }
 namespace {
 bool overrides(Function *f, Function *base) {
@@ -87,8 +173,9 @@ void Record::layout_dispatch() {
     dynamic |= r->polymorphic();
     virtual_destructor |= r->virtual_destructor;
   }
+  auto first = std::ranges::find(bases, false, &Variable::is_virtual_base);
   if (dynamic &&
-      (bases.empty() || !bases.front()->type->record->polymorphic())) {
+      (first == bases.end() || !(*first)->type->record->polymorphic())) {
     // This record introduces its own primary dispatch pointer.
     align = std::max(8, align);
     for (auto field : fields)
@@ -96,11 +183,87 @@ void Record::layout_dispatch() {
     size += align;
     tables.emplace_back();
   }
-  for (auto base : bases)
+  // Each subobject stores a link for each of its virtual bases. A
+  // subobject embedded in another class omits the shared storage itself.
+  if (!virtual_bases.empty()) {
+    align = std::max(align, 8);
+    size = int(align_up(size, 8));
+    for (auto field : virtual_bases) {
+      field->link_offset = size;
+      size += 8;
+      for (auto &table : field->type->record->tables)
+        if (!table.virtual_base)
+          size += 8;
+    }
+    embedded_size = int(align_up(size, align));
+    size = embedded_size;
+    for (auto field : virtual_bases) {
+      field->offset = int(align_up(size, field->type->align()));
+      int bytes = field->type->record->base_size();
+      if (int64_t(field->offset) + bytes > INT_MAX / 2)
+        fail(field->loc, "class size exceeds implementation limit",
+             "E.class.size");
+      size = field->offset + bytes;
+    }
+  }
+  for (auto base : bases) {
+    if (base->is_virtual_base)
+      continue;
     for (auto inherited : base->type->record->tables) {
+      if (inherited.virtual_base)
+        continue;
       inherited.offset += base->offset;
       tables.push_back(std::move(inherited));
     }
+  }
+  // A shared table needs one final overrider, chosen from every direct
+  // base. An overriding member of this class can resolve a sibling tie.
+  vector<std::pair<size_t, size_t>> conflicts;
+  for (auto field : virtual_bases) {
+    for (auto table : field->type->record->tables) {
+      if (table.virtual_base)
+        continue;
+      table.virtual_base = field;
+      int within = table.offset;
+      table.offset += field->offset;
+      for (size_t i = 0; i < table.slots.size(); ++i) {
+        auto &slot = table.slots[i];
+        bool conflict = false;
+        for (auto edge : bases) {
+          auto parent = edge->type->record;
+          auto shared = parent->virtual_base(field->type->record);
+          if (!shared)
+            continue;
+          for (auto &source : parent->tables) {
+            if (source.virtual_base != shared ||
+                source.offset != shared->offset + within)
+              continue;
+            auto inherited = source.slots[i];
+            auto candidate = inherited.target;
+            if (candidate == slot.target)
+              continue;
+            if (slot.target->owner->offset_to(candidate->owner, false) >= 0)
+              continue;
+            if (candidate->owner->offset_to(slot.target->owner, false) < 0) {
+              conflict = true;
+              continue;
+            }
+            // A final overrider can itself belong to a virtual base.
+            int position = source.offset + inherited.adjustment;
+            if (auto through = parent->virtual_at(position))
+              position = virtual_base(through->type->record)->offset +
+                         position - through->offset;
+            else
+              position += edge->offset;
+            slot = {candidate, position - table.offset};
+          }
+        }
+        if (conflict)
+          conflicts.emplace_back(tables.size(), i);
+      }
+      tables.push_back(std::move(table));
+    }
+  }
   for (auto f : methods) {
     bool matched = false;
     for (auto &table : tables)
@@ -113,7 +276,8 @@ void Record::layout_dispatch() {
           fail(f->loc, "cannot override final member '" + parent->name + "'",
                "E.virtual.final");
         if (f->is_static || parent->result != f->result ||
-            (parent->no_throw && !f->no_throw))
+            (parent->no_throw && !f->no_throw &&
+             (!f->dtor || f->explicit_noexcept)))
           fail(f->loc, "incompatible override of '" + parent->name + "'",
                "E.virtual.signature");
         matched = true;
@@ -137,6 +301,12 @@ void Record::layout_dispatch() {
       f->vslot = int(slots.size());
       slots.push_back({f, 0});
     }
+  }
+  for (auto [table, index] : conflicts) {
+    auto target = tables[table].slots[index].target;
+    if (target->owner != this && !target->dtor)
+      fail(loc, "no unique final overrider for '" + target->name + "'",
+           "E.virtual.overrider");
   }
   for (auto &table : tables) {
     table.symbol =

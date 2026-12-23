@@ -112,3 +112,17 @@ python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/eccp" \
   --filter 'rtti-demand-|template-demand-typeid-glvalue' \
   --json build/edg-typeid.json --junit build/edg-typeid.xml
 ~~~
+
+## Virtual inheritance
+
+~~~sh
+python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/eccp" \\
+  --reference-only --filter '/virtual-base-' \\
+  --json build/edg-virtual-bases.json --junit build/edg-virtual-bases.xml
+~~~
+
+In the strict mode of the aforementioned EDG version, 107 source files yielded 300 observations. Of these, 283 matched the test expectations, 7 were skipped due to the absence of `<type_traits>` or `<version>`, and 10 exhibited discrepancies.
+
+* [Destructors](../tests/conformance/cases/diagnostics/virtual-base-constexpr-destructor.cpp) were accepted by EDG in both C++20 and C++23. [N4861](https://timsong-cpp.github.io/cppwp/n4861/dcl.constexpr) and [N4950](https://timsong-cpp.github.io/cppwp/n4950/dcl.constexpr) impose restrictions on classes with virtual bases. cfcpp rejects these two declarations.
+* The aforementioned restrictions have been removed in [N5050](https://timsong-cpp.github.io/cppwp/n5050/dcl.constexpr). C++26 includes five positive examples checking construction, dispatch, diamond sharing, address equality, and global constant initialization. EDG rejects these programs. See [shared subobject](../tests/conformance/cases/language/virtual-base-constexpr-identity.cpp) for examples.
+* [The absence of a default constructor](../tests/conformance/cases/diagnostics/virtual-base-no-default.cpp) is rejected by both compilers in all three versions. EDG locates the primary error at the derived class declaration, with a note pointing to the line of the marked object definition. Since the checker requires the primary error line to match, all three cases are still counted as differences. This line number requirement originates from the project's diagnostic tests, as the standard does not specify that diagnostics should point to this line.

@@ -2,11 +2,23 @@
 #include "front/layout.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
+#include <bit>
 
 namespace cf::front {
 Ty Parser::record(bool define) {
   auto key = pop();
   attributes();
+  int alignment = 0;
+  while (take("alignas")) {
+    need("(");
+    uint64_t n =
+        type_start() ? type_id()->align() : constant(ctx, expression());
+    if (n && (!std::has_single_bit(n) || n > 16))
+      diagnostic(key.loc, "unsupported alignment");
+    alignment = std::max(alignment, int(n));
+    need(")");
+    attributes();
+  }
   string name = peek().id() ? qualified_id()
                             : "__anonymous_record_" + to_string(ctx.unique++);
   auto full = qualify(name);
@@ -36,6 +48,7 @@ Ty Parser::record(bool define) {
   }
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
+  t->record->align = std::max(t->record->align, alignment);
   if (define)
     publish(full, t);
   if (take("final"))
@@ -45,6 +58,8 @@ Ty Parser::record(bool define) {
   if (is("{") && define) {
     t->record->is_class = key.is("class");
     record_body(t->record);
+    if (alignment && t->record->align > alignment)
+      diagnostic(key.loc, "alignas weakens natural alignment");
   }
   return t;
 }
@@ -203,8 +218,10 @@ void Parser::record_body(Record *r) {
     }
   }
   merge_members(ctx, *r);
-  complete_special_members(*r);
+  // Abstractness determines which virtual bases are potentially
+  // constructed subobjects of this class ([class.base.init]).
   r->layout_dispatch();
+  complete_special_members(*r);
   place_empty_bases(*r);
   r->size = int(align_up(std::max(1, r->size), r->align));
   r->complete = true;

@@ -691,6 +691,13 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.template_order = template_order;
   current.immediate = spec.immediate;
   current.owner = block ? nullptr : owner;
+  if ((ctor || dtor) && current.owner && current.constant &&
+      ctx.opt.dialect.year < 26 && !current.owner->virtual_bases.empty() &&
+      specialization.empty())
+    diagnostic(d.loc,
+               "constexpr constructor or destructor of a class with virtual "
+               "bases requires C++26",
+               "E.constexpr.virtual-base");
   if (current.owner)
     current.access = member_access;
   if (friend_class && spec.friend_decl)
@@ -1250,9 +1257,11 @@ void Parser::function_body(Function *f) {
                 ctx.make(N::Delegate, id.loc, nullptr, {delegate}));
             break;
           }
-          // A direct base can be named by a typedef, a qualified
+          // A direct or virtual base can be named by a typedef, a qualified
           // template-id or the injected class name of the specialization.
-          for (auto base : f->owner->bases) {
+          for (auto base : f->owner->fields) {
+            if (!base->is_base)
+              continue;
             if ((selected && selected->plain == base->type->plain) ||
                 (!selected && base->name.starts_with(name + "<"))) {
               if (field && field != base)
@@ -1278,6 +1287,8 @@ void Parser::function_body(Function *f) {
     if (!delegate) {
       bool set_dynamic = f->owner->polymorphic();
       for (auto field : f->owner->fields) {
+        if (f->owner->abstract && field->is_virtual_base)
+          continue;
         if (set_dynamic && !field->is_base) {
           prelude.push_back(ctx.make(N::SetDynamic, f->loc));
           set_dynamic = false;

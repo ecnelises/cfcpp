@@ -7,6 +7,72 @@ void integer_at(string &bytes, size_t pos, int64_t n) {
   for (size_t i = 0; i < 8; ++i)
     bytes.at(pos + i) = char(uint64_t(n) >> (8 * i));
 }
+// [class.cdtor] A constructor or destructor dispatches as its own class,
+// while virtual base addresses are determined by the most-derived object.
+// Enumerate each embedded class once. Only the outer traversal visits
+// the storage shared by virtual paths.
+template <class F> void embedded(Record &top, F visit) {
+  if (top.virtual_bases.empty())
+    return;
+  auto walk = [&](auto &&self, Record &r, int origin) -> void {
+    if (r.virtual_bases.empty())
+      return;
+    visit(r, origin);
+    for (auto base : r.bases)
+      if (!base->is_virtual_base)
+        self(self, *base->type->record, origin + base->offset);
+  };
+  walk(walk, top, 0);
+  for (auto field : top.virtual_bases)
+    walk(walk, *field->type->record, field->offset);
+}
+
+string construction_symbol(Record &top, int origin, DispatchTable &table) {
+  return table.symbol + ".in." + hex_bytes(top.name) + "." + to_string(origin);
+}
+
+// The link for a virtual base contains its address followed by a table
+// pointer for each polymorphic subobject of its non-virtual part.
+int table_link(Record &r, DispatchTable &wanted) {
+  auto field = wanted.virtual_base;
+  int at = field->link_offset + 8;
+  for (auto &table : r.tables) {
+    if (&table == &wanted)
+      break;
+    if (table.virtual_base == field)
+      at += 8;
+  }
+  return at;
+}
+
+ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
+                    bool eval, Record *top = nullptr, int origin = 0) {
+  auto relative = [&](int delta) {
+    if (top)
+      if (auto field = r.virtual_at(delta)) {
+        auto outer = top->virtual_base(field->type->record);
+        return outer->offset - origin + (delta - field->offset);
+      }
+    return delta;
+  };
+  auto symbol = top ? construction_symbol(*top, origin, table) : table.symbol;
+  ir::Data d{symbol, string(24 + 16 * table.slots.size(), '\0'), 8, true, true};
+  auto displacement = relative(table.offset);
+  integer_at(d.bytes, 0, -displacement);
+  d.fixups.push_back({16, info_symbol(r.type), 0});
+  if (!destructor.empty())
+    d.fixups.push_back({8, destructor, 0});
+  for (size_t i = 0; i < table.slots.size(); ++i) {
+    auto slot = table.slots[i];
+    auto f = slot.target;
+    int offset = int(24 + 16 * i);
+    if (!f->pure && !f->is_deleted && (!eval || (f->constant && f->body)))
+      d.fixups.push_back({offset, f->symbol, 0});
+    auto method = relative(table.offset + slot.adjustment);
+    integer_at(d.bytes, offset + 8, method - displacement);
+  }
+  return d;
+}
 } // namespace
 // Each polymorphic subobject points to its own table. The first words
 // describe its complete object, followed by pairs of function pointers
@@ -47,32 +113,78 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       thunk.destroy(top, r.type);
       b.emit(ir::Ret, ir::Void, {bytes});
     }
-    for (auto &table : r.tables) {
-      ir::Data d{table.symbol, string(24 + 16 * table.slots.size(), '\0'), 8,
-                 true, true};
-      integer_at(d.bytes, 0, -table.offset);
-      d.fixups.push_back({16, info_symbol(r.type), 0});
-      if (!destructor.empty())
-        d.fixups.push_back({8, destructor, 0});
-      for (size_t i = 0; i < table.slots.size(); ++i) {
-        auto slot = table.slots[i];
-        auto f = slot.target;
-        int offset = int(24 + 16 * i);
-        if (!f->pure && !f->is_deleted && (!eval || (f->constant && f->body)))
-          d.fixups.push_back({offset, f->symbol, 0});
-        integer_at(d.bytes, offset + 8, slot.adjustment);
-      }
-      module.data.push_back(std::move(d));
-    }
+    for (auto &table : r.tables)
+      module.data.push_back(table_data(r, table, destructor, eval));
+    embedded(r, [&](Record &part, int origin) {
+      if (&part == &r)
+        return;
+      for (auto &table : part.tables)
+        if (table.virtual_base)
+          module.data.push_back(table_data(part, table, {}, eval, &r, origin));
+    });
   }
 }
+
+void Lower::link_bases(int p, Record *top) {
+  embedded(*top, [&](Record &r, int origin) {
+    for (auto base : r.virtual_bases) {
+      auto shared = top->virtual_base(base->type->record);
+      b.emit(
+          ir::Store, ir::Void,
+          {offset(p, origin + base->link_offset), offset(p, shared->offset)});
+    }
+    for (auto &table : r.tables) {
+      if (!table.virtual_base)
+        continue;
+      auto name =
+          &r == top ? table.symbol : construction_symbol(*top, origin, table);
+      auto address = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, name);
+      b.emit(ir::Store, ir::Void,
+             {offset(p, origin + table_link(r, table)), address});
+    }
+  });
+}
+
+// Zero-initialize ordinary storage without overwriting the links that
+// the complete constructor established for this and nested subobjects.
+void Lower::zero_base(int p, Record *r) {
+  int begin = 0;
+  auto clear = [&](int end) {
+    if (end > begin)
+      b.emit(ir::Fill, ir::Void, {offset(p, begin), b.literal(0, ir::U8)},
+             end - begin);
+  };
+  for (auto edge : r->bases) {
+    auto sub = edge->type->record;
+    if (edge->is_virtual_base || sub->virtual_bases.empty())
+      continue;
+    clear(edge->offset);
+    zero_base(offset(p, edge->offset), sub);
+    begin = edge->offset + sub->base_size();
+  }
+  clear(r->virtual_bases.front()->link_offset);
+}
+
+int Lower::subobject_address(int p, const Record *source, int delta) {
+  if (source)
+    if (auto base = source->virtual_at(delta)) {
+      auto address = b.emit(ir::Load, ir::Ptr, {offset(p, base->link_offset)});
+      return offset(address, delta - base->offset);
+    }
+  return offset(p, delta);
+}
+
 void Lower::set_dynamic_type(int p, Record *r) {
   for (auto &table : r->tables) {
-    int address = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, table.symbol);
-    b.emit(ir::Store, ir::Void, {offset(p, table.offset), address});
+    int address =
+        table.virtual_base
+            ? b.emit(ir::Load, ir::Ptr, {offset(p, table_link(*r, table))})
+            : b.emit(ir::Addr, ir::Ptr, {}, 0, 0, table.symbol);
+    b.emit(ir::Store, ir::Void,
+           {subobject_address(p, r, table.offset), address});
   }
 }
-int Lower::adjust_pointer(int pointer, int64_t delta) {
+int Lower::adjust_pointer(int pointer, int64_t delta, const Record *source) {
   if (!delta)
     return pointer;
   // A null pointer remains null under a base pointer conversion.
@@ -81,7 +193,8 @@ int Lower::adjust_pointer(int pointer, int64_t delta) {
   int nonnull = b.label(), done = b.label();
   b.branch(cast(pointer, ir::Ptr, ir::Bool), nonnull, done);
   b.mark(nonnull);
-  b.emit(ir::Store, ir::Void, {slot, offset(pointer, delta)});
+  b.emit(ir::Store, ir::Void,
+         {slot, subobject_address(pointer, source, int(delta))});
   b.jump(done);
   b.mark(done);
   return b.emit(ir::Load, ir::Ptr, {slot});

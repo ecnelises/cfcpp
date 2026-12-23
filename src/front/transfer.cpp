@@ -69,8 +69,10 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
   } else if (!result.move) {
     result.deleted |= declares_move;
   }
-  result.trivial = !record->polymorphic();
+  result.trivial = record->virtual_bases.empty() && !record->polymorphic();
   for (auto field : record->fields) {
+    if (!assignment && record->abstract && field->is_virtual_base)
+      continue;
     auto sub = transfer_for(field->type, assignment, result.move,
                             result.const_source || field->type->is_const);
     result.deleted |= sub.deleted || (record->is_union && !sub.trivial);
@@ -164,7 +166,7 @@ bool implicit_operation_throws(Expr e, Ty result) {
 }
 
 void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
-                     bool const_source) {
+                     bool const_source, bool as_base) {
   auto plan = transfer_for(type, assignment, rvalue, const_source);
   if (plan.deleted)
     fail(b.loc,
@@ -172,7 +174,10 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
                     : "use of deleted copy or move constructor",
          assignment ? "E.assign.deleted" : "E.copy.deleted");
   if (plan.method) {
-    external(plan.method->symbol, plan.method->result->ir_type(), {dest, src});
+    auto name = plan.method->symbol;
+    if (!assignment && as_base && !type->record->virtual_bases.empty())
+      name += ".base";
+    external(name, plan.method->result->ir_type(), {dest, src});
     if (ctx.exceptions && !plan.no_throw && plan.method->can_propagate)
       check_exception();
     return;
@@ -187,19 +192,27 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
   }
   // An exception from one member destroys the preceding members only.
   size_t start = rollback.size();
-  auto member = [&](int delta, Ty part) {
-    auto field = offset(dest, delta);
-    transfer(field, offset(src, delta), part, assignment, plan.move,
-             plan.const_source || part->is_const);
+  auto member = [&](int target, int source, Ty part, bool base) {
+    transfer(target, source, part, assignment, plan.move,
+             plan.const_source || part->is_const, base);
     if (!assignment)
-      completed_part(field, part);
+      completed_part(target, part, base);
   };
   if (type->array()) {
-    for (int i = 0; i < type->count; ++i)
-      member(i * type->elem->size(), type->elem);
+    for (int i = 0; i < type->count; ++i) {
+      int delta = i * type->elem->size();
+      member(offset(dest, delta), offset(src, delta), type->elem, false);
+    }
   } else {
-    for (auto field : type->record->fields)
-      member(field->offset, field->type);
+    if (!assignment && !as_base)
+      link_bases(dest, type->record);
+    for (auto field : type->record->fields) {
+      if (as_base && field->is_virtual_base)
+        continue;
+      int target = subobject_address(dest, type->record, field->offset);
+      int source = subobject_address(src, type->record, field->offset);
+      member(target, source, field->type, field->is_base);
+    }
     if (!assignment)
       set_dynamic_type(dest, type->record);
   }

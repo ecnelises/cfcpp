@@ -318,6 +318,12 @@ Json Variable::json() const {
     obj["access"] = string(access_name(access));
   if (storage == Storage::Field)
     obj["offset"] = offset;
+  if (is_base)
+    obj["base"] = true;
+  if (is_virtual_base) {
+    obj["virtual_base"] = true;
+    obj["link_offset"] = link_offset;
+  }
   if (is_bit_field()) {
     obj["bit_width"] = bit_width;
     obj["bit_shift"] = bit_shift;

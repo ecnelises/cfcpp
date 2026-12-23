@@ -29,9 +29,19 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc) const {
     auto found = member_owner(base->type->record, name, loc);
     if (!found)
       continue;
-    if (result && result != found)
-      fail(loc, "ambiguous inherited member '" + name + "'",
-           "E.class.ambiguous");
+    if (result && result != found) {
+      // [class.member.lookup] A declaration in a derived subobject hides
+      // a declaration found through a shared virtual base on another path.
+      if (auto delta = result->offset_to(found, false);
+          delta >= 0 && result->virtual_at(delta) &&
+          r->offset_to(found, false) >= 0)
+        continue;
+      auto delta = found->offset_to(result, false);
+      if (delta < 0 || !found->virtual_at(delta) ||
+          r->offset_to(result, false) < 0)
+        fail(loc, "ambiguous inherited member '" + name + "'",
+             "E.class.ambiguous");
+    }
     result = found;
   }
   return result;

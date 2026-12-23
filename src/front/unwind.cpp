@@ -266,8 +266,10 @@ void Lower::propagate(int frame) {
     if (auto allocation = std::get_if<Allocation>(&it->action))
       discard_allocation(*allocation);
     else {
-      auto [address, type] = std::get<std::pair<int, Ty>>(it->action);
-      destroy_parts(address, type, 0);
+      auto part = std::get<Subobject>(it->action);
+      if (part.as_base)
+        set_dynamic_type(part.address, part.type->record);
+      destroy_parts(part.address, part.type, 0, part.as_base);
     }
   }
   end_temps(0);
@@ -278,8 +280,11 @@ void Lower::propagate(int frame) {
            {initializing_guard, b.literal(0, ir::U8)});
   cleanup(handlers.empty() ? 0 : handlers.back().keep);
   if (handlers.empty()) {
-    for (auto i = constructing.rbegin(); i != constructing.rend(); ++i)
-      destroy(i->first, i->second);
+    for (auto i = constructing.rbegin(); i != constructing.rend(); ++i) {
+      if (i->as_base)
+        set_dynamic_type(i->address, i->type->record);
+      destroy(i->address, i->type, i->as_base);
+    }
     if (coroutine.frame)
       free_coroutine();
   }

@@ -239,6 +239,14 @@ Expr Parser::trait() {
       return t->array() && t->count != 0;
     if (op == "is_unbounded_array")
       return t->array() && t->count == 0;
+    if (op == "is_virtual_base_of") {
+      auto derived = other();
+      if (!t->object() || !derived->object() || t->record->is_union ||
+          derived->record->is_union)
+        return false;
+      complete_class(derived, loc);
+      return derived->record->virtual_base(t->record) != nullptr;
+    }
     if (op == "is_base_of") {
       auto u = other();
       if (u->object() && t->object() && u->plain != t->plain)

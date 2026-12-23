@@ -73,7 +73,7 @@ void Parser::complete_special_members(Record &r) {
   auto &dtor = r.destructor;
   bool virtual_dtor = false;
   bool declared_ctor = false;
-  bool dynamic = false;
+  bool dynamic = !r.virtual_bases.empty();
   for (auto f : r.methods) {
     dynamic |= f->is_virtual;
     if (f->dtor) {
@@ -108,6 +108,8 @@ void Parser::complete_special_members(Record &r) {
   r.const_default = !r.is_union || r.fields.empty() || initialized_union;
   bool all_const = r.is_union && !r.fields.empty();
   for (auto field : r.fields) {
+    if (r.abstract && field->is_virtual_base)
+      continue;
     Ty t = field->type;
     auto elem = element_type(t);
     auto sub_dtor = destruction_of(t);

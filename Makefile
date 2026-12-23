@@ -51,6 +51,10 @@ abi: all
 string-edits: all
 	python3 tests/string_edits.py --compiler $(BIN)/cfcpp --json $(BUILD)/string-edits.json $(STRING_FLAGS)
 
+.PHONY: virtual-bases
+virtual-bases: all
+	python3 tests/virtual_bases.py --compiler $(BIN)/cfcpp --json $(BUILD)/virtual-bases.json $(VIRTUAL_FLAGS)
+
 .PHONY: bitset
 bitset: all
 	python3 tests/bitset_exact.py --compiler $(BIN)/cfcpp --json $(BUILD)/bitset.json $(BITSET_FLAGS)

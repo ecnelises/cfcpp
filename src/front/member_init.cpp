@@ -192,6 +192,8 @@ void Parser::default_exceptions(Record &record) {
     if (!ctor.no_throw)
       return;
     for (auto field : r.fields) {
+      if (r.abstract && field->is_virtual_base)
+        continue;
       if (field->has_initializer()) {
         member_default(field);
       } else if (!r.is_union) {

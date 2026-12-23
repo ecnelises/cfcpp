@@ -289,3 +289,13 @@ The tests cover the declaration constraints of [dcl.fct](https://timsong-cpp.git
 ### Class template argument deduction for scoped allocators
 
 [The two-layer](cases/library/scoped-allocator-deduction.cpp) and [three-layer](cases/library/scoped-allocator-deduce-three.cpp) test cases respectively check the entire deduced adapter type. [N4861](https://timsong-cpp.github.io/cppwp/n4861/allocator.adaptor), [N4950](https://timsong-cpp.github.io/cppwp/n4950/allocator.adaptor), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/allocator.adaptor) all provide guidance on by-value deduction `OuterAlloc, InnerAllocs...` after the class definition. GCC 14 with libstdc++ failed to deduce the outer type in both C++20 and C++23 modes. In contrast, Clang 19 with libc++ 19 in C++23 mode successfully compiled both cases, and running them returned 42.
+
+### Virtual inheritance
+
+~~~sh
+make virtual-bases VIRTUAL_FLAGS='--standard 23 --native'
+~~~
+
+The [generator](../virtual_bases.py) fixes a two-level diamond topology and enumerates all 256 combinations of virtual and nonvirtual inheritance on its eight edges. It groups the four paths to the root under [class.mi](https://timsong-cpp.github.io/cppwp/n5050/class.mi), computes construction order independently under [class.base.init](https://timsong-cpp.github.io/cppwp/n5050/class.base.init), and verifies destruction in reverse order. The computation is independent of compiler byte offsets. There are 64, 108, 72, and 12 graphs with one, two, three, and four root subobjects respectively. Each graph also checks reads and writes through different paths, final overriders, and pointer independence after copying. The `build/virtual-bases.json` report records input and tool snapshot digests. The regular clause tests also cover access, exception rollback, RTTI, constant evaluation, type traits, and diagnostics. See the [EDG comparisons](../../docs/edg.md) for reference results.
+
+Members of the same [group that weaken natural alignment](cases/diagnostics/virtual-base-alignas-weak.cpp) are diagnosed as required by [dcl.align](https://timsong-cpp.github.io/cppwp/n4950/dcl.align). On x86-64 Linux, the natural alignment of `int` is 4; Clang 19 and cfcpp reject `alignas(1)`, while GCC 14 accepts it in C++20 and C++23.

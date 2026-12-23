@@ -4,9 +4,9 @@
 #include <functional>
 
 namespace cf::front {
-void Lower::completed_part(int address, Ty type) {
+void Lower::completed_part(int address, Ty type, bool as_base) {
   if (ctx.exceptions && needs_destruction(type))
-    rollback.push_back({temps.size(), std::pair{address, type}});
+    rollback.push_back({temps.size(), Subobject{address, type, as_base}});
 }
 
 void Lower::init_field(int base, int dest, Variable *field, Expr e) {
@@ -15,8 +15,9 @@ void Lower::init_field(int base, int dest, Variable *field, Expr e) {
   auto initialize = [&] {
     if (field->is_bit_field())
       store_bits(dest, value(e), field->type, field);
-    else
-      init(dest, field->type, e);
+    else {
+      init(dest, field->type, e, field->is_base);
+    }
   };
   auto self = field->initializer_self;
   if (!self)
@@ -30,7 +31,18 @@ void Lower::init_field(int base, int dest, Variable *field, Expr e) {
     initializer_objects.erase(self);
 }
 
-void Lower::init(int p, Ty type, Expr e) {
+void Lower::init(int p, Ty type, Expr e, bool as_base) {
+  if (eval && ctx.opt.dialect.year < 26 && type->object() &&
+      !type->record->virtual_bases.empty() && e->kind == N::Init) {
+    // Before C++26 the implicit default constructor is not constexpr.
+    b.emit(ir::Guard, ir::Void, {b.literal(0, ir::Bool)}, 7);
+  }
+  auto zero = [&] {
+    if (as_base && !type->record->virtual_bases.empty())
+      zero_base(p, type->record);
+    else
+      b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
+  };
   if (type->ref()) {
     b.emit(ir::Store, ir::Void, {p, place(e)});
     return;
@@ -60,14 +72,14 @@ void Lower::init(int p, Ty type, Expr e) {
       (e->lvalue || e->xvalue)) {
     auto src = place(e);
     b.loc = e->loc;
-    transfer(p, src, type, false, e->xvalue, e->type->is_const);
+    transfer(p, src, type, false, e->xvalue, e->type->is_const, as_base);
     return;
   }
   if (e->kind == N::Binary && e->text == "," && type->indirect_value()) {
     // The result object of a comma prvalue is the result object of its
     // right operand. Materializing a second temporary would destroy it twice.
     value(e->arg());
-    return init(p, type, e->arg(1));
+    return init(p, type, e->arg(1), as_base);
   }
   if (e->kind == N::Await && type->indirect_value() && !e->lvalue &&
       !e->xvalue) {
@@ -77,11 +89,11 @@ void Lower::init(int p, Ty type, Expr e) {
     select(e, false, p);
   } else if (e->kind == N::Construct) {
     if (e->fn && e->fn->defaulted && e->bits && !empty_class(type))
-      b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
+      zero();
     if (e->fn)
-      call(e, p);
+      call(e, p, nullptr, as_base);
     else
-      init(p, type, e->arg());
+      init(p, type, e->arg(), as_base);
   } else if (type->indirect_value() &&
              (e->kind == N::Call || e->kind == N::Indirect) && !e->lvalue &&
              !e->xvalue) {
@@ -92,7 +104,7 @@ void Lower::init(int p, Ty type, Expr e) {
     // in a class element whose user-provided constructor did not write it.
     if ((e->text == "value" && !empty_class(type)) ||
         (type->array() && !type->elem->aggregate() && e->text != "default"))
-      b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
+      zero();
     if (checked && e->text == "value" && type->object() &&
         type->record->is_union && !type->record->fields.empty() &&
         e->children.empty()) {
@@ -101,6 +113,8 @@ void Lower::init(int p, Ty type, Expr e) {
       b.emit(ir::Fill, ir::Void, {address, b.literal(0, ir::U8)},
              field->type->size());
     }
+    if (type->object() && !as_base)
+      link_bases(p, type->record);
     auto start = rollback.size();
     size_t listed = e->children.size() - size_t(type->array() && e->bits);
     for (size_t i = 0; i < listed; ++i) {
@@ -109,6 +123,8 @@ void Lower::init(int p, Ty type, Expr e) {
       auto field = type->array() ? nullptr
                    : e->var      ? e->var
                                  : type->record->fields.at(i);
+      if (as_base && field && field->is_virtual_base)
+        continue;
       auto part = field ? field->type : type->elem;
       int address = offset(p, field ? field->offset : i * part->size());
       if (field && type->record->is_union)
@@ -117,7 +133,7 @@ void Lower::init(int p, Ty type, Expr e) {
         init_field(p, address, field, e->arg(i));
       else
         init(address, part, e->arg(i));
-      completed_part(address, part);
+      completed_part(address, part, field && field->is_base);
     }
     if (type->array() && e->bits)
       init_elements(offset(p, listed * type->elem->size()), type->elem, e->bits,
@@ -245,12 +261,12 @@ void Lower::declare(Variable *v) {
     b.emit(ir::Freeze, ir::Void, {p});
   live.push_back({p, v->type});
 }
-void Lower::destroy(int p, Ty type) {
+void Lower::destroy(int p, Ty type, bool as_base) {
   int pending = begin_destruction(type);
-  destroy_parts(p, type, pending);
+  destroy_parts(p, type, pending, as_base);
   finish_destruction(pending);
 }
-void Lower::destroy_parts(int p, Ty type, int pending) {
+void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
   if (!needs_destruction(type))
     return;
   if (type->object()) {
@@ -266,11 +282,13 @@ void Lower::destroy_parts(int p, Ty type, int pending) {
       for (auto it = type->record->fields.rbegin();
            it != type->record->fields.rend(); ++it) {
         auto f = *it;
+        if (as_base && f->is_virtual_base)
+          continue;
         if (f->type->aggregate()) {
           int address = offset(p, f->offset);
           if (f->is_base)
             set_dynamic_type(address, f->type->record);
-          destroy_parts(address, f->type, pending);
+          destroy_parts(address, f->type, pending, f->is_base);
         }
       }
   } else if (type->array() && type->elem->aggregate()) {
@@ -474,8 +492,8 @@ void Lower::statement(Expr e) {
   case N::Delegate:
     // [except.ctor] After the target constructor completes, unwinding
     // must destroy the entire object, including its destructor body.
-    init(object, source->owner->type, e->arg());
-    constructing.emplace_back(object, source->owner->type);
+    init(object, source->owner->type, e->arg(), base_constructor);
+    constructing.push_back({object, source->owner->type, base_constructor});
     finish_temps();
     break;
   case N::SetDynamic:
@@ -483,11 +501,13 @@ void Lower::statement(Expr e) {
     break;
   case N::Decl:
     if (e->var->storage == Storage::Field) {
+      if (base_constructor && e->var->is_virtual_base)
+        break;
       int slot = offset(object, e->var->offset);
       slot = union_field(slot, e->var, true);
       init_field(object, slot, e->var, e->arg());
       if (e->var->type->aggregate())
-        constructing.emplace_back(slot, e->var->type);
+        constructing.push_back({slot, e->var->type, e->var->is_base});
     } else
       declare(e->var);
     finish_temps();
@@ -573,9 +593,10 @@ void Lower::statement(Expr e) {
     finish_temps();
   }
 }
-void Lower::function(Function &f) {
+void Lower::function(Function &f, bool as_base) {
   source = &f;
-  out.name = f.symbol;
+  base_constructor = as_base;
+  out.name = f.symbol + (as_base ? ".base" : "");
   out.result = f.result->indirect_value() ? ir::Void : f.result->ir_type();
   out.variadic = f.variadic;
   out.local = f.local;
@@ -627,12 +648,14 @@ void Lower::function(Function &f) {
       live.push_back({dst, t});
     }
   }
+  if (f.ctor && !as_base)
+    link_bases(object, f.owner);
   if (f.defaulted && transfer_member(f)) {
     auto param = f.non_object_parameters().front();
     if (f.explicit_object())
       object = locals.at(f.params.front());
     transfer(object, locals.at(param), f.owner->type, !f.ctor,
-             param->type->k == K::RRef, param->type->elem->is_const);
+             param->type->k == K::RRef, param->type->elem->is_const, as_base);
     if (!f.ctor)
       b.emit(ir::Ret, ir::Void, {object});
   } else

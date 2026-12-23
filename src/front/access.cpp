@@ -15,7 +15,8 @@ string_view access_name(Access access) {
 }
 
 bool Record::aggregate() const {
-  if (lambda || has_constructor_template || polymorphic())
+  if (lambda || has_constructor_template || !virtual_bases.empty() ||
+      polymorphic())
     return false;
   for (auto field : fields)
     if (field->access != Access::Public)
@@ -85,17 +86,16 @@ int Parser::base_offset(Record *derived, Record *base) const {
   int delta = derived->offset_to(base, false);
   if (delta < 0 || derived == base)
     return delta;
-  // Ambiguity above is independent of access. On the unique path, each
-  // inheritance specifier is checked in the context of this use.
+  // Access is checked after subobject identity. One public path to
+  // a shared virtual base suffices even if an earlier path was private.
   for (auto edge : derived->bases) {
     auto next = edge->type->record;
     if (next->offset_to(base, false) == -1)
       continue;
-    if (!accessible(derived, edge->access) || base_offset(next, base) < 0)
-      return -3;
-    break;
+    if (accessible(derived, edge->access) && base_offset(next, base) >= 0)
+      return delta;
   }
-  return delta;
+  return -3;
 }
 
 const Record::Import *Record::introduced(Record *base, const string &id) const {

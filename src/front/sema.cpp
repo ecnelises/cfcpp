@@ -538,6 +538,9 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
       return base_cast(e, to, delta);
     if (explicit_cast) {
       int down = base_offset(dst->record, src->record);
+      if (down >= 0 && dst->record->virtual_at(down))
+        diagnostic(loc, "static downcast through a virtual base",
+                   "E.cast.virtual-base");
       if (down >= 0)
         return base_cast(e, to, -down);
     }

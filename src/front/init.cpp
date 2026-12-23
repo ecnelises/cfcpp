@@ -58,6 +58,10 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   body.template_depth = template_depth;
   body.unevaluated = unevaluated;
   for (auto f : r.fields) {
+    if (r.abstract && f->is_virtual_base) {
+      result->children.push_back(nullptr);
+      continue;
+    }
     if (r.is_union && !f->has_initializer())
       continue;
     body.initializing_base = f->is_base ? f->type->record : nullptr;
