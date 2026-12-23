@@ -870,8 +870,13 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     for (size_t i = 0; i < d.params.size(); ++i) {
       auto old = prev->params[i];
       auto now = d.params[i];
-      if (old->has_initializer() && now->has_initializer())
+      if (old->has_initializer() && now->has_initializer()) {
+        // The template itself already merged these defaults. Replaying a
+        // definition for an earlier specialization sees the same one again.
+        if (current.function_template && prev->pattern && !prev->defined)
+          continue;
         diagnostic(d.loc, "duplicate default argument");
+      }
       if (now->has_initializer())
         std::swap(old, now);
       now->init = old->init;
@@ -989,6 +994,10 @@ void Parser::require_body(Function *f, const Loc &use) {
   if (!ctx.delayed.contains(f)) {
     if (f->owner && !f->owner->complete)
       f->body_requested = true;
+    return;
+  }
+  if (ctx.delayed.at(f).tokens.empty()) {
+    f->body_requested = true;
     return;
   }
   auto saved = std::move(ctx.delayed.at(f));

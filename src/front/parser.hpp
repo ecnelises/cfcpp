@@ -248,6 +248,9 @@ class Parser {
   Function *resolve(const Overloads &set, const Args &args, Expr object,
                     Loc loc, string name);
   void template_decl();
+  bool merge_redeclaration(Template &def,
+                           const vector<Template *> &declarations);
+  void expand_signature(const Template &def);
   bool eligible(Function *method);
   Tokens requires_clause();
   bool concept_name(const string &name) const;

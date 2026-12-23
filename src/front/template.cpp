@@ -372,6 +372,7 @@ void Parser::template_decl() {
       auto class_name = unqualified(owner->name);
       if (tokens[match].is(class_name.substr(0, class_name.find('<')))) {
         def.constructor = true;
+        owner->has_constructor_template = true;
         tokens[match].text = class_name;
       }
     }
@@ -458,26 +459,7 @@ void Parser::template_decl() {
                    "E.template.redecl");
       auto &keep = def.forward ? *previous : def;
       auto &other = def.forward ? def : *previous;
-      for (size_t i = 0; i < def.params.size(); ++i) {
-        auto &target = keep.params[i];
-        auto &source = other.params[i];
-        if (target.type != source.type || target.pack != source.pack)
-          diagnostic(loc, "inconsistent template parameter kind",
-                     "E.template.redecl");
-        if (source.fallback.empty())
-          continue;
-        if (!target.fallback.empty())
-          diagnostic(loc, "redefinition of default template argument",
-                     "E.template.redecl");
-        target.fallback = source.fallback;
-        // A later definition may rename the earlier type parameters.
-        for (auto &token : target.fallback)
-          for (size_t j = 0; j < i; ++j)
-            if (token.is(other.params[j].name)) {
-              token.text = keep.params[j].name;
-              break;
-            }
-      }
+      merge_template_defaults(keep, other, loc);
       if (exporting && !owner && !previous->exported)
         diagnostic(loc,
                    "export follows non-exported class template declaration",
@@ -488,8 +470,41 @@ void Parser::template_decl() {
       return;
     }
   }
+  if (merge_redeclaration(def, declarations))
+    return;
   declarations.push_back(&def);
   publish(def.name, nullptr, nullptr, nullptr, &def);
+}
+void Parser::expand_signature(const Template &def) {
+  // Form just the function signature for overload resolution. An
+  // expansion in a discarded candidate's body or mem-initializer is
+  // not instantiated here, even when its packs have different sizes.
+  Tokens body;
+  if (!def.record && !def.alias && !def.variable && !def.guide &&
+      !tokens.empty() && tokens.back().is("}")) {
+    size_t start = tokens.size();
+    int braces = 0;
+    do {
+      auto &token = tokens[--start];
+      braces += int(token.is("}")) - int(token.is("{"));
+    } while (start && braces);
+    if (def.constructor) {
+      int nesting = 0;
+      for (size_t i = 0; i < start; ++i) {
+        auto &t = tokens[i];
+        if (t.is(":") && !nesting) {
+          start = i;
+          break;
+        }
+        nesting += int(t.is("(") || t.is("{") || t.is("["));
+        nesting -= int(t.is(")") || t.is("}") || t.is("]"));
+      }
+    }
+    body.assign(tokens.begin() + start, tokens.end());
+    tokens.resize(start);
+  }
+  expand_packs();
+  tokens.insert(tokens.end(), body.begin(), body.end());
 }
 string Parser::bind(const Template &def, vector<Tokens> args,
                     const Args &call_args, Loc loc, const Parser &use) {
@@ -743,37 +758,8 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       bind_value(param, param.name, expression);
     }
   }
-  if (variadic) {
-    // Form just the function signature for overload resolution. An
-    // expansion in a discarded candidate's body or mem-initializer is
-    // not instantiated here, even when its packs have different sizes.
-    Tokens body;
-    if (!def.record && !def.alias && !def.variable && !def.guide &&
-        !tokens.empty() && tokens.back().is("}")) {
-      size_t start = tokens.size();
-      int braces = 0;
-      do {
-        auto &token = tokens[--start];
-        braces += int(token.is("}")) - int(token.is("{"));
-      } while (start && braces);
-      if (def.constructor) {
-        int nesting = 0;
-        for (size_t i = 0; i < start; ++i) {
-          auto &t = tokens[i];
-          if (t.is(":") && !nesting) {
-            start = i;
-            break;
-          }
-          nesting += int(t.is("(") || t.is("{") || t.is("["));
-          nesting -= int(t.is(")") || t.is("}") || t.is("]"));
-        }
-      }
-      body.assign(tokens.begin() + start, tokens.end());
-      tokens.resize(start);
-    }
-    expand_packs();
-    tokens.insert(tokens.end(), body.begin(), body.end());
-  }
+  if (variadic)
+    expand_signature(def);
   if (!def.constraint.empty()) {
     if (!satisfies(def))
       return {};
@@ -932,6 +918,10 @@ Overloads Parser::specialize(const string &name,
         if (ctx.instantiated.contains(key)) {
           auto f = ctx.instantiated.at(key);
           f->pattern = def;
+          if (def->forward && !f->defined && !ctx.delayed.contains(f))
+            ctx.delayed.emplace(
+                f, DelayedBody{
+                       {}, p.scopes, def->scope, def->owner, p.template_depth});
           result.push_back(f);
         }
       } catch (const Error &e) {

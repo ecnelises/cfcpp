@@ -16,31 +16,45 @@ bool aggregate(Ty t) {
     return true;
   return t->object() && t->record->aggregate();
 }
-bool trivial(Ty t, bool copy_only) {
-  if (t->array())
-    return trivial(t->elem, copy_only);
-  if (!t->object())
-    return t->scalar() || t->ref();
-  if (t->record->polymorphic() || t->record->destructor.deleted ||
-      !t->record->destructor.trivial)
+// [class.prop] Test eligible special members, independently of the
+// constructors and assignment templates instantiated so far. In particular,
+// a user-provided converting constructor does not affect triviality.
+bool trivially_copyable(Ty type) {
+  auto elem = scalar_base(type);
+  if (!elem->object())
+    return elem->scalar();
+  auto &record = *elem->record;
+  if (record.polymorphic() || record.destructor.deleted ||
+      !record.destructor.trivial)
     return false;
-  for (auto f : t->record->methods) {
-    if (f->is_deleted || f->defaulted)
+  for (auto fn : record.methods) {
+    if (fn->function_template || fn->is_deleted || fn->defaulted ||
+        fn->params.empty())
       continue;
-    if (f->dtor)
+    auto param = fn->params.front()->type;
+    if (fn->ctor) {
+      if (!param->ref() ||
+          (fn->params.size() > 1 && !fn->params[1]->has_initializer()))
+        continue;
+    } else if (fn->params.size() != 1 || !fn->name.ends_with("::operator="))
+      continue;
+    if ((param->ref() ? param->elem : param)->plain == elem->plain)
       return false;
-    if (f->ctor || f->name.ends_with("::operator=")) {
-      if (!copy_only)
-        return false;
-      if (f->params.size() == 1 && f->params.front()->type->ref() &&
-          f->params.front()->type->elem->plain == t->plain)
-        return false;
-    }
   }
-  for (auto f : t->record->fields)
-    if ((!copy_only && f->has_initializer()) || !trivial(f->type, copy_only))
-      return false;
-  return true;
+  // Inspect generated and explicitly defaulted operations, including
+  // deletion by a base or member. Access from outside the class does not
+  // affect eligibility.
+  bool eligible = false;
+  for (bool assignment : {false, true})
+    for (bool move : {false, true}) {
+      auto operation = transfer_for(elem->plain, assignment, move, false);
+      if (!operation.deleted) {
+        eligible = true;
+        if (!operation.trivial)
+          return false;
+      }
+    }
+  return eligible;
 }
 } // namespace
 // Type transformations and compiler queries used by the library. The public
@@ -217,10 +231,12 @@ Expr Parser::trait() {
       return scalar_base(t)->is_const;
     if (op == "is_volatile")
       return scalar_base(t)->is_volatile;
-    if (op == "is_trivial")
-      return !t->ref() && trivial(t, false);
+    if (op == "is_trivial") {
+      auto ctor = default_construction_of(scalar_base(t));
+      return !ctor.deleted && ctor.trivial && trivially_copyable(t);
+    }
     if (op == "is_trivially_copyable")
-      return !t->ref() && trivial(t, true);
+      return trivially_copyable(t);
     if (op == "is_destructible" || op == "is_nothrow_destructible" ||
         op == "is_trivially_destructible") {
       auto plan = destruction_of(t);
@@ -323,8 +339,8 @@ Expr Parser::trait() {
         return false;
       auto elem = scalar_base(t);
       if (rest.empty() && elem->object() &&
-          !ctx.generic.contains(elem->record->name +
-                                "::" + unqualified(elem->record->name))) {
+          (!elem->record->has_constructor_template ||
+           elem->record->default_ctor.method)) {
         if (op == "is_nothrow_constructible")
           default_exceptions(*elem->record);
         auto plan = default_construction_of(t);
@@ -347,8 +363,8 @@ Expr Parser::trait() {
                (op != "is_trivially_constructible" || plan.trivial) &&
                (op != "is_nothrow_constructible" || plan.no_throw);
       }
-      if (op == "is_trivially_constructible" && !trivial(t, !rest.empty()))
-        return false;
+      if (rest.empty() && t->array())
+        t = elem;
       if (!t->object())
         return rest.empty() ? !t->ref()
                             : rest.size() == 1 && rank(arg(rest[0]), t) < 99;

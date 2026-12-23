@@ -377,8 +377,11 @@ Expr Parser::initializer(Ty type, bool direct) {
     auto args = list(")");
     if (type->object())
       return construct(type, std::move(args), loc);
-    return initialize(type, ctx.make(N::Init, loc, nullptr, std::move(args)),
-                      false);
+    // Parenthesized member initializers use direct initialization,
+    // including explicit conversions to the declared reference type.
+    return initialize(
+        type, ctx.make(N::Init, loc, nullptr, std::move(args), "direct"),
+        false);
   }
   return initialize(type, expression(2));
 }

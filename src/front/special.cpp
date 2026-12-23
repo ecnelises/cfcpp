@@ -95,7 +95,7 @@ void Parser::complete_special_members(Record &r) {
   }
   ctor.deleted |=
       (declared_ctor && !ctor.method) || (r.lambda && !r.captureless);
-  ctor.trivial = !dynamic;
+  ctor.trivial = !dynamic && (!r.has_constructor_template || ctor.method);
   dtor.trivial = !virtual_dtor;
   const bool relaxed_union = r.is_union && ctx.opt.dialect.year >= 26;
   const bool initialized_union =

@@ -2,6 +2,8 @@
 #include "front/parser.hpp"
 
 namespace cf::front {
+void merge_template_defaults(Template &target, const Template &source, Loc loc);
+
 struct TemplateValue {
   Expr expression;
   string key;

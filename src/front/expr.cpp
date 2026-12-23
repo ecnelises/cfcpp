@@ -196,7 +196,11 @@ Ty Parser::enclosed_type() {
     if (is(")"))
       return type;
   } catch (const Error &ex) {
-    if (ex.code != "E.parse" && ex.code != "E.lookup.type")
+    // In (bool(ns::f<I>())) the speculative function type would
+    // require f to name a class template. Retry as an expression if
+    // that lookup failed in the immediate context.
+    if (ex.code != "E.parse" && ex.code != "E.lookup.type" &&
+        !(ex.code == "E.template" && ex.notes.empty()))
       throw;
   }
   pos = saved;

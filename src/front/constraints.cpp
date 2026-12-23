@@ -143,9 +143,18 @@ Tokens Parser::requires_clause() {
       if (is("true") || is("false"))
         pop();
       else {
-        qualified_id();
-        if (is("<"))
-          template_args();
+        // Record the syntax only. Resolving a qualifier such as
+        // Predicate<T>::value would instantiate it before T is bound.
+        take("::");
+        do {
+          take("template");
+          if (take("decltype"))
+            group("(", ")");
+          else
+            identifier();
+          if (is("<"))
+            template_args();
+        } while (take("::"));
       }
     }
   } while (take("&&") || take("||"));

@@ -1,0 +1,290 @@
+#include "front/match.hpp"
+#include <algorithm>
+
+namespace cf::front {
+namespace {
+// [temp.over.link] Preserve the dependent token sequence. Two templates
+// which happen to substitute to the same function type are still distinct.
+// Names of template and function parameters denote positions in the list.
+using Names = Map<string>;
+string key(std::span<const Token> tokens, const Names &names) {
+  string value;
+  for (auto &token : tokens) {
+    auto it = names.find(token.text);
+    value += it == names.end() ? token.text : it->second;
+    value += ' ';
+  }
+  return value;
+}
+bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
+                Names &left, Names &right) {
+  if (a.size() != b.size())
+    return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    auto &x = a[i];
+    auto &y = b[i];
+    if (x.pack != y.pack || x.type != y.type ||
+        bool(x.template_params) != bool(y.template_params) ||
+        key(x.declared, left) != key(y.declared, right))
+      return false;
+    if (x.template_params) {
+      auto nested_left = left, nested_right = right;
+      if (!equivalent(*x.template_params, *y.template_params, nested_left,
+                      nested_right))
+        return false;
+    }
+    left[x.name] = right[y.name] = "$T" + to_string(i);
+  }
+  return true;
+}
+
+struct Signature {
+  string value, constant, exception;
+  vector<size_t> ends;
+  vector<Tokens> defaults;
+  Names names;
+};
+
+// An identifier following a complete type names a parameter. Do not strip
+// the last component of a qualified type, or the sole name in "const T".
+size_t parameter_id(const Tokens &form) {
+  bool type = false;
+  int depth = 0;
+  for (size_t i = 0; i < form.size(); ++i) {
+    auto &t = form[i];
+    if (!depth && t.id() && !keyword(t.text) && (!i || !form[i - 1].is("::")) &&
+        (i + 1 == form.size() || form[i + 1].is("[")) && type)
+      return i;
+    if (!depth && t.id() && !t.is("const") && !t.is("volatile") &&
+        !t.is("typename") && !t.is("class") && !t.is("struct") &&
+        !t.is("enum") && !t.is("union"))
+      type = true;
+    if (t.is("(") || t.is("<") || t.is("["))
+      ++depth;
+    if (depth && (t.is(")") || t.is(">") || t.is("]")))
+      --depth;
+    if (t.is(">>"))
+      depth = std::max(0, depth - 2);
+    if (i && i + 1 < form.size() && form[i + 1].is(")") &&
+        (form[i - 1].is("*") || form[i - 1].is("&")) && t.id())
+      return i;
+  }
+  return form.size();
+}
+
+std::optional<Signature> signature(const Template &def, Names mapping) {
+  auto name = unqualified(def.name);
+  auto body = std::span(def.body);
+  size_t open = 1;
+  while (open < body.size() && !(body[open - 1].is(name) && body[open].is("(")))
+    ++open;
+  if (open == body.size())
+    return {};
+  Signature result;
+  result.names = std::move(mapping);
+  auto &names = result.names;
+  result.value = key(def.constraint, names) + "|";
+  for (auto &t : body.first(open))
+    if (t.is("constexpr") || t.is("consteval"))
+      result.constant = t.text;
+    else if (!t.is("inline") && !t.is("extern") && !t.is("friend"))
+      result.value += key({&t, 1}, names);
+  int depth = 1;
+  auto end = open;
+  while (++end < body.size()) {
+    depth += int(body[end].is("(")) - int(body[end].is(")"));
+    if (!depth)
+      break;
+  }
+  if (depth || end + 1 >= body.size())
+    return {};
+  auto offset = open + 1;
+  auto params = split_arguments(
+      Tokens(def.body.begin() + offset, def.body.begin() + end));
+  for (auto &param : params) {
+    auto eq = std::ranges::find(param, "=", &Token::text);
+    result.ends.push_back(offset + (eq - param.begin()));
+    offset += param.size() + 1;
+    result.defaults.emplace_back(eq, param.end());
+    param.erase(eq, param.end());
+    size_t id = parameter_id(param);
+    if (id != param.size()) {
+      names[param[id].text] = "$A" + to_string(result.ends.size());
+      param.erase(param.begin() + id);
+    }
+    result.value += "|" + key(param, names);
+  }
+  auto stop = body.size() - 1;
+  if (body.back().is("}")) {
+    depth = 1;
+    while (stop && depth) {
+      auto &t = body[--stop];
+      depth += int(t.is("}")) - int(t.is("{"));
+    }
+  } else if (stop >= 2 && body[stop - 2].is("="))
+    stop -= 2;
+  if (stop <= end)
+    return {};
+  size_t suffix = end + 1;
+  if (suffix < stop && body[suffix].is("noexcept")) {
+    ++suffix;
+    result.exception = "true ";
+    if (suffix < stop && body[suffix].is("(")) {
+      size_t first = ++suffix;
+      depth = 1;
+      for (; suffix < stop && depth; ++suffix)
+        depth += int(body[suffix].is("(")) - int(body[suffix].is(")"));
+      if (depth)
+        return {};
+      result.exception = key(body.subspan(first, suffix - first - 1), names);
+      if (result.exception == "false ")
+        result.exception.clear();
+    }
+  }
+  result.value += ")" + key(body.subspan(suffix, stop - suffix), names);
+  return result;
+}
+} // namespace
+
+void merge_template_defaults(Template &target, const Template &source,
+                             Loc loc) {
+  for (size_t i = 0; i < target.params.size(); ++i) {
+    auto &to = target.params[i];
+    auto &from = source.params[i];
+    if (to.type != from.type || to.pack != from.pack)
+      fail(loc, "inconsistent template parameter kind", "E.template.redecl");
+    if (from.fallback.empty())
+      continue;
+    if (!to.fallback.empty())
+      fail(loc, "redefinition of default template argument",
+           "E.template.redecl");
+    to.fallback = from.fallback;
+    for (auto &token : to.fallback)
+      for (size_t j = 0; j < i; ++j)
+        if (token.is(source.params[j].name)) {
+          token.text = target.params[j].name;
+          break;
+        }
+  }
+}
+
+namespace {
+bool merge_function_template(Template &previous, Template &def) {
+  auto &kept = def.forward ? previous : def;
+  auto &other = def.forward ? def : previous;
+  const auto &loc = def.loc;
+  Names a, b;
+  if (!equivalent(kept.params, other.params, a, b))
+    return false;
+  auto left = signature(kept, std::move(a));
+  auto right = signature(other, std::move(b));
+  if (!left || !right || left->value != right->value ||
+      left->ends.size() != right->ends.size())
+    return false;
+  if (left->constant != right->constant)
+    fail(loc, "inconsistent constexpr or consteval declaration",
+         "E.template.redecl");
+  if (left->exception != right->exception)
+    fail(loc, "incompatible exception specification for '" + def.name + "'",
+         "E.except.spec");
+  if (def.body.size() >= 3 && def.body[def.body.size() - 2].is("delete"))
+    fail(loc, "deleted definition must be the first declaration",
+         "E.delete.redeclaration");
+  if (!kept.forward && !other.forward)
+    fail(loc, "redefinition of function template '" + kept.name + "'",
+         "E.template.redecl");
+  merge_template_defaults(kept, other, loc);
+  // Insert from right to left so saved indices remain valid.
+  for (size_t i = left->ends.size(); i--;) {
+    const auto &later = def.forward ? right : left;
+    if (!later->defaults[i].empty())
+      fail(loc,
+           "a later declaration of a function template cannot add a default "
+           "argument",
+           "E.template.redecl");
+    auto &args = right->defaults[i];
+    if (args.empty())
+      continue;
+    for (auto &t : args)
+      if (auto it = right->names.find(t.text); it != right->names.end())
+        for (auto &[id, canonical] : left->names)
+          if (canonical == it->second) {
+            t.text = id;
+            break;
+          }
+    kept.body.insert(kept.body.begin() + left->ends[i], args.begin(),
+                     args.end());
+  }
+  return true;
+}
+
+} // namespace
+
+bool Parser::merge_redeclaration(Template &def,
+                                 const vector<Template *> &declarations) {
+  auto loc = def.loc;
+  if (!def.owner && !def.record && !def.alias && !def.variable && !def.guide &&
+      !def.friend_class) {
+    auto n = def.body.size();
+    def.forward =
+        n && def.body.back().is(";") && !(n >= 3 && def.body[n - 3].is("="));
+    for (auto previous : declarations) {
+      if (previous->owner || previous->record || previous->alias ||
+          previous->variable || previous->guide || previous->friend_class ||
+          previous->scope != def.scope)
+        continue;
+      if (!merge_function_template(*previous, def))
+        continue;
+      if (exporting && !previous->exported)
+        diagnostic(loc,
+                   "export follows non-exported function template declaration",
+                   "E.module.redeclaration");
+      if (!def.forward) {
+        // A specialization can be used between its declaration and the
+        // definition. Keep its identity, even if parameter names change.
+        auto old_params = previous->params;
+        def.loc = previous->loc;
+        def.exported = previous->exported;
+        *previous = def;
+        vector<std::pair<string, Function *>> pending;
+        for (auto &[id, f] : ctx.instantiated)
+          if (f->pattern == previous && !f->defined && ctx.delayed.contains(f))
+            pending.emplace_back(id, f);
+        for (auto &[id, f] : pending) {
+          auto saved = std::move(ctx.delayed.at(f));
+          ctx.delayed.erase(f);
+          auto &scope = saved.scopes.back();
+          auto rename = [&](auto &map) {
+            auto origin = map;
+            for (auto &param : old_params)
+              map.erase(param.name);
+            for (size_t i = 0; i < old_params.size(); ++i)
+              if (auto it = origin.find(old_params[i].name); it != origin.end())
+                map.emplace(def.params[i].name, it->second);
+          };
+          rename(scope.names);
+          rename(scope.vars);
+          rename(scope.packs);
+          Parser p(ctx, def.body);
+          p.scopes = std::move(saved.scopes);
+          p.ns = def.scope;
+          p.template_depth = saved.depth;
+          p.template_order = f->template_order;
+          p.specialization = id;
+          p.constrained = f->constrained;
+          if (std::ranges::any_of(def.params, &TemplateParam::pack))
+            p.expand_signature(def);
+          bool requested = f->body_requested;
+          p.translation_unit();
+          f->pattern = previous;
+          if (requested)
+            require_body(f, f->loc);
+        }
+      }
+      publish(previous->name, nullptr, nullptr, nullptr, previous);
+      return true;
+    }
+  }
+  return false;
+}
+} // namespace cf::front

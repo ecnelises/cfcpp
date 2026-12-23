@@ -303,6 +303,9 @@ struct Record {
   int size = 0, align = 1;
   bool complete = false, is_union = false, is_class = false;
   bool lambda = false, captureless = false;
+  // The presence of a constructor template affects aggregate status even
+  // before any specialization has entered the method table.
+  bool has_constructor_template = false;
   bool is_final = false, abstract = false, virtual_destructor = false;
   SpecialMember default_ctor, destructor;
   bool const_default = false;
