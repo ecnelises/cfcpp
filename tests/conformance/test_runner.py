@@ -27,6 +27,34 @@ class TestHarness(unittest.TestCase):
         p = CompletedProcess([], rc, b"", data)
         return diagnostic(p, "check", self.case, True).status
 
+    def test_constexpr_call_chain(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            path = root / "suite/call.cpp"
+            path.parent.mkdir()
+            source = ('/* cf-test\npurpose = "check callee and caller locations"\n'
+                      'clauses = ["expr.const"]\nmode = "diagnose"\ncode = "E.constexpr"\n'
+                      '*/\nconstexpr int f(int &x) { return x; } // cf-fail\n'
+                      'void g(int &x) { static_assert(f(x) == 42); } // cf-call\n')
+            for invalid in [source + "// cf-call\n", source.replace("cf-fail", "other"),
+                            source.replace("E.constexpr", "E.parse")]:
+                path.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    load_cases(root)
+            path.write_text(source)
+            case = load_cases(root)[0][0]
+            self.assertEqual((case.line, case.reference_line), (7, 8))
+            self.case = replace(case, path=Path("fixture.cpp"))
+            self.record["code"] = case.code
+            self.assertEqual(self.verdict(json.dumps(self.record).encode()), "FAIL")
+            note = {"message": "in call to 'f'", "location": dict(self.record["location"], line=8)}
+            self.record["notes"] = [note]
+            self.assertEqual(self.verdict(json.dumps(self.record).encode()), "PASS")
+            note["location"]["file"] = "other.cpp"
+            self.assertEqual(self.verdict(json.dumps(self.record).encode()), "FAIL")
+            self.record["notes"] = [{}]
+            self.assertEqual(self.verdict(json.dumps(self.record).encode()), "ERROR")
+
     def test_snapshot_isolated(self):
         with TemporaryDirectory() as work:
             prefix = Path(work)

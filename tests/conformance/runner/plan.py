@@ -39,6 +39,11 @@ class Case:
     units: tuple[tuple[str, str], ...] = ()
     stdin_hex: str = ""
     profile: str = ""
+    call_line: int = 0
+
+    @property
+    def reference_line(self):
+        return self.call_line or self.line
 
     @property
     def input_bytes(self):
@@ -113,13 +118,17 @@ def parse_case(path, root, lookup):
         require(unit.is_file() and unit.resolve().is_relative_to(root.resolve()),
                 f"missing or external translation unit: {name}")
         source_bytes = unit.read_bytes()
-        require(source_bytes.strip() and b"// cf-fail" not in source_bytes,
+        require(source_bytes.strip() and not re.search(rb"//\s*cf-(fail|call)\b", source_bytes),
                 "place expected failures only in the primary source")
         units.append((name, hashlib.sha256(source_bytes).hexdigest()))
     fields = FIELDS | {"purpose", "years", "units"} | {f"cxx{year}" for year in years}
     require(not (data.keys() - fields), f"unknown fields {sorted(data.keys() - fields)}")
     expected = [i for i, s in enumerate(text.splitlines(), 1)
                 if re.search(r"//\s*cf-fail\b", s)]
+    calls = [i for i, s in enumerate(text.splitlines(), 1)
+             if re.search(r"//\s*cf-call\b", s)]
+    require(not calls or (len(calls) == 1 and expected and calls[0] not in expected),
+            "use one // cf-call on a distinct caller line with a // cf-fail location")
     variants = []
     for y in years:
         override = data.get(f"cxx{y}", {})
@@ -168,6 +177,11 @@ def parse_case(path, root, lookup):
             require(code.startswith(prefix) and len(code) > len(prefix), "missing or invalid diagnostic code")
             require(not code.startswith(("E.driver", "E.input", "E.ir.")),
                     "driver, input and verifier faults cannot satisfy a source diagnostic")
+            if calls:
+                require(mode == "diagnose" and code == "E.constexpr",
+                        "cf-call requires a constant evaluation diagnostic")
+                fields.add("call_line")
+                cfg["call_line"] = calls[0]
             if mode == "diagnose":
                 require(not code.startswith("E.vm."), "diagnose requires a front-end diagnostic")
             if mode == "vm-erroneous":

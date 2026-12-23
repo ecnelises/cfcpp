@@ -74,7 +74,9 @@ def report_row(job, verdict, lookup):
             **({"profile": case.profile, "profile_description": PROFILES[case.profile]}
                if case.profile else {}),
             **({"stdin_hex": case.input_bytes.hex()} if case.input_bytes else {}),
-            "expect": {"code": case.code, "line": case.line, "column": case.column} if case.code
+            "expect": {"code": case.code, "line": case.line, "column": case.column,
+                       **({"call_line": case.call_line, "reference_line": case.reference_line}
+                          if case.call_line else {})} if case.code
             else {"result": case.result, "stdout": case.stdout, "stderr": case.stderr}
             if case.mode == "run" and not job.translation_only else {"translation": "accepted"},
             **asdict(verdict)}

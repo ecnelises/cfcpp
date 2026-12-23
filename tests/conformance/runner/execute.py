@@ -107,6 +107,16 @@ def diagnostic(p, phase, case, expected=False):
     if code != case.code or file != str(case.path) or line != case.line or col < 1 or (
             case.column and case.column != col):
         return failure(phase, f"expected {case.code} at {case.path}:{case.line} / got {message}", code)
+    if case.call_line:
+        notes = detail.get("notes", [])
+        if not isinstance(notes, list) or any(not isinstance(n, dict) or
+                not isinstance(n.get("location"), dict) for n in notes):
+            return error(phase, "invalid diagnostic notes")
+        if not any(n["location"].get("file") == str(case.path) and
+                   n["location"].get("line") == case.call_line and
+                   type(n["location"].get("column")) is int and n["location"]["column"] > 0 and
+                   str(n.get("message", "")).startswith("in call to ") for n in notes):
+            return failure(phase, f"expected call note at {case.path}:{case.call_line}", code)
     return Verdict("PASS", phase, code=code)
 
 
@@ -214,12 +224,12 @@ def edg_reference(job, tmp, timeout):
         # All other catastrophic failures stay distinct from normal errors.
         directive = p.returncode == 4 and edg.DIRECTIVE.search(p.stderr)
         if primary and case.mode == "diagnose":
-            code = edg.error_number(p.stderr, path, case.line, p.returncode)
+            code = edg.error_number(p.stderr, path, case.reference_line, p.returncode)
             if (p.returncode == 2 or directive) and code:
                 return Verdict("PASS", phase, code=code, engine=engine)
             if p.returncode not in (0, 2) and not directive:
                 return Verdict("ERROR", phase, excerpt(p.stderr), engine=engine)
-            return Verdict("FAIL", phase, f"expected EDG error on line {case.line} / " +
+            return Verdict("FAIL", phase, f"expected EDG error on line {case.reference_line} / " +
                            excerpt(p.stderr), engine=engine)
         if p.returncode:
             rejected = directive or p.returncode == 2 or (run and p.returncode == 1)
@@ -276,7 +286,7 @@ def reference(job, tmp, timeout):
     if p.returncode < 0 or b"internal compiler error" in p.stderr:
         return error("reference", "reference compiler fault / " + excerpt(p.stderr))
     if case.mode == "diagnose":
-        marker = f"{case.path}:{case.line}:".encode()
+        marker = f"{case.path}:{case.reference_line}:".encode()
         if p.returncode == 1 and marker in p.stderr:
             return Verdict("PASS", "reference")
         return failure("reference", "missing reference diagnostic on marked line / " + excerpt(p.stderr))
