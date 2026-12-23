@@ -84,7 +84,7 @@ class Parser {
   [[noreturn]] void diagnostic(const Loc &loc, string message,
                                string code = "E.sema") const;
   void since(int year, Loc loc, string feature) const;
-  void attributes();
+  void attributes(Function *target = nullptr);
   Tokens group(string_view open, string_view close, bool edges = false);
   void skip_statement();
   string qualify(string_view name) const;

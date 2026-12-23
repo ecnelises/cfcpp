@@ -1020,7 +1020,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (storage_operator && id.starts_with("operator delete") &&
       !current.explicit_noexcept)
     current.no_throw = true;
-  attributes();
+  attributes(&current);
   if (take("->")) {
     if (current.result != ty[K::Auto])
       diagnostic(d.loc, "trailing return type requires auto");
@@ -1187,6 +1187,14 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (prev->result != current.result || prev->constant != current.constant ||
         prev->immediate != current.immediate)
       diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");
+    if (prev->literal_max && current.literal_max &&
+        prev->literal_max != current.literal_max)
+      diagnostic(d.loc, "conflicting literal_max attributes",
+                 "E.literal.limit");
+    if (current.literal_max)
+      prev->literal_max = current.literal_max;
+    else
+      current.literal_max = prev->literal_max;
     if (current.owner && current.owner->complete && d.name.contains("::")) {
       current.access = prev->access;
       current.is_static = prev->is_static;

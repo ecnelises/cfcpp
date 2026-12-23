@@ -1,0 +1,68 @@
+#pragma once
+#include <compare>
+#include <limits>
+#include <ratio>
+#include <type_traits>
+
+namespace std {
+namespace chrono {
+template <class Rep, class Period = ratio<1>> class duration;
+template <class Clock, class Duration = typename Clock::duration>
+class time_point;
+
+template <class Rep> struct treat_as_floating_point : is_floating_point<Rep> {};
+template <class Rep>
+inline constexpr bool treat_as_floating_point_v =
+    treat_as_floating_point<Rep>::value;
+template <class Rep> struct duration_values {
+  static constexpr Rep zero() noexcept { return Rep(0); }
+  static constexpr Rep min() noexcept { return numeric_limits<Rep>::lowest(); }
+  static constexpr Rep max() noexcept { return numeric_limits<Rep>::max(); }
+};
+template <class T> struct is_clock : bool_constant < requires {
+  typename T::rep;
+  typename T::period;
+  typename T::duration;
+  typename T::time_point;
+  T::is_steady;
+  T::now();
+}>{};
+template <class T> inline constexpr bool is_clock_v = is_clock<T>::value;
+} // namespace chrono
+
+namespace __cf {
+template <class T> struct IsDuration : false_type {};
+template <class Rep, class Period>
+struct IsDuration<chrono::duration<Rep, Period>> : true_type {};
+template <class T>
+concept Duration = IsDuration<T>::value;
+
+template <class A, class B> struct CommonPeriod {
+  static constexpr intmax_t num = ratio_gcd(A::num, B::num);
+  static constexpr intmax_t gcd = ratio_gcd(A::den, B::den);
+  using type = ratio<num, (A::den / gcd) * B::den>;
+};
+// Check the reduced quotient before forming ratio_divide. Failure to
+// represent its numerator or denominator excludes a converting constructor.
+template <class Source, class Dest> struct DurationScale {
+  static constexpr RatioValue factor =
+      ratio_scale(Source::num, Source::den, Dest::num, Dest::den, true);
+};
+template <class R, class P, class S, class Q>
+concept DurationConversion =
+    is_convertible_v<const S &, R> && (DurationScale<Q, P>::factor.den != 0) &&
+    (chrono::treat_as_floating_point_v<R> ||
+     (!chrono::treat_as_floating_point_v<S> &&
+      DurationScale<Q, P>::factor.den == 1));
+} // namespace __cf
+
+template <class R, class P, class S, class Q>
+struct common_type<chrono::duration<R, P>, chrono::duration<S, Q>> {
+  using type = chrono::duration<common_type_t<R, S>,
+                                typename __cf::CommonPeriod<P, Q>::type>;
+};
+template <class C, class D, class E>
+struct common_type<chrono::time_point<C, D>, chrono::time_point<C, E>> {
+  using type = chrono::time_point<C, common_type_t<D, E>>;
+};
+} // namespace std

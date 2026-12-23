@@ -308,6 +308,9 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
           value = versions.at(key);
         if (key == "assume" && opt.dialect.year >= 23)
           value = 202207;
+        if (tokens.size() == 3 && tokens[0].is("cfcpp") && tokens[1].is("::") &&
+            tokens[2].is("literal_max"))
+          value = 1;
       } else {
         auto h = header(tokens, t.loc);
         auto path = find(h);

@@ -32,6 +32,10 @@ Expr Parser::numeric_literal(const Token &token, size_t offset, bool floating) {
     argument.text += floating ? "L" : "ULL";
     Args values{number(argument)};
     auto f = resolve(cooked, values, nullptr, token.loc, name);
+    if (f->literal_max && values.front()->bits > *f->literal_max)
+      diagnostic(token.loc,
+                 "integer literal exceeds the range of suffix '" + suffix + "'",
+                 "E.literal.range");
     return invoke(f, std::move(values), nullptr, token.loc);
   }
 

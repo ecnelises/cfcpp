@@ -1,0 +1,30 @@
+#pragma once
+#include <__cf/chrono_duration>
+namespace std {
+inline namespace literals {
+inline namespace chrono_literals {
+// [time.duration.literals] Check the range at the literal token, including
+// when it appears in an unevaluated operand. Explicit calls remain ordinary
+// constexpr functions.
+#define __CF_DURATION_LITERAL(name, unit)                                      \
+  constexpr chrono::unit name(unsigned long long n)                            \
+      [[cfcpp::literal_max(chrono::unit::max().count())]] {                    \
+    return chrono::unit(static_cast<chrono::unit::rep>(n));                    \
+  }                                                                            \
+  constexpr chrono::duration<long double, chrono::unit::period> name(          \
+      long double n) {                                                         \
+    return chrono::duration<long double, chrono::unit::period>(n);             \
+  }
+__CF_DURATION_LITERAL(operator""h, hours)
+__CF_DURATION_LITERAL(operator""min, minutes)
+__CF_DURATION_LITERAL(operator""s, seconds)
+__CF_DURATION_LITERAL(operator""ms, milliseconds)
+__CF_DURATION_LITERAL(operator""us, microseconds)
+__CF_DURATION_LITERAL(operator""ns, nanoseconds)
+#undef __CF_DURATION_LITERAL
+} // namespace chrono_literals
+} // namespace literals
+namespace chrono {
+using namespace literals::chrono_literals;
+} // namespace chrono
+} // namespace std

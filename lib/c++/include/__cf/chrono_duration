@@ -1,0 +1,105 @@
+#pragma once
+#include <__cf/chrono_traits>
+
+namespace std::chrono {
+template <__cf::Duration To, class Rep, class Period>
+constexpr To duration_cast(const duration<Rep, Period> &d) {
+  using R = typename To::rep;
+  using F = ratio_divide<Period, typename To::period>;
+  using C = common_type_t<R, Rep, intmax_t>;
+  if constexpr (F::num == 1 && F::den == 1)
+    return To(static_cast<R>(d.count()));
+  else if constexpr (F::den == 1)
+    return To(
+        static_cast<R>(static_cast<C>(d.count()) * static_cast<C>(F::num)));
+  else if constexpr (F::num == 1)
+    return To(
+        static_cast<R>(static_cast<C>(d.count()) / static_cast<C>(F::den)));
+  else
+    return To(static_cast<R>(static_cast<C>(d.count()) *
+                             static_cast<C>(F::num) / static_cast<C>(F::den)));
+}
+
+template <class Rep, class Period> class duration {
+  static_assert(!__cf::Duration<Rep> && is_same_v<Rep, remove_cv_t<Rep>>);
+  static_assert(__cf::IsRatio<Period>::value && Period::num > 0);
+  Rep __ticks;
+
+public:
+  using rep = Rep;
+  using period = typename Period::type;
+
+  constexpr duration() = default;
+  template <class R>
+    requires(is_convertible_v<const R &, rep> &&
+             (treat_as_floating_point_v<rep> || !treat_as_floating_point_v<R>))
+  constexpr explicit duration(const R &r) : __ticks(r) {}
+  template <class R, class P>
+    requires __cf::DurationConversion<rep, period, R, P>
+  constexpr duration(const duration<R, P> &d)
+      : __ticks(duration_cast<duration>(d).count()) {}
+  constexpr duration(const duration &) = default;
+  constexpr duration &operator=(const duration &) = default;
+  ~duration() = default;
+  constexpr rep count() const { return __ticks; }
+  constexpr common_type_t<duration> operator+() const {
+    return common_type_t<duration>(*this);
+  }
+  constexpr common_type_t<duration> operator-() const {
+    return common_type_t<duration>(-__ticks);
+  }
+  constexpr duration &operator++() {
+    ++__ticks;
+    return *this;
+  }
+  constexpr duration operator++(int) { return duration(__ticks++); }
+  constexpr duration &operator--() {
+    --__ticks;
+    return *this;
+  }
+  constexpr duration operator--(int) { return duration(__ticks--); }
+  constexpr duration &operator+=(const duration &d) {
+    __ticks += d.count();
+    return *this;
+  }
+  constexpr duration &operator-=(const duration &d) {
+    __ticks -= d.count();
+    return *this;
+  }
+  constexpr duration &operator*=(const rep &r) {
+    __ticks *= r;
+    return *this;
+  }
+  constexpr duration &operator/=(const rep &r) {
+    __ticks /= r;
+    return *this;
+  }
+  constexpr duration &operator%=(const rep &r) {
+    __ticks %= r;
+    return *this;
+  }
+  constexpr duration &operator%=(const duration &d) {
+    __ticks %= d.count();
+    return *this;
+  }
+  static constexpr duration zero() noexcept {
+    return duration(duration_values<rep>::zero());
+  }
+  static constexpr duration min() noexcept {
+    return duration(duration_values<rep>::min());
+  }
+  static constexpr duration max() noexcept {
+    return duration(duration_values<rep>::max());
+  }
+};
+using nanoseconds = duration<long long, nano>;
+using microseconds = duration<long long, micro>;
+using milliseconds = duration<long long, milli>;
+using seconds = duration<long long>;
+using minutes = duration<long long, ratio<60>>;
+using hours = duration<long long, ratio<3600>>;
+using days = duration<long long, ratio<86400>>;
+using weeks = duration<long long, ratio<604800>>;
+using years = duration<long long, ratio<31556952>>;
+using months = duration<long long, ratio<2629746>>;
+} // namespace std::chrono

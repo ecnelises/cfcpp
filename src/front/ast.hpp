@@ -281,6 +281,7 @@ struct Function {
   bool instantiated = false, defined = false, defaulted = false;
   bool body_requested = false;
   bool source_location = false;
+  std::optional<uint64_t> literal_max;
   bool ordinary_return = false;
   std::optional<Coroutine> coroutine;
   bool function_template = false, explicit_ctor = false;

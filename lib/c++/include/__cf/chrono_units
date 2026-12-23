@@ -1,0 +1,94 @@
+#pragma once
+#include <__cf/chrono_duration>
+#include <sstream>
+
+namespace std::__cf {
+// [time.duration.io] Use the ASCII spelling of the microsecond suffix.
+constexpr const char *duration_suffix(intmax_t n, intmax_t d) noexcept {
+  if (n == 1) {
+    if (d == atto::den)
+      return "as";
+    if (d == femto::den)
+      return "fs";
+    if (d == pico::den)
+      return "ps";
+    if (d == nano::den)
+      return "ns";
+    if (d == micro::den)
+      return "us";
+    if (d == milli::den)
+      return "ms";
+    if (d == centi::den)
+      return "cs";
+    if (d == deci::den)
+      return "ds";
+    if (d == 1)
+      return "s";
+  } else if (d == 1) {
+    if (n == deca::num)
+      return "das";
+    if (n == hecto::num)
+      return "hs";
+    if (n == kilo::num)
+      return "ks";
+    if (n == mega::num)
+      return "Ms";
+    if (n == giga::num)
+      return "Gs";
+    if (n == tera::num)
+      return "Ts";
+    if (n == peta::num)
+      return "Ps";
+    if (n == exa::num)
+      return "Es";
+    if (n == 60)
+      return "min";
+    if (n == 3600)
+      return "h";
+    if (n == 86400)
+      return "d";
+  }
+  return nullptr;
+}
+template <class C, class Traits>
+void duration_unit(basic_ostream<C, Traits> &out, intmax_t num, intmax_t den) {
+  if (auto suffix = duration_suffix(num, den)) {
+    while (*suffix)
+      out.put(out.widen(*suffix++));
+    return;
+  }
+  // Ratio components use decimal digits even with a hexadecimal count.
+  auto write = [&](intmax_t n) {
+    char digits[20];
+    size_t i = 0;
+    do {
+      digits[i++] = char('0' + n % 10);
+      n /= 10;
+    } while (n);
+    while (i)
+      out.put(out.widen(digits[--i]));
+  };
+  out.put(out.widen('['));
+  write(num);
+  if (den != 1) {
+    out.put(out.widen('/'));
+    write(den);
+  }
+  out.put(out.widen(']'));
+  out.put(out.widen('s'));
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+template <class C, class Traits, class Rep, class Period>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &out,
+                                     const duration<Rep, Period> &value) {
+  basic_ostringstream<C, Traits> s;
+  s.flags(out.flags());
+  s.imbue(out.getloc());
+  s.precision(out.precision());
+  s << value.count();
+  __cf::duration_unit(s, Period::num, Period::den);
+  return out << s.str();
+}
+} // namespace std::chrono

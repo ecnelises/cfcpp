@@ -1,0 +1,171 @@
+#pragma once
+#include <__cf/binary_float>
+#include <__cf/chrono_duration>
+#include <bit>
+
+namespace std::chrono {
+template <class R, class P, class S, class Q>
+constexpr common_type_t<duration<R, P>, duration<S, Q>>
+operator+(const duration<R, P> &a, const duration<S, Q> &b) {
+  using D = common_type_t<duration<R, P>, duration<S, Q>>;
+  return D(D(a).count() + D(b).count());
+}
+template <class R, class P, class S, class Q>
+constexpr common_type_t<duration<R, P>, duration<S, Q>>
+operator-(const duration<R, P> &a, const duration<S, Q> &b) {
+  using D = common_type_t<duration<R, P>, duration<S, Q>>;
+  return D(D(a).count() - D(b).count());
+}
+template <class R, class P, class S>
+  requires is_convertible_v<const S &, common_type_t<R, S>>
+constexpr duration<common_type_t<R, S>, P> operator*(const duration<R, P> &d,
+                                                     const S &s) {
+  using D = duration<common_type_t<R, S>, P>;
+  return D(D(d).count() * s);
+}
+template <class R, class S, class P>
+  requires is_convertible_v<const R &, common_type_t<R, S>>
+constexpr duration<common_type_t<R, S>, P> operator*(const R &s,
+                                                     const duration<S, P> &d) {
+  return d * s;
+}
+template <class R, class P, class S>
+  requires(!__cf::Duration<S> &&
+           is_convertible_v<const S &, common_type_t<R, S>>)
+constexpr duration<common_type_t<R, S>, P> operator/(const duration<R, P> &d,
+                                                     const S &s) {
+  using D = duration<common_type_t<R, S>, P>;
+  return D(D(d).count() / s);
+}
+template <class R, class P, class S, class Q>
+constexpr common_type_t<R, S> operator/(const duration<R, P> &a,
+                                        const duration<S, Q> &b) {
+  using D = common_type_t<duration<R, P>, duration<S, Q>>;
+  return D(a).count() / D(b).count();
+}
+template <class R, class P, class S>
+  requires(!__cf::Duration<S> &&
+           is_convertible_v<const S &, common_type_t<R, S>>)
+constexpr duration<common_type_t<R, S>, P> operator%(const duration<R, P> &d,
+                                                     const S &s) {
+  using D = duration<common_type_t<R, S>, P>;
+  return D(D(d).count() % s);
+}
+template <class R, class P, class S, class Q>
+constexpr common_type_t<duration<R, P>, duration<S, Q>>
+operator%(const duration<R, P> &a, const duration<S, Q> &b) {
+  using D = common_type_t<duration<R, P>, duration<S, Q>>;
+  return D(D(a).count() % D(b).count());
+}
+
+template <class R, class P, class S, class Q>
+constexpr bool operator==(const duration<R, P> &a, const duration<S, Q> &b) {
+  using D = common_type_t<duration<R, P>, duration<S, Q>>;
+  return D(a).count() == D(b).count();
+}
+template <class R, class P, class S, class Q>
+constexpr bool operator<(const duration<R, P> &a, const duration<S, Q> &b) {
+  using D = common_type_t<duration<R, P>, duration<S, Q>>;
+  return D(a).count() < D(b).count();
+}
+template <class R, class P, class S, class Q>
+constexpr bool operator>(const duration<R, P> &a, const duration<S, Q> &b) {
+  return b < a;
+}
+template <class R, class P, class S, class Q>
+constexpr bool operator<=(const duration<R, P> &a, const duration<S, Q> &b) {
+  return !(b < a);
+}
+template <class R, class P, class S, class Q>
+constexpr bool operator>=(const duration<R, P> &a, const duration<S, Q> &b) {
+  return !(a < b);
+}
+template <class R, class P, class S, class Q>
+  requires three_way_comparable<common_type_t<R, S>>
+constexpr auto operator<=>(const duration<R, P> &a, const duration<S, Q> &b) {
+  using D = common_type_t<duration<R, P>, duration<S, Q>>;
+  return D(a).count() <=> D(b).count();
+}
+} // namespace std::chrono
+
+namespace std::__cf {
+// [time.duration.cast] Work on magnitudes so the most negative tick
+// count is valid. Preserve the full product until division, including
+// when rescaling to the requested period would overflow a single word.
+enum class TimeRounding { Down, Up, Nearest };
+template <class To, TimeRounding mode, class R, class P>
+constexpr To integral_round(const chrono::duration<R, P> &d) {
+  using F = ratio_divide<P, typename To::period>;
+  bool negative = d.count() < 0;
+  auto x = static_cast<uintmax_t>(d.count());
+  if (negative)
+    x = uintmax_t(0) - x;
+  auto parts = ratio_divmod(ratio_product(x, F::num), F::den);
+  auto result = parts.quotient;
+  if (parts.remainder) {
+    if constexpr (mode == TimeRounding::Nearest) {
+      auto other = F::den - parts.remainder;
+      if (parts.remainder > other || (parts.remainder == other && result % 2))
+        ++result;
+    } else if ((mode == TimeRounding::Down) == negative)
+      ++result;
+  }
+  return To(
+      static_cast<typename To::rep>(negative ? uintmax_t(0) - result : result));
+}
+template <class To, TimeRounding mode, class R, class P>
+constexpr To directed_round(const chrono::duration<R, P> &d) {
+  using T = typename To::rep;
+  if constexpr (is_integral_v<T> && is_integral_v<R>)
+    return integral_round<To, mode>(d);
+  else {
+    auto x = chrono::duration_cast<To>(d);
+    constexpr bool down = mode == TimeRounding::Down;
+    if (down ? x > d : x < d) {
+      if constexpr (is_floating_point_v<T>)
+        return To(__cf_math::Binary<T>::adjacent(
+            x.count(),
+            down ? numeric_limits<T>::lowest() : numeric_limits<T>::max()));
+      else if constexpr (down)
+        --x;
+      else
+        ++x;
+    }
+    return x;
+  }
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+template <__cf::Duration To, class R, class P>
+constexpr To floor(const duration<R, P> &d) {
+  return __cf::directed_round<To, __cf::TimeRounding::Down>(d);
+}
+template <__cf::Duration To, class R, class P>
+constexpr To ceil(const duration<R, P> &d) {
+  return __cf::directed_round<To, __cf::TimeRounding::Up>(d);
+}
+template <__cf::Duration To, class R, class P>
+  requires(!treat_as_floating_point_v<typename To::rep>)
+constexpr To round(const duration<R, P> &d) {
+  if constexpr (is_integral_v<typename To::rep> && is_integral_v<R>)
+    return __cf::integral_round<To, __cf::TimeRounding::Nearest>(d);
+  else {
+    auto lower = chrono::floor<To>(d);
+    if (lower == d)
+      return lower;
+    auto upper = lower;
+    ++upper;
+    auto a = d - lower;
+    auto b = upper - d;
+    if (a == b)
+      return lower.count() % 2 == 0 ? lower : upper;
+    return a < b ? lower : upper;
+  }
+}
+template <class R, class P>
+  requires numeric_limits<R>::is_signed
+constexpr duration<R, P> abs(duration<R, P> d) {
+  return d >= d.zero() ? d : -d;
+}
+} // namespace std::chrono

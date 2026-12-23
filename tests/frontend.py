@@ -12,6 +12,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def suite(tool):
     class Source(unittest.TestCase):
+        def test_literal_limits(self):
+            source = r'''#if !__has_cpp_attribute(cfcpp :: literal_max)
+#error missing attribute
+#endif
+constexpr int operator""_m(unsigned long long)
+    [[using cfcpp: literal_max(6 * 7)]];
+constexpr int operator""_m(unsigned long long n) { return int(n); }
+constexpr int operator""_m(long double) { return 9; }
+static_assert(42_m == 42 && 50.0_m == 9);
+int main() { return operator""_m(43ULL) - 1; }
+'''
+            failures = (
+                (source + 'auto v = 43_m;', "E.literal.range"),
+                (source + 'using T = decltype(0x2b_m);', "E.literal.range"),
+                (source + 'constexpr int operator""_m(unsigned long long) '
+                 '[[cfcpp::literal_max(10)]];', "E.literal.limit"),
+                ('void f(unsigned long long) [[cfcpp::literal_max(42)]];', "E.literal.limit"),
+                ('int operator""_b(long double) [[cfcpp::literal_max(42)]];', "E.literal.limit"),
+                ('int operator""_b(unsigned long long) [[cfcpp::literal_max(-1)]];', "E.literal.limit"),
+                ('int operator""_b(unsigned long long) [[cfcpp::literal_max(1.0)]];', "E.literal.limit"),
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "literal.cpp"
+                src.write_text(source)
+                result = json.loads(tool("", "--run", "--json", src))
+                self.assertEqual(result["result"], 42)
+                for body, code in failures:
+                    with self.subTest(body=body):
+                        src.write_text(body)
+                        diag = json.loads(tool("check", "--json", src, ok=False))
+                        self.assertEqual(diag["code"], code)
+
         def test_recursive_satisfaction(self):
             source = """template<class D> struct B {
   int f() requires requires(D d) { d.f(); } { return 42; }
@@ -71,6 +103,9 @@ int main() { example::Site::record(); }
 
         def test_searchers(self):
             self.check_native_model("searchers", 20, "64897 pairs\n")
+
+        def test_chrono_durations(self):
+            self.check_native_model("chrono_durations", 20, "65536 tick conversions\n")
 
         def test_bit_counts(self):
             self.check_native_model("bit_counts", 20, "196864 bit count inputs\n")
@@ -740,6 +775,7 @@ int main() {
                     self.assertEqual([h for h in data["headers"] if h["status"] == "rejected"], [])
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
+                    self.assertIn("chrono", accepted)
                     self.assertEqual("mdspan" in accepted, year >= 23)
                     self.assertEqual("flat_map" in accepted, year >= 23)
                     self.assertEqual("flat_set" in accepted, year >= 23)

@@ -1,0 +1,23 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/chrono_point>
+#include <__cf/hash>
+namespace std {
+template <class R, class P>
+  requires __cf::EnabledHash<R>
+struct hash<chrono::duration<R, P>> {
+  size_t operator()(const chrono::duration<R, P> &d) const
+      noexcept(noexcept(hash<R>()(d.count()))) {
+    return hash<R>()(d.count());
+  }
+};
+template <class C, class D>
+  requires __cf::EnabledHash<D>
+struct hash<chrono::time_point<C, D>> {
+  size_t operator()(const chrono::time_point<C, D> &p) const
+      noexcept(noexcept(hash<D>()(p.time_since_epoch()))) {
+    return hash<D>()(p.time_since_epoch());
+  }
+};
+} // namespace std
+#endif

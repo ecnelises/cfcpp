@@ -1,0 +1,116 @@
+#pragma once
+#include <__cf/chrono_arithmetic>
+
+namespace std::chrono {
+template <class Clock, class Duration> class time_point {
+  static_assert(__cf::Duration<Duration>);
+  Duration __since;
+
+public:
+  using clock = Clock;
+  using duration = Duration;
+  using rep = typename duration::rep;
+  using period = typename duration::period;
+  constexpr time_point() : __since(duration::zero()) {}
+  constexpr explicit time_point(const duration &d) : __since(d) {}
+  template <class D>
+    requires is_convertible_v<D, duration>
+  constexpr time_point(const time_point<clock, D> &p)
+      : __since(p.time_since_epoch()) {}
+  constexpr duration time_since_epoch() const { return __since; }
+  constexpr time_point &operator++() {
+    ++__since;
+    return *this;
+  }
+  constexpr time_point operator++(int) { return time_point(__since++); }
+  constexpr time_point &operator--() {
+    --__since;
+    return *this;
+  }
+  constexpr time_point operator--(int) { return time_point(__since--); }
+  constexpr time_point &operator+=(const duration &d) {
+    __since += d;
+    return *this;
+  }
+  constexpr time_point &operator-=(const duration &d) {
+    __since -= d;
+    return *this;
+  }
+  static constexpr time_point min() noexcept {
+    return time_point(duration::min());
+  }
+  static constexpr time_point max() noexcept {
+    return time_point(duration::max());
+  }
+};
+
+template <class C, class D, class R, class P>
+constexpr time_point<C, common_type_t<D, duration<R, P>>>
+operator+(const time_point<C, D> &t, const duration<R, P> &d) {
+  using T = time_point<C, common_type_t<D, duration<R, P>>>;
+  return T(t.time_since_epoch() + d);
+}
+template <class R, class P, class C, class D>
+constexpr time_point<C, common_type_t<duration<R, P>, D>>
+operator+(const duration<R, P> &d, const time_point<C, D> &t) {
+  return t + d;
+}
+template <class C, class D, class R, class P>
+constexpr time_point<C, common_type_t<D, duration<R, P>>>
+operator-(const time_point<C, D> &t, const duration<R, P> &d) {
+  using T = time_point<C, common_type_t<D, duration<R, P>>>;
+  return T(t.time_since_epoch() - d);
+}
+template <class C, class D, class E>
+constexpr common_type_t<D, E> operator-(const time_point<C, D> &a,
+                                        const time_point<C, E> &b) {
+  return a.time_since_epoch() - b.time_since_epoch();
+}
+template <class C, class D, class E>
+constexpr bool operator==(const time_point<C, D> &a,
+                          const time_point<C, E> &b) {
+  return a.time_since_epoch() == b.time_since_epoch();
+}
+template <class C, class D, class E>
+constexpr bool operator<(const time_point<C, D> &a, const time_point<C, E> &b) {
+  return a.time_since_epoch() < b.time_since_epoch();
+}
+template <class C, class D, class E>
+constexpr bool operator>(const time_point<C, D> &a, const time_point<C, E> &b) {
+  return b < a;
+}
+template <class C, class D, class E>
+constexpr bool operator<=(const time_point<C, D> &a,
+                          const time_point<C, E> &b) {
+  return !(b < a);
+}
+template <class C, class D, class E>
+constexpr bool operator>=(const time_point<C, D> &a,
+                          const time_point<C, E> &b) {
+  return !(a < b);
+}
+template <class C, class D, class E>
+  requires three_way_comparable_with<D, E>
+constexpr auto operator<=>(const time_point<C, D> &a,
+                           const time_point<C, E> &b) {
+  return a.time_since_epoch() <=> b.time_since_epoch();
+}
+
+template <__cf::Duration To, class C, class D>
+constexpr time_point<C, To> time_point_cast(const time_point<C, D> &p) {
+  return time_point<C, To>(chrono::duration_cast<To>(p.time_since_epoch()));
+}
+template <__cf::Duration To, class C, class D>
+constexpr time_point<C, To> floor(const time_point<C, D> &p) {
+  return time_point<C, To>(chrono::floor<To>(p.time_since_epoch()));
+}
+template <__cf::Duration To, class C, class D>
+constexpr time_point<C, To> ceil(const time_point<C, D> &p) {
+  return time_point<C, To>(chrono::ceil<To>(p.time_since_epoch()));
+}
+template <__cf::Duration To, class C, class D>
+  requires(!treat_as_floating_point_v<typename To::rep>)
+constexpr time_point<C, To> round(const time_point<C, D> &p) {
+  return time_point<C, To>(chrono::round<To>(p.time_since_epoch()));
+}
+} // namespace std::chrono

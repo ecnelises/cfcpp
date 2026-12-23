@@ -59,14 +59,53 @@ Tokens Parser::group(string_view open, string_view close, bool edges) {
   }
   return Tokens(tokens.begin() + start + !edges, tokens.begin() + pos - !edges);
 }
-void Parser::attributes() {
+void Parser::attributes(Function *target) {
   while (is("[") && is("[", 1)) {
-    auto all = group("[", "]");
-    if (all.size() < 2 || !all.front().is("[") || !all.back().is("]"))
-      error("malformed attribute list");
-    for (auto &t : all)
-      if (t.is("assume"))
-        since(23, t.loc, "[[assume]]");
+    pos += 2;
+    string scope;
+    if (take("using")) {
+      scope = identifier().text;
+      need(":");
+    }
+    while (!is("]")) {
+      auto attr = pop();
+      if (attr.is(","))
+        continue;
+      auto prefix = scope;
+      if (take("::")) {
+        prefix = attr.text;
+        attr = pop();
+      }
+      if (prefix.empty() && attr.is("assume"))
+        since(23, attr.loc, "[[assume]]");
+      if (prefix == "cfcpp" && attr.is("literal_max")) {
+        if (!target || target->owner || target->variadic ||
+            !unqualified(target->name).starts_with("operator\"\"") ||
+            target->params.size() != 1 ||
+            target->params.front()->type->k != K::ULLong)
+          diagnostic(attr.loc,
+                     "literal_max requires an integer literal operator",
+                     "E.literal.limit");
+        if (target->literal_max)
+          diagnostic(attr.loc, "duplicate literal_max attribute",
+                     "E.literal.limit");
+        need("(");
+        auto value = expression(2);
+        need(")");
+        if (!value->type || !value->type->integral())
+          diagnostic(attr.loc, "literal_max requires an integral constant",
+                     "E.literal.limit");
+        auto limit = constant(ctx, value);
+        if (ir::sign(value->type->ir_type()) && int64_t(limit) < 0)
+          diagnostic(attr.loc, "literal_max cannot be negative",
+                     "E.literal.limit");
+        target->literal_max = limit;
+      } else if (is("("))
+        group("(", ")");
+      take("...");
+    }
+    need("]");
+    need("]");
   }
 }
 void Parser::skip_statement() {
