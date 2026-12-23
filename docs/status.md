@@ -52,6 +52,14 @@ Starting with C++23, as specified in [N4950 expr.const paragraph 8](https://tims
 
 ## Class template instantiation
 
+A [constant template argument](../tests/conformance/cases/language/template-constant-requirement.cpp)
+can require a constexpr definition inside an unevaluated operand. Binding
+the argument retains the lexical context, including the implicit object,
+and evaluates each value in a [pack](../tests/conformance/cases/language/template-constant-pack-unevaluated.cpp).
+A nested class template keeps its enclosing class for member lookup.
+Its [hidden friends](../tests/conformance/cases/language/nested-template-adl.cpp)
+participate in argument-dependent lookup in the enclosing namespace.
+
 The frontend handles the [class template name and definition](../src/front/deduction.cpp) separately. After binding the class template arguments, it retains a type usable for name comparison, deduction, and pointer formation. When it needs to compute a layout, resolve members, determine base conversions, look up hidden friends, or test polymorphism, it uses the definitions and specializations visible at that point. With only a forward declaration available, it retains the original type for later completion. Template parameters match by position, so definitions may rename them. Immediate checking of explicit specializations, two-phase lookup, inter-translation-unit instantiation points, and the ordering of multiple specializations still need work.
 
 [Positive example](../tests/conformance/cases/language/template-demand-partial.cpp)introduces a partial specialization between the alias and the object definition. [Negative example](../tests/conformance/cases/diagnostics/template-demand-access.cpp)requires member access to trigger a static assertion in the class. [RTTI contrast](edg.md#class-template-instantiation-timing-and-rtti)additionally verifies the instantiation timing relied upon by polymorphism queries.

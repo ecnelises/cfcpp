@@ -642,15 +642,15 @@ string Parser::bind(const Template &def, vector<Tokens> args,
                     const Args &arguments, Loc loc, const Parser &use,
                     Ty address_target) {
   auto call_args = std::span(arguments);
-  // Parse explicit arguments in their source context. An unevaluated
-  // operand can refer to the implicit object of the surrounding function.
+  // Preserve name lookup and the implicit object of the enclosing
+  // function. A constant template argument needs its own evaluation
+  // context even inside a requirement, decltype or sizeof ([temp.inst]).
   auto use_context = [&](Parser &input) {
     input.scopes = use.scopes;
     input.ns = use.ns;
     input.owner = use.friend_class ? use.friend_class : use.owner;
     input.self = use.self;
     input.fn = use.fn;
-    input.unevaluated = use.unevaluated;
   };
   auto pack_begin = std::ranges::find(def.params, true, &TemplateParam::pack);
   size_t pack_index = pack_begin - def.params.begin();

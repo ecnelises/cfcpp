@@ -159,6 +159,10 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   }
   ns = def.scope;
   owner = def.owner;
+  // A nested specialization retains its enclosing class for lookup.
+  // Its hidden friends belong to the innermost enclosing namespace.
+  for (auto r = owner; r; r = r->enclosing)
+    ns = scope_of(r->name);
   member_access = def.access;
   auto bindings = std::move(scopes.back());
   scopes = def.environment;
