@@ -101,7 +101,7 @@ def load_macho(data, runtime):
 def execute_report(path, target):
     x64 = target.startswith("x86")
     u = Uc(UC_ARCH_X86, UC_MODE_64) if x64 else Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-    runtime = Runtime(u, x64)
+    runtime = Runtime(u, x64, target.endswith("windows"))
     loader = load_pe if target.endswith("windows") else load_macho
     start = loader(path.read_bytes(), runtime)
     top, end = 0x9000000, 0xa000000
@@ -122,7 +122,7 @@ def execute_report(path, target):
             raise RuntimeError("emulation did not return within the instruction limit")
         runtime.status = u.reg_read(UC_X86_REG_RAX if x64 else UC_ARM64_REG_X0) & 0xffffffff
     return {"result": runtime.status, "stdout": runtime.stdout.decode(),
-            "stderr": runtime.stderr.decode(), "imports": sorted(set(runtime.functions.values()))}
+            "stderr": runtime.stderr.decode(), "imports": sorted(set(runtime.functions.values()) | runtime.data_imports)}
 
 
 def execute(path, target):

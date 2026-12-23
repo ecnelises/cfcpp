@@ -1,6 +1,8 @@
 #pragma once
 #include "ir/ir.hpp"
 #include <map>
+#include <memory>
+#include <span>
 
 namespace cf::ir {
 // A pointer's numeric representation travels separately from the allocation
@@ -91,6 +93,8 @@ class VM {
                       std::optional<uint64_t> write);
   string read_bytes(Value p, size_t n);
   void put(Value p, string_view bytes, Provenance origin);
+  static string pack(uint64_t value, int size);
+  uint64_t unpack(Value p, int size);
   struct ArgumentSequence {
     const vector<Value> *actual;
     const vector<string> *types;
@@ -104,8 +108,45 @@ class VM {
                const vector<string> &variadic_types = {});
   void copy(Value dest, Value source, size_t n, bool aggregate = false);
   string cstring(Value p, size_t max = SIZE_MAX);
-  Value print(const string &name, const vector<Value> &args);
-  Value builtin(const string &name, const vector<Value> &args);
+  struct Stream {
+    int standard = -1;
+    std::shared_ptr<string> file;
+    uint64_t position = 0;
+    int pushed = -1;
+    // Keep the next backing byte separate from a pending pushed byte.
+    // ungetc is permitted even at the beginning of the input.
+    uint64_t tell() const { return position - (position && pushed >= 0); }
+    bool readable = false, writable = false, append = false, eof = false,
+         error = false, reading = false, writing = false, touched = false;
+  };
+  Value standard_streams[3], temporary_name;
+  size_t file_bytes = 0;
+  unsigned temporary_counter = 0;
+  std::unordered_map<uint64_t, Stream> streams;
+  std::unordered_map<string, std::shared_ptr<string>> files;
+  Value standard_stream(int id);
+  void file_error(int number);
+  void drop_file(const std::shared_ptr<string> &file);
+  void stream_read(Stream &file);
+  Stream &stream(Value handle);
+  string &contents(Stream &file);
+  bool stream_write(Stream &file, string_view bytes);
+  int stream_get(Stream &file);
+  struct FormatTypes {
+    std::span<const string> names;
+    string_view at(size_t index) const {
+      return index < names.size() ? string_view(names[index]) : string_view{};
+    }
+  };
+  void check_format(string_view type, char spec, string_view length,
+                    bool reading);
+  std::optional<Value>
+  stream_call(const string &name, const vector<Value> &args, FormatTypes types);
+  Value via_list(const string &name, const vector<Value> &args);
+  Value print(const string &name, const vector<Value> &args, FormatTypes types);
+  Value scan(const string &name, const vector<Value> &args, FormatTypes types);
+  Value builtin(const string &name, const vector<Value> &args,
+                const vector<string> &types = {});
 
 public:
   explicit VM(const Module &m, bool constexpr_mode = false,
@@ -114,7 +155,6 @@ public:
   int depth_limit = 512;
   string output, input, errors;
   vector<string> program_arguments;
-  size_t input_position = 0;
   uint64_t run(const string &name, const vector<uint64_t> &args = {});
   string materialize(const string &initializer, Data &dest);
   uint64_t address(const string &sym) const;

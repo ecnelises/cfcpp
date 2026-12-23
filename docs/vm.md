@@ -51,6 +51,10 @@ Observe `code=E.vm.ub.lifetime` and `location`. The native version of the same p
 
 [The parameter list](varargs.md)is tracked per call frame, with the read cursor retaining paired type and source information. `E.vm.ub.va-list`indicates a list lifetime or pairing error, `E.vm.ub.va-exhausted`corresponds to out-of-bounds parameter access, `E.vm.ub.va-type`corresponds to a type mismatch, and `E.vm.ub.va-start`corresponds to a trailing named parameter that does not meet the requirements in older versions. Tests execute these paths within the VM.
 
+## Files and formatted input/output
+
+[The file model](cstdio.md)stores bytes in a memory directory that is independent for each execution. File names do not point to host paths. Virtual standard streams separately receive input and collect output. Format conversions use the type information of object pointers and variadic arguments to check for partial type errors, field ranges, stream lifetimes, and read/write ordering.
+
 ## Bit fields
 
 [Class layout and bit-fields](layout.md) specify the selected allocation and alignment rules. When a byte is partially initialized, the VM maintains an additional bit mask for it. Writing to a field does not cause adjacent fields to become initialized. `memcpy` copies the mask. Reading an uninitialized plain integer field in automatic storage reports undefined behavior in C++20 and C++23, and error behavior in C++26.

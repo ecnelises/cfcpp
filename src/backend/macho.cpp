@@ -17,6 +17,10 @@ uint32_t flags(Reloc r) {
     return 0x3d000000;
   case PageOff:
     return 0x4c000000;
+  case GotPage:
+    return 0x5d000000;
+  case GotPageOff:
+    return 0x6c000000;
   default:
     fail("unsupported arm64 Mach-O relocation");
   }

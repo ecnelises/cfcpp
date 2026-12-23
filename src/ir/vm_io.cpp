@@ -77,8 +77,64 @@ string VM::cstring(Value p, size_t max) {
   }
   return result;
 }
+// The IR scalar alone cannot distinguish long from long long or the
+// pointee types of two pointers. Use the promoted C++ type when available.
+void VM::check_format(string_view type, char spec, string_view length,
+                      bool reading) {
+  if (!checked || type.empty())
+    return;
+  string expected;
+  if (spec == 's' || spec == '[' || (spec == 'c' && reading)) {
+    expected = length == "l" ? "wchar_t" : "char";
+    if (!reading && type == expected + " const*")
+      return;
+    expected += '*';
+  } else if (spec == 'c') {
+    expected = length == "l" ? "unsigned int" : "int";
+  } else if (spec == 'p') {
+    expected = reading ? "void**" : "void*";
+  } else if (string_view("fFeEgGaA").contains(spec)) {
+    expected = length == "L"               ? "long double"
+               : reading && length.empty() ? "float"
+                                           : "double";
+    if (reading)
+      expected += '*';
+  } else if (string_view("diuoxXbBn").contains(spec)) {
+    bool target = reading || spec == 'n';
+    bool narrow = length == "h" || length == "hh";
+    bool is_unsigned = string_view("uoxXbB").contains(spec);
+    if (!target && narrow) {
+      // The unsigned narrow types also undergo integral promotion to int.
+      if (is_unsigned && type == "unsigned int")
+        return;
+      expected = "int";
+    } else {
+      if (is_unsigned)
+        expected = "unsigned ";
+      if (length == "hh")
+        expected += is_unsigned ? "char" : "signed char";
+      else if (length == "h")
+        expected += "short";
+      else if (length == "l")
+        expected += "long";
+      else if (length == "ll")
+        expected += "long long";
+      else if (length == "t" || length == "j" || length == "z")
+        expected += mod.target.long_size() == 8 ? "long" : "long long";
+      else
+        expected += "int";
+      if (target)
+        expected += '*';
+    }
+  } else
+    return;
+  if (type != expected)
+    ub("format", "expected '" + expected + "' for %" + string(length) + spec +
+                     ", received '" + string(type) + "'");
+}
 // Never pass guest-controlled format strings or pointers to host varargs.
-VM::Value VM::print(const string &name, const vector<Value> &args) {
+VM::Value VM::print(const string &name, const vector<Value> &args,
+                    FormatTypes types) {
   size_t arg = 0;
   auto next = [&] {
     if (arg == args.size())
@@ -92,6 +148,7 @@ VM::Value VM::print(const string &name, const vector<Value> &args) {
   if (name == "snprintf")
     space = next().bits;
   auto fmt = cstring(next());
+  size_t first = arg;
   string result;
   size_t p = 0;
   auto peek = [&] { return p < fmt.size() ? fmt[p] : '\0'; };
@@ -99,7 +156,10 @@ VM::Value VM::print(const string &name, const vector<Value> &args) {
     int n = 0;
     if (peek() == '*') {
       ++p;
-      n = int(next().bits);
+      auto value = next();
+      if (value.type != I32)
+        ub("format", "field width and precision arguments must have type int");
+      n = int(value.bits);
     } else
       while (peek() >= '0' && peek() <= '9') {
         n = n * 10 + (fmt[p++] - '0');
@@ -144,28 +204,69 @@ VM::Value VM::print(const string &name, const vector<Value> &args) {
     if (!peek())
       ub("format", "unfinished format specifier");
     char c = fmt[p++];
+    check_format(types.at(arg - first), c, length, false);
     Value a = next();
     string prefix, body;
     char buffer[1024];
+    int width_bytes = length == "hh"   ? 1
+                      : length == "h"  ? 2
+                      : length.empty() ? 4
+                      : length == "l"  ? mod.target.long_size()
+                                       : 8;
+    if (c == 'n') {
+      if (a.type != Ptr || length == "L" || !flags.empty() || precision >= 0 ||
+          width)
+        ub("format", "invalid %n conversion");
+      resolve(a, width_bytes, true, width_bytes);
+      put(a, pack(result.size(), width_bytes), {});
+      continue;
+    }
     if (c == 's') {
-      if (!length.empty())
-        error("wide formatted output not implemented");
+      if (!length.empty() && length != "l")
+        ub("format", "invalid string length modifier");
       if (a.type != Ptr)
         ub("format", "expected string pointer for %s");
-      body = cstring(a, precision < 0 ? SIZE_MAX : size_t(precision));
-    } else if (c == 'c')
+      size_t bound = precision < 0 ? SIZE_MAX : size_t(precision);
+      if (length.empty())
+        body = cstring(a, bound);
+      else {
+        int stride = mod.target.os == Target::Windows ? 2 : 4;
+        while (body.size() < bound) {
+          if (++steps > limit)
+            error("evaluation step limit exceeded", "E.vm.limit");
+          auto wc = unpack(a, stride);
+          if (!wc)
+            break;
+          if (wc > 127) {
+            file_error(84);
+            return -1;
+          }
+          body += char(wc);
+          a.bits += stride;
+        }
+      }
+    } else if (c == 'c') {
+      if ((!length.empty() && length != "l") || floating(a.type) ||
+          size(a.type) != 4)
+        ub("format", "invalid character conversion");
+      if (length == "l" && a.bits > 127) {
+        file_error(84);
+        return -1;
+      }
       body += char(a.bits);
-    else if (string_view("diuoxXp").contains(c)) {
-      if (floating(a.type) || (c == 'p') != (a.type == Ptr))
+    } else if (string_view("diuoxXp").contains(c) ||
+               (mod.dialect.year >= 26 && (c == 'b' || c == 'B'))) {
+      if (floating(a.type) || (c == 'p') != (a.type == Ptr) ||
+          (c == 'p'
+               ? !length.empty()
+               : length == "L" || size(a.type) != std::max(4, width_bytes)))
         ub("format", "wrong argument type for integer or pointer format");
-      int base = c == 'o' ? 8 : c == 'x' || c == 'X' || c == 'p' ? 16 : 10;
+      int base = c == 'o'                           ? 8
+                 : c == 'x' || c == 'X' || c == 'p' ? 16
+                 : c == 'b' || c == 'B'             ? 2
+                                                    : 10;
       bool signed_value = c == 'i' || c == 'd';
-      int bits = c == 'p'         ? 64
-                 : length == "hh" ? 8
-                 : length == "h"  ? 16
-                 : length.empty() ? 32
-                 : length == "l"  ? mod.target.long_size() * 8
-                                  : 64;
+      int bits = c == 'p' ? 64 : width_bytes * 8;
       uint64_t n = a.bits;
       if (bits < 64)
         n &= (uint64_t(1) << bits) - 1;
@@ -182,6 +283,8 @@ VM::Value VM::print(const string &name, const vector<Value> &args) {
       }
       if (c == 'p' || (flags.contains('#') && base == 16 && n))
         prefix = c == 'X' ? "0X" : "0x";
+      if (flags.contains('#') && base == 2 && n)
+        prefix = c == 'B' ? "0B" : "0b";
       if (n || precision != 0) {
         auto r = std::to_chars(buffer, buffer + sizeof(buffer), n, base);
         body.assign(buffer, r.ptr);
@@ -193,8 +296,8 @@ VM::Value VM::print(const string &name, const vector<Value> &args) {
         body.insert(0, precision - body.size(), '0');
       if (c == 'o' && flags.contains('#') && !body.starts_with('0'))
         body = "0" + body;
-    } else if (string_view("fFeEgG").contains(c)) {
-      if (a.type != F64)
+    } else if (string_view("fFeEgGaA").contains(c)) {
+      if (a.type != F64 || (!length.empty() && length != "l" && length != "L"))
         ub("format", "wrong argument type for floating format");
       auto num = std::bit_cast<double>(a.bits);
       if (std::signbit(num)) {
@@ -204,19 +307,48 @@ VM::Value VM::print(const string &name, const vector<Value> &args) {
         prefix = "+";
       else if (flags.contains(' '))
         prefix = " ";
-      auto mode = c == 'f' || c == 'F'   ? std::chars_format::fixed
-                  : c == 'e' || c == 'E' ? std::chars_format::scientific
-                                         : std::chars_format::general;
-      auto r = std::to_chars(buffer, buffer + sizeof(buffer), num, mode,
-                             precision < 0 ? 6 : precision);
+      using Format = std::chars_format;
+      auto mode = c == 'f' || c == 'F'   ? Format::fixed
+                  : c == 'e' || c == 'E' ? Format::scientific
+                  : c == 'a' || c == 'A' ? Format::hex
+                                         : Format::general;
+      if (mode == Format::general && !precision)
+        precision = 1;
+      int digits = precision < 0 ? 6 : precision;
+      body.resize(size_t(digits) + 512);
+      char *first = body.data(), *last = first + body.size();
+      auto r = mode == Format::hex && precision < 0
+                   ? std::to_chars(first, last, num, mode)
+                   : std::to_chars(first, last, num, mode, digits);
       if (r.ec != std::errc{})
         error("floating format exceeds buffer", "E.vm.limit");
-      body.assign(buffer, r.ptr);
+      body.resize(r.ptr - first);
+      if (std::isfinite(num)) {
+        if (mode == Format::hex)
+          prefix += c == 'A' ? "0X" : "0x";
+        if (flags.contains('#')) {
+          auto end = body.find_first_of(mode == Format::hex ? "pP" : "eE");
+          if (end == string::npos)
+            end = body.size();
+          if (!body.contains('.'))
+            body.insert(end++, 1, '.');
+          if (mode == Format::general) {
+            int significant = 0;
+            for (size_t i = 0; i < end; ++i)
+              if (body[i] != '.' && (significant || body[i] != '0'))
+                ++significant;
+            significant = std::max(significant, 1);
+            if (digits > significant)
+              body.insert(end, digits - significant, '0');
+          }
+        }
+      } else
+        std::erase(flags, '0');
       if (c >= 'A' && c <= 'Z')
         for (char &ch : body)
           ch = char(std::toupper(uint8_t(ch)));
     } else
-      error("unsupported conversion in formatted output", "E.vm.format");
+      ub("format", "invalid conversion in formatted output");
     int pad = width - int(prefix.size() + body.size());
     bool zeros = flags.contains('0') && !flags.contains('-') &&
                  (precision < 0 || floating(a.type)) && c != 's' && c != 'c';
@@ -229,10 +361,10 @@ VM::Value VM::print(const string &name, const vector<Value> &args) {
     if (pad > 0 && flags.contains('-'))
       result.append(pad, ' ');
   }
-  if (name == "printf") {
-    if (result.size() + output.size() > memory_limit)
-      error("output limit exceeded", "E.vm.limit");
-    output += result;
+  if (name == "printf" || name == "fprintf") {
+    if (!stream_write(stream(name == "printf" ? standard_stream(1) : dst),
+                      result))
+      return -1;
   } else if (space)
     put(dst, result.substr(0, space - 1) + '\0', {});
   return result.size();

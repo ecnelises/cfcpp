@@ -4,6 +4,7 @@ This deliberately runs neither a system loader nor any code from a target
 SDK. Only calls through import tables parsed from the executable get here.
 """
 import struct
+from stdio_model import Stdio
 from unicorn import UC_HOOK_CODE
 from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_SP
 from unicorn.x86_const import (UC_X86_REG_RAX, UC_X86_REG_RCX, UC_X86_REG_RDX,
@@ -29,10 +30,11 @@ def read_string(machine, address, limit=1 << 20):
 
 
 class Runtime:
-    def __init__(self, machine, x64):
+    def __init__(self, machine, x64, windows):
         self.machine = machine
         self.x64 = x64
         self.functions = {}
+        self.data_imports = set()
         self.stdout = bytearray()
         self.stderr = bytearray()
         self.status = None
@@ -45,9 +47,13 @@ class Runtime:
         machine.mem_write(GLOBALS+16, struct.pack("<Q", GLOBALS+32))
         machine.mem_write(GLOBALS+32, struct.pack("<QQ", GLOBALS+48, 0))
         machine.mem_write(GLOBALS+48, b"test\0")
+        self.stdio = Stdio(self, GLOBALS, windows, read_string)
         machine.hook_add(UC_HOOK_CODE, self.dispatch, begin=STUBS, end=STUBS + 0xffff)
 
     def symbol(self, name):
+        if name in self.stdio.symbols:
+            self.data_imports.add(name)
+            return self.stdio.symbols[name]
         address = STUBS + 16 * len(self.functions)
         self.functions[address] = name
         self.machine.mem_write(address, b"\xc3" if self.x64 else b"\xc0\x03\x5f\xd6")
@@ -65,6 +71,17 @@ class Runtime:
         args = [machine.reg_read(r) for r in regs]
         result = self.call(self.functions[address], *args)
         machine.reg_write(UC_X86_REG_RAX if self.x64 else UC_ARM64_REG_X0, result & ((1 << 64) - 1))
+
+    def argument(self, i):
+        if self.x64:
+            if i < 4:
+                raise ValueError("expected argument in x64 stack area")
+            return struct.unpack("<Q", self.machine.mem_read(
+                self.machine.reg_read(UC_X86_REG_RSP) + (i + 1) * 8, 8))[0]
+        return self.machine.reg_read(UC_ARM64_REG_X0 + i)
+
+    def darwin_variadics(self):
+        return self.machine.reg_read(UC_ARM64_REG_SP)
 
     def allocate(self, n):
         start = self.next
@@ -90,13 +107,7 @@ class Runtime:
             return GLOBALS + 8
         if name == "__p___argv":
             return GLOBALS + 16
-        if name in ("_configure_narrow_argv", "_initialize_narrow_environment", "fflush"):
-            return 0
-        if name == "putchar":
-            self.stdout.append(a & 255)
-            return a & 255
-        if name == "puts":
-            self.stdout.extend(read_string(m, a) + b"\n")
+        if name in ("_configure_narrow_argv", "_initialize_narrow_environment"):
             return 0
         if name == "malloc":
             return self.allocate(a)
@@ -144,4 +155,4 @@ class Runtime:
                 return (lhs > rhs) - (lhs < rhs)
             m.mem_write(a, bytes([b & 255]) * c if name == "memset" else bytes(m.mem_read(b, c)))
             return a
-        raise NotImplementedError("unmodeled import " + name)
+        return self.stdio.call(name, a, b, c, d)

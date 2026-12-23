@@ -41,7 +41,7 @@ def snapshot(source, cases, destination, base=BASE):
             shutil.copy2(path, binary / name)
     models = destination / "models"
     models.mkdir()
-    for name in ("emulate.py", "runtime_model.py"):
+    for name in ("emulate.py", "runtime_model.py", "stdio_model.py"):
         shutil.copy2(base.parent / name, models / name)
     frozen = destination / "cases"
     shutil.copytree(base / "cases", frozen)

@@ -89,6 +89,14 @@ string Image::assembly() const {
             text += "  call " + n + "\n";
           off += target.arch == Target::RV64 ? 8 : 4;
           break;
+        case GotPage:
+          text += "  adrp x9, " + n + "@GOTPAGE\n";
+          off += 4;
+          break;
+        case GotPageOff:
+          text += "  ldr x9, [x9, " + n + "@GOTPAGEOFF]\n";
+          off += 4;
+          break;
         case Page:
           text += "  adrp x9, " + n + (darwin ? "@PAGE\n" : "\n");
           off += 4;

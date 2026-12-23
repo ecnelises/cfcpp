@@ -39,7 +39,17 @@ struct Bytes {
   void patch(size_t offset, uint64_t value, int size = 4);
 };
 enum Section { Text, RoData, Writable, InitArray, FiniArray, Undefined };
-enum Reloc { Absolute, CallTarget, Pc32, Page, PageOff, Hi20, Lo12 };
+enum Reloc {
+  Absolute,
+  CallTarget,
+  Pc32,
+  Page,
+  PageOff,
+  GotPage,
+  GotPageOff,
+  Hi20,
+  Lo12
+};
 struct Reference {
   uint32_t offset;
   Reloc kind;

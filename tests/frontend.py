@@ -67,6 +67,82 @@ int main(int argc, char* argv[]) {
                                       src, ok=False))
                 self.assertEqual(err["code"], "E.driver")
 
+        def test_vm_files(self):
+            source = r"""
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+int main(int argc, char **argv) {
+  if (argc != 2 || std::fopen(argv[1], "rb") || errno != ENOENT)
+    return 1;
+  std::perror("open");
+  auto f = std::fopen(argv[1], "w+b");
+  if (!f || std::ungetc('+', stdin) != '+')
+    return 2;
+  int x = 0;
+  if (std::scanf("%d", &x) != 1 || std::getchar() != ':' || x != 42)
+    return 3;
+  int count = -1;
+  if (std::fprintf(f, "%#x%n", unsigned(x), &count) != 4 || count != 4)
+    return 4;
+  std::rewind(f);
+  if (std::ungetc('!', f) == EOF || std::getc(f) != '!' || std::ftell(f) != 0)
+    return 5;
+  char b[8]{};
+  if (!std::fgets(b, sizeof(b), f) || std::strcmp(b, "0x2a"))
+    return 6;
+  if (std::fclose(f) || std::remove(argv[1]))
+    return 7;
+  char temp[L_tmpnam]{};
+  if (std::tmpnam(temp) != temp || !std::strcmp(temp, std::tmpnam(nullptr)))
+    return 8;
+  return x;
+}
+"""
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                src = root / "stream.cpp"
+                path = root / "input.bin"
+                path.write_bytes(b"host content")
+                src.write_text(source)
+                for opt in ("-O0", "-O2"):
+                    args = ["--input=42:rest", "--", path]
+                    result = json.loads(tool("", "--run", "--json", opt, src, *args))
+                    self.assertEqual(result["result"], 42)
+                    self.assertEqual(result["stdout"], "")
+                    self.assertEqual(result["stderr"], "open: No such file or directory\n")
+                    self.assertEqual(path.read_bytes(), b"host content")
+                    tool("", "--target=vm", opt, src, "-o", root / "stream.vm")
+                    self.assertEqual(json.loads(tool("vm", root / "stream.vm", *args)), result)
+                    self.assertEqual(path.read_bytes(), b"host content")
+
+        def test_vm_stream_limits(self):
+            source = r"""
+#include <cstdio>
+int main() {
+  auto f = std::tmpfile();
+  if (!f || std::fseek(f, 8192L, SEEK_SET))
+    return 1;
+  return std::fputc('!',f);
+}"""
+            result = json.loads(tool("", "--run", "--json", "--memory=4096", "-",
+                                     input=source, ok=False))
+            self.assertEqual(result["code"], "E.vm.limit")
+
+        def test_vm_c23_formats(self):
+            source = r"""
+#include <cstdio>
+int main() {
+  unsigned x = 0;
+  if (std::sscanf("0b101010", "%b", &x) != 1)
+    return 1;
+  std::printf("%#b %#B %#.0a", x, x, 1.0);
+  return int(x);
+}"""
+            result = json.loads(tool("", "--run", "-std=c++26", "--json", "-", input=source))
+            self.assertEqual(result["result"], 42)
+            self.assertEqual(result["stdout"], "0b101010 0B101010 0x1.p+0")
+
         def test_end_to_end(self):
             samples = {
                 "examples/sum.cpp": (45, ""), "examples/geometry.cpp": (42, "hello cfcpp\n"),

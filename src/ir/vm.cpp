@@ -8,13 +8,20 @@ namespace {
 struct ImmediateExit {
   uint32_t status;
 };
-string pack(uint64_t v, int n) {
+} // namespace
+string VM::pack(uint64_t v, int n) {
   string bytes;
   for (int i = 0; i < n; ++i)
     bytes += char(v >> (i * 8));
   return bytes;
 }
-} // namespace
+uint64_t VM::unpack(Value p, int size) {
+  uint64_t value = 0;
+  auto bytes = read_bytes(p, size);
+  for (int i = size - 1; i >= 0; --i)
+    value = (value << 8) | uint8_t(bytes[i]);
+  return value;
+}
 Json vm_image(const Module &m, string entry) {
   m.verify();
   if (m.target.arch != Target::VM)
@@ -124,8 +131,8 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   error(std::move(message), "E.vm.ub." + reason);
 }
 VM::Value VM::alloc(size_t n, Storage storage, bool init, bool writable) {
-  if (used > memory_limit || n > memory_limit - used ||
-      memory.size() >= 1000000)
+  if (file_bytes + used > memory_limit ||
+      n > memory_limit - used - file_bytes || memory.size() >= 1000000)
     error("evaluation memory limit exceeded", "E.vm.limit");
   uint64_t p = next;
   next += align_up(n, 16) + 16;
@@ -387,7 +394,8 @@ string VM::materialize(const string &initializer, Data &dest) {
   }
   return mask;
 }
-VM::Value VM::builtin(const string &name, const vector<Value> &args) {
+VM::Value VM::builtin(const string &name, const vector<Value> &args,
+                      const vector<string> &types) {
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
   if (name == "__cf_eh_state" && args.empty()) {
@@ -473,26 +481,10 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
       throw ImmediateExit{uint32_t(args.front().bits)};
     if (name == "abort")
       error("abort called", "E.vm.abort");
-    if (name == "fflush" && args.size() == 1)
-      return 0;
-    if (name == "getchar" && args.empty())
-      return input_position < input.size()
-                 ? int(uint8_t(input[input_position++]))
-                 : -1;
-    if (name == "printf" || name == "snprintf" || name == "sprintf")
-      return print(name, args);
-    if (args.size() == 1 &&
-        (name == "putchar" || name == "puts" || name == "strlen")) {
-      if (name == "strlen")
-        return cstring(args[0]).size();
-      if (name == "putchar")
-        output += char(args[0].bits);
-      else
-        output += cstring(args[0]) + "\n";
-      if (output.size() > memory_limit)
-        error("output limit exceeded", "E.vm.limit");
-      return name == "putchar" ? int(uint8_t(args[0].bits)) : 0;
-    }
+    if (auto result = stream_call(name, args, {types}))
+      return *result;
+    if (args.size() == 1 && name == "strlen")
+      return cstring(args[0]).size();
     if (args.size() == 1 && name == "strerror") {
       // The virtual target starts in the C locale. Use guest-owned static
       // storage so the returned pointer never aliases a host address.
@@ -609,10 +601,7 @@ VM::Value VM::cursor(Value list) {
   if (checked && !active_lists.contains(list.bits))
     ub("va-list", "inactive va_list");
   auto [region, off] = resolve(list, 8, false, 8);
-  auto bytes = read_bytes(list, 8);
-  Value position;
-  for (int i = 7; i >= 0; --i)
-    position.bits = (position.bits << 8) | uint8_t(bytes[i]);
+  Value position = unpack(list, 8);
   if (auto it = region->pointers.find(off); it != region->pointers.end())
     position.origin = it->second;
   if (!sequences.contains(position.origin.owner) ||
@@ -671,7 +660,7 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
   if (depth >= depth_limit)
     error("evaluation call depth exceeded", "E.vm.limit");
   if (!fns.contains(name))
-    return builtin(name, args);
+    return builtin(name, args, variadic_types);
   auto &f = *fns.at(name);
   if (strict && !f.constant && depth > 0)
     error("call to non-constexpr function '" + name + "'");
@@ -774,6 +763,18 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
       }
       continue;
     case Addr:
+      if (!strict && !addresses.contains(x.symbol)) {
+        int id = x.symbol == "stdin" || x.symbol == "__stdinp"     ? 0
+                 : x.symbol == "stdout" || x.symbol == "__stdoutp" ? 1
+                 : x.symbol == "stderr" || x.symbol == "__stderrp" ? 2
+                                                                   : -1;
+        if (id >= 0) {
+          auto handle = standard_stream(id);
+          auto slot = alloc(8, Static);
+          put(slot, pack(handle.bits, 8), handle.origin);
+          addresses[x.symbol] = slot.bits;
+        }
+      }
       v = pointer(address(x.symbol));
       v.bits += x.imm;
       if (checked && x.imm)

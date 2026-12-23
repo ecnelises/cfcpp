@@ -1,0 +1,44 @@
+# Files and Formatted Input/Output
+
+[`<cstdio>` declarations](../lib/c++/include/cstdio) compared against [N4861](https://timsong-cpp.github.io/cppwp/n4861/cstdio.syn), [N4950](https://timsong-cpp.github.io/cppwp/n4950/cstdio.syn), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/cstdio.syn). The compatibility header [stdio.h](../lib/runtime/include/stdio.h) exposes the corresponding names in the global namespace. C++26 mode defines `__STDC_VERSION_STDIO_H__` and `_PRINTF_NAN_LEN_MAX`. The availability of these declarations and the behavior of the linked runtime implementation must be verified separately.
+
+## Native target
+
+| Runtime Environment | Standard Streams and Variable Arguments |
+|---|---|
+| Linux glibc | References three external pointers, using the file and formatting functions from glibc |
+| Darwin libSystem | Read `__stdinp`, `__stdoutp`, and `__stderrp` via relocations using the GOT page and intra-page offset in Mach-O. |
+| Windows UCRT | Get standard streams from `__acrt_iob_func`. The [inline entry points](../lib/c++/include/__cf/ucrt_stdio) pass the list, options, capacity, and locale to `__stdio_common_v*`. |
+
+Native behavior depends on the target libc version. For example, C23 binary integer conversion may not be available in older system libraries, UCRT's `%n` output is restricted by default, and text-mode newline translation is platform-dependent. `FILE` is used only as an opaque handle. The existing `fpos_t` layout is selected based on the target. Non-ASCII multibyte conversion, stream redirection, observable buffering timing, and platform-specific extensions have not yet been fully verified.
+
+## The file model of the VM
+
+* Each execution has an independent directory. The path is a byte string of the guest, not using the host file system. A file can be associated with multiple streams, each having independent offsets, unget bytes, end-of-file and error flags. After deleting the name, the opened streams can still access the original data. The data budget is reclaimed when the last reference disappears.
+* Standard input is taken from the input provided on the command line, while the output and error streams are written to `stdout` and `stderr` in the result, respectively. Data in the streams is immediately visible. `setbuf` and `setvbuf` check some parameters and the calling order, and the VM does not borrow the caller's buffers.
+* The object, the content of the written file, the path, and the output are counted toward `--memory`. Resource exhaustion is reported as `E.vm.limit`. This budget does not include all host overhead. By default, one byte of backtracking is allowed; to change an update stream from write to read, it must first be flushed or seeked, and to change it from read to write, it must first be seeked or encounter end-of-file during input.
+* Streaming input and string input share the same scanning logic. The VM uses the C locale and handles common integer, floating-point, and character conversions according to field width, assignment suppression, scan sets, and length modifiers. Formatting functions read object parameters directly. When variable argument metadata is preserved, it also checks for differences such as `long` and `long long`, as well as the types pointed to by pointers. Wide character conversion is limited to basic ASCII, and gaps remain in floating-point representation, special values, precision limits, and unspecified behavior.
+
+~~~sh
+printf '%s\n' '#include <cstdio>' \
+    'int main() { int n = 0; if (std::scanf("%d", &n) != 1) return 1;' \
+    '  std::fprintf(stderr, "read %d\n", n); return n; }' |
+  cfcpp --run --input=42 --json -
+~~~
+
+| Diagnostics | Replayable test cases |
+|---|---|
+| `E.vm.ub.stream` | [reads](../tests/conformance/cases/vm/cstdio-closed.cpp) after being closed |
+| `E.vm.ub.stream-order` | [Read after write](../tests/conformance/cases/vm/cstdio-write-read.cpp) |
+| `E.vm.ub.format` | [Incorrect type pointed to by pointer](../tests/conformance/cases/vm/cstdio-input-type.cpp) |
+| `E.vm.ub.format-range` | [Input integer out of target range](../tests/conformance/cases/vm/cstdio-input-range.cpp) |
+| `E.vm.ub.bounds` | [No space is reserved for the terminator](../tests/conformance/cases/vm/cstdio-input-buffer.cpp) |
+
+## Verification
+
+~~~sh
+python3 tests/conformance/run.py --strict --filter 'cstdio-|print-'
+python3 tests/run.py build/bin Source.test_vm_files Source.test_vm_stream_limits Source.test_vm_c23_formats
+~~~
+
+Normal test cases are executed in a temporary working directory, verifying return values, standard output, and error output. Negative cases involving undefined behavior are only sent to the VM, checking diagnostic codes and source code locations. Tests on Windows and Darwin use [independent Python import models](../tests/stdio_model.py). The model reads parameters from registers and the stack, verifying that machine code passes arguments according to the convention. It covers the interfaces and conversions used in the tests but cannot verify the libc behavior of the system itself.

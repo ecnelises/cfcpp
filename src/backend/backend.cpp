@@ -26,6 +26,20 @@ void Image::finish() {
   for (auto &s : symbols)
     if (!names.insert(s.name).second)
       fail("duplicate machine symbol '" + s.name + "'");
+  // A Darwin import has no link-time address in the image. Resolve its
+  // address through a GOT slot. The ARM64 Addr sequence always uses x9.
+  if (target.os == Target::Darwin) {
+    auto &text = seg[Text];
+    for (auto &ref : text.refs)
+      if (!names.contains(ref.symbol)) {
+        if (ref.kind == Page)
+          ref.kind = GotPage;
+        else if (ref.kind == PageOff) {
+          ref.kind = GotPageOff;
+          text.patch(ref.offset, 0xf9400129); // ldr x9,[x9,#pageoff]
+        }
+      }
+  }
   for (auto &s : seg)
     for (auto &ref : s.refs)
       if (names.insert(ref.symbol).second)

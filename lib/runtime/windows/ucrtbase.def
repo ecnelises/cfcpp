@@ -56,6 +56,9 @@ EXPORTS
     fseek
     ftell
     rewind
+    fgetpos
+    fsetpos
+    tmpnam
     tmpfile
     remove
     rename
