@@ -19,7 +19,8 @@ import xml.etree.ElementTree as ET
 from runner import edg
 from runner.execute import Invocation, Translation, Verdict, outcome, run_one
 from runner.snapshot import snapshot
-from runner.plan import BASE, DRAFTS, VM_MODES, YEARS, load_cases, load_gaps, require
+from runner.plan import (BASE, DRAFTS, PROFILES, VM_MODES, YEARS, load_cases,
+                         load_gaps, require)
 
 STATUSES = ("PASS", "FAIL", "ERROR", "XFAIL", "XPASS", "SKIP")
 BAD = {"FAIL", "ERROR", "XPASS"}
@@ -70,6 +71,9 @@ def report_row(job, verdict, lookup):
             "mode": case.mode, "purpose": case.purpose, "clauses": refs, "hosted": case.hosted,
             "target": job.target, "optimization": job.level,
             "reference_requires": dict(case.reference_requires),
+            **({"profile": case.profile, "profile_description": PROFILES[case.profile]}
+               if case.profile else {}),
+            **({"stdin_hex": case.input_bytes.hex()} if case.input_bytes else {}),
             "expect": {"code": case.code, "line": case.line, "column": case.column} if case.code
             else {"result": case.result, "stdout": case.stdout, "stderr": case.stderr}
             if case.mode == "run" and not job.translation_only else {"translation": "accepted"},
@@ -266,7 +270,11 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
             "cross_sysroots": {target: str(root) for target, root in roots.items()},
             "clause_index_sha256": hashes["clause_index"],
             "case_files": len({r["id"] for r in results}), "counts": counts(results),
-            "by": by, "references": references, "results": results}
+            "by": by, "references": references, "results": results,
+            "implementation_profiles": {
+                key: {"description": description,
+                      "case_files": len({r["id"] for r in results if r.get("profile") == key})}
+                for key, description in PROFILES.items() if any(r.get("profile") == key for r in results)}}
     if args.future:
         data["experiment"] = {"standard": "future", "base_standard": "c++26",
                               "base_draft": DRAFTS[26], "proposals": []}

@@ -85,6 +85,42 @@ class TestHarness(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fixture("unused", "accept")
 
+    def test_external_encoding(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            path = root / "suite/encoding.cpp"
+            path.parent.mkdir()
+            def fixture(extra):
+                path.write_text('/* cf-test\npurpose = "check implementation encoding"\n'
+                                'clauses = ["wide.stream.objects"]\nmode = "run"\n'
+                                'result = 42\n' + extra + '\n*/\nint main() { return 42; }\n')
+                return load_cases(root)[0][0]
+            for invalid in ['stdin_hex = ""', 'stdin_hex = "a"', 'stdin_hex = "00 80"',
+                            'stdin_hex = 48', 'stdin_hex = "ff"\nstdin = ""',
+                            'profile = "any"', 'profile = []']:
+                with self.assertRaises(ValueError):
+                    fixture(invalid)
+            case = fixture('stdin_hex = "002AFF"\nprofile = "wide-utf8"')
+            self.assertEqual(case.input_bytes, b"\0*\xff")
+            jobs = list(schedule([case], "host", ["vm"], [0], "g++"))
+            self.assertEqual([job.translation_only for job in jobs], [False, True])
+            lookup = {20: {"wide.stream.objects": "1"}}
+            actual, reference = [report_row(job, Verdict("PASS", "test"), lookup)
+                                 for job in jobs]
+            self.assertEqual(actual["profile"], "wide-utf8")
+            self.assertEqual(actual["stdin_hex"], "002aff")
+            self.assertEqual(actual["expect"]["result"], 42)
+            self.assertEqual(reference["expect"], {"translation": "accepted"})
+
+    def test_profile_reference_is_translation_only(self):
+        case = replace(self.case, mode="run", code="", profile="wide-utf8")
+        job = Invocation(case, "host", None, "g++")
+        with patch("runner.execute.invoke", return_value=CompletedProcess([], 0, b"", b"")) as compiler:
+            outcome = run_one(job, Path("."), "host", 60)
+            self.assertEqual(outcome.status, "PASS")
+            compiler.assert_called_once()
+            self.assertIn("-fsyntax-only", compiler.call_args.args[0])
+
     def test_multi_unit_metadata(self):
         with TemporaryDirectory() as work:
             root = Path(work)

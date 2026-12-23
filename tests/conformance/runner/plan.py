@@ -10,7 +10,11 @@ DRAFTS = {20: "n4861", 23: "n4950", 26: "n5050"}
 YEARS = tuple(DRAFTS)
 VM_MODES = {"vm-ub", "vm-erroneous", "vm-policy"}
 MODES = {"diagnose", "constexpr", "accept", "run"} | VM_MODES
-FIELDS = {"reference_requires", "mode", "clauses", "code", "column", "result", "stdin", "stdout", "stderr", "hosted"}
+# An implementation choice is a separate contract. Keep this list closed
+# so arbitrary spellings cannot silently turn off reference execution.
+PROFILES = {"wide-utf8": "Wide streams use UTF-8 as their external encoding"}
+FIELDS = {"reference_requires", "mode", "clauses", "code", "column", "result", "stdin",
+          "stdin_hex", "stdout", "stderr", "hosted", "profile"}
 TAG = re.compile(r"^/\* cf-test\n(.*?)\n\*/\n", re.DOTALL)
 
 
@@ -33,6 +37,12 @@ class Case:
     hosted: bool = False
     reference_requires: tuple[tuple[str, int], ...] = ()
     units: tuple[tuple[str, str], ...] = ()
+    stdin_hex: str = ""
+    profile: str = ""
+
+    @property
+    def input_bytes(self):
+        return bytes.fromhex(self.stdin_hex) if self.stdin_hex else self.stdin.encode()
 
     def extra_sources(self):
         return [self.path.parent / name for name, _ in self.units]
@@ -132,7 +142,15 @@ def parse_case(path, root, lookup):
         if mode == "constexpr":
             require("static_assert" in source, "constexpr case must contain a static_assert")
         if mode == "run":
-            fields = {"stdin", "stdout", "stderr", "result", "hosted"}
+            fields = {"stdin", "stdin_hex", "stdout", "stderr", "result", "hosted", "profile"}
+            if "profile" in cfg:
+                require(isinstance(cfg["profile"], str) and cfg["profile"] in PROFILES,
+                        "unknown implementation profile")
+            if "stdin_hex" in cfg:
+                require("stdin" not in cfg, "choose stdin or stdin_hex")
+                require(isinstance(cfg["stdin_hex"], str) and
+                        re.fullmatch(r"(?:[0-9a-fA-F]{2})+", cfg["stdin_hex"]),
+                        "stdin_hex requires pairs of hexadecimal digits")
             require(type(cfg.get("result")) is int and 0 <= cfg["result"] <= 255,
                     "portable run result must be an explicit integer in [0,255]")
             require(type(cfg.get("hosted", False)) is bool, "hosted must be a boolean")

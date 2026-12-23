@@ -27,7 +27,7 @@ class Invocation:
 
     @property
     def translation_only(self):
-        return bool(self.reference) and self.reference_kind == "edg"
+        return bool(self.reference) and (self.reference_kind == "edg" or bool(self.case.profile))
 
     @property
     def standard(self):
@@ -156,7 +156,7 @@ def native(job, exe, host, tmp, timeout, models):
     cmd, why = native_command(host, job.target, exe, job.sysroot, models)
     if why:
         return Verdict("SKIP", "execute", why)
-    proc = invoke(cmd, tmp, timeout, job.case.stdin.encode())
+    proc = invoke(cmd, tmp, timeout, job.case.input_bytes)
     if proc.returncode < 0:
         return replace(terminated("execute", proc.returncode, proc.stderr),
                        engine="native" if job.target == host else "emulator")
@@ -219,7 +219,7 @@ def edg_reference(job, tmp, timeout):
             return Verdict(status, phase, excerpt(p.stderr), engine=engine)
     if not run:
         return Verdict("PASS", phase, engine=engine)
-    proc = invoke([exe], tmp, timeout, case.stdin.encode())
+    proc = invoke([exe], tmp, timeout, case.input_bytes)
     return replace(compare(case, proc.returncode, proc.stdout, proc.stderr, "reference-execute"),
                    engine="edg-native")
 
@@ -262,7 +262,8 @@ def reference(job, tmp, timeout):
         if p.returncode:
             return error("reference-unit", excerpt(p.stderr))
     args = [*flags, case.path]
-    args += [*objects, "-O0", "-o", exe] if case.mode == "run" else ["-fsyntax-only"]
+    execute = case.mode == "run" and not job.translation_only
+    args += [*objects, "-O0", "-o", exe] if execute else ["-fsyntax-only"]
     p = invoke(args, tmp, timeout)
     if p.returncode < 0 or b"internal compiler error" in p.stderr:
         return error("reference", "reference compiler fault / " + excerpt(p.stderr))
@@ -273,9 +274,9 @@ def reference(job, tmp, timeout):
         return failure("reference", "missing reference diagnostic on marked line / " + excerpt(p.stderr))
     if p.returncode:
         return failure("reference", excerpt(p.stderr))
-    if case.mode != "run":
-        return Verdict("PASS", "reference")
-    run = invoke([exe], tmp, timeout, case.stdin.encode())
+    if not execute:
+        return Verdict("PASS", "reference-translate")
+    run = invoke([exe], tmp, timeout, case.input_bytes)
     return compare(case, run.returncode, run.stdout, run.stderr, "reference-execute")
 
 
@@ -371,7 +372,7 @@ def run_one(job, binary, host, timeout, translation=None):
                 return native(job, exe, host, tmp, timeout, binary.parent / "models")
             # The linked VM image is a file. Pipe guest input separately
             # so zero bytes and newlines are preserved without argv limits.
-            proc = tool("vm", exe, "--stdin=-", input=case.stdin.encode())
+            proc = tool("vm", exe, "--stdin=-", input=case.input_bytes)
             verdict = diagnostic(proc, phase, case, case.mode in VM_MODES)
             if verdict:
                 return replace(verdict, engine="cfcpp-vm")
