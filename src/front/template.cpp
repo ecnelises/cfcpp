@@ -971,6 +971,7 @@ Overloads Parser::specialize(const string &name,
           p.scopes = def->environment;
           p.scopes.push_back(std::move(bindings));
           p.specialization = key;
+          p.instantiating_function = true;
           if (!def->conversion_type.empty()) {
             p.attributes();
             auto start = p.pos;

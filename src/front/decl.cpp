@@ -735,9 +735,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                "E.virtual.member");
   current.instantiated = !block && !specialization.empty();
   auto declaring_class = friend_class ? friend_class : current.owner;
-  current.function_template =
-      current.instantiated &&
-      (!declaring_class || specialization != declaring_class->name);
+  // A non-template member of a nested class is still an ordinary
+  // overload, even when its enclosing class is a specialization.
+  current.function_template = current.instantiated && instantiating_function;
   // Constraints on the enclosing class do not distinguish its members.
   current.constrained = current.function_template && constrained;
   current.explicit_ctor = spec.explicit_ctor;

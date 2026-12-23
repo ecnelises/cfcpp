@@ -271,6 +271,7 @@ bool Parser::merge_redeclaration(Template &def,
           p.template_depth = saved.depth;
           p.template_order = f->template_order;
           p.specialization = id;
+          p.instantiating_function = true;
           p.constrained = f->constrained;
           if (std::ranges::any_of(def.params, &TemplateParam::pack))
             p.expand_signature(def);

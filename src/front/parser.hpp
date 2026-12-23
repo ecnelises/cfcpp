@@ -46,6 +46,7 @@ class Parser {
   bool c_link = false, constrained = false;
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
   string specialization;
+  bool instantiating_function = false;
   std::optional<TemplateInstance> current_instance;
   int template_order = 0;
   int local_static_index = 0;

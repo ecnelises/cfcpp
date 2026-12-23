@@ -177,9 +177,16 @@ std::optional<Signature> signature(Parser &parser, const Template &def,
 // must agree. The invented types of a transformed argument are never bound.
 bool deduce(const Pattern &parameter, Pattern argument,
             Map<Pattern> &bindings) {
+  // Within a template-id a bare type parameter can bind a reference
+  // type. An explicitly written reference is matched and stripped, so
+  // both occurrences of T in Pair<T &, T> agree on the same binding.
+  bool bare = parameter.parameter && parameter.reference == K::Void &&
+              parameter.cv.size() == 1 && !parameter.cv.front();
   if (parameter.cv.size() > argument.cv.size() ||
-      parameter.reference != argument.reference)
+      (!bare && parameter.reference != argument.reference))
     return false;
+  if (parameter.reference != K::Void)
+    argument.reference = K::Void;
   for (size_t i = parameter.cv.size() - 1; i; --i) {
     if (parameter.cv[i] != argument.cv.back())
       return false;
