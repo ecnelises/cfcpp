@@ -178,6 +178,8 @@ class Parser {
   Expr try_block();
   Expr throw_expression(Loc loc);
   Expr atomic_expression(Loc loc);
+  Expr variable_arguments(Loc loc);
+  Expr default_promotion(Expr argument);
   Expr parse_bit_cast(Loc loc);
   Expr compound(bool scope = true);
   Expr for_loop(Loc loc);

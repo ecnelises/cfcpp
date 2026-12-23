@@ -280,6 +280,8 @@ int Lower::place(Expr e) {
   }
   case N::Conditional:
     return select(e, true);
+  case N::VarArgs:
+    return variable_arguments(e);
   case N::Call:
   case N::Indirect:
     return call(e);
@@ -497,6 +499,8 @@ int Lower::call(Expr e, int destination) {
     auto formal = i - first < signature->params.size()
                       ? signature->params[i - first]
                       : nullptr;
+    if (!formal && arg->type->indirect_value())
+      formal = arg->type;
     if (formal && formal->indirect_value()) {
       int copy = allocate(formal);
       init(copy, formal, arg);
@@ -510,6 +514,10 @@ int Lower::call(Expr e, int destination) {
                    ret->indirect_value() ? ir::Void : ret->ir_type(),
                    std::move(args), 0, signature->variadic ? int(fixed + 1) : 0,
                    indirect ? "" : e->fn->symbol);
+  if (signature->variadic)
+    for (size_t i = first + signature->params.size(); i < e->children.size();
+         ++i)
+      out.code.back().variadic_types.push_back(e->arg(i)->type->plain->name);
   if (ctx.exceptions && (!e->fn || (!e->fn->no_throw && (e->fn->can_propagate ||
                                                          e->fn->is_virtual))))
     check_exception();
@@ -601,6 +609,8 @@ int Lower::value(Expr e) {
   case N::Construct:
   case N::Init:
     return place(e);
+  case N::VarArgs:
+    return variable_arguments(e);
   case N::Call:
   case N::Indirect:
     return call(e);

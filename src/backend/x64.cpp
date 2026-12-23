@@ -183,7 +183,67 @@ struct X64 : Encoder {
     bytes({0x48, 0xff, 0xc0, 0x48, 0xff, 0xca, 0x75});
     out.u8(loop - int(out.pos()) - 1);
   }
+  void va_start_cursor(const Inst &x) {
+    get(x.args[0], cx);
+    auto &in = frame.incoming;
+    if (target.os == Target::Windows) {
+      bytes({0x48, 0x8d});
+      memory(ax, bp, 16 + int(in.args.size()) * 8);
+      stack(false, ax, 0, cx);
+      return;
+    }
+    // The register offsets share a little-endian 64-bit word.
+    literal((uint64_t(48 + in.fp * 16) << 32) | unsigned(in.gp * 8));
+    stack(false, ax, 0, cx);
+    bytes({0x48, 0x8d});
+    memory(ax, bp, 16 + in.stack);
+    stack(false, ax, 8, cx);
+    bytes({0x48, 0x8d});
+    memory(ax, sp, frame.register_save);
+    stack(false, ax, 16, cx);
+  }
+  void va_next(const Inst &x) {
+    get(x.args[0], cx);
+    bool win = target.os == Target::Windows;
+    int done = 0;
+    if (!win) {
+      bool fp = floating(x.type);
+      int field = fp ? 4 : 0;
+      out.u8(0x8b); // mov eax,[rcx+field]
+      memory(ax, cx, field);
+      out.u8(0x3d); // cmp eax,limit
+      out.u32(fp ? 176 : 48);
+      int overflow = skip(0x73);
+      out.u8(0x83); // add dword ptr [rcx+field],stride
+      memory(0, cx, field);
+      out.u8(fp ? 16 : 8);
+      bytes({0x48, 0x03, 0x41, 0x10}); // add rax,[rcx+16]
+      done = skip(0xeb);
+      here(overflow);
+    }
+    stack(true, ax, win ? 0 : 8, cx);
+    bytes({0x48, 0x83});
+    memory(0, cx, win ? 0 : 8);
+    out.u8(8);
+    if (done)
+      here(done);
+    load(x.type);
+    save(x.dst);
+  }
   void arguments() {
+    if (frame.register_save >= 0) {
+      if (target.os == Target::Windows) {
+        constexpr int gp[] = {1, 2, 8, 9};
+        for (int i = int(frame.incoming.args.size()); i < 4; ++i)
+          stack(false, gp[i], 16 + 8 * i, bp);
+      } else {
+        constexpr int gp[] = {7, 6, 2, 1, 8, 9};
+        for (int i = frame.incoming.gp; i < 6; ++i)
+          stack(false, gp[i], frame.register_save + 8 * i);
+        for (int i = frame.incoming.fp; i < 8; ++i)
+          fp_stack(false, i, frame.register_save + 48 + 16 * i, F64);
+      }
+    }
     for (auto &x : frame.fn.code)
       if (x.op == Arg) {
         auto &p = frame.incoming.args[x.imm];
@@ -425,6 +485,17 @@ struct X64 : Encoder {
           bytes({0x48, 0x01, 0xc8});
         }
         save(x.dst);
+        break;
+      case VaStart:
+        va_start_cursor(x);
+        break;
+      case VaArg:
+        va_next(x);
+        break;
+      case VaEnd:
+        break;
+      case VaCopy:
+        copy(Inst{Copy, Void, 0, x.args, target.va_list_size()});
         break;
       case BitCast:
         get(x.args[0]);

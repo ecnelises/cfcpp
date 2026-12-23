@@ -52,7 +52,6 @@ Signature::Signature(Target t, const vector<Type> &params, int variadic) {
   bool risc = t.arch == Target::RV64;
   constexpr int sysv_gp[] = {7, 6, 2, 1, 8, 9};
   constexpr int win_gp[] = {1, 2, 8, 9};
-  int gp = 0;
   if (win && x86)
     stack = 32;
   for (int i = 0; i < int(params.size()); ++i) {
@@ -98,6 +97,18 @@ Frame::Frame(const Function &f, Target t)
     if (x.op == Call || x.op == Indirect)
       bytes = std::max(bytes, call(x).stack);
   bytes = align_up(bytes, 16);
+  if (std::ranges::any_of(f.code,
+                          [](const Inst &x) { return x.op == VaStart; })) {
+    // On SysV and AAPCS64 the va_list has separate register cursors.
+    // RISC-V and Windows ARM64 instead splice the GP argument registers
+    // directly in front of the caller's unnamed stack arguments.
+    register_save = bytes;
+    if (t.arch == Target::RV64 ||
+        (t.arch == Target::ARM64 && t.os == Target::Windows))
+      incoming_save = 64;
+    else if (t.os == Target::Linux)
+      bytes += t.arch == Target::X64 ? 176 : 192;
+  }
   for (auto &x : f.code)
     if (x.op == Alloc) {
       bytes = align_up(bytes, x.extra);

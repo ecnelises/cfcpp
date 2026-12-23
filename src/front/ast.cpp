@@ -51,6 +51,7 @@ string_view node_name(N n) {
                                           "throw",
                                           "exception_operation",
                                           "atomic",
+                                          "varargs",
                                           "bit_cast",
                                           "trap"};
   static_assert(std::size(table) == int(N::Trap) + 1);

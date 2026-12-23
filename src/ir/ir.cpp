@@ -44,6 +44,10 @@ constexpr string_view ops[] = {"nop",
                                "atomic_exchange",
                                "atomic_compare",
                                "atomic_fence",
+                               "va_start",
+                               "va_arg",
+                               "va_copy",
+                               "va_end",
                                "end",
                                "load_bits",
                                "store_bits",
@@ -198,6 +202,12 @@ Json Module::json() const {
         n["extra"] = in.extra;
       if (!in.symbol.empty())
         n["symbol"] = in.symbol;
+      if (!in.variadic_types.empty()) {
+        Json::Array types;
+        for (auto &type : in.variadic_types)
+          types.emplace_back(type);
+        n["variadic_types"] = std::move(types);
+      }
       if (in.loc)
         n["loc"] = in.loc.json();
       put(n, "volatile", in.vol);
@@ -323,6 +333,9 @@ Module Module::parse(const Json &j) {
         n.extra = entry.at("extra").integer();
       if (!entry.get("symbol").null())
         n.symbol = entry.at("symbol").str();
+      if (!entry.get("variadic_types").null())
+        for (auto &type : entry.at("variadic_types").array())
+          n.variadic_types.push_back(type.str());
       n.vol = flag(entry, "volatile");
       if (auto &l = entry.get("loc"); !l.null())
         n.loc = {l.at("file").str(), l.at("line").integer(),

@@ -589,16 +589,8 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
       args[i] = args[i]->kind == N::Init && !args[i]->type
                     ? convert(args[i], f->params[i]->type)
                     : initialize(f->params[i]->type, args[i]);
-    else {
-      args[i] = decay(args[i]);
-      auto t = args[i]->type;
-      if (t->k == K::Float)
-        args[i] = convert(args[i], ty[K::Double]);
-      else if (t->integral())
-        args[i] = convert(args[i], ty.promote(t));
-      else if (t->object())
-        diagnostic(loc, "unsupported class argument in ellipsis");
-    }
+    else
+      args[i] = default_promotion(args[i]);
   }
   if (f->implicit_object() && !f->ctor) {
     if (!object)
@@ -702,8 +694,9 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
   if (args.size() < type->params.size() ||
       (!type->variadic && args.size() != type->params.size()))
     diagnostic(loc, "wrong number of function pointer arguments");
-  for (size_t i = 0; i < type->params.size(); ++i)
-    args[i] = initialize(type->params[i], args[i]);
+  for (size_t i = 0; i < args.size(); ++i)
+    args[i] = i < type->params.size() ? initialize(type->params[i], args[i])
+                                      : default_promotion(args[i]);
   args.insert(args.begin(), callee);
   Ty t = type->elem;
   auto e = ctx.make(N::Indirect, loc, t->ref() ? t->elem : t, std::move(args));

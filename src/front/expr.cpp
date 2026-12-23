@@ -415,6 +415,8 @@ Expr Parser::primary() {
     need(")");
     return address(object, t.loc);
   }
+  if (take("__builtin_cfcpp_varargs"))
+    return variable_arguments(t.loc);
   if (take("__builtin_cfcpp_atomic"))
     return atomic_expression(t.loc);
   if (take("__builtin_cfcpp_bit_cast"))

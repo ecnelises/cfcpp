@@ -162,7 +162,25 @@ struct RV64 : Encoder {
     extend(x.type);
     save(x.dst);
   }
+  void va_start_cursor(const Inst &x) {
+    get(x.args[0], b);
+    add_offset(a, fp,
+               frame.incoming.stack - frame.incoming_save +
+                   frame.incoming.gp * 8);
+    mem(false, a, b, 0);
+  }
+  void va_next(const Inst &x) {
+    get(x.args[0], b);
+    mem(true, a, b, 0);
+    i(c, a, 8);
+    mem(false, c, b, 0);
+    mem(true, a, a, 0, x.type);
+    save(x.dst);
+  }
   void arguments() {
+    if (frame.incoming_save)
+      for (int i = frame.incoming.gp; i < 8; ++i)
+        mem(false, a0 + i, fp, 8 * i - frame.incoming_save);
     for (auto &x : frame.fn.code)
       if (x.op == Arg) {
         auto &p = frame.incoming.args.at(x.imm);
@@ -335,10 +353,10 @@ struct RV64 : Encoder {
     save(x.dst);
   }
   void run() {
-    add_offset(sp, sp, -frame.bytes - 16);
+    add_offset(sp, sp, -frame.bytes - 16 - frame.incoming_save);
     mem(false, ra, sp, frame.bytes + 8);
     mem(false, fp, sp, frame.bytes);
-    add_offset(fp, sp, frame.bytes + 16);
+    add_offset(fp, sp, frame.bytes + 16 + frame.incoming_save);
     arguments();
     for (auto &x : frame.fn.code) {
       note(x);
@@ -371,6 +389,17 @@ struct RV64 : Encoder {
         save(x.dst);
         break;
       }
+      case VaStart:
+        va_start_cursor(x);
+        break;
+      case VaArg:
+        va_next(x);
+        break;
+      case VaEnd:
+        break;
+      case VaCopy:
+        copy(Inst{Copy, Void, 0, x.args, target.va_list_size()});
+        break;
       case BitCast:
         get(x.args[0]);
         extend(x.type);
@@ -428,9 +457,9 @@ struct RV64 : Encoder {
               i(a0, a0, 0, 0, 0x1b);
           }
         }
-        mem(true, ra, fp, -8);
+        mem(true, ra, fp, -8 - frame.incoming_save);
         i(sp, fp, 0);
-        mem(true, fp, fp, -16);
+        mem(true, fp, fp, -16 - frame.incoming_save);
         i(zero, ra, 0, 0, 0x67);
         break;
       default:

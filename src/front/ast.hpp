@@ -184,6 +184,7 @@ enum class N {
   Throw,
   ExceptionOp,
   Atomic,
+  VarArgs,
   BitCast,
   Trap
 };

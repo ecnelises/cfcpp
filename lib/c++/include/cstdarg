@@ -1,0 +1,11 @@
+#pragma once
+#include <__cf/va_list>
+#define va_arg(V, P) __builtin_cfcpp_varargs(__arg, (V), P)
+#define va_copy(VDST, VSRC) __builtin_cfcpp_varargs(__copy, (VDST), (VSRC))
+#define va_end(V) __builtin_cfcpp_varargs(__end, (V))
+#if __cplusplus >= 202603L
+#define __STDC_VERSION_STDARG_H__ 202311L
+#define va_start(V, ...) __builtin_cfcpp_varargs(__start, (V))
+#else
+#define va_start(V, P) __builtin_cfcpp_varargs(__start, (V), (P))
+#endif

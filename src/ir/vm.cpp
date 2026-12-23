@@ -602,7 +602,72 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
   }
   error("call to unavailable function '" + name + "'", "E.vm.unresolved");
 }
-VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
+// A checked cursor refers to a guest allocation, never to the address
+// of a host parameter. Its provenance selects the live invocation and
+// its byte offset selects the next promoted argument in that invocation.
+VM::Value VM::cursor(Value list) {
+  if (checked && !active_lists.contains(list.bits))
+    ub("va-list", "inactive va_list");
+  auto [region, off] = resolve(list, 8, false, 8);
+  auto bytes = read_bytes(list, 8);
+  Value position;
+  for (int i = 7; i >= 0; --i)
+    position.bits = (position.bits << 8) | uint8_t(bytes[i]);
+  if (auto it = region->pointers.find(off); it != region->pointers.end())
+    position.origin = it->second;
+  if (!sequences.contains(position.origin.owner) ||
+      position.bits < position.origin.owner ||
+      position.bits > position.origin.hi || position.bits % 8)
+    ub("va-list", "invalid or expired va_list cursor");
+  return position;
+}
+
+VM::Value VM::next_argument(Value list, Type requested, string_view spelling) {
+  auto position = cursor(list);
+  const auto &sequence = sequences.at(position.origin.owner);
+  size_t index = (position.bits - position.origin.owner) / 8;
+  if (index >= sequence.actual->size() - sequence.first)
+    ub("va-exhausted", "va_arg has no remaining argument");
+  Value result = sequence.actual->at(sequence.first + index);
+  auto actual = result.type;
+  string_view source;
+  if (index < sequence.types->size())
+    source = sequence.types->at(index);
+  if (requested != Void) {
+    // [cstdarg.syn] and C 7.16.1.1 permit the corresponding signed or
+    // unsigned type for values representable in both. A pointer to void
+    // and a pointer to a character type are also interchangeable here.
+    auto unsigned_base = [](string_view type) {
+      if (type.starts_with("unsigned "))
+        type.remove_prefix(9);
+      return type;
+    };
+    auto character = [](string_view t) {
+      return t == "char*" || t == "signed char*" || t == "unsigned char*";
+    };
+    bool named = !spelling.empty() && !source.empty();
+    bool same = actual == requested && (!named || source == spelling);
+    bool paired =
+        actual != Ptr && requested != Ptr && !floating(actual) &&
+        !floating(requested) && size(actual) == size(requested) &&
+        sign(actual) != sign(requested) &&
+        (!named || unsigned_base(source) == unsigned_base(spelling)) &&
+        !(result.bits >> (8 * size(actual) - 1));
+    bool pointers = actual == Ptr && requested == Ptr &&
+                    ((source == "void*" && character(spelling)) ||
+                     (spelling == "void*" && character(source)));
+    if (!same && !paired && !pointers)
+      ub("va-type", "va_arg requested '" +
+                        string(named ? spelling : ir::name(requested)) +
+                        "' for an argument of type '" +
+                        string(named ? source : ir::name(actual)) + "'");
+  }
+  put(list, pack(position.bits + 8, 8), position.origin);
+  return result;
+}
+
+VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
+                     const vector<string> &variadic_types) {
   if (depth >= depth_limit)
     error("evaluation call depth exceeded", "E.vm.limit");
   if (!fns.contains(name))
@@ -621,6 +686,8 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
   auto types = f.types();
   vector<Value> values(types.size());
   vector<uint64_t> slots(types.size());
+  Value argument_block;
+  bool started_list = false;
   for (size_t pc = 0; pc < f.code.size();) {
     auto &x = f.code[pc++];
     loc = x.loc;
@@ -723,6 +790,48 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
     case StoreBits:
       bit_access(a, types[s], x.extra, int(x.imm), b.bits);
       continue;
+    case VaStart:
+    case VaCopy: {
+      if (strict)
+        error("variadic argument access in a constant expression");
+      if (x.imm && checked)
+        ub("va-start", "invalid last named parameter in va_start");
+      auto n = mod.target.va_list_size();
+      resolve(a, n, true, 8);
+      if (checked && active_lists.contains(a.bits))
+        ub("va-list", "va_list reinitialized before va_end");
+      if (x.op == VaCopy) {
+        cursor(b);
+        copy(a, b, n, true);
+      } else {
+        if (!argument_block.bits) {
+          size_t count = args.size() - f.params.size();
+          argument_block = alloc(8 * count, Automatic);
+          sequences.emplace(
+              argument_block.bits,
+              ArgumentSequence{&args, &variadic_types, f.params.size()});
+        }
+        put(a, pack(argument_block.bits, 8), argument_block.origin);
+      }
+      active_lists[a.bits] = depth;
+      started_list = true;
+      continue;
+    }
+    case VaArg:
+      if (strict)
+        error("va_arg in a constant expression");
+      v = next_argument(a, x.type, x.symbol);
+      break;
+    case VaEnd:
+      if (strict)
+        error("va_end in a constant expression");
+      if (checked &&
+          (!active_lists.contains(a.bits) || active_lists.at(a.bits) != depth))
+        ub("va-list",
+           "va_end does not match a va_start or va_copy in this function");
+      active_lists.erase(a.bits);
+      put(a, pack(0, 8), {});
+      continue;
     case AtomicFence:
       continue;
     case AtomicCompare:
@@ -771,7 +880,8 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
         auto &fn = *fns.at(indirect.at(a.bits));
         if (checked) {
           if (fn.result != x.type || params.size() < fn.params.size() ||
-              (!fn.variadic && params.size() != fn.params.size()))
+              (!fn.variadic && params.size() != fn.params.size()) ||
+              x.extra != (fn.variadic ? int(fn.params.size()) + 1 : 0))
             ub("call-type", "incompatible function call");
           for (size_t i = 0; i < fn.params.size(); ++i)
             if (fn.params[i] != types[x.args[i + 1]])
@@ -779,7 +889,7 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
         }
       }
       v = invoke(x.op == Indirect ? indirect.at(a.bits) : x.symbol, params,
-                 depth + 1);
+                 depth + 1, x.variadic_types);
       break;
     }
     case Jump:
@@ -789,6 +899,20 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
       pc = labels.at(a.bits ? x.imm : x.extra);
       continue;
     case Ret:
+      if (started_list) {
+        if (checked && std::ranges::any_of(active_lists, [&](auto &item) {
+              return item.second == depth;
+            }))
+          ub("va-list",
+             "missing va_end before returning from variadic argument handling");
+        if (!checked)
+          std::erase_if(active_lists,
+                        [&](auto &item) { return item.second == depth; });
+      }
+      if (argument_block.bits) {
+        sequences.erase(argument_block.bits);
+        release(argument_block.bits);
+      }
       for (auto p : slots)
         if (p && memory.contains(p))
           release(p);

@@ -70,6 +70,10 @@ enum Op {
   AtomicExchange,
   AtomicCompare,
   AtomicFence,
+  VaStart,
+  VaArg,
+  VaCopy,
+  VaEnd,
   End,
   LoadBits,
   StoreBits,
@@ -100,6 +104,9 @@ struct Inst {
   string symbol;
   Loc loc;
   bool vol = false;
+  // The IR representation alone cannot distinguish long from long long
+  // on LP64 or identify a pointee type for a checked va_arg.
+  vector<string> variadic_types;
 };
 struct Function {
   string name;

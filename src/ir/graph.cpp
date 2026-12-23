@@ -213,8 +213,10 @@ void Module::verify() const {
         bad("checked operation requires the VM target");
       if (x.op == Addr || x.op == Call)
         symbol(x.symbol);
-      else if (x.op != UnionField && !x.symbol.empty())
+      else if (x.op != UnionField && x.op != VaArg && !x.symbol.empty())
         bad("unexpected symbol");
+      if (!x.variadic_types.empty() && x.op != Call && x.op != Indirect)
+        bad("variadic types require a call");
       if (x.op == Alloc) {
         if (x.imm <= 0 || x.imm > INT_MAX || x.extra < 1 || x.extra > 16 ||
             !std::has_single_bit(unsigned(x.extra)))
@@ -325,6 +327,19 @@ void Module::verify() const {
         check(t && size(t) == size(arg(0)) && t != Ptr && arg(0) != Ptr,
               "bitcast requires equal-width non-pointer representations");
         break;
+      case VaStart:
+      case VaArg:
+      case VaEnd:
+      case VaCopy:
+        arity(x.op == VaCopy ? 2 : 1);
+        check(arg(0) == Ptr && (x.op != VaCopy || arg(1) == Ptr),
+              "va_list operand must be an address");
+        check((x.op == VaArg) == (t != Void), "invalid variadic result");
+        check(x.op != VaStart || f.variadic,
+              "va_start in a fixed-arity function");
+        check(!x.extra && (!x.imm || (x.op == VaStart && x.imm == 1)),
+              "invalid variadic operand");
+        break;
       case AtomicFence:
         arity(0);
         check(!t, "atomic fence must not produce a value");
@@ -380,6 +395,13 @@ void Module::verify() const {
         check(argc >= 0 && argc <= 4096 && (!first || arg(0) == Ptr),
               "invalid call");
         check(x.extra >= 0 && x.extra <= argc + 1, "invalid variadic boundary");
+        if (!x.variadic_types.empty()) {
+          check(x.extra &&
+                    x.variadic_types.size() == size_t(argc + 1 - x.extra),
+                "variadic type count mismatch");
+          for (const auto &type : x.variadic_types)
+            check(!type.empty(), "missing variadic argument type");
+        }
         if (x.op == Indirect)
           break;
         if (auto it = decls.find(x.symbol); it != decls.end()) {
@@ -387,6 +409,8 @@ void Module::verify() const {
           check(fn.result == t && size_t(argc) >= fn.params.size() &&
                     (fn.variadic || size_t(argc) == fn.params.size()),
                 "call signature mismatch");
+          check(x.extra == (fn.variadic ? int(fn.params.size()) + 1 : 0),
+                "call variadic boundary mismatch");
           for (size_t k = 0; k < fn.params.size(); ++k)
             check(fn.params[k] == arg(k), "argument type mismatch");
         } else

@@ -91,7 +91,17 @@ class VM {
                       std::optional<uint64_t> write);
   string read_bytes(Value p, size_t n);
   void put(Value p, string_view bytes, Provenance origin);
-  Value invoke(const string &name, const vector<Value> &args, int depth);
+  struct ArgumentSequence {
+    const vector<Value> *actual;
+    const vector<string> *types;
+    size_t first;
+  };
+  std::unordered_map<uint64_t, ArgumentSequence> sequences;
+  std::unordered_map<uint64_t, int> active_lists;
+  Value cursor(Value list);
+  Value next_argument(Value list, Type type, string_view spelling);
+  Value invoke(const string &name, const vector<Value> &args, int depth,
+               const vector<string> &variadic_types = {});
   void copy(Value dest, Value source, size_t n, bool aggregate = false);
   string cstring(Value p, size_t max = SIZE_MAX);
   Value print(const string &name, const vector<Value> &args);

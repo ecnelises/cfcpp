@@ -117,6 +117,41 @@ class IR(unittest.TestCase):
                 self.assertEqual(json.loads(r)["result"], n * (n + 1) // 2 if n > 0 else 0)
             self.assertEqual(json.loads(tool("vm", input=module))["result"], 45)
 
+    def test_variadic_ir(self):
+        source = ROOT / "tests/conformance/cases/library/varargs-mixed.cpp"
+        original = json.loads(tool("fe", "--target=vm", source))
+        caller = next(f for f in original["functions"] if f["name"] == "main")
+        call = next(i for i in caller["code"] if "variadic_types" in i)
+        self.assertEqual(call["variadic_types"], ["int", "double", "long long", "int*"])
+        self.assertEqual(call["extra"], 2)
+        for level in ("-O0", "-O1", "-O2"):
+            ir = tool("opt", level, "-", input=json.dumps(original))
+            self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+        for change in ({"extra": 0}, {"variadic_types": ["int"]},
+                       {"extra": 1, "variadic_types": ["int"] + call["variadic_types"]}):
+            bad = copy.deepcopy(original)
+            function = next(f for f in bad["functions"] if f["name"] == "main")
+            next(i for i in function["code"] if "variadic_types" in i).update(change)
+            err = tool("opt", "--json", "--verify", "-", input=json.dumps(bad), ok=False)
+            self.assertEqual(json.loads(err)["code"], "E.ir.verify")
+        callee = next(f for f in original["functions"] if f.get("variadic"))
+        callee["variadic"] = False
+        err = tool("opt", "--json", "-", input=json.dumps(original), ok=False)
+        self.assertEqual(json.loads(err)["code"], "E.ir.verify")
+
+    def test_variadic_diagnostics(self):
+        for source, code in [
+            ("int f(int n){std::va_list a;va_start(a,n);return n;}", "E.va.context"),
+            ("int main(){int a;va_end(a);}", "E.va.list"),
+            ("int main(){std::va_list a;va_arg(a,int&);}", "E.va.type"),
+            ("struct S;int main(){std::va_list a;va_arg(a,S);}", "E.va.type"),
+            ("struct S{~S(){}};int f(...);int main(){return f(S{});}", "E.unsupported.va.class"),
+        ]:
+            with self.subTest(source=source):
+                err = tool("check", "-std=c++23", "--json", "-", ok=False,
+                           input="#include <cstdarg>\n" + source)
+                self.assertEqual(json.loads(err)["code"], code)
+
     def test_graph(self):
         summary = json.loads(tool("opt", "--analyze", LOOP))["functions"]
         self.assertEqual(summary[0]["blocks"][2]["back_edges"], [1])

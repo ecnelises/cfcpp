@@ -1,4 +1,5 @@
 CXX ?= c++
+ABI_REFERENCE ?= clang++
 CLANG_FORMAT ?= clang-format
 CLANG_TIDY ?= clang-tidy
 BUILD ?= build
@@ -42,6 +43,10 @@ unicode: $(BUILD)/unicode-test
 $(BUILD)/unicode-test: tests/unicode.cpp $(BUILD)/obj/front/unicode.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+.PHONY: abi
+abi: all
+	python3 tests/abi.py --compiler $(BIN)/cfcpp --reference $(ABI_REFERENCE) --json $(BUILD)/abi.json $(ABI_FLAGS)
+
 numeric: all
 	python3 tests/charconv_exact.py --compiler $(BIN)/cfcpp --count 512
 	python3 tests/float_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) --count 8192
@@ -74,7 +79,7 @@ install: all
 
 # Test fixtures are inputs to the lexer and diagnostics. Their spelling,
 # line breaks and columns are part of the test.
-STYLE_FILES := $(SOURCES) tests/unicode.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
+STYLE_FILES := $(SOURCES) tests/unicode.cpp tests/abi/varargs.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
 STYLE_FILES := $(filter-out lib/c++/include/__cf,$(STYLE_FILES))
 TIDY_CHECKS := $(addprefix tidy-,$(SOURCES))
 

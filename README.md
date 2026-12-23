@@ -78,11 +78,12 @@ Use `-c` to generate cross-target object files. Linux cross-linking requires a m
 make -j4 test TEST_FLAGS=--strict
 make future
 make numeric
+make abi ABI_REFERENCE=clang++-19
 make unicode
 make -j4 style
 ~~~
 
-`test` runs clause tests on the VM and the build host, along with driver, frontend, object file, executor, and oracle regressions. Cross-target tests need additional linkers, emulators, and target runtimes. `future` checks the experimental mode separately. `numeric` runs independent rational and floating-point differential tests. `unicode` checks [Unicode 15.1 data and NFC](docs/unicode.md). It downloads UCD.zip from the official Unicode site by default, or runs offline with `UCD_ARCHIVE`. `style` requires clang-format and clang-tidy. See the [clause testing guide](tests/conformance/README.md) and [coding conventions](docs/coding-style.md) for commands and help interpreting the results.
+`test` runs clause tests on the VM and the build host, along with driver, frontend, object file, executor, and oracle regressions. Cross-target tests need additional linkers, emulators, and target runtimes. `future` checks the experimental mode separately. `numeric` runs independent rational and floating-point differential tests. `abi` checks [variadic calling conventions in both directions](docs/varargs.md). `unicode` checks [Unicode 15.1 data and NFC](docs/unicode.md). It downloads UCD.zip from the official Unicode site by default, or runs offline with `UCD_ARCHIVE`. `style` requires clang-format and clang-tidy. See the [clause testing guide](tests/conformance/README.md) and [coding conventions](docs/coding-style.md) for commands and help interpreting the results.
 
 The repository uses the Git SHA-256 object format. To verify a repository restored from a complete bundle, run the following commands.
 

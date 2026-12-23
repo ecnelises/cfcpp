@@ -69,6 +69,13 @@ struct Target {
   string symbol(string_view s) const;
   string format() const;
   int long_size() const { return os == Windows ? 4 : 8; }
+  int va_list_size() const {
+    if (os == Linux && arch == X64)
+      return 24;
+    if (os == Linux && arch == ARM64)
+      return 32;
+    return 8;
+  }
   [[nodiscard]] static Result<Target> parse(string name);
   static Target host();
   bool operator==(const Target &) const = default;

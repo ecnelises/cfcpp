@@ -95,7 +95,60 @@ struct Arm64 : Encoder {
     word(0xf100056b);
     word(0x54000001 | (((loop - out.pos()) >> 2 & 0x7ffff) << 5));
   }
+  void va_start_cursor(const Inst &x) {
+    get(x.args[0], 10);
+    auto pointer = [&](int field, int base, int offset) {
+      if (offset < 4096)
+        word(0x91000009 | (offset << 10) | (base << 5));
+      else {
+        literal(offset, 15);
+        word(0x8b2f6009 | (base << 5)); // add x9,base,x15
+      }
+      mem(false, 9, 10, field, 8);
+    };
+    auto &in = frame.incoming;
+    if (target.os == Target::Windows) {
+      pointer(0, 29, 16 + in.gp * 8 + in.stack);
+      return;
+    }
+    pointer(0, 29, 16 + align_up(in.stack, 8));
+    if (target.os == Target::Darwin)
+      return;
+    // AAPCS64. Offsets are negative relative to the ends of each area.
+    pointer(8, 31, frame.register_save + 64);
+    pointer(16, 31, frame.register_save + 192);
+    literal((uint64_t(uint32_t((in.fp - 8) * 16)) << 32) |
+            uint32_t((in.gp - 8) * 8));
+    mem(false, 9, 10, 24, 8);
+  }
+  void va_next(const Inst &x) {
+    get(x.args[0], 10);
+    if (target.os == Target::Linux) {
+      bool vector = floating(x.type);
+      int field = vector ? 28 : 24;
+      mem(true, 11, 10, field, 4);
+      word(0x36000000 | (31 << 19) | (6 << 5) | 11); // tbz w11,#31,stack
+      mem(true, 9, 10, vector ? 16 : 8, 8);
+      word(0x8b2bc129); // add x9,x9,w11,sxtw
+      word(0x1100016b | ((vector ? 16 : 8) << 10));
+      mem(false, 11, 10, field, 4);
+      word(0x14000004); // b fetch
+    }
+    mem(true, 9, 10, 0, 8);
+    word(0x9100212b); // add x11,x9,#8
+    mem(false, 11, 10, 0, 8);
+    mem(true, 9, 9, 0, size(x.type));
+    if (sign(x.type))
+      extend(x.type);
+    save(x.dst);
+  }
   void arguments() {
+    if (frame.register_save >= 0 && target.os == Target::Linux) {
+      for (int i = frame.incoming.gp; i < 8; ++i)
+        mem(false, i, 31, frame.register_save + 8 * i, 8);
+      for (int i = frame.incoming.fp; i < 8; ++i)
+        mem(false, i, 31, frame.register_save + 64 + 16 * i, 8, true);
+    }
     for (auto &x : frame.fn.code)
       if (x.op == Arg) {
         auto &p = frame.incoming.args.at(x.imm);
@@ -103,7 +156,7 @@ struct Arm64 : Encoder {
           fp(false, x.dst, p.reg);
         else {
           if (p.reg < 0)
-            mem(true, 9, 29, p.stack + 16, p.width);
+            mem(true, 9, 29, p.stack + 16 + frame.incoming_save, p.width);
           else
             word(0xaa0003e9 | (p.reg << 16));
           extend(x.type == Bool ? U8 : x.type);
@@ -239,6 +292,11 @@ struct Arm64 : Encoder {
     save(x.dst);
   }
   void run() {
+    if (frame.incoming_save) {
+      word(0xd10003ff | (frame.incoming_save << 10));
+      for (int i = frame.incoming.gp; i < 8; ++i)
+        mem(false, i, 31, 8 * i, 8);
+    }
     word(0xa9bf7bfd);
     word(0x910003fd); // save fp,lr
     if (target.os == Target::Windows && frame.bytes >= 4096) {
@@ -290,6 +348,17 @@ struct Arm64 : Encoder {
           word(0x8b0a0129);
         }
         save(x.dst);
+        break;
+      case VaStart:
+        va_start_cursor(x);
+        break;
+      case VaArg:
+        va_next(x);
+        break;
+      case VaEnd:
+        break;
+      case VaCopy:
+        copy(Inst{Copy, Void, 0, x.args, target.va_list_size()});
         break;
       case BitCast:
         get(x.args[0]);
@@ -349,6 +418,8 @@ struct Arm64 : Encoder {
         }
         word(0x910003bf);
         word(0xa8c17bfd);
+        if (frame.incoming_save)
+          word(0x910003ff | (frame.incoming_save << 10));
         word(0xd65f03c0);
         break;
       default:

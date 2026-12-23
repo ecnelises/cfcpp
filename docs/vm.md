@@ -47,6 +47,10 @@ Observe `code=E.vm.ub.lifetime` and `location`. The native version of the same p
 * Constant evaluation employs stricter access and external call constraints. When a static assertion or `constexpr` initialization fails, the frontend returns the evaluation error to the source program for diagnostics. In C++26, certain uninitialized reads in automatic storage are individually classified as `E.vm.erroneous.uninitialized`; see [for the expected differences among dialects](../tests/conformance/cases/vm/auto-indeterminate.cpp).
 * `cfcpp.vm/1` is a replayable JSON image containing CFIR. The interpreter validates the input, and the runtime only models a limited C interface. Unimplemented symbols, explicit traps, exceptional termination, and resource limits have distinct error types.
 
+## Variable arguments
+
+[The parameter list](varargs.md)is tracked per call frame, with the read cursor retaining paired type and source information. `E.vm.ub.va-list`indicates a list lifetime or pairing error, `E.vm.ub.va-exhausted`corresponds to out-of-bounds parameter access, `E.vm.ub.va-type`corresponds to a type mismatch, and `E.vm.ub.va-start`corresponds to a trailing named parameter that does not meet the requirements in older versions. Tests execute these paths within the VM.
+
 ## Bit fields
 
 [Class layout and bit-fields](layout.md) specify the selected allocation and alignment rules. When a byte is partially initialized, the VM maintains an additional bit mask for it. Writing to a field does not cause adjacent fields to become initialized. `memcpy` copies the mask. Reading an uninitialized plain integer field in automatic storage reports undefined behavior in C++20 and C++23, and error behavior in C++26.

@@ -90,7 +90,7 @@ struct Param {
 };
 struct Signature {
   vector<Param> args;
-  int stack = 0, fp = 0;
+  int stack = 0, gp = 0, fp = 0;
   Signature(Target t, const vector<Type> &args, int variadic = 0);
 };
 struct Frame {
@@ -100,6 +100,8 @@ struct Frame {
   vector<Type> types;
   vector<int> value, object;
   int bytes = 0;
+  int register_save = -1;
+  int incoming_save = 0;
   Frame(const Function &f, Target t);
   Signature call(const Inst &x) const;
 };
