@@ -402,32 +402,58 @@ bool Parser::type_start() const {
     name += "::" + peek(i + 1).text;
     i += 2;
   }
-  if (lookup_type(name))
-    return true;
-  if (concept_name(name)) {
-    if (is("<", i)) {
-      int nesting = 0;
-      do {
-        if (is("<", i))
-          ++nesting;
-        if (is(">", i) || is(">>", i))
-          nesting -= is(">>", i) ? 2 : 1;
-        ++i;
-      } while (nesting > 0 && pos + i < tokens.size());
-    }
-    return is("auto", i) || is("decltype", i);
+  // [basic.lookup.unqual] Classify the final name in one lookup. A
+  // nearer function or object hides both an outer type and a class
+  // template. Nested-name-specifiers above still use type-only lookup.
+  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+    if (it->names.contains(name))
+      return true;
+    if (it->vars.contains(name) || it->block_functions.contains(name) ||
+        it->using_functions.contains(name))
+      return false;
   }
-  // A variable or a constant template parameter can hide a class
-  // template from an enclosing scope.
-  if (lookup(name))
-    return false;
-  if (auto items = pack(name); items && is("...", i) && is("[", i + 1))
-    return items->empty() || lookup_type(items->front());
-  for (auto &path : paths(name))
-    if (ctx.generic.contains(path))
-      for (auto t : ctx.generic.at(path))
-        if (t->record || (t->alias && is("<", i)))
-          return true;
+  if (owner && !name.contains("::")) {
+    if (unqualified(owner->name) == name ||
+        unqualified(owner->name).starts_with(name + "<"))
+      return true;
+    if (auto field = owner->field(name); field && !field->is_base)
+      return false;
+  }
+  if (is("...", i) && is("[", i + 1))
+    if (auto items = pack(name))
+      return items->empty() || lookup_type(items->front());
+  for (auto &path : paths(name)) {
+    if (ctx.globals.contains(path))
+      return false;
+    if (auto found = ctx.overloads.find(path); found != ctx.overloads.end())
+      for (auto f : found->second)
+        if (!f->ctor && !f->block_only && f->hidden_in.empty())
+          return false;
+    if (ctx.names.contains(path))
+      return true;
+    auto entries = ctx.generic.find(path);
+    if (entries == ctx.generic.end())
+      continue;
+    for (auto def : entries->second) {
+      if (def->friend_class || def->guide || def->constructor)
+        continue;
+      if (!def->is_concept)
+        return def->record || (def->alias && is("<", i));
+      // [dcl.spec.auto] A concept-id introduces a type only when
+      // constraining a placeholder.
+      if (is("<", i)) {
+        int nesting = 0;
+        do {
+          if (is("<", i))
+            ++nesting;
+          if (is(">", i) || is(">>", i))
+            nesting -= is(">>", i) ? 2 : 1;
+          ++i;
+        } while (nesting > 0 && pos + i < tokens.size());
+      }
+      return is("auto", i) || is("decltype", i);
+    }
+  }
   return false;
 }
 bool Parser::decl_start() const {
