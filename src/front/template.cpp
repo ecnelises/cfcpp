@@ -251,6 +251,8 @@ void Parser::template_decl() {
     need(";");
   } else {
     size_t match = pos;
+    size_t last_open = 0, last_end = 0;
+    vector<Tokens> last_args;
     while (!is(";") && !is("{") && !is("=")) {
       if (is("operator") &&
           (peek(1).kind == Kind::Punct || peek(1).kind == Kind::String)) {
@@ -261,6 +263,15 @@ void Parser::template_decl() {
         tokens[first].text = std::move(id);
         tokens.erase(tokens.begin() + first + 1, tokens.begin() + pos);
         pos = first + 1;
+        continue;
+      }
+      // Parentheses in a template-id belong to its arguments, not
+      // the declarator. In particular, a partial variable template
+      // specialization may have a function type as its pattern.
+      if (is("<") && pos > start && tokens[pos - 1].id()) {
+        last_open = pos;
+        last_args = template_args();
+        last_end = pos;
         continue;
       }
       if (is("(")) {
@@ -282,24 +293,12 @@ void Parser::template_decl() {
       def.variable = true;
       // A specialized variable has a template-id immediately before
       // its initializer. Keep the primary argument list for matching.
-      if (tokens[match].is(">") || tokens[match].is(">>")) {
-        int depth = 0;
-        size_t open = pos;
-        while (open > start) {
-          auto &t = tokens[--open];
-          if (t.is(">") || t.is(">>"))
-            depth += t.is(">") ? 1 : 2;
-          else if (t.is("<") && --depth == 0)
-            break;
-        }
-        if (open == start || depth || !tokens[open - 1].id())
-          error("invalid variable template specialization");
-        pos = open;
-        match = open - 1;
+      if (last_end == pos && last_open > start) {
+        match = last_open - 1;
         def.partial = true;
-        omit = pos - start;
-        def.pattern = template_args();
-        omitted = pos - start - omit;
+        omit = last_open - start;
+        def.pattern = std::move(last_args);
+        omitted = last_end - last_open;
       }
     }
     if (!tokens.at(match).id())

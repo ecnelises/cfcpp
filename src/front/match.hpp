@@ -23,6 +23,12 @@ struct TemplateMatch {
   Args pack_values;
   size_t pack_position = 0;
   std::optional<size_t> pack_size;
+  struct PendingArgument {
+    Tokens pattern;
+    TemplateArgument actual;
+    size_t index;
+  };
+  vector<PendingArgument> pending_arguments;
   bool expansion(size_t size);
 
   const TemplateParam *parameter(const Token &token) const;

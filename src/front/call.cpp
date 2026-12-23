@@ -5,7 +5,15 @@ namespace cf::front {
 namespace {
 // [expr.ref] A static member still evaluates the object expression as
 // a discarded value. A plain name without a binding has no side effects.
-bool evaluate_object(Expr object) {
+bool evaluate_object(Expr object, const Variable *self) {
+  // Lookup may attach an implicit object before overload resolution
+  // determines the selected function is static. That path must not
+  // introduce a dependence on the runtime value of this.
+  while (object && object->kind == N::Cast && object->text == "base")
+    object = object->arg();
+  if (self && object && object->kind == N::Deref &&
+      object->arg()->kind == N::Name && object->arg()->var == self)
+    return false;
   return object && (object->kind != N::Name || object->var->binding ||
                     object->var->type->ref());
 }
@@ -190,7 +198,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     auto data = ctx.globals.at(qualified);
     require_access(*data, loc, through);
     auto use = ctx.use(data, loc);
-    if (evaluate_object(object))
+    if (evaluate_object(object, self))
       use->children.push_back(object);
     return use;
   }
@@ -471,7 +479,7 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto result = invoke(chosen, std::move(args), object, loc);
     if (chosen->is_virtual && result->kind == N::Call)
       result->bits = callee->bits;
-    if (chosen->is_static && evaluate_object(object)) {
+    if (chosen->is_static && evaluate_object(object, self)) {
       auto sequenced =
           ctx.make(N::Binary, loc, result->type, {object, result}, ",");
       sequenced->lvalue = result->lvalue;

@@ -243,6 +243,38 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
       put(p.name, values.at(p.name));
     }
   }
+  // [temp.deduct.type] Check non-deduced contexts only after all
+  // parameters have been determined, including parameters appearing
+  // later in the specialization argument list.
+  for (auto &check : pending_arguments) {
+    Parser value(parser.ctx, check.pattern);
+    value.scopes = def.environment;
+    value.scopes.push_back(binding);
+    value.ns = def.scope;
+    value.owner = def.owner;
+    value.template_depth = parser.template_depth;
+    for (auto &token : value.tokens)
+      if (auto it = binding.packs.find(token.text); it != binding.packs.end()) {
+        if (check.index >= it->second.names.size())
+          return false;
+        token.text = it->second.names[check.index];
+      }
+    try {
+      if (check.actual.value) {
+        auto evaluated = value.expression();
+        if (!equivalent_values(parser.ctx, evaluated, check.actual.value))
+          return false;
+      } else if (value.type_id() != check.actual.type)
+        return false;
+      if (!value.done())
+        return false;
+    } catch (const Error &error) {
+      if (error.code == "E.static_assert" ||
+          (!error.notes.empty() && error.code != "E.constexpr"))
+        throw;
+      return false;
+    }
+  }
   return true;
 }
 
@@ -253,9 +285,14 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   auto &ty = parser.ty;
   if (!any(form))
     return fixed(std::move(form), arg);
+  auto defer = [&] {
+    if (def.partial)
+      pending_arguments.push_back({std::move(form), arg, pack_position});
+    return true;
+  };
   if (arg.value) {
     if (form.size() != 1)
-      return !def.partial;
+      return defer();
     auto p = parameter(form[0]);
     return p && capture(*p, arg);
   }
@@ -316,15 +353,15 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     if (form[i].is("="))
       break;
     if (form[i].is("decltype") || form[i].is("__builtin_cfcpp_type"))
-      return !def.partial;
+      return defer();
     if (form[i].is("::") && i && parameter(form[i - 1]))
-      return !def.partial;
+      return defer();
     if (form[i].is("<") && i && form[i - 1].id()) {
       name = form[i - 1].text;
       Parser arguments(parser.ctx, Tokens(form.begin() + i, form.end()));
       nested = arguments.template_args();
       if (arguments.is("::"))
-        return !def.partial;
+        return defer();
       size_t rest = arguments.tokens.size() - arguments.pos;
       i = form.size() - rest - 1;
     } else if (form[i].is("[")) {
