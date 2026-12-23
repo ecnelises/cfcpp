@@ -447,7 +447,7 @@ struct TemplateInstance {
 };
 struct TemplateParam {
   string name;
-  bool type = true, pack = false;
+  bool type = true, pack = false, class_parameter = false;
   Tokens fallback, declared;
   std::optional<vector<TemplateParam>> template_params;
   bool accepts(Ty type) const;

@@ -102,9 +102,9 @@ Ty Parser::template_argument(const TemplateParam &param) {
   if (!peek().id() && !is("::"))
     return nullptr;
   auto name = qualified_id();
-  if (auto type = lookup_type(name); type && type->k == K::Deduced)
+  if (auto type = lookup_type(name, true); type && type->k == K::Deduced)
     return type;
-  for (auto &path : paths(name)) {
+  for (auto &path : paths(name, true)) {
     auto found = ctx.generic.find(path);
     if (found == ctx.generic.end())
       continue;
@@ -1018,9 +1018,9 @@ Ty Parser::template_type(string name, Loc loc, bool name_only) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   auto args = template_args();
-  if (auto type = lookup_type(name); type && type->k == K::Deduced)
+  if (auto type = lookup_type(name, true); type && type->k == K::Deduced)
     name = "::" + type->name;
-  for (auto &path : paths(name))
+  for (auto &path : paths(name, true))
     if (ctx.generic.contains(path)) {
       auto patterns = ctx.generic.at(path);
       for (auto def : patterns)

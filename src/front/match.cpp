@@ -538,11 +538,16 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     return candidates.size() == 1 &&
            match_instance(*this, candidates.front()->type);
   }
-  if (call && rv && !cv && !stars && !array_pattern && lvalue)
-    actual = ty.ref(actual);
   for (auto &token : outer)
-    if (auto p = parameter(token))
+    if (auto p = parameter(token)) {
+      // [temp.deduct.call] During CTAD a class template parameter
+      // cannot form a forwarding reference. Parameters introduced by
+      // the constructor or by a user guide can still be forwarding.
+      if (call && rv && !cv && !stars && !array_pattern && lvalue &&
+          !p->class_parameter)
+        actual = ty.ref(actual);
       return capture(*p, {actual});
+    }
   return true;
 }
 } // namespace cf::front

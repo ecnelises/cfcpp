@@ -175,7 +175,7 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
       for (auto &path : paths(name))
         if (ctx.generic.contains(path)) {
           for (auto spec : ctx.generic.at(path))
-            if (spec->record) {
+            if ((spec->record && !spec->partial) || spec->alias) {
               t = spec->placeholder(ty);
               break;
             }

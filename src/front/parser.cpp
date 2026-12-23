@@ -122,7 +122,7 @@ string Parser::qualify(string_view name) const {
     return string(name);
   return s + "::" + string(name);
 }
-vector<string> Parser::paths(const string &name) const {
+vector<string> Parser::paths(const string &name, bool as_template) const {
   vector<string> result;
   auto append = [&](string path) {
     if (hidden_header_name(path))
@@ -135,9 +135,15 @@ vector<string> Parser::paths(const string &name) const {
         auto r = it->second->record;
         if (!r->bases.empty()) {
           auto id = unqualified(path);
-          if (auto found = member_owner(r, id, peek().loc);
+          if (auto found = member_owner(r, id, peek().loc, as_template);
               found && found != r) {
-            path = found->name + "::" + id;
+            auto base = unqualified(found->name);
+            if (base == id || base.starts_with(id + "<")) {
+              auto it = ctx.instances.find(found->type);
+              path = as_template && it != ctx.instances.end() ? it->second.name
+                                                              : found->name;
+            } else
+              path = found->name + "::" + id;
           }
         }
       }
@@ -311,7 +317,7 @@ string Parser::qualified_id(bool ops) {
   }
   return name;
 }
-Ty Parser::lookup_type(const string &name) const {
+Ty Parser::lookup_type(const string &name, bool as_template) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
     if (auto t = it->names.find(name); t != it->names.end())
       return t->second;
@@ -322,7 +328,7 @@ Ty Parser::lookup_type(const string &name) const {
   if (owner && (unqualified(owner->name) == name ||
                 unqualified(owner->name).starts_with(name + "<")))
     return owner->type;
-  for (auto &p : paths(name)) {
+  for (auto &p : paths(name, as_template)) {
     if (static_initializer) {
       auto &declared = static_initializer->owner->declared_types;
       if (auto it = declared.find(p);
@@ -438,7 +444,7 @@ bool Parser::type_start() const {
   if (is("...", i) && is("[", i + 1))
     if (auto items = pack(name))
       return items->empty() || lookup_type(items->front());
-  for (auto &path : paths(name)) {
+  for (auto &path : paths(name, is("<", i))) {
     if (ctx.globals.contains(path))
       return false;
     if (auto found = ctx.overloads.find(path); found != ctx.overloads.end())
@@ -454,7 +460,7 @@ bool Parser::type_start() const {
       if (def->friend_class || def->guide || def->constructor)
         continue;
       if (!def->is_concept)
-        return def->record || (def->alias && is("<", i));
+        return def->record || def->alias;
       // [dcl.spec.auto] A concept-id introduces a type only when
       // constraining a placeholder.
       if (is("<", i)) {

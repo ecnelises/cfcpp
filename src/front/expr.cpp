@@ -538,6 +538,18 @@ Expr Parser::primary() {
     auto name = qualified_id(true);
     if (lookup(name) || !candidates(name).empty())
       return named(name, t.loc);
+    // A dependent qualifier can name a base specialization. Route its
+    // non-static data members through the ordinary implicit object and
+    // unevaluated-operand checks before considering a functional cast.
+    if (name.contains("::")) {
+      auto scope = lookup_type(scope_of(name));
+      if (scope && scope->object()) {
+        auto id = unqualified(name);
+        auto parent = member_owner(scope->record, id, t.loc);
+        if (parent && parent->field(id))
+          return named(name, t.loc);
+      }
+    }
     // A class template-id at the head of a qualified-id does not say
     // whether its last component is a type. Before a static member
     // template's first instantiation there is no ordinary overload yet.

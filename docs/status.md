@@ -59,14 +59,40 @@ offset. GCC 14 on Linux reports an unimplemented feature for that call.
 In the [virtual base case](../tests/conformance/cases/language/inherited-ctor-virtual-argument.cpp)
 Clang 19 evaluates a side effect in an omitted call. The expected result
 follows [class.inhctor.init](https://timsong-cpp.github.io/cppwp/n5050/class.inhctor.init).
-Further work includes C++23 class template argument deduction from
-inherited constructors and broader access checks in dependent hierarchies.
+Access checks in dependent hierarchies still need broader coverage.
 
 A [constructor constraint](../tests/conformance/cases/language/constructor-constraint-constexpr.cpp)
 can call a constexpr member of the same class. Where a class has multiple
 default constructors, [selection at class completion](../src/front/special.cpp)
 determines which one supplies the exception specification and triviality
 for type queries.
+
+## Class template argument deduction
+
+The [guide collector](../src/front/guide.cpp) forms candidates for
+constructors, user guides, aggregates and copies. An initializer
+containing one specialization or a derived object skips the first
+list-initialization phase. A [user guide](../tests/conformance/cases/templates/guide-copy-explicit.cpp)
+can outrank the copy candidate. During deduction a class parameter in
+`T&&` keeps its rvalue requirement. A constructor template parameter
+can form a [forwarding reference](https://timsong-cpp.github.io/cppwp/n4950/temp.deduct.call).
+
+For C++20 aliases and [C++23 inherited constructors](https://timsong-cpp.github.io/cppwp/n4950/over.match.class.deduct),
+the [projection](../src/front/guide_projection.cpp) substitutes symbolic
+arguments into a guide before ranking conversions. It matches the
+resulting specialization back against the alias or base to recover the
+template arguments. A base in the form `F<U, T, int>` fixes the last
+parameter and reverses the order of the first two. The
+[qualified using-declaration](../tests/conformance/cases/templates/guide-inherited-order.cpp)
+and [nested class](../tests/conformance/cases/templates/guide-inherited-enclosing.cpp)
+cases use inherited guides which GCC 14 omits from its candidate lists.
+
+The feature-test values follow [N4950](https://timsong-cpp.github.io/cppwp/n4950/cpp.predefined)
+and [N5050](https://timsong-cpp.github.io/cppwp/n5050/cpp.predefined).
+The former still gives `201907L` for `__cpp_deduction_guides` and the latter
+gives `202207L`. Projection of nontrivial pack expansions, lookup through
+dependent nested types and partial ordering of transformed constraints
+remain incomplete.
 
 ## Named reference casts
 

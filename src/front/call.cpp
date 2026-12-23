@@ -19,17 +19,32 @@ bool evaluate_object(Expr object, const Variable *self) {
                     object->var->type->ref());
 }
 } // namespace
-Record *Parser::member_owner(Record *r, const string &name, Loc loc) const {
+Record *Parser::member_owner(Record *r, const string &name, Loc loc,
+                             bool as_template) const {
+  // [temp.local] The injected name of a base specialization is
+  // available through the derived class even without a nested alias.
+  if (r->name.ends_with('>') && unqualified(r->name).starts_with(name + "<"))
+    return r;
   auto q = r->name + "::" + name;
   if (r->field(name) || ctx.names.contains(q) || ctx.globals.contains(q) ||
       ctx.overloads.contains(q) || ctx.generic.contains(q))
     return r;
   Record *result = nullptr;
   for (auto base : r->bases) {
-    auto found = member_owner(base->type->record, name, loc);
+    auto found = member_owner(base->type->record, name, loc, as_template);
     if (!found)
       continue;
     if (result && result != found) {
+      // [temp.local] Injected names from distinct specializations may
+      // denote the same primary when looked up as a template-name.
+      if (as_template) {
+        auto x = ctx.instances.find(result->type);
+        auto y = ctx.instances.find(found->type);
+        if (x != ctx.instances.end() && y != ctx.instances.end() &&
+            x->second.name == y->second.name &&
+            unqualified(x->second.name) == name)
+          continue;
+      }
       // [class.member.lookup] A declaration in a derived subobject hides
       // a declaration found through a shared virtual base on another path.
       if (auto delta = result->offset_to(found, false);

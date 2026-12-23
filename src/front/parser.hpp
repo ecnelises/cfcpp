@@ -29,6 +29,7 @@ class Parser {
   void publish(const string &name, Ty type = nullptr, Variable *value = nullptr,
                Function *function = nullptr, Template *definition = nullptr);
   friend struct TemplateMatch;
+  friend struct DeductionGuide;
   Context &ctx;
   TypeSystem &ty;
   Tokens tokens;
@@ -88,7 +89,8 @@ class Parser {
   void skip_statement();
   string qualify(string_view name) const;
   string scope_name() const;
-  Record *member_owner(Record *record, const string &name, Loc loc) const;
+  Record *member_owner(Record *record, const string &name, Loc loc,
+                       bool as_template = false) const;
   bool friend_type(Record &record, bool pattern);
   void require_access(Record *declaring, Access access, string_view name,
                       const Loc &where, Record *through = nullptr) const;
@@ -108,10 +110,10 @@ class Parser {
   int base_offset(Record *derived, Record *base) const;
   bool accessible(Record *declaring, Access access,
                   Record *through = nullptr) const;
-  vector<string> paths(const string &name) const;
+  vector<string> paths(const string &name, bool as_template = false) const;
   string qualified_id(bool allow_operator = false);
   string operator_id(Ty *conversion = nullptr);
-  Ty lookup_type(const string &name) const;
+  Ty lookup_type(const string &name, bool as_template = false) const;
   Variable *lookup(const string &name) const;
   Overloads candidates(const string &name) const;
   bool visible_template(const string &path) const;

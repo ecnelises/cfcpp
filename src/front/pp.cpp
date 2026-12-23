@@ -52,6 +52,8 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   auto t = opt.target;
   add("__CFCPP__");
   add("__cpp_modules", "201907L");
+  add("__cpp_inheriting_constructors", "201511L");
+  add("__cpp_deduction_guides", opt.dialect.year >= 26 ? "202207L" : "201907L");
   add("__cpp_consteval", opt.dialect.year >= 23 ? "202211L" : "201811L");
   add("__cpp_char8_t", opt.dialect.year >= 23 ? "202207L" : "201811L");
   add("__cpp_raw_strings", "200710L");
