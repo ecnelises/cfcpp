@@ -563,6 +563,10 @@ void Lower::function(Function &f) {
   out.local = f.local;
   out.weak = f.weak;
   out.constant = f.constant;
+  if (checked && !ctx.opt.resources.empty()) {
+    auto headers = (ctx.opt.resources / "c++/include").lexically_normal();
+    out.library = f.loc.file.starts_with(headers.string() + "/");
+  }
   b.loc = f.loc;
   // A function address is a constant even if a call to the function
   // would be invalid in constant evaluation. Keep only the signature

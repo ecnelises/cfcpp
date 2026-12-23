@@ -108,7 +108,8 @@ struct Function {
   bool weak = false;
   bool variadic = false;
   bool constant = false;
-  int startup = 0; // +1 for initialization, -1 for termination.
+  int startup = 0;      // +1 for initialization, -1 for termination.
+  bool library = false; // Attribute preconditions to the enclosing user call.
   int max_id() const;
   vector<Type> types() const;
   std::unordered_map<int, int> labels() const;

@@ -209,6 +209,7 @@ Json Module::json() const {
     put(fn, "weak", f.weak);
     put(fn, "variadic", f.variadic);
     put(fn, "constexpr", f.constant);
+    put(fn, "library", f.library);
     if (f.startup)
       fn["startup"] = f.startup;
     fns.push_back(std::move(fn));
@@ -290,6 +291,7 @@ Module Module::parse(const Json &j) {
     f.weak = flag(v, "weak");
     f.variadic = flag(v, "variadic");
     f.constant = flag(v, "constexpr");
+    f.library = flag(v, "library");
     if (!v.get("startup").null())
       f.startup = v.at("startup").integer();
     for (auto &p : v.at("params").array())

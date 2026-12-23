@@ -1,0 +1,252 @@
+#pragma once
+#include <__cf/iter_swap>
+#include <compare>
+
+namespace std {
+struct default_sentinel_t {};
+inline constexpr default_sentinel_t default_sentinel{};
+struct unreachable_sentinel_t {
+  template <class I>
+    requires weakly_incrementable<I>
+  friend constexpr bool operator==(unreachable_sentinel_t, const I &) noexcept {
+    return false;
+  }
+};
+inline constexpr unreachable_sentinel_t unreachable_sentinel{};
+
+#if __cplusplus >= 202302L
+namespace __cf {
+template <class I> struct CountedValue {};
+template <class I>
+  requires indirectly_readable<I>
+struct CountedValue<I> {
+  using value_type = iter_value_t<I>;
+};
+template <class I> struct CountedConcept {};
+template <class I>
+  requires requires { typename I::iterator_concept; }
+struct CountedConcept<I> {
+  using iterator_concept = typename I::iterator_concept;
+};
+template <class I> struct CountedCategory {};
+template <class I>
+  requires requires { typename I::iterator_category; }
+struct CountedCategory<I> {
+  using iterator_category = typename I::iterator_category;
+};
+} // namespace __cf
+#endif
+
+template <class I>
+  requires input_or_output_iterator<I>
+class counted_iterator
+#if __cplusplus >= 202302L
+    : public __cf::CountedValue<I>,
+      public __cf::CountedConcept<I>,
+      public __cf::CountedCategory<I>
+#endif
+{
+  template <class> friend class counted_iterator;
+  using Distance = iter_difference_t<I>;
+  I current = I();
+  Distance length = 0;
+
+public:
+  using iterator_type = I;
+#if __cplusplus >= 202302L
+  using difference_type = Distance;
+  constexpr counted_iterator()
+    requires default_initializable<I>
+  = default;
+#else
+  constexpr counted_iterator() = default;
+#endif
+  constexpr counted_iterator(I it, Distance n)
+      : current(std::move(it)), length(n) {
+    __builtin_cfcpp_precondition(n >= 0);
+  }
+  template <class J>
+    requires convertible_to<const J &, I>
+  constexpr counted_iterator(const counted_iterator<J> &other)
+      : current(other.current), length(other.length) {}
+  template <class J>
+    requires assignable_from<I &, const J &>
+  constexpr counted_iterator &operator=(const counted_iterator<J> &other) {
+    current = other.current;
+    length = other.length;
+    return *this;
+  }
+#if __cplusplus >= 202302L
+  constexpr const I &base() const & noexcept { return current; }
+#else
+  constexpr I base() const &
+    requires copy_constructible<I>
+  {
+    return current;
+  }
+#endif
+  constexpr I base() && { return std::move(current); }
+  constexpr Distance count() const noexcept { return length; }
+
+  constexpr decltype(auto) operator*() {
+    __builtin_cfcpp_precondition(length > 0);
+    return *current;
+  }
+  constexpr decltype(auto) operator*() const
+    requires __cf::Dereferenceable<const I>
+  {
+    __builtin_cfcpp_precondition(length > 0);
+    return *current;
+  }
+#if __cplusplus >= 202302L
+  constexpr auto operator->() const noexcept
+    requires contiguous_iterator<I>
+  {
+    return std::to_address(current);
+  }
+#endif
+  constexpr decltype(auto) operator[](Distance n) const
+    requires random_access_iterator<I>
+  {
+    __builtin_cfcpp_precondition(n < length);
+    return current[n];
+  }
+
+  constexpr counted_iterator &operator++() {
+    __builtin_cfcpp_precondition(length > 0);
+    ++current;
+    --length;
+    return *this;
+  }
+  constexpr decltype(auto) operator++(int)
+    requires(!forward_iterator<I>)
+  {
+    __builtin_cfcpp_precondition(length > 0);
+    --length;
+    try {
+      return current++;
+    } catch (...) {
+      ++length;
+      throw;
+    }
+  }
+  constexpr counted_iterator operator++(int)
+    requires forward_iterator<I>
+  {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr counted_iterator &operator--()
+    requires bidirectional_iterator<I>
+  {
+    --current;
+    ++length;
+    return *this;
+  }
+  constexpr counted_iterator operator--(int)
+    requires bidirectional_iterator<I>
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr counted_iterator operator+(Distance n) const
+    requires random_access_iterator<I>
+  {
+    return counted_iterator(current + n, length - n);
+  }
+  friend constexpr counted_iterator operator+(Distance n,
+                                              const counted_iterator &it)
+    requires random_access_iterator<I>
+  {
+    return it + n;
+  }
+  constexpr counted_iterator &operator+=(Distance n)
+    requires random_access_iterator<I>
+  {
+    __builtin_cfcpp_precondition(n <= length);
+    current += n;
+    length -= n;
+    return *this;
+  }
+  constexpr counted_iterator operator-(Distance n) const
+    requires random_access_iterator<I>
+  {
+    return counted_iterator(current - n, length + n);
+  }
+  constexpr counted_iterator &operator-=(Distance n)
+    requires random_access_iterator<I>
+  {
+    __builtin_cfcpp_precondition(n >= -length);
+    current -= n;
+    length += n;
+    return *this;
+  }
+  template <class J>
+    requires common_with<J, I>
+  friend constexpr iter_difference_t<J>
+  operator-(const counted_iterator &a, const counted_iterator<J> &b) {
+    return b.count() - a.length;
+  }
+  friend constexpr Distance operator-(const counted_iterator &it,
+                                      default_sentinel_t) noexcept {
+    return -it.length;
+  }
+  friend constexpr Distance operator-(default_sentinel_t,
+                                      const counted_iterator &it) noexcept {
+    return it.length;
+  }
+  template <class J>
+    requires common_with<J, I>
+  friend constexpr bool operator==(const counted_iterator &a,
+                                   const counted_iterator<J> &b) {
+    return a.length == b.count();
+  }
+  friend constexpr bool operator==(const counted_iterator &it,
+                                   default_sentinel_t) noexcept {
+    return it.length == 0;
+  }
+  template <class J>
+    requires common_with<J, I>
+  friend constexpr strong_ordering operator<=>(const counted_iterator &a,
+                                               const counted_iterator<J> &b) {
+    return b.count() <=> a.length;
+  }
+
+  friend constexpr decltype(auto)
+  iter_move(const counted_iterator &it) noexcept(
+      noexcept(ranges::iter_move(it.current)))
+    requires input_iterator<I>
+  {
+    __builtin_cfcpp_precondition(it.length > 0);
+    return ranges::iter_move(it.current);
+  }
+  template <class J>
+    requires indirectly_swappable<J, I>
+  friend constexpr void
+  iter_swap(const counted_iterator &a, const counted_iterator<J> &b) noexcept(
+      noexcept(ranges::iter_swap(a.current, b.current))) {
+    __builtin_cfcpp_precondition(a.length > 0 && b.count() > 0);
+    ranges::iter_swap(a.current, b.current);
+  }
+};
+#if __cplusplus < 202302L
+template <class I> struct incrementable_traits<counted_iterator<I>> {
+  using difference_type = iter_difference_t<I>;
+};
+#endif
+template <class I>
+  requires input_iterator<I>
+#if __cplusplus >= 202302L
+           && (!__cf::PrimaryTraits<I>)
+#endif
+struct iterator_traits<counted_iterator<I>> : iterator_traits<I> {
+#if __cplusplus >= 202302L
+  using pointer = conditional_t<contiguous_iterator<I>,
+                                add_pointer_t<iter_reference_t<I>>, void>;
+#else
+  using pointer = void;
+#endif
+};
+} // namespace std

@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/counted_iterator>
 #include <__cf/indirect_callable>
 #include <__cf/iterator_traits>
 #include <__cf/move_iterator>

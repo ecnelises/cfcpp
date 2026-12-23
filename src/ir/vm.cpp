@@ -75,10 +75,21 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   // the check as a note and use the caller's location for the diagnostic.
   size_t frames = trace.size();
   bool at_call = code == "E.vm.ub.precondition" && frames && trace.back().first;
-  Error ex(at_call ? trace.back().first : loc, std::move(s),
+  if (at_call) {
+    // A library customization point can invoke several header-defined
+    // wrappers. Walk only consecutive library frames, stopping at user code.
+    auto library = [&](size_t i) { return fns.at(trace[i].second)->library; };
+    while (frames > 1 && library(frames - 1) && library(frames - 2) &&
+           trace[frames - 2].first)
+      --frames;
+  }
+  Error ex(at_call ? trace[frames - 1].first : loc, std::move(s),
            strict ? "E.constexpr" : std::move(code));
   if (at_call) {
     ex.notes.emplace_back(loc, "precondition checked here");
+    for (size_t i = trace.size(); i > frames && ex.notes.size() < 8; --i)
+      ex.notes.emplace_back(trace[i - 1].first,
+                            "called from within the library");
     --frames;
   }
   for (size_t i = frames; i && ex.notes.size() < 16; --i) {
