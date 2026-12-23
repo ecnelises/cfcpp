@@ -11,10 +11,16 @@
 
 [checks the virtual machine](../src/ir/vm_resource.cpp) by attaching identity, byte ranges, and upstream allocation records to each allocation. Upon deallocation, it verifies the requested address, size, alignment, and the equality of checkable resources. Even if the same pool returns the same address again, old pointers cannot be used to access the new allocation. Releasing an upstream allocation also invalidates its downstream pointers. Custom allocations that directly bypass `memory_resource` and all cross-thread behaviors remain outside the scope of these checks.
 
+## Nested containers
+
+The `scoped_allocator_adaptor` of [`<scoped_allocator>`](../lib/c++/include/scoped_allocator) requests storage from the outer scope via `allocator_traits`. When constructing elements, `uses_allocator_construction_args` inserts the next level allocator based on the element type, including the case of constructing the two members of `pair` separately. The innermost allocator returns itself in deeper nesting.
+
+[The two-layer vector test case](../tests/conformance/cases/library/scoped-allocator-vector-copy.cpp) assigns an independent identifier to each layer and invokes `select_on_container_copy_construction` separately during copying. The test case verifies the identifiers observed by the new outer layer and the new elements to prevent copying only the outermost state. Storage management, custom construction and destruction hooks, type rebinding, and comparison have separate test cases.
+
 ## Verification
 
 ~~~sh
-python3 tests/conformance/run.py --filter 'pmr-|memory-align-|generator-alloc-' --strict
+python3 tests/conformance/run.py --filter 'pmr-|memory-align-|generator-alloc-|scoped-allocator-' --strict
 python3 tests/run.py build/bin -k synchronized_pool
 ~~~
 

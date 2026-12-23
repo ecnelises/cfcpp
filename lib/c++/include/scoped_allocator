@@ -1,0 +1,178 @@
+#pragma once
+#include <__cf/allocator_construct_at>
+
+namespace std {
+template <class Outer, class... Inner> class scoped_allocator_adaptor;
+
+namespace __cf {
+struct EmptyScope {};
+struct SelectedScope {};
+
+// The innermost allocator returns itself. Do not instantiate an empty
+// scoped_allocator_adaptor or store an instance of an incomplete class.
+template <class Outer, class... Inner> struct ScopedTail {
+  using storage = EmptyScope;
+};
+template <class Outer, class Head, class... Rest>
+struct ScopedTail<Outer, Head, Rest...> {
+  using storage = scoped_allocator_adaptor<Head, Rest...>;
+};
+
+template <class A> decltype(auto) outermost(A &a) noexcept {
+  if constexpr (requires { a.outer_allocator(); })
+    return std::__cf::outermost(a.outer_allocator());
+  else
+    return (a);
+}
+
+template <class A, class T, class Tuple, size_t... I>
+void scoped_construct(A &alloc, T *p, Tuple &&values, index_sequence<I...>) {
+  allocator_traits<A>::construct(alloc, p,
+                                 std::get<I>(std::forward<Tuple>(values))...);
+}
+} // namespace __cf
+
+template <class Outer, class... Inner>
+class scoped_allocator_adaptor : public Outer {
+  using Traits = allocator_traits<Outer>;
+  using Tail = __cf::ScopedTail<Outer, Inner...>;
+  using Storage = typename Tail::storage;
+  [[no_unique_address]] Storage __inner;
+
+  template <class Source> static Storage __copy_tail(const Source &source) {
+    if constexpr (sizeof...(Inner) == 0)
+      return {};
+    else
+      return source.inner_allocator();
+  }
+
+  template <class Source> static Storage __move_tail(Source &source) {
+    if constexpr (sizeof...(Inner) == 0)
+      return {};
+    else
+      return std::move(source.inner_allocator());
+  }
+
+  scoped_allocator_adaptor(__cf::SelectedScope, const Outer &outer,
+                           const Storage &inner)
+      : Outer(outer), __inner(inner) {}
+
+public:
+  using outer_allocator_type = Outer;
+  using inner_allocator_type =
+      conditional_t<sizeof...(Inner) == 0, scoped_allocator_adaptor, Storage>;
+  using value_type = typename Traits::value_type;
+  using size_type = typename Traits::size_type;
+  using difference_type = typename Traits::difference_type;
+  using pointer = typename Traits::pointer;
+  using const_pointer = typename Traits::const_pointer;
+  using void_pointer = typename Traits::void_pointer;
+  using const_void_pointer = typename Traits::const_void_pointer;
+  using propagate_on_container_copy_assignment = bool_constant<
+      Traits::propagate_on_container_copy_assignment::value ||
+      (allocator_traits<Inner>::propagate_on_container_copy_assignment::value ||
+       ...)>;
+  using propagate_on_container_move_assignment = bool_constant<
+      Traits::propagate_on_container_move_assignment::value ||
+      (allocator_traits<Inner>::propagate_on_container_move_assignment::value ||
+       ...)>;
+  using propagate_on_container_swap = bool_constant<
+      Traits::propagate_on_container_swap::value ||
+      (allocator_traits<Inner>::propagate_on_container_swap::value || ...)>;
+  using is_always_equal =
+      bool_constant<Traits::is_always_equal::value &&
+                    (allocator_traits<Inner>::is_always_equal::value && ...)>;
+
+  template <class T> struct rebind {
+    using other =
+        scoped_allocator_adaptor<typename Traits::template rebind_alloc<T>,
+                                 Inner...>;
+  };
+
+  scoped_allocator_adaptor() : Outer(), __inner() {}
+  template <class Other>
+    requires is_constructible_v<Outer, Other>
+  scoped_allocator_adaptor(Other &&outer, const Inner &...inner) noexcept
+      : Outer(std::forward<Other>(outer)), __inner(inner...) {}
+  scoped_allocator_adaptor(const scoped_allocator_adaptor &) noexcept = default;
+  scoped_allocator_adaptor(scoped_allocator_adaptor &&) noexcept = default;
+  template <class Other>
+    requires is_constructible_v<Outer, const Other &>
+  scoped_allocator_adaptor(
+      const scoped_allocator_adaptor<Other, Inner...> &other) noexcept
+      : Outer(other.outer_allocator()), __inner(__copy_tail(other)) {}
+  template <class Other>
+    requires is_constructible_v<Outer, Other>
+  scoped_allocator_adaptor(
+      scoped_allocator_adaptor<Other, Inner...> &&other) noexcept
+      : Outer(std::move(other.outer_allocator())), __inner(__move_tail(other)) {
+  }
+  scoped_allocator_adaptor &
+  operator=(const scoped_allocator_adaptor &) = default;
+  scoped_allocator_adaptor &operator=(scoped_allocator_adaptor &&) = default;
+
+  inner_allocator_type &inner_allocator() noexcept {
+    if constexpr (sizeof...(Inner) == 0)
+      return *this;
+    else
+      return __inner;
+  }
+  const inner_allocator_type &inner_allocator() const noexcept {
+    if constexpr (sizeof...(Inner) == 0)
+      return *this;
+    else
+      return __inner;
+  }
+  outer_allocator_type &outer_allocator() noexcept { return *this; }
+  const outer_allocator_type &outer_allocator() const noexcept { return *this; }
+
+  [[nodiscard]] pointer allocate(size_type n) {
+    return Traits::allocate(outer_allocator(), n);
+  }
+  [[nodiscard]] pointer allocate(size_type n, const_void_pointer hint) {
+    return Traits::allocate(outer_allocator(), n, hint);
+  }
+  void deallocate(pointer p, size_type n) noexcept {
+    Traits::deallocate(outer_allocator(), p, n);
+  }
+  size_type max_size() const { return Traits::max_size(outer_allocator()); }
+
+  template <class T, class... Args> void construct(T *p, Args &&...args) {
+    auto values = std::uses_allocator_construction_args<T>(
+        inner_allocator(), std::forward<Args>(args)...);
+    std::__cf::scoped_construct(
+        std::__cf::outermost(*this), p, std::move(values),
+        make_index_sequence<tuple_size_v<decltype(values)>>{});
+  }
+  template <class T> void destroy(T *p) {
+    auto &outer = std::__cf::outermost(*this);
+    allocator_traits<remove_reference_t<decltype(outer)>>::destroy(outer, p);
+  }
+
+  scoped_allocator_adaptor select_on_container_copy_construction() const {
+    auto outer =
+        Traits::select_on_container_copy_construction(outer_allocator());
+    if constexpr (sizeof...(Inner) == 0)
+      return scoped_allocator_adaptor(__cf::SelectedScope{}, outer, Storage{});
+    else
+      return scoped_allocator_adaptor(
+          __cf::SelectedScope{}, outer,
+          __inner.select_on_container_copy_construction());
+  }
+};
+
+template <class Outer, class... Inner>
+scoped_allocator_adaptor(Outer, Inner...)
+    -> scoped_allocator_adaptor<Outer, Inner...>;
+
+template <class A, class B, class... Inner>
+bool operator==(const scoped_allocator_adaptor<A, Inner...> &a,
+                const scoped_allocator_adaptor<B, Inner...> &b) noexcept {
+  if (!(a.outer_allocator() == b.outer_allocator()))
+    return false;
+  if constexpr (sizeof...(Inner) == 0)
+    return true;
+  else
+    return a.inner_allocator() == b.inner_allocator();
+}
+} // namespace std
