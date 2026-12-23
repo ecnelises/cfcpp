@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -109,7 +110,22 @@ def diagnostic(p, phase, case, expected=False):
     return Verdict("PASS", phase, code=code)
 
 
+def terminated(phase, status, stderr):
+    try:
+        name = signal.Signals(-status).name
+    except ValueError:
+        name = f"signal {-status}"
+    detail = "program terminated by " + name
+    if stderr:
+        detail += " / " + excerpt(stderr)
+    return failure(phase, detail, "signal." + str(-status))
+
+
 def compare(case, status, out, err, phase="execute"):
+    # Only subprocess return codes have the POSIX signal convention. The
+    # VM reports signed C++ return values, including legitimate negatives.
+    if phase == "reference-execute" and status < 0:
+        return terminated(phase, status, err)
     actual = (status, out, err)
     expected = (case.result, case.stdout.encode(), case.stderr.encode())
     if actual != expected:
@@ -142,7 +158,8 @@ def native(job, exe, host, tmp, timeout, models):
         return Verdict("SKIP", "execute", why)
     proc = invoke(cmd, tmp, timeout)
     if proc.returncode < 0:
-        return failure("execute", f"program terminated by signal {-proc.returncode}")
+        return replace(terminated("execute", proc.returncode, proc.stderr),
+                       engine="native" if job.target == host else "emulator")
     if job.target != host and job.target.endswith(("-windows", "-darwin")):
         if proc.returncode != 0 or proc.stderr:
             return error("emulate", excerpt(proc.stderr))

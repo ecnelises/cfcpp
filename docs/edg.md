@@ -66,6 +66,14 @@ Use the officially provided `edg-scrape-compiler` to obtain the local header dir
 
 Under the GCC 14.2 header environment, the `--c++26` preprocessing probe for this configuration returns `202400L`, which is lower than the `202603L` in N5050, so it is not included in the C++26 pass count. In strict mode, the same version of EDG returns `202603L`. The report includes the actual macros, version lines, the SHA-256 of the entry file, and an identifiable `cpfe` digest from the same directory. System headers and the runtime library are still provided by the external environment.
 
+## Runtime Signals and Diagnostic Locations
+
+Record `ERROR` when the reference compiler process exits due to a signal. After a successful translation, if the program expected to return normally receives a signal, record `FAIL`, where `phase` in the JSON is `reference-execute`, `code` takes forms such as `signal.6`, and `detail` provides the available signal names and standard error. Do not apply the subprocess exit convention to signed integers returned directly by the VM.
+
+In the Linux GNU compatibility configuration, an [invalid character beyond the effective bitset digits](../tests/conformance/cases/library/bitset-tail.cpp) makes EDG 7.0 and GCC 14.2 both return 1 with the same libstdc++ version. Clang 19 with libc++ 19 returns the expected 42. [N4950 bitset.cons paragraph 7](https://timsong-cpp.github.io/cppwp/n4950/bitset.cons#7) requires checking all `rlen` characters. With mixed runtimes, some programs that require a library function to throw trigger `SIGABRT`, such as the [invalid digit case](../tests/conformance/cases/library/bitset-invalid.cpp). Evaluate translation results, library behavior, and exception propagation across runtimes separately.
+
+[Allocator type mismatch](../tests/conformance/cases/diagnostics/text-allocator-type.cpp)causes a `#2784`static assertion failure within the EDG target library header, with the user line appearing in the instantiation context. The tester strictly requires the primary diagnostic location, preserving such location differences. When verifying whether the source program successfully passes translation, the original diagnostics should be checked.
+
 ## Discrepancy review
 
 - [Immediate conversion constructors](../tests/conformance/cases/diagnostics/immediate-class.cpp)take ordinary function parameters. According to [N4861](https://timsong-cpp.github.io/cppwp/n4861/expr.const), [N4950](https://timsong-cpp.github.io/cppwp/n4950/expr.const), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/expr.const.imm), the implicit call here must also be constant-evaluated. None of the three strict modes in the aforementioned EDG version reported an error.

@@ -9,5 +9,5 @@ hosted = true
 int main() {
   std::u32string a = U"abc";
   a[a.size()] = 0;
-  return a.end() - a.data() == 3 ? 42 : 1;
+  return a.end() - a.begin() == 3 && &a[a.size()] - a.data() == 3 ? 42 : 1;
 }

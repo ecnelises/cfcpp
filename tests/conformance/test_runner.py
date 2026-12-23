@@ -270,6 +270,19 @@ class TestHarness(unittest.TestCase):
             self.assertEqual(result.status, "SKIP")
             invoke.assert_not_called()
 
+    def test_reference_program_signal(self):
+        case = replace(self.case, mode="run", code="", result=42)
+        job = Invocation(case, "host", 0, "eccp", reference_kind="edg-run")
+        events = [CompletedProcess([], 0, b"", b""),
+                  CompletedProcess([], -6, b"", b"terminate called")]
+        with patch("runner.execute.invoke", side_effect=events):
+            result = run_one(job, Path("."), "host", 1)
+        self.assertEqual((result.status, result.phase, result.code, result.engine),
+                         ("FAIL", "reference-execute", "signal.6", "edg-native"))
+        self.assertIn("terminate called", result.detail)
+        self.assertEqual(compare(replace(case, result=-6), -6, b"", b"").status, "PASS")
+        self.assertFalse(compare(case, 1, b"", b"", "reference-execute").code)
+
     def test_edg_probe(self):
         output = b'CFCPP_PROBE "__EDG_VERSION__" 700\nCFCPP_PROBE "__cplusplus" 202400L\n'
         with patch("runner.edg.subprocess.run", return_value=CompletedProcess([], 0, output, b"")):
