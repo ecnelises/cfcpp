@@ -311,6 +311,56 @@ void Parser::item() {
     return;
   declaration(true);
 }
+bool Parser::abbreviated_declaration(const Declarator &d,
+                                     size_t declaration_start,
+                                     Tokens conversion) {
+  bool abbreviated = false;
+  for (auto v : d.params) {
+    auto t = v->type;
+    while (t->ptr() || t->ref())
+      t = t->elem;
+    if (t->k == K::Auto)
+      abbreviated = true;
+  }
+  if (!abbreviated)
+    return false;
+
+  auto &def = ctx.templates.emplace_back();
+  def.name = qualify(conversion.empty() ? d.name : "operator");
+  def.conversion_type = std::move(conversion);
+  def.scope = scope_name();
+  def.owner = owner;
+  def.access = member_access;
+  if (owner)
+    def.environment = scopes;
+  def.loc = d.loc;
+  while (!is(";") && !is("{")) {
+    if (is("requires"))
+      def.trailing = requires_clause();
+    else if (is("("))
+      group("(", ")");
+    else
+      pop();
+  }
+  if (!take(";"))
+    group("{", "}");
+  def.body = Tokens(tokens.begin() + declaration_start, tokens.begin() + pos);
+  if (def.conversion_type.empty() && d.name.starts_with("operator")) {
+    auto op = std::ranges::find(def.body, "operator", &Token::text);
+    if (op != def.body.end()) {
+      auto n = d.name == "operator()" || d.name == "operator[]" ? 2 : 1;
+      op->text = d.name;
+      def.body.erase(op + 1, op + 1 + n);
+    }
+  }
+  invent_parameters(def);
+  if (def.params.empty())
+    diagnostic(d.loc, "unsupported abbreviated template", "E.template");
+  ctx.generic[def.name].push_back(&def);
+  publish(def.name, nullptr, nullptr, nullptr, &def);
+
+  return true;
+}
 Expr Parser::declaration(bool global, bool field, bool decision) {
   auto loc = peek().loc;
   size_t declaration_start = pos;
@@ -368,41 +418,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         scopes.back().block_functions[d.name].push_back(f);
         return empty(loc);
       }
-      bool abbreviated = false;
-      for (auto v : d.params) {
-        auto t = v->type;
-        while (t->ptr() || t->ref())
-          t = t->elem;
-        if (t->k == K::Auto)
-          abbreviated = true;
-      }
-      if (abbreviated) {
-        auto &def = ctx.templates.emplace_back();
-        def.name = qualify(d.name);
-        def.scope = scope_name();
-        def.owner = owner;
-        def.access = member_access;
-        if (owner)
-          def.environment = scopes;
-        def.loc = d.loc;
-        while (!is(";") && !is("{")) {
-          if (is("requires"))
-            def.trailing = requires_clause();
-          else if (is("("))
-            group("(", ")");
-          else
-            pop();
-        }
-        if (!take(";"))
-          group("{", "}");
-        def.body =
-            Tokens(tokens.begin() + declaration_start, tokens.begin() + pos);
-        invent_parameters(def);
-        if (def.params.empty())
-          diagnostic(d.loc, "unsupported abbreviated template", "E.template");
-        ctx.generic[def.name].push_back(&def);
-        publish(def.name, nullptr, nullptr, nullptr, &def);
-      } else {
+      if (!abbreviated_declaration(d, declaration_start)) {
         auto previous = owner;
         if (!owner && d.name.contains("::"))
           if (auto scope = lookup_type(scope_of(d.name));
@@ -669,6 +685,27 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       current.local = true;
   }
   current.is_static = owner && spec.is_static;
+  if (current.explicit_object()) {
+    if (!owner || block || ctor || dtor || spec.friend_decl)
+      diagnostic(d.loc, "explicit object parameter requires a member function",
+                 "E.object.context");
+    if (current.is_static || spec.is_virtual || is("const") || is("volatile") ||
+        is("&") || is("&&"))
+      diagnostic(d.loc,
+                 "an explicit object member cannot be static, virtual, "
+                 "cv-qualified or ref-qualified",
+                 "E.object.qualifier");
+    if (owner->lambda && !owner->captureless) {
+      auto t = current.params.front()->type;
+      if (t->ref())
+        t = t->elem;
+      if (!t->object() || t->record->offset_to(owner, false) < 0)
+        diagnostic(d.loc,
+                   "capturing lambda requires its closure or a derived class "
+                   "as object",
+                   "E.object.lambda");
+    }
+  }
   if (owner && (d.name == "operator[]" || d.name == "operator()")) {
     if (current.is_static)
       since(23, d.loc, "this static operator");
@@ -716,7 +753,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   for (auto v : current.params)
     declare(v);
   auto enclosing_self = self;
-  if (current.method()) {
+  if (current.implicit_object()) {
     auto t = ty.ptr(ty.qualify(current.owner->type, current.is_const));
     self = ctx.variable("this", t, d.loc, Storage::Parameter);
   }
@@ -826,6 +863,30 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if ((current.instantiated || prev->instantiated) &&
         prev->symbol != current.symbol)
       continue;
+    if (current.owner && prev->owner == current.owner &&
+        prev->explicit_object() != current.explicit_object()) {
+      // [basic.scope.scope] Compare the non-object lists first. The
+      // object of a member without a ref-qualifier corresponds to both
+      // reference categories of the same cv-qualified type.
+      auto &implicit = current.explicit_object() ? *prev : current;
+      auto &other = current.explicit_object() ? current : *prev;
+      if (implicit.variadic == other.variadic &&
+          std::ranges::equal(implicit.params, other.non_object_parameters(),
+                             [](auto x, auto y) {
+                               return x->type->plain == y->type->plain;
+                             })) {
+        auto t = other.params.front()->type;
+        auto object_type = t->ref() ? t->elem : t->plain;
+        auto implicit_type = ty.qualify(current.owner->type, implicit.is_const);
+        if (implicit.is_static || (object_type == implicit_type &&
+                                   (implicit.ref_qualifier == K::Void ||
+                                    t->k == implicit.ref_qualifier)))
+          diagnostic(d.loc,
+                     "conflicting object parameters for '" + current.name + "'",
+                     "E.object.conflict");
+      }
+      continue;
+    }
     if (prev->is_const != current.is_const ||
         prev->variadic != current.variadic ||
         prev->params.size() != d.params.size())
@@ -1039,7 +1100,8 @@ void Parser::function_body(Function *f) {
     f->return_pattern = f->result;
   local_static_index = 0;
   push();
-  if (f->method()) {
+  self = nullptr;
+  if (f->implicit_object()) {
     auto t = ty.ptr(ty.qualify(f->owner->type, f->is_const));
     self = f->self = ctx.variable("this", t, f->loc, Storage::Parameter);
   }

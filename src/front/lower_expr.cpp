@@ -477,7 +477,7 @@ int Lower::call(Expr e, int destination) {
     args.push_back(receiver);
   else if (constructor)
     args.push_back(destination);
-  else if (!indirect && e->fn->method()) {
+  else if (!indirect && e->fn->implicit_object()) {
     int self = place(e->arg());
     if (e->fn->is_virtual && !e->bits) {
       int table = b.emit(ir::Load, ir::Ptr, {self});

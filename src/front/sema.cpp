@@ -110,6 +110,11 @@ Expr Parser::decay(Expr e) {
   if (e->kind == N::MemberAccess && e->type->k == K::Fn)
     diagnostic(e->loc, "bound member function must be called", "E.member.call");
   if (e->kind == N::Function && e->fn) {
+    if (e->fn->explicit_object())
+      diagnostic(e->loc,
+                 "use '&' and a qualified-id to form an explicit object "
+                 "function pointer",
+                 "E.object.address");
     require_access(*e->fn, e->loc);
     if (!unevaluated)
       require_body(e->fn, e->loc);
@@ -160,8 +165,9 @@ Function *Parser::conversion_function(Expr object, Ty target,
   auto collect = [&](auto &&visit, Record *r, vector<Ty> hidden) -> void {
     auto first = methods.size();
     for (auto method : r->methods)
-      if (method->method() && method->params.empty() && !method->ctor &&
-          !method->dtor && method->name.contains("::operator ") &&
+      if (method->method() && method->non_object_parameters().empty() &&
+          !method->ctor && !method->dtor &&
+          method->name.contains("::operator ") &&
           method->name.ends_with("::operator " + method->result->name) &&
           (!method->pattern || method->pattern->conversion_type.empty()) &&
           std::ranges::find(hidden, method->result) == hidden.end())
@@ -171,7 +177,8 @@ Function *Parser::conversion_function(Expr object, Ty target,
     auto conversions = r->name + "::operator";
     if (target && ctx.generic.contains(conversions)) {
       auto pattern = ctx.make(N::Unresolved, object->loc, target);
-      for (auto method : specialize(conversions, {}, {pattern}, object->loc))
+      for (auto method :
+           specialize(conversions, {}, {pattern}, object->loc, nullptr, object))
         if (std::ranges::find(hidden, method->result) == hidden.end())
           methods.push_back(method);
     }
@@ -204,7 +211,7 @@ Function *Parser::conversion_function(Expr object, Ty target,
     }
     if (!target && !type->scalar())
       continue;
-    if ((from->is_const && !method->is_const) ||
+    if ((method->implicit_object() && from->is_const && !method->is_const) ||
         (method->ref_qualifier == K::RRef && object->lvalue) ||
         (method->ref_qualifier == K::Ref && !object->lvalue &&
          !method->is_const))
@@ -370,12 +377,17 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     return 2;
   if (to->ptr() && to->elem->k == K::Fn && from->object() &&
       from->record->captureless) {
-    if (ctx.generic.contains(from->record->name + "::operator()"))
-      return 4;
+    if (auto it = ctx.generic.find(from->record->name + "::operator()");
+        it != ctx.generic.end())
+      return std::ranges::any_of(it->second,
+                                 [](auto def) { return !def->explicit_object; })
+                 ? 4
+                 : 99;
     for (auto f : from->record->methods)
-      if (f->type(ty) == to->elem ||
-          (f->no_throw &&
-           ty.signature(f->type(ty), false, false, K::Void, false) == to->elem))
+      if (!f->explicit_object() &&
+          (f->type(ty) == to->elem ||
+           (f->no_throw && ty.signature(f->type(ty), false, false, K::Void,
+                                        false) == to->elem)))
         return 4;
     return 99;
   }
@@ -559,8 +571,8 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
     Args args;
     if (post)
       args.push_back(literal(loc, 0));
-    auto methods =
-        functions(e->type->plain->name + "::operator" + op, args, loc);
+    auto methods = functions(e->type->plain->name + "::operator" + op, args,
+                             loc, nullptr, nullptr, e);
     if (!methods.empty())
       return invoke(resolve(methods, args, e, loc, op), args, e, loc);
   }
@@ -741,8 +753,8 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
 }
 Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
   if (a->type && a->type->object()) {
-    auto methods =
-        functions(a->type->plain->name + "::operator" + op, {b}, loc);
+    auto methods = functions(a->type->plain->name + "::operator" + op, {b}, loc,
+                             nullptr, nullptr, a);
     if (!methods.empty()) {
       if (op != "=")
         return invoke(resolve(methods, {b}, a, loc, op), {b}, a, loc);

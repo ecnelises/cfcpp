@@ -105,7 +105,8 @@ class Parser {
   Overloads visible_functions(const string &path) const;
   Overloads functions(const string &name, const Args &args, Loc loc,
                       const vector<Tokens> *explicit_list = nullptr,
-                      const AssociatedClasses *associated = nullptr);
+                      const AssociatedClasses *associated = nullptr,
+                      Expr object = nullptr);
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list = nullptr,
                             Overloads initial = {});
@@ -143,7 +144,9 @@ class Parser {
   Vars parameters(bool &variadic);
   Ty record(bool define);
   Spec member_specifiers();
-  void conversion_declaration(Spec spec);
+  void conversion_declaration(Spec spec, size_t start);
+  bool abbreviated_declaration(const Declarator &d, size_t start,
+                               Tokens conversion = {});
   void skip_ctor_initializers();
   Ty enumeration(bool define);
   void record_body(Record *r);
@@ -280,7 +283,8 @@ class Parser {
   vector<Tokens> template_args();
   Overloads specialize(const string &name, const vector<Tokens> &explicit_args,
                        const Args &args, Loc loc,
-                       const AssociatedClasses *associated = nullptr);
+                       const AssociatedClasses *associated = nullptr,
+                       Expr object = nullptr);
 
 public:
   Parser(Context &c, Tokens tokens);

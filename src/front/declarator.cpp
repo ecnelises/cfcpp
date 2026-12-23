@@ -261,14 +261,28 @@ Vars Parser::parameters(bool &variadic) {
       need(")");
       break;
     }
+    auto start = peek().loc;
+    bool object = take("this");
+    if (object) {
+      since(23, start, "explicit object parameter");
+      if (!params.empty())
+        diagnostic(start, "an explicit object parameter must be first",
+                   "E.object.position");
+    }
     Spec spec;
     Ty base = specifiers(spec);
     auto d = declarator(base, true);
+    if (object && (is("=") || is("...")))
+      diagnostic(start,
+                 "an explicit object parameter cannot have a default argument "
+                 "or be a pack",
+                 "E.object.parameter");
     if (d.type->k == K::Void)
       diagnostic(d.loc, "parameter cannot have type void");
     if (d.type->array() || d.type->k == K::Fn)
       d.type = ty.decay(d.type);
     auto v = ctx.variable(d.name, d.type, d.loc, Storage::Parameter);
+    v->object_parameter = object;
     declare(v);
     if (take("=")) {
       // [temp.inst] An unused default argument is not instantiated
@@ -339,6 +353,12 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         owner = scope->record;
     ++pos;
     auto parameter_clause = [&] {
+      if (is("this")) {
+        ++pos;
+        bool type = type_start();
+        --pos;
+        return type;
+      }
       if (!type_start())
         return false;
       // A type-specifier at the start of a direct initializer can begin
@@ -403,6 +423,10 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
       d.function = true;
       d.params = parameters(d.variadic);
       if (abstract || parameter || paren) {
+        if (!d.params.empty() && d.params.front()->object_parameter)
+          diagnostic(d.loc,
+                     "explicit object parameter requires a member function",
+                     "E.object.context");
         Types params;
         for (auto v : d.params)
           params.push_back(v->type->plain);

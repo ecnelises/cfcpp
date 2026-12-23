@@ -4,10 +4,11 @@
 namespace cf::front {
 namespace {
 bool copy_assignment(const Function &fn) {
-  if (!fn.method() || fn.function_template || fn.params.size() != 1 ||
+  if (!fn.method() || fn.function_template ||
+      fn.non_object_parameters().size() != 1 ||
       !fn.name.ends_with("::operator="))
     return false;
-  auto type = fn.params.front()->type;
+  auto type = fn.non_object_parameters().front()->type;
   if (type->k == K::Ref)
     type = type->elem;
   return type->plain == fn.owner->type;
@@ -25,7 +26,7 @@ bool const_copy(Ty type) {
     if (!copy_assignment(*fn))
       continue;
     declared = true;
-    auto param = fn->params.front()->type;
+    auto param = fn->non_object_parameters().front()->type;
     if (!param->ref() || param->elem->is_const)
       return true;
   }

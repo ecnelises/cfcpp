@@ -170,7 +170,62 @@ void Parser::invent_parameters(Template &def) {
   auto &tokens = def.body;
   auto name = unqualified(def.name);
   for (size_t i = 0; i + 1 < tokens.size(); ++i)
-    if (tokens[i].is(name) && tokens[i + 1].is("(")) {
+    if (tokens[i].is(name) &&
+        i + 1 + def.conversion_type.size() < tokens.size() &&
+        tokens[i + 1 + def.conversion_type.size()].is("(")) {
+      i += def.conversion_type.size();
+      // Check non-dependent restrictions even for an unused template.
+      // Pack expansions in a template-id do not make the object a pack.
+      size_t end = i + 2;
+      int nesting = 1;
+      for (; end < tokens.size() && nesting; ++end) {
+        if (tokens[end].is("("))
+          ++nesting;
+        else if (tokens[end].is(")"))
+          --nesting;
+      }
+      if (nesting)
+        diagnostic(tokens[i].loc, "unclosed function parameter list");
+      auto forms = split_arguments(
+          Tokens(tokens.begin() + i + 2, tokens.begin() + end - 1));
+      for (auto &form : forms) {
+        if (form.empty() || !form.front().is("this"))
+          continue;
+        auto loc = form.front().loc;
+        since(23, loc, "explicit object parameter");
+        if (&form != &forms.front())
+          diagnostic(loc, "explicit object parameter must be first",
+                     "E.object.position");
+        if (!def.owner || def.constructor)
+          diagnostic(loc,
+                     "explicit object parameter requires a member function",
+                     "E.object.context");
+        def.explicit_object = true;
+        if (std::any_of(tokens.begin(), tokens.begin() + i,
+                        [](const auto &t) {
+                          return t.is("static") || t.is("virtual");
+                        }) ||
+            (end < tokens.size() &&
+             (tokens[end].is("&") || tokens[end].is("&&") ||
+              tokens[end].is("const") || tokens[end].is("volatile"))))
+          diagnostic(loc,
+                     "invalid qualifier for explicit object member function",
+                     "E.object.qualifier");
+        int depth = 0;
+        for (const auto &t : form) {
+          if (!depth && (t.is("...") || t.is("=")))
+            diagnostic(loc,
+                       "an explicit object parameter cannot have a default "
+                       "argument or be a pack",
+                       "E.object.parameter");
+          if (t.is("(") || t.is("<") || t.is("["))
+            ++depth;
+          if (t.is(")") || t.is(">") || t.is("]"))
+            --depth;
+          if (t.is(">>"))
+            depth -= 2;
+        }
+      }
       int depth = 1;
       for (i += 2; i < tokens.size() && depth; ++i) {
         auto &t = tokens[i];
@@ -507,7 +562,8 @@ void Parser::expand_signature(const Template &def) {
   tokens.insert(tokens.end(), body.begin(), body.end());
 }
 string Parser::bind(const Template &def, vector<Tokens> args,
-                    const Args &call_args, Loc loc, const Parser &use) {
+                    const Args &arguments, Loc loc, const Parser &use) {
+  auto call_args = std::span(arguments);
   // Parse explicit arguments in their source context. An unevaluated
   // operand can refer to the implicit object of the surrounding function.
   auto use_context = [&](Parser &input) {
@@ -531,23 +587,30 @@ string Parser::bind(const Template &def, vector<Tokens> args,
   if (!def.conversion_type.empty()) {
     // [temp.deduct.conv] The conversion-type-id supplies the pattern.
     // No fictitious parameter is added to the actual member function.
-    if (call_args.size() != 1 || !call_args.front()->type)
+    if (call_args.size() != 1 + size_t(def.explicit_object) ||
+        !call_args.back()->type)
       return {};
-    auto target = call_args.front()->type;
+    auto target = call_args.back()->type;
+    call_args = call_args.first(call_args.size() - 1);
     auto actual = target->ref() ? target->elem : target->plain;
     if (!deduction.argument(def.conversion_type, {actual}, true))
       return {};
     template_order = 2 * deduction.order;
-  } else if (!def.record && !def.alias && !def.variable &&
-             (variadic || args.size() < def.params.size())) {
+  }
+  if ((def.conversion_type.empty() || def.explicit_object) && !def.record &&
+      !def.alias && !def.variable &&
+      (variadic || args.size() < def.params.size())) {
     Parser pattern(ctx, def.body);
     while (!pattern.done() &&
-           !(pattern.is(unqualified(def.name)) && pattern.is("(", 1)))
+           !(pattern.is(unqualified(def.name)) &&
+             pattern.is("(", 1 + def.conversion_type.size())))
       pattern.pop();
     if (pattern.done())
       return {};
-    pattern.pop();
+    pattern.pos += 1 + def.conversion_type.size();
     auto forms = split_arguments(pattern.group("(", ")"));
+    if (def.explicit_object && !forms.empty() && !forms.front().empty())
+      forms.front().erase(forms.front().begin());
     // A pack in the signature of a function pointer is not an
     // expansion of the enclosing parameter list.
     bool expanding = false;
@@ -852,7 +915,7 @@ Ty Parser::template_type(string name, Loc loc) {
 Overloads Parser::specialize(const string &name,
                              const vector<Tokens> &explicit_args,
                              const Args &args, Loc loc,
-                             const AssociatedClasses *associated) {
+                             const AssociatedClasses *associated, Expr object) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
@@ -875,7 +938,14 @@ Overloads Parser::specialize(const string &name,
       // Only the immediate substitution context participates here.
       // Bodies are instantiated by require_body after overload selection.
       try {
-        auto key = p.bind(*def, explicit_args, args, loc, *this);
+        Args augmented;
+        if (object && def->explicit_object) {
+          augmented.reserve(1 + args.size());
+          augmented.push_back(object);
+          augmented.insert(augmented.end(), args.begin(), args.end());
+        }
+        auto key = p.bind(*def, explicit_args,
+                          augmented.empty() ? args : augmented, loc, *this);
         if (key.empty())
           continue;
         key +=
@@ -902,8 +972,9 @@ Overloads Parser::specialize(const string &name,
           p.specialization = key;
           if (!def->conversion_type.empty()) {
             p.attributes();
+            auto start = p.pos;
             auto spec = p.member_specifiers();
-            p.conversion_declaration(spec);
+            p.conversion_declaration(spec, start);
           } else if (def->constructor) {
             p.attributes();
             auto spec = p.member_specifiers();

@@ -4,6 +4,7 @@
 #include "tools/options.hpp"
 #include <deque>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -229,6 +230,7 @@ struct Variable {
   bool constant = false, is_static = false, external = false,
        mutable_field = false;
   bool block_static = false, inline_storage = false;
+  bool object_parameter = false;
   bool imported = false;
   bool is_base = false;
   Record *owner = nullptr;
@@ -271,6 +273,15 @@ struct Function {
   int vslot = -1;
   Function *conversion = nullptr;
   bool method() const { return owner && !is_static; }
+  bool explicit_object() const {
+    return !params.empty() && params.front()->object_parameter;
+  }
+  bool implicit_object() const { return method() && !explicit_object(); }
+  // Overload resolution supplies the object separately. Function types
+  // and lowering keep the declared parameter list, including this T.
+  std::span<Variable *const> non_object_parameters() const {
+    return std::span(params).subspan(size_t(explicit_object()));
+  }
   Ty type(TypeSystem &types) const;
   Json json() const;
 };
@@ -407,6 +418,7 @@ struct Template {
   Ty placeholder(TypeSystem &types);
   bool partial = false, forward = false;
   bool is_concept = false, guide = false, constructor = false;
+  bool explicit_object = false;
   bool exported = false;
   bool record = false, alias = false, variable = false;
   Record *owner = nullptr;

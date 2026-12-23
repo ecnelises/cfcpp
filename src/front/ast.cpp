@@ -177,10 +177,11 @@ string component(string_view s) {
   return to_string(safe.size()) + safe;
 }
 string path(string_view name, bool c = false, bool ctor = false,
-            bool dtor = false, K ref_qualifier = K::Void) {
+            bool dtor = false, K ref_qualifier = K::Void,
+            bool explicit_object = false) {
   if (!name.contains("::"))
     return component(name);
-  string out = c ? "NK" : "N";
+  string out = explicit_object ? "NH" : c ? "NK" : "N";
   if (ref_qualifier == K::Ref)
     out += "R";
   if (ref_qualifier == K::RRef)
@@ -227,7 +228,8 @@ string type_code(Ty t) {
 string Context::mangle(const Function &f) const {
   if (f.c_link || f.name == "main")
     return unqualified(f.name);
-  string s = "_Z" + path(f.name, f.is_const, f.ctor, f.dtor, f.ref_qualifier);
+  string s = "_Z" + path(f.name, f.is_const, f.ctor, f.dtor, f.ref_qualifier,
+                         f.explicit_object());
   if (f.params.empty() && !f.variadic)
     s += "v";
   for (auto v : f.params)
@@ -321,6 +323,8 @@ Json Function::json() const {
          {"variadic", variadic}};
   if (owner)
     j["access"] = string(access_name(access));
+  if (explicit_object())
+    j["explicit_object"] = true;
   if (ref_qualifier != K::Void)
     j["ref_qualifier"] = ref_qualifier == K::Ref ? "&" : "&&";
   if (body)

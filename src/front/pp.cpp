@@ -60,6 +60,7 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
     add("__cpp_deleted_function", "202403L");
   if (opt.dialect.year >= 23) {
     add("__cpp_named_character_escapes", "202207L");
+    add("__cpp_explicit_this_parameter", "202110L");
     add("__cpp_static_call_operator", "202207L");
     add("__cpp_multidimensional_subscript", "202211L");
   }

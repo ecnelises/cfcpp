@@ -457,40 +457,86 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   if (!name.empty()) {
     if (!call && actual != actual->plain)
       return false;
-    auto it = parser.ctx.instances.find(actual->plain);
     auto parameter = std::ranges::find_if(def.params, [&](const auto &p) {
       return p.name == name && p.template_params;
     });
-    if (it != parser.ctx.instances.end() && parameter != def.params.end()) {
-      // Deduce the primary template itself independently of its arguments.
-      auto &patterns = parser.ctx.generic.at(it->second.name);
-      auto primary = std::ranges::find_if(
-          patterns, [](auto def) { return def->record && !def->partial; });
-      if (primary == patterns.end() ||
-          !capture(*parameter, {(*primary)->placeholder(ty)}))
+    auto match_instance = [&](TemplateMatch &candidate, Ty type) {
+      auto it = parser.ctx.instances.find(type);
+      if (it != parser.ctx.instances.end() && parameter != def.params.end()) {
+        // Deduce the primary template itself independently of its arguments.
+        auto &patterns = parser.ctx.generic.at(it->second.name);
+        auto primary = std::ranges::find_if(
+            patterns, [](auto def) { return def->record && !def->partial; });
+        if (primary == patterns.end() ||
+            !candidate.capture(*parameter, {(*primary)->placeholder(ty)}))
+          return false;
+      } else if (it == parser.ctx.instances.end() ||
+                 unqualified(it->second.name) != name) {
         return false;
-    } else if (it == parser.ctx.instances.end() ||
-               unqualified(it->second.name) != name) {
-      // Implicit deduction guides for initializer-list constructors
-      // receive one expression per initializer-clause.
-      if (call && name == "initializer_list" && nested.size() == 1)
+      }
+      ++candidate.order;
+      auto args = it->second.args;
+      if (def.partial && args.size() > nested.size() &&
+          (nested.empty() || nested.back().empty() ||
+           !nested.back().back().is("..."))) {
+        auto &patterns = parser.ctx.generic.at(it->second.name);
+        auto primary = std::ranges::find_if(
+            patterns, [](auto def) { return def->record && !def->partial; });
+        if (primary == patterns.end() ||
+            !candidate.default_arguments(**primary, args, nested.size()))
+          return false;
+        args.resize(nested.size());
+      }
+      return candidate.list(nested, args);
+    };
+    // Implicit deduction guides for initializer-list constructors
+    // receive one expression per initializer-clause.
+    if (call && name == "initializer_list" && nested.size() == 1) {
+      auto it = parser.ctx.instances.find(actual->plain);
+      if (it == parser.ctx.instances.end() ||
+          unqualified(it->second.name) != name)
         return argument(nested[0], {actual});
-      return false;
     }
-    ++order;
-    auto args = it->second.args;
-    if (def.partial && args.size() > nested.size() &&
-        (nested.empty() || nested.back().empty() ||
-         !nested.back().back().is("..."))) {
-      auto &patterns = parser.ctx.generic.at(it->second.name);
-      auto primary = std::ranges::find_if(
-          patterns, [](auto def) { return def->record && !def->partial; });
-      if (primary == patterns.end() ||
-          !default_arguments(**primary, args, nested.size()))
+    if (!call || !actual->object() || actual->record->bases.empty() ||
+        stars > 1 || array_pattern)
+      return match_instance(*this, actual->plain);
+
+    // [temp.deduct.call] Try bases only after direct deduction fails.
+    // A failed branch cannot affect the bindings used by a sibling.
+    // A matching intermediate class excludes even a more distant base
+    // that was reached directly along another inheritance path.
+    auto matches = [&](Record *record) {
+      if (!parser.ctx.instances.contains(record->type))
         return false;
-      args.resize(nested.size());
-    }
-    return list(nested, args);
+      auto trial = *this;
+      return match_instance(trial, record->type);
+    };
+    if (matches(actual->record))
+      return match_instance(*this, actual->plain);
+    vector<Record *> candidates;
+    std::unordered_set<Record *> seen;
+    auto search = [&](auto &&visit, Record *record) -> void {
+      for (auto edge : record->bases) {
+        auto base = edge->type->record;
+        if (!seen.insert(base).second)
+          continue;
+        if (!matches(base)) {
+          visit(visit, base);
+          continue;
+        }
+        if (std::ranges::any_of(candidates, [&](auto other) {
+              return other->offset_to(base, false) != -1;
+            }))
+          continue;
+        std::erase_if(candidates, [&](auto other) {
+          return base->offset_to(other, false) != -1;
+        });
+        candidates.push_back(base);
+      }
+    };
+    search(search, actual->record);
+    return candidates.size() == 1 &&
+           match_instance(*this, candidates.front()->type);
   }
   if (call && rv && !cv && !stars && !array_pattern && lvalue)
     actual = ty.ref(actual);

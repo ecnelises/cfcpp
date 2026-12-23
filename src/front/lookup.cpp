@@ -20,7 +20,7 @@ Overloads Parser::visible_functions(const string &path) const {
 
 Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list,
-                            const AssociatedClasses *associated) {
+                            const AssociatedClasses *associated, Expr object) {
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
@@ -41,7 +41,7 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   if (generic) {
     auto selected =
         specialize(name, explicit_list ? *explicit_list : vector<Tokens>{},
-                   args, loc, associated);
+                   args, loc, associated, object);
     result.insert(result.end(), selected.begin(), selected.end());
   }
   return result;
@@ -87,7 +87,7 @@ Function *Parser::select_address(Expr e, Ty target) {
   int best = -1;
   bool tied = false;
   for (auto f : set) {
-    if (f->method() || f == chosen || !eligible(f))
+    if (f->implicit_object() || f == chosen || !eligible(f))
       continue;
     if (f->result->placeholder())
       require_body(f, e->loc);

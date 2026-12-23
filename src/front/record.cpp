@@ -54,16 +54,29 @@ Ty Parser::record(bool define) {
   }
   return t;
 }
-void Parser::conversion_declaration(Spec spec) {
+void Parser::conversion_declaration(Spec spec, size_t start) {
   auto loc = need("operator").loc;
+  auto type_start = pos;
   Spec out;
   Ty result = pointer_ops(specifiers(out));
+  auto type_end = pos;
   need("(");
-  need(")");
+  Declarator d{result, "operator " + result->name, loc};
+  d.params = parameters(d.variadic);
+  if (d.variadic ||
+      (!d.params.empty() &&
+       (d.params.size() != 1 || !d.params.front()->object_parameter)))
+    diagnostic(loc, "a conversion function cannot have non-object parameters",
+               "E.conversion.declaration");
   if (spec.is_static)
     diagnostic(loc, "a conversion function cannot be static",
                "E.conversion.declaration");
-  function({result, "operator " + result->name, loc}, spec);
+  if (!d.params.empty() &&
+      abbreviated_declaration(
+          d, start,
+          Tokens(tokens.begin() + type_start, tokens.begin() + type_end)))
+    return;
+  function(d, spec);
 }
 Spec Parser::member_specifiers() {
   Spec spec;
@@ -188,7 +201,7 @@ void Parser::record_body(Record *r) {
       d.params = parameters(d.variadic);
       function(d, spec, !destructor, destructor);
     } else if (is("operator") && peek(1).id()) {
-      conversion_declaration(spec);
+      conversion_declaration(spec, saved);
     } else {
       pos = saved;
       declaration(true, true);
@@ -203,7 +216,7 @@ void Parser::record_body(Record *r) {
   for (auto method : r->methods) {
     if (!method->defaulted || !transfer_member(*method))
       continue;
-    auto param = method->params.front()->type;
+    auto param = method->non_object_parameters().front()->type;
     auto plan = transfer_for(r->type, !method->ctor, param->k == K::RRef,
                              param->elem->is_const);
     method->is_deleted = plan.deleted;

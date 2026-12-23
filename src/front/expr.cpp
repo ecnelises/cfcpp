@@ -214,10 +214,20 @@ Expr Parser::prefix() {
   if (is("+") || is("-") || is("!") || is("~") || is("*") || is("&") ||
       is("++") || is("--")) {
     pop();
-    if (t.is("&") && (is("::") || (peek().id() && (is("::", 1) || is("<", 1)))))
+    bool qualified =
+        t.is("&") && (is("::") || (is("decltype") && followed_by_scope()) ||
+                      (peek().id() && (is("::", 1) || is("<", 1))));
+    if (qualified)
       if (auto e = member_address(t.loc))
         return e;
-    return unary(t.text, prefix(), t.loc);
+    auto operand = prefix();
+    if (t.is("&") && operand->kind == N::Function && operand->fn &&
+        operand->fn->explicit_object() &&
+        (!qualified || operand->parenthesized))
+      diagnostic(t.loc,
+                 "address of an explicit object member requires a qualified-id",
+                 "E.object.address");
+    return unary(t.text, operand, t.loc);
   }
   if (is("sizeof") && is("...", 1)) {
     pos += 2;
@@ -376,14 +386,14 @@ Expr Parser::primary() {
   if (take("nullptr"))
     return literal(t.loc, 0, K::Null);
   if (take("this")) {
-    if (!self)
-      diagnostic(t.loc, "invalid use of 'this'");
     if (owner && owner->lambda) {
       if (!owner->field("__cf_host"))
         diagnostic(t.loc, "'this' is not captured");
       auto host = named("__cf_host", t.loc);
       return host->type->ptr() ? host : address(host, t.loc);
     }
+    if (!self)
+      diagnostic(t.loc, "invalid use of 'this'", "E.object.this");
     return ctx.use(self, t.loc);
   }
   if (take("(")) {

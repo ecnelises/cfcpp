@@ -39,8 +39,13 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc) const {
 Expr Parser::named(string name, Loc loc) {
   if (auto v = lookup(name)) {
     if (v->storage == Storage::Field) {
+      if (fn && fn->explicit_object() && owner && owner->lambda)
+        return member(ctx.use(fn->params.front(), loc), name, loc, false);
+      if (!self && unevaluated)
+        return ctx.use(v, loc);
       if (!self)
-        diagnostic(loc, "non-static field '" + name + "' requires an object");
+        diagnostic(loc, "non-static field '" + name + "' requires an object",
+                   fn && fn->explicit_object() ? "E.object.field" : "E.sema");
       return member(ctx.use(self, loc), name, loc, true);
     }
     require_access(*v, loc);
@@ -158,11 +163,10 @@ Expr Parser::named(string name, Loc loc) {
       unqualified_calls.insert(e);
     if (self && base) {
       auto obj = deref(ctx.use(self, loc), loc);
-      if (base != owner && owner && owner->offset_to(base, false) >= 0) {
-        obj = base_cast(obj, ty.qualify(base->type, obj->type->is_const),
-                        owner->offset_to(base, false));
+      // The qualified call suppresses virtual dispatch. Deducing an
+      // explicit object parameter still needs the original object type.
+      if (base != owner && owner && owner->offset_to(base, false) >= 0)
         e->bits = 1;
-      }
       e->children = {obj};
     }
     return e;
@@ -210,12 +214,17 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     if (delta < 0)
       diagnostic(loc, "ambiguous or inaccessible base member",
                  "E.class.conversion");
-    object = base_cast(object,
-                       ty.qualify(owner_type->type, object->type->is_const,
-                                  object->type->is_volatile),
-                       delta);
+    // Lookup can find a declaration in a base. Preserve the object's
+    // original type for deduction of an explicit object parameter.
+    // invoke() adjusts an implicit receiver after overload resolution.
+    if (owner_type->field(name)) {
+      object = base_cast(object,
+                         ty.qualify(owner_type->type, object->type->is_const,
+                                    object->type->is_volatile),
+                         delta);
+      object->access_through = through;
+    }
     record = owner_type;
-    object->access_through = through;
   }
   if (auto field = record->field(name)) {
     require_access(*field, loc, through);
@@ -254,48 +263,72 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
   struct Match {
     Function *fn;
     vector<int> score;
+    Ty receiver;
   };
   vector<Match> viable;
+  // [over.ics.rank] Direct binding with added top-level cv is still
+  // an exact match. Compare cv only when both sequences bind references.
+  auto conversion_rank = [&](Expr argument, Ty parameter) {
+    int r = rank(argument, parameter, user_conversion);
+    if (r == 1 && argument->type && parameter->ref() &&
+        argument->type->plain == parameter->elem->plain)
+      return 0;
+    return r;
+  };
   for (auto f : set) {
     if (f->method() && !object && !f->ctor)
       continue;
-    if (f->method() && object && object->type->is_const && !f->is_const &&
-        !f->ctor)
+    if (f->implicit_object() && object && object->type->is_const &&
+        !f->is_const && !f->ctor)
       continue;
-    if (f->method() && object) {
+    if (f->implicit_object() && object) {
       if (f->ref_qualifier == K::RRef && object->lvalue)
         continue;
       if (f->ref_qualifier == K::Ref && !object->lvalue && !f->is_const)
         continue;
     }
-    if (args.size() > f->params.size() && !f->variadic)
+    auto params = f->non_object_parameters();
+    if (args.size() > params.size() && !f->variadic)
       continue;
-    if (args.size() < f->params.size() &&
-        !f->params[args.size()]->has_initializer())
+    if (args.size() < params.size() && !params[args.size()]->has_initializer())
       continue;
     if (!eligible(f))
       continue;
     vector<int> score;
-    if (object)
-      score.push_back(f->is_const && !object->type->is_const ? 1 : 0);
+    Ty receiver = nullptr;
+    if (object) {
+      int r = 0;
+      if (f->explicit_object()) {
+        receiver = f->params.front()->type;
+        r = conversion_rank(object, receiver);
+        if (r >= 99)
+          continue;
+      } else if (f->implicit_object() && !f->ctor) {
+        // [over.match.funcs] Conversion members and members introduced
+        // by a using-declaration use the implied object's class.
+        auto type = f->owner->type;
+        if (f->name.contains("::operator ") ||
+            (object->type->object() &&
+             object->type->record->introduced(f->owner, unqualified(f->name))))
+          type = object->type->plain;
+        receiver =
+            ty.ref(ty.qualify(type, f->is_const), f->ref_qualifier == K::RRef);
+        if (object->type->plain != type)
+          r = 2;
+      }
+      score.push_back(r);
+    }
     bool ok = true;
     for (size_t i = 0; i < args.size(); ++i) {
-      int r = i < f->params.size()
-                  ? rank(args[i], f->params[i]->type, user_conversion)
-                  : 8;
+      int r = i < params.size() ? conversion_rank(args[i], params[i]->type) : 8;
       if (r >= 99) {
         ok = false;
         break;
       }
-      // Direct binding with added top-level cv is still an exact match.
-      // The qualification tie-break applies only between references.
-      if (r == 1 && args[i]->type && f->params[i]->type->ref() &&
-          args[i]->type->plain == f->params[i]->type->elem->plain)
-        r = 0;
       score.push_back(r);
     }
     if (ok)
-      viable.push_back({f, std::move(score)});
+      viable.push_back({f, std::move(score), receiver});
   }
   if (viable.empty())
     return std::unexpected(Rejection{OverloadFailure::NoMatch});
@@ -307,9 +340,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         auto index = i - size_t(object != nullptr);
         if (args[index]->kind == N::Init && !args[index]->type) {
           auto list = [&](Function *f) {
-            if (index >= f->params.size())
+            if (index >= f->non_object_parameters().size())
               return false;
-            auto t = f->params[index]->type;
+            auto t = f->non_object_parameters()[index]->type;
             if (t->ref())
               t = t->elem;
             return t->object() &&
@@ -325,9 +358,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           // comparing the worst individual conversions. Unknown bounds
           // initialize exactly the supplied elements.
           auto array = [&](Function *f) -> Ty {
-            if (index >= f->params.size())
+            if (index >= f->non_object_parameters().size())
               return nullptr;
-            auto t = f->params[index]->type;
+            auto t = f->non_object_parameters()[index]->type;
             return t->ref() && t->elem->array() ? t->elem : nullptr;
           };
           auto left = array(a.fn), right = array(b.fn);
@@ -344,6 +377,10 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           }
         }
       }
+      // No conversion sequence exists for a static member's object.
+      bool comparing_object = object && i == 0;
+      if (comparing_object && (!a.receiver || !b.receiver))
+        continue;
       if (a.score[i] > b.score[i])
         return false;
       if (a.score[i] < b.score[i]) {
@@ -352,95 +389,99 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       }
       // [over.ics.rank] prefers the rvalue reference binding when
       // both candidates bind references to an rvalue object.
-      K x = K::Void, y = K::Void;
-      if (object && i == 0) {
-        if (object->lvalue)
-          continue;
-        x = a.fn->ref_qualifier;
-        y = b.fn->ref_qualifier;
-      } else {
+      Ty first = a.receiver, second = b.receiver;
+      auto operand = object;
+      if (!comparing_object) {
         size_t index = i - size_t(object != nullptr);
-        if (index >= a.fn->params.size() || index >= b.fn->params.size())
+        if (index >= a.fn->non_object_parameters().size() ||
+            index >= b.fn->non_object_parameters().size())
           continue;
-        auto first = a.fn->params[index]->type;
-        auto second = b.fn->params[index]->type;
-        // [over.ics.rank] The final standard sequences are comparable
-        // only after the same user-defined conversion. Reference binding
-        // depends on the category produced by that conversion.
-        auto operand = args[index];
-        Node converted{N::Unresolved, operand->loc};
-        if (a.score[i] == 4) {
-          if (!operand->type) {
-            // A braced list can materialize the same class temporary
-            // for either reference binding. Compare those bindings too.
-            auto left = first->ref() ? first->elem : first;
-            auto right = second->ref() ? second->elem : second;
-            if (!left->object() || left->plain != right->plain)
-              continue;
-            converted.type = left->plain;
-            operand = &converted;
-          }
-          auto fn = conversion_function(operand, first);
-          if (fn != conversion_function(operand, second))
+        first = a.fn->non_object_parameters()[index]->type;
+        second = b.fn->non_object_parameters()[index]->type;
+        operand = args[index];
+      }
+      // [over.ics.rank] The final standard sequences are comparable
+      // only after the same user-defined conversion. Reference binding
+      // depends on the category produced by that conversion.
+      Node converted{N::Unresolved, operand->loc};
+      if (a.score[i] == 4) {
+        if (!operand->type) {
+          // A braced list can materialize the same class temporary
+          // for either reference binding. Compare those bindings too.
+          auto left = first->ref() ? first->elem : first;
+          auto right = second->ref() ? second->elem : second;
+          if (!left->object() || left->plain != right->plain)
             continue;
-          Ty t;
-          if (fn)
-            t = fn->result;
-          else {
-            // Conversion by a constructor of the common destination
-            // class produces a prvalue, even from an lvalue argument.
-            auto a = first->ref() ? first->elem : first;
-            auto b = second->ref() ? second->elem : second;
-            if (!a->object() || a->plain != b->plain)
-              continue;
-            t = a->plain;
-          }
-          converted.type = t->ref() ? t->elem : t;
-          converted.lvalue = t->k == K::Ref;
-          converted.xvalue = t->k == K::RRef;
+          converted.type = left->plain;
           operand = &converted;
-          auto final_rank = [&](Ty dest) {
-            int r = rank(operand, dest, false);
-            if (r == 1 && dest->ref() &&
-                operand->type->plain == dest->elem->plain)
-              return 0;
-            return r;
-          };
-          int left = final_rank(first), right = final_rank(second);
-          if (left > right)
-            return false;
-          if (left < right) {
-            less = true;
-            continue;
-          }
         }
-        if (better_pointer_conversion(operand, second, first))
+        auto fn = conversion_function(operand, first);
+        if (fn != conversion_function(operand, second))
+          continue;
+        Ty t;
+        if (fn)
+          t = fn->result;
+        else {
+          // Conversion by a constructor of the common destination
+          // class produces a prvalue, even from an lvalue argument.
+          auto a = first->ref() ? first->elem : first;
+          auto b = second->ref() ? second->elem : second;
+          if (!a->object() || a->plain != b->plain)
+            continue;
+          t = a->plain;
+        }
+        converted.type = t->ref() ? t->elem : t;
+        converted.lvalue = t->k == K::Ref;
+        converted.xvalue = t->k == K::RRef;
+        operand = &converted;
+        auto final_rank = [&](Ty dest) {
+          int r = rank(operand, dest, false);
+          if (r == 1 && dest->ref() &&
+              operand->type->plain == dest->elem->plain)
+            return 0;
+          return r;
+        };
+        int left = final_rank(first), right = final_rank(second);
+        if (left > right)
           return false;
-        if (better_pointer_conversion(operand, first, second)) {
+        if (left < right) {
           less = true;
           continue;
         }
-        x = first->k;
-        y = second->k;
-        if (first->ref() && second->ref() && x == y &&
-            first->elem->plain == second->elem->plain) {
-          auto cv = [](Ty type) {
-            return int(type->is_const) + 2 * int(type->is_volatile);
-          };
-          auto p = cv(first->elem), q = cv(second->elem);
-          if (p != q && (p & q) == q)
-            return false;
-          if (p != q && (p & q) == p)
-            less = true;
-        }
-        // A viable rvalue reference to an object binds to an rvalue,
-        // including a temporary produced by array decay or promotion
-        // of an lvalue. Only binding to a function lvalue reverses the
-        // preference. Decay to a function pointer is not such a binding.
-        if (first->ref() && second->ref() && first->elem->k == K::Fn &&
-            second->elem->k == K::Fn)
-          std::swap(x, y);
       }
+      if (better_pointer_conversion(operand, second, first))
+        return false;
+      if (better_pointer_conversion(operand, first, second)) {
+        less = true;
+        continue;
+      }
+      auto x = first->k;
+      auto y = second->k;
+      auto unqualified = [](Function *f) {
+        return f->implicit_object() && f->ref_qualifier == K::Void;
+      };
+      bool compare_category =
+          !comparing_object || (!unqualified(a.fn) && !unqualified(b.fn));
+      if (first->ref() && second->ref() && (x == y || !compare_category) &&
+          first->elem->plain == second->elem->plain) {
+        auto cv = [](Ty type) {
+          return int(type->is_const) + 2 * int(type->is_volatile);
+        };
+        auto p = cv(first->elem), q = cv(second->elem);
+        if (p != q && (p & q) == q)
+          return false;
+        if (p != q && (p & q) == p)
+          less = true;
+      }
+      // A viable rvalue reference to an object binds to an rvalue,
+      // including a temporary produced by array decay or promotion
+      // of an lvalue. Only binding to a function lvalue reverses the
+      // preference. Decay to a function pointer is not such a binding.
+      if (first->ref() && second->ref() && first->elem->k == K::Fn &&
+          second->elem->k == K::Fn)
+        std::swap(x, y);
+      if (!compare_category)
+        continue;
       if (x == K::Ref && y == K::RRef)
         return false;
       if (x == K::RRef && y == K::Ref)
@@ -542,6 +583,12 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
     diagnostic(loc, "call before return type deduction");
   if (!f->defined && !f->c_link && !f->no_throw)
     ctx.exceptions = true;
+  if (f->explicit_object()) {
+    if (!object)
+      diagnostic(loc, "explicit object member requires an object",
+                 "E.object.missing");
+    args.insert(args.begin(), object);
+  }
   while (args.size() < f->params.size())
     args.push_back(parameter_default(f->params[args.size()], loc));
   for (size_t i = 0; i < args.size(); ++i) {
@@ -560,7 +607,7 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
         diagnostic(loc, "unsupported class argument in ellipsis");
     }
   }
-  if (f->method() && !f->ctor) {
+  if (f->implicit_object() && !f->ctor) {
     if (!object)
       diagnostic(loc, "call to non-static member requires an object");
     if (object->type->object() && object->type->record != f->owner) {
@@ -612,16 +659,17 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
 Expr Parser::call(Expr callee, Args args, Loc loc) {
   if (callee->kind == N::Function) {
     string name = callee->text;
+    auto object = callee->children.empty() ? nullptr : callee->arg();
     auto explicit_list = explicit_template_args.contains(callee)
                              ? &explicit_template_args.at(callee)
                              : nullptr;
     auto set = block_calls.contains(callee)
                    ? block_calls.at(callee)
-                   : functions(name, args, loc, explicit_list);
+                   : functions(name, args, loc, explicit_list, nullptr, object);
     if (auto extra = additional_sets.find(callee);
         extra != additional_sets.end()) {
       for (auto &path : extra->second) {
-        auto more = functions(path, args, loc, explicit_list);
+        auto more = functions(path, args, loc, explicit_list, nullptr, object);
         set.insert(set.end(), more.begin(), more.end());
       }
     }
@@ -634,7 +682,6 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
         diagnostic(callee->loc, "use of undeclared identifier '" + name + "'",
                    "E.lookup.name");
     }
-    auto object = callee->children.empty() ? nullptr : callee->arg();
     auto chosen = resolve(set, args, object, loc, name);
     auto result = invoke(chosen, std::move(args), object, loc);
     if (chosen->is_virtual && result->kind == N::Call)

@@ -29,14 +29,15 @@ bool trivially_copyable(Ty type) {
     return false;
   for (auto fn : record.methods) {
     if (fn->function_template || fn->is_deleted || fn->defaulted ||
-        fn->params.empty())
+        fn->non_object_parameters().empty())
       continue;
-    auto param = fn->params.front()->type;
+    auto param = fn->non_object_parameters().front()->type;
     if (fn->ctor) {
       if (!param->ref() ||
           (fn->params.size() > 1 && !fn->params[1]->has_initializer()))
         continue;
-    } else if (fn->params.size() != 1 || !fn->name.ends_with("::operator="))
+    } else if (fn->non_object_parameters().size() != 1 ||
+               !fn->name.ends_with("::operator="))
       continue;
     if ((param->ref() ? param->elem : param)->plain == elem->plain)
       return false;
@@ -406,8 +407,8 @@ Expr Parser::trait() {
 
       // [meta.rel] tests the assignment expression itself. A user may
       // provide operator=(U) even when U cannot be converted to the class.
-      auto methods =
-          functions(dest->record->name + "::operator=", {source}, loc);
+      auto methods = functions(dest->record->name + "::operator=", {source},
+                               loc, nullptr, nullptr, target);
       if (!methods.empty() || dest->plain != source->type->plain ||
           dest->is_const) {
         AssignmentCandidates set(ty, dest, std::move(methods));
@@ -425,7 +426,8 @@ Expr Parser::trait() {
           auto expression = probe.invoke(*match, {source}, target, loc);
           if (nonthrowing)
             return !probe.can_throw(expression);
-          return rank(source, (*match)->params.front()->type, false) < 99;
+          return rank(source, (*match)->non_object_parameters().front()->type,
+                      false) < 99;
         }
         if (!match || dest->is_const)
           return false;

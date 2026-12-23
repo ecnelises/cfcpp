@@ -172,7 +172,7 @@ Expr Parser::member_address(Loc loc) {
           diagnostic(loc, "no member satisfies the associated constraints",
                      "E.overload.none");
       }
-      if (set.size() == 1 && set.front()->method()) {
+      if (set.size() == 1 && set.front()->implicit_object()) {
         auto method = set.front();
         require_access(*method, loc, type->record);
         if (method->is_deleted)
@@ -207,7 +207,8 @@ Expr Parser::select_member(Expr expression, Ty target) {
   Function *chosen = nullptr;
   int rank = 2;
   for (auto method : candidates(expression->text)) {
-    if (!method->method() || method->ctor || method->dtor || !eligible(method))
+    if (!method->implicit_object() || method->ctor || method->dtor ||
+        !eligible(method))
       continue;
     auto actual = address_type(ty, *method);
     if (!member_delta(actual, target))

@@ -6,10 +6,12 @@ namespace cf::front {
 Expr Parser::overload_binary(const string &op, Expr a, Expr b, Loc loc) {
   string name = "operator" + op;
   if (a->type->object()) {
-    auto methods = functions(a->type->plain->name + "::" + name, {b}, loc);
+    auto methods = functions(a->type->plain->name + "::" + name, {b}, loc,
+                             nullptr, nullptr, a);
     std::erase_if(methods, [&](Function *f) {
-      return f->params.size() != 1 || rank(b, f->params[0]->type) >= 99 ||
-             (a->type->is_const && !f->is_const);
+      auto params = f->non_object_parameters();
+      return params.size() != 1 || rank(b, params[0]->type) >= 99 ||
+             (f->implicit_object() && a->type->is_const && !f->is_const);
     });
     if (!methods.empty())
       return invoke(resolve(methods, {b}, a, loc, name), {b}, a, loc);
@@ -32,14 +34,15 @@ void Parser::declare_comparison(Function *f) {
     diagnostic(loc, "invalid defaulted comparison parameter list",
                "E.compare.signature");
   };
-  if (f->params.size() != (f->method() ? 1u : 2u) ||
-      (f->method() && (!f->is_const || f->ref_qualifier == K::RRef)))
+  if (f->params.size() != (f->implicit_object() ? 1u : 2u) ||
+      (f->implicit_object() && (!f->is_const || f->ref_qualifier == K::RRef)))
     invalid();
   auto param = f->params.front()->type;
   auto type = param->ref() ? param->elem : param;
   if (!type->object() ||
       (param->ref() && (param->k != K::Ref || !type->is_const)) ||
-      (f->method() && (!param->ref() || type->record != f->owner)) ||
+      (f->implicit_object() && !param->ref()) ||
+      (f->method() && type->record != f->owner) ||
       f->params.back()->type != param)
     invalid();
   if (f->name.ends_with("operator==") && f->result->k != K::Bool)
@@ -107,7 +110,7 @@ void Parser::define_comparison(Record &record, Function &f) {
   bool equality = f.name.ends_with("operator==");
   bool deduced = f.result->k == K::Auto;
   Expr lhs;
-  if (f.method()) {
+  if (f.implicit_object()) {
     f.self = ctx.variable("this", ty.ptr(ty.qualify(record.type, true)), loc,
                           Storage::Parameter);
     lhs = deref(ctx.use(f.self, loc), loc);

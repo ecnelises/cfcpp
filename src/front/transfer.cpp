@@ -3,10 +3,11 @@
 
 namespace cf::front {
 bool transfer_member(const Function &f) {
-  if (!f.owner || f.function_template || f.params.size() != 1 ||
+  if (!f.owner || f.function_template ||
+      f.non_object_parameters().size() != 1 ||
       (!f.ctor && !f.name.ends_with("::operator=")))
     return false;
-  auto param = f.params.front()->type;
+  auto param = f.non_object_parameters().front()->type;
   return param->ref() && param->elem->plain == f.owner->type;
 }
 
@@ -40,7 +41,7 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     if (!transfer_member(*method))
       continue;
     suppress_move = true;
-    auto param = method->params.front()->type;
+    auto param = method->non_object_parameters().front()->type;
     bool takes_rvalue = param->k == K::RRef;
     declares_move |= takes_rvalue;
     if (method->ctor == assignment)
@@ -54,7 +55,7 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
   auto selected = result.move ? move : copy;
   if (selected) {
     result.selected = selected;
-    auto param = selected->params.front()->type;
+    auto param = selected->non_object_parameters().front()->type;
     if (selected->is_deleted ||
         ((const_source || (rvalue && !result.move)) && !param->elem->is_const))
       result.deleted = true;
@@ -130,7 +131,7 @@ bool implicit_operation_throws(Expr e, Ty result) {
     [[fallthrough]];
   case N::Indirect:
   case N::Call: {
-    size_t first = !e->fn || (e->fn->method() && !e->fn->ctor);
+    size_t first = !e->fn || (e->fn->implicit_object() && !e->fn->ctor);
     Ty indirect = nullptr;
     if (!e->fn)
       indirect =

@@ -581,7 +581,7 @@ void Lower::function(Function &f) {
   if (eval && (!f.constant || !f.body)) {
     if (f.result->indirect_value())
       out.params.push_back(ir::Ptr);
-    if (f.method())
+    if (f.implicit_object())
       out.params.push_back(ir::Ptr);
     for (auto v : f.params)
       out.params.push_back(v->type->ir_type());
@@ -596,7 +596,7 @@ void Lower::function(Function &f) {
   };
   if (f.result->indirect_value())
     result_address = argument(ir::Ptr);
-  if (f.method()) {
+  if (f.implicit_object()) {
     object = argument(ir::Ptr);
     if (f.self) {
       locals[f.self] = b.alloc(8, 8);
@@ -615,7 +615,9 @@ void Lower::function(Function &f) {
     }
   }
   if (f.defaulted && transfer_member(f)) {
-    auto param = f.params.front();
+    auto param = f.non_object_parameters().front();
+    if (f.explicit_object())
+      object = locals.at(f.params.front());
     transfer(object, locals.at(param), f.owner->type, !f.ctor,
              param->type->k == K::RRef, param->type->elem->is_const);
     if (!f.ctor)

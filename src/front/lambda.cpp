@@ -152,6 +152,13 @@ Expr Parser::lambda() {
     } else
       pop();
   }
+  bool explicit_object = !parameters.empty() && parameters.front().is("this");
+  if (explicit_object) {
+    since(23, loc, "explicit object parameter");
+    if (is_static || is_mutable)
+      diagnostic(loc, "an explicit object lambda cannot be mutable or static",
+                 "E.object.lambda");
+  }
   if (is_static && (is_mutable || has_capture))
     diagnostic(loc, "static lambda cannot be mutable or have captures",
                "E.lambda.capture");
@@ -213,7 +220,7 @@ Expr Parser::lambda() {
   punct("(");
   dst.insert(dst.end(), parameters.begin(), parameters.end());
   punct(")");
-  if (!is_static && !is_mutable)
+  if (!is_static && !is_mutable && !explicit_object)
     word("const");
   dst.insert(dst.end(), qualifiers.begin(), qualifiers.end());
   dst.insert(dst.end(), body.begin(), body.end());
@@ -249,6 +256,7 @@ Expr Parser::lambda_pointer(Expr e, Ty dest) {
     choices = specialize(name, {}, pattern, e->loc);
   } else
     choices = rec->methods;
+  std::erase_if(choices, [](Function *f) { return f->explicit_object(); });
   Function *fn = nullptr;
   for (auto f : choices)
     if (f->result->placeholder())
