@@ -16,7 +16,7 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
     rest.push_back(second);
   }
   Overloads set;
-  if (first->type->object()) {
+  if (first->type && first->type->object()) {
     auto r = first->type->record;
     auto source = r->bases.empty() ? r : member_owner(r, name, loc);
     if (source)

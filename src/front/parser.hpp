@@ -113,7 +113,7 @@ class Parser {
   Overloads functions(const string &name, const Args &args, Loc loc,
                       const vector<Tokens> *explicit_list = nullptr,
                       const AssociatedClasses *associated = nullptr,
-                      Expr object = nullptr);
+                      Expr object = nullptr, Ty address_target = nullptr);
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list = nullptr,
                             Overloads initial = {});
@@ -291,7 +291,7 @@ class Parser {
   bool requirements();
   bool can_throw(Expr e) const;
   string bind(const Template &def, vector<Tokens> args, const Args &call_args,
-              Loc loc, const Parser &use);
+              Loc loc, const Parser &use, Ty address_target = nullptr);
   Ty template_type(string name, Loc loc, bool name_only = false);
   Ty name_class(const Template &def, const string &key, Loc loc);
   void complete_class(Ty type, const Loc &loc) const;
@@ -310,7 +310,7 @@ class Parser {
   Overloads specialize(const string &name, const vector<Tokens> &explicit_args,
                        const Args &args, Loc loc,
                        const AssociatedClasses *associated = nullptr,
-                       Expr object = nullptr);
+                       Expr object = nullptr, Ty address_target = nullptr);
 
 public:
   Parser(Context &c, Tokens tokens);

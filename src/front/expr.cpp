@@ -332,8 +332,9 @@ Expr Parser::prefix() {
     need("(");
     auto e = expression();
     need(")");
-    if (t.is("static_cast") &&
-        ((target->ptr() && e->type->integral()) ||
+    // An unresolved overload set acquires its type in convert().
+    if (t.is("static_cast") && e->type &&
+        ((target->ptr() && e->type->integral() && !e->null_constant()) ||
          (target->integral() && target->k != K::Bool && e->type->ptr())))
       diagnostic(t.loc, "invalid static_cast involving a pointer");
     return postfix(convert(e, target, true));

@@ -619,8 +619,19 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
 }
 Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
   Depth guard(*this);
-  if (!a->type || !b->type)
+  // [over.over] An operand naming an overload set may acquire a
+  // function type from the corresponding parameter of an operator.
+  // Let overload resolution try those targets before requiring two
+  // concrete types for a built-in operation.
+  if (!a->type || !b->type) {
+    auto class_or_enum = [](Ty t) {
+      return t && (t->object() || t->k == K::Enum);
+    };
+    if (op != ".*" && (class_or_enum(a->type) || class_or_enum(b->type)))
+      if (auto result = overload_operator(op, a, b, loc))
+        return result;
     diagnostic(loc, "unresolved operand to '" + op + "'");
+  }
   if (op == ".*" || op == "->*") {
     if (op == "->*" && (a->type->object() || b->type->object()))
       if (auto result = overload_operator(op, a, b, loc))

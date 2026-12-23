@@ -614,7 +614,8 @@ void Parser::expand_signature(const Template &def) {
   tokens.insert(tokens.end(), body.begin(), body.end());
 }
 string Parser::bind(const Template &def, vector<Tokens> args,
-                    const Args &arguments, Loc loc, const Parser &use) {
+                    const Args &arguments, Loc loc, const Parser &use,
+                    Ty address_target) {
   auto call_args = std::span(arguments);
   // Parse explicit arguments in their source context. An unevaluated
   // operand can refer to the implicit object of the surrounding function.
@@ -659,8 +660,35 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       pattern.pop();
     if (pattern.done())
       return {};
+    auto name_position = pattern.pos;
     pattern.pos += 1 + def.conversion_type.size();
     auto forms = split_arguments(pattern.group("(", ")"));
+    // [temp.deduct.funcaddr] Match the whole function type. Ordinary
+    // calls do not deduce from a return type. A placeholder result is
+    // determined later, when the selected specialization is instantiated.
+    if (address_target && def.conversion_type.empty()) {
+      Tokens result(def.body.begin(), def.body.begin() + name_position);
+      if (pattern.take("noexcept") && pattern.is("("))
+        pattern.group("(", ")");
+      if (pattern.take("->")) {
+        result.clear();
+        while (!pattern.done() && !pattern.is("{") && !pattern.is(";") &&
+               !pattern.is("requires") && !pattern.is("=")) {
+          if (pattern.is("(")) {
+            auto start = pattern.pos;
+            pattern.group("(", ")");
+            result.insert(result.end(), pattern.tokens.begin() + start,
+                          pattern.tokens.begin() + pattern.pos);
+          } else
+            result.push_back(pattern.pop());
+        }
+      }
+      auto placeholder = std::ranges::any_of(
+          result, [](const Token &t) { return t.is("auto"); });
+      if (!placeholder && deduction.any(result) &&
+          !deduction.argument(std::move(result), {address_target->elem}))
+        return {};
+    }
     if (def.explicit_object && !forms.empty() && !forms.front().empty())
       forms.front().erase(forms.front().begin());
     // A pack in the signature of a function pointer is not an
@@ -721,6 +749,18 @@ string Parser::bind(const Template &def, vector<Tokens> args,
           if (!deduction.argument(form, {type}, true))
             return {};
         }
+        continue;
+      }
+      if (address_target && i < address_target->params.size()) {
+        auto actual = address_target->params[i];
+        // A forwarding reference is adjusted to its template parameter
+        // when matching an lvalue-reference parameter of the target.
+        if (actual->k == K::Ref && form.size() >= 2 && form[1].is("&&") &&
+            deduction.parameter(form.front())) {
+          if (!deduction.argument({form.front()}, {actual}))
+            return {};
+        } else if (!deduction.argument(form, {actual}))
+          return {};
         continue;
       }
       if (!deduction.argument(form, {call_args[i]->type}, true,
@@ -979,7 +1019,8 @@ Ty Parser::template_type(string name, Loc loc, bool name_only) {
 Overloads Parser::specialize(const string &name,
                              const vector<Tokens> &explicit_args,
                              const Args &args, Loc loc,
-                             const AssociatedClasses *associated, Expr object) {
+                             const AssociatedClasses *associated, Expr object,
+                             Ty address_target) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
@@ -1008,8 +1049,9 @@ Overloads Parser::specialize(const string &name,
           augmented.push_back(object);
           augmented.insert(augmented.end(), args.begin(), args.end());
         }
-        auto key = p.bind(*def, explicit_args,
-                          augmented.empty() ? args : augmented, loc, *this);
+        auto key =
+            p.bind(*def, explicit_args, augmented.empty() ? args : augmented,
+                   loc, *this, address_target);
         if (key.empty())
           continue;
         key +=

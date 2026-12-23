@@ -21,7 +21,8 @@ Overloads Parser::visible_functions(const string &path) const {
 
 Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list,
-                            const AssociatedClasses *associated, Expr object) {
+                            const AssociatedClasses *associated, Expr object,
+                            Ty address_target) {
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
@@ -42,7 +43,7 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   if (generic) {
     auto selected =
         specialize(name, explicit_list ? *explicit_list : vector<Tokens>{},
-                   args, loc, associated, object);
+                   args, loc, associated, object, address_target);
     result.insert(result.end(), selected.begin(), selected.end());
   }
   return result;
@@ -78,10 +79,11 @@ Function *Parser::select_address(Expr e, Ty target) {
   auto list = explicit_template_args.contains(e) ? &explicit_template_args.at(e)
                                                  : nullptr;
   auto set = block_calls.contains(e) ? block_calls.at(e)
-                                     : functions(e->text, args, e->loc, list);
+                                     : functions(e->text, args, e->loc, list,
+                                                 nullptr, nullptr, target);
   if (auto extra = additional_sets.find(e); extra != additional_sets.end())
     for (auto &path : extra->second) {
-      auto more = functions(path, args, e->loc, list);
+      auto more = functions(path, args, e->loc, list, nullptr, nullptr, target);
       set.insert(set.end(), more.begin(), more.end());
     }
   Function *chosen = nullptr;
