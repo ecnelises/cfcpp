@@ -88,6 +88,9 @@ int main() { example::Site::record(); }
             self.check_native_model("rb_invariants", 20,
                                     "14400 order pairs and 65536 red-black edits\n")
 
+        def test_hash_invariants(self):
+            self.check_native_model("hash_invariants", 20, "65536 hash chain edits\n")
+
         def test_ordered_sequences(self):
             self.check_native_model("ordered_sequences", 20, "32768 ordered container edits\n")
 

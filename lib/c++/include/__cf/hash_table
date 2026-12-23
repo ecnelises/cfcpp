@@ -1,0 +1,467 @@
+#pragma once
+#include <__cf/associative_node>
+#include <__cf/hash_chain>
+#include <__cf/iterator_traits>
+#include <stdexcept>
+
+namespace std::__cf {
+template <class V, bool Const, bool Local> struct HashIterator {
+  using value_type = V;
+  using iterator_category = forward_iterator_tag;
+  using iterator_concept = iterator_category;
+  using difference_type = ptrdiff_t;
+  using reference = conditional_t<Const, const V &, V &>;
+  using pointer = conditional_t<Const, const V *, V *>;
+
+private:
+  HashLink *node = nullptr;
+  size_t width = 0;
+#ifdef __CFCPP_VM__
+  size_t generation = 0;
+#endif
+  constexpr void set(HashLink *p) noexcept {
+    node = p;
+#ifdef __CFCPP_VM__
+    generation = p ? p->generation : 0;
+#endif
+  }
+
+public:
+  constexpr HashLink *__get() const noexcept {
+#ifdef __CFCPP_VM__
+    __builtin_cfcpp_precondition(!node || node->generation == generation);
+#endif
+    return node;
+  }
+  constexpr size_t __width() const noexcept { return width; }
+  constexpr HashIterator() noexcept = default;
+  constexpr explicit HashIterator(HashLink *p, size_t n = 0) noexcept
+      : width(n) {
+    set(p);
+  }
+  template <bool C>
+    requires(Const && !C)
+  constexpr HashIterator(const HashIterator<V, C, Local> &x) noexcept
+      : width(x.__width()) {
+    set(x.__get());
+  }
+  constexpr reference operator*() const noexcept {
+    __builtin_cfcpp_precondition(__get() != nullptr);
+    return static_cast<AssociativeNode<V, HashLink> *>(node)->value;
+  }
+  constexpr pointer operator->() const noexcept {
+    return std::addressof(**this);
+  }
+  constexpr HashIterator &operator++() noexcept {
+    __builtin_cfcpp_precondition(__get() != nullptr);
+    auto next = node->next;
+    if constexpr (Local)
+      if (next && next->code % width != node->code % width)
+        next = nullptr;
+    set(next);
+    return *this;
+  }
+  constexpr HashIterator operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  template <bool C>
+  constexpr bool operator==(const HashIterator<V, C, Local> &x) const noexcept {
+    return __get() == x.__get();
+  }
+};
+struct HashSlot {
+  size_t code;
+  HashLink *group = nullptr;
+  HashLink *equivalent = nullptr;
+};
+struct HashResult {
+  HashLink *node;
+  bool inserted;
+};
+
+template <class H, class E> struct HashLookup {};
+template <class H, class E>
+  requires(Transparent<H> && Transparent<E>)
+struct HashLookup<H, E> {
+  using is_transparent = void;
+};
+
+template <class Key, class V, class Hash, class Equal, class Alloc, bool Map,
+          bool Multi>
+struct HashTable {
+  using Link = HashLink;
+  using Store = NodeStorage<V, Alloc, Link>;
+  using Traits = allocator_traits<Alloc>;
+  using Pool = typename Traits::template rebind_alloc<HashBucket>;
+  using Buckets = allocator_traits<Pool>;
+  using Handle = NodeHandle<Key, V, Alloc, Link, Map>;
+  HashRoot root;
+  [[no_unique_address]] Hash hash_fn;
+  [[no_unique_address]] Equal equal;
+  [[no_unique_address]] Alloc alloc;
+  float maximum = 1.0f;
+  constexpr HashTable(const Hash &h, const Equal &eq, const Alloc &a)
+      : hash_fn(h), equal(eq), alloc(a) {}
+  constexpr HashTable(HashTable &&x) noexcept(
+      is_nothrow_move_constructible_v<Hash> &&
+      is_nothrow_move_constructible_v<Equal>)
+      : hash_fn(std::move(x.hash_fn)), equal(std::move(x.equal)),
+        alloc(std::move(x.alloc)), maximum(x.maximum) {
+    take(x);
+  }
+  constexpr ~HashTable() { release(); }
+  constexpr Link *begin() const noexcept { return root.first; }
+  constexpr Link *end() const noexcept { return nullptr; }
+  static constexpr const Key &key(const V &v) noexcept {
+    if constexpr (Map)
+      return v.first;
+    else
+      return v;
+  }
+  static constexpr const Key &key_at(Link *p) noexcept {
+    return key(Store::value(p));
+  }
+
+  template <class K> constexpr Link *match(const K &k, size_t code) const {
+    const auto &b = root.bucket(code % root.width);
+    auto p = b.first;
+    while (p) {
+      if (p->code == code && equal(key_at(p), k))
+        return p;
+      auto tail = HashRoot::tail(p);
+      if (tail == b.last)
+        break;
+      p = tail->next;
+    }
+    return nullptr;
+  }
+  template <class K>
+  constexpr HashSlot locate(const K &k, Link *hint = nullptr) const {
+    root.check(hint);
+    auto code = size_t(hash_fn(k));
+    auto found = match(k, code);
+    return {code, found, Multi ? nullptr : found};
+  }
+  template <class K> constexpr Link *find(const K &k) const {
+    return match(k, size_t(hash_fn(k)));
+  }
+  template <class K> constexpr pair<Link *, Link *> range(const K &k) const {
+    auto p = find(k);
+    return {p, p ? HashRoot::tail(p)->next : nullptr};
+  }
+  template <class K> constexpr size_t count(const K &k) const {
+    auto p = find(k);
+    if (!p)
+      return 0;
+    auto last = HashRoot::tail(p);
+    size_t n = 1;
+    while (p != last) {
+      ++n;
+      p = p->next;
+    }
+    return n;
+  }
+  constexpr size_t bucket_size(size_t i) const {
+    const auto &b = root.bucket(i);
+    size_t n = 0;
+    for (auto p = b.first; p; p = p->next) {
+      ++n;
+      if (p == b.last)
+        break;
+    }
+    return n;
+  }
+
+  constexpr size_t max_buckets() const noexcept {
+    Pool a(alloc);
+    size_t size = Buckets::max_size(a);
+    size_t limit = numeric_limits<size_t>::max() / sizeof(HashBucket);
+    return size < limit ? size : limit;
+  }
+  constexpr size_t required(size_t n) const {
+    if (n == 0)
+      return 1;
+    auto capacity = max_buckets();
+    // Avoid converting an unrepresentable quotient to an integer.
+    double target = static_cast<double>(n) / static_cast<double>(maximum);
+    if (target > static_cast<double>(capacity))
+      throw length_error("unordered container capacity");
+    auto rounded = static_cast<size_t>(target);
+    if (static_cast<double>(rounded) < target)
+      ++rounded;
+    return rounded ? rounded : 1;
+  }
+  constexpr void free_buckets(HashBucket *p, size_t n) noexcept {
+    if (!p)
+      return;
+    Pool a(alloc);
+    auto memory = pointer_traits<typename Buckets::pointer>::pointer_to(*p);
+    for (size_t i = 0; i < n; ++i)
+      std::destroy_at(p + i);
+    Buckets::deallocate(a, memory, n);
+  }
+  // No user equality or hash function is called after allocation.
+  // Cached hashes make the relink phase nonthrowing, including when
+  // rehashing is triggered by a single-element insertion.
+  constexpr void resize(size_t n) {
+    if (n == root.width)
+      return;
+    if (n > max_buckets())
+      throw length_error("unordered container capacity");
+    HashBucket *next = nullptr;
+    if (n > 1) {
+      Pool a(alloc);
+      auto memory = Buckets::allocate(a, n);
+      next = std::to_address(memory);
+      for (size_t i = 0; i < n; ++i)
+        std::construct_at(next + i);
+    }
+    auto old = root.buckets;
+    auto width = root.width;
+    root.rebuild(next, n);
+    free_buckets(old, width);
+  }
+  constexpr void rehash(size_t n) {
+    auto need = required(root.count);
+    auto width = n < need ? need : n;
+    if (width == root.width)
+      root.invalidate();
+    else
+      resize(width);
+  }
+  constexpr void reserve(size_t n) { rehash(required(n)); }
+  constexpr void grow() {
+    if (root.count == Store::max_size(alloc))
+      throw length_error("unordered container size");
+    auto need = required(root.count + 1);
+    if (need <= root.width)
+      return;
+    auto limit = max_buckets();
+    size_t next = root.width <= limit / 2 ? root.width * 2 : limit;
+    resize(need > next ? need : next);
+  }
+
+  constexpr HashResult put(const HashSlot &slot, Link *node) noexcept {
+    root.attach(node, slot.code, slot.group);
+    return {node, true};
+  }
+  template <class... Args>
+  constexpr HashResult create_at(const HashSlot &slot, Args &&...args) {
+    if (slot.equivalent)
+      return {slot.equivalent, false};
+    auto p = Store::create(alloc, std::forward<Args>(args)...);
+    try {
+      grow();
+      return put(slot, p);
+    } catch (...) {
+      Store::destroy(alloc, p);
+      throw;
+    }
+  }
+  template <class... Args>
+  constexpr HashResult emplace(Link *hint, Args &&...args) {
+    auto p = Store::create(alloc, std::forward<Args>(args)...);
+    try {
+      auto slot = locate(key_at(p), hint);
+      if (!slot.equivalent) {
+        grow();
+        return put(slot, p);
+      }
+      Store::destroy(alloc, p);
+      return {slot.equivalent, false};
+    } catch (...) {
+      Store::destroy(alloc, p);
+      throw;
+    }
+  }
+  template <class U> constexpr HashResult insert(Link *hint, U &&value) {
+    auto slot = locate(key(value), hint);
+    return create_at(slot, std::forward<U>(value));
+  }
+  constexpr HashResult insert_node(Link *hint, Handle &node) {
+    if (!node)
+      return {end(), false};
+    __builtin_cfcpp_precondition(alloc == node.get_allocator());
+    auto slot = locate(key_at(node.__get()), hint);
+    if (slot.equivalent)
+      return {slot.equivalent, false};
+    grow();
+    return put(slot, node.__release());
+  }
+  constexpr Handle extract(Link *p) { return Handle(root.detach(p), alloc); }
+  template <class K> constexpr Handle extract_key(const K &k) {
+    auto p = find(k);
+    if (!p)
+      return Handle();
+    return extract(p);
+  }
+  constexpr Link *erase(Link *p) noexcept {
+    __builtin_cfcpp_precondition(p != nullptr);
+    auto next = p->next;
+    Store::destroy(alloc, root.detach(p));
+    return next;
+  }
+  template <class K> constexpr size_t erase_key(const K &k) {
+    // The key can be a reference into the group being removed.
+    auto r = range(k);
+    auto p = r.first;
+    size_t n = 0;
+    while (p != r.second) {
+      p = erase(p);
+      ++n;
+    }
+    return n;
+  }
+  constexpr void clear() noexcept {
+    while (root.first)
+      erase(root.first);
+  }
+  constexpr void release() noexcept {
+    clear();
+    free_buckets(root.buckets, root.width);
+    root = HashRoot{};
+  }
+  template <class Other> constexpr void merge(Other &source) {
+    if (&root == &source.root)
+      return;
+    __builtin_cfcpp_precondition(alloc == source.alloc);
+    root.invalidate();
+    auto p = source.begin();
+    while (p) {
+      auto next = p->next;
+      auto slot = locate(key_at(p));
+      if (!slot.equivalent) {
+        grow();
+        put(slot, source.root.detach(p));
+      }
+      p = next;
+    }
+  }
+
+  // [unord.req] Compare the permutation of values within each equivalent
+  // group, not the order of buckets or the order of duplicate insertions.
+  constexpr bool same(const HashTable &x) const {
+    if (root.count != x.root.count)
+      return false;
+    auto a = begin();
+    while (a) {
+      auto last = HashRoot::tail(a)->next;
+      auto r = x.range(key_at(a));
+      auto b = r.first;
+      if (!b)
+        return false;
+      auto p = a, q = b;
+      while (p != last && q != r.second && Store::value(p) == Store::value(q)) {
+        p = p->next;
+        q = q->next;
+      }
+      if (p != last || q != r.second) {
+        if constexpr (!Multi)
+          return false;
+        for (auto i = p; i != last; i = i->next) {
+          const auto &v = Store::value(i);
+          size_t left = 0, right = 0;
+          for (auto j = p; j != last; j = j->next)
+            if (v == Store::value(j))
+              ++left;
+          for (auto j = q; j != r.second; j = j->next)
+            if (v == Store::value(j))
+              ++right;
+          if (left != right)
+            return false;
+        }
+        for (; p != last && q != r.second; p = p->next, q = q->next) {
+        }
+        if (p != last || q != r.second)
+          return false;
+      }
+      a = last;
+    }
+    return true;
+  }
+  constexpr void take(HashTable &x) noexcept {
+    root = x.root;
+    x.root = HashRoot{};
+    root.adopt();
+  }
+  constexpr void copy_values(const HashTable &x) {
+    maximum = x.maximum;
+    resize(x.root.width);
+    Link *group = nullptr;
+    for (auto p = x.begin(); p; p = p->next) {
+      auto fresh =
+          Store::create(alloc, static_cast<const V &>(Store::value(p)));
+      root.attach(fresh, p->code, p->head ? nullptr : group);
+      if (p->head)
+        group = fresh;
+    }
+  }
+  constexpr void move_values(HashTable &x) {
+    maximum = x.maximum;
+    if constexpr (!Traits::is_always_equal::value) {
+      if (!(alloc == x.alloc)) {
+        resize(x.root.width);
+        // Preserve the original group boundary before detach promotes
+        // the next node. A handle owns each source during construction.
+        Link *group = nullptr;
+        Link *last = nullptr;
+        while (auto p = x.begin()) {
+          if (!group)
+            last = HashRoot::tail(p);
+          auto code = p->code;
+          auto handle = x.extract(p);
+          auto fresh =
+              Store::create(alloc, std::move(Store::value(handle.__get())));
+          root.attach(fresh, code, group);
+          if (!group)
+            group = fresh;
+          if (p == last)
+            group = nullptr;
+        }
+        return;
+      }
+    }
+    take(x);
+  }
+  constexpr void copy_assign(const HashTable &x) {
+    if (this == std::addressof(x))
+      return;
+    release();
+    if constexpr (Traits::propagate_on_container_copy_assignment::value)
+      alloc = x.alloc;
+    hash_fn = x.hash_fn;
+    equal = x.equal;
+    copy_values(x);
+  }
+  constexpr void move_assign(HashTable &x) {
+    if (this == std::addressof(x))
+      return;
+    release();
+    hash_fn = std::move(x.hash_fn);
+    equal = std::move(x.equal);
+    maximum = x.maximum;
+    if constexpr (Traits::propagate_on_container_move_assignment::value) {
+      alloc = std::move(x.alloc);
+      take(x);
+    } else
+      move_values(x);
+  }
+  constexpr void swap(HashTable &x) {
+    if (this == std::addressof(x))
+      return;
+    using std::swap;
+    swap(hash_fn, x.hash_fn);
+    swap(equal, x.equal);
+    if constexpr (Traits::propagate_on_container_swap::value)
+      swap(alloc, x.alloc);
+    else
+      __builtin_cfcpp_precondition(alloc == x.alloc);
+    swap(maximum, x.maximum);
+    swap(root, x.root);
+    root.adopt();
+    x.root.adopt();
+  }
+};
+} // namespace std::__cf

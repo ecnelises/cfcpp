@@ -1,0 +1,160 @@
+#pragma once
+#include <cstddef>
+
+namespace std::__cf {
+struct HashRoot;
+struct HashLink {
+  HashLink *next = nullptr, *prev = nullptr;
+  size_t code = 0;
+  // Equivalent keys occupy a contiguous interval. Its two endpoints
+  // point to one another, so appending a duplicate and erasing either
+  // endpoint need no scan. Singletons and interior nodes have no peer.
+  HashLink *peer = nullptr;
+  bool head = true;
+#ifdef __CFCPP_VM__
+  const HashRoot *owner = nullptr;
+  size_t generation = 0;
+#endif
+};
+
+struct HashBucket {
+  HashLink *first = nullptr, *last = nullptr;
+};
+
+// The global chain is a concatenation of nonempty buckets. Its order
+// need not follow bucket indices. Iteration over a sparse table never
+// scans empty buckets.
+struct HashRoot {
+  using Link = HashLink;
+  HashBucket one;
+  HashBucket *buckets = nullptr;
+  size_t width = 1, count = 0;
+  Link *first = nullptr, *last = nullptr;
+  constexpr HashBucket &bucket(size_t i) noexcept {
+    __builtin_cfcpp_precondition(i < width);
+    return buckets ? buckets[i] : one;
+  }
+  constexpr const HashBucket &bucket(size_t i) const noexcept {
+    __builtin_cfcpp_precondition(i < width);
+    return buckets ? buckets[i] : one;
+  }
+  constexpr void check(Link *p) const noexcept {
+#ifdef __CFCPP_VM__
+    __builtin_cfcpp_precondition(!p || p->owner == this);
+#endif
+  }
+  constexpr void adopt() const noexcept {
+#ifdef __CFCPP_VM__
+    for (auto p = first; p; p = p->next)
+      p->owner = this;
+#endif
+  }
+  constexpr void invalidate() const noexcept {
+#ifdef __CFCPP_VM__
+    for (auto p = first; p; p = p->next)
+      ++p->generation;
+#endif
+  }
+  static constexpr Link *tail(Link *initial) noexcept {
+    return initial->peer ? initial->peer : initial;
+  }
+  // Append either to the bucket or to the indicated equivalent group.
+  constexpr void link(Link *p, Link *after) noexcept {
+    auto &b = bucket(p->code % width);
+    if (!after)
+      after = b.last ? b.last : last;
+    auto next = after ? after->next : nullptr;
+    p->prev = after;
+    p->next = next;
+    if (after)
+      after->next = p;
+    else
+      first = p;
+    if (next)
+      next->prev = p;
+    else
+      last = p;
+    if (!b.first)
+      b.first = p;
+    if (!b.last || b.last == after)
+      b.last = p;
+    ++count;
+#ifdef __CFCPP_VM__
+    p->owner = this;
+#endif
+  }
+  constexpr void attach(Link *p, size_t code, Link *group) noexcept {
+    p->code = code;
+    p->head = !group;
+    p->peer = group;
+    Link *after = nullptr;
+    if (group) {
+      after = tail(group);
+      if (after != group)
+        after->peer = nullptr;
+      group->peer = p;
+    }
+    link(p, after);
+  }
+  constexpr Link *detach(Link *p) noexcept {
+    check(p);
+    __builtin_cfcpp_precondition(p != nullptr);
+    auto &b = bucket(p->code % width);
+    if (p->peer) {
+      auto other = p->peer;
+      auto replacement = p->head ? p->next : p->prev;
+      if (p->head)
+        replacement->head = true;
+      if (replacement == other)
+        other->peer = nullptr;
+      else {
+        other->peer = replacement;
+        replacement->peer = other;
+      }
+    }
+    if (b.first == p && b.last == p)
+      b = HashBucket{};
+    else if (b.first == p)
+      b.first = p->next;
+    else if (b.last == p)
+      b.last = p->prev;
+    if (p->prev)
+      p->prev->next = p->next;
+    else
+      first = p->next;
+    if (p->next)
+      p->next->prev = p->prev;
+    else
+      last = p->prev;
+    --count;
+    p->next = nullptr;
+    p->prev = nullptr;
+    p->peer = nullptr;
+    p->head = true;
+#ifdef __CFCPP_VM__
+    ++p->generation;
+    p->owner = nullptr;
+#endif
+    return p;
+  }
+  // Keep all values and their relative order inside each equivalent
+  // group. The caller allocates the fresh, zeroed table before mutation.
+  constexpr void rebuild(HashBucket *storage, size_t n) noexcept {
+    Link *p = first;
+    one = HashBucket{};
+    buckets = storage;
+    width = n;
+    count = 0;
+    first = nullptr;
+    last = nullptr;
+    while (p) {
+      auto next = p->next;
+#ifdef __CFCPP_VM__
+      ++p->generation;
+#endif
+      link(p, nullptr);
+      p = next;
+    }
+  }
+};
+} // namespace std::__cf
