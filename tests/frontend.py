@@ -84,6 +84,17 @@ int main() { example::Site::record(); }
         def test_linked_sequences(self):
             self.check_native_model("linked_sequences", 20, "16384 linked sequence edits\n")
 
+        def test_red_black_invariants(self):
+            self.check_native_model("rb_invariants", 20,
+                                    "14400 order pairs and 65536 red-black edits\n")
+
+        def test_ordered_sequences(self):
+            self.check_native_model("ordered_sequences", 20, "32768 ordered container edits\n")
+
+        def test_ordered_complexity(self):
+            self.check_native_model("ordered_complexity", 20,
+                                    "4096 sorted inputs and 8192 bound queries\n")
+
         def test_container_adaptors(self):
             self.check_native_model("container_adaptors", 20, "16384 adaptor transitions\n")
 

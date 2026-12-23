@@ -1,0 +1,668 @@
+// Shared public surface of ordered associative containers. Only the
+// declaration shape depends on the key/value and uniqueness switches.
+#include <__cf/from_range>
+#include <__cf/function_objects>
+#include <__cf/ordered_tree>
+#include <__cf/pmr_fwd>
+#include <__cf/range_access>
+#include <__cf/synth_compare>
+#include <initializer_list>
+#if __CF_ASSOC_MAP
+#include <stdexcept>
+#include <tuple>
+#define __CF_ASSOC_PARAMS class Key, class T, class Compare, class Alloc
+#define __CF_ASSOC_ARGS Key, T, Compare, Alloc
+#define __CF_MERGE_ARGS Key, T, C, Alloc
+#else
+#define __CF_ASSOC_PARAMS class Key, class Compare, class Alloc
+#define __CF_ASSOC_ARGS Key, Compare, Alloc
+#define __CF_MERGE_ARGS Key, C, Alloc
+#endif
+#if __cplusplus >= 202603L
+#define __CF_ASSOC_CX constexpr
+#else
+#define __CF_ASSOC_CX
+#endif
+namespace std {
+#if __CF_ASSOC_MAP
+template <class Key, class T, class Compare = less<Key>,
+          class Alloc = allocator<pair<const Key, T>>>
+#else
+template <class Key, class Compare = less<Key>, class Alloc = allocator<Key>>
+#endif
+class __CF_ASSOC {
+  using Traits = allocator_traits<Alloc>;
+
+public:
+  using key_type = Key;
+#if __CF_ASSOC_MAP
+  using mapped_type = T;
+  using value_type = pair<const Key, T>;
+  class value_compare {
+    friend class __CF_ASSOC;
+
+  protected:
+    Compare comp;
+    __CF_ASSOC_CX value_compare(Compare c) : comp(c) {}
+
+  public:
+    __CF_ASSOC_CX bool operator()(const value_type &a,
+                                  const value_type &b) const {
+      return comp(a.first, b.first);
+    }
+  };
+#else
+  using value_type = Key;
+  using value_compare = Compare;
+#endif
+  static_assert(is_same_v<typename Traits::value_type, value_type>);
+  using key_compare = Compare;
+  using allocator_type = Alloc;
+  using reference = value_type &;
+  using const_reference = const value_type &;
+  using pointer = typename Traits::pointer;
+  using const_pointer = typename Traits::const_pointer;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using const_iterator = __cf::TreeIterator<value_type, true>;
+#if __CF_ASSOC_MAP
+  using iterator = __cf::TreeIterator<value_type, false>;
+#else
+  using iterator = const_iterator;
+#endif
+  using reverse_iterator = std::reverse_iterator<iterator>;
+  using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+  using node_type =
+      __cf::NodeHandle<Key, value_type, Alloc, __cf::TreeLink, __CF_ASSOC_MAP>;
+#if !__CF_ASSOC_MULTI
+  using insert_return_type = __cf::InsertReturn<iterator, node_type>;
+#endif
+private:
+  using Tree = __cf::OrderedTree<Key, value_type, Compare, Alloc,
+                                 __CF_ASSOC_MAP, __CF_ASSOC_MULTI>;
+  using Link = __cf::TreeLink;
+  Tree __tree;
+#if __CF_ASSOC_MULTI
+  using Insertion = iterator;
+  static __CF_ASSOC_CX Insertion __result(__cf::TreeResult r) {
+    return iterator(r.node);
+  }
+#else
+  using Insertion = pair<iterator, bool>;
+  static __CF_ASSOC_CX Insertion __result(__cf::TreeResult r) {
+    return {iterator(r.node), r.inserted};
+  }
+#endif
+public:
+  __CF_ASSOC_CX __CF_ASSOC() : __CF_ASSOC(Compare()) {}
+  __CF_ASSOC_CX explicit __CF_ASSOC(const Compare &comp,
+                                    const Alloc &a = Alloc())
+      : __tree(comp, a) {}
+  __CF_ASSOC_CX explicit __CF_ASSOC(const Alloc &a)
+      : __CF_ASSOC(Compare(), a) {}
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_ASSOC_CX __CF_ASSOC(I first, I last, const Compare &comp = Compare(),
+                           const Alloc &a = Alloc())
+      : __CF_ASSOC(comp, a) {
+    insert(first, last);
+  }
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_ASSOC_CX __CF_ASSOC(I first, I last, const Alloc &a)
+      : __CF_ASSOC(first, last, Compare(), a) {}
+  __CF_ASSOC_CX __CF_ASSOC(initializer_list<value_type> il,
+                           const Compare &comp = Compare(),
+                           const Alloc &a = Alloc())
+      : __CF_ASSOC(il.begin(), il.end(), comp, a) {}
+  __CF_ASSOC_CX __CF_ASSOC(initializer_list<value_type> il, const Alloc &a)
+      : __CF_ASSOC(il, Compare(), a) {}
+  __CF_ASSOC_CX __CF_ASSOC(const __CF_ASSOC &x)
+      : __CF_ASSOC(
+            x, Traits::select_on_container_copy_construction(x.__tree.alloc)) {}
+  __CF_ASSOC_CX
+  __CF_ASSOC(__CF_ASSOC &&x) noexcept(is_nothrow_move_constructible_v<Compare>)
+      : __tree(std::move(x.__tree)) {}
+  __CF_ASSOC_CX __CF_ASSOC(const __CF_ASSOC &x, const type_identity_t<Alloc> &a)
+      : __tree(x.__tree.comp, a) {
+    __tree.copy_values(x.__tree);
+  }
+  __CF_ASSOC_CX __CF_ASSOC(__CF_ASSOC &&x, const type_identity_t<Alloc> &a)
+      : __tree(x.__tree.comp, a) {
+    __tree.move_values(x.__tree);
+  }
+  __CF_ASSOC_CX ~__CF_ASSOC() = default;
+  __CF_ASSOC_CX __CF_ASSOC &operator=(const __CF_ASSOC &x) {
+    __tree.copy_assign(x.__tree);
+    return *this;
+  }
+  __CF_ASSOC_CX __CF_ASSOC &
+  operator=(__CF_ASSOC &&x) noexcept(Traits::is_always_equal::value &&
+                                     is_nothrow_move_assignable_v<Compare>) {
+    __tree.move_assign(x.__tree);
+    return *this;
+  }
+  __CF_ASSOC_CX __CF_ASSOC &operator=(initializer_list<value_type> il) {
+    clear();
+    insert(il);
+    return *this;
+  }
+  __CF_ASSOC_CX allocator_type get_allocator() const noexcept {
+    return __tree.alloc;
+  }
+  __CF_ASSOC_CX key_compare key_comp() const { return __tree.comp; }
+  __CF_ASSOC_CX value_compare value_comp() const {
+    return value_compare(__tree.comp);
+  }
+  __CF_ASSOC_CX iterator begin() noexcept { return iterator(__tree.begin()); }
+  __CF_ASSOC_CX const_iterator begin() const noexcept {
+    return const_iterator(__tree.begin());
+  }
+  __CF_ASSOC_CX iterator end() noexcept { return iterator(__tree.end()); }
+  __CF_ASSOC_CX const_iterator end() const noexcept {
+    return const_iterator(__tree.end());
+  }
+  __CF_ASSOC_CX const_iterator cbegin() const noexcept { return begin(); }
+  __CF_ASSOC_CX const_iterator cend() const noexcept { return end(); }
+  __CF_ASSOC_CX reverse_iterator rbegin() noexcept {
+    return reverse_iterator(end());
+  }
+  __CF_ASSOC_CX const_reverse_iterator rbegin() const noexcept {
+    return const_reverse_iterator(end());
+  }
+  __CF_ASSOC_CX reverse_iterator rend() noexcept {
+    return reverse_iterator(begin());
+  }
+  __CF_ASSOC_CX const_reverse_iterator rend() const noexcept {
+    return const_reverse_iterator(begin());
+  }
+  __CF_ASSOC_CX const_reverse_iterator crbegin() const noexcept {
+    return rbegin();
+  }
+  __CF_ASSOC_CX const_reverse_iterator crend() const noexcept { return rend(); }
+  __CF_ASSOC_CX bool empty() const noexcept { return __tree.root.count == 0; }
+  __CF_ASSOC_CX size_type size() const noexcept { return __tree.root.count; }
+  __CF_ASSOC_CX size_type max_size() const noexcept {
+    return Tree::Store::max_size(__tree.alloc);
+  }
+  __CF_ASSOC_CX void clear() noexcept { __tree.clear(); }
+  __CF_ASSOC_CX void
+  swap(__CF_ASSOC &x) noexcept(Traits::is_always_equal::value &&
+                               is_nothrow_swappable_v<Compare>) {
+    __tree.swap(x.__tree);
+  }
+
+  template <class... Args> __CF_ASSOC_CX Insertion emplace(Args &&...args) {
+    return __result(__tree.emplace(nullptr, std::forward<Args>(args)...));
+  }
+  template <class... Args>
+  __CF_ASSOC_CX iterator emplace_hint(const_iterator hint, Args &&...args) {
+    return iterator(
+        __tree.emplace(hint.__get(), std::forward<Args>(args)...).node);
+  }
+  __CF_ASSOC_CX Insertion insert(const value_type &v) {
+    return __result(__tree.insert(nullptr, v));
+  }
+  __CF_ASSOC_CX Insertion insert(value_type &&v) {
+    return __result(__tree.insert(nullptr, std::move(v)));
+  }
+  __CF_ASSOC_CX iterator insert(const_iterator hint, const value_type &v) {
+    return iterator(__tree.insert(hint.__get(), v).node);
+  }
+  __CF_ASSOC_CX iterator insert(const_iterator hint, value_type &&v) {
+    return iterator(__tree.insert(hint.__get(), std::move(v)).node);
+  }
+#if __CF_ASSOC_MAP
+  template <class P>
+    requires is_constructible_v<value_type, P &&>
+  __CF_ASSOC_CX Insertion insert(P &&v) {
+    return emplace(std::forward<P>(v));
+  }
+  template <class P>
+    requires is_constructible_v<value_type, P &&>
+  __CF_ASSOC_CX iterator insert(const_iterator hint, P &&v) {
+    return emplace_hint(hint, std::forward<P>(v));
+  }
+#elif __cplusplus >= 202603L && !__CF_ASSOC_MULTI
+  template <class K>
+    requires __cf::HeterogeneousKey<Compare, K, iterator, const_iterator>
+  constexpr Insertion insert(K &&k) {
+    return __result(__tree.create_at(__tree.locate(k), std::forward<K>(k)));
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  constexpr iterator insert(const_iterator hint, K &&k) {
+    return iterator(
+        __tree.create_at(__tree.locate(k, hint.__get()), std::forward<K>(k))
+            .node);
+  }
+#endif
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_ASSOC_CX void insert(I first, I last) {
+    for (; first != last; ++first)
+      emplace_hint(end(), *first);
+  }
+  __CF_ASSOC_CX void insert(initializer_list<value_type> il) {
+    insert(il.begin(), il.end());
+  }
+#if __cplusplus >= 202302L
+  template <class R>
+    requires __cf::ContainerRange<R, value_type>
+  __CF_ASSOC_CX __CF_ASSOC(from_range_t, R &&r, const Compare &comp = Compare(),
+                           const Alloc &a = Alloc())
+      : __CF_ASSOC(comp, a) {
+    insert_range(std::forward<R>(r));
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, value_type>
+  __CF_ASSOC_CX __CF_ASSOC(from_range_t, R &&r, const Alloc &a)
+      : __CF_ASSOC(from_range, std::forward<R>(r), Compare(), a) {}
+  template <class R>
+    requires __cf::ContainerRange<R, value_type>
+  __CF_ASSOC_CX void insert_range(R &&r) {
+    auto first = ranges::begin(r);
+    auto last = ranges::end(r);
+    for (; first != last; ++first)
+      emplace_hint(end(), *first);
+  }
+#endif
+  __CF_ASSOC_CX node_type extract(const_iterator pos) {
+    return __tree.extract(pos.__get());
+  }
+  __CF_ASSOC_CX node_type extract(const key_type &k) {
+    return __tree.extract_key(k);
+  }
+#if __CF_ASSOC_MULTI
+  __CF_ASSOC_CX iterator insert(node_type &&node) {
+    return iterator(__tree.insert_node(nullptr, node).node);
+  }
+#else
+  __CF_ASSOC_CX insert_return_type insert(node_type &&node) {
+    auto result = __tree.insert_node(nullptr, node);
+    return {iterator(result.node), result.inserted, std::move(node)};
+  }
+#endif
+  __CF_ASSOC_CX iterator insert(const_iterator hint, node_type &&node) {
+    return iterator(__tree.insert_node(hint.__get(), node).node);
+  }
+#if __CF_ASSOC_MAP
+  __CF_ASSOC_CX iterator erase(iterator pos) {
+    return iterator(__tree.erase(pos.__get()));
+  }
+#endif
+  __CF_ASSOC_CX iterator erase(const_iterator pos) {
+    return iterator(__tree.erase(pos.__get()));
+  }
+  __CF_ASSOC_CX size_type erase(const key_type &k) {
+    return __tree.erase_key(k);
+  }
+#if __cplusplus >= 202302L
+  template <class K>
+    requires __cf::HeterogeneousKey<Compare, K, iterator, const_iterator>
+  __CF_ASSOC_CX size_type erase(K &&k) {
+    return __tree.erase_key(k);
+  }
+  template <class K>
+    requires __cf::HeterogeneousKey<Compare, K, iterator, const_iterator>
+  __CF_ASSOC_CX node_type extract(K &&k) {
+    return __tree.extract_key(k);
+  }
+#endif
+  __CF_ASSOC_CX iterator erase(const_iterator first, const_iterator last) {
+    __tree.root.check(last.__get());
+    auto p = first.__get();
+    while (p != last.__get())
+      p = __tree.erase(p);
+    return iterator(p);
+  }
+  __CF_ASSOC_CX Tree &__base() noexcept { return __tree; }
+  template <class C> __CF_ASSOC_CX void merge(__CF_ASSOC<__CF_MERGE_ARGS> &x) {
+    __tree.merge(x.__base());
+  }
+  template <class C> __CF_ASSOC_CX void merge(__CF_ASSOC<__CF_MERGE_ARGS> &&x) {
+    merge(x);
+  }
+  template <class C>
+  __CF_ASSOC_CX void merge(__CF_ASSOC_OTHER<__CF_MERGE_ARGS> &x) {
+    __tree.merge(x.__base());
+  }
+  template <class C>
+  __CF_ASSOC_CX void merge(__CF_ASSOC_OTHER<__CF_MERGE_ARGS> &&x) {
+    merge(x);
+  }
+
+  __CF_ASSOC_CX iterator find(const key_type &k) {
+    return iterator(__tree.find(k));
+  }
+  __CF_ASSOC_CX const_iterator find(const key_type &k) const {
+    return const_iterator(__tree.find(k));
+  }
+  __CF_ASSOC_CX iterator lower_bound(const key_type &k) {
+    return iterator(__tree.lower(k));
+  }
+  __CF_ASSOC_CX const_iterator lower_bound(const key_type &k) const {
+    return const_iterator(__tree.lower(k));
+  }
+  __CF_ASSOC_CX iterator upper_bound(const key_type &k) {
+    return iterator(__tree.upper(k));
+  }
+  __CF_ASSOC_CX const_iterator upper_bound(const key_type &k) const {
+    return const_iterator(__tree.upper(k));
+  }
+  __CF_ASSOC_CX pair<iterator, iterator> equal_range(const key_type &k) {
+    return {lower_bound(k), upper_bound(k)};
+  }
+  __CF_ASSOC_CX pair<const_iterator, const_iterator>
+  equal_range(const key_type &k) const {
+    return {lower_bound(k), upper_bound(k)};
+  }
+  __CF_ASSOC_CX size_type count(const key_type &k) const {
+    return __tree.count(k);
+  }
+  __CF_ASSOC_CX bool contains(const key_type &k) const {
+    return __tree.find(k) != __tree.end();
+  }
+
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX iterator find(const K &k) {
+    return iterator(__tree.find(k));
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX const_iterator find(const K &k) const {
+    return const_iterator(__tree.find(k));
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX iterator lower_bound(const K &k) {
+    return iterator(__tree.lower(k));
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX const_iterator lower_bound(const K &k) const {
+    return const_iterator(__tree.lower(k));
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX iterator upper_bound(const K &k) {
+    return iterator(__tree.upper(k));
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX const_iterator upper_bound(const K &k) const {
+    return const_iterator(__tree.upper(k));
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX pair<iterator, iterator> equal_range(const K &k) {
+    return {lower_bound(k), upper_bound(k)};
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX pair<const_iterator, const_iterator>
+  equal_range(const K &k) const {
+    return {lower_bound(k), upper_bound(k)};
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX size_type count(const K &k) const {
+    return __tree.count(k);
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  __CF_ASSOC_CX bool contains(const K &k) const {
+    return __tree.find(k) != __tree.end();
+  }
+
+#if __CF_ASSOC_MAP && !__CF_ASSOC_MULTI
+private:
+  template <class K, class... Args>
+  __CF_ASSOC_CX __cf::TreeResult __try(Link *hint, K &&k, Args &&...args) {
+    auto slot = __tree.locate(k, hint);
+    if (slot.equivalent)
+      return {slot.equivalent, false};
+    return __tree.create_at(slot, piecewise_construct,
+                            std::forward_as_tuple(std::forward<K>(k)),
+                            std::forward_as_tuple(std::forward<Args>(args)...));
+  }
+  template <class K, class M>
+  __CF_ASSOC_CX __cf::TreeResult __assign(Link *hint, K &&k, M &&obj) {
+    static_assert(is_assignable_v<mapped_type &, M &&>);
+    auto result = __try(hint, std::forward<K>(k), std::forward<M>(obj));
+    if (!result.inserted)
+      iterator(result.node)->second = std::forward<M>(obj);
+    return result;
+  }
+  template <class K> __CF_ASSOC_CX Link *__checked(const K &k) const {
+    auto p = __tree.find(k);
+    if (p == __tree.end())
+      throw out_of_range("map::at");
+    return p;
+  }
+
+public:
+  __CF_ASSOC_CX mapped_type &at(const key_type &k) {
+    return iterator(__checked(k))->second;
+  }
+  __CF_ASSOC_CX const mapped_type &at(const key_type &k) const {
+    return const_iterator(__checked(k))->second;
+  }
+  __CF_ASSOC_CX mapped_type &operator[](const key_type &k) {
+    return try_emplace(k).first->second;
+  }
+  __CF_ASSOC_CX mapped_type &operator[](key_type &&k) {
+    return try_emplace(std::move(k)).first->second;
+  }
+
+  template <class... Args>
+  __CF_ASSOC_CX Insertion try_emplace(const key_type &k, Args &&...args) {
+    return __result(__try(nullptr, k, std::forward<Args>(args)...));
+  }
+  template <class... Args>
+  __CF_ASSOC_CX Insertion try_emplace(key_type &&k, Args &&...args) {
+    return __result(__try(nullptr, std::move(k), std::forward<Args>(args)...));
+  }
+  template <class... Args>
+  __CF_ASSOC_CX iterator try_emplace(const_iterator hint, const key_type &k,
+                                     Args &&...args) {
+    return iterator(__try(hint.__get(), k, std::forward<Args>(args)...).node);
+  }
+  template <class... Args>
+  __CF_ASSOC_CX iterator try_emplace(const_iterator hint, key_type &&k,
+                                     Args &&...args) {
+    return iterator(
+        __try(hint.__get(), std::move(k), std::forward<Args>(args)...).node);
+  }
+  template <class M>
+  __CF_ASSOC_CX Insertion insert_or_assign(const key_type &k, M &&obj) {
+    return __result(__assign(nullptr, k, std::forward<M>(obj)));
+  }
+  template <class M>
+  __CF_ASSOC_CX Insertion insert_or_assign(key_type &&k, M &&obj) {
+    return __result(__assign(nullptr, std::move(k), std::forward<M>(obj)));
+  }
+  template <class M>
+  __CF_ASSOC_CX iterator insert_or_assign(const_iterator hint,
+                                          const key_type &k, M &&obj) {
+    return iterator(__assign(hint.__get(), k, std::forward<M>(obj)).node);
+  }
+  template <class M>
+  __CF_ASSOC_CX iterator insert_or_assign(const_iterator hint, key_type &&k,
+                                          M &&obj) {
+    return iterator(
+        __assign(hint.__get(), std::move(k), std::forward<M>(obj)).node);
+  }
+#if __cplusplus >= 202603L
+  template <class K>
+    requires __cf::Transparent<Compare>
+  constexpr mapped_type &at(const K &k) {
+    return iterator(__checked(k))->second;
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  constexpr const mapped_type &at(const K &k) const {
+    return const_iterator(__checked(k))->second;
+  }
+  template <class K>
+    requires __cf::Transparent<Compare>
+  constexpr mapped_type &operator[](K &&k) {
+    return try_emplace(std::forward<K>(k)).first->second;
+  }
+  template <class K, class... Args>
+    requires __cf::HeterogeneousKey<Compare, K, iterator, const_iterator>
+  constexpr Insertion try_emplace(K &&k, Args &&...args) {
+    return __result(
+        __try(nullptr, std::forward<K>(k), std::forward<Args>(args)...));
+  }
+  template <class K, class... Args>
+    requires __cf::Transparent<Compare>
+  constexpr iterator try_emplace(const_iterator hint, K &&k, Args &&...args) {
+    return iterator(
+        __try(hint.__get(), std::forward<K>(k), std::forward<Args>(args)...)
+            .node);
+  }
+  template <class K, class M>
+    requires __cf::Transparent<Compare>
+  constexpr Insertion insert_or_assign(K &&k, M &&obj) {
+    return __result(
+        __assign(nullptr, std::forward<K>(k), std::forward<M>(obj)));
+  }
+  template <class K, class M>
+    requires __cf::Transparent<Compare>
+  constexpr iterator insert_or_assign(const_iterator hint, K &&k, M &&obj) {
+    return iterator(
+        __assign(hint.__get(), std::forward<K>(k), std::forward<M>(obj)).node);
+  }
+#endif
+#endif
+};
+template <__CF_ASSOC_PARAMS>
+__CF_ASSOC_CX bool operator==(const __CF_ASSOC<__CF_ASSOC_ARGS> &a,
+                              const __CF_ASSOC<__CF_ASSOC_ARGS> &b) {
+  if (a.size() != b.size())
+    return false;
+  auto j = b.begin();
+  for (auto i = a.begin(); i != a.end(); ++i, ++j)
+    if (!(*i == *j))
+      return false;
+  return true;
+}
+template <__CF_ASSOC_PARAMS>
+  requires requires(const typename __CF_ASSOC<__CF_ASSOC_ARGS>::value_type &x) {
+    __cf::synth_compare(x, x);
+  }
+__CF_ASSOC_CX auto operator<=>(const __CF_ASSOC<__CF_ASSOC_ARGS> &a,
+                               const __CF_ASSOC<__CF_ASSOC_ARGS> &b) {
+  using Result = decltype(__cf::synth_compare(*a.begin(), *b.begin()));
+  auto i = a.begin(), j = b.begin();
+  for (; i != a.end() && j != b.end(); ++i, ++j) {
+    auto order = __cf::synth_compare(*i, *j);
+    if (order != 0)
+      return order;
+  }
+  return static_cast<Result>(a.size() <=> b.size());
+}
+template <__CF_ASSOC_PARAMS>
+__CF_ASSOC_CX void
+swap(__CF_ASSOC<__CF_ASSOC_ARGS> &a,
+     __CF_ASSOC<__CF_ASSOC_ARGS> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+template <__CF_ASSOC_PARAMS, class Pred>
+__CF_ASSOC_CX size_t erase_if(__CF_ASSOC<__CF_ASSOC_ARGS> &c, Pred pred) {
+  auto old = c.size();
+  auto i = c.begin();
+  while (i != c.end()) {
+    if (pred(*i))
+      i = c.erase(i);
+    else
+      ++i;
+  }
+  return old - c.size();
+}
+namespace pmr {
+#if __CF_ASSOC_MAP
+template <class Key, class T, class Compare = less<Key>>
+using __CF_ASSOC =
+    std::__CF_ASSOC<Key, T, Compare, polymorphic_allocator<pair<const Key, T>>>;
+#else
+template <class Key, class Compare = less<Key>>
+using __CF_ASSOC = std::__CF_ASSOC<Key, Compare, polymorphic_allocator<Key>>;
+#endif
+} // namespace pmr
+
+#if __CF_ASSOC_MAP
+template <class I, class C = less<__cf::MapKey<iter_value_t<I>>>,
+          class A = allocator<__cf::MapEntry<iter_value_t<I>>>>
+  requires(__cf::LegacyInput<I> && !__cf::LooksLikeAllocator<C> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, C = C(), A = A())
+    -> __CF_ASSOC<__cf::MapKey<iter_value_t<I>>,
+                  __cf::MapMapped<iter_value_t<I>>, C, A>;
+template <class I, class A>
+  requires __cf::LegacyInput<I> && __cf::LooksLikeAllocator<A>
+__CF_ASSOC(I, I, A) -> __CF_ASSOC<__cf::MapKey<iter_value_t<I>>,
+                                  __cf::MapMapped<iter_value_t<I>>,
+                                  less<__cf::MapKey<iter_value_t<I>>>, A>;
+template <class K, class T, class C = less<K>,
+          class A = allocator<pair<const K, T>>>
+  requires(!__cf::LooksLikeAllocator<C> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<pair<K, T>>, C = C(), A = A())
+    -> __CF_ASSOC<K, T, C, A>;
+template <class K, class T, class A>
+  requires __cf::LooksLikeAllocator<A>
+__CF_ASSOC(initializer_list<pair<K, T>>, A) -> __CF_ASSOC<K, T, less<K>, A>;
+#if __cplusplus >= 202302L
+template <class R, class C = less<__cf::MapKey<ranges::range_value_t<R>>>,
+          class A = allocator<__cf::MapEntry<ranges::range_value_t<R>>>>
+  requires(ranges::input_range<R> && !__cf::LooksLikeAllocator<C> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, C = C(), A = A())
+    -> __CF_ASSOC<__cf::MapKey<ranges::range_value_t<R>>,
+                  __cf::MapMapped<ranges::range_value_t<R>>, C, A>;
+template <class R, class A>
+  requires ranges::input_range<R> && __cf::LooksLikeAllocator<A>
+__CF_ASSOC(from_range_t, R &&, A)
+    -> __CF_ASSOC<__cf::MapKey<ranges::range_value_t<R>>,
+                  __cf::MapMapped<ranges::range_value_t<R>>,
+                  less<__cf::MapKey<ranges::range_value_t<R>>>, A>;
+#endif
+#else
+template <class I, class C = less<iter_value_t<I>>,
+          class A = allocator<iter_value_t<I>>>
+  requires(__cf::LegacyInput<I> && !__cf::LooksLikeAllocator<C> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, C = C(), A = A()) -> __CF_ASSOC<iter_value_t<I>, C, A>;
+template <class I, class A>
+  requires __cf::LegacyInput<I> && __cf::LooksLikeAllocator<A>
+__CF_ASSOC(I, I, A) -> __CF_ASSOC<iter_value_t<I>, less<iter_value_t<I>>, A>;
+template <class K, class C = less<K>, class A = allocator<K>>
+  requires(!__cf::LooksLikeAllocator<C> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<K>, C = C(), A = A()) -> __CF_ASSOC<K, C, A>;
+template <class K, class A>
+  requires __cf::LooksLikeAllocator<A>
+__CF_ASSOC(initializer_list<K>, A) -> __CF_ASSOC<K, less<K>, A>;
+#if __cplusplus >= 202302L
+template <class R, class C = less<ranges::range_value_t<R>>,
+          class A = allocator<ranges::range_value_t<R>>>
+  requires(ranges::input_range<R> && !__cf::LooksLikeAllocator<C> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, C = C(), A = A())
+    -> __CF_ASSOC<ranges::range_value_t<R>, C, A>;
+template <class R, class A>
+  requires ranges::input_range<R> && __cf::LooksLikeAllocator<A>
+__CF_ASSOC(from_range_t, R &&, A)
+    -> __CF_ASSOC<ranges::range_value_t<R>, less<ranges::range_value_t<R>>, A>;
+#endif
+#endif
+
+} // namespace std
+#undef __CF_ASSOC_PARAMS
+#undef __CF_ASSOC_ARGS
+#undef __CF_MERGE_ARGS
+#undef __CF_ASSOC_CX
+#undef __CF_ASSOC
+#undef __CF_ASSOC_MULTI
+#undef __CF_ASSOC_OTHER

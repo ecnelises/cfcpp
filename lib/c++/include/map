@@ -1,0 +1,16 @@
+#pragma once
+#include <__cf/version_map>
+namespace std {
+template <class Key, class T, class Compare, class Alloc> class map;
+template <class Key, class T, class Compare, class Alloc> class multimap;
+} // namespace std
+#define __CF_ASSOC_MAP 1
+#define __CF_ASSOC map
+#define __CF_ASSOC_MULTI 0
+#define __CF_ASSOC_OTHER multimap
+#include <__cf/ordered_container>
+#define __CF_ASSOC multimap
+#define __CF_ASSOC_MULTI 1
+#define __CF_ASSOC_OTHER map
+#include <__cf/ordered_container>
+#undef __CF_ASSOC_MAP

@@ -1,0 +1,169 @@
+#pragma once
+#include <__cf/allocator>
+#include <limits>
+#include <optional>
+
+namespace std::__cf {
+// The comparator and uniqueness policy are not part of a node's type.
+// Extraction and merge can transfer ownership across compatible containers.
+template <class V, class Link> struct AssociativeNode : Link {
+  union {
+    V value;
+  };
+  constexpr AssociativeNode() noexcept {}
+  constexpr ~AssociativeNode() {}
+};
+template <class V, class Alloc, class Link> struct NodeStorage {
+  using Node = AssociativeNode<V, Link>;
+  using Traits = allocator_traits<Alloc>;
+  using Pool = typename Traits::template rebind_alloc<Node>;
+  using Nodes = allocator_traits<Pool>;
+  static constexpr V &value(Link *p) noexcept {
+    return static_cast<Node *>(p)->value;
+  }
+  static constexpr size_t max_size(const Alloc &a) noexcept {
+    Pool pool(a);
+    auto n = Nodes::max_size(pool);
+    constexpr auto limit =
+        static_cast<size_t>(numeric_limits<ptrdiff_t>::max());
+    return n < limit ? n : limit;
+  }
+  template <class... Args>
+  static constexpr Link *create(Alloc &a, Args &&...args) {
+    Pool pool(a);
+    auto storage = Nodes::allocate(pool, 1);
+    auto node = std::construct_at(std::to_address(storage));
+    try {
+      Traits::construct(a, std::addressof(node->value),
+                        std::forward<Args>(args)...);
+    } catch (...) {
+      std::destroy_at(node);
+      Nodes::deallocate(pool, storage, 1);
+      throw;
+    }
+    return node;
+  }
+  static constexpr void destroy(Alloc &a, Link *p) noexcept {
+    Pool pool(a);
+    auto node = static_cast<Node *>(p);
+    auto storage = pointer_traits<typename Nodes::pointer>::pointer_to(*node);
+    Traits::destroy(a, std::addressof(node->value));
+    std::destroy_at(node);
+    Nodes::deallocate(pool, storage, 1);
+  }
+};
+
+template <class Key, class V, class Alloc, class Link, bool Map>
+class NodeHandle {
+  using Traits = allocator_traits<Alloc>;
+  using Store = NodeStorage<V, Alloc, Link>;
+  Link *ptr = nullptr;
+  optional<Alloc> alloc;
+  constexpr void discard() noexcept {
+    if (ptr)
+      Store::destroy(*alloc, ptr);
+    ptr = nullptr;
+  }
+
+public:
+  using allocator_type = Alloc;
+  constexpr NodeHandle() noexcept = default;
+  constexpr NodeHandle(Link *node, const Alloc &a) noexcept
+      : ptr(node), alloc(a) {}
+  NodeHandle(const NodeHandle &) = delete;
+  NodeHandle &operator=(const NodeHandle &) = delete;
+  constexpr NodeHandle(NodeHandle &&x) noexcept
+      : ptr(x.ptr), alloc(std::move(x.alloc)) {
+    x.ptr = nullptr;
+    x.alloc.reset();
+  }
+  constexpr NodeHandle &operator=(NodeHandle &&x) noexcept {
+    if (this == std::addressof(x))
+      return *this;
+    constexpr bool prop = Traits::propagate_on_container_move_assignment::value;
+    __builtin_cfcpp_precondition(!alloc || prop ||
+                                 (x.alloc && *alloc == *x.alloc));
+    discard();
+    if constexpr (prop)
+      alloc = std::move(x.alloc);
+    else if (!alloc && x.alloc)
+      alloc.emplace(std::move(*x.alloc));
+    ptr = x.__release();
+    return *this;
+  }
+  constexpr ~NodeHandle() { discard(); }
+  constexpr bool empty() const noexcept { return ptr == nullptr; }
+  constexpr explicit operator bool() const noexcept { return ptr != nullptr; }
+  constexpr allocator_type get_allocator() const {
+    __builtin_cfcpp_precondition(ptr != nullptr);
+    return *alloc;
+  }
+  constexpr V &value() const
+    requires(!Map)
+  {
+    __builtin_cfcpp_precondition(ptr != nullptr);
+    return Store::value(ptr);
+  }
+  // [container.node.observers] A detached map key is mutable. In N5050
+  // this accessor, unlike mapped(), is not a constant expression.
+  Key &key() const
+    requires Map
+  {
+    __builtin_cfcpp_precondition(ptr != nullptr);
+    return const_cast<Key &>(Store::value(ptr).first);
+  }
+  constexpr decltype(auto) mapped() const
+    requires Map
+  {
+    __builtin_cfcpp_precondition(ptr != nullptr);
+    return (Store::value(ptr).second);
+  }
+  constexpr void
+  swap(NodeHandle &x) noexcept(Traits::propagate_on_container_swap::value ||
+                               Traits::is_always_equal::value) {
+    if (this == std::addressof(x))
+      return;
+    constexpr bool prop = Traits::propagate_on_container_swap::value;
+    __builtin_cfcpp_precondition(!alloc || !x.alloc || prop ||
+                                 *alloc == *x.alloc);
+    std::swap(ptr, x.ptr);
+    if constexpr (prop)
+      alloc.swap(x.alloc);
+    else if (!alloc && x.alloc) {
+      alloc.emplace(std::move(*x.alloc));
+      x.alloc.reset();
+    } else if (alloc && !x.alloc) {
+      x.alloc.emplace(std::move(*alloc));
+      alloc.reset();
+    }
+  }
+  friend constexpr void swap(NodeHandle &x,
+                             NodeHandle &y) noexcept(noexcept(x.swap(y))) {
+    x.swap(y);
+  }
+  constexpr Link *__get() const noexcept { return ptr; }
+  constexpr Link *__release() noexcept {
+    auto p = ptr;
+    ptr = nullptr;
+    alloc.reset();
+    return p;
+  }
+};
+
+template <class Iterator, class Handle> struct InsertReturn {
+  Iterator position;
+  bool inserted;
+  Handle node;
+};
+
+template <class Compare>
+concept Transparent = requires { typename Compare::is_transparent; };
+template <class C, class K, class I, class CI>
+concept HeterogeneousKey =
+    Transparent<C> && !is_convertible_v<K &&, I> && !is_convertible_v<K &&, CI>;
+template <class A>
+concept LooksLikeAllocator = requires(A &a) {
+  typename A::value_type;
+  a.allocate(size_t{});
+};
+} // namespace std::__cf

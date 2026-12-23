@@ -1,4 +1,4 @@
-# Sequential containers
+# Containers
 
 ## Deque
 
@@ -24,11 +24,22 @@ Node allocation uses a rebinding allocator, and elements are constructed and des
 
 Stable merge sort begins with ordered segments of length 1, doubling the segment length in each round. At most one node is moved after each successful comparison. If the comparator throws an exception, existing links remain traversable. Merge and splice operations do not reconstruct elements. The VM checks the current list ownership at modification sites and marks additional sentinels to distinguish `--end()` from [`--begin()`](../tests/conformance/cases/vm/list-prev-begin.cpp). These extra checks increase the VM's traversal cost. Native targets do not perform per-iteration scans. All combinations of custom pointers and allocators, as well as all invalidated iterators, remain unexhausted.
 
+## Ordered associative containers
+
+[`<set>`](../lib/c++/include/set) and [`<map>`](../lib/c++/include/map) jointly provide `set`, `multiset`, `map`, and `multimap`. All four are implemented on the same [red-black tree](../lib/c++/include/__cf/rb_tree). The header node stores the root, the minimum node, and the maximum node. When deleting an element with two children, the successor node is moved to its position, preserving the successor's object address. The red-black tree restores balance based on parent nodes and colors.
+
+[Find and insert](../lib/c++/include/__cf/ordered_tree)determine key equivalence based on the comparator. When duplicate keys are allowed, ordinary insertion appends to the end of the equivalent range, while hinted insertion selects a position as close as possible to before the hint. Supports transparent comparator lookup, C++23 heterogeneous erase and extract, and C++26 heterogeneous insert and access. [Find test](../tests/conformance/cases/library/ordered-lookup-equivalent.cpp)uses a different equivalence relation than `==`, [heterogeneous insertion test](../tests/conformance/cases/library/ordered-transparent-map-try.cpp)checks the number of key constructions.
+
+[Node handles](../lib/c++/include/__cf/associative_node)manage detached objects and their corresponding allocators. In case of a conflict in the target, a regular insertion places the node into the return result, while a hint insertion leaves the node with the original handle. `merge` Directly transfers the node, handling duplicate keys according to the target's uniqueness policy. `extract` Invalidates old iterators. The VM records the generation of the extracted node to check old iterators after [reinsertion](../tests/conformance/cases/vm/ordered-generation-dereference.cpp), while also allowing the use of original iterators after [merging](../tests/conformance/cases/library/ordered-generation-merged.cpp). The VM checks the owning container of the modified position via parent links, whereas native targets do not retain these two checks. All rules regarding raw pointers or references spanning node handle ownership changes remain untracked.
+
+N5050 added constant evaluation support for ordered containers. [Erased map nodes](../tests/conformance/cases/library/ordered-node-map-constexpr.cpp) can access `mapped()`. Their [`key()`](https://timsong-cpp.github.io/cppwp/n5050/container.node.observers) are not `constexpr` declared in that draft, and checking [constant expression diagnostics](../tests/conformance/cases/diagnostics/ordered-node-key-constant.cpp). All combinations of custom pointers, allocators, and comparators that throw exceptions still require checking.
+
 ## Re-test
 
 ~~~sh
 python3 tests/run.py build/bin Source.test_segmented_deque Source.test_container_adaptors Source.test_linked_sequences
-make conformance TEST_FLAGS='--filter "/deque-|/adaptor-|/(forward-)?list-" --strict'
+python3 tests/run.py build/bin Source.test_red_black_invariants Source.test_ordered_sequences Source.test_ordered_complexity
+make conformance TEST_FLAGS='--filter "/deque-|/ordered-|/adaptor-|/(forward-)?list-" --strict'
 ~~~
 
 [Model testing](../tests/programs/segmented_deque.cpp) uses seed 5050 with a fixed-length array as an independent reference. Each optimization level runs for 24,576 steps, comparing size, bounds, and sampled positions step by step, with full comparisons of order and reverse indices every 31 steps and at the final step. The tests also verify the return values of insertions, element addresses, swaps, and iterators saved before endpoint deletions. Clause tests additionally cover [endpoint construction failure](../tests/conformance/cases/library/deque-end-throw.cpp), [allocation failure](../tests/conformance/cases/library/deque-allocation-failure.cpp), and [deletion complexity](../tests/conformance/cases/library/deque-erase-count.cpp).
@@ -36,3 +47,7 @@ make conformance TEST_FLAGS='--filter "/deque-|/adaptor-|/(forward-)?list-" --st
 [Adapter model test](../tests/programs/container_adaptors.cpp) Using seed 4861, 16,384 operations were executed. At each step, the expected first-in-first-out and last-in-first-out orders are maintained independently using arrays, the maximum and minimum values are found via a frequency table, and every pair of parent and child elements is checked within the heap.
 
 [Linked list model test](../tests/programs/linked_sequences.cpp) Using seed 4950, perform 8,192 edits for each of the two linked lists. Independent arrays store insertion indices, keys, addresses, and iterators. Verify element order, iterator ownership, live counts, and reverse traversal of doubly linked lists step by step. Elements are non-copyable and non-movable.
+
+[Red-black tree tests](../tests/programs/rb_invariants.cpp) Exhaust all insertion and deletion orders for five distinct keys, totaling 14,400 pairs, followed by 65,536 random modifications. At each step, verify parent links, colors, black heights, minimum values, maximum values, ordering, and node counts. [Public interface tests](../tests/programs/ordered_sequences.cpp) Maintain keys and insertion sequences using an independent sorted array, executing 8,192 steps for each of the four containers. Ensure that traversal, boundaries, the relative order of equivalent keys, and deletion return values all match.
+
+[Comparison count test](../tests/programs/ordered_complexity.cpp)Establish reproducible regression thresholds for this implementation, checking sorted input, correct hints, and lookup. The thresholds are chosen by the implementation. The standard asymptotic complexity requirements are in [`associative.reqmts`](https://timsong-cpp.github.io/cppwp/n5050/associative.reqmts), and these constants cannot be used to determine whether another implementation conforms to the standard.

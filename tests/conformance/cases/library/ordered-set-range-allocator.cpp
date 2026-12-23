@@ -1,0 +1,16 @@
+/* cf-test
+purpose = "Supply a set range and an allocator without a comparator."
+clauses = ["set.overview"]
+mode = "run"
+result = 42
+hosted = true
+years = [23,26]
+reference_requires = {__cpp_lib_containers_ranges = 202202}
+*/
+#include <set>
+#include <memory>
+int main() {
+  int a[] = {20, 42};
+  std::set s(std::from_range, a, std::allocator<int>{});
+  return *s.rbegin();
+}

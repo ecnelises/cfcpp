@@ -1,0 +1,272 @@
+#pragma once
+#include <cstddef>
+#include <utility>
+
+namespace std::__cf {
+// Header links store the root and both extremes. A node iterator can
+// therefore reach the correct end after transfer without an owner field.
+struct TreeLink {
+  TreeLink *parent = nullptr;
+  TreeLink *left = nullptr;
+  TreeLink *right = nullptr;
+  bool red = false;
+  bool header = false;
+#ifdef __CFCPP_VM__
+  size_t generation = 0;
+#endif
+  static constexpr TreeLink *minimum(TreeLink *p) noexcept {
+    while (p->left)
+      p = p->left;
+    return p;
+  }
+  static constexpr TreeLink *maximum(TreeLink *p) noexcept {
+    while (p->right)
+      p = p->right;
+    return p;
+  }
+  constexpr TreeLink *next() noexcept {
+    __builtin_cfcpp_precondition(!header && parent != nullptr);
+    if (right)
+      return minimum(right);
+    auto p = this;
+    while (!p->parent->header && p == p->parent->right)
+      p = p->parent;
+    return p->parent;
+  }
+  constexpr TreeLink *previous() noexcept {
+    if (header) {
+      __builtin_cfcpp_precondition(parent != nullptr);
+      return right;
+    }
+    __builtin_cfcpp_precondition(parent != nullptr);
+    if (left)
+      return maximum(left);
+    auto p = this;
+    while (!p->parent->header && p == p->parent->left)
+      p = p->parent;
+    __builtin_cfcpp_precondition(!p->parent->header);
+    return p->parent;
+  }
+};
+
+struct TreeSlot {
+  TreeLink *parent;
+  bool left;
+  TreeLink *equivalent = nullptr;
+};
+
+// Red-black links are independent of the key, allocator and comparator.
+// Relocate links on deletion, never the key or value of a surviving node.
+struct TreeRoot {
+  TreeLink header;
+  size_t count = 0;
+  constexpr TreeRoot() noexcept { reset(); }
+  TreeRoot(const TreeRoot &) = delete;
+  TreeRoot &operator=(const TreeRoot &) = delete;
+  constexpr TreeLink *end() const noexcept {
+    return const_cast<TreeLink *>(&header);
+  }
+  constexpr void reset() noexcept {
+    header.header = true;
+    header.red = false;
+    header.parent = nullptr;
+    header.left = header.right = end();
+    count = 0;
+  }
+  constexpr void take(TreeRoot &x) noexcept {
+    if (!x.count)
+      return;
+    header = x.header;
+    count = x.count;
+    header.parent->parent = end();
+    x.reset();
+  }
+  constexpr void swap_nodes(TreeRoot &x) noexcept {
+    if (this == &x)
+      return;
+    TreeRoot tmp;
+    tmp.take(*this);
+    take(x);
+    x.take(tmp);
+  }
+  constexpr void check(TreeLink *p) const noexcept {
+#ifdef __CFCPP_VM__
+    while (p && !p->header)
+      p = p->parent;
+    __builtin_cfcpp_precondition(p == end());
+#endif
+  }
+
+private:
+  static constexpr bool red(TreeLink *p) noexcept { return p && p->red; }
+  constexpr void replace(TreeLink *out, TreeLink *in) noexcept {
+    auto parent = out->parent;
+    if (parent == end())
+      header.parent = in;
+    else if (parent->left == out)
+      parent->left = in;
+    else
+      parent->right = in;
+    if (in)
+      in->parent = parent;
+  }
+  constexpr void left_rotate(TreeLink *p) noexcept {
+    auto q = p->right;
+    p->right = q->left;
+    if (q->left)
+      q->left->parent = p;
+    replace(p, q);
+    q->left = p;
+    p->parent = q;
+  }
+  constexpr void right_rotate(TreeLink *p) noexcept {
+    auto q = p->left;
+    p->left = q->right;
+    if (q->right)
+      q->right->parent = p;
+    replace(p, q);
+    q->right = p;
+    p->parent = q;
+  }
+  constexpr void balance_insert(TreeLink *p) noexcept {
+    while (p->parent->red) {
+      auto parent = p->parent;
+      auto grand = parent->parent;
+      bool left = parent == grand->left;
+      auto uncle = left ? grand->right : grand->left;
+      if (red(uncle)) {
+        parent->red = false;
+        uncle->red = false;
+        grand->red = true;
+        p = grand;
+        continue;
+      }
+      if (left) {
+        if (p == parent->right) {
+          left_rotate(parent);
+          parent = p;
+        }
+        parent->red = false;
+        grand->red = true;
+        right_rotate(grand);
+      } else {
+        if (p == parent->left) {
+          right_rotate(parent);
+          parent = p;
+        }
+        parent->red = false;
+        grand->red = true;
+        left_rotate(grand);
+      }
+      break;
+    }
+    header.parent->red = false;
+  }
+  // p may be a missing black child. Keep its parent separately until
+  // a rotation or recoloring restores equal black heights.
+  constexpr void balance_erase(TreeLink *p, TreeLink *parent) noexcept {
+    while (p != header.parent && !red(p)) {
+      bool left = p == parent->left;
+      auto sibling = left ? parent->right : parent->left;
+      if (red(sibling)) {
+        sibling->red = false;
+        parent->red = true;
+        if (left)
+          left_rotate(parent);
+        else
+          right_rotate(parent);
+        sibling = left ? parent->right : parent->left;
+      }
+      if (!red(sibling->left) && !red(sibling->right)) {
+        sibling->red = true;
+        p = parent;
+        parent = p->parent;
+        continue;
+      }
+      if (left) {
+        if (!red(sibling->right)) {
+          sibling->left->red = false;
+          sibling->red = true;
+          right_rotate(sibling);
+          sibling = parent->right;
+        }
+        sibling->red = parent->red;
+        parent->red = false;
+        sibling->right->red = false;
+        left_rotate(parent);
+      } else {
+        if (!red(sibling->left)) {
+          sibling->right->red = false;
+          sibling->red = true;
+          left_rotate(sibling);
+          sibling = parent->left;
+        }
+        sibling->red = parent->red;
+        parent->red = false;
+        sibling->left->red = false;
+        right_rotate(parent);
+      }
+      return;
+    }
+    if (p)
+      p->red = false;
+  }
+
+public:
+  constexpr void attach(TreeSlot slot, TreeLink *p) noexcept {
+    p->red = true;
+    p->parent = slot.parent;
+    p->left = p->right = nullptr;
+    if (slot.parent == end()) {
+      header.parent = header.left = header.right = p;
+    } else if (slot.left) {
+      slot.parent->left = p;
+      if (slot.parent == header.left)
+        header.left = p;
+    } else {
+      slot.parent->right = p;
+      if (slot.parent == header.right)
+        header.right = p;
+    }
+    ++count;
+    balance_insert(p);
+  }
+  constexpr TreeLink *detach(TreeLink *node) noexcept {
+    check(node);
+    __builtin_cfcpp_precondition(node != end());
+    if (header.left == node)
+      header.left = node->next();
+    if (header.right == node)
+      header.right =
+          node == header.parent && !node->left ? end() : node->previous();
+    auto parent = node->parent;
+    bool lost_red = node->red;
+    TreeLink *child;
+    if (!node->left || !node->right) {
+      child = node->left ? node->left : node->right;
+      replace(node, child);
+    } else {
+      auto successor = TreeLink::minimum(node->right);
+      lost_red = successor->red;
+      child = successor->right;
+      if (successor->parent == node)
+        parent = successor;
+      else {
+        parent = successor->parent;
+        replace(successor, child);
+        successor->right = node->right;
+        successor->right->parent = successor;
+      }
+      replace(node, successor);
+      successor->left = node->left;
+      successor->left->parent = successor;
+      successor->red = node->red;
+    }
+    --count;
+    if (!lost_red)
+      balance_erase(child, parent);
+    node->parent = node->left = node->right = nullptr;
+    return node;
+  }
+};
+} // namespace std::__cf

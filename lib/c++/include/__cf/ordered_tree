@@ -1,0 +1,381 @@
+#pragma once
+#include <__cf/associative_node>
+#include <__cf/iterator_traits>
+#include <__cf/rb_tree>
+
+namespace std::__cf {
+template <class V> using MapKey = remove_const_t<typename V::first_type>;
+template <class V> using MapMapped = typename V::second_type;
+template <class V> using MapEntry = pair<const MapKey<V>, MapMapped<V>>;
+
+template <class V, bool Const> struct TreeIterator {
+  using value_type = V;
+  using iterator_category = bidirectional_iterator_tag;
+  using iterator_concept = iterator_category;
+  using difference_type = ptrdiff_t;
+  using reference = conditional_t<Const, const V &, V &>;
+  using pointer = conditional_t<Const, const V *, V *>;
+
+private:
+  TreeLink *node = nullptr;
+#ifdef __CFCPP_VM__
+  size_t generation = 0;
+#endif
+  constexpr void set(TreeLink *p) noexcept {
+    node = p;
+#ifdef __CFCPP_VM__
+    generation = p ? p->generation : 0;
+#endif
+  }
+
+public:
+  constexpr TreeLink *__get() const noexcept {
+#ifdef __CFCPP_VM__
+    __builtin_cfcpp_precondition(!node || node->generation == generation);
+#endif
+    return node;
+  }
+  constexpr TreeIterator() noexcept = default;
+  constexpr explicit TreeIterator(TreeLink *p) noexcept { set(p); }
+  template <bool C>
+    requires(Const && !C)
+  constexpr TreeIterator(const TreeIterator<V, C> &x) noexcept {
+    set(x.__get());
+  }
+  constexpr reference operator*() const noexcept {
+    __builtin_cfcpp_precondition(__get() != nullptr && !node->header &&
+                                 node->parent != nullptr);
+    return static_cast<AssociativeNode<V, TreeLink> *>(node)->value;
+  }
+  constexpr pointer operator->() const noexcept {
+    return std::addressof(**this);
+  }
+  constexpr TreeIterator &operator++() noexcept {
+    __builtin_cfcpp_precondition(__get() != nullptr);
+    set(node->next());
+    return *this;
+  }
+  constexpr TreeIterator operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr TreeIterator &operator--() noexcept {
+    __builtin_cfcpp_precondition(__get() != nullptr);
+    set(node->previous());
+    return *this;
+  }
+  constexpr TreeIterator operator--(int) noexcept {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  template <bool C>
+  constexpr bool operator==(const TreeIterator<V, C> &x) const noexcept {
+    return __get() == x.__get();
+  }
+};
+
+struct TreeResult {
+  TreeLink *node;
+  bool inserted;
+};
+
+template <class Key, class V, class Compare, class Alloc, bool Map, bool Multi>
+struct OrderedTree {
+  using Link = TreeLink;
+  using Store = NodeStorage<V, Alloc, Link>;
+  using Traits = allocator_traits<Alloc>;
+  using Handle = NodeHandle<Key, V, Alloc, Link, Map>;
+  TreeRoot root;
+  [[no_unique_address]] Compare comp;
+  [[no_unique_address]] Alloc alloc;
+  constexpr OrderedTree(const Compare &less, const Alloc &a)
+      : comp(less), alloc(a) {}
+  constexpr OrderedTree(OrderedTree &&x) noexcept(
+      is_nothrow_move_constructible_v<Compare>)
+      : comp(std::move(x.comp)), alloc(std::move(x.alloc)) {
+    root.take(x.root);
+  }
+  constexpr ~OrderedTree() { clear(); }
+  constexpr Link *end() const noexcept { return root.end(); }
+  constexpr Link *begin() const noexcept { return root.header.left; }
+  static constexpr const Key &key(const V &v) noexcept {
+    if constexpr (Map)
+      return v.first;
+    else
+      return v;
+  }
+  static constexpr const Key &key_at(Link *p) noexcept {
+    return key(Store::value(p));
+  }
+  template <class K> constexpr Link *lower(const K &k) const {
+    auto p = root.header.parent;
+    auto result = end();
+    while (p) {
+      if (comp(key_at(p), k))
+        p = p->right;
+      else {
+        result = p;
+        p = p->left;
+      }
+    }
+    return result;
+  }
+  template <class K> constexpr Link *upper(const K &k) const {
+    auto p = root.header.parent;
+    auto result = end();
+    while (p) {
+      if (comp(k, key_at(p))) {
+        result = p;
+        p = p->left;
+      } else
+        p = p->right;
+    }
+    return result;
+  }
+  template <class K> constexpr Link *find(const K &k) const {
+    auto p = lower(k);
+    if (p == end() || comp(k, key_at(p)))
+      return end();
+    return p;
+  }
+  template <class K> constexpr size_t count(const K &k) const {
+    if constexpr (!Multi)
+      return find(k) != end();
+    else {
+      auto p = lower(k);
+      auto last = upper(k);
+      size_t n = 0;
+      while (p != last) {
+        ++n;
+        p = p->next();
+      }
+      return n;
+    }
+  }
+  template <class K>
+  constexpr TreeSlot locate(const K &k, bool before_equals = false) const {
+    auto parent = end();
+    auto p = root.header.parent;
+    bool left = false;
+    while (p) {
+      parent = p;
+      left = before_equals ? !comp(key_at(p), k) : comp(k, key_at(p));
+      if constexpr (!Multi) {
+        if (!left && !comp(key_at(p), k))
+          return {parent, false, p};
+      }
+      p = left ? p->left : p->right;
+    }
+    return {parent, left};
+  }
+  // Insert immediately before the hint when it brackets the key. In
+  // particular, appending an ordered input needs no root-to-leaf search.
+  template <class K> constexpr TreeSlot locate(const K &k, Link *hint) const {
+    if (!hint)
+      return locate(k);
+    root.check(hint);
+    if (!root.count)
+      return {end(), false};
+    if (hint == end()) {
+      auto last = root.header.right;
+      if constexpr (Multi) {
+        if (!comp(k, key_at(last)))
+          return {last, false};
+      } else {
+        if (comp(key_at(last), k))
+          return {last, false};
+        if (!comp(k, key_at(last)))
+          return {last, false, last};
+      }
+      return locate(k);
+    }
+    if (comp(key_at(hint), k)) {
+      if (hint == root.header.right)
+        return {hint, false};
+      auto after = hint->next();
+      if (comp(k, key_at(after)) || (Multi && !comp(key_at(after), k))) {
+        if (!hint->right)
+          return {hint, false};
+        return {after, true};
+      }
+      if constexpr (!Multi) {
+        if (!comp(key_at(after), k))
+          return {after, false, after};
+      }
+      // The hint precedes the entire equivalent range.
+      return locate(k, Multi);
+    }
+    if constexpr (!Multi) {
+      if (!comp(k, key_at(hint)))
+        return {hint, false, hint};
+    }
+    if (hint == begin())
+      return {hint, true};
+    auto before = hint->previous();
+    if (comp(key_at(before), k) || (Multi && !comp(k, key_at(before)))) {
+      if (!hint->left)
+        return {hint, true};
+      return {before, false};
+    }
+    if constexpr (!Multi) {
+      if (!comp(k, key_at(before)))
+        return {before, false, before};
+    }
+    return locate(k);
+  }
+  template <class... Args>
+  constexpr TreeResult create_at(TreeSlot slot, Args &&...args) {
+    if (slot.equivalent)
+      return {slot.equivalent, false};
+    auto p = Store::create(alloc, std::forward<Args>(args)...);
+    root.attach(slot, p);
+    return {p, true};
+  }
+  template <class... Args>
+  constexpr TreeResult emplace(Link *hint, Args &&...args) {
+    auto p = Store::create(alloc, std::forward<Args>(args)...);
+    try {
+      auto slot = locate(key_at(p), hint);
+      if (slot.equivalent) {
+        Store::destroy(alloc, p);
+        return {slot.equivalent, false};
+      }
+      root.attach(slot, p);
+      return {p, true};
+    } catch (...) {
+      Store::destroy(alloc, p);
+      throw;
+    }
+  }
+  template <class U> constexpr TreeResult insert(Link *hint, U &&v) {
+    auto slot = locate(key(v), hint);
+    return create_at(slot, std::forward<U>(v));
+  }
+  constexpr TreeResult insert_node(Link *hint, Handle &node) {
+    if (!node)
+      return {end(), false};
+    __builtin_cfcpp_precondition(alloc == node.get_allocator());
+    auto slot = locate(key_at(node.__get()), hint);
+    if (slot.equivalent)
+      return {slot.equivalent, false};
+    auto p = node.__release();
+    root.attach(slot, p);
+    return {p, true};
+  }
+  constexpr Handle extract(Link *p) {
+    auto detached = root.detach(p);
+#ifdef __CFCPP_VM__
+    // Extraction invalidates iterators even if the same storage is put
+    // back. Direct transfer by merge preserves them and bypasses this step.
+    ++detached->generation;
+#endif
+    return Handle(detached, alloc);
+  }
+  template <class K> constexpr Handle extract_key(const K &k) {
+    auto p = find(k);
+    if (p == end())
+      return Handle();
+    return extract(p);
+  }
+  constexpr Link *erase(Link *p) noexcept {
+    auto next = p->next();
+    Store::destroy(alloc, root.detach(p));
+    return next;
+  }
+  template <class K> constexpr size_t erase_key(const K &k) {
+    if constexpr (Multi) {
+      auto p = lower(k);
+      auto stop = upper(k);
+      size_t removed = 0;
+      while (p != stop) {
+        p = erase(p);
+        ++removed;
+      }
+      return removed;
+    } else {
+      auto p = find(k);
+      if (p == end())
+        return 0;
+      erase(p);
+      return 1;
+    }
+  }
+  constexpr void release(Link *p) noexcept {
+    if (!p)
+      return;
+    release(p->left);
+    release(p->right);
+    Store::destroy(alloc, p);
+  }
+  constexpr void clear() noexcept {
+    release(root.header.parent);
+    root.reset();
+  }
+  template <class Other> constexpr void merge(Other &source) {
+    if (root.end() == source.root.end())
+      return;
+    __builtin_cfcpp_precondition(alloc == source.alloc);
+    auto p = source.begin();
+    while (p != source.end()) {
+      auto next = p->next();
+      auto slot = locate(key_at(p));
+      if (!slot.equivalent)
+        root.attach(slot, source.root.detach(p));
+      p = next;
+    }
+  }
+
+  constexpr void copy_values(const OrderedTree &x) {
+    for (auto p = x.begin(); p != x.end(); p = p->next()) {
+      TreeSlot slot{root.header.right, false};
+      create_at(slot, static_cast<const V &>(Store::value(p)));
+    }
+  }
+  constexpr void move_values(OrderedTree &x) {
+    if constexpr (!Traits::is_always_equal::value) {
+      if (!(alloc == x.alloc)) {
+        while (x.root.count) {
+          auto node = x.extract(x.begin());
+          TreeSlot slot{root.header.right, false};
+          create_at(slot, std::move(Store::value(node.__get())));
+        }
+        return;
+      }
+    }
+    root.take(x.root);
+  }
+  constexpr void copy_assign(const OrderedTree &x) {
+    if (this == std::addressof(x))
+      return;
+    clear();
+    if constexpr (Traits::propagate_on_container_copy_assignment::value)
+      alloc = x.alloc;
+    comp = x.comp;
+    copy_values(x);
+  }
+  constexpr void move_assign(OrderedTree &x) {
+    if (this == std::addressof(x))
+      return;
+    clear();
+    comp = std::move(x.comp);
+    if constexpr (Traits::propagate_on_container_move_assignment::value) {
+      alloc = std::move(x.alloc);
+      root.take(x.root);
+    } else
+      move_values(x);
+  }
+  constexpr void swap(OrderedTree &x) {
+    if (this == std::addressof(x))
+      return;
+    using std::swap;
+    swap(comp, x.comp);
+    if constexpr (Traits::propagate_on_container_swap::value)
+      swap(alloc, x.alloc);
+    else
+      __builtin_cfcpp_precondition(alloc == x.alloc);
+    root.swap_nodes(x.root);
+  }
+};
+} // namespace std::__cf

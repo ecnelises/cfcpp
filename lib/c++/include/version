@@ -22,6 +22,7 @@
 #include <__cf/version_ios>
 #include <__cf/version_iterator>
 #include <__cf/version_list>
+#include <__cf/version_map>
 #include <__cf/version_memory>
 #include <__cf/version_memory_resource>
 #include <__cf/version_new>
@@ -30,6 +31,7 @@
 #include <__cf/version_queue>
 #include <__cf/version_ranges>
 #include <__cf/version_ratio>
+#include <__cf/version_set>
 #include <__cf/version_source_location>
 #include <__cf/version_span>
 #include <__cf/version_spanstream>

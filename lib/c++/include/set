@@ -1,0 +1,16 @@
+#pragma once
+#include <__cf/version_set>
+namespace std {
+template <class Key, class Compare, class Alloc> class set;
+template <class Key, class Compare, class Alloc> class multiset;
+} // namespace std
+#define __CF_ASSOC_MAP 0
+#define __CF_ASSOC set
+#define __CF_ASSOC_MULTI 0
+#define __CF_ASSOC_OTHER multiset
+#include <__cf/ordered_container>
+#define __CF_ASSOC multiset
+#define __CF_ASSOC_MULTI 1
+#define __CF_ASSOC_OTHER set
+#include <__cf/ordered_container>
+#undef __CF_ASSOC_MAP
