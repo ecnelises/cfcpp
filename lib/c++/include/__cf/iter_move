@@ -1,0 +1,42 @@
+#pragma once
+#include <__cf/iterator_traits>
+
+namespace std {
+namespace __cf_iter_move {
+// Hide ordinary declarations of iter_move, allowing only ADL for the call.
+void iter_move() = delete;
+template <class I>
+concept Adl = __cf_swap::ClassOrEnum<I> &&
+              requires(I &&i) { iter_move(static_cast<I &&>(i)); };
+template <class I> constexpr bool nonthrowing() {
+  if constexpr (Adl<I>)
+    return noexcept(iter_move(std::declval<I>()));
+  else
+    return noexcept(*std::declval<I>());
+}
+
+struct IterMove {
+  template <class I>
+    requires(Adl<I> || requires(I &&i) { *static_cast<I &&>(i); })
+  constexpr decltype(auto) operator()(I &&i) const
+      noexcept(nonthrowing<I &&>()) {
+    if constexpr (Adl<I>)
+      return iter_move(static_cast<I &&>(i));
+    else if constexpr (is_lvalue_reference_v<decltype(*static_cast<I &&>(i))>)
+      return std::move(*static_cast<I &&>(i));
+    else
+      return *static_cast<I &&>(i);
+  }
+};
+} // namespace __cf_iter_move
+namespace ranges {
+inline constexpr __cf_iter_move::IterMove iter_move{};
+} // namespace ranges
+
+template <class I>
+  requires __cf::Dereferenceable<I> && requires(I &i) {
+    { ranges::iter_move(i) } -> __cf::CanReference;
+  }
+using iter_rvalue_reference_t =
+    decltype(ranges::iter_move(std::declval<I &>()));
+} // namespace std

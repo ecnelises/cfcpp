@@ -1,0 +1,92 @@
+#pragma once
+#include <__cf/iterator_concepts>
+
+namespace std {
+template <class In, class Out>
+concept indirectly_movable =
+    indirectly_readable<In> &&
+    indirectly_writable<Out, iter_rvalue_reference_t<In>>;
+template <class In, class Out>
+concept indirectly_movable_storable =
+    indirectly_movable<In, Out> && indirectly_writable<Out, iter_value_t<In>> &&
+    movable<iter_value_t<In>> &&
+    constructible_from<iter_value_t<In>, iter_rvalue_reference_t<In>> &&
+    assignable_from<iter_value_t<In> &, iter_rvalue_reference_t<In>>;
+template <class In, class Out>
+concept indirectly_copyable =
+    indirectly_readable<In> && indirectly_writable<Out, iter_reference_t<In>>;
+template <class In, class Out>
+concept indirectly_copyable_storable =
+    indirectly_copyable<In, Out> &&
+    indirectly_writable<Out, iter_value_t<In> &> &&
+    indirectly_writable<Out, const iter_value_t<In> &> &&
+    indirectly_writable<Out, iter_value_t<In> &&> &&
+    indirectly_writable<Out, const iter_value_t<In> &&> &&
+    copyable<iter_value_t<In>> &&
+    constructible_from<iter_value_t<In>, iter_reference_t<In>> &&
+    assignable_from<iter_value_t<In> &, iter_reference_t<In>>;
+
+namespace __cf_iter_swap {
+template <class I, class J> void iter_swap(I, J) = delete;
+template <class I, class J>
+concept Adl = (__cf_swap::ClassOrEnum<I> || __cf_swap::ClassOrEnum<J>) &&
+              requires(I &&i, J &&j) {
+                iter_swap(static_cast<I &&>(i), static_cast<J &&>(j));
+              };
+template <class I, class J>
+concept SwapReference =
+    indirectly_readable<I> && indirectly_readable<J> &&
+    swappable_with<iter_reference_t<I>, iter_reference_t<J>>;
+template <class X, class Y>
+constexpr iter_value_t<X>
+exchange_move(X &&x,
+              Y &&y) noexcept(noexcept(iter_value_t<X>(ranges::iter_move(x))) &&
+                              noexcept(*x = ranges::iter_move(y))) {
+  iter_value_t<X> old(ranges::iter_move(x));
+  *x = ranges::iter_move(y);
+  return old;
+}
+template <class I, class J> constexpr bool nonthrowing() {
+  if constexpr (Adl<I, J>)
+    return noexcept(iter_swap(std::declval<I>(), std::declval<J>()));
+  else if constexpr (SwapReference<I, J>)
+    return noexcept(ranges::swap(*std::declval<I>(), *std::declval<J>()));
+  else
+    return noexcept(*std::declval<I>() =
+                        exchange_move(std::declval<J>(), std::declval<I>()));
+}
+
+struct IterSwap {
+  template <class I, class J>
+    requires(Adl<I, J> || SwapReference<I, J> ||
+             (indirectly_movable_storable<I, J> &&
+              indirectly_movable_storable<J, I>))
+  constexpr void operator()(I &&i, J &&j) const
+      noexcept(nonthrowing<I &&, J &&>()) {
+    if constexpr (Adl<I, J>)
+      static_cast<void>(iter_swap(static_cast<I &&>(i), static_cast<J &&>(j)));
+    else if constexpr (SwapReference<I, J>)
+      ranges::swap(*static_cast<I &&>(i), *static_cast<J &&>(j));
+    else
+      static_cast<void>(*static_cast<I &&>(i) = exchange_move(
+                            static_cast<J &&>(j), static_cast<I &&>(i)));
+  }
+};
+} // namespace __cf_iter_swap
+namespace ranges {
+inline constexpr __cf_iter_swap::IterSwap iter_swap{};
+} // namespace ranges
+
+template <class I, class J = I>
+concept indirectly_swappable =
+    indirectly_readable<I> && indirectly_readable<J> &&
+    requires(const I i, const J j) {
+      ranges::iter_swap(i, i);
+      ranges::iter_swap(j, j);
+      ranges::iter_swap(i, j);
+      ranges::iter_swap(j, i);
+    };
+template <class I>
+concept permutable = forward_iterator<I> && indirectly_movable_storable<I, I> &&
+                     indirectly_swappable<I, I>;
+} // namespace std

@@ -1,0 +1,144 @@
+#pragma once
+#include <__cf/iter_move>
+#include <__cf/pointer_traits>
+
+namespace std {
+namespace __cf {
+template <class I>
+concept Readable =
+    requires(const I i) {
+      typename iter_value_t<I>;
+      typename iter_reference_t<I>;
+      typename iter_rvalue_reference_t<I>;
+      { *i } -> same_as<iter_reference_t<I>>;
+      { ranges::iter_move(i) } -> same_as<iter_rvalue_reference_t<I>>;
+    } && common_reference_with<iter_reference_t<I> &&, iter_value_t<I> &> &&
+    common_reference_with<iter_reference_t<I> &&,
+                          iter_rvalue_reference_t<I> &&> &&
+    common_reference_with<iter_rvalue_reference_t<I> &&,
+                          const iter_value_t<I> &>;
+
+// ITER_TRAITS and ITER_CONCEPT in [iterator.concepts.general].
+template <class I>
+using TraitsSource = conditional_t<PrimaryTraits<I>, I, iterator_traits<I>>;
+template <class I>
+concept HasConcept = requires { typename TraitsSource<I>::iterator_concept; };
+template <class I>
+concept HasCategory = requires { typename TraitsSource<I>::iterator_category; };
+template <class I> struct ConceptTag {};
+template <class I>
+  requires HasConcept<I>
+struct ConceptTag<I> {
+  using type = typename TraitsSource<I>::iterator_concept;
+};
+template <class I>
+  requires(!HasConcept<I> && HasCategory<I>)
+struct ConceptTag<I> {
+  using type = typename TraitsSource<I>::iterator_category;
+};
+template <class I>
+  requires(!HasConcept<I> && !HasCategory<I> && PrimaryTraits<I>)
+struct ConceptTag<I> {
+  using type = random_access_iterator_tag;
+};
+template <class I> using IteratorConcept = typename ConceptTag<I>::type;
+} // namespace __cf
+
+template <class I>
+concept indirectly_readable = __cf::Readable<remove_cvref_t<I>>;
+template <class O, class T>
+concept indirectly_writable = requires(O &&o, T &&t) {
+  *o = static_cast<T &&>(t);
+  *static_cast<O &&>(o) = static_cast<T &&>(t);
+  const_cast<const iter_reference_t<O> &&>(*o) = static_cast<T &&>(t);
+  const_cast<const iter_reference_t<O> &&>(*static_cast<O &&>(o)) =
+      static_cast<T &&>(t);
+};
+template <class I>
+concept weakly_incrementable =
+#if __cplusplus < 202302L
+    default_initializable<I> &&
+#endif
+    movable<I> && requires(I i) {
+      typename iter_difference_t<I>;
+      requires signed_integral<iter_difference_t<I>>;
+      { ++i } -> same_as<I &>;
+      i++;
+    };
+template <class I>
+concept incrementable = regular<I> && weakly_incrementable<I> && requires(I i) {
+  { i++ } -> same_as<I>;
+};
+template <class I>
+concept input_or_output_iterator = requires(I i) {
+  { *i } -> __cf::CanReference;
+} && weakly_incrementable<I>;
+
+template <class S, class I>
+concept sentinel_for = semiregular<S> &&
+#if __cplusplus >= 202603L
+                       (!(integral<S> && !same_as<remove_cv_t<S>, bool>)) &&
+#endif
+                       input_or_output_iterator<I> && __cf::WeakEquality<S, I>;
+template <class S, class I>
+inline constexpr bool disable_sized_sentinel_for = false;
+template <class S, class I>
+concept sized_sentinel_for =
+    sentinel_for<S, I> &&
+    !disable_sized_sentinel_for<remove_cv_t<S>, remove_cv_t<I>> &&
+    requires(const I &i, const S &s) {
+      { s - i } -> same_as<iter_difference_t<I>>;
+      { i - s } -> same_as<iter_difference_t<I>>;
+    };
+template <class I>
+concept input_iterator =
+    input_or_output_iterator<I> && indirectly_readable<I> && requires {
+      typename __cf::IteratorConcept<I>;
+    } && derived_from<__cf::IteratorConcept<I>, input_iterator_tag>;
+template <class I, class T>
+concept output_iterator =
+    input_or_output_iterator<I> && indirectly_writable<I, T> &&
+    requires(I i, T &&t) { *i++ = static_cast<T &&>(t); };
+template <class I>
+concept forward_iterator =
+    input_iterator<I> &&
+    derived_from<__cf::IteratorConcept<I>, forward_iterator_tag> &&
+    incrementable<I> && sentinel_for<I, I>;
+template <class I>
+concept bidirectional_iterator =
+    forward_iterator<I> &&
+    derived_from<__cf::IteratorConcept<I>, bidirectional_iterator_tag> &&
+    requires(I i) {
+      { --i } -> same_as<I &>;
+      { i-- } -> same_as<I>;
+    };
+template <class I>
+concept random_access_iterator =
+    bidirectional_iterator<I> &&
+    derived_from<__cf::IteratorConcept<I>, random_access_iterator_tag> &&
+    totally_ordered<I> && sized_sentinel_for<I, I> &&
+    requires(I i, const I j, const iter_difference_t<I> n) {
+      { i += n } -> same_as<I &>;
+      { j + n } -> same_as<I>;
+      { n + j } -> same_as<I>;
+      { i -= n } -> same_as<I &>;
+      { j - n } -> same_as<I>;
+      { j[n] } -> same_as<iter_reference_t<I>>;
+    };
+template <class I>
+concept contiguous_iterator =
+    random_access_iterator<I> &&
+    derived_from<__cf::IteratorConcept<I>, contiguous_iterator_tag> &&
+    is_lvalue_reference_v<iter_reference_t<I>> &&
+    same_as<iter_value_t<I>, remove_cvref_t<iter_reference_t<I>>> &&
+    requires(const I &i) {
+      { std::to_address(i) } -> same_as<add_pointer_t<iter_reference_t<I>>>;
+    };
+
+#if __cplusplus >= 202302L
+template <class I>
+  requires indirectly_readable<I>
+using iter_const_reference_t =
+    common_reference_t<const iter_value_t<I> &&, iter_reference_t<I>>;
+#endif
+} // namespace std

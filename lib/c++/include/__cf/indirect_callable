@@ -1,0 +1,142 @@
+#pragma once
+#include <__cf/function_objects>
+#include <__cf/iter_swap>
+
+namespace std {
+namespace __cf {
+template <class I> struct IndirectValue {
+  using type = iter_value_t<I> &;
+};
+#if __cplusplus >= 202302L
+template <class I>
+  requires requires { typename I::__cf_indirect; }
+struct IndirectValue<I> {
+  using type = typename I::__cf_indirect;
+};
+#endif
+template <class I> using Indirect = typename IndirectValue<I>::type;
+} // namespace __cf
+
+template <class I>
+  requires indirectly_readable<I>
+using iter_common_reference_t =
+    common_reference_t<iter_reference_t<I>, __cf::Indirect<I>>;
+
+template <class F, class I>
+concept indirectly_unary_invocable =
+    indirectly_readable<I> && copy_constructible<F> &&
+    invocable<F &, __cf::Indirect<I>> && invocable<F &, iter_reference_t<I>> &&
+#if __cplusplus < 202603L
+    invocable<F &, iter_common_reference_t<I>> &&
+#endif
+    common_reference_with<invoke_result_t<F &, __cf::Indirect<I>>,
+                          invoke_result_t<F &, iter_reference_t<I>>>;
+template <class F, class I>
+concept indirectly_regular_unary_invocable =
+    indirectly_readable<I> && copy_constructible<F> &&
+    regular_invocable<F &, __cf::Indirect<I>> &&
+    regular_invocable<F &, iter_reference_t<I>> &&
+#if __cplusplus < 202603L
+    regular_invocable<F &, iter_common_reference_t<I>> &&
+#endif
+    common_reference_with<invoke_result_t<F &, __cf::Indirect<I>>,
+                          invoke_result_t<F &, iter_reference_t<I>>>;
+template <class F, class I>
+concept indirect_unary_predicate =
+    indirectly_readable<I> && copy_constructible<F> &&
+#if __cplusplus < 202603L
+    predicate<F &, iter_common_reference_t<I>> &&
+#endif
+    predicate<F &, __cf::Indirect<I>> && predicate<F &, iter_reference_t<I>>;
+
+template <class F, class I, class J>
+concept indirect_binary_predicate =
+    indirectly_readable<I> && indirectly_readable<J> && copy_constructible<F> &&
+#if __cplusplus < 202603L
+    predicate<F &, iter_common_reference_t<I>, iter_common_reference_t<J>> &&
+#endif
+    predicate<F &, __cf::Indirect<I>, __cf::Indirect<J>> &&
+    predicate<F &, __cf::Indirect<I>, iter_reference_t<J>> &&
+    predicate<F &, iter_reference_t<I>, __cf::Indirect<J>> &&
+    predicate<F &, iter_reference_t<I>, iter_reference_t<J>>;
+template <class F, class I, class J = I>
+concept indirect_equivalence_relation =
+    indirectly_readable<I> && indirectly_readable<J> && copy_constructible<F> &&
+#if __cplusplus < 202603L
+    equivalence_relation<F &, iter_common_reference_t<I>,
+                         iter_common_reference_t<J>> &&
+#endif
+    equivalence_relation<F &, __cf::Indirect<I>, __cf::Indirect<J>> &&
+    equivalence_relation<F &, __cf::Indirect<I>, iter_reference_t<J>> &&
+    equivalence_relation<F &, iter_reference_t<I>, __cf::Indirect<J>> &&
+    equivalence_relation<F &, iter_reference_t<I>, iter_reference_t<J>>;
+template <class F, class I, class J = I>
+concept indirect_strict_weak_order =
+    indirectly_readable<I> && indirectly_readable<J> && copy_constructible<F> &&
+#if __cplusplus < 202603L
+    strict_weak_order<F &, iter_common_reference_t<I>,
+                      iter_common_reference_t<J>> &&
+#endif
+    strict_weak_order<F &, __cf::Indirect<I>, __cf::Indirect<J>> &&
+    strict_weak_order<F &, __cf::Indirect<I>, iter_reference_t<J>> &&
+    strict_weak_order<F &, iter_reference_t<I>, __cf::Indirect<J>> &&
+    strict_weak_order<F &, iter_reference_t<I>, iter_reference_t<J>>;
+
+template <class F, class... Is>
+  requires(indirectly_readable<Is> && ...) &&
+              invocable<F, iter_reference_t<Is>...>
+using indirect_result_t = invoke_result_t<F, iter_reference_t<Is>...>;
+
+#if __cplusplus >= 202603L
+namespace __cf {
+template <class I> struct ProjectedDifference {};
+template <class I>
+  requires weakly_incrementable<I>
+struct ProjectedDifference<I> {
+  using difference_type = iter_difference_t<I>;
+};
+// Keep the projection's argument types out of ADL on the projected type.
+template <class I, class Proj> struct Projected {
+  struct Type : ProjectedDifference<I> {
+    using __cf_indirect = invoke_result_t<Proj &, Indirect<I>>;
+    using value_type = remove_cvref_t<indirect_result_t<Proj &, I>>;
+    indirect_result_t<Proj &, I> operator*() const;
+  };
+};
+} // namespace __cf
+template <class I, class Proj>
+  requires indirectly_readable<I> && indirectly_regular_unary_invocable<Proj, I>
+using projected = typename __cf::Projected<I, Proj>::Type;
+template <class I, class Proj>
+  requires indirectly_readable<I> && indirectly_regular_unary_invocable<Proj, I>
+using projected_value_t =
+    remove_cvref_t<invoke_result_t<Proj &, iter_value_t<I> &>>;
+#else
+template <class I, class Proj>
+  requires indirectly_readable<I> && indirectly_regular_unary_invocable<Proj, I>
+struct projected {
+#if __cplusplus >= 202302L
+  using __cf_indirect = invoke_result_t<Proj &, __cf::Indirect<I>>;
+#endif
+  using value_type = remove_cvref_t<indirect_result_t<Proj &, I>>;
+  indirect_result_t<Proj &, I> operator*() const;
+};
+template <class I, class Proj>
+  requires weakly_incrementable<I>
+struct incrementable_traits<projected<I, Proj>> {
+  using difference_type = iter_difference_t<I>;
+};
+#endif
+template <class I, class J, class R, class P = identity, class Q = identity>
+concept indirectly_comparable =
+    indirect_binary_predicate<R, projected<I, P>, projected<J, Q>>;
+template <class I, class J, class Out, class R = ranges::less,
+          class P = identity, class Q = identity>
+concept mergeable =
+    input_iterator<I> && input_iterator<J> && weakly_incrementable<Out> &&
+    indirectly_copyable<I, Out> && indirectly_copyable<J, Out> &&
+    indirect_strict_weak_order<R, projected<I, P>, projected<J, Q>>;
+template <class I, class R = ranges::less, class P = identity>
+concept sortable =
+    permutable<I> && indirect_strict_weak_order<R, projected<I, P>>;
+} // namespace std
