@@ -1,26 +1,12 @@
 #pragma once
+#include <__cf/random_bits>
 #include <__cf/random_io>
-#include <bit>
-#include <concepts>
-#include <cstdint>
 
 namespace std {
-template <class G>
-concept uniform_random_bit_generator =
-    invocable<G &> && unsigned_integral<invoke_result_t<G &>> && requires {
-      { G::min() } -> same_as<invoke_result_t<G &>>;
-      { G::max() } -> same_as<invoke_result_t<G &>>;
-      requires(G::min() < G::max());
-    };
-
 namespace __cf {
 template <class S, class E>
 concept EngineSeed = !is_same_v<remove_cvref_t<S>, E> &&
                      !is_convertible_v<S, typename E::result_type>;
-
-constexpr uint64_t low_mask(size_t width) {
-  return width == 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
-}
 
 inline uint64_t seed_word(const uint_least32_t *words, size_t width) {
   uint64_t value = words[0];

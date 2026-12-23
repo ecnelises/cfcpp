@@ -1,0 +1,64 @@
+#pragma once
+#include <bit>
+#include <concepts>
+#include <cstdint>
+
+namespace std {
+template <class G>
+concept uniform_random_bit_generator =
+    invocable<G &> && unsigned_integral<invoke_result_t<G &>> && requires {
+      { G::min() } -> same_as<invoke_result_t<G &>>;
+      { G::max() } -> same_as<invoke_result_t<G &>>;
+      requires(G::min() < G::max());
+    };
+
+namespace __cf {
+constexpr uint64_t low_mask(size_t width) {
+  return width == 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
+}
+
+template <class G> constexpr uint64_t generator_range() {
+  return uint64_t(G::max()) - G::min() + 1;
+}
+
+// A zero range represents 2^64. Split the requested bits into nearly
+// equal groups, adding a draw if that reduces rejection overhead.
+template <class G> uint64_t independent_bits(G &gen, size_t width) {
+  constexpr uint64_t range = generator_range<G>();
+  constexpr size_t bits = range ? std::bit_width(range) - 1 : 64;
+  size_t count = (width + bits - 1) / bits;
+  uint64_t remainder = range & low_mask(width / count);
+  if (remainder > (range - remainder) / count)
+    ++count;
+  size_t small = width / count;
+  size_t split = count - width % count;
+  uint64_t result = 0;
+  for (size_t i = 0; i < count; ++i) {
+    size_t take = small + (i >= split);
+    uint64_t mask = low_mask(take);
+    uint64_t limit = range & ~mask;
+    uint64_t value;
+    do {
+      value = uint64_t(gen()) - G::min();
+    } while (limit && value >= limit);
+    if (take == 64)
+      return value;
+    result = (result << take) | (value & mask);
+  }
+  return result;
+}
+
+// Draw uniformly from [0, last]. A complete uint64_t interval needs
+// no rejection, and a singleton needs no entropy.
+template <class G> uint64_t uniform_index(G &gen, uint64_t last) {
+  if (!last)
+    return 0;
+  size_t width = std::bit_width(last);
+  uint64_t value;
+  do {
+    value = independent_bits(gen, width);
+  } while (value > last);
+  return value;
+}
+} // namespace __cf
+} // namespace std

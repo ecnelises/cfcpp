@@ -271,6 +271,7 @@ template <class I, class O> constexpr O reverse_copy(I first, I last, O out) {
 #include <__cf/algorithm_min>
 #include <__cf/algorithm_order>
 #include <__cf/algorithm_partition>
+#include <__cf/algorithm_random>
 #include <__cf/algorithm_select>
 #include <__cf/algorithm_set>
 #include <__cf/algorithm_stable>

@@ -1,0 +1,177 @@
+#pragma once
+#include <__cf/algorithm_result>
+#include <__cf/random_bits>
+
+namespace std {
+namespace __cf {
+template <bool Forward, class I, class S, class O, class D, class G>
+O sample(I first, S last, O out, D count, G &gen) {
+  if (count <= 0)
+    return out;
+  if constexpr (Forward) {
+    // Select in traversal order. A selected element has probability
+    // count/remaining, conditional on the preceding prefix.
+    auto it = first;
+    uint64_t length = 0;
+    while (it != last) {
+      ++length;
+      ++it;
+    }
+    uint64_t need = uint64_t(count) < length ? uint64_t(count) : length;
+    while (need) {
+      if (need == length || uniform_index(gen, length - 1) < need) {
+        *out = *first;
+        ++out;
+        --need;
+      }
+      --length;
+      ++first;
+    }
+    return out;
+  } else {
+    // A single-pass source cannot be counted first. Keep a reservoir
+    // in the random-access destination and replace slots as needed.
+    using Difference = iter_difference_t<O>;
+    uint64_t used = 0;
+    while (first != last && used < uint64_t(count)) {
+      out[static_cast<Difference>(used)] = *first;
+      ++used;
+      ++first;
+    }
+    uint64_t seen = used;
+    while (first != last) {
+      auto slot = uniform_index(gen, seen);
+      if (slot < used)
+        out[static_cast<Difference>(slot)] = *first;
+      ++seen;
+      ++first;
+    }
+    return out + static_cast<Difference>(used);
+  }
+}
+} // namespace __cf
+
+template <class I, class O, class D, class G>
+O sample(I first, I last, O out, D count, G &&gen) {
+  static_assert(is_integral_v<D>);
+  using Category = typename iterator_traits<I>::iterator_category;
+  return __cf::sample<is_base_of_v<forward_iterator_tag, Category>>(
+      first, last, std::move(out), count, gen);
+}
+template <class I, class G> void shuffle(I first, I last, G &&gen) {
+  using D = typename iterator_traits<I>::difference_type;
+  for (D n = last - first; n > 1; --n) {
+    D index = static_cast<D>(__cf::uniform_index(gen, n - 1));
+    std::iter_swap(first + (n - 1), first + index);
+  }
+}
+
+namespace ranges {
+namespace __cf_algo {
+struct Sample {
+  template <class I, class S, class O, class G>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> &&
+             (forward_iterator<I> || random_access_iterator<O>) &&
+             indirectly_copyable<I, O> &&
+             uniform_random_bit_generator<remove_reference_t<G>>
+  O operator()(I first, S last, O out, iter_difference_t<I> count,
+               G &&gen) const {
+    return __cf::sample<forward_iterator<I>>(std::move(first), last,
+                                             std::move(out), count, gen);
+  }
+  template <class R, class O, class G>
+    requires input_range<R> && weakly_incrementable<O> &&
+             (forward_range<R> || random_access_iterator<O>) &&
+             indirectly_copyable<iterator_t<R>, O> &&
+             uniform_random_bit_generator<remove_reference_t<G>>
+  O operator()(R &&range, O out, range_difference_t<R> count, G &&gen) const {
+    return (*this)(ranges::begin(range), ranges::end(range), std::move(out),
+                   count, gen);
+  }
+};
+struct Shuffle {
+  template <class I, class S, class G>
+    requires random_access_iterator<I> && sentinel_for<S, I> && permutable<I> &&
+             uniform_random_bit_generator<remove_reference_t<G>>
+  I operator()(I first, S last, G &&gen) const {
+    auto finish = ranges::next(first, last);
+    for (auto n = finish - first; n > 1; --n) {
+      auto index =
+          static_cast<iter_difference_t<I>>(__cf::uniform_index(gen, n - 1));
+      ranges::iter_swap(first + (n - 1), first + index);
+    }
+    return finish;
+  }
+  template <class R, class G>
+    requires random_access_range<R> && permutable<iterator_t<R>> &&
+             uniform_random_bit_generator<remove_reference_t<G>>
+  borrowed_iterator_t<R> operator()(R &&range, G &&gen) const {
+    return (*this)(ranges::begin(range), ranges::end(range), gen);
+  }
+};
+#if __cplusplus >= 202603L
+struct GenerateRandom {
+  template <class R, class G>
+    requires uniform_random_bit_generator<remove_cvref_t<G>> &&
+             output_range<R, invoke_result_t<G &>>
+  constexpr borrowed_iterator_t<R> operator()(R &&range, G &&gen) const {
+    if constexpr (requires { gen.generate_random(static_cast<R &&>(range)); }) {
+      gen.generate_random(static_cast<R &&>(range));
+      return ranges::next(ranges::begin(range), ranges::end(range));
+    } else {
+      auto it = ranges::begin(range);
+      auto last = ranges::end(range);
+      while (it != last) {
+        *it = gen();
+        ++it;
+      }
+      return it;
+    }
+  }
+  template <class O, class S, class G>
+    requires uniform_random_bit_generator<remove_cvref_t<G>> &&
+             output_iterator<O, invoke_result_t<G &>> && sentinel_for<S, O>
+  constexpr O operator()(O first, S last, G &&gen) const {
+    return (*this)(subrange<O, S>(std::move(first), last), gen);
+  }
+  template <class R, class G, class D>
+    requires uniform_random_bit_generator<remove_cvref_t<G>> &&
+             invocable<D &, G &> &&
+             is_arithmetic_v<invoke_result_t<D &, G &>> &&
+             output_range<R, invoke_result_t<D &, G &>>
+  constexpr borrowed_iterator_t<R> operator()(R &&range, G &&gen,
+                                              D &&dist) const {
+    if constexpr (requires {
+                    dist.generate_random(static_cast<R &&>(range), gen);
+                  }) {
+      dist.generate_random(static_cast<R &&>(range), gen);
+      return ranges::next(ranges::begin(range), ranges::end(range));
+    } else {
+      auto it = ranges::begin(range);
+      auto last = ranges::end(range);
+      while (it != last) {
+        *it = std::invoke(dist, gen);
+        ++it;
+      }
+      return it;
+    }
+  }
+  template <class O, class S, class G, class D>
+    requires uniform_random_bit_generator<remove_cvref_t<G>> &&
+             invocable<D &, G &> &&
+             is_arithmetic_v<invoke_result_t<D &, G &>> &&
+             output_iterator<O, invoke_result_t<D &, G &>> && sentinel_for<S, O>
+  constexpr O operator()(O first, S last, G &&gen, D &&dist) const {
+    return (*this)(subrange<O, S>(std::move(first), last), gen, dist);
+  }
+};
+#endif
+} // namespace __cf_algo
+inline constexpr __cf_algo::Sample sample{};
+inline constexpr __cf_algo::Shuffle shuffle{};
+#if __cplusplus >= 202603L
+inline constexpr __cf_algo::GenerateRandom generate_random{};
+#endif
+} // namespace ranges
+} // namespace std

@@ -9,3 +9,6 @@
 #else
 #define __cpp_lib_shift 201806L
 #endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_ranges_generate_random 202403L
+#endif
