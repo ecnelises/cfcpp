@@ -1,0 +1,207 @@
+#pragma once
+#include <__cf/algorithm_result>
+namespace std::ranges {
+namespace __cf_algo {
+
+struct Copy {
+  template <class I, class S, class O>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> && indirectly_copyable<I, O>
+  constexpr copy_result<I, O> operator()(I first, S last, O out) const {
+    for (; first != last; ++first) {
+      *out = *first;
+      ++out;
+    }
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O>
+    requires input_range<R> && weakly_incrementable<O> &&
+             indirectly_copyable<iterator_t<R>, O>
+  constexpr copy_result<borrowed_iterator_t<R>, O> operator()(R &&r,
+                                                              O out) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct Move {
+  template <class I, class S, class O>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> && indirectly_movable<I, O>
+  constexpr move_result<I, O> operator()(I first, S last, O out) const {
+    for (; first != last; ++first) {
+      *out = ranges::iter_move(first);
+      ++out;
+    }
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O>
+    requires input_range<R> && weakly_incrementable<O> &&
+             indirectly_movable<iterator_t<R>, O>
+  constexpr move_result<borrowed_iterator_t<R>, O> operator()(R &&r,
+                                                              O out) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct CopyBackward {
+  template <class I, class S, class O>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> &&
+             bidirectional_iterator<O> && indirectly_copyable<I, O>
+  constexpr copy_backward_result<I, O> operator()(I first, S last,
+                                                  O out) const {
+    auto finish = ranges::next(first, last);
+    auto tail = finish;
+    while (first != tail) {
+      --tail;
+      --out;
+      *out = *tail;
+    }
+    return {std::move(finish), std::move(out)};
+  }
+  template <class R, class O>
+    requires bidirectional_range<R> && bidirectional_iterator<O> &&
+             indirectly_copyable<iterator_t<R>, O>
+  constexpr copy_backward_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct MoveBackward {
+  template <class I, class S, class O>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> &&
+             bidirectional_iterator<O> && indirectly_movable<I, O>
+  constexpr move_backward_result<I, O> operator()(I first, S last,
+                                                  O out) const {
+    auto finish = ranges::next(first, last);
+    auto tail = finish;
+    while (first != tail) {
+      --tail;
+      --out;
+      *out = ranges::iter_move(tail);
+    }
+    return {std::move(finish), std::move(out)};
+  }
+  template <class R, class O>
+    requires bidirectional_range<R> && bidirectional_iterator<O> &&
+             indirectly_movable<iterator_t<R>, O>
+  constexpr move_backward_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct CopyIf {
+  template <class I, class S, class O, class Pred, class Proj = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> && indirectly_copyable<I, O> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr copy_if_result<I, O> operator()(I first, S last, O out, Pred pred,
+                                            Proj proj = {}) const {
+    for (; first != last; ++first) {
+      if (!std::invoke(pred, std::invoke(proj, *first)))
+        continue;
+      *out = *first;
+      ++out;
+    }
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O, class Pred, class Proj = identity>
+    requires input_range<R> && weakly_incrementable<O> &&
+             indirectly_copyable<iterator_t<R>, O> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr copy_if_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out, Pred pred, Proj proj = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out),
+                          std::move(pred), std::move(proj));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct ReverseCopy {
+  template <class I, class S, class O>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> && indirectly_copyable<I, O>
+  constexpr reverse_copy_result<I, O> operator()(I first, S last, O out) const {
+    auto finish = ranges::next(first, last);
+    auto tail = finish;
+    while (first != tail) {
+      --tail;
+      *out = *tail;
+      ++out;
+    }
+    return {std::move(finish), std::move(out)};
+  }
+  template <class R, class O>
+    requires bidirectional_range<R> && weakly_incrementable<O> &&
+             indirectly_copyable<iterator_t<R>, O>
+  constexpr reverse_copy_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct CopyN {
+  template <class I, class O>
+    requires input_iterator<I> && weakly_incrementable<O> &&
+             indirectly_copyable<I, O>
+  constexpr copy_n_result<I, O> operator()(I first, iter_difference_t<I> n,
+                                           O out) const {
+    for (; n > 0; --n) {
+      *out = *first;
+      ++first;
+      ++out;
+    }
+    return {std::move(first), std::move(out)};
+  }
+};
+struct SwapRanges {
+  template <class I, class S, class J, class T>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && indirectly_swappable<I, J>
+  constexpr swap_ranges_result<I, J> operator()(I a, S last, J b, T end) const {
+    while (a != last && b != end) {
+      ranges::iter_swap(a, b);
+      ++a;
+      ++b;
+    }
+    return {std::move(a), std::move(b)};
+  }
+  template <class R, class Q>
+    requires input_range<R> && input_range<Q> &&
+             indirectly_swappable<iterator_t<R>, iterator_t<Q>>
+  constexpr swap_ranges_result<borrowed_iterator_t<R>, borrowed_iterator_t<Q>>
+  operator()(R &&r, Q &&q) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), ranges::begin(q),
+                          ranges::end(q));
+    return {std::move(result.in1), std::move(result.in2)};
+  }
+};
+struct Reverse {
+  template <class I, class S>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> && permutable<I>
+  constexpr I operator()(I first, S last) const {
+    auto tail = ranges::next(first, last);
+    auto finish = tail;
+    while (first != tail && first != --tail) {
+      ranges::iter_swap(first, tail);
+      ++first;
+    }
+    return finish;
+  }
+  template <class R>
+    requires bidirectional_range<R> && permutable<iterator_t<R>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r) const {
+    return (*this)(ranges::begin(r), ranges::end(r));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::Copy copy{};
+inline constexpr __cf_algo::Move move{};
+inline constexpr __cf_algo::CopyBackward copy_backward{};
+inline constexpr __cf_algo::MoveBackward move_backward{};
+inline constexpr __cf_algo::CopyIf copy_if{};
+inline constexpr __cf_algo::ReverseCopy reverse_copy{};
+inline constexpr __cf_algo::CopyN copy_n{};
+inline constexpr __cf_algo::SwapRanges swap_ranges{};
+inline constexpr __cf_algo::Reverse reverse{};
+} // namespace std::ranges

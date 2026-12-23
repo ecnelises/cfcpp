@@ -1,0 +1,420 @@
+#pragma once
+#include <__cf/algorithm_result>
+#if __cplusplus >= 202603L
+#define __CF_ALG_DEFAULT(...) = __VA_ARGS__
+#else
+#define __CF_ALG_DEFAULT(...)
+#endif
+namespace std::ranges {
+namespace __cf_algo {
+template <class I, class J, class F, class P, class Q>
+constexpr bool related(I &a, J &b, F &f, P &p, Q &q) {
+  return std::invoke(f, std::invoke(p, *a), std::invoke(q, *b));
+}
+
+// Preserve the overlap between successive candidates. An empty pattern
+// selects first for search and the end position for find_end.
+template <bool Last, class I, class S, class J, class T, class F, class P,
+          class Q>
+constexpr subrange<I> match_sequence(I a, S last, J b, T stop, F &f, P &p,
+                                     Q &q) {
+  if (b == stop) {
+    if constexpr (Last)
+      a = ranges::next(a, last);
+    return {a, a};
+  }
+  I from = a, to = a;
+  bool matched = false;
+  for (; a != last; ++a) {
+    auto i = a;
+    auto j = b;
+    while (i != last && related(i, j, f, p, q)) {
+      ++i;
+      if (++j == stop) {
+        if constexpr (!Last)
+          return {a, i};
+        matched = true;
+        from = a;
+        to = i;
+        break;
+      }
+    }
+    if (i == last) {
+      a = i;
+      break;
+    }
+  }
+  if (matched)
+    return {from, to};
+  return {a, a};
+}
+
+template <class I, class S, class J, class T, class F, class P, class Q>
+constexpr bool same_multiset(I a, S last, J b, T stop, F &f, P &p, Q &q) {
+  if constexpr (sized_sentinel_for<S, I> && sized_sentinel_for<T, J>)
+    if (last - a != stop - b)
+      return false;
+  while (a != last && b != stop && related(a, b, f, p, q)) {
+    ++a;
+    ++b;
+  }
+  if (a == last || b == stop)
+    return a == last && b == stop;
+  if (ranges::distance(a, last) != ranges::distance(b, stop))
+    return false;
+  for (I i = a; i != last; ++i) {
+    auto seen = a;
+    while (seen != i && !related(seen, i, f, p, p))
+      ++seen;
+    if (seen != i)
+      continue;
+    iter_difference_t<I> n = 1;
+    for (auto j = ranges::next(i); j != last; ++j)
+      if (related(i, j, f, p, p))
+        ++n;
+    for (auto j = b; j != stop; ++j)
+      if (related(i, j, f, p, q))
+        --n;
+    if (n != 0)
+      return false;
+  }
+  return true;
+}
+
+struct AdjacentFind {
+  template <class I, class S, class F = ranges::equal_to, class P = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_binary_predicate<F, projected<I, P>, projected<I, P>>
+  constexpr I operator()(I first, S last, F pred = {}, P proj = {}) const {
+    if (first == last)
+      return first;
+    auto next = first;
+    while (++next != last) {
+      if (related(first, next, pred, proj, proj))
+        return first;
+      first = next;
+    }
+    return next;
+  }
+  template <class R, class F = ranges::equal_to, class P = identity>
+    requires forward_range<R> &&
+             indirect_binary_predicate<F, projected<iterator_t<R>, P>,
+                                       projected<iterator_t<R>, P>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, F f = {}, P p = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(f),
+                   std::move(p));
+  }
+};
+struct SearchN {
+  template <class I, class S, class F = ranges::equal_to, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>)>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirectly_comparable<I, const T *, F, P>
+  constexpr subrange<I> operator()(I first, S last, iter_difference_t<I> count,
+                                   const T &value, F pred = {},
+                                   P proj = {}) const {
+    if (count <= 0)
+      return {first, first};
+    auto start = first;
+    auto remaining = count;
+    while (first != last) {
+      if (std::invoke(pred, std::invoke(proj, *first), value)) {
+        if (remaining == count)
+          start = first;
+        ++first;
+        if (--remaining == 0)
+          return {start, first};
+      } else {
+        remaining = count;
+        ++first;
+      }
+    }
+    return {first, first};
+  }
+  template <class R, class F = ranges::equal_to, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>)>
+    requires forward_range<R> &&
+             indirectly_comparable<iterator_t<R>, const T *, F, P>
+  constexpr borrowed_subrange_t<R>
+  operator()(R &&r, range_difference_t<R> count, const T &value, F pred = {},
+             P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), count, value,
+                   std::move(pred), std::move(proj));
+  }
+};
+struct Equal {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && indirectly_comparable<I, J, F, P, Q>
+  constexpr bool operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                            Q q = {}) const {
+    if constexpr (sized_sentinel_for<S, I> && sized_sentinel_for<T, J>)
+      if (last - a != stop - b)
+        return false;
+    while (a != last && b != stop) {
+      if (!related(a, b, f, p, q))
+        return false;
+      ++a;
+      ++b;
+    }
+    return a == last && b == stop;
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires input_range<R> && input_range<U> &&
+             indirectly_comparable<iterator_t<R>, iterator_t<U>, F, P, Q>
+  constexpr bool operator()(R &&r, U &&u, F f = {}, P p = {}, Q q = {}) const {
+    if constexpr (sized_range<R> && sized_range<U>)
+      if (ranges::size(r) != ranges::size(u))
+        return false;
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(f), std::move(p), std::move(q));
+  }
+};
+struct Mismatch {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && indirectly_comparable<I, J, F, P, Q>
+  constexpr mismatch_result<I, J> operator()(I a, S last, J b, T stop, F f = {},
+                                             P p = {}, Q q = {}) const {
+    while (a != last && b != stop && related(a, b, f, p, q)) {
+      ++a;
+      ++b;
+    }
+    return {std::move(a), std::move(b)};
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires input_range<R> && input_range<U> &&
+             indirectly_comparable<iterator_t<R>, iterator_t<U>, F, P, Q>
+  constexpr mismatch_result<borrowed_iterator_t<R>, borrowed_iterator_t<U>>
+  operator()(R &&r, U &&u, F f = {}, P p = {}, Q q = {}) const {
+    auto result =
+        (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                ranges::end(u), std::move(f), std::move(p), std::move(q));
+    return {std::move(result.in1), std::move(result.in2)};
+  }
+};
+struct Search {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> && forward_iterator<J> &&
+             sentinel_for<T, J> && indirectly_comparable<I, J, F, P, Q>
+  constexpr subrange<I> operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                                   Q q = {}) const {
+    return match_sequence<false>(a, last, b, stop, f, p, q);
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires forward_range<R> && forward_range<U> &&
+             indirectly_comparable<iterator_t<R>, iterator_t<U>, F, P, Q>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, U &&u, F f = {}, P p = {},
+                                              Q q = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(f), std::move(p), std::move(q));
+  }
+};
+struct FindEnd {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> && forward_iterator<J> &&
+             sentinel_for<T, J> && indirectly_comparable<I, J, F, P, Q>
+  constexpr subrange<I> operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                                   Q q = {}) const {
+    return match_sequence<true>(a, last, b, stop, f, p, q);
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires forward_range<R> && forward_range<U> &&
+             indirectly_comparable<iterator_t<R>, iterator_t<U>, F, P, Q>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, U &&u, F f = {}, P p = {},
+                                              Q q = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(f), std::move(p), std::move(q));
+  }
+};
+struct FindFirstOf {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && forward_iterator<J> &&
+             sentinel_for<T, J> && indirectly_comparable<I, J, F, P, Q>
+  constexpr I operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                         Q q = {}) const {
+    for (; a != last; ++a)
+      for (auto i = b; i != stop; ++i)
+        if (related(a, i, f, p, q))
+          return a;
+    return a;
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires input_range<R> && forward_range<U> &&
+             indirectly_comparable<iterator_t<R>, iterator_t<U>, F, P, Q>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, U &&u, F f = {}, P p = {},
+                                              Q q = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(f), std::move(p), std::move(q));
+  }
+};
+struct IsPermutation {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> && forward_iterator<J> &&
+             sentinel_for<T, J> &&
+             indirect_equivalence_relation<F, projected<I, P>, projected<J, Q>>
+  constexpr bool operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                            Q q = {}) const {
+    return same_multiset(a, last, b, stop, f, p, q);
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires forward_range<R> && forward_range<U> &&
+             indirect_equivalence_relation<F, projected<iterator_t<R>, P>,
+                                           projected<iterator_t<U>, Q>>
+  constexpr bool operator()(R &&r, U &&u, F f = {}, P p = {}, Q q = {}) const {
+    if constexpr (sized_range<R> && sized_range<U>)
+      if (ranges::size(r) != ranges::size(u))
+        return false;
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(f), std::move(p), std::move(q));
+  }
+};
+struct LexicographicalCompare {
+  template <class I, class S, class J, class T, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> &&
+             indirect_strict_weak_order<F, projected<I, P>, projected<J, Q>>
+  constexpr bool operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                            Q q = {}) const {
+    while (a != last && b != stop) {
+      if (related(a, b, f, p, q))
+        return true;
+      if (related(b, a, f, q, p))
+        return false;
+      ++a;
+      ++b;
+    }
+    return a == last && b != stop;
+  }
+  template <class R, class U, class F = ranges::less, class P = identity,
+            class Q = identity>
+    requires input_range<R> && input_range<U> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>,
+                                        projected<iterator_t<U>, Q>>
+  constexpr bool operator()(R &&r, U &&u, F f = {}, P p = {}, Q q = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(f), std::move(p), std::move(q));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::AdjacentFind adjacent_find{};
+inline constexpr __cf_algo::SearchN search_n{};
+inline constexpr __cf_algo::Equal equal{};
+inline constexpr __cf_algo::Mismatch mismatch{};
+inline constexpr __cf_algo::Search search{};
+inline constexpr __cf_algo::FindEnd find_end{};
+inline constexpr __cf_algo::FindFirstOf find_first_of{};
+inline constexpr __cf_algo::IsPermutation is_permutation{};
+inline constexpr __cf_algo::LexicographicalCompare lexicographical_compare{};
+} // namespace std::ranges
+#undef __CF_ALG_DEFAULT
+#if __cplusplus >= 202302L
+namespace std::ranges {
+namespace __cf_algo {
+
+struct StartsWith {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && indirectly_comparable<I, J, F, P, Q>
+  constexpr bool operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                            Q q = {}) const {
+    for (; b != stop; ++a, ++b)
+      if (a == last || !related(a, b, f, p, q))
+        return false;
+    return true;
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires input_range<R> && input_range<U> &&
+             indirectly_comparable<iterator_t<R>, iterator_t<U>, F, P, Q>
+  constexpr bool operator()(R &&r, U &&u, F f = {}, P p = {}, Q q = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(f), std::move(p), std::move(q));
+  }
+};
+struct EndsWith {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> &&
+             (forward_iterator<I> || sized_sentinel_for<S, I>) &&
+             (forward_iterator<J> || sized_sentinel_for<T, J>) &&
+             indirectly_comparable<I, J, F, P, Q>
+  constexpr bool operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                            Q q = {}) const {
+    auto n = ranges::distance(a, last);
+    auto m = ranges::distance(b, stop);
+    if (n < m)
+      return false;
+    ranges::advance(a, n - m);
+    while (b != stop) {
+      if (!related(a, b, f, p, q))
+        return false;
+      ++a;
+      ++b;
+    }
+    return true;
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires input_range<R> && input_range<U> &&
+             (forward_range<R> || sized_range<R>) &&
+             (forward_range<U> || sized_range<U>) &&
+             indirectly_comparable<iterator_t<R>, iterator_t<U>, F, P, Q>
+  constexpr bool operator()(R &&r, U &&u, F f = {}, P p = {}, Q q = {}) const {
+    auto n = ranges::distance(r);
+    auto m = ranges::distance(u);
+    if (n < m)
+      return false;
+    auto a = ranges::begin(r);
+    ranges::advance(a, n - m);
+    auto b = ranges::begin(u);
+    auto stop = ranges::end(u);
+    while (b != stop) {
+      if (!related(a, b, f, p, q))
+        return false;
+      ++a;
+      ++b;
+    }
+    return true;
+  }
+};
+struct ContainsSubrange {
+  template <class I, class S, class J, class T, class F = ranges::equal_to,
+            class P = identity, class Q = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> && forward_iterator<J> &&
+             sentinel_for<T, J> && indirectly_comparable<I, J, F, P, Q>
+  constexpr bool operator()(I a, S last, J b, T stop, F f = {}, P p = {},
+                            Q q = {}) const {
+    return b == stop ||
+           !match_sequence<false>(a, last, b, stop, f, p, q).empty();
+  }
+  template <class R, class U, class F = ranges::equal_to, class P = identity,
+            class Q = identity>
+    requires forward_range<R> && forward_range<U> &&
+             indirectly_comparable<iterator_t<R>, iterator_t<U>, F, P, Q>
+  constexpr bool operator()(R &&r, U &&u, F f = {}, P p = {}, Q q = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(f), std::move(p), std::move(q));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::StartsWith starts_with{};
+inline constexpr __cf_algo::EndsWith ends_with{};
+inline constexpr __cf_algo::ContainsSubrange contains_subrange{};
+} // namespace std::ranges
+#endif

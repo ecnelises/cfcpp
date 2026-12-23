@@ -1,0 +1,355 @@
+#pragma once
+#include <__cf/algorithm_result>
+#if __cplusplus >= 202603L
+#define __CF_ALG_DEFAULT(...) = __VA_ARGS__
+#else
+#define __CF_ALG_DEFAULT(...)
+#endif
+namespace std::ranges {
+namespace __cf_algo {
+
+struct Find {
+  template <class I, class S, class Proj = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, Proj>)>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, Proj>,
+                                       const T *>
+  constexpr I operator()(I first, S last, const T &value,
+                         Proj proj = {}) const {
+    for (; first != last; ++first) {
+      if ((std::invoke(proj, *first) == value)) {
+        break;
+      }
+    }
+    return first;
+  }
+  template <class R, class Proj = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, Proj>)>
+    requires input_range<R> &&
+             indirect_binary_predicate<
+                 ranges::equal_to, projected<iterator_t<R>, Proj>, const T *>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, const T &value,
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(proj));
+  }
+};
+struct FindIf {
+  template <class I, class S, class Pred, class Proj = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr I operator()(I first, S last, Pred pred, Proj proj = {}) const {
+    for (; first != last; ++first) {
+      if ((std::invoke(pred, std::invoke(proj, *first)))) {
+        break;
+      }
+    }
+    return first;
+  }
+  template <class R, class Pred, class Proj = identity>
+    requires input_range<R> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Pred pred,
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct FindIfNot {
+  template <class I, class S, class Pred, class Proj = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr I operator()(I first, S last, Pred pred, Proj proj = {}) const {
+    for (; first != last; ++first) {
+      if (!(std::invoke(pred, std::invoke(proj, *first)))) {
+        break;
+      }
+    }
+    return first;
+  }
+  template <class R, class Pred, class Proj = identity>
+    requires input_range<R> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Pred pred,
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct Count {
+  template <class I, class S, class Proj = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, Proj>)>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, Proj>,
+                                       const T *>
+  constexpr iter_difference_t<I> operator()(I first, S last, const T &value,
+                                            Proj proj = {}) const {
+    iter_difference_t<I> n = 0;
+    for (; first != last; ++first) {
+      if ((std::invoke(proj, *first) == value)) {
+        ++n;
+      }
+    }
+    return n;
+  }
+  template <class R, class Proj = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, Proj>)>
+    requires input_range<R> &&
+             indirect_binary_predicate<
+                 ranges::equal_to, projected<iterator_t<R>, Proj>, const T *>
+  constexpr range_difference_t<R> operator()(R &&r, const T &value,
+                                             Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(proj));
+  }
+};
+struct CountIf {
+  template <class I, class S, class Pred, class Proj = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr iter_difference_t<I> operator()(I first, S last, Pred pred,
+                                            Proj proj = {}) const {
+    iter_difference_t<I> n = 0;
+    for (; first != last; ++first) {
+      if ((std::invoke(pred, std::invoke(proj, *first)))) {
+        ++n;
+      }
+    }
+    return n;
+  }
+  template <class R, class Pred, class Proj = identity>
+    requires input_range<R> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr range_difference_t<R> operator()(R &&r, Pred pred,
+                                             Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct AllOf {
+  template <class I, class S, class Pred, class Proj = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr bool operator()(I first, S last, Pred pred, Proj proj = {}) const {
+    for (; first != last; ++first) {
+      if (!(std::invoke(pred, std::invoke(proj, *first)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  template <class R, class Pred, class Proj = identity>
+    requires input_range<R> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr bool operator()(R &&r, Pred pred, Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct AnyOf {
+  template <class I, class S, class Pred, class Proj = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr bool operator()(I first, S last, Pred pred, Proj proj = {}) const {
+    for (; first != last; ++first) {
+      if ((std::invoke(pred, std::invoke(proj, *first)))) {
+        return true;
+      }
+    }
+    return false;
+  }
+  template <class R, class Pred, class Proj = identity>
+    requires input_range<R> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr bool operator()(R &&r, Pred pred, Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct NoneOf {
+  template <class I, class S, class Pred, class Proj = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr bool operator()(I first, S last, Pred pred, Proj proj = {}) const {
+    for (; first != last; ++first) {
+      if ((std::invoke(pred, std::invoke(proj, *first)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  template <class R, class Pred, class Proj = identity>
+    requires input_range<R> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr bool operator()(R &&r, Pred pred, Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct ForEach {
+  template <class I, class S, class F, class Proj = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirectly_unary_invocable<F, projected<I, Proj>>
+  constexpr for_each_result<I, F> operator()(I first, S last, F f,
+                                             Proj proj = {}) const {
+    for (; first != last; ++first)
+      std::invoke(f, std::invoke(proj, *first));
+    return {std::move(first), std::move(f)};
+  }
+  template <class R, class F, class Proj = identity>
+    requires input_range<R> &&
+             indirectly_unary_invocable<F, projected<iterator_t<R>, Proj>>
+  constexpr for_each_result<borrowed_iterator_t<R>, F>
+  operator()(R &&r, F f, Proj proj = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(f),
+                          std::move(proj));
+    return {std::move(result.in), std::move(result.fun)};
+  }
+};
+struct ForEachN {
+  template <class I, class F, class Proj = identity>
+    requires input_iterator<I> &&
+             indirectly_unary_invocable<F, projected<I, Proj>>
+  constexpr for_each_n_result<I, F> operator()(I first, iter_difference_t<I> n,
+                                               F f, Proj proj = {}) const {
+    for (; n > 0; --n) {
+      std::invoke(f, std::invoke(proj, *first));
+      ++first;
+    }
+    return {std::move(first), std::move(f)};
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::Find find{};
+inline constexpr __cf_algo::FindIf find_if{};
+inline constexpr __cf_algo::FindIfNot find_if_not{};
+inline constexpr __cf_algo::Count count{};
+inline constexpr __cf_algo::CountIf count_if{};
+inline constexpr __cf_algo::AllOf all_of{};
+inline constexpr __cf_algo::AnyOf any_of{};
+inline constexpr __cf_algo::NoneOf none_of{};
+inline constexpr __cf_algo::ForEach for_each{};
+inline constexpr __cf_algo::ForEachN for_each_n{};
+} // namespace std::ranges
+#if __cplusplus >= 202302L
+namespace std::ranges {
+namespace __cf_algo {
+
+struct FindLast {
+  template <class I, class S, class Proj = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, Proj>)>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, Proj>,
+                                       const T *>
+  constexpr subrange<I> operator()(I first, S last, const T &value,
+                                   Proj proj = {}) const {
+    auto found = first;
+    bool matched = false;
+    for (; first != last; ++first) {
+      if ((std::invoke(proj, *first) == value)) {
+        found = first;
+        matched = true;
+      }
+    }
+    return {matched ? found : first, first};
+  }
+  template <class R, class Proj = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, Proj>)>
+    requires forward_range<R> &&
+             indirect_binary_predicate<
+                 ranges::equal_to, projected<iterator_t<R>, Proj>, const T *>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, const T &value,
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(proj));
+  }
+};
+struct FindLastIf {
+  template <class I, class S, class Pred, class Proj = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr subrange<I> operator()(I first, S last, Pred pred,
+                                   Proj proj = {}) const {
+    auto found = first;
+    bool matched = false;
+    for (; first != last; ++first) {
+      if ((std::invoke(pred, std::invoke(proj, *first)))) {
+        found = first;
+        matched = true;
+      }
+    }
+    return {matched ? found : first, first};
+  }
+  template <class R, class Pred, class Proj = identity>
+    requires forward_range<R> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, Pred pred,
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct FindLastIfNot {
+  template <class I, class S, class Pred, class Proj = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  constexpr subrange<I> operator()(I first, S last, Pred pred,
+                                   Proj proj = {}) const {
+    auto found = first;
+    bool matched = false;
+    for (; first != last; ++first) {
+      if (!(std::invoke(pred, std::invoke(proj, *first)))) {
+        found = first;
+        matched = true;
+      }
+    }
+    return {matched ? found : first, first};
+  }
+  template <class R, class Pred, class Proj = identity>
+    requires forward_range<R> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, Pred pred,
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct Contains {
+  template <class I, class S, class Proj = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, Proj>)>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, Proj>,
+                                       const T *>
+  constexpr bool operator()(I first, S last, const T &value,
+                            Proj proj = {}) const {
+    for (; first != last; ++first) {
+      if ((std::invoke(proj, *first) == value)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  template <class R, class Proj = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, Proj>)>
+    requires input_range<R> &&
+             indirect_binary_predicate<
+                 ranges::equal_to, projected<iterator_t<R>, Proj>, const T *>
+  constexpr bool operator()(R &&r, const T &value, Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(proj));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::FindLast find_last{};
+inline constexpr __cf_algo::FindLastIf find_last_if{};
+inline constexpr __cf_algo::FindLastIfNot find_last_if_not{};
+inline constexpr __cf_algo::Contains contains{};
+} // namespace std::ranges
+#endif
+#undef __CF_ALG_DEFAULT
+namespace std {
+template <class I, class Size, class F>
+constexpr I for_each_n(I first, Size n, F f) {
+  for (; n > 0; --n) {
+    f(*first);
+    ++first;
+  }
+  return first;
+}
+} // namespace std

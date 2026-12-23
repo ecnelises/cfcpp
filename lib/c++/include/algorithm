@@ -1,4 +1,6 @@
 #pragma once
+#include <__cf/algorithm_result>
+#include <__cf/version_algorithm>
 #include <functional>
 #include <iterator>
 
@@ -339,51 +341,6 @@ template <class I, class T>
 constexpr pair<I, I> equal_range(I first, I last, const T &v) {
   return {std::lower_bound(first, last, v), std::upper_bound(first, last, v)};
 }
-template <class I> constexpr bool is_sorted(I first, I last) {
-  if (first == last)
-    return true;
-  auto prior = first;
-  while (++first != last) {
-    if (*first < *prior)
-      return false;
-    prior = first;
-  }
-  return true;
-}
-
-// Restore a binary heap rooted at parent in the half-open range [0,n).
-template <class I, class C>
-constexpr void __cf_sift(I first, ptrdiff_t parent, ptrdiff_t n, C cmp) {
-  while (parent < n / 2) {
-    ptrdiff_t child = 2 * parent + 1;
-    if (child + 1 < n && cmp(first[child], first[child + 1]))
-      ++child;
-    if (!cmp(first[parent], first[child]))
-      return;
-    std::iter_swap(first + parent, first + child);
-    parent = child;
-  }
-}
-template <class I, class C> constexpr void make_heap(I first, I last, C cmp) {
-  ptrdiff_t n = last - first;
-  for (ptrdiff_t i = n / 2; i != 0;)
-    std::__cf_sift(first, --i, n, cmp);
-}
-template <class I, class C> constexpr void sort_heap(I first, I last, C cmp) {
-  ptrdiff_t n = last - first;
-  while (n > 1) {
-    std::iter_swap(first, first + --n);
-    std::__cf_sift(first, 0, n, cmp);
-  }
-}
-template <class I, class C> constexpr void sort(I first, I last, C cmp) {
-  std::make_heap(first, last, cmp);
-  std::sort_heap(first, last, cmp);
-}
-template <class I> constexpr void sort(I first, I last) {
-  std::less<decltype(*first)> cmp;
-  std::sort(first, last, cmp);
-}
 template <class I> constexpr bool next_permutation(I first, I last) {
   if (first == last)
     return false;
@@ -407,3 +364,7 @@ template <class I> constexpr bool next_permutation(I first, I last) {
   }
 }
 } // namespace std
+#include <__cf/algorithm_copy>
+#include <__cf/algorithm_find>
+#include <__cf/algorithm_heap>
+#include <__cf/algorithm_match>

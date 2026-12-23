@@ -1,0 +1,362 @@
+#pragma once
+#include <__cf/algorithm_result>
+namespace std::ranges {
+namespace __cf_algo {
+template <class I, class J, class Comp, class Proj>
+constexpr bool before(I a, J b, Comp &comp, Proj &proj) {
+  return std::invoke(comp, std::invoke(proj, *a), std::invoke(proj, *b));
+}
+
+// A heap uses offsets from first so that no past-the-end iterator is
+// dereferenced. Do the arithmetic only for nodes with a left child.
+template <class I, class D, class Comp, class Proj>
+constexpr void sift_down(I first, D parent, D count, Comp &comp, Proj &proj) {
+  while (parent < count / 2) {
+    D child = 2 * parent + 1;
+    if (child + 1 < count &&
+        before(first + child, first + child + 1, comp, proj))
+      ++child;
+    if (!before(first + parent, first + child, comp, proj))
+      break;
+    ranges::iter_swap(first + parent, first + child);
+    parent = child;
+  }
+}
+template <class I, class D, class Comp, class Proj>
+constexpr void sift_up(I first, D count, Comp &comp, Proj &proj) {
+  D child = count - 1;
+  while (child > 0) {
+    D parent = (child - 1) / 2;
+    if (!before(first + parent, first + child, comp, proj))
+      break;
+    ranges::iter_swap(first + parent, first + child);
+    child = parent;
+  }
+}
+template <class I, class D, class Comp, class Proj>
+constexpr void heapify(I first, D count, Comp &comp, Proj &proj) {
+  for (D i = count / 2; i > 0;)
+    sift_down(first, --i, count, comp, proj);
+}
+template <class I, class D, class Comp, class Proj>
+constexpr void extract_head(I first, D count, Comp &comp, Proj &proj) {
+  if (count > 1) {
+    ranges::iter_swap(first, first + --count);
+    sift_down(first, D(0), count, comp, proj);
+  }
+}
+template <class I, class D, class Comp, class Proj>
+constexpr void drain_heap(I first, D count, Comp &comp, Proj &proj) {
+  for (; count > 1; --count)
+    extract_head(first, count, comp, proj);
+}
+// Bound the heap to the output prefix, including the empty prefix.
+template <class I, class Comp, class Proj>
+constexpr void sort_prefix(I first, I middle, I finish, Comp &comp,
+                           Proj &proj) {
+  auto count = middle - first;
+  if (count == 0)
+    return;
+  heapify(first, count, comp, proj);
+  for (auto it = middle; it != finish; ++it) {
+    if (before(it, first, comp, proj)) {
+      ranges::iter_swap(it, first);
+      sift_down(first, decltype(count)(0), count, comp, proj);
+    }
+  }
+  drain_heap(first, count, comp, proj);
+}
+template <class I, class S, class Comp, class Proj>
+constexpr I sorted_prefix(I first, S last, Comp &comp, Proj &proj) {
+  if (first == last)
+    return first;
+  auto prior = first;
+  while (++first != last) {
+    if (before(first, prior, comp, proj))
+      break;
+    prior = first;
+  }
+  return first;
+}
+template <class I, class S, class Comp, class Proj>
+constexpr I heap_prefix(I first, S last, Comp &comp, Proj &proj) {
+  auto it = first;
+  if (it == last)
+    return it;
+  while (++it != last) {
+    auto parent = first + (it - first - 1) / 2;
+    if (before(parent, it, comp, proj))
+      break;
+  }
+  return it;
+}
+
+struct MakeHeap {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, Comp, Proj>
+  constexpr I operator()(I first, S last, Comp comp = {},
+                         Proj proj = {}) const {
+    auto finish = ranges::next(first, last);
+    heapify(first, finish - first, comp, proj);
+    return finish;
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires random_access_range<R> && sortable<iterator_t<R>, Comp, Proj>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Comp comp = {},
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct PushHeap {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, Comp, Proj>
+  constexpr I operator()(I first, S last, Comp comp = {},
+                         Proj proj = {}) const {
+    auto finish = ranges::next(first, last);
+    sift_up(first, finish - first, comp, proj);
+    return finish;
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires random_access_range<R> && sortable<iterator_t<R>, Comp, Proj>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Comp comp = {},
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct PopHeap {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, Comp, Proj>
+  constexpr I operator()(I first, S last, Comp comp = {},
+                         Proj proj = {}) const {
+    auto finish = ranges::next(first, last);
+    extract_head(first, finish - first, comp, proj);
+    return finish;
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires random_access_range<R> && sortable<iterator_t<R>, Comp, Proj>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Comp comp = {},
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct SortHeap {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, Comp, Proj>
+  constexpr I operator()(I first, S last, Comp comp = {},
+                         Proj proj = {}) const {
+    auto finish = ranges::next(first, last);
+    drain_heap(first, finish - first, comp, proj);
+    return finish;
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires random_access_range<R> && sortable<iterator_t<R>, Comp, Proj>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Comp comp = {},
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct Sort {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, Comp, Proj>
+  constexpr I operator()(I first, S last, Comp comp = {},
+                         Proj proj = {}) const {
+    auto finish = ranges::next(first, last);
+    sort_prefix(first, finish, finish, comp, proj);
+    return finish;
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires random_access_range<R> && sortable<iterator_t<R>, Comp, Proj>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Comp comp = {},
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct PartialSort {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, Comp, Proj>
+  constexpr I operator()(I first, I middle, S last, Comp comp = {},
+                         Proj proj = {}) const {
+    auto finish = ranges::next(first, last);
+    sort_prefix(first, middle, finish, comp, proj);
+    return finish;
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires random_access_range<R> && sortable<iterator_t<R>, Comp, Proj>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, iterator_t<R> middle,
+                                              Comp comp = {},
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), middle, ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct IsHeap {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<Comp, projected<I, Proj>>
+  constexpr bool operator()(I first, S last, Comp comp = {},
+                            Proj proj = {}) const {
+    return heap_prefix(first, last, comp, proj) == last;
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires random_access_range<R> &&
+             indirect_strict_weak_order<Comp, projected<iterator_t<R>, Proj>>
+  constexpr bool operator()(R &&r, Comp comp = {}, Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct IsHeapUntil {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<Comp, projected<I, Proj>>
+  constexpr I operator()(I first, S last, Comp comp = {},
+                         Proj proj = {}) const {
+    return heap_prefix(first, last, comp, proj);
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires random_access_range<R> &&
+             indirect_strict_weak_order<Comp, projected<iterator_t<R>, Proj>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Comp comp = {},
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct IsSorted {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<Comp, projected<I, Proj>>
+  constexpr bool operator()(I first, S last, Comp comp = {},
+                            Proj proj = {}) const {
+    return sorted_prefix(first, last, comp, proj) == last;
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<Comp, projected<iterator_t<R>, Proj>>
+  constexpr bool operator()(R &&r, Comp comp = {}, Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct IsSortedUntil {
+  template <class I, class S, class Comp = ranges::less, class Proj = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<Comp, projected<I, Proj>>
+  constexpr I operator()(I first, S last, Comp comp = {},
+                         Proj proj = {}) const {
+    return sorted_prefix(first, last, comp, proj);
+  }
+  template <class R, class Comp = ranges::less, class Proj = identity>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<Comp, projected<iterator_t<R>, Proj>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, Comp comp = {},
+                                              Proj proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::MakeHeap make_heap{};
+inline constexpr __cf_algo::PushHeap push_heap{};
+inline constexpr __cf_algo::PopHeap pop_heap{};
+inline constexpr __cf_algo::SortHeap sort_heap{};
+inline constexpr __cf_algo::Sort sort{};
+inline constexpr __cf_algo::PartialSort partial_sort{};
+inline constexpr __cf_algo::IsHeap is_heap{};
+inline constexpr __cf_algo::IsHeapUntil is_heap_until{};
+inline constexpr __cf_algo::IsSorted is_sorted{};
+inline constexpr __cf_algo::IsSortedUntil is_sorted_until{};
+} // namespace std::ranges
+
+namespace std {
+template <class I, class Comp>
+constexpr void make_heap(I first, I last, Comp comp) {
+  identity proj;
+  ranges::__cf_algo::heapify(first, last - first, comp, proj);
+}
+template <class I> constexpr void make_heap(I first, I last) {
+  std::make_heap(first, last, std::less<>());
+}
+template <class I, class Comp>
+constexpr void push_heap(I first, I last, Comp comp) {
+  identity proj;
+  ranges::__cf_algo::sift_up(first, last - first, comp, proj);
+}
+template <class I> constexpr void push_heap(I first, I last) {
+  std::push_heap(first, last, std::less<>());
+}
+template <class I, class Comp>
+constexpr void pop_heap(I first, I last, Comp comp) {
+  identity proj;
+  ranges::__cf_algo::extract_head(first, last - first, comp, proj);
+}
+template <class I> constexpr void pop_heap(I first, I last) {
+  std::pop_heap(first, last, std::less<>());
+}
+template <class I, class Comp>
+constexpr void sort_heap(I first, I last, Comp comp) {
+  identity proj;
+  ranges::__cf_algo::drain_heap(first, last - first, comp, proj);
+}
+template <class I> constexpr void sort_heap(I first, I last) {
+  std::sort_heap(first, last, std::less<>());
+}
+template <class I, class Comp> constexpr void sort(I first, I last, Comp comp) {
+  identity proj;
+  ranges::__cf_algo::sort_prefix(first, last, last, comp, proj);
+}
+template <class I> constexpr void sort(I first, I last) {
+  std::sort(first, last, std::less<>());
+}
+template <class I, class Comp>
+constexpr void partial_sort(I first, I middle, I last, Comp comp) {
+  identity proj;
+  ranges::__cf_algo::sort_prefix(first, middle, last, comp, proj);
+}
+template <class I> constexpr void partial_sort(I first, I middle, I last) {
+  std::partial_sort(first, middle, last, std::less<>());
+}
+template <class I, class Comp>
+constexpr bool is_heap(I first, I last, Comp comp) {
+  identity proj;
+  return ranges::__cf_algo::heap_prefix(first, last, comp, proj) == last;
+}
+template <class I> constexpr bool is_heap(I first, I last) {
+  return std::is_heap(first, last, std::less<>());
+}
+template <class I, class Comp>
+constexpr I is_heap_until(I first, I last, Comp comp) {
+  identity proj;
+  return ranges::__cf_algo::heap_prefix(first, last, comp, proj);
+}
+template <class I> constexpr I is_heap_until(I first, I last) {
+  return std::is_heap_until(first, last, std::less<>());
+}
+template <class I, class Comp>
+constexpr bool is_sorted(I first, I last, Comp comp) {
+  identity proj;
+  return ranges::__cf_algo::sorted_prefix(first, last, comp, proj) == last;
+}
+template <class I> constexpr bool is_sorted(I first, I last) {
+  return std::is_sorted(first, last, std::less<>());
+}
+template <class I, class Comp>
+constexpr I is_sorted_until(I first, I last, Comp comp) {
+  identity proj;
+  return ranges::__cf_algo::sorted_prefix(first, last, comp, proj);
+}
+template <class I> constexpr I is_sorted_until(I first, I last) {
+  return std::is_sorted_until(first, last, std::less<>());
+}
+} // namespace std

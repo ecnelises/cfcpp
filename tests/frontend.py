@@ -58,27 +58,25 @@ int main() { example::Site::record(); }
                 error = json.loads(tool("check", "--json", src, ok=False))
                 self.assertEqual(error["code"], "E.builtin.signature")
 
-        def test_searchers(self):
-            src = ROOT / "tests/programs/searchers.cpp"
+        def check_native_model(self, name, year, expected):
+            src = ROOT / f"tests/programs/{name}.cpp"
             with tempfile.TemporaryDirectory() as tmp:
-                exe = Path(tmp) / "searchers"
+                exe = Path(tmp) / name
                 for opt in ("-O0", "-O2"):
                     with self.subTest(opt=opt):
-                        tool("", "-std=c++20", opt, src, "-o", exe)
+                        tool("", f"-std=c++{year}", opt, src, "-o", exe)
                         result = subprocess.run([exe], timeout=30, capture_output=True, text=True)
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                        self.assertEqual((result.stdout, result.stderr), ("64897 pairs\n", ""))
+                        self.assertEqual((result.stdout, result.stderr), (expected, ""))
+
+        def test_searchers(self):
+            self.check_native_model("searchers", 20, "64897 pairs\n")
 
         def test_packed_bits(self):
-            src = ROOT / "tests/programs/packed_bits.cpp"
-            with tempfile.TemporaryDirectory() as tmp:
-                exe = Path(tmp) / "packed-bits"
-                for opt in ("-O0", "-O2"):
-                    with self.subTest(opt=opt):
-                        tool("", "-std=c++20", opt, src, "-o", exe)
-                        result = subprocess.run([exe], timeout=30, capture_output=True, text=True)
-                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                        self.assertEqual((result.stdout, result.stderr), ("16384 transitions\n", ""))
+            self.check_native_model("packed_bits", 20, "16384 transitions\n")
+
+        def test_range_sequences(self):
+            self.check_native_model("range_sequences", 23, "43720 pairs\n")
 
         def test_vm_arguments_and_limits(self):
             source = r"""
