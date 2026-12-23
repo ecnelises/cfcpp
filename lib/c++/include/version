@@ -30,6 +30,7 @@
 #include <__cf/version_numeric>
 #include <__cf/version_optional>
 #include <__cf/version_queue>
+#include <__cf/version_random>
 #include <__cf/version_ranges>
 #include <__cf/version_ratio>
 #include <__cf/version_set>

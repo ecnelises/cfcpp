@@ -1,0 +1,50 @@
+#pragma once
+#include <cstdint>
+#include <iosfwd>
+
+namespace std {
+namespace __cf {
+template <class Stream> struct RandomFormat {
+  Stream &stream;
+  typename Stream::fmtflags flags;
+  typename Stream::char_type fill;
+  RandomFormat(Stream &s, bool output)
+      : stream(s), flags(s.flags()), fill(s.fill()) {
+    s.flags(s.dec | (output ? s.left : s.skipws));
+    if (output)
+      s.fill(s.widen(' '));
+  }
+  ~RandomFormat() {
+    stream.flags(flags);
+    stream.fill(fill);
+  }
+};
+template <class I, class T>
+bool read_word(I &in, T &value, uint64_t maximum, uint64_t minimum = 0) {
+  unsigned long long word;
+  if (!(in >> word) || word < minimum || word > maximum)
+    return false;
+  value = static_cast<T>(word);
+  return true;
+}
+} // namespace __cf
+
+template <class C, class T, class E>
+  requires requires { typename E::__cf_random_state; }
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &out, const E &engine) {
+  __cf::RandomFormat<basic_ostream<C, T>> guard(out, true);
+  engine.__write(out);
+  return out;
+}
+template <class C, class T, class E>
+  requires requires { typename E::__cf_random_state; }
+basic_istream<C, T> &operator>>(basic_istream<C, T> &in, E &engine) {
+  __cf::RandomFormat<basic_istream<C, T>> guard(in, false);
+  E next = engine;
+  if (next.__read(in))
+    engine = next;
+  else
+    in.setstate(in.failbit);
+  return in;
+}
+} // namespace std

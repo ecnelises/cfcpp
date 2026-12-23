@@ -1,0 +1,344 @@
+#pragma once
+#include <__cf/random_io>
+#include <bit>
+#include <concepts>
+#include <cstdint>
+
+namespace std {
+template <class G>
+concept uniform_random_bit_generator =
+    invocable<G &> && unsigned_integral<invoke_result_t<G &>> && requires {
+      { G::min() } -> same_as<invoke_result_t<G &>>;
+      { G::max() } -> same_as<invoke_result_t<G &>>;
+      requires(G::min() < G::max());
+    };
+
+namespace __cf {
+template <class S, class E>
+concept EngineSeed = !is_same_v<remove_cvref_t<S>, E> &&
+                     !is_convertible_v<S, typename E::result_type>;
+
+constexpr uint64_t low_mask(size_t width) {
+  return width == 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
+}
+
+inline uint64_t seed_word(const uint_least32_t *words, size_t width) {
+  uint64_t value = words[0];
+  if (width > 32)
+    value |= uint64_t(words[1]) << 32;
+  return value & low_mask(width);
+}
+
+// Both inputs are reduced. Avoid overflowing even when the modulus is
+// close to the largest representable integer.
+inline uint64_t add_mod(uint64_t x, uint64_t y, uint64_t modulus) {
+  if (!modulus)
+    return x + y;
+  return x >= modulus - y ? x - (modulus - y) : x + y;
+}
+inline uint64_t multiply_mod(uint64_t x, uint64_t y, uint64_t modulus) {
+  if (!modulus)
+    return x * y;
+  if (!y || x <= UINT64_MAX / y)
+    return x * y % modulus;
+  uint64_t product = 0;
+  while (y) {
+    if (y & 1)
+      product = add_mod(product, x, modulus);
+    x = add_mod(x, x, modulus);
+    y >>= 1;
+  }
+  return product;
+}
+} // namespace __cf
+
+template <class UInt, UInt a, UInt c, UInt m> class linear_congruential_engine {
+  static_assert(__bit_unsigned<UInt>);
+  static_assert(!m || (a < m && c < m));
+  UInt __state;
+
+public:
+  using result_type = UInt;
+  static constexpr result_type multiplier = a;
+  static constexpr result_type increment = c;
+  static constexpr result_type modulus = m;
+  static constexpr result_type default_seed = 1u;
+  static constexpr result_type min() { return c ? 0 : 1; }
+  static constexpr result_type max() { return static_cast<UInt>(m - 1); }
+
+  linear_congruential_engine() { seed(); }
+  explicit linear_congruential_engine(result_type value) { seed(value); }
+  template <class S>
+    requires __cf::EngineSeed<S, linear_congruential_engine>
+  explicit linear_congruential_engine(S &seq) {
+    seed(seq);
+  }
+
+  void seed(result_type value = default_seed) {
+    if constexpr (m != 0)
+      value %= m;
+    __state = !c && !value ? 1 : value;
+  }
+  template <class S>
+    requires __cf::EngineSeed<S, linear_congruential_engine>
+  void seed(S &seq) {
+    constexpr size_t width = std::bit_width(max());
+    uint_least32_t words[3 + (width + 31) / 32];
+    seq.generate(words, words + 3 + (width + 31) / 32);
+    uint64_t value = __cf::seed_word(words + 3, width > 32 ? 64 : 32);
+    if constexpr (m != 0)
+      value %= m;
+    seed(static_cast<UInt>(value));
+  }
+  result_type operator()() {
+    if constexpr (m == 0)
+      __state = static_cast<UInt>(uint64_t(a) * __state + c);
+    else if constexpr (sizeof(UInt) <= 4 || m == 1 ||
+                       a <= (UINT64_MAX - c) / (m - 1))
+      __state = static_cast<UInt>((uint64_t(a) * __state + c) % m);
+    else
+      __state = __cf::add_mod(__cf::multiply_mod(a, __state, m), c, m);
+    return __state;
+  }
+  void discard(unsigned long long count) {
+    // Compose affine maps by squaring, including for non-prime moduli.
+    uint64_t factor = a;
+    uint64_t offset = c;
+    while (count) {
+      if (count & 1)
+        __state =
+            __cf::add_mod(__cf::multiply_mod(factor, __state, m), offset, m);
+      offset = __cf::add_mod(__cf::multiply_mod(factor, offset, m), offset, m);
+      factor = __cf::multiply_mod(factor, factor, m);
+      count >>= 1;
+    }
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const { out << uint64_t(__state); }
+  template <class I> bool __read(I &in) {
+    return __cf::read_word(in, __state, max(), min());
+  }
+  bool operator==(const linear_congruential_engine &other) const {
+    return __state == other.__state;
+  }
+};
+
+using minstd_rand0 =
+    linear_congruential_engine<uint_fast32_t, 16807, 0, 2147483647>;
+using minstd_rand =
+    linear_congruential_engine<uint_fast32_t, 48271, 0, 2147483647>;
+using default_random_engine = minstd_rand0;
+} // namespace std
+
+namespace std {
+namespace __cf {
+template <class UInt, size_t Width, size_t N> struct EngineRing {
+  UInt words[N];
+  size_t head = 0;
+
+  UInt at(size_t offset) const {
+    size_t index = head + offset;
+    return words[index >= N ? index - N : index];
+  }
+  void push(UInt word) {
+    words[head] = word;
+    if (++head == N)
+      head = 0;
+  }
+  template <class S> void seed(S &seq) {
+    constexpr size_t chunks = (Width + 31) / 32;
+    uint_least32_t input[chunks * N];
+    seq.generate(input, input + chunks * N);
+    head = 0;
+    for (size_t i = 0; i < N; ++i)
+      words[i] = seed_word(input + i * chunks, Width);
+  }
+  template <class O> void __write(O &out) const {
+    out << uint64_t(at(0));
+    for (size_t i = 1; i < N; ++i)
+      out << out.widen(' ') << uint64_t(at(i));
+  }
+  template <class I> bool __read(I &in) {
+    head = 0;
+    for (size_t i = 0; i < N; ++i)
+      if (!__cf::read_word(in, words[i], low_mask(Width)))
+        return false;
+    return true;
+  }
+  bool operator==(const EngineRing &other) const {
+    for (size_t i = 0; i < N; ++i)
+      if (at(i) != other.at(i))
+        return false;
+    return true;
+  }
+};
+} // namespace __cf
+
+template <class UInt, size_t w, size_t n, size_t m, size_t r, UInt a, size_t u,
+          UInt d, size_t s, UInt b, size_t t, UInt c, size_t l, UInt f>
+class mersenne_twister_engine {
+  static_assert(__bit_unsigned<UInt>);
+  static_assert(m > 0 && m <= n && w > 2 && w <= sizeof(UInt) * 8);
+  static_assert(r <= w && u <= w && s <= w && t <= w && l <= w);
+  static_assert((a | b | c | d | f) <= __cf::low_mask(w));
+  __cf::EngineRing<UInt, w, n> __ring;
+
+  UInt __advance() {
+    constexpr uint64_t low = __cf::low_mask(r);
+    uint64_t y = (__ring.at(0) & ~low) | (__ring.at(1) & low);
+    UInt next = __ring.at(m) ^ (y >> 1) ^ ((y & 1) ? a : 0);
+    __ring.push(next);
+    return next;
+  }
+
+public:
+  using result_type = UInt;
+  static constexpr size_t word_size = w;
+  static constexpr size_t state_size = n;
+  static constexpr size_t shift_size = m;
+  static constexpr size_t mask_bits = r;
+  static constexpr result_type xor_mask = a;
+  static constexpr size_t tempering_u = u;
+  static constexpr result_type tempering_d = d;
+  static constexpr size_t tempering_s = s;
+  static constexpr result_type tempering_b = b;
+  static constexpr size_t tempering_t = t;
+  static constexpr result_type tempering_c = c;
+  static constexpr size_t tempering_l = l;
+  static constexpr result_type initialization_multiplier = f;
+  static constexpr result_type default_seed = 5489u;
+  static constexpr result_type min() { return 0; }
+  static constexpr result_type max() { return __cf::low_mask(w); }
+
+  mersenne_twister_engine() { seed(); }
+  explicit mersenne_twister_engine(result_type value) { seed(value); }
+  template <class S>
+    requires __cf::EngineSeed<S, mersenne_twister_engine>
+  explicit mersenne_twister_engine(S &seq) {
+    seed(seq);
+  }
+  void seed(result_type value = default_seed) {
+    __ring.head = 0;
+    uint64_t x = value & max();
+    __ring.words[0] = x;
+    for (size_t i = 1; i < n; ++i) {
+      x = (f * (x ^ (x >> (w - 2))) + i) & max();
+      __ring.words[i] = x;
+    }
+  }
+  template <class S>
+    requires __cf::EngineSeed<S, mersenne_twister_engine>
+  void seed(S &seq) {
+    __ring.seed(seq);
+    if (__ring.words[0] & ~__cf::low_mask(r))
+      return;
+    for (size_t i = 1; i < n; ++i)
+      if (__ring.words[i])
+        return;
+    __ring.words[0] = uint64_t(1) << (w - 1);
+  }
+  result_type operator()() {
+    uint64_t x = __advance();
+    if constexpr (u < w)
+      x ^= (x >> u) & d;
+    if constexpr (s < w)
+      x ^= (x << s) & b;
+    if constexpr (t < w)
+      x ^= (x << t) & c;
+    if constexpr (l < w)
+      x ^= x >> l;
+    return x;
+  }
+  void discard(unsigned long long count) {
+    while (count--)
+      __advance();
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const { __ring.__write(out); }
+  template <class I> bool __read(I &in) { return __ring.__read(in); }
+  bool operator==(const mersenne_twister_engine &other) const {
+    return __ring == other.__ring;
+  }
+};
+
+using mt19937 =
+    mersenne_twister_engine<uint_fast32_t, 32, 624, 397, 31, 0x9908b0dfu, 11,
+                            0xffffffffu, 7, 0x9d2c5680u, 15, 0xefc60000u, 18,
+                            1812433253u>;
+using mt19937_64 =
+    mersenne_twister_engine<uint_fast64_t, 64, 312, 156, 31,
+                            0xb5026f5aa96619e9ull, 29, 0x5555555555555555ull,
+                            17, 0x71d67fffeda60000ull, 37,
+                            0xfff7eee000000000ull, 43, 6364136223846793005ull>;
+
+template <class UInt, size_t w, size_t s, size_t r>
+class subtract_with_carry_engine {
+  static_assert(__bit_unsigned<UInt>);
+  static_assert(w > 0 && w <= sizeof(UInt) * 8 && s > 0 && s < r);
+  __cf::EngineRing<UInt, w, r> __ring;
+  bool __carry;
+
+public:
+  using result_type = UInt;
+  static constexpr size_t word_size = w;
+  static constexpr size_t short_lag = s;
+  static constexpr size_t long_lag = r;
+  static constexpr result_type default_seed = 19780503u;
+  static constexpr result_type min() { return 0; }
+  static constexpr result_type max() { return __cf::low_mask(w); }
+
+  subtract_with_carry_engine() { seed(); }
+  explicit subtract_with_carry_engine(result_type value) { seed(value); }
+  template <class S>
+    requires __cf::EngineSeed<S, subtract_with_carry_engine>
+  explicit subtract_with_carry_engine(S &seq) {
+    seed(seq);
+  }
+  void seed(result_type value = default_seed) {
+    using Seeder =
+        linear_congruential_engine<uint_least32_t, 40014, 0, 2147483563>;
+    Seeder gen(static_cast<uint_least32_t>(value ? value % 2147483563u
+                                                 : default_seed));
+    __ring.head = 0;
+    for (size_t i = 0; i < r; ++i) {
+      uint64_t x = gen();
+      if constexpr (w > 32)
+        x |= uint64_t(gen()) << 32;
+      __ring.words[i] = x & max();
+    }
+    __carry = __ring.words[r - 1] == 0;
+  }
+  template <class S>
+    requires __cf::EngineSeed<S, subtract_with_carry_engine>
+  void seed(S &seq) {
+    __ring.seed(seq);
+    __carry = __ring.words[r - 1] == 0;
+  }
+  result_type operator()() {
+    uint64_t x = __ring.at(r - s);
+    uint64_t y = __ring.at(0);
+    UInt next = (x - y - __carry) & max();
+    __carry = x < y || (x == y && __carry);
+    __ring.push(next);
+    return next;
+  }
+  void discard(unsigned long long count) {
+    while (count--)
+      (*this)();
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const {
+    __ring.__write(out);
+    out << out.widen(' ') << unsigned(__carry);
+  }
+  template <class I> bool __read(I &in) {
+    return __ring.__read(in) && __cf::read_word(in, __carry, 1);
+  }
+  bool operator==(const subtract_with_carry_engine &other) const {
+    return __carry == other.__carry && __ring == other.__ring;
+  }
+};
+
+using ranlux24_base = subtract_with_carry_engine<uint_fast32_t, 24, 10, 24>;
+using ranlux48_base = subtract_with_carry_engine<uint_fast64_t, 48, 5, 12>;
+} // namespace std

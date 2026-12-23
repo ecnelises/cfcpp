@@ -1,0 +1,168 @@
+#pragma once
+#include <__cf/random_engine>
+
+namespace std {
+template <class Engine, size_t p, size_t r> class discard_block_engine {
+  static_assert(0 < r && r <= p);
+  Engine __engine;
+  size_t __used;
+  void __reset() { __used = 0; }
+
+public:
+  using result_type = typename Engine::result_type;
+  static constexpr size_t block_size = p;
+  static constexpr size_t used_block = r;
+  static constexpr result_type min() { return Engine::min(); }
+  static constexpr result_type max() { return Engine::max(); }
+#define __CF_ADAPTOR discard_block_engine
+#include <__cf/random_adaptor_members>
+
+  result_type operator()() {
+    if (__used == r) {
+      __engine.discard(p - r);
+      __used = 0;
+    }
+    ++__used;
+    return __engine();
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const {
+    out << __engine << out.widen(' ') << __used;
+  }
+  template <class I> bool __read(I &in) {
+    return (in >> __engine) && __cf::read_word(in, __used, r);
+  }
+  bool operator==(const discard_block_engine &other) const {
+    return __used == other.__used && __engine == other.__engine;
+  }
+};
+
+namespace __cf {
+template <class G> constexpr uint64_t generator_range() {
+  return uint64_t(G::max()) - G::min() + 1;
+}
+
+// A zero range represents 2^64. Split the requested bits into nearly
+// equal groups, adding a draw if that reduces rejection overhead.
+template <class G> uint64_t independent_bits(G &gen, size_t width) {
+  constexpr uint64_t range = generator_range<G>();
+  constexpr size_t bits = range ? std::bit_width(range) - 1 : 64;
+  size_t count = (width + bits - 1) / bits;
+  uint64_t remainder = range & low_mask(width / count);
+  if (remainder > (range - remainder) / count)
+    ++count;
+  size_t small = width / count;
+  size_t split = count - width % count;
+  uint64_t result = 0;
+  for (size_t i = 0; i < count; ++i) {
+    size_t take = small + (i >= split);
+    uint64_t mask = low_mask(take);
+    uint64_t limit = range & ~mask;
+    uint64_t value;
+    do {
+      value = uint64_t(gen()) - G::min();
+    } while (limit && value >= limit);
+    if (take == 64)
+      return value;
+    result = (result << take) | (value & mask);
+  }
+  return result;
+}
+
+// Compute floor(k*x/range) without rounding a boundary to the next
+// table index. The partial remainder stays reduced after each bit.
+inline size_t shuffle_index(size_t k, uint64_t x, uint64_t range) {
+  if (range && x <= UINT64_MAX / k)
+    return k * x / range;
+  size_t index = 0;
+  uint64_t rem = 0;
+  for (int bit = std::bit_width(k); bit > 0; --bit) {
+    index = index * 2 + (rem >= range - rem && rem != 0);
+    rem = add_mod(rem, rem, range);
+    if ((k >> (bit - 1)) & 1) {
+      if (x && rem >= range - x)
+        ++index;
+      rem = add_mod(rem, x, range);
+    }
+  }
+  return index;
+}
+} // namespace __cf
+
+template <class Engine, size_t w, class UInt> class independent_bits_engine {
+  static_assert(__bit_unsigned<UInt>);
+  static_assert(0 < w && w <= sizeof(UInt) * 8);
+  Engine __engine;
+  void __reset() {}
+
+public:
+  using result_type = UInt;
+  static constexpr result_type min() { return 0; }
+  static constexpr result_type max() { return __cf::low_mask(w); }
+#define __CF_ADAPTOR independent_bits_engine
+#include <__cf/random_adaptor_members>
+
+  result_type operator()() { return __cf::independent_bits(__engine, w); }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const { out << __engine; }
+  template <class I> bool __read(I &in) { return bool(in >> __engine); }
+  bool operator==(const independent_bits_engine &other) const {
+    return __engine == other.__engine;
+  }
+};
+
+template <class Engine, size_t k> class shuffle_order_engine {
+  static_assert(k > 0);
+  Engine __engine;
+  typename Engine::result_type __table[k];
+  typename Engine::result_type __last;
+  void __reset() {
+    for (size_t i = 0; i < k; ++i)
+      __table[i] = __engine();
+    __last = __engine();
+  }
+
+public:
+  using result_type = typename Engine::result_type;
+  static constexpr size_t table_size = k;
+  static constexpr result_type min() { return Engine::min(); }
+  static constexpr result_type max() { return Engine::max(); }
+#define __CF_ADAPTOR shuffle_order_engine
+#include <__cf/random_adaptor_members>
+
+  result_type operator()() {
+    size_t index =
+        __cf::shuffle_index(k, __last - min(), __cf::generator_range<Engine>());
+    __last = __table[index];
+    __table[index] = __engine();
+    return __last;
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const {
+    out << __engine;
+    for (size_t i = 0; i < k; ++i)
+      out << out.widen(' ') << uint64_t(__table[i]);
+    out << out.widen(' ') << uint64_t(__last);
+  }
+  template <class I> bool __read(I &in) {
+    if (!(in >> __engine))
+      return false;
+    for (size_t i = 0; i < k; ++i)
+      if (!__cf::read_word(in, __table[i], max(), min()))
+        return false;
+    return __cf::read_word(in, __last, max(), min());
+  }
+  bool operator==(const shuffle_order_engine &other) const {
+    if (__last != other.__last || __engine != other.__engine)
+      return false;
+    for (size_t i = 0; i < k; ++i)
+      if (__table[i] != other.__table[i])
+        return false;
+    return true;
+  }
+};
+
+using ranlux24 = discard_block_engine<ranlux24_base, 223, 23>;
+using ranlux48 = discard_block_engine<ranlux48_base, 389, 11>;
+using knuth_b = shuffle_order_engine<minstd_rand0, 256>;
+} // namespace std

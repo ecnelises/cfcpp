@@ -1,0 +1,190 @@
+#pragma once
+#include <__cf/random_engine>
+#include <array>
+
+namespace std {
+namespace __cf {
+// Return the upper half of a 64 by 64 product using four 32-bit limbs.
+inline uint64_t high_product(uint64_t x, uint64_t y) {
+  uint64_t x0 = x & UINT32_MAX;
+  uint64_t y0 = y & UINT32_MAX;
+  uint64_t x1 = x >> 32;
+  uint64_t y1 = y >> 32;
+  uint64_t cross = x1 * y0 + ((x0 * y0) >> 32);
+  uint64_t middle = x0 * y1 + (cross & UINT32_MAX);
+  return x1 * y1 + (cross >> 32) + (middle >> 32);
+}
+} // namespace __cf
+
+template <class UInt, size_t w, size_t n, size_t r, UInt... constants>
+class philox_engine {
+  static_assert(__bit_unsigned<UInt>);
+  static_assert(sizeof...(constants) == n && (n == 2 || n == 4));
+  static_assert(r > 0 && w > 0 && w <= sizeof(UInt) * 8);
+  static constexpr array<UInt, n / 2> __select(size_t offset) {
+    UInt values[n] = {constants...};
+    array<UInt, n / 2> result{};
+    for (size_t i = 0; i < n / 2; ++i)
+      result[i] = values[2 * i + offset];
+    return result;
+  }
+  UInt __key[n / 2];
+  UInt __counter[n];
+  UInt __output[n];
+  size_t __index;
+
+  void __clear() {
+    for (size_t i = 0; i < n; ++i) {
+      __counter[i] = 0;
+      __output[i] = 0;
+    }
+    __index = n - 1;
+  }
+  void __add(uint64_t blocks) {
+    for (size_t i = 0; i < n && blocks; ++i) {
+      uint64_t part = blocks & max();
+      if constexpr (w == 64)
+        blocks = 0;
+      else
+        blocks >>= w;
+      if (part > max() - __counter[i])
+        ++blocks;
+      __counter[i] = (__counter[i] + part) & max();
+    }
+  }
+  void __generate() {
+    for (size_t i = 0; i < n; ++i)
+      __output[i] = __counter[i];
+    for (size_t round = 0; round < r; ++round) {
+      if constexpr (n == 4) {
+        UInt tmp = __output[0];
+        __output[0] = __output[2];
+        __output[2] = tmp;
+      }
+      for (size_t k = 0; k < n / 2; ++k) {
+        uint64_t x = __output[2 * k];
+        uint64_t y = multipliers[k] & max();
+        uint64_t low = x * y;
+        uint64_t high;
+        if constexpr (w == 64)
+          high = __cf::high_product(x, y);
+        else if constexpr (w <= 32)
+          high = low >> w;
+        else
+          high = (low >> w) | (__cf::high_product(x, y) << (64 - w));
+        uint64_t key = __key[k] + round * round_consts[k];
+        __output[2 * k] = (high ^ key ^ __output[2 * k + 1]) & max();
+        __output[2 * k + 1] = low & max();
+      }
+    }
+    __add(1);
+  }
+
+public:
+  using result_type = UInt;
+  static constexpr size_t word_size = w;
+  static constexpr size_t word_count = n;
+  static constexpr size_t round_count = r;
+  static constexpr array<UInt, n / 2> multipliers = __select(0);
+  static constexpr array<UInt, n / 2> round_consts = __select(1);
+  static constexpr result_type default_seed = 20111115u;
+  static constexpr result_type min() { return 0; }
+  static constexpr result_type max() { return __cf::low_mask(w); }
+
+  philox_engine() { seed(); }
+  explicit philox_engine(result_type value) { seed(value); }
+  template <class S>
+    requires __cf::EngineSeed<S, philox_engine>
+  explicit philox_engine(S &seq) {
+    seed(seq);
+  }
+
+  void seed(result_type value = default_seed) {
+    __clear();
+    __key[0] = value & max();
+    if constexpr (n == 4)
+      __key[1] = 0;
+  }
+  template <class S>
+    requires __cf::EngineSeed<S, philox_engine>
+  void seed(S &seq) {
+    constexpr size_t chunks = (w + 31) / 32;
+    uint_least32_t words[n / 2 * chunks];
+    seq.generate(words, words + n / 2 * chunks);
+    __clear();
+    for (size_t i = 0; i < n / 2; ++i)
+      __key[i] = __cf::seed_word(words + i * chunks, w);
+  }
+  void set_counter(const array<result_type, n> &counter) {
+    for (size_t i = 0; i < n; ++i)
+      __counter[i] = counter[n - 1 - i] & max();
+    __index = n - 1;
+  }
+  result_type operator()() {
+    if (++__index == n) {
+      __generate();
+      __index = 0;
+    }
+    return __output[__index];
+  }
+  void discard(unsigned long long count) {
+    size_t remaining = n - 1 - __index;
+    if (count <= remaining) {
+      __index += count;
+      return;
+    }
+    count -= remaining;
+    __add(count / n);
+    __index = n - 1;
+    if (count % n) {
+      __generate();
+      __index = count % n - 1;
+    }
+  }
+  bool operator==(const philox_engine &other) const {
+    if (__index != other.__index)
+      return false;
+    for (size_t i = 0; i < n / 2; ++i)
+      if (__key[i] != other.__key[i])
+        return false;
+    for (size_t i = 0; i < n; ++i)
+      if (__counter[i] != other.__counter[i])
+        return false;
+    return true;
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const {
+    out << uint64_t(__key[0]);
+    if constexpr (n == 4)
+      out << out.widen(' ') << uint64_t(__key[1]);
+    for (size_t i = 0; i < n; ++i)
+      out << out.widen(' ') << uint64_t(__counter[i]);
+    out << out.widen(' ') << __index;
+  }
+  template <class I> bool __read(I &in) {
+    for (size_t i = 0; i < n / 2; ++i)
+      if (!__cf::read_word(in, __key[i], max()))
+        return false;
+    for (size_t i = 0; i < n; ++i)
+      if (!__cf::read_word(in, __counter[i], max()))
+        return false;
+    if (!__cf::read_word(in, __index, n - 1))
+      return false;
+    if (__index != n - 1) {
+      for (size_t i = 0; i < n; ++i) {
+        __counter[i] = (uint64_t(__counter[i]) - 1) & max();
+        if (__counter[i] != max())
+          break;
+      }
+      __generate();
+    }
+    return true;
+  }
+};
+
+using philox4x32 = philox_engine<uint_fast32_t, 32, 4, 10, 0xcd9e8d57u,
+                                 0x9e3779b9u, 0xd2511f53u, 0xbb67ae85u>;
+using philox4x64 = philox_engine<uint_fast64_t, 64, 4, 10,
+                                 0xca5a826395121157ull, 0x9e3779b97f4a7c15ull,
+                                 0xd2e7470ee14c6c93ull, 0xbb67ae8584caa73bull>;
+} // namespace std

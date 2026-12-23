@@ -88,6 +88,10 @@ int main() { example::Site::record(); }
             self.check_native_model("rb_invariants", 20,
                                     "14400 order pairs and 65536 red-black edits\n")
 
+        def test_random_engines(self):
+            self.check_native_model("random_engines", 20,
+                                    "10000 outputs from each of 9 engines\n")
+
         def test_hash_invariants(self):
             self.check_native_model("hash_invariants", 20, "65536 hash chain edits\n")
 
@@ -676,7 +680,7 @@ int main() {
                     self.assertEqual([h for h in data["headers"] if h["status"] == "rejected"], [])
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
-                                     "map", "set", "unordered_map", "unordered_set"} <=
+                                     "random", "map", "set", "unordered_map", "unordered_set"} <=
                                     {h["name"] for h in data["headers"] if h["status"] == "accepted"})
             without = json.loads(tool("check", "--headers", "-nostdinc"))
             self.assertEqual(without["total"], without["missing"])

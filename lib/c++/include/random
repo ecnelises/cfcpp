@@ -1,0 +1,7 @@
+#pragma once
+#include <__cf/random_adaptor>
+#include <__cf/seed_seq>
+#include <__cf/version_random>
+#if __cplusplus >= 202603L
+#include <__cf/philox>
+#endif

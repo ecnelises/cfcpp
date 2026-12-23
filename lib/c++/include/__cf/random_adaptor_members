@@ -1,0 +1,33 @@
+// Included by each adaptor after its result_type and reset operation.
+__CF_ADAPTOR() { __reset(); }
+explicit __CF_ADAPTOR(const Engine &e) : __engine(e) { __reset(); }
+explicit __CF_ADAPTOR(Engine &&e) : __engine(static_cast<Engine &&>(e)) {
+  __reset();
+}
+explicit __CF_ADAPTOR(result_type value) : __engine(value) { __reset(); }
+template <class S>
+  requires(__cf::EngineSeed<S, __CF_ADAPTOR> &&
+           !is_same_v<remove_cvref_t<S>, Engine>)
+explicit __CF_ADAPTOR(S &seq) : __engine(seq) {
+  __reset();
+}
+void seed() {
+  __engine.seed();
+  __reset();
+}
+void seed(result_type value) {
+  __engine.seed(value);
+  __reset();
+}
+template <class S>
+  requires __cf::EngineSeed<S, __CF_ADAPTOR>
+void seed(S &seq) {
+  __engine.seed(seq);
+  __reset();
+}
+const Engine &base() const noexcept { return __engine; }
+void discard(unsigned long long count) {
+  while (count--)
+    (*this)();
+}
+#undef __CF_ADAPTOR

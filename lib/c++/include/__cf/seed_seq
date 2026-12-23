@@ -1,0 +1,77 @@
+#pragma once
+#include <cstdint>
+#include <vector>
+
+namespace std {
+class seed_seq {
+public:
+  using result_type = uint_least32_t;
+
+private:
+  vector<result_type> __data;
+
+public:
+  seed_seq() noexcept = default;
+  seed_seq(const seed_seq &) = delete;
+  void operator=(const seed_seq &) = delete;
+  template <class T>
+  seed_seq(initializer_list<T> values)
+      : seed_seq(values.begin(), values.end()) {}
+  template <class I> seed_seq(I first, I last) {
+    while (first != last) {
+      __data.push_back(static_cast<result_type>(*first));
+      ++first;
+    }
+  }
+  size_t size() const noexcept { return __data.size(); }
+  template <class O> void param(O out) const {
+    for (size_t i = 0; i < size(); ++i) {
+      *out = __data[i];
+      ++out;
+    }
+  }
+  template <class I> void generate(I first, I last) {
+    if (first == last)
+      return;
+    size_t n = last - first;
+    size_t t = n >= 623  ? 11
+               : n >= 68 ? 7
+               : n >= 39 ? 5
+               : n >= 7  ? 3
+                         : (n - 1) / 2;
+    size_t p = (n - t) / 2;
+    size_t q = p + t;
+    size_t m = n > size() ? n : size() + 1;
+    for (size_t i = 0; i < n; ++i)
+      first[i] = 0x8b8b8b8bu;
+    // Keep the three writes sequenced even when their indices coincide.
+    for (size_t k = 0; k < m + n; ++k) {
+      size_t i = k % n;
+      size_t j = (i + p) % n;
+      size_t h = (i + q) % n;
+      result_type x = first[i];
+      result_type y = first[j];
+      result_type z = first[i ? i - 1 : n - 1];
+      if (k < m) {
+        result_type v = x ^ y ^ z;
+        result_type a = 1664525u * (v ^ (v >> 27));
+        result_type b = a + static_cast<result_type>(i);
+        if (!k)
+          b += static_cast<result_type>(size());
+        else if (k <= size())
+          b += __data[k - 1];
+        first[j] = static_cast<result_type>(y + a);
+        first[h] = static_cast<result_type>(first[h] + b);
+        first[i] = b;
+      } else {
+        result_type v = x + y + z;
+        result_type a = 1566083941u * (v ^ (v >> 27));
+        result_type b = a - static_cast<result_type>(i);
+        first[j] = y ^ a;
+        first[h] = first[h] ^ b;
+        first[i] = b;
+      }
+    }
+  }
+};
+} // namespace std
