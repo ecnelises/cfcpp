@@ -1,0 +1,98 @@
+#pragma once
+#include <__cf/iterator_traits>
+#include <__cf/pointer_traits>
+#include <compare>
+namespace std::__cf {
+// Coordinates wrap modulo size_t. Both the block width and map size
+// are powers of two. Their product divides the coordinate space, so
+// decrementing a zero coordinate simply selects the last block.
+template <class T, class P, bool Const> struct DequeIterator {
+  using iterator_concept = random_access_iterator_tag;
+  using iterator_category = random_access_iterator_tag;
+  using value_type = T;
+  using difference_type = ptrdiff_t;
+  using pointer = conditional_t<Const, const T *, T *>;
+  using reference = conditional_t<Const, const T &, T &>;
+  P *__map = nullptr;
+  size_t __capacity = 0;
+  size_t __width = 1;
+  size_t __pos = 0;
+
+  constexpr DequeIterator() noexcept = default;
+  constexpr DequeIterator(P *map, size_t slots, size_t width,
+                          size_t pos) noexcept
+      : __map(map), __capacity(slots), __width(width), __pos(pos) {}
+  template <bool C>
+    requires(Const && !C)
+  constexpr DequeIterator(const DequeIterator<T, P, C> &other) noexcept
+      : __map(other.__map), __capacity(other.__capacity),
+        __width(other.__width), __pos(other.__pos) {}
+
+  constexpr reference operator*() const noexcept {
+    __builtin_cfcpp_precondition(__capacity != 0);
+    auto block = std::to_address(__map[(__pos / __width) % __capacity]);
+    __builtin_cfcpp_precondition(block != nullptr);
+    return block[__pos % __width];
+  }
+  constexpr pointer operator->() const noexcept {
+    return std::addressof(**this);
+  }
+  constexpr reference operator[](difference_type n) const noexcept {
+    return *(*this + n);
+  }
+  constexpr DequeIterator &operator++() noexcept {
+    ++__pos;
+    return *this;
+  }
+  constexpr DequeIterator &operator--() noexcept {
+    --__pos;
+    return *this;
+  }
+  constexpr DequeIterator operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr DequeIterator operator--(int) noexcept {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr DequeIterator &operator+=(difference_type n) noexcept {
+    __pos += n;
+    return *this;
+  }
+  constexpr DequeIterator &operator-=(difference_type n) noexcept {
+    __pos -= n;
+    return *this;
+  }
+  friend constexpr DequeIterator operator+(DequeIterator i,
+                                           difference_type n) noexcept {
+    return i += n;
+  }
+  friend constexpr DequeIterator operator+(difference_type n,
+                                           DequeIterator i) noexcept {
+    return i += n;
+  }
+  friend constexpr DequeIterator operator-(DequeIterator i,
+                                           difference_type n) noexcept {
+    return i -= n;
+  }
+  template <bool C>
+  constexpr difference_type
+  operator-(const DequeIterator<T, P, C> &other) const noexcept {
+    __builtin_cfcpp_precondition(__map == other.__map);
+    return static_cast<difference_type>(__pos - other.__pos);
+  }
+  template <bool C>
+  constexpr bool
+  operator==(const DequeIterator<T, P, C> &other) const noexcept {
+    return __map == other.__map && __pos == other.__pos;
+  }
+  template <bool C>
+  constexpr strong_ordering
+  operator<=>(const DequeIterator<T, P, C> &other) const noexcept {
+    return (*this - other) <=> ptrdiff_t(0);
+  }
+};
+} // namespace std::__cf

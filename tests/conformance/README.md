@@ -40,6 +40,10 @@ The driver test compiles and executes `tests/programs/searchers.cpp` on the loca
 - [Sequence](../programs/range_sequences.cpp)compares 43,720 pairs of ternary sequences, with text length up to 6 and pattern length up to 3. It also checks the partial order and heap property of each prefix.
 - [Order statistics](../programs/order_statistics.cpp)Generate arrays of lengths 1 to 128 according to five distributions, compute the expected values for each rank using independent frequency tables, and verify the partitioning condition and element multiplicities, performing a total of 41,280 selections.
 
+### The independent model of the deque
+
+[The deque](../../docs/containers.md)uses a linear array as a reference, comparing 24,576 modifications, along with constant evaluation, allocators, exceptions, and VM counterexamples separated by clause.
+
 ### Independent model of integer arithmetic
 
 [Numerical algorithms and integer boundaries](../../docs/numeric.md) list exhaustive tests for 8-bit inputs, 64-bit random and boundary generators, VM counterexamples, and reference discrepancies. After executing `make arithmetic`, check `build/arithmetic.json`; both optimization levels should show zero discrepancies.

@@ -1,0 +1,606 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/deque_iterator>
+#include <__cf/from_range>
+#include <__cf/pmr_fwd>
+#include <__cf/range_access>
+#include <__cf/synth_compare>
+#include <__cf/version_deque>
+#include <initializer_list>
+#include <limits>
+#include <stdexcept>
+#if __cplusplus >= 202603L
+#define __CF_DEQUE_CX constexpr
+#else
+#define __CF_DEQUE_CX
+#endif
+namespace std {
+template <class T, class Alloc = allocator<T>> class deque {
+  using Traits = allocator_traits<Alloc>;
+  static_assert(is_same_v<typename Traits::value_type, T>);
+
+public:
+  using value_type = T;
+  using allocator_type = Alloc;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using reference = T &;
+  using const_reference = const T &;
+  using pointer = typename Traits::pointer;
+  using const_pointer = typename Traits::const_pointer;
+  using iterator = __cf::DequeIterator<T, pointer, false>;
+  using const_iterator = __cf::DequeIterator<T, pointer, true>;
+#include <__cf/reverse_members>
+
+private:
+  using MapAlloc = typename Traits::template rebind_alloc<pointer>;
+  using MapTraits = allocator_traits<MapAlloc>;
+  using Map = typename MapTraits::pointer;
+  Alloc __alloc;
+  Map __map{};
+  size_t __capacity = 0;
+  size_t __first = 0;
+  size_t __size = 0;
+
+  constexpr size_t __choose_width() const noexcept {
+    size_t limit = Traits::max_size(__alloc);
+    size_t n = 1;
+    while (n < 64 && n <= limit / 2 && sizeof(T) <= 256 / n)
+      n *= 2;
+    return n;
+  }
+  size_t __width = __choose_width();
+
+  constexpr pointer *__table() const noexcept {
+    return __capacity ? std::to_address(__map) : nullptr;
+  }
+  constexpr size_t __blocks() const noexcept {
+    return __size ? 1 + (__first % __width + __size - 1) / __width : 0;
+  }
+  constexpr size_t __slot(size_t pos) const noexcept {
+    return (pos / __width) % __capacity;
+  }
+  constexpr T *__address(size_t pos) const noexcept {
+    return std::to_address(__table()[__slot(pos)]) + pos % __width;
+  }
+  constexpr void __free_table(Map map, size_t cap) noexcept {
+    if (!cap)
+      return;
+    MapAlloc alloc(__alloc);
+    for (size_t i = 0; i < cap; ++i)
+      std::destroy_at(std::to_address(map) + i);
+    MapTraits::deallocate(alloc, map, cap);
+  }
+  // Construct the replacement table without disturbing the live one.
+  // Relocating pointers preserves every element's address.
+  constexpr Map __new_table(size_t cap) {
+    MapAlloc alloc(__alloc);
+    if (cap > MapTraits::max_size(alloc))
+      throw length_error("deque map");
+    Map result = MapTraits::allocate(alloc, cap);
+    pointer *table = std::to_address(result);
+    for (size_t i = 0; i < cap; ++i)
+      std::construct_at(table + i);
+    size_t start = __first / __width;
+    size_t count = __blocks();
+    for (size_t i = 0; i < count; ++i)
+      table[(start + i) % cap] = __table()[(start + i) % __capacity];
+    return result;
+  }
+  constexpr void __replace_table(Map next, size_t slots) noexcept {
+    __free_table(__map, __capacity);
+    __map = next;
+    __capacity = slots;
+  }
+
+  template <bool Front, class... Args>
+  constexpr T &__emplace_edge(Args &&...args) {
+    if (__size == max_size())
+      throw length_error("deque capacity");
+    size_t pos = Front ? __first - 1 : __first + __size;
+    bool fresh = !__size || pos % __width == (Front ? __width - 1 : 0);
+    T *result;
+    if (!fresh) {
+      result = __address(pos);
+      Traits::construct(__alloc, result, static_cast<Args &&>(args)...);
+    } else {
+      bool grow = __blocks() == __capacity;
+      size_t slots = __capacity ? 2 * __capacity : 1;
+      Map new_map{};
+      if (grow)
+        new_map = __new_table(slots);
+      pointer block{};
+      try {
+        block = Traits::allocate(__alloc, __width);
+        result = std::to_address(block) + pos % __width;
+        Traits::construct(__alloc, result, static_cast<Args &&>(args)...);
+      } catch (...) {
+        if (block != nullptr)
+          Traits::deallocate(__alloc, block, __width);
+        if (grow)
+          __free_table(new_map, slots);
+        throw;
+      }
+      // Commit only after construction. A failed insertion leaves even the
+      // old iterators valid when it would have grown the block table.
+      if (grow)
+        __replace_table(new_map, slots);
+      __table()[__slot(pos)] = block;
+    }
+    if constexpr (Front)
+      __first = pos;
+    ++__size;
+    return *result;
+  }
+  template <bool Front> constexpr void __pop_edge() noexcept {
+    __builtin_cfcpp_precondition(__size != 0);
+    size_t pos = Front ? __first : __first + __size - 1;
+    Traits::destroy(__alloc, __address(pos));
+    --__size;
+    if (!__size || pos % __width == (Front ? __width - 1 : 0)) {
+      auto &block = __table()[__slot(pos)];
+      Traits::deallocate(__alloc, block, __width);
+      block = pointer{};
+    }
+    if constexpr (Front)
+      ++__first;
+  }
+  constexpr void __release() noexcept {
+    while (__size)
+      __pop_edge<false>();
+    __replace_table(Map{}, 0);
+    __first = 0;
+  }
+  constexpr void __swap_storage(deque &other) noexcept {
+    __cf::swap_values(__map, other.__map);
+    std::swap(__capacity, other.__capacity);
+    std::swap(__first, other.__first);
+    std::swap(__size, other.__size);
+    std::swap(__width, other.__width);
+  }
+
+  template <class I, class S> constexpr void __append(I first, S last) {
+    auto old = __size;
+    try {
+      for (; first != last; ++first)
+        emplace_back(*first);
+    } catch (...) {
+      while (__size > old)
+        pop_back();
+      throw;
+    }
+  }
+  template <class... Args>
+  constexpr void __resize(size_t n, const Args &...args) {
+    if (n > max_size())
+      throw length_error("deque::resize");
+    while (__size > n)
+      pop_back();
+    auto old = __size;
+    try {
+      while (__size < n)
+        emplace_back(args...);
+    } catch (...) {
+      while (__size > old)
+        pop_back();
+      throw;
+    }
+  }
+
+  constexpr size_t __offset(const_iterator pos) const noexcept {
+    auto n = pos - cbegin();
+    __builtin_cfcpp_precondition(n >= 0 && static_cast<size_t>(n) <= __size);
+    return static_cast<size_t>(n);
+  }
+
+  constexpr void __reverse(size_t lo, size_t hi) {
+    while (lo < hi && lo < --hi) {
+      std::swap((*this)[lo], (*this)[hi]);
+      ++lo;
+    }
+  }
+  constexpr void __rotate(size_t lo, size_t mid, size_t hi) {
+    if (lo == mid || mid == hi)
+      return;
+    __reverse(lo, mid);
+    __reverse(mid, hi);
+    __reverse(lo, hi);
+  }
+
+  // Materialize a single-pass input before invalidating its iterators.
+  // Move the new elements into blocks on the nearer side, then rotate
+  // only the shorter old prefix or suffix across the inserted run.
+  constexpr iterator __insert_values(size_t pos, deque &values) {
+    size_t count = values.size();
+    if (!count)
+      return begin() + pos;
+    if (count > max_size() - __size)
+      throw length_error("deque::insert");
+    size_t old = __size;
+    bool front = pos < old - pos;
+    try {
+      if (front) {
+        for (size_t i = count; i; --i)
+          emplace_front(static_cast<T &&>(values[i - 1]));
+      } else {
+        for (size_t i = 0; i < count; ++i)
+          emplace_back(static_cast<T &&>(values[i]));
+      }
+    } catch (...) {
+      while (__size > old) {
+        if (front)
+          pop_front();
+        else
+          pop_back();
+      }
+      throw;
+    }
+    if (front)
+      __rotate(0, count, count + pos);
+    else
+      __rotate(pos, old, __size);
+    return begin() + pos;
+  }
+
+public:
+  __CF_DEQUE_CX deque() : deque(Alloc()) {}
+  __CF_DEQUE_CX explicit deque(const Alloc &alloc) : __alloc(alloc) {}
+  __CF_DEQUE_CX explicit deque(size_t n, const Alloc &alloc = Alloc())
+      : deque(alloc) {
+    resize(n);
+  }
+  __CF_DEQUE_CX deque(size_t n, const T &value, const Alloc &alloc = Alloc())
+      : deque(alloc) {
+    resize(n, value);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  __CF_DEQUE_CX deque(Input first, Input last, const Alloc &alloc = Alloc())
+      : deque(alloc) {
+    __append(first, last);
+  }
+  __CF_DEQUE_CX deque(initializer_list<T> values, const Alloc &alloc = Alloc())
+      : deque(alloc) {
+    __append(values.begin(), values.end());
+  }
+  __CF_DEQUE_CX deque(const deque &other)
+      : deque(Traits::select_on_container_copy_construction(other.__alloc)) {
+    __append(other.begin(), other.end());
+  }
+  __CF_DEQUE_CX deque(const deque &other, const type_identity_t<Alloc> &alloc)
+      : deque(alloc) {
+    __append(other.begin(), other.end());
+  }
+  __CF_DEQUE_CX deque(deque &&other) noexcept
+      : __alloc(static_cast<Alloc &&>(other.__alloc)) {
+    __swap_storage(other);
+  }
+  __CF_DEQUE_CX deque(deque &&other, const type_identity_t<Alloc> &alloc)
+      : deque(alloc) {
+    if constexpr (Traits::is_always_equal::value)
+      __swap_storage(other);
+    else if (__alloc == other.__alloc)
+      __swap_storage(other);
+    else {
+      for (auto &element : other)
+        emplace_back(static_cast<T &&>(element));
+      other.clear();
+    }
+  }
+  __CF_DEQUE_CX ~deque() { __release(); }
+  __CF_DEQUE_CX deque &operator=(const deque &other) {
+    if (this == &other)
+      return *this;
+    if constexpr (Traits::propagate_on_container_copy_assignment::value) {
+      if (!(__alloc == other.__alloc))
+        __release();
+      __alloc = other.__alloc;
+    }
+    deque next(other, __alloc);
+    __swap_storage(next);
+    return *this;
+  }
+  __CF_DEQUE_CX deque &
+  operator=(deque &&other) noexcept(Traits::is_always_equal::value) {
+    if (this == &other)
+      return *this;
+    if constexpr (Traits::propagate_on_container_move_assignment::value) {
+      __release();
+      __alloc = static_cast<Alloc &&>(other.__alloc);
+      __swap_storage(other);
+    } else {
+      deque next(static_cast<deque &&>(other), __alloc);
+      __swap_storage(next);
+    }
+    return *this;
+  }
+  __CF_DEQUE_CX deque &operator=(initializer_list<T> values) {
+    assign(values);
+    return *this;
+  }
+  __CF_DEQUE_CX void assign(size_t n, const T &value) {
+    deque next(n, value, __alloc);
+    __swap_storage(next);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  __CF_DEQUE_CX void assign(Input first, Input last) {
+    deque next(first, last, __alloc);
+    __swap_storage(next);
+  }
+  __CF_DEQUE_CX void assign(initializer_list<T> values) {
+    assign(values.begin(), values.end());
+  }
+
+public:
+  __CF_DEQUE_CX allocator_type get_allocator() const noexcept {
+    return __alloc;
+  }
+  __CF_DEQUE_CX iterator begin() noexcept {
+    return iterator(__table(), __capacity, __width, __first);
+  }
+  __CF_DEQUE_CX const_iterator begin() const noexcept { return cbegin(); }
+  __CF_DEQUE_CX const_iterator cbegin() const noexcept {
+    return const_iterator(__table(), __capacity, __width, __first);
+  }
+  __CF_DEQUE_CX iterator end() noexcept {
+    return iterator(__table(), __capacity, __width, __first + __size);
+  }
+  __CF_DEQUE_CX const_iterator end() const noexcept { return cend(); }
+  __CF_DEQUE_CX const_iterator cend() const noexcept {
+    return const_iterator(__table(), __capacity, __width, __first + __size);
+  }
+  [[nodiscard]] __CF_DEQUE_CX bool empty() const noexcept { return !__size; }
+  __CF_DEQUE_CX size_t size() const noexcept { return __size; }
+  __CF_DEQUE_CX size_t max_size() const noexcept {
+    auto n = Traits::max_size(__alloc);
+    size_t limit = numeric_limits<ptrdiff_t>::max();
+    return n < limit ? n : limit;
+  }
+  __CF_DEQUE_CX void resize(size_t n) { __resize(n); }
+  __CF_DEQUE_CX void resize(size_t n, const T &value) { __resize(n, value); }
+  __CF_DEQUE_CX void shrink_to_fit() {
+    if (empty()) {
+      __release();
+      return;
+    }
+    size_t cap = 1;
+    while (cap < __blocks())
+      cap *= 2;
+    if (cap < __capacity) {
+      try {
+        __replace_table(__new_table(cap), cap);
+      } catch (const bad_alloc &) {
+      }
+    }
+  }
+  __CF_DEQUE_CX T &operator[](size_t n) {
+    __builtin_cfcpp_precondition(n < __size);
+    return *__address(__first + n);
+  }
+  __CF_DEQUE_CX const T &operator[](size_t n) const {
+    __builtin_cfcpp_precondition(n < __size);
+    return *__address(__first + n);
+  }
+  __CF_DEQUE_CX T &at(size_t n) {
+    if (n >= __size)
+      throw out_of_range("deque::at");
+    return (*this)[n];
+  }
+  __CF_DEQUE_CX const T &at(size_t n) const {
+    if (n >= __size)
+      throw out_of_range("deque::at");
+    return (*this)[n];
+  }
+  __CF_DEQUE_CX T &front() { return (*this)[0]; }
+  __CF_DEQUE_CX const T &front() const { return (*this)[0]; }
+  __CF_DEQUE_CX T &back() { return (*this)[__size - 1]; }
+  __CF_DEQUE_CX const T &back() const { return (*this)[__size - 1]; }
+  template <class... Args> __CF_DEQUE_CX T &emplace_front(Args &&...args) {
+    return __emplace_edge<true>(static_cast<Args &&>(args)...);
+  }
+  template <class... Args> __CF_DEQUE_CX T &emplace_back(Args &&...args) {
+    return __emplace_edge<false>(static_cast<Args &&>(args)...);
+  }
+  __CF_DEQUE_CX void push_front(const T &x) { emplace_front(x); }
+  __CF_DEQUE_CX void push_front(T &&x) { emplace_front(static_cast<T &&>(x)); }
+  __CF_DEQUE_CX void push_back(const T &x) { emplace_back(x); }
+  __CF_DEQUE_CX void push_back(T &&x) { emplace_back(static_cast<T &&>(x)); }
+  __CF_DEQUE_CX void pop_front() { __pop_edge<true>(); }
+  __CF_DEQUE_CX void pop_back() { __pop_edge<false>(); }
+  __CF_DEQUE_CX void clear() noexcept {
+    while (__size)
+      pop_back();
+  }
+  __CF_DEQUE_CX void
+  swap(deque &other) noexcept(Traits::is_always_equal::value) {
+    if constexpr (Traits::propagate_on_container_swap::value)
+      __cf::swap_values(__alloc, other.__alloc);
+    else if constexpr (!Traits::is_always_equal::value)
+      __builtin_cfcpp_precondition(__alloc == other.__alloc);
+    __swap_storage(other);
+  }
+
+  template <class... Args>
+  __CF_DEQUE_CX iterator emplace(const_iterator position, Args &&...args) {
+    size_t pos = __offset(position);
+    if (pos == __size)
+      emplace_back(static_cast<Args &&>(args)...);
+    else if (!pos)
+      emplace_front(static_cast<Args &&>(args)...);
+    else {
+      deque values(__alloc);
+      values.emplace_back(static_cast<Args &&>(args)...);
+      return __insert_values(pos, values);
+    }
+    return begin() + pos;
+  }
+  __CF_DEQUE_CX iterator insert(const_iterator pos, const T &value) {
+    return emplace(pos, value);
+  }
+  __CF_DEQUE_CX iterator insert(const_iterator pos, T &&value) {
+    return emplace(pos, static_cast<T &&>(value));
+  }
+  __CF_DEQUE_CX iterator insert(const_iterator position, size_t count,
+                                const T &value) {
+    size_t pos = __offset(position);
+    if (count == 1)
+      return emplace(position, value);
+    if (count > max_size() - __size)
+      throw length_error("deque::insert");
+    deque values(count, value, __alloc);
+    return __insert_values(pos, values);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  __CF_DEQUE_CX iterator insert(const_iterator position, Input first,
+                                Input last) {
+    auto pos = __offset(position);
+    deque values(first, last, __alloc);
+    return __insert_values(pos, values);
+  }
+  __CF_DEQUE_CX iterator insert(const_iterator pos,
+                                initializer_list<T> values) {
+    return insert(pos, values.begin(), values.end());
+  }
+
+  __CF_DEQUE_CX iterator erase(const_iterator first, const_iterator last) {
+    size_t lo = __offset(first);
+    size_t hi = __offset(last);
+    __builtin_cfcpp_precondition(lo <= hi);
+    size_t count = hi - lo;
+    if (!count)
+      return begin() + lo;
+    if (lo < __size - hi) {
+      for (size_t i = lo; i; --i)
+        (*this)[i - 1 + count] = static_cast<T &&>((*this)[i - 1]);
+      for (size_t i = 0; i < count; ++i)
+        pop_front();
+    } else {
+      for (size_t i = hi; i < __size; ++i)
+        (*this)[i - count] = static_cast<T &&>((*this)[i]);
+      for (size_t i = 0; i < count; ++i)
+        pop_back();
+    }
+    return begin() + lo;
+  }
+  __CF_DEQUE_CX iterator erase(const_iterator pos) {
+    return erase(pos, pos + 1);
+  }
+
+#if __cplusplus >= 202302L
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_DEQUE_CX deque(from_range_t, R &&r, const Alloc &alloc = Alloc())
+      : deque(alloc) {
+    append_range(static_cast<R &&>(r));
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_DEQUE_CX void assign_range(R &&r) {
+    deque next(from_range, static_cast<R &&>(r), __alloc);
+    __swap_storage(next);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_DEQUE_CX iterator insert_range(const_iterator position, R &&r) {
+    auto pos = __offset(position);
+    deque values(from_range, static_cast<R &&>(r), __alloc);
+    return __insert_values(pos, values);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_DEQUE_CX void append_range(R &&r) {
+    __append(ranges::begin(r), ranges::end(r));
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_DEQUE_CX void prepend_range(R &&r) {
+    if constexpr (ranges::bidirectional_range<R> && ranges::common_range<R>) {
+      auto first = ranges::begin(r);
+      auto last = ranges::end(r);
+      size_t old = __size;
+      try {
+        while (first != last)
+          emplace_front(*--last);
+      } catch (...) {
+        while (__size > old)
+          pop_front();
+        throw;
+      }
+    } else {
+      deque values(from_range, static_cast<R &&>(r), __alloc);
+      size_t old = __size;
+      try {
+        for (size_t i = values.size(); i; --i)
+          emplace_front(static_cast<T &&>(values[i - 1]));
+      } catch (...) {
+        while (__size > old)
+          pop_front();
+        throw;
+      }
+    }
+  }
+#endif
+};
+template <class Input, class Alloc = allocator<iter_value_t<Input>>>
+  requires(!is_integral_v<Input>)
+deque(Input, Input, Alloc = Alloc()) -> deque<iter_value_t<Input>, Alloc>;
+#if __cplusplus >= 202302L
+template <class R, class Alloc = allocator<ranges::range_value_t<R>>>
+  requires ranges::input_range<R>
+deque(from_range_t, R &&, Alloc = Alloc())
+    -> deque<ranges::range_value_t<R>, Alloc>;
+#endif
+template <class T, class A>
+__CF_DEQUE_CX bool operator==(const deque<T, A> &a, const deque<T, A> &b) {
+  if (a.size() != b.size())
+    return false;
+  for (size_t i = 0; i < a.size(); ++i)
+    if (!(a[i] == b[i]))
+      return false;
+  return true;
+}
+template <class T, class A>
+  requires requires(const T &x) { __cf::synth_compare(x, x); }
+__CF_DEQUE_CX auto operator<=>(const deque<T, A> &a, const deque<T, A> &b) {
+  using Result = decltype(__cf::synth_compare(a[0], b[0]));
+  for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+    auto order = __cf::synth_compare(a[i], b[i]);
+    if (order != 0)
+      return order;
+  }
+  return static_cast<Result>(a.size() <=> b.size());
+}
+template <class T, class A>
+__CF_DEQUE_CX void swap(deque<T, A> &a,
+                        deque<T, A> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+template <class T, class A, class Pred>
+__CF_DEQUE_CX size_t erase_if(deque<T, A> &d, Pred pred) {
+  size_t j = 0;
+  for (size_t i = 0; i < d.size(); ++i) {
+    if (!pred(d[i])) {
+      if (i != j)
+        d[j] = static_cast<T &&>(d[i]);
+      ++j;
+    }
+  }
+  size_t removed = d.size() - j;
+  d.erase(d.cbegin() + j, d.cend());
+  return removed;
+}
+#if __cplusplus >= 202603L
+template <class T, class A, class U = T>
+#else
+template <class T, class A, class U>
+#endif
+__CF_DEQUE_CX size_t erase(deque<T, A> &d, const U &value) {
+  return std::erase_if(d, [&value](const T &item) { return item == value; });
+}
+} // namespace std
+namespace std::pmr {
+template <class T> using deque = std::deque<T, polymorphic_allocator<T>>;
+}
+#undef __CF_DEQUE_CX

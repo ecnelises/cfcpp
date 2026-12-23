@@ -11,6 +11,7 @@
 #include <__cf/version_concepts>
 #include <__cf/version_coroutine>
 #include <__cf/version_cstddef>
+#include <__cf/version_deque>
 #include <__cf/version_exception>
 #include <__cf/version_expected>
 #include <__cf/version_fstream>

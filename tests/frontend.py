@@ -78,6 +78,9 @@ int main() { example::Site::record(); }
         def test_range_sequences(self):
             self.check_native_model("range_sequences", 23, "43720 pairs\n")
 
+        def test_segmented_deque(self):
+            self.check_native_model("segmented_deque", 20, "24576 deque edits\n")
+
         def test_saturation(self):
             self.check_native_model("saturation", 26, "131072 saturation pairs\n")
 
