@@ -18,12 +18,12 @@ inline constexpr bool explicit_pair =
     !is_convertible_v<X, A> || !is_convertible_v<Y, B>;
 template <class A, class B, class X, class Y>
 concept PairAssignable = is_assignable_v<A &, X> && is_assignable_v<B &, Y>;
+template <class T> inline constexpr bool is_pair = false;
+template <class X, class Y> inline constexpr bool is_pair<pair<X, Y>> = true;
 #if __cplusplus >= 202302L
 template <class A, class B, class X, class Y>
 concept DanglingPair = reference_constructs_from_temporary_v<A, X> ||
                        reference_constructs_from_temporary_v<B, Y>;
-template <class T> inline constexpr bool is_pair = false;
-template <class X, class Y> inline constexpr bool is_pair<pair<X, Y>> = true;
 template <class T> inline constexpr bool is_subrange = false;
 // Subranges use their conversion operator, which also checks for slicing.
 template <class P>

@@ -1,0 +1,90 @@
+// Included in namespace std after tuple_size and tuple_element are declared.
+namespace __cf {
+template <class T> inline constexpr bool is_tuple = false;
+template <class... T> inline constexpr bool is_tuple<tuple<T...>> = true;
+template <class... T> struct TupleArguments {};
+
+// The two packs are matched independently. Tests involving an expansion
+// over both are formed only once their arities agree.
+template <class D, class Args> struct TuplePlan {
+  static constexpr bool valid = false;
+  static constexpr bool implicit = false;
+  static constexpr bool no_throw = false;
+  static constexpr bool dangling = false;
+  static constexpr bool assignable = false;
+  static constexpr bool const_assignable = false;
+};
+template <class... A, class... B>
+  requires(sizeof...(A) == sizeof...(B))
+struct TuplePlan<tuple<A...>, TupleArguments<B...>> {
+  static constexpr bool valid = (is_constructible_v<A, B> && ...);
+  static constexpr bool implicit = (is_convertible_v<B, A> && ...);
+  static constexpr bool no_throw = (is_nothrow_constructible_v<A, B> && ...);
+#if __cplusplus >= 202302L
+  static constexpr bool dangling =
+      (reference_constructs_from_temporary_v<A, B &&> || ...);
+#else
+  static constexpr bool dangling = false;
+#endif
+  static constexpr bool assignable = (is_assignable_v<A &, B> && ...);
+  static constexpr bool const_assignable =
+      (is_assignable_v<const A &, B> && ...);
+};
+
+template <class D, class H, class U, class... V>
+concept TupleForward =
+    (tuple_size_v<D> == 1 + sizeof...(V)) &&
+    (!(sizeof...(V) == 0 && is_same_v<remove_cvref_t<U>, D>)) &&
+    (!(sizeof...(V) == 1 || sizeof...(V) == 2) ||
+     !is_same_v<remove_cvref_t<U>, allocator_arg_t> ||
+     is_same_v<remove_cvref_t<H>, allocator_arg_t>) &&
+    TuplePlan<D, TupleArguments<U, V...>>::valid;
+
+template <class T>
+concept TupleFamily =
+#if __cplusplus >= 202302L
+    tuple_like<remove_cvref_t<T>> && !is_subrange<remove_cvref_t<T>>;
+#else
+    is_tuple<remove_cvref_t<T>> || is_pair<remove_cvref_t<T>>;
+#endif
+
+template <class P>
+using TupleSource =
+#if __cplusplus >= 202302L
+    P &&;
+#else
+    conditional_t<is_lvalue_reference_v<P> || is_const_v<remove_reference_t<P>>,
+                  const remove_cvref_t<P> &, P &&>;
+#endif
+
+template <class D, class P, class Indices> struct TupleConversions;
+template <class D, class P, size_t... I>
+struct TupleConversions<D, P, integer_sequence<size_t, I...>>
+    : TuplePlan<D, TupleArguments<decltype(std::get<I>(
+                       std::declval<TupleSource<P>>()))...>> {};
+template <class D, class P>
+using TupleConversion =
+    TupleConversions<D, P, make_index_sequence<tuple_size_v<D>>>;
+
+template <class D, class P>
+concept TupleCompatible = TupleFamily<P> && !is_same_v<D, remove_cvref_t<P>> &&
+                          (tuple_size_v<D> == tuple_size_v<remove_cvref_t<P>>);
+template <class D, class H, class P>
+concept TupleConverting =
+    TupleCompatible<D, P> &&
+    (tuple_size_v<D> != 1 ||
+     (!is_convertible_v<TupleSource<P>, H> &&
+      !is_constructible_v<H, TupleSource<P>> &&
+      (!is_tuple<remove_cvref_t<P>> ||
+       !is_same_v<H, tuple_element_t<0, remove_cvref_t<P>>>))) &&
+    TupleConversion<D, P>::valid;
+
+struct TupleUnpack {};
+template <class D, class P, size_t... I>
+constexpr void tuple_assign(D &dest, P &&src, integer_sequence<size_t, I...>) {
+  ((void)(std::get<I>(dest) = std::get<I>(std::forward<P>(src))), ...);
+}
+
+} // namespace __cf
+template <class... T, class A>
+struct uses_allocator<tuple<T...>, A> : true_type {};

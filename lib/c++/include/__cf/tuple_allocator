@@ -1,0 +1,63 @@
+// Included in tuple<H, T...>. Route the allocator independently for
+// each element, including the tail's recursively nested tuples.
+template <class Alloc>
+constexpr explicit(!__cf::ImplicitDefault<H> ||
+                   (!__cf::ImplicitDefault<T> || ...))
+    tuple(allocator_arg_t, const Alloc &a)
+  requires(is_default_constructible_v<H> &&
+           (is_default_constructible_v<T> && ...))
+    : __head(std::make_obj_using_allocator<H>(a)), __tail(allocator_arg, a) {}
+
+template <class Alloc>
+constexpr explicit(!is_convertible_v<const H &, H> ||
+                   (!is_convertible_v<const T &, T> || ...))
+    tuple(allocator_arg_t, const Alloc &a, const H &h, const T &...t)
+  requires(is_copy_constructible_v<H> && (is_copy_constructible_v<T> && ...))
+    : __head(std::make_obj_using_allocator<H>(a, h)),
+      __tail(allocator_arg, a, t...) {}
+
+#if __cplusplus >= 202302L
+template <class Alloc, class U, class... V>
+  requires __cf::TupleForward<tuple, H, U, V...> &&
+               __cf::TuplePlan<tuple, __cf::TupleArguments<U, V...>>::dangling
+tuple(allocator_arg_t, const Alloc &, U &&, V &&...) = delete;
+#endif
+template <class Alloc, class U, class... V>
+  requires __cf::TupleForward<tuple, H, U, V...>
+constexpr explicit(
+    !__cf::TuplePlan<tuple, __cf::TupleArguments<U, V...>>::implicit)
+    tuple(allocator_arg_t, const Alloc &a, U &&u, V &&...v)
+    : __head(std::make_obj_using_allocator<H>(a, std::forward<U>(u))),
+      __tail(allocator_arg, a, std::forward<V>(v)...) {}
+
+template <class Alloc>
+constexpr tuple(allocator_arg_t, const Alloc &a, const tuple &t)
+    : __head(std::make_obj_using_allocator<H>(a, t.__head)),
+      __tail(allocator_arg, a, t.__tail) {}
+
+template <class Alloc>
+constexpr tuple(allocator_arg_t, const Alloc &a, tuple &&t)
+    : __head(std::make_obj_using_allocator<H>(a, std::forward<H>(t.__head))),
+      __tail(allocator_arg, a, std::move(t.__tail)) {}
+
+private:
+template <class Alloc, class P, size_t... I>
+constexpr tuple(__cf::TupleUnpack, const Alloc &a, P &&p,
+                integer_sequence<size_t, I...>)
+    : __head(
+          std::make_obj_using_allocator<H>(a, std::get<0>(std::forward<P>(p)))),
+      __tail(allocator_arg, a, std::get<I + 1>(std::forward<P>(p))...) {}
+
+public:
+#if __cplusplus >= 202302L
+template <class Alloc, class P>
+  requires __cf::TupleConverting<tuple, H, P> &&
+               __cf::TupleConversion<tuple, P>::dangling
+tuple(allocator_arg_t, const Alloc &, P &&) = delete;
+#endif
+template <class Alloc, class P>
+  requires __cf::TupleConverting<tuple, H, P>
+constexpr explicit(!__cf::TupleConversion<tuple, P>::implicit)
+    tuple(allocator_arg_t, const Alloc &a, P &&p)
+    : tuple(__cf::TupleUnpack{}, a, static_cast<__cf::TupleSource<P>>(p),
+            index_sequence_for<T...>{}) {}

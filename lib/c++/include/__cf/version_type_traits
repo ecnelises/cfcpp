@@ -1,4 +1,7 @@
 #pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_apply 202506L
+#endif
 #define __cpp_lib_bool_constant 201505L
 #define __cpp_lib_integral_constant_callable 201304L
 #define __cpp_lib_is_constant_evaluated 201811L

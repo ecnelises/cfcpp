@@ -2,10 +2,6 @@
 #include <type_traits>
 
 namespace std {
-namespace __cf {
-template <class T> inline constexpr bool tuple_like = false;
-} // namespace __cf
-template <class T> struct tuple_size;
 template <class T> inline constexpr size_t tuple_size_v = tuple_size<T>::value;
 template <class T>
   requires requires { tuple_size<T>::value; }

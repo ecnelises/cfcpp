@@ -1,0 +1,66 @@
+// Included by <tuple> inside namespace std.
+namespace __cf {
+template <class A, class B, size_t I>
+concept TupleEqualElement = requires(const A &a, const B &b) {
+  { std::get<I>(a) == std::get<I>(b) } -> BooleanTestable;
+};
+template <class A, class B, size_t I>
+concept TupleOrderElement = requires(const A &a, const B &b) {
+  std::__cf::synth_compare(std::get<I>(a), std::get<I>(b));
+};
+template <class A, class B, class Indices> struct TupleChecks;
+template <class A, class B, size_t... I>
+struct TupleChecks<A, B, integer_sequence<size_t, I...>> {
+  static constexpr bool equal = (TupleEqualElement<A, B, I> && ...);
+  static constexpr bool order = (TupleOrderElement<A, B, I> && ...);
+};
+template <class A, class B>
+concept TupleComparable =
+    (tuple_size_v<A> == tuple_size_v<B>) &&
+    TupleChecks<A, B, make_index_sequence<tuple_size_v<A>>>::order;
+template <class A, class B>
+concept TupleEquality =
+    (tuple_size_v<A> == tuple_size_v<B>) &&
+    TupleChecks<A, B, make_index_sequence<tuple_size_v<A>>>::equal;
+
+template <class A, class B, size_t... I>
+constexpr bool tuple_equal(const A &a, const B &b,
+                           integer_sequence<size_t, I...>) {
+  return (bool(std::get<I>(a) == std::get<I>(b)) && ...);
+}
+
+// Return on the first unequal or unordered result, without constructing
+// a tuple of the unexamined suffix or reading any of its elements.
+template <class Result, size_t I, class A, class B>
+constexpr Result compare_at(const A &a, const B &b) {
+  if constexpr (I == tuple_size_v<A>)
+    return static_cast<Result>(strong_ordering::equal);
+  else {
+    auto c = std::__cf::synth_compare(std::get<I>(a), std::get<I>(b));
+    if (c != 0)
+      return static_cast<Result>(c);
+    return std::__cf::compare_at<Result, I + 1>(a, b);
+  }
+}
+template <class A, class B, size_t... I>
+constexpr auto tuple_compare(const A &a, const B &b,
+                             integer_sequence<size_t, I...>) {
+  using Result = common_comparison_category_t<decltype(std::__cf::synth_compare(
+      std::get<I>(a), std::get<I>(b)))...>;
+  return std::__cf::compare_at<Result, 0>(a, b);
+}
+} // namespace __cf
+
+template <class... T, class... U>
+#if __cplusplus >= 202603L
+  requires __cf::TupleEquality<tuple<T...>, tuple<U...>>
+#endif
+constexpr bool operator==(const tuple<T...> &x, const tuple<U...> &y) {
+  static_assert(sizeof...(T) == sizeof...(U));
+  return std::__cf::tuple_equal(x, y, index_sequence_for<T...>{});
+}
+template <class... T, class... U>
+  requires __cf::TupleComparable<tuple<T...>, tuple<U...>>
+constexpr auto operator<=>(const tuple<T...> &x, const tuple<U...> &y) {
+  return std::__cf::tuple_compare(x, y, index_sequence_for<T...>{});
+}

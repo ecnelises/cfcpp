@@ -1,8 +1,6 @@
 // Included in namespace std. Only the standard tuple-like families
 // participate, and one argument must be a specialization of tuple.
 namespace __cf {
-template <class T> inline constexpr bool is_tuple = false;
-template <class... T> inline constexpr bool is_tuple<tuple<T...>> = true;
 template <class T, class U>
 concept CommonTuples =
     tuple_like<T> && tuple_like<U> && (is_tuple<T> || is_tuple<U>) &&

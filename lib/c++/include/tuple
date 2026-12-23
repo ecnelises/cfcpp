@@ -1,44 +1,167 @@
 #pragma once
+#include <__cf/allocator_tag>
 #include <__cf/invoke>
 #include <__cf/version_tuple>
 #include <utility>
 namespace std {
 template <class... T> struct tuple;
+template <class... T>
+struct tuple_size<tuple<T...>> : integral_constant<size_t, sizeof...(T)> {};
+template <size_t I, class H, class... T>
+struct tuple_element<I, tuple<H, T...>> {
+  static_assert(I <= sizeof...(T));
+  using type = tuple_element_t<I - 1, tuple<T...>>;
+};
+template <class H, class... T> struct tuple_element<0, tuple<H, T...>> {
+  using type = H;
+};
+namespace __cf {
+template <class... T> inline constexpr bool tuple_like<tuple<T...>> = true;
+} // namespace __cf
+#include <__cf/tuple_compare>
+#include <__cf/tuple_plan>
 template <> struct tuple<> {
+  tuple() = default;
+  template <class Alloc> constexpr tuple(allocator_arg_t, const Alloc &) {}
+  template <class Alloc>
+  constexpr tuple(allocator_arg_t, const Alloc &, const tuple &) {}
+  template <class Alloc>
+  constexpr tuple(allocator_arg_t, const Alloc &, tuple &&) {}
+#if __cplusplus >= 202302L
+  template <class P>
+    requires __cf::TupleCompatible<tuple, P>
+  constexpr tuple(P &&) {}
+  template <class P>
+    requires __cf::TupleCompatible<tuple, P>
+  constexpr tuple &operator=(P &&) {
+    return *this;
+  }
+  template <class P>
+    requires __cf::TupleCompatible<tuple, P>
+  constexpr const tuple &operator=(P &&) const {
+    return *this;
+  }
+  template <class Alloc, class P>
+    requires __cf::TupleCompatible<tuple, P>
+  constexpr tuple(allocator_arg_t, const Alloc &, P &&) {}
+#endif
   constexpr void swap(tuple &) noexcept {}
 #if __cplusplus >= 202302L
   constexpr void swap(const tuple &) const noexcept {}
 #endif
-  constexpr bool operator==(const tuple &) const noexcept { return true; }
+#include <__cf/tuple_friends>
 };
 template <class H, class... T> struct tuple<H, T...> {
   H __head;
   tuple<T...> __tail;
 
-  constexpr tuple() : __head(), __tail() {}
-  constexpr tuple(H h, T... t)
-      : __head(static_cast<H &&>(h)), __tail(static_cast<T &&>(t)...) {}
-  constexpr tuple &operator=(const tuple &other) {
-    __head = other.__head;
-    if constexpr (sizeof...(T) != 0)
-      __tail = other.__tail;
-    return *this;
-  }
+  tuple(const tuple &) = default;
+  tuple(tuple &&) = default;
+  constexpr explicit(!__cf::ImplicitDefault<H> ||
+                     (!__cf::ImplicitDefault<T> || ...))
+      tuple() noexcept(is_nothrow_default_constructible_v<H> &&
+                       (is_nothrow_default_constructible_v<T> && ...))
+    requires(is_default_constructible_v<H> &&
+             (is_default_constructible_v<T> && ...))
+      : __head(), __tail() {}
+
+  constexpr explicit(!is_convertible_v<const H &, H> ||
+                     (!is_convertible_v<const T &, T> || ...))
+      tuple(const H &h,
+            const T &...args) noexcept(is_nothrow_copy_constructible_v<H> &&
+                                       (is_nothrow_copy_constructible_v<T> &&
+                                        ...))
+    requires(is_copy_constructible_v<H> && (is_copy_constructible_v<T> && ...))
+      : __head(h), __tail(args...) {}
+
+#if __cplusplus >= 202302L
   template <class U, class... V>
-    requires(sizeof...(V) == sizeof...(T))
-  constexpr tuple &operator=(const tuple<U, V...> &other) {
+    requires __cf::TupleForward<tuple, H, U, V...> &&
+                 __cf::TuplePlan<tuple, __cf::TupleArguments<U, V...>>::dangling
+  tuple(U &&, V &&...) = delete;
+#endif
+  template <class U, class... V>
+    requires __cf::TupleForward<tuple, H, U, V...>
+  constexpr explicit(
+      !__cf::TuplePlan<tuple, __cf::TupleArguments<U, V...>>::implicit)
+      tuple(U &&u, V &&...v) noexcept(
+          __cf::TuplePlan<tuple, __cf::TupleArguments<U, V...>>::no_throw)
+      : __head(std::forward<U>(u)), __tail(std::forward<V>(v)...) {}
+
+private:
+  template <class P, size_t... I>
+  constexpr tuple(__cf::TupleUnpack, P &&p, integer_sequence<size_t, I...>)
+      : __head(std::get<0>(std::forward<P>(p))),
+        __tail(std::get<I + 1>(std::forward<P>(p))...) {}
+
+public:
+#if __cplusplus >= 202302L
+  template <class P>
+    requires __cf::TupleConverting<tuple, H, P> &&
+                 __cf::TupleConversion<tuple, P>::dangling
+  tuple(P &&) = delete;
+#endif
+  template <class P>
+    requires __cf::TupleConverting<tuple, H, P>
+  constexpr explicit(!__cf::TupleConversion<tuple, P>::implicit) tuple(P &&p)
+      : tuple(__cf::TupleUnpack{}, static_cast<__cf::TupleSource<P>>(p),
+              index_sequence_for<T...>{}) {}
+
+#include <__cf/tuple_allocator>
+
+  constexpr tuple &operator=(const tuple &other)
+    requires(is_copy_assignable_v<H> && (is_copy_assignable_v<T> && ...))
+  {
     __head = other.__head;
-    if constexpr (sizeof...(T) != 0)
-      __tail = other.__tail;
+    __tail = other.__tail;
     return *this;
   }
-  template <class U, class V>
-    requires(sizeof...(T) == 1)
-  constexpr tuple &operator=(const pair<U, V> &other) {
-    __head = other.first;
-    __tail.__head = other.second;
+  tuple &operator=(const tuple &)
+    requires(!is_copy_assignable_v<H> || (!is_copy_assignable_v<T> || ...))
+  = delete;
+  constexpr tuple &
+  operator=(tuple &&other) noexcept(is_nothrow_move_assignable_v<H> &&
+                                    (is_nothrow_move_assignable_v<T> && ...))
+    requires(is_move_assignable_v<H> && (is_move_assignable_v<T> && ...))
+  {
+    __head = std::forward<H>(other.__head);
+    __tail = std::move(other.__tail);
     return *this;
   }
+  template <class P>
+    requires __cf::TupleCompatible<tuple, P> &&
+             __cf::TupleConversion<tuple, P>::assignable
+  constexpr tuple &operator=(P &&other) {
+    std::__cf::tuple_assign(*this, static_cast<__cf::TupleSource<P>>(other),
+                            make_index_sequence<1 + sizeof...(T)>{});
+    return *this;
+  }
+#if __cplusplus >= 202302L
+  constexpr const tuple &operator=(const tuple &other) const
+    requires(is_copy_assignable_v<const H> &&
+             (is_copy_assignable_v<const T> && ...))
+  {
+    std::__cf::tuple_assign(*this, other,
+                            make_index_sequence<1 + sizeof...(T)>{});
+    return *this;
+  }
+  constexpr const tuple &operator=(tuple &&other) const
+    requires(is_assignable_v<const H &, H> &&
+             (is_assignable_v<const T &, T> && ...))
+  {
+    std::__cf::tuple_assign(*this, std::move(other),
+                            make_index_sequence<1 + sizeof...(T)>{});
+    return *this;
+  }
+  template <class P>
+    requires __cf::TupleCompatible<tuple, P> &&
+             __cf::TupleConversion<tuple, P>::const_assignable
+  constexpr const tuple &operator=(P &&other) const {
+    std::__cf::tuple_assign(*this, std::forward<P>(other),
+                            make_index_sequence<1 + sizeof...(T)>{});
+    return *this;
+  }
+#endif
   constexpr void swap(tuple &x) noexcept(is_nothrow_swappable_v<H> &&
                                          (is_nothrow_swappable_v<T> && ...)) {
     __cf::swap_values(__head, x.__head);
@@ -52,11 +175,16 @@ template <class H, class... T> struct tuple<H, T...> {
     __tail.swap(x.__tail);
   }
 #endif
-  constexpr bool operator==(const tuple &x) const {
-    return __head == x.__head && __tail == x.__tail;
-  }
+#include <__cf/tuple_friends>
 };
 template <class... T> tuple(T...) -> tuple<T...>;
+template <class A, class B> tuple(pair<A, B>) -> tuple<A, B>;
+template <class Alloc, class... T>
+tuple(allocator_arg_t, Alloc, T...) -> tuple<T...>;
+template <class Alloc, class A, class B>
+tuple(allocator_arg_t, Alloc, pair<A, B>) -> tuple<A, B>;
+template <class Alloc, class... T>
+tuple(allocator_arg_t, Alloc, tuple<T...>) -> tuple<T...>;
 template <class... T>
   requires(is_swappable_v<T> && ...)
 constexpr void swap(tuple<T...> &a,
@@ -72,19 +200,6 @@ constexpr void swap(const tuple<T...> &a,
 }
 #endif
 
-template <class... T>
-struct tuple_size<tuple<T...>> : integral_constant<size_t, sizeof...(T)> {};
-template <size_t I, class H, class... T>
-struct tuple_element<I, tuple<H, T...>> {
-  static_assert(I <= sizeof...(T));
-  using type = tuple_element_t<I - 1, tuple<T...>>;
-};
-template <class H, class... T> struct tuple_element<0, tuple<H, T...>> {
-  using type = H;
-};
-namespace __cf {
-template <class... T> inline constexpr bool tuple_like<tuple<T...>> = true;
-} // namespace __cf
 #if __cplusplus >= 202302L
 #include <__cf/tuple_common>
 #endif
@@ -173,7 +288,18 @@ constexpr decltype(auto) __apply(F &&f, T &&args,
   return std::invoke(static_cast<F &&>(f),
                      std::get<I>(static_cast<T &&>(args))...);
 }
-template <class F, class T> constexpr decltype(auto) apply(F &&f, T &&args) {
+template <class F, class T>
+#if __cplusplus >= 202603L
+  requires(__cf::tuple_like<remove_cvref_t<T>> && is_applicable_v<F, T>)
+constexpr apply_result_t<F, T>
+apply(F &&f, T &&args) noexcept(is_nothrow_applicable_v<F, T>) {
+#elif __cplusplus >= 202302L
+  requires(__cf::tuple_like<remove_cvref_t<T>>)
+constexpr decltype(auto)
+apply(F &&f, T &&args) noexcept(__cf::Applicable<F, T>::no_throw) {
+#else
+constexpr decltype(auto) apply(F &&f, T &&args) {
+#endif
   return std::__apply(
       static_cast<F &&>(f), static_cast<T &&>(args),
       make_index_sequence<tuple_size_v<remove_reference_t<T>>>{});
@@ -182,7 +308,16 @@ template <class R, class T, size_t... I>
 constexpr R __from_tuple(T &&args, integer_sequence<size_t, I...>) {
   return R(std::get<I>(static_cast<T &&>(args))...);
 }
-template <class R, class T> constexpr R make_from_tuple(T &&args) {
+template <class R, class T>
+#if __cplusplus >= 202302L
+  requires(__cf::tuple_like<remove_cvref_t<T>>)
+#endif
+constexpr R make_from_tuple(T &&args) {
+#if __cplusplus >= 202302L
+  if constexpr (tuple_size_v<remove_cvref_t<T>> == 1)
+    static_assert(!reference_constructs_from_temporary_v<
+                  R, decltype(std::get<0>(std::declval<T>()))>);
+#endif
   return std::__from_tuple<R>(
       static_cast<T &&>(args),
       make_index_sequence<tuple_size_v<remove_reference_t<T>>>{});
@@ -232,3 +367,4 @@ constexpr auto tuple_cat(A &&a, B &&b, R &&...rest) {
                           static_cast<R &&>(rest)...);
 }
 } // namespace std
+#include <__cf/allocator_construction>

@@ -255,6 +255,7 @@ using is_nothrow_move_assignable =
     bool_constant<is_nothrow_move_assignable_v<T>>;
 
 template <class T> add_rvalue_reference_t<T> declval() noexcept;
+#include <__cf/apply_traits>
 #include <__cf/common>
 #include <__cf/invoke_traits>
 #include <__cf/swap>

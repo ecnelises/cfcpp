@@ -1,0 +1,36 @@
+#pragma once
+#include <__cf/utility_base>
+#include <type_traits>
+
+namespace std {
+struct allocator_arg_t {
+  explicit constexpr allocator_arg_t() = default;
+};
+inline constexpr allocator_arg_t allocator_arg{};
+
+template <class T, class Alloc> struct uses_allocator : false_type {};
+template <class T, class Alloc>
+  requires requires { typename T::allocator_type; }
+struct uses_allocator<T, Alloc>
+    : is_convertible<Alloc, typename T::allocator_type> {};
+template <class T, class Alloc>
+inline constexpr bool uses_allocator_v = uses_allocator<T, Alloc>::value;
+
+namespace __cf {
+enum class AllocForm { Plain, Leading, Trailing, Invalid };
+template <class T, class Alloc, class... Args>
+constexpr AllocForm allocator_form() {
+  if constexpr (!uses_allocator_v<remove_cv_t<T>, Alloc>) {
+    if constexpr (is_constructible_v<T, Args...>)
+      return AllocForm::Plain;
+  } else if constexpr (is_constructible_v<T, allocator_arg_t, const Alloc &,
+                                          Args...>)
+    return AllocForm::Leading;
+  else if constexpr (is_constructible_v<T, Args..., const Alloc &>)
+    return AllocForm::Trailing;
+  return AllocForm::Invalid;
+}
+} // namespace __cf
+template <class T, class Alloc, class... Args>
+constexpr T make_obj_using_allocator(const Alloc &a, Args &&...args);
+} // namespace std

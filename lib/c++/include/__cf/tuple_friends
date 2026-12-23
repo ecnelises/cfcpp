@@ -1,0 +1,20 @@
+// [tuple.rel] Mixed tuple-like comparisons participate through ADL only.
+#if __cplusplus >= 202302L
+template <class P>
+  requires(__cf::tuple_like<P> && !__cf::is_tuple<P>)
+#if __cplusplus >= 202603L
+          && __cf::TupleEquality<tuple, P>
+#endif
+friend constexpr bool operator==(const tuple &x, const P &y) {
+  static_assert(tuple_size_v<tuple> == tuple_size_v<P>);
+  return std::__cf::tuple_equal(x, y,
+                                make_index_sequence<tuple_size_v<tuple>>{});
+}
+template <class P>
+  requires(__cf::tuple_like<P> && !__cf::is_tuple<P>) &&
+          __cf::TupleComparable<tuple, P>
+friend constexpr auto operator<=>(const tuple &x, const P &y) {
+  return std::__cf::tuple_compare(x, y,
+                                  make_index_sequence<tuple_size_v<tuple>>{});
+}
+#endif

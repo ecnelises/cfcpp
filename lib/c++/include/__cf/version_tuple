@@ -1,4 +1,8 @@
 #pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_apply 202506L
+#else
 #define __cpp_lib_apply 201603L
+#endif
 #define __cpp_lib_make_from_tuple 201606L
 #define __cpp_lib_tuple_element_t 201402L

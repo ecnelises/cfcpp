@@ -1,0 +1,139 @@
+#pragma once
+// Included after the definition of tuple.
+namespace std {
+template <class T, class Alloc, class... Args>
+  requires(!__cf::is_pair<remove_cv_t<T>>)
+constexpr auto uses_allocator_construction_args(const Alloc &a,
+                                                Args &&...args) noexcept {
+  constexpr auto form = __cf::allocator_form<T, Alloc, Args...>();
+  static_assert(form != __cf::AllocForm::Invalid,
+                "invalid uses-allocator construction");
+  if constexpr (form == __cf::AllocForm::Leading)
+    return tuple<allocator_arg_t, const Alloc &, Args &&...>(
+        allocator_arg, a, std::forward<Args>(args)...);
+  else if constexpr (form == __cf::AllocForm::Trailing)
+    return std::forward_as_tuple(std::forward<Args>(args)..., a);
+  else
+    return std::forward_as_tuple(std::forward<Args>(args)...);
+}
+
+namespace __cf {
+// Delay the recursive call until the full overload set is visible.
+template <class T> struct AllocatorPack;
+} // namespace __cf
+
+template <class T, class Alloc, class X, class Y>
+  requires __cf::is_pair<remove_cv_t<T>>
+constexpr auto uses_allocator_construction_args(const Alloc &a,
+                                                piecewise_construct_t, X &&x,
+                                                Y &&y) noexcept {
+  using P = remove_cv_t<T>;
+  using Left = __cf::AllocatorPack<typename P::first_type>;
+  using Right = __cf::AllocatorPack<typename P::second_type>;
+  return std::make_tuple(
+      piecewise_construct,
+      Left::expand(a, std::forward<X>(x),
+                   make_index_sequence<tuple_size_v<remove_cvref_t<X>>>{}),
+      Right::expand(a, std::forward<Y>(y),
+                    make_index_sequence<tuple_size_v<remove_cvref_t<Y>>>{}));
+}
+template <class T, class Alloc>
+  requires __cf::is_pair<remove_cv_t<T>>
+constexpr auto uses_allocator_construction_args(const Alloc &a) noexcept {
+  return std::uses_allocator_construction_args<T>(a, piecewise_construct,
+                                                  tuple<>{}, tuple<>{});
+}
+template <class T, class Alloc, class X, class Y>
+  requires __cf::is_pair<remove_cv_t<T>>
+constexpr auto uses_allocator_construction_args(const Alloc &a, X &&x,
+                                                Y &&y) noexcept {
+  return std::uses_allocator_construction_args<T>(
+      a, piecewise_construct, std::forward_as_tuple(std::forward<X>(x)),
+      std::forward_as_tuple(std::forward<Y>(y)));
+}
+template <class T, class Alloc, class X, class Y>
+  requires __cf::is_pair<remove_cv_t<T>>
+constexpr auto
+uses_allocator_construction_args(const Alloc &a,
+                                 const pair<X, Y> &value) noexcept {
+  return std::uses_allocator_construction_args<T>(a, value.first, value.second);
+}
+template <class T, class Alloc, class X, class Y>
+  requires __cf::is_pair<remove_cv_t<T>>
+constexpr auto uses_allocator_construction_args(const Alloc &a,
+                                                pair<X, Y> &&value) noexcept {
+  return std::uses_allocator_construction_args<T>(
+      a, std::get<0>(std::move(value)), std::get<1>(std::move(value)));
+}
+#if __cplusplus >= 202302L
+template <class T, class Alloc, class X, class Y>
+  requires __cf::is_pair<remove_cv_t<T>>
+constexpr auto uses_allocator_construction_args(const Alloc &a,
+                                                pair<X, Y> &value) noexcept {
+  return std::uses_allocator_construction_args<T>(a, value.first, value.second);
+}
+template <class T, class Alloc, class X, class Y>
+  requires __cf::is_pair<remove_cv_t<T>>
+constexpr auto
+uses_allocator_construction_args(const Alloc &a,
+                                 const pair<X, Y> &&value) noexcept {
+  return std::uses_allocator_construction_args<T>(
+      a, std::get<0>(std::move(value)), std::get<1>(std::move(value)));
+}
+template <class T, class Alloc, class P>
+  requires __cf::is_pair<remove_cv_t<T>> && __cf::PairSource<P>
+constexpr auto uses_allocator_construction_args(const Alloc &a,
+                                                P &&value) noexcept {
+  return std::uses_allocator_construction_args<T>(
+      a, std::get<0>(std::forward<P>(value)),
+      std::get<1>(std::forward<P>(value)));
+}
+namespace __cf {
+template <class X, class Y> void pair_probe(const pair<X, Y> &);
+template <class P, class Alloc, class U> struct AllocatorProxy;
+} // namespace __cf
+
+template <class T, class Alloc, class U>
+  requires __cf::is_pair<remove_cv_t<T>> &&
+           (__cf::is_subrange<remove_cvref_t<U>> ||
+            (!__cf::PairSource<U> &&
+             !requires(U &u) { std::__cf::pair_probe(u); }))
+constexpr auto uses_allocator_construction_args(const Alloc &a,
+                                                U &&value) noexcept {
+  using Proxy = __cf::AllocatorProxy<remove_cv_t<T>, Alloc, U>;
+  return std::make_tuple(Proxy{a, value});
+}
+#endif
+
+namespace __cf {
+template <class T> struct AllocatorPack {
+  template <class Alloc, class X, size_t... I>
+  static constexpr auto expand(const Alloc &a, X &&x,
+                               integer_sequence<size_t, I...>) {
+    return std::uses_allocator_construction_args<T>(
+        a, std::get<I>(std::forward<X>(x))...);
+  }
+};
+} // namespace __cf
+
+template <class T, class Alloc, class... Args>
+constexpr T make_obj_using_allocator(const Alloc &a, Args &&...args) {
+  return std::make_from_tuple<T>(
+      std::uses_allocator_construction_args<T>(a, std::forward<Args>(args)...));
+}
+#if __cplusplus >= 202302L
+namespace __cf {
+template <class P, class Alloc, class U> struct AllocatorProxy {
+  const Alloc &allocator;
+  U &source;
+  constexpr P create(const P &p) const {
+    return std::make_obj_using_allocator<P>(allocator, p);
+  }
+  constexpr P create(P &&p) const {
+    return std::make_obj_using_allocator<P>(allocator, std::move(p));
+  }
+  constexpr operator P() const { return create(std::forward<U>(source)); }
+};
+} // namespace __cf
+#endif
+} // namespace std
