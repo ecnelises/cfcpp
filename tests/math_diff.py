@@ -11,7 +11,7 @@ from float_diff import samples
 SOURCE = Path(__file__).with_name("math-oracle.cpp")
 FIELDS = ("sqrt", "floor", "ceil", "round", "trunc", "nextafter", "copysign",
           "scalbn", "fmod", "remainder", "remquo", "quotient", "modf",
-          "integral", "frexp", "exponent")
+          "integral", "frexp", "exponent", "nearbyint", "rint", "fma", "residual")
 
 
 def cases(seed, count):
@@ -20,11 +20,12 @@ def cases(seed, count):
     for width, bias, precision in ((32, 127, 24), (64, 1023, 53)):
         values = [bits for w, bits in patterns if w == width]
         partners = rng.sample(values, len(values))
-        for index, (a, b) in enumerate(zip(values, partners)):
+        addends = rng.sample(values, len(values))
+        for index, (a, b, c) in enumerate(zip(values, partners, addends)):
             exp = ((a >> (precision - 1)) & (bias * 2 + 1)) - bias
             shifts = (-1, 1, -exp - bias, -exp - bias - precision + 1,
                       bias - exp + 1, rng.randint(-2 * bias, 2 * bias))
-            yield width, a, b, shifts[index % len(shifts)]
+            yield width, a, b, c, shifts[index % len(shifts)]
 
 
 def observe(compiler, level, path, data):
@@ -43,7 +44,7 @@ def main():
     if args.count < 0:
         parser.error("negative sample count")
     trials = list(cases(args.seed, args.count))
-    data = "".join(f"{w} {a:x} {b:x} {shift}\n" for w, a, b, shift in trials)
+    data = "".join(f"{w} {a:x} {b:x} {c:x} {shift}\n" for w, a, b, c, shift in trials)
     failures = 0
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "math"
@@ -54,10 +55,10 @@ def main():
                 for field, lhs, rhs in zip(FIELDS, row.split(), expected.split(), strict=True):
                     if lhs != rhs:
                         if failures < 12:
-                            w, a, b, shift = case
-                            print(f"{level} binary{w} {a:#x} {b:#x} {shift} {field}: {lhs} vs {rhs}")
+                            w, a, b, c, shift = case
+                            print(f"{level} binary{w} {a:#x} {b:#x} {c:#x} {shift} {field}: {lhs} vs {rhs}")
                         failures += 1
-    print(f"seed={args.seed} pairs={len(trials)} fields={len(FIELDS)} "
+    print(f"seed={args.seed} triples={len(trials)} fields={len(FIELDS)} "
           f"levels=2 differences={failures}")
     return int(failures != 0)
 

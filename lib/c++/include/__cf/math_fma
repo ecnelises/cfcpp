@@ -1,0 +1,127 @@
+#pragma once
+#include <__cf/high_product>
+#include <bit>
+
+namespace std {
+namespace __cf_math {
+// The larger exponent puts its unit at bit 124. The exact product
+// needs at most 106 bits and both operands leave room for the carry.
+struct Accumulator {
+  uint64_t hi, lo;
+  constexpr Accumulator left(int shift) const {
+    if (!shift)
+      return *this;
+    if (shift >= 64)
+      return {lo << (shift - 64), 0};
+    return {(hi << shift) | (lo >> (64 - shift)), lo << shift};
+  }
+  // Fold discarded bits into a sticky bit. Alignment discards nothing
+  // when the two operands are close enough for deep cancellation.
+  constexpr Accumulator right(int shift) const {
+    if (!shift)
+      return *this;
+    if (shift >= 128)
+      return {0, uint64_t(hi || lo)};
+    if (shift == 64)
+      return {0, hi | uint64_t(lo != 0)};
+    if (shift > 64) {
+      bool lost = lo || (hi << (128 - shift));
+      return {0, (hi >> (shift - 64)) | uint64_t(lost)};
+    }
+    bool lost = lo << (64 - shift);
+    return {hi >> shift, (lo >> shift) | (hi << (64 - shift)) | uint64_t(lost)};
+  }
+  constexpr bool below(Accumulator v) const {
+    return hi < v.hi || (hi == v.hi && lo < v.lo);
+  }
+  constexpr Accumulator add(Accumulator v) const {
+    uint64_t sum = lo + v.lo;
+    return {hi + v.hi + (sum < lo), sum};
+  }
+  constexpr Accumulator subtract(Accumulator v) const {
+    return {hi - v.hi - (lo < v.lo), lo - v.lo};
+  }
+  template <class T> constexpr T rounded(int base, bool negative) const {
+    using B = Binary<T>;
+    using Word = typename B::Word;
+    if (!hi && !lo)
+      return 0;
+    int top = hi ? 127 - std::countl_zero(hi) : 63 - std::countl_zero(lo);
+    int exponent = base + top - 124;
+    Word sign = negative ? B::sign : 0;
+    if (exponent > B::bias) {
+      report(ERANGE);
+      return B::value(sign | B::infinity);
+    }
+    // Round directly on the subnormal grid when the exponent is small.
+    int field = exponent + B::bias;
+    int shift = top - B::fraction - 2;
+    if (field < 1) {
+      shift += 1 - field;
+      field = 1;
+    }
+    uint64_t bits = shift >= 0 ? right(shift).lo : left(-shift).lo;
+    Word mantissa = Word(bits >> 2);
+    if ((bits & 3) == 3 || ((bits & 3) == 2 && (mantissa & 1)))
+      ++mantissa;
+    Word raw = (Word(field - 1) << B::fraction) + mantissa;
+    if (raw == B::infinity || !raw)
+      report(ERANGE);
+    return B::value(sign | raw);
+  }
+};
+
+template <class T> constexpr T fused(T x, T y, T z) {
+  using B = Binary<T>;
+  if (std::isnan(x) || std::isnan(y) || std::isnan(z))
+    return numeric_limits<T>::quiet_NaN();
+  bool product_sign = std::signbit(x) != std::signbit(y);
+  bool addend_sign = std::signbit(z);
+  if (std::isinf(x) || std::isinf(y)) {
+    if (!x || !y || (std::isinf(z) && product_sign != addend_sign)) {
+      report(EDOM);
+      return numeric_limits<T>::quiet_NaN();
+    }
+    return B::value(B::infinity | (product_sign ? B::sign : 0));
+  }
+  if (std::isinf(z))
+    return z;
+  if (!x || !y)
+    return z || (product_sign && addend_sign) ? z : T(0);
+  B a(x), b(y);
+  uint64_t first = a.significand, second = b.significand;
+  Accumulator product{__cf::high_product(first, second), first * second};
+  product = product.left(124 - 2 * B::fraction);
+  int exponent = a.exponent + b.exponent;
+  if (z) {
+    B c(z);
+    Accumulator addend{0, c.significand};
+    addend = addend.left(124 - B::fraction);
+    if (c.exponent > exponent) {
+      product = product.right(c.exponent - exponent);
+      exponent = c.exponent;
+    } else
+      addend = addend.right(exponent - c.exponent);
+    if (product_sign == addend_sign)
+      product = product.add(addend);
+    else if (product.below(addend)) {
+      product = addend.subtract(product);
+      product_sign = addend_sign;
+    } else
+      product = product.subtract(addend);
+  }
+  return product.rounded<T>(exponent, product_sign);
+}
+} // namespace __cf_math
+
+template <class T, class U, class V>
+  requires(is_arithmetic_v<T> && is_arithmetic_v<U> && is_arithmetic_v<V>)
+__CF_MATH_CX auto fma(T x, U y, V z) {
+  using R = __cf_math::Common<__cf_math::Common<T, U>, V>;
+  return __cf_math::fused<R>(x, y, z);
+}
+__CF_MATH_CX float fmaf(float x, float y, float z) { return std::fma(x, y, z); }
+__CF_MATH_CX long double fmal(long double x, long double y, long double z) {
+  return std::fma(x, y, z);
+}
+} // namespace std

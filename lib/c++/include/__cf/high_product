@@ -4,7 +4,7 @@
 namespace std {
 namespace __cf {
 // Return the upper half of a 64 by 64 product using four 32-bit limbs.
-inline uint64_t high_product(uint64_t x, uint64_t y) {
+constexpr uint64_t high_product(uint64_t x, uint64_t y) {
   uint64_t x0 = x & UINT32_MAX;
   uint64_t y0 = y & UINT32_MAX;
   uint64_t x1 = x >> 32;

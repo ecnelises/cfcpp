@@ -42,6 +42,24 @@ It tracks low quotient bits for `remquo` and uses quotient parity to
 resolve ties in `remainder`. The residual has the sign of the dividend
 for `fmod`. An exact zero retains that sign for all three interfaces.
 
+## Fused multiply-add and integral rounding
+
+The [fused operation](../lib/c++/include/__cf/math_fma) multiplies
+integer significands exactly. A two-word accumulator aligns the addend
+and retains the low product bits when the leading terms cancel. For
+widely separated exponents the bottom bit records whether any discarded
+bit was nonzero. The final conversion rounds once to the destination
+precision, including for subnormal results. Intermediate products can
+exceed the largest finite value and still yield a finite sum.
+[Boundary cases](../tests/conformance/cases/library/cmath-fma.cpp) cover
+cancellation, half-way ties and both signs of zero.
+
+The default environment rounds to nearest with ties to even for
+`nearbyint`, `rint` and their integer counterparts. The `round` family
+rounds ties away from zero. Integer conversions check the rounded value
+against the destination range before converting. Out-of-range inputs
+report a domain error and return the lowest integer of that type.
+
 ## Verification and limits
 
 ~~~sh
@@ -52,9 +70,10 @@ make math-diff MATH_FLAGS='--count 4096'
 
 The [differential driver](../tests/math_diff.py) feeds the same finite
 operands to the native target and a reference C++ implementation. It
-compares 16 fields at each optimization level, including both signs of
+compares 20 fields at each optimization level, including both signs of
 zero, normalized and subnormal boundaries, the low three quotient bits,
-and split exponents. The clause tests cover exceptional inputs separately.
+split exponents, the fused sum and the residual left after subtracting
+the rounded product. The clause tests cover exceptional inputs separately.
 
 The current implementation has partial math coverage. Dynamic changes
 to rounding modes, floating-point exception flags, NaN payload strings,

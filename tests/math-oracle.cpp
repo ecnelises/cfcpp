@@ -10,7 +10,10 @@ template <class T> void emit(T x) {
     std::printf("%llx ", std::bit_cast<unsigned long long>(x));
 }
 
-template <class T> void sample(T x, T y, int shift) {
+template <class T> void sample(T x, T y, T z, int shift) {
+  T fused = std::fma(x, y, z);
+  T product = x * y;
+  T residual = std::isfinite(product) ? std::fma(x, y, -product) : T(0);
   if (y == 0)
     y = T(1);
   emit(std::sqrt(std::fabs(x)));
@@ -31,18 +34,25 @@ template <class T> void sample(T x, T y, int shift) {
   emit(integral);
   int exp = 0;
   emit(std::frexp(x, &exp));
-  std::printf("%d\n", exp);
+  std::printf("%d ", exp);
+  emit(std::nearbyint(x));
+  emit(std::rint(x));
+  emit(fused);
+  emit(residual);
+  std::putchar('\n');
 }
 
 int main() {
-  unsigned long long a, b;
+  unsigned long long a, b, c;
   unsigned width;
   int shift;
-  while (std::scanf("%u %llx %llx %d", &width, &a, &b, &shift) == 4) {
+  while (std::scanf("%u %llx %llx %llx %d", &width, &a, &b, &c, &shift) == 5) {
     if (width == 32)
       sample(std::bit_cast<float>(unsigned(a)),
-             std::bit_cast<float>(unsigned(b)), shift);
+             std::bit_cast<float>(unsigned(b)),
+             std::bit_cast<float>(unsigned(c)), shift);
     else
-      sample(std::bit_cast<double>(a), std::bit_cast<double>(b), shift);
+      sample(std::bit_cast<double>(a), std::bit_cast<double>(b),
+             std::bit_cast<double>(c), shift);
   }
 }

@@ -75,15 +75,51 @@ __CF_MATH_CX long double modfl(long double x, long double *whole) {
   return std::modf(x, whole);
 }
 
-#define __CF_LROUND(name, R)                                                   \
+namespace __cf_math {
+template <class T> constexpr T nearest_even(T x) {
+  using B = Binary<T>;
+  if (!std::isfinite(x))
+    return x;
+  T integer = B::truncate(x);
+  T fraction = std::fabs(x - integer);
+  if (fraction < T(0.5) ||
+      (fraction == T(0.5) && !(static_cast<int64_t>(integer) & 1)))
+    return integer;
+  return integer + B::with_sign(T(1), x);
+}
+template <class R, class T> constexpr R to_integer(T value) {
+  T limit = static_cast<T>(uint64_t(1) << numeric_limits<R>::digits);
+  if (!(value >= -limit && value < limit)) {
+    report(EDOM);
+    return numeric_limits<R>::min();
+  }
+  return static_cast<R>(value);
+}
+} // namespace __cf_math
+
+#define __CF_ROUNDING(name)                                                    \
   template <class T>                                                           \
     requires is_arithmetic_v<T>                                                \
-  __CF_MATH_CX R name(T x) {                                                   \
-    return static_cast<R>(std::round(x));                                      \
+  inline __cf_math::Promote<T> name(T x) {                                     \
+    return __cf_math::nearest_even<__cf_math::Promote<T>>(x);                  \
   }                                                                            \
-  __CF_MATH_CX R name##f(float x) { return std::name(x); }                     \
-  __CF_MATH_CX R name##l(long double x) { return std::name(x); }
-__CF_LROUND(lround, long)
-__CF_LROUND(llround, long long)
+  inline float name##f(float x) { return std::name(x); }                       \
+  inline long double name##l(long double x) { return std::name(x); }
+__CF_ROUNDING(nearbyint)
+__CF_ROUNDING(rint)
+#undef __CF_ROUNDING
+
+#define __CF_LROUND(cx, name, R, function)                                     \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  cx R name(T x) {                                                             \
+    return __cf_math::to_integer<R>(std::function(x));                         \
+  }                                                                            \
+  cx R name##f(float x) { return std::name(x); }                               \
+  cx R name##l(long double x) { return std::name(x); }
+__CF_LROUND(__CF_MATH_CX, lround, long, round)
+__CF_LROUND(__CF_MATH_CX, llround, long long, round)
+__CF_LROUND(inline, lrint, long, rint)
+__CF_LROUND(inline, llrint, long long, rint)
 #undef __CF_LROUND
 } // namespace std
