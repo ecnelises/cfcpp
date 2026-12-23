@@ -148,7 +148,7 @@ void VM::activate(Value p, size_t count, bool explicit_init) {
       auto start = offset - (offset - path.at) % field.element_size;
       if (string_view(r.initialized)
               .substr(start, field.element_size)
-              .find_first_not_of(Inactive) == string_view::npos)
+              .find_first_not_of(inactive_elements) == string_view::npos)
         r.initialized.replace(start, field.element_size, field.element_size,
                               Uninitialized);
     }

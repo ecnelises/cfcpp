@@ -352,6 +352,22 @@ Expr Parser::prefix() {
     pop();
   if (take("new"))
     return allocation(t.loc, false, global_storage);
+  if (take("__builtin_cfcpp_start_lifetime_as")) {
+    since(23, t.loc, "explicit object creation in storage");
+    need("(");
+    auto p = decay(expression(2));
+    if (!p->type->ptr() || p->type->elem->incomplete() ||
+        p->type->elem->k == K::Void || p->type->elem->k == K::Fn)
+      diagnostic(t.loc, "start_lifetime_as requires a complete object type",
+                 "E.lifetime.type");
+    need(",");
+    auto count = convert(expression(2), ty.size_type());
+    need(",");
+    auto implicit = boolean(expression(2));
+    need(")");
+    return ctx.make(N::StartLifetime, t.loc, p->type, {p, count, implicit},
+                    "as");
+  }
   if (take("__builtin_cfcpp_start_lifetime")) {
     since(26, t.loc, "explicit lifetime start");
     need("(");

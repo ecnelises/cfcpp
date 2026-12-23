@@ -18,7 +18,7 @@ void VM::copy(Value a, Value b, size_t n, bool aggregate) {
     auto dead = [n](Region *r, size_t at) {
       if (string_view(r->initialized)
               .substr(at, n)
-              .find_first_not_of(Inactive) != string_view::npos)
+              .find_first_not_of(inactive_elements) != string_view::npos)
         return false;
       // An active array member may have no live elements. The union
       // itself is still a valid source for a trivial representation copy.

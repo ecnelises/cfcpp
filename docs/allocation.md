@@ -22,6 +22,14 @@ build/bin/cfcpp-fe --target=vm "$src" | build/bin/cfcpp-opt -O2 - | build/bin/cf
 - Virtual destruction obtains the complete object address and size from the [dynamic dispatch table](../src/front/dispatch.cpp). The destroying delete of the dynamic type takes over destruction. Explicit global deallocation still dispatches destruction dynamically and bypasses class-specific deallocation.
 - `std::allocator` requests global scalar allocation at runtime. Constant evaluation and the VM distinguish between acquired storage, active elements, and ended lifetimes. The default polymorphic allocation path is described in [memory resources](memory-resources.md).
 
+## Explicitly construct an object
+
+C++23's [`std::start_lifetime_as` and `std::start_lifetime_as_array`](https://timsong-cpp.github.io/cppwp/n4950/obj.lifetime) provide four cv overloads. The new object uses the representation in the original storage. The frontend checks the implicit lifetime requirements for a single object as well as the complete type requirements for both forms. The native target preserves the address and does not invoke constructors. The VM also checks the byte count, alignment, and reachable range. The scope of the returned pointer is limited to the created object or array. Zero-length calls do not create elements, preserving the original address and object state.
+
+[pointers represent](../tests/conformance/cases/library/lifetime-as-pointer.cpp) use cases that read the pointed-to object after copying bytes. [Non-trivial elements](../tests/conformance/cases/library/lifetime-as-nontrivial.cpp) use cases construct the used elements individually. The VM can distinguish [retained old bytes](../tests/conformance/cases/library/lifetime-as-restart.cpp) from [illegal reads on invalidated objects](../tests/conformance/cases/vm/lifetime-as-expired.cpp), and reports errors for illegal `bool` representations created directly. Nested non-implicit lifetime members, all invalid representations, and arbitrary aliasing relationships are not yet fully handled.
+
+C++26 [`std::start_lifetime`](vm.md#starting-only-the-array-lifetime) only begins the lifetime of the aggregate object itself. `std::inplace_vector` establishes the embedded array through it, calling `construct_at` individually when filling the prefix.
+
 ## Check boundaries
 
 The VM records newly created objects using allocation regions, offsets, and types, and separately verifies the size and alignment of global allocations, the scalar or array category of `new` expressions, and the element type and count of allocator blocks. There is no complete model for free-managed user memory pools, all object replacement scenarios, arbitrary aliasing, or cross-thread interleaving. The runtime does not prove that every unexecuted path is free of undefined behavior. Limitations remain regarding native class layout, target ABI compatibility, and cross-thread isolation when exceptions are thrown.

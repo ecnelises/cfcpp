@@ -46,9 +46,13 @@ class VM {
     Uninitialized = 0,
     Initialized = 1,
     Inactive = 2,
-    InactiveMember = 3
+    InactiveMember = 3,
+    // A destructor ends the lifetime without clearing the storage.
+    // [obj.lifetime] may later determine a new value from those bytes.
+    Retained = 4
   };
-  static constexpr char inactive_bytes[]{Inactive, InactiveMember, 0};
+  static constexpr char inactive_bytes[]{Inactive, InactiveMember, Retained, 0};
+  static constexpr char inactive_elements[]{Inactive, Retained, 0};
   struct Region {
     string bytes, initialized;
     bool writable;

@@ -14,6 +14,7 @@
 #endif
 #if __cplusplus >= 202302L
 #define __cpp_lib_allocate_at_least 202302L
+#define __cpp_lib_start_lifetime_as 202207L
 #endif
 #if __cplusplus < 202302L
 #define __cpp_lib_polymorphic_allocator 201902L

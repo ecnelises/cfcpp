@@ -663,6 +663,19 @@ int Lower::value(Expr e) {
   case N::Delete:
     return delete_expression(e);
   case N::StartLifetime: {
+    if (e->text == "as") {
+      auto element = e->type->elem;
+      int p = value(e->arg());
+      int count = value(e->arg(1));
+      int implicit = value(e->arg(2));
+      if (!checked)
+        return p;
+      return external(
+          "__cf_start_lifetime_as$" + hex_bytes(element->plain->name), ir::Ptr,
+          {p, count, b.literal(element->size(), ir::U64),
+           b.literal(element->align(), ir::U64), implicit,
+           b.literal(element->k == K::Bool, ir::Bool)});
+    }
     auto type = e->arg()->type;
     int p = place(e->arg());
     // [obj.lifetime] Starting the object does not write its storage.

@@ -577,6 +577,40 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   auto object_type = separator == string::npos
                          ? string_view{}
                          : string_view(name).substr(separator + 1);
+  if (!strict && operation == "__cf_start_lifetime_as" && args.size() == 6) {
+    auto p = args[0];
+    auto count = args[1].bits, stride = args[2].bits, alignment = args[3].bits;
+    if (!stride || !std::has_single_bit(alignment))
+      error("invalid explicit object layout");
+    if (count > UINT64_MAX / stride)
+      ub("precondition", "array byte count exceeds size_t");
+    if (!count) {
+      if (p.bits && p.bits % alignment)
+        ub("alignment", "misaligned empty array address");
+      return p;
+    }
+    auto bytes = count * stride;
+    auto [r, off] = resolve(p, bytes, true, alignment, true);
+    // [obj.lifetime] No load, store or initialization takes place. Keep
+    // known bytes, bit masks and pointer provenance across the transition.
+    forget_members(*r, p, bytes);
+    r->begin_object(off, bytes, object_type);
+    for (auto i = off; i < off + bytes; ++i) {
+      char &state = r->initialized[i];
+      if (!args[4].bits)
+        state =
+            (state == Initialized || state == Retained) ? Retained : Inactive;
+      else if (state == Retained)
+        state = Initialized;
+      else if (state >= Inactive)
+        state = Uninitialized;
+      if (args[5].bits && state == Initialized && uint8_t(r->bytes[i]) > 1)
+        ub("representation", "invalid bool representation at lifetime start");
+    }
+    p.origin.lo = p.bits;
+    p.origin.hi = p.bits + bytes;
+    return p;
+  }
   if (operation == "__cf_start_lifetime" && args.size() == 4) {
     auto p = args[0];
     auto n = args[1].bits, align = args[2].bits;
@@ -741,8 +775,16 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
         r->unions.erase({off, member.type});
     }
     forget_members(*r, p, n);
-    r->initialized.replace(off, n, n, Inactive);
-    r->forget(off, n);
+    if (strict || mod.dialect.year < 23) {
+      r->initialized.replace(off, n, n, Inactive);
+      r->forget(off, n);
+    } else {
+      for (auto i = off; i < off + n; ++i) {
+        char &state = r->initialized[i];
+        state =
+            (state == Initialized || state == Retained) ? Retained : Inactive;
+      }
+    }
     return 0;
   }
   if ((name == "__cf_array_size" && args.size() == 2) ||
