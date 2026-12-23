@@ -67,7 +67,9 @@ class format_args {
   size_t __size;
 
 public:
+#if __cplusplus < 202603L
   constexpr format_args() noexcept : __ptr(nullptr), __size(0) {}
+#endif
   constexpr format_args(const __fmt::value *ptr, size_t count) noexcept
       : __ptr(ptr), __size(count) {}
   constexpr const __fmt::value *__data() const noexcept { return __ptr; }

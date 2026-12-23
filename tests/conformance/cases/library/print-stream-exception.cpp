@@ -24,7 +24,7 @@ std::locale local() { return std::locale(std::locale::classic(), new Punct); }
 int main() {
   std::ostringstream s;
   try {
-    std::vprint_unicode(s, "{", std::format_args{});
+    std::vprint_unicode(s, "{", std::make_format_args());
   } catch (const std::format_error &) {
     return s.good() && s.view().empty() ? 42 : 1;
   }
