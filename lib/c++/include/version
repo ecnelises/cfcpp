@@ -8,10 +8,12 @@
 #include <__cf/version_algorithm>
 #include <__cf/version_any>
 #include <__cf/version_bitset>
+#include <__cf/version_cmath>
 #include <__cf/version_concepts>
 #include <__cf/version_containers_ranges>
 #include <__cf/version_coroutine>
 #include <__cf/version_cstddef>
+#include <__cf/version_cstdlib>
 #include <__cf/version_deque>
 #include <__cf/version_exception>
 #include <__cf/version_expected>
@@ -27,6 +29,7 @@
 #include <__cf/version_memory>
 #include <__cf/version_memory_resource>
 #include <__cf/version_new>
+#include <__cf/version_numbers>
 #include <__cf/version_numeric>
 #include <__cf/version_optional>
 #include <__cf/version_queue>

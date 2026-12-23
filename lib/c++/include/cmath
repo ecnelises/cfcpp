@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/binary_float>
+#include <__cf/version_cmath>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
@@ -192,6 +193,14 @@ __CF_UNARY_MATH(__CF_MATH_CX, floor,
 __CF_UNARY_MATH(__CF_MATH_CX, ceil,
                 std::trunc(x) < x ? std::trunc(x) + R(1) : std::trunc(x))
 __CF_UNARY_MATH(__CF_MATH_CX, round, __cf_math::Binary<R>::nearest(x))
+#if __cplusplus >= 202603L
+__CF_UNARY_MATH(constexpr, nextup,
+                __cf_math::Binary<R>::adjacent(x,
+                                               numeric_limits<R>::infinity()))
+__CF_UNARY_MATH(constexpr, nextdown,
+                __cf_math::Binary<R>::adjacent(x,
+                                               -numeric_limits<R>::infinity()))
+#endif
 #undef __CF_UNARY_MATH
 
 #define __CF_BINARY_MATH(cx, name, body)                                       \
@@ -213,6 +222,25 @@ __CF_BINARY_MATH(__CF_MATH_CX, fmin, __cf_math::lesser(x, y))
 __CF_BINARY_MATH(__CF_MATH_CX, fmax, __cf_math::greater(x, y))
 __CF_BINARY_MATH(__CF_MATH_CX, fdim, x <= y ? R(0) : x - y)
 #undef __CF_BINARY_MATH
+
+#if __cplusplus >= 202603L
+#define __CF_EXTREME(name, select, propagate)                                  \
+  template <class T, class U>                                                  \
+    requires(is_arithmetic_v<T> && is_arithmetic_v<U>)                         \
+  constexpr __cf_math::Common<T, U> name(T a, U b) {                           \
+    using R = __cf_math::Common<T, U>;                                         \
+    R x = a, y = b;                                                            \
+    if (propagate && std::isunordered(x, y))                                   \
+      return numeric_limits<R>::quiet_NaN();                                   \
+    return __cf_math::select(x, y);                                            \
+  }
+__CF_EXTREME(fmaximum, greater, true)
+__CF_EXTREME(fmaximum_num, greater, false)
+__CF_EXTREME(fminimum, lesser, true)
+__CF_EXTREME(fminimum_num, lesser, false)
+#undef __CF_EXTREME
+#endif
+
 template <class T>
   requires is_arithmetic_v<T>
 __CF_MATH_CX __cf_math::Promote<T> nexttoward(T x, long double y) {

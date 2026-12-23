@@ -1,0 +1,6 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_constexpr_cmath 202306L
+#elif __cplusplus >= 202302L
+#define __cpp_lib_constexpr_cmath 202202L
+#endif

@@ -186,3 +186,15 @@ using std::lgammal;
 using std::tgamma;
 using std::tgammaf;
 using std::tgammal;
+#if __cplusplus >= 202603L
+using std::nextup;
+using std::nextupf;
+using std::nextupl;
+using std::nextdown;
+using std::nextdownf;
+using std::nextdownl;
+using std::fminimum;
+using std::fminimum_num;
+using std::fmaximum;
+using std::fmaximum_num;
+#endif

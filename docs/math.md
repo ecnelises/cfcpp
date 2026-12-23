@@ -173,3 +173,17 @@ generated file and compare both optimization levels against a host
 [binary128 probe](../tests/gamma_diff.py). This optional test needs GCC
 with the quadmath header and library. The target implementation has no
 quadmath dependency.
+
+## Editions
+
+The target exposes `__cpp_lib_constexpr_cmath` through `<cstdlib>`,
+`<cmath>` and `<version>` from C++23. C++26 adds the elementary functions
+to constant evaluation. The current rounding environment functions
+remain runtime operations.
+
+The [C++26 synopsis](https://timsong-cpp.github.io/cppwp/n5050/cmath.syn)
+includes `nextup` and `nextdown`. They step in a fixed direction even
+from a signed zero. The [extrema tests](../tests/conformance/cases/library/cmath-extrema.cpp)
+distinguish the NaN-propagating maximum and minimum from the `_num`
+variants, which choose the numeric input if only one argument is NaN.
+The extrema order negative zero below positive zero.
