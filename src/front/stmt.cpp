@@ -122,6 +122,9 @@ Expr Parser::statement() {
       e = is("{") ? braced() : expression();
     need(";");
     if (auto pattern = fn->return_pattern) {
+      if (e && e->kind == N::Init && !e->type)
+        diagnostic(loc, "cannot deduce a return type from a braced list",
+                   "E.deduction.return");
       bool empty = !e || (e->type && e->type->k == K::Void);
       if (empty && pattern->k != K::Auto)
         diagnostic(loc, "cannot deduce return type from void",
@@ -323,73 +326,99 @@ Expr Parser::for_loop(Loc loc) {
     decl->var = var;
     return decl;
   };
-  bool range = false;
-  if (decl_start()) {
-    size_t save = pos;
+  auto range_declaration = [&] {
+    if (!decl_start())
+      return false;
     int nesting = 0;
     for (size_t i = pos; i < tokens.size(); ++i) {
-      if (tokens[i].is("(") || tokens[i].is("["))
+      auto &token = tokens[i];
+      if (token.is("(") || token.is("[") || token.is("{"))
         ++nesting;
-      if (tokens[i].is(")") || tokens[i].is("]"))
+      if (token.is(")") || token.is("]") || token.is("}"))
         --nesting;
-      if (nesting < 0 || tokens[i].is(";"))
-        break;
-      if (!nesting && tokens[i].is(":")) {
-        range = true;
-        break;
-      }
+      if (nesting < 0 ||
+          (!nesting && (token.is(";") || token.is("?") || token.is("="))))
+        return false;
+      if (!nesting && token.is(":"))
+        return true;
     }
-    if (range) {
-      Spec spec;
-      auto base = specifiers(spec);
-      auto begin_decl = pos;
-      Declarator d;
-      Tokens names;
-      d.type = pointer_ops(base);
-      if (is("["))
-        names = binding_names();
-      else {
-        pos = begin_decl;
-        d = declarator(base);
-      }
-      need(":");
-      auto source = expression();
-      auto type = source->type;
-      if (!type || !type->aggregate())
-        diagnostic(loc, "range must be an array or class");
-      auto variable = declare_temp(".range", ty.ref(type, true), source);
-      auto seq = ctx.use(variable->var, loc);
-      Expr begin, end;
-      if (type->array()) {
-        begin = decay(seq);
-        end = binary("+", begin, literal(loc, type->count), loc);
-      } else {
-        begin = call(member(seq, "begin", loc, false), {}, loc);
-        end = call(member(seq, "end", loc, false), {}, loc);
-      }
-      auto it = declare_temp(".begin", ty.decay(begin->type), begin);
-      auto stop = declare_temp(".end", ty.decay(end->type), end);
-      init = ctx.make(N::Block, loc, nullptr, {variable, it, stop},
-                      "declarations");
-      auto iterator = ctx.use(it->var, loc);
-      cond = boolean(binary("!=", iterator, ctx.use(stop->var, loc), loc));
-      step = unary("++", iterator, loc);
-      auto element = unary("*", iterator, loc);
-      if (!names.empty())
-        binding = decompose(names, d.type, spec, element, false);
-      else {
-        Ty deduced = deduce(d.type, element, loc);
-        constrain_deduction(spec.type_constraint, d.type, deduced, d.loc);
-        binding = declare_temp(d.name, deduced, initialize(deduced, element));
-        declare(binding->var);
-      }
-    } else {
-      pos = save;
+    return false;
+  };
+  bool range = range_declaration();
+  if (!range) {
+    if (is("using")) {
+      since(23, peek().loc, "alias declaration in an init-statement");
+      using_decl();
+    } else if (decl_start())
       init = declaration(false);
+    else if (!take(";")) {
+      init = expression();
+      need(";");
     }
-  } else if (!take(";")) {
-    init = expression();
-    need(";");
+    range = range_declaration();
+  }
+  if (range) {
+    Spec spec;
+    auto base = specifiers(spec);
+    auto begin_decl = pos;
+    Declarator d;
+    Tokens names;
+    d.type = pointer_ops(base);
+    if (is("["))
+      names = binding_names();
+    else {
+      pos = begin_decl;
+      d = declarator(base);
+    }
+    need(":");
+    auto source = is("{") ? braced() : expression();
+    if (source->kind == N::Init && !source->type) {
+      auto list = deduce(ty[K::Auto], source, source->loc);
+      source = initialize(list, source);
+    }
+    auto type = source->type;
+    if (!type || !type->aggregate())
+      diagnostic(loc, "range must be an array or class");
+    auto variable = declare_temp(".range", ty.ref(type, true), source);
+    auto seq = ctx.use(variable->var, loc);
+    Expr begin, end;
+    if (type->array()) {
+      begin = decay(seq);
+      end = binary("+", begin, literal(loc, type->count), loc);
+    } else if (member_owner(type->record, "begin", loc) &&
+               member_owner(type->record, "end", loc)) {
+      begin = call(member(seq, "begin", loc, false), {}, loc);
+      end = call(member(seq, "end", loc, false), {}, loc);
+    } else {
+      // [stmt.ranged] Only argument-dependent lookup participates.
+      auto find = [&](const string &name) {
+        auto set = argument_lookup(name, {seq}, loc);
+        auto fn = resolve(set, {seq}, nullptr, loc, name);
+        return invoke(fn, {seq}, nullptr, loc);
+      };
+      begin = find("begin");
+      end = find("end");
+    }
+    auto it = declare_temp(".begin", ty.decay(begin->type), begin);
+    auto stop = declare_temp(".end", ty.decay(end->type), end);
+    Args declarations;
+    if (init)
+      declarations.push_back(init);
+    declarations.insert(declarations.end(), {variable, it, stop});
+    init = ctx.make(N::Block, loc, nullptr, std::move(declarations),
+                    "declarations");
+    auto iterator = ctx.use(it->var, loc);
+    cond = boolean(binary("!=", iterator, ctx.use(stop->var, loc), loc));
+    step = unary("++", iterator, loc);
+    auto element = unary("*", iterator, loc);
+    if (!names.empty())
+      binding = decompose(names, d.type, spec, element, false);
+    else {
+      Ty deduced = deduce(d.type, element, loc);
+      constrain_deduction(spec.type_constraint, d.type, deduced, d.loc);
+      binding = declare_temp(d.name, deduced, initialize(deduced, element));
+      declare(binding->var);
+    }
   }
   Expr trial = nullptr;
   if (!range) {
@@ -401,9 +430,10 @@ Expr Parser::for_loop(Loc loc) {
   }
   need(")");
   ++loops;
-  push();
-  auto body = statement();
-  leave();
+  // [basic.scope.block] The outermost loop body cannot redeclare a
+  // name introduced in the for header. Nested blocks may shadow it.
+  attributes();
+  auto body = is("{") ? compound(false) : statement();
   --loops;
   if (binding)
     body = ctx.make(N::Block, body->loc, nullptr, {binding, body});

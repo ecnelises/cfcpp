@@ -515,6 +515,37 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
     return init->lvalue || init->xvalue ? ty.ref(init->type, init->xvalue)
                                         : init->type;
   }
+  if (pattern->placeholder() && init && init->kind == N::Init && !init->type) {
+    // [dcl.spec.auto] Copy-list deduction replaces auto with
+    // initializer_list<U>. Each element must deduce the same U.
+    if (pattern->ptr() || init->children.empty())
+      diagnostic(loc, "cannot deduce auto from this braced list",
+                 "E.deduction.list");
+    Ty element = nullptr;
+    for (auto item : init->children) {
+      if (!item->type || item->type->k == K::Void)
+        diagnostic(item->loc, "cannot deduce an initializer list element type",
+                   "E.deduction.list");
+      auto next = ty.decay(item->type);
+      if (element && element != next)
+        diagnostic(item->loc, "conflicting initializer list element types",
+                   "E.deduction.list");
+      element = next;
+    }
+    if (!ctx.generic.contains("std::initializer_list"))
+      diagnostic(loc, "list deduction requires <initializer_list>",
+                 "E.deduction.list");
+    Tokens args{{Kind::Punct, "<", loc},
+                {Kind::Id, "__cf_list_element", loc},
+                {Kind::Punct, ">", loc}};
+    Parser inst(ctx, std::move(args));
+    inst.template_depth = template_depth;
+    inst.scopes.back().names["__cf_list_element"] = element;
+    auto list = inst.template_type("::std::initializer_list", loc);
+    auto base = pattern->ref() ? pattern->elem : pattern;
+    list = ty.qualify(list, base->is_const, base->is_volatile);
+    return pattern->ref() ? ty.ref(list, pattern->k == K::RRef) : list;
+  }
   if (pattern->k == K::Auto) {
     if (!init || !init->type || init->type->k == K::Void)
       diagnostic(loc, "cannot deduce auto without a typed initializer");

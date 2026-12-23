@@ -66,3 +66,27 @@ When referring to default arguments, the [frontend](../src/front/source_location
 Standard diagnostic rules, non-well-formed programs requiring no diagnostics, implementation-defined behavior, unspecified behavior, undefined behavior, and C++26 error behavior should be handled separately. Tests do not determine expectations solely based on the results of a specific host compiler, nor do they specify portable native execution output for programs with undefined behavior. The criteria for determining check modes are detailed in the [VM documentation](vm.md).
 
 A complete implementation of the language and libraries must fulfill the specification and observable behavior item by item, including ABI and runtime environment conditions. Even if a finite sample passes entirely, it cannot prove that the implementation is correct for any arbitrary legal input. The current project still has clearly unimplemented capabilities and cannot be used as proof of full conformance or for production toolchain certification.
+
+## Range-based for and list deduction
+
+[Range-based for](https://timsong-cpp.github.io/cppwp/n4950/stmt.ranged)
+accepts an init-statement and a braced range. The hidden range binds
+before lookup of the accessors. Arrays use their bounds. For a class,
+lookup uses members if both names are present and argument-dependent
+lookup otherwise. The [lookup test](../tests/conformance/cases/language/range-for-adl.cpp)
+places deleted functions outside the associated namespace.
+
+From C++23, temporaries of the range initializer that would have been
+destroyed at the end of the full-expression live through the loop. This
+does not extend the lifetime of a by-value function parameter. Tests
+observe [destruction order](../tests/conformance/cases/language/range-for-lifetime-order.cpp),
+[break](../tests/conformance/cases/language/range-for-lifetime.cpp)
+and the [C++20 boundary](../tests/conformance/cases/language/range-for-lifetime-old.cpp).
+
+Copy-list deduction of `auto` forms `std::initializer_list<U>` when the
+elements agree on U. Direct-list deduction uses the single expression.
+Static lists use separate backing storage, including [local statics with
+nontrivial elements](../tests/conformance/cases/language/range-for-static.cpp).
+Run `make conformance TEST_FLAGS='--strict --filter "/range-for-"'` to
+check the supported combinations. More involved lifetime extensions,
+nested list members and all template lookup cases still need verification.

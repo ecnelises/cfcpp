@@ -251,7 +251,16 @@ void Lower::declare(Variable *v) {
   auto start = temps.size();
   if (v->type->ref()) {
     locals[v] = place(v->init);
-    extend(v->init, start);
+    if (v->name == ".range" && ctx.opt.dialect.year >= 23) {
+      // [class.temporary] Preserve temporaries of the for-range-initializer
+      // in construction order. By-value parameter copies have no origin.
+      auto begin = temps.begin() + start;
+      auto keep = std::stable_partition(
+          begin, temps.end(), [](auto &life) { return !life.origin; });
+      live.insert(live.end(), keep, temps.end());
+      temps.erase(keep, temps.end());
+    } else
+      extend(v->init, start);
     return;
   }
   int p = allocate(v->type);

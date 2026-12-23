@@ -711,8 +711,10 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       init = expression(2);
     if (v->block_static)
       --static_init_depth;
-    if (type->k == K::Auto && init && init->kind == N::Init && !init->type) {
-      if (type == ty.decltype_auto || init->children.size() != 1 || equal)
+    if (type->placeholder() && init && init->kind == N::Init && !init->type &&
+        (!equal || type == ty.decltype_auto)) {
+      if (type == ty.decltype_auto || init->children.size() != 1 ||
+          !init->arg()->type)
         diagnostic(d.loc, "cannot deduce auto from this braced list");
       init = init->arg();
     }
@@ -788,6 +790,37 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     if (spec.init && storage != Storage::Global)
       diagnostic(d.loc, "constinit requires static or thread storage duration",
                  "E.init.constinit");
+    if (storage == Storage::Global && v->init && v->init->kind == N::Init &&
+        v->init->text == "initializer_list" && !v->init->children.empty()) {
+      // The backing array has the lifetime of the list, including for a
+      // block static first initialized on the way through a function.
+      auto list = v->init;
+      auto element = list->type->record->fields.front()->type->elem;
+      auto count = int(list->children.size());
+      auto array = ty.array(element, count, list->loc);
+      auto symbol = v->inline_storage ? "__cf_list_" + hex_bytes(v->symbol)
+                                      : ".Lcf.list." + to_string(ctx.unique++);
+      auto backing = ctx.variable(symbol, array, list->loc, Storage::Global);
+      backing->symbol = symbol;
+      backing->is_static = !v->inline_storage;
+      backing->block_static = v->block_static;
+      backing->inline_storage = v->inline_storage;
+      backing->constant = spec.constant;
+      backing->init = ctx.make(N::Init, list->loc, array, list->children);
+      static_initialize(ctx, *backing, spec.constant || spec.init);
+      if (backing->image)
+        check_immediate_result(ctx, *backing);
+      else
+        resolve_immediate(ctx, backing->init);
+      if (backing->block_static) {
+        auto node = ctx.make(N::Decl, list->loc, nullptr, {backing->init});
+        node->var = backing;
+        declarations.push_back(node);
+      }
+      auto data = decay(ctx.use(backing, list->loc));
+      auto size = ctx.literal(list->loc, ty.size_type(), count);
+      v->init = ctx.make(N::Init, list->loc, list->type, {data, size});
+    }
     if (storage == Storage::Global && type->ref() && v->init &&
         (v->init->kind == N::Construct || v->init->kind == N::Init)) {
       // Materialized temporaries bound to static references have static
