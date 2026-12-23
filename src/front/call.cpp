@@ -605,6 +605,13 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
     require_body(f, loc);
   if (f->result->placeholder())
     diagnostic(loc, "call before return type deduction");
+  if (!unevaluated) {
+    if (f->result->object())
+      require_destructor(f->result, loc);
+    for (auto v : f->params)
+      if (v->type->object())
+        require_destructor(v->type, loc);
+  }
   if (!f->defined && !f->c_link && !f->no_throw)
     ctx.exceptions = true;
   if (f->explicit_object()) {
@@ -711,8 +718,14 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
                                       : default_promotion(args[i]);
   args.insert(args.begin(), callee);
   Ty t = type->elem;
-  if (!unevaluated)
+  if (!unevaluated) {
     complete_class(t, loc);
+    if (t->object())
+      require_destructor(t, loc);
+    for (auto param : type->params)
+      if (param->object())
+        require_destructor(param, loc);
+  }
   auto e = ctx.make(N::Indirect, loc, t->ref() ? t->elem : t, std::move(args));
   e->lvalue = t->k == K::Ref;
   e->xvalue = t->k == K::RRef;

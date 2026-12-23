@@ -294,14 +294,14 @@ void Parser::record_body(Record *r) {
   if (!previous || previous->complete) {
     for (size_t i = pending_start; i < deferred.size(); ++i) {
       auto f = deferred[i].first;
-      // Ordinary class template members, including copy and move constructors,
-      // are instantiated only on use. The vtable and destruction still need
-      // definitions when the class is completed.
+      // [temp.inst] Completing a specialization does not require bodies of
+      // nonvirtual members, including destructors. Virtual dispatch still
+      // needs definitions when its table is emitted.
       auto saved = ctx.delayed.find(f);
       bool library_body = saved != ctx.delayed.end() &&
                           !saved->second.tokens.empty() &&
                           saved->second.tokens.front().library_body;
-      if ((!f->instantiated && !library_body) || f->is_virtual || f->dtor ||
+      if ((!f->instantiated && !library_body) || f->is_virtual ||
           f->body_requested)
         require_body(f, f->loc);
     }

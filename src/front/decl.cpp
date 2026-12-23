@@ -1307,7 +1307,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     function_body(f);
   // An out-of-class definition can follow its first use. Unlike inline
   // members it is installed after record_body has processed the vtable.
-  if (external_member && (f->is_virtual || f->dtor || f->body_requested))
+  if (external_member && (f->is_virtual || f->body_requested))
     require_body(f, d.loc);
   return f;
 }
@@ -1486,6 +1486,14 @@ void Parser::function_body(Function *f) {
         auto value = init.contains(field->name) ? init.at(field->name)
                                                 : member_default(field, f->loc);
         if (f->owner->is_union && !value)
+          continue;
+        // [class.base.init] If no variant is explicitly initialized and
+        // none has a default member initializer, the anonymous union has
+        // no active member. Its synthetic holder has no ctor to invoke.
+        if (!value && field->anonymous_union &&
+            std::ranges::none_of(field->type->record->fields, [](auto part) {
+              return part->has_initializer();
+            }))
           continue;
         if (!value && field->type->aggregate()) {
           auto saved_base = initializing_base;

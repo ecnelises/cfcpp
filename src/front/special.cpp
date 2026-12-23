@@ -63,6 +63,24 @@ void Parser::require_destructor(Ty type, const Loc &loc) {
   if (dtor.deleted)
     diagnostic(loc, "use of deleted destructor for '" + type->name + "'",
                "E.dtor.deleted");
+  if (unevaluated || dtor.trivial)
+    return;
+  // [class.dtor], [temp.inst] Potential invocation requires a definition.
+  // Access to member and base destructors was checked in their enclosing
+  // class. Do not check it again in the caller's scope.
+  auto request = [&](auto &&visit, Ty part) -> void {
+    auto elem = element_type(part);
+    if (!elem->object() || elem->record->destructor.trivial)
+      return;
+    auto r = elem->record;
+    if (auto method = r->destructor.method; method && !method->defaulted)
+      require_body(method, loc);
+    if (!r->is_union)
+      for (auto field : r->fields)
+        if (!(r->abstract && field->is_virtual_base))
+          visit(visit, field->type);
+  };
+  request(request, type);
 }
 
 // [class.default.ctor], [class.dtor], [except.spec]. A body which contains a
