@@ -221,7 +221,10 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
       tail.push_back((opt.resources / "runtime/darwin/libSystem.tbd").string());
     }
   } else {
+    // Folding byte-identical COMDATs also merges the observable addresses
+    // of distinct template specializations. Keep their C++ identities.
     args = {linker("lld-link"),
+            "/opt:noicf",
             "/nodefaultlib",
             "/subsystem:console",
             "/timestamp:0",
