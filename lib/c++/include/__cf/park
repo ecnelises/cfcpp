@@ -1,0 +1,143 @@
+#pragma once
+#include <cstddef>
+#if __STDC_HOSTED__ || defined(__CFCPP_VM__)
+#include <__cf/thread_native>
+#endif
+
+namespace std::__cf {
+// A negative timeout means no deadline. All callers must recheck their
+// predicates after a wakeup, interruption, timeout or failed comparison.
+#if defined(__CFCPP_VM__)
+extern "C" void __cf_wait_word(unsigned *, unsigned, long long);
+extern "C" void __cf_wake_word(unsigned *);
+inline void wait_word(unsigned *word, unsigned value, long long ns) noexcept {
+  __cf_wait_word(word, value, ns);
+}
+inline void wake_word(unsigned *word) noexcept { __cf_wake_word(word); }
+#elif !__STDC_HOSTED__
+inline void wait_word(unsigned *, unsigned, long long) noexcept {}
+inline void wake_word(unsigned *) noexcept {}
+#elif defined(_WIN32)
+extern "C" int WaitOnAddress(void *, void *, size_t, unsigned long);
+extern "C" void WakeByAddressAll(void *);
+inline void wait_word(unsigned *word, unsigned value, long long ns) noexcept {
+  auto ms = ns / 1000000 + (ns % 1000000 != 0);
+  unsigned long timeout = ns < 0            ? 0xffffffff
+                          : ms > 0xfffffffe ? 0xfffffffe
+                                            : ms;
+  WaitOnAddress(word, &value, sizeof(value), timeout);
+}
+inline void wake_word(unsigned *word) noexcept { WakeByAddressAll(word); }
+#elif defined(__APPLE__)
+extern "C" int __ulock_wait(unsigned, void *, unsigned long long, unsigned);
+extern "C" int __ulock_wake(unsigned, void *, unsigned long long);
+inline void wait_word(unsigned *word, unsigned value, long long ns) noexcept {
+  if (!ns)
+    return;
+  auto us = ns / 1000 + (ns % 1000 != 0);
+  unsigned timeout = ns < 0 ? 0 : us > 0xffffffff ? 0xffffffff : us;
+  __ulock_wait(1, word, value, timeout);
+}
+inline void wake_word(unsigned *word) noexcept { __ulock_wake(0x101, word, 0); }
+#else
+extern "C" long syscall(long, ...);
+#if defined(__x86_64__)
+inline constexpr long futex_number = 202;
+#else
+inline constexpr long futex_number = 98;
+#endif
+inline void wait_word(unsigned *word, unsigned value, long long ns) noexcept {
+  timespec timeout{ns / 1000000000, ns % 1000000000};
+  // FUTEX_WAIT_PRIVATE uses a relative timeout.
+  syscall(futex_number, word, 128, value, ns < 0 ? nullptr : &timeout);
+}
+inline void wake_word(unsigned *word) noexcept {
+  syscall(futex_number, word, 129, 0x7fffffff);
+}
+#endif
+
+#if __STDC_HOSTED__ || defined(__CFCPP_VM__)
+struct Waiter;
+
+struct WaitQueue {
+  unsigned busy = 0;
+  Waiter *first = nullptr;
+  Waiter *last = nullptr;
+
+  void lock() noexcept {
+    while (__builtin_cfcpp_atomic(exchange, &busy, 1u))
+      yield_thread();
+  }
+  void unlock() noexcept { __builtin_cfcpp_atomic(store, &busy, 0u); }
+};
+
+inline WaitQueue &wait_queue(const volatile void *key) noexcept {
+  static WaitQueue queues[64];
+  size_t address = reinterpret_cast<size_t>(key);
+  return queues[(address ^ (address >> 5) ^ (address >> 11)) % 64];
+}
+
+// Each waiter has a dedicated futex-sized word, including for one-byte
+// objects. Register before checking the predicate for the last time.
+struct Waiter {
+  const volatile void *key;
+  WaitQueue *queue;
+  Waiter *previous;
+  Waiter *next = nullptr;
+  unsigned word = 0;
+
+  explicit Waiter(const volatile void *address) noexcept
+      : key(address), queue(&wait_queue(key)) {
+    queue->lock();
+    previous = queue->last;
+    if (previous)
+      previous->next = this;
+    else
+      queue->first = this;
+    queue->last = this;
+    queue->unlock();
+  }
+  Waiter(const Waiter &) = delete;
+  Waiter &operator=(const Waiter &) = delete;
+  ~Waiter() {
+    queue->lock();
+    if (previous)
+      previous->next = next;
+    else
+      queue->first = next;
+    if (next)
+      next->previous = previous;
+    else
+      queue->last = previous;
+    queue->unlock();
+  }
+  bool signaled() const noexcept {
+    return __builtin_cfcpp_atomic(load, &word) != 0;
+  }
+  void wait(long long ns = -1) noexcept { wait_word(&word, 0, ns); }
+};
+
+inline void notify_waiters(const volatile void *key, bool all) noexcept {
+  auto &queue = wait_queue(key);
+  queue.lock();
+  for (auto *p = queue.first; p; p = p->next) {
+    if (p->key != key || p->signaled())
+      continue;
+    __builtin_cfcpp_atomic(store, &p->word, 1u);
+    // The lock keeps the word alive until the system call returns.
+    wake_word(&p->word);
+    if (!all)
+      break;
+  }
+  queue.unlock();
+}
+#else
+struct Waiter {
+  explicit Waiter(const volatile void *) noexcept {}
+  void wait(long long = -1) noexcept {}
+};
+inline void notify_waiters(const volatile void *, bool) noexcept {
+  __builtin_cfcpp_atomic(fence);
+}
+#endif
+} // namespace std::__cf

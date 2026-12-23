@@ -86,6 +86,9 @@ within the source's lifetime. `never_stop_token` has no state and ignores
 registration. See the [stop token concepts](https://timsong-cpp.github.io/cppwp/n5050/stoptoken.concepts)
 for the customization contract of `stop_callback_for_t`.
 
+For blocking operations and reusable phases, see
+[waiting and synchronization](synchronization.md).
+
 ## Thread storage duration
 
 A `thread_local` variable has one object per thread. The same declaration

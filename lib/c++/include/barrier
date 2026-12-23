@@ -1,0 +1,78 @@
+#pragma once
+#include <__cf/flag_guard>
+#include <__cf/version_barrier>
+#include <limits>
+#include <utility>
+
+namespace std {
+namespace __cf {
+struct EmptyCompletion {
+  void operator()() const noexcept {}
+};
+} // namespace __cf
+
+template <class CompletionFunction = __cf::EmptyCompletion> class barrier {
+  static_assert(is_nothrow_invocable_v<CompletionFunction &>);
+  static_assert(is_move_constructible_v<CompletionFunction>);
+  static_assert(is_destructible_v<CompletionFunction>);
+
+  CompletionFunction __completion;
+  ptrdiff_t __expected;
+  ptrdiff_t __remaining;
+  atomic<unsigned long long> __phase{0};
+  atomic_flag __lock;
+
+public:
+  class arrival_token {
+    friend class barrier;
+    const barrier *__owner;
+    unsigned long long __number;
+    arrival_token(const barrier *owner, unsigned long long n) noexcept
+        : __owner(owner), __number(n) {}
+
+  public:
+    arrival_token(arrival_token &&) = default;
+    arrival_token &operator=(arrival_token &&) = default;
+  };
+
+private:
+  arrival_token __arrive(ptrdiff_t update, bool drop) {
+    __cf::FlagGuard guard(&__lock);
+    __builtin_cfcpp_precondition(update > 0 && update <= __remaining);
+    auto phase = __phase.load(memory_order_relaxed);
+    if (drop)
+      --__expected;
+    __remaining -= update;
+    if (!__remaining) {
+      // The final arrival always completes the phase, including when no
+      // participant waits. Publish completion before waking the waiters.
+      __completion();
+      __remaining = __expected;
+      __phase.store(phase + 1, memory_order_release);
+      __phase.notify_all();
+    }
+    return arrival_token(this, phase);
+  }
+
+public:
+  static constexpr ptrdiff_t max() noexcept {
+    return numeric_limits<ptrdiff_t>::max();
+  }
+  constexpr explicit barrier(ptrdiff_t expected,
+                             CompletionFunction f = CompletionFunction())
+      : __completion(std::move(f)), __expected(expected),
+        __remaining(expected) {
+    __builtin_cfcpp_precondition(expected >= 0);
+  }
+  barrier(const barrier &) = delete;
+  barrier &operator=(const barrier &) = delete;
+  arrival_token arrive(ptrdiff_t update = 1) { return __arrive(update, false); }
+  void wait(arrival_token &&token) const {
+    __builtin_cfcpp_precondition(token.__owner == this &&
+                                 __phase.load() - token.__number <= 1);
+    __phase.wait(token.__number, memory_order_acquire);
+  }
+  void arrive_and_wait() { wait(arrive()); }
+  void arrive_and_drop() { __arrive(1, true); }
+};
+} // namespace std

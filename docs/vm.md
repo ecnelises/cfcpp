@@ -48,8 +48,11 @@ identity of their originating call even across a
 Before releasing a worker's storage and unblocking its joiner, the
 interpreter runs registered thread destructors. Dereferencing a
 [returned address into that storage](../tests/conformance/cases/vm/thread-returned-address.cpp)
-then reports `E.vm.ub.lifetime`. A cycle of blocking joins with no runnable
-thread reports `E.vm.deadlock`. Busy waits can exhaust the step budget.
+then reports `E.vm.ub.lifetime`. The interpreter reports `E.vm.deadlock`
+when every remaining thread is blocked on a join or an
+[address-based wait](synchronization.md#address-based-waits) with no
+pending timeout. A guest comparison and suspension form a single
+operation. Busy waits can exhaust the step budget.
 A requested sleep advances a virtual clock offset without making the
 host wait. If other threads can run, they receive time slices until the
 sleep expires.

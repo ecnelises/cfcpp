@@ -31,7 +31,8 @@ def load_pe(data, runtime):
         if not library:
             break
         name = read_string(u, base + library)
-        if name.lower() not in (b"ucrtbase.dll", b"kernel32.dll"):
+        if name.lower() not in (b"ucrtbase.dll", b"kernel32.dll",
+                                b"api-ms-win-core-synch-l1-2-0.dll"):
             raise ValueError(f"unexpected DLL {name!r}")
         lookup = lookup or iat
         while True:
@@ -206,12 +207,12 @@ def invoke(runtime, start, *args):
                 continue
             t.finished = True
         other = threads.next()
+        other.waiting = other.address = 0
         if other is t:
             continue
         if not t.finished:
             t.context = u.context_save()
         threads.current = other
-        other.waiting = 0
         if other.context is None:
             other.top = runtime.allocate(1 << 20) + (1 << 20)
             if runtime.thread_template:

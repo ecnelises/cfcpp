@@ -18,6 +18,7 @@ class Thread:
     closed: bool = False
     waiting: int = 0
     wake: int = 0
+    address: int = 0
     resume: int = 0
 
 
@@ -38,7 +39,8 @@ class Threads:
 
     def next(self):
         active = [t for t in self.all.values()
-                  if not t.finished and not (t.waiting and not self.all[t.waiting].finished)]
+                  if not t.finished and not (t.address and not t.wake)
+                  and not (t.waiting and not self.all[t.waiting].finished)]
         if not active:
             raise RuntimeError("all guest threads are blocked")
         wakes = [t.wake for t in active if t.wake > self.offset]
@@ -79,6 +81,31 @@ class Threads:
                 self.pause = True
             target.closed = name != "WaitForSingleObject"
             return int(name == "CloseHandle")
+        if name in ("WaitOnAddress", "__ulock_wait"):
+            delay = d & 0xffffffff
+            if r.windows:
+                if c != 4:
+                    raise ValueError("expected a four-byte wait")
+                addr, expected = a, struct.unpack("<I", m.mem_read(b, 4))[0]
+                ns = None if delay == 0xffffffff else delay * 1000000
+            else:
+                if a & 0xffffffff != 1:
+                    raise ValueError("expected UL_COMPARE_AND_WAIT")
+                addr, expected = b, c
+                ns = delay * 1000 if delay else None
+            if ns != 0 and struct.unpack("<I", m.mem_read(addr, 4))[0] == expected:
+                self.current.address = addr
+                self.current.wake = 0 if ns is None else self.offset + ns
+                self.pause = True
+            return int(r.windows)
+        if name in ("WakeByAddressAll", "__ulock_wake"):
+            if not r.windows and a & 0xffffffff != 0x101:
+                raise ValueError("expected ULF_WAKE_ALL")
+            addr = a if r.windows else b
+            for t in self.all.values():
+                if t.address == addr:
+                    t.address = t.wake = 0
+            return 0
         if name == "sched_yield":
             self.sleep(0)
             return 0

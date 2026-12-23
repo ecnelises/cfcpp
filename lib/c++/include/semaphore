@@ -1,0 +1,53 @@
+#pragma once
+#include <__cf/timeout>
+#include <__cf/version_semaphore>
+#include <atomic>
+
+namespace std {
+template <ptrdiff_t LeastMaxValue = numeric_limits<ptrdiff_t>::max()>
+class counting_semaphore {
+  static_assert(LeastMaxValue >= 0);
+  atomic<ptrdiff_t> __counter;
+
+public:
+  static constexpr ptrdiff_t max() noexcept {
+    return LeastMaxValue ? LeastMaxValue : 1;
+  }
+  constexpr explicit counting_semaphore(ptrdiff_t desired)
+      : __counter(desired) {
+    __builtin_cfcpp_precondition(desired >= 0 && desired <= max());
+  }
+  counting_semaphore(const counting_semaphore &) = delete;
+  counting_semaphore &operator=(const counting_semaphore &) = delete;
+
+  void release(ptrdiff_t update = 1) {
+    __builtin_cfcpp_precondition(update >= 0 && update <= max());
+    if (!update)
+      return;
+    auto old = __counter.fetch_add(update, memory_order_release);
+    __builtin_cfcpp_precondition(old <= max() - update);
+    if (!old)
+      __cf::notify_waiters(this, true);
+  }
+  bool try_acquire() noexcept {
+    auto old = __counter.load(memory_order_relaxed);
+    while (old)
+      if (__counter.compare_exchange_weak(old, old - 1, memory_order_acquire,
+                                          memory_order_relaxed))
+        return true;
+    return false;
+  }
+  void acquire() {
+    __cf::wait_for_success(this, [this] { return try_acquire(); });
+  }
+  template <class Rep, class Period>
+  bool try_acquire_for(const chrono::duration<Rep, Period> &delay) {
+    return try_acquire_until(__cf::deadline(delay));
+  }
+  template <class Clock, class Duration>
+  bool try_acquire_until(const chrono::time_point<Clock, Duration> &end) {
+    return __cf::wait_for_success(this, [this] { return try_acquire(); }, end);
+  }
+};
+using binary_semaphore = counting_semaphore<1>;
+} // namespace std

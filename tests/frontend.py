@@ -561,6 +561,16 @@ static_assert(Y<int>::a == 42);
                             tool("", f"-std=c++{year}", opt, src, "-o", exe)
                             self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
 
+        def test_blocking_synchronization(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                for name in ("atomic_waiters", "barrier_threads"):
+                    src = ROOT / f"tests/programs/{name}.cpp"
+                    exe = Path(tmp) / name
+                    for opt in ("-O0", "-O2"):
+                        with self.subTest(program=name, opt=opt):
+                            tool("", opt, src, "-o", exe)
+                            self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
+
         def test_worker_threads(self):
             with tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / "tests/programs/worker_threads.cpp"
@@ -849,7 +859,7 @@ int main() {
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
                     self.assertIn("chrono", accepted)
-                    self.assertTrue({"thread", "stop_token"} <= accepted)
+                    self.assertTrue({"thread", "stop_token", "barrier", "latch", "semaphore"} <= accepted)
                     self.assertTrue({"ctime", "time.h"} <= accepted)
                     self.assertEqual("mdspan" in accepted, year >= 23)
                     self.assertEqual("flat_map" in accepted, year >= 23)

@@ -8,6 +8,8 @@ exports:
       dyld_stub_binder,
       __tlv_bootstrap,
       __tlv_atexit,
+      ___ulock_wait,
+      ___ulock_wake,
       __Exit,
       ___cxa_atexit,
       ___error,

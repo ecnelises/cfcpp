@@ -7,6 +7,8 @@
 #endif
 #include <__cf/version_algorithm>
 #include <__cf/version_any>
+#include <__cf/version_atomic>
+#include <__cf/version_barrier>
 #include <__cf/version_bit>
 #include <__cf/version_bitset>
 #include <__cf/version_chrono>
@@ -31,6 +33,7 @@
 #include <__cf/version_inplace_vector>
 #include <__cf/version_ios>
 #include <__cf/version_iterator>
+#include <__cf/version_latch>
 #include <__cf/version_linalg>
 #include <__cf/version_list>
 #include <__cf/version_map>
@@ -45,6 +48,7 @@
 #include <__cf/version_random>
 #include <__cf/version_ranges>
 #include <__cf/version_ratio>
+#include <__cf/version_semaphore>
 #include <__cf/version_set>
 #include <__cf/version_source_location>
 #include <__cf/version_span>

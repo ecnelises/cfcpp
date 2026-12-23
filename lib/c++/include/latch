@@ -1,0 +1,38 @@
+#pragma once
+#include <__cf/version_latch>
+#include <atomic>
+#include <limits>
+
+namespace std {
+class latch {
+  atomic<ptrdiff_t> __counter;
+
+public:
+  static constexpr ptrdiff_t max() noexcept {
+    return numeric_limits<ptrdiff_t>::max();
+  }
+  constexpr explicit latch(ptrdiff_t expected) : __counter(expected) {
+    __builtin_cfcpp_precondition(expected >= 0);
+  }
+  latch(const latch &) = delete;
+  latch &operator=(const latch &) = delete;
+  void count_down(ptrdiff_t update = 1) {
+    __builtin_cfcpp_precondition(update >= 0);
+    auto old = __counter.fetch_sub(update, memory_order_release);
+    __builtin_cfcpp_precondition(update <= old);
+    if (old == update)
+      __counter.notify_all();
+  }
+  bool try_wait() const noexcept {
+    return !__counter.load(memory_order_acquire);
+  }
+  void wait() const {
+    while (auto old = __counter.load(memory_order_acquire))
+      __counter.wait(old, memory_order_acquire);
+  }
+  void arrive_and_wait(ptrdiff_t update = 1) {
+    count_down(update);
+    wait();
+  }
+};
+} // namespace std

@@ -73,6 +73,17 @@ int main() {
             report = json.loads(tool("", "--run", "--json", "-", input=cycle, ok=False))
             self.assertEqual(report["code"], "E.vm.deadlock")
 
+        def test_wait_without_notifier(self):
+            for source in [
+                "#include <atomic>\nint main(){std::atomic<int> x(1);x.wait(1);}",
+                "#include <latch>\nint main(){std::latch l(1);l.wait();}",
+                "#include <semaphore>\nint main(){std::binary_semaphore s(0);s.acquire();}",
+                "#include <barrier>\nint main(){std::barrier b(2);b.arrive_and_wait();}",
+            ]:
+                with self.subTest(source=source):
+                    report = json.loads(tool("", "--run", "--json", "-", input=source, ok=False))
+                    self.assertEqual(report["code"], "E.vm.deadlock")
+
         def test_thread_storage_image(self):
             source = ("thread_local int values[2] = {4, 41};"
                       "int main(){ return ++values[1]; }")

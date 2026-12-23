@@ -1,0 +1,59 @@
+#pragma once
+#include <__cf/chrono_clocks>
+#include <__cf/park>
+#include <limits>
+
+namespace std::__cf {
+template <class Rep, class Period>
+long long timeout_ns(const chrono::duration<Rep, Period> &delay) {
+  if (!(delay > delay.zero()))
+    return 0;
+  // Compare before converting to an integral representation, including
+  // for an infinite floating timeout or a very large unit count.
+  if constexpr (is_arithmetic_v<Rep>)
+    if (static_cast<double>(delay.count()) * Period::num / Period::den >=
+        9223372036.854775808)
+      return numeric_limits<long long>::max();
+  auto n = chrono::ceil<chrono::nanoseconds>(delay).count();
+  return n > 0 ? n : 1;
+}
+template <class Rep, class Period>
+chrono::steady_clock::time_point
+deadline(const chrono::duration<Rep, Period> &delay) {
+  using Clock = chrono::steady_clock;
+  auto now = Clock::now();
+  auto ns = timeout_ns(delay);
+  if (now.time_since_epoch().count() > numeric_limits<long long>::max() - ns)
+    return Clock::time_point::max();
+  return now + chrono::nanoseconds(ns);
+}
+template <class Clock, class D>
+long long remaining(const chrono::time_point<Clock, D> &end) {
+  auto now = Clock::now();
+  if (end <= now)
+    return 0;
+  return timeout_ns(end - now);
+}
+template <class Try> void wait_for_success(const void *key, Try attempt) {
+  while (!attempt()) {
+    Waiter waiter(key);
+    if (attempt())
+      return;
+    waiter.wait();
+  }
+}
+template <class Try, class Clock, class D>
+bool wait_for_success(const void *key, Try attempt,
+                      const chrono::time_point<Clock, D> &end) {
+  while (!attempt()) {
+    auto ns = remaining(end);
+    if (!ns)
+      return false;
+    Waiter waiter(key);
+    if (attempt())
+      return true;
+    waiter.wait(ns);
+  }
+  return true;
+}
+} // namespace std::__cf

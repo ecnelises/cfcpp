@@ -1,4 +1,6 @@
 #pragma once
+#include <__cf/park>
+#include <__cf/version_atomic>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -103,10 +105,14 @@ public:
   void wait(bool old,
             memory_order order = memory_order_seq_cst) const noexcept {
     while (test(order) == old) {
+      __cf::Waiter waiter(&__bit);
+      if (test(order) != old)
+        return;
+      waiter.wait();
     }
   }
-  void notify_one() noexcept { __builtin_cfcpp_atomic(fence); }
-  void notify_all() noexcept { __builtin_cfcpp_atomic(fence); }
+  void notify_one() noexcept { __cf::notify_waiters(&__bit, false); }
+  void notify_all() noexcept { __cf::notify_waiters(&__bit, true); }
 };
 inline bool atomic_flag_test(const atomic_flag *flag) noexcept {
   return flag->test();

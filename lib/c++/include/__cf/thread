@@ -1,7 +1,7 @@
 #pragma once
-#include <__cf/chrono_clocks>
 #include <__cf/hash>
 #include <__cf/thread_native>
+#include <__cf/timeout>
 #include <atomic>
 #include <exception>
 #include <system_error>
@@ -169,17 +169,16 @@ inline thread::id get_id() noexcept {
 inline void yield() noexcept { __cf::yield_thread(); }
 template <class Rep, class Period>
 void sleep_for(const chrono::duration<Rep, Period> &d) {
-  if (d > d.zero())
-    __cf::sleep_thread(chrono::ceil<chrono::nanoseconds>(d).count());
+  if (d > d.zero()) {
+    auto end = __cf::deadline(d);
+    while (auto ns = __cf::remaining(end))
+      __cf::sleep_thread(ns);
+  }
 }
 template <class Clock, class Duration>
 void sleep_until(const chrono::time_point<Clock, Duration> &time) {
-  for (;;) {
-    auto now = Clock::now();
-    if (time <= now)
-      return;
-    this_thread::sleep_for(time - now);
-  }
+  while (auto ns = __cf::remaining(time))
+    __cf::sleep_thread(ns);
 }
 } // namespace this_thread
 } // namespace std

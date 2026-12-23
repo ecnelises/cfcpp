@@ -121,7 +121,7 @@ class VM {
     vector<std::pair<Loc, string>> trace;
     std::unordered_map<string, uint64_t> locals;
     Value result, exception_state, error_buffer, join_result;
-    uint64_t waiting_for = 0, joined_by = 0, wake = 0;
+    uint64_t waiting_for = 0, joined_by = 0, wake = 0, wait_address = 0;
     bool detached = false, finished = false, finalizing = false;
   };
   std::map<uint64_t, Thread> threads;

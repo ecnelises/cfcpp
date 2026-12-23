@@ -107,6 +107,7 @@ void VM::schedule() {
     auto &t = it->second;
     if (t.finished || t.waiting_for || t.wake > time_offset)
       continue;
+    t.wait_address = 0;
     current = &t;
     if (discard)
       threads.erase(previous);
@@ -124,6 +125,29 @@ std::optional<VM::Value> VM::thread_call(const string &name,
     return 1;
   if (name == "sched_yield" && args.empty()) {
     slice = steps;
+    return 0;
+  }
+  if (name == "__cf_wait_word" && args.size() == 3) {
+    // The comparison and suspension are one guest operation. Rechecking
+    // here handles a notification just before the OS wait would begin.
+    resolve(args[0], 4, false, 4);
+    auto delay = args[2].bits;
+    if (!delay || unpack(args[0], 4) != uint32_t(args[1].bits))
+      return 0;
+    if (delay != UINT64_MAX && delay > uint64_t(INT64_MAX) - time_offset)
+      error("timeout exceeds virtual clock range", "E.vm.limit");
+    current->wait_address = args[0].bits;
+    current->wake = delay == UINT64_MAX ? delay : time_offset + delay;
+    slice = steps;
+    return 0;
+  }
+  if (name == "__cf_wake_word" && args.size() == 1) {
+    resolve(args[0], 4, false, 4);
+    for (auto &[id, thread] : threads)
+      if (thread.wait_address == args[0].bits) {
+        thread.wait_address = 0;
+        thread.wake = 0;
+      }
     return 0;
   }
   if (name == "nanosleep" && args.size() == 2) {

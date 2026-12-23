@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_atomic_wait 201907L

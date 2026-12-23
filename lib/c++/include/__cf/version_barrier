@@ -1,0 +1,6 @@
+#pragma once
+#if __cplusplus >= 202302L
+#define __cpp_lib_barrier 202302L
+#else
+#define __cpp_lib_barrier 201907L
+#endif
