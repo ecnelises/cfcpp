@@ -56,31 +56,39 @@ void Parser::require_destructor(Ty type, const Loc &loc) {
   if (type->incomplete())
     return;
   auto dtor = destruction_of(type);
-  if (dtor.method)
-    require_access(*dtor.method, loc, dtor.method->owner);
+  if (dtor.method) {
+    auto declaring = dtor.method->owner;
+    require_access(*dtor.method, loc,
+                   declaring == initializing_base ? owner : declaring);
+  }
   if (!dtor.no_throw && !unevaluated)
     ctx.exceptions = true;
   if (dtor.deleted)
     diagnostic(loc, "use of deleted destructor for '" + type->name + "'",
                "E.dtor.deleted");
-  if (unevaluated || dtor.trivial)
+  if (!dtor.trivial)
+    request_destruction(*element_type(type)->record, loc, true);
+}
+
+// [class.base.init], [temp.inst] A non-delegating constructor can need
+// cleanup even if the complete object is never destroyed. The check of
+// access to members and bases belongs to the enclosing class, not to a
+// caller which merely causes the definitions to be instantiated.
+void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
+  if (unevaluated)
     return;
-  // [class.dtor], [temp.inst] Potential invocation requires a definition.
-  // Access to member and base destructors was checked in their enclosing
-  // class. Do not check it again in the caller's scope.
-  auto request = [&](auto &&visit, Ty part) -> void {
-    auto elem = element_type(part);
-    if (!elem->object() || elem->record->destructor.trivial)
-      return;
-    auto r = elem->record;
-    if (auto method = r->destructor.method; method && !method->defaulted)
+  if (include_self)
+    if (auto method = r.destructor.method; method && !method->defaulted)
       require_body(method, loc);
-    if (!r->is_union)
-      for (auto field : r->fields)
-        if (!(r->abstract && field->is_virtual_base))
-          visit(visit, field->type);
-  };
-  request(request, type);
+  if (r.is_union)
+    return;
+  for (auto field : r.fields) {
+    if (r.abstract && field->is_virtual_base)
+      continue;
+    auto part = element_type(field->type);
+    if (part->object() && !part->record->destructor.trivial)
+      request_destruction(*part->record, loc, true);
+  }
 }
 
 // [class.default.ctor], [class.dtor], [except.spec]. A body which contains a

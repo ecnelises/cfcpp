@@ -337,12 +337,14 @@ Expr Parser::prefix() {
         ((target->ptr() && e->type->integral() && !e->null_constant()) ||
          (target->integral() && target->k != K::Bool && e->type->ptr())))
       diagnostic(t.loc, "invalid static_cast involving a pointer");
+    require_destructor(target, t.loc);
     return postfix(convert(e, target, true));
   }
   if (is("(")) {
     ++pos;
     if (auto type = enclosed_type()) {
       need(")");
+      require_destructor(type, t.loc);
       return convert(prefix(), type, true);
     }
     --pos;

@@ -1472,11 +1472,21 @@ void Parser::function_body(Function *f) {
         initializing_base = saved_base;
       } while (take(","));
     }
-    if (!delegate) {
+    if (delegate)
+      require_destructor(f->owner->type, f->loc);
+    else {
       bool set_dynamic = f->owner->polymorphic();
       for (auto field : f->owner->fields) {
         if (f->owner->abstract && field->is_virtual_base)
           continue;
+        // [class.base.init] Check potential cleanup in the constructor's
+        // access context. Variant members are not potentially constructed.
+        if (!f->owner->is_union && !field->anonymous_union) {
+          auto saved_base = initializing_base;
+          initializing_base = field->is_base ? field->type->record : nullptr;
+          require_destructor(field->type, f->loc);
+          initializing_base = saved_base;
+        }
         if (set_dynamic && !field->is_base) {
           prelude.push_back(ctx.make(N::SetDynamic, f->loc));
           set_dynamic = false;

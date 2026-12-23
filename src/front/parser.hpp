@@ -166,6 +166,7 @@ class Parser {
   Expr member_default(Variable *field, const Loc &use = {});
   Expr parameter_default(Variable *parameter, const Loc &use);
   void default_exceptions(Record &record);
+  void request_destruction(Record &record, const Loc &loc, bool include_self);
   void require_destructor(Ty type, const Loc &loc);
   void base_clause(Record *r);
   Expr base_cast(Expr e, Ty target, int offset);

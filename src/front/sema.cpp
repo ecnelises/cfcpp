@@ -516,6 +516,8 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
     } else if (e->type->plain != t->plain)
       e = convert(e, t, explicit_cast);
     if (!e->lvalue && !e->xvalue) {
+      // [conv.rval] The conversion may itself produce the prvalue.
+      require_destructor(t, loc);
       e = ctx.make(N::Construct, loc, t, {e}, "temporary");
       e->xvalue = true;
     }

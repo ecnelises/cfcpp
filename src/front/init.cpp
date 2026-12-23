@@ -49,6 +49,7 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
     diagnostic(loc,
                "use of deleted default constructor for '" + type->name + "'",
                "E.ctor.deleted");
+  request_destruction(r, loc, false);
   auto result = ctx.make(N::Init, loc, type, {}, zero ? "value" : "default");
   // An implicit default constructor initializes subobjects in the
   // class's access context, including protected direct base constructors.
@@ -131,6 +132,10 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         diagnostic(loc, "designated initialization requires an aggregate class",
                    "E.init.designator");
       auto &r = *type->record;
+      // [dcl.init.aggr] Potential invocation is checked at the use site.
+      for (auto field : r.fields)
+        if (!field->anonymous_union)
+          require_destructor(field->type, loc);
       if (r.is_union && args.size() != 1)
         diagnostic(loc, "only one member of a union can be initialized",
                    "E.init.designator");
@@ -180,9 +185,15 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         if (args.size() == 1 && args.front()->type &&
             args.front()->type->plain == type->plain)
           return args.front();
+        // [dcl.init.list] A nonempty backing array owns its elements.
+        auto element = r.fields[0]->type->elem;
+        if (!args.empty()) {
+          complete_class(element, loc);
+          require_destructor(element, loc);
+        }
         Args items;
         for (auto child : args)
-          items.push_back(initialize(r.fields[0]->type->elem, child, true));
+          items.push_back(initialize(element, child, true));
         return ctx.make(N::Init, loc, type, std::move(items),
                         "initializer_list");
       }
@@ -228,6 +239,10 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
                      "E.init.aggregate");
         return default_initialize(type, loc, true);
       }
+      // [dcl.init.aggr] Potential invocation is checked at the use site.
+      for (auto field : r.fields)
+        if (!field->anonymous_union)
+          require_destructor(field->type, loc);
       if (r.is_union && args.empty())
         for (auto field : r.fields)
           if (field->has_initializer()) {
