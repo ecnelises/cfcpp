@@ -1,3 +1,4 @@
+#include "front/character.hpp"
 #include "front/diagnostic.hpp"
 #include "front/layout.hpp"
 #include "front/modules.hpp"
@@ -540,8 +541,12 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     if (spec.constant && !type->ref())
       type = ty.qualify(type, true);
     if (type->array() && !type->count && init) {
-      int n = init->kind == N::String ? init->type->count
-                                      : int(init->children.size());
+      auto source = init;
+      if (character_array(type) && init->kind == N::Init &&
+          init->children.size() == 1 && init->arg(0)->kind == N::String)
+        source = init->arg(0);
+      int n = source->kind == N::String ? source->type->count
+                                        : int(init->children.size());
       type = ty.array(type->elem, n, d.loc);
     }
     v->type = type;

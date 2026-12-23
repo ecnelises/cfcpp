@@ -170,6 +170,8 @@ Expr Parser::string_value() {
     joined.units.insert(joined.units.end(), next.units.begin(),
                         next.units.end());
     joined.bytes += next.bytes;
+    joined.largest_escape =
+        std::max(joined.largest_escape, next.largest_escape);
     if (!next.suffix.empty()) {
       if (!joined.suffix.empty() && joined.suffix != next.suffix)
         diagnostic(first.loc,
@@ -357,15 +359,14 @@ Expr Parser::primary() {
   if (t.kind == Kind::Number)
     return number(pop());
   if (t.kind == Kind::Character) {
-    auto q = decode(pop(), ctx.opt.dialect);
-    if (q.units.size() != 1)
-      diagnostic(t.loc, "unsupported character literal");
-    K kind = q.prefix == "u8"  ? K::Char8
-             : q.prefix == "u" ? K::Char16
-             : q.prefix == "U" ? K::Char32
-             : q.prefix == "L" ? K::WChar
-                               : K::Char;
-    auto value = literal(t.loc, q.units[0], kind);
+    auto q = character_literal(pop(), ctx.opt.dialect, ctx.opt.target);
+    K kind = q.multi            ? K::Int
+             : q.prefix == "u8" ? K::Char8
+             : q.prefix == "u"  ? K::Char16
+             : q.prefix == "U"  ? K::Char32
+             : q.prefix == "L"  ? K::WChar
+                                : K::Char;
+    auto value = literal(t.loc, q.bits, kind);
     return q.suffix.empty() ? value : user_literal(t, q.suffix, {value});
   }
   if (t.kind == Kind::String)

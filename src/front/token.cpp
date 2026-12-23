@@ -1,4 +1,5 @@
 #include "front/token.hpp"
+#include "front/unicode.hpp"
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -123,6 +124,22 @@ uint32_t codepoint(string_view s, size_t &p, const Loc &loc) {
     bad(loc, "invalid unicode scalar");
   return cp;
 }
+uint32_t named_escape(string_view s, size_t &p, const Loc &loc, Dialect d) {
+  if (d.year < 23)
+    fail(loc, "named universal character requires C++23",
+         "E.lex.unicode.version");
+  if (p == s.size() || s[p] != '{')
+    fail(loc, "expected '{' after named character introducer",
+         "E.lex.unicode.name");
+  auto end = s.find_first_of("}\n", ++p);
+  if (end == s.npos || s[end] != '}')
+    fail(loc, "unterminated named character", "E.lex.unicode.name");
+  auto value = unicode::named_character(s.substr(p, end - p));
+  if (!value)
+    fail(loc, "unknown Unicode character name", "E.lex.unicode.name");
+  p = end + 1;
+  return *value;
+}
 uint32_t numeric_escape(string_view s, size_t &p, const Loc &loc, Dialect d,
                         char kind) {
   int base = kind == 'o' ? 8 : 16;
@@ -222,21 +239,49 @@ Tokens lex(string_view source, string path, Dialect d) {
   size_t p = 0;
   auto at = [&](size_t i) { return i < s.size() ? s[i] : '\0'; };
   auto ucn = [&](size_t i) {
-    return at(i) == '\\' && (at(i + 1) == 'u' || at(i + 1) == 'U');
+    return at(i) == '\\' &&
+           (at(i + 1) == 'u' || at(i + 1) == 'U' || at(i + 1) == 'N');
   };
   bool space = false;
-  auto id = [&]() {
+  auto id = [&](bool initial = true) {
+    auto first = p;
     string text;
+    bool non_ascii = false;
     while (p < s.size() && (word(s[p]) || ucn(p))) {
-      if (ucn(p)) {
-        auto start = p;
-        p += 2;
-        auto cp = numeric_escape(s, p, input.loc(start), d, s[start + 1]);
-        if (cp < 0xa0)
-          bad(input.loc(start), "invalid universal character in identifier");
-        text += utf8(cp);
-      } else
+      if (uint8_t(s[p]) < 128 && s[p] != '\\') {
         text += s[p++];
+        continue;
+      }
+      non_ascii = true;
+      auto start = p;
+      auto loc = input.loc(p);
+      uint32_t cp;
+      if (ucn(p)) {
+        auto kind = s[p + 1];
+        p += 2;
+        cp = kind == 'N' ? named_escape(s, p, loc, d)
+                         : numeric_escape(s, p, loc, d, kind);
+        if (cp < 0xa0)
+          fail(loc, "basic or control character named outside a literal",
+               "E.lex.unicode.basic");
+      } else
+        cp = codepoint(s, p, loc);
+      if (!unicode::identifier(cp, initial && start == first, d.year))
+        fail(loc,
+             initial && start == first
+                 ? "invalid initial character of identifier"
+                 : "invalid character in identifier",
+             "E.lex.identifier");
+      text += utf8(cp);
+    }
+    if (non_ascii && d.year >= 23) {
+      vector<uint32_t> units;
+      auto loc = input.loc(first);
+      for (size_t pos = 0; pos < text.size();)
+        units.push_back(codepoint(text, pos, loc));
+      if (!unicode::normalized(units))
+        fail(loc, "identifier is not in Unicode normalization form C",
+             "E.lex.identifier.nfc");
     }
     return text;
   };
@@ -325,19 +370,21 @@ Tokens lex(string_view source, string path, Dialect d) {
       continue;
     }
     if (digit(at(p)) || (at(p) == '.' && digit(at(p + 1)))) {
-      ++p;
+      string spelling;
+      spelling += s[p++];
       while (p < s.size()) {
-        if (word(s[p]) || s[p] == '.')
-          ++p;
-        else if (s[p] == '\'' && word(at(p + 1)))
-          p += 2;
-        else if ((s[p] == '+' || s[p] == '-') &&
-                 string_view("pPeE").contains(s[p - 1]))
-          ++p;
+        if (word(s[p]) || ucn(p))
+          spelling += id(false);
+        else if (s[p] == '.' ||
+                 (s[p] == '\'' && word(at(p + 1)) &&
+                  (d.year == 20 || uint8_t(at(p + 1)) < 128)) ||
+                 ((s[p] == '+' || s[p] == '-') &&
+                  string_view("pPeE").contains(s[p - 1])))
+          spelling += s[p++];
         else
           break;
       }
-      token(Kind::Number, string(s.substr(start, p - start)));
+      token(Kind::Number, std::move(spelling));
       continue;
     }
     constexpr string_view multi[] = {
@@ -457,6 +504,9 @@ Quoted decode(const Token &t, Dialect d) {
       case '\'':
         cp = c;
         break;
+      case 'N':
+        cp = named_escape(s, p, t.loc, d);
+        break;
       case 'x':
       case 'o':
       case 'u':
@@ -475,8 +525,8 @@ Quoted decode(const Token &t, Dialect d) {
     q.units.push_back(cp);
     if (numeric) {
       q.numeric_escape = true;
-      if (cp > 255 && (q.prefix.empty() || q.prefix == "u8"))
-        bad(t.loc, "numeric escape exceeds character width");
+      // A later string may supply the common encoding prefix.
+      q.largest_escape = std::max(q.largest_escape, cp);
       q.bytes += char(cp);
     } else
       q.bytes += utf8(cp);
@@ -484,6 +534,50 @@ Quoted decode(const Token &t, Dialect d) {
   if (t.kind == Kind::Character && q.units.empty())
     bad(t.loc, "empty character literal");
   return q;
+}
+Character character_literal(const Token &t, Dialect d, Target target) {
+  auto q = decode(t, d);
+  bool wide = q.prefix == "L", windows = target.os == Target::Windows;
+  unsigned width = q.prefix == "u" || (wide && windows) ? 16
+                   : q.prefix == "U" || wide            ? 32
+                                                        : 8;
+  bool unsign = q.prefix.empty()
+                    ? target.os == Target::Linux && target.arch != Target::X64
+                    : !wide || windows;
+  if (uint64_t(q.largest_escape) >= (uint64_t(1) << width))
+    fail(t.loc, "numeric escape exceeds character width", "E.lex.escape");
+  uint32_t value = q.units.front();
+  // N4861 and N4950 conditionally support an ordinary character
+  // occupying multiple code units, with type int. N5050 rejects it.
+  bool packed = d.year < 26 && q.prefix.empty() && q.units.size() == 1 &&
+                q.bytes.size() > 1;
+  bool multi = q.units.size() > 1 || packed;
+  if (multi && wide && d.year == 20) {
+    value = q.units.back();
+    multi = false;
+  } else if (multi) {
+    if (!q.prefix.empty() || q.units.size() > 4 ||
+        (!packed && q.bytes.size() != q.units.size()))
+      fail(t.loc, "invalid multicharacter literal", "E.lex.character");
+    // Our ordinary multicharacter encoding packs the first byte at
+    // the most significant occupied position, independently of endianness.
+    value = 0;
+    for (unsigned char unit : q.bytes)
+      value = (value << 8) | unit;
+    width = 32;
+    unsign = false;
+  }
+  if (!q.numeric_escape && !multi &&
+      ((width == 8 && value > 0x7f) || (width == 16 && value > 0xffff))) {
+    if (d.year == 20 && wide)
+      value = '?';
+    else
+      fail(t.loc, "character does not fit in one code unit", "E.lex.character");
+  }
+  uint64_t bits = value;
+  if (!unsign && (value & (1u << (width - 1))))
+    bits |= ~uint64_t(0) << width;
+  return {std::move(q.prefix), std::move(q.suffix), bits, unsign, multi};
 }
 Integer integer_literal(const Token &t, Dialect d) {
   string_view s = t.text;

@@ -10,7 +10,7 @@ struct Number {
 };
 struct Expression {
   const Tokens &ts;
-  Dialect dialect;
+  const Options &options;
   const Loc &where;
   size_t p = 0;
   int depth = 0;
@@ -60,14 +60,14 @@ struct Expression {
     if (t.id())
       return {t.is("true")};
     if (t.kind == Kind::Character) {
-      auto q = decode(t, dialect);
-      if (!q.suffix.empty() || q.units.size() != 1)
+      auto q = character_literal(t, options.dialect, options.target);
+      if (!q.suffix.empty())
         error("invalid character constant");
-      return {q.units.front()};
+      return {q.bits, q.unsign};
     }
     if (t.kind != Kind::Number)
       error("expected integer constant");
-    auto n = integer_literal(t, dialect);
+    auto n = integer_literal(t, options.dialect);
     return {n.value, n.unsign || n.value > INT64_MAX};
   }
   Number parse(int min, bool active) {
@@ -125,8 +125,9 @@ struct Expression {
   }
 };
 } // namespace
-int64_t pp_expression(const Tokens &tokens, Dialect d, const Loc &loc) {
-  Expression expr{tokens, d, loc};
+int64_t pp_expression(const Tokens &tokens, const Options &options,
+                      const Loc &loc) {
+  Expression expr{tokens, options, loc};
   auto v = expr.parse(1, true);
   if (expr.p != tokens.size())
     expr.error("trailing tokens in preprocessor expression");

@@ -1,3 +1,4 @@
+#include "front/character.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 #include <climits>
@@ -226,7 +227,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
           return nullptr;
         auto next = args[consumed];
         bool nested = target->aggregate() && next->kind != N::Init &&
-                      !(target->array() && next->kind == N::String) &&
+                      !(character_array(target) && next->kind == N::String) &&
                       !(next->type && target->plain == next->type->plain);
         if (nested && target->object() &&
             (!candidates(target->record->name +
@@ -265,7 +266,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       return ctx.make(N::Init, loc, type, std::move(members));
     }
     if (type->array()) {
-      if (args.size() == 1 && args.front()->kind == N::String)
+      if (character_array(type) && args.size() == 1 &&
+          args.front()->kind == N::String)
         return initialize(type, args.front(), true);
       if (args.size() > size_t(type->count))
         diagnostic(loc, "too many array elements");
@@ -288,9 +290,11 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
     return initialize(type, args.front(), list_init);
   }
   if (type->array()) {
-    if (value->kind != N::String ||
-        value->type->elem->plain != type->elem->plain)
+    if (value->kind != N::String)
       diagnostic(loc, "array initialization requires a braced list or string");
+    if (!string_compatible(type, value->type, ctx.opt.dialect.year))
+      diagnostic(loc, "string literal has incompatible character type",
+                 "E.init.string");
     if (value->type->count > type->count)
       diagnostic(loc, "string is too long for the destination array");
     return value;

@@ -22,8 +22,15 @@ struct Quoted {
   string prefix, bytes, suffix;
   vector<uint32_t> units;
   bool numeric_escape = false;
+  uint32_t largest_escape = 0;
 };
 Quoted decode(const Token &t, Dialect d);
+struct Character {
+  string prefix, suffix;
+  uint64_t bits;
+  bool unsign, multi;
+};
+Character character_literal(const Token &t, Dialect d, Target target);
 struct Integer {
   uint64_t value;
   int base;

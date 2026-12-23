@@ -355,6 +355,6 @@ bool Preprocessor::condition(Tokens line, const Loc &loc) {
     if (paren && (++i == line.size() || !line[i].is(")")))
       bad(loc, "expected ')' after defined");
   }
-  return pp_expression(expand(prepared), opt.dialect, loc) != 0;
+  return pp_expression(expand(prepared), opt, loc) != 0;
 }
 } // namespace cf::front

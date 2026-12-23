@@ -77,7 +77,8 @@ public:
   Preprocessed run(const fs::path &path);
   Preprocessed run(const fs::path &path, string_view source);
 };
-int64_t pp_expression(const Tokens &tokens, Dialect dialect, const Loc &loc);
+int64_t pp_expression(const Tokens &tokens, const Options &options,
+                      const Loc &loc);
 Json scan(const Options &opt);
 Result<int> preprocess_command(const Options &opt);
 } // namespace cf::front

@@ -34,6 +34,14 @@ $(BUILD)/obj/%.o: src/%.cpp
 
 test check: regression conformance
 
+UCD_FLAGS = $(if $(UCD_ARCHIVE),--archive "$(UCD_ARCHIVE)")
+.PHONY: unicode
+unicode: $(BUILD)/unicode-test
+	python3 tests/check_unicode.py $(UCD_FLAGS) $<
+
+$(BUILD)/unicode-test: tests/unicode.cpp $(BUILD)/obj/front/unicode.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
 numeric: all
 	python3 tests/charconv_exact.py --compiler $(BIN)/cfcpp --count 512
 	python3 tests/float_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) --count 8192
@@ -62,10 +70,11 @@ install: all
 	install -m 755 $(BIN)/cfcpp $(BIN)/cfcpp-sysroot $(DESTDIR)$(PREFIX)/bin/
 	for name in $(TOOLS); do ln -sf cfcpp $(DESTDIR)$(PREFIX)/bin/$$name; done
 	cp -R lib/c++ lib/runtime lib/drafts.json $(DESTDIR)$(PREFIX)/lib/cfcpp/
+	install -Dm644 licenses/Unicode.txt $(DESTDIR)$(PREFIX)/share/licenses/cfcpp/Unicode.txt
 
 # Test fixtures are inputs to the lexer and diagnostics. Their spelling,
 # line breaks and columns are part of the test.
-STYLE_FILES := $(SOURCES) $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
+STYLE_FILES := $(SOURCES) tests/unicode.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
 STYLE_FILES := $(filter-out lib/c++/include/__cf,$(STYLE_FILES))
 TIDY_CHECKS := $(addprefix tidy-,$(SOURCES))
 
@@ -80,5 +89,5 @@ $(TIDY_CHECKS):
 	$(CLANG_TIDY) --quiet $(@:tidy-%=%) -- $(CPPFLAGS) -std=c++23
 
 clean:
-	$(RM) -r $(BUILD)/obj $(BUILD)/bin
+	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(BUILD)/unicode-test
 	$(RM) $(foreach report,conformance matrix strict future,$(BUILD)/$(report).json $(BUILD)/$(report).xml)

@@ -124,6 +124,9 @@ Expr Context::string_node(const Token &t, const Quoted &q) {
         : q.prefix == "L" ? K::WChar
                           : K::Char;
   auto elem = types.qualify(types[k], true);
+  if (elem->size() < 4 && q.largest_escape >= (1u << (8 * elem->size())))
+    fail(t.loc, "numeric escape exceeds string code unit width",
+         "E.lex.escape");
   string bytes;
   if (elem->size() == 1)
     bytes = q.bytes;
