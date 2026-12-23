@@ -63,6 +63,11 @@ bitset: all
 ratio: all
 	python3 tests/ratio_exact.py --compiler $(BIN)/cfcpp-check --json $(BUILD)/ratio.json $(RATIO_FLAGS)
 
+.PHONY: calendar-range
+calendar-range: all
+	$(BIN)/cfcpp -std=c++20 -O2 tests/programs/calendar_range.cpp -o $(BUILD)/calendar-range
+	$(BUILD)/calendar-range
+
 .PHONY: arithmetic
 arithmetic: all
 	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)

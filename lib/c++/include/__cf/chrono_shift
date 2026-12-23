@@ -1,0 +1,29 @@
+// Include inside std::chrono for each year-and-month calendar type.
+// The default template argument leaves the years overload ahead on ties.
+template <class = void>
+constexpr __CF_CALENDAR operator+(const __CF_CALENDAR &x,
+                                  const months &m) noexcept {
+  return __CF_CALENDAR(x) += m;
+}
+template <class = void>
+constexpr __CF_CALENDAR operator+(const months &m,
+                                  const __CF_CALENDAR &x) noexcept {
+  return x + m;
+}
+template <class = void>
+constexpr __CF_CALENDAR operator-(const __CF_CALENDAR &x,
+                                  const months &m) noexcept {
+  return __CF_CALENDAR(x) -= m;
+}
+constexpr __CF_CALENDAR operator+(const __CF_CALENDAR &x,
+                                  const years &y) noexcept {
+  return __CF_CALENDAR(x) += y;
+}
+constexpr __CF_CALENDAR operator+(const years &y,
+                                  const __CF_CALENDAR &x) noexcept {
+  return x + y;
+}
+constexpr __CF_CALENDAR operator-(const __CF_CALENDAR &x,
+                                  const years &y) noexcept {
+  return __CF_CALENDAR(x) -= y;
+}

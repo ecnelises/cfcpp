@@ -1,0 +1,290 @@
+#pragma once
+#include <__cf/chrono_clocks>
+#include <__cf/civil>
+
+namespace std::chrono {
+struct last_spec {
+  explicit last_spec() = default;
+};
+inline constexpr last_spec last{};
+
+class day {
+  unsigned char __d;
+
+public:
+  day() = default;
+  constexpr explicit day(unsigned d) noexcept : __d(d) {}
+  constexpr day &operator++() noexcept {
+    ++__d;
+    return *this;
+  }
+  constexpr day operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr day &operator--() noexcept {
+    --__d;
+    return *this;
+  }
+  constexpr day operator--(int) noexcept {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr day &operator+=(const days &d) noexcept {
+    __d += unsigned(d.count());
+    return *this;
+  }
+  constexpr day &operator-=(const days &d) noexcept {
+    __d -= unsigned(d.count());
+    return *this;
+  }
+  constexpr explicit operator unsigned() const noexcept { return __d; }
+  constexpr bool ok() const noexcept { return __d >= 1 && __d <= 31; }
+};
+constexpr bool operator==(const day &a, const day &b) noexcept {
+  return unsigned(a) == unsigned(b);
+}
+constexpr strong_ordering operator<=>(const day &a, const day &b) noexcept {
+  return unsigned(a) <=> unsigned(b);
+}
+constexpr day operator+(const day &a, const days &b) noexcept {
+  return day(a) += b;
+}
+constexpr day operator+(const days &a, const day &b) noexcept { return b + a; }
+constexpr day operator-(const day &a, const days &b) noexcept {
+  return day(a) -= b;
+}
+constexpr days operator-(const day &a, const day &b) noexcept {
+  return days(int(unsigned(a)) - int(unsigned(b)));
+}
+
+class month {
+  unsigned char __m;
+
+public:
+  month() = default;
+  constexpr explicit month(unsigned m) noexcept : __m(m) {}
+  constexpr month &operator++() noexcept { return *this += months(1); }
+  constexpr month operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr month &operator--() noexcept { return *this -= months(1); }
+  constexpr month operator--(int) noexcept {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr month &operator+=(const months &m) noexcept {
+    __m = 1 + __cf::positive_mod(__m - 1 + m.count() % 12, 12);
+    return *this;
+  }
+  constexpr month &operator-=(const months &m) noexcept {
+    return *this += months(-(m.count() % 12));
+  }
+  constexpr explicit operator unsigned() const noexcept { return __m; }
+  constexpr bool ok() const noexcept { return __m >= 1 && __m <= 12; }
+};
+constexpr bool operator==(const month &a, const month &b) noexcept {
+  return unsigned(a) == unsigned(b);
+}
+constexpr strong_ordering operator<=>(const month &a, const month &b) noexcept {
+  return unsigned(a) <=> unsigned(b);
+}
+constexpr month operator+(const month &a, const months &b) noexcept {
+  return month(a) += b;
+}
+constexpr month operator+(const months &a, const month &b) noexcept {
+  return b + a;
+}
+constexpr month operator-(const month &a, const months &b) noexcept {
+  return month(a) -= b;
+}
+constexpr months operator-(const month &a, const month &b) noexcept {
+  return months(__cf::positive_mod(int(unsigned(a)) - int(unsigned(b)), 12));
+}
+inline constexpr month January{1};
+inline constexpr month February{2};
+inline constexpr month March{3};
+inline constexpr month April{4};
+inline constexpr month May{5};
+inline constexpr month June{6};
+inline constexpr month July{7};
+inline constexpr month August{8};
+inline constexpr month September{9};
+inline constexpr month October{10};
+inline constexpr month November{11};
+inline constexpr month December{12};
+
+class year {
+  short __y;
+
+public:
+  year() = default;
+  constexpr explicit year(int y) noexcept : __y(y) {}
+  constexpr year &operator++() noexcept {
+    ++__y;
+    return *this;
+  }
+  constexpr year operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr year &operator--() noexcept {
+    --__y;
+    return *this;
+  }
+  constexpr year operator--(int) noexcept {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr year &operator+=(const years &y) noexcept {
+    __y += unsigned(y.count());
+    return *this;
+  }
+  constexpr year &operator-=(const years &y) noexcept {
+    __y -= unsigned(y.count());
+    return *this;
+  }
+  constexpr year operator+() const noexcept { return *this; }
+  constexpr year operator-() const noexcept { return year(-int(__y)); }
+  constexpr bool is_leap() const noexcept { return __cf::leap_year(__y); }
+  constexpr explicit operator int() const noexcept { return __y; }
+  constexpr bool ok() const noexcept { return __y >= -32767; }
+  static constexpr year min() noexcept { return year(-32767); }
+  static constexpr year max() noexcept { return year(32767); }
+};
+constexpr bool operator==(const year &a, const year &b) noexcept {
+  return int(a) == int(b);
+}
+constexpr strong_ordering operator<=>(const year &a, const year &b) noexcept {
+  return int(a) <=> int(b);
+}
+constexpr year operator+(const year &a, const years &b) noexcept {
+  return year(a) += b;
+}
+constexpr year operator+(const years &a, const year &b) noexcept {
+  return b + a;
+}
+constexpr year operator-(const year &a, const years &b) noexcept {
+  return year(a) -= b;
+}
+constexpr years operator-(const year &a, const year &b) noexcept {
+  return years(int(a) - int(b));
+}
+
+class weekday_indexed;
+class weekday_last;
+class weekday {
+  unsigned char __w;
+
+public:
+  weekday() = default;
+  constexpr explicit weekday(unsigned w) noexcept : __w(w == 7 ? 0 : w) {}
+  constexpr weekday(const sys_days &p) noexcept
+      : __w(__cf::civil_weekday(p.time_since_epoch().count())) {}
+  constexpr explicit weekday(const local_days &p) noexcept
+      : __w(__cf::civil_weekday(p.time_since_epoch().count())) {}
+  constexpr weekday &operator++() noexcept { return *this += days(1); }
+  constexpr weekday operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr weekday &operator--() noexcept { return *this -= days(1); }
+  constexpr weekday operator--(int) noexcept {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr weekday &operator+=(const days &d) noexcept {
+    __w = __cf::positive_mod(__w + d.count() % 7, 7);
+    return *this;
+  }
+  constexpr weekday &operator-=(const days &d) noexcept {
+    return *this += days(-(d.count() % 7));
+  }
+  constexpr unsigned c_encoding() const noexcept { return __w; }
+  constexpr unsigned iso_encoding() const noexcept { return __w ? __w : 7; }
+  constexpr bool ok() const noexcept { return __w <= 6; }
+  constexpr weekday_indexed operator[](unsigned index) const noexcept;
+  constexpr weekday_last operator[](last_spec) const noexcept;
+};
+constexpr bool operator==(const weekday &a, const weekday &b) noexcept {
+  return a.c_encoding() == b.c_encoding();
+}
+constexpr weekday operator+(const weekday &a, const days &b) noexcept {
+  return weekday(a) += b;
+}
+constexpr weekday operator+(const days &a, const weekday &b) noexcept {
+  return b + a;
+}
+constexpr weekday operator-(const weekday &a, const days &b) noexcept {
+  return weekday(a) -= b;
+}
+constexpr days operator-(const weekday &a, const weekday &b) noexcept {
+  return days(__cf::positive_mod(int(a.c_encoding()) - int(b.c_encoding()), 7));
+}
+inline constexpr weekday Sunday{0};
+inline constexpr weekday Monday{1};
+inline constexpr weekday Tuesday{2};
+inline constexpr weekday Wednesday{3};
+inline constexpr weekday Thursday{4};
+inline constexpr weekday Friday{5};
+inline constexpr weekday Saturday{6};
+
+class weekday_indexed {
+  chrono::weekday __w;
+  unsigned char __i;
+
+public:
+  weekday_indexed() = default;
+  constexpr weekday_indexed(const chrono::weekday &w, unsigned i) noexcept
+      : __w(w), __i(i) {}
+  constexpr chrono::weekday weekday() const noexcept { return __w; }
+  constexpr unsigned index() const noexcept { return __i; }
+  constexpr bool ok() const noexcept {
+    return __w.ok() && __i >= 1 && __i <= 5;
+  }
+};
+class weekday_last {
+  chrono::weekday __w;
+
+public:
+  constexpr explicit weekday_last(const chrono::weekday &w) noexcept : __w(w) {}
+  constexpr chrono::weekday weekday() const noexcept { return __w; }
+  constexpr bool ok() const noexcept { return __w.ok(); }
+};
+constexpr weekday_indexed weekday::operator[](unsigned index) const noexcept {
+  return weekday_indexed(*this, index);
+}
+constexpr weekday_last weekday::operator[](last_spec) const noexcept {
+  return weekday_last(*this);
+}
+constexpr bool operator==(const weekday_indexed &a,
+                          const weekday_indexed &b) noexcept {
+  return a.weekday() == b.weekday() && a.index() == b.index();
+}
+constexpr bool operator==(const weekday_last &a,
+                          const weekday_last &b) noexcept {
+  return a.weekday() == b.weekday();
+}
+} // namespace std::chrono
+
+namespace std {
+inline namespace literals {
+inline namespace chrono_literals {
+constexpr chrono::day operator""d(unsigned long long d) noexcept {
+  return chrono::day(unsigned(d));
+}
+constexpr chrono::year operator""y(unsigned long long y) noexcept {
+  return chrono::year(int(y));
+}
+} // namespace chrono_literals
+} // namespace literals
+} // namespace std

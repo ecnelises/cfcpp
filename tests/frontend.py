@@ -106,6 +106,9 @@ int main() { example::Site::record(); }
         def test_searchers(self):
             self.check_native_model("searchers", 20, "64897 pairs\n")
 
+        def test_calendar_cycles(self):
+            self.check_native_model("calendar_cycles", 20, "292194 calendar days\n")
+
         def test_chrono_durations(self):
             self.check_native_model("chrono_durations", 20, "65536 tick conversions\n")
 

@@ -1,6 +1,8 @@
 #pragma once
-#include <__cf/chrono_clocks>
+#include <__cf/chrono_dates>
 #include <__cf/chrono_hash>
+#include <__cf/chrono_hms>
 #include <__cf/chrono_literals>
+#include <__cf/chrono_output>
 #include <__cf/chrono_units>
 #include <__cf/version_chrono>

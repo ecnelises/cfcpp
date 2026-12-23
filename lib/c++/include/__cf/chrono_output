@@ -1,0 +1,189 @@
+#pragma once
+#include <__cf/chrono_stamp>
+#include <__cf/time_format>
+#include <ostream>
+
+namespace std::__cf {
+inline void calendar_text(TimeWriter &b, chrono::day d) {
+  b.number(unsigned(d));
+  if (!d.ok())
+    b.write(" is not a valid day");
+}
+inline void calendar_text(TimeWriter &b, chrono::month m) {
+  if (m.ok())
+    b.write(month_names[unsigned(m) - 1], 3);
+  else {
+    b.number(unsigned(m), 1);
+    b.write(" is not a valid month");
+  }
+}
+inline void calendar_text(TimeWriter &b, chrono::year y) {
+  b.number(int(y), 4);
+  if (!y.ok())
+    b.write(" is not a valid year");
+}
+inline void calendar_text(TimeWriter &b, chrono::weekday wd) {
+  if (wd.ok())
+    b.write(weekday_names[wd.c_encoding()], 3);
+  else {
+    b.number(wd.c_encoding(), 1);
+    b.write(" is not a valid weekday");
+  }
+}
+inline void calendar_text(TimeWriter &b, chrono::weekday_indexed d) {
+  calendar_text(b, d.weekday());
+  b.put('[');
+  b.number(d.index(), 1);
+  if (!d.index() || d.index() > 5)
+    b.write(" is not a valid index");
+  b.put(']');
+}
+inline void calendar_text(TimeWriter &b, chrono::weekday_last d) {
+  calendar_text(b, d.weekday());
+  b.write("[last]");
+}
+inline void calendar_text(TimeWriter &b, chrono::month_day d) {
+  calendar_text(b, d.month());
+  b.put('/');
+  calendar_text(b, d.day());
+}
+inline void calendar_text(TimeWriter &b, chrono::month_day_last d) {
+  calendar_text(b, d.month());
+  b.write("/last");
+}
+inline void calendar_text(TimeWriter &b, chrono::month_weekday d) {
+  calendar_text(b, d.month());
+  b.put('/');
+  calendar_text(b, d.weekday_indexed());
+}
+inline void calendar_text(TimeWriter &b, chrono::month_weekday_last d) {
+  calendar_text(b, d.month());
+  b.put('/');
+  calendar_text(b, d.weekday_last());
+}
+inline void calendar_text(TimeWriter &b, chrono::year_month d) {
+  calendar_text(b, d.year());
+  b.put('/');
+  calendar_text(b, d.month());
+}
+inline void calendar_text(TimeWriter &b, chrono::year_month_day d) {
+  b.number(int(d.year()), 4);
+  b.put('-');
+  b.number(unsigned(d.month()));
+  b.put('-');
+  b.number(unsigned(d.day()));
+  if (!d.ok())
+    b.write(" is not a valid date");
+}
+inline void calendar_text(TimeWriter &b, chrono::year_month_day_last d) {
+  calendar_text(b, d.year());
+  b.put('/');
+  calendar_text(b, d.month_day_last());
+}
+inline void calendar_text(TimeWriter &b, chrono::year_month_weekday d) {
+  calendar_text(b, d.year() / d.month());
+  b.put('/');
+  calendar_text(b, d.weekday_indexed());
+}
+inline void calendar_text(TimeWriter &b, chrono::year_month_weekday_last d) {
+  calendar_text(b, d.year() / d.month());
+  b.put('/');
+  calendar_text(b, d.weekday_last());
+}
+inline void calendar_text(TimeWriter &b, const WallTime &t) {
+  b.number(t.hour);
+  b.put(':');
+  b.number(t.minute);
+  b.put(':');
+  b.number(t.second);
+  if (t.width) {
+    b.put('.');
+    b.number(t.fraction, t.width);
+  }
+}
+inline void calendar_text(TimeWriter &b, const DateTime &t) {
+  calendar_text(b, t.date);
+  b.put(' ');
+  calendar_text(b, t.time);
+}
+template <class D>
+void calendar_text(TimeWriter &b, const chrono::hh_mm_ss<D> &t) {
+  if (t.is_negative())
+    b.put('-');
+  calendar_text(b, clock_fields(t));
+}
+template <class C, class Traits, class T>
+basic_ostream<C, Traits> &write_calendar(basic_ostream<C, Traits> &out,
+                                         const T &t) {
+  // Calendar fields have bounded widths. Localize the decimal point and
+  // apply the caller's width and alignment once to the complete field.
+  char storage[128];
+  TimeWriter b{storage, sizeof(storage), 0};
+  calendar_text(b, t);
+  basic_string<C, Traits> str;
+  str.reserve(b.used);
+  for (size_t i = 0; i < b.used; ++i) {
+    auto c = storage[i];
+    str.push_back(c == '.'
+                      ? use_facet<numpunct<C>>(out.getloc()).decimal_point()
+                      : out.widen(c));
+  }
+  return out << str;
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+#define __CF_DATE_OUTPUT(field)                                                \
+  template <class C, class Traits>                                             \
+  basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &os,           \
+                                       const field &d) {                       \
+    return __cf::write_calendar(os, d);                                        \
+  }
+__CF_DATE_OUTPUT(day)
+__CF_DATE_OUTPUT(month)
+__CF_DATE_OUTPUT(year)
+__CF_DATE_OUTPUT(weekday)
+__CF_DATE_OUTPUT(weekday_indexed)
+__CF_DATE_OUTPUT(weekday_last)
+__CF_DATE_OUTPUT(month_day)
+__CF_DATE_OUTPUT(month_day_last)
+__CF_DATE_OUTPUT(month_weekday)
+__CF_DATE_OUTPUT(month_weekday_last)
+__CF_DATE_OUTPUT(year_month)
+__CF_DATE_OUTPUT(year_month_day)
+__CF_DATE_OUTPUT(year_month_day_last)
+__CF_DATE_OUTPUT(year_month_weekday)
+__CF_DATE_OUTPUT(year_month_weekday_last)
+#undef __CF_DATE_OUTPUT
+
+template <class C, class Traits, class D>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &os,
+                                     const hh_mm_ss<D> &t) {
+  return __cf::write_calendar(os, t);
+}
+template <class C, class Traits, class D>
+  requires(!treat_as_floating_point_v<typename D::rep> &&
+           ratio_less_v<typename D::period, days::period>)
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &os,
+                                     const sys_time<D> &t) {
+  return __cf::write_calendar(os, __cf::stamp(t.time_since_epoch()));
+}
+template <class C, class Traits>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &os,
+                                     const sys_days &t) {
+  return os << year_month_day(t);
+}
+template <class C, class Traits, class D>
+  requires requires(basic_ostream<C, Traits> &os, const local_time<D> &t) {
+    os << sys_time<D>(t.time_since_epoch());
+  }
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &os,
+                                     const local_time<D> &t) {
+  return os << sys_time<D>(t.time_since_epoch());
+}
+template <class C, class Traits, class D>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &os,
+                                     const file_time<D> &t) {
+  return __cf::write_calendar(os, __cf::stamp(t.time_since_epoch()));
+}
+} // namespace std::chrono

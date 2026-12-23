@@ -1,6 +1,6 @@
 #pragma once
 #if __cplusplus >= 202603L
-#include <__cf/chrono_point>
+#include <__cf/chrono_dates>
 #include <__cf/hash>
 namespace std {
 template <class R, class P>
@@ -19,5 +19,43 @@ struct hash<chrono::time_point<C, D>> {
     return hash<D>()(p.time_since_epoch());
   }
 };
+// Pack the stored fields. Distinct invalid calendar dates can normalize
+// to the same day and still compare unequal.
+#define __CF_FIELD_HASH(field, expression)                                     \
+  template <> struct hash<chrono::field> {                                     \
+    size_t operator()(const chrono::field &v) const noexcept {                 \
+      return expression;                                                       \
+    }                                                                          \
+  };
+__CF_FIELD_HASH(day, unsigned(v))
+__CF_FIELD_HASH(month, unsigned(v))
+__CF_FIELD_HASH(year, int(v) + 32768)
+__CF_FIELD_HASH(weekday, v.c_encoding())
+__CF_FIELD_HASH(weekday_indexed,
+                hash<chrono::weekday>()(v.weekday()) * 256 + v.index())
+__CF_FIELD_HASH(weekday_last, hash<chrono::weekday>()(v.weekday()))
+__CF_FIELD_HASH(month_day,
+                hash<chrono::month>()(v.month()) * 256 + unsigned(v.day()))
+__CF_FIELD_HASH(month_day_last, unsigned(v.month()))
+__CF_FIELD_HASH(month_weekday,
+                hash<chrono::month>()(v.month()) * 65536 +
+                    hash<chrono::weekday_indexed>()(v.weekday_indexed()))
+__CF_FIELD_HASH(month_weekday_last,
+                hash<chrono::month>()(v.month()) * 256 +
+                    hash<chrono::weekday_last>()(v.weekday_last()))
+__CF_FIELD_HASH(year_month,
+                hash<chrono::year>()(v.year()) * 256 + unsigned(v.month()))
+__CF_FIELD_HASH(year_month_day,
+                hash<chrono::year_month>()(v.year() / v.month()) * 256 +
+                    unsigned(v.day()))
+__CF_FIELD_HASH(year_month_day_last,
+                hash<chrono::year_month>()(v.year() / v.month()))
+__CF_FIELD_HASH(year_month_weekday,
+                hash<chrono::year_month>()(v.year() / v.month()) * 65536 +
+                    hash<chrono::weekday_indexed>()(v.weekday_indexed()))
+__CF_FIELD_HASH(year_month_weekday_last,
+                hash<chrono::year_month>()(v.year() / v.month()) * 256 +
+                    v.weekday().c_encoding())
+#undef __CF_FIELD_HASH
 } // namespace std
 #endif

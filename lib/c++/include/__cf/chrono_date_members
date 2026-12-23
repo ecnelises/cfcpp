@@ -1,0 +1,28 @@
+// Common observers, arithmetic and conversions for dates with a year and
+// a month. Preserve the day or weekday selection when shifting the month.
+constexpr chrono::year year() const noexcept { return __ym.year(); }
+constexpr chrono::month month() const noexcept { return __ym.month(); }
+template <class = void>
+constexpr __CF_CALENDAR &operator+=(const months &m) noexcept {
+  __ym += m;
+  return *this;
+}
+template <class = void>
+constexpr __CF_CALENDAR &operator-=(const months &m) noexcept {
+  __ym -= m;
+  return *this;
+}
+constexpr __CF_CALENDAR &operator+=(const years &y) noexcept {
+  __ym += y;
+  return *this;
+}
+constexpr __CF_CALENDAR &operator-=(const years &y) noexcept {
+  __ym -= y;
+  return *this;
+}
+constexpr operator sys_days() const noexcept {
+  return sys_days(days(__serial()));
+}
+constexpr explicit operator local_days() const noexcept {
+  return local_days(days(__serial()));
+}

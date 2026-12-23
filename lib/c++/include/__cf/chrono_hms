@@ -1,0 +1,123 @@
+#pragma once
+#include <__cf/chrono_arithmetic>
+
+namespace std::__cf {
+constexpr unsigned fractional_digits(intmax_t den) noexcept {
+  unsigned twos = 0, fives = 0;
+  while (den % 2 == 0) {
+    den /= 2;
+    ++twos;
+  }
+  while (den % 5 == 0) {
+    den /= 5;
+    ++fives;
+  }
+  auto width = twos > fives ? twos : fives;
+  return den == 1 && width <= 18 ? width : 6;
+}
+constexpr intmax_t decimal_ticks(unsigned width) noexcept {
+  intmax_t factor = 1;
+  for (unsigned i = 0; i < width; ++i)
+    factor *= 10;
+  return factor;
+}
+
+struct ClockParts {
+  uintmax_t units;
+  uintmax_t seconds;
+  uintmax_t numerator;
+};
+// Divide the exact product into seconds and a fractional remainder.
+// Retain both words of the quotient until the division into hours or days.
+template <class D> constexpr ClockParts clock_parts(D d, int seconds_per_unit) {
+  using P = typename D::period;
+  auto count = static_cast<uintmax_t>(d.count());
+  if (d.count() < 0)
+    count = uintmax_t(0) - count;
+  auto product = ratio_product(count, P::num);
+  auto whole = ratio_divmod(product, P::den);
+  auto split =
+      ratio_divmod({product.high / P::den, whole.quotient}, seconds_per_unit);
+  return {split.quotient, split.remainder, whole.remainder};
+}
+constexpr uintmax_t decimal_part(uintmax_t n, uintmax_t den, uintmax_t scale) {
+  return ratio_divmod(ratio_product(n, scale), den).quotient;
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+template <class Duration> class hh_mm_ss {
+  static_assert(__cf::Duration<Duration>);
+  using Period = typename Duration::period;
+  using Rep = common_type_t<typename Duration::rep, chrono::seconds::rep>;
+
+public:
+  static constexpr unsigned fractional_width =
+      __cf::fractional_digits(Period::den);
+  using precision =
+      duration<Rep, ratio<1, __cf::decimal_ticks(fractional_width)>>;
+
+private:
+  bool __neg;
+  chrono::hours __h;
+  chrono::minutes __m;
+  chrono::seconds __s;
+  precision __ss;
+  static constexpr auto __scale = precision::period::den;
+
+public:
+  constexpr hh_mm_ss() noexcept : hh_mm_ss(Duration::zero()) {}
+  constexpr explicit hh_mm_ss(Duration d)
+      : __neg(d < Duration::zero()), __h(), __m(), __s(),
+        __ss(precision::zero()) {
+    if constexpr (is_integral_v<typename Duration::rep> && is_integral_v<Rep>) {
+      auto split = __cf::clock_parts(d, 3600);
+      __h = chrono::hours(split.units);
+      __m = chrono::minutes(split.seconds / 60);
+      __s = chrono::seconds(split.seconds % 60);
+      __ss = precision(static_cast<Rep>(
+          __cf::decimal_part(split.numerator, Period::den, __scale)));
+    } else {
+      auto mag = __neg ? -d : d;
+      __h = duration_cast<chrono::hours>(mag);
+      __m = duration_cast<chrono::minutes>(mag - __h);
+      __s = duration_cast<chrono::seconds>(mag - __h - __m);
+      if constexpr (treat_as_floating_point_v<Rep>)
+        __ss = mag - __h - __m - __s;
+      else
+        __ss = duration_cast<precision>(mag - __h - __m - __s);
+    }
+  }
+  constexpr bool is_negative() const noexcept { return __neg; }
+  constexpr chrono::hours hours() const noexcept { return __h; }
+  constexpr chrono::minutes minutes() const noexcept { return __m; }
+  constexpr chrono::seconds seconds() const noexcept { return __s; }
+  constexpr precision subseconds() const noexcept { return __ss; }
+  constexpr explicit operator precision() const noexcept {
+    return to_duration();
+  }
+  constexpr precision to_duration() const noexcept {
+    if constexpr (is_integral_v<Rep>) {
+      auto n = static_cast<uintmax_t>(__h.count()) * 3600 + __m.count() * 60 +
+               __s.count();
+      auto ticks = n * __scale + __ss.count();
+      return precision(static_cast<Rep>(__neg ? uintmax_t(0) - ticks : ticks));
+    } else {
+      auto d = __h + __m + __s + __ss;
+      return __neg ? -d : d;
+    }
+  }
+};
+constexpr bool is_am(const hours &h) noexcept {
+  return h.count() >= 0 && h.count() < 12;
+}
+constexpr bool is_pm(const hours &h) noexcept {
+  return h.count() >= 12 && h.count() < 24;
+}
+constexpr hours make12(const hours &h) noexcept {
+  return hours(h.count() % 12 ? h.count() % 12 : 12);
+}
+constexpr hours make24(const hours &h, bool pm) noexcept {
+  return hours(h.count() % 12 + (pm ? 12 : 0));
+}
+} // namespace std::chrono

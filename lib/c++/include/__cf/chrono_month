@@ -1,0 +1,194 @@
+#pragma once
+#include <__cf/chrono_fields>
+
+namespace std::chrono {
+class month_day {
+  chrono::month __m;
+  chrono::day __d;
+
+public:
+  month_day() = default;
+  constexpr month_day(const chrono::month &m, const chrono::day &d) noexcept
+      : __m(m), __d(d) {}
+  constexpr chrono::month month() const noexcept { return __m; }
+  constexpr chrono::day day() const noexcept { return __d; }
+  constexpr bool ok() const noexcept {
+    return __m.ok() && __d.ok() &&
+           unsigned(__d) <= __cf::last_day(0, unsigned(__m));
+  }
+};
+constexpr bool operator==(const month_day &a, const month_day &b) noexcept {
+  return a.month() == b.month() && a.day() == b.day();
+}
+constexpr strong_ordering operator<=>(const month_day &a,
+                                      const month_day &b) noexcept {
+  auto order = a.month() <=> b.month();
+  return order == 0 ? a.day() <=> b.day() : order;
+}
+
+class month_day_last {
+  chrono::month __m;
+
+public:
+  constexpr explicit month_day_last(const chrono::month &m) noexcept : __m(m) {}
+  constexpr chrono::month month() const noexcept { return __m; }
+  constexpr bool ok() const noexcept { return __m.ok(); }
+};
+constexpr bool operator==(const month_day_last &a,
+                          const month_day_last &b) noexcept {
+  return a.month() == b.month();
+}
+constexpr strong_ordering operator<=>(const month_day_last &a,
+                                      const month_day_last &b) noexcept {
+  return a.month() <=> b.month();
+}
+
+class month_weekday {
+  chrono::month __m;
+  chrono::weekday_indexed __w;
+
+public:
+  constexpr month_weekday(const chrono::month &m,
+                          const chrono::weekday_indexed &w) noexcept
+      : __m(m), __w(w) {}
+  constexpr chrono::month month() const noexcept { return __m; }
+  constexpr chrono::weekday_indexed weekday_indexed() const noexcept {
+    return __w;
+  }
+  constexpr bool ok() const noexcept { return __m.ok() && __w.ok(); }
+};
+constexpr bool operator==(const month_weekday &a,
+                          const month_weekday &b) noexcept {
+  return a.month() == b.month() && a.weekday_indexed() == b.weekday_indexed();
+}
+
+class month_weekday_last {
+  chrono::month __m;
+  chrono::weekday_last __w;
+
+public:
+  constexpr month_weekday_last(const chrono::month &m,
+                               const chrono::weekday_last &w) noexcept
+      : __m(m), __w(w) {}
+  constexpr chrono::month month() const noexcept { return __m; }
+  constexpr chrono::weekday_last weekday_last() const noexcept { return __w; }
+  constexpr bool ok() const noexcept { return __m.ok() && __w.ok(); }
+};
+constexpr bool operator==(const month_weekday_last &a,
+                          const month_weekday_last &b) noexcept {
+  return a.month() == b.month() && a.weekday_last() == b.weekday_last();
+}
+
+class year_month {
+  chrono::year __y;
+  chrono::month __m;
+  // Split the offset first. Even a minimum tick count can be subtracted
+  // without negating it as a signed value.
+  constexpr void __shift(const months &n, int sign) noexcept {
+    auto offset = int(unsigned(__m)) - 1 + sign * (n.count() % 12);
+    __y += years(sign * (n.count() / 12) + __cf::floor_div(offset, 12));
+    __m = chrono::month(1 + __cf::positive_mod(offset, 12));
+  }
+
+public:
+  year_month() = default;
+  constexpr year_month(const chrono::year &y, const chrono::month &m) noexcept
+      : __y(y), __m(m) {}
+  constexpr chrono::year year() const noexcept { return __y; }
+  constexpr chrono::month month() const noexcept { return __m; }
+  // [time.cal.ym.members] Prefer years when both conversions rank equally.
+  template <class = void>
+  constexpr year_month &operator+=(const months &m) noexcept {
+    __shift(m, 1);
+    return *this;
+  }
+  template <class = void>
+  constexpr year_month &operator-=(const months &m) noexcept {
+    __shift(m, -1);
+    return *this;
+  }
+  constexpr year_month &operator+=(const years &y) noexcept {
+    __y += y;
+    return *this;
+  }
+  constexpr year_month &operator-=(const years &y) noexcept {
+    __y -= y;
+    return *this;
+  }
+  constexpr bool ok() const noexcept { return __y.ok() && __m.ok(); }
+};
+constexpr bool operator==(const year_month &a, const year_month &b) noexcept {
+  return a.year() == b.year() && a.month() == b.month();
+}
+constexpr strong_ordering operator<=>(const year_month &a,
+                                      const year_month &b) noexcept {
+  auto order = a.year() <=> b.year();
+  return order == 0 ? a.month() <=> b.month() : order;
+}
+constexpr months operator-(const year_month &a, const year_month &b) noexcept {
+  return months(12 * (a.year() - b.year()).count() + int(unsigned(a.month())) -
+                int(unsigned(b.month())));
+}
+constexpr year_month operator/(const year &y, const month &m) noexcept {
+  return year_month(y, m);
+}
+constexpr year_month operator/(const year &y, int m) noexcept {
+  return y / month(unsigned(m));
+}
+constexpr month_day operator/(const month &m, const day &d) noexcept {
+  return month_day(m, d);
+}
+constexpr month_day operator/(const month &m, int d) noexcept {
+  return m / day(unsigned(d));
+}
+constexpr month_day operator/(int m, const day &d) noexcept {
+  return month(unsigned(m)) / d;
+}
+constexpr month_day operator/(const day &d, const month &m) noexcept {
+  return m / d;
+}
+constexpr month_day operator/(const day &d, int m) noexcept { return m / d; }
+constexpr month_day_last operator/(const month &m, last_spec) noexcept {
+  return month_day_last(m);
+}
+constexpr month_day_last operator/(int m, last_spec) noexcept {
+  return month(unsigned(m)) / last;
+}
+constexpr month_day_last operator/(last_spec, const month &m) noexcept {
+  return m / last;
+}
+constexpr month_day_last operator/(last_spec, int m) noexcept {
+  return m / last;
+}
+constexpr month_weekday operator/(const month &m,
+                                  const weekday_indexed &w) noexcept {
+  return month_weekday(m, w);
+}
+constexpr month_weekday operator/(int m, const weekday_indexed &w) noexcept {
+  return month(unsigned(m)) / w;
+}
+constexpr month_weekday operator/(const weekday_indexed &w,
+                                  const month &m) noexcept {
+  return m / w;
+}
+constexpr month_weekday operator/(const weekday_indexed &w, int m) noexcept {
+  return m / w;
+}
+constexpr month_weekday_last operator/(const month &m,
+                                       const weekday_last &w) noexcept {
+  return month_weekday_last(m, w);
+}
+constexpr month_weekday_last operator/(int m, const weekday_last &w) noexcept {
+  return month(unsigned(m)) / w;
+}
+constexpr month_weekday_last operator/(const weekday_last &w,
+                                       const month &m) noexcept {
+  return m / w;
+}
+constexpr month_weekday_last operator/(const weekday_last &w, int m) noexcept {
+  return m / w;
+}
+#define __CF_CALENDAR year_month
+#include <__cf/chrono_shift>
+#undef __CF_CALENDAR
+} // namespace std::chrono

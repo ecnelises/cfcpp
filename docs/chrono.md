@@ -97,3 +97,31 @@ a spring gap and autumn overlap with explicit time zone rules. The
 including ISO week years, alternate modifiers and complete-field widths.
 Other locale data and platform-specific formatting extensions remain
 outside this implementation.
+
+## Civil dates and time of day
+
+The [calendar fields](../lib/c++/include/__cf/chrono_fields) compose
+with `/` to form [dates](../lib/c++/include/__cf/chrono_dates). Month
+and year arithmetic preserves the day field. For example, adding one
+month to January 31 can produce a February date with `ok() == false`.
+Conversion to `sys_days` with a valid year and month counts from the
+first of the month. The indexed and last-weekday forms compute their
+offsets from the first and last days respectively.
+
+[The cycle test](../tests/programs/calendar_cycles.cpp) walks two complete
+400-year cycles, one before year zero and one starting in 2000. It checks
+the day number, weekday, occurrences within each month and both system
+and local dates. Run `make calendar-range` to check the round trip for all
+23,936,166 days in years −32767 through 32767 against an independent
+month table.
+
+[`hh_mm_ss`](../lib/c++/include/__cf/chrono_hms) splits an integral count
+using unsigned magnitude and a two-word product. The fractional width
+follows [time.hms](https://timsong-cpp.github.io/cppwp/n5050/time.hms),
+with six digits for a period that needs more than eighteen decimal places
+or has a repeating expansion. [Timestamp conversion](../lib/c++/include/__cf/chrono_stamp)
+uses the quotient and remainder to avoid forming the preceding midnight
+in nanoseconds near the lower limit. [Stream insertion](../lib/c++/include/__cf/chrono_output)
+uses the C locale for weekday and month names, honors the stream's decimal
+point and applies padding to the complete field. C++26 adds calendar
+hashing.

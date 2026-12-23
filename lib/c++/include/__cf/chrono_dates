@@ -1,0 +1,208 @@
+#pragma once
+#include <__cf/chrono_month>
+
+namespace std::chrono {
+#define __CF_CALENDAR year_month_day_last
+class year_month_day_last {
+  year_month __ym;
+  constexpr long long __serial() const noexcept {
+    return __cf::civil_days(int(year()), unsigned(month()), unsigned(day()));
+  }
+
+public:
+  constexpr year_month_day_last(const chrono::year &y,
+                                const chrono::month_day_last &mdl) noexcept
+      : __ym(y, mdl.month()) {}
+#include <__cf/chrono_date_members>
+  constexpr chrono::month_day_last month_day_last() const noexcept {
+    return chrono::month_day_last(month());
+  }
+  constexpr chrono::day day() const noexcept {
+    return chrono::day(__cf::last_day(int(year()), unsigned(month())));
+  }
+  constexpr bool ok() const noexcept { return __ym.ok(); }
+};
+#include <__cf/chrono_shift>
+#undef __CF_CALENDAR
+constexpr bool operator==(const year_month_day_last &a,
+                          const year_month_day_last &b) noexcept {
+  return a.year() == b.year() && a.month() == b.month();
+}
+constexpr strong_ordering operator<=>(const year_month_day_last &a,
+                                      const year_month_day_last &b) noexcept {
+  return a.year() / a.month() <=> b.year() / b.month();
+}
+
+#define __CF_CALENDAR year_month_day
+class year_month_day {
+  year_month __ym;
+  chrono::day __d;
+  constexpr long long __serial() const noexcept {
+    // Also gives the specified normalization for day zero and days past
+    // the end of an otherwise valid month.
+    return __cf::civil_days(int(year()), unsigned(month()), unsigned(__d));
+  }
+  constexpr explicit year_month_day(__cf::CivilDate d) noexcept
+      : __ym(chrono::year(int(d.year)), chrono::month(d.month)), __d(d.day) {}
+
+public:
+  year_month_day() = default;
+  constexpr year_month_day(const chrono::year &y, const chrono::month &m,
+                           const chrono::day &d) noexcept
+      : __ym(y, m), __d(d) {}
+  constexpr year_month_day(const year_month_day_last &date) noexcept
+      : __ym(date.year(), date.month()), __d(date.day()) {}
+  constexpr year_month_day(const sys_days &d) noexcept
+      : year_month_day(__cf::civil_date(d.time_since_epoch().count())) {}
+  constexpr explicit year_month_day(const local_days &d) noexcept
+      : year_month_day(__cf::civil_date(d.time_since_epoch().count())) {}
+#include <__cf/chrono_date_members>
+  constexpr chrono::day day() const noexcept { return __d; }
+  constexpr bool ok() const noexcept {
+    return __ym.ok() && __d.ok() &&
+           unsigned(__d) <= __cf::last_day(int(year()), unsigned(month()));
+  }
+};
+#include <__cf/chrono_shift>
+#undef __CF_CALENDAR
+constexpr bool operator==(const year_month_day &a,
+                          const year_month_day &b) noexcept {
+  return a.year() == b.year() && a.month() == b.month() && a.day() == b.day();
+}
+constexpr strong_ordering operator<=>(const year_month_day &a,
+                                      const year_month_day &b) noexcept {
+  auto order = a.year() / a.month() <=> b.year() / b.month();
+  return order == 0 ? a.day() <=> b.day() : order;
+}
+
+#define __CF_CALENDAR year_month_weekday
+class year_month_weekday {
+  year_month __ym;
+  chrono::weekday_indexed __w;
+  constexpr long long __offset(long long first) const noexcept {
+    auto delta = int(weekday().c_encoding()) - int(__cf::civil_weekday(first));
+    return __cf::positive_mod(delta, 7) + (int(index()) - 1) * 7;
+  }
+  constexpr long long __serial() const noexcept {
+    auto first = __cf::civil_days(int(year()), unsigned(month()), 1);
+    return first + __offset(first);
+  }
+  constexpr explicit year_month_weekday(long long n, __cf::CivilDate d) noexcept
+      : __ym(chrono::year(int(d.year)), chrono::month(d.month)),
+        __w(chrono::weekday(__cf::civil_weekday(n)), 1 + (d.day - 1) / 7) {}
+
+public:
+  year_month_weekday() = default;
+  constexpr year_month_weekday(const chrono::year &y, const chrono::month &m,
+                               const chrono::weekday_indexed &w) noexcept
+      : __ym(y, m), __w(w) {}
+  constexpr year_month_weekday(const sys_days &d) noexcept
+      : year_month_weekday(d.time_since_epoch().count(),
+                           __cf::civil_date(d.time_since_epoch().count())) {}
+  constexpr explicit year_month_weekday(const local_days &d) noexcept
+      : year_month_weekday(d.time_since_epoch().count(),
+                           __cf::civil_date(d.time_since_epoch().count())) {}
+#include <__cf/chrono_date_members>
+  constexpr chrono::weekday weekday() const noexcept { return __w.weekday(); }
+  constexpr unsigned index() const noexcept { return __w.index(); }
+  constexpr chrono::weekday_indexed weekday_indexed() const noexcept {
+    return __w;
+  }
+  constexpr bool ok() const noexcept {
+    if (!__ym.ok() || !__w.ok())
+      return false;
+    if (index() < 5)
+      return true;
+    auto first = __cf::civil_days(int(year()), unsigned(month()), 1);
+    return __offset(first) < __cf::last_day(int(year()), unsigned(month()));
+  }
+};
+#include <__cf/chrono_shift>
+#undef __CF_CALENDAR
+constexpr bool operator==(const year_month_weekday &a,
+                          const year_month_weekday &b) noexcept {
+  return a.year() == b.year() && a.month() == b.month() &&
+         a.weekday_indexed() == b.weekday_indexed();
+}
+
+#define __CF_CALENDAR year_month_weekday_last
+class year_month_weekday_last {
+  year_month __ym;
+  chrono::weekday_last __w;
+  constexpr long long __serial() const noexcept {
+    auto y = int(year());
+    auto m = unsigned(month());
+    auto end = __cf::civil_days(y, m, __cf::last_day(y, m));
+    auto delta = int(__cf::civil_weekday(end)) - int(weekday().c_encoding());
+    return end - __cf::positive_mod(delta, 7);
+  }
+
+public:
+  constexpr year_month_weekday_last(const chrono::year &y,
+                                    const chrono::month &m,
+                                    const chrono::weekday_last &w) noexcept
+      : __ym(y, m), __w(w) {}
+#include <__cf/chrono_date_members>
+  constexpr chrono::weekday weekday() const noexcept { return __w.weekday(); }
+  constexpr chrono::weekday_last weekday_last() const noexcept { return __w; }
+  constexpr bool ok() const noexcept { return __ym.ok() && __w.ok(); }
+};
+#include <__cf/chrono_shift>
+#undef __CF_CALENDAR
+constexpr bool operator==(const year_month_weekday_last &a,
+                          const year_month_weekday_last &b) noexcept {
+  return a.year() == b.year() && a.month() == b.month() &&
+         a.weekday() == b.weekday();
+}
+
+constexpr year_month_day operator/(const year_month &ym,
+                                   const day &d) noexcept {
+  return year_month_day(ym.year(), ym.month(), d);
+}
+constexpr year_month_day operator/(const year_month &ym, int d) noexcept {
+  return ym / day(unsigned(d));
+}
+constexpr year_month_day_last operator/(const year_month &ym,
+                                        last_spec) noexcept {
+  return year_month_day_last(ym.year(), month_day_last(ym.month()));
+}
+constexpr year_month_weekday operator/(const year_month &ym,
+                                       const weekday_indexed &w) noexcept {
+  return year_month_weekday(ym.year(), ym.month(), w);
+}
+constexpr year_month_weekday_last operator/(const year_month &ym,
+                                            const weekday_last &w) noexcept {
+  return year_month_weekday_last(ym.year(), ym.month(), w);
+}
+constexpr year_month_day operator/(const year &y, const month_day &d) noexcept {
+  return y / d.month() / d.day();
+}
+constexpr year_month_day_last operator/(const year &y,
+                                        const month_day_last &d) noexcept {
+  return year_month_day_last(y, d);
+}
+constexpr year_month_weekday operator/(const year &y,
+                                       const month_weekday &d) noexcept {
+  return y / d.month() / d.weekday_indexed();
+}
+constexpr year_month_weekday_last
+operator/(const year &y, const month_weekday_last &d) noexcept {
+  return y / d.month() / d.weekday_last();
+}
+
+#define __CF_YEAR_DIVIDE(date, part)                                           \
+  constexpr date operator/(int y, const part &p) noexcept {                    \
+    return year(y) / p;                                                        \
+  }                                                                            \
+  constexpr date operator/(const part &p, const year &y) noexcept {            \
+    return y / p;                                                              \
+  }                                                                            \
+  constexpr date operator/(const part &p, int y) noexcept {                    \
+    return year(y) / p;                                                        \
+  }
+__CF_YEAR_DIVIDE(year_month_day, month_day)
+__CF_YEAR_DIVIDE(year_month_day_last, month_day_last)
+__CF_YEAR_DIVIDE(year_month_weekday, month_weekday)
+__CF_YEAR_DIVIDE(year_month_weekday_last, month_weekday_last)
+#undef __CF_YEAR_DIVIDE
+} // namespace std::chrono
