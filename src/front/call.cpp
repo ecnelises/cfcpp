@@ -130,7 +130,9 @@ Expr Parser::named(string name, Loc loc) {
   if (!imports && self && owner && !owner->bases.empty() &&
       !name.contains("::") && member_owner(owner, name, loc))
     return member(ctx.use(self, loc), name, loc, true);
-  if (owner && owner->lambda && owner->field("__cf_host")) {
+  // [basic.lookup.unqual] A block using-declaration hides members of
+  // the enclosing class even in a closure that captures this.
+  if (!imports && owner && owner->lambda && owner->field("__cf_host")) {
     auto host = named("__cf_host", loc);
     Ty type = host->type->ptr() ? host->type->elem : host->type;
     if (type->record->field(name) ||
