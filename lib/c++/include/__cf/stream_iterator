@@ -1,0 +1,84 @@
+#pragma once
+#include <__cf/streambuf_iterator>
+
+namespace std {
+template <class T, class C = char, class Traits = char_traits<C>,
+          class Distance = ptrdiff_t>
+class istream_iterator {
+public:
+  using iterator_category = input_iterator_tag;
+  using value_type = T;
+  using difference_type = Distance;
+  using pointer = const T *;
+  using reference = const T &;
+  using char_type = C;
+  using traits_type = Traits;
+  using istream_type = basic_istream<C, Traits>;
+
+private:
+  istream_type *__stream = nullptr;
+  T __value{};
+
+public:
+  constexpr istream_iterator() = default;
+  constexpr istream_iterator(default_sentinel_t) : istream_iterator() {}
+  istream_iterator(istream_type &s) : __stream(&s) { ++*this; }
+  const T &operator*() const {
+    __builtin_cfcpp_precondition(__stream != nullptr);
+    return __value;
+  }
+  const T *operator->() const { return std::addressof(**this); }
+  istream_iterator &operator++() {
+    __builtin_cfcpp_precondition(__stream != nullptr);
+    if (!(*__stream >> __value))
+      __stream = nullptr;
+    return *this;
+  }
+  istream_iterator operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  friend bool operator==(const istream_iterator &a, const istream_iterator &b) {
+    return a.__stream == b.__stream;
+  }
+  friend bool operator==(const istream_iterator &i, default_sentinel_t) {
+    return i.__stream == nullptr;
+  }
+};
+template <class T, class C = char, class Traits = char_traits<C>>
+class ostream_iterator {
+public:
+  using iterator_category = output_iterator_tag;
+  using value_type = void;
+  using difference_type = ptrdiff_t;
+  using pointer = void;
+  using reference = void;
+  using char_type = C;
+  using traits_type = Traits;
+  using ostream_type = basic_ostream<C, Traits>;
+
+private:
+  ostream_type *__stream = nullptr;
+  const C *__delimiter = nullptr;
+
+public:
+#if __cplusplus < 202302L
+  constexpr ostream_iterator() noexcept = default;
+#endif
+  ostream_iterator(ostream_type &s) noexcept
+      : __stream(&s), __delimiter(nullptr) {}
+  ostream_iterator(ostream_type &s, const C *delim) noexcept
+      : __stream(&s), __delimiter(delim) {}
+  ostream_iterator &operator=(const T &value) {
+    __builtin_cfcpp_precondition(__stream != nullptr);
+    *__stream << value;
+    if (__delimiter)
+      *__stream << __delimiter;
+    return *this;
+  }
+  ostream_iterator &operator*() noexcept { return *this; }
+  ostream_iterator &operator++() noexcept { return *this; }
+  ostream_iterator &operator++(int) noexcept { return *this; }
+};
+} // namespace std

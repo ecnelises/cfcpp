@@ -1,0 +1,89 @@
+// Common declaration in basic_istringstream, basic_ostringstream and
+// basic_stringstream. Only the required and default open modes differ.
+using String = basic_string<C, Traits, Alloc>;
+using View = basic_string_view<C, Traits>;
+using Buffer = basic_stringbuf<C, Traits, Alloc>;
+using Mode = ios_base::openmode;
+Buffer __store;
+
+public:
+using char_type = C;
+using int_type = typename Traits::int_type;
+using pos_type = typename Traits::pos_type;
+using off_type = typename Traits::off_type;
+using traits_type = Traits;
+using allocator_type = Alloc;
+
+__CF_STREAM() : __CF_STREAM(__initial) {}
+explicit __CF_STREAM(Mode which)
+    : Base(&__store), __store(which | __required) {}
+explicit __CF_STREAM(const String &s, Mode which = __initial)
+    : Base(&__store), __store(s, which | __required) {}
+__CF_STREAM(Mode which, const Alloc &a)
+    : Base(&__store), __store(which | __required, a) {}
+explicit __CF_STREAM(String &&s, Mode which = __initial)
+    : Base(&__store), __store(std::move(s), which | __required) {}
+template <class A>
+__CF_STREAM(const basic_string<C, Traits, A> &s, const Alloc &a)
+    : __CF_STREAM(s, __initial, a) {}
+template <class A>
+__CF_STREAM(const basic_string<C, Traits, A> &s, Mode which, const Alloc &a)
+    : Base(&__store), __store(s, which | __required, a) {}
+template <class A>
+  requires(!is_same_v<A, Alloc>)
+explicit __CF_STREAM(const basic_string<C, Traits, A> &s,
+                     Mode which = __initial)
+    : Base(&__store), __store(s, which | __required) {}
+#if __cplusplus >= 202603L
+template <class T>
+  requires is_convertible_v<const T &, View>
+explicit __CF_STREAM(const T &t, Mode which = __initial)
+    : Base(&__store), __store(t, which | __required) {}
+template <class T>
+  requires is_convertible_v<const T &, View>
+__CF_STREAM(const T &t, const Alloc &a) : __CF_STREAM(t, __initial, a) {}
+template <class T>
+  requires is_convertible_v<const T &, View>
+__CF_STREAM(const T &t, Mode which, const Alloc &a)
+    : Base(&__store), __store(t, which | __required, a) {}
+#endif
+__CF_STREAM(const __CF_STREAM &) = delete;
+__CF_STREAM(__CF_STREAM &&rhs)
+    : Base(std::move(rhs)), __store(std::move(rhs.__store)) {
+  this->set_rdbuf(&__store);
+}
+__CF_STREAM &operator=(const __CF_STREAM &) = delete;
+__CF_STREAM &operator=(__CF_STREAM &&rhs) {
+  if (&rhs != this) {
+    Base::operator=(std::move(rhs));
+    __store = std::move(rhs.__store);
+  }
+  return *this;
+}
+void swap(__CF_STREAM &rhs) {
+  Base::swap(rhs);
+  __store.swap(rhs.__store);
+}
+Buffer *rdbuf() const { return const_cast<Buffer *>(&__store); }
+String str() const & { return __store.str(); }
+template <class A>
+  requires __cf::StreamAllocator<A>
+basic_string<C, Traits, A> str(const A &a) const {
+  return __store.str(a);
+}
+String str() && { return std::move(__store).str(); }
+View view() const noexcept { return __store.view(); }
+void str(const String &s) { __store.str(s); }
+template <class A>
+  requires(!is_same_v<A, Alloc>)
+void str(const basic_string<C, Traits, A> &s) {
+  __store.str(s);
+}
+void str(String &&s) { __store.str(std::move(s)); }
+#if __cplusplus >= 202603L
+template <class T>
+  requires is_convertible_v<const T &, View>
+void str(const T &t) {
+  __store.str(t);
+}
+#endif

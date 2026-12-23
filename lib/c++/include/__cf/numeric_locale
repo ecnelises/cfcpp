@@ -1,0 +1,47 @@
+#pragma once
+#include <__cf/ctype>
+#include <climits>
+
+namespace std {
+namespace __cf {
+inline int group_length(const string &pattern, size_t slot) {
+  if (pattern.empty())
+    return 0;
+  int n = pattern[slot < pattern.size() ? slot : pattern.size() - 1];
+  return n > 0 && n < CHAR_MAX ? n : 0;
+}
+// The separators count from the units end. Exclude the sign, base
+// prefix, fraction and exponent from the grouping calculation.
+template <class C>
+void append_number(basic_string<C> &out, const numpunct<C> &punct,
+                   const char *text, size_t n, size_t digits,
+                   const ctype<C> *convert = nullptr) {
+  string cuts;
+  if (digits > 1) {
+    string groups = punct.grouping();
+    if (!groups.empty()) {
+      cuts.resize(digits, char(0));
+      size_t slot = 0;
+      size_t pos = digits;
+      while (pos) {
+        int step = group_length(groups, slot++);
+        if (!step || pos <= static_cast<size_t>(step))
+          break;
+        pos -= step;
+        cuts[pos] = 1;
+      }
+    }
+  }
+  for (size_t i = 0; i < n; ++i) {
+    if (i < cuts.size() && cuts[i])
+      out.push_back(punct.thousands_sep());
+    if (text[i] == '.')
+      out.push_back(punct.decimal_point());
+    else if (convert)
+      out.push_back(convert->widen(text[i]));
+    else
+      out.push_back(static_cast<C>(text[i]));
+  }
+}
+} // namespace __cf
+} // namespace std

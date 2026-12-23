@@ -1,0 +1,106 @@
+#pragma once
+#include <__cf/ctype>
+namespace std {
+template <class C> class collate : public locale::facet {
+public:
+  using char_type = C;
+  using string_type = basic_string<C>;
+  inline static locale::id id{locale::collate};
+  explicit collate(size_t refs = 0) : locale::facet(refs) {}
+  int compare(const C *b1, const C *e1, const C *b2, const C *e2) const {
+    return do_compare(b1, e1, b2, e2);
+  }
+  string_type transform(const C *b, const C *e) const {
+    return do_transform(b, e);
+  }
+  long hash(const C *b, const C *e) const { return do_hash(b, e); }
+  static const collate *__classic() {
+    static const collate instance(1);
+    return &instance;
+  }
+
+protected:
+  ~collate() override = default;
+  virtual int do_compare(const C *b1, const C *e1, const C *b2,
+                         const C *e2) const {
+    while (b1 != e1 && b2 != e2) {
+      if (char_traits<C>::lt(*b1, *b2))
+        return -1;
+      if (char_traits<C>::lt(*b2, *b1))
+        return 1;
+      ++b1;
+      ++b2;
+    }
+    if (b2 != e2)
+      return -1;
+    return b1 != e1 ? 1 : 0;
+  }
+  virtual string_type do_transform(const C *b, const C *e) const {
+    return string_type(b, e);
+  }
+  virtual long do_hash(const C *b, const C *e) const {
+    unsigned long h = 0;
+    for (; b != e; ++b)
+      h = h * 131 + static_cast<unsigned long>(char_traits<C>::to_int_type(*b));
+    return static_cast<long>(h);
+  }
+};
+namespace __cf {
+template <class C> struct DefaultFacet<collate<C>> {
+  static const collate<C> *get() noexcept {
+    if constexpr (is_same_v<C, char> || is_same_v<C, wchar_t>)
+      return collate<C>::__classic();
+    return nullptr;
+  }
+};
+inline void require_locale(const char *name) { locale check(name); }
+} // namespace __cf
+
+template <class C> class ctype_byname : public ctype<C> {
+public:
+  explicit ctype_byname(const char *name, size_t refs = 0) : ctype<C>(refs) {
+    __cf::require_locale(name);
+  }
+  explicit ctype_byname(const string &name, size_t refs = 0)
+      : ctype_byname(name.c_str(), refs) {}
+
+protected:
+  ~ctype_byname() override = default;
+};
+template <> class ctype_byname<char> : public ctype<char> {
+public:
+  explicit ctype_byname(const char *name, size_t refs = 0)
+      : ctype<char>(nullptr, false, refs) {
+    __cf::require_locale(name);
+  }
+  explicit ctype_byname(const string &name, size_t refs = 0)
+      : ctype_byname(name.c_str(), refs) {}
+
+protected:
+  ~ctype_byname() override = default;
+};
+template <class C> class numpunct_byname : public numpunct<C> {
+public:
+  explicit numpunct_byname(const char *name, size_t refs = 0)
+      : numpunct<C>(refs) {
+    __cf::require_locale(name);
+  }
+  explicit numpunct_byname(const string &name, size_t refs = 0)
+      : numpunct_byname(name.c_str(), refs) {}
+
+protected:
+  ~numpunct_byname() override = default;
+};
+template <class C> class collate_byname : public collate<C> {
+public:
+  explicit collate_byname(const char *name, size_t refs = 0)
+      : collate<C>(refs) {
+    __cf::require_locale(name);
+  }
+  explicit collate_byname(const string &name, size_t refs = 0)
+      : collate_byname(name.c_str(), refs) {}
+
+protected:
+  ~collate_byname() override = default;
+};
+} // namespace std

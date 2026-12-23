@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_syncbuf 201803L

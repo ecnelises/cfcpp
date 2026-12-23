@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/flag_guard>
 #include <__cf/memory_resource>
 
 namespace std::pmr {
@@ -9,21 +10,6 @@ struct pool_options {
 } // namespace std::pmr
 
 namespace std::__cf {
-class PoolGuard {
-  atomic_flag *lock;
-
-public:
-  explicit PoolGuard(atomic_flag *flag) : lock(flag) {
-    if (lock)
-      while (lock->test_and_set(memory_order_acquire)) {
-      }
-  }
-  ~PoolGuard() {
-    if (lock)
-      lock->clear(memory_order_release);
-  }
-};
-
 class PoolStorage {
   // Lanes 0..9 have strides 8, 16, ..., 4096. Larger requests have their
   // own upstream allocation. Keep the bitmap outside the client storage.
@@ -92,7 +78,7 @@ public:
   pmr::memory_resource *upstream() const { return source; }
   pmr::pool_options options() const { return config; }
   void release(pmr::memory_resource *owner) {
-    PoolGuard guard(lock());
+    FlagGuard guard(lock());
 #ifdef __CFCPP_VM__
     pmr::__cf_pmr_release(owner);
 #endif
@@ -105,7 +91,7 @@ public:
     }
   }
   void *allocate(size_t bytes, size_t alignment) {
-    PoolGuard guard(lock());
+    FlagGuard guard(lock());
     auto i = index(bytes, alignment);
     if (i == direct)
       return grow(i, bytes ? bytes : 1, alignment, 1)->data;
@@ -126,7 +112,7 @@ public:
     return static_cast<unsigned char *>(chunk->data) + stride * slot;
   }
   void deallocate(void *p, size_t bytes, size_t alignment) {
-    PoolGuard guard(lock());
+    FlagGuard guard(lock());
     auto i = index(bytes, alignment);
     if (i == direct) {
       auto link = &lanes[i];

@@ -1,0 +1,142 @@
+#pragma once
+#include <__cf/collate>
+#include <__cf/mbstate>
+#include <__cf/unicode_io>
+#include <climits>
+namespace std {
+class codecvt_base {
+public:
+  enum result { ok, partial, error, noconv };
+};
+template <class I, class E, class State>
+class codecvt : public locale::facet, public codecvt_base {
+public:
+  using intern_type = I;
+  using extern_type = E;
+  using state_type = State;
+  inline static locale::id id{locale::ctype};
+  explicit codecvt(size_t refs = 0) : locale::facet(refs) {}
+  static const codecvt *__classic() {
+    static const codecvt instance(1);
+    return &instance;
+  }
+  result out(State &state, const I *from, const I *end, const I *&next, E *to,
+             E *limit, E *&written) const {
+    return do_out(state, from, end, next, to, limit, written);
+  }
+  result in(State &state, const E *from, const E *end, const E *&next, I *to,
+            I *limit, I *&written) const {
+    return do_in(state, from, end, next, to, limit, written);
+  }
+  result unshift(State &state, E *to, E *limit, E *&written) const {
+    return do_unshift(state, to, limit, written);
+  }
+  int encoding() const noexcept { return do_encoding(); }
+  bool always_noconv() const noexcept { return do_always_noconv(); }
+  int length(State &state, const E *from, const E *end, size_t count) const {
+    return do_length(state, from, end, count);
+  }
+  int max_length() const noexcept { return do_max_length(); }
+
+protected:
+  ~codecvt() override = default;
+  virtual result do_out(State &, const I *from, const I *end, const I *&next,
+                        E *to, E *limit, E *&written) const {
+    next = from;
+    written = to;
+    if constexpr (is_same_v<I, E>)
+      return noconv;
+    while (next != end) {
+      if (written == limit)
+        return partial;
+      unsigned scalar = 0;
+      int n = __cf::decode_units(next, end, scalar);
+      if (n < 0)
+        return error;
+      if (!n)
+        return partial;
+      unsigned length = __cf::utf8_size(scalar);
+      if (static_cast<size_t>(limit - written) < length)
+        return partial;
+      __cf::encode_utf8(written, scalar, length);
+      next += n;
+      written += length;
+    }
+    return ok;
+  }
+  virtual result do_in(State &, const E *from, const E *end, const E *&next,
+                       I *to, I *limit, I *&written) const {
+    next = from;
+    written = to;
+    if constexpr (is_same_v<I, E>)
+      return noconv;
+    while (next != end) {
+      if (written == limit)
+        return partial;
+      unsigned scalar = 0;
+      int n = __cf::decode_utf8(next, end, scalar);
+      if (n < 0)
+        return error;
+      if (!n)
+        return partial;
+      if (sizeof(I) == 2 && scalar > 0xffff && limit - written < 2)
+        return partial;
+      written += __cf::encode_units(written, scalar);
+      next += n;
+    }
+    return ok;
+  }
+  virtual result do_unshift(State &, E *to, E *, E *&written) const {
+    written = to;
+    return noconv;
+  }
+  virtual int do_encoding() const noexcept { return is_same_v<I, E> ? 1 : 0; }
+  virtual bool do_always_noconv() const noexcept { return is_same_v<I, E>; }
+  virtual int do_length(State &, const E *from, const E *end,
+                        size_t count) const {
+    const E *p = from;
+    int bytes = 0;
+    while (p != end && count) {
+      unsigned scalar = 0;
+      int n = 1;
+      if constexpr (!is_same_v<I, E>)
+        n = __cf::decode_utf8(p, end, scalar);
+      if (n <= 0 || bytes > INT_MAX - n)
+        break;
+      size_t units = sizeof(I) == 2 && scalar > 0xffff ? 2 : 1;
+      if (count < units)
+        break;
+      bytes += n;
+      p += n;
+      count -= units;
+    }
+    return bytes;
+  }
+  virtual int do_max_length() const noexcept { return is_same_v<I, E> ? 1 : 4; }
+};
+template <class I, class E, class State>
+class codecvt_byname : public codecvt<I, E, State> {
+public:
+  explicit codecvt_byname(const char *name, size_t refs = 0)
+      : codecvt<I, E, State>(refs) {
+    __cf::require_locale(name);
+  }
+  explicit codecvt_byname(const string &name, size_t refs = 0)
+      : codecvt_byname(name.c_str(), refs) {}
+
+protected:
+  ~codecvt_byname() override = default;
+};
+namespace __cf {
+template <class I, class E> struct DefaultFacet<codecvt<I, E, mbstate_t>> {
+  static const codecvt<I, E, mbstate_t> *get() noexcept {
+    if constexpr ((is_same_v<E, char> &&
+                   (is_same_v<I, char> || is_same_v<I, wchar_t>)) ||
+                  ((is_same_v<E, char8_t> || is_same_v<E, char>) &&
+                   (is_same_v<I, char16_t> || is_same_v<I, char32_t>)))
+      return codecvt<I, E, mbstate_t>::__classic();
+    return nullptr;
+  }
+};
+} // namespace __cf
+} // namespace std

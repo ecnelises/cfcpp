@@ -1,0 +1,217 @@
+#pragma once
+#include <__cf/float_text>
+#include <__cf/numeric_locale>
+#include <__cf/streambuf_iterator>
+#include <climits>
+#include <streambuf>
+
+namespace std {
+namespace __cf {
+template <class Out, class C>
+Out format_field(Out out, ios_base &s, C fill, const C *text, streamsize n,
+                 streamsize prefix) {
+  streamsize width = s.width(0);
+  auto align = s.flags() & ios_base::adjustfield;
+  if (align == ios_base::left)
+    prefix = n;
+  else if (align != ios_base::internal)
+    prefix = 0;
+  for (streamsize i = 0; i < prefix; ++i)
+    *out++ = text[i];
+  for (streamsize i = n; i < width; ++i)
+    *out++ = fill;
+  for (streamsize i = prefix; i < n; ++i)
+    *out++ = text[i];
+  return out;
+}
+} // namespace __cf
+
+template <class C, class Out = ostreambuf_iterator<C>>
+class num_put : public locale::facet {
+public:
+  using char_type = C;
+  using iter_type = Out;
+  inline static locale::id id{locale::numeric};
+  explicit num_put(size_t refs = 0) : locale::facet(refs) {}
+  static const num_put *__classic() {
+    static const num_put instance(1);
+    return &instance;
+  }
+  Out put(Out out, ios_base &s, C fill, bool v) const {
+    return do_put(out, s, fill, v);
+  }
+  Out put(Out out, ios_base &s, C fill, long v) const {
+    return do_put(out, s, fill, v);
+  }
+  Out put(Out out, ios_base &s, C fill, long long v) const {
+    return do_put(out, s, fill, v);
+  }
+  Out put(Out out, ios_base &s, C fill, unsigned long v) const {
+    return do_put(out, s, fill, v);
+  }
+  Out put(Out out, ios_base &s, C fill, unsigned long long v) const {
+    return do_put(out, s, fill, v);
+  }
+  Out put(Out out, ios_base &s, C fill, double v) const {
+    return do_put(out, s, fill, v);
+  }
+  Out put(Out out, ios_base &s, C fill, long double v) const {
+    return do_put(out, s, fill, v);
+  }
+  Out put(Out out, ios_base &s, C fill, const void *v) const {
+    return do_put(out, s, fill, v);
+  }
+
+private:
+  // The input spans are the sign or radix prefix, integer digits and
+  // optional fractional/exponent tail of the phase-one representation.
+  Out __localize(Out out, ios_base &s, C fill, const char *head, size_t prefix,
+                 const char *text, size_t n, size_t digits,
+                 bool grouped = true) const {
+    locale loc = s.getloc();
+    const auto &conversion = use_facet<ctype<C>>(loc);
+    const auto &punct = use_facet<numpunct<C>>(loc);
+    basic_string<C> result;
+    if (prefix)
+      result.push_back(conversion.widen(*head));
+    if (prefix == 2)
+      result.push_back(conversion.widen(head[1]));
+    __cf::append_number(result, punct, text, n, grouped ? digits : 0,
+                        &conversion);
+    return __cf::format_field(out, s, fill, result.data(), result.size(),
+                              prefix);
+  }
+  Out __integer(Out out, ios_base &s, C fill, unsigned long long mag,
+                bool negative, bool sign, bool ptr = false) const {
+    auto flags = s.flags();
+    auto base = flags & ios_base::basefield;
+    unsigned radix = ptr || base == ios_base::hex ? 16
+                     : base == ios_base::oct      ? 8
+                                                  : 10;
+    bool upper = bool(flags & ios_base::uppercase) && !ptr;
+    auto digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    bool show = bool(flags & ios_base::showbase) && mag != 0;
+    char buf[66];
+    size_t pos = sizeof(buf);
+    do {
+      buf[--pos] = digits[mag % radix];
+      mag /= radix;
+    } while (mag);
+    const char *head = "";
+    size_t prefix = 0;
+    if (radix == 10 && sign && (negative || (flags & ios_base::showpos))) {
+      head = negative ? "-" : "+";
+      prefix = 1;
+    } else if ((radix == 16 && show) || ptr) {
+      head = upper ? "0X" : "0x";
+      prefix = 2;
+    } else if (radix == 8 && show)
+      buf[--pos] = '0';
+    return __localize(out, s, fill, head, prefix, buf + pos, sizeof(buf) - pos,
+                      sizeof(buf) - pos, !ptr);
+  }
+  Out __real(Out out, ios_base &s, C fill, double v) const {
+    auto b = __fp::decode(v, false);
+    auto flags = s.flags();
+    auto field = flags & ios_base::floatfield;
+    bool upper = bool(flags & ios_base::uppercase);
+    char style = field == ios_base::fixed        ? 'f'
+                 : field == ios_base::scientific ? 'e'
+                 : field == ios_base::floatfield ? 'a'
+                                                 : 'g';
+    bool hex = style == 'a';
+    if (upper)
+      style = style - 'a' + 'A';
+    streamsize requested = s.precision();
+    if (requested < 0)
+      requested = 6;
+    if (requested > INT_MAX && !hex)
+      throw length_error("num_put precision");
+    int p = hex ? -1 : static_cast<int>(requested);
+    char local[800];
+    char *buffer = local;
+    size_t capacity = sizeof(local);
+    string big;
+    if (p > 400) {
+      capacity = static_cast<size_t>(p) + 400;
+      big.resize(capacity);
+      buffer = big.data();
+    }
+    __fp::sink sink{buffer, capacity, 0};
+    __fp::write(sink, b, style, p, bool(flags & ios_base::showpoint));
+    if (sink.count > capacity)
+      throw length_error("num_put conversion");
+    const char *sign = b.negative                    ? "-"
+                       : (flags & ios_base::showpos) ? "+"
+                                                     : "";
+    if (hex && !b.infinite && !b.nan) {
+      string body = upper ? "0X" : "0x";
+      body.append(buffer, sink.count);
+      if (*sign)
+        return __localize(out, s, fill, sign, 1, body.data(), body.size(), 0,
+                          false);
+      return __localize(out, s, fill, body.data(), 2, buffer, sink.count, 0,
+                        false);
+    }
+    size_t digits = 0;
+    while (digits < sink.count && buffer[digits] >= '0' &&
+           buffer[digits] <= '9')
+      ++digits;
+    return __localize(out, s, fill, sign, *sign ? 1 : 0, buffer, sink.count,
+                      digits);
+  }
+
+protected:
+  ~num_put() override = default;
+  virtual Out do_put(Out out, ios_base &s, C fill, bool value) const {
+    if (!(s.flags() & ios_base::boolalpha))
+      return do_put(out, s, fill, static_cast<long>(value));
+    auto loc = s.getloc();
+    const auto &punct = use_facet<numpunct<C>>(loc);
+    auto name = value ? punct.truename() : punct.falsename();
+    return __cf::format_field(out, s, fill, name.data(), name.size(), 0);
+  }
+  virtual Out do_put(Out out, ios_base &s, C fill, long value) const {
+    auto base = s.flags() & ios_base::basefield;
+    if (base == ios_base::hex || base == ios_base::oct)
+      return __integer(out, s, fill, static_cast<unsigned long>(value), false,
+                       false);
+    auto n = static_cast<unsigned long long>(value);
+    return __integer(out, s, fill, value < 0 ? 0ULL - n : n, value < 0, true);
+  }
+  virtual Out do_put(Out out, ios_base &s, C fill, unsigned long value) const {
+    return __integer(out, s, fill, value, false, false);
+  }
+  virtual Out do_put(Out out, ios_base &s, C fill, long long value) const {
+    auto base = s.flags() & ios_base::basefield;
+    if (base == ios_base::hex || base == ios_base::oct)
+      return __integer(out, s, fill, static_cast<unsigned long long>(value),
+                       false, false);
+    auto n = static_cast<unsigned long long>(value);
+    return __integer(out, s, fill, value < 0 ? 0ULL - n : n, value < 0, true);
+  }
+  virtual Out do_put(Out out, ios_base &s, C fill,
+                     unsigned long long value) const {
+    return __integer(out, s, fill, value, false, false);
+  }
+  virtual Out do_put(Out out, ios_base &s, C fill, double value) const {
+    return __real(out, s, fill, value);
+  }
+  virtual Out do_put(Out out, ios_base &s, C fill, long double value) const {
+    return __real(out, s, fill, static_cast<double>(value));
+  }
+  virtual Out do_put(Out out, ios_base &s, C fill, const void *ptr) const {
+    return __integer(out, s, fill, reinterpret_cast<uintptr_t>(ptr), false,
+                     false, true);
+  }
+};
+namespace __cf {
+template <class C> struct DefaultFacet<num_put<C, ostreambuf_iterator<C>>> {
+  static const num_put<C> *get() noexcept {
+    if constexpr (is_same_v<C, char> || is_same_v<C, wchar_t>)
+      return num_put<C>::__classic();
+    return nullptr;
+  }
+};
+} // namespace __cf
+} // namespace std

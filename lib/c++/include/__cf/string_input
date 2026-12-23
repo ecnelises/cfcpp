@@ -1,0 +1,86 @@
+#pragma once
+namespace std {
+namespace __cf {
+template <class C, class T, class A>
+basic_istream<C, T> &read_text(basic_istream<C, T> &s,
+                               basic_string<C, T, A> &text, bool line,
+                               C delim) {
+  typename basic_istream<C, T>::sentry guard(s, line);
+  if (!guard)
+    return s;
+  ios_base::iostate bits = ios_base::goodbit;
+  bool extracted = false;
+  try {
+    auto loc = s.getloc();
+    const ctype<C> *ct = nullptr;
+    if (!line)
+      ct = &use_facet<ctype<C>>(loc);
+    auto b = s.rdbuf();
+    size_t limit = text.max_size();
+    if (!line && s.width() > 0)
+      limit = static_cast<size_t>(s.width());
+    text.clear();
+    while (line || text.size() < limit) {
+      auto c = b->sgetc();
+      if (T::eq_int_type(c, T::eof())) {
+        bits |= ios_base::eofbit;
+        break;
+      }
+      C ch = T::to_char_type(c);
+      if (line) {
+        if (T::eq(ch, delim)) {
+          b->sbumpc();
+          extracted = true;
+          break;
+        }
+        if (text.size() == limit) {
+          bits |= ios_base::failbit;
+          break;
+        }
+      } else if (ct->is(ctype_base::space, ch))
+        break;
+      text.push_back(ch);
+      b->sbumpc();
+      extracted = true;
+    }
+  } catch (...) {
+    if (!line)
+      s.width(0);
+    s.__input_error();
+    return s;
+  }
+  if (!line)
+    s.width(0);
+  if (!extracted)
+    bits |= ios_base::failbit;
+  if (bits)
+    s.setstate(bits);
+  return s;
+}
+} // namespace __cf
+template <class C, class T, class A>
+basic_istream<C, T> &operator>>(basic_istream<C, T> &s,
+                                basic_string<C, T, A> &text) {
+  return __cf::read_text(s, text, false, C());
+}
+template <class C, class T, class A>
+basic_istream<C, T> &getline(basic_istream<C, T> &s,
+                             basic_string<C, T, A> &text, C delim) {
+  return __cf::read_text(s, text, true, delim);
+}
+template <class C, class T, class A>
+basic_istream<C, T> &getline(basic_istream<C, T> &s,
+                             basic_string<C, T, A> &text) {
+  return std::getline(s, text, s.widen('\n'));
+}
+template <class C, class T, class A>
+basic_istream<C, T> &getline(basic_istream<C, T> &&s,
+                             basic_string<C, T, A> &text, C delim) {
+  return std::getline(s, text, delim);
+}
+template <class C, class T, class A>
+basic_istream<C, T> &getline(basic_istream<C, T> &&s,
+                             basic_string<C, T, A> &text) {
+  return std::getline(s, text, s.widen('\n'));
+}
+} // namespace std

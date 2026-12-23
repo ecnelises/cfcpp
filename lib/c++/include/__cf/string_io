@@ -1,6 +1,8 @@
 #pragma once
 namespace std {
-inline ostream &operator<<(ostream &out, const string &s) {
-  return out.write(s.data(), s.size());
+template <class C, class T, class A>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s,
+                                const basic_string<C, T, A> &text) {
+  return s.__insert(text.data(), text.size());
 }
 } // namespace std

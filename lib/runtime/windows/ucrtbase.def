@@ -3,6 +3,11 @@ EXPORTS
     __p___argc
     __p___argv
     __acrt_iob_func
+    _wfopen
+    _fseeki64
+    _ftelli64
+    _fileno
+    _get_osfhandle
     __stdio_common_vfprintf
     __stdio_common_vfscanf
     __stdio_common_vsprintf

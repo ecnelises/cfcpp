@@ -1,0 +1,466 @@
+#pragma once
+#include <__cf/ctype>
+#include <__cf/version_ios>
+#include <iosfwd>
+#include <system_error>
+
+namespace std {
+enum class io_errc { stream = 1 };
+template <> struct is_error_code_enum<io_errc> : true_type {};
+namespace __cf {
+class StreamCategory final : public error_category {
+public:
+  const char *name() const noexcept override { return "iostream"; }
+  string message(int n) const override {
+    if (n == int(io_errc::stream))
+      return "iostream error";
+    return "Unknown iostream error";
+  }
+};
+} // namespace __cf
+inline const error_category &iostream_category() noexcept {
+  static __cf::StreamCategory category;
+  return category;
+}
+inline error_code make_error_code(io_errc e) noexcept {
+  return error_code(static_cast<int>(e), iostream_category());
+}
+inline error_condition make_error_condition(io_errc e) noexcept {
+  return error_condition(static_cast<int>(e), iostream_category());
+}
+
+namespace __cf {
+inline atomic<size_t> stream_instances{0};
+inline void (*flush_streams)() = nullptr;
+struct StreamInit {
+  StreamInit() { stream_instances.fetch_add(1, memory_order_relaxed); }
+  StreamInit(const StreamInit &) : StreamInit() {}
+  StreamInit &operator=(const StreamInit &) = default;
+  ~StreamInit() {
+    if (stream_instances.fetch_sub(1) == 1 && flush_streams)
+      flush_streams();
+  }
+};
+} // namespace __cf
+
+class ios_base {
+public:
+  class failure : public system_error {
+  public:
+    explicit failure(const string &msg, const error_code &ec = io_errc::stream)
+        : system_error(ec, msg) {}
+    explicit failure(const char *msg, const error_code &ec = io_errc::stream)
+        : system_error(ec, msg) {}
+  };
+  using fmtflags = unsigned;
+  static constexpr fmtflags boolalpha = 1U << 0;
+  static constexpr fmtflags dec = 1U << 1;
+  static constexpr fmtflags fixed = 1U << 2;
+  static constexpr fmtflags hex = 1U << 3;
+  static constexpr fmtflags internal = 1U << 4;
+  static constexpr fmtflags left = 1U << 5;
+  static constexpr fmtflags oct = 1U << 6;
+  static constexpr fmtflags right = 1U << 7;
+  static constexpr fmtflags scientific = 1U << 8;
+  static constexpr fmtflags showbase = 1U << 9;
+  static constexpr fmtflags showpoint = 1U << 10;
+  static constexpr fmtflags showpos = 1U << 11;
+  static constexpr fmtflags skipws = 1U << 12;
+  static constexpr fmtflags unitbuf = 1U << 13;
+  static constexpr fmtflags uppercase = 1U << 14;
+  static constexpr fmtflags adjustfield = left | right | internal;
+  static constexpr fmtflags basefield = dec | oct | hex;
+  static constexpr fmtflags floatfield = fixed | scientific;
+  using iostate = unsigned;
+  static constexpr iostate goodbit = 0;
+  static constexpr iostate badbit = 1;
+  static constexpr iostate eofbit = 2;
+  static constexpr iostate failbit = 4;
+  using openmode = unsigned;
+  static constexpr openmode app = 1;
+  static constexpr openmode ate = 2;
+  static constexpr openmode binary = 4;
+  static constexpr openmode in = 8;
+  static constexpr openmode out = 16;
+  static constexpr openmode trunc = 32;
+#if __cplusplus >= 202302L
+  static constexpr openmode noreplace = 64;
+#endif
+  enum seekdir { beg, cur, end };
+  enum event { erase_event, imbue_event, copyfmt_event };
+  using event_callback = void (*)(event, ios_base &, int);
+  class Init {
+    __cf::StreamInit __state;
+
+  public:
+    Init() = default;
+    Init(const Init &) = default;
+    Init &operator=(const Init &) = default;
+    ~Init() = default;
+  };
+
+private:
+  fmtflags __flags = skipws | dec;
+  streamsize __precision = 6;
+  streamsize __width = 0;
+  locale __loc;
+  struct Word {
+    long number = 0;
+    void *pointer = nullptr;
+  };
+  Word *__slots = nullptr;
+  size_t __capacity = 0;
+  Word __failure;
+  struct Callback {
+    event_callback call;
+    int index;
+    Callback *next;
+  };
+  Callback *__callbacks = nullptr;
+  void __discard() noexcept {
+    while (__callbacks) {
+      Callback *node = __callbacks;
+      __callbacks = node->next;
+      delete node;
+    }
+    delete[] __slots;
+    __slots = nullptr;
+    __capacity = 0;
+  }
+  Word &__slot(int index) {
+    size_t n = static_cast<size_t>(index);
+    if (n >= __capacity) {
+      size_t next = __capacity * 2 + 4;
+      if (next <= n)
+        next = n + 1;
+      Word *storage = nullptr;
+      try {
+        storage = new Word[next];
+      } catch (...) {
+        __failed_slot();
+        __failure = Word{};
+        return __failure;
+      }
+      for (size_t j = 0; j < __capacity; ++j)
+        storage[j] = __slots[j];
+      delete[] __slots;
+      __slots = storage;
+      __capacity = next;
+    }
+    return __slots[n];
+  }
+
+protected:
+  ios_base() = default;
+  virtual void __failed_slot() {}
+  void __notify(event e) {
+    // Registration prepends a node, so callbacks installed during this pass
+    // are first observed by the next event.
+    for (Callback *p = __callbacks; p; p = p->next)
+      p->call(e, *this, p->index);
+  }
+  void __copy_format(const ios_base &rhs) {
+    __notify(erase_event);
+    __discard();
+    __flags = rhs.__flags;
+    __width = rhs.__width;
+    __precision = rhs.__precision;
+    __loc = rhs.__loc;
+    if (rhs.__capacity) {
+      __slots = new Word[rhs.__capacity];
+      __capacity = rhs.__capacity;
+      for (size_t j = 0; j < __capacity; ++j)
+        __slots[j] = rhs.__slots[j];
+    }
+    Callback **tail = &__callbacks;
+    for (Callback *p = rhs.__callbacks; p; p = p->next) {
+      *tail = new Callback{p->call, p->index, nullptr};
+      tail = &(*tail)->next;
+    }
+  }
+  void __swap_format(ios_base &other) noexcept {
+    std::swap(__flags, other.__flags);
+    std::swap(__precision, other.__precision);
+    std::swap(__width, other.__width);
+    std::swap(__loc, other.__loc);
+    std::swap(__slots, other.__slots);
+    std::swap(__capacity, other.__capacity);
+    std::swap(__callbacks, other.__callbacks);
+  }
+
+public:
+  virtual ~ios_base() {
+    __notify(erase_event);
+    __discard();
+  }
+  ios_base(const ios_base &) = delete;
+  ios_base &operator=(const ios_base &) = delete;
+  fmtflags flags() const { return __flags; }
+  fmtflags flags(fmtflags bits) {
+    fmtflags old = __flags;
+    __flags = bits;
+    return old;
+  }
+  fmtflags setf(fmtflags bits) { return flags(__flags | bits); }
+  fmtflags setf(fmtflags bits, fmtflags mask) {
+    return flags((__flags & ~mask) | (bits & mask));
+  }
+  void unsetf(fmtflags bits) { __flags &= ~bits; }
+  streamsize precision() const { return __precision; }
+  streamsize precision(streamsize value) {
+    auto old = __precision;
+    __precision = value;
+    return old;
+  }
+  streamsize width() const { return __width; }
+  streamsize width(streamsize value) {
+    auto old = __width;
+    __width = value;
+    return old;
+  }
+  locale getloc() const { return __loc; }
+  locale imbue(const locale &loc) {
+    locale old = __loc;
+    __loc = loc;
+    __notify(imbue_event);
+    return old;
+  }
+  static int xalloc() {
+    static atomic<int> index{0};
+    return index.fetch_add(1, memory_order_relaxed);
+  }
+  long &iword(int idx) { return __slot(idx).number; }
+  void *&pword(int idx) { return __slot(idx).pointer; }
+  void register_callback(event_callback fn, int idx) {
+    __callbacks = new Callback{fn, idx, __callbacks};
+  }
+  static bool sync_with_stdio(bool sync = true) {
+    static atomic<bool> enabled{true};
+    return enabled.exchange(sync);
+  }
+};
+template <class C, class Traits> class basic_ios : public ios_base {
+public:
+  using char_type = C;
+  using traits_type = Traits;
+  using int_type = typename Traits::int_type;
+  using pos_type = typename Traits::pos_type;
+  using off_type = typename Traits::off_type;
+
+private:
+  using Buffer = basic_streambuf<C, Traits>;
+  using Output = basic_ostream<C, Traits>;
+  Buffer *__buffer = nullptr;
+  Output *__tie = nullptr;
+  iostate __state = badbit;
+  iostate __exceptions = goodbit;
+  mutable char_type __fill{};
+  mutable bool __filled = false;
+  void __failed_slot() override { setstate(badbit); }
+
+public:
+  explicit basic_ios(Buffer *sb) { init(sb); }
+  virtual ~basic_ios() = default;
+  basic_ios(const basic_ios &) = delete;
+  basic_ios &operator=(const basic_ios &) = delete;
+  explicit operator bool() const { return !fail(); }
+  bool operator!() const { return fail(); }
+  iostate rdstate() const { return __state; }
+  void clear(iostate state = goodbit) {
+    __state = __buffer ? state : (state | badbit);
+    if (__state & __exceptions)
+      throw failure("basic_ios::clear");
+  }
+  void setstate(iostate bits) { clear(__state | bits); }
+  bool good() const { return __state == goodbit; }
+  bool eof() const { return (__state & eofbit) != 0; }
+  bool fail() const { return (__state & (badbit | failbit)) != 0; }
+  bool bad() const { return (__state & badbit) != 0; }
+  iostate exceptions() const { return __exceptions; }
+  void exceptions(iostate bits) {
+    __exceptions = bits;
+    clear(__state);
+  }
+  Output *tie() const { return __tie; }
+  Output *tie(Output *other) {
+    auto old = __tie;
+    __tie = other;
+    return old;
+  }
+  Buffer *rdbuf() const { return __buffer; }
+  Buffer *rdbuf(Buffer *sb) {
+    auto old = __buffer;
+    __buffer = sb;
+    clear();
+    return old;
+  }
+  basic_ios &copyfmt(const basic_ios &rhs) {
+    if (this != &rhs) {
+      __copy_format(rhs);
+      __tie = rhs.__tie;
+      __fill = rhs.__fill;
+      __filled = rhs.__filled;
+      __notify(copyfmt_event);
+      exceptions(rhs.exceptions());
+    }
+    return *this;
+  }
+  char_type fill() const {
+    if (!__filled) {
+      __fill = widen(' ');
+      __filled = true;
+    }
+    return __fill;
+  }
+  char_type fill(char_type c) {
+    auto old = fill();
+    __fill = c;
+    return old;
+  }
+  locale imbue(const locale &loc) {
+    locale old = ios_base::imbue(loc);
+    if (__buffer)
+      __buffer->pubimbue(loc);
+    return old;
+  }
+  char narrow(char_type c, char alt) const {
+    return use_facet<ctype<C>>(getloc()).narrow(c, alt);
+  }
+  char_type widen(char c) const {
+    return use_facet<ctype<C>>(getloc()).widen(c);
+  }
+
+protected:
+  basic_ios() = default;
+  void init(Buffer *sb) {
+    __buffer = sb;
+    __tie = nullptr;
+    __exceptions = goodbit;
+    flags(skipws | dec);
+    width(0);
+    precision(6);
+    __filled = false;
+    if (has_facet<ctype<C>>(getloc()))
+      fill();
+    clear();
+  }
+  void move(basic_ios &rhs) {
+    swap(rhs);
+    __buffer = nullptr;
+    rhs.__tie = nullptr;
+  }
+  void move(basic_ios &&rhs) { move(rhs); }
+  void swap(basic_ios &rhs) noexcept {
+    __swap_format(rhs);
+    std::swap(__state, rhs.__state);
+    std::swap(__exceptions, rhs.__exceptions);
+    std::swap(__tie, rhs.__tie);
+    std::swap(__fill, rhs.__fill);
+    std::swap(__filled, rhs.__filled);
+  }
+  void set_rdbuf(Buffer *sb) { __buffer = sb; }
+  // Stream operations set badbit on an exception and may be required to
+  // propagate the original exception instead of constructing ios::failure.
+  void __caught(iostate bits) {
+    __state |= bits;
+    if (__exceptions & bits)
+      throw;
+  }
+};
+inline ios_base &boolalpha(ios_base &s) {
+  s.setf(ios_base::boolalpha);
+  return s;
+}
+inline ios_base &noboolalpha(ios_base &s) {
+  s.unsetf(ios_base::boolalpha);
+  return s;
+}
+inline ios_base &showbase(ios_base &s) {
+  s.setf(ios_base::showbase);
+  return s;
+}
+inline ios_base &noshowbase(ios_base &s) {
+  s.unsetf(ios_base::showbase);
+  return s;
+}
+inline ios_base &showpoint(ios_base &s) {
+  s.setf(ios_base::showpoint);
+  return s;
+}
+inline ios_base &noshowpoint(ios_base &s) {
+  s.unsetf(ios_base::showpoint);
+  return s;
+}
+inline ios_base &showpos(ios_base &s) {
+  s.setf(ios_base::showpos);
+  return s;
+}
+inline ios_base &noshowpos(ios_base &s) {
+  s.unsetf(ios_base::showpos);
+  return s;
+}
+inline ios_base &skipws(ios_base &s) {
+  s.setf(ios_base::skipws);
+  return s;
+}
+inline ios_base &noskipws(ios_base &s) {
+  s.unsetf(ios_base::skipws);
+  return s;
+}
+inline ios_base &uppercase(ios_base &s) {
+  s.setf(ios_base::uppercase);
+  return s;
+}
+inline ios_base &nouppercase(ios_base &s) {
+  s.unsetf(ios_base::uppercase);
+  return s;
+}
+inline ios_base &unitbuf(ios_base &s) {
+  s.setf(ios_base::unitbuf);
+  return s;
+}
+inline ios_base &nounitbuf(ios_base &s) {
+  s.unsetf(ios_base::unitbuf);
+  return s;
+}
+inline ios_base &left(ios_base &s) {
+  s.setf(ios_base::left, ios_base::adjustfield);
+  return s;
+}
+inline ios_base &internal(ios_base &s) {
+  s.setf(ios_base::internal, ios_base::adjustfield);
+  return s;
+}
+inline ios_base &right(ios_base &s) {
+  s.setf(ios_base::right, ios_base::adjustfield);
+  return s;
+}
+inline ios_base &dec(ios_base &s) {
+  s.setf(ios_base::dec, ios_base::basefield);
+  return s;
+}
+inline ios_base &hex(ios_base &s) {
+  s.setf(ios_base::hex, ios_base::basefield);
+  return s;
+}
+inline ios_base &oct(ios_base &s) {
+  s.setf(ios_base::oct, ios_base::basefield);
+  return s;
+}
+inline ios_base &fixed(ios_base &s) {
+  s.setf(ios_base::fixed, ios_base::floatfield);
+  return s;
+}
+inline ios_base &scientific(ios_base &s) {
+  s.setf(ios_base::scientific, ios_base::floatfield);
+  return s;
+}
+inline ios_base &hexfloat(ios_base &s) {
+  s.setf(ios_base::floatfield, ios_base::floatfield);
+  return s;
+}
+inline ios_base &defaultfloat(ios_base &s) {
+  s.setf(0, ios_base::floatfield);
+  return s;
+}
+} // namespace std

@@ -1,0 +1,342 @@
+#pragma once
+#include <__cf/float_parse>
+#include <__cf/num_put>
+#include <bit>
+#include <limits>
+
+namespace std {
+namespace __cf {
+// Check the groups from the units end, allowing a shorter leading group.
+// A nonpositive width or CHAR_MAX leaves all remaining digits ungrouped.
+inline bool valid_groups(const string &counts, const string &groups) {
+  if (counts.empty())
+    return true;
+  size_t left = counts.size();
+  size_t next = 0;
+  while (left) {
+    int want = group_length(groups, next++);
+    int have = static_cast<unsigned char>(counts[--left]);
+    if (!have)
+      return false;
+    if (!left)
+      return !want || have <= want;
+    if (!want || have != want)
+      return false;
+  }
+  return true;
+}
+struct NumberField {
+  string digits;
+  unsigned radix = 10;
+  bool negative = false;
+};
+} // namespace __cf
+
+template <class C, class In = istreambuf_iterator<C>>
+class num_get : public locale::facet {
+public:
+  using char_type = C;
+  using iter_type = In;
+  inline static locale::id id{locale::numeric};
+  explicit num_get(size_t refs = 0) : locale::facet(refs) {}
+  static const num_get *__classic() {
+    static const num_get instance(1);
+    return &instance;
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err, bool &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err, long &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err,
+         long long &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err,
+         unsigned short &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err,
+         unsigned int &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err,
+         unsigned long &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err,
+         unsigned long long &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err, float &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err, double &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err,
+         long double &v) const {
+    return do_get(in, end, s, err, v);
+  }
+  In get(In in, In end, ios_base &s, ios_base::iostate &err, void *&v) const {
+    return do_get(in, end, s, err, v);
+  }
+
+private:
+  using State = ios_base::iostate;
+  // Stage 2 of [facet.num.get.virtuals]. Leave the first character
+  // outside the input field in the buffer, including a second exponent.
+  In __scan(In in, In end, ios_base &s, State &err, __cf::NumberField &field,
+            bool real, bool pointer) const {
+    auto loc = s.getloc();
+    const auto &punct = use_facet<numpunct<C>>(loc);
+    const auto &convert = use_facet<ctype<C>>(loc);
+    // [facet.num.get.virtuals] N4861 does not widen the two binary
+    // exponent markers. N4950 and N5050 include both among the atoms.
+#if __cplusplus >= 202302L
+    constexpr char src[] = "0123456789abcdefpxABCDEFPX+-";
+#else
+    constexpr char src[] = "0123456789abcdefxABCDEFX+-";
+#endif
+    C atoms[sizeof(src)]{};
+    convert.widen(src, src + sizeof(src), atoms);
+    auto decimal = punct.decimal_point();
+    auto sep = punct.thousands_sep();
+    string groups = punct.grouping();
+    string counts;
+    auto flags = s.flags() & ios_base::basefield;
+    bool automatic = !real && !pointer && flags == 0;
+    bool may_hex = real || pointer || automatic || flags == ios_base::hex;
+    field.radix = pointer                  ? 16
+                  : real                   ? 10
+                  : flags == ios_base::hex ? 16
+                  : flags == ios_base::oct ? 8
+                                           : 10;
+    bool dot = false, exponent = false, sign = true, can_prefix = false;
+    bool digits = false;
+    int count = 0;
+    err = ios_base::goodbit;
+    for (;;) {
+      if (in == end) {
+        err |= ios_base::eofbit;
+        break;
+      }
+      C code = *in;
+      char c = 0;
+      if (code == decimal)
+        c = '.';
+      else if (code == sep && !groups.empty()) {
+        ++in;
+        if (dot || exponent)
+          break;
+        counts.push_back(static_cast<char>(count));
+        count = 0;
+        can_prefix = false;
+        sign = false;
+        continue;
+      } else {
+        for (size_t i = 0; i + 1 < sizeof(src); ++i)
+          if (code == atoms[i]) {
+            c = src[i];
+            break;
+          }
+      }
+      if (sign && (c == '+' || c == '-')) {
+        if (exponent)
+          field.digits.push_back(c);
+        else
+          field.negative = c == '-';
+        sign = false;
+        ++in;
+        continue;
+      }
+      sign = false;
+      if (can_prefix && (c == 'x' || c == 'X')) {
+        field.radix = 16;
+        field.digits.clear();
+        digits = false;
+        count = 0;
+        can_prefix = false;
+        ++in;
+        continue;
+      }
+      can_prefix = false;
+      if (real && c == '.' && !dot && !exponent)
+        dot = true;
+      else if (real && digits && !exponent &&
+               (field.radix == 16 ? (c == 'p' || c == 'P')
+                                  : (c == 'e' || c == 'E'))) {
+        exponent = true;
+        sign = true;
+      } else {
+        auto radix = exponent ? 10U : field.radix;
+        if (static_cast<unsigned>(__fp::value_of(c)) >= radix)
+          break;
+        if (!digits && !dot && field.digits.empty() && c == '0') {
+          can_prefix = may_hex;
+          may_hex = false;
+          if (automatic)
+            field.radix = 8;
+        }
+        digits = true;
+        if (!dot && !exponent && count < 127)
+          ++count;
+      }
+      field.digits.push_back(c);
+      ++in;
+    }
+    if (!counts.empty()) {
+      counts.push_back(static_cast<char>(count));
+      if (!__cf::valid_groups(counts, groups))
+        err |= ios_base::failbit;
+    }
+    return in;
+  }
+  template <class T>
+  In __integer(In in, In end, ios_base &s, State &err, T &v,
+               bool ptr = false) const {
+    __cf::NumberField field;
+    auto next = __scan(in, end, s, err, field, false, ptr);
+    unsigned long long value = 0;
+    unsigned long long limit =
+        static_cast<unsigned long long>(numeric_limits<T>::max());
+    if (is_signed_v<T> && field.negative)
+      ++limit;
+    bool range = false;
+    if (field.digits.empty())
+      err |= ios_base::failbit;
+    for (char c : field.digits) {
+      auto digit = static_cast<unsigned>(__fp::value_of(c));
+      if (value > (limit - digit) / field.radix) {
+        range = true;
+        break;
+      }
+      value = value * field.radix + digit;
+    }
+    if (range) {
+      err |= ios_base::failbit;
+      v = is_signed_v<T> && field.negative ? numeric_limits<T>::min()
+                                           : numeric_limits<T>::max();
+    } else {
+      v = static_cast<T>(field.negative ? 0ULL - value : value);
+    }
+    return next;
+  }
+  template <class T>
+  In __real(In in, In end, ios_base &s, State &err, T &v) const {
+    __cf::NumberField field;
+    auto next = __scan(in, end, s, err, field, true, false);
+    const char *first = field.digits.data();
+    const char *last = first + field.digits.size();
+    constexpr bool single = is_same_v<T, float>;
+    auto parsed =
+        __fp::read(first, last, field.radix == 16 ? 'a' : 'g', single);
+    if (parsed.end != last || parsed.end == first) {
+      err |= ios_base::failbit;
+      v = 0;
+      return next;
+    }
+    T value = 0;
+    if (parsed.range) {
+      err |= ios_base::failbit;
+      if (parsed.bits)
+        value = numeric_limits<T>::max();
+    } else if constexpr (single) {
+      value = std::bit_cast<float>(static_cast<unsigned>(parsed.bits));
+    } else
+      value = static_cast<T>(std::bit_cast<double>(parsed.bits));
+    v = field.negative ? -value : value;
+    return next;
+  }
+
+protected:
+  ~num_get() override = default;
+  virtual In do_get(In in, In end, ios_base &s, State &err, bool &v) const {
+    if (!(s.flags() & ios_base::boolalpha)) {
+      long value = 0;
+      auto next = do_get(in, end, s, err, value);
+      v = value != 0;
+      if (value != 0 && value != 1)
+        err |= ios_base::failbit;
+      return next;
+    }
+    auto loc = s.getloc();
+    const auto &punct = use_facet<numpunct<C>>(loc);
+    auto yes = punct.truename();
+    auto no = punct.falsename();
+    bool y = !yes.empty(), n = !no.empty();
+    size_t pos = 0;
+    err = ios_base::goodbit;
+    while ((y && pos < yes.size()) || (n && pos < no.size())) {
+      if (in == end) {
+        err |= ios_base::eofbit;
+        break;
+      }
+      C c = *in;
+      bool next_y = y && pos < yes.size() && yes[pos] == c;
+      bool next_n = n && pos < no.size() && no[pos] == c;
+      if (!next_y && !next_n)
+        break;
+      y = next_y;
+      n = next_n;
+      ++in;
+      ++pos;
+    }
+    y = y && pos == yes.size();
+    n = n && pos == no.size();
+    if (y == n)
+      err |= ios_base::failbit;
+    v = y && !n;
+    return in;
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err, long &v) const {
+    return __integer(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err,
+                    long long &v) const {
+    return __integer(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err,
+                    unsigned short &v) const {
+    return __integer(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err,
+                    unsigned int &v) const {
+    return __integer(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err,
+                    unsigned long &v) const {
+    return __integer(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err,
+                    unsigned long long &v) const {
+    return __integer(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err, float &v) const {
+    return __real(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err, double &v) const {
+    return __real(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err,
+                    long double &v) const {
+    return __real(in, end, s, err, v);
+  }
+  virtual In do_get(In in, In end, ios_base &s, State &err, void *&p) const {
+    uintptr_t addr = 0;
+    auto next = __integer(in, end, s, err, addr, true);
+    p = reinterpret_cast<void *>(addr);
+    return next;
+  }
+};
+namespace __cf {
+template <class C> struct DefaultFacet<num_get<C, istreambuf_iterator<C>>> {
+  static const num_get<C> *get() noexcept {
+    if constexpr (is_same_v<C, char> || is_same_v<C, wchar_t>)
+      return num_get<C>::__classic();
+    return nullptr;
+  }
+};
+} // namespace __cf
+} // namespace std

@@ -1,0 +1,31 @@
+#pragma once
+#include <streambuf>
+
+namespace std {
+namespace __cf {
+// [stringbuf.virtuals], [spanbuf.virtuals]. Validate both cursors before
+// changing either. A negative result denotes failure. Test the offset against
+// the remaining distance before adding it to avoid signed overflow.
+inline streamoff position(ios_base::openmode mode, ios_base::openmode which,
+                          ios_base::seekdir dir, streamoff offset,
+                          streamoff get, streamoff put, streamoff extent,
+                          streamoff end) {
+  constexpr unsigned both = ios_base::in | ios_base::out;
+  unsigned selected = which & both;
+  if (!selected || (selected & mode) != selected)
+    return -1;
+  streamoff start = 0;
+  if (dir == ios_base::cur) {
+    if (selected == both)
+      return -1;
+    start = selected == ios_base::in ? get : put;
+  } else if (dir == ios_base::end)
+    start = end;
+  else if (dir != ios_base::beg)
+    return -1;
+  if (offset < -start || offset > extent - start)
+    return -1;
+  return start + offset;
+}
+} // namespace __cf
+} // namespace std

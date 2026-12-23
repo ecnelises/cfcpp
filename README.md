@@ -27,6 +27,8 @@ cfcpp --run --json examples/records.cpp
 
 `--run --json` executes the program in the standalone VM. On success, the tool exits with status 0 and reports the program's return value in the `result` field. Try `45` from [sum.cpp](examples/sum.cpp) and `42` from [geometry.cpp](examples/geometry.cpp). When the tool reports a diagnostic, check its nonzero exit status and the JSON on standard error. Run `make install PREFIX="$HOME/.local"` to install to a custom prefix. Add `DESTDIR` for a staged installation. Keep `bin/` and `lib/cfcpp/` together when moving an installation.
 
+The [streams and locales](docs/streams.md) example sums the transactions on each line and prints the total with digit grouping. Run `printf '%s\n' '"North pier" 1200 42 -8' | cfcpp --run --stdin=- --json examples/streams.cpp` to verify it in the VM.
+
 ## Tools and data flow
 
 | Tool | Input and output |

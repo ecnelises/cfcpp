@@ -1,0 +1,49 @@
+#pragma once
+namespace std {
+struct ctype_base {
+  using mask = unsigned short;
+  static constexpr mask space = 1;
+  static constexpr mask print = 2;
+  static constexpr mask cntrl = 4;
+  static constexpr mask upper = 8;
+  static constexpr mask lower = 16;
+  static constexpr mask alpha = 32;
+  static constexpr mask digit = 64;
+  static constexpr mask punct = 128;
+  static constexpr mask xdigit = 256;
+  static constexpr mask blank = 512;
+  static constexpr mask alnum = alpha | digit;
+  static constexpr mask graph = alnum | punct;
+};
+namespace __cf {
+constexpr ctype_base::mask classify(int n) {
+  using M = ctype_base;
+  if (n < 0 || n > 127)
+    return 0;
+  unsigned bits = n < 32 || n == 127 ? M::cntrl : M::print;
+  if (n == ' ' || (n >= '\t' && n <= '\r'))
+    bits |= M::space;
+  if (n == ' ' || n == '\t')
+    bits |= M::blank;
+  if (n >= '0' && n <= '9')
+    bits |= M::digit | M::xdigit;
+  else if (n >= 'A' && n <= 'Z') {
+    bits |= M::alpha | M::upper;
+    if (n <= 'F')
+      bits |= M::xdigit;
+  } else if (n >= 'a' && n <= 'z') {
+    bits |= M::alpha | M::lower;
+    if (n <= 'f')
+      bits |= M::xdigit;
+  } else if (n > 32 && n < 127)
+    bits |= M::punct;
+  return static_cast<M::mask>(bits);
+}
+constexpr int upper_ascii(int c) {
+  return c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c;
+}
+constexpr int lower_ascii(int c) {
+  return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+} // namespace __cf
+} // namespace std

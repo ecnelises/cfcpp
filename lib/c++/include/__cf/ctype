@@ -1,0 +1,188 @@
+#pragma once
+#include <__cf/locale>
+namespace std {
+namespace __cf {
+struct ClassicTable {
+  ctype_base::mask bits[256];
+  constexpr ClassicTable() : bits{} {
+    for (int i = 0; i < 256; ++i)
+      bits[i] = classify(i);
+  }
+};
+inline constexpr ClassicTable classic_bits{};
+} // namespace __cf
+
+template <class C> class ctype : public locale::facet, public ctype_base {
+  const mask *__masks = nullptr;
+  bool __owned = false;
+
+public:
+  using char_type = C;
+  inline static locale::id id{locale::ctype};
+  static constexpr size_t table_size = 256;
+  explicit ctype(size_t refs = 0)
+    requires(!is_same_v<C, char>)
+      : locale::facet(refs) {}
+  explicit ctype(const mask *tab = nullptr, bool del = false, size_t refs = 0)
+    requires is_same_v<C, char>
+      : locale::facet(refs), __masks(tab ? tab : classic_table()),
+        __owned(tab && del) {}
+  static const mask *classic_table() noexcept {
+    return __cf::classic_bits.bits;
+  }
+  const mask *table() const noexcept { return __masks; }
+  bool is(mask m, C c) const { return do_is(m, c); }
+  const C *is(const C *b, const C *e, mask *out) const {
+    return do_is(b, e, out);
+  }
+  const C *scan_is(mask m, const C *b, const C *e) const {
+    return do_scan_is(m, b, e);
+  }
+  const C *scan_not(mask m, const C *b, const C *e) const {
+    return do_scan_not(m, b, e);
+  }
+  C toupper(C c) const { return do_toupper(c); }
+  C tolower(C c) const { return do_tolower(c); }
+  const C *toupper(C *b, C *e) const { return do_toupper(b, e); }
+  const C *tolower(C *b, C *e) const { return do_tolower(b, e); }
+  C widen(char c) const { return do_widen(c); }
+  const char *widen(const char *b, const char *e, C *out) const {
+    return do_widen(b, e, out);
+  }
+  char narrow(C c, char alt) const { return do_narrow(c, alt); }
+  const C *narrow(const C *b, const C *e, char alt, char *out) const {
+    return do_narrow(b, e, alt, out);
+  }
+  static const ctype *__classic() {
+    if constexpr (is_same_v<C, char>) {
+      static const ctype instance(nullptr, false, 1);
+      return &instance;
+    } else {
+      static const ctype instance(1);
+      return &instance;
+    }
+  }
+
+protected:
+  ~ctype() override {
+    if (__owned)
+      delete[] __masks;
+  }
+  virtual bool do_is(mask m, C c) const {
+    if constexpr (is_same_v<C, char>)
+      return (__masks[static_cast<unsigned char>(c)] & m) != 0;
+    return (__cf::classify(c) & m) != 0;
+  }
+  virtual const C *do_is(const C *b, const C *e, mask *out) const {
+    while (b != e) {
+      if constexpr (is_same_v<C, char>)
+        *out++ = __masks[static_cast<unsigned char>(*b)];
+      else
+        *out++ = __cf::classify(*b);
+      ++b;
+    }
+    return e;
+  }
+  virtual const C *do_scan_is(mask m, const C *b, const C *e) const {
+    while (b != e && !is(m, *b))
+      ++b;
+    return b;
+  }
+  virtual const C *do_scan_not(mask m, const C *b, const C *e) const {
+    while (b != e && is(m, *b))
+      ++b;
+    return b;
+  }
+  virtual C do_toupper(C c) const {
+    return static_cast<C>(__cf::upper_ascii(c));
+  }
+  virtual C do_tolower(C c) const {
+    return static_cast<C>(__cf::lower_ascii(c));
+  }
+  virtual const C *do_toupper(C *b, C *e) const {
+    while (b != e) {
+      *b = do_toupper(*b);
+      ++b;
+    }
+    return e;
+  }
+  virtual const C *do_tolower(C *b, C *e) const {
+    while (b != e) {
+      *b = do_tolower(*b);
+      ++b;
+    }
+    return e;
+  }
+  virtual C do_widen(char c) const {
+    return static_cast<C>(static_cast<unsigned char>(c));
+  }
+  virtual const char *do_widen(const char *b, const char *e, C *out) const {
+    while (b != e)
+      *out++ = do_widen(*b++);
+    return e;
+  }
+  virtual char do_narrow(C c, char alt) const {
+    if constexpr (is_same_v<C, char>)
+      return c;
+    return static_cast<unsigned>(c) < 128 ? static_cast<char>(c) : alt;
+  }
+  virtual const C *do_narrow(const C *b, const C *e, char alt,
+                             char *out) const {
+    while (b != e)
+      *out++ = do_narrow(*b++, alt);
+    return e;
+  }
+};
+
+template <class C> class numpunct : public locale::facet {
+public:
+  using char_type = C;
+  using string_type = basic_string<C>;
+  inline static locale::id id{locale::numeric};
+  explicit numpunct(size_t refs = 0) : locale::facet(refs) {}
+  C decimal_point() const { return do_decimal_point(); }
+  C thousands_sep() const { return do_thousands_sep(); }
+  string grouping() const { return do_grouping(); }
+  string_type truename() const { return do_truename(); }
+  string_type falsename() const { return do_falsename(); }
+  static const numpunct *__classic() {
+    static const numpunct instance(1);
+    return &instance;
+  }
+
+protected:
+  ~numpunct() override = default;
+  virtual C do_decimal_point() const { return C('.'); }
+  virtual C do_thousands_sep() const { return C(','); }
+  virtual string do_grouping() const { return {}; }
+  virtual string_type do_truename() const {
+    string_type result;
+    for (const char *p = "true"; *p; ++p)
+      result.push_back(C(*p));
+    return result;
+  }
+  virtual string_type do_falsename() const {
+    string_type result;
+    for (const char *p = "false"; *p; ++p)
+      result.push_back(C(*p));
+    return result;
+  }
+};
+
+namespace __cf {
+template <class C> struct DefaultFacet<ctype<C>> {
+  static const ctype<C> *get() noexcept {
+    if constexpr (is_same_v<C, char> || is_same_v<C, wchar_t>)
+      return ctype<C>::__classic();
+    return nullptr;
+  }
+};
+template <class C> struct DefaultFacet<numpunct<C>> {
+  static const numpunct<C> *get() noexcept {
+    if constexpr (is_same_v<C, char> || is_same_v<C, wchar_t>)
+      return numpunct<C>::__classic();
+    return nullptr;
+  }
+};
+} // namespace __cf
+} // namespace std

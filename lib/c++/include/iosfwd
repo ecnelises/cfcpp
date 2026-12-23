@@ -1,5 +1,9 @@
 #pragma once
 #include <__cf/mbstate>
+#include <__cf/version_spanstream>
+#if __cplusplus >= 202603L
+#include <__cf/version_syncstream>
+#endif
 #include <cstddef>
 namespace std {
 using streamsize = ptrdiff_t;
@@ -44,6 +48,72 @@ using u8streampos = fpos<mbstate_t>;
 using u16streampos = fpos<mbstate_t>;
 using u32streampos = fpos<mbstate_t>;
 template <class C> struct char_traits;
-class ostream;
-class istream;
+template <class T> struct allocator;
+template <class C, class Traits = char_traits<C>> class basic_ios;
+using ios = basic_ios<char>;
+using wios = basic_ios<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_streambuf;
+using streambuf = basic_streambuf<char>;
+using wstreambuf = basic_streambuf<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_istream;
+using istream = basic_istream<char>;
+using wistream = basic_istream<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_ostream;
+using ostream = basic_ostream<char>;
+using wostream = basic_ostream<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_iostream;
+using iostream = basic_iostream<char>;
+using wiostream = basic_iostream<wchar_t>;
+template <class C, class Traits = char_traits<C>, class Alloc = allocator<C>>
+class basic_stringbuf;
+using stringbuf = basic_stringbuf<char>;
+using wstringbuf = basic_stringbuf<wchar_t>;
+template <class C, class Traits = char_traits<C>, class Alloc = allocator<C>>
+class basic_istringstream;
+using istringstream = basic_istringstream<char>;
+using wistringstream = basic_istringstream<wchar_t>;
+template <class C, class Traits = char_traits<C>, class Alloc = allocator<C>>
+class basic_ostringstream;
+using ostringstream = basic_ostringstream<char>;
+using wostringstream = basic_ostringstream<wchar_t>;
+template <class C, class Traits = char_traits<C>, class Alloc = allocator<C>>
+class basic_stringstream;
+using stringstream = basic_stringstream<char>;
+using wstringstream = basic_stringstream<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_filebuf;
+using filebuf = basic_filebuf<char>;
+using wfilebuf = basic_filebuf<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_ifstream;
+using ifstream = basic_ifstream<char>;
+using wifstream = basic_ifstream<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_ofstream;
+using ofstream = basic_ofstream<char>;
+using wofstream = basic_ofstream<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_fstream;
+using fstream = basic_fstream<char>;
+using wfstream = basic_fstream<wchar_t>;
+template <class C, class Traits = char_traits<C>, class Alloc = allocator<C>>
+class basic_syncbuf;
+using syncbuf = basic_syncbuf<char>;
+using wsyncbuf = basic_syncbuf<wchar_t>;
+template <class C, class Traits = char_traits<C>, class Alloc = allocator<C>>
+class basic_osyncstream;
+using osyncstream = basic_osyncstream<char>;
+using wosyncstream = basic_osyncstream<wchar_t>;
+#if __cplusplus >= 202302L
+template <class C, class Traits = char_traits<C>> class basic_spanbuf;
+using spanbuf = basic_spanbuf<char>;
+using wspanbuf = basic_spanbuf<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_ispanstream;
+using ispanstream = basic_ispanstream<char>;
+using wispanstream = basic_ispanstream<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_ospanstream;
+using ospanstream = basic_ospanstream<char>;
+using wospanstream = basic_ospanstream<wchar_t>;
+template <class C, class Traits = char_traits<C>> class basic_spanstream;
+using spanstream = basic_spanstream<char>;
+using wspanstream = basic_spanstream<wchar_t>;
+#endif
+template <class C, class Traits = char_traits<C>> class istreambuf_iterator;
+template <class C, class Traits = char_traits<C>> class ostreambuf_iterator;
 } // namespace std

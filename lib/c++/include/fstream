@@ -1,0 +1,473 @@
+#pragma once
+#include <__cf/codecvt>
+#include <__cf/file_support>
+#include <__cf/version_fstream>
+#include <istream>
+
+namespace std {
+namespace filesystem {
+class path;
+}
+template <class C, class Traits>
+class basic_filebuf : public basic_streambuf<C, Traits> {
+public:
+  using char_type = C;
+  using int_type = typename Traits::int_type;
+  using pos_type = typename Traits::pos_type;
+  using off_type = typename Traits::off_type;
+  using traits_type = Traits;
+#if __cplusplus >= 202603L
+  using native_handle_type = __cf::NativeFile;
+#endif
+private:
+  using Base = basic_streambuf<C, Traits>;
+  using State = typename Traits::state_type;
+  using Facet = codecvt<C, char, State>;
+  using Mode = ios_base::openmode;
+  static constexpr Mode __both = ios_base::in | ios_base::out;
+  struct FileState {
+    FILE *file = nullptr;
+    Mode mode = 0;
+    State conversion{};
+    State saved{};
+    streamoff start = 0;
+    C chars[2]{};
+    C lead{};
+    bool pending = false;
+    bool reading = false;
+    bool writing = false;
+    bool unbuffered = false;
+    bool started = false;
+  };
+  FileState __data;
+  // fgetc and fputc use the C stream's own buffering. Our get area
+  // holds just one decoded scalar and a checkpoint for its first byte.
+  void __area(int pos, int end) {
+    if (end)
+      this->setg(__data.chars, __data.chars + pos, __data.chars + end);
+    else
+      this->setg(nullptr, nullptr, nullptr);
+  }
+  int __index() const {
+    return this->eback() ? int(this->gptr() - this->eback()) : 0;
+  }
+  int __length() const {
+    return this->eback() ? int(this->egptr() - this->eback()) : 0;
+  }
+  const Facet &__encoding() const { return use_facet<Facet>(this->getloc()); }
+  basic_filebuf *__attach(FILE *f, Mode mode) {
+    if (!f)
+      return nullptr;
+    if (__data.unbuffered)
+      std::setbuf(f, nullptr);
+    if ((mode & ios_base::ate) && __cf::file_seek(f, 0, SEEK_END) != 0) {
+      std::fclose(f);
+      return nullptr;
+    }
+    __data.file = f;
+    __data.mode = mode;
+    __data.started = bool(mode & ios_base::ate);
+    return this;
+  }
+  bool __emit(const char *data, size_t n) {
+    if (!n)
+      return true;
+    __data.started = true;
+    return std::fwrite(data, 1, n, __data.file) == n;
+  }
+  bool __finish(bool closing = false) {
+    if (!__data.writing)
+      return true;
+    if (__data.pending)
+      return false;
+    const auto &cv = __encoding();
+    // [filebuf.virtuals] A seek only needs an unshift sequence
+    // for a state-dependent encoding. [filebuf.members] On close,
+    // unshift and the final virtual overflow are both observable.
+    if (closing || cv.encoding() < 0) {
+      char buf[64];
+      for (;;) {
+        char *last = buf;
+        auto result =
+            cv.unshift(__data.conversion, buf, buf + sizeof(buf), last);
+        if (result == codecvt_base::error)
+          return false;
+        if (!__emit(buf, last - buf))
+          return false;
+        if (result != codecvt_base::partial)
+          break;
+        if (last == buf)
+          return false;
+      }
+    }
+    __data.writing = false;
+    if (closing)
+      return !Traits::eq_int_type(this->overflow(Traits::eof()), Traits::eof());
+    return std::fflush(__data.file) == 0;
+  }
+  bool __rewind_input() {
+    if (!__data.reading)
+      return true;
+    if (this->gptr() != this->egptr()) {
+      if (__data.start < 0 || __index() != 0 ||
+          __cf::file_seek(__data.file, __data.start, SEEK_SET) != 0)
+        return false;
+      __data.conversion = __data.saved;
+    } else if (__cf::file_seek(__data.file, 0, SEEK_CUR) != 0)
+      return false;
+    __area(0, 0);
+    __data.reading = false;
+    return true;
+  }
+  bool __output(C ch) {
+    auto &cv = __encoding();
+    __data.started = true;
+    __data.writing = true;
+    if constexpr (is_same_v<C, char>) {
+      if (cv.always_noconv())
+        return std::fputc(static_cast<unsigned char>(ch), __data.file) != EOF;
+    }
+    C input[2]{ch, C()};
+    int count = 1;
+    if constexpr (sizeof(C) == 2) {
+      if (__data.pending) {
+        input[0] = __data.lead;
+        input[1] = ch;
+        count = 2;
+        __data.pending = false;
+      } else if (static_cast<unsigned>(ch) >= 0xd800 &&
+                 static_cast<unsigned>(ch) <= 0xdbff) {
+        __data.lead = ch;
+        __data.pending = true;
+        return true;
+      }
+    }
+    const C *next = input;
+    const C *end = input + count;
+    char local[64];
+    string storage;
+    auto cap = cv.max_length();
+    if (cap > int(sizeof(local)))
+      storage.resize(static_cast<size_t>(cap));
+    char *bytes = storage.empty() ? local : storage.data();
+    size_t size = storage.empty() ? sizeof(local) : storage.size();
+    while (next != end) {
+      char *last = bytes;
+      const C *first = next;
+      auto result = cv.out(__data.conversion, first, end, next, bytes,
+                           bytes + size, last);
+      if (result == codecvt_base::error)
+        return false;
+      if (result == codecvt_base::noconv) {
+        if constexpr (is_same_v<C, char>)
+          return __emit(first, end - first);
+        return false;
+      }
+      if (last == bytes && next == first)
+        return false;
+      if (!__emit(bytes, last - bytes))
+        return false;
+      if (result == codecvt_base::ok)
+        return next == end;
+    }
+    return true;
+  }
+  int __input() {
+    auto &cv = __encoding();
+    if constexpr (is_same_v<C, char>) {
+      if (cv.always_noconv()) {
+        int c = std::fgetc(__data.file);
+        if (c == EOF)
+          return 0;
+        __data.chars[0] = static_cast<char>(c);
+        return 1;
+      }
+    }
+    char local[64];
+    string storage;
+    auto cap = cv.max_length();
+    if (cap > int(sizeof(local)))
+      storage.resize(static_cast<size_t>(cap));
+    char *bytes = storage.empty() ? local : storage.data();
+    size_t size = storage.empty() ? sizeof(local) : storage.size();
+    for (size_t n = 1; n <= size; ++n) {
+      int c = std::fgetc(__data.file);
+      if (c == EOF) {
+        if (n == 1)
+          return 0;
+        throw ios_base::failure("incomplete encoded character");
+      }
+      bytes[n - 1] = static_cast<char>(c);
+      State state = __data.conversion;
+      const char *next = bytes;
+      C *first = __data.chars;
+      C *last = first;
+      auto result =
+          cv.in(state, bytes, bytes + n, next, first, first + 2, last);
+      if (result == codecvt_base::error)
+        throw ios_base::failure("invalid encoded character");
+      if (result == codecvt_base::noconv) {
+        if constexpr (is_same_v<C, char>) {
+          first[0] = bytes[0];
+          return 1;
+        }
+        throw ios_base::failure("incompatible character conversion");
+      }
+      if (last != first) {
+        if (next != bytes + n)
+          throw ios_base::failure("invalid conversion position");
+        __data.conversion = state;
+        return static_cast<int>(last - first);
+      }
+    }
+    throw ios_base::failure("file conversion limit");
+  }
+
+public:
+  basic_filebuf() = default;
+  basic_filebuf(const basic_filebuf &) = delete;
+  basic_filebuf &operator=(const basic_filebuf &) = delete;
+  basic_filebuf(basic_filebuf &&rhs) { swap(rhs); }
+  basic_filebuf &operator=(basic_filebuf &&rhs) {
+    if (&rhs != this) {
+      close();
+      swap(rhs);
+    }
+    return *this;
+  }
+  ~basic_filebuf() override {
+    try {
+      close();
+    } catch (...) {
+    }
+  }
+  void swap(basic_filebuf &other) {
+    int lp = __index(), le = __length(), rp = other.__index(),
+        re = other.__length();
+    Base::swap(other);
+    std::swap(__data, other.__data);
+    __area(rp, re);
+    other.__area(lp, le);
+  }
+  bool is_open() const { return __data.file != nullptr; }
+  basic_filebuf *open(const char *name, Mode mode) {
+    if (is_open())
+      return nullptr;
+    auto code = __cf::file_mode(mode);
+    if (!code)
+      return nullptr;
+    return __attach(std::fopen(name, code), mode);
+  }
+#if defined(_WIN32) && !defined(__CFCPP_VM__)
+  basic_filebuf *open(const wchar_t *name, Mode mode) {
+    if (is_open())
+      return nullptr;
+    auto code = __cf::file_mode(mode);
+    if (!code)
+      return nullptr;
+    return __attach(__cf::wide_open(name, code), mode);
+  }
+#endif
+  basic_filebuf *open(const string &name, Mode mode) {
+    return open(name.c_str(), mode);
+  }
+  template <class Path>
+    requires is_same_v<Path, filesystem::path>
+  basic_filebuf *open(const Path &name, Mode mode) {
+    return open(name.c_str(), mode);
+  }
+  basic_filebuf *close() {
+    if (!is_open())
+      return nullptr;
+    bool success = false;
+    try {
+      success = __finish(true);
+    } catch (...) {
+      std::fclose(__data.file);
+      __clear_file();
+      throw;
+    }
+    if (std::fclose(__data.file) != 0)
+      success = false;
+    __clear_file();
+    return success ? this : nullptr;
+  }
+#if __cplusplus >= 202603L
+  native_handle_type native_handle() const noexcept {
+    __builtin_cfcpp_precondition(is_open());
+    return __cf::file_handle(__data.file);
+  }
+#endif
+private:
+  void __clear_file() {
+    __area(0, 0);
+    auto unbuffered = __data.unbuffered;
+    __data = FileState{};
+    __data.unbuffered = unbuffered;
+  }
+
+protected:
+  streamsize showmanyc() override {
+    return is_open() && (__data.mode & ios_base::in) ? 0 : -1;
+  }
+  int_type underflow() override {
+    if (!is_open() || !(__data.mode & ios_base::in))
+      return Traits::eof();
+    if (this->gptr() != this->egptr())
+      return Traits::to_int_type(*this->gptr());
+    if (!__finish())
+      return Traits::eof();
+    __data.started = true;
+    __data.reading = true;
+    __data.start = __cf::file_tell(__data.file);
+    __data.saved = __data.conversion;
+    int count = __input();
+    if (!count)
+      return Traits::eof();
+    __area(0, count);
+    return Traits::to_int_type(__data.chars[0]);
+  }
+  int_type uflow() override { return Base::uflow(); }
+  int_type pbackfail(int_type c = Traits::eof()) override {
+    if (!is_open() || __index() == 0)
+      return Traits::eof();
+    this->gbump(-1);
+    if (!Traits::eq_int_type(c, Traits::eof()))
+      Traits::assign(*this->gptr(), Traits::to_char_type(c));
+    return Traits::not_eof(c);
+  }
+  int_type overflow(int_type c = Traits::eof()) override {
+    if (!is_open() || !(__data.mode & (ios_base::out | ios_base::app)))
+      return Traits::eof();
+    if (!__rewind_input())
+      return Traits::eof();
+    if (Traits::eq_int_type(c, Traits::eof())) {
+      if (std::fflush(__data.file) != 0)
+        return Traits::eof();
+    } else if (!__output(Traits::to_char_type(c)))
+      return Traits::eof();
+    return Traits::not_eof(c);
+  }
+  Base *setbuf(C *s, streamsize n) override {
+    if (!s && !n && !__data.started) {
+      __data.unbuffered = true;
+      if (is_open())
+        std::setbuf(__data.file, nullptr);
+    }
+    return this;
+  }
+  pos_type seekoff(off_type off, ios_base::seekdir way,
+                   Mode = __both) override {
+    pos_type fail(-1);
+    if (!is_open())
+      return fail;
+    int width = __encoding().encoding();
+    if (off && (width <= 0 || off > numeric_limits<off_type>::max() / width ||
+                off < numeric_limits<off_type>::min() / width))
+      return fail;
+    auto file = __data.file;
+    if (way == ios_base::cur && off == 0 && this->gptr() != this->egptr()) {
+      if (__data.start < 0 || __index() != 0)
+        return fail;
+      pos_type result(__data.start);
+      result.state(__data.saved);
+      return result;
+    }
+    if ((way != ios_base::cur || off != 0) && !__finish())
+      return fail;
+    if (way == ios_base::cur && off == 0 && __data.pending)
+      return fail;
+    if (way == ios_base::cur && off != 0 && !__rewind_input())
+      return fail;
+    int where = way == ios_base::cur   ? SEEK_CUR
+                : way == ios_base::beg ? SEEK_SET
+                                       : SEEK_END;
+    __data.started = true;
+    if (__cf::file_seek(file, width * off, where) != 0)
+      return fail;
+    __area(0, 0);
+    __data.reading = false;
+    __data.writing = false;
+    if (way == ios_base::beg && off == 0)
+      __data.conversion = State{};
+    auto n = __cf::file_tell(file);
+    if (n < 0)
+      return fail;
+    pos_type result(n);
+    result.state(__data.conversion);
+    return result;
+  }
+  pos_type seekpos(pos_type where, Mode = __both) override {
+    if (!is_open() || off_type(where) < 0 || !__finish())
+      return pos_type(-1);
+    __data.started = true;
+    if (__cf::file_seek(__data.file, off_type(where), SEEK_SET) != 0)
+      return pos_type(-1);
+    __area(0, 0);
+    __data.reading = false;
+    __data.conversion = where.state();
+    return where;
+  }
+  int sync() override {
+    if (!is_open())
+      return 0;
+    if (__data.reading)
+      return this->gptr() == this->egptr() || __rewind_input() ? 0 : -1;
+    if (__data.writing && std::fflush(__data.file) != 0)
+      return -1;
+    return 0;
+  }
+  void imbue(const locale &) override {
+    if (is_open()) {
+      if (!__rewind_input() || !__finish())
+        throw ios_base::failure("cannot change encoding");
+      __data.conversion = State{};
+    }
+  }
+};
+template <class C, class T>
+void swap(basic_filebuf<C, T> &a, basic_filebuf<C, T> &b) {
+  a.swap(b);
+}
+template <class C, class Traits>
+class basic_ifstream : public basic_istream<C, Traits> {
+  using Base = basic_istream<C, Traits>;
+  static constexpr ios_base::openmode __required = ios_base::in;
+  static constexpr ios_base::openmode __initial = __required;
+#define __CF_STREAM basic_ifstream
+#include <__cf/file_stream>
+#undef __CF_STREAM
+};
+template <class C, class Traits>
+void swap(basic_ifstream<C, Traits> &a, basic_ifstream<C, Traits> &b) {
+  a.swap(b);
+}
+
+template <class C, class Traits>
+class basic_ofstream : public basic_ostream<C, Traits> {
+  using Base = basic_ostream<C, Traits>;
+  static constexpr ios_base::openmode __required = ios_base::out;
+  static constexpr ios_base::openmode __initial = __required;
+#define __CF_STREAM basic_ofstream
+#include <__cf/file_stream>
+#undef __CF_STREAM
+};
+template <class C, class Traits>
+void swap(basic_ofstream<C, Traits> &a, basic_ofstream<C, Traits> &b) {
+  a.swap(b);
+}
+
+template <class C, class Traits>
+class basic_fstream : public basic_iostream<C, Traits> {
+  using Base = basic_iostream<C, Traits>;
+  static constexpr ios_base::openmode __required = 0;
+  static constexpr ios_base::openmode __initial = ios_base::in | ios_base::out;
+#define __CF_STREAM basic_fstream
+#include <__cf/file_stream>
+#undef __CF_STREAM
+};
+template <class C, class Traits>
+void swap(basic_fstream<C, Traits> &a, basic_fstream<C, Traits> &b) {
+  a.swap(b);
+}
+} // namespace std

@@ -1,0 +1,104 @@
+#pragma once
+#include <__cf/char_traits>
+#include <__cf/counted_iterator>
+
+namespace std {
+template <class C, class Traits> class ostreambuf_iterator {
+public:
+  using iterator_category = output_iterator_tag;
+  using value_type = void;
+  using difference_type = ptrdiff_t;
+  using pointer = void;
+  using reference = void;
+  using char_type = C;
+  using traits_type = Traits;
+  using streambuf_type = basic_streambuf<C, Traits>;
+  using ostream_type = basic_ostream<C, Traits>;
+
+private:
+  streambuf_type *__buffer = nullptr;
+  bool __failed = false;
+
+public:
+#if __cplusplus < 202302L
+  constexpr ostreambuf_iterator() noexcept = default;
+#endif
+  ostreambuf_iterator(ostream_type &s) noexcept
+      : ostreambuf_iterator(s.rdbuf()) {}
+  ostreambuf_iterator(streambuf_type *s) noexcept : __buffer(s) {
+    __builtin_cfcpp_precondition(s != nullptr);
+  }
+  ostreambuf_iterator &operator=(C c) {
+    if (!__failed) {
+      __builtin_cfcpp_precondition(__buffer != nullptr);
+      __failed = Traits::eq_int_type(__buffer->sputc(c), Traits::eof());
+    }
+    return *this;
+  }
+  ostreambuf_iterator &operator*() { return *this; }
+  ostreambuf_iterator &operator++() { return *this; }
+  ostreambuf_iterator &operator++(int) { return *this; }
+  bool failed() const noexcept { return __failed; }
+};
+
+template <class C, class Traits> class istreambuf_iterator {
+public:
+  using iterator_category = input_iterator_tag;
+  using value_type = C;
+  using difference_type = typename Traits::off_type;
+  using pointer = void;
+  using reference = C;
+  using char_type = C;
+  using traits_type = Traits;
+  using int_type = typename Traits::int_type;
+  using streambuf_type = basic_streambuf<C, Traits>;
+  using istream_type = basic_istream<C, Traits>;
+  struct Proxy {
+    C value;
+    streambuf_type *buffer;
+    C operator*() const { return value; }
+  };
+
+private:
+  streambuf_type *__buffer = nullptr;
+  bool __end() const {
+    return !__buffer || Traits::eq_int_type(__buffer->sgetc(), Traits::eof());
+  }
+
+public:
+  constexpr istreambuf_iterator() noexcept = default;
+  constexpr istreambuf_iterator(default_sentinel_t) noexcept {}
+  istreambuf_iterator(istream_type &s) noexcept : __buffer(s.rdbuf()) {}
+  istreambuf_iterator(streambuf_type *s) noexcept : __buffer(s) {}
+  istreambuf_iterator(const Proxy &p) noexcept : __buffer(p.buffer) {}
+  C operator*() const {
+    __builtin_cfcpp_precondition(__buffer != nullptr);
+    int_type c = __buffer->sgetc();
+    __builtin_cfcpp_precondition(!Traits::eq_int_type(c, Traits::eof()));
+    return Traits::to_char_type(c);
+  }
+  istreambuf_iterator &operator++() {
+    __builtin_cfcpp_precondition(__buffer != nullptr);
+    auto c = __buffer->sbumpc();
+    __builtin_cfcpp_precondition(!Traits::eq_int_type(c, Traits::eof()));
+    return *this;
+  }
+  Proxy operator++(int) {
+    __builtin_cfcpp_precondition(__buffer != nullptr);
+    auto c = __buffer->sbumpc();
+    __builtin_cfcpp_precondition(!Traits::eq_int_type(c, Traits::eof()));
+    return Proxy{Traits::to_char_type(c), __buffer};
+  }
+  bool equal(const istreambuf_iterator &other) const {
+    return __end() == other.__end();
+  }
+  friend bool operator==(const istreambuf_iterator &i, default_sentinel_t) {
+    return i.__end();
+  }
+};
+template <class C, class Traits>
+bool operator==(const istreambuf_iterator<C, Traits> &lhs,
+                const istreambuf_iterator<C, Traits> &rhs) {
+  return lhs.equal(rhs);
+}
+} // namespace std

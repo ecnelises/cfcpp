@@ -325,6 +325,17 @@ int main() {
                 err = json.loads(tool("", "--run", "--json", first, first, last, ok=False))
                 self.assertEqual(err["code"], "E.link.odr")
 
+        def test_concurrent_streams_and_facets(self):
+            for name in ("sync", "locale"):
+                src = ROOT / f"tests/programs/{name}_threads.cpp"
+                with tempfile.TemporaryDirectory() as tmp:
+                    exe = Path(tmp) / name
+                    for opt in ("-O0", "-O2"):
+                        tool("", opt, src, "-o", exe)
+                        for attempt in range(3):
+                            with self.subTest(name=name, opt=opt, attempt=attempt):
+                                self.assertEqual(subprocess.run([exe], timeout=30).returncode, 0)
+
         def test_concurrent_atomic_updates(self):
             with tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / "tests/programs/atomic_threads.cpp"

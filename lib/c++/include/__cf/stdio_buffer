@@ -1,0 +1,118 @@
+#pragma once
+#include <__cf/unicode_io>
+#include <cstdio>
+#include <streambuf>
+
+namespace std {
+namespace __cf {
+// For byte streams, leave lookahead in FILE so a subsequent stdio
+// extraction consumes exactly the same byte. For wide streams, keep one
+// decoded scalar in the get area, including a possible UTF-16 pair.
+template <class C> class StdioBuffer final : public basic_streambuf<C> {
+  using Traits = char_traits<C>;
+  using Int = typename Traits::int_type;
+  int __index;
+  int __last = EOF;
+  C __units[2]{};
+  bool __pending = false;
+  FILE *__file() const {
+    if (__index == 0)
+      return stdin;
+    if (__index == 1)
+      return stdout;
+    return stderr;
+  }
+  static Int __decode(int c) {
+    return c == EOF ? Traits::eof() : Traits::to_int_type(static_cast<C>(c));
+  }
+  Int __read_wide() {
+    char bytes[4];
+    unsigned scalar = 0;
+    for (int n = 0; n < 4; ++n) {
+      int c = std::fgetc(__file());
+      if (c == EOF) {
+        if (n == 0)
+          return Traits::eof();
+        break;
+      }
+      bytes[n] = static_cast<char>(c);
+      int consumed = decode_utf8(bytes, bytes + n + 1, scalar);
+      if (consumed < 0)
+        break;
+      if (consumed) {
+        int size = encode_units(__units, scalar);
+        this->setg(__units, __units, __units + size);
+        return Traits::to_int_type(*__units);
+      }
+    }
+    throw ios_base::failure("invalid UTF-8 on wide standard input");
+  }
+  Int __write_wide(Int c) {
+    int n = __pending ? 2 : 1;
+    __units[n - 1] = Traits::to_char_type(c);
+    unsigned scalar = 0;
+    int consumed = decode_units(__units, __units + n, scalar);
+    __pending = consumed == 0;
+    if (__pending)
+      return c;
+    if (consumed != n)
+      return Traits::eof();
+    char bytes[4];
+    unsigned len = utf8_size(scalar);
+    encode_utf8(bytes, scalar, len);
+    return std::fwrite(bytes, 1, len, __file()) == len ? c : Traits::eof();
+  }
+
+public:
+  explicit StdioBuffer(int index) : __index(index) {}
+
+protected:
+  Int underflow() override {
+    if (__index != 0)
+      return Traits::eof();
+    if constexpr (is_same_v<C, char>) {
+      int c = std::fgetc(__file());
+      return __decode(std::ungetc(c, __file()));
+    } else
+      return __read_wide();
+  }
+  Int uflow() override {
+    if (__index != 0)
+      return Traits::eof();
+    if constexpr (is_same_v<C, char>) {
+      __last = std::fgetc(__file());
+      return __decode(__last);
+    } else
+      return basic_streambuf<C>::uflow();
+  }
+  Int pbackfail(Int c = Traits::eof()) override {
+    if (__index != 0)
+      return Traits::eof();
+    if constexpr (is_same_v<C, char>) {
+      int ch =
+          Traits::eq_int_type(c, Traits::eof()) ? __last : static_cast<int>(c);
+      __last = EOF;
+      return __decode(std::ungetc(ch, __file()));
+    } else {
+      if (this->eback() == this->gptr())
+        return Traits::eof();
+      this->gbump(-1);
+      if (!Traits::eq_int_type(c, Traits::eof()))
+        *this->gptr() = Traits::to_char_type(c);
+      return Traits::not_eof(c);
+    }
+  }
+  Int overflow(Int c = Traits::eof()) override {
+    if (Traits::eq_int_type(c, Traits::eof()))
+      return Traits::not_eof(c);
+    if (__index == 0)
+      return Traits::eof();
+    if constexpr (is_same_v<C, char>)
+      return __decode(std::fputc(static_cast<int>(c), __file()));
+    else
+      return __write_wide(c);
+  }
+  int sync() override { return __index == 0 ? 0 : std::fflush(__file()); }
+};
+} // namespace __cf
+} // namespace std

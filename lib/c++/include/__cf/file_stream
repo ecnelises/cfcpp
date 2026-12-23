@@ -1,0 +1,77 @@
+// The public file streams own their buffer and add their required mode.
+using Buffer = basic_filebuf<C, Traits>;
+using Mode = ios_base::openmode;
+Buffer __store;
+template <class Name> void __open(const Name &name, Mode mode) {
+  if (__store.open(name, mode | __required))
+    this->clear();
+  else
+    this->setstate(ios_base::failbit);
+}
+
+public:
+using char_type = C;
+using int_type = typename Traits::int_type;
+using pos_type = typename Traits::pos_type;
+using off_type = typename Traits::off_type;
+using traits_type = Traits;
+#if __cplusplus >= 202603L
+using native_handle_type = typename Buffer::native_handle_type;
+#endif
+__CF_STREAM() : Base(&__store) {}
+explicit __CF_STREAM(const char *name, Mode mode = __initial) : __CF_STREAM() {
+  open(name, mode);
+}
+explicit __CF_STREAM(const string &name, Mode mode = __initial)
+    : __CF_STREAM() {
+  open(name, mode);
+}
+#if defined(_WIN32) && !defined(__CFCPP_VM__)
+explicit __CF_STREAM(const wchar_t *name, Mode mode = __initial)
+    : __CF_STREAM() {
+  open(name, mode);
+}
+#endif
+template <class Path>
+  requires is_same_v<Path, filesystem::path>
+explicit __CF_STREAM(const Path &name, Mode mode = __initial) : __CF_STREAM() {
+  open(name, mode);
+}
+__CF_STREAM(const __CF_STREAM &) = delete;
+__CF_STREAM(__CF_STREAM &&rhs)
+    : Base(std::move(rhs)), __store(std::move(rhs.__store)) {
+  this->set_rdbuf(&__store);
+}
+__CF_STREAM &operator=(const __CF_STREAM &) = delete;
+__CF_STREAM &operator=(__CF_STREAM &&rhs) {
+  if (&rhs != this) {
+    Base::operator=(std::move(rhs));
+    __store = std::move(rhs.__store);
+  }
+  return *this;
+}
+void swap(__CF_STREAM &rhs) {
+  Base::swap(rhs);
+  __store.swap(rhs.__store);
+}
+Buffer *rdbuf() const { return const_cast<Buffer *>(&__store); }
+bool is_open() const { return __store.is_open(); }
+void open(const char *name, Mode mode = __initial) { __open(name, mode); }
+void open(const string &name, Mode mode = __initial) { __open(name, mode); }
+#if defined(_WIN32) && !defined(__CFCPP_VM__)
+void open(const wchar_t *name, Mode mode = __initial) { __open(name, mode); }
+#endif
+template <class Path>
+  requires is_same_v<Path, filesystem::path>
+void open(const Path &name, Mode mode = __initial) {
+  __open(name, mode);
+}
+void close() {
+  if (!__store.close())
+    this->setstate(ios_base::failbit);
+}
+#if __cplusplus >= 202603L
+native_handle_type native_handle() const noexcept {
+  return __store.native_handle();
+}
+#endif

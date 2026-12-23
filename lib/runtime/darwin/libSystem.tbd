@@ -12,6 +12,7 @@ exports:
       ___stdinp,
       ___stdoutp,
       ___stderrp,
+      _fileno,
       _fgetpos,
       _fsetpos,
       _tmpnam,

@@ -1,0 +1,299 @@
+#pragma once
+#include <__cf/stream_position>
+#include <__cf/version_sstream>
+#include <istream>
+#include <string>
+
+namespace std {
+namespace __cf {
+template <class A>
+concept StreamAllocator = requires(A &a, size_t count) {
+  typename A::value_type;
+  a.allocate(count);
+};
+} // namespace __cf
+
+template <class C, class Traits, class Alloc>
+class basic_stringbuf : public basic_streambuf<C, Traits> {
+public:
+  using char_type = C;
+  using int_type = typename Traits::int_type;
+  using pos_type = typename Traits::pos_type;
+  using off_type = typename Traits::off_type;
+  using traits_type = Traits;
+  using allocator_type = Alloc;
+
+private:
+  using Base = basic_streambuf<C, Traits>;
+  using String = basic_string<C, Traits, Alloc>;
+  using View = basic_string_view<C, Traits>;
+  using Mode = ios_base::openmode;
+  static constexpr Mode __both = ios_base::in | ios_base::out;
+  Mode __mode;
+  String __text;
+  struct Cursors {
+    size_t input;
+    size_t output;
+  };
+  Cursors __where() const {
+    return Cursors{
+        this->eback() ? static_cast<size_t>(this->gptr() - this->eback()) : 0,
+        this->pbase() ? static_cast<size_t>(this->pptr() - this->pbase()) : 0};
+  }
+  // Only the initialized prefix belongs to the put area. Its end is also
+  // the high mark. The string owns the terminator even during output.
+  void __bind(Cursors saved) {
+    C *first = __text.data();
+    C *end = first + __text.size();
+    if (__mode & ios_base::in)
+      this->setg(first, first + saved.input, end);
+    else
+      this->setg(nullptr, nullptr, nullptr);
+    if (__mode & ios_base::out) {
+      this->setp(first, end);
+      this->__advance_put(saved.output);
+    } else
+      this->setp(nullptr, nullptr);
+  }
+  void __reset() {
+    __bind(Cursors{0, (__mode & ios_base::ate) ? __text.size() : 0});
+  }
+  basic_stringbuf(basic_stringbuf &&rhs, Cursors saved)
+      : Base(rhs), __mode(rhs.__mode), __text(std::move(rhs.__text)) {
+    __bind(saved);
+    rhs.__text.clear();
+    rhs.__reset();
+  }
+  basic_stringbuf(basic_stringbuf &&rhs, Cursors saved, const Alloc &a)
+      : Base(rhs), __mode(rhs.__mode), __text(std::move(rhs.__text), a) {
+    __bind(saved);
+    rhs.__text.clear();
+    rhs.__reset();
+  }
+
+public:
+  basic_stringbuf() : basic_stringbuf(__both) {}
+  explicit basic_stringbuf(Mode which) : __mode(which) { __reset(); }
+  explicit basic_stringbuf(const Alloc &a) : basic_stringbuf(__both, a) {}
+  basic_stringbuf(Mode which, const Alloc &a) : __mode(which), __text(a) {
+    __reset();
+  }
+  explicit basic_stringbuf(const String &s, Mode which = __both)
+      : __mode(which), __text(s) {
+    __reset();
+  }
+  explicit basic_stringbuf(String &&s, Mode which = __both)
+      : __mode(which), __text(std::move(s)) {
+    __reset();
+  }
+  template <class A>
+  basic_stringbuf(const basic_string<C, Traits, A> &s, const Alloc &a)
+      : basic_stringbuf(s, __both, a) {}
+  template <class A>
+  basic_stringbuf(const basic_string<C, Traits, A> &s, Mode which,
+                  const Alloc &a)
+      : __mode(which), __text(s.data(), s.size(), a) {
+    __reset();
+  }
+  template <class A>
+    requires(!is_same_v<A, Alloc>)
+  explicit basic_stringbuf(const basic_string<C, Traits, A> &s,
+                           Mode which = __both)
+      : __mode(which), __text(s.data(), s.size()) {
+    __reset();
+  }
+#if __cplusplus >= 202603L
+  template <class T>
+    requires is_convertible_v<const T &, View>
+  explicit basic_stringbuf(const T &t, Mode which = __both)
+      : basic_stringbuf(t, which, Alloc()) {}
+  template <class T>
+    requires is_convertible_v<const T &, View>
+  basic_stringbuf(const T &t, const Alloc &a) : basic_stringbuf(t, __both, a) {}
+  template <class T>
+    requires is_convertible_v<const T &, View>
+  basic_stringbuf(const T &t, Mode which, const Alloc &a)
+      : __mode(which), __text(View(t), a) {
+    __reset();
+  }
+#endif
+  basic_stringbuf(const basic_stringbuf &) = delete;
+  basic_stringbuf(basic_stringbuf &&rhs)
+      : basic_stringbuf(std::move(rhs), rhs.__where()) {}
+  basic_stringbuf(basic_stringbuf &&rhs, const Alloc &a)
+      : basic_stringbuf(std::move(rhs), rhs.__where(), a) {}
+  basic_stringbuf &operator=(const basic_stringbuf &) = delete;
+  basic_stringbuf &operator=(basic_stringbuf &&rhs) {
+    if (&rhs != this) {
+      Cursors saved = rhs.__where();
+      __text = std::move(rhs.__text);
+      Base::operator=(rhs);
+      __mode = rhs.__mode;
+      __bind(saved);
+      rhs.__text.clear();
+      rhs.__reset();
+    }
+    return *this;
+  }
+  void swap(basic_stringbuf &rhs) noexcept(
+      allocator_traits<Alloc>::propagate_on_container_swap::value ||
+      allocator_traits<Alloc>::is_always_equal::value) {
+    auto left = __where();
+    auto right = rhs.__where();
+    Base::swap(rhs);
+    std::swap(__mode, rhs.__mode);
+    __text.swap(rhs.__text);
+    __bind(right);
+    rhs.__bind(left);
+  }
+  allocator_type get_allocator() const noexcept {
+    return __text.get_allocator();
+  }
+  String str() const & { return String(view(), get_allocator()); }
+  template <class A>
+    requires __cf::StreamAllocator<A>
+  basic_string<C, Traits, A> str(const A &a) const {
+    return basic_string<C, Traits, A>(view(), a);
+  }
+  String str() && {
+    String result(std::move(__text));
+    __text.clear();
+    __reset();
+    return result;
+  }
+  View view() const noexcept {
+    if (!(__mode & __both))
+      return View();
+    return View(__text.data(), __text.size());
+  }
+  void str(const String &s) {
+    __text = s;
+    __reset();
+  }
+  template <class A>
+    requires(!is_same_v<A, Alloc>)
+  void str(const basic_string<C, Traits, A> &s) {
+    __text.assign(s.data(), s.size());
+    __reset();
+  }
+  void str(String &&s) {
+    __text = std::move(s);
+    __reset();
+  }
+#if __cplusplus >= 202603L
+  template <class T>
+    requires is_convertible_v<const T &, View>
+  void str(const T &t) {
+    View v = t;
+    __text.assign(v.data(), v.size());
+    __reset();
+  }
+#endif
+protected:
+  int_type underflow() override {
+    if (this->gptr() == this->egptr())
+      return Traits::eof();
+    return Traits::to_int_type(*this->gptr());
+  }
+  int_type pbackfail(int_type c = Traits::eof()) override {
+    if (this->gptr() == this->eback())
+      return Traits::eof();
+    if (Traits::eq_int_type(c, Traits::eof())) {
+      this->gbump(-1);
+      return Traits::not_eof(c);
+    }
+    C ch = Traits::to_char_type(c);
+    auto previous = this->gptr() - 1;
+    if (!Traits::eq(*previous, ch)) {
+      if (!(__mode & ios_base::out))
+        return Traits::eof();
+      Traits::assign(*previous, ch);
+    }
+    this->gbump(-1);
+    return c;
+  }
+  int_type overflow(int_type c = Traits::eof()) override {
+    if (Traits::eq_int_type(c, Traits::eof()))
+      return Traits::not_eof(c);
+    if (!(__mode & ios_base::out))
+      return Traits::eof();
+    C ch = Traits::to_char_type(c);
+    if (this->pptr() != this->epptr())
+      return this->sputc(ch);
+    auto saved = __where();
+    __text.push_back(ch);
+    ++saved.output;
+    __bind(saved);
+    return c;
+  }
+  Base *setbuf(C *, streamsize) override { return this; }
+  pos_type seekoff(off_type off, ios_base::seekdir way,
+                   Mode which = __both) override {
+    auto saved = __where();
+    auto n = __text.size();
+    auto pos = __cf::position(__mode, which, way, off, saved.input,
+                              saved.output, n, n);
+    if (pos < 0)
+      return pos_type(-1);
+    if (which & ios_base::in)
+      saved.input = pos;
+    if (which & ios_base::out)
+      saved.output = pos;
+    __bind(saved);
+    return pos_type(pos);
+  }
+  pos_type seekpos(pos_type where, Mode which = __both) override {
+    auto result = seekoff(off_type(where), ios_base::beg, which);
+    return result == pos_type(-1) ? result : where;
+  }
+};
+template <class C, class T, class A>
+void swap(basic_stringbuf<C, T, A> &a,
+          basic_stringbuf<C, T, A> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+template <class C, class Traits, class Alloc>
+class basic_istringstream : public basic_istream<C, Traits> {
+  using Base = basic_istream<C, Traits>;
+  static constexpr ios_base::openmode __required = ios_base::in;
+  static constexpr ios_base::openmode __initial = __required;
+#define __CF_STREAM basic_istringstream
+#include <__cf/string_stream>
+#undef __CF_STREAM
+};
+template <class C, class Traits, class Alloc>
+void swap(basic_istringstream<C, Traits, Alloc> &a,
+          basic_istringstream<C, Traits, Alloc> &b) {
+  a.swap(b);
+}
+
+template <class C, class Traits, class Alloc>
+class basic_ostringstream : public basic_ostream<C, Traits> {
+  using Base = basic_ostream<C, Traits>;
+  static constexpr ios_base::openmode __required = ios_base::out;
+  static constexpr ios_base::openmode __initial = __required;
+#define __CF_STREAM basic_ostringstream
+#include <__cf/string_stream>
+#undef __CF_STREAM
+};
+template <class C, class Traits, class Alloc>
+void swap(basic_ostringstream<C, Traits, Alloc> &a,
+          basic_ostringstream<C, Traits, Alloc> &b) {
+  a.swap(b);
+}
+
+template <class C, class Traits, class Alloc>
+class basic_stringstream : public basic_iostream<C, Traits> {
+  using Base = basic_iostream<C, Traits>;
+  static constexpr ios_base::openmode __required = 0;
+  static constexpr ios_base::openmode __initial = ios_base::in | ios_base::out;
+#define __CF_STREAM basic_stringstream
+#include <__cf/string_stream>
+#undef __CF_STREAM
+};
+template <class C, class Traits, class Alloc>
+void swap(basic_stringstream<C, Traits, Alloc> &a,
+          basic_stringstream<C, Traits, Alloc> &b) {
+  a.swap(b);
+}
+} // namespace std

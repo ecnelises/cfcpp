@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/format_parse>
+#include <__cf/numeric_locale>
 namespace std {
 namespace __fmt {
 inline void repeat(string &out, char c, size_t n) {
@@ -105,7 +106,20 @@ inline size_t sign_prefix(char *prefix, bool negative, char sign) {
   prefix[0] = negative ? '-' : sign;
   return 1;
 }
-inline void format_integer(string &out, const field &f, const value &v) {
+inline void pad_number(string &out, const field &f, const char *text,
+                       size_t size, size_t digits, const char *prefix,
+                       size_t prefix_size, const numpunct<char> *punct) {
+  if (!punct) {
+    pad(out, f, text, size, size, true, prefix, prefix_size);
+    return;
+  }
+  string localized;
+  __cf::append_number(localized, *punct, text, size, digits);
+  pad(out, f, localized.data(), localized.size(), localized.size(), true,
+      prefix, prefix_size);
+}
+inline void format_integer(string &out, const field &f, const value &v,
+                           const numpunct<char> *punct) {
   char code = f.presentation;
   char prefix[3];
   size_t count = sign_prefix(prefix, v.negative, f.sign);
@@ -127,7 +141,8 @@ inline void format_integer(string &out, const field &f, const value &v) {
     digits[--first] = alphabet[number % base];
     number /= base;
   } while (number != 0);
-  pad(out, f, digits + first, 64 - first, 64 - first, true, prefix, count);
+  pad_number(out, f, digits + first, 64 - first, 64 - first, prefix, count,
+             punct);
 }
 } // namespace __fmt
 } // namespace std

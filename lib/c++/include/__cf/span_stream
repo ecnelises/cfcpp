@@ -1,0 +1,45 @@
+// Shared by ispanstream, ospanstream and spanstream.
+using Buffer = basic_spanbuf<C, Traits>;
+Buffer __store;
+
+public:
+using char_type = C;
+using int_type = typename Traits::int_type;
+using pos_type = typename Traits::pos_type;
+using off_type = typename Traits::off_type;
+using traits_type = Traits;
+explicit __CF_STREAM(std::span<C> s, ios_base::openmode which = __initial)
+    : Base(&__store), __store(s, which | __required) {}
+__CF_STREAM(const __CF_STREAM &) = delete;
+__CF_STREAM(__CF_STREAM &&rhs)
+    : Base(std::move(rhs)), __store(std::move(rhs.__store)) {
+  this->set_rdbuf(&__store);
+}
+__CF_STREAM &operator=(const __CF_STREAM &) = delete;
+__CF_STREAM &operator=(__CF_STREAM &&rhs) {
+  if (&rhs != this) {
+    Base::operator=(std::move(rhs));
+    __store = std::move(rhs.__store);
+  }
+  return *this;
+}
+void swap(__CF_STREAM &rhs) {
+  Base::swap(rhs);
+  __store.swap(rhs.__store);
+}
+Buffer *rdbuf() const noexcept { return const_cast<Buffer *>(&__store); }
+void span(std::span<C> s) noexcept { __store.span(s); }
+#ifdef __CF_SPAN_INPUT
+template <class R>
+  requires __cf::ReadOnlySpan<R, C>
+explicit __CF_STREAM(R &&r)
+    : __CF_STREAM(__cf::input_span<C>(std::forward<R>(r))) {}
+std::span<const C> span() const noexcept { return __store.span(); }
+template <class R>
+  requires __cf::ReadOnlySpan<R, C>
+void span(R &&r) noexcept {
+  __store.span(__cf::input_span<C>(std::forward<R>(r)));
+}
+#else
+std::span<C> span() const noexcept { return __store.span(); }
+#endif

@@ -92,8 +92,10 @@ inline word rounded(natural &n, natural &d, int scale, int fraction, int bias,
     --shift;
   }
   int exponent = shift + scale;
-  if (exponent < -bias - fraction || exponent > bias)
+  if (exponent < -bias - fraction)
     return 0;
+  if (exponent > bias)
+    return static_cast<word>(2 * bias + 1) << fraction;
   int normal = exponent < 1 - bias ? 1 - bias : exponent;
   int bits = fraction + 1 + exponent - normal;
   word mantissa = 0;
@@ -108,10 +110,9 @@ inline word rounded(natural &n, natural &d, int scale, int fraction, int bias,
   int half = n.compare(d);
   if (half > 0 || (half == 0 && (sticky || (mantissa & 1))))
     ++mantissa;
-  word result = (static_cast<word>(normal + bias - 1) << fraction) + mantissa;
-  if ((result >> fraction) == static_cast<word>(2 * bias + 1))
-    return 0;
-  return result;
+  // A carry into the all-ones exponent represents overflow. Preserve
+  // it so stream extraction can distinguish saturation from underflow.
+  return (static_cast<word>(normal + bias - 1) << fraction) + mantissa;
 }
 
 inline bool prefix(const char *p, const char *last, const char *expected) {
@@ -243,12 +244,12 @@ inline parsed read(const char *first, const char *last, char mode,
   if (hex) {
     long long adjusted = exponent + 4 * (point - count);
     if (adjusted < -1140 || adjusted > 1024)
-      return {p, 0, true};
+      return {p, sign | (adjusted > 0 ? infinity : 0), true};
     scale = static_cast<int>(adjusted);
   } else {
     point += exponent;
     if (point < -323 || point > 309)
-      return {p, 0, true};
+      return {p, sign | (point > 0 ? infinity : 0), true};
     scale = static_cast<int>(point) - count;
     if (scale < 0)
       d.power_five(-scale);
@@ -256,7 +257,7 @@ inline parsed read(const char *first, const char *last, char mode,
       n.power_five(scale);
   }
   word result = rounded(n, d, scale, fraction, bias, sticky);
-  return {p, sign | result, result == 0};
+  return {p, sign | result, result == 0 || result == infinity};
 }
 } // namespace __fp
 } // namespace std

@@ -1,5 +1,58 @@
 #pragma once
-#include <ostream>
+#include <__cf/stdio_buffer>
+#include <istream>
+
 namespace std {
-static ostream cout{};
+namespace __cf {
+inline StdioBuffer<char> standard_input(0);
+inline StdioBuffer<char> standard_output(1);
+inline StdioBuffer<char> standard_error(2);
+inline StdioBuffer<wchar_t> wide_input(0);
+inline StdioBuffer<wchar_t> wide_output(1);
+inline StdioBuffer<wchar_t> wide_error(2);
+} // namespace __cf
+inline istream cin(&__cf::standard_input);
+inline ostream cout(&__cf::standard_output);
+inline ostream cerr(&__cf::standard_error);
+inline ostream clog(&__cf::standard_error);
+inline wistream wcin(&__cf::wide_input);
+inline wostream wcout(&__cf::wide_output);
+inline wostream wcerr(&__cf::wide_error);
+inline wostream wclog(&__cf::wide_error);
+
+namespace __cf {
+template <class C> void flush_one(basic_ostream<C> &out) noexcept {
+  try {
+    out.flush();
+  } catch (...) {
+  }
 }
+inline void flush_all() {
+  flush_one(cout);
+  flush_one(cerr);
+  flush_one(clog);
+  flush_one(wcout);
+  flush_one(wcerr);
+  flush_one(wclog);
+}
+struct StandardStreams {
+  StandardStreams() {
+    cin.tie(&cout);
+    cerr.tie(&cout);
+    cerr.setf(ios_base::unitbuf);
+    wcin.tie(&wcout);
+    wcerr.tie(&wcout);
+    wcerr.setf(ios_base::unitbuf);
+    flush_streams = flush_all;
+  }
+  ~StandardStreams() {
+    // An explicit Init may have appeared before the first <iostream>.
+    if (stream_instances.load() != 0)
+      flush_all();
+    flush_streams = nullptr;
+  }
+};
+inline StandardStreams streams{};
+inline ios_base::Init implicit_init{};
+} // namespace __cf
+} // namespace std

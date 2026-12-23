@@ -1,0 +1,44 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <format>
+
+namespace std {
+// [ostream.formatted.print] The chosen execution character set is UTF-8.
+// Formatting errors propagate without setting the stream error state.
+// A buffer exception is handled by the ordinary ostream write protocol.
+inline void vprint_nonunicode(ostream &os, string_view fmt, format_args args) {
+  ostream::sentry guard(os);
+  if (guard) {
+    auto text = vformat(os.getloc(), fmt, args);
+    os.__write_sequence(text.data(), text.size());
+  }
+}
+inline void vprint_unicode(ostream &os, string_view fmt, format_args args) {
+  vprint_nonunicode(os, fmt, args);
+}
+template <class... Args>
+void print(ostream &os,
+           typename type_identity<format_string<Args...>>::type fmt,
+           Args &&...args) {
+  __fmt::value data[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
+  vprint_unicode(os, fmt.get(), format_args(data, sizeof...(Args)));
+}
+template <class... Args>
+void println(ostream &os,
+             typename type_identity<format_string<Args...>>::type fmt,
+             Args &&...args) {
+  __fmt::value data[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
+#if __cplusplus >= 202603L
+  auto line =
+      vformat(os.getloc(), fmt.get(), format_args(data, sizeof...(Args)));
+#else
+  auto line = vformat(fmt.get(), format_args(data, sizeof...(Args)));
+#endif
+  line.push_back('\n');
+  os.write(line.data(), line.size());
+}
+#if __cplusplus >= 202603L
+inline void println(ostream &os) { os.write("\n", 1); }
+#endif
+} // namespace std
+#endif

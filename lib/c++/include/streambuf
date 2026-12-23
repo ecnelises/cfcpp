@@ -1,0 +1,194 @@
+#pragma once
+#include <__cf/flag_guard>
+#include <ios>
+
+namespace std {
+namespace __cf {
+// [syncstream.syncbuf.members] Buffers which wrap the same destination
+// serialize both the transfer and the deferred pubsync. The lock belongs
+// to the object, so copies, assignments and swaps never transfer ownership.
+struct EmissionLock {
+  atomic_flag held;
+  EmissionLock() = default;
+  EmissionLock(const EmissionLock &) noexcept {}
+  EmissionLock &operator=(const EmissionLock &) noexcept { return *this; }
+};
+} // namespace __cf
+
+template <class C, class Traits> class basic_streambuf {
+public:
+  using char_type = C;
+  using traits_type = Traits;
+  using int_type = typename Traits::int_type;
+  using pos_type = typename Traits::pos_type;
+  using off_type = typename Traits::off_type;
+
+private:
+  C *__get_begin = nullptr;
+  C *__get_next = nullptr;
+  C *__get_end = nullptr;
+  C *__put_begin = nullptr;
+  C *__put_next = nullptr;
+  C *__put_end = nullptr;
+  locale __loc;
+  static constexpr ios_base::openmode __both = ios_base::in | ios_base::out;
+
+public:
+  virtual ~basic_streambuf() = default;
+  // Allocator-independent dispatch for [ostream.manip].
+  __cf::EmissionLock __emission;
+  virtual bool __can_emit() const noexcept { return false; }
+  virtual void __on_sync(bool) noexcept {}
+  virtual bool __emit() { return false; }
+  locale pubimbue(const locale &loc) {
+    locale old = __loc;
+    imbue(loc);
+    __loc = loc;
+    return old;
+  }
+  locale getloc() const { return __loc; }
+  basic_streambuf *pubsetbuf(C *s, streamsize n) { return setbuf(s, n); }
+  pos_type pubseekoff(off_type off, ios_base::seekdir way,
+                      ios_base::openmode which = __both) {
+    return seekoff(off, way, which);
+  }
+  pos_type pubseekpos(pos_type pos, ios_base::openmode which = __both) {
+    return seekpos(pos, which);
+  }
+  int pubsync() { return sync(); }
+  streamsize in_avail() {
+    if (__get_next != __get_end)
+      return __get_end - __get_next;
+    return showmanyc();
+  }
+  int_type snextc() {
+    if (Traits::eq_int_type(sbumpc(), Traits::eof()))
+      return Traits::eof();
+    return sgetc();
+  }
+  int_type sbumpc() {
+    if (__get_next == __get_end)
+      return uflow();
+    return Traits::to_int_type(*__get_next++);
+  }
+  int_type sgetc() {
+    if (__get_next == __get_end)
+      return underflow();
+    return Traits::to_int_type(*__get_next);
+  }
+  streamsize sgetn(C *s, streamsize n) { return xsgetn(s, n); }
+  int_type sputbackc(C c) {
+    if (__get_begin == __get_next || !Traits::eq(c, __get_next[-1]))
+      return pbackfail(Traits::to_int_type(c));
+    return Traits::to_int_type(*--__get_next);
+  }
+  int_type sungetc() {
+    if (__get_begin == __get_next)
+      return pbackfail();
+    return Traits::to_int_type(*--__get_next);
+  }
+  int_type sputc(C c) {
+    if (__put_next == __put_end)
+      return overflow(Traits::to_int_type(c));
+    Traits::assign(*__put_next, c);
+    ++__put_next;
+    return Traits::to_int_type(c);
+  }
+  streamsize sputn(const C *s, streamsize n) { return xsputn(s, n); }
+
+protected:
+  basic_streambuf() = default;
+  basic_streambuf(const basic_streambuf &) = default;
+  basic_streambuf &operator=(const basic_streambuf &) = default;
+  void swap(basic_streambuf &other) {
+    std::swap(__get_begin, other.__get_begin);
+    std::swap(__get_next, other.__get_next);
+    std::swap(__get_end, other.__get_end);
+    std::swap(__put_begin, other.__put_begin);
+    std::swap(__put_next, other.__put_next);
+    std::swap(__put_end, other.__put_end);
+    std::swap(__loc, other.__loc);
+  }
+  C *eback() const { return __get_begin; }
+  C *gptr() const { return __get_next; }
+  C *egptr() const { return __get_end; }
+  void gbump(int n) { __get_next += n; }
+  void setg(C *beg, C *cur, C *last) {
+    __get_begin = beg;
+    __get_next = cur;
+    __get_end = last;
+  }
+  C *pbase() const { return __put_begin; }
+  C *pptr() const { return __put_next; }
+  C *epptr() const { return __put_end; }
+  void pbump(int n) { __put_next += n; }
+  // An owned buffer can be larger than INT_MAX. Its size is already
+  // checked when setting the put area.
+  void __advance_put(size_t n) {
+    if (n)
+      __put_next += n;
+  }
+  void setp(C *beg, C *last) {
+    __put_begin = beg;
+    __put_next = beg;
+    __put_end = last;
+  }
+  virtual void imbue(const locale &) {}
+  virtual basic_streambuf *setbuf(C *, streamsize) { return this; }
+  virtual pos_type seekoff(off_type, ios_base::seekdir,
+                           ios_base::openmode = __both) {
+    return pos_type(off_type(-1));
+  }
+  virtual pos_type seekpos(pos_type, ios_base::openmode = __both) {
+    return pos_type(off_type(-1));
+  }
+  virtual int sync() { return 0; }
+  virtual streamsize showmanyc() { return 0; }
+  virtual streamsize xsgetn(C *s, streamsize n) {
+    streamsize done = 0;
+    while (done < n) {
+      if (__get_next == __get_end) {
+        auto c = sbumpc();
+        if (Traits::eq_int_type(c, Traits::eof()))
+          break;
+        Traits::assign(s[done++], Traits::to_char_type(c));
+      } else {
+        streamsize count = __get_end - __get_next;
+        if (n - done < count)
+          count = n - done;
+        Traits::copy(s + done, __get_next, static_cast<size_t>(count));
+        done += count;
+        __get_next += count;
+      }
+    }
+    return done;
+  }
+  virtual int_type underflow() { return Traits::eof(); }
+  virtual int_type uflow() {
+    if (Traits::eq_int_type(underflow(), Traits::eof()))
+      return Traits::eof();
+    return Traits::to_int_type(*__get_next++);
+  }
+  virtual int_type pbackfail(int_type = Traits::eof()) { return Traits::eof(); }
+  virtual streamsize xsputn(const C *s, streamsize n) {
+    streamsize done = 0;
+    while (done < n) {
+      if (__put_next == __put_end) {
+        auto c = overflow(Traits::to_int_type(s[done]));
+        if (Traits::eq_int_type(c, Traits::eof()))
+          break;
+        ++done;
+      } else {
+        streamsize count = __put_end - __put_next;
+        if (n - done < count)
+          count = n - done;
+        Traits::copy(__put_next, s + done, static_cast<size_t>(count));
+        done += count;
+        __put_next += count;
+      }
+    }
+    return done;
+  }
+  virtual int_type overflow(int_type = Traits::eof()) { return Traits::eof(); }
+};
+} // namespace std

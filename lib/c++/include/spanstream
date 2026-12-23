@@ -1,0 +1,159 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/stream_position>
+#include <__cf/version_spanstream>
+#include <istream>
+#include <span>
+namespace std {
+template <class C, class Traits>
+class basic_spanbuf : public basic_streambuf<C, Traits> {
+public:
+  using char_type = C;
+  using int_type = typename Traits::int_type;
+  using pos_type = typename Traits::pos_type;
+  using off_type = typename Traits::off_type;
+  using traits_type = Traits;
+
+private:
+  using Base = basic_streambuf<C, Traits>;
+  using Mode = ios_base::openmode;
+  static constexpr Mode __both = ios_base::in | ios_base::out;
+  Mode __mode;
+  std::span<C> __storage;
+  streamoff __get() const {
+    return this->eback() ? this->gptr() - this->eback() : 0;
+  }
+  streamoff __put() const {
+    return this->pbase() ? this->pptr() - this->pbase() : 0;
+  }
+  C *__at(size_t offset) const {
+    auto begin = __storage.data();
+    return offset ? begin + offset : begin;
+  }
+
+public:
+  basic_spanbuf() : basic_spanbuf(__both) {}
+  explicit basic_spanbuf(Mode which) : basic_spanbuf(std::span<C>(), which) {}
+  explicit basic_spanbuf(std::span<C> s, Mode which = __both) : __mode(which) {
+    this->span(s);
+  }
+  basic_spanbuf(const basic_spanbuf &) = delete;
+  basic_spanbuf(basic_spanbuf &&rhs)
+      : Base(rhs), __mode(rhs.__mode), __storage(rhs.__storage) {}
+  basic_spanbuf &operator=(const basic_spanbuf &) = delete;
+  basic_spanbuf &operator=(basic_spanbuf &&rhs) {
+    Base::operator=(rhs);
+    __mode = rhs.__mode;
+    __storage = rhs.__storage;
+    return *this;
+  }
+  void swap(basic_spanbuf &rhs) {
+    Base::swap(rhs);
+    std::swap(__storage, rhs.__storage);
+    std::swap(__mode, rhs.__mode);
+  }
+  std::span<C> span() const noexcept {
+    if (__mode & ios_base::out)
+      return std::span<C>(__storage.data(), static_cast<size_t>(__put()));
+    return __storage;
+  }
+  void span(std::span<C> s) noexcept {
+    __storage = s;
+    auto begin = s.data();
+    auto end = __at(s.size());
+    if (__mode & ios_base::in)
+      this->setg(begin, begin, end);
+    if (__mode & ios_base::out) {
+      this->setp(begin, end);
+      if (__mode & ios_base::ate)
+        this->__advance_put(s.size());
+    }
+  }
+
+protected:
+  Base *setbuf(C *s, streamsize n) override {
+    this->span(std::span<C>(s, static_cast<size_t>(n)));
+    return this;
+  }
+  pos_type seekoff(off_type off, ios_base::seekdir way,
+                   Mode which = __both) override {
+    streamoff n = __storage.size();
+    // An output-only span measures end relative to its current put
+    // position. A bidirectional span includes the entire input sequence.
+    auto end = (__mode & __both) == ios_base::out ? __put() : n;
+    auto next =
+        __cf::position(__mode, which, way, off, __get(), __put(), n, end);
+    if (next < 0)
+      return pos_type(-1);
+    if (which & ios_base::in)
+      this->setg(__storage.data(), __at(next), __at(n));
+    if (which & ios_base::out) {
+      this->setp(__storage.data(), __at(n));
+      this->__advance_put(next);
+    }
+    return pos_type(next);
+  }
+  pos_type seekpos(pos_type where, Mode which = __both) override {
+    return seekoff(off_type(where), ios_base::beg, which);
+  }
+};
+template <class C, class T>
+void swap(basic_spanbuf<C, T> &a, basic_spanbuf<C, T> &b) {
+  a.swap(b);
+}
+namespace __cf {
+template <class R, class C>
+concept ReadOnlySpan =
+    ranges::borrowed_range<R> && (!convertible_to<R, std::span<C>>) &&
+    convertible_to<R, std::span<const C>>;
+// [ispanstream.cons] accepts a borrowed readonly source. The input-only
+// mode never writes to this storage, including on a differing putback.
+template <class C> std::span<C> input_span(std::span<const C> s) noexcept {
+  return std::span<C>(const_cast<C *>(s.data()), s.size());
+}
+} // namespace __cf
+template <class C, class Traits>
+class basic_ispanstream : public basic_istream<C, Traits> {
+  using Base = basic_istream<C, Traits>;
+  static constexpr ios_base::openmode __required = ios_base::in;
+  static constexpr ios_base::openmode __initial = __required;
+#define __CF_SPAN_INPUT
+#define __CF_STREAM basic_ispanstream
+#include <__cf/span_stream>
+#undef __CF_STREAM
+#undef __CF_SPAN_INPUT
+};
+template <class C, class Traits>
+void swap(basic_ispanstream<C, Traits> &a, basic_ispanstream<C, Traits> &b) {
+  a.swap(b);
+}
+
+template <class C, class Traits>
+class basic_ospanstream : public basic_ostream<C, Traits> {
+  using Base = basic_ostream<C, Traits>;
+  static constexpr ios_base::openmode __required = ios_base::out;
+  static constexpr ios_base::openmode __initial = __required;
+#define __CF_STREAM basic_ospanstream
+#include <__cf/span_stream>
+#undef __CF_STREAM
+};
+template <class C, class Traits>
+void swap(basic_ospanstream<C, Traits> &a, basic_ospanstream<C, Traits> &b) {
+  a.swap(b);
+}
+
+template <class C, class Traits>
+class basic_spanstream : public basic_iostream<C, Traits> {
+  using Base = basic_iostream<C, Traits>;
+  static constexpr ios_base::openmode __required = 0;
+  static constexpr ios_base::openmode __initial = ios_base::in | ios_base::out;
+#define __CF_STREAM basic_spanstream
+#include <__cf/span_stream>
+#undef __CF_STREAM
+};
+template <class C, class Traits>
+void swap(basic_spanstream<C, Traits> &a, basic_spanstream<C, Traits> &b) {
+  a.swap(b);
+}
+} // namespace std
+#endif

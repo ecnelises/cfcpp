@@ -1,0 +1,146 @@
+#pragma once
+#include <ios>
+#include <string>
+
+namespace std {
+namespace __cf {
+struct FormatChange {
+  enum Kind { Reset, Set, Base, Precision, Width };
+  Kind kind;
+  int value;
+  void apply(ios_base &s) const {
+    if (kind == Reset)
+      s.unsetf(value);
+    if (kind == Set)
+      s.setf(value);
+    if (kind == Base) {
+      auto bits = value == 8    ? ios_base::oct
+                  : value == 10 ? ios_base::dec
+                  : value == 16 ? ios_base::hex
+                                : 0U;
+      s.setf(bits, ios_base::basefield);
+    }
+    if (kind == Precision)
+      s.precision(value);
+    if (kind == Width)
+      s.width(value);
+  }
+};
+template <class C> struct FillChange {
+  C fill;
+};
+template <class C, class T, class A, bool Writable = false> struct Quoted {
+  basic_string_view<C, T> view;
+  const basic_string<C, T, A> *source;
+  basic_string<C, T, A> *dest;
+  C delim;
+  C escape;
+};
+} // namespace __cf
+
+inline __cf::FormatChange resetiosflags(ios_base::fmtflags bits) {
+  return {__cf::FormatChange::Reset, static_cast<int>(bits)};
+}
+inline __cf::FormatChange setiosflags(ios_base::fmtflags bits) {
+  return {__cf::FormatChange::Set, static_cast<int>(bits)};
+}
+inline __cf::FormatChange setbase(int n) {
+  return {__cf::FormatChange::Base, n};
+}
+inline __cf::FormatChange setprecision(int n) {
+  return {__cf::FormatChange::Precision, n};
+}
+inline __cf::FormatChange setw(int n) { return {__cf::FormatChange::Width, n}; }
+template <class C> __cf::FillChange<C> setfill(C c) { return {c}; }
+template <class C, class T>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s,
+                                __cf::FormatChange change) {
+  change.apply(s);
+  return s;
+}
+template <class C, class T>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s,
+                                __cf::FillChange<C> change) {
+  s.fill(change.fill);
+  return s;
+}
+template <class C, class T>
+basic_istream<C, T> &operator>>(basic_istream<C, T> &s,
+                                __cf::FormatChange change) {
+  change.apply(s);
+  return s;
+}
+template <class C, class T>
+basic_istream<C, T> &operator>>(basic_istream<C, T> &s,
+                                __cf::FillChange<C> change) {
+  s.fill(change.fill);
+  return s;
+}
+
+template <class C>
+__cf::Quoted<C, char_traits<C>, allocator<C>>
+quoted(const C *text, C delim = C('"'), C escape = C('\\')) {
+  return {basic_string_view<C>(text), nullptr, nullptr, delim, escape};
+}
+template <class C, class T>
+__cf::Quoted<C, T, allocator<C>> quoted(basic_string_view<C, T> text,
+                                        C delim = C('"'), C escape = C('\\')) {
+  return {text, nullptr, nullptr, delim, escape};
+}
+template <class C, class T, class A>
+__cf::Quoted<C, T, A> quoted(const basic_string<C, T, A> &text,
+                             C delim = C('"'), C escape = C('\\')) {
+  return {{}, &text, nullptr, delim, escape};
+}
+template <class C, class T, class A>
+__cf::Quoted<C, T, A, true> quoted(basic_string<C, T, A> &text,
+                                   C delim = C('"'), C escape = C('\\')) {
+  return {{}, &text, &text, delim, escape};
+}
+template <class C, class T, class U, class A, bool W>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s,
+                                const __cf::Quoted<C, U, A, W> &q) {
+  auto view = q.view;
+  if (q.source)
+    view = basic_string_view<C, U>(q.source->data(), q.source->size());
+  basic_string<C, T> output;
+  output.push_back(q.delim);
+  for (C c : view) {
+    if (T::eq(c, q.delim) || T::eq(c, q.escape))
+      output.push_back(q.escape);
+    output.push_back(c);
+  }
+  output.push_back(q.delim);
+  return s.__insert(output.data(), output.size());
+}
+template <class C, class T, class A>
+basic_istream<C, T> &operator>>(basic_istream<C, T> &s,
+                                const __cf::Quoted<C, T, A, true> &q) {
+  C ch{};
+  if (!(s >> ch))
+    return s;
+  auto &text = *q.dest;
+  if (!T::eq(ch, q.delim)) {
+    s.putback(ch);
+    return s >> text;
+  }
+  auto flags = s.flags();
+  s.unsetf(ios_base::skipws);
+  text.clear();
+  try {
+    while (s >> ch) {
+      if (T::eq(ch, q.escape)) {
+        if (!(s >> ch))
+          break;
+      } else if (T::eq(ch, q.delim))
+        break;
+      text.push_back(ch);
+    }
+  } catch (...) {
+    s.setf(flags, ios_base::skipws);
+    throw;
+  }
+  s.setf(flags, ios_base::skipws);
+  return s;
+}
+} // namespace std

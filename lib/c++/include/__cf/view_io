@@ -1,6 +1,8 @@
 #pragma once
 namespace std {
-inline ostream &operator<<(ostream &out, string_view view) {
-  return out.write(view.data(), view.size());
+template <class C, class T>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s,
+                                basic_string_view<C, T> text) {
+  return s.__insert(text.data(), text.size());
 }
 } // namespace std

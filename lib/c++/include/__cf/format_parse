@@ -19,6 +19,7 @@ struct field {
   char presentation;
   bool alternate;
   bool zero;
+  bool localized;
   int width;
   int precision;
 };
@@ -115,6 +116,10 @@ struct cursor {
         read();
         f.precision = dimension();
       }
+      if (peek() == 'L') {
+        read();
+        f.localized = true;
+      }
       if (peek() != '}')
         f.presentation = read();
     }
@@ -147,6 +152,8 @@ struct cursor {
 #endif
     if (!ok)
       fail("incompatible presentation type");
+    if (f.localized && (k == text || k == pointer))
+      fail("locale-specific form requires an arithmetic argument");
     if ((plain || type == 'c' || k == pointer) && (f.sign || f.alternate))
       fail("sign and alternate form require a numeric presentation");
     if (f.zero && (plain || type == 'c'))

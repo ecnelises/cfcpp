@@ -1,0 +1,42 @@
+#pragma once
+#include <__cf/classify>
+namespace std {
+inline int isspace(int c) noexcept {
+  return __cf::classify(c) & ctype_base::space;
+}
+inline int isprint(int c) noexcept {
+  return __cf::classify(c) & ctype_base::print;
+}
+inline int iscntrl(int c) noexcept {
+  return __cf::classify(c) & ctype_base::cntrl;
+}
+inline int isupper(int c) noexcept {
+  return __cf::classify(c) & ctype_base::upper;
+}
+inline int islower(int c) noexcept {
+  return __cf::classify(c) & ctype_base::lower;
+}
+inline int isalpha(int c) noexcept {
+  return __cf::classify(c) & ctype_base::alpha;
+}
+inline int isdigit(int c) noexcept {
+  return __cf::classify(c) & ctype_base::digit;
+}
+inline int ispunct(int c) noexcept {
+  return __cf::classify(c) & ctype_base::punct;
+}
+inline int isxdigit(int c) noexcept {
+  return __cf::classify(c) & ctype_base::xdigit;
+}
+inline int isblank(int c) noexcept {
+  return __cf::classify(c) & ctype_base::blank;
+}
+inline int isgraph(int c) noexcept {
+  return __cf::classify(c) & ctype_base::graph;
+}
+inline int isalnum(int c) noexcept {
+  return __cf::classify(c) & ctype_base::alnum;
+}
+inline int tolower(int c) noexcept { return __cf::lower_ascii(c); }
+inline int toupper(int c) noexcept { return __cf::upper_ascii(c); }
+} // namespace std

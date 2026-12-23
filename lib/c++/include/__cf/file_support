@@ -1,0 +1,75 @@
+#pragma once
+#include <cstdio>
+#include <ios>
+
+namespace std {
+namespace __cf {
+// [filebuf.members] app implies a writable file, including the forms
+// without an explicit out bit. Exclusive creation only applies to w modes.
+inline const char *file_mode(ios_base::openmode mode) noexcept {
+  bool binary = bool(mode & ios_base::binary);
+  mode &= ~(ios_base::binary | ios_base::ate);
+  constexpr unsigned in = ios_base::in, out = ios_base::out;
+  constexpr unsigned trunc = ios_base::trunc, app = ios_base::app;
+  if (mode == in)
+    return binary ? "rb" : "r";
+  if (mode == (in | out))
+    return binary ? "r+b" : "r+";
+  if (mode == out || mode == (out | trunc))
+    return binary ? "wb" : "w";
+  if (mode == (in | out | trunc))
+    return binary ? "w+b" : "w+";
+  if (mode == app || mode == (app | out))
+    return binary ? "ab" : "a";
+  if (mode == (app | in) || mode == (app | in | out))
+    return binary ? "a+b" : "a+";
+#if __cplusplus >= 202302L
+  constexpr unsigned exclusive = ios_base::noreplace;
+  if (mode == (out | exclusive) || mode == (out | trunc | exclusive))
+    return binary ? "wbx" : "wx";
+  if (mode == (in | out | trunc | exclusive))
+    return binary ? "w+bx" : "w+x";
+#endif
+  return nullptr;
+}
+#if defined(_WIN32) && !defined(__CFCPP_VM__)
+extern "C" {
+FILE *_wfopen(const wchar_t *, const wchar_t *);
+int _fseeki64(FILE *, long long, int);
+long long _ftelli64(FILE *);
+int _fileno(FILE *);
+intptr_t _get_osfhandle(int);
+}
+inline FILE *wide_open(const wchar_t *name, const char *mode) {
+  wchar_t code[5]{};
+  for (size_t i = 0; mode[i]; ++i)
+    code[i] = static_cast<wchar_t>(mode[i]);
+  return _wfopen(name, code);
+}
+inline streamoff file_tell(FILE *f) { return _ftelli64(f); }
+inline int file_seek(FILE *f, streamoff n, int dir) {
+  return _fseeki64(f, n, dir);
+}
+#else
+inline streamoff file_tell(FILE *f) { return std::ftell(f); }
+inline int file_seek(FILE *f, streamoff n, int dir) {
+  return std::fseek(f, static_cast<long>(n), dir);
+}
+#endif
+#if __cplusplus >= 202603L
+#if defined(__CFCPP_VM__)
+using NativeFile = FILE *;
+inline NativeFile file_handle(FILE *f) noexcept { return f; }
+#elif defined(_WIN32)
+using NativeFile = void *;
+inline NativeFile file_handle(FILE *f) noexcept {
+  return reinterpret_cast<void *>(_get_osfhandle(_fileno(f)));
+}
+#else
+extern "C" int fileno(FILE *);
+using NativeFile = int;
+inline NativeFile file_handle(FILE *f) noexcept { return fileno(f); }
+#endif
+#endif
+} // namespace __cf
+} // namespace std

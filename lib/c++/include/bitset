@@ -324,8 +324,44 @@ template <size_t N> struct hash<bitset<N>> {
     return h;
   }
 };
-template <size_t N> ostream &operator<<(ostream &os, const bitset<N> &bits) {
-  return os << bits.to_string();
+template <class C, class T, size_t N>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &os,
+                                const bitset<N> &bits) {
+  return os << bits.template to_string<C, T>(os.widen('0'), os.widen('1'));
+}
+template <class C, class T, size_t N>
+basic_istream<C, T> &operator>>(basic_istream<C, T> &s, bitset<N> &value) {
+  typename basic_istream<C, T>::sentry guard(s);
+  if (!guard)
+    return s;
+  auto bits = s.goodbit;
+  try {
+    C zero = s.widen('0'), one = s.widen('1');
+    basic_string<C, T> text;
+    auto b = s.rdbuf();
+    while (text.size() < N) {
+      auto next = b->sgetc();
+      if (T::eq_int_type(next, T::eof())) {
+        bits |= s.eofbit;
+        break;
+      }
+      C ch = T::to_char_type(next);
+      if (!T::eq(ch, zero) && !T::eq(ch, one))
+        break;
+      text.push_back(ch);
+      b->sbumpc();
+    }
+    if (N && !text.size())
+      bits |= s.failbit;
+    else
+      value = bitset<N>(text, 0, text.size(), zero, one);
+  } catch (...) {
+    s.__input_error();
+    return s;
+  }
+  if (bits)
+    s.setstate(bits);
+  return s;
 }
 } // namespace std
 #undef __CF_BITSET_CX

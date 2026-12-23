@@ -1,0 +1,48 @@
+#pragma once
+#include <__cf/codecvt>
+#include <__cf/num_get>
+#include <__cf/num_put>
+namespace std {
+template <class C> bool isspace(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::space, c);
+}
+template <class C> bool isprint(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::print, c);
+}
+template <class C> bool iscntrl(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::cntrl, c);
+}
+template <class C> bool isupper(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::upper, c);
+}
+template <class C> bool islower(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::lower, c);
+}
+template <class C> bool isalpha(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::alpha, c);
+}
+template <class C> bool isdigit(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::digit, c);
+}
+template <class C> bool ispunct(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::punct, c);
+}
+template <class C> bool isxdigit(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::xdigit, c);
+}
+template <class C> bool isblank(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::blank, c);
+}
+template <class C> bool isgraph(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::graph, c);
+}
+template <class C> bool isalnum(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).is(ctype_base::alnum, c);
+}
+template <class C> C toupper(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).toupper(c);
+}
+template <class C> C tolower(C c, const locale &l) {
+  return use_facet<ctype<C>>(l).tolower(c);
+}
+} // namespace std

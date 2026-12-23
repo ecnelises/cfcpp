@@ -83,6 +83,7 @@ class Stdio:
         self.handles = []
         self.files = {}
         self.paths = {}
+        self.descriptors = {}
         for i, data in enumerate((bytearray(), runtime.stdout, runtime.stderr)):
             handle, slot = base + 96 + 8*i, base + 128 + 8*i
             self.machine.mem_write(slot, struct.pack("<Q", handle))
@@ -255,6 +256,15 @@ class Stdio:
             file.eof = True
         return -1 if end and not done else done
 
+    def wide_string(self, address):
+        data = bytearray()
+        while len(data) < MAX:
+            unit = bytes(self.machine.mem_read(address + len(data), 2))
+            if unit == bytes(2):
+                return data.decode("utf-16-le").encode()
+            data.extend(unit)
+        raise ValueError("unterminated wide string")
+
     def call(self, name, a, b, c, d):
         m = self.machine
         if name == "__acrt_iob_func":
@@ -273,9 +283,19 @@ class Stdio:
         if name == "puts":
             self.stdout.write(self.string(a) + b"\n")
             return 0
-        if name in ("fopen", "freopen", "tmpfile"):
-            path = self.string(a) if name != "tmpfile" else None
-            mode = self.string(b) if path else b"wb+"
+        if name in ("fileno", "_fileno"):
+            if a not in self.files:
+                return -1
+            if a not in self.descriptors:
+                self.descriptors[a] = 3 + len(self.descriptors)
+            return self.descriptors[a]
+        if name == "_get_osfhandle":
+            return next((p for p, fd in self.descriptors.items()
+                         if fd == a and p in self.files), -1)
+        if name in ("fopen", "_wfopen", "freopen", "tmpfile"):
+            read = self.wide_string if name == "_wfopen" else self.string
+            path = read(a) if name != "tmpfile" else None
+            mode = read(b) if path else b"wb+"
             if name == "freopen":
                 self.files.pop(c)
             if path is None:
@@ -351,7 +371,7 @@ class Stdio:
         if name == "rewind":
             self.files[a].seek(0)
             return 0
-        if name == "ftell":
+        if name in ("ftell", "_ftelli64"):
             return self.files[a].tell()
         if name == "fgetpos":
             self.store(b, self.files[a].tell(), 8)
@@ -359,9 +379,10 @@ class Stdio:
         if name == "fsetpos":
             self.files[a].seek(int.from_bytes(m.mem_read(b, 8), "little"))
             return 0
-        if name == "fseek":
+        if name in ("fseek", "_fseeki64"):
             f = self.files[a]
-            pos = (0, f.tell(), len(f.data))[c] + integer(b, self.size(b"l"), True)
+            width = 8 if name == "_fseeki64" else self.size(b"l")
+            pos = (0, f.tell(), len(f.data))[c] + integer(b, width, True)
             if pos < 0:
                 return -1
             f.seek(pos)

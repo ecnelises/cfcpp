@@ -2,7 +2,7 @@
 #include <__cf/errc>
 #include <compare>
 #include <cstring>
-#include <ostream>
+#include <iosfwd>
 #include <stdexcept>
 #include <string>
 
@@ -225,7 +225,8 @@ template <> struct hash<error_condition> {
   }
 };
 
-inline ostream &operator<<(ostream &os, const error_code &ec) {
+template <class C, class T>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &os, const error_code &ec) {
   return os << ec.category().name() << ':' << ec.value();
 }
 

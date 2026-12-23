@@ -1,0 +1,161 @@
+#pragma once
+#include <__cf/version_syncstream>
+#include <ostream>
+#include <string>
+namespace std {
+template <class C, class Traits, class Alloc>
+class basic_syncbuf : public basic_streambuf<C, Traits> {
+public:
+  using char_type = C;
+  using int_type = typename Traits::int_type;
+  using pos_type = typename Traits::pos_type;
+  using off_type = typename Traits::off_type;
+  using traits_type = Traits;
+  using allocator_type = Alloc;
+  using streambuf_type = basic_streambuf<C, Traits>;
+
+private:
+  streambuf_type *__wrapped;
+  basic_string<C, Traits, Alloc> __output;
+  bool __flush = false;
+  bool __immediate = false;
+  bool __can_emit() const noexcept override { return true; }
+  void __on_sync(bool b) noexcept override { set_emit_on_sync(b); }
+  bool __emit() override { return emit(); }
+
+public:
+  basic_syncbuf() : basic_syncbuf(nullptr) {}
+  explicit basic_syncbuf(streambuf_type *out) : basic_syncbuf(out, Alloc()) {}
+  basic_syncbuf(streambuf_type *out, const Alloc &a)
+      : __wrapped(out), __output(a) {}
+  basic_syncbuf(const basic_syncbuf &) = delete;
+  basic_syncbuf &operator=(const basic_syncbuf &) = delete;
+  basic_syncbuf(basic_syncbuf &&rhs)
+      : streambuf_type(rhs), __wrapped(rhs.__wrapped),
+        __output(std::move(rhs.__output)), __flush(rhs.__flush),
+        __immediate(rhs.__immediate) {
+    rhs.__wrapped = nullptr;
+    rhs.__flush = false;
+  }
+  ~basic_syncbuf() override {
+    try {
+      emit();
+    } catch (...) {
+    }
+  }
+  basic_syncbuf &operator=(basic_syncbuf &&rhs) {
+    if (this != &rhs) {
+      emit();
+      __output = std::move(rhs.__output);
+      streambuf_type::operator=(rhs);
+      __wrapped = rhs.__wrapped;
+      __immediate = rhs.__immediate;
+      __flush = rhs.__flush;
+      rhs.__wrapped = nullptr;
+      rhs.__flush = false;
+    }
+    return *this;
+  }
+  void swap(basic_syncbuf &rhs) {
+    __output.swap(rhs.__output);
+    streambuf_type::swap(rhs);
+    std::swap(__wrapped, rhs.__wrapped);
+    std::swap(__immediate, rhs.__immediate);
+    std::swap(__flush, rhs.__flush);
+  }
+  bool emit() {
+    if (!__wrapped)
+      return false;
+    __cf::FlagGuard guard(&__wrapped->__emission.held);
+    bool flush = __flush;
+    __flush = false;
+    bool success = true;
+    if (!__output.empty()) {
+      auto count = static_cast<streamsize>(__output.size());
+      auto sent = __wrapped->sputn(__output.data(), count);
+      if (sent == count)
+        __output.clear();
+      else {
+        // A retry must not deliver a successfully written prefix twice.
+        if (sent > 0 && sent < count)
+          __output.erase(0, static_cast<size_t>(sent));
+        success = false;
+      }
+    }
+    if (flush && __wrapped->pubsync() == -1)
+      success = false;
+    return success;
+  }
+  streambuf_type *get_wrapped() const noexcept { return __wrapped; }
+  allocator_type get_allocator() const noexcept {
+    return __output.get_allocator();
+  }
+  void set_emit_on_sync(bool b) noexcept { __immediate = b; }
+
+protected:
+  int sync() override {
+    __flush = true;
+    return __immediate && !emit() ? -1 : 0;
+  }
+  int_type overflow(int_type ch = Traits::eof()) override {
+    if (!Traits::eq_int_type(ch, Traits::eof()))
+      __output.push_back(Traits::to_char_type(ch));
+    return Traits::not_eof(ch);
+  }
+  streamsize xsputn(const C *s, streamsize n) override {
+    if (n <= 0)
+      return 0;
+    __output.append(s, static_cast<size_t>(n));
+    return n;
+  }
+};
+template <class C, class T, class A>
+void swap(basic_syncbuf<C, T, A> &a, basic_syncbuf<C, T, A> &b) {
+  a.swap(b);
+}
+template <class C, class Traits, class Alloc>
+class basic_osyncstream : public basic_ostream<C, Traits> {
+  using Base = basic_ostream<C, Traits>;
+
+public:
+  using char_type = C;
+  using int_type = typename Traits::int_type;
+  using pos_type = typename Traits::pos_type;
+  using off_type = typename Traits::off_type;
+  using traits_type = Traits;
+  using allocator_type = Alloc;
+  using streambuf_type = basic_streambuf<C, Traits>;
+  using syncbuf_type = basic_syncbuf<C, Traits, Alloc>;
+
+private:
+  syncbuf_type __store;
+
+public:
+  basic_osyncstream(streambuf_type *buf, const Alloc &a)
+      : Base(&__store), __store(buf, a) {}
+  explicit basic_osyncstream(streambuf_type *buf)
+      : basic_osyncstream(buf, Alloc()) {}
+  basic_osyncstream(Base &os, const Alloc &a)
+      : basic_osyncstream(os.rdbuf(), a) {}
+  explicit basic_osyncstream(Base &os) : basic_osyncstream(os, Alloc()) {}
+  basic_osyncstream(const basic_osyncstream &) = delete;
+  basic_osyncstream &operator=(const basic_osyncstream &) = delete;
+  basic_osyncstream(basic_osyncstream &&rhs) noexcept
+      : Base(std::move(rhs)), __store(std::move(rhs.__store)) {
+    this->set_rdbuf(&__store);
+  }
+  ~basic_osyncstream() override = default;
+  basic_osyncstream &operator=(basic_osyncstream &&rhs) {
+    if (this != &rhs) {
+      Base::operator=(std::move(rhs));
+      __store = std::move(rhs.__store);
+    }
+    return *this;
+  }
+  void emit() { this->__emit_buffer(&__store); }
+  streambuf_type *get_wrapped() const noexcept { return __store.get_wrapped(); }
+  syncbuf_type *rdbuf() const noexcept {
+    return const_cast<syncbuf_type *>(&__store);
+  }
+};
+} // namespace std

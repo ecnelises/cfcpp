@@ -1,0 +1,217 @@
+#pragma once
+#include <__cf/classify>
+#include <__cf/flag_guard>
+#include <stdexcept>
+#include <string>
+#include <typeinfo>
+
+namespace std {
+class locale;
+template <class F> const F &use_facet(const locale &);
+template <class F> bool has_facet(const locale &) noexcept;
+template <class C> class collate;
+namespace __cf {
+inline atomic_flag locale_gate;
+template <class F> struct DefaultFacet {
+  static const F *get() noexcept { return nullptr; }
+};
+} // namespace __cf
+
+class locale {
+public:
+  using category = int;
+  static constexpr category none = 0;
+  static constexpr category collate = 16;
+  static constexpr category ctype = 32;
+  static constexpr category monetary = 64;
+  static constexpr category numeric = 128;
+  static constexpr category time = 256;
+  static constexpr category messages = 512;
+  static constexpr category all =
+      collate | ctype | monetary | numeric | time | messages;
+
+  class id {
+    category __group;
+
+  public:
+    constexpr id(category group = 0) noexcept : __group(group) {}
+    id(const id &) = delete;
+    void operator=(const id &) = delete;
+    category __category() const noexcept { return __group; }
+  };
+
+  class facet {
+    atomic<size_t> __refs;
+    bool __external;
+
+  protected:
+    explicit facet(size_t refs = 0) : __refs(0), __external(refs != 0) {}
+    virtual ~facet() = default;
+    facet(const facet &) = delete;
+    void operator=(const facet &) = delete;
+
+  public:
+    void __acquire() noexcept {
+      if (!__external)
+        __refs.fetch_add(1, memory_order_relaxed);
+    }
+    void __release() noexcept {
+      if (!__external && __refs.fetch_sub(1) == 1)
+        delete this;
+    }
+  };
+
+private:
+  // An immutable table holds one reference to each installed facet. Named
+  // classic facets have static storage and need no entries in this table.
+  struct Entry {
+    const id *key;
+    facet *value;
+  };
+  struct Table {
+    atomic<size_t> refs;
+    size_t length;
+    Entry *items;
+    explicit Table(size_t n) : refs(1), length(0), items(new Entry[n]) {}
+    ~Table() {
+      for (size_t i = 0; i < length; ++i)
+        items[i].value->__release();
+      delete[] items;
+    }
+    void add(const id *key, facet *value) noexcept {
+      value->__acquire();
+      items[length].key = key;
+      items[length].value = value;
+      ++length;
+    }
+  };
+  Table *__table;
+  struct Classic {};
+  explicit locale(Classic) noexcept : __table(nullptr) {}
+  static locale &__global() noexcept {
+    static locale current{Classic{}};
+    return current;
+  }
+  void __acquire() const noexcept {
+    if (__table)
+      __table->refs.fetch_add(1, memory_order_relaxed);
+  }
+  void __release() noexcept {
+    if (__table && __table->refs.fetch_sub(1) == 1)
+      delete __table;
+  }
+  size_t __size() const noexcept { return __table ? __table->length : 0; }
+  void __select(const locale &from, category mask, bool match) {
+    for (size_t i = 0; i < from.__size(); ++i) {
+      auto &e = from.__table->items[i];
+      if (((e.key->__category() & mask) != 0) == match)
+        __table->add(e.key, e.value);
+    }
+  }
+  void __install(const locale &from, const id *key, facet *value) {
+    if (!value) {
+      __table = from.__table;
+      __acquire();
+      return;
+    }
+    value->__acquire();
+    try {
+      __table = new Table(from.__size() + 1);
+    } catch (...) {
+      value->__release();
+      throw;
+    }
+    for (size_t i = 0; i < from.__size(); ++i) {
+      auto &e = from.__table->items[i];
+      if (e.key != key)
+        __table->add(e.key, e.value);
+    }
+    __table->add(key, value);
+    value->__release();
+  }
+
+public:
+  locale() noexcept {
+    __cf::FlagGuard guard(&__cf::locale_gate);
+    __table = __global().__table;
+    __acquire();
+  }
+  locale(const locale &other) noexcept : __table(other.__table) { __acquire(); }
+  explicit locale(const char *name) : __table(nullptr) {
+    if (!name ||
+        (*name && string_view(name) != "C" && string_view(name) != "POSIX"))
+      throw runtime_error("unavailable locale");
+  }
+  explicit locale(const string &name) : locale(name.c_str()) {}
+  locale(const locale &other, const char *name, category cats)
+      : locale(other, locale(name), cats) {}
+  locale(const locale &other, const string &name, category cats)
+      : locale(other, name.c_str(), cats) {}
+  template <class F> locale(const locale &other, F *f) : __table(nullptr) {
+    static_assert(is_base_of_v<facet, F> && !is_volatile_v<F>);
+    __install(other, &F::id, const_cast<remove_const_t<F> *>(f));
+  }
+  locale(const locale &other, const locale &one, category cats)
+      : __table(nullptr) {
+    if (!other.__table && !one.__table)
+      return;
+    __table = new Table(other.__size() + one.__size());
+    __select(other, cats, false);
+    __select(one, cats, true);
+  }
+  ~locale() { __release(); }
+  const locale &operator=(const locale &other) noexcept {
+    other.__acquire();
+    __release();
+    __table = other.__table;
+    return *this;
+  }
+  template <class F> locale combine(const locale &other) const {
+    if (!has_facet<F>(other))
+      throw runtime_error("missing locale facet");
+    return locale(*this, &use_facet<F>(other));
+  }
+  string name() const { return __table ? "*" : "C"; }
+  bool operator==(const locale &other) const {
+    return __table == other.__table;
+  }
+  template <class C, class T, class A>
+  bool operator()(const basic_string<C, T, A> &lhs,
+                  const basic_string<C, T, A> &rhs) const {
+    return use_facet<std::collate<C>>(*this).compare(
+               lhs.data(), lhs.data() + lhs.size(), rhs.data(),
+               rhs.data() + rhs.size()) < 0;
+  }
+  static locale global(const locale &other) {
+    __cf::FlagGuard guard(&__cf::locale_gate);
+    // Keep an owning copy while replacing the shared table. No user
+    // facet can be destroyed inside this critical section.
+    locale old = __global();
+    __global() = other;
+    return old;
+  }
+  static const locale &classic() {
+    static const locale result{Classic{}};
+    return result;
+  }
+  template <class F> const F *__lookup() const noexcept {
+    static_assert(is_base_of_v<facet, F> && !is_volatile_v<F>);
+    for (size_t i = 0; i < __size(); ++i) {
+      auto &e = __table->items[i];
+      if (e.key == &F::id)
+        return dynamic_cast<const F *>(e.value);
+    }
+    return __cf::DefaultFacet<remove_const_t<F>>::get();
+  }
+};
+
+template <class F> bool has_facet(const locale &l) noexcept {
+  return l.__lookup<F>() != nullptr;
+}
+template <class F> const F &use_facet(const locale &l) {
+  const F *f = l.__lookup<F>();
+  if (!f)
+    throw bad_cast();
+  return *f;
+}
+} // namespace std

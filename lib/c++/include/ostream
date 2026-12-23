@@ -1,102 +1,393 @@
 #pragma once
-#include <cstdio>
-#include <iosfwd>
+#include <__cf/num_put>
+#include <concepts>
+#include <exception>
+#include <ios>
+#include <streambuf>
+
 namespace std {
-class ostream {
-  bool __boolalpha;
-  int __base;
-  constexpr unsigned __radix() const { return __base == 0 ? 10 : __base; }
-  ostream &__unsigned(unsigned long long n) {
-    char buf[66];
-    int k = 0;
-    do {
-      buf[k++] = "0123456789abcdef"[n % __radix()];
-      n /= __radix();
-    } while (n != 0);
-    while (k)
-      put(buf[--k]);
+template <class C, class Traits>
+class basic_ostream : public virtual basic_ios<C, Traits> {
+public:
+  using char_type = C;
+  using traits_type = Traits;
+  using int_type = typename Traits::int_type;
+  using pos_type = typename Traits::pos_type;
+  using off_type = typename Traits::off_type;
+
+private:
+  using Base = basic_ios<C, Traits>;
+  using Buffer = basic_streambuf<C, Traits>;
+  using Output = ostreambuf_iterator<C, Traits>;
+
+public:
+  explicit basic_ostream(Buffer *sb) { this->init(sb); }
+  virtual ~basic_ostream() = default;
+
+  class sentry {
+    basic_ostream &__stream;
+    bool __ok;
+
+  public:
+    explicit sentry(basic_ostream &os) : __stream(os), __ok(false) {
+      if (os.good() && os.tie())
+        os.tie()->flush();
+      __ok = os.good();
+    }
+    ~sentry() {
+      if ((__stream.flags() & ios_base::unitbuf) &&
+          !std::uncaught_exceptions() && __stream.good()) {
+        try {
+          if (__stream.rdbuf()->pubsync() == -1)
+            __stream.setstate(ios_base::badbit);
+        } catch (...) {
+          try {
+            __stream.setstate(ios_base::badbit);
+          } catch (...) {
+          }
+        }
+      }
+    }
+    explicit operator bool() const { return __ok; }
+    sentry(const sentry &) = delete;
+    sentry &operator=(const sentry &) = delete;
+  };
+
+private:
+  template <class T> basic_ostream &__number(T value) {
+    sentry guard(*this);
+    if (guard) {
+      bool failed = false;
+      try {
+        auto loc = this->getloc();
+        const auto &facet = use_facet<num_put<C, Output>>(loc);
+        Output writer(this->rdbuf());
+        failed = facet.put(writer, *this, this->fill(), value).failed();
+      } catch (...) {
+        this->__caught(ios_base::badbit);
+        return *this;
+      }
+      if (failed)
+        this->setstate(ios_base::badbit);
+    }
     return *this;
   }
-  ostream &__signed(long long n) {
-    if (n < 0 && __radix() == 10) {
-      put('-');
-      return __unsigned(0ULL - static_cast<unsigned long long>(n));
-    }
-    return __unsigned(static_cast<unsigned long long>(n));
+  bool __nondecimal() const {
+    auto f = this->flags() & ios_base::basefield;
+    return f == ios_base::oct || f == ios_base::hex;
   }
 
 public:
-  ostream &put(char ch) {
-    std::putchar(ch);
+  basic_ostream &operator<<(basic_ostream &(*fn)(basic_ostream &)) {
+    return fn(*this);
+  }
+  basic_ostream &operator<<(Base &(*fn)(Base &)) {
+    fn(*this);
     return *this;
   }
-  ostream &write(const char *p, streamsize count) {
-    for (streamsize i = 0; i < count; ++i)
-      put(p[i]);
+  basic_ostream &operator<<(ios_base &(*fn)(ios_base &)) {
+    fn(*this);
     return *this;
   }
-  ostream &flush() {
-    std::fflush(nullptr);
+  basic_ostream &operator<<(short n) {
+    if (__nondecimal())
+      return __number(static_cast<long>(static_cast<unsigned short>(n)));
+    return __number(static_cast<long>(n));
+  }
+  basic_ostream &operator<<(int n) {
+    if (__nondecimal())
+      return __number(static_cast<long>(static_cast<unsigned int>(n)));
+    return __number(static_cast<long>(n));
+  }
+  basic_ostream &operator<<(unsigned short n) {
+    return __number(static_cast<unsigned long>(n));
+  }
+  basic_ostream &operator<<(unsigned int n) {
+    return __number(static_cast<unsigned long>(n));
+  }
+  basic_ostream &operator<<(float n) {
+    return __number(static_cast<double>(n));
+  }
+  basic_ostream &operator<<(bool v) { return __number(v); }
+  basic_ostream &operator<<(long v) { return __number(v); }
+  basic_ostream &operator<<(long long v) { return __number(v); }
+  basic_ostream &operator<<(unsigned long v) { return __number(v); }
+  basic_ostream &operator<<(unsigned long long v) { return __number(v); }
+  basic_ostream &operator<<(double v) { return __number(v); }
+  basic_ostream &operator<<(long double v) { return __number(v); }
+  basic_ostream &operator<<(const void *v) { return __number(v); }
+#if __cplusplus >= 202302L
+  basic_ostream &operator<<(const volatile void *p) {
+    return *this << const_cast<const void *>(p);
+  }
+#endif
+  basic_ostream &operator<<(nullptr_t) { return *this << "nullptr"; }
+  basic_ostream &operator<<(Buffer *src) {
+    sentry guard(*this);
+    if (guard) {
+      if (!src) {
+        this->setstate(ios_base::badbit);
+        return *this;
+      }
+      bool any = false;
+      try {
+        while (true) {
+          auto c = src->sgetc();
+          if (Traits::eq_int_type(c, Traits::eof()))
+            break;
+          if (Traits::eq_int_type(this->rdbuf()->sputc(Traits::to_char_type(c)),
+                                  Traits::eof()))
+            break;
+          any = true;
+          src->sbumpc();
+        }
+      } catch (...) {
+        this->__caught(ios_base::failbit);
+        return *this;
+      }
+      if (!any)
+        this->setstate(ios_base::failbit);
+    }
     return *this;
   }
-  ostream &operator<<(char c) { return put(c); }
-  ostream &operator<<(signed char c) { return put(c); }
-  ostream &operator<<(unsigned char c) { return put(c); }
-  ostream &operator<<(const char *s) {
-    while (*s)
-      put(*s++);
+  // Formatted character and string output. Insert the entire sequence
+  // under one sentry and consume the field width exactly once.
+  basic_ostream &__insert(const C *text, streamsize n) {
+    sentry guard(*this);
+    if (guard) {
+      bool failed = false;
+      try {
+        Output writer(this->rdbuf());
+        failed = __cf::format_field(writer, *this, this->fill(), text, n, 0)
+                     .failed();
+      } catch (...) {
+        this->__caught(ios_base::badbit);
+        return *this;
+      }
+      if (failed)
+        this->setstate(ios_base::badbit);
+    }
     return *this;
   }
-  ostream &operator<<(bool b) {
-    if (__boolalpha)
-      return *this << (b ? "true" : "false");
-    return put(b ? '1' : '0');
-  }
-  ostream &operator<<(int v) { return __signed(v); }
-  ostream &operator<<(short v) { return __signed(v); }
-  ostream &operator<<(long v) { return __signed(v); }
-  ostream &operator<<(long long v) { return __signed(v); }
-  ostream &operator<<(unsigned v) { return __unsigned(v); }
-  ostream &operator<<(unsigned short v) { return __unsigned(v); }
-  ostream &operator<<(unsigned long v) { return __unsigned(v); }
-  ostream &operator<<(unsigned long long v) { return __unsigned(v); }
-  ostream &operator<<(double v) {
-    std::printf("%.6g", v);
+  basic_ostream &put(C c) {
+    sentry guard(*this);
+    if (guard) {
+      bool failed = false;
+      try {
+        failed = Traits::eq_int_type(this->rdbuf()->sputc(c), Traits::eof());
+      } catch (...) {
+        this->__caught(ios_base::badbit);
+        return *this;
+      }
+      if (failed)
+        this->setstate(ios_base::badbit);
+    }
     return *this;
   }
-  ostream &operator<<(float v) { return *this << static_cast<double>(v); }
-  ostream &operator<<(ostream &(*op)(ostream &)) { return op(*this); }
-  void __setbase(int b) { __base = b; }
-  void __alpha(bool value) { __boolalpha = value; }
+  void __write_sequence(const C *s, streamsize n) {
+    bool failed = false;
+    try {
+      failed = this->rdbuf()->sputn(s, n) != n;
+    } catch (...) {
+      this->__caught(ios_base::badbit);
+      return;
+    }
+    if (failed)
+      this->setstate(ios_base::badbit);
+  }
+  basic_ostream &write(const C *s, streamsize n) {
+    sentry guard(*this);
+    if (guard)
+      __write_sequence(s, n);
+    return *this;
+  }
+  void __emit_buffer(Buffer *buf) {
+    sentry guard(*this);
+    if (guard) {
+      bool failed = false;
+      try {
+        failed = !buf->__emit();
+      } catch (...) {
+        this->__caught(ios_base::badbit);
+        return;
+      }
+      if (failed)
+        this->setstate(ios_base::badbit);
+    }
+  }
+  basic_ostream &flush() {
+    if (this->rdbuf()) {
+      sentry guard(*this);
+      if (guard) {
+        bool failed = false;
+        try {
+          failed = this->rdbuf()->pubsync() == -1;
+        } catch (...) {
+          this->__caught(ios_base::badbit);
+          return *this;
+        }
+        if (failed)
+          this->setstate(ios_base::badbit);
+      }
+    }
+    return *this;
+  }
+  pos_type tellp() {
+    sentry guard(*this);
+    if (!this->fail())
+      return this->rdbuf()->pubseekoff(0, ios_base::cur, ios_base::out);
+    return pos_type(off_type(-1));
+  }
+  basic_ostream &seekp(pos_type pos) {
+    sentry guard(*this);
+    if (!this->fail() &&
+        this->rdbuf()->pubseekpos(pos, ios_base::out) == pos_type(off_type(-1)))
+      this->setstate(ios_base::failbit);
+    return *this;
+  }
+  basic_ostream &seekp(off_type off, ios_base::seekdir way) {
+    sentry guard(*this);
+    if (!this->fail() && this->rdbuf()->pubseekoff(off, way, ios_base::out) ==
+                             pos_type(off_type(-1)))
+      this->setstate(ios_base::failbit);
+    return *this;
+  }
+
+protected:
+  friend class basic_iostream<C, Traits>;
+
+private:
+  basic_ostream() = default;
+
+protected:
+  basic_ostream(const basic_ostream &) = delete;
+  basic_ostream(basic_ostream &&rhs) { this->move(rhs); }
+  basic_ostream &operator=(const basic_ostream &) = delete;
+  basic_ostream &operator=(basic_ostream &&rhs) {
+    swap(rhs);
+    return *this;
+  }
+  void swap(basic_ostream &rhs) { Base::swap(rhs); }
 };
-inline ostream &endl(ostream &os) { return os.put('\n').flush(); }
-inline ostream &ends(ostream &os) { return os.put('\0'); }
-inline ostream &flush(ostream &os) { return os.flush(); }
-inline ostream &hex(ostream &os) {
-  os.__setbase(16);
-  return os;
+
+template <class C, class T> basic_ostream<C, T> &endl(basic_ostream<C, T> &s) {
+  return s.put(s.widen('\n')).flush();
 }
-inline ostream &oct(ostream &os) {
-  os.__setbase(8);
-  return os;
+template <class C, class T> basic_ostream<C, T> &ends(basic_ostream<C, T> &s) {
+  return s.put(C());
 }
-inline ostream &dec(ostream &os) {
-  os.__setbase(10);
-  return os;
+template <class C, class T> basic_ostream<C, T> &flush(basic_ostream<C, T> &s) {
+  return s.flush();
 }
-inline ostream &boolalpha(ostream &os) {
-  os.__alpha(true);
-  return os;
+template <class C, class T>
+basic_ostream<C, T> &emit_on_flush(basic_ostream<C, T> &s) {
+  if (auto *buf = s.rdbuf())
+    buf->__on_sync(true);
+  return s;
 }
-inline ostream &noboolalpha(ostream &os) {
-  os.__alpha(false);
-  return os;
+template <class C, class T>
+basic_ostream<C, T> &noemit_on_flush(basic_ostream<C, T> &s) {
+  if (auto *buf = s.rdbuf())
+    buf->__on_sync(false);
+  return s;
+}
+template <class C, class T>
+basic_ostream<C, T> &flush_emit(basic_ostream<C, T> &s) {
+  s.flush();
+  auto *buf = s.rdbuf();
+  if (buf && buf->__can_emit())
+    s.__emit_buffer(buf);
+  return s;
+}
+template <class C, class T>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s, C c) {
+  return s.__insert(&c, 1);
+}
+template <class C, class T>
+  requires(!is_same_v<C, char>)
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s, char c) {
+  return s << s.widen(c);
+}
+template <class C, class T>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s, const C *text) {
+  __builtin_cfcpp_precondition(text != nullptr);
+  return s.__insert(text, T::length(text));
+}
+template <class C, class T>
+  requires(!is_same_v<C, char>)
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &s, const char *text) {
+  __builtin_cfcpp_precondition(text != nullptr);
+  basic_string<C, T> wide;
+  while (*text)
+    wide.push_back(s.widen(*text++));
+  return s.__insert(wide.data(), wide.size());
+}
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &s, signed char c) {
+  return s << static_cast<char>(c);
+}
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &s,
+                                   const signed char *text) {
+  return s << reinterpret_cast<const char *>(text);
+}
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &s, unsigned char c) {
+  return s << static_cast<char>(c);
+}
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &s,
+                                   const unsigned char *text) {
+  return s << reinterpret_cast<const char *>(text);
+}
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &, wchar_t) = delete;
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &,
+                                   const wchar_t *) = delete;
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &, char8_t) = delete;
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &,
+                                   const char8_t *) = delete;
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &, char16_t) = delete;
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &,
+                                   const char16_t *) = delete;
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &, char32_t) = delete;
+template <class T>
+basic_ostream<char, T> &operator<<(basic_ostream<char, T> &,
+                                   const char32_t *) = delete;
+template <class T>
+basic_ostream<wchar_t, T> &operator<<(basic_ostream<wchar_t, T> &,
+                                      char8_t) = delete;
+template <class T>
+basic_ostream<wchar_t, T> &operator<<(basic_ostream<wchar_t, T> &,
+                                      const char8_t *) = delete;
+template <class T>
+basic_ostream<wchar_t, T> &operator<<(basic_ostream<wchar_t, T> &,
+                                      char16_t) = delete;
+template <class T>
+basic_ostream<wchar_t, T> &operator<<(basic_ostream<wchar_t, T> &,
+                                      const char16_t *) = delete;
+template <class T>
+basic_ostream<wchar_t, T> &operator<<(basic_ostream<wchar_t, T> &,
+                                      char32_t) = delete;
+template <class T>
+basic_ostream<wchar_t, T> &operator<<(basic_ostream<wchar_t, T> &,
+                                      const char32_t *) = delete;
+template <class Stream, class T>
+  requires(is_class_v<Stream> && !is_same_v<Stream, ios_base> &&
+           derived_from<Stream, ios_base> &&
+           requires(Stream &s, const T &v) { s << v; })
+Stream &&operator<<(Stream &&s, const T &v) {
+  s << v;
+  return std::move(s);
 }
 } // namespace std
 #define __CF_OSTREAM 1
-#ifdef __CF_STRING_VIEW
-#include <__cf/view_io>
-#endif
-#ifdef __CF_STRING
+#include <__cf/ostream_print>
 #include <__cf/string_io>
-#endif
+#include <__cf/view_io>

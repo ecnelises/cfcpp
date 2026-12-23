@@ -1,0 +1,4 @@
+#pragma once
+#if __cplusplus >= 202302L
+#define __cpp_lib_ios_noreplace 202207L
+#endif

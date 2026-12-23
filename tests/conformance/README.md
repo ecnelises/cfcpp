@@ -186,6 +186,8 @@ For standard input containing non-UTF-8 bytes, use `stdin_hex = "2ac2"` to suppl
 
 Known implementation gaps are stored in [gaps.toml](gaps.toml). Records must specify the test case, version, phase, diagnostic number, diagnostic feature, and the reason for non-implementation. A failure that does not match a record still fails. If a test case unexpectedly passes, it returns XPASS and causes the test command to fail; after verifying the behavior, delete or narrow the record. Crashes and validator failures cannot be masked by records. Strict mode returns failure for both SKIP and XFAIL.
 
+[Stream test description](../../docs/streams.md) provides reproducible external encoding, file positioning, synchronized output, and hexadecimal floating-point field checks. The internal reserved space of container buffers shall not be a passing condition for character sequence tests.
+
 [clauses.tsv](clauses.tsv) stores only the labels, numbers, and source summaries for each version's directory. You can verify them online using `python3 scripts/clauses.py --check` or read offline snapshots named `n4861-index.html` etc. using `--cache DIR`. The label count includes parent headings and appendices. The number of clauses referenced in tests cannot be converted into a percentage of standard implementation. Routine tests do not access the network.
 
 ### Throwing an exception during destruction

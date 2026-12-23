@@ -1,0 +1,94 @@
+#pragma once
+#include <cstddef>
+#include <type_traits>
+namespace std {
+namespace __cf {
+constexpr bool unicode_scalar(unsigned u) noexcept {
+  return u <= 0x10ffff && !(u >= 0xd800 && u <= 0xdfff);
+}
+constexpr unsigned utf8_size(unsigned u) noexcept {
+  if (u < 0x80)
+    return 1;
+  if (u < 0x800)
+    return 2;
+  if (!unicode_scalar(u))
+    return 0;
+  return u < 0x10000 ? 3 : 4;
+}
+// Decode one complete scalar, without consuming an incomplete suffix.
+// Zero is an incomplete prefix. A negative value denotes an invalid one.
+template <class Byte>
+constexpr int decode_utf8(const Byte *p, const Byte *end,
+                          unsigned &u) noexcept {
+  if (p == end)
+    return 0;
+  unsigned first = static_cast<unsigned char>(*p++);
+  if (first < 0x80) {
+    u = first;
+    return 1;
+  }
+  if (first < 0xc2 || first > 0xf4)
+    return -1;
+  int width = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+  unsigned value = first & (0x7fU >> width);
+  for (int i = 1; i < width; ++i) {
+    if (p == end)
+      return 0;
+    unsigned byte = static_cast<unsigned char>(*p++);
+    if ((byte & 0xc0) != 0x80)
+      return -1;
+    if (i == 1 &&
+        ((first == 0xe0 && byte < 0xa0) || (first == 0xed && byte >= 0xa0) ||
+         (first == 0xf0 && byte < 0x90) || (first == 0xf4 && byte >= 0x90)))
+      return -1;
+    value = (value << 6) | (byte & 63);
+  }
+  u = value;
+  return width;
+}
+template <class Byte>
+constexpr void encode_utf8(Byte *dest, unsigned u, unsigned width) noexcept {
+  if (width == 1) {
+    *dest = static_cast<Byte>(u);
+    return;
+  }
+  for (unsigned i = width - 1; i > 0; --i) {
+    dest[i] = static_cast<Byte>(0x80 | (u & 63));
+    u >>= 6;
+  }
+  *dest = static_cast<Byte>((width == 2 ? 0xc0 : width == 3 ? 0xe0 : 0xf0) | u);
+}
+template <class Unit>
+constexpr int decode_units(const Unit *p, const Unit *end,
+                           unsigned &u) noexcept {
+  if (p == end)
+    return 0;
+  u = static_cast<unsigned>(*p++);
+  if constexpr (sizeof(Unit) == 2) {
+    if (u >= 0xd800 && u <= 0xdbff) {
+      if (p == end)
+        return 0;
+      unsigned trail = static_cast<unsigned>(*p);
+      if (trail < 0xdc00 || trail > 0xdfff)
+        return -1;
+      u = 0x10000 + ((u - 0xd800) << 10) + trail - 0xdc00;
+      return 2;
+    }
+  }
+  return unicode_scalar(u) ? 1 : -1;
+}
+template <class Unit>
+constexpr int encode_units(Unit *dest, unsigned u) noexcept {
+  if constexpr (sizeof(Unit) == 2) {
+    if (u > 0xffff) {
+      u -= 0x10000;
+      dest[0] = static_cast<Unit>(0xd800 + (u >> 10));
+      dest[1] = static_cast<Unit>(0xdc00 + (u & 1023));
+      return 2;
+    }
+  }
+  *dest = static_cast<Unit>(u);
+  return 1;
+}
+} // namespace __cf
+} // namespace std

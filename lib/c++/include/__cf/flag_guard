@@ -1,0 +1,24 @@
+#pragma once
+#include <atomic>
+namespace std::__cf {
+// A null flag selects the unsynchronized resource path. Every other
+// caller acquires on entry and releases even when user code throws.
+class FlagGuard {
+  atomic_flag *__flag;
+
+public:
+  explicit FlagGuard(atomic_flag *flag) noexcept : __flag(flag) {
+    if (__flag)
+      while (__flag->test_and_set(memory_order_acquire))
+        __flag->wait(true, memory_order_relaxed);
+  }
+  FlagGuard(const FlagGuard &) = delete;
+  FlagGuard &operator=(const FlagGuard &) = delete;
+  ~FlagGuard() {
+    if (__flag) {
+      __flag->clear(memory_order_release);
+      __flag->notify_one();
+    }
+  }
+};
+} // namespace std::__cf
