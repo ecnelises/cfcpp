@@ -1,0 +1,136 @@
+#pragma once
+#include <__cf/hive_block>
+
+namespace std::__cf {
+// An active block occurs once in iteration order and, when it has
+// vacancies, once on a second list. Empty blocks only use the reserve
+// list. No element iterator points back at the container.
+template <class P> struct HiveChain {
+  using Block = HiveBlock<P>;
+  Block *first = nullptr;
+  Block *last = nullptr;
+  Block *available = nullptr;
+  Block *reserved = nullptr;
+  size_t size = 0;
+  size_t capacity = 0;
+
+  void offer(Block *b) noexcept {
+    b->free_next = available;
+    if (available)
+      available->free_prev = b;
+    b->free_prev = nullptr;
+    available = b;
+  }
+  void withdraw(Block *b) noexcept {
+    if (b->free_prev)
+      b->free_prev->free_next = b->free_next;
+    else
+      available = b->free_next;
+    if (b->free_next)
+      b->free_next->free_prev = b->free_prev;
+    b->free_prev = nullptr;
+    b->free_next = nullptr;
+  }
+  void append(Block *b) noexcept {
+    if (last && last->order == size_t(-1)) {
+      size_t order = 0;
+      for (auto p = first; p; p = p->next)
+        p->order = order++;
+    }
+    b->prev = last;
+    b->next = nullptr;
+    b->order = last ? last->order + 1 : 0;
+    if (last)
+      last->next = b;
+    else
+      first = b;
+    last = b;
+    if (b->slots.available)
+      offer(b);
+  }
+  void detach(Block *b) noexcept {
+    if (b->slots.available)
+      withdraw(b);
+    if (b->prev)
+      b->prev->next = b->next;
+    else
+      first = b->next;
+    if (b->next)
+      b->next->prev = b->prev;
+    else
+      last = b->prev;
+    b->prev = nullptr;
+    b->next = nullptr;
+  }
+  void keep(Block *b) noexcept {
+    b->next = reserved;
+    reserved = b;
+  }
+};
+
+// Allocate the header, any extra occupancy words and the element array
+// through the same allocator. A failed construction never publishes an
+// incomplete block to the chain.
+template <class Alloc> struct HiveStorage {
+  using Traits = allocator_traits<Alloc>;
+  using Block = HiveBlock<typename Traits::pointer>;
+  using Pool = typename Traits::template rebind_alloc<Block>;
+  using Headers = allocator_traits<Pool>;
+  using Word = HiveSlots::Word;
+  using Words = typename Traits::template rebind_alloc<Word>;
+  using Bits = allocator_traits<Words>;
+  [[no_unique_address]] Alloc alloc;
+
+  constexpr explicit HiveStorage(const Alloc &a) noexcept : alloc(a) {}
+  constexpr explicit HiveStorage(Alloc &&a) noexcept : alloc(std::move(a)) {}
+
+  void free_header(Block *b) noexcept {
+    if (b->slots.words != std::addressof(b->slots.local)) {
+      Words words(alloc);
+      using W = typename Bits::pointer;
+      auto p = pointer_traits<W>::pointer_to(*b->slots.words);
+      for (size_t i = 0; i < b->slots.groups(); ++i)
+        std::destroy_at(b->slots.words + i);
+      Bits::deallocate(words, p, b->slots.groups());
+    }
+    Pool pool(alloc);
+    using P = typename Headers::pointer;
+    auto p = pointer_traits<P>::pointer_to(*b);
+    std::destroy_at(b);
+    Headers::deallocate(pool, p, 1);
+  }
+  Block *create(size_t capacity) {
+    Pool pool(alloc);
+    auto mem = Headers::allocate(pool, 1);
+    auto b = std::construct_at(std::to_address(mem), capacity);
+    try {
+      if (b->slots.groups() > 1) {
+        Words words(alloc);
+        auto bits = Bits::allocate(words, b->slots.groups());
+        b->slots.words = std::to_address(bits);
+        for (size_t i = 0; i < b->slots.groups(); ++i)
+          std::construct_at(b->slots.words + i, Word(0));
+      }
+      b->storage = Traits::allocate(alloc, capacity);
+    } catch (...) {
+      free_header(b);
+      throw;
+    }
+    return b;
+  }
+  void release(Block *b) noexcept {
+    Traits::deallocate(alloc, b->storage, b->slots.capacity);
+    free_header(b);
+  }
+  size_t clear(Block *b) noexcept {
+    size_t removed = 0;
+    while (b->slots.occupied) {
+      size_t i = b->slots.first();
+      Traits::destroy(alloc, b->data() + i);
+      b->slots.erase(i);
+      ++removed;
+    }
+    return removed;
+  }
+};
+} // namespace std::__cf

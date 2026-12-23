@@ -1,6 +1,7 @@
 #pragma once
 #include <__cf/associative_traits>
 #include <__cf/from_range>
+#include <__cf/permute_indices>
 #include <__cf/synth_compare>
 #include <algorithm>
 #include <tuple>
@@ -98,16 +99,7 @@ constexpr void flat_merge(const Keys &keys, const Compare &comp, size_t middle,
   if (middle)
     std::inplace_merge(order.begin(), order.begin() + middle, order.end(),
                        less);
-  for (size_t start = 0; start < n; ++start) {
-    size_t i = start;
-    while (order[i] != start) {
-      size_t next = order[i];
-      exchange(i, next);
-      order[i] = i;
-      i = next;
-    }
-    order[i] = i;
-  }
+  __cf::permute_indices(order, exchange);
 }
 } // namespace __cf
 } // namespace std

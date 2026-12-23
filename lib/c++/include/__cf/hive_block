@@ -1,0 +1,164 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/iterator_traits>
+#include <__cf/pointer_traits>
+#include <bit>
+#include <compare>
+namespace std::__cf {
+// One bit per slot. Two summaries let traversal skip empty words and
+// insertion skip full words, even when only one slot in a block is live.
+// The first word fits in the block header for small blocks.
+struct HiveSlots {
+  using Word = unsigned long long;
+  static constexpr size_t limit = 64 * 64;
+  size_t capacity;
+  Word local = 0;
+  Word *words;
+  Word occupied = 0;
+  Word available;
+
+  static constexpr Word bit(size_t i) noexcept { return Word(1) << (i & 63); }
+  static constexpr Word prefix(size_t n) noexcept {
+    return n == 64 ? ~Word(0) : bit(n) - 1;
+  }
+  static constexpr Word suffix(size_t i) noexcept {
+    return ~Word(1) << (i & 63);
+  }
+  static constexpr size_t low(Word w) noexcept { return std::countr_zero(w); }
+  static constexpr size_t high(Word w) noexcept {
+    return 63 - std::countl_zero(w);
+  }
+  constexpr explicit HiveSlots(size_t n) noexcept
+      : capacity(n), words(&local), available(prefix(groups())) {}
+  constexpr size_t groups() const noexcept { return (capacity + 63) / 64; }
+  constexpr bool has(size_t i) const noexcept {
+    return i < capacity && (words[i / 64] & bit(i)) != 0;
+  }
+  constexpr size_t vacancy() const noexcept {
+    auto j = low(available);
+    return j * 64 + low(~words[j]);
+  }
+  constexpr void insert(size_t i) noexcept {
+    size_t j = i / 64;
+    words[j] |= bit(i);
+    occupied |= bit(j);
+    size_t n = capacity - 64 * j;
+    if (words[j] == prefix(n < 64 ? n : 64))
+      available &= ~bit(j);
+  }
+  constexpr void erase(size_t i) noexcept {
+    size_t j = i / 64;
+    words[j] &= ~bit(i);
+    available |= bit(j);
+    if (!words[j])
+      occupied &= ~bit(j);
+  }
+  constexpr size_t first() const noexcept {
+    auto j = low(occupied);
+    return j * 64 + low(words[j]);
+  }
+  constexpr size_t last() const noexcept {
+    auto j = high(occupied);
+    return j * 64 + high(words[j]);
+  }
+  constexpr size_t next(size_t i) const noexcept {
+    size_t j = i / 64;
+    if (auto w = words[j] & suffix(i))
+      return j * 64 + low(w);
+    if (auto groups = occupied & suffix(j)) {
+      j = low(groups);
+      return j * 64 + low(words[j]);
+    }
+    return limit;
+  }
+  constexpr size_t previous(size_t i) const noexcept {
+    size_t j = i / 64;
+    if (auto w = words[j] & (bit(i) - 1))
+      return j * 64 + high(w);
+    if (auto groups = occupied & (bit(j) - 1)) {
+      j = high(groups);
+      return j * 64 + high(words[j]);
+    }
+    return limit;
+  }
+};
+
+template <class P> struct HiveBlock {
+  HiveBlock *prev = nullptr;
+  HiveBlock *next = nullptr;
+  HiveBlock *free_prev = nullptr;
+  HiveBlock *free_next = nullptr;
+  size_t order = 0;
+  P storage{};
+  HiveSlots slots;
+  explicit HiveBlock(size_t n) noexcept : slots(n) {}
+  auto data() const noexcept { return std::to_address(storage); }
+};
+
+template <class T, class P, bool Const> struct HiveIterator {
+  using iterator_concept = bidirectional_iterator_tag;
+  using iterator_category = bidirectional_iterator_tag;
+  using value_type = T;
+  using difference_type = ptrdiff_t;
+  using pointer = conditional_t<Const, const T *, T *>;
+  using reference = conditional_t<Const, const T &, T &>;
+  using Block = HiveBlock<P>;
+  Block *__block = nullptr;
+  size_t __slot = HiveSlots::limit;
+  HiveIterator() noexcept = default;
+  HiveIterator(Block *b, size_t i) noexcept : __block(b), __slot(i) {}
+  template <bool Other>
+    requires(Const && !Other)
+  HiveIterator(const HiveIterator<T, P, Other> &x) noexcept
+      : __block(x.__block), __slot(x.__slot) {}
+  reference operator*() const noexcept {
+    __builtin_cfcpp_precondition(__block && __block->slots.has(__slot));
+    return __block->data()[__slot];
+  }
+  pointer operator->() const noexcept { return std::addressof(**this); }
+  HiveIterator &operator++() noexcept {
+    __builtin_cfcpp_precondition(__block && __block->slots.has(__slot));
+    __slot = __block->slots.next(__slot);
+    if (__slot == HiveSlots::limit && __block->next) {
+      __block = __block->next;
+      __slot = __block->slots.first();
+    }
+    return *this;
+  }
+  HiveIterator operator++(int) noexcept {
+    auto i = *this;
+    ++*this;
+    return i;
+  }
+  HiveIterator &operator--() noexcept {
+    __builtin_cfcpp_precondition(__block);
+    if (__slot == HiveSlots::limit)
+      __slot = __block->slots.last();
+    else {
+      __slot = __block->slots.previous(__slot);
+      if (__slot == HiveSlots::limit) {
+        __builtin_cfcpp_precondition(__block->prev);
+        __block = __block->prev;
+        __slot = __block->slots.last();
+      }
+    }
+    return *this;
+  }
+  HiveIterator operator--(int) noexcept {
+    auto i = *this;
+    --*this;
+    return i;
+  }
+  template <bool Other>
+  bool operator==(const HiveIterator<T, P, Other> &x) const noexcept {
+    return __block == x.__block && __slot == x.__slot;
+  }
+  template <bool Other>
+  strong_ordering
+  operator<=>(const HiveIterator<T, P, Other> &x) const noexcept {
+    if (__block == x.__block)
+      return __slot <=> x.__slot;
+    return __block->order <=> x.__block->order;
+  }
+};
+} // namespace std::__cf

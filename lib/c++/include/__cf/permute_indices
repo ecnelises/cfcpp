@@ -1,0 +1,20 @@
+#pragma once
+#include <cstddef>
+namespace std::__cf {
+// order[i] names the source for destination i. Follow each cycle once,
+// replacing visited offsets with their final positions. The caller chooses
+// which objects to exchange, including any parallel sequences.
+template <class Order, class Exchange>
+constexpr void permute_indices(Order &order, Exchange exchange) {
+  for (size_t start = 0; start < order.size(); ++start) {
+    size_t i = start;
+    while (order[i] != start) {
+      size_t next = order[i];
+      exchange(i, next);
+      order[i] = i;
+      i = next;
+    }
+    order[i] = i;
+  }
+}
+} // namespace std::__cf

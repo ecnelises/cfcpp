@@ -1,0 +1,158 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/associative_traits>
+#include <__cf/from_range>
+#include <__cf/hive_storage>
+#include <__cf/permute_indices>
+#include <__cf/pmr_fwd>
+#include <__cf/range_access>
+#include <__cf/version_hive>
+#include <algorithm>
+#include <initializer_list>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+namespace std {
+struct hive_limits {
+  size_t min;
+  size_t max;
+  constexpr hive_limits(size_t minimum, size_t maximum) noexcept
+      : min(minimum), max(maximum) {}
+};
+
+template <class T, class Alloc = allocator<T>> class hive {
+  using Traits = allocator_traits<Alloc>;
+  static_assert(is_same_v<typename Traits::value_type, T>);
+
+public:
+  using value_type = T;
+  using allocator_type = Alloc;
+  using pointer = typename Traits::pointer;
+  using const_pointer = typename Traits::const_pointer;
+  using reference = value_type &;
+  using const_reference = const value_type &;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using iterator = __cf::HiveIterator<T, pointer, false>;
+  using const_iterator = __cf::HiveIterator<T, pointer, true>;
+  using reverse_iterator = std::reverse_iterator<iterator>;
+  using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+  static constexpr hive_limits block_capacity_hard_limits() noexcept {
+    size_t n = __cf::HiveSlots::limit;
+    if constexpr (requires {
+                    typename integral_constant<size_t,
+                                               Traits::max_size(Alloc())>;
+                  }) {
+      auto maximum = Traits::max_size(Alloc());
+      if (maximum < n)
+        n = maximum;
+    }
+    return {1, n};
+  }
+  static constexpr hive_limits block_capacity_default_limits() noexcept {
+    return block_capacity_hard_limits();
+  }
+  static constexpr bool is_within_hard_limits(hive_limits lim) noexcept {
+    auto h = block_capacity_hard_limits();
+    return h.min <= lim.min && lim.min <= lim.max && lim.max <= h.max;
+  }
+  constexpr hive_limits block_capacity_limits() const noexcept {
+    return __limits;
+  }
+
+private:
+  using Storage = __cf::HiveStorage<Alloc>;
+  using Chain = __cf::HiveChain<pointer>;
+  using Block = typename Storage::Block;
+  static constexpr size_t __end_slot = __cf::HiveSlots::limit;
+  [[no_unique_address]] Storage __storage;
+  Chain __chain{};
+  hive_limits __limits = block_capacity_default_limits();
+
+  static constexpr void __check_limits(hive_limits lim) {
+    if (!is_within_hard_limits(lim))
+      throw length_error("hive block limits");
+  }
+  static bool __within(const Block *b, hive_limits lim) noexcept {
+    return lim.min <= b->slots.capacity && b->slots.capacity <= lim.max;
+  }
+  size_t __growth() const {
+    size_t remaining = max_size() - capacity();
+    if (remaining < __limits.min)
+      throw length_error("hive capacity");
+    size_t n = capacity() ? capacity() : 8;
+    if (n < __limits.min)
+      n = __limits.min;
+    if (n > __limits.max)
+      n = __limits.max;
+    return n > remaining ? remaining : n;
+  }
+  void __take(hive &x) noexcept {
+    __chain = x.__chain;
+    __limits = x.__limits;
+    x.__chain = Chain{};
+  }
+  void __move_elements(hive &x) {
+    reserve(x.size());
+    for (auto &e : x)
+      emplace(std::move(e));
+    x.clear();
+  }
+  void __reset() noexcept {
+    clear();
+    trim_capacity();
+  }
+  void __replace(hive &x) noexcept {
+    __reset();
+    __take(x);
+  }
+  template <class I, class S> void __insert(I i, S last) {
+    for (; i != last; ++i)
+      emplace(*i);
+  }
+
+public:
+#include <__cf/hive_constructors>
+  allocator_type get_allocator() const noexcept { return __storage.alloc; }
+  iterator begin() noexcept {
+    auto b = __chain.first;
+    return {b, b ? b->slots.first() : __end_slot};
+  }
+  const_iterator begin() const noexcept {
+    auto b = __chain.first;
+    return {b, b ? b->slots.first() : __end_slot};
+  }
+  iterator end() noexcept { return {__chain.last, __end_slot}; }
+  const_iterator end() const noexcept { return {__chain.last, __end_slot}; }
+  reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+  const_reverse_iterator rbegin() const noexcept {
+    return const_reverse_iterator(end());
+  }
+  reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+  const_reverse_iterator rend() const noexcept {
+    return const_reverse_iterator(begin());
+  }
+  const_iterator cbegin() const noexcept { return begin(); }
+  const_iterator cend() const noexcept { return end(); }
+  const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+  const_reverse_iterator crend() const noexcept { return rend(); }
+
+  bool empty() const noexcept { return !__chain.size; }
+  size_type size() const noexcept { return __chain.size; }
+  size_type capacity() const noexcept { return __chain.capacity; }
+  size_type max_size() const noexcept {
+    size_t n = Traits::max_size(__storage.alloc);
+    size_t limit = static_cast<size_t>(numeric_limits<difference_type>::max());
+    return n < limit ? n : limit;
+  }
+
+#include <__cf/hive_capacity>
+#include <__cf/hive_modifiers>
+#include <__cf/hive_operations>
+};
+
+#include <__cf/hive_nonmembers>
+} // namespace std
+#endif

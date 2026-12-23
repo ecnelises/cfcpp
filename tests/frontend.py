@@ -150,6 +150,10 @@ int main() {
         def test_ordered_sequences(self):
             self.check_native_model("ordered_sequences", 20, "32768 ordered container edits\n")
 
+        def test_hive_edits(self):
+            self.check_native_model("hive_edits", 26,
+                                    "32768 hive edits and 8192 sparse slots\n")
+
         def test_flat_containers(self):
             self.check_native_model("flat_containers", 23,
                                     "32768 flat container edits and 4096 searches\n")
@@ -740,6 +744,7 @@ int main() {
                     self.assertEqual("flat_map" in accepted, year >= 23)
                     self.assertEqual("flat_set" in accepted, year >= 23)
                     self.assertEqual("linalg" in accepted, year >= 26)
+                    self.assertEqual("hive" in accepted, year >= 26)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",
                                      "valarray", "execution", "map", "set",

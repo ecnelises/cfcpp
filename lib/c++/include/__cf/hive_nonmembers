@@ -1,0 +1,35 @@
+template <class I, class A = allocator<iter_value_t<I>>>
+  requires(__cf::LegacyInput<I> && __cf::LooksLikeAllocator<A>)
+hive(I, I, A = A()) -> hive<iter_value_t<I>, A>;
+template <class I, class A = allocator<iter_value_t<I>>>
+  requires(__cf::LegacyInput<I> && __cf::LooksLikeAllocator<A>)
+hive(I, I, hive_limits, A = A()) -> hive<iter_value_t<I>, A>;
+template <class R, class A = allocator<ranges::range_value_t<R>>>
+  requires(ranges::input_range<R> && __cf::LooksLikeAllocator<A>)
+hive(from_range_t, R &&, A = A()) -> hive<ranges::range_value_t<R>, A>;
+template <class R, class A = allocator<ranges::range_value_t<R>>>
+  requires(ranges::input_range<R> && __cf::LooksLikeAllocator<A>)
+hive(from_range_t, R &&, hive_limits, A = A())
+    -> hive<ranges::range_value_t<R>, A>;
+
+template <class T, class Alloc>
+void swap(hive<T, Alloc> &x, hive<T, Alloc> &y) noexcept(noexcept(x.swap(y))) {
+  x.swap(y);
+}
+template <class T, class Alloc, class Predicate>
+typename hive<T, Alloc>::size_type erase_if(hive<T, Alloc> &c, Predicate pred) {
+  auto original = c.size();
+  for (auto i = c.begin(); i != c.end();)
+    if (pred(*i))
+      i = c.erase(i);
+    else
+      ++i;
+  return original - c.size();
+}
+template <class T, class Alloc, class U = T>
+typename hive<T, Alloc>::size_type erase(hive<T, Alloc> &c, const U &value) {
+  return std::erase_if(c, [&](const auto &e) -> bool { return e == value; });
+}
+namespace pmr {
+template <class T> using hive = std::hive<T, polymorphic_allocator<T>>;
+} // namespace pmr

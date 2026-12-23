@@ -1,0 +1,105 @@
+private:
+// Use the fewest blocks possible. Leave enough space for every later
+// block to reach the requested minimum without needless rounding.
+static size_type __plan(size_type n, hive_limits l, size_type room) {
+  const size_type extra = (n - 1) / l.max;
+  const size_type tail = extra * l.min;
+  if (n > room || room - tail < l.min)
+    throw length_error("hive::reserve");
+  return n - tail < l.min ? tail + l.min : n;
+}
+void __transfer_active(hive &x) noexcept {
+  while (auto b = x.__chain.first) {
+    x.__chain.detach(b);
+    __chain.append(b);
+    __chain.capacity += b->slots.capacity;
+    x.__chain.capacity -= b->slots.capacity;
+  }
+  __chain.size += x.__chain.size;
+  x.__chain.size = 0;
+}
+
+public:
+void reserve(size_type n) {
+  if (n <= capacity())
+    return;
+  size_type need = __plan(n - capacity(), __limits, max_size() - capacity());
+  while (need) {
+    size_type tail = ((need - 1) / __limits.max) * __limits.min;
+    size_type count = need - tail;
+    if (count > __limits.max)
+      count = __limits.max;
+    auto b = __storage.create(count);
+    __chain.keep(b);
+    __chain.capacity += count;
+    need -= count;
+  }
+}
+void trim_capacity() noexcept { trim_capacity(0); }
+void trim_capacity(size_type n) noexcept {
+  while (__chain.reserved && n < capacity()) {
+    auto b = __chain.reserved;
+    if (capacity() - b->slots.capacity < n)
+      break;
+    __chain.reserved = b->next;
+    __chain.capacity -= b->slots.capacity;
+    __storage.release(b);
+  }
+}
+void shrink_to_fit() {
+  trim_capacity();
+  if (size() == capacity() ||
+      __plan(size(), __limits, max_size()) >= capacity())
+    return;
+  hive next(__limits, __storage.alloc);
+  next.reserve(size());
+  for (auto &e : *this)
+    next.emplace(std::move_if_noexcept(e));
+  __replace(next);
+}
+void reshape(hive_limits limits) {
+  __check_limits(limits);
+  // Only relocate elements whose current blocks would be invalid.
+  // Allocate all replacement storage before moving the first element.
+  size_type count = 0;
+  size_type retained = 0;
+  for (auto b = __chain.first; b; b = b->next) {
+    if (__within(b, limits))
+      retained += b->slots.capacity;
+    else
+      for (auto i = b->slots.first(); i != __end_slot; i = b->slots.next(i))
+        ++count;
+  }
+  hive moved(limits, __storage.alloc);
+  if (count) {
+    __plan(count, limits, max_size() - retained);
+    moved.reserve(count);
+    for (auto b = __chain.first; b; b = b->next)
+      if (!__within(b, limits))
+        for (auto i = b->slots.first(); i != __end_slot; i = b->slots.next(i))
+          moved.emplace(std::move_if_noexcept(b->data()[i]));
+    auto b = __chain.first;
+    while (b) {
+      auto next = b->next;
+      if (!__within(b, limits)) {
+        __chain.detach(b);
+        __chain.size -= __storage.clear(b);
+        __chain.capacity -= b->slots.capacity;
+        __storage.release(b);
+      }
+      b = next;
+    }
+  }
+  auto p = &__chain.reserved;
+  while (*p) {
+    auto b = *p;
+    if (!__within(b, limits) || capacity() > max_size() - moved.capacity()) {
+      *p = b->next;
+      __chain.capacity -= b->slots.capacity;
+      __storage.release(b);
+    } else
+      p = &b->next;
+  }
+  __transfer_active(moved);
+  __limits = limits;
+}

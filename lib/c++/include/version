@@ -26,6 +26,7 @@
 #include <__cf/version_fstream>
 #include <__cf/version_functional>
 #include <__cf/version_generator>
+#include <__cf/version_hive>
 #include <__cf/version_inplace_vector>
 #include <__cf/version_ios>
 #include <__cf/version_iterator>

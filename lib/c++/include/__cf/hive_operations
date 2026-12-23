@@ -1,0 +1,72 @@
+void splice(hive &x) {
+  if (this == &x)
+    return;
+  if constexpr (!Traits::is_always_equal::value)
+    __builtin_cfcpp_precondition(__storage.alloc == x.__storage.alloc);
+  size_type room = max_size() - capacity();
+  for (auto b = x.__chain.first; b; b = b->next) {
+    if (!__within(b, __limits) || b->slots.capacity > room)
+      throw length_error("hive::splice");
+    room -= b->slots.capacity;
+  }
+  __transfer_active(x);
+}
+void splice(hive &&x) { splice(x); }
+template <class BinaryPredicate = equal_to<T>>
+size_type unique(BinaryPredicate pred = BinaryPredicate()) {
+  if (empty())
+    return 0;
+  size_type original = size();
+  auto previous = begin();
+  auto i = previous;
+  ++i;
+  while (i != end()) {
+    if (pred(*i, *previous))
+      i = erase(i);
+    else {
+      previous = i;
+      ++i;
+    }
+  }
+  return original - size();
+}
+template <class Compare = less<T>> void sort(Compare comp = Compare()) {
+  if (size() < 2)
+    return;
+  using Addresses = typename Traits::template rebind_alloc<T *>;
+  using Indices = typename Traits::template rebind_alloc<size_t>;
+  vector<T *, Addresses> slots{Addresses(__storage.alloc)};
+  vector<size_t, Indices> order{Indices(__storage.alloc)};
+  slots.reserve(size());
+  order.reserve(size());
+  for (auto &v : *this) {
+    slots.push_back(std::addressof(v));
+    order.push_back(order.size());
+  }
+  std::sort(order.begin(), order.end(),
+            [&](size_t a, size_t b) { return comp(*slots[a], *slots[b]); });
+  __cf::permute_indices(
+      order, [&](size_t i, size_t j) { ranges::swap(*slots[i], *slots[j]); });
+}
+
+private:
+iterator __find(const_pointer p) const noexcept {
+  auto address = std::to_address(p);
+  less<const T *> before;
+  for (auto b = __chain.first; b; b = b->next) {
+    auto base = b->data();
+    if (!before(address, base) && before(address, base + b->slots.capacity)) {
+      auto slot = static_cast<size_t>(address - base);
+      __builtin_cfcpp_precondition(b->slots.has(slot));
+      return {b, slot};
+    }
+  }
+  __builtin_cfcpp_precondition(false);
+  return {__chain.last, __end_slot};
+}
+
+public:
+iterator get_iterator(const_pointer p) noexcept { return __find(p); }
+const_iterator get_iterator(const_pointer p) const noexcept {
+  return __find(p);
+}
