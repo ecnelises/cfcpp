@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_source_location 201907L

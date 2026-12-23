@@ -27,6 +27,37 @@ int main() { W w; return w.f(); }
                     self.assertEqual(diag["code"], "E.constraint.recursive")
                     self.assertEqual(diag["location"]["line"], 2)
 
+        def test_source_location_policy(self):
+            source = r"""#include <source_location>
+#include <cstdio>
+using L = std::source_location;
+void report(L value = L::current()) {
+  std::printf("%s %u %u %s\n", value.file_name(), value.line(), value.column(), value.function_name());
+}
+namespace example {
+struct Site {
+  static void record() {
+#line 720 "reported.cc"
+    report();
+    report(L::current());
+  }
+};
+}
+int main() { example::Site::record(); }
+"""
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "site.cpp"
+                src.write_text(source)
+                for year in (20, 23, 26):
+                    with self.subTest(year=year):
+                        result = json.loads(tool("", "--run", "--json", f"-std=c++{year}", src))
+                        self.assertEqual(result["result"], 0)
+                        self.assertEqual(result["stdout"],
+                                         "reported.cc 720 11 record\nreported.cc 721 22 record\n")
+                src.write_text("consteval int f() noexcept = __builtin_cfcpp_source_location;\n")
+                error = json.loads(tool("check", "--json", src, ok=False))
+                self.assertEqual(error["code"], "E.builtin.signature")
+
         def test_searchers(self):
             src = ROOT / "tests/programs/searchers.cpp"
             with tempfile.TemporaryDirectory() as tmp:

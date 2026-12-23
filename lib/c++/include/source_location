@@ -1,0 +1,26 @@
+#pragma once
+#include <__cf/version_source_location>
+#include <cstdint>
+
+namespace std {
+struct source_location {
+  static consteval source_location
+  current() noexcept = __builtin_cfcpp_source_location;
+  constexpr source_location() noexcept
+      : __line(0), __column(0), __file(""), __function("") {}
+  constexpr source_location(const source_location &) noexcept = default;
+  constexpr source_location &
+  operator=(const source_location &) noexcept = default;
+
+  constexpr uint_least32_t line() const noexcept { return __line; }
+  constexpr uint_least32_t column() const noexcept { return __column; }
+  constexpr const char *file_name() const noexcept { return __file; }
+  constexpr const char *function_name() const noexcept { return __function; }
+
+private:
+  uint_least32_t __line;
+  uint_least32_t __column;
+  const char *__file;
+  const char *__function;
+};
+} // namespace std

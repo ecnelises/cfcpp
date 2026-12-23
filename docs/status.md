@@ -23,6 +23,12 @@ This project is based on the publicly available working drafts [N4861](https://t
 
 The native exception implementation has its own exception state and cleanup conventions, with each generated exception pool storing up to 16 active exception records and lacking thread isolation. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+## Source location
+
+The `current()` of [`std::source_location`](../lib/c++/include/source_location) uses the presumed file name and line number after preprocessing. The column for an explicit call is the position of the left parenthesis, with the first column being 1. Macro expansions use the expansion location. Inside a function, the function name is used without the outer scope; outside a function, an empty string is used. For default construction, the line and column are zero, and both strings are empty.
+
+When referring to default arguments, the [frontend](../src/front/source_location.cpp) retains the name lookup results from the declaration and rebinds the `current()` that appear directly within them. Default member initializers use the location of the definition of the selected constructor or the location of aggregate initialization. `current()` called from other function bodies retain the location within that function. Implicitly generated default constructors use the location of the class definition.
+
 ## Conformance requirements
 
 Standard diagnostic rules, non-well-formed programs requiring no diagnostics, implementation-defined behavior, unspecified behavior, undefined behavior, and C++26 error behavior should be handled separately. Tests do not determine expectations solely based on the results of a specific host compiler, nor do they specify portable native execution output for programs with undefined behavior. The criteria for determining check modes are detailed in the [VM documentation](vm.md).

@@ -160,7 +160,9 @@ class Parser {
   void record_body(Record *r);
   void complete_special_members(Record &record);
   void save_default(Variable *field, bool equal);
-  Expr member_default(Variable *field);
+  Expr source_location(Ty type, const Loc &loc, string function);
+  Expr default_at(Expr init, const Loc &loc, string_view function);
+  Expr member_default(Variable *field, const Loc &use = {});
   Expr parameter_default(Variable *parameter, const Loc &use);
   void default_exceptions(Record &record);
   void require_destructor(Ty type, const Loc &loc);

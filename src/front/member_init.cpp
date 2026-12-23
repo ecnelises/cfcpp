@@ -123,7 +123,10 @@ Expr Parser::parameter_default(Variable *v, const Loc &use) {
   return v->init;
 }
 
-Expr Parser::member_default(Variable *field) {
+Expr Parser::member_default(Variable *field, const Loc &use) {
+  if (use)
+    return default_at(member_default(field), use,
+                      fn ? string_view(fn->name) : string_view{});
   if (!field->pending_default)
     return field->init;
   auto &saved = ctx.default_initializers.at(field);

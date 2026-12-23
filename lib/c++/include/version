@@ -19,6 +19,7 @@
 #include <__cf/version_new>
 #include <__cf/version_optional>
 #include <__cf/version_ranges>
+#include <__cf/version_source_location>
 #include <__cf/version_span>
 #include <__cf/version_tuple>
 #include <__cf/version_type_traits>

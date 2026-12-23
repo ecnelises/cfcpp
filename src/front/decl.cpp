@@ -1062,6 +1062,13 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                    "E.virtual.member");
       f->pure = true;
       f->defined = false;
+    } else if (take("__builtin_cfcpp_source_location")) {
+      if (!owner || owner->name != "std::source_location" || !f->is_static ||
+          !f->immediate || !f->no_throw || f->result != owner->type ||
+          !f->params.empty() || f->variadic)
+        diagnostic(f->loc, "invalid source location intrinsic",
+                   "E.builtin.signature");
+      f->source_location = true;
     } else if (take("delete")) {
       f->is_deleted = true;
       f->weak = !f->local;
@@ -1244,7 +1251,7 @@ void Parser::function_body(Function *f) {
         if (f->owner->is_union && !init.empty() && !init.contains(field->name))
           continue;
         auto value = init.contains(field->name) ? init.at(field->name)
-                                                : member_default(field);
+                                                : member_default(field, f->loc);
         if (f->owner->is_union && !value)
           continue;
         if (!value && field->type->aggregate()) {

@@ -570,6 +570,8 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
   if (object && object->access_through)
     through = object->access_through;
   require_access(*f, loc, through);
+  if (f->source_location)
+    return source_location(f->result, loc, fn ? unqualified(fn->name) : "");
   if (!unevaluated || f->result->placeholder())
     require_body(f, loc);
   if (f->result->placeholder())
@@ -582,8 +584,11 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
                  "E.object.missing");
     args.insert(args.begin(), object);
   }
-  while (args.size() < f->params.size())
-    args.push_back(parameter_default(f->params[args.size()], loc));
+  while (args.size() < f->params.size()) {
+    auto init = parameter_default(f->params[args.size()], loc);
+    args.push_back(
+        default_at(init, loc, fn ? string_view(fn->name) : string_view{}));
+  }
   for (size_t i = 0; i < args.size(); ++i) {
     if (i < f->params.size())
       args[i] = args[i]->kind == N::Init && !args[i]->type

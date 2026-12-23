@@ -1,0 +1,53 @@
+#include "front/parser.hpp"
+
+namespace cf::front {
+Expr Parser::source_location(Ty type, const Loc &loc, string function) {
+  auto &fields = type->record->fields;
+  if (fields.size() != 4 || !fields[0]->type->integral() ||
+      !fields[1]->type->integral() || !fields[2]->type->ptr() ||
+      !fields[3]->type->ptr())
+    diagnostic(loc, "invalid source location layout", "E.builtin.signature");
+  auto text = [&](string bytes) {
+    Quoted q;
+    q.bytes = std::move(bytes);
+    return decay(ctx.string_node({Kind::String, "", loc}, q));
+  };
+  return ctx.make(N::Init, loc, type,
+                  {ctx.literal(loc, fields[0]->type, loc.line),
+                   ctx.literal(loc, fields[1]->type, loc.column),
+                   text(loc.file), text(std::move(function))},
+                  "source_location");
+}
+
+// [support.srcloc.cons] Keep lookup, overload resolution, and all other
+// declaration-site bindings. Only paths leading to current() need a copy.
+// Sharing the original default between two callers must not share a site.
+Expr Parser::default_at(Expr init, const Loc &loc, string_view function) {
+  if (!init || !loc || !ctx.names.contains("std::source_location"))
+    return init;
+  std::unordered_map<Expr, Expr> seen;
+  auto rebind = [&](auto &&visit, Expr expr) -> Expr {
+    if (!expr)
+      return nullptr;
+    if (auto it = seen.find(expr); it != seen.end())
+      return it->second;
+    Expr result = expr;
+    if (expr->kind == N::Init && expr->text == "source_location")
+      result = source_location(expr->type, loc, unqualified(function));
+    else {
+      for (size_t i = 0; i < expr->children.size(); ++i) {
+        auto old = expr->arg(i);
+        auto next = visit(visit, old);
+        if (next == old)
+          continue;
+        if (result == expr)
+          result = &ctx.nodes.emplace_back(*expr);
+        result->children[i] = next;
+      }
+    }
+    seen.emplace(expr, result);
+    return result;
+  };
+  return rebind(rebind, init);
+}
+} // namespace cf::front
