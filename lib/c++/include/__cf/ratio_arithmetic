@@ -1,0 +1,124 @@
+#pragma once
+#include <cstdint>
+
+namespace std {
+namespace __cf {
+constexpr intmax_t ratio_abs(intmax_t n) { return n < 0 ? -n : n; }
+
+constexpr uintmax_t ratio_gcd(uintmax_t a, uintmax_t b) {
+  while (b) {
+    uintmax_t remainder = a % b;
+    a = b;
+    b = remainder;
+  }
+  return a;
+}
+
+// The targets have 64-bit uintmax_t. Two 63-bit cross products and their
+// sum fit in two words even when the final result needs cancellation.
+struct RatioWide {
+  uintmax_t high;
+  uintmax_t low;
+};
+
+constexpr RatioWide ratio_product(uintmax_t x, uintmax_t y) {
+  constexpr uintmax_t mask = 0xffffffffu;
+  auto a = x >> 32, b = x & mask;
+  auto c = y >> 32, d = y & mask;
+  auto ll = b * d, lh = b * c, hl = a * d;
+  auto carry = (ll >> 32) + (lh & mask) + (hl & mask);
+  return {a * c + (lh >> 32) + (hl >> 32) + (carry >> 32),
+          (carry << 32) | (ll & mask)};
+}
+constexpr bool ratio_before(RatioWide a, RatioWide b) {
+  return a.high < b.high || (a.high == b.high && a.low < b.low);
+}
+constexpr RatioWide ratio_difference(RatioWide a, RatioWide b) {
+  return {a.high - b.high - (a.low < b.low), a.low - b.low};
+}
+constexpr RatioWide ratio_sum(RatioWide a, RatioWide b) {
+  auto low = a.low + b.low;
+  return {a.high + b.high + (low < a.low), low};
+}
+
+struct RatioDivision {
+  uintmax_t quotient;
+  uintmax_t remainder;
+};
+
+constexpr RatioDivision ratio_divmod(RatioWide value, uintmax_t divisor) {
+  if (!value.high || divisor == 1)
+    return {value.low / divisor, value.low % divisor};
+  // The divisor is at most INTMAX_MAX. A shifted remainder therefore
+  // always fits in the unsigned word. The caller checks quotient overflow.
+  auto remainder = value.high % divisor;
+  uintmax_t quotient = 0;
+  for (int bit = 63; bit >= 0; --bit) {
+    remainder = (remainder << 1) | ((value.low >> bit) & 1);
+    quotient <<= 1;
+    if (remainder >= divisor) {
+      remainder -= divisor;
+      ++quotient;
+    }
+  }
+  return {quotient, remainder};
+}
+
+struct RatioValue {
+  intmax_t num;
+  intmax_t den;
+};
+
+constexpr RatioValue ratio_finish(RatioWide numerator, RatioWide denominator,
+                                  bool negative) {
+  if (numerator.high || numerator.low > INTMAX_MAX || denominator.high ||
+      denominator.low > INTMAX_MAX || !denominator.low)
+    return {0, 0};
+  intmax_t magnitude = static_cast<intmax_t>(numerator.low);
+  return {negative ? -magnitude : magnitude,
+          static_cast<intmax_t>(denominator.low)};
+}
+
+constexpr RatioValue ratio_combine(intmax_t a, intmax_t b, intmax_t c,
+                                   intmax_t d, bool subtract) {
+  auto g = ratio_gcd(b, d);
+  auto lhs = ratio_product(ratio_abs(a), d / g);
+  auto rhs = ratio_product(ratio_abs(c), b / g);
+  bool negative = a < 0;
+  bool same_sign = negative == ((c < 0) != subtract);
+  bool reverse = ratio_before(lhs, rhs);
+  auto sum = same_sign ? ratio_sum(lhs, rhs)
+             : reverse ? ratio_difference(rhs, lhs)
+                       : ratio_difference(lhs, rhs);
+  // Since a/b and c/d were reduced, only factors of gcd(b,d) can
+  // still divide the numerator of the sum over the common denominator.
+  auto cancel = ratio_gcd(g, ratio_divmod(sum, g).remainder);
+  if (sum.high >= cancel)
+    return {0, 0};
+  return ratio_finish({0, ratio_divmod(sum, cancel).quotient},
+                      ratio_product(b / g, d / cancel),
+                      negative != (!same_sign && reverse));
+}
+
+constexpr RatioValue ratio_scale(intmax_t a, intmax_t b, intmax_t c, intmax_t d,
+                                 bool divide) {
+  if (divide && !c)
+    return {0, 0};
+  uintmax_t x = ratio_abs(a);
+  uintmax_t y = divide ? d : ratio_abs(c);
+  uintmax_t z = divide ? ratio_abs(c) : d;
+  auto g = ratio_gcd(x, z);
+  auto h = ratio_gcd(y, b);
+  return ratio_finish(ratio_product(x / g, y / h), ratio_product(b / h, z / g),
+                      (a < 0) != (c < 0));
+}
+
+constexpr bool ratio_order(intmax_t a, intmax_t b, intmax_t c, intmax_t d) {
+  if ((a < 0) != (c < 0))
+    return a < 0;
+  auto lhs = ratio_product(ratio_abs(a), d);
+  auto rhs = ratio_product(ratio_abs(c), b);
+  return a < 0 ? ratio_before(rhs, lhs) : ratio_before(lhs, rhs);
+}
+} // namespace __cf
+} // namespace std

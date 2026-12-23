@@ -1,0 +1,99 @@
+#pragma once
+#include <__cf/ratio_arithmetic>
+#include <__cf/version_ratio>
+#include <type_traits>
+
+namespace std {
+template <intmax_t N, intmax_t D = 1> class ratio {
+  static_assert(D != 0, "zero ratio denominator");
+  static_assert(N != INTMAX_MIN && D != INTMAX_MIN,
+                "ratio magnitude is not representable");
+  static constexpr intmax_t divisor =
+      __cf::ratio_gcd(__cf::ratio_abs(N), __cf::ratio_abs(D));
+
+public:
+  static constexpr intmax_t num = (D < 0 ? -N : N) / divisor;
+  static constexpr intmax_t den = __cf::ratio_abs(D) / divisor;
+  using type = ratio<num, den>;
+};
+
+namespace __cf {
+template <class T> struct IsRatio : false_type {};
+template <intmax_t N, intmax_t D> struct IsRatio<ratio<N, D>> : true_type {};
+
+template <class A, class B, int Op> struct RatioCalculation {
+  static_assert(IsRatio<A>::value && IsRatio<B>::value,
+                "expected ratio operands");
+  static_assert(Op != 3 || B::num, "division by a zero ratio");
+  static constexpr RatioValue result =
+      Op < 2 ? ratio_combine(A::num, A::den, B::num, B::den, Op == 1)
+             : ratio_scale(A::num, A::den, B::num, B::den, Op == 3);
+  static_assert(result.den != 0, "ratio result is not representable");
+  using type = ratio<result.num, result.den>;
+};
+} // namespace __cf
+
+template <class A, class B>
+using ratio_add = typename __cf::RatioCalculation<A, B, 0>::type;
+template <class A, class B>
+using ratio_subtract = typename __cf::RatioCalculation<A, B, 1>::type;
+template <class A, class B>
+using ratio_multiply = typename __cf::RatioCalculation<A, B, 2>::type;
+template <class A, class B>
+using ratio_divide = typename __cf::RatioCalculation<A, B, 3>::type;
+
+template <class A, class B>
+struct ratio_equal : bool_constant<A::num == B::num && A::den == B::den> {
+  static_assert(__cf::IsRatio<A>::value && __cf::IsRatio<B>::value,
+                "expected ratio operands");
+};
+template <class A, class B>
+inline constexpr bool ratio_equal_v = ratio_equal<A, B>::value;
+
+template <class A, class B>
+struct ratio_not_equal : bool_constant<!ratio_equal<A, B>::value> {};
+template <class A, class B>
+inline constexpr bool ratio_not_equal_v = ratio_not_equal<A, B>::value;
+
+template <class A, class B>
+struct ratio_less
+    : bool_constant<__cf::ratio_order(A::num, A::den, B::num, B::den)> {
+  static_assert(__cf::IsRatio<A>::value && __cf::IsRatio<B>::value,
+                "expected ratio operands");
+};
+template <class A, class B>
+inline constexpr bool ratio_less_v = ratio_less<A, B>::value;
+
+template <class A, class B>
+struct ratio_less_equal : bool_constant<!ratio_less<B, A>::value> {};
+template <class A, class B>
+inline constexpr bool ratio_less_equal_v = ratio_less_equal<A, B>::value;
+
+template <class A, class B>
+struct ratio_greater : bool_constant<ratio_less<B, A>::value> {};
+template <class A, class B>
+inline constexpr bool ratio_greater_v = ratio_greater<A, B>::value;
+
+template <class A, class B>
+struct ratio_greater_equal : bool_constant<!ratio_less<A, B>::value> {};
+template <class A, class B>
+inline constexpr bool ratio_greater_equal_v = ratio_greater_equal<A, B>::value;
+
+// [ratio.si] The wider SI factors require an intmax_t exceeding 64 bits.
+using atto = ratio<1, 1'000'000'000'000'000'000>;
+using femto = ratio<1, 1'000'000'000'000'000>;
+using pico = ratio<1, 1'000'000'000'000>;
+using nano = ratio<1, 1'000'000'000>;
+using micro = ratio<1, 1'000'000>;
+using milli = ratio<1, 1'000>;
+using centi = ratio<1, 100>;
+using deci = ratio<1, 10>;
+using deca = ratio<10>;
+using hecto = ratio<100>;
+using kilo = ratio<1'000>;
+using mega = ratio<1'000'000>;
+using giga = ratio<1'000'000'000>;
+using tera = ratio<1'000'000'000'000>;
+using peta = ratio<1'000'000'000'000'000>;
+using exa = ratio<1'000'000'000'000'000'000>;
+} // namespace std

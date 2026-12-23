@@ -130,6 +130,17 @@ The cfcpp frontend receives all units in a single invocation, resolves dependenc
 
 Under C++20 and C++23, Clang 19.1 passes the [indirect import ADL](cases/modules/adl-reachable.cpp) and [private fragment](cases/modules/private.cpp) conformance tests, whereas GCC 14.2 rejects the former and reports unimplemented private module fragments. According to the rules of [basic.lookup.argdep](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.argdep), the `value` in the example belongs to the same module and innermost non-inline namespace as the associated entities, allowing the exported function to be found by argument-dependent lookup, while ordinary lookup still cannot directly use the non-forwarded [api::delta](cases/modules/indirect.cpp). These differences are preserved in the reference results.
 
+## Exact checks for compile-time ratios
+
+`make ratio` Generate C++ static assertions from arbitrary-precision results computed in Python `fractions.Fraction`, comparing the numerator, denominator, six relations, and result types of the four operations after reducing `std::ratio`. Division by zero and final unrepresentable results each generate ill-formed programs, requiring the frontend to report `E.static_assert` on the line using the alias. The default set includes 49 decimal pairs, 6 large-number boundary cases, and 128 random inputs with fixed seeds.
+
+~~~sh
+make ratio RATIO_FLAGS='--standard 26 --target vm --count 512 --seed 314159'
+make ratio RATIO_FLAGS='--standard 20 --target x86_64-windows --count 128 --seed 271828'
+~~~
+
+Report `build/ratio.json` retains a summary of the target, version, seed, count, compiler, and generated source code. The target is 64-bit `intmax_t`. The [score implementation](../../lib/c++/include/__cf/ratio_arithmetic) stores the product and difference using two unsigned words. The denominator is first reduced by the greatest common divisor, and then reducible factors are eliminated from the sum or difference. Comparison uses double-word cross-products, including the case where [the two products differ by only 1](cases/library/ratio-neighbor.cpp). The actually declarable SI ratios range from `atto` to `exa`.
+
 ## Reproducible floating-point differential tests
 
 `python3 tests/float_diff.py --reference g++ --count 8192 --seed 314159` On the build machine, generate reference outputs and cfcpp O0 and O2 outputs from the same C++23 program. The inputs include finite IEEE 754 binary32 and binary64 bit patterns, covering positive and negative zero, minimum and maximum finite numbers, subnormal numbers, and boundaries of adjacent binary exponents, along with random samples using a fixed seed. Each input checks ten format fields. The script verifies the total number of lines and fields, and prints the mismatched bit patterns, formats, and results from both sides. This differential result is counted separately from clause test cases to avoid treating repeated random sampling as clause coverage.

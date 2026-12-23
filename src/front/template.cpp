@@ -895,7 +895,12 @@ Expr Parser::template_variable(Template &def, Loc loc) {
         t.text += key.substr(def.name.size());
         break;
       }
-    p.translation_unit();
+    try {
+      p.translation_unit();
+    } catch (Error &error) {
+      note_instantiation(error, ctx.opt, loc, key);
+      throw;
+    }
   }
   if (!ctx.globals.contains(key))
     diagnostic(loc, "failed to instantiate '" + key + "'", "E.template");
