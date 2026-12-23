@@ -39,7 +39,7 @@ struct TemplateMatch {
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
-  void expand_alias(Tokens &form) const;
+  const Template *expand_alias(Tokens &form) const;
   std::optional<bool> function_pattern(const Tokens &form, Ty actual,
                                        bool call);
   bool argument(Tokens form, TemplateArgument arg, bool call = false,

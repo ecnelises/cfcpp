@@ -51,6 +51,13 @@ constraint satisfaction. An [alias template](../tests/conformance/cases/template
 can supply the fixed argument. Ordinary function parameters still admit
 implicit conversions during overload resolution.
 
+[Alias expansion](../src/front/alias_pattern.cpp) resolves the primary
+template in the scope that supplied the template-id. Both deduction and
+partial ordering use that identity. This distinguishes [bases with the
+same class name](../tests/conformance/cases/templates/deduce-primary-qualified.cpp)
+in different namespaces and recognizes a primary reached through a chain
+of aliases.
+
 During [constraint satisfaction](../src/front/constraints.cpp), the
 frontend tracks the template definition and its specialization arguments.
 It diagnoses [cyclic satisfaction](../tests/conformance/cases/diagnostics/constraint-recursive-concept.cpp)

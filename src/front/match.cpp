@@ -315,7 +315,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     return p && capture(*p, arg);
   }
 
-  expand_alias(form);
+  auto declared = expand_alias(form);
   if (!any(form))
     return check_fixed();
   if (auto matched = function_pattern(form, arg.type, call))
@@ -476,6 +476,10 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     auto parameter = std::ranges::find_if(def.params, [&](const auto &p) {
       return p.name == name && p.template_params;
     });
+    auto same_template = [&](const string &actual_name) {
+      return declared ? declared->name == actual_name
+                      : unqualified(actual_name) == name;
+    };
     auto match_instance = [&](TemplateMatch &candidate, Ty type) {
       auto it = parser.ctx.instances.find(type);
       if (it != parser.ctx.instances.end() && parameter != def.params.end()) {
@@ -487,7 +491,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
             !candidate.capture(*parameter, {(*primary)->placeholder(ty)}))
           return false;
       } else if (it == parser.ctx.instances.end() ||
-                 unqualified(it->second.name) != name) {
+                 !same_template(it->second.name)) {
         return false;
       }
       ++candidate.order;
@@ -509,8 +513,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     // receive one expression per initializer-clause.
     if (call && name == "initializer_list" && nested.size() == 1) {
       auto it = parser.ctx.instances.find(actual->plain);
-      if (it == parser.ctx.instances.end() ||
-          unqualified(it->second.name) != name)
+      if (it == parser.ctx.instances.end() || !same_template(it->second.name))
         return argument(nested[0], {actual});
     }
     if (!call || !actual->object() || actual->record->bases.empty() ||

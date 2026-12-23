@@ -73,7 +73,7 @@ std::optional<Tokens> substitute_alias(const Context &ctx,
 }
 } // namespace
 
-void TemplateMatch::expand_alias(Tokens &form) const {
+const Template *TemplateMatch::expand_alias(Tokens &form) const {
   const Template *context = &def;
   for (unsigned depth = 0; depth < 96; ++depth) {
     size_t start = 0;
@@ -82,41 +82,53 @@ void TemplateMatch::expand_alias(Tokens &form) const {
             form[start].is("typename")))
       ++start;
     size_t end = start;
-    string name;
     if (end < form.size() && form[end].is("::"))
-      name += form[end++].text;
+      ++end;
     while (end < form.size() && form[end].id()) {
       if (parameter(form[end]))
-        return;
-      name += form[end++].text;
+        return nullptr;
+      ++end;
       if (end == form.size() || !form[end].is("::"))
         break;
-      name += form[end++].text;
+      ++end;
     }
-    if (end == form.size() || !form[end].is("<") || name.empty())
-      return;
+    if (end == form.size() || !form[end].is("<") || end == start)
+      return nullptr;
     Parser p(parser.ctx, Tokens(form.begin() + end, form.end()));
     p.ns = context->scope;
     p.owner = context->owner;
     p.scopes = context->environment;
+    // Resolve the primary in the declaration that supplied the
+    // template-id, including after following a chain of aliases.
+    string name;
+    for (size_t i = start; i < end; ++i) {
+      if (form[i].is("::") && i > start) {
+        if (auto scope = p.namespace_target(name))
+          name = "::" + *scope;
+      }
+      name += form[i].text;
+    }
     const Template *alias = nullptr;
-    for (auto &path : p.paths(name)) {
+    for (auto &path : p.paths(name, true)) {
       auto found = parser.ctx.generic.find(path);
       if (found == parser.ctx.generic.end())
         continue;
-      for (auto candidate : found->second)
+      for (auto candidate : found->second) {
+        if (candidate->record && !candidate->partial)
+          return candidate;
         if (candidate->alias)
           alias = candidate;
+      }
       break;
     }
     if (!alias)
-      return;
+      return nullptr;
     auto args = p.template_args();
     if (p.is("::"))
-      return;
+      return nullptr;
     auto type = substitute_alias(parser.ctx, *alias, args);
     if (!type || type->empty())
-      return;
+      return nullptr;
     // Preserve the original cv-qualifiers, references and declarator.
     type->insert(type->begin(), form.begin(), form.begin() + start);
     type->insert(type->end(), p.tokens.begin() + p.pos, p.tokens.end());

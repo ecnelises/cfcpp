@@ -46,7 +46,7 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
                                  size_t index, bool outer, int depth = 0) {
   if (depth > 64 || form.empty())
     return {};
-  match.expand_alias(form);
+  auto primary = match.expand_alias(form);
   Pattern type;
   for (size_t i = 0; i < form.size(); ++i) {
     auto &token = form[i];
@@ -94,6 +94,8 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
     else if (token.is("<")) {
       if (type.name.empty() || type.parameter)
         return {};
+      if (primary)
+        type.name = primary->name;
       Tokens nested;
       int level = 1;
       while (++i < form.size()) {
