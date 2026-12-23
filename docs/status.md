@@ -90,3 +90,23 @@ nontrivial elements](../tests/conformance/cases/language/range-for-static.cpp).
 Run `make conformance TEST_FLAGS='--strict --filter "/range-for-"'` to
 check the supported combinations. More involved lifetime extensions,
 nested list members and all template lookup cases still need verification.
+
+## Floating-point literals
+
+The [literal parser](../src/front/expr.cpp) recognizes decimal and
+hexadecimal significands, checks separators within each digit sequence
+and requires a binary exponent for a hexadecimal floating-point literal.
+A raw literal operator receives the original spelling with its separators.
+
+The compiler converts literals directly to the destination precision
+using the host C library in its initial rounding mode. The tested Linux
+host rounds to nearest with ties to even. A range indication from the
+host can accompany an inexact subnormal or a value rounded to zero. The
+parser keeps finite conversions and diagnoses overflow to infinity.
+The [boundary test](../tests/conformance/cases/language/literal-subnormal.cpp)
+includes a decimal input whose result would change if converted to
+binary64 before rounding to binary32.
+
+The current long double model uses binary64. Extended floating-point
+suffixes and a host-independent conversion algorithm remain open.
+See [N5050 lex.fcon](https://timsong-cpp.github.io/cppwp/n5050/lex.fcon).

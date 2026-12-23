@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
-#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 
@@ -104,28 +103,42 @@ Expr Parser::number(const Token &t) {
   auto s = t.text;
   bool hex = s.starts_with("0x") || s.starts_with("0X");
   size_t pos = hex || s.starts_with("0b") || s.starts_with("0B") ? 2 : 0;
+  bool bad_separator = false;
   auto digits = [&](bool hexadecimal) {
-    while (pos < s.size() &&
-           (s[pos] == '\'' ||
-            (hexadecimal ? std::isxdigit(static_cast<unsigned char>(s[pos]))
-                         : std::isdigit(static_cast<unsigned char>(s[pos])))))
+    auto digit = [&](unsigned char c) {
+      return hexadecimal ? std::isxdigit(c) : std::isdigit(c);
+    };
+    auto first = pos;
+    while (pos < s.size()) {
+      if (s[pos] == '\'') {
+        if (pos == first || pos + 1 == s.size() || !digit(s[pos + 1]))
+          bad_separator = true;
+      } else if (!digit(s[pos]))
+        break;
       ++pos;
+    }
+    return pos != first;
   };
-  digits(hex);
-  bool floating = false;
+  bool significand = digits(hex);
+  bool floating = false, exponent = false;
   if (pos < s.size() && s[pos] == '.') {
     floating = true;
     ++pos;
-    digits(hex);
+    significand |= digits(hex);
   }
   if (pos < s.size() && (hex ? (s[pos] == 'p' || s[pos] == 'P')
                              : (s[pos] == 'e' || s[pos] == 'E'))) {
-    floating = true;
+    floating = exponent = true;
     ++pos;
     if (pos < s.size() && (s[pos] == '+' || s[pos] == '-'))
       ++pos;
-    digits(false);
+    if (!digits(false))
+      diagnostic(t.loc, "expected digits in floating literal exponent",
+                 "E.literal.floating");
   }
+  if (floating && (!significand || bad_separator || (hex && !exponent)))
+    diagnostic(t.loc, "invalid floating literal '" + t.text + "'",
+               "E.literal.floating");
   if (pos < s.size()) {
     auto tail = string_view(s).substr(pos);
     auto ordinary = floating ? "fFlL" : "uUlLzZ";
@@ -134,7 +147,7 @@ Expr Parser::number(const Token &t) {
          std::isalpha(static_cast<unsigned char>(tail.front()))))
       return numeric_literal(t, pos, floating);
   }
-  if (!s.contains('.') && s.find_first_of(hex ? "pP" : "eE") == s.npos) {
+  if (!floating) {
     auto n = integer_literal(t, ctx.opt.dialect);
     auto literal = ctx.literal(t.loc, ty.integer(n, t.loc), n.value);
     literal->integer_literal = true;
@@ -145,15 +158,18 @@ Expr Parser::number(const Token &t) {
        extended = s.ends_with('l') || s.ends_with('L');
   if (small || extended)
     s.pop_back();
-  if (hex && s.find_first_of("pP") == s.npos)
-    diagnostic(t.loc,
-               "hexadecimal floating literal requires a binary exponent");
   char *end = nullptr;
-  errno = 0;
-  uint64_t bits = small ? std::bit_cast<uint32_t>(std::strtof(s.c_str(), &end))
-                        : std::bit_cast<uint64_t>(std::strtod(s.c_str(), &end));
-  if (end != s.data() + s.size() || errno == ERANGE)
-    diagnostic(t.loc, "invalid or out-of-range floating literal");
+  // Convert directly to the selected precision. ERANGE can also mean
+  // a correctly rounded subnormal or zero at the bottom of the range.
+  auto convert = [&]<class Word>(auto value) -> uint64_t {
+    if (end != s.data() + s.size() || !std::isfinite(value))
+      diagnostic(t.loc, "invalid or out-of-range floating literal",
+                 "E.literal.floating");
+    return std::bit_cast<Word>(value);
+  };
+  uint64_t bits =
+      small ? convert.operator()<uint32_t>(std::strtof(s.c_str(), &end))
+            : convert.operator()<uint64_t>(std::strtod(s.c_str(), &end));
   return literal(t.loc, bits,
                  small      ? K::Float
                  : extended ? K::LongDouble
