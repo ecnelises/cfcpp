@@ -1,0 +1,219 @@
+#pragma once
+#include <__cf/range_concepts>
+#include <__cf/view_interface>
+#include <utility>
+
+namespace std {
+namespace __cf_ranges {
+template <class From, class To>
+concept SlicingPointer = is_pointer_v<From> && is_pointer_v<To> &&
+#if __cplusplus < 202302L
+                         (!same_as<remove_cv_t<remove_pointer_t<From>>,
+                                   remove_cv_t<remove_pointer_t<To>>>);
+#else
+                         (!convertible_to<remove_pointer_t<From> (*)[],
+                                          remove_pointer_t<To> (*)[]>);
+#endif
+template <class From, class To>
+concept NonSlicing =
+    convertible_to<From, To> && !SlicingPointer<decay_t<From>, decay_t<To>>;
+template <class T>
+concept EndpointPair =
+    (!ranges::range<T> && !is_reference_v<T>) &&
+#if __cplusplus < 202302L
+    requires(T t) {
+      typename tuple_size<T>::type;
+      requires derived_from<tuple_size<T>, integral_constant<size_t, 2>>;
+      { get<0>(t) } -> convertible_to<const tuple_element_t<0, T> &>;
+      { get<1>(t) } -> convertible_to<const tuple_element_t<1, T> &>;
+    };
+#else
+    __cf::tuple_like<remove_cv_t<T>> && tuple_size_v<T> == 2;
+#endif
+template <class T, class I, class S>
+concept ConvertsEndpoints =
+    EndpointPair<T> && constructible_from<T, const I &, const S &> &&
+    NonSlicing<const I &, tuple_element_t<0, T>> &&
+    convertible_to<const S &, tuple_element_t<1, T>>;
+template <class R, class I, class S>
+concept CompatibleBorrow =
+    ranges::borrowed_range<R> && NonSlicing<ranges::iterator_t<R>, I> &&
+    convertible_to<ranges::sentinel_t<R>, S>;
+
+template <class U, bool Store> struct SubrangeLength {};
+template <class U> struct SubrangeLength<U, true> {
+  U value = 0;
+};
+} // namespace __cf_ranges
+namespace ranges {
+enum class subrange_kind : bool { unsized, sized };
+template <class I, class S = I,
+          subrange_kind K = sized_sentinel_for<S, I> ? subrange_kind::sized
+                                                     : subrange_kind::unsized>
+  requires(input_or_output_iterator<I> && sentinel_for<S, I> &&
+           (K == subrange_kind::sized || !sized_sentinel_for<S, I>))
+class subrange : public view_interface<subrange<I, S, K>> {
+  using Difference = iter_difference_t<I>;
+  using Size = make_unsigned_t<Difference>;
+  static constexpr bool store_size =
+      K == subrange_kind::sized && !sized_sentinel_for<S, I>;
+  I first = I();
+  S last = S();
+  [[no_unique_address]] __cf_ranges::SubrangeLength<Size, store_size> length{};
+
+public:
+  subrange()
+    requires default_initializable<I>
+  = default;
+  template <class J>
+    requires(__cf_ranges::NonSlicing<J, I> && !store_size)
+  constexpr subrange(J i, S s) : first(std::move(i)), last(s) {}
+  template <class J>
+    requires(__cf_ranges::NonSlicing<J, I> && K == subrange_kind::sized)
+  constexpr subrange(J i, S s, Size n) : first(std::move(i)), last(s) {
+    if constexpr (store_size)
+      length.value = n;
+    else
+      __builtin_cfcpp_precondition(static_cast<Size>(last - first) == n);
+  }
+  template <class R>
+    requires(!same_as<remove_cvref_t<R>, subrange> &&
+             __cf_ranges::CompatibleBorrow<R, I, S> && !store_size)
+  constexpr subrange(R &&r) : subrange(ranges::begin(r), ranges::end(r)) {}
+  // A sized single-pass range can lose the ability to report its
+  // original size as soon as begin() is evaluated ([range.sized]).
+  template <class R>
+    requires(!same_as<remove_cvref_t<R>, subrange> &&
+             __cf_ranges::CompatibleBorrow<R, I, S> && store_size &&
+             sized_range<R>)
+  constexpr subrange(R &&r) : subrange(r, static_cast<Size>(ranges::size(r))) {}
+  template <class R>
+    requires(__cf_ranges::CompatibleBorrow<R, I, S> &&
+             K == subrange_kind::sized)
+  constexpr subrange(R &&r, Size n)
+      : subrange(ranges::begin(r), ranges::end(r), n) {}
+  template <class P>
+    requires(!same_as<remove_cvref_t<P>, subrange> &&
+             __cf_ranges::ConvertsEndpoints<P, I, S>)
+  constexpr operator P() const {
+    return P(first, last);
+  }
+  constexpr I begin() const
+    requires copyable<I>
+  {
+    return first;
+  }
+  constexpr I begin()
+    requires(!copyable<I>)
+  {
+    return std::move(first);
+  }
+  constexpr S end() const { return last; }
+  constexpr bool empty() const { return first == last; }
+  constexpr Size size() const
+    requires(K == subrange_kind::sized)
+  {
+    if constexpr (store_size)
+      return length.value;
+    else
+      return static_cast<Size>(last - first);
+  }
+  constexpr subrange next(Difference n = 1) const &
+    requires forward_iterator<I>
+  {
+    auto copy = *this;
+    copy.advance(n);
+    return copy;
+  }
+  constexpr subrange next(Difference n = 1) && {
+    advance(n);
+    return std::move(*this);
+  }
+  constexpr subrange prev(Difference n = 1) const
+    requires bidirectional_iterator<I>
+  {
+    auto copy = *this;
+    copy.advance(-n);
+    return copy;
+  }
+  constexpr subrange &advance(Difference n) {
+    if constexpr (bidirectional_iterator<I>) {
+      if (n < 0) {
+        ranges::advance(first, n);
+        if constexpr (store_size)
+          length.value -= static_cast<Size>(n);
+        return *this;
+      }
+    }
+    auto moved = n - ranges::advance(first, n, last);
+    if constexpr (store_size)
+      length.value -= static_cast<Size>(moved);
+    return *this;
+  }
+};
+template <class I, class S>
+  requires(input_or_output_iterator<I> && sentinel_for<S, I>)
+subrange(I, S) -> subrange<I, S>;
+template <class I, class S>
+  requires(input_or_output_iterator<I> && sentinel_for<S, I>)
+subrange(I, S, make_unsigned_t<iter_difference_t<I>>)
+    -> subrange<I, S, subrange_kind::sized>;
+template <class R>
+  requires borrowed_range<R>
+subrange(R &&) -> subrange<iterator_t<R>, sentinel_t<R>,
+                           (sized_range<R> ||
+                            sized_sentinel_for<sentinel_t<R>, iterator_t<R>>)
+                               ? subrange_kind::sized
+                               : subrange_kind::unsized>;
+template <class R>
+  requires borrowed_range<R>
+subrange(R &&, make_unsigned_t<range_difference_t<R>>)
+    -> subrange<iterator_t<R>, sentinel_t<R>, subrange_kind::sized>;
+
+template <class I, class S, subrange_kind K>
+inline constexpr bool enable_borrowed_range<subrange<I, S, K>> = true;
+template <class R>
+  requires range<R>
+using borrowed_subrange_t =
+    conditional_t<borrowed_range<R>, subrange<iterator_t<R>>, dangling>;
+template <size_t N, class I, class S, subrange_kind K>
+  requires((N == 0 && copyable<I>) || N == 1)
+constexpr auto get(const subrange<I, S, K> &r) {
+  if constexpr (N == 0)
+    return r.begin();
+  else
+    return r.end();
+}
+template <size_t N, class I, class S, subrange_kind K>
+  requires(N < 2)
+constexpr auto get(subrange<I, S, K> &&r) {
+  if constexpr (N == 0)
+    return r.begin();
+  else
+    return r.end();
+}
+} // namespace ranges
+using ranges::get;
+template <class I, class S, ranges::subrange_kind K>
+struct tuple_size<ranges::subrange<I, S, K>> : integral_constant<size_t, 2> {};
+template <class I, class S, ranges::subrange_kind K>
+struct tuple_element<0, ranges::subrange<I, S, K>> {
+  using type = I;
+};
+template <class I, class S, ranges::subrange_kind K>
+struct tuple_element<1, ranges::subrange<I, S, K>> {
+  using type = S;
+};
+template <class I, class S, ranges::subrange_kind K>
+struct tuple_element<0, const ranges::subrange<I, S, K>> {
+  using type = I;
+};
+template <class I, class S, ranges::subrange_kind K>
+struct tuple_element<1, const ranges::subrange<I, S, K>> {
+  using type = S;
+};
+namespace __cf {
+template <class I, class S, ranges::subrange_kind K>
+inline constexpr bool tuple_like<ranges::subrange<I, S, K>> = true;
+}
+} // namespace std

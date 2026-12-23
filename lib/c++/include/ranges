@@ -1,43 +1,4 @@
 #pragma once
-#include <compare>
-#include <concepts>
-#include <initializer_list>
-#include <iterator>
-#include <type_traits>
-
-namespace std {
-namespace __cf_ranges {
-template <class T> inline constexpr bool is_initializer_list = false;
-template <class T>
-inline constexpr bool is_initializer_list<initializer_list<T>> = true;
-} // namespace __cf_ranges
-namespace ranges {
-template <class R>
-concept view = range<R> && movable<R> && enable_view<R>;
-template <class R>
-concept viewable_range = range<R> &&
-#if __cplusplus < 202302L
-                         (borrowed_range<R> || view<remove_cvref_t<R>>);
-#else
-                         ((view<remove_cvref_t<R>> &&
-                           constructible_from<remove_cvref_t<R>, R>) ||
-                          (!view<remove_cvref_t<R>> &&
-                           (is_lvalue_reference_v<R> ||
-                            (movable<remove_reference_t<R>> &&
-                             !__cf_ranges::is_initializer_list<
-                                 remove_cvref_t<R>>))));
-template <class R>
-  requires range<R>
-using range_common_reference_t = iter_common_reference_t<iterator_t<R>>;
-#endif
-struct dangling {
-  constexpr dangling() noexcept = default;
-  template <class... Args> constexpr dangling(Args &&...) noexcept {}
-};
-template <class R>
-  requires range<R>
-using borrowed_iterator_t =
-    conditional_t<borrowed_range<R>, iterator_t<R>, dangling>;
-} // namespace ranges
-} // namespace std
+#include <__cf/range_concepts>
+#include <__cf/subrange>
 #include <__cf/view_interface>

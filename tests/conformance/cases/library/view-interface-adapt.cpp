@@ -10,7 +10,7 @@ years = [23,26]
 struct V : std::ranges::view_interface<V> {
   int *p;
   int n;
-  constexpr V(int *x, int m) : p(x), n(m) {}
+  constexpr V(int *x = nullptr, int m = 0) : p(x), n(m) {}
   constexpr int *begin() const { return p; }
   constexpr int *end() const { return p + n; }
 };

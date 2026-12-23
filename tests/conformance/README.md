@@ -166,3 +166,7 @@ The same group checks what happens when destruction of a [local variable](cases/
 ### Same-type arrow proxies
 
 [Re-resolution by ref-qualifier](cases/language/arrow-proxy-ref.cpp) is rewritten layer by layer according to [over.ref](https://timsong-cpp.github.io/cppwp/n4950/over.ref). The first lvalue selects `operator->() &`, and the pure rvalue returned from it selects `operator->() &&`, yielding a plain pointer. GCC 14 returns 42 in C++20, while Clang 19 reports circular pointer delegation. Another [circular use case](cases/diagnostics/arrow-proxy-cycle.cpp) selects the same function each time and returns an lvalue of the same type, requiring a diagnostic.
+
+### Default construction of range views
+
+[Version differences in view constraints](cases/library/subrange-view-policy.cpp) In C++20, the specification follows [range.view](https://timsong-cpp.github.io/cppwp/n4861/range.view#1) from `view<T>`N4861`default_initializable<T>`. [N4950](https://timsong-cpp.github.io/cppwp/n4950/range.view) and [N5050](https://timsong-cpp.github.io/cppwp/n5050/range.view) do not include this condition. The accompanying libraries for GCC 14 and Clang 19 also allow examples with deleted default constructors to satisfy `view` in C++20 mode. This version-specific reference difference is retained.
