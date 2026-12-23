@@ -141,6 +141,7 @@ class Parser {
   Vars parameters(bool &variadic);
   Ty record(bool define);
   Spec member_specifiers();
+  void conversion_declaration(Spec spec);
   void skip_ctor_initializers();
   Ty enumeration(bool define);
   void record_body(Record *r);

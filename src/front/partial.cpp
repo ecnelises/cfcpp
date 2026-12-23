@@ -100,6 +100,15 @@ struct Signature {
 
 std::optional<Signature> signature(Parser &parser, const Template &def,
                                    size_t count) {
+  if (!def.conversion_type.empty()) {
+    // [temp.deduct.partial] For conversion function templates it is the
+    // conversion-type-id that determines which pattern is more specialized.
+    TemplateMatch match{parser, def};
+    auto type = read_type(match, def.conversion_type, 0, true);
+    if (!type)
+      return {};
+    return Signature{{std::move(*type)}};
+  }
   auto name = unqualified(def.name);
   auto begin = def.body.begin(), end = def.body.end();
   while (begin != end &&

@@ -53,6 +53,17 @@ Ty Parser::record(bool define) {
   }
   return t;
 }
+void Parser::conversion_declaration(Spec spec) {
+  auto loc = need("operator").loc;
+  Spec out;
+  Ty result = pointer_ops(specifiers(out));
+  need("(");
+  need(")");
+  if (spec.is_static)
+    diagnostic(loc, "a conversion function cannot be static",
+               "E.conversion.declaration");
+  function({result, "operator " + result->name, loc}, spec);
+}
 Spec Parser::member_specifiers() {
   Spec spec;
   while (is("constexpr") || is("explicit") || is("inline") || is("consteval") ||
@@ -176,12 +187,7 @@ void Parser::record_body(Record *r) {
       d.params = parameters(d.variadic);
       function(d, spec, !destructor, destructor);
     } else if (is("operator") && peek(1).id()) {
-      auto loc = pop().loc;
-      Spec out;
-      Ty result = pointer_ops(specifiers(out));
-      need("(");
-      need(")");
-      function({result, "operator " + result->name, loc}, spec);
+      conversion_declaration(spec);
     } else {
       pos = saved;
       declaration(true, true);

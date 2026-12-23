@@ -148,9 +148,22 @@ Function *Parser::conversion_function(Expr object, Ty target,
   if (dest && dest->object() &&
       from->record->offset_to(dest->record, false) >= 0)
     return nullptr;
+  // A specialization created for another destination is not an ordinary
+  // conversion function on a later call. Only candidates deduced for the
+  // current target participate. Copy the list before substitution.
+  Overloads methods;
+  for (auto method : from->record->methods)
+    if (!method->pattern || method->pattern->conversion_type.empty())
+      methods.push_back(method);
+  auto conversions = from->record->name + "::operator";
+  if (target && ctx.generic.contains(conversions)) {
+    auto pattern = ctx.make(N::Unresolved, object->loc, target);
+    auto templates = specialize(conversions, {}, {pattern}, object->loc);
+    methods.insert(methods.end(), templates.begin(), templates.end());
+  }
   Overloads choices;
   int best = 99;
-  for (auto method : from->record->methods) {
+  for (auto method : methods) {
     if (!method->method() || !method->params.empty() || method->ctor ||
         method->dtor || (method->explicit_ctor && !explicit_cast) ||
         !method->name.ends_with("::operator " + method->result->name))

@@ -382,7 +382,7 @@ struct Template {
   string name, scope;
   Loc loc;
   vector<TemplateParam> params;
-  Tokens body, constraint, trailing;
+  Tokens body, constraint, trailing, conversion_type;
   vector<Tokens> pattern;
   Ty template_name = nullptr;
   Ty placeholder(TypeSystem &types);

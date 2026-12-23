@@ -294,6 +294,25 @@ void Parser::template_decl() {
     size_t last_open = 0, last_end = 0;
     vector<Tokens> last_args;
     while (!is(";") && !is("{") && !is("=")) {
+      if (owner && is("operator") && peek(1).id() && !is("new", 1) &&
+          !is("delete", 1) && !is("co_await", 1)) {
+        match = pos++;
+        auto first = pos;
+        while (!done() && !is("(") && !is(";") && !is("{")) {
+          if (is("decltype") && is("(", 1)) {
+            pop();
+            group("(", ")");
+          } else if (is("<"))
+            template_args();
+          else
+            pop();
+        }
+        if (!is("(") || first == pos)
+          error("expected conversion-type-id and parameter list");
+        def.conversion_type.assign(tokens.begin() + first,
+                                   tokens.begin() + pos);
+        break;
+      }
       if (is("operator") &&
           (peek(1).kind == Kind::Punct || peek(1).kind == Kind::String)) {
         // Store the full operator-function-id as one name, just as
@@ -482,8 +501,18 @@ string Parser::bind(const Template &def, vector<Tokens> args,
   TemplateMatch deduction{*this, def, args.size()};
   auto &deduced = deduction.types;
   auto &pack_types = deduction.pack_types;
-  if (!def.record && !def.alias && !def.variable &&
-      (variadic || args.size() < def.params.size())) {
+  if (!def.conversion_type.empty()) {
+    // [temp.deduct.conv] The conversion-type-id supplies the pattern.
+    // No fictitious parameter is added to the actual member function.
+    if (call_args.size() != 1 || !call_args.front()->type)
+      return {};
+    auto target = call_args.front()->type;
+    auto actual = target->ref() ? target->elem : target->plain;
+    if (!deduction.argument(def.conversion_type, {actual}, true))
+      return {};
+    template_order = 2 * deduction.order;
+  } else if (!def.record && !def.alias && !def.variable &&
+             (variadic || args.size() < def.params.size())) {
     Parser pattern(ctx, def.body);
     while (!pattern.done() &&
            !(pattern.is(unqualified(def.name)) && pattern.is("(", 1)))
@@ -848,7 +877,11 @@ Overloads Parser::specialize(const string &name,
           p.scopes = def->environment;
           p.scopes.push_back(std::move(bindings));
           p.specialization = key;
-          if (def->constructor) {
+          if (!def->conversion_type.empty()) {
+            p.attributes();
+            auto spec = p.member_specifiers();
+            p.conversion_declaration(spec);
+          } else if (def->constructor) {
             p.attributes();
             auto spec = p.member_specifiers();
             auto id = p.identifier();
