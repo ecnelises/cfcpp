@@ -115,14 +115,13 @@ bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
   return true;
 }
 bool TemplateMatch::fixed(Tokens form, TemplateArgument arg) {
-  if (!def.partial)
-    return true;
   Parser p(parser.ctx, std::move(form));
   p.scopes = def.environment;
   p.ns = def.scope;
   p.owner = def.friend_class ? def.friend_class : def.owner;
   p.template_depth = parser.template_depth;
-  ++order;
+  if (def.partial)
+    ++order;
   try {
     if (arg.value) {
       auto v = p.expression();
@@ -135,7 +134,7 @@ bool TemplateMatch::fixed(Tokens form, TemplateArgument arg) {
   }
 }
 bool TemplateMatch::list(const vector<Tokens> &forms,
-                         const vector<TemplateArgument> &args) {
+                         const vector<TemplateArgument> &args, bool exact) {
   bool expanding =
       !forms.empty() && !forms.back().empty() && forms.back().back().is("...");
   auto fixed = forms.size() - size_t(expanding);
@@ -143,7 +142,7 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
       (args.size() != fixed && !expanding && def.partial))
     return false;
   for (size_t i = 0; i < fixed; ++i)
-    if (!argument(forms[i], args[i]))
+    if (!argument(forms[i], args[i], false, false, exact))
       return false;
   if (expanding) {
     Tokens form = forms.back();
@@ -154,7 +153,7 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
     auto previous = pack_position;
     for (size_t i = fixed; i < args.size(); ++i) {
       pack_position = i - fixed;
-      if (!argument(form, args[i]))
+      if (!argument(form, args[i], false, false, exact))
         return false;
     }
     pack_position = previous;
@@ -198,7 +197,8 @@ bool TemplateMatch::default_arguments(const Template &primary,
           throw;
         return false;
       }
-      ++order;
+      if (def.partial)
+        ++order;
     }
     if (param.type)
       bound.names[param.name] = arg.type;
@@ -245,6 +245,9 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
       put(p.name, values.at(p.name));
     }
   }
+  return check_arguments(binding);
+}
+bool TemplateMatch::check_arguments(const Scope &binding) const {
   // [temp.deduct.type] Check non-deduced contexts only after all
   // parameters have been determined, including parameters appearing
   // later in the specialization argument list.
@@ -253,7 +256,7 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
     value.scopes = def.environment;
     value.scopes.push_back(binding);
     value.ns = def.scope;
-    value.owner = def.owner;
+    value.owner = def.friend_class ? def.friend_class : def.owner;
     value.template_depth = parser.template_depth;
     for (auto &token : value.tokens)
       if (auto it = binding.packs.find(token.text); it != binding.packs.end()) {
@@ -281,17 +284,30 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
 }
 
 bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
-                             bool lvalue) {
+                             bool lvalue, bool exact) {
   if (form.empty() || !arg.type)
     return false;
   auto &ty = parser.ty;
-  if (!any(form))
-    return fixed(std::move(form), arg);
-  auto defer = [&] {
-    if (def.partial)
+  auto defer = [&](bool supplied = false) {
+    // Function parameters in a non-deduced context are substituted after
+    // deduction. Leave their conversions to the resulting overload set.
+    if (def.partial || supplied)
       pending_arguments.push_back({std::move(form), arg, pack_position});
     return true;
   };
+  auto check_fixed = [&] {
+    if (!def.partial && !exact)
+      return true;
+    // Explicit template arguments are bound after deduction. Compare a
+    // dependent pattern using those bindings before testing constraints.
+    for (size_t i = 0; i < explicit_count; ++i)
+      if (std::ranges::find(form, def.params[i].name, &Token::text) !=
+          form.end())
+        return defer(true);
+    return fixed(std::move(form), arg);
+  };
+  if (!any(form))
+    return check_fixed();
   if (arg.value) {
     if (form.size() != 1)
       return defer();
@@ -301,7 +317,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
 
   expand_alias(form);
   if (!any(form))
-    return fixed(std::move(form), arg);
+    return check_fixed();
   if (auto matched = function_pattern(form, arg.type, call))
     return *matched;
 
@@ -476,7 +492,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
       }
       ++candidate.order;
       auto args = it->second.args;
-      if (def.partial && args.size() > nested.size() &&
+      if (args.size() > nested.size() &&
           (nested.empty() || nested.back().empty() ||
            !nested.back().back().is("..."))) {
         auto &patterns = parser.ctx.generic.at(it->second.name);
@@ -487,7 +503,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
           return false;
         args.resize(nested.size());
       }
-      return candidate.list(nested, args);
+      return candidate.list(nested, args, true);
     };
     // Implicit deduction guides for initializer-list constructors
     // receive one expression per initializer-clause.

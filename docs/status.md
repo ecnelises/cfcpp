@@ -41,6 +41,16 @@ and constraints, before substitution. Cases involving dependent aliases,
 mixed explicit and implicit object parameters in templates, and ranking
 against built-in operators still need work.
 
+## Deducing nested template arguments
+
+The [matcher](../src/front/match.cpp) checks fixed arguments of a
+deduced template-id and the defaults for omitted arguments while
+[searching base classes](../tests/conformance/cases/templates/deduce-fixed-base.cpp).
+Arguments supplied explicitly are available for dependent checks before
+constraint satisfaction. An [alias template](../tests/conformance/cases/templates/deduce-fixed-alias.cpp)
+can supply the fixed argument. Ordinary function parameters still admit
+implicit conversions during overload resolution.
+
 ## Namespace overloads
 
 [Function lookup](../src/front/lookup.cpp) keeps the declarations found

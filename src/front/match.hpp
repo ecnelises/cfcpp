@@ -14,9 +14,8 @@ struct TemplateValue {
 TemplateValue template_value(Context &ctx, Expr expression);
 bool equivalent_values(Context &ctx, Expr left, Expr right);
 
-// Match type and value parameters structurally. A call leaves conversions
-// of non-dependent parameters to overload resolution; partial class patterns
-// require an exact match instead.
+// Ordinary call parameters permit implicit conversions. The arguments
+// inside a deduced template-id must match the corresponding specialization.
 struct TemplateMatch {
   Parser &parser;
   const Template &def;
@@ -44,12 +43,14 @@ struct TemplateMatch {
   std::optional<bool> function_pattern(const Tokens &form, Ty actual,
                                        bool call);
   bool argument(Tokens form, TemplateArgument arg, bool call = false,
-                bool lvalue = false);
-  bool list(const vector<Tokens> &forms, const vector<TemplateArgument> &args);
+                bool lvalue = false, bool exact = false);
+  bool list(const vector<Tokens> &forms, const vector<TemplateArgument> &args,
+            bool exact = false);
   bool capture(const TemplateParam &param, TemplateArgument arg);
   bool default_arguments(const Template &primary,
                          const vector<TemplateArgument> &args, size_t count);
   bool bind_partial(Scope &binding, const Loc &loc) const;
+  bool check_arguments(const Scope &binding) const;
   bool fixed(Tokens form, TemplateArgument arg);
 };
 vector<Tokens> split_arguments(const Tokens &tokens);

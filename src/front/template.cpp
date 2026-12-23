@@ -940,6 +940,8 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       bind_value(param, param.name, expression);
     }
   }
+  if (!deduction.check_arguments(scopes.back()))
+    return {};
   // Class bodies are expanded once, after selection. Expanding here
   // would leak parameter names from member functions into the binding
   // used when completing the class, including other members' packs.
