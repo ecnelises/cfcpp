@@ -1,0 +1,63 @@
+#define __CF_FLAT_BOUND(name, query)                                           \
+  __CF_FLAT_CX iterator name(const key_type &k) {                              \
+    return __at(__index().query(k));                                           \
+  }                                                                            \
+  __CF_FLAT_CX const_iterator name(const key_type &k) const {                  \
+    return __at(__index().query(k));                                           \
+  }                                                                            \
+  template <class K>                                                           \
+    requires __cf::Transparent<Compare>                                        \
+  __CF_FLAT_CX iterator name(const K &k) {                                     \
+    return __at(__index().query(k));                                           \
+  }                                                                            \
+  template <class K>                                                           \
+    requires __cf::Transparent<Compare>                                        \
+  __CF_FLAT_CX const_iterator name(const K &k) const {                         \
+    return __at(__index().query(k));                                           \
+  }
+__CF_FLAT_BOUND(find, find)
+__CF_FLAT_BOUND(lower_bound, template bound<false>)
+__CF_FLAT_BOUND(upper_bound, template bound<true>)
+#undef __CF_FLAT_BOUND
+__CF_FLAT_CX bool contains(const key_type &k) const {
+  return __index().find(k) != size();
+}
+template <class K>
+  requires __cf::Transparent<Compare>
+__CF_FLAT_CX bool contains(const K &k) const {
+  return __index().find(k) != size();
+}
+__CF_FLAT_CX size_type count(const key_type &k) const {
+#if __CF_FLAT_MULTI
+  return upper_bound(k) - lower_bound(k);
+#else
+  return contains(k);
+#endif
+}
+template <class K>
+  requires __cf::Transparent<Compare>
+__CF_FLAT_CX size_type count(const K &k) const {
+#if __CF_FLAT_MULTI
+  return upper_bound(k) - lower_bound(k);
+#else
+  return contains(k);
+#endif
+}
+__CF_FLAT_CX pair<iterator, iterator> equal_range(const key_type &k) {
+  return {lower_bound(k), upper_bound(k)};
+}
+__CF_FLAT_CX pair<const_iterator, const_iterator>
+equal_range(const key_type &k) const {
+  return {lower_bound(k), upper_bound(k)};
+}
+template <class K>
+  requires __cf::Transparent<Compare>
+__CF_FLAT_CX pair<iterator, iterator> equal_range(const K &k) {
+  return {lower_bound(k), upper_bound(k)};
+}
+template <class K>
+  requires __cf::Transparent<Compare>
+__CF_FLAT_CX pair<const_iterator, const_iterator>
+equal_range(const K &k) const {
+  return {lower_bound(k), upper_bound(k)};
+}

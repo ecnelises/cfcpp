@@ -1,0 +1,231 @@
+// Shared interface of the four flat associative adaptors. The key
+// sequence always determines order, equivalence and iterator offsets.
+#if __cplusplus >= 202603L
+#define __CF_FLAT_CX constexpr
+#else
+#define __CF_FLAT_CX
+#endif
+#if __CF_FLAT_MULTI
+#define __CF_FLAT_TAG sorted_equivalent_t
+#else
+#define __CF_FLAT_TAG sorted_unique_t
+#endif
+#if __CF_FLAT_MAP
+#define __CF_FLAT_PARAMS                                                       \
+  class Key, class T, class Compare, class KeyContainer, class MappedContainer
+#define __CF_FLAT_ARGS Key, T, Compare, KeyContainer, MappedContainer
+#else
+#define __CF_FLAT_PARAMS class Key, class Compare, class KeyContainer
+#define __CF_FLAT_ARGS Key, Compare, KeyContainer
+#endif
+namespace std {
+#if __CF_FLAT_MAP
+template <class Key, class T, class Compare = less<Key>,
+          class KeyContainer = vector<Key>, class MappedContainer = vector<T>>
+#else
+template <class Key, class Compare = less<Key>,
+          class KeyContainer = vector<Key>>
+#endif
+class __CF_FLAT {
+  static_assert(is_same_v<Key, typename KeyContainer::value_type>);
+
+public:
+  using key_type = Key;
+  using key_compare = Compare;
+#if __CF_FLAT_MAP
+  static_assert(is_same_v<T, typename MappedContainer::value_type>);
+  using mapped_type = T;
+  using value_type = pair<Key, T>;
+  using reference = pair<const Key &, T &>;
+  using const_reference = pair<const Key &, const T &>;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using iterator = __cf::FlatIterator<KeyContainer, MappedContainer, false>;
+  using const_iterator =
+      __cf::FlatIterator<KeyContainer, MappedContainer, true>;
+  using key_container_type = KeyContainer;
+  using mapped_container_type = MappedContainer;
+  class value_compare {
+    friend class __CF_FLAT;
+    Compare __comp;
+    __CF_FLAT_CX value_compare(Compare c) : __comp(c) {}
+
+  public:
+    __CF_FLAT_CX bool operator()(const_reference a, const_reference b) const {
+      return __comp(a.first, b.first);
+    }
+  };
+  struct containers {
+    KeyContainer keys;
+    MappedContainer values;
+  };
+#else
+  using value_type = Key;
+  using reference = Key &;
+  using const_reference = const Key &;
+  using size_type = typename KeyContainer::size_type;
+  using difference_type = typename KeyContainer::difference_type;
+  using iterator = typename KeyContainer::const_iterator;
+  using const_iterator = iterator;
+  using container_type = KeyContainer;
+  using value_compare = Compare;
+#endif
+  using reverse_iterator = std::reverse_iterator<iterator>;
+  using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+private:
+#if __CF_FLAT_MAP
+  using Storage = containers;
+  Storage __data;
+  constexpr KeyContainer &__keys() noexcept { return __data.keys; }
+  constexpr const KeyContainer &__keys() const noexcept { return __data.keys; }
+  constexpr iterator __at(size_t i) noexcept {
+    return {__keys().cbegin() + i, __data.values.begin() + i};
+  }
+  constexpr const_iterator __at(size_t i) const noexcept {
+    return {__keys().cbegin() + i, __data.values.cbegin() + i};
+  }
+  static constexpr bool __safe_swap = is_nothrow_swappable_v<KeyContainer> &&
+                                      is_nothrow_swappable_v<MappedContainer> &&
+                                      is_nothrow_swappable_v<Compare>;
+#else
+  using Storage = container_type;
+  Storage __data;
+  constexpr KeyContainer &__keys() noexcept { return __data; }
+  constexpr const KeyContainer &__keys() const noexcept { return __data; }
+  constexpr const_iterator __at(size_t i) const noexcept {
+    return __data.cbegin() + i;
+  }
+  static constexpr bool __safe_swap =
+      is_nothrow_swappable_v<KeyContainer> && is_nothrow_swappable_v<Compare>;
+#endif
+  [[no_unique_address]] Compare __comp;
+  constexpr __cf::FlatIndex<KeyContainer, Compare> __index() const {
+    return {__keys(), __comp};
+  }
+  // A failed mutation can leave a partially moved key or only one
+  // updated column. Clear the affected storage during unwinding.
+  struct Guard {
+    __CF_FLAT *owner;
+    __CF_FLAT_CX ~Guard() {
+      if (owner)
+        owner->clear();
+    }
+    constexpr void release() { owner = nullptr; }
+  };
+
+  __CF_FLAT_CX void __remove(size_t first, size_t last) {
+    if (first == last)
+      return;
+    Guard guard{this};
+    __keys().erase(__keys().begin() + first, __keys().begin() + last);
+#if __CF_FLAT_MAP
+    __data.values.erase(__data.values.begin() + first,
+                        __data.values.begin() + last);
+#endif
+    guard.release();
+  }
+  __CF_FLAT_CX void __move(size_t to, size_t from) {
+    if (to == from)
+      return;
+    __keys()[to] = std::move(__keys()[from]);
+#if __CF_FLAT_MAP
+    __data.values[to] = std::move(__data.values[from]);
+#endif
+  }
+  __CF_FLAT_CX void __merge(size_t old, bool sorted) {
+    if (old == size())
+      return;
+    __cf::flat_merge(__keys(), __comp, old, sorted, [&](size_t i, size_t j) {
+      ranges::swap(__keys()[i], __keys()[j]);
+#if __CF_FLAT_MAP
+      ranges::swap(__data.values[i], __data.values[j]);
+#endif
+    });
+#if !__CF_FLAT_MULTI
+    size_t out = 1;
+    for (size_t i = 1; i < size(); ++i)
+      if (__comp(__keys()[out - 1], __keys()[i])) {
+        __move(out, i);
+        ++out;
+      }
+    __remove(out, size());
+#endif
+  }
+  template <class I, class S>
+  __CF_FLAT_CX void __append(I first, S last, bool sorted) {
+    size_t old = size();
+    Guard guard{this};
+    for (; first != last; ++first) {
+#if __CF_FLAT_MAP
+      value_type value = *first;
+      __keys().push_back(std::move(value.first));
+      __data.values.push_back(std::move(value.second));
+#else
+      __keys().push_back(*first);
+#endif
+    }
+    __merge(old, sorted);
+    guard.release();
+  }
+
+#include <__cf/flat_constructors>
+
+  __CF_FLAT_CX iterator begin() noexcept { return __at(0); }
+  __CF_FLAT_CX const_iterator begin() const noexcept { return __at(0); }
+  __CF_FLAT_CX iterator end() noexcept { return __at(size()); }
+  __CF_FLAT_CX const_iterator end() const noexcept { return __at(size()); }
+  __CF_FLAT_CX const_iterator cbegin() const noexcept { return begin(); }
+  __CF_FLAT_CX const_iterator cend() const noexcept { return end(); }
+  __CF_FLAT_CX reverse_iterator rbegin() noexcept {
+    return reverse_iterator(end());
+  }
+  __CF_FLAT_CX const_reverse_iterator rbegin() const noexcept {
+    return const_reverse_iterator(end());
+  }
+  __CF_FLAT_CX reverse_iterator rend() noexcept {
+    return reverse_iterator(begin());
+  }
+  __CF_FLAT_CX const_reverse_iterator rend() const noexcept {
+    return const_reverse_iterator(begin());
+  }
+  __CF_FLAT_CX const_reverse_iterator crbegin() const noexcept {
+    return rbegin();
+  }
+  __CF_FLAT_CX const_reverse_iterator crend() const noexcept { return rend(); }
+
+  __CF_FLAT_CX bool empty() const noexcept { return __keys().empty(); }
+  __CF_FLAT_CX size_type size() const noexcept { return __keys().size(); }
+  __CF_FLAT_CX size_type max_size() const noexcept {
+    size_type n = __keys().max_size();
+#if __CF_FLAT_MAP
+    if (__data.values.max_size() < n)
+      n = __data.values.max_size();
+#endif
+    return n;
+  }
+  __CF_FLAT_CX key_compare key_comp() const { return __comp; }
+  __CF_FLAT_CX value_compare value_comp() const {
+    return value_compare(__comp);
+  }
+#if __CF_FLAT_MAP
+  __CF_FLAT_CX const KeyContainer &keys() const noexcept { return __keys(); }
+  __CF_FLAT_CX const MappedContainer &values() const noexcept {
+    return __data.values;
+  }
+#endif
+#include <__cf/flat_access>
+#include <__cf/flat_lookup>
+#include <__cf/flat_modifiers>
+};
+
+#include <__cf/flat_guides>
+#include <__cf/flat_operations>
+} // namespace std
+
+#undef __CF_FLAT_PARAMS
+#undef __CF_FLAT_ARGS
+#undef __CF_FLAT_TAG
+#undef __CF_FLAT_CX
+#undef __CF_FLAT_MULTI
+#undef __CF_FLAT

@@ -1,0 +1,113 @@
+#pragma once
+#include <__cf/associative_traits>
+#include <__cf/from_range>
+#include <__cf/synth_compare>
+#include <algorithm>
+#include <tuple>
+#include <vector>
+
+namespace std {
+struct sorted_unique_t {
+  explicit sorted_unique_t() = default;
+};
+struct sorted_equivalent_t {
+  explicit sorted_equivalent_t() = default;
+};
+inline constexpr sorted_unique_t sorted_unique{};
+inline constexpr sorted_equivalent_t sorted_equivalent{};
+
+namespace __cf {
+template <class C>
+concept FlatSequence = !LooksLikeAllocator<C> && requires {
+  typename C::value_type;
+  typename C::iterator;
+} && random_access_iterator<typename C::iterator>;
+template <class A, class T>
+using FlatVector =
+    vector<T, typename allocator_traits<A>::template rebind_alloc<T>>;
+
+// Work in offsets so that lookups touch only the key sequence.
+template <class Keys, class Compare> struct FlatIndex {
+  const Keys &keys;
+  const Compare &comp;
+  template <bool Upper, class K> constexpr size_t bound(const K &k) const {
+    size_t first = 0, last = keys.size();
+    while (first < last) {
+      size_t mid = first + (last - first) / 2;
+      bool before;
+      if constexpr (Upper)
+        before = !comp(k, keys[mid]);
+      else
+        before = comp(keys[mid], k);
+      if (before)
+        first = mid + 1;
+      else
+        last = mid;
+    }
+    return first;
+  }
+  template <class K> constexpr size_t find(const K &k) const {
+    size_t p = bound<false>(k);
+    return p < keys.size() && !comp(k, keys[p]) ? p : keys.size();
+  }
+  // A unique key belongs at the lower bound. Validate the gap
+  // locally before falling back to a binary search.
+  template <class K>
+  constexpr size_t unique_position(const K &k, size_t hint) const {
+    if ((!hint || comp(keys[hint - 1], k)) &&
+        (hint == keys.size() || !comp(keys[hint], k)))
+      return hint;
+    return bound<false>(k);
+  }
+  // For equivalent keys choose the gap closest to the hint. The
+  // unhinted operation appends to the equivalent range.
+  template <class K> constexpr size_t position(const K &k, size_t hint) const {
+    if (hint && comp(k, keys[hint - 1]))
+      return bound<true>(k);
+    if (hint < keys.size() && comp(keys[hint], k))
+      return bound<false>(k);
+    return hint;
+  }
+};
+
+// Sort just the new suffix and merge it with the old prefix. Permute
+// both columns by the same disjoint cycles after all comparisons finish.
+// Already ordered input needs neither an index array nor a permutation.
+template <class Keys, class Compare, class Exchange>
+constexpr void flat_merge(const Keys &keys, const Compare &comp, size_t middle,
+                          bool sorted, Exchange exchange) {
+  size_t n = keys.size();
+  if (n == middle || n < 2)
+    return;
+  if (!sorted) {
+    sorted = true;
+    for (size_t i = middle + 1; i < n; ++i)
+      if (comp(keys[i], keys[i - 1])) {
+        sorted = false;
+        break;
+      }
+  }
+  if (sorted && (!middle || !comp(keys[middle], keys[middle - 1])))
+    return;
+  vector<size_t> order(n);
+  for (size_t i = 0; i < n; ++i)
+    order[i] = i;
+  auto less = [&](size_t a, size_t b) { return comp(keys[a], keys[b]); };
+  if (!sorted)
+    std::stable_sort(order.begin() + middle, order.end(), less);
+  if (middle)
+    std::inplace_merge(order.begin(), order.begin() + middle, order.end(),
+                       less);
+  for (size_t start = 0; start < n; ++start) {
+    size_t i = start;
+    while (order[i] != start) {
+      size_t next = order[i];
+      exchange(i, next);
+      order[i] = i;
+      i = next;
+    }
+    order[i] = i;
+  }
+}
+} // namespace __cf
+} // namespace std

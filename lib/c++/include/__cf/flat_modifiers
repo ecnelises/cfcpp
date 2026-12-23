@@ -1,0 +1,187 @@
+private:
+#if __CF_FLAT_MULTI
+using InsertResult = iterator;
+#else
+using InsertResult = pair<iterator, bool>;
+#endif
+
+template <class K, class... Args>
+__CF_FLAT_CX InsertResult __insert(size_t hint, K &&key, Args &&...args) {
+#if __CF_FLAT_MULTI
+  size_t p = __index().position(key, hint);
+#else
+  size_t p = __index().unique_position(key, hint);
+  if (p < size() && !__comp(key, __keys()[p]))
+    return {__at(p), false};
+#endif
+  Guard guard{this};
+  __keys().emplace(__keys().begin() + p, std::forward<K>(key));
+#if __CF_FLAT_MAP
+  __data.values.emplace(__data.values.begin() + p, std::forward<Args>(args)...);
+#endif
+  guard.release();
+#if __CF_FLAT_MULTI
+  return __at(p);
+#else
+  return {__at(p), true};
+#endif
+}
+__CF_FLAT_CX InsertResult __place(size_t hint, value_type &&x) {
+#if __CF_FLAT_MAP
+  return __insert(hint, std::move(x.first), std::move(x.second));
+#else
+  return __insert(hint, std::move(x));
+#endif
+}
+
+public:
+template <class... Args>
+#if __CF_FLAT_MAP && !__CF_FLAT_MULTI
+  requires is_constructible_v<value_type, Args...>
+#endif
+__CF_FLAT_CX InsertResult emplace(Args &&...args) {
+  return __place(size(), value_type(std::forward<Args>(args)...));
+}
+template <class... Args>
+__CF_FLAT_CX iterator emplace_hint(const_iterator hint, Args &&...args) {
+  auto result =
+      __place(hint - cbegin(), value_type(std::forward<Args>(args)...));
+#if __CF_FLAT_MULTI
+  return result;
+#else
+  return result.first;
+#endif
+}
+__CF_FLAT_CX InsertResult insert(const value_type &x) { return emplace(x); }
+__CF_FLAT_CX InsertResult insert(value_type &&x) {
+  return emplace(std::move(x));
+}
+__CF_FLAT_CX iterator insert(const_iterator pos, const value_type &x) {
+  return emplace_hint(pos, x);
+}
+__CF_FLAT_CX iterator insert(const_iterator pos, value_type &&x) {
+  return emplace_hint(pos, std::move(x));
+}
+#if __CF_FLAT_MAP
+template <class P>
+  requires is_constructible_v<value_type, P>
+__CF_FLAT_CX InsertResult insert(P &&x) {
+  return emplace(std::forward<P>(x));
+}
+template <class P>
+  requires is_constructible_v<value_type, P>
+__CF_FLAT_CX iterator insert(const_iterator pos, P &&x) {
+  return emplace_hint(pos, std::forward<P>(x));
+}
+#elif !__CF_FLAT_MULTI
+template <class K>
+  requires(__cf::Transparent<Compare> && is_constructible_v<value_type, K>)
+__CF_FLAT_CX InsertResult insert(K &&x) {
+  return __insert(size(), std::forward<K>(x));
+}
+template <class K>
+  requires(__cf::Transparent<Compare> && is_constructible_v<value_type, K>)
+__CF_FLAT_CX iterator insert(const_iterator pos, K &&x) {
+  return __insert(pos - cbegin(), std::forward<K>(x)).first;
+}
+#endif
+template <__cf::LegacyInput I> __CF_FLAT_CX void insert(I first, I last) {
+  __append(first, last, false);
+}
+template <__cf::LegacyInput I>
+__CF_FLAT_CX void insert(__CF_FLAT_TAG, I first, I last) {
+  __append(first, last, true);
+}
+__CF_FLAT_CX void insert(initializer_list<value_type> il) {
+  insert(il.begin(), il.end());
+}
+__CF_FLAT_CX void insert(__CF_FLAT_TAG t, initializer_list<value_type> il) {
+  insert(t, il.begin(), il.end());
+}
+template <class R>
+  requires __cf::ContainerRange<R, value_type>
+__CF_FLAT_CX void insert_range(R &&r) {
+  __append(ranges::begin(r), ranges::end(r), false);
+}
+#if __cplusplus >= 202603L
+template <class R>
+  requires __cf::ContainerRange<R, value_type>
+constexpr void insert_range(__CF_FLAT_TAG, R &&r) {
+  __append(ranges::begin(r), ranges::end(r), true);
+}
+#endif
+
+__CF_FLAT_CX Storage extract() && {
+  Guard guard{this};
+  return std::move(__data);
+}
+#if __CF_FLAT_MAP
+__CF_FLAT_CX void replace(KeyContainer &&k, MappedContainer &&v) {
+  __builtin_cfcpp_precondition(k.size() == v.size());
+  Guard guard{this};
+  __data.keys = std::move(k);
+  __data.values = std::move(v);
+  guard.release();
+}
+__CF_FLAT_CX iterator erase(iterator i) { return erase(const_iterator(i)); }
+#else
+__CF_FLAT_CX void replace(KeyContainer &&k) {
+  Guard guard{this};
+  __data = std::move(k);
+  guard.release();
+}
+#endif
+__CF_FLAT_CX iterator erase(const_iterator i) { return erase(i, i + 1); }
+__CF_FLAT_CX iterator erase(const_iterator first, const_iterator last) {
+  size_t pos = first - cbegin();
+  __remove(pos, last - cbegin());
+  return __at(pos);
+}
+
+private:
+template <class K> __CF_FLAT_CX size_type __erase_key(const K &k) {
+  auto range = equal_range(k);
+  size_type removed = range.second - range.first;
+  erase(range.first, range.second);
+  return removed;
+}
+
+public:
+__CF_FLAT_CX size_type erase(const key_type &k) { return __erase_key(k); }
+template <class K>
+  requires __cf::HeterogeneousKey<Compare, K, iterator, const_iterator>
+__CF_FLAT_CX size_type erase(K &&k) {
+  return __erase_key(k);
+}
+template <class Predicate> __CF_FLAT_CX size_type __erase_if(Predicate &pred) {
+  size_t out = 0;
+  const auto &self = *this;
+  Guard guard{this};
+  for (size_t i = 0; i < size(); ++i)
+    if (!pred(*self.__at(i))) {
+      __move(out, i);
+      ++out;
+    }
+  size_type result = size() - out;
+  __remove(out, size());
+  guard.release();
+  return result;
+}
+__CF_FLAT_CX void swap(__CF_FLAT &other) noexcept(__safe_swap) {
+  if (this == &other)
+    return;
+  Guard left{this}, right{&other};
+  ranges::swap(__comp, other.__comp);
+  ranges::swap(__keys(), other.__keys());
+#if __CF_FLAT_MAP
+  ranges::swap(__data.values, other.__data.values);
+#endif
+  left.release();
+  right.release();
+}
+__CF_FLAT_CX void clear() noexcept {
+  __keys().clear();
+#if __CF_FLAT_MAP
+  __data.values.clear();
+#endif
+}

@@ -1,0 +1,13 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/flat_support>
+#include <__cf/version_flat_set>
+#define __CF_FLAT_MAP 0
+#define __CF_FLAT flat_set
+#define __CF_FLAT_MULTI 0
+#include <__cf/flat_container>
+#define __CF_FLAT flat_multiset
+#define __CF_FLAT_MULTI 1
+#include <__cf/flat_container>
+#undef __CF_FLAT_MAP
+#endif

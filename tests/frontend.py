@@ -147,6 +147,10 @@ int main() {
         def test_ordered_sequences(self):
             self.check_native_model("ordered_sequences", 20, "32768 ordered container edits\n")
 
+        def test_flat_containers(self):
+            self.check_native_model("flat_containers", 23,
+                                    "32768 flat container edits and 4096 searches\n")
+
         def test_ordered_complexity(self):
             self.check_native_model("ordered_complexity", 20,
                                     "4096 sorted inputs and 8192 bound queries\n")
@@ -730,6 +734,8 @@ int main() {
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
                     self.assertEqual("mdspan" in accepted, year >= 23)
+                    self.assertEqual("flat_map" in accepted, year >= 23)
+                    self.assertEqual("flat_set" in accepted, year >= 23)
                     self.assertEqual("linalg" in accepted, year >= 26)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",

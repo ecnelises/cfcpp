@@ -34,6 +34,45 @@ Stable merge sort begins with ordered segments of length 1, doubling the segment
 
 N5050 added constant evaluation support for ordered containers. [Erased map nodes](../tests/conformance/cases/library/ordered-node-map-constexpr.cpp) can access `mapped()`. Their [`key()`](https://timsong-cpp.github.io/cppwp/n5050/container.node.observers) are not `constexpr` declared in that draft, and checking [constant expression diagnostics](../tests/conformance/cases/diagnostics/ordered-node-key-constant.cpp). All combinations of custom pointers, allocators, and comparators that throw exceptions still require checking.
 
+## Flat associative containers
+
+[<flat_set>](../lib/c++/include/flat_set) and
+[<flat_map>](../lib/c++/include/flat_map) provide the four C++23 adaptors.
+A set holds one sequence. A map keeps keys and mapped objects in separate
+sequences and exposes a pair of references through each
+[iterator](../lib/c++/include/__cf/flat_iterator). Key references are always
+const. The iterator models random access and advertises the legacy input
+category because dereferencing it produces a proxy. When an underlying
+sequence reallocates or shifts elements, iterators and references into that
+sequence can become invalid.
+
+[Lookup](../lib/c++/include/__cf/flat_support) uses binary search on keys.
+An insertion hint inside an equivalent group identifies the desired gap.
+Without a hint, a new equivalent element follows that group. Bulk insertion
+stably sorts offsets into the incoming suffix and merges them with offsets
+into the original prefix. A cycle permutation applies the resulting order
+to both columns. Already ordered appends skip the permutation. The unique
+variants keep the first element of each equivalent group. For a sorted tag,
+the caller supplies ordered input and, for a unique adaptor, distinct keys.
+The implementation checks matching column lengths during construction and
+replacement. A failed mutation may empty an adaptor to restore its invariants.
+
+The [C++23 modifiers](https://timsong-cpp.github.io/cppwp/n4950/flat.map.modifiers)
+include heterogeneous insertion for transparent comparison objects.
+C++26 adds constant evaluation and sorted forms of `insert_range`.
+[Allocator construction](../tests/conformance/cases/library/flat-allocator-resource.cpp)
+uses an allocator for each sequence, with separate rebinds for range
+deduction. Tests cover vectors, deques and polymorphic resources. Throwing
+custom sequence types, unusual proxy references and stateful allocator
+propagation need further testing.
+
+[The flat container model](../tests/programs/flat_containers.cpp) shares an
+independent [sorted array](../tests/programs/ordered_model.hpp) with the
+node-based container tests. At each optimization level it checks 32,768
+edits, including hinted and bulk insertion, range erasure, filtering, storage
+transfer and updates through an iterator. It also counts comparisons during
+ordered appends, a sorted merge and 4,096 searches.
+
 ## Unordered associative containers
 
 [`<unordered_set>`](../lib/c++/include/unordered_set) and [`<unordered_map>`](../lib/c++/include/unordered_map) provide set, map, and two versions that allow equivalent keys. They share the implementation of [node ownership](../lib/c++/include/__cf/associative_node), [insertion and deletion](../lib/c++/include/__cf/associative_modifiers), and [map access](../lib/c++/include/__cf/associative_access) with ordered containers.
@@ -46,8 +85,8 @@ The VM iterates over invalidated node iterators to extract, re-bucket, and merge
 
 ~~~sh
 python3 tests/run.py build/bin Source.test_segmented_deque Source.test_container_adaptors Source.test_linked_sequences
-python3 tests/run.py build/bin Source.test_hash_invariants Source.test_red_black_invariants Source.test_ordered_sequences Source.test_ordered_complexity
-make conformance TEST_FLAGS='--filter "/deque-|/ordered-|/unordered-|/adaptor-|/(forward-)?list-" --strict'
+python3 tests/run.py build/bin Source.test_hash_invariants Source.test_red_black_invariants Source.test_ordered_sequences Source.test_ordered_complexity Source.test_flat_containers
+make conformance TEST_FLAGS='--filter "/deque-|/flat-|/ordered-|/unordered-|/adaptor-|/(forward-)?list-" --strict'
 ~~~
 
 [Model testing](../tests/programs/segmented_deque.cpp) uses seed 5050 with a fixed-length array as an independent reference. Each optimization level runs for 24,576 steps, comparing size, bounds, and sampled positions step by step, with full comparisons of order and reverse indices every 31 steps and at the final step. The tests also verify the return values of insertions, element addresses, swaps, and iterators saved before endpoint deletions. Clause tests additionally cover [endpoint construction failure](../tests/conformance/cases/library/deque-end-throw.cpp), [allocation failure](../tests/conformance/cases/library/deque-allocation-failure.cpp), and [deletion complexity](../tests/conformance/cases/library/deque-erase-count.cpp).

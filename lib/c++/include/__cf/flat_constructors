@@ -1,0 +1,218 @@
+#if __CF_FLAT_MAP
+#define __CF_FLAT_ALLOC(A)                                                     \
+  (uses_allocator_v<KeyContainer, A> && uses_allocator_v<MappedContainer, A>)
+#else
+#define __CF_FLAT_ALLOC(A) uses_allocator_v<KeyContainer, A>
+#endif
+template <class A> static constexpr Storage __with_allocator(const A &a) {
+#if __CF_FLAT_MAP
+  return {std::make_obj_using_allocator<KeyContainer>(a),
+          std::make_obj_using_allocator<MappedContainer>(a)};
+#else
+  return std::make_obj_using_allocator<KeyContainer>(a);
+#endif
+}
+template <class A, class S>
+static constexpr Storage __with_allocator(const A &a, S &&s) {
+#if __CF_FLAT_MAP
+  return {
+      std::make_obj_using_allocator<KeyContainer>(a, std::forward<S>(s).keys),
+      std::make_obj_using_allocator<MappedContainer>(
+          a, std::forward<S>(s).values)};
+#else
+  return std::make_obj_using_allocator<KeyContainer>(a, std::forward<S>(s));
+#endif
+}
+
+public:
+__CF_FLAT_CX __CF_FLAT() : __CF_FLAT(Compare()) {}
+__CF_FLAT_CX explicit __CF_FLAT(const Compare &comp) : __data(), __comp(comp) {}
+__CF_FLAT_CX __CF_FLAT(const __CF_FLAT &) = default;
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT &&other) noexcept(
+    is_nothrow_move_constructible_v<Storage> &&
+    is_nothrow_move_constructible_v<Compare>)
+    : __data(std::move(other).extract()), __comp(std::move(other.__comp)) {}
+__CF_FLAT_CX __CF_FLAT &operator=(const __CF_FLAT &other) {
+  if (this != &other) {
+    Guard guard{this};
+    __data = other.__data;
+    __comp = other.__comp;
+    guard.release();
+  }
+  return *this;
+}
+__CF_FLAT_CX __CF_FLAT &
+operator=(__CF_FLAT &&other) noexcept(is_nothrow_move_assignable_v<Storage> &&
+                                      is_nothrow_move_assignable_v<Compare>) {
+  if (this != &other) {
+    Guard guard{this}, source{&other};
+    __data = std::move(other.__data);
+    __comp = std::move(other.__comp);
+    guard.release();
+  }
+  return *this;
+}
+__CF_FLAT_CX __CF_FLAT &operator=(initializer_list<value_type> il) {
+  clear();
+  insert(il);
+  return *this;
+}
+#if __CF_FLAT_MAP
+__CF_FLAT_CX __CF_FLAT(KeyContainer k, MappedContainer v,
+                       const Compare &comp = Compare())
+    : __data{std::move(k), std::move(v)}, __comp(comp) {
+  __builtin_cfcpp_precondition(__keys().size() == __data.values.size());
+  __merge(0, false);
+}
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG, KeyContainer k, MappedContainer v,
+                       const Compare &comp = Compare())
+    : __data{std::move(k), std::move(v)}, __comp(comp) {
+  __builtin_cfcpp_precondition(__keys().size() == __data.values.size());
+}
+#else
+__CF_FLAT_CX explicit __CF_FLAT(KeyContainer k, const Compare &comp = Compare())
+    : __data(std::move(k)), __comp(comp) {
+  __merge(0, false);
+}
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG, KeyContainer k,
+                       const Compare &comp = Compare())
+    : __data(std::move(k)), __comp(comp) {}
+#endif
+template <__cf::LegacyInput I>
+__CF_FLAT_CX __CF_FLAT(I first, I last, const Compare &comp = Compare())
+    : __CF_FLAT(comp) {
+  __append(first, last, false);
+}
+template <__cf::LegacyInput I>
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG, I first, I last,
+                       const Compare &comp = Compare())
+    : __CF_FLAT(comp) {
+  __append(first, last, true);
+}
+__CF_FLAT_CX __CF_FLAT(initializer_list<value_type> il,
+                       const Compare &comp = Compare())
+    : __CF_FLAT(il.begin(), il.end(), comp) {}
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG t, initializer_list<value_type> il,
+                       const Compare &comp = Compare())
+    : __CF_FLAT(t, il.begin(), il.end(), comp) {}
+template <class R>
+  requires __cf::ContainerRange<R, value_type>
+__CF_FLAT_CX __CF_FLAT(from_range_t, R &&r)
+    : __CF_FLAT(from_range, std::forward<R>(r), Compare()) {}
+template <class R>
+  requires __cf::ContainerRange<R, value_type>
+__CF_FLAT_CX __CF_FLAT(from_range_t, R &&r, const Compare &comp)
+    : __CF_FLAT(comp) {
+  insert_range(std::forward<R>(r));
+}
+
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX explicit __CF_FLAT(const A &a) : __CF_FLAT(Compare(), a) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(const Compare &comp, const A &a)
+    : __data(__with_allocator(a)), __comp(comp) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(const __CF_FLAT &other, const A &a)
+    : __data(__with_allocator(a, other.__data)), __comp(other.__comp) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT &&other, const A &a)
+    : __data(__with_allocator(a, std::move(other).extract())),
+      __comp(std::move(other.__comp)) {}
+#if __CF_FLAT_MAP
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(const KeyContainer &k, const MappedContainer &v,
+                       const A &a)
+    : __CF_FLAT(k, v, Compare(), a) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(const KeyContainer &k, const MappedContainer &v,
+                       const Compare &comp, const A &a)
+    : __CF_FLAT(std::make_obj_using_allocator<KeyContainer>(a, k),
+                std::make_obj_using_allocator<MappedContainer>(a, v), comp) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG t, const KeyContainer &k,
+                       const MappedContainer &v, const A &a)
+    : __CF_FLAT(t, k, v, Compare(), a) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG t, const KeyContainer &k,
+                       const MappedContainer &v, const Compare &comp,
+                       const A &a)
+    : __CF_FLAT(t, std::make_obj_using_allocator<KeyContainer>(a, k),
+                std::make_obj_using_allocator<MappedContainer>(a, v), comp) {}
+#else
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(const KeyContainer &k, const A &a)
+    : __CF_FLAT(k, Compare(), a) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(const KeyContainer &k, const Compare &comp, const A &a)
+    : __CF_FLAT(std::make_obj_using_allocator<KeyContainer>(a, k), comp) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG t, const KeyContainer &k, const A &a)
+    : __CF_FLAT(t, k, Compare(), a) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG t, const KeyContainer &k,
+                       const Compare &comp, const A &a)
+    : __CF_FLAT(t, std::make_obj_using_allocator<KeyContainer>(a, k), comp) {}
+#endif
+template <class I, class A>
+  requires(__cf::LegacyInput<I> && __CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(I first, I last, const A &a)
+    : __CF_FLAT(first, last, Compare(), a) {}
+template <class I, class A>
+  requires(__cf::LegacyInput<I> && __CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(I first, I last, const Compare &comp, const A &a)
+    : __CF_FLAT(comp, a) {
+  __append(first, last, false);
+}
+template <class I, class A>
+  requires(__cf::LegacyInput<I> && __CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG t, I first, I last, const A &a)
+    : __CF_FLAT(t, first, last, Compare(), a) {}
+template <class I, class A>
+  requires(__cf::LegacyInput<I> && __CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG, I first, I last, const Compare &comp,
+                       const A &a)
+    : __CF_FLAT(comp, a) {
+  __append(first, last, true);
+}
+template <class R, class A>
+  requires(__cf::ContainerRange<R, value_type> && __CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(from_range_t, R &&r, const A &a)
+    : __CF_FLAT(from_range, std::forward<R>(r), Compare(), a) {}
+template <class R, class A>
+  requires(__cf::ContainerRange<R, value_type> && __CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(from_range_t, R &&r, const Compare &comp, const A &a)
+    : __CF_FLAT(comp, a) {
+  insert_range(std::forward<R>(r));
+}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(initializer_list<value_type> il, const A &a)
+    : __CF_FLAT(il.begin(), il.end(), Compare(), a) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(initializer_list<value_type> il, const Compare &comp,
+                       const A &a)
+    : __CF_FLAT(il.begin(), il.end(), comp, a) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG t, initializer_list<value_type> il,
+                       const A &a)
+    : __CF_FLAT(t, il.begin(), il.end(), Compare(), a) {}
+template <class A>
+  requires(__CF_FLAT_ALLOC(A))
+__CF_FLAT_CX __CF_FLAT(__CF_FLAT_TAG t, initializer_list<value_type> il,
+                       const Compare &comp, const A &a)
+    : __CF_FLAT(t, il.begin(), il.end(), comp, a) {}
+#undef __CF_FLAT_ALLOC

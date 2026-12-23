@@ -1,0 +1,116 @@
+#if __CF_FLAT_MAP && !__CF_FLAT_MULTI
+private:
+template <class K> __CF_FLAT_CX size_t __checked(const K &k) const {
+  size_t p = __index().find(k);
+  if (p == size())
+    throw out_of_range("flat_map key not found");
+  return p;
+}
+template <class K, class M>
+__CF_FLAT_CX InsertResult __assign(size_t hint, K &&k, M &&obj) {
+  auto result = __insert(hint, std::forward<K>(k), std::forward<M>(obj));
+  if (!result.second)
+    result.first->second = std::forward<M>(obj);
+  return result;
+}
+
+public:
+__CF_FLAT_CX T &operator[](const Key &k) {
+  return try_emplace(k).first->second;
+}
+__CF_FLAT_CX T &operator[](Key &&k) {
+  return try_emplace(std::move(k)).first->second;
+}
+__CF_FLAT_CX T &at(const Key &k) { return __data.values[__checked(k)]; }
+__CF_FLAT_CX const T &at(const Key &k) const {
+  return __data.values[__checked(k)];
+}
+
+template <class... Args>
+  requires is_constructible_v<T, Args...>
+__CF_FLAT_CX InsertResult try_emplace(const Key &k, Args &&...args) {
+  return __insert(size(), k, std::forward<Args>(args)...);
+}
+template <class... Args>
+  requires is_constructible_v<T, Args...>
+__CF_FLAT_CX InsertResult try_emplace(Key &&k, Args &&...args) {
+  return __insert(size(), std::move(k), std::forward<Args>(args)...);
+}
+template <class... Args>
+  requires is_constructible_v<T, Args...>
+__CF_FLAT_CX iterator try_emplace(const_iterator hint, const Key &k,
+                                  Args &&...args) {
+  return __insert(hint - cbegin(), k, std::forward<Args>(args)...).first;
+}
+template <class... Args>
+  requires is_constructible_v<T, Args...>
+__CF_FLAT_CX iterator try_emplace(const_iterator hint, Key &&k,
+                                  Args &&...args) {
+  return __insert(hint - cbegin(), std::move(k), std::forward<Args>(args)...)
+      .first;
+}
+template <class M>
+  requires(is_assignable_v<T &, M> && is_constructible_v<T, M>)
+__CF_FLAT_CX InsertResult insert_or_assign(const Key &k, M &&obj) {
+  return __assign(size(), k, std::forward<M>(obj));
+}
+template <class M>
+  requires(is_assignable_v<T &, M> && is_constructible_v<T, M>)
+__CF_FLAT_CX InsertResult insert_or_assign(Key &&k, M &&obj) {
+  return __assign(size(), std::move(k), std::forward<M>(obj));
+}
+template <class M>
+  requires(is_assignable_v<T &, M> && is_constructible_v<T, M>)
+__CF_FLAT_CX iterator insert_or_assign(const_iterator hint, const Key &k,
+                                       M &&obj) {
+  return __assign(hint - cbegin(), k, std::forward<M>(obj)).first;
+}
+template <class M>
+  requires(is_assignable_v<T &, M> && is_constructible_v<T, M>)
+__CF_FLAT_CX iterator insert_or_assign(const_iterator hint, Key &&k, M &&obj) {
+  return __assign(hint - cbegin(), std::move(k), std::forward<M>(obj)).first;
+}
+
+template <class K>
+  requires __cf::Transparent<Compare>
+__CF_FLAT_CX T &operator[](K &&k) {
+  return try_emplace(std::forward<K>(k)).first->second;
+}
+template <class K>
+  requires __cf::Transparent<Compare>
+__CF_FLAT_CX T &at(const K &k) {
+  return __data.values[__checked(k)];
+}
+template <class K>
+  requires __cf::Transparent<Compare>
+__CF_FLAT_CX const T &at(const K &k) const {
+  return __data.values[__checked(k)];
+}
+template <class K, class... Args>
+  requires(__cf::HeterogeneousKey<Compare, K, iterator, const_iterator> &&
+           is_constructible_v<Key, K> && is_constructible_v<T, Args...>)
+__CF_FLAT_CX InsertResult try_emplace(K &&k, Args &&...args) {
+  return __insert(size(), std::forward<K>(k), std::forward<Args>(args)...);
+}
+template <class K, class... Args>
+  requires(__cf::Transparent<Compare> && is_constructible_v<Key, K> &&
+           is_constructible_v<T, Args...>)
+__CF_FLAT_CX iterator try_emplace(const_iterator hint, K &&k, Args &&...args) {
+  return __insert(hint - cbegin(), std::forward<K>(k),
+                  std::forward<Args>(args)...)
+      .first;
+}
+template <class K, class M>
+  requires(__cf::Transparent<Compare> && is_constructible_v<Key, K> &&
+           is_assignable_v<T &, M> && is_constructible_v<T, M>)
+__CF_FLAT_CX InsertResult insert_or_assign(K &&k, M &&obj) {
+  return __assign(size(), std::forward<K>(k), std::forward<M>(obj));
+}
+template <class K, class M>
+  requires(__cf::Transparent<Compare> && is_constructible_v<Key, K> &&
+           is_assignable_v<T &, M> && is_constructible_v<T, M>)
+__CF_FLAT_CX iterator insert_or_assign(const_iterator hint, K &&k, M &&obj) {
+  return __assign(hint - cbegin(), std::forward<K>(k), std::forward<M>(obj))
+      .first;
+}
+#endif

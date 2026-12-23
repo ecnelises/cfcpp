@@ -1,0 +1,123 @@
+#if __CF_FLAT_MAP
+template <class Keys, class Values, class C = less<typename Keys::value_type>>
+  requires(__cf::FlatSequence<Keys> && __cf::FlatSequence<Values> &&
+           !__cf::LooksLikeAllocator<C>)
+__CF_FLAT(Keys, Values, C = C())
+    -> __CF_FLAT<typename Keys::value_type, typename Values::value_type, C,
+                 Keys, Values>;
+template <class Keys, class Values, class A>
+  requires(__cf::FlatSequence<Keys> && __cf::FlatSequence<Values> &&
+           uses_allocator_v<Keys, A> && uses_allocator_v<Values, A>)
+__CF_FLAT(Keys, Values, A)
+    -> __CF_FLAT<typename Keys::value_type, typename Values::value_type,
+                 less<typename Keys::value_type>, Keys, Values>;
+template <class Keys, class Values, class C, class A>
+  requires(__cf::FlatSequence<Keys> && __cf::FlatSequence<Values> &&
+           !__cf::LooksLikeAllocator<C> && uses_allocator_v<Keys, A> &&
+           uses_allocator_v<Values, A>)
+__CF_FLAT(Keys, Values, C, A)
+    -> __CF_FLAT<typename Keys::value_type, typename Values::value_type, C,
+                 Keys, Values>;
+template <class Keys, class Values, class C = less<typename Keys::value_type>>
+  requires(__cf::FlatSequence<Keys> && __cf::FlatSequence<Values> &&
+           !__cf::LooksLikeAllocator<C>)
+__CF_FLAT(__CF_FLAT_TAG, Keys, Values, C = C())
+    -> __CF_FLAT<typename Keys::value_type, typename Values::value_type, C,
+                 Keys, Values>;
+template <class Keys, class Values, class A>
+  requires(__cf::FlatSequence<Keys> && __cf::FlatSequence<Values> &&
+           uses_allocator_v<Keys, A> && uses_allocator_v<Values, A>)
+__CF_FLAT(__CF_FLAT_TAG, Keys, Values, A)
+    -> __CF_FLAT<typename Keys::value_type, typename Values::value_type,
+                 less<typename Keys::value_type>, Keys, Values>;
+template <class Keys, class Values, class C, class A>
+  requires(__cf::FlatSequence<Keys> && __cf::FlatSequence<Values> &&
+           !__cf::LooksLikeAllocator<C> && uses_allocator_v<Keys, A> &&
+           uses_allocator_v<Values, A>)
+__CF_FLAT(__CF_FLAT_TAG, Keys, Values, C, A)
+    -> __CF_FLAT<typename Keys::value_type, typename Values::value_type, C,
+                 Keys, Values>;
+template <class I, class C = less<__cf::MapKey<iter_value_t<I>>>>
+  requires(__cf::LegacyInput<I> && !__cf::LooksLikeAllocator<C>)
+__CF_FLAT(I, I, C = C()) -> __CF_FLAT<__cf::MapKey<iter_value_t<I>>,
+                                      __cf::MapMapped<iter_value_t<I>>, C>;
+template <class I, class C = less<__cf::MapKey<iter_value_t<I>>>>
+  requires(__cf::LegacyInput<I> && !__cf::LooksLikeAllocator<C>)
+__CF_FLAT(__CF_FLAT_TAG, I, I, C = C())
+    -> __CF_FLAT<__cf::MapKey<iter_value_t<I>>,
+                 __cf::MapMapped<iter_value_t<I>>, C>;
+template <class R, class C = less<__cf::MapKey<ranges::range_value_t<R>>>,
+          class A = allocator<byte>>
+  requires(ranges::input_range<R> && !__cf::LooksLikeAllocator<C> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_FLAT(from_range_t, R &&, C = C(), A = A()) -> __CF_FLAT<
+    __cf::MapKey<ranges::range_value_t<R>>,
+    __cf::MapMapped<ranges::range_value_t<R>>, C,
+    __cf::FlatVector<A, __cf::MapKey<ranges::range_value_t<R>>>,
+    __cf::FlatVector<A, __cf::MapMapped<ranges::range_value_t<R>>>>;
+template <class R, class A>
+  requires(ranges::input_range<R> && __cf::LooksLikeAllocator<A>)
+__CF_FLAT(from_range_t, R &&, A) -> __CF_FLAT<
+    __cf::MapKey<ranges::range_value_t<R>>,
+    __cf::MapMapped<ranges::range_value_t<R>>,
+    less<__cf::MapKey<ranges::range_value_t<R>>>,
+    __cf::FlatVector<A, __cf::MapKey<ranges::range_value_t<R>>>,
+    __cf::FlatVector<A, __cf::MapMapped<ranges::range_value_t<R>>>>;
+template <class Key, class T, class C = less<Key>>
+  requires(!__cf::LooksLikeAllocator<C>)
+__CF_FLAT(initializer_list<pair<Key, T>>, C = C()) -> __CF_FLAT<Key, T, C>;
+template <class Key, class T, class C = less<Key>>
+  requires(!__cf::LooksLikeAllocator<C>)
+__CF_FLAT(__CF_FLAT_TAG, initializer_list<pair<Key, T>>, C = C())
+    -> __CF_FLAT<Key, T, C>;
+#else
+template <class Keys, class C = less<typename Keys::value_type>>
+  requires(__cf::FlatSequence<Keys> && !__cf::LooksLikeAllocator<C>)
+__CF_FLAT(Keys, C = C()) -> __CF_FLAT<typename Keys::value_type, C, Keys>;
+template <class Keys, class A>
+  requires(__cf::FlatSequence<Keys> && uses_allocator_v<Keys, A>)
+__CF_FLAT(Keys, A) -> __CF_FLAT<typename Keys::value_type,
+                                less<typename Keys::value_type>, Keys>;
+template <class Keys, class C, class A>
+  requires(__cf::FlatSequence<Keys> && !__cf::LooksLikeAllocator<C> &&
+           uses_allocator_v<Keys, A>)
+__CF_FLAT(Keys, C, A) -> __CF_FLAT<typename Keys::value_type, C, Keys>;
+template <class Keys, class C = less<typename Keys::value_type>>
+  requires(__cf::FlatSequence<Keys> && !__cf::LooksLikeAllocator<C>)
+__CF_FLAT(__CF_FLAT_TAG, Keys, C = C())
+    -> __CF_FLAT<typename Keys::value_type, C, Keys>;
+template <class Keys, class A>
+  requires(__cf::FlatSequence<Keys> && uses_allocator_v<Keys, A>)
+__CF_FLAT(__CF_FLAT_TAG, Keys, A)
+    -> __CF_FLAT<typename Keys::value_type, less<typename Keys::value_type>,
+                 Keys>;
+template <class Keys, class C, class A>
+  requires(__cf::FlatSequence<Keys> && !__cf::LooksLikeAllocator<C> &&
+           uses_allocator_v<Keys, A>)
+__CF_FLAT(__CF_FLAT_TAG, Keys, C, A)
+    -> __CF_FLAT<typename Keys::value_type, C, Keys>;
+template <class I, class C = less<iter_value_t<I>>>
+  requires(__cf::LegacyInput<I> && !__cf::LooksLikeAllocator<C>)
+__CF_FLAT(I, I, C = C()) -> __CF_FLAT<iter_value_t<I>, C>;
+template <class I, class C = less<iter_value_t<I>>>
+  requires(__cf::LegacyInput<I> && !__cf::LooksLikeAllocator<C>)
+__CF_FLAT(__CF_FLAT_TAG, I, I, C = C()) -> __CF_FLAT<iter_value_t<I>, C>;
+template <class R, class C = less<ranges::range_value_t<R>>,
+          class A = allocator<ranges::range_value_t<R>>>
+  requires(ranges::input_range<R> && !__cf::LooksLikeAllocator<C> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_FLAT(from_range_t, R &&, C = C(), A = A())
+    -> __CF_FLAT<ranges::range_value_t<R>, C,
+                 __cf::FlatVector<A, ranges::range_value_t<R>>>;
+template <class R, class A>
+  requires(ranges::input_range<R> && __cf::LooksLikeAllocator<A>)
+__CF_FLAT(from_range_t, R &&, A)
+    -> __CF_FLAT<ranges::range_value_t<R>, less<ranges::range_value_t<R>>,
+                 __cf::FlatVector<A, ranges::range_value_t<R>>>;
+template <class Key, class C = less<Key>>
+  requires(!__cf::LooksLikeAllocator<C>)
+__CF_FLAT(initializer_list<Key>, C = C()) -> __CF_FLAT<Key, C>;
+template <class Key, class C = less<Key>>
+  requires(!__cf::LooksLikeAllocator<C>)
+__CF_FLAT(__CF_FLAT_TAG, initializer_list<Key>, C = C()) -> __CF_FLAT<Key, C>;
+#endif

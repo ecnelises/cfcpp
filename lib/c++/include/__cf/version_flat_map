@@ -1,0 +1,7 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_flat_map 202511L
+#define __cpp_lib_constexpr_flat_map 202502L
+#elif __cplusplus >= 202302L
+#define __cpp_lib_flat_map 202207L
+#endif

@@ -1,13 +1,10 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/associative_traits>
 #include <limits>
 #include <optional>
 
 namespace std::__cf {
-template <class V> using MapKey = remove_const_t<typename V::first_type>;
-template <class V> using MapMapped = typename V::second_type;
-template <class V> using MapEntry = pair<const MapKey<V>, MapMapped<V>>;
-
 // The comparator and uniqueness policy are not part of a node's type.
 // Extraction and merge can transfer ownership across compatible containers.
 template <class V, class Link> struct AssociativeNode : Link {
@@ -158,16 +155,5 @@ template <class Iterator, class Handle> struct InsertReturn {
   Iterator position;
   bool inserted;
   Handle node;
-};
-
-template <class Compare>
-concept Transparent = requires { typename Compare::is_transparent; };
-template <class C, class K, class I, class CI>
-concept HeterogeneousKey =
-    Transparent<C> && !is_convertible_v<K &&, I> && !is_convertible_v<K &&, CI>;
-template <class A>
-concept LooksLikeAllocator = requires(A &a) {
-  typename A::value_type;
-  a.allocate(size_t{});
 };
 } // namespace std::__cf

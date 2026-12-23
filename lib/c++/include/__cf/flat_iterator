@@ -1,0 +1,97 @@
+#pragma once
+#include <__cf/pair>
+#include <__cf/reverse_iterator>
+
+namespace std::__cf {
+// [flat.map.overview] Keep iterators into the two sequences together.
+// An arrow expression owns the proxy for the duration of the full
+// expression. The two references in it still designate the sequences.
+template <class Keys, class Values, bool Const> class FlatIterator {
+  using Key = typename Keys::value_type;
+  using T = typename Values::value_type;
+  using KI = typename Keys::const_iterator;
+  using VI = conditional_t<Const, typename Values::const_iterator,
+                           typename Values::iterator>;
+
+public:
+  using value_type = pair<Key, T>;
+  using reference = pair<const Key &, conditional_t<Const, const T &, T &>>;
+  using difference_type = ptrdiff_t;
+  using iterator_concept = random_access_iterator_tag;
+  using iterator_category = input_iterator_tag;
+  struct pointer {
+    reference value;
+    constexpr const reference *operator->() const noexcept {
+      return std::addressof(value);
+    }
+  };
+
+  KI __key{};
+  VI __value{};
+  constexpr FlatIterator() = default;
+  constexpr FlatIterator(KI key, VI value) : __key(key), __value(value) {}
+  template <bool Other>
+    requires(Const && !Other)
+  constexpr FlatIterator(const FlatIterator<Keys, Values, Other> &i)
+      : __key(i.__key), __value(i.__value) {}
+  constexpr reference operator*() const { return reference(*__key, *__value); }
+  constexpr pointer operator->() const { return {**this}; }
+  constexpr reference operator[](difference_type n) const {
+    return reference(__key[n], __value[n]);
+  }
+
+  constexpr FlatIterator &operator++() {
+    ++__key;
+    ++__value;
+    return *this;
+  }
+  constexpr FlatIterator operator++(int) {
+    auto i = *this;
+    ++*this;
+    return i;
+  }
+  constexpr FlatIterator &operator--() {
+    --__key;
+    --__value;
+    return *this;
+  }
+  constexpr FlatIterator operator--(int) {
+    auto i = *this;
+    --*this;
+    return i;
+  }
+  constexpr FlatIterator &operator+=(difference_type n) {
+    __key += n;
+    __value += n;
+    return *this;
+  }
+  constexpr FlatIterator &operator-=(difference_type n) {
+    __key -= n;
+    __value -= n;
+    return *this;
+  }
+  friend constexpr FlatIterator operator+(FlatIterator i, difference_type n) {
+    return i += n;
+  }
+  friend constexpr FlatIterator operator+(difference_type n, FlatIterator i) {
+    return i += n;
+  }
+  friend constexpr FlatIterator operator-(FlatIterator i, difference_type n) {
+    return i -= n;
+  }
+  template <bool B>
+  constexpr difference_type
+  operator-(const FlatIterator<Keys, Values, B> &y) const {
+    return __key - y.__key;
+  }
+  template <bool B>
+  constexpr bool operator==(const FlatIterator<Keys, Values, B> &y) const {
+    return __key == y.__key;
+  }
+  template <bool B>
+  constexpr strong_ordering
+  operator<=>(const FlatIterator<Keys, Values, B> &y) const {
+    return (__key - y.__key) <=> 0;
+  }
+};
+} // namespace std::__cf

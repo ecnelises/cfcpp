@@ -1,0 +1,47 @@
+template <__CF_FLAT_PARAMS>
+__CF_FLAT_CX bool operator==(const __CF_FLAT<__CF_FLAT_ARGS> &a,
+                             const __CF_FLAT<__CF_FLAT_ARGS> &b) {
+  if (a.size() != b.size())
+    return false;
+  auto j = b.begin();
+  for (auto i = a.begin(); i != a.end(); ++i, ++j)
+    if (!(*i == *j))
+      return false;
+  return true;
+}
+template <__CF_FLAT_PARAMS>
+  requires requires(const typename __CF_FLAT<__CF_FLAT_ARGS>::value_type &x) {
+    __cf::synth_compare(x, x);
+  }
+__CF_FLAT_CX auto operator<=>(const __CF_FLAT<__CF_FLAT_ARGS> &a,
+                              const __CF_FLAT<__CF_FLAT_ARGS> &b) {
+  using Result = decltype(__cf::synth_compare(*a.begin(), *b.begin()));
+  auto i = a.begin(), j = b.begin();
+  for (; i != a.end() && j != b.end(); ++i, ++j) {
+    auto order = __cf::synth_compare(*i, *j);
+    if (order != 0)
+      return order;
+  }
+  return static_cast<Result>(a.size() <=> b.size());
+}
+template <__CF_FLAT_PARAMS>
+__CF_FLAT_CX void
+swap(__CF_FLAT<__CF_FLAT_ARGS> &a,
+     __CF_FLAT<__CF_FLAT_ARGS> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+template <__CF_FLAT_PARAMS, class Predicate>
+__CF_FLAT_CX typename __CF_FLAT<__CF_FLAT_ARGS>::size_type
+erase_if(__CF_FLAT<__CF_FLAT_ARGS> &c, Predicate pred) {
+  return c.__erase_if(pred);
+}
+template <__CF_FLAT_PARAMS, class A>
+struct uses_allocator<__CF_FLAT<__CF_FLAT_ARGS>, A>
+#if __CF_FLAT_MAP
+    : bool_constant<uses_allocator_v<KeyContainer, A> &&
+                    uses_allocator_v<MappedContainer, A>> {
+};
+#else
+    : bool_constant<uses_allocator_v<KeyContainer, A>> {
+};
+#endif

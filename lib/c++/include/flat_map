@@ -1,0 +1,14 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/flat_iterator>
+#include <__cf/flat_support>
+#include <__cf/version_flat_map>
+#define __CF_FLAT_MAP 1
+#define __CF_FLAT flat_map
+#define __CF_FLAT_MULTI 0
+#include <__cf/flat_container>
+#define __CF_FLAT flat_multimap
+#define __CF_FLAT_MULTI 1
+#include <__cf/flat_container>
+#undef __CF_FLAT_MAP
+#endif
