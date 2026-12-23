@@ -40,6 +40,52 @@ from C++23, in format strings. The default identifier prints as `0`.
 Relative sleeps use `nanosleep` with retry on interruption or Win32
 `Sleep` with millisecond rounding. Absolute waits recheck the supplied clock.
 
+## Cooperative stop requests
+
+A [`jthread`](../lib/c++/include/thread) owns a stop source and a worker.
+It passes a `stop_token` before the ordinary arguments when the callable
+accepts that form. Destruction and replacement of a joinable worker request
+stop and then join it. Stopping is cooperative. A callable that ignores
+its token can delay the join indefinitely.
+
+~~~cpp
+#include <thread>
+
+int main() {
+  int result = 0;
+  {
+    std::jthread worker([&](std::stop_token token) {
+      while (!token.stop_requested())
+        std::this_thread::yield();
+      result = 42;
+    });
+  }
+  return result;
+}
+~~~
+
+[`<stop_token>`](../lib/c++/include/stop_token) gives a shared stop state
+separate counts for references and live sources. If every source goes away
+without requesting stop, remaining tokens still compare equal to one
+another and report that stopping is impossible. The first successful
+request makes the stop bit permanent and invokes registered callbacks
+synchronously. A later registration invokes the callback immediately
+on the registering thread.
+
+The [callback list](../lib/c++/include/__cf/stop_state) lives in the state.
+Each registration supplies its own links. The requesting thread unlinks
+one node at a time and drops the list lock before invoking user code. It
+can safely [lose the current node](../tests/conformance/cases/library/stop-self-destroy.cpp)
+or the last source while running callbacks. Deregistration from another
+thread waits for an invocation of that same callback to return. The
+implementation yields on contention and makes no fairness guarantee.
+
+In C++26 [`inplace_stop_source`](../lib/c++/include/__cf/stop_inplace)
+owns the state directly. Its tokens and callbacks borrow it and must fit
+within the source's lifetime. `never_stop_token` has no state and ignores
+registration. See the [stop token concepts](https://timsong-cpp.github.io/cppwp/n5050/stoptoken.concepts)
+for the customization contract of `stop_callback_for_t`.
+
 ## Thread storage duration
 
 A `thread_local` variable has one object per thread. The same declaration
@@ -141,13 +187,17 @@ fixed pool. This is a cfcpp-specific exception ABI.
 ~~~sh
 make conformance TEST_FLAGS='--strict --filter "/(thread-local-|block-extern-)"'
 python3 tests/run.py build/bin Checked.test_scheduled_threads Source.test_worker_threads
+python3 tests/run.py build/bin Source.test_stop_threads
 python3 tests/run.py build/bin Checked.test_thread_storage_image \
   Source.test_thread_storage_duration Source.test_thread_exceptions \
   Backend.test_thread_sections \
   Backend.test_thread_callbacks
 ~~~
 
-The [worker test](../tests/programs/worker_threads.cpp) checks eight
+The [stop test](../tests/programs/stop_threads.cpp) races four requests
+over 256 rounds, checks exactly one winner per round and distinguishes
+already-registered callbacks from late invocations. It covers both shared
+and in-place states in C++26. The [worker test](../tests/programs/worker_threads.cpp) checks eight
 overlapping thread identities, argument transfer and publication by
 thread-local destructors in eight successive batches. The
 [VM capacity test](../tests/programs/thread_limit.cpp) fills every slot,

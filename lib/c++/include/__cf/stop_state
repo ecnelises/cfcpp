@@ -1,0 +1,161 @@
+#pragma once
+#include <__cf/thread_native>
+#include <atomic>
+#include <concepts>
+#include <utility>
+
+namespace std::__cf {
+struct StopNode {
+  StopNode *previous = nullptr;
+  StopNode *next = nullptr;
+  void (*invoke)(void *) = nullptr;
+  void *object = nullptr;
+  bool linked = false;
+};
+
+// State belongs either to the source itself or to a shared control block.
+// The low bit records the first request. Higher bits count live sources, so
+// an observer can check stop_possible with one atomic load.
+struct StopState {
+  atomic<unsigned long long> status{2};
+  atomic_flag guard;
+  StopNode *head = nullptr;
+  StopNode *running = nullptr;
+  size_t requester = 0;
+
+  bool requested() const noexcept { return status.load() & 1; }
+
+  void lock() noexcept {
+    while (guard.test_and_set(memory_order_acquire))
+      yield_thread();
+  }
+  void unlock() noexcept { guard.clear(memory_order_release); }
+
+  bool add(StopNode &node) noexcept {
+    lock();
+    if (requested()) {
+      unlock();
+      node.invoke(node.object);
+      return false;
+    }
+    node.next = head;
+    if (head)
+      head->previous = &node;
+    head = &node;
+    node.linked = true;
+    unlock();
+    return true;
+  }
+  void unlink(StopNode &node) noexcept {
+    if (node.previous)
+      node.previous->next = node.next;
+    else
+      head = node.next;
+    if (node.next)
+      node.next->previous = node.previous;
+    node.linked = false;
+  }
+  void remove(StopNode &node) noexcept {
+    lock();
+    if (node.linked)
+      unlink(node);
+    while (running == &node) {
+      if (requester == current_thread_id()) {
+        running = nullptr;
+        break;
+      }
+      unlock();
+      yield_thread();
+      lock();
+    }
+    unlock();
+  }
+
+  bool request() noexcept {
+    lock();
+    if (status.fetch_or(1) & 1) {
+      unlock();
+      return false;
+    }
+    requester = current_thread_id();
+    while (head) {
+      auto *node = head;
+      unlink(*node);
+      running = node;
+      unlock();
+      // User code can unregister other callbacks, request again or even
+      // destroy this node. Only access the state after it returns.
+      node->invoke(node->object);
+      lock();
+      running = nullptr;
+    }
+    unlock();
+    return true;
+  }
+};
+
+struct SharedStop {
+  StopState state;
+  atomic<size_t> references{1};
+};
+
+template <bool Source> struct StopOwner {
+  SharedStop *shared = nullptr;
+  StopOwner() noexcept = default;
+  explicit StopOwner(SharedStop *p) noexcept : shared(p) {}
+  StopOwner(const StopOwner &other) noexcept : shared(other.shared) {
+    if (shared) {
+      ++shared->references;
+      if constexpr (Source)
+        shared->state.status.fetch_add(2);
+    }
+  }
+  StopOwner(StopOwner &&other) noexcept : shared(other.shared) {
+    other.shared = nullptr;
+  }
+  StopOwner &operator=(const StopOwner &other) noexcept {
+    StopOwner(other).swap(*this);
+    return *this;
+  }
+  StopOwner &operator=(StopOwner &&other) noexcept {
+    StopOwner(std::move(other)).swap(*this);
+    return *this;
+  }
+  ~StopOwner() {
+    if (shared) {
+      if constexpr (Source)
+        shared->state.status.fetch_sub(2);
+      if (--shared->references == 0)
+        delete shared;
+    }
+  }
+  void swap(StopOwner &other) noexcept { std::swap(shared, other.shared); }
+  bool requested() const noexcept {
+    return shared && shared->state.requested();
+  }
+};
+
+template <class F> struct StopRegistration {
+  static_assert(invocable<F> && destructible<F>);
+  F function;
+  StopNode node;
+  StopState *state = nullptr;
+
+  static void invoke_callback(void *p) noexcept {
+    auto *self = static_cast<StopRegistration *>(p);
+    static_cast<F &&>(self->function)();
+  }
+  template <class I>
+  explicit StopRegistration(StopState *s, I &&init)
+      : function(static_cast<I &&>(init)) {
+    node.invoke = &invoke_callback;
+    node.object = this;
+    if (s && s->add(node))
+      state = s;
+  }
+  ~StopRegistration() {
+    if (state)
+      state->remove(node);
+  }
+};
+} // namespace std::__cf

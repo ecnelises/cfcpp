@@ -37,7 +37,22 @@ template <class F, class... Args> struct ThreadJob {
 } // namespace __cf
 
 class thread {
+  friend class jthread;
   __cf::ThreadHandle __state;
+  template <class F, class... Args> void __start(F &&f, Args &&...args) {
+    static_assert(is_constructible_v<decay_t<F>, F>);
+    static_assert((is_constructible_v<decay_t<Args>, Args> && ...));
+    static_assert(is_invocable_v<decay_t<F>, decay_t<Args>...>);
+    using Job = __cf::ThreadJob<F, Args...>;
+    auto *job = new Job(static_cast<F &&>(f), static_cast<Args &&>(args)...);
+    if (!__state.start(&Job::run, job)) {
+      delete job;
+      __cf::thread_error(errc::resource_unavailable_try_again);
+    }
+    // Publish the handle before the callable can inspect its own thread.
+    job->ready.store(true, memory_order_release);
+  }
+
   void __release(bool wait) {
     if (!joinable())
       __cf::thread_error(errc::invalid_argument);
@@ -68,17 +83,7 @@ public:
   template <class F, class... Args>
     requires(!is_same_v<remove_cvref_t<F>, thread>)
   explicit thread(F &&f, Args &&...args) {
-    static_assert(is_constructible_v<decay_t<F>, F>);
-    static_assert((is_constructible_v<decay_t<Args>, Args> && ...));
-    static_assert(is_invocable_v<decay_t<F>, decay_t<Args>...>);
-    using Job = __cf::ThreadJob<F, Args...>;
-    auto *job = new Job(static_cast<F &&>(f), static_cast<Args &&>(args)...);
-    if (!__state.start(&Job::run, job)) {
-      delete job;
-      __cf::thread_error(errc::resource_unavailable_try_again);
-    }
-    // Publish the handle before the callable can inspect its own thread.
-    job->ready.store(true, memory_order_release);
+    __start(static_cast<F &&>(f), static_cast<Args &&>(args)...);
   }
   thread(thread &&t) noexcept { swap(t); }
   thread(const thread &) = delete;

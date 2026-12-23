@@ -1,0 +1,107 @@
+#pragma once
+#include <__cf/stop_state>
+#include <__cf/version_thread>
+
+namespace std {
+template <class Callback> class stop_callback;
+
+class stop_token {
+  __cf::StopOwner<false> __owner;
+
+public:
+#if __cplusplus >= 202603L
+  template <class F> using callback_type = stop_callback<F>;
+#endif
+  stop_token() noexcept = default;
+  static stop_token __from(__cf::SharedStop *p) noexcept {
+    stop_token t;
+    if (p) {
+      ++p->references;
+      t.__owner.shared = p;
+    }
+    return t;
+  }
+  __cf::StopState *__state() const noexcept {
+    return __owner.shared ? &__owner.shared->state : nullptr;
+  }
+  void swap(stop_token &other) noexcept { __owner.swap(other.__owner); }
+  bool stop_requested() const noexcept { return __owner.requested(); }
+  bool stop_possible() const noexcept {
+    return __owner.shared && __owner.shared->state.status.load() != 0;
+  }
+#if __cplusplus >= 202603L
+  bool operator==(const stop_token &other) const noexcept {
+    return __owner.shared == other.__owner.shared;
+  }
+#else
+  friend bool operator==(const stop_token &x, const stop_token &y) noexcept {
+    return x.__owner.shared == y.__owner.shared;
+  }
+#endif
+};
+
+struct nostopstate_t {
+  explicit nostopstate_t() = default;
+};
+inline constexpr nostopstate_t nostopstate{};
+
+class stop_source {
+  __cf::StopOwner<true> __owner;
+
+public:
+  stop_source() : __owner(new __cf::SharedStop) {}
+  explicit stop_source(nostopstate_t) noexcept {}
+  void swap(stop_source &other) noexcept { __owner.swap(other.__owner); }
+  stop_token get_token() const noexcept {
+    return stop_token::__from(__owner.shared);
+  }
+  bool stop_possible() const noexcept { return __owner.shared != nullptr; }
+  bool stop_requested() const noexcept { return __owner.requested(); }
+  bool request_stop() noexcept {
+    // A callback may release the last source before request() returns.
+    auto token = get_token();
+    return token.__state() && token.__state()->request();
+  }
+#if __cplusplus >= 202603L
+  bool operator==(const stop_source &other) const noexcept {
+    return __owner.shared == other.__owner.shared;
+  }
+#else
+  friend bool operator==(const stop_source &x, const stop_source &y) noexcept {
+    return x.__owner.shared == y.__owner.shared;
+  }
+#endif
+};
+
+#if __cplusplus < 202603L
+inline void swap(stop_source &a, stop_source &b) noexcept { a.swap(b); }
+inline void swap(stop_token &a, stop_token &b) noexcept { a.swap(b); }
+#endif
+
+template <class Callback> class stop_callback {
+  stop_token __owner;
+  __cf::StopRegistration<Callback> __registration;
+
+public:
+  using callback_type = Callback;
+  template <class C>
+    requires constructible_from<Callback, C>
+  explicit stop_callback(const stop_token &st, C &&cb) noexcept(
+      is_nothrow_constructible_v<Callback, C>)
+      : __owner(st), __registration(__owner.__state(), static_cast<C &&>(cb)) {}
+  template <class C>
+    requires constructible_from<Callback, C>
+  explicit stop_callback(stop_token &&st, C &&cb) noexcept(
+      is_nothrow_constructible_v<Callback, C>)
+      : __owner(std::move(st)),
+        __registration(__owner.__state(), static_cast<C &&>(cb)) {}
+  stop_callback(const stop_callback &) = delete;
+  stop_callback(stop_callback &&) = delete;
+  stop_callback &operator=(const stop_callback &) = delete;
+  stop_callback &operator=(stop_callback &&) = delete;
+};
+template <class C> stop_callback(stop_token, C) -> stop_callback<C>;
+} // namespace std
+#if __cplusplus >= 202603L
+#include <__cf/stop_inplace>
+#endif

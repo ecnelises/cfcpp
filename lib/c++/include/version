@@ -54,6 +54,7 @@
 #include <__cf/version_stdckdint>
 #include <__cf/version_string>
 #include <__cf/version_syncstream>
+#include <__cf/version_thread>
 #include <__cf/version_tuple>
 #include <__cf/version_type_traits>
 #include <__cf/version_unordered_map>

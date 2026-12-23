@@ -1,0 +1,96 @@
+#pragma once
+#include <__cf/stop_state>
+
+namespace std {
+template <class F> class inplace_stop_callback;
+
+class inplace_stop_token {
+  __cf::StopState *__ptr = nullptr;
+
+public:
+  template <class F> using callback_type = inplace_stop_callback<F>;
+  inplace_stop_token() = default;
+  static constexpr inplace_stop_token __from(__cf::StopState *p) noexcept {
+    inplace_stop_token token;
+    token.__ptr = p;
+    return token;
+  }
+  __cf::StopState *__state() const noexcept { return __ptr; }
+  bool operator==(const inplace_stop_token &other) const noexcept {
+    return __ptr == other.__ptr;
+  }
+  bool stop_requested() const noexcept { return __ptr && __ptr->requested(); }
+  bool stop_possible() const noexcept { return __ptr != nullptr; }
+  void swap(inplace_stop_token &other) noexcept {
+    std::swap(__ptr, other.__ptr);
+  }
+};
+
+class inplace_stop_source {
+  mutable __cf::StopState __state;
+
+public:
+  constexpr inplace_stop_source() noexcept = default;
+  inplace_stop_source(const inplace_stop_source &) = delete;
+  inplace_stop_source(inplace_stop_source &&) = delete;
+  inplace_stop_source &operator=(const inplace_stop_source &) = delete;
+  inplace_stop_source &operator=(inplace_stop_source &&) = delete;
+  constexpr inplace_stop_token get_token() const noexcept {
+    return inplace_stop_token::__from(&__state);
+  }
+  static constexpr bool stop_possible() noexcept { return true; }
+  bool stop_requested() const noexcept { return __state.requested(); }
+  bool request_stop() noexcept { return __state.request(); }
+};
+
+template <class F> class inplace_stop_callback {
+  __cf::StopRegistration<F> __registration;
+
+public:
+  using callback_type = F;
+  template <class I>
+    requires constructible_from<F, I>
+  explicit inplace_stop_callback(inplace_stop_token st, I &&init) noexcept(
+      is_nothrow_constructible_v<F, I>)
+      : __registration(st.__state(), static_cast<I &&>(init)) {}
+  inplace_stop_callback(const inplace_stop_callback &) = delete;
+  inplace_stop_callback(inplace_stop_callback &&) = delete;
+  inplace_stop_callback &operator=(const inplace_stop_callback &) = delete;
+  inplace_stop_callback &operator=(inplace_stop_callback &&) = delete;
+};
+template <class F>
+inplace_stop_callback(inplace_stop_token, F) -> inplace_stop_callback<F>;
+
+class never_stop_token {
+  struct NoCallback {
+    template <class I> explicit NoCallback(never_stop_token, I &&) noexcept {}
+  };
+
+public:
+  template <class F> using callback_type = NoCallback;
+  static constexpr bool stop_requested() noexcept { return false; }
+  static constexpr bool stop_possible() noexcept { return false; }
+  constexpr bool operator==(const never_stop_token &) const noexcept {
+    return true;
+  }
+};
+
+template <class T, class F>
+using stop_callback_for_t = typename T::template callback_type<F>;
+namespace __cf {
+template <template <class> class> struct StopTemplate {};
+} // namespace __cf
+template <class Token>
+concept stoppable_token = requires(const Token tok) {
+  typename __cf::StopTemplate<Token::template callback_type>;
+  { tok.stop_requested() } noexcept -> same_as<bool>;
+  { tok.stop_possible() } noexcept -> same_as<bool>;
+  { Token(tok) } noexcept;
+} && copyable<Token> && equality_comparable<Token>;
+
+template <class Token>
+concept unstoppable_token =
+    stoppable_token<Token> && requires(const Token tok) {
+      requires bool_constant<(!tok.stop_possible())>::value;
+    };
+} // namespace std

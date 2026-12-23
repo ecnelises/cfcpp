@@ -1,2 +1,62 @@
 #pragma once
 #include <__cf/thread>
+#include <stop_token>
+
+namespace std {
+class jthread {
+  stop_source __source;
+  thread __worker;
+
+  void __finish() noexcept {
+    if (joinable()) {
+      request_stop();
+      join();
+    }
+  }
+
+public:
+  using id = thread::id;
+  using native_handle_type = thread::native_handle_type;
+
+  jthread() noexcept : __source(nostopstate) {}
+  template <class F, class... Args>
+    requires(!is_same_v<remove_cvref_t<F>, jthread>)
+  explicit jthread(F &&f, Args &&...args) {
+    if constexpr (is_invocable_v<decay_t<F>, stop_token, decay_t<Args>...>)
+      __worker.__start(static_cast<F &&>(f), get_stop_token(),
+                       static_cast<Args &&>(args)...);
+    else
+      __worker.__start(static_cast<F &&>(f), static_cast<Args &&>(args)...);
+  }
+  ~jthread() { __finish(); }
+  jthread(const jthread &) = delete;
+  jthread &operator=(const jthread &) = delete;
+  jthread(jthread &&other) noexcept
+      : __source(std::move(other.__source)),
+        __worker(std::move(other.__worker)) {}
+  jthread &operator=(jthread &&other) noexcept {
+    if (this != &other) {
+      __finish();
+      __source = std::move(other.__source);
+      __worker = std::move(other.__worker);
+    }
+    return *this;
+  }
+  void swap(jthread &other) noexcept {
+    __source.swap(other.__source);
+    __worker.swap(other.__worker);
+  }
+  bool joinable() const noexcept { return __worker.joinable(); }
+  void join() { __worker.join(); }
+  void detach() { __worker.detach(); }
+  id get_id() const noexcept { return __worker.get_id(); }
+  native_handle_type native_handle() { return __worker.native_handle(); }
+  stop_source get_stop_source() noexcept { return __source; }
+  stop_token get_stop_token() const noexcept { return __source.get_token(); }
+  bool request_stop() noexcept { return __source.request_stop(); }
+  friend void swap(jthread &a, jthread &b) noexcept { a.swap(b); }
+  static unsigned hardware_concurrency() noexcept {
+    return thread::hardware_concurrency();
+  }
+};
+} // namespace std
