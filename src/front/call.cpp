@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include "front/partial.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -246,6 +247,11 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         ok = false;
         break;
       }
+      // Direct binding with added top-level cv is still an exact match.
+      // The qualification tie-break applies only between references.
+      if (r == 1 && args[i]->type && f->params[i]->type->ref() &&
+          args[i]->type->plain == f->params[i]->type->elem->plain)
+        r = 0;
       score.push_back(r);
     }
     if (ok)
@@ -307,6 +313,17 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         }
         x = first->k;
         y = second->k;
+        if (first->ref() && second->ref() && x == y &&
+            first->elem->plain == second->elem->plain) {
+          auto cv = [](Ty type) {
+            return int(type->is_const) + 2 * int(type->is_volatile);
+          };
+          auto p = cv(first->elem), q = cv(second->elem);
+          if (p != q && (p & q) == q)
+            return false;
+          if (p != q && (p & q) == p)
+            less = true;
+        }
         // Function lvalues may also bind to an rvalue reference.
         // In that case [over.ics.rank] prefers the lvalue reference.
         if (args[index]->type && args[index]->type->k == K::Fn)
@@ -323,8 +340,14 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       return true;
     if (a.fn->function_template != b.fn->function_template)
       return !a.fn->function_template;
-    if (a.fn->template_order != b.fn->template_order)
-      return a.fn->template_order > b.fn->template_order;
+    if (a.fn->pattern && b.fn->pattern) {
+      auto order = order_call_templates(*this, *a.fn, *b.fn, args.size());
+      if (order) {
+        if (*order != 0)
+          return *order > 0;
+      } else if (a.fn->template_order != b.fn->template_order)
+        return a.fn->template_order > b.fn->template_order;
+    }
     if (a.fn->constrained && b.fn->constrained && a.fn->pattern &&
         b.fn->pattern)
       return more_constrained(*a.fn->pattern, *b.fn->pattern);

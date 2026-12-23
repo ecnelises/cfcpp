@@ -1,0 +1,212 @@
+#include "front/partial.hpp"
+#include "front/match.hpp"
+#include <algorithm>
+
+namespace cf::front {
+namespace {
+// A type parameter in the transformed template stands for a fresh,
+// distinct type. Keep it symbolic throughout [temp.deduct.partial] so
+// the outcome is independent of the particular call used to instantiate
+// the candidate. cv[0] qualifies the base, subsequent entries qualify
+// successive pointer layers.
+struct Pattern {
+  string name;
+  bool parameter = false;
+  vector<unsigned> cv{0};
+  vector<Pattern> arguments;
+  K reference = K::Void;
+  bool expansion = false;
+  bool operator==(const Pattern &) const = default;
+};
+
+std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
+                                 size_t index, bool outer, int depth = 0) {
+  if (depth > 64 || form.empty())
+    return {};
+  match.expand_alias(form);
+  Pattern type;
+  for (size_t i = 0; i < form.size(); ++i) {
+    auto &token = form[i];
+    if (token.is("const"))
+      type.cv.back() |= 1;
+    else if (token.is("volatile"))
+      type.cv.back() |= 2;
+    else if (token.is("*"))
+      type.cv.push_back(0);
+    else if (token.is("&") || token.is("&&"))
+      type.reference = token.is("&") ? K::Ref : K::RRef;
+    else if (token.is("...") && outer)
+      type.expansion = true;
+    else if (token.is("=") && outer)
+      break;
+    else if (token.is("<")) {
+      if (type.name.empty() || type.parameter)
+        return {};
+      Tokens nested;
+      int level = 1;
+      while (++i < form.size()) {
+        auto t = form[i];
+        level += int(t.is("<")) - int(t.is(">")) - 2 * int(t.is(">>"));
+        if (level < 0)
+          return {};
+        if (level == 0) {
+          if (t.is(">>")) {
+            t.text = ">";
+            nested.push_back(std::move(t));
+          }
+          break;
+        }
+        nested.push_back(std::move(t));
+      }
+      if (level != 0)
+        return {};
+      for (auto &arg : split_arguments(nested)) {
+        auto item = read_type(match, std::move(arg), index, false, depth + 1);
+        if (!item)
+          return {};
+        type.arguments.push_back(std::move(*item));
+      }
+    } else if (token.is("::")) {
+      if (type.parameter || !type.arguments.empty())
+        return {};
+      type.name += "::";
+    } else if (auto param = match.parameter(token)) {
+      if (!type.name.empty() || !param->type || param->template_params)
+        return {};
+      type.parameter = true;
+      type.name = token.text;
+      if (param->pack)
+        type.name += "#" + to_string(index);
+    } else if (token.id() && !token.is("decltype") && !token.is("auto")) {
+      if (type.name.empty() || type.name.ends_with("::"))
+        type.name += token.text;
+      else if (keyword(token.text))
+        type.name += " " + token.text;
+      else if (!outer || (i + 1 < form.size() && !form[i + 1].is("=")))
+        return {};
+      // Otherwise this is the parameter's declarator-id.
+    } else
+      return {};
+  }
+  if (type.name.empty())
+    return {};
+  return type;
+}
+
+struct Signature {
+  vector<Pattern> params;
+  bool pack = false;
+};
+
+std::optional<Signature> signature(Parser &parser, const Template &def,
+                                   size_t count) {
+  auto name = unqualified(def.name);
+  auto begin = def.body.begin(), end = def.body.end();
+  while (begin != end &&
+         !(begin->is(name) && begin + 1 != end && (begin + 1)->is("(")))
+    ++begin;
+  if (begin == end)
+    return {};
+  begin += 2;
+  int depth = 1;
+  auto last = begin;
+  for (; last != end; ++last) {
+    depth += int(last->is("(")) - int(last->is(")"));
+    if (!depth)
+      break;
+  }
+  if (last == end)
+    return {};
+  auto forms = split_arguments(Tokens(begin, last));
+  Signature result;
+  if (!forms.empty())
+    result.pack = std::ranges::any_of(
+        forms.back(), [](auto &token) { return token.is("..."); });
+  if (!result.pack && count > forms.size())
+    return {};
+  TemplateMatch match{parser, def};
+  for (size_t i = 0; i < count; ++i) {
+    auto type = read_type(match, forms[std::min(i, forms.size() - 1)], i, true);
+    if (!type)
+      return {};
+    result.params.push_back(std::move(*type));
+  }
+  return result;
+}
+
+// Deduce parameter from argument. Repeated occurrences in one signature
+// must agree. The invented types of a transformed argument are never bound.
+bool deduce(const Pattern &parameter, Pattern argument,
+            Map<Pattern> &bindings) {
+  if (parameter.cv.size() > argument.cv.size() ||
+      parameter.reference != argument.reference)
+    return false;
+  for (size_t i = parameter.cv.size() - 1; i; --i) {
+    if (parameter.cv[i] != argument.cv.back())
+      return false;
+    argument.cv.pop_back();
+  }
+  if (parameter.parameter) {
+    unsigned required = parameter.cv.front();
+    if ((argument.cv.back() & required) != required)
+      return false;
+    argument.cv.back() &= ~required;
+    auto [it, inserted] = bindings.try_emplace(parameter.name, argument);
+    return inserted || it->second == argument;
+  }
+  if (argument.parameter || parameter.name != argument.name ||
+      argument.cv.size() != 1 || argument.cv.front() != parameter.cv.front() ||
+      argument.arguments.size() != parameter.arguments.size())
+    return false;
+  for (size_t i = 0; i < parameter.arguments.size(); ++i)
+    if (!deduce(parameter.arguments[i], argument.arguments[i], bindings))
+      return false;
+  return true;
+}
+
+bool accepts(const Signature &parameters, const Signature &arguments) {
+  Map<Pattern> bindings;
+  for (size_t i = 0; i < parameters.params.size(); ++i) {
+    auto p = parameters.params[i], a = arguments.params[i];
+    if (a.expansion && !p.expansion)
+      return false;
+    auto pr = p.reference, ar = a.reference;
+    auto pc = p.cv.back(), ac = a.cv.back();
+    p.cv.back() = a.cv.back() = 0;
+    p.reference = a.reference = K::Void;
+    p.expansion = a.expansion = false;
+    if (!deduce(p, a, bindings))
+      return false;
+    if (pr == K::Void || ar == K::Void)
+      continue;
+    Map<Pattern> reverse;
+    if (deduce(a, p, reverse)) {
+      if (pr != ar) {
+        if (pr == K::Ref)
+          return false;
+      } else if (pc != ac && (pc & ac) == ac)
+        return false;
+    }
+  }
+  return true;
+}
+} // namespace
+
+std::optional<std::partial_ordering>
+order_call_templates(Parser &parser, const Function &first,
+                     const Function &second, size_t arguments) {
+  auto a = signature(parser, *first.pattern, arguments);
+  auto b = signature(parser, *second.pattern, arguments);
+  if (!a || !b)
+    return {};
+  bool left = accepts(*b, *a), right = accepts(*a, *b);
+  if (!left && !right)
+    return std::partial_ordering::unordered;
+  if (left != right)
+    return left ? std::partial_ordering::greater : std::partial_ordering::less;
+  if (a->pack != b->pack)
+    return a->pack ? std::partial_ordering::less
+                   : std::partial_ordering::greater;
+  return std::partial_ordering::equivalent;
+}
+} // namespace cf::front
