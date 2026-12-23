@@ -661,23 +661,6 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
       b->type->k == K::Enum) {
     if (auto result = overload_operator(op, a, b, loc))
       return result;
-    if (op == "==" || op == "!=") {
-      auto eq = op == "!=" ? overload_operator("==", a, b, loc) : nullptr;
-      if (!eq)
-        eq = overload_operator("==", b, a, loc);
-      if (eq) {
-        if (eq->type->k != K::Bool)
-          diagnostic(loc, "a rewritten equality candidate must return bool",
-                     "E.compare.equality");
-        return op == "==" ? eq : unary("!", eq, loc);
-      }
-    } else if (op == "<=>" || comparison(op)) {
-      if (op != "<=>")
-        if (auto cmp = overload_operator("<=>", a, b, loc))
-          return binary(op, cmp, literal(loc, 0), loc);
-      if (auto cmp = overload_operator("<=>", b, a, loc))
-        return binary(op, literal(loc, 0), cmp, loc);
-    }
   }
   if (op == ",") {
     auto e = ctx.make(N::Binary, loc, b->type, {a, b}, op);

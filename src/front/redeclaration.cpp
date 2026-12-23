@@ -89,6 +89,8 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   for (auto &t : body.first(open))
     if (t.is("constexpr") || t.is("consteval"))
       result.constant = t.text;
+    else if (&t == &body[open - width])
+      result.value += "$F ";
     else if (!t.is("inline") && !t.is("extern") && !t.is("friend") &&
              !(def.owner && (t.is("static") || t.is("explicit"))))
       result.value += key({&t, 1}, names);
@@ -137,6 +139,12 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   if (stop <= end)
     return {};
   size_t suffix = end + 1;
+  while (suffix < stop &&
+         (body[suffix].is("const") || body[suffix].is("volatile") ||
+          body[suffix].is("&") || body[suffix].is("&&"))) {
+    result.value += key(body.subspan(suffix, 1), names);
+    ++suffix;
+  }
   if (suffix < stop && body[suffix].is("noexcept")) {
     ++suffix;
     result.exception = "true ";
@@ -156,6 +164,17 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   return result;
 }
 } // namespace
+
+// [basic.scope.scope] Compare the declarations as if they shared a name.
+// The exception specification does not participate in correspondence.
+bool corresponding_templates(const Template &a, const Template &b) {
+  Names left, right;
+  if (!equivalent(a.params, b.params, left, right))
+    return false;
+  auto x = signature(a, std::move(left));
+  auto y = signature(b, std::move(right));
+  return x && y && x->value == y->value && x->ends.size() == y->ends.size();
+}
 
 bool equivalent_heads(const Template &a, const Template &b) {
   Names left, right;

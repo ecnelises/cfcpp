@@ -1,40 +1,165 @@
-#include "front/parser.hpp"
+#include "front/match.hpp"
 #include <algorithm>
 #include <functional>
 
 namespace cf::front {
+// [over.match.oper] A corresponding inequality declaration opts the
+// equality function out of rewriting. Search in the scope designated by
+// the first operand, which can hide an inherited inequality operator.
+bool Parser::rewrite_target(Function *equal, Expr object, const Loc &loc) {
+  string scope;
+  if (equal->owner) {
+    auto r = object->type->record;
+    auto source = r->bases.empty() ? r : member_owner(r, "operator!=", loc);
+    if (!source)
+      return true;
+    scope = source->name;
+  } else
+    scope = scope_of(equal->name);
+  auto name = (scope.empty() ? "" : scope + "::") + "operator!=";
+  if (equal->function_template) {
+    auto it = ctx.generic.find(name);
+    if (!equal->pattern || it == ctx.generic.end())
+      return true;
+    for (auto def : it->second)
+      if (!later_member(def) && bool(def->owner) == bool(equal->owner) &&
+          corresponding_templates(*equal->pattern, *def))
+        return false;
+    return true;
+  }
+  auto it = ctx.overloads.find(name);
+  if (it == ctx.overloads.end())
+    return true;
+  auto object_matches = [&](Function *f) {
+    if (f->method() != equal->method())
+      return false;
+    if (!f->method())
+      return true;
+    // Compare both declarations as members of the class being searched.
+    auto type = [&](Function *fn) {
+      if (fn->explicit_object())
+        return fn->params.front()->type;
+      auto base =
+          ty.qualify(object->type->plain, fn->is_const, fn->is_volatile);
+      return ty.ref(base, fn->ref_qualifier == K::RRef);
+    };
+    auto unqualified = [](Function *fn) {
+      return fn->implicit_object() && fn->ref_qualifier == K::Void;
+    };
+    auto x = type(f), y = type(equal);
+    if (unqualified(f) != unqualified(equal)) {
+      if (x->ref())
+        x = x->elem;
+      if (y->ref())
+        y = y->elem;
+    }
+    return x == y;
+  };
+  auto constraint = [&](Function *f) {
+    auto found = ctx.member_constraints.find(f);
+    if (found == ctx.member_constraints.end())
+      return string{};
+    auto tokens = found->second.clause.tokens;
+    for (auto &t : tokens)
+      for (size_t i = 0; i < f->params.size(); ++i)
+        if (t.is(f->params[i]->name))
+          t.text = "$A" + to_string(i);
+    return render(tokens, true);
+  };
+  for (auto f : it->second) {
+    if (later_member(f) || f->function_template ||
+        f->variadic != equal->variadic ||
+        f->constrained != equal->constrained || !object_matches(f))
+      continue;
+    if (std::ranges::equal(
+            f->non_object_parameters(), equal->non_object_parameters(),
+            [](auto a, auto b) { return a->type->plain == b->type->plain; }) &&
+        (!f->constrained || constraint(f) == constraint(equal)))
+      return false;
+  }
+  return true;
+}
+
 Expr Parser::overload_operator(const string &op, Expr first, Expr second,
                                Loc loc) {
   complete_class(first->type, loc);
   if (second)
     complete_class(second->type, loc);
-  string name = "operator" + op;
-  Args operands{first};
+  auto candidates = [&](const string &name, Expr left, Expr right) {
+    Args operands{left}, rest;
+    if (right) {
+      operands.push_back(right);
+      rest.push_back(right);
+    }
+    Overloads result;
+    if (left->type && left->type->object()) {
+      auto r = left->type->record;
+      auto source = r->bases.empty() ? r : member_owner(r, name, loc);
+      if (source)
+        result = functions(source->name + "::" + name, rest, loc, nullptr,
+                           nullptr, left);
+    }
+    for (auto f : free_operators(name, operands, loc))
+      if (!f->owner)
+        result.push_back(f);
+    return result;
+  };
+  auto name = "operator" + op;
+  auto set = candidates(name, first, second);
+  bool equality = op == "==" || op == "!=";
+  bool ordering =
+      op == "<" || op == ">" || op == "<=" || op == ">=" || op == "<=>";
+  Rewrites rewrites;
+  if (second && (equality || ordering)) {
+    auto collect = [&](Expr a, Expr b) {
+      auto more = candidates(equality ? "operator==" : "operator<=>", a, b);
+      if (equality)
+        std::erase_if(more, [&](auto f) { return !rewrite_target(f, a, loc); });
+      return more;
+    };
+    if (op != "==" && op != "<=>")
+      rewrites.forward = collect(first, second);
+    rewrites.reverse = collect(second, first);
+  }
+  bool rewritten = !rewrites.forward.empty() || !rewrites.reverse.empty();
+  if (set.empty() && !rewritten)
+    return nullptr;
   Args rest;
-  if (second) {
-    operands.push_back(second);
+  if (second)
     rest.push_back(second);
+  auto selected =
+      best_overload(set, rest, first, true, rewritten ? &rewrites : nullptr);
+  if (!selected) {
+    auto failure = selected.error();
+    if (failure.kind == OverloadFailure::NoMatch)
+      return nullptr;
+    if (failure.kind == OverloadFailure::Ambiguous)
+      diagnostic(loc, "ambiguous overload for '" + name + "'",
+                 "E.overload.ambiguous");
+    diagnostic(loc, failure.deleted->deleted_diagnostic(name),
+               "E.overload.deleted");
   }
-  Overloads set;
-  if (first->type && first->type->object()) {
-    auto r = first->type->record;
-    auto source = r->bases.empty() ? r : member_owner(r, name, loc);
-    if (source)
-      set = functions(source->name + "::" + name, rest, loc, nullptr, nullptr,
-                      first);
+  if (rewrites.reversed)
+    std::swap(first, second);
+  auto f = *selected;
+  Args arguments;
+  if (!f->owner)
+    arguments.push_back(first);
+  if (second)
+    arguments.push_back(second);
+  auto result =
+      invoke(f, std::move(arguments), f->owner ? first : nullptr, loc);
+  if (!rewrites.selected)
+    return result;
+  if (equality) {
+    if (f->result->k != K::Bool)
+      diagnostic(loc, "a rewritten equality candidate must return bool",
+                 "E.compare.equality");
+    return op == "==" ? result : unary("!", result, loc);
   }
-  for (auto f : free_operators(name, operands, loc))
-    if (!f->owner)
-      set.push_back(f);
-  if (set.empty())
-    return nullptr;
-  auto selected = best_overload(set, rest, first);
-  if (!selected && selected.error().kind == OverloadFailure::NoMatch)
-    return nullptr;
-  auto f = selected ? *selected : resolve(set, rest, first, loc, name);
-  if (f->owner)
-    return invoke(f, std::move(rest), first, loc);
-  return invoke(f, std::move(operands), nullptr, loc);
+  auto zero = literal(loc, 0);
+  return rewrites.reversed ? binary(op, zero, result, loc)
+                           : binary(op, result, zero, loc);
 }
 
 void Parser::declare_comparison(Function *f) {

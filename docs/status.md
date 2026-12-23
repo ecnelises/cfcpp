@@ -23,6 +23,24 @@ This project is based on the publicly available working drafts [N4861](https://t
 
 The native exception implementation has its own exception state and cleanup conventions, with each generated exception pool storing up to 16 active exception records and lacking thread isolation. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+## Rewritten comparisons
+
+[Comparison lookup](../src/front/comparison.cpp) collects direct, rewritten,
+and reversed overloads. [Overload resolution](../src/front/call.cpp)
+compares conversions in the original operand order, including the implicit
+object of a reversed member. A [better conversion](../tests/conformance/cases/language/comparison-rewrite-better.cpp)
+can select a reversed function. When all preceding criteria tie, a direct
+overload wins over a rewritten overload and a forward rewrite wins over a
+reversed one.
+
+The frontend applies the [C++23 rewrite target rule](https://timsong-cpp.github.io/cppwp/n4950/over.match.oper)
+as a defect correction in C++20 as well. A corresponding `operator!=`
+disables equality rewriting. Template comparisons use the declarations,
+including [return types](../tests/conformance/cases/language/comparison-rewrite-template-result.cpp)
+and constraints, before substitution. Cases involving dependent aliases,
+mixed explicit and implicit object parameters in templates, and ranking
+against built-in operators still need work.
+
 ## Inherited constructors
 
 [Constructor using-declarations](../src/front/inherited.cpp) record direct

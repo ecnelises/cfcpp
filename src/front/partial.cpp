@@ -263,11 +263,13 @@ bool accepts(const Signature &parameters, const Signature &arguments) {
 
 std::optional<std::partial_ordering>
 order_call_templates(Parser &parser, const Template &first,
-                     const Template &second, size_t arguments) {
+                     const Template &second, size_t arguments, bool reverse) {
   auto a = signature(parser, first, arguments);
   auto b = signature(parser, second, arguments);
   if (!a || !b)
     return {};
+  if (reverse)
+    std::ranges::reverse(b->params);
   bool left = accepts(*b, *a), right = accepts(*a, *b);
   if (!left && !right)
     return std::partial_ordering::unordered;

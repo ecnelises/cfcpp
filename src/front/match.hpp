@@ -2,6 +2,7 @@
 #include "front/parser.hpp"
 
 namespace cf::front {
+bool corresponding_templates(const Template &a, const Template &b);
 bool equivalent_heads(const Template &a, const Template &b);
 void merge_template_defaults(Template &target, const Template &source, Loc loc);
 

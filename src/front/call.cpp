@@ -302,11 +302,13 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   return result;
 }
 Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
-                                        Expr object, bool user_conversion) {
+                                        Expr object, bool user_conversion,
+                                        Rewrites *rewrites) {
   struct Match {
     Function *fn;
     vector<int> score;
     Ty receiver;
+    bool rewritten, reversed;
   };
   vector<Match> viable;
   // [over.ics.rank] Direct binding with added top-level cv is still
@@ -322,58 +324,82 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
   auto parameters = [&](Function *f) {
     return f->non_object_parameters().subspan(size_t(free_operator(f)));
   };
-  for (auto f : set) {
-    if (f->method() && !object && !f->ctor)
-      continue;
-    if (object && !f->accepts_implicit_object(object))
-      continue;
-    if (free_operator(f) && f->params.empty())
-      continue;
-    auto params = parameters(f);
-    if (args.size() > params.size() && !f->variadic)
-      continue;
-    if (args.size() < params.size() && !params[args.size()]->has_initializer())
-      continue;
-    if (!eligible(f))
-      continue;
-    vector<int> score;
-    Ty receiver = nullptr;
-    if (object) {
-      int r = 0;
-      if (f->explicit_object() || free_operator(f)) {
-        receiver = f->params.front()->type;
-        r = conversion_rank(object, receiver);
-        if (r >= 99)
-          continue;
-      } else if (f->implicit_object() && !f->ctor) {
-        // [over.match.funcs] Conversion members and members introduced
-        // by a using-declaration use the implied object's class.
-        auto type = f->owner->type;
-        if (f->name.contains("::operator ") ||
-            (object->type->object() &&
-             object->type->record->introduced(f->owner, unqualified(f->name))))
-          type = object->type->plain;
-        receiver = ty.ref(ty.qualify(type, f->is_const, f->is_volatile),
-                          f->ref_qualifier == K::RRef);
-        if (object->type->plain != type)
-          r = 2;
+  auto collect = [&](const Overloads &candidates, Expr object, const Args &args,
+                     bool rewritten, bool reversed) {
+    for (auto f : candidates) {
+      if (f->method() && !object && !f->ctor)
+        continue;
+      if (object && !f->accepts_implicit_object(object))
+        continue;
+      if (free_operator(f) && f->params.empty())
+        continue;
+      auto params = parameters(f);
+      if (args.size() > params.size() && !f->variadic)
+        continue;
+      if (args.size() < params.size() &&
+          !params[args.size()]->has_initializer())
+        continue;
+      if (!eligible(f))
+        continue;
+      vector<int> score;
+      Ty receiver = nullptr;
+      if (object) {
+        int r = 0;
+        if (f->explicit_object() || free_operator(f)) {
+          receiver = f->params.front()->type;
+          r = conversion_rank(object, receiver);
+          if (r >= 99)
+            continue;
+        } else if (f->implicit_object() && !f->ctor) {
+          // [over.match.funcs] Conversion members and members introduced
+          // by a using-declaration use the implied object's class.
+          auto type = f->owner->type;
+          if (f->name.contains("::operator ") ||
+              (object->type->object() && object->type->record->introduced(
+                                             f->owner, unqualified(f->name))))
+            type = object->type->plain;
+          receiver = ty.ref(ty.qualify(type, f->is_const, f->is_volatile),
+                            f->ref_qualifier == K::RRef);
+          if (object->type->plain != type)
+            r = 2;
+        }
+        score.push_back(r);
       }
-      score.push_back(r);
-    }
-    bool ok = true;
-    for (size_t i = 0; i < args.size(); ++i) {
-      int r = i < params.size() ? conversion_rank(args[i], params[i]->type) : 8;
-      if (r >= 99) {
-        ok = false;
-        break;
+      bool ok = true;
+      for (size_t i = 0; i < args.size(); ++i) {
+        int r =
+            i < params.size() ? conversion_rank(args[i], params[i]->type) : 8;
+        if (r >= 99) {
+          ok = false;
+          break;
+        }
+        score.push_back(r);
       }
-      score.push_back(r);
+      if (ok) {
+        // Keep scores in source operand order even when the implicit
+        // object is the right operand of a synthesized comparison.
+        if (reversed)
+          std::ranges::reverse(score);
+        viable.push_back({f, std::move(score), receiver, rewritten, reversed});
+      }
     }
-    if (ok)
-      viable.push_back({f, std::move(score), receiver});
+  };
+  collect(set, object, args, false, false);
+  if (rewrites) {
+    collect(rewrites->forward, object, args, true, false);
+    collect(rewrites->reverse, args.front(), {object}, true, true);
   }
   if (viable.empty())
     return std::unexpected(Rejection{OverloadFailure::NoMatch});
+  auto parameter = [&](const Match &m, size_t i) -> Ty {
+    if (m.reversed)
+      i = 1 - i;
+    if (object && !i)
+      return m.receiver;
+    i -= size_t(object != nullptr);
+    auto params = parameters(m.fn);
+    return i < params.size() ? params[i]->type : nullptr;
+  };
   auto better = [&](const Match &a, const Match &b) {
     bool less = false;
     for (size_t i = 0; i < a.score.size(); ++i) {
@@ -431,17 +457,11 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       }
       // [over.ics.rank] prefers the rvalue reference binding when
       // both candidates bind references to an rvalue object.
-      Ty first = a.receiver, second = b.receiver;
-      auto operand = object;
-      if (!comparing_object) {
-        size_t index = i - size_t(object != nullptr);
-        if (index >= parameters(a.fn).size() ||
-            index >= parameters(b.fn).size())
-          continue;
-        first = parameters(a.fn)[index]->type;
-        second = parameters(b.fn)[index]->type;
-        operand = args[index];
-      }
+      auto first = parameter(a, i), second = parameter(b, i);
+      if (!first || !second)
+        continue;
+      auto operand =
+          comparing_object ? object : args[i - size_t(object != nullptr)];
       // [over.ics.rank] The final standard sequences are comparable
       // only after the same user-defined conversion. Reference binding
       // depends on the category produced by that conversion.
@@ -493,11 +513,11 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         less = true;
         continue;
       }
-      auto unqualified = [](Function *f) {
-        return f->implicit_object() && f->ref_qualifier == K::Void;
+      auto unqualified = [&](const Match &m) {
+        return object && i == size_t(m.reversed) && m.fn->implicit_object() &&
+               m.fn->ref_qualifier == K::Void;
       };
-      bool compare_category =
-          !comparing_object || (!unqualified(a.fn) && !unqualified(b.fn));
+      bool compare_category = !unqualified(a) && !unqualified(b);
       auto preference = order_references(first, second, compare_category);
       if (preference < 0)
         return false;
@@ -525,54 +545,75 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         return false;
     }
     if (!a.fn->function_template) {
-      // [over.match.best] For ordinary functions this tie-break requires
-      // corresponding parameter lists. A requires-clause cannot break a
-      // tie between unrelated parameter types with equal conversion ranks.
-      if (!a.fn->constrained || a.fn->variadic != b.fn->variadic ||
-          !std::ranges::equal(a.fn->params, b.fn->params, [](auto x, auto y) {
+      // [over.match.best] Constraints only order corresponding ordinary
+      // declarations. Reversal does not change their declared signatures.
+      if ((a.fn->constrained || b.fn->constrained) &&
+          a.fn->variadic == b.fn->variadic &&
+          std::ranges::equal(a.fn->params, b.fn->params, [](auto x, auto y) {
             return x->type->plain == y->type->plain;
-          }))
-        return false;
-      if (!b.fn->constrained)
-        return true;
-      auto pattern = [&](Function *f) {
-        Template def;
-        const auto &clause = ctx.member_constraints.at(f).clause;
-        def.loc = f->loc;
-        def.scope = clause.ns;
-        def.owner = clause.owner;
-        def.trailing = clause.tokens;
-        return def;
-      };
-      return ctx.member_constraints.contains(a.fn) &&
-             ctx.member_constraints.contains(b.fn) &&
-             more_constrained(pattern(a.fn), pattern(b.fn));
+          })) {
+        if (a.fn->constrained != b.fn->constrained)
+          return a.fn->constrained;
+        auto pattern = [&](Function *f) {
+          Template def;
+          const auto &clause = ctx.member_constraints.at(f).clause;
+          def.loc = f->loc;
+          def.scope = clause.ns;
+          def.owner = clause.owner;
+          def.trailing = clause.tokens;
+          return def;
+        };
+        if (ctx.member_constraints.contains(a.fn) &&
+            ctx.member_constraints.contains(b.fn)) {
+          if (more_constrained(pattern(a.fn), pattern(b.fn)))
+            return true;
+          if (more_constrained(pattern(b.fn), pattern(a.fn)))
+            return false;
+        }
+      }
+    } else {
+      bool comparable = true;
+      if (a.fn->pattern && b.fn->pattern) {
+        auto order = order_call_templates(
+            *this, *a.fn->pattern, *b.fn->pattern,
+            args.size() + size_t(free_operator(a.fn) && free_operator(b.fn)),
+            a.reversed != b.reversed);
+        if (order) {
+          if (*order > 0 || *order < 0)
+            return *order > 0;
+          comparable = *order == 0;
+        } else if (a.fn->template_order != b.fn->template_order)
+          return a.fn->template_order > b.fn->template_order;
+      }
+      if (comparable && a.fn->constrained != b.fn->constrained)
+        return a.fn->constrained;
+      if (comparable && a.fn->constrained && a.fn->pattern && b.fn->pattern) {
+        if (more_constrained(*a.fn->pattern, *b.fn->pattern))
+          return true;
+        if (more_constrained(*b.fn->pattern, *a.fn->pattern))
+          return false;
+      }
     }
-    if (a.fn->pattern && b.fn->pattern) {
-      auto order = order_call_templates(
-          *this, *a.fn->pattern, *b.fn->pattern,
-          args.size() + size_t(free_operator(a.fn) && free_operator(b.fn)));
-      if (order) {
-        if (*order != 0)
-          return *order > 0;
-      } else if (a.fn->template_order != b.fn->template_order)
-        return a.fn->template_order > b.fn->template_order;
-    }
-    if (a.fn->constrained && b.fn->constrained && a.fn->pattern &&
-        b.fn->pattern)
-      return more_constrained(*a.fn->pattern, *b.fn->pattern);
-    return a.fn->constrained && !b.fn->constrained;
+    if (a.rewritten != b.rewritten)
+      return !a.rewritten;
+    return !a.reversed && b.reversed;
   };
   Function *best = nullptr;
   for (auto &a : viable) {
     bool wins = true;
     for (auto &b : viable)
-      if (a.fn != b.fn && !better(a, b)) {
+      if ((a.fn != b.fn || a.reversed != b.reversed ||
+           a.rewritten != b.rewritten) &&
+          !better(a, b)) {
         wins = false;
         break;
       }
     if (wins) {
       best = a.fn;
+      if (rewrites) {
+        rewrites->selected = a.rewritten;
+        rewrites->reversed = a.reversed;
+      }
       break;
     }
   }

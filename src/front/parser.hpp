@@ -282,8 +282,14 @@ class Parser {
   };
   using Selection = std::expected<Function *, Rejection>;
   string unevaluated_string();
+  struct Rewrites {
+    Overloads forward, reverse;
+    bool selected = false, reversed = false;
+  };
   Selection best_overload(const Overloads &set, const Args &args, Expr object,
-                          bool user_conversion = true);
+                          bool user_conversion = true,
+                          Rewrites *rewrites = nullptr);
+  bool rewrite_target(Function *function, Expr object, const Loc &loc);
   void modifiable(Expr value, Loc loc);
   Function *resolve(const Overloads &set, const Args &args, Expr object,
                     Loc loc, string name);

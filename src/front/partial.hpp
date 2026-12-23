@@ -21,5 +21,6 @@ std::partial_ordering order_references(Ty first, Ty second,
 // actually failed in both directions.
 std::optional<std::partial_ordering>
 order_call_templates(Parser &parser, const Template &first,
-                     const Template &second, size_t arguments);
+                     const Template &second, size_t arguments,
+                     bool reverse = false);
 } // namespace cf::front
