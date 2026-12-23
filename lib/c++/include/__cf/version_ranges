@@ -1,6 +1,12 @@
 #pragma once
 #if __cplusplus >= 202302L
 #define __cpp_lib_ranges_repeat 202207L
+#define __cpp_lib_ranges_as_rvalue 202207L
+#if __cplusplus >= 202603L
+#define __cpp_lib_ranges_as_const 202311L
+#else
+#define __cpp_lib_ranges_as_const 202207L
+#endif
 #endif
 #if __cplusplus >= 202603L
 #define __cpp_lib_ranges_indices 202506L

@@ -1,0 +1,208 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/move_iterator>
+#include <__cf/range_adaptor>
+#include <__cf/range_single>
+#include <__cf/ranges_const>
+#include <span>
+namespace std {
+namespace ranges {
+template <class V>
+  requires view<V> && input_range<V>
+class as_rvalue_view : public view_interface<as_rvalue_view<V>> {
+  V source = V();
+
+public:
+  as_rvalue_view()
+    requires default_initializable<V>
+  = default;
+  constexpr explicit as_rvalue_view(V base) : source(std::move(base)) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+
+  constexpr auto begin()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return std::make_move_iterator(ranges::begin(source));
+  }
+  constexpr auto begin() const
+    requires range<const V>
+  {
+    return std::make_move_iterator(ranges::begin(source));
+  }
+  constexpr auto end()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    if constexpr (common_range<V>)
+      return std::make_move_iterator(ranges::end(source));
+    else
+      return move_sentinel<sentinel_t<V>>(ranges::end(source));
+  }
+  constexpr auto end() const
+    requires range<const V>
+  {
+    if constexpr (common_range<const V>)
+      return std::make_move_iterator(ranges::end(source));
+    else
+      return move_sentinel<sentinel_t<const V>>(ranges::end(source));
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return ranges::size(source);
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    return ranges::size(source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires approximately_sized_range<V>
+  {
+    return ranges::reserve_hint(source);
+  }
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<const V>
+  {
+    return ranges::reserve_hint(source);
+  }
+#endif
+};
+template <class R> as_rvalue_view(R &&) -> as_rvalue_view<views::all_t<R>>;
+template <class V>
+inline constexpr bool enable_borrowed_range<as_rvalue_view<V>> =
+    enable_borrowed_range<V>;
+
+template <class V>
+  requires view<V> && input_range<V>
+class as_const_view : public view_interface<as_const_view<V>> {
+  V source = V();
+
+public:
+  as_const_view()
+    requires default_initializable<V>
+  = default;
+  constexpr explicit as_const_view(V base) : source(std::move(base)) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+
+  constexpr auto begin()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return ranges::cbegin(source);
+  }
+  constexpr auto begin() const
+    requires range<const V>
+  {
+    return ranges::cbegin(source);
+  }
+  constexpr auto end()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return ranges::cend(source);
+  }
+  constexpr auto end() const
+    requires range<const V>
+  {
+    return ranges::cend(source);
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return ranges::size(source);
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    return ranges::size(source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires approximately_sized_range<V>
+  {
+    return ranges::reserve_hint(source);
+  }
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<const V>
+  {
+    return ranges::reserve_hint(source);
+  }
+#endif
+};
+template <class R> as_const_view(R &&) -> as_const_view<views::all_t<R>>;
+template <class V>
+inline constexpr bool enable_borrowed_range<as_const_view<V>> =
+    enable_borrowed_range<V>;
+
+} // namespace ranges
+namespace __cf_ranges {
+struct AsRvalue : Closure<AsRvalue> {
+  template <class R>
+    requires ranges::viewable_range<R> && ranges::input_range<R>
+  constexpr auto operator()(R &&r) const {
+    if constexpr (same_as<ranges::range_reference_t<R>,
+                          ranges::range_rvalue_reference_t<R>>)
+      return ranges::views::all(std::forward<R>(r));
+    else
+      return ranges::as_rvalue_view<ranges::views::all_t<R>>(
+          ranges::views::all(std::forward<R>(r)));
+  }
+};
+
+template <class U> struct ConstantForm {};
+template <class X> struct ConstantForm<ranges::empty_view<X>> {
+  using type = ranges::empty_view<const X>;
+};
+template <class X, size_t N> struct ConstantForm<span<X, N>> {
+  using type = span<const X, N>;
+};
+template <class X>
+  requires ranges::constant_range<const X>
+struct ConstantForm<ranges::ref_view<X>> {
+  using type = ranges::ref_view<const X>;
+};
+#if __cplusplus >= 202603L
+template <class X> struct ConstantForm<optional<X &>> {
+  using type = optional<const X &>;
+};
+#endif
+
+struct AsConst : Closure<AsConst> {
+  template <class R>
+    requires ranges::viewable_range<R> && ranges::input_range<R>
+  constexpr auto operator()(R &&r) const {
+    using U = remove_cvref_t<R>;
+    if constexpr (ranges::constant_range<ranges::views::all_t<R>>)
+      return ranges::views::all(std::forward<R>(r));
+    else if constexpr (requires { typename ConstantForm<U>::type; }) {
+      using Result = typename ConstantForm<U>::type;
+      if constexpr (requires { r.base(); })
+        return Result(r.base());
+      else if constexpr (is_empty_v<U>)
+        return Result();
+      else
+        return Result(std::forward<R>(r));
+    } else if constexpr (is_lvalue_reference_v<R> &&
+                         ranges::constant_range<const U> && !ranges::view<U>)
+      return ranges::ref_view<const U>(static_cast<const U &>(r));
+    else
+      return ranges::as_const_view<ranges::views::all_t<R>>(
+          ranges::views::all(std::forward<R>(r)));
+  }
+};
+} // namespace __cf_ranges
+namespace ranges::views {
+inline constexpr __cf_ranges::AsRvalue as_rvalue{};
+inline constexpr __cf_ranges::AsConst as_const{};
+} // namespace ranges::views
+} // namespace std
+#endif
