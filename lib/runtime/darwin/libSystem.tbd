@@ -18,6 +18,7 @@ exports:
       _tmpnam,
       _abort,
       _aligned_alloc,
+      _arc4random,
       _atexit,
       _atof,
       _atoi,

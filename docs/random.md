@@ -118,4 +118,32 @@ Cauchy law. These checks can detect sampling errors without requiring
 agreement on a particular sequence. They provide limited coverage of
 tail behavior, extreme scale ratios and floating-point rounding.
 
-`random_device`, complete constraint checks and stream coverage remain open.
+## Device and C generator
+
+The default [random device](https://timsong-cpp.github.io/cppwp/n4950/rand.device)
+token is `"default"`. The empty string selects the same device. Any other
+token throws `runtime_error`. Each call requests a word from the platform.
+A reported failure throws `runtime_error`. There is no independent entropy
+estimate, so `entropy()` reports zero.
+
+| Target | Source |
+| --- | --- |
+| Linux | [getentropy](https://man7.org/linux/man-pages/man3/getentropy.3.html) |
+| Darwin | [arc4random](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/arc4random.3.html) |
+| Windows | [rand_s](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/rand-s) |
+| VM | Host `getentropy` followed by a checked write to guest memory |
+
+The Darwin and Windows [execution models](../tests/runtime_model.py) use
+host random bytes to exercise the two C calling conventions. These runs
+check imports and transfer of the result. The [device test](../tests/conformance/cases/library/random-device.cpp)
+allows repeated values and seeds an engine from a device word.
+
+The separate C interface uses the target C runtime on native platforms.
+`RAND_MAX` is 32767 on Windows and 2147483647 on the other targets.
+The VM starts each program with seed one and keeps its own generator
+state. The [repeatability test](../tests/conformance/cases/library/random-c.cpp)
+checks both the initial seed and reseeding without depending on a specific
+portable sequence.
+
+Full constraint diagnostics, all stream formatting cases and statistical
+quality across the entire parameter space remain open.

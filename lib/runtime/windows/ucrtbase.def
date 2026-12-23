@@ -35,6 +35,7 @@ EXPORTS
     strtoull
     getenv
     rand
+    rand_s
     srand
     system
     qsort

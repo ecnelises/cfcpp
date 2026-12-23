@@ -2,6 +2,7 @@
 #include <__cf/random_adaptor>
 #include <__cf/random_continuous>
 #include <__cf/random_count>
+#include <__cf/random_device>
 #include <__cf/random_uniform>
 #include <__cf/random_weight>
 #include <__cf/seed_seq>

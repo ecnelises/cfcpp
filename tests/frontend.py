@@ -88,6 +88,40 @@ int main() { example::Site::record(); }
             self.check_native_model("rb_invariants", 20,
                                     "14400 order pairs and 65536 red-black edits\n")
 
+        def test_random_device(self):
+            source = r"""#include <random>
+#include <stdexcept>
+#include <string>
+int main() {
+  std::random_device first("default");
+  std::random_device second("");
+  first();
+  second();
+  try {
+    std::random_device bad(std::string("default\0tail", 12));
+    return 1;
+  } catch (const std::runtime_error &e) {
+    if (!*e.what()) return 2;
+  }
+  return 42;
+}
+"""
+            for opt in ("-O0", "-O2"):
+                with self.subTest(opt=opt):
+                    result = json.loads(tool("", "--run", "--json", opt, "-", input=source))
+                    self.assertEqual(result["result"], 42)
+            overflow = """extern "C" int getentropy(void *, unsigned long);
+int main() {
+  char x;
+  if (getentropy(&x, 257) != -1)
+    return 1;
+  return getentropy(&x, 2);
+}
+"""
+            result = json.loads(tool("", "--run", "--json", "-", input=overflow, ok=False))
+            self.assertEqual(result["code"], "E.vm.ub.bounds")
+            self.assertEqual(result["location"]["line"], 6)
+
         def test_random_moments(self):
             for year in (20, 26):
                 with self.subTest(year=year):

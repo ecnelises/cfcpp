@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <sstream>
+#include <unistd.h>
 
 namespace cf::ir {
 namespace {
@@ -809,6 +810,24 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       throw ImmediateExit{uint32_t(args.front().bits)};
     if (name == "abort")
       error("abort called", "E.vm.abort");
+    if (name == "getentropy" && args.size() == 2) {
+      auto size = args[1].bits;
+      if (size > 256)
+        return uint32_t(-1);
+      string bytes(size, 0);
+      if (::getentropy(bytes.data(), size))
+        return uint32_t(-1);
+      put(args[0], bytes, {});
+      return 0;
+    }
+    if (name == "srand" && args.size() == 1) {
+      rand_state = uint32_t(args[0].bits);
+      return 0;
+    }
+    if (name == "rand" && args.empty()) {
+      rand_state = rand_state * 1103515245u + 12345u;
+      return rand_state >> 1;
+    }
     if (auto result = stream_call(name, args, {types}))
       return *result;
     if (args.size() == 1 && name == "strlen")

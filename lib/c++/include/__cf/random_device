@@ -1,0 +1,51 @@
+#pragma once
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace std {
+namespace __cf {
+#if defined(_WIN32)
+extern "C" int rand_s(unsigned *);
+#elif defined(__APPLE__)
+extern "C" unsigned arc4random();
+#else
+extern "C" int getentropy(void *, size_t);
+#endif
+} // namespace __cf
+
+class random_device {
+public:
+  using result_type = unsigned;
+  static constexpr result_type min() {
+    return numeric_limits<result_type>::min();
+  }
+  static constexpr result_type max() {
+    return numeric_limits<result_type>::max();
+  }
+  random_device() : random_device("default") {}
+  explicit random_device(const string &token) {
+    if (!token.empty() && token != "default")
+      throw runtime_error("unsupported random_device token");
+  }
+  random_device(const random_device &) = delete;
+  void operator=(const random_device &) = delete;
+
+  result_type operator()() {
+#if defined(__APPLE__)
+    return __cf::arc4random();
+#else
+    unsigned value;
+#if defined(_WIN32)
+    int status = __cf::rand_s(&value);
+#else
+    int status = __cf::getentropy(&value, sizeof(value));
+#endif
+    if (status)
+      throw runtime_error("random_device could not obtain random bytes");
+    return value;
+#endif
+  }
+  double entropy() const noexcept { return 0; }
+};
+} // namespace std

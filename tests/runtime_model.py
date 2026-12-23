@@ -3,6 +3,7 @@
 This deliberately runs neither a system loader nor any code from a target
 SDK. Only calls through import tables parsed from the executable get here.
 """
+import os
 import struct
 from stdio_model import Stdio
 from unicorn import UC_HOOK_CODE
@@ -33,6 +34,8 @@ class Runtime:
     def __init__(self, machine, x64, windows):
         self.machine = machine
         self.x64 = x64
+        self.windows = windows
+        self.rand_state = 1
         self.functions = {}
         self.data_imports = set()
         self.stdout = bytearray()
@@ -109,6 +112,20 @@ class Runtime:
             return GLOBALS + 16
         if name in ("_configure_narrow_argv", "_initialize_narrow_environment"):
             return 0
+        if name == "rand_s" and self.windows:
+            m.mem_write(a, os.urandom(4))
+            return 0
+        if name == "arc4random" and not self.windows:
+            return int.from_bytes(os.urandom(4), "little")
+        if name == "srand":
+            self.rand_state = a & 0xffffffff
+            return 0
+        if name == "rand":
+            if self.windows:
+                self.rand_state = (214013 * self.rand_state + 2531011) & 0xffffffff
+                return (self.rand_state >> 16) & 0x7fff
+            self.rand_state = (1103515245 * self.rand_state + 12345) & 0xffffffff
+            return self.rand_state >> 1
         if name == "malloc":
             return self.allocate(a)
         if name == "calloc":
