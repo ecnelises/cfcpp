@@ -354,6 +354,14 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
       // A type-specifier at the start of a direct initializer can begin
       // a functional conversion. Look through qualified and template names
       // for tokens that rule out a parameter declaration ([dcl.ambig.res]).
+      auto parameter_start = [&](size_t offset) {
+        auto saved = pos;
+        pos += offset;
+        bool possible =
+            type_start() || is("...") || is("this") || (is("[") && is("[", 1));
+        pos = saved;
+        return possible;
+      };
       int angles = 0, brackets = 0, nested = 0;
       for (size_t i = 0; pos + i < tokens.size(); ++i) {
         const auto &t = peek(i);
@@ -365,14 +373,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
             // T(a,b) can declare a parameter of function type only
             // when a itself starts a parameter declaration. T(a)
             // remains ambiguous and must keep its declaration reading.
-            if (next.id() && peek(i + 2).is(",")) {
-              auto saved = pos;
-              pos += i + 1;
-              bool begins_type = type_start();
-              pos = saved;
-              if (!begins_type)
-                return false;
-            }
+            if (next.id() && peek(i + 2).is(",") && !parameter_start(i + 1))
+              return false;
             if (next.kind == Kind::Number || next.kind == Kind::String ||
                 next.kind == Kind::Character || next.is("true") ||
                 next.is("false") || next.is("nullptr") || next.is("{") ||
@@ -395,6 +397,10 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
             else if (t.is(">") || t.is(">>"))
               angles -= t.is(">") ? 1 : 2;
             else if (!angles && t.is("{"))
+              return false;
+            // The entire clause must be a possible declaration. In
+            // T x(U(a), n) a value n disambiguates U(a) as a conversion.
+            else if (!angles && t.is(",") && !parameter_start(i + 1))
               return false;
             else if (!angles && (t.is("=") || t.is(";")))
               break;
