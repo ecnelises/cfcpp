@@ -18,11 +18,11 @@ constexpr I search(I first, I last, const Searcher &searcher) {
   return searcher(first, last).first;
 }
 #if __cplusplus >= 202603L
-#define __CF_SEARCH_DEFAULT = typename iterator_traits<I>::value_type
+#define __CF_CLASSIC_DEFAULT = typename iterator_traits<I>::value_type
 #else
-#define __CF_SEARCH_DEFAULT
+#define __CF_CLASSIC_DEFAULT
 #endif
-template <class I, class Size, class T __CF_SEARCH_DEFAULT, class Predicate>
+template <class I, class Size, class T __CF_CLASSIC_DEFAULT, class Predicate>
 constexpr I search_n(I first, I last, Size count, const T &value,
                      Predicate pred) {
   if (count <= 0)
@@ -40,11 +40,10 @@ constexpr I search_n(I first, I last, Size count, const T &value,
   }
   return last;
 }
-template <class I, class Size, class T __CF_SEARCH_DEFAULT>
+template <class I, class Size, class T __CF_CLASSIC_DEFAULT>
 constexpr I search_n(I first, I last, Size count, const T &value) {
   return std::search_n(first, last, count, value, equal_to<>{});
 }
-#undef __CF_SEARCH_DEFAULT
 
 template <class T> constexpr const T &min(const T &a, const T &b) {
   return b < a ? b : a;
@@ -68,7 +67,8 @@ template <class T, class Compare>
 constexpr const T &clamp(const T &v, const T &lo, const T &hi, Compare cmp) {
   return cmp(v, lo) ? lo : (cmp(hi, v) ? hi : v);
 }
-template <class I, class T> constexpr I find(I first, I last, const T &v) {
+template <class I, class T __CF_CLASSIC_DEFAULT>
+constexpr I find(I first, I last, const T &v) {
   while (first != last && !(*first == v))
     ++first;
   return first;
@@ -97,17 +97,19 @@ template <class I, class F> constexpr F for_each(I first, I last, F op) {
     op(*first);
   return op;
 }
-template <class I, class T>
-constexpr ptrdiff_t count(I first, I last, const T &v) {
-  ptrdiff_t n = 0;
+template <class I, class T __CF_CLASSIC_DEFAULT>
+constexpr typename iterator_traits<I>::difference_type count(I first, I last,
+                                                             const T &v) {
+  typename iterator_traits<I>::difference_type n = 0;
   for (; first != last; ++first)
     if (*first == v)
       ++n;
   return n;
 }
 template <class I, class F>
-constexpr ptrdiff_t count_if(I first, I last, F pred) {
-  ptrdiff_t n = 0;
+constexpr typename iterator_traits<I>::difference_type count_if(I first, I last,
+                                                                F pred) {
+  typename iterator_traits<I>::difference_type n = 0;
   for (; first != last; ++first)
     if (pred(*first))
       ++n;
@@ -120,6 +122,12 @@ template <class I, class J> constexpr bool equal(I a, I end, J b) {
   return true;
 }
 template <class I, class J> constexpr bool equal(I a, I end, J b, J stop) {
+  if constexpr (derived_from<typename iterator_traits<I>::iterator_category,
+                             random_access_iterator_tag> &&
+                derived_from<typename iterator_traits<J>::iterator_category,
+                             random_access_iterator_tag>)
+    if (end - a != stop - b)
+      return false;
   while (a != end && b != stop) {
     if (!(*a == *b))
       return false;
@@ -164,12 +172,12 @@ template <class I, class O> constexpr O copy_backward(I first, I last, O out) {
     *--out = *--last;
   return out;
 }
-template <class I, class T>
+template <class I, class T __CF_CLASSIC_DEFAULT>
 constexpr void fill(I first, I last, const T &value) {
   while (first != last)
     *first++ = value;
 }
-template <class I, class D, class T>
+template <class I, class D, class T __CF_CLASSIC_DEFAULT>
 constexpr I fill_n(I first, D n, const T &value) {
   while (n > 0) {
     *first++ = value;
@@ -193,13 +201,14 @@ constexpr O transform(I first, I last, J other, O dst, F op) {
     *dst++ = op(*first++, *other++);
   return dst;
 }
-template <class I, class T>
+template <class I, class T __CF_CLASSIC_DEFAULT>
 constexpr void replace(I first, I last, const T &oldValue, const T &newValue) {
   for (; first != last; ++first)
     if (*first == oldValue)
       *first = newValue;
 }
-template <class I, class T> constexpr I remove(I first, I last, const T &v) {
+template <class I, class T __CF_CLASSIC_DEFAULT>
+constexpr I remove(I first, I last, const T &v) {
   auto out = first;
   for (; first != last; ++first)
     if (!(*first == v)) {
@@ -219,6 +228,7 @@ template <class I, class F> constexpr I remove_if(I first, I last, F pred) {
     }
   return out;
 }
+#undef __CF_CLASSIC_DEFAULT
 template <class I> constexpr I unique(I first, I last) {
   if (first == last)
     return last;
@@ -250,121 +260,18 @@ template <class I, class O> constexpr O reverse_copy(I first, I last, O out) {
     *out++ = *--last;
   return out;
 }
-template <class I> constexpr I rotate(I first, I middle, I last) {
-  if (first == middle)
-    return last;
-  if (middle == last)
-    return first;
-  auto second = middle;
-  do {
-    std::iter_swap(first, second);
-    ++first;
-    ++second;
-    if (first == middle)
-      middle = second;
-  } while (second != last);
-  auto out = first;
-  second = middle;
-  while (second != last) {
-    std::iter_swap(first, second);
-    ++first;
-    ++second;
-    if (first == middle)
-      middle = second;
-    else if (second == last)
-      second = middle;
-  }
-  return out;
-}
-
-template <class I, class C> constexpr I min_element(I first, I last, C less) {
-  if (first == last)
-    return last;
-  auto out = first;
-  while (++first != last)
-    if (less(*first, *out))
-      out = first;
-  return out;
-}
-template <class I> constexpr I min_element(I first, I last) {
-  if (first == last)
-    return last;
-  auto out = first;
-  while (++first != last)
-    if (*first < *out)
-      out = first;
-  return out;
-}
-template <class I> constexpr I max_element(I first, I last) {
-  if (first == last)
-    return last;
-  auto out = first;
-  while (++first != last)
-    if (*out < *first)
-      out = first;
-  return out;
-}
-template <class I, class T>
-constexpr I lower_bound(I first, I last, const T &v) {
-  auto count = std::distance(first, last);
-  while (count > 0) {
-    auto half = count / 2;
-    auto mid = std::next(first, half);
-    if (*mid < v) {
-      first = ++mid;
-      count -= half + 1;
-    } else
-      count = half;
-  }
-  return first;
-}
-template <class I, class T>
-constexpr I upper_bound(I first, I last, const T &v) {
-  auto count = std::distance(first, last);
-  while (count > 0) {
-    auto half = count / 2;
-    auto mid = std::next(first, half);
-    if (!(v < *mid)) {
-      first = ++mid;
-      count -= half + 1;
-    } else
-      count = half;
-  }
-  return first;
-}
-template <class I, class T>
-constexpr bool binary_search(I first, I last, const T &v) {
-  auto it = std::lower_bound(first, last, v);
-  return it != last && !(v < *it);
-}
-template <class I, class T>
-constexpr pair<I, I> equal_range(I first, I last, const T &v) {
-  return {std::lower_bound(first, last, v), std::upper_bound(first, last, v)};
-}
-template <class I> constexpr bool next_permutation(I first, I last) {
-  if (first == last)
-    return false;
-  auto i = last;
-  if (first == --i)
-    return false;
-  for (;;) {
-    auto right = i;
-    if (*--i < *right) {
-      auto j = last;
-      while (!(*i < *--j)) {
-      }
-      std::iter_swap(i, j);
-      std::reverse(right, last);
-      return true;
-    }
-    if (i == first) {
-      std::reverse(first, last);
-      return false;
-    }
-  }
-}
 } // namespace std
+#include <__cf/algorithm_bounds>
+#include <__cf/algorithm_classic>
 #include <__cf/algorithm_copy>
 #include <__cf/algorithm_find>
+#include <__cf/algorithm_fold>
 #include <__cf/algorithm_heap>
 #include <__cf/algorithm_match>
+#include <__cf/algorithm_min>
+#include <__cf/algorithm_order>
+#include <__cf/algorithm_partition>
+#include <__cf/algorithm_select>
+#include <__cf/algorithm_set>
+#include <__cf/algorithm_stable>
+#include <__cf/algorithm_write>

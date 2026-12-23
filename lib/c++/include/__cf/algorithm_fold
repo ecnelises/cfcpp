@@ -1,0 +1,188 @@
+#pragma once
+#include <__cf/algorithm_result>
+#if __cplusplus >= 202302L
+#include <optional>
+#if __cplusplus >= 202603L
+#define __CF_ALG_DEFAULT(...) = __VA_ARGS__
+#else
+#define __CF_ALG_DEFAULT(...)
+#endif
+namespace std::ranges {
+namespace __cf_algo {
+template <class F, class T, class I>
+using LeftResult = decay_t<invoke_result_t<F &, T, iter_reference_t<I>>>;
+template <class F, class T, class I>
+using RightResult = decay_t<invoke_result_t<F &, iter_reference_t<I>, T>>;
+template <class F, class T, class I, class U>
+concept LeftAccumulator =
+    movable<T> && movable<U> && convertible_to<T, U> &&
+    invocable<F &, U, iter_reference_t<I>> &&
+    assignable_from<U &, invoke_result_t<F &, U, iter_reference_t<I>>>;
+template <class F, class T, class I>
+concept LeftFoldable =
+    copy_constructible<F> && indirectly_readable<I> &&
+    invocable<F &, T, iter_reference_t<I>> &&
+    convertible_to<invoke_result_t<F &, T, iter_reference_t<I>>,
+                   LeftResult<F, T, I>> &&
+    LeftAccumulator<F, T, I, LeftResult<F, T, I>>;
+template <class F, class T, class I, class U>
+concept RightAccumulator =
+    movable<T> && movable<U> && convertible_to<T, U> &&
+    invocable<F &, iter_reference_t<I>, U> &&
+    assignable_from<U &, invoke_result_t<F &, iter_reference_t<I>, U>>;
+template <class F, class T, class I>
+concept RightFoldable =
+    copy_constructible<F> && indirectly_readable<I> &&
+    invocable<F &, iter_reference_t<I>, T> &&
+    convertible_to<invoke_result_t<F &, iter_reference_t<I>, T>,
+                   RightResult<F, T, I>> &&
+    RightAccumulator<F, T, I, RightResult<F, T, I>>;
+struct FoldLeftWithIter {
+  template <class I, class S, class T __CF_ALG_DEFAULT(iter_value_t<I>),
+            class F>
+    requires input_iterator<I> && sentinel_for<S, I> && LeftFoldable<F, T, I>
+  constexpr fold_left_with_iter_result<I, LeftResult<F, T, I>>
+  operator()(I first, S last, T init, F f) const {
+    using U = LeftResult<F, T, I>;
+    if (first == last)
+      return {std::move(first), U(std::move(init))};
+    U acc = std::invoke(f, std::move(init), *first);
+    for (++first; first != last; ++first)
+      acc = std::invoke(f, std::move(acc), *first);
+    return {std::move(first), std::move(acc)};
+  }
+  template <class R, class T __CF_ALG_DEFAULT(range_value_t<R>), class F>
+    requires input_range<R> && LeftFoldable<F, T, iterator_t<R>>
+  constexpr fold_left_with_iter_result<borrowed_iterator_t<R>,
+                                       LeftResult<F, T, iterator_t<R>>>
+  operator()(R &&r, T init, F f) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(init),
+                          std::move(f));
+    return {std::move(result.in), std::move(result.value)};
+  }
+};
+struct FoldLeftFirstWithIter {
+  template <class I, class S, class F>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             LeftFoldable<F, iter_value_t<I>, I> &&
+             constructible_from<iter_value_t<I>, iter_reference_t<I>>
+  constexpr fold_left_first_with_iter_result<
+      I, optional<LeftResult<F, iter_value_t<I>, I>>>
+  operator()(I first, S last, F f) const {
+    using U = LeftResult<F, iter_value_t<I>, I>;
+    if (first == last)
+      return {std::move(first), optional<U>()};
+    optional<U> acc(in_place, *first);
+    for (++first; first != last; ++first)
+      *acc = std::invoke(f, std::move(*acc), *first);
+    return {std::move(first), std::move(acc)};
+  }
+  template <class R, class F>
+    requires input_range<R> &&
+             LeftFoldable<F, range_value_t<R>, iterator_t<R>> &&
+             constructible_from<range_value_t<R>,
+                                iter_reference_t<iterator_t<R>>>
+  constexpr fold_left_first_with_iter_result<
+      borrowed_iterator_t<R>,
+      optional<LeftResult<F, range_value_t<R>, iterator_t<R>>>>
+  operator()(R &&r, F f) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(f));
+    return {std::move(result.in), std::move(result.value)};
+  }
+};
+struct FoldLeft {
+  template <class I, class S, class T __CF_ALG_DEFAULT(iter_value_t<I>),
+            class F>
+    requires input_iterator<I> && sentinel_for<S, I> && LeftFoldable<F, T, I>
+  constexpr LeftResult<F, T, I> operator()(I first, S last, T init, F f) const {
+    auto result =
+        FoldLeftWithIter{}(std::move(first), last, std::move(init), f);
+    return std::move(result.value);
+  }
+  template <class R, class T __CF_ALG_DEFAULT(range_value_t<R>), class F>
+    requires input_range<R> && LeftFoldable<F, T, iterator_t<R>>
+  constexpr LeftResult<F, T, iterator_t<R>> operator()(R &&r, T init,
+                                                       F f) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(init),
+                   std::move(f));
+  }
+};
+struct FoldLeftFirst {
+  template <class I, class S, class F>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             LeftFoldable<F, iter_value_t<I>, I> &&
+             constructible_from<iter_value_t<I>, iter_reference_t<I>>
+  constexpr optional<LeftResult<F, iter_value_t<I>, I>>
+  operator()(I first, S last, F f) const {
+    auto result = FoldLeftFirstWithIter{}(std::move(first), last, f);
+    return std::move(result.value);
+  }
+  template <class R, class F>
+    requires input_range<R> &&
+             LeftFoldable<F, range_value_t<R>, iterator_t<R>> &&
+             constructible_from<range_value_t<R>,
+                                iter_reference_t<iterator_t<R>>>
+  constexpr optional<LeftResult<F, range_value_t<R>, iterator_t<R>>>
+  operator()(R &&r, F f) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(f));
+  }
+};
+struct FoldRight {
+  template <class I, class S, class T __CF_ALG_DEFAULT(iter_value_t<I>),
+            class F>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> &&
+             RightFoldable<F, T, I>
+  constexpr RightResult<F, T, I> operator()(I first, S last, T init,
+                                            F f) const {
+    using U = RightResult<F, T, I>;
+    if (first == last)
+      return U(std::move(init));
+    auto tail = ranges::next(first, last);
+    U acc = std::invoke(f, *--tail, std::move(init));
+    while (tail != first)
+      acc = std::invoke(f, *--tail, std::move(acc));
+    return acc;
+  }
+  template <class R, class T __CF_ALG_DEFAULT(range_value_t<R>), class F>
+    requires bidirectional_range<R> && RightFoldable<F, T, iterator_t<R>>
+  constexpr RightResult<F, T, iterator_t<R>> operator()(R &&r, T init,
+                                                        F f) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(init),
+                   std::move(f));
+  }
+};
+struct FoldRightLast {
+  template <class I, class S, class F>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> &&
+             RightFoldable<F, iter_value_t<I>, I> &&
+             constructible_from<iter_value_t<I>, iter_reference_t<I>>
+  constexpr optional<RightResult<F, iter_value_t<I>, I>>
+  operator()(I first, S last, F f) const {
+    using U = RightResult<F, iter_value_t<I>, I>;
+    if (first == last)
+      return optional<U>();
+    auto tail = ranges::prev(ranges::next(first, last));
+    return optional<U>(in_place,
+                       FoldRight{}(std::move(first), tail,
+                                   iter_value_t<I>(*tail), std::move(f)));
+  }
+  template <class R, class F>
+    requires bidirectional_range<R> &&
+             RightFoldable<F, range_value_t<R>, iterator_t<R>> &&
+             constructible_from<range_value_t<R>,
+                                iter_reference_t<iterator_t<R>>>
+  constexpr optional<RightResult<F, range_value_t<R>, iterator_t<R>>>
+  operator()(R &&r, F f) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(f));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::FoldLeftWithIter fold_left_with_iter{};
+inline constexpr __cf_algo::FoldLeftFirstWithIter fold_left_first_with_iter{};
+inline constexpr __cf_algo::FoldLeft fold_left{};
+inline constexpr __cf_algo::FoldLeftFirst fold_left_first{};
+inline constexpr __cf_algo::FoldRight fold_right{};
+inline constexpr __cf_algo::FoldRightLast fold_right_last{};
+} // namespace std::ranges
+#undef __CF_ALG_DEFAULT
+#endif

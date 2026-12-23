@@ -1,0 +1,245 @@
+#pragma once
+#include <__cf/algorithm_result>
+#include <__cf/algorithm_temporary>
+#if __cplusplus >= 202603L
+#define __CF_ALG_CX26 constexpr
+#else
+#define __CF_ALG_CX26 inline
+#endif
+namespace std::ranges {
+namespace __cf_algo {
+template <class I, class S, class F, class P>
+constexpr bool grouped(I first, S last, F &f, P &p) {
+  while (first != last && std::invoke(f, std::invoke(p, *first)))
+    ++first;
+  if (first == last)
+    return true;
+  while (++first != last)
+    if (std::invoke(f, std::invoke(p, *first)))
+      return false;
+  return true;
+}
+
+template <bool Ranges, bool Backward, class I, class F, class P>
+constexpr I partition_impl(I first, I last, F &pred, P &proj) {
+  if constexpr (Backward) {
+    for (;;) {
+      while (first != last && std::invoke(pred, std::invoke(proj, *first)))
+        ++first;
+      if (first == last)
+        return first;
+      do {
+        --last;
+        if (first == last)
+          return first;
+      } while (!std::invoke(pred, std::invoke(proj, *last)));
+      exchange_at<Ranges>(first, last);
+      ++first;
+    }
+  } else {
+    auto out = first;
+    for (; first != last; ++first)
+      if (std::invoke(pred, std::invoke(proj, *first))) {
+        if (first != out)
+          exchange_at<Ranges>(first, out);
+        ++out;
+      }
+    return out;
+  }
+}
+
+template <bool Ranges, class I, class D, class F, class P>
+constexpr I boundary(I first, D n, F &pred, P &proj) {
+  while (n > 0) {
+    auto half = n / 2;
+    auto mid = advanced<Ranges>(first, half);
+    if (std::invoke(pred, std::invoke(proj, *mid))) {
+      first = ++mid;
+      n -= half + 1;
+    } else
+      n = half;
+  }
+  return first;
+}
+template <bool Ranges, class I, class D, class F, class P>
+constexpr I split_in_place(I first, D n, F &pred, P &proj) {
+  if (n == 0)
+    return first;
+  if (n == 1) {
+    if (std::invoke(pred, std::invoke(proj, *first)))
+      ++first;
+    return first;
+  }
+  auto half = n / 2;
+  auto mid = advanced<Ranges>(first, half);
+  auto left = split_in_place<Ranges>(first, half, pred, proj);
+  auto right = split_in_place<Ranges>(mid, n - half, pred, proj);
+  return cycle<Ranges>(left, mid, right);
+}
+template <bool Ranges, class I, class F, class P>
+constexpr I stable_split(I first, I last, F &pred, P &proj) {
+  auto n = length<Ranges>(first, last);
+  if (n <= 1)
+    return split_in_place<Ranges>(first, n, pred, proj);
+  Temporary<iter_value_t<I>> pending(static_cast<size_t>(n));
+  if (!pending.available())
+    return split_in_place<Ranges>(first, n, pred, proj);
+  auto write = first;
+  for (; first != last; ++first) {
+    if (std::invoke(pred, std::invoke(proj, *first))) {
+      if (first != write)
+        move_at<Ranges>(first, write);
+      ++write;
+    } else
+      save<Ranges>(pending, first);
+  }
+  auto result = write;
+  for (auto &value : pending) {
+    *write = std::move(value);
+    ++write;
+  }
+  return result;
+}
+
+struct PartitionCopy {
+  template <class I, class S, class O, class U, class F, class P = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> && weakly_incrementable<U> &&
+             indirect_unary_predicate<F, projected<I, P>> &&
+             indirectly_copyable<I, O> && indirectly_copyable<I, U>
+  constexpr partition_copy_result<I, O, U>
+  operator()(I first, S last, O yes, U no, F pred, P proj = {}) const {
+    for (; first != last; ++first) {
+      if (std::invoke(pred, std::invoke(proj, *first))) {
+        *yes = *first;
+        ++yes;
+      } else {
+        *no = *first;
+        ++no;
+      }
+    }
+    return {std::move(first), std::move(yes), std::move(no)};
+  }
+  template <class R, class O, class U, class F, class P = identity>
+    requires input_range<R> && weakly_incrementable<O> &&
+             weakly_incrementable<U> &&
+             indirect_unary_predicate<F, projected<iterator_t<R>, P>> &&
+             indirectly_copyable<iterator_t<R>, O> &&
+             indirectly_copyable<iterator_t<R>, U>
+  constexpr partition_copy_result<borrowed_iterator_t<R>, O, U>
+  operator()(R &&r, O yes, U no, F f, P p = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(yes),
+                          std::move(no), std::move(f), std::move(p));
+    return {std::move(result.in), std::move(result.out1),
+            std::move(result.out2)};
+  }
+};
+struct IsPartitioned {
+  template <class I, class S, class F, class P = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<F, projected<I, P>>
+  constexpr bool operator()(I first, S last, F f, P p = {}) const {
+    return grouped(first, last, f, p);
+  }
+  template <class R, class F, class P = identity>
+    requires input_range<R> &&
+             indirect_unary_predicate<F, projected<iterator_t<R>, P>>
+  constexpr bool operator()(R &&r, F f, P p = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(f),
+                   std::move(p));
+  }
+};
+struct Partition {
+  template <class I, class S, class F, class P = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> && permutable<I> &&
+             indirect_unary_predicate<F, projected<I, P>>
+  constexpr subrange<I> operator()(I first, S last, F f, P p = {}) const {
+    auto finish = ranges::next(first, last);
+    return {
+        partition_impl<true, bidirectional_iterator<I>>(first, finish, f, p),
+        finish};
+  }
+  template <class R, class F, class P = identity>
+    requires forward_range<R> && permutable<iterator_t<R>> &&
+             indirect_unary_predicate<F, projected<iterator_t<R>, P>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, F f, P p = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(f),
+                   std::move(p));
+  }
+};
+struct PartitionPoint {
+  template <class I, class S, class F, class P = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<F, projected<I, P>>
+  constexpr I operator()(I first, S last, F f, P p = {}) const {
+    return boundary<true>(first, ranges::distance(first, last), f, p);
+  }
+  template <class R, class F, class P = identity>
+    requires forward_range<R> &&
+             indirect_unary_predicate<F, projected<iterator_t<R>, P>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, F f, P p = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(f),
+                   std::move(p));
+  }
+};
+struct StablePartition {
+  template <class I, class S, class F, class P = identity>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> && permutable<I> &&
+             indirect_unary_predicate<F, projected<I, P>>
+  __CF_ALG_CX26 subrange<I> operator()(I first, S last, F f, P p = {}) const {
+    auto finish = ranges::next(first, last);
+    return {stable_split<true>(first, finish, f, p), finish};
+  }
+  template <class R, class F, class P = identity>
+    requires bidirectional_range<R> && permutable<iterator_t<R>> &&
+             indirect_unary_predicate<F, projected<iterator_t<R>, P>>
+  __CF_ALG_CX26 borrowed_subrange_t<R> operator()(R &&r, F f, P p = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(f),
+                   std::move(p));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::PartitionCopy partition_copy{};
+inline constexpr __cf_algo::IsPartitioned is_partitioned{};
+inline constexpr __cf_algo::Partition partition{};
+inline constexpr __cf_algo::PartitionPoint partition_point{};
+inline constexpr __cf_algo::StablePartition stable_partition{};
+} // namespace std::ranges
+namespace std {
+template <class I, class F>
+constexpr bool is_partitioned(I first, I last, F f) {
+  identity proj;
+  return ranges::__cf_algo::grouped(first, last, f, proj);
+}
+template <class I, class F> constexpr I partition(I first, I last, F f) {
+  identity proj;
+  return ranges::__cf_algo::partition_impl<
+      false, is_base_of_v<bidirectional_iterator_tag,
+                          typename iterator_traits<I>::iterator_category>>(
+      first, last, f, proj);
+}
+template <class I, class F> constexpr I partition_point(I first, I last, F f) {
+  identity proj;
+  return ranges::__cf_algo::boundary<false>(first, std::distance(first, last),
+                                            f, proj);
+}
+template <class I, class F>
+__CF_ALG_CX26 I stable_partition(I first, I last, F f) {
+  identity proj;
+  return ranges::__cf_algo::stable_split<false>(first, last, f, proj);
+}
+template <class I, class O, class U, class F>
+constexpr pair<O, U> partition_copy(I first, I last, O yes, U no, F f) {
+  for (; first != last; ++first) {
+    if (f(*first)) {
+      *yes = *first;
+      ++yes;
+    } else {
+      *no = *first;
+      ++no;
+    }
+  }
+  return {yes, no};
+}
+} // namespace std
+#undef __CF_ALG_CX26

@@ -1,0 +1,449 @@
+#pragma once
+#include <__cf/algorithm_result>
+#if __cplusplus >= 202603L
+#define __CF_ALG_DEFAULT(...) = __VA_ARGS__
+#else
+#define __CF_ALG_DEFAULT(...)
+#endif
+namespace std::ranges {
+namespace __cf_algo {
+template <class I, class O>
+concept ReadableCopyOutput =
+    input_iterator<O> && same_as<iter_value_t<I>, iter_value_t<O>>;
+struct Fill {
+  template <class O, class S, class T __CF_ALG_DEFAULT(iter_value_t<O>)>
+    requires output_iterator<O, const T &> && sentinel_for<S, O>
+  constexpr O operator()(O first, S last, const T &value) const {
+    for (; first != last; ++first)
+      *first = value;
+    return first;
+  }
+  template <class R, class T __CF_ALG_DEFAULT(range_value_t<R>)>
+    requires output_range<R, const T &>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, const T &value) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value);
+  }
+};
+struct FillN {
+  template <class O, class T __CF_ALG_DEFAULT(iter_value_t<O>)>
+    requires output_iterator<O, const T &>
+  constexpr O operator()(O first, iter_difference_t<O> n,
+                         const T &value) const {
+    for (; n > 0; --n, ++first)
+      *first = value;
+    return first;
+  }
+};
+struct Generate {
+  template <class O, class S, class F>
+    requires input_or_output_iterator<O> && sentinel_for<S, O> &&
+             copy_constructible<F> && invocable<F &> &&
+             indirectly_writable<O, invoke_result_t<F &>>
+  constexpr O operator()(O first, S last, F gen) const {
+    for (; first != last; ++first)
+      *first = std::invoke(gen);
+    return first;
+  }
+  template <class R, class F>
+    requires copy_constructible<F> && invocable<F &> &&
+             output_range<R, invoke_result_t<F &>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, F gen) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(gen));
+  }
+};
+struct GenerateN {
+  template <class O, class F>
+    requires input_or_output_iterator<O> && copy_constructible<F> &&
+             invocable<F &> && indirectly_writable<O, invoke_result_t<F &>>
+  constexpr O operator()(O first, iter_difference_t<O> n, F gen) const {
+    for (; n > 0; --n, ++first)
+      *first = std::invoke(gen);
+    return first;
+  }
+};
+struct Transform {
+  template <class I, class S, class O, class F, class P = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> && copy_constructible<F> &&
+             indirectly_writable<O, indirect_result_t<F &, projected<I, P>>>
+  constexpr unary_transform_result<I, O> operator()(I first, S last, O out, F f,
+                                                    P p = {}) const {
+    for (; first != last; ++first, ++out)
+      *out = std::invoke(f, std::invoke(p, *first));
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O, class F, class P = identity>
+    requires input_range<R> && weakly_incrementable<O> &&
+             copy_constructible<F> &&
+             indirectly_writable<
+                 O, indirect_result_t<F &, projected<iterator_t<R>, P>>>
+  constexpr unary_transform_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out, F f, P p = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out),
+                          std::move(f), std::move(p));
+    return {std::move(result.in), std::move(result.out)};
+  }
+  template <class I, class S, class J, class T, class O, class F,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && weakly_incrementable<O> &&
+             copy_constructible<F> &&
+             indirectly_writable<
+                 O, indirect_result_t<F &, projected<I, P>, projected<J, Q>>>
+  constexpr binary_transform_result<I, J, O>
+  operator()(I a, S last, J b, T stop, O out, F f, P p = {}, Q q = {}) const {
+    for (; a != last && b != stop; ++a, ++b, ++out)
+      *out = std::invoke(f, std::invoke(p, *a), std::invoke(q, *b));
+    return {std::move(a), std::move(b), std::move(out)};
+  }
+  template <class R, class U, class O, class F, class P = identity,
+            class Q = identity>
+    requires input_range<R> && input_range<U> && weakly_incrementable<O> &&
+             copy_constructible<F> &&
+             indirectly_writable<
+                 O, indirect_result_t<F &, projected<iterator_t<R>, P>,
+                                      projected<iterator_t<U>, Q>>>
+  constexpr binary_transform_result<borrowed_iterator_t<R>,
+                                    borrowed_iterator_t<U>, O>
+  operator()(R &&r, U &&u, O out, F f, P p = {}, Q q = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                          ranges::end(u), std::move(out), std::move(f),
+                          std::move(p), std::move(q));
+    return {std::move(result.in1), std::move(result.in2),
+            std::move(result.out)};
+  }
+};
+struct Replace {
+  template <class I, class S, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>),
+            class U __CF_ALG_DEFAULT(iter_value_t<I>)>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirectly_writable<I, const U &> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, P>,
+                                       const T *>
+  constexpr I operator()(I first, S last, const T &value, const U &replacement,
+                         P proj = {}) const {
+    for (; first != last; ++first) {
+      if (std::invoke(proj, *first) == value)
+        *first = replacement;
+    }
+    return first;
+  }
+  template <class R, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>),
+            class U __CF_ALG_DEFAULT(iter_value_t<iterator_t<R>>)>
+    requires input_range<R> && indirectly_writable<iterator_t<R>, const U &> &&
+             indirect_binary_predicate<ranges::equal_to,
+                                       projected<iterator_t<R>, P>, const T *>
+  constexpr borrowed_iterator_t<R>
+  operator()(R &&r, const T &value, const U &replacement, P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, replacement,
+                   std::move(proj));
+  }
+};
+struct ReplaceIf {
+  template <class I, class S, class Pred, class P = identity,
+            class U __CF_ALG_DEFAULT(iter_value_t<I>)>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirectly_writable<I, const U &> &&
+             indirect_unary_predicate<Pred, projected<I, P>>
+  constexpr I operator()(I first, S last, Pred pred, const U &replacement,
+                         P proj = {}) const {
+    for (; first != last; ++first) {
+      if (std::invoke(pred, std::invoke(proj, *first)))
+        *first = replacement;
+    }
+    return first;
+  }
+  template <class R, class Pred, class P = identity,
+            class U __CF_ALG_DEFAULT(iter_value_t<iterator_t<R>>)>
+    requires input_range<R> && indirectly_writable<iterator_t<R>, const U &> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, P>>
+  constexpr borrowed_iterator_t<R>
+  operator()(R &&r, Pred pred, const U &replacement, P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   replacement, std::move(proj));
+  }
+};
+struct ReplaceCopy {
+  template <class I, class S, class O, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>),
+            class U __CF_ALG_DEFAULT(iter_value_t<O>)>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirectly_copyable<I, O> && output_iterator<O, const U &> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, P>,
+                                       const T *>
+  constexpr replace_copy_result<I, O>
+  operator()(I first, S last, O out, const T &value, const U &replacement,
+             P proj = {}) const {
+    for (; first != last; ++first) {
+      if (std::invoke(proj, *first) == value)
+        *out = replacement;
+      else
+        *out = *first;
+      ++out;
+    }
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>),
+            class U __CF_ALG_DEFAULT(iter_value_t<O>)>
+    requires input_range<R> && indirectly_copyable<iterator_t<R>, O> &&
+             output_iterator<O, const U &> &&
+             indirect_binary_predicate<ranges::equal_to,
+                                       projected<iterator_t<R>, P>, const T *>
+  constexpr replace_copy_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out, const T &value, const U &replacement,
+             P proj = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out),
+                          value, replacement, std::move(proj));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct ReplaceCopyIf {
+  template <class I, class S, class O, class Pred, class P = identity,
+            class U __CF_ALG_DEFAULT(iter_value_t<O>)>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirectly_copyable<I, O> && output_iterator<O, const U &> &&
+             indirect_unary_predicate<Pred, projected<I, P>>
+  constexpr replace_copy_if_result<I, O>
+  operator()(I first, S last, O out, Pred pred, const U &replacement,
+             P proj = {}) const {
+    for (; first != last; ++first) {
+      if (std::invoke(pred, std::invoke(proj, *first)))
+        *out = replacement;
+      else
+        *out = *first;
+      ++out;
+    }
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O, class Pred, class P = identity,
+            class U __CF_ALG_DEFAULT(iter_value_t<O>)>
+    requires input_range<R> && indirectly_copyable<iterator_t<R>, O> &&
+             output_iterator<O, const U &> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, P>>
+  constexpr replace_copy_if_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out, Pred pred, const U &replacement, P proj = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out),
+                          std::move(pred), replacement, std::move(proj));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct Remove {
+  template <class I, class S, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>)>
+    requires permutable<I> && sentinel_for<S, I> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, P>,
+                                       const T *>
+  constexpr subrange<I> operator()(I first, S last, const T &value,
+                                   P proj = {}) const {
+    auto next = first;
+    for (; first != last; ++first) {
+      if (!(std::invoke(proj, *first) == value)) {
+        if (next != first)
+          *next = ranges::iter_move(first);
+        ++next;
+      }
+    }
+    return {next, first};
+  }
+  template <class R, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>)>
+    requires forward_range<R> && permutable<iterator_t<R>> &&
+             indirect_binary_predicate<ranges::equal_to,
+                                       projected<iterator_t<R>, P>, const T *>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, const T &value,
+                                              P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(proj));
+  }
+};
+struct RemoveIf {
+  template <class I, class S, class Pred, class P = identity>
+    requires permutable<I> && sentinel_for<S, I> &&
+             indirect_unary_predicate<Pred, projected<I, P>>
+  constexpr subrange<I> operator()(I first, S last, Pred pred,
+                                   P proj = {}) const {
+    auto next = first;
+    for (; first != last; ++first) {
+      if (!(std::invoke(pred, std::invoke(proj, *first)))) {
+        if (next != first)
+          *next = ranges::iter_move(first);
+        ++next;
+      }
+    }
+    return {next, first};
+  }
+  template <class R, class Pred, class P = identity>
+    requires forward_range<R> && permutable<iterator_t<R>> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, P>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, Pred pred,
+                                              P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(pred),
+                   std::move(proj));
+  }
+};
+struct RemoveCopy {
+  template <class I, class S, class O, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>)>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirectly_copyable<I, O> && weakly_incrementable<O> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, P>,
+                                       const T *>
+  constexpr remove_copy_result<I, O>
+  operator()(I first, S last, O out, const T &value, P proj = {}) const {
+    for (; first != last; ++first) {
+      if (!(std::invoke(proj, *first) == value)) {
+        *out = *first;
+        ++out;
+      }
+    }
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>)>
+    requires input_range<R> && indirectly_copyable<iterator_t<R>, O> &&
+             weakly_incrementable<O> &&
+             indirect_binary_predicate<ranges::equal_to,
+                                       projected<iterator_t<R>, P>, const T *>
+  constexpr remove_copy_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out, const T &value, P proj = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out),
+                          value, std::move(proj));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct RemoveCopyIf {
+  template <class I, class S, class O, class Pred, class P = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             indirectly_copyable<I, O> && weakly_incrementable<O> &&
+             indirect_unary_predicate<Pred, projected<I, P>>
+  constexpr remove_copy_if_result<I, O>
+  operator()(I first, S last, O out, Pred pred, P proj = {}) const {
+    for (; first != last; ++first) {
+      if (!(std::invoke(pred, std::invoke(proj, *first)))) {
+        *out = *first;
+        ++out;
+      }
+    }
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O, class Pred, class P = identity>
+    requires input_range<R> && indirectly_copyable<iterator_t<R>, O> &&
+             weakly_incrementable<O> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, P>>
+  constexpr remove_copy_if_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out, Pred pred, P proj = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out),
+                          std::move(pred), std::move(proj));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct Unique {
+  template <class I, class S, class F = ranges::equal_to, class P = identity>
+    requires permutable<I> && sentinel_for<S, I> &&
+             indirect_equivalence_relation<F, projected<I, P>>
+  constexpr subrange<I> operator()(I first, S last, F comp = {},
+                                   P proj = {}) const {
+    if (first == last)
+      return {first, first};
+    auto out = first;
+    while (++first != last)
+      if (!std::invoke(comp, std::invoke(proj, *out),
+                       std::invoke(proj, *first))) {
+        ++out;
+        if (out != first)
+          *out = ranges::iter_move(first);
+      }
+    return {++out, first};
+  }
+  template <class R, class F = ranges::equal_to, class P = identity>
+    requires forward_range<R> && permutable<iterator_t<R>> &&
+             indirect_equivalence_relation<F, projected<iterator_t<R>, P>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, F comp = {},
+                                              P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct UniqueCopy {
+  template <class I, class S, class O, class F = ranges::equal_to,
+            class P = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> &&
+             indirect_equivalence_relation<F, projected<I, P>> &&
+             indirectly_copyable<I, O> &&
+             (forward_iterator<I> || (ReadableCopyOutput<I, O>) ||
+              indirectly_copyable_storable<I, O>)
+  constexpr unique_copy_result<I, O>
+  operator()(I first, S last, O out, F comp = {}, P proj = {}) const {
+    if (first == last)
+      return {std::move(first), std::move(out)};
+    // Remember the last emitted element using a stable input iterator,
+    // readable output or a value snapshot for single-pass input and output.
+    if constexpr (forward_iterator<I>) {
+      auto prev = first;
+      *out = *first;
+      ++out;
+      while (++first != last)
+        if (!std::invoke(comp, std::invoke(proj, *prev),
+                         std::invoke(proj, *first))) {
+          *out = *first;
+          ++out;
+          prev = first;
+        }
+    } else if constexpr (ReadableCopyOutput<I, O>) {
+      *out = *first;
+      while (++first != last)
+        if (!std::invoke(comp, std::invoke(proj, *out),
+                         std::invoke(proj, *first))) {
+          ++out;
+          *out = *first;
+        }
+      ++out;
+    } else {
+      iter_value_t<I> value(*first);
+      *out = value;
+      ++out;
+      while (++first != last)
+        if (!std::invoke(comp, std::invoke(proj, value),
+                         std::invoke(proj, *first))) {
+          value = *first;
+          *out = value;
+          ++out;
+        }
+    }
+    return {std::move(first), std::move(out)};
+  }
+  template <class R, class O, class F = ranges::equal_to, class P = identity>
+    requires input_range<R> && weakly_incrementable<O> &&
+             indirect_equivalence_relation<F, projected<iterator_t<R>, P>> &&
+             indirectly_copyable<iterator_t<R>, O> &&
+             (forward_iterator<iterator_t<R>> ||
+              (ReadableCopyOutput<iterator_t<R>, O>) ||
+              indirectly_copyable_storable<iterator_t<R>, O>)
+  constexpr unique_copy_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, O out, F comp = {}, P proj = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out),
+                          std::move(comp), std::move(proj));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::Fill fill{};
+inline constexpr __cf_algo::FillN fill_n{};
+inline constexpr __cf_algo::Generate generate{};
+inline constexpr __cf_algo::GenerateN generate_n{};
+inline constexpr __cf_algo::Transform transform{};
+inline constexpr __cf_algo::Replace replace{};
+inline constexpr __cf_algo::ReplaceIf replace_if{};
+inline constexpr __cf_algo::ReplaceCopy replace_copy{};
+inline constexpr __cf_algo::ReplaceCopyIf replace_copy_if{};
+inline constexpr __cf_algo::Remove remove{};
+inline constexpr __cf_algo::RemoveIf remove_if{};
+inline constexpr __cf_algo::RemoveCopy remove_copy{};
+inline constexpr __cf_algo::RemoveCopyIf remove_copy_if{};
+inline constexpr __cf_algo::Unique unique{};
+inline constexpr __cf_algo::UniqueCopy unique_copy{};
+} // namespace std::ranges
+#undef __CF_ALG_DEFAULT

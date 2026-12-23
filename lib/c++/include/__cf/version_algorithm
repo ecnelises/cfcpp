@@ -1,6 +1,11 @@
 #pragma once
+#define __cpp_lib_clamp 201603L
 #if __cplusplus >= 202302L
+#define __cpp_lib_shift 202202L
 #define __cpp_lib_ranges_contains 202207L
 #define __cpp_lib_ranges_find_last 202207L
+#define __cpp_lib_ranges_fold 202207L
 #define __cpp_lib_ranges_starts_ends_with 202106L
+#else
+#define __cpp_lib_shift 201806L
 #endif

@@ -1,0 +1,264 @@
+#pragma once
+#include <__cf/algorithm_match>
+#include <compare>
+#include <functional>
+#include <iterator>
+namespace std {
+template <class I, class J, class F>
+constexpr I find_end(I a, I last, J b, J stop, F pred) {
+  if (b == stop)
+    return last;
+  auto found = last;
+  while (a != last) {
+    a = std::search(a, last, b, stop, pred);
+    if (a == last)
+      break;
+    found = a;
+    ++a;
+  }
+  return found;
+}
+template <class I, class J> constexpr I find_end(I a, I last, J b, J stop) {
+  return std::find_end(a, last, b, stop, std::equal_to<>());
+}
+template <class I, class J, class F>
+constexpr I find_first_of(I a, I last, J b, J stop, F pred) {
+  for (; a != last; ++a)
+    for (auto i = b; i != stop; ++i)
+      if (pred(*a, *i))
+        return a;
+  return last;
+}
+template <class I, class J>
+constexpr I find_first_of(I a, I last, J b, J stop) {
+  return std::find_first_of(a, last, b, stop, std::equal_to<>());
+}
+template <class I, class F> constexpr I adjacent_find(I a, I last, F pred) {
+  if (a == last)
+    return last;
+  auto next = a;
+  while (++next != last) {
+    if (pred(*a, *next))
+      return a;
+    a = next;
+  }
+  return last;
+}
+template <class I> constexpr I adjacent_find(I a, I last) {
+  return std::adjacent_find(a, last, std::equal_to<>());
+}
+template <class I, class J, class F>
+constexpr pair<I, J> mismatch(I a, I last, J b, J stop, F pred) {
+  while (a != last && b != stop && pred(*a, *b)) {
+    ++a;
+    ++b;
+  }
+  return {a, b};
+}
+template <class I, class J>
+constexpr pair<I, J> mismatch(I a, I last, J b, J stop) {
+  return std::mismatch(a, last, b, stop, std::equal_to<>());
+}
+template <class I, class J, class F>
+constexpr pair<I, J> mismatch(I a, I last, J b, F pred) {
+  while (a != last && pred(*a, *b)) {
+    ++a;
+    ++b;
+  }
+  return {a, b};
+}
+template <class I, class J> constexpr pair<I, J> mismatch(I a, I last, J b) {
+  return std::mismatch(a, last, b, std::equal_to<>());
+}
+template <class I, class J, class F>
+constexpr bool equal(I a, I last, J b, F pred) {
+  return std::mismatch(a, last, b, pred).first == last;
+}
+template <class I, class J, class F>
+constexpr bool equal(I a, I last, J b, J stop, F pred) {
+  if constexpr (derived_from<typename iterator_traits<I>::iterator_category,
+                             random_access_iterator_tag> &&
+                derived_from<typename iterator_traits<J>::iterator_category,
+                             random_access_iterator_tag>)
+    if (last - a != stop - b)
+      return false;
+  auto r = std::mismatch(a, last, b, stop, pred);
+  return r.first == last && r.second == stop;
+}
+template <class I, class J, class F>
+constexpr bool is_permutation(I a, I last, J b, J stop, F pred) {
+  identity proj;
+  return ranges::__cf_algo::same_multiset(a, last, b, stop, pred, proj, proj);
+}
+template <class I, class J>
+constexpr bool is_permutation(I a, I last, J b, J stop) {
+  return std::is_permutation(a, last, b, stop, std::equal_to<>());
+}
+template <class I, class J, class F>
+constexpr bool is_permutation(I a, I last, J b, F pred) {
+  return std::is_permutation(a, last, b, std::next(b, std::distance(a, last)),
+                             pred);
+}
+template <class I, class J> constexpr bool is_permutation(I a, I last, J b) {
+  return std::is_permutation(a, last, b, std::equal_to<>());
+}
+template <class I, class J, class F>
+constexpr bool lexicographical_compare(I a, I last, J b, J stop, F comp) {
+  while (a != last && b != stop) {
+    if (comp(*a, *b))
+      return true;
+    if (comp(*b, *a))
+      return false;
+    ++a;
+    ++b;
+  }
+  return a == last && b != stop;
+}
+template <class I, class J, class F>
+constexpr auto lexicographical_compare_three_way(I a, I last, J b, J stop,
+                                                 F comp) {
+  using Result = decltype(comp(*a, *b));
+  static_assert(is_same_v<Result, strong_ordering> ||
+                is_same_v<Result, weak_ordering> ||
+                is_same_v<Result, partial_ordering>);
+  while (a != last && b != stop) {
+    auto order = comp(*a, *b);
+    if (order != 0)
+      return order;
+    ++a;
+    ++b;
+  }
+  if (a != last)
+    return static_cast<Result>(strong_ordering::greater);
+  if (b != stop)
+    return static_cast<Result>(strong_ordering::less);
+  return static_cast<Result>(strong_ordering::equal);
+}
+template <class I, class J>
+constexpr auto lexicographical_compare_three_way(I a, I last, J b, J stop) {
+  return std::lexicographical_compare_three_way(a, last, b, stop,
+                                                std::compare_three_way());
+}
+
+template <class I, class O> constexpr O move(I first, I last, O out) {
+  for (; first != last; ++first, ++out)
+    *out = std::move(*first);
+  return out;
+}
+template <class I, class O> constexpr O move_backward(I first, I last, O out) {
+  while (first != last)
+    *--out = std::move(*--last);
+  return out;
+}
+template <class I, class N, class F>
+constexpr I generate_n(I first, N count, F f) {
+  for (; count > 0; --count, ++first)
+    *first = f();
+  return first;
+}
+#if __cplusplus >= 202603L
+#define __CF_CLASSIC_VALUE(I) = typename iterator_traits<I>::value_type
+#else
+#define __CF_CLASSIC_VALUE(I)
+#endif
+template <class I, class F, class T __CF_CLASSIC_VALUE(I)>
+constexpr void replace_if(I first, I last, F pred, const T &value) {
+  for (; first != last; ++first)
+    if (pred(*first))
+      *first = value;
+}
+template <class I, class O, class T __CF_CLASSIC_VALUE(O)>
+constexpr O replace_copy(I first, I last, O out, const T &old_value,
+                         const T &new_value) {
+  for (; first != last; ++first, ++out) {
+    if (*first == old_value)
+      *out = new_value;
+    else
+      *out = *first;
+  }
+  return out;
+}
+template <class I, class O, class F, class T __CF_CLASSIC_VALUE(O)>
+constexpr O replace_copy_if(I first, I last, O out, F pred, const T &value) {
+  for (; first != last; ++first, ++out) {
+    if (pred(*first))
+      *out = value;
+    else
+      *out = *first;
+  }
+  return out;
+}
+template <class I, class O, class T __CF_CLASSIC_VALUE(I)>
+constexpr O remove_copy(I first, I last, O out, const T &value) {
+  for (; first != last; ++first)
+    if (!(*first == value)) {
+      *out = *first;
+      ++out;
+    }
+  return out;
+}
+template <class I, class O, class F>
+constexpr O remove_copy_if(I first, I last, O out, F pred) {
+  for (; first != last; ++first)
+    if (!pred(*first)) {
+      *out = *first;
+      ++out;
+    }
+  return out;
+}
+#undef __CF_CLASSIC_VALUE
+template <class I, class F> constexpr I unique(I first, I last, F pred) {
+  if (first == last)
+    return first;
+  auto prev = first;
+  while (++first != last) {
+    if (!pred(*prev, *first)) {
+      ++prev;
+      if (first != prev)
+        *prev = std::move(*first);
+    }
+  }
+  return ++prev;
+}
+template <class I, class O, class F>
+constexpr O unique_copy(I first, I last, O out, F pred) {
+  if (first == last)
+    return out;
+  if constexpr (derived_from<typename iterator_traits<I>::iterator_category,
+                             forward_iterator_tag>) {
+    auto prev = first;
+    *out = *first;
+    ++out;
+    while (++first != last)
+      if (!pred(*prev, *first)) {
+        *out = *first;
+        ++out;
+        prev = first;
+      }
+  } else if constexpr (derived_from<
+                           typename iterator_traits<O>::iterator_category,
+                           forward_iterator_tag>) {
+    *out = *first;
+    while (++first != last)
+      if (!pred(*out, *first)) {
+        ++out;
+        *out = *first;
+      }
+    ++out;
+  } else {
+    typename iterator_traits<I>::value_type val(*first);
+    *out = val;
+    ++out;
+    while (++first != last)
+      if (!pred(val, *first)) {
+        val = *first;
+        *out = val;
+        ++out;
+      }
+  }
+  return out;
+}
+template <class I, class O> constexpr O unique_copy(I first, I last, O out) {
+  return std::unique_copy(first, last, out, std::equal_to<>());
+}
+} // namespace std

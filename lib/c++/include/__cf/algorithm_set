@@ -1,0 +1,287 @@
+#pragma once
+#include <__cf/algorithm_match>
+#include <__cf/algorithm_result>
+namespace std::ranges {
+namespace __cf_algo {
+enum class Operation { Merge, Union, Intersection, Difference, Symmetric };
+template <class I, class S, class J, class T, class F, class P, class Q>
+constexpr bool contains_sorted(I &a, S last, J &b, T stop, F &comp, P &p,
+                               Q &q) {
+  while (b != stop) {
+    if (a == last || related(b, a, comp, q, p))
+      return false;
+    if (!related(a, b, comp, p, q))
+      ++b;
+    ++a;
+  }
+  return true;
+}
+
+// Consume one occurrence at a time. A merge always takes the left
+// occurrence on a tie. Multiset operations instead consume both inputs.
+template <Operation Kind, bool ReturnInputs, class I, class S, class J, class T,
+          class O, class F, class P, class Q>
+constexpr void combine_sorted(I &a, S last, J &b, T stop, O &out, F &comp, P &p,
+                              Q &q) {
+  while (a != last && b != stop) {
+    if (related(b, a, comp, q, p)) {
+      if constexpr (Kind != Operation::Difference &&
+                    Kind != Operation::Intersection) {
+        *out = *b;
+        ++out;
+      }
+      ++b;
+    } else if (Kind == Operation::Merge || related(a, b, comp, p, q)) {
+      if constexpr (Kind != Operation::Intersection) {
+        *out = *a;
+        ++out;
+      }
+      ++a;
+    } else {
+      if constexpr (Kind == Operation::Union ||
+                    Kind == Operation::Intersection) {
+        *out = *a;
+        ++out;
+      }
+      ++a;
+      ++b;
+    }
+  }
+  if constexpr (Kind != Operation::Intersection) {
+    for (; a != last; ++a, ++out)
+      *out = *a;
+    if constexpr (Kind != Operation::Difference)
+      for (; b != stop; ++b, ++out)
+        *out = *b;
+  } else if constexpr (ReturnInputs) {
+    // [set.intersection] Both returned iterators denote their own end.
+    ranges::advance(a, last);
+    ranges::advance(b, stop);
+  }
+}
+struct Merge {
+  template <class I, class S, class J, class T, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && weakly_incrementable<O> &&
+             mergeable<I, J, O, F, P, Q>
+  constexpr merge_result<I, J, O> operator()(I a, S last, J b, T stop, O out,
+                                             F comp = {}, P p = {},
+                                             Q q = {}) const {
+    combine_sorted<Operation::Merge, true>(a, last, b, stop, out, comp, p, q);
+    return {std::move(a), std::move(b), std::move(out)};
+  }
+  template <class R, class U, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_range<R> && input_range<U> && weakly_incrementable<O> &&
+             mergeable<iterator_t<R>, iterator_t<U>, O, F, P, Q>
+  constexpr merge_result<borrowed_iterator_t<R>, borrowed_iterator_t<U>, O>
+  operator()(R &&r, U &&u, O out, F comp = {}, P p = {}, Q q = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                          ranges::end(u), std::move(out), std::move(comp),
+                          std::move(p), std::move(q));
+    return {std::move(result.in1), std::move(result.in2),
+            std::move(result.out)};
+  }
+};
+struct SetUnion {
+  template <class I, class S, class J, class T, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && weakly_incrementable<O> &&
+             mergeable<I, J, O, F, P, Q>
+  constexpr set_union_result<I, J, O> operator()(I a, S last, J b, T stop,
+                                                 O out, F comp = {}, P p = {},
+                                                 Q q = {}) const {
+    combine_sorted<Operation::Union, true>(a, last, b, stop, out, comp, p, q);
+    return {std::move(a), std::move(b), std::move(out)};
+  }
+  template <class R, class U, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_range<R> && input_range<U> && weakly_incrementable<O> &&
+             mergeable<iterator_t<R>, iterator_t<U>, O, F, P, Q>
+  constexpr set_union_result<borrowed_iterator_t<R>, borrowed_iterator_t<U>, O>
+  operator()(R &&r, U &&u, O out, F comp = {}, P p = {}, Q q = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                          ranges::end(u), std::move(out), std::move(comp),
+                          std::move(p), std::move(q));
+    return {std::move(result.in1), std::move(result.in2),
+            std::move(result.out)};
+  }
+};
+struct SetIntersection {
+  template <class I, class S, class J, class T, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && weakly_incrementable<O> &&
+             mergeable<I, J, O, F, P, Q>
+  constexpr set_intersection_result<I, J, O>
+  operator()(I a, S last, J b, T stop, O out, F comp = {}, P p = {},
+             Q q = {}) const {
+    combine_sorted<Operation::Intersection, true>(a, last, b, stop, out, comp,
+                                                  p, q);
+    return {std::move(a), std::move(b), std::move(out)};
+  }
+  template <class R, class U, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_range<R> && input_range<U> && weakly_incrementable<O> &&
+             mergeable<iterator_t<R>, iterator_t<U>, O, F, P, Q>
+  constexpr set_intersection_result<borrowed_iterator_t<R>,
+                                    borrowed_iterator_t<U>, O>
+  operator()(R &&r, U &&u, O out, F comp = {}, P p = {}, Q q = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                          ranges::end(u), std::move(out), std::move(comp),
+                          std::move(p), std::move(q));
+    return {std::move(result.in1), std::move(result.in2),
+            std::move(result.out)};
+  }
+};
+struct SetDifference {
+  template <class I, class S, class J, class T, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && weakly_incrementable<O> &&
+             mergeable<I, J, O, F, P, Q>
+  constexpr set_difference_result<I, O> operator()(I a, S last, J b, T stop,
+                                                   O out, F comp = {}, P p = {},
+                                                   Q q = {}) const {
+    combine_sorted<Operation::Difference, true>(a, last, b, stop, out, comp, p,
+                                                q);
+    return {std::move(a), std::move(out)};
+  }
+  template <class R, class U, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_range<R> && input_range<U> && weakly_incrementable<O> &&
+             mergeable<iterator_t<R>, iterator_t<U>, O, F, P, Q>
+  constexpr set_difference_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, U &&u, O out, F comp = {}, P p = {}, Q q = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                          ranges::end(u), std::move(out), std::move(comp),
+                          std::move(p), std::move(q));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct SetSymmetricDifference {
+  template <class I, class S, class J, class T, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> && weakly_incrementable<O> &&
+             mergeable<I, J, O, F, P, Q>
+  constexpr set_symmetric_difference_result<I, J, O>
+  operator()(I a, S last, J b, T stop, O out, F comp = {}, P p = {},
+             Q q = {}) const {
+    combine_sorted<Operation::Symmetric, true>(a, last, b, stop, out, comp, p,
+                                               q);
+    return {std::move(a), std::move(b), std::move(out)};
+  }
+  template <class R, class U, class O, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_range<R> && input_range<U> && weakly_incrementable<O> &&
+             mergeable<iterator_t<R>, iterator_t<U>, O, F, P, Q>
+  constexpr set_symmetric_difference_result<borrowed_iterator_t<R>,
+                                            borrowed_iterator_t<U>, O>
+  operator()(R &&r, U &&u, O out, F comp = {}, P p = {}, Q q = {}) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                          ranges::end(u), std::move(out), std::move(comp),
+                          std::move(p), std::move(q));
+    return {std::move(result.in1), std::move(result.in2),
+            std::move(result.out)};
+  }
+};
+struct Includes {
+  template <class I, class S, class J, class T, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> && input_iterator<J> &&
+             sentinel_for<T, J> &&
+             indirect_strict_weak_order<F, projected<I, P>, projected<J, Q>>
+  constexpr bool operator()(I a, S last, J b, T stop, F comp = {}, P p = {},
+                            Q q = {}) const {
+    return contains_sorted(a, last, b, stop, comp, p, q);
+  }
+  template <class R, class U, class F = ranges::less, class P = identity,
+            class Q = identity>
+    requires input_range<R> && input_range<U> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>,
+                                        projected<iterator_t<U>, Q>>
+  constexpr bool operator()(R &&r, U &&u, F comp = {}, P p = {},
+                            Q q = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u), std::move(comp), std::move(p), std::move(q));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::Merge merge{};
+inline constexpr __cf_algo::SetUnion set_union{};
+inline constexpr __cf_algo::SetIntersection set_intersection{};
+inline constexpr __cf_algo::SetDifference set_difference{};
+inline constexpr __cf_algo::SetSymmetricDifference set_symmetric_difference{};
+inline constexpr __cf_algo::Includes includes{};
+} // namespace std::ranges
+namespace std {
+template <class I, class J, class O, class F>
+constexpr O merge(I a, I last, J b, J stop, O out, F comp) {
+  identity proj;
+  ranges::__cf_algo::combine_sorted<ranges::__cf_algo::Operation::Merge, false>(
+      a, last, b, stop, out, comp, proj, proj);
+  return out;
+}
+template <class I, class J, class O>
+constexpr O merge(I a, I last, J b, J stop, O out) {
+  return std::merge(a, last, b, stop, out, std::less<>());
+}
+template <class I, class J, class O, class F>
+constexpr O set_union(I a, I last, J b, J stop, O out, F comp) {
+  identity proj;
+  ranges::__cf_algo::combine_sorted<ranges::__cf_algo::Operation::Union, false>(
+      a, last, b, stop, out, comp, proj, proj);
+  return out;
+}
+template <class I, class J, class O>
+constexpr O set_union(I a, I last, J b, J stop, O out) {
+  return std::set_union(a, last, b, stop, out, std::less<>());
+}
+template <class I, class J, class O, class F>
+constexpr O set_intersection(I a, I last, J b, J stop, O out, F comp) {
+  identity proj;
+  ranges::__cf_algo::combine_sorted<ranges::__cf_algo::Operation::Intersection,
+                                    false>(a, last, b, stop, out, comp, proj,
+                                           proj);
+  return out;
+}
+template <class I, class J, class O>
+constexpr O set_intersection(I a, I last, J b, J stop, O out) {
+  return std::set_intersection(a, last, b, stop, out, std::less<>());
+}
+template <class I, class J, class O, class F>
+constexpr O set_difference(I a, I last, J b, J stop, O out, F comp) {
+  identity proj;
+  ranges::__cf_algo::combine_sorted<ranges::__cf_algo::Operation::Difference,
+                                    false>(a, last, b, stop, out, comp, proj,
+                                           proj);
+  return out;
+}
+template <class I, class J, class O>
+constexpr O set_difference(I a, I last, J b, J stop, O out) {
+  return std::set_difference(a, last, b, stop, out, std::less<>());
+}
+template <class I, class J, class O, class F>
+constexpr O set_symmetric_difference(I a, I last, J b, J stop, O out, F comp) {
+  identity proj;
+  ranges::__cf_algo::combine_sorted<ranges::__cf_algo::Operation::Symmetric,
+                                    false>(a, last, b, stop, out, comp, proj,
+                                           proj);
+  return out;
+}
+template <class I, class J, class O>
+constexpr O set_symmetric_difference(I a, I last, J b, J stop, O out) {
+  return std::set_symmetric_difference(a, last, b, stop, out, std::less<>());
+}
+template <class I, class J, class F>
+constexpr bool includes(I a, I last, J b, J stop, F comp) {
+  identity proj;
+  return ranges::__cf_algo::contains_sorted(a, last, b, stop, comp, proj, proj);
+}
+template <class I, class J> constexpr bool includes(I a, I last, J b, J stop) {
+  return std::includes(a, last, b, stop, std::less<>());
+}
+} // namespace std

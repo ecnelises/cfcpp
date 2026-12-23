@@ -35,6 +35,11 @@ Under the same source code, standard version, target, and frontend options, the 
 
 The driver test compiles and executes `tests/programs/searchers.cpp` on the local machine using two optimization levels of C++20. It exhaustively combines all binary patterns of lengths 0 through 6 with all binary texts of lengths 0 through 8, resulting in a total of 64,897 pairs. Expected positions are determined by independent displacement and mask calculations. For each input pair, the first and last iterators returned by the three standard searchers are compared, and the two Boyer-Moore searchers are compared again using a hash that is always zero. This bounded exhaustive search supplements clause-by-clause testing but does not prove correctness for arbitrary lengths.
 
+[Range and order statistics](../../docs/algorithms.md)There are two additional independent model tests.
+
+- [Sequence](../programs/range_sequences.cpp)compares 43,720 pairs of ternary sequences, with text length up to 6 and pattern length up to 3. It also checks the partial order and heap property of each prefix.
+- [Order statistics](../programs/order_statistics.cpp)Generate arrays of lengths 1 to 128 according to five distributions, compute the expected values for each rank using independent frequency tables, and verify the partitioning condition and element multiplicities, performing a total of 41,280 selections.
+
 ### Linux Cross Execution
 
 The optional cfcpp-sysroot tool unpacks a fixed version of Debian glibc, development files, and Linux UAPI headers into a new directory, requiring Python 3 and dpkg-deb. The initial run requires network access, after which the --offline option can be used to read from a verified archive cache. The --list option outputs all targets, download URLs, sizes, and expected SHA-256 hashes. The --verify option recalculates the file tree digest and checks it against the local manifest to detect unexpected modifications. The manifest resides in the same directory as the files and cannot be used to verify unknown file trees submitted by third parties. The repository does not contain third-party binary files.

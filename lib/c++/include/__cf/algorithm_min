@@ -1,0 +1,293 @@
+#pragma once
+#include <__cf/algorithm_order>
+#include <__cf/algorithm_result>
+namespace std::ranges {
+namespace __cf_algo {
+template <bool Max, class I, class S, class F, class P>
+constexpr I extreme_position(I first, S last, F &comp, P &proj) {
+  if (first == last)
+    return first;
+  auto result = first;
+  while (++first != last)
+    if (comes_before<Max>(first, result, comp, proj))
+      result = first;
+  return result;
+}
+
+// Three comparisons suffice for each pair. Ties go to the left for
+// minima and to the right for maxima, including in the first pair.
+template <class I, class S, class F, class P>
+constexpr minmax_element_result<I> extreme_positions(I first, S last, F &comp,
+                                                     P &proj) {
+  if (first == last)
+    return {first, first};
+  auto low = first, high = first;
+  if (++first == last)
+    return {low, high};
+  if (comes_before<false>(first, low, comp, proj))
+    low = first;
+  else
+    high = first;
+  while (++first != last) {
+    auto x = first;
+    if (++first == last) {
+      if (comes_before<false>(x, low, comp, proj))
+        low = x;
+      else if (!comes_before<false>(x, high, comp, proj))
+        high = x;
+      break;
+    }
+    auto y = first;
+    if (comes_before<false>(y, x, comp, proj))
+      std::swap(x, y);
+    if (comes_before<false>(x, low, comp, proj))
+      low = x;
+    if (!comes_before<false>(y, high, comp, proj))
+      high = y;
+  }
+  return {low, high};
+}
+
+template <bool Max, class T, class I, class S, class F, class P>
+constexpr T extreme_value(I first, S last, F &comp, P &proj) {
+  T best(*first);
+  while (++first != last) {
+    if constexpr (Max) {
+      if (std::invoke(comp, std::invoke(proj, best), std::invoke(proj, *first)))
+        best = *first;
+    } else {
+      if (std::invoke(comp, std::invoke(proj, *first), std::invoke(proj, best)))
+        best = *first;
+    }
+  }
+  return best;
+}
+
+template <class T, class I, class S, class F, class P>
+constexpr minmax_result<T> extreme_values(I first, S last, F &comp, P &proj) {
+  T low(*first);
+  if (++first == last)
+    return {low, low};
+  T high(*first);
+  if (std::invoke(comp, std::invoke(proj, high), std::invoke(proj, low)))
+    std::swap(low, high);
+  while (++first != last) {
+    T x(*first);
+    if (++first == last) {
+      if (std::invoke(comp, std::invoke(proj, x), std::invoke(proj, low)))
+        low = std::move(x);
+      else if (!std::invoke(comp, std::invoke(proj, x),
+                            std::invoke(proj, high)))
+        high = std::move(x);
+      break;
+    }
+    T y(*first);
+    if (std::invoke(comp, std::invoke(proj, y), std::invoke(proj, x)))
+      std::swap(x, y);
+    if (std::invoke(comp, std::invoke(proj, x), std::invoke(proj, low)))
+      low = std::move(x);
+    if (!std::invoke(comp, std::invoke(proj, y), std::invoke(proj, high)))
+      high = std::move(y);
+  }
+  return {std::move(low), std::move(high)};
+}
+struct Min {
+  template <class T, class F = ranges::less, class P = identity>
+    requires indirect_strict_weak_order<F, projected<const T *, P>>
+  constexpr const T &operator()(const T &a, const T &b, F comp = {},
+                                P proj = {}) const {
+    return std::invoke(comp, std::invoke(proj, b), std::invoke(proj, a)) ? b
+                                                                         : a;
+  }
+  template <class T, class F = ranges::less, class P = identity>
+    requires copyable<T> &&
+             indirect_strict_weak_order<F, projected<const T *, P>>
+  constexpr T operator()(initializer_list<T> r, F comp = {},
+                         P proj = {}) const {
+    return extreme_value<false, T>(r.begin(), r.end(), comp, proj);
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires input_range<R> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>> &&
+             indirectly_copyable_storable<iterator_t<R>, range_value_t<R> *>
+  constexpr range_value_t<R> operator()(R &&r, F comp = {}, P proj = {}) const {
+    return extreme_value<false, range_value_t<R>>(ranges::begin(r),
+                                                  ranges::end(r), comp, proj);
+  }
+};
+struct MinElement {
+  template <class I, class S, class F = ranges::less, class P = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<F, projected<I, P>>
+  constexpr I operator()(I first, S last, F comp = {}, P proj = {}) const {
+    return extreme_position<false>(first, last, comp, proj);
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, F comp = {},
+                                              P proj = {}) const {
+    return extreme_position<false>(ranges::begin(r), ranges::end(r), comp,
+                                   proj);
+  }
+};
+struct Max {
+  template <class T, class F = ranges::less, class P = identity>
+    requires indirect_strict_weak_order<F, projected<const T *, P>>
+  constexpr const T &operator()(const T &a, const T &b, F comp = {},
+                                P proj = {}) const {
+    return std::invoke(comp, std::invoke(proj, a), std::invoke(proj, b)) ? b
+                                                                         : a;
+  }
+  template <class T, class F = ranges::less, class P = identity>
+    requires copyable<T> &&
+             indirect_strict_weak_order<F, projected<const T *, P>>
+  constexpr T operator()(initializer_list<T> r, F comp = {},
+                         P proj = {}) const {
+    return extreme_value<true, T>(r.begin(), r.end(), comp, proj);
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires input_range<R> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>> &&
+             indirectly_copyable_storable<iterator_t<R>, range_value_t<R> *>
+  constexpr range_value_t<R> operator()(R &&r, F comp = {}, P proj = {}) const {
+    return extreme_value<true, range_value_t<R>>(ranges::begin(r),
+                                                 ranges::end(r), comp, proj);
+  }
+};
+struct MaxElement {
+  template <class I, class S, class F = ranges::less, class P = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<F, projected<I, P>>
+  constexpr I operator()(I first, S last, F comp = {}, P proj = {}) const {
+    return extreme_position<true>(first, last, comp, proj);
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, F comp = {},
+                                              P proj = {}) const {
+    return extreme_position<true>(ranges::begin(r), ranges::end(r), comp, proj);
+  }
+};
+struct Minmax {
+  template <class T, class F = ranges::less, class P = identity>
+    requires indirect_strict_weak_order<F, projected<const T *, P>>
+  constexpr minmax_result<const T &>
+  operator()(const T &a, const T &b, F comp = {}, P proj = {}) const {
+    if (std::invoke(comp, std::invoke(proj, b), std::invoke(proj, a)))
+      return {b, a};
+    return {a, b};
+  }
+  template <class T, class F = ranges::less, class P = identity>
+    requires copyable<T> &&
+             indirect_strict_weak_order<F, projected<const T *, P>>
+  constexpr minmax_result<T> operator()(initializer_list<T> r, F comp = {},
+                                        P proj = {}) const {
+    return extreme_values<T>(r.begin(), r.end(), comp, proj);
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires input_range<R> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>> &&
+             indirectly_copyable_storable<iterator_t<R>, range_value_t<R> *>
+  constexpr minmax_result<range_value_t<R>> operator()(R &&r, F comp = {},
+                                                       P proj = {}) const {
+    return extreme_values<range_value_t<R>>(ranges::begin(r), ranges::end(r),
+                                            comp, proj);
+  }
+};
+struct MinmaxElement {
+  template <class I, class S, class F = ranges::less, class P = identity>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<F, projected<I, P>>
+  constexpr minmax_element_result<I> operator()(I first, S last, F comp = {},
+                                                P proj = {}) const {
+    return extreme_positions(first, last, comp, proj);
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>>
+  constexpr minmax_element_result<borrowed_iterator_t<R>>
+  operator()(R &&r, F comp = {}, P proj = {}) const {
+    auto result =
+        extreme_positions(ranges::begin(r), ranges::end(r), comp, proj);
+    return {result.min, result.max};
+  }
+};
+struct Clamp {
+  template <class T, class F = ranges::less, class P = identity>
+    requires indirect_strict_weak_order<F, projected<const T *, P>>
+  constexpr const T &operator()(const T &v, const T &lo, const T &hi,
+                                F comp = {}, P proj = {}) const {
+    auto &&x = std::invoke(proj, v);
+    if (std::invoke(comp, x, std::invoke(proj, lo)))
+      return lo;
+    if (std::invoke(comp, std::invoke(proj, hi), x))
+      return hi;
+    return v;
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::Min min{};
+inline constexpr __cf_algo::MinElement min_element{};
+inline constexpr __cf_algo::Max max{};
+inline constexpr __cf_algo::MaxElement max_element{};
+inline constexpr __cf_algo::Minmax minmax{};
+inline constexpr __cf_algo::MinmaxElement minmax_element{};
+inline constexpr __cf_algo::Clamp clamp{};
+} // namespace std::ranges
+namespace std {
+template <class I, class F> constexpr I min_element(I first, I last, F comp) {
+  identity proj;
+  return ranges::__cf_algo::extreme_position<false>(first, last, comp, proj);
+}
+template <class I> constexpr I min_element(I first, I last) {
+  return std::min_element(first, last, std::less<>());
+}
+template <class T, class F> constexpr T min(initializer_list<T> r, F comp) {
+  return *std::min_element(r.begin(), r.end(), comp);
+}
+template <class T> constexpr T min(initializer_list<T> r) {
+  return std::min(r, std::less<>());
+}
+template <class I, class F> constexpr I max_element(I first, I last, F comp) {
+  identity proj;
+  return ranges::__cf_algo::extreme_position<true>(first, last, comp, proj);
+}
+template <class I> constexpr I max_element(I first, I last) {
+  return std::max_element(first, last, std::less<>());
+}
+template <class T, class F> constexpr T max(initializer_list<T> r, F comp) {
+  return *std::max_element(r.begin(), r.end(), comp);
+}
+template <class T> constexpr T max(initializer_list<T> r) {
+  return std::max(r, std::less<>());
+}
+template <class I, class F>
+constexpr pair<I, I> minmax_element(I first, I last, F comp) {
+  identity proj;
+  auto result = ranges::__cf_algo::extreme_positions(first, last, comp, proj);
+  return {result.min, result.max};
+}
+template <class I> constexpr pair<I, I> minmax_element(I first, I last) {
+  return std::minmax_element(first, last, std::less<>());
+}
+template <class T, class F>
+constexpr pair<T, T> minmax(initializer_list<T> r, F comp) {
+  auto p = std::minmax_element(r.begin(), r.end(), comp);
+  return {*p.first, *p.second};
+}
+template <class T> constexpr pair<T, T> minmax(initializer_list<T> r) {
+  return std::minmax(r, std::less<>());
+}
+template <class T, class F>
+constexpr pair<const T &, const T &> minmax(const T &a, const T &b, F cmp) {
+  if (cmp(b, a))
+    return {b, a};
+  return {a, b};
+}
+template <class T>
+constexpr pair<const T &, const T &> minmax(const T &a, const T &b) {
+  return std::minmax(a, b, std::less<>());
+}
+} // namespace std

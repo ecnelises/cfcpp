@@ -78,6 +78,9 @@ int main() { example::Site::record(); }
         def test_range_sequences(self):
             self.check_native_model("range_sequences", 23, "43720 pairs\n")
 
+        def test_order_statistics(self):
+            self.check_native_model("order_statistics", 20, "41280 selections\n")
+
         def test_vm_arguments_and_limits(self):
             source = r"""
 #include <cstdio>
@@ -368,7 +371,8 @@ int main() {
             # [allocator.members] leaves call frequency unspecified.
             # cfcpp deliberately performs the observable replacement calls.
             cases = ("allocator-storage-replace", "allocator-storage-failure",
-                     "class-new-coroutine-failure", "class-new-replace-nothrow")
+                     "class-new-coroutine-failure", "class-new-replace-nothrow",
+                     "algorithm-storage-failure")
             with tempfile.TemporaryDirectory() as tmp:
                 exe = Path(tmp) / "allocate"
                 for name in cases:

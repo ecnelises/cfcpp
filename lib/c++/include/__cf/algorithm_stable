@@ -1,0 +1,149 @@
+#pragma once
+#include <__cf/algorithm_bounds>
+#include <__cf/algorithm_result>
+#include <__cf/algorithm_temporary>
+#if __cplusplus >= 202603L
+#define __CF_ALG_CX26 constexpr
+#else
+#define __CF_ALG_CX26 inline
+#endif
+namespace std::ranges {
+namespace __cf_algo {
+// The buffered path consumes the left range into temporary storage.
+// Each output then comes from that storage or the still-unread right
+// range. When the left side runs out, the right suffix is in place.
+template <bool Ranges, class I, class D, class F, class P, class T>
+constexpr void merge_parts(I first, I mid, I last, D left, D right, F &comp,
+                           P &proj, Temporary<T> &pending) {
+  if (left == 0 || right == 0)
+    return;
+  if (pending.available()) {
+    for (auto i = first; i != mid; ++i)
+      save<Ranges>(pending, i);
+    auto a = pending.begin();
+    auto b = mid;
+    while (a != pending.end()) {
+      if (b != last && comes_before<false>(b, a, comp, proj)) {
+        move_at<Ranges>(b, first);
+        ++b;
+      } else {
+        *first = std::move(*a);
+        ++a;
+      }
+      ++first;
+    }
+    pending.reset();
+    return;
+  }
+  if (left == 1 && right == 1) {
+    if (comes_before<false>(mid, first, comp, proj))
+      exchange_at<Ranges>(first, mid);
+    return;
+  }
+  // Separate two smaller merges with a stable rotation. The asymmetric
+  // lower/upper bounds keep equivalent left elements before right ones.
+  auto l = first, r = mid;
+  D left_prefix, right_prefix;
+  if (left > right) {
+    left_prefix = left / 2;
+    l = advanced<Ranges>(first, left_prefix);
+    r = bound<false>(mid, right, std::invoke(proj, *l), comp, proj);
+    right_prefix = length<Ranges>(mid, r);
+  } else {
+    right_prefix = right / 2;
+    r = advanced<Ranges>(mid, right_prefix);
+    l = bound<true>(first, left, std::invoke(proj, *r), comp, proj);
+    left_prefix = length<Ranges>(first, l);
+  }
+  auto next = cycle<Ranges>(l, mid, r);
+  merge_parts<Ranges>(first, l, next, left_prefix, right_prefix, comp, proj,
+                      pending);
+  merge_parts<Ranges>(next, r, last, left - left_prefix, right - right_prefix,
+                      comp, proj, pending);
+}
+template <bool Ranges, class I, class F, class P>
+constexpr void merge_adjacent(I first, I mid, I last, F &comp, P &proj) {
+  if (first == mid || mid == last)
+    return;
+  auto left = length<Ranges>(first, mid);
+  auto right = length<Ranges>(mid, last);
+  Temporary<iter_value_t<I>> pending(static_cast<size_t>(left));
+  merge_parts<Ranges>(first, mid, last, left, right, comp, proj, pending);
+}
+template <bool Ranges, class I, class F, class P, class T>
+constexpr void merge_sort(I first, I last, F &comp, P &proj,
+                          Temporary<T> &pending) {
+  auto n = last - first;
+  if (n < 2)
+    return;
+  auto left = n / 2;
+  auto mid = first + left;
+  merge_sort<Ranges>(first, mid, comp, proj, pending);
+  merge_sort<Ranges>(mid, last, comp, proj, pending);
+  merge_parts<Ranges>(first, mid, last, left, n - left, comp, proj, pending);
+}
+template <bool Ranges, class I, class F, class P>
+constexpr void sort_stable(I first, I last, F &comp, P &proj) {
+  if (first == last)
+    return;
+  Temporary<iter_value_t<I>> pending(static_cast<size_t>((last - first) / 2));
+  merge_sort<Ranges>(first, last, comp, proj, pending);
+}
+struct InplaceMerge {
+  template <class I, class S, class F = ranges::less, class P = identity>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, F, P>
+  __CF_ALG_CX26 I operator()(I first, I mid, S last, F comp = {},
+                             P proj = {}) const {
+    auto end = ranges::next(mid, last);
+    merge_adjacent<true>(first, mid, end, comp, proj);
+    return end;
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires bidirectional_range<R> && sortable<iterator_t<R>, F, P>
+  __CF_ALG_CX26 borrowed_iterator_t<R>
+  operator()(R &&r, iterator_t<R> mid, F comp = {}, P proj = {}) const {
+    return (*this)(ranges::begin(r), mid, ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+struct StableSort {
+  template <class I, class S, class F = ranges::less, class P = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, F, P>
+  __CF_ALG_CX26 I operator()(I first, S last, F comp = {}, P proj = {}) const {
+    auto end = ranges::next(first, last);
+    sort_stable<true>(first, end, comp, proj);
+    return end;
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires random_access_range<R> && sortable<iterator_t<R>, F, P>
+  __CF_ALG_CX26 borrowed_iterator_t<R> operator()(R &&r, F comp = {},
+                                                  P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), std::move(comp),
+                   std::move(proj));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::InplaceMerge inplace_merge{};
+inline constexpr __cf_algo::StableSort stable_sort{};
+} // namespace std::ranges
+namespace std {
+template <class I, class F>
+__CF_ALG_CX26 void inplace_merge(I first, I mid, I last, F comp) {
+  identity proj;
+  ranges::__cf_algo::merge_adjacent<false>(first, mid, last, comp, proj);
+}
+template <class I> __CF_ALG_CX26 void inplace_merge(I first, I mid, I last) {
+  std::inplace_merge(first, mid, last, std::less<>());
+}
+template <class I, class F>
+__CF_ALG_CX26 void stable_sort(I first, I last, F comp) {
+  identity proj;
+  ranges::__cf_algo::sort_stable<false>(first, last, comp, proj);
+}
+template <class I> __CF_ALG_CX26 void stable_sort(I first, I last) {
+  std::stable_sort(first, last, std::less<>());
+}
+} // namespace std
+#undef __CF_ALG_CX26

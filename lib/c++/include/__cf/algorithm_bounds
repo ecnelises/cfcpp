@@ -1,0 +1,197 @@
+#pragma once
+#include <__cf/algorithm_result>
+#if __cplusplus >= 202603L
+#define __CF_ALG_DEFAULT(...) = __VA_ARGS__
+#else
+#define __CF_ALG_DEFAULT(...)
+#endif
+namespace std::ranges {
+namespace __cf_algo {
+template <bool Upper, class I, class D, class T, class F, class P>
+constexpr I bound(I first, D count, const T &value, F &comp, P &proj) {
+  while (count > 0) {
+    auto half = count / 2;
+    auto middle = first;
+    // Both ordinary and constrained overloads require forward iteration.
+    // A random-access iterator still reaches the midpoint in constant time.
+    if constexpr (random_access_iterator<I>)
+      middle += half;
+    else
+      for (D n = half; n > 0; --n)
+        ++middle;
+    bool past;
+    if constexpr (Upper)
+      past = !std::invoke(comp, value, std::invoke(proj, *middle));
+    else
+      past = std::invoke(comp, std::invoke(proj, *middle), value);
+    if (past) {
+      first = ++middle;
+      count -= half + 1;
+    } else
+      count = half;
+  }
+  return first;
+}
+
+struct LowerBound {
+  template <class I, class S, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>),
+            class F = ranges::less>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<F, const T *, projected<I, P>>
+  constexpr I operator()(I first, S last, const T &value, F comp = {},
+                         P proj = {}) const {
+    auto count = ranges::distance(first, last);
+    auto it = bound<false>(first, count, value, comp, proj);
+    return it;
+  }
+  template <class R, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>),
+            class F = ranges::less>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<F, const T *,
+                                        projected<iterator_t<R>, P>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, const T &value,
+                                              F comp = {}, P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(comp),
+                   std::move(proj));
+  }
+};
+struct UpperBound {
+  template <class I, class S, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>),
+            class F = ranges::less>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<F, const T *, projected<I, P>>
+  constexpr I operator()(I first, S last, const T &value, F comp = {},
+                         P proj = {}) const {
+    auto count = ranges::distance(first, last);
+    auto it = bound<true>(first, count, value, comp, proj);
+    return it;
+  }
+  template <class R, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>),
+            class F = ranges::less>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<F, const T *,
+                                        projected<iterator_t<R>, P>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, const T &value,
+                                              F comp = {}, P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(comp),
+                   std::move(proj));
+  }
+};
+struct EqualRange {
+  template <class I, class S, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>),
+            class F = ranges::less>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<F, const T *, projected<I, P>>
+  constexpr subrange<I> operator()(I first, S last, const T &value, F comp = {},
+                                   P proj = {}) const {
+    auto count = ranges::distance(first, last);
+    auto it = bound<false>(first, count, value, comp, proj);
+    return {it, bound<true>(it, ranges::distance(it, last), value, comp, proj)};
+  }
+  template <class R, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>),
+            class F = ranges::less>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<F, const T *,
+                                        projected<iterator_t<R>, P>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r, const T &value,
+                                              F comp = {}, P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(comp),
+                   std::move(proj));
+  }
+};
+struct BinarySearch {
+  template <class I, class S, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<I, P>),
+            class F = ranges::less>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             indirect_strict_weak_order<F, const T *, projected<I, P>>
+  constexpr bool operator()(I first, S last, const T &value, F comp = {},
+                            P proj = {}) const {
+    auto count = ranges::distance(first, last);
+    auto it = bound<false>(first, count, value, comp, proj);
+    return it != last && !std::invoke(comp, value, std::invoke(proj, *it));
+  }
+  template <class R, class P = identity,
+            class T __CF_ALG_DEFAULT(projected_value_t<iterator_t<R>, P>),
+            class F = ranges::less>
+    requires forward_range<R> &&
+             indirect_strict_weak_order<F, const T *,
+                                        projected<iterator_t<R>, P>>
+  constexpr bool operator()(R &&r, const T &value, F comp = {},
+                            P proj = {}) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value, std::move(comp),
+                   std::move(proj));
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::LowerBound lower_bound{};
+inline constexpr __cf_algo::UpperBound upper_bound{};
+inline constexpr __cf_algo::EqualRange equal_range{};
+inline constexpr __cf_algo::BinarySearch binary_search{};
+} // namespace std::ranges
+namespace std {
+template <class I,
+          class T __CF_ALG_DEFAULT(typename iterator_traits<I>::value_type),
+          class F>
+constexpr I lower_bound(I first, I last, const T &value, F comp) {
+  identity proj;
+  auto count = std::distance(first, last);
+  auto it = ranges::__cf_algo::bound<false>(first, count, value, comp, proj);
+  return it;
+}
+template <class I,
+          class T __CF_ALG_DEFAULT(typename iterator_traits<I>::value_type)>
+constexpr I lower_bound(I first, I last, const T &value) {
+  return std::lower_bound(first, last, value, std::less<>());
+}
+template <class I,
+          class T __CF_ALG_DEFAULT(typename iterator_traits<I>::value_type),
+          class F>
+constexpr I upper_bound(I first, I last, const T &value, F comp) {
+  identity proj;
+  auto count = std::distance(first, last);
+  auto it = ranges::__cf_algo::bound<true>(first, count, value, comp, proj);
+  return it;
+}
+template <class I,
+          class T __CF_ALG_DEFAULT(typename iterator_traits<I>::value_type)>
+constexpr I upper_bound(I first, I last, const T &value) {
+  return std::upper_bound(first, last, value, std::less<>());
+}
+template <class I,
+          class T __CF_ALG_DEFAULT(typename iterator_traits<I>::value_type),
+          class F>
+constexpr pair<I, I> equal_range(I first, I last, const T &value, F comp) {
+  identity proj;
+  auto count = std::distance(first, last);
+  auto it = ranges::__cf_algo::bound<false>(first, count, value, comp, proj);
+  return {it, ranges::__cf_algo::bound<true>(it, std::distance(it, last), value,
+                                             comp, proj)};
+}
+template <class I,
+          class T __CF_ALG_DEFAULT(typename iterator_traits<I>::value_type)>
+constexpr pair<I, I> equal_range(I first, I last, const T &value) {
+  return std::equal_range(first, last, value, std::less<>());
+}
+template <class I,
+          class T __CF_ALG_DEFAULT(typename iterator_traits<I>::value_type),
+          class F>
+constexpr bool binary_search(I first, I last, const T &value, F comp) {
+  identity proj;
+  auto count = std::distance(first, last);
+  auto it = ranges::__cf_algo::bound<false>(first, count, value, comp, proj);
+  return it != last && !std::invoke(comp, value, std::invoke(proj, *it));
+}
+template <class I,
+          class T __CF_ALG_DEFAULT(typename iterator_traits<I>::value_type)>
+constexpr bool binary_search(I first, I last, const T &value) {
+  return std::binary_search(first, last, value, std::less<>());
+}
+} // namespace std
+#undef __CF_ALG_DEFAULT

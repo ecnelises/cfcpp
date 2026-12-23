@@ -1,0 +1,153 @@
+#pragma once
+#include <__cf/algorithm_heap>
+#include <__cf/algorithm_order>
+#include <__cf/algorithm_result>
+namespace std::ranges {
+namespace __cf_algo {
+template <bool Ranges, class I, class F, class P>
+constexpr void small_sort(I first, I last, F &f, P &p) {
+  for (auto it = first; it != last; ++it)
+    for (auto x = it; x != first && comes_before<false>(x, x - 1, f, p); --x)
+      exchange_at<Ranges>(x, x - 1);
+}
+
+// Select a median of medians without copying a pivot. Only selection
+// within the compacted group medians needs recursion. Equal keys are
+// discarded together, including inputs made entirely of one value.
+template <bool Ranges, class I, class F, class P>
+constexpr void select_position(I first, I nth, I last, F &f, P &p) {
+  if (nth == last)
+    return;
+  while (last - first > 16) {
+    auto out = first;
+    auto group = first;
+    while (group != last) {
+      auto end = last - group > 5 ? group + 5 : last;
+      small_sort<Ranges>(group, end, f, p);
+      auto median = group + (end - group) / 2;
+      if (out != median)
+        exchange_at<Ranges>(out, median);
+      ++out;
+      group = end;
+    }
+    auto mid = first + (out - first) / 2;
+    select_position<Ranges>(first, mid, out, f, p);
+    auto pivot = last - 1;
+    exchange_at<Ranges>(mid, pivot);
+    // [first,lo) < pivot, [lo,it) equivalent, [hi,pivot) > pivot.
+    auto lo = first, it = first, hi = pivot;
+    while (it != hi) {
+      if (comes_before<false>(it, pivot, f, p)) {
+        if (lo != it)
+          exchange_at<Ranges>(lo, it);
+        ++lo;
+        ++it;
+      } else if (comes_before<false>(pivot, it, f, p)) {
+        --hi;
+        if (hi != it)
+          exchange_at<Ranges>(it, hi);
+      } else
+        ++it;
+    }
+    if (hi != pivot)
+      exchange_at<Ranges>(hi, pivot);
+    if (nth < lo)
+      last = lo;
+    else if (nth > hi)
+      first = hi + 1;
+    else
+      return;
+  }
+  small_sort<Ranges>(first, last, f, p);
+}
+
+template <class I, class S, class J, class T, class F, class P, class Q>
+constexpr J copy_prefix(I &first, S last, J out, T stop, F &f, P &p, Q &q) {
+  auto next = out;
+  for (; first != last && next != stop; ++first, ++next)
+    *next = *first;
+  if (next == out) {
+    while (first != last)
+      ++first;
+    return out;
+  }
+  auto count = next - out;
+  heapify(out, count, f, q);
+  for (; first != last; ++first) {
+    if (std::invoke(f, std::invoke(p, *first), std::invoke(q, *out))) {
+      *out = *first;
+      sift_down(out, decltype(count)(0), count, f, q);
+    }
+  }
+  drain_heap(out, count, f, q);
+  return next;
+}
+struct NthElement {
+  template <class I, class S, class F = ranges::less, class P = identity>
+    requires random_access_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, F, P>
+  constexpr I operator()(I first, I nth, S last, F f = {}, P p = {}) const {
+    auto end = ranges::next(nth, last);
+    select_position<true>(first, nth, end, f, p);
+    return end;
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires random_access_range<R> && sortable<iterator_t<R>, F, P>
+  constexpr borrowed_iterator_t<R> operator()(R &&r, iterator_t<R> nth,
+                                              F f = {}, P p = {}) const {
+    return (*this)(ranges::begin(r), nth, ranges::end(r), std::move(f),
+                   std::move(p));
+  }
+};
+struct PartialSortCopy {
+  template <class I, class S, class J, class T, class F = ranges::less,
+            class P = identity, class Q = identity>
+    requires input_iterator<I> && sentinel_for<S, I> &&
+             random_access_iterator<J> && sentinel_for<T, J> &&
+             indirectly_copyable<I, J> && sortable<J, F, Q> &&
+             indirect_strict_weak_order<F, projected<I, P>, projected<J, Q>>
+  constexpr partial_sort_copy_result<I, J>
+  operator()(I first, S last, J out, T stop, F f = {}, P p = {},
+             Q q = {}) const {
+    auto end = copy_prefix(first, last, out, stop, f, p, q);
+    return {std::move(first), end};
+  }
+  template <class R, class U, class F = ranges::less, class P = identity,
+            class Q = identity>
+    requires input_range<R> && random_access_range<U> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<U>> &&
+             sortable<iterator_t<U>, F, Q> &&
+             indirect_strict_weak_order<F, projected<iterator_t<R>, P>,
+                                        projected<iterator_t<U>, Q>>
+  constexpr partial_sort_copy_result<borrowed_iterator_t<R>,
+                                     borrowed_iterator_t<U>>
+  operator()(R &&r, U &&u, F f = {}, P p = {}, Q q = {}) const {
+    auto result =
+        (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                ranges::end(u), std::move(f), std::move(p), std::move(q));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::NthElement nth_element{};
+inline constexpr __cf_algo::PartialSortCopy partial_sort_copy{};
+} // namespace std::ranges
+namespace std {
+template <class I, class F>
+constexpr void nth_element(I first, I nth, I last, F f) {
+  identity proj;
+  ranges::__cf_algo::select_position<false>(first, nth, last, f, proj);
+}
+template <class I> constexpr void nth_element(I first, I nth, I last) {
+  std::nth_element(first, nth, last, std::less<>());
+}
+template <class I, class J, class F>
+constexpr J partial_sort_copy(I first, I last, J out, J stop, F f) {
+  identity proj;
+  return ranges::__cf_algo::copy_prefix(first, last, out, stop, f, proj, proj);
+}
+template <class I, class J>
+constexpr J partial_sort_copy(I first, I last, J out, J stop) {
+  return std::partial_sort_copy(first, last, out, stop, std::less<>());
+}
+} // namespace std

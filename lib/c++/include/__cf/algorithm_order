@@ -1,0 +1,286 @@
+#pragma once
+#include <__cf/algorithm_result>
+namespace std::ranges {
+namespace __cf_algo {
+template <bool Ranges, class I> constexpr void exchange_at(I a, I b) {
+  if constexpr (Ranges)
+    ranges::iter_swap(a, b);
+  else
+    std::iter_swap(a, b);
+}
+template <bool Ranges, class I> constexpr void move_at(I from, I to) {
+  if constexpr (Ranges)
+    *to = ranges::iter_move(from);
+  else
+    *to = std::move(*from);
+}
+template <bool Ranges, class I> constexpr I cycle(I first, I middle, I last) {
+  if (first == middle)
+    return last;
+  if (middle == last)
+    return first;
+  auto second = middle;
+  do {
+    exchange_at<Ranges>(first, second);
+    ++first;
+    ++second;
+    if (first == middle)
+      middle = second;
+  } while (second != last);
+  auto result = first;
+  second = middle;
+  while (second != last) {
+    exchange_at<Ranges>(first, second);
+    ++first;
+    ++second;
+    if (first == middle)
+      middle = second;
+    else if (second == last)
+      second = middle;
+  }
+  return result;
+}
+template <bool Ranges, class I, class D>
+constexpr I slide_left(I first, I last, D n) {
+  if (n == 0)
+    return last;
+  auto read = first;
+  while (n > 0 && read != last) {
+    ++read;
+    --n;
+  }
+  while (read != last) {
+    move_at<Ranges>(read, first);
+    ++read;
+    ++first;
+  }
+  return first;
+}
+template <bool Ranges, bool Backward, class I, class D>
+constexpr I slide_right(I first, I last, D n) {
+  if (n == 0)
+    return first;
+  auto out = first;
+  for (D i = 0; i < n; ++i) {
+    if (out == last)
+      return last;
+    ++out;
+  }
+  if (out == last)
+    return last;
+  auto result = out;
+  if constexpr (Backward) {
+    auto read = last;
+    while (n > 0) {
+      --read;
+      --n;
+    }
+    while (read != first)
+      move_at<Ranges>(--read, --last);
+  } else {
+    // Use the vacated prefix as a circular buffer. Each swap writes
+    // one final element and saves the value needed n positions later.
+    auto saved = first;
+    while (out != last) {
+      exchange_at<Ranges>(saved, out);
+      ++out;
+      if (++saved == result)
+        saved = first;
+    }
+  }
+  return result;
+}
+
+template <bool Prev, class I, class J, class F, class P>
+constexpr bool comes_before(I a, J b, F &f, P &p) {
+  if constexpr (Prev)
+    return std::invoke(f, std::invoke(p, *b), std::invoke(p, *a));
+  else
+    return std::invoke(f, std::invoke(p, *a), std::invoke(p, *b));
+}
+template <bool Ranges, bool Prev, class I, class F, class P>
+constexpr bool permute(I first, I last, F &f, P &p) {
+  if (first == last)
+    return false;
+  auto i = last;
+  if (first == --i)
+    return false;
+  bool found = false;
+  auto suffix = first;
+  while (i != first) {
+    auto right = i;
+    --i;
+    if (comes_before<Prev>(i, right, f, p)) {
+      auto j = last;
+      while (!comes_before<Prev>(i, --j, f, p)) {
+      }
+      exchange_at<Ranges>(i, j);
+      suffix = right;
+      found = true;
+      break;
+    }
+  }
+  while (suffix != last && suffix != --last) {
+    exchange_at<Ranges>(suffix, last);
+    ++suffix;
+  }
+  return found;
+}
+struct Rotate {
+  template <class I, class S>
+    requires permutable<I> && sentinel_for<S, I>
+  constexpr subrange<I> operator()(I first, I middle, S last) const {
+    auto finish = ranges::next(middle, last);
+    return {cycle<true>(first, middle, finish), finish};
+  }
+  template <class R>
+    requires forward_range<R> && permutable<iterator_t<R>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r,
+                                              iterator_t<R> middle) const {
+    return (*this)(ranges::begin(r), middle, ranges::end(r));
+  }
+};
+struct RotateCopy {
+  template <class I, class S, class O>
+    requires forward_iterator<I> && sentinel_for<S, I> &&
+             weakly_incrementable<O> && indirectly_copyable<I, O>
+  constexpr rotate_copy_result<I, O> operator()(I first, I middle, S last,
+                                                O out) const {
+    auto tail = middle;
+    for (; tail != last; ++tail, ++out)
+      *out = *tail;
+    for (; first != middle; ++first, ++out)
+      *out = *first;
+    return {std::move(tail), std::move(out)};
+  }
+  template <class R, class O>
+    requires forward_range<R> && weakly_incrementable<O> &&
+             indirectly_copyable<iterator_t<R>, O>
+  constexpr rotate_copy_result<borrowed_iterator_t<R>, O>
+  operator()(R &&r, iterator_t<R> middle, O out) const {
+    auto result =
+        (*this)(ranges::begin(r), middle, ranges::end(r), std::move(out));
+    return {std::move(result.in), std::move(result.out)};
+  }
+};
+struct NextPermutation {
+  template <class I, class S, class F = ranges::less, class P = identity>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, F, P>
+  constexpr next_permutation_result<I> operator()(I first, S last, F f = {},
+                                                  P p = {}) const {
+    auto finish = ranges::next(first, last);
+    return {finish, permute<true, false>(first, finish, f, p)};
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires bidirectional_range<R> && sortable<iterator_t<R>, F, P>
+  constexpr next_permutation_result<borrowed_iterator_t<R>>
+  operator()(R &&r, F f = {}, P p = {}) const {
+    auto result =
+        (*this)(ranges::begin(r), ranges::end(r), std::move(f), std::move(p));
+    return {std::move(result.in), result.found};
+  }
+};
+struct PrevPermutation {
+  template <class I, class S, class F = ranges::less, class P = identity>
+    requires bidirectional_iterator<I> && sentinel_for<S, I> &&
+             sortable<I, F, P>
+  constexpr prev_permutation_result<I> operator()(I first, S last, F f = {},
+                                                  P p = {}) const {
+    auto finish = ranges::next(first, last);
+    return {finish, permute<true, true>(first, finish, f, p)};
+  }
+  template <class R, class F = ranges::less, class P = identity>
+    requires bidirectional_range<R> && sortable<iterator_t<R>, F, P>
+  constexpr prev_permutation_result<borrowed_iterator_t<R>>
+  operator()(R &&r, F f = {}, P p = {}) const {
+    auto result =
+        (*this)(ranges::begin(r), ranges::end(r), std::move(f), std::move(p));
+    return {std::move(result.in), result.found};
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::Rotate rotate{};
+inline constexpr __cf_algo::RotateCopy rotate_copy{};
+inline constexpr __cf_algo::NextPermutation next_permutation{};
+inline constexpr __cf_algo::PrevPermutation prev_permutation{};
+} // namespace std::ranges
+#if __cplusplus >= 202302L
+namespace std::ranges {
+namespace __cf_algo {
+
+struct ShiftLeft {
+  template <class I, class S>
+    requires permutable<I> && sentinel_for<S, I>
+  constexpr subrange<I> operator()(I first, S last,
+                                   iter_difference_t<I> n) const {
+    auto finish = ranges::next(first, last);
+    return {first, slide_left<true>(first, finish, n)};
+  }
+  template <class R>
+    requires forward_range<R> && permutable<iterator_t<R>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r,
+                                              range_difference_t<R> n) const {
+    return (*this)(ranges::begin(r), ranges::end(r), n);
+  }
+};
+struct ShiftRight {
+  template <class I, class S>
+    requires permutable<I> && sentinel_for<S, I>
+  constexpr subrange<I> operator()(I first, S last,
+                                   iter_difference_t<I> n) const {
+    auto finish = ranges::next(first, last);
+    return {slide_right<true, bidirectional_iterator<I>>(first, finish, n),
+            finish};
+  }
+  template <class R>
+    requires forward_range<R> && permutable<iterator_t<R>>
+  constexpr borrowed_subrange_t<R> operator()(R &&r,
+                                              range_difference_t<R> n) const {
+    return (*this)(ranges::begin(r), ranges::end(r), n);
+  }
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::ShiftLeft shift_left{};
+inline constexpr __cf_algo::ShiftRight shift_right{};
+} // namespace std::ranges
+#endif
+namespace std {
+template <class I> constexpr I rotate(I first, I middle, I last) {
+  return ranges::__cf_algo::cycle<false>(first, middle, last);
+}
+template <class I, class O>
+constexpr O rotate_copy(I first, I middle, I last, O out) {
+  out = std::copy(middle, last, out);
+  return std::copy(first, middle, out);
+}
+template <class I, class F>
+constexpr bool next_permutation(I first, I last, F comp) {
+  identity proj;
+  return ranges::__cf_algo::permute<false, false>(first, last, comp, proj);
+}
+template <class I> constexpr bool next_permutation(I first, I last) {
+  return std::next_permutation(first, last, std::less<>());
+}
+template <class I, class F>
+constexpr bool prev_permutation(I first, I last, F comp) {
+  identity proj;
+  return ranges::__cf_algo::permute<false, true>(first, last, comp, proj);
+}
+template <class I> constexpr bool prev_permutation(I first, I last) {
+  return std::prev_permutation(first, last, std::less<>());
+}
+template <class I>
+constexpr I shift_left(I first, I last,
+                       typename iterator_traits<I>::difference_type n) {
+  return ranges::__cf_algo::slide_left<false>(first, last, n);
+}
+template <class I>
+constexpr I shift_right(I first, I last,
+                        typename iterator_traits<I>::difference_type n) {
+  return ranges::__cf_algo::slide_right<
+      false, is_base_of_v<bidirectional_iterator_tag,
+                          typename iterator_traits<I>::iterator_category>>(
+      first, last, n);
+}
+} // namespace std

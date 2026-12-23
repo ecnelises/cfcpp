@@ -1,0 +1,64 @@
+#pragma once
+#include <__cf/algorithm_order>
+#include <__cf/allocator>
+
+namespace std::ranges::__cf_algo {
+// Optional storage for the stable algorithms. Allocation failure alone
+// selects the in-place path. Construction failures propagate after the
+// successfully constructed prefix has been destroyed.
+template <class T> class Temporary {
+  allocator<T> alloc;
+  T *data = nullptr;
+  size_t extent;
+  size_t count = 0;
+
+public:
+  constexpr explicit Temporary(size_t n) : extent(n) {
+    if (n) {
+      try {
+        data = alloc.allocate(n);
+      } catch (const bad_alloc &) {
+      }
+    }
+  }
+  Temporary(const Temporary &) = delete;
+  Temporary &operator=(const Temporary &) = delete;
+  constexpr ~Temporary() {
+    reset();
+    if (data)
+      alloc.deallocate(data, extent);
+  }
+  constexpr void reset() noexcept {
+    while (count)
+      std::destroy_at(data + --count);
+  }
+  constexpr bool available() const noexcept { return data != nullptr; }
+  constexpr T *begin() noexcept { return data; }
+  constexpr T *end() noexcept { return data + count; }
+  template <class U> constexpr void append(U &&value) {
+    std::construct_at(data + count, static_cast<U &&>(value));
+    ++count;
+  }
+};
+
+template <bool Ranges, class T, class I>
+constexpr void save(Temporary<T> &storage, I where) {
+  if constexpr (Ranges)
+    storage.append(ranges::iter_move(where));
+  else
+    storage.append(std::move(*where));
+}
+template <bool Ranges, class I> constexpr auto length(I first, I last) {
+  if constexpr (Ranges)
+    return ranges::distance(first, last);
+  else
+    return std::distance(first, last);
+}
+template <bool Ranges, class I, class D> constexpr I advanced(I it, D n) {
+  if constexpr (Ranges)
+    ranges::advance(it, n);
+  else
+    std::advance(it, n);
+  return it;
+}
+} // namespace std::ranges::__cf_algo
