@@ -314,7 +314,7 @@ void Parser::item() {
     }
     pos = start;
   }
-  if (peek().id() && is("(", 1) && deduction_guide())
+  if (((peek().id() && is("(", 1)) || is("explicit")) && deduction_guide())
     return;
   declaration(true);
 }
@@ -563,7 +563,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         diagnostic(d.loc, "cannot deduce auto from this braced list");
       init = init->arg();
     }
-    type = deduce(type, init, d.loc);
+    type = type->k == K::Deduced ? deduce_class(type, init, d.loc, equal)
+                                 : deduce(type, init, d.loc);
     constrain_deduction(spec.type_constraint, d.type, type, d.loc);
     if (spec.constant && !type->ref())
       type = ty.qualify(type, true);

@@ -90,7 +90,8 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   try {
     translation_unit();
   } catch (Error &error) {
-    if (error.code == "E.static_assert")
+    if (error.code == "E.static_assert" ||
+        (def.record && invalid_signature(error)))
       note_instantiation(error, ctx.opt, loc, key);
     throw;
   }
@@ -101,12 +102,16 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
 }
 
 bool Parser::deduction_guide() {
+  size_t start = pos;
+  if (take("explicit") && is("("))
+    group("(", ")");
   auto name = qualify(peek().text);
   if (!ctx.generic.contains(name) ||
       !std::ranges::any_of(ctx.generic.at(name),
-                           [](auto t) { return t->record; }))
+                           [](auto t) { return t->record; })) {
+    pos = start;
     return false;
-  size_t start = pos;
+  }
   auto first = pop();
   group("(", ")");
   if (!take("->")) {
@@ -182,7 +187,7 @@ vector<size_t> expand_members(Tokens &body, const vector<MemberAlias> &aliases,
 }
 } // namespace
 
-Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
+Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   auto &def = *placeholder->deduction;
@@ -243,15 +248,26 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
           scan.add_constraint(member, scan.requires_clause());
       }
       size_t end = start;
+      Tokens specifier;
       while (!scan.done() && !scan.is("}") && !scan.is(";")) {
         if (scan.is("static") || scan.is("using") || scan.is("template") ||
             scan.is("friend") || scan.is("typedef"))
           field = false;
+        if (scan.is("explicit")) {
+          specifier.push_back(scan.pop());
+          if (scan.is("(")) {
+            auto condition = scan.group("(", ")", true);
+            specifier.insert(specifier.end(), condition.begin(),
+                             condition.end());
+          }
+          continue;
+        }
         if (scan.is("(")) {
           if (scan.pos > start && scan.tokens[scan.pos - 1].is(name) &&
               (scan.pos == start + 1 || !scan.tokens[scan.pos - 2].is("~"))) {
             has_ctor = true;
-            Tokens sig{scan.tokens[scan.pos - 1]};
+            Tokens sig = std::move(specifier);
+            sig.push_back(scan.tokens[scan.pos - 1]);
             auto params = scan.group("(", ")", true);
             sig.insert(sig.end(), params.begin(), params.end());
             implicit(std::move(sig));
@@ -321,11 +337,11 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
   struct Candidate {
     string key;
     Scope bindings;
-    Tokens result;
     vector<int> rank;
     const Template *pattern;
     int order;
     bool list;
+    bool explicit_guide;
   };
   vector<Candidate> viable;
   for (auto &[guide, visible] : guides) {
@@ -342,15 +358,17 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
     // The first phase of list-initialization supplies a single braced
     // argument. Deduce against all its elements, leaving a trailing
     // allocator parameter to its default.
-    auto key = list_ctor
-                   ? g.bind(guide, {}, {ctx.make(N::Init, loc, nullptr, args)},
-                            loc, *this)
-                   : g.bind(guide, {}, args, loc, *this);
-    if (key.empty())
-      continue;
+    string key;
     bool variadic = false;
+    bool explicit_guide = false;
     Vars params;
     try {
+      key = list_ctor
+                ? g.bind(guide, {}, {ctx.make(N::Init, loc, nullptr, args)},
+                         loc, *this)
+                : g.bind(guide, {}, args, loc, *this);
+      if (key.empty())
+        continue;
       for (auto i : used) {
         auto &alias = aliases[i];
         Parser p(ctx, alias.type);
@@ -363,6 +381,15 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
         g.scopes.back().names[alias.name] = p.type_id();
       }
       g.specialization = key;
+      if (g.take("explicit")) {
+        explicit_guide = true;
+        if (g.take("(")) {
+          explicit_guide = constant(ctx, g.boolean(g.expression()));
+          g.need(")");
+        }
+        if (copy && !list_init && explicit_guide)
+          continue;
+      }
       g.need(name);
       g.need("(");
       params = g.parameters(variadic);
@@ -391,15 +418,34 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
     }
     if (std::ranges::any_of(ranks, [](int r) { return r >= 99; }))
       continue;
-    Tokens result;
-    if (guide.guide || guide.constructor) {
-      g.need("->");
-      result.assign(g.tokens.begin() + g.pos, g.tokens.end());
-    }
     for (auto i : used)
       g.scopes.back().names.erase(aliases[i].name);
-    viable.push_back({key, std::move(g.scopes.back()), std::move(result),
-                      std::move(ranks), &guide, g.template_order, list_ctor});
+    if (guide.guide || guide.constructor) {
+      // [temp.deduct] Defaults and the trailing return type belong to
+      // the immediate context of the fictional function. Substitute the
+      // class arguments now, but instantiate only the winning class body.
+      g.need("->");
+      g.need(name);
+      auto arguments = g.template_args();
+      g.need(";");
+      Parser target(ctx, def.body);
+      target.template_depth = g.template_depth;
+      target.scopes = g.scopes;
+      target.ns = def.scope;
+      target.push();
+      try {
+        key = target.bind(def, std::move(arguments), {}, loc, g);
+      } catch (const Error &e) {
+        if (!invalid_signature(e))
+          throw;
+        continue;
+      }
+      if (key.empty())
+        continue;
+      g.scopes.back() = std::move(target.scopes.back());
+    }
+    viable.push_back({key, std::move(g.scopes.back()), std::move(ranks), &guide,
+                      g.template_order, list_ctor, explicit_guide});
   }
   auto better = [&](const Candidate &a, const Candidate &b) {
     if (a.list != b.list)
@@ -440,20 +486,15 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
           return &candidate == &b || better(candidate, b);
         }))
       continue;
-    bool explicit_guide = !candidate.result.empty();
-    Parser p(ctx, explicit_guide ? candidate.result : def.body);
+    if (copy && candidate.explicit_guide)
+      diagnostic(
+          loc, "copy-list-initialization selected an explicit deduction guide",
+          "E.init.explicit");
+    Parser p(ctx, def.body);
     p.template_depth = template_depth + 1;
     p.scopes = def.environment;
     p.scopes.push_back(std::move(candidate.bindings));
     p.ns = def.scope;
-    if (explicit_guide) {
-      auto type = p.type_id();
-      p.need(";");
-      if (!type->object() || !type->record->name.starts_with(def.name + "<"))
-        diagnostic(loc, "wrong return type in deduction guide",
-                   "E.template.guide");
-      return qualify_result(type);
-    }
     p.expand_packs();
     return qualify_result(p.instantiate_class(def, candidate.key, loc));
   }

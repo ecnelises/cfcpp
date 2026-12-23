@@ -505,10 +505,16 @@ void Parser::template_decl() {
     def.body.erase(def.body.begin(), equal + 1);
     def.body.pop_back();
   }
-  def.guide = !def.constructor && def.body.size() >= 4 &&
-              def.body.front().is(unqualified(def.name)) &&
-              def.body[1].is("(") &&
-              std::ranges::any_of(def.body, [](auto &t) { return t.is("->"); });
+  if (!def.constructor && !def.variable && !def.record && !def.alias &&
+      def.body.size() >= 4) {
+    Parser signature(ctx, def.body);
+    if (signature.take("explicit") && signature.is("("))
+      signature.group("(", ")");
+    if (signature.take(unqualified(def.name)) && signature.is("(")) {
+      signature.group("(", ")");
+      def.guide = signature.is("->");
+    }
+  }
   invent_parameters(def);
   if (!def.partial &&
       (def.record || def.alias || (def.variable && !def.is_concept)))

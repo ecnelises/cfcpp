@@ -294,7 +294,7 @@ class Parser {
   select_specialization(const TemplateInstance &instance, const string &key,
                         Loc loc);
   Ty instantiate_class(const Template &def, const string &key, Loc loc);
-  Ty deduce_class(Ty placeholder, Expr init, Loc loc);
+  Ty deduce_class(Ty placeholder, Expr init, Loc loc, bool copy = false);
   bool deduction_guide();
   Expr template_variable(Template &def, Loc loc);
   Ty decltype_specifier();
