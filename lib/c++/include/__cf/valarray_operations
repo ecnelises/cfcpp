@@ -1,0 +1,80 @@
+#pragma once
+#include <__cf/valarray_value>
+#include <cmath>
+
+namespace std {
+// Form the result before assignment. The scalar parameter is a
+// non-deduced context and converts to the element type of the array.
+#define __CF_VAL_BINARY(name, R, both, right, left)                            \
+  template <class T>                                                           \
+  valarray<R> name(const valarray<T> &a, const valarray<T> &b) {               \
+    __builtin_cfcpp_precondition(a.size() == b.size());                        \
+    valarray<R> result(a.size());                                              \
+    for (size_t i = 0; i < a.size(); ++i)                                      \
+      result[i] = both;                                                        \
+    return result;                                                             \
+  }                                                                            \
+  template <class T>                                                           \
+  valarray<R> name(const valarray<T> &a,                                       \
+                   const typename valarray<T>::value_type &b) {                \
+    valarray<R> result(a.size());                                              \
+    for (size_t i = 0; i < a.size(); ++i)                                      \
+      result[i] = right;                                                       \
+    return result;                                                             \
+  }                                                                            \
+  template <class T>                                                           \
+  valarray<R> name(const typename valarray<T>::value_type &a,                  \
+                   const valarray<T> &b) {                                     \
+    valarray<R> result(b.size());                                              \
+    for (size_t i = 0; i < b.size(); ++i)                                      \
+      result[i] = left;                                                        \
+    return result;                                                             \
+  }
+#define __CF_VAL_OPER(op, R)                                                   \
+  __CF_VAL_BINARY(operator op, R, a[i] op b[i], a[i] op b, a op b[i])
+__CF_VAL_OPER(+, T)
+__CF_VAL_OPER(-, T)
+__CF_VAL_OPER(*, T)
+__CF_VAL_OPER(/, T)
+__CF_VAL_OPER(%, T)
+__CF_VAL_OPER(&, T)
+__CF_VAL_OPER(|, T)
+__CF_VAL_OPER(^, T)
+__CF_VAL_OPER(<<, T)
+__CF_VAL_OPER(>>, T)
+__CF_VAL_OPER(==, bool)
+__CF_VAL_OPER(!=, bool)
+__CF_VAL_OPER(<, bool)
+__CF_VAL_OPER(>, bool)
+__CF_VAL_OPER(<=, bool)
+__CF_VAL_OPER(>=, bool)
+__CF_VAL_OPER(&&, bool)
+__CF_VAL_OPER(||, bool)
+#undef __CF_VAL_OPER
+__CF_VAL_BINARY(atan2, T, atan2(a[i], b[i]), atan2(a[i], b), atan2(a, b[i]))
+__CF_VAL_BINARY(pow, T, pow(a[i], b[i]), pow(a[i], b), pow(a, b[i]))
+#undef __CF_VAL_BINARY
+
+#define __CF_VAL_MATH(name)                                                    \
+  template <class T> valarray<T> name(const valarray<T> &a) {                  \
+    valarray<T> result(a.size());                                              \
+    for (size_t i = 0; i < a.size(); ++i)                                      \
+      result[i] = name(a[i]);                                                  \
+    return result;                                                             \
+  }
+__CF_VAL_MATH(abs)
+__CF_VAL_MATH(acos)
+__CF_VAL_MATH(asin)
+__CF_VAL_MATH(atan)
+__CF_VAL_MATH(cos)
+__CF_VAL_MATH(cosh)
+__CF_VAL_MATH(exp)
+__CF_VAL_MATH(log)
+__CF_VAL_MATH(log10)
+__CF_VAL_MATH(sin)
+__CF_VAL_MATH(sinh)
+__CF_VAL_MATH(sqrt)
+__CF_VAL_MATH(tan)
+__CF_VAL_MATH(tanh)
+#undef __CF_VAL_MATH
+} // namespace std

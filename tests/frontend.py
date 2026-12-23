@@ -88,6 +88,9 @@ int main() { example::Site::record(); }
             self.check_native_model("rb_invariants", 20,
                                     "14400 order pairs and 65536 red-black edits\n")
 
+        def test_valarray_selections(self):
+            self.check_native_model("valarray_selections", 20, "2048 array selections\n")
+
         def test_random_device(self):
             source = r"""#include <random>
 #include <stdexcept>
@@ -721,7 +724,7 @@ int main() {
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",
-                                     "map", "set",
+                                     "valarray", "map", "set",
                                      "unordered_map", "unordered_set"} <=
                                     {h["name"] for h in data["headers"] if h["status"] == "accepted"})
             without = json.loads(tool("check", "--headers", "-nostdinc"))

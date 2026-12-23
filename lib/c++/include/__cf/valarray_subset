@@ -1,0 +1,53 @@
+#pragma once
+#include <__cf/valarray_storage>
+
+namespace std {
+#define __CF_SUBSET_OP(op)                                                     \
+  void operator op(const valarray<T> &rhs) const {                             \
+    __builtin_cfcpp_precondition(__selection.size() == rhs.size());            \
+    for (size_t i = 0; i < __selection.size(); ++i)                            \
+      __element(i) op rhs[i];                                                  \
+  }
+
+#define __CF_VAL_SUBSET(name)                                                  \
+  template <class T> class name {                                              \
+    template <class> friend class valarray;                                    \
+    T *__data;                                                                 \
+    __cf::ValSelection __selection;                                            \
+    name(T *data, __cf::ValSelection selection)                                \
+        : __data(data), __selection(std::move(selection)) {}                   \
+    T &__element(size_t i) const { return __data[__selection.index(i)]; }      \
+                                                                               \
+  public:                                                                      \
+    using value_type = T;                                                      \
+    name() = delete;                                                           \
+    name(const name &) = default;                                              \
+    const name &operator=(const name &rhs) const {                             \
+      valarray<T> values(rhs);                                                 \
+      *this = values;                                                          \
+      return *this;                                                            \
+    }                                                                          \
+    void operator=(const T &v) const {                                         \
+      T copy(v);                                                               \
+      for (size_t i = 0; i < __selection.size(); ++i)                          \
+        __element(i) = copy;                                                   \
+    }                                                                          \
+    __CF_SUBSET_OP(=)                                                          \
+    __CF_SUBSET_OP(+=)                                                         \
+    __CF_SUBSET_OP(-=)                                                         \
+    __CF_SUBSET_OP(*=)                                                         \
+    __CF_SUBSET_OP(/=)                                                         \
+    __CF_SUBSET_OP(%=)                                                         \
+    __CF_SUBSET_OP(^=)                                                         \
+    __CF_SUBSET_OP(&=)                                                         \
+    __CF_SUBSET_OP(|=)                                                         \
+    __CF_SUBSET_OP(<<=)                                                        \
+    __CF_SUBSET_OP(>>=)                                                        \
+  };
+__CF_VAL_SUBSET(slice_array)
+__CF_VAL_SUBSET(gslice_array)
+__CF_VAL_SUBSET(mask_array)
+__CF_VAL_SUBSET(indirect_array)
+#undef __CF_VAL_SUBSET
+#undef __CF_SUBSET_OP
+} // namespace std

@@ -1,0 +1,61 @@
+#pragma once
+#include <__cf/valarray_value>
+
+namespace std {
+class gslice {
+  size_t __start = 0;
+  valarray<size_t> __sizes, __strides;
+
+public:
+  gslice() = default;
+  gslice(size_t first, const valarray<size_t> &lengths,
+         const valarray<size_t> &steps)
+      : __start(first), __sizes(lengths), __strides(steps) {}
+  size_t start() const { return __start; }
+  valarray<size_t> size() const { return __sizes; }
+  valarray<size_t> stride() const { return __strides; }
+};
+
+namespace __cf {
+inline ValSelection val_selection(const valarray<size_t> &indices) {
+  ValSelection result(indices.size());
+  for (size_t i = 0; i < indices.size(); ++i)
+    result.offsets.append(indices[i]);
+  return result;
+}
+inline ValSelection val_selection(const valarray<bool> &mask) {
+  size_t count = 0;
+  for (size_t i = 0; i < mask.size(); ++i)
+    count += mask[i];
+  ValSelection result(count);
+  for (size_t i = 0; i < mask.size(); ++i)
+    if (mask[i])
+      result.offsets.append(i);
+  return result;
+}
+inline ValSelection val_selection(const gslice &s) {
+  auto lengths = s.size(), strides = s.stride();
+  __builtin_cfcpp_precondition(lengths.size() == strides.size());
+  for (size_t i = 0; i < lengths.size(); ++i)
+    if (!lengths[i])
+      return ValSelection(size_t(0));
+  size_t count = lengths.size() ? 1 : 0;
+  for (size_t i = 0; i < lengths.size(); ++i) {
+    if (count > size_t(-1) / lengths[i])
+      throw bad_array_new_length{};
+    count *= lengths[i];
+  }
+  ValSelection result(count);
+  // Mixed-radix coordinates enumerate the last dimension first.
+  for (size_t i = 0; i < count; ++i) {
+    size_t flat = i, offset = s.start();
+    for (size_t j = lengths.size(); j > 0; --j) {
+      offset += (flat % lengths[j - 1]) * strides[j - 1];
+      flat /= lengths[j - 1];
+    }
+    result.offsets.append(offset);
+  }
+  return result;
+}
+} // namespace __cf
+} // namespace std

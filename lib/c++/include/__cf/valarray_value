@@ -1,0 +1,213 @@
+#pragma once
+#include <__cf/valarray_subset>
+
+namespace std {
+template <class T> class valarray {
+  __cf::ValStorage<T> __storage;
+  valarray(const T *source, const __cf::ValSelection &selection)
+      : __storage(selection.size()) {
+    for (size_t i = 0; i < selection.size(); ++i)
+      __storage.append(source[selection.index(i)]);
+  }
+  valarray __shift(int amount, bool circular) const {
+    valarray result(size());
+    if (!size())
+      return result;
+    // Convert before negating to cover INT_MIN.
+    size_t count = amount < 0 ? size_t(0) - size_t(amount) : size_t(amount);
+    if (circular)
+      count %= size();
+    if (count >= size())
+      return result;
+    size_t begin = amount < 0 ? count : 0;
+    size_t source = amount < 0 ? 0 : count;
+    for (size_t i = 0; i < size() - count; ++i)
+      result[begin + i] = (*this)[source + i];
+    if (circular) {
+      begin = amount < 0 ? 0 : size() - count;
+      source = amount < 0 ? size() - count : 0;
+      for (size_t i = 0; i < count; ++i)
+        result[begin + i] = (*this)[source + i];
+    }
+    return result;
+  }
+
+public:
+  using value_type = T;
+  valarray() = default;
+  explicit valarray(size_t n) : __storage(n) {
+    for (size_t i = 0; i < n; ++i)
+      __storage.append();
+  }
+  valarray(const T &v, size_t n) : __storage(n) {
+    for (size_t i = 0; i < n; ++i)
+      __storage.append(v);
+  }
+  valarray(const T *p, size_t n) : __storage(n) {
+    for (size_t i = 0; i < n; ++i)
+      __storage.append(p[i]);
+  }
+  valarray(initializer_list<T> init) : valarray(init.begin(), init.size()) {}
+  valarray(const valarray &) = default;
+  valarray(valarray &&) noexcept = default;
+  valarray &operator=(const valarray &rhs) {
+    if (this == &rhs)
+      return *this;
+    if (size() != rhs.size())
+      valarray(rhs).swap(*this);
+    else
+      for (size_t i = 0; i < size(); ++i)
+        (*this)[i] = rhs[i];
+    return *this;
+  }
+  valarray &operator=(valarray &&rhs) noexcept {
+    if (this != &rhs)
+      valarray(std::move(rhs)).swap(*this);
+    return *this;
+  }
+  valarray &operator=(initializer_list<T> init) {
+    return *this = valarray(init);
+  }
+  valarray &operator=(const T &v) {
+    T copy(v);
+    for (size_t i = 0; i < size(); ++i)
+      (*this)[i] = copy;
+    return *this;
+  }
+  const T &operator[](size_t i) const {
+    __builtin_cfcpp_precondition(i < size());
+    return __storage.data[i];
+  }
+  T &operator[](size_t i) {
+    __builtin_cfcpp_precondition(i < size());
+    return __storage.data[i];
+  }
+
+#define __CF_VAL_SELECTOR(name, selector)                                      \
+  valarray(const name<T> &proxy)                                               \
+      : valarray(proxy.__data, proxy.__selection) {}                           \
+  valarray &operator=(const name<T> &proxy) {                                  \
+    valarray copy(proxy);                                                      \
+    return *this = copy;                                                       \
+  }                                                                            \
+  valarray operator[](selector s) const {                                      \
+    return valarray(__storage.data, __cf::val_selection(s));                   \
+  }                                                                            \
+  name<T> operator[](selector s) {                                             \
+    return name<T>(__storage.data, __cf::val_selection(s));                    \
+  }
+  __CF_VAL_SELECTOR(slice_array, slice)
+  __CF_VAL_SELECTOR(gslice_array, const gslice &)
+  __CF_VAL_SELECTOR(mask_array, const valarray<bool> &)
+  __CF_VAL_SELECTOR(indirect_array, const valarray<size_t> &)
+#undef __CF_VAL_SELECTOR
+
+#define __CF_VAL_UNARY(op, result_type)                                        \
+  valarray<result_type> operator op() const {                                  \
+    valarray<result_type> result(size());                                      \
+    for (size_t i = 0; i < size(); ++i)                                        \
+      result[i] = op(*this)[i];                                                \
+    return result;                                                             \
+  }
+  __CF_VAL_UNARY(+, T)
+  __CF_VAL_UNARY(-, T)
+  __CF_VAL_UNARY(~, T)
+  __CF_VAL_UNARY(!, bool)
+#undef __CF_VAL_UNARY
+#define __CF_VAL_COMPOUND(op)                                                  \
+  valarray &operator op(const T & v) {                                         \
+    T copy(v);                                                                 \
+    for (size_t i = 0; i < size(); ++i)                                        \
+      (*this)[i] op copy;                                                      \
+    return *this;                                                              \
+  }                                                                            \
+  valarray &operator op(const valarray & v) {                                  \
+    __builtin_cfcpp_precondition(size() == v.size());                          \
+    for (size_t i = 0; i < size(); ++i)                                        \
+      (*this)[i] op v[i];                                                      \
+    return *this;                                                              \
+  }
+  __CF_VAL_COMPOUND(+=)
+  __CF_VAL_COMPOUND(-=)
+  __CF_VAL_COMPOUND(*=)
+  __CF_VAL_COMPOUND(/=)
+  __CF_VAL_COMPOUND(%=)
+  __CF_VAL_COMPOUND(^=)
+  __CF_VAL_COMPOUND(&=)
+  __CF_VAL_COMPOUND(|=)
+  __CF_VAL_COMPOUND(<<=)
+  __CF_VAL_COMPOUND(>>=)
+#undef __CF_VAL_COMPOUND
+
+  void swap(valarray &rhs) noexcept { __storage.swap(rhs.__storage); }
+  size_t size() const { return __storage.size; }
+  T sum() const {
+    __builtin_cfcpp_precondition(size() > 0);
+    T result = (*this)[0];
+    for (size_t i = 1; i < size(); ++i)
+      result += (*this)[i];
+    return result;
+  }
+  T min() const {
+    __builtin_cfcpp_precondition(size() > 0);
+    size_t best = 0;
+    for (size_t i = 1; i < size(); ++i)
+      if ((*this)[i] < (*this)[best])
+        best = i;
+    return (*this)[best];
+  }
+  T max() const {
+    __builtin_cfcpp_precondition(size() > 0);
+    size_t best = 0;
+    for (size_t i = 1; i < size(); ++i)
+      if ((*this)[best] < (*this)[i])
+        best = i;
+    return (*this)[best];
+  }
+  valarray shift(int n) const { return __shift(n, false); }
+  valarray cshift(int n) const { return __shift(n, true); }
+  valarray apply(T function(T)) const {
+    valarray result(size());
+    for (size_t i = 0; i < size(); ++i)
+      result[i] = function((*this)[i]);
+    return result;
+  }
+  valarray apply(T function(const T &)) const {
+    valarray result(size());
+    for (size_t i = 0; i < size(); ++i)
+      result[i] = function((*this)[i]);
+    return result;
+  }
+  void resize(size_t n, T v = T()) {
+    if (n == size())
+      *this = v;
+    else
+      valarray(v, n).swap(*this);
+  }
+
+  T *__data() { return __storage.data; }
+  const T *__data() const { return __storage.data; }
+#if __cplusplus >= 202603L
+  using iterator = T *;
+  using const_iterator = const T *;
+  iterator begin() { return __data(); }
+  const_iterator begin() const { return __data(); }
+  iterator end() { return size() ? __data() + size() : __data(); }
+  const_iterator end() const { return size() ? __data() + size() : __data(); }
+#endif
+};
+template <class T, size_t N> valarray(const T (&)[N], size_t) -> valarray<T>;
+template <class T> void swap(valarray<T> &a, valarray<T> &b) noexcept {
+  a.swap(b);
+}
+#if __cplusplus < 202603L
+template <class T> T *begin(valarray<T> &a) { return a.__data(); }
+template <class T> const T *begin(const valarray<T> &a) { return a.__data(); }
+template <class T> T *end(valarray<T> &a) {
+  return a.size() ? a.__data() + a.size() : a.__data();
+}
+template <class T> const T *end(const valarray<T> &a) {
+  return a.size() ? a.__data() + a.size() : a.__data();
+}
+#endif
+} // namespace std

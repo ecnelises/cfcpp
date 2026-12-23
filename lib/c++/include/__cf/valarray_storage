@@ -1,0 +1,80 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/range_access>
+
+namespace std {
+template <class T> class valarray;
+class gslice;
+
+class slice {
+  size_t __first = 0, __size = 0, __stride = 0;
+
+public:
+  slice() = default;
+  slice(size_t first, size_t count, size_t step)
+      : __first(first), __size(count), __stride(step) {}
+  size_t start() const { return __first; }
+  size_t size() const { return __size; }
+  size_t stride() const { return __stride; }
+  friend bool operator==(const slice &a, const slice &b) {
+    return a.start() == b.start() && a.size() == b.size() &&
+           a.stride() == b.stride();
+  }
+};
+
+namespace __cf {
+// The constructed prefix owns the lifetimes. In particular a bool
+// array must expose contiguous bool objects and return real references.
+template <class T> struct ValStorage {
+  T *data = nullptr;
+  size_t size = 0;
+  size_t capacity = 0;
+  explicit ValStorage(size_t count = 0) : capacity(count) {
+    if (count)
+      data = allocator<T>().allocate(count);
+  }
+  ValStorage(const ValStorage &other) : ValStorage(other.size) {
+    for (size_t i = 0; i < other.size; ++i)
+      append(other.data[i]);
+  }
+  ValStorage(ValStorage &&other) noexcept : ValStorage() { swap(other); }
+  ~ValStorage() {
+    while (size)
+      std::destroy_at(data + --size);
+    if (data)
+      allocator<T>().deallocate(data, capacity);
+  }
+  void append() {
+    std::construct_at(data + size);
+    ++size;
+  }
+  void append(const T &v) {
+    std::construct_at(data + size, v);
+    ++size;
+  }
+  void swap(ValStorage &other) noexcept {
+    std::swap(data, other.data);
+    std::swap(size, other.size);
+    std::swap(capacity, other.capacity);
+  }
+};
+
+// Regular slices use only an affine mapping. Other selectors own a
+// snapshot of the indices so temporary masks and descriptors may expire.
+struct ValSelection {
+  slice regular;
+  ValStorage<size_t> offsets;
+  explicit ValSelection(slice s) : regular(s) {}
+  explicit ValSelection(size_t n) : offsets(n) {}
+  size_t size() const { return offsets.size ? offsets.size : regular.size(); }
+  size_t index(size_t i) const {
+    return offsets.size ? offsets.data[i]
+                        : regular.start() + i * regular.stride();
+  }
+};
+inline ValSelection val_selection(slice s) { return ValSelection(s); }
+inline ValSelection val_selection(const gslice &s);
+inline ValSelection val_selection(const valarray<bool> &mask);
+inline ValSelection val_selection(const valarray<size_t> &indices);
+} // namespace __cf
+} // namespace std
