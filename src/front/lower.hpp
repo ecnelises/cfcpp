@@ -93,6 +93,8 @@ struct Lower {
   int member_place(Expr e);
   std::pair<int, int> member_callee(Expr e);
   int place(Expr e);
+  int union_field(int p, Variable *field, bool initialize = false);
+  void activate_assignment(int dest, Expr lhs);
   int variable(Variable *var);
   int cast(int v, ir::Type from, ir::Type to);
   int load(int p, Ty t);

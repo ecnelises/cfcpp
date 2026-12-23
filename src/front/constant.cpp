@@ -1,4 +1,5 @@
 #include "front/lower.hpp"
+#include "front/union.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
 
@@ -69,7 +70,8 @@ Maybe quick(Expr e) {
     return {};
   }
   case N::Binary: {
-    if (e->text == "<=>")
+    if (e->text == "<=>" ||
+        (e->arg()->type->member() && e->arg()->type->record->is_union))
       return {};
     auto a = quick(e->arg());
     if (!a)
@@ -113,11 +115,21 @@ bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
   if (init->kind == N::Init && type->aggregate()) {
     if (type->array() && init->bits)
       return false;
+    if (type->object() && type->record->is_union &&
+        !type->record->fields.empty() && init->children.empty() &&
+        (init->text == "default" || init->text == "value"))
+      d.active.push_back({int(pos), type->record->name, type->size(), 0});
     for (size_t j = 0; j < init->children.size(); ++j) {
       auto f = type->array() ? nullptr
                : init->var   ? init->var
                              : type->record->fields.at(j);
       auto elem = f ? f->type : type->elem;
+      if (f && type->record->is_union && init->arg(j)) {
+        auto &record = *type->record;
+        auto index =
+            std::ranges::find(record.fields, f) - record.fields.begin();
+        d.active.push_back({int(pos), record.name, record.size, int(index)});
+      }
       if (!data_init(ctx, d, pos + (f ? size_t(f->offset) : j * elem->size()),
                      elem, init->arg(j)))
         return false;
@@ -151,12 +163,33 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
   module.data = ctx.strings;
   emit_exceptions(ctx, module, !complete);
   emit_tables(ctx, module, !complete);
+  auto describe = [&](const vector<ir::UnionState> &states) {
+    for (auto &state : states) {
+      if (module.unions.contains(state.type))
+        continue;
+      auto found = std::ranges::find(ctx.records, state.type, &Record::name);
+      if (found != ctx.records.end() && found->is_union)
+        describe_union(module, *found);
+    }
+  };
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding ||
         (complete && v.imported))
       continue;
     if (v.image) {
       auto &d = module.data.emplace_back(*v.image);
+      // A relocation can carry the only remaining selection of a union
+      // member. Its layout is needed even if no projection instruction
+      // survives constant evaluation in this translation unit.
+      if (module.target.arch == Target::VM) {
+        describe(d.active);
+        for (auto &fixup : d.fixups)
+          describe(fixup.path);
+      } else {
+        d.active.clear();
+        for (auto &fixup : d.fixups)
+          fixup.path.clear();
+      }
       if (!complete && !v.constant && !v.folded && !v.type->ref())
         d.readonly = false;
     } else if (complete) {
@@ -172,19 +205,23 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
     }
   }
 }
-bool initialized(Ty t, string_view mask) {
+bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0) {
   if (t->array()) {
     for (int i = 0; i < t->count; ++i)
-      if (!initialized(t->elem, mask.substr(i * t->elem->size())))
+      if (!initialized(t->elem, mask, data, at + i * t->elem->size()))
         return false;
   } else if (t->object()) {
-    for (auto field : t->record->fields) {
-      if (!initialized(field->type, mask.substr(field->offset)))
-        return false;
-      if (t->record->is_union)
-        break;
+    if (t->record->is_union) {
+      for (auto &member : data.active)
+        if (member.offset == at && member.type == t->record->name)
+          return initialized(t->record->fields.at(member.index)->type, mask,
+                             data, at);
+      return true;
     }
-  } else if (mask.substr(0, t->ref() ? 8 : t->size()).contains('\0'))
+    for (auto field : t->record->fields)
+      if (!initialized(field->type, mask, data, at + field->offset))
+        return false;
+  } else if (mask.substr(at, t->ref() ? 8 : t->size()).contains('\0'))
     return false;
   return true;
 }
@@ -260,7 +297,7 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       complete_evaluation(ctx, m);
       ir::VM vm(m, true);
       auto mask = vm.materialize(".Lcf.initialize", d);
-      if (required && !initialized(var.type, mask))
+      if (required && !initialized(var.type, mask, d))
         fail(var.loc, "uninitialized subobject in constant initializer",
              "E.constexpr");
     }

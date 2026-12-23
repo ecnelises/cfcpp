@@ -637,8 +637,14 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
         return invoke(resolve(methods, {b}, a, loc, op), {b}, a, loc);
       AssignmentCandidates set(ty, a->type, std::move(methods));
       auto selected = resolve(set.all(), {b}, a, loc, op);
-      if (!set.implicit(selected))
-        return invoke(selected, {b}, a, loc);
+      if (!set.implicit(selected)) {
+        // A defaulted trivial assignment has the same lifetime effects
+        // as an implicit one, including on a union member in the lhs.
+        if (!selected->defaulted || !transfer_member(*selected) || !b->type ||
+            !transfer_for(a->type, true, !b->lvalue, b->type->is_const).trivial)
+          return invoke(selected, {b}, a, loc);
+        require_access(*selected, loc, a->type->record);
+      }
     }
   }
   // An unqualified implicit assignment operator also accepts an rvalue

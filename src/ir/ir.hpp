@@ -1,5 +1,6 @@
 #pragma once
 #include "base/base.hpp"
+#include <map>
 #include <optional>
 #include <unordered_map>
 
@@ -72,6 +73,8 @@ enum Op {
   End,
   Freeze,
   Bounds,
+  UnionField,
+  UnionActivate,
   Distance,
   Guard,
   Jump,
@@ -110,12 +113,33 @@ struct Function {
   vector<Type> types() const;
   std::unordered_map<int, int> labels() const;
 };
+// A union path on a constant relocation is relative to its target symbol.
+// A static object's activity map uses offsets in that object's own bytes.
+struct UnionState {
+  int offset;
+  string type;
+  int extent, index;
+  bool subobject = false;
+};
+struct UnionLayout {
+  struct Field {
+    string name;
+    int size;
+    bool implicit;
+    vector<int> common;
+    bool operator==(const Field &) const = default;
+  };
+  int size;
+  vector<Field> fields;
+  bool operator==(const UnionLayout &) const = default;
+};
 struct Fixup {
   int offset;
   string symbol;
   int64_t addend = 0;
   // Optional half-open subobject range, relative to the symbol.
   int64_t lo = 0, hi = -1;
+  vector<UnionState> path;
 };
 struct Data {
   string name;
@@ -125,12 +149,14 @@ struct Data {
   bool readonly = false;
   vector<Fixup> fixups;
   bool weak = false;
+  vector<UnionState> active;
 };
 struct Module {
   Target target = Target::host();
   Dialect dialect;
   vector<Function> functions;
   vector<Data> data;
+  std::map<string, UnionLayout, std::less<>> unions;
   Json json() const;
   static Module parse(const Json &);
   void verify() const;

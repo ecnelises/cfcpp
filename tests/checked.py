@@ -1,3 +1,4 @@
+import copy
 import json
 import unittest
 
@@ -25,6 +26,47 @@ def make_checked(tool):
                 self.assertEqual(report["location"], loc)
             else:
                 self.assertEqual(report["result"], 0)
+
+        def test_union_image(self):
+            source = """
+union U { int a; int b; };
+constexpr U one{.b = 42};
+constexpr auto pointer = &one.a;
+int main() { U v{5}; v.b=v.a; return *pointer; }
+"""
+            ir = json.loads(tool("fe", "--target=vm", "-", input=source))
+            layout, = ir["unions"]
+            self.assertEqual([f["name"] for f in layout["fields"]], ["a", "b"])
+            objects = {d["name"]: d for d in ir["data"]}
+            self.assertEqual(objects["one"]["active"][0]["index"], 1)
+            self.assertEqual(objects["pointer"]["fixups"][0]["path"][0]["index"], 0)
+            optimized = tool("opt", "-O2", "-", input=json.dumps(ir))
+            self.assertEqual(json.loads(optimized)["unions"], ir["unions"])
+            image = tool("codegen", "-o", "-", input=optimized)
+            report = json.loads(tool("vm", "--json", input=image, ok=False))
+            self.assertEqual(report["code"], "E.vm.ub.union")
+            self.assertEqual(report["location"]["line"], 5)
+            for item in ("layout", "path", "active", "prefix", "selector", "depth", "target"):
+                with self.subTest(item=item):
+                    bad = copy.deepcopy(ir)
+                    obj = {d["name"]: d for d in bad["data"]}
+                    code = bad["functions"][0]["code"]
+                    if item == "layout":
+                        bad["unions"].clear()
+                    elif item == "path":
+                        obj["pointer"]["fixups"][0]["path"][0]["index"] = -1
+                    elif item == "active":
+                        obj["one"]["active"][0]["offset"] = 9
+                    elif item == "prefix":
+                        bad["unions"][0]["fields"][0]["common"] = [0, 20]
+                    elif item == "selector":
+                        next(i for i in code if i["op"] == "union_field")["imm"] = 2
+                    elif item == "depth":
+                        next(i for i in code if i["op"] == "union_activate")["imm"] = -1
+                    else:
+                        bad["target"] = "x86_64-linux"
+                    error = tool("opt", "--verify", "--json", input=json.dumps(bad), ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.ir.verify")
 
         def test_integer_rules(self):
             for ty in ("i32", "u32"):

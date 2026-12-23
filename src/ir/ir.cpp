@@ -47,6 +47,8 @@ constexpr string_view ops[] = {"nop",
                                "end",
                                "freeze",
                                "bounds",
+                               "union_field",
+                               "union_activate",
                                "distance",
                                "guard",
                                "jump",
@@ -61,6 +63,26 @@ bool flag(const Json &node, string_view key) {
 void put(Json &j, string key, bool b) {
   if (b)
     j[std::move(key)] = true;
+}
+Json encode_members(const vector<UnionState> &members) {
+  Json::Array output;
+  for (auto &member : members) {
+    Json state{{"offset", member.offset},
+               {"type", member.type},
+               {"extent", member.extent},
+               {"index", member.index}};
+    put(state, "subobject", member.subobject);
+    output.push_back(std::move(state));
+  }
+  return output;
+}
+vector<UnionState> decode_members(const Json &states) {
+  vector<UnionState> members;
+  for (auto &state : states.array())
+    members.push_back({state.at("offset").integer(), state.at("type").str(),
+                       state.at("extent").integer(),
+                       state.at("index").integer(), flag(state, "subobject")});
+  return members;
 }
 } // namespace
 string_view name(Type t) { return types[t]; }
@@ -133,6 +155,8 @@ Json Module::json() const {
     put(obj, "local", d.local);
     put(obj, "weak", d.weak);
     put(obj, "readonly", d.readonly);
+    if (!d.active.empty())
+      obj["active"] = encode_members(d.active);
     if (!d.fixups.empty()) {
       Json::Array refs;
       for (auto &r : d.fixups) {
@@ -142,6 +166,8 @@ Json Module::json() const {
           ref["lo"] = r.lo;
           ref["hi"] = r.hi;
         }
+        if (!r.path.empty())
+          ref["path"] = encode_members(r.path);
         refs.push_back(std::move(ref));
       }
       obj["fixups"] = std::move(refs);
@@ -187,10 +213,30 @@ Json Module::json() const {
       fn["startup"] = f.startup;
     fns.push_back(std::move(fn));
   }
-  return dialect.describe({{"format", "cfcpp.ir/1"},
-                           {"target", target.name()},
-                           {"data", std::move(objects)},
-                           {"functions", std::move(fns)}});
+  auto result = dialect.describe({{"format", "cfcpp.ir/1"},
+                                  {"target", target.name()},
+                                  {"data", std::move(objects)},
+                                  {"functions", std::move(fns)}});
+  if (!unions.empty()) {
+    Json::Array layouts;
+    for (auto &[type, layout] : unions) {
+      Json::Array fields;
+      for (auto &f : layout.fields) {
+        Json::Array common;
+        for (int size : f.common)
+          common.emplace_back(size);
+        fields.emplace_back(Json{{"name", f.name},
+                                 {"size", f.size},
+                                 {"implicit", f.implicit},
+                                 {"common", std::move(common)}});
+      }
+      layouts.emplace_back(Json{{"type", type},
+                                {"size", layout.size},
+                                {"fields", std::move(fields)}});
+    }
+    result["unions"] = std::move(layouts);
+  }
+  return result;
 }
 Module Module::parse(const Json &j) {
   if (j.at("format").str() != "cfcpp.ir/1")
@@ -198,6 +244,21 @@ Module Module::parse(const Json &j) {
   Module m;
   m.target = require_input(Target::parse(j.at("target").str()));
   m.dialect = require_input(Dialect::from_ir(j));
+  if (!j.get("unions").null())
+    for (auto &v : j.at("unions").array()) {
+      auto [pos, inserted] = m.unions.try_emplace(v.at("type").str());
+      if (!inserted)
+        fail({}, "duplicate union layout", "E.ir.verify");
+      auto &layout = pos->second;
+      layout.size = v.at("size").integer();
+      for (auto &f : v.at("fields").array()) {
+        UnionLayout::Field field{f.at("name").str(), f.at("size").integer(),
+                                 f.at("implicit").boolean()};
+        for (auto &size : f.at("common").array())
+          field.common.push_back(size.integer());
+        layout.fields.push_back(std::move(field));
+      }
+    }
   if (!j.get("data").null())
     for (auto &v : j.at("data").array()) {
       auto &d = m.data.emplace_back();
@@ -208,6 +269,8 @@ Module Module::parse(const Json &j) {
       d.local = flag(v, "local");
       d.weak = flag(v, "weak");
       d.readonly = flag(v, "readonly");
+      if (!v.get("active").null())
+        d.active = decode_members(v.at("active"));
       if (!v.get("fixups").null())
         for (auto &r : v.at("fixups").array()) {
           d.fixups.push_back(
@@ -215,6 +278,8 @@ Module Module::parse(const Json &j) {
                r.get("addend").null() ? 0 : r.at("addend").number(),
                r.get("lo").null() ? 0 : r.at("lo").number(),
                r.get("hi").null() ? -1 : r.at("hi").number()});
+          if (!r.get("path").null())
+            d.fixups.back().path = decode_members(r.at("path"));
         }
     }
   for (auto &v : j.at("functions").array()) {

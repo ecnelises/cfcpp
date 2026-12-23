@@ -30,6 +30,24 @@ void check_address(Context &ctx, const string &symbol, Loc loc) {
          "E.template.address");
 }
 
+// [temp.type] Equal addresses need not designate the same object. Retain
+// the selected variants in an object, and the path taken through any
+// unions in the referent of a pointer or reference.
+string variants(const vector<ir::UnionState> &states) {
+  string key;
+  for (auto &member : states)
+    key += "_u" + to_string(member.offset) + "_" + hex_bytes(member.type) +
+           "_" + to_string(member.index);
+  return key;
+}
+
+string referent(const ir::Fixup &fix) {
+  auto key = hex_bytes(fix.symbol) + "_" + to_string(fix.addend);
+  if (fix.hi >= 0)
+    key += "_r" + to_string(fix.lo) + "_" + to_string(fix.hi);
+  return key + variants(fix.path);
+}
+
 TemplateValue parameter_object(Context &ctx, Expr value) {
   auto type = value->type->plain;
   auto loc = value->loc;
@@ -46,13 +64,14 @@ TemplateValue parameter_object(Context &ctx, Expr value) {
   temp.init = value;
   static_initialize(ctx, temp, true);
   auto &data = *temp.image;
-  string key = "obj" + hex_bytes(data.bytes);
-  if (type->object() && type->record->is_union && value->var)
-    key += "_" + hex_bytes(value->var->name);
+  std::ranges::sort(data.active, {}, [](auto &member) {
+    return std::pair{member.offset, string_view(member.type)};
+  });
+  std::ranges::sort(data.fixups, {}, &ir::Fixup::offset);
+  string key = "obj" + hex_bytes(data.bytes) + variants(data.active);
   for (auto &fix : data.fixups) {
     check_address(ctx, fix.symbol, loc);
-    key += "_" + to_string(fix.offset) + "_" + hex_bytes(fix.symbol) + "_" +
-           to_string(fix.addend);
+    key += "_p" + to_string(fix.offset) + "_" + referent(fix);
   }
   // A plain relocation lowers directly to a symbol. A subobject also
   // needs the bounds recorded by VM::materialize to survive substitution.
@@ -60,13 +79,12 @@ TemplateValue parameter_object(Context &ctx, Expr value) {
     if (data.fixups.empty())
       return {ctx.literal(loc, type, 0), "0"};
     auto &fix = data.fixups.front();
-    key = "addr" + hex_bytes(fix.symbol) + "_" + to_string(fix.addend);
-    if (fix.hi < 0) {
+    key = "addr" + referent(fix);
+    if (fix.hi < 0 && fix.path.empty()) {
       auto result = ctx.make(N::ConstantAddress, loc, type, {}, fix.symbol);
       result->bits = uint64_t(fix.addend);
       return {result, std::move(key)};
     }
-    key += "_" + to_string(fix.lo) + "_" + to_string(fix.hi);
   }
   auto &canonical = ctx.parameter_objects[type->name + "=" + key];
   if (!canonical) {
@@ -90,8 +108,6 @@ TemplateValue template_value(Context &ctx, Expr expr) {
   if (type->object() || type->member_function() || type->ptr())
     return parameter_object(ctx, expr);
   auto number = constant(ctx, expr);
-  if (type->member() && type->record->is_union && expr->var)
-    return {expr, "field" + hex_bytes(expr->var->name)};
   return {ctx.literal(expr->loc, type, number), to_string(number)};
 }
 

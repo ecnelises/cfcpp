@@ -6,8 +6,21 @@ namespace cf::ir {
 // A pointer's numeric representation travels separately from the allocation
 // and subobject it designates. No source address is ever a host pointer.
 class VM {
+  // Intern paths by offset and member, independently of an allocation.
+  // This keeps pointer arithmetic and repeated projections comparable.
+  struct MemberPath {
+    size_t parent, at;
+    string_view type;
+    int extent, index;
+    bool subobject;
+    auto operator<=>(const MemberPath &) const = default;
+  };
+  std::map<MemberPath, size_t> path_ids;
+  vector<MemberPath> paths{MemberPath{}};
+  size_t intern(MemberPath path);
   struct Provenance {
     uint64_t owner = 0, lo = 0, hi = 0;
+    size_t path = 0;
     bool operator==(const Provenance &) const = default;
   };
   struct Value {
@@ -34,6 +47,11 @@ class VM {
     // Byte states still reject accesses to destroyed members. Track their
     // enclosing placement objects independently, even at the same offset.
     std::map<size_t, vector<Placement>> active;
+    struct ActiveMember {
+      int extent, index;
+    };
+    using UnionKey = std::pair<size_t, string_view>;
+    std::map<UnionKey, ActiveMember> unions;
     void begin_object(size_t at, size_t size, string_view type);
     bool end_object(size_t at, size_t size, string_view type);
   };
@@ -56,6 +74,11 @@ class VM {
   std::pair<Region *, size_t> resolve(Value p, size_t n, bool writing = false,
                                       size_t alignment = 1,
                                       bool storage_only = false);
+  Value project(Value p, const Inst &inst, uint64_t index);
+  void activate(Value p, size_t count, bool explicit_init);
+  void check_members(const Region &r, Value p, size_t n, bool writing) const;
+  void forget_members(Region &r, Value p, size_t size);
+  void copy_members(Region &dst, Value a, const Region &src, Value b, size_t n);
   string read_bytes(Value p, size_t n);
   void put(Value p, string_view bytes, Provenance origin);
   Value invoke(const string &name, const vector<Value> &args, int depth);

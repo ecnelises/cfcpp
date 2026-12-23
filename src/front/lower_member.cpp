@@ -1,4 +1,5 @@
 #include "front/lower.hpp"
+#include "front/union.hpp"
 
 namespace cf::front {
 // A member function pointer is a 16-byte value. The first word holds
@@ -77,6 +78,13 @@ int Lower::member_place(Expr e) {
     b.emit(ir::Guard, ir::Void, {cast(encoded, ir::I64, ir::Bool)}, 6);
   auto delta =
       b.emit(ir::Sub, ir::I64, {encoded, b.literal(member_bias, ir::I64)});
+  auto record = e->arg(1)->type->record;
+  if (record->is_union) {
+    if (!checked)
+      return base;
+    describe_union(module, *record);
+    return b.emit(ir::UnionField, ir::Ptr, {base, delta}, 0, 0, record->name);
+  }
   auto address = b.emit(ir::Add, ir::Ptr, {base, delta});
   if (checked && e->type->size() > 0)
     address = b.emit(ir::Bounds, ir::Ptr, {address}, e->type->size());

@@ -142,6 +142,8 @@ int Lower::place(Expr e) {
     auto p = offset(place(e->arg()), e->var->offset);
     if (e->var->type->ref())
       return b.emit(ir::Load, ir::Ptr, {p});
+    if (checked && e->var->owner && e->var->owner->is_union)
+      return union_field(p, e->var);
     if (checked && e->type->size() > 0)
       p = b.emit(ir::Bounds, ir::Ptr, {p}, e->type->size());
     return p;
@@ -173,6 +175,11 @@ int Lower::place(Expr e) {
     if (e->text == "=") {
       rhs = value(e->arg(1));
       dest = place(e->arg());
+      b.loc = e->loc;
+      if (!e->type->object() || transfer_for(e->type, true, !e->arg(1)->lvalue,
+                                             e->arg(1)->type->is_const)
+                                    .trivial)
+        activate_assignment(dest, e->arg());
     } else {
       dest = place(e->arg());
       bound[e->arg()] = dest;
@@ -323,6 +330,13 @@ int Lower::binary(Expr e) {
   b.loc = e->loc;
   if (a->type->member_function() && (op == "==" || op == "!="))
     return member_equal(lhs, rhs, op == "!=");
+  if (a->type->member() && a->type->record->is_union &&
+      (op == "==" || op == "!=")) {
+    // [expr.eq] Two non-null data member pointers to the same union
+    // compare equal even if they designate different members.
+    return b.emit(operation(op), ir::Bool,
+                  {cast(lhs, ir::I64, ir::Bool), cast(rhs, ir::I64, ir::Bool)});
+  }
   if (op == "<=>") {
     // Materialize each operand once. The three comparisons are mutually
     // exclusive. When all are false the operands are unordered.

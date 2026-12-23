@@ -68,6 +68,14 @@ void Lower::init(int p, Ty type, Expr e) {
     if (e->text == "value" ||
         (type->array() && !type->elem->aggregate() && e->text != "default"))
       b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
+    if (checked && e->text == "value" && type->object() &&
+        type->record->is_union && !type->record->fields.empty() &&
+        e->children.empty()) {
+      auto field = type->record->fields.front();
+      int address = union_field(p, field, true);
+      b.emit(ir::Fill, ir::Void, {address, b.literal(0, ir::U8)},
+             field->type->size());
+    }
     auto start = rollback.size();
     size_t listed = e->children.size() - size_t(type->array() && e->bits);
     for (size_t i = 0; i < listed; ++i) {
@@ -78,6 +86,8 @@ void Lower::init(int p, Ty type, Expr e) {
                                  : type->record->fields.at(i);
       auto part = field ? field->type : type->elem;
       int address = offset(p, field ? field->offset : i * part->size());
+      if (field && type->record->is_union)
+        address = union_field(address, field, true);
       init(address, part, e->arg(i));
       completed_part(address, part);
     }
@@ -446,6 +456,7 @@ void Lower::statement(Expr e) {
   case N::Decl:
     if (e->var->storage == Storage::Field) {
       int slot = offset(object, e->var->offset);
+      slot = union_field(slot, e->var, true);
       init(slot, e->var->type, e->arg());
       if (e->var->type->aggregate())
         constructing.emplace_back(slot, e->var->type);

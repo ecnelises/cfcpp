@@ -31,7 +31,7 @@ void privatize(Module &m, Names &used, size_t unit) {
   };
   for (auto &f : m.functions)
     for (auto &op : f.code)
-      if (!op.symbol.empty())
+      if (op.op == Call || op.op == Addr)
         rewrite(op.symbol);
   for (auto &d : m.data)
     for (auto &ref : d.fixups)
@@ -70,6 +70,11 @@ Module merge(vector<Module> modules) {
   for (size_t unit = 0; unit < modules.size(); ++unit) {
     auto &m = modules[unit];
     privatize(m, used, unit);
+    for (auto &[name, layout] : m.unions) {
+      auto [pos, fresh] = out.unions.try_emplace(name, std::move(layout));
+      if (!fresh && pos->second != layout)
+        conflict(name);
+    }
     for (auto &d : m.data) {
       if (funcs.contains(d.name))
         conflict(d.name);

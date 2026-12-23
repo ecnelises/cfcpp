@@ -142,6 +142,8 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
   if (!storage_only && n &&
       string_view(r.initialized).substr(off, n).contains(Inactive))
     ub("lifetime", "access to storage outside an object's lifetime");
+  if (!storage_only && n && p.origin.path)
+    check_members(r, p, n, writing);
   if (checked && p.bits % alignment)
     ub("alignment", "misaligned object access");
   if (writing && !r.writable)
@@ -191,7 +193,11 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
   for (auto &d : m.data) {
     auto p = alloc(d.bytes.size(), Static, true, !d.readonly).bits;
     addresses[d.name] = p;
-    memory.at(p).bytes = d.bytes;
+    auto &region = memory.at(p);
+    region.bytes = d.bytes;
+    for (auto &member : d.active)
+      region.unions[{member.offset, member.type}] = {member.extent,
+                                                     member.index};
   }
   for (auto &d : m.data)
     for (auto &fix : d.fixups) {
@@ -203,6 +209,13 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
           error("invalid subobject in constant pointer relocation");
         p.origin.lo = p.bits + fix.lo;
         p.origin.hi = p.bits + fix.hi;
+      }
+      for (auto &state : fix.path) {
+        if (size_t(state.offset) + state.extent >
+            pointer(p.bits).origin.hi - p.bits)
+          error("invalid union in constant pointer relocation");
+        p.origin.path = intern({p.origin.path, size_t(state.offset), state.type,
+                                state.extent, state.index, state.subobject});
       }
       r.pointers[fix.offset] = p.origin;
     }
@@ -261,7 +274,16 @@ string VM::materialize(const string &initializer, Data &dest) {
       error("allocation was not released in constant evaluation");
   auto &r = memory.at(out.bits);
   dest.bytes = r.bytes;
+  // Inactive bytes (e.g. a union's previous larger member) cannot
+  // distinguish two template parameter objects with the same value.
+  for (size_t i = 0; i < dest.bytes.size(); ++i)
+    if (r.initialized[i] != Initialized)
+      dest.bytes[i] = '\0';
   dest.fixups.clear();
+  dest.active.clear();
+  for (auto &[key, member] : r.unions)
+    dest.active.push_back(
+        {int(key.first), string(key.second), member.extent, member.index});
   for (auto &[off, provenance] : r.pointers) {
     uint64_t bits = 0;
     for (int i = 7; i >= 0; --i)
@@ -284,6 +306,12 @@ string VM::materialize(const string &initializer, Data &dest) {
       fix.lo = provenance.lo - owner;
       fix.hi = provenance.hi - owner;
     }
+    for (auto id = provenance.path; id; id = paths[id].parent) {
+      auto &node = paths[id];
+      fix.path.push_back({int(node.at), string(node.type), node.extent,
+                          node.index, node.subobject});
+    }
+    std::ranges::reverse(fix.path);
     dest.fixups.push_back(std::move(fix));
     dest.bytes.replace(off, 8, 8, '\0');
   }
@@ -327,6 +355,9 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
     if (!align || (align & (align - 1)) || align > 16)
       error("invalid object alignment");
     auto [r, off] = resolve(p, n, true, align, true);
+    if (p.origin.path && !paths[p.origin.path].subobject)
+      activate(p, 1, true);
+    forget_members(*r, p, n);
     r->begin_object(off, n, object_type);
     r->forget(off, n);
     r->initialized.replace(off, n, n, Uninitialized);
@@ -337,6 +368,15 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args) {
     auto [r, off] = resolve(args[0], n, false, 1, true);
     if (!r->end_object(off, n, object_type))
       resolve(args[0], n);
+    auto p = args[0];
+    if (p.origin.path) {
+      check_members(*r, p, n, false);
+      auto &member = paths[p.origin.path];
+      if (!member.subobject && member.at == off &&
+          n == p.origin.hi - p.origin.lo)
+        r->unions.erase({off, member.type});
+    }
+    forget_members(*r, p, n);
     r->initialized.replace(off, n, n, Inactive);
     r->forget(off, n);
     return 0;
@@ -554,8 +594,20 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
       resolve(a, 0);
       if (uint64_t(x.imm) > a.origin.hi - a.bits)
         ub("bounds", "subobject extends past its enclosing object");
-      v = {a.bits, {a.origin.owner, a.bits, a.bits + uint64_t(x.imm)}};
+      v = {a.bits,
+           {a.origin.owner, a.bits, a.bits + uint64_t(x.imm), a.origin.path}};
+      if (a.origin.path && !paths[a.origin.path].subobject) {
+        auto path = paths[a.origin.path];
+        path.subobject = true;
+        v.origin.path = intern(path);
+      }
       break;
+    case UnionField:
+      v = project(a, x, x.args.size() == 2 ? b.bits : uint64_t(x.imm));
+      break;
+    case UnionActivate:
+      activate(a, x.imm ? size_t(x.imm) : 1, x.imm == 0);
+      continue;
     case Distance:
       if (a.origin != b.origin || (!a.origin.owner && (a.bits || b.bits)))
         ub("pointer-difference",

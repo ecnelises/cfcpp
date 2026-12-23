@@ -13,6 +13,8 @@ void VM::copy(Value a, Value b, size_t n, bool aggregate) {
   // union storage. It does not read that storage as an object. Still reject
   // transfers from or into a dead complete object.
   if (aggregate && n) {
+    check_members(*source, b, n, false);
+    check_members(*dest, a, n, true);
     auto dead = [n](Region *r, size_t at) {
       if (string_view(r->initialized)
               .substr(at, n)
@@ -53,6 +55,7 @@ void VM::copy(Value a, Value b, size_t n, bool aggregate) {
     origins[pos + it->first - off] = it->second;
   dest->forget(pos, n);
   dest->bytes.replace(pos, n, bytes);
+  copy_members(*dest, a, *source, b, n);
   dest->initialized.replace(pos, n, init);
   dest->pointers.insert(origins.begin(), origins.end());
 }

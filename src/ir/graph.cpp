@@ -94,6 +94,30 @@ void symbol(const string &s) {
 }
 } // namespace
 void Module::verify() const {
+  for (auto &[type, layout] : unions) {
+    if (target.arch != Target::VM || type.empty() || layout.size <= 0 ||
+        layout.fields.empty())
+      reject("invalid union layout");
+    for (auto &field : layout.fields) {
+      if (field.size <= 0 || field.size > layout.size || field.name.empty() ||
+          (!field.common.empty() &&
+           field.common.size() != layout.fields.size()))
+        reject("invalid union field layout");
+      for (size_t i = 0; i < field.common.size(); ++i)
+        if (field.common[i] < 0 || field.common[i] > field.size ||
+            field.common[i] > layout.fields[i].size)
+          reject("invalid common initial sequence");
+    }
+  }
+  auto check_state = [&](const UnionState &state) {
+    if (target.arch != Target::VM || state.offset < 0 || state.type.empty() ||
+        state.extent <= 0 || state.index < 0)
+      reject("invalid union state");
+    if (auto it = unions.find(state.type);
+        it == unions.end() || it->second.size != state.extent ||
+        size_t(state.index) >= it->second.fields.size())
+      reject("union state does not match layout");
+  };
   std::unordered_set<string> defs;
   std::unordered_map<string, const Function *> decls;
   auto define = [&](const string &s) {
@@ -107,8 +131,21 @@ void Module::verify() const {
       reject("a local data definition cannot be weak");
     if (d.align < 1 || d.align > 16 || !std::has_single_bit(unsigned(d.align)))
       reject("invalid data alignment");
+    std::set<std::pair<int, string_view>> members;
+    for (auto &state : d.active) {
+      check_state(state);
+      if (size_t(state.offset) + state.extent > d.bytes.size() ||
+          state.subobject || !members.emplace(state.offset, state.type).second)
+        reject("invalid static union activity");
+    }
     std::set<int> offsets;
     for (auto &r : d.fixups) {
+      for (auto &member : r.path) {
+        check_state(member);
+        if (r.addend < member.offset ||
+            r.addend > int64_t(member.offset) + member.extent)
+          reject("relocation outside its union path");
+      }
       symbol(r.symbol);
       if (r.lo < 0 || r.hi < -1 || (r.hi < 0 && r.lo != 0) ||
           (r.hi >= 0 && (r.lo > r.addend || r.addend > r.hi)))
@@ -170,7 +207,7 @@ void Module::verify() const {
         bad("checked operation requires the VM target");
       if (x.op == Addr || x.op == Call)
         symbol(x.symbol);
-      else if (!x.symbol.empty())
+      else if (x.op != UnionField && !x.symbol.empty())
         bad("unexpected symbol");
       if (x.op == Alloc) {
         if (x.imm <= 0 || x.imm > INT_MAX || x.extra < 1 || x.extra > 16 ||
@@ -228,6 +265,22 @@ void Module::verify() const {
       case Bounds:
         arity(1);
         check(t == Ptr && arg(0) == Ptr && x.imm > 0, "expected byte extent");
+        break;
+      case UnionField: {
+        if (x.args.size() == 2)
+          check(arg(1) == I64 && !x.imm, "invalid union member index");
+        else
+          arity(1);
+        auto it = unions.find(x.symbol);
+        check(t == Ptr && arg(0) == Ptr && it != unions.end() && x.imm >= 0 &&
+                  size_t(x.imm) < it->second.fields.size(),
+              "invalid union field");
+        break;
+      }
+      case UnionActivate:
+        arity(1);
+        check(!t && arg(0) == Ptr && x.imm >= 0 && x.imm <= INT_MAX,
+              "invalid union lifetime transition");
         break;
       case Distance:
         arity(2);

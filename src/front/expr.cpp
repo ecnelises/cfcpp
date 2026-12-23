@@ -498,6 +498,7 @@ Expr Parser::postfix(Expr e) {
           diagnostic(t.loc, "built-in subscripting requires one expression",
                      "E.subscript.arity");
         e = deref(binary("+", e, indices.front(), t.loc), t.loc);
+        e->text = "[]";
       }
     } else if (take(".") || take("->")) {
       if (take("~")) {

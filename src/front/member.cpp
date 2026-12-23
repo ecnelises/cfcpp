@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include <algorithm>
 
 namespace cf::front {
 // A nested-name-specifier before '*' is part of a declarator, while a
@@ -59,7 +60,13 @@ Expr Parser::member_address(Loc loc) {
         auto e = ctx.make(N::MemberAddress, loc, ty.member(parent, field->type),
                           {}, key);
         e->var = field;
-        e->bits = member_bias + field->offset;
+        // All union fields have offset zero. Preserve the ordinal so
+        // applying a pointer to member can still check its lifetime.
+        auto displacement = parent->is_union
+                                ? std::ranges::find(parent->fields, field) -
+                                      parent->fields.begin()
+                                : field->offset;
+        e->bits = member_bias + displacement;
         return e;
       }
       auto set = candidates(key);
