@@ -71,14 +71,16 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   return true;
 }
 [[noreturn]] void VM::error(string s, string code) const {
-  // A library precondition is violated at the call. Keep the site of
-  // the check as a note and use the caller's location for the diagnostic.
+  // Anchor a failure inside the target library at its user call. Stop
+  // at a callback written by the user, even if another library wrapper
+  // appears further up the stack. Keep the failing instruction as a note.
   size_t frames = trace.size();
-  bool at_call = code == "E.vm.ub.precondition" && frames && trace.back().first;
+  auto library = [&](size_t i) { return fns.at(trace[i].second)->library; };
+  bool precondition = code == "E.vm.ub.precondition";
+  bool checked =
+      code.starts_with("E.vm.ub.") || code.starts_with("E.vm.erroneous.");
+  bool at_call = checked && frames && trace.back().first && library(frames - 1);
   if (at_call) {
-    // A library customization point can invoke several header-defined
-    // wrappers. Walk only consecutive library frames, stopping at user code.
-    auto library = [&](size_t i) { return fns.at(trace[i].second)->library; };
     while (frames > 1 && library(frames - 1) && library(frames - 2) &&
            trace[frames - 2].first)
       --frames;
@@ -86,7 +88,9 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   Error ex(at_call ? trace[frames - 1].first : loc, std::move(s),
            strict ? "E.constexpr" : std::move(code));
   if (at_call) {
-    ex.notes.emplace_back(loc, "precondition checked here");
+    ex.notes.emplace_back(
+        loc, precondition ? "precondition checked here"
+                          : "failing operation in the standard library");
     for (size_t i = trace.size(); i > frames && ex.notes.size() < 8; --i)
       ex.notes.emplace_back(trace[i - 1].first,
                             "called from within the library");

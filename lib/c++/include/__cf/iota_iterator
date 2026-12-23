@@ -1,0 +1,195 @@
+#pragma once
+#include <iterator>
+
+namespace std {
+namespace __cf_ranges {
+template <class W>
+using IotaDifference =
+    conditional_t<integral<W> && (sizeof(iter_difference_t<W>) <= sizeof(W)),
+                  long long, iter_difference_t<W>>;
+
+template <class W>
+concept Decrementable = incrementable<W> && requires(W w) {
+  { --w } -> same_as<W &>;
+  { w-- } -> same_as<W>;
+};
+template <class W>
+concept Advanceable = Decrementable<W> && totally_ordered<W> &&
+                      requires(W i, const W j, const IotaDifference<W> n) {
+                        { i += n } -> same_as<W &>;
+                        { i -= n } -> same_as<W &>;
+                        W(j + n);
+                        W(n + j);
+                        W(j - n);
+                        { j - j } -> convertible_to<IotaDifference<W>>;
+                      };
+#if __cplusplus >= 202302L
+template <class W> struct IotaCategory {};
+template <class W>
+  requires incrementable<W>
+struct IotaCategory<W> {
+#else
+template <class W> struct IotaCategory {
+#endif
+  // Supply the legacy traits directly. Inferring them through
+  // equality would consult weakly_incrementable again via ADL
+  // when Bound is unreachable_sentinel_t.
+  using iterator_category = input_iterator_tag;
+  using reference = W;
+};
+
+template <class W, class Bound> class IotaIterator : public IotaCategory<W> {
+  W current = W();
+
+public:
+  using iterator_concept = conditional_t<
+      Advanceable<W>, random_access_iterator_tag,
+      conditional_t<Decrementable<W>, bidirectional_iterator_tag,
+                    conditional_t<incrementable<W>, forward_iterator_tag,
+                                  input_iterator_tag>>>;
+  using difference_type = IotaDifference<W>;
+  using value_type = W;
+  IotaIterator()
+    requires default_initializable<W>
+  = default;
+  constexpr explicit IotaIterator(W v) : current(v) {}
+  constexpr W operator*() const noexcept(is_nothrow_copy_constructible_v<W>) {
+    return current;
+  }
+  constexpr IotaIterator &operator++() {
+    ++current;
+    return *this;
+  }
+  constexpr void operator++(int) { ++*this; }
+  constexpr IotaIterator operator++(int)
+    requires incrementable<W>
+  {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr IotaIterator &operator--()
+    requires Decrementable<W>
+  {
+    --current;
+    return *this;
+  }
+  constexpr IotaIterator operator--(int)
+    requires Decrementable<W>
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr IotaIterator &operator+=(difference_type n)
+    requires Advanceable<W>
+  {
+    if constexpr (unsigned_integral<W>)
+      current += static_cast<W>(n);
+    else
+      current += n;
+    return *this;
+  }
+  constexpr IotaIterator &operator-=(difference_type n)
+    requires Advanceable<W>
+  {
+    if constexpr (unsigned_integral<W>)
+      current -= static_cast<W>(n);
+    else
+      current -= n;
+    return *this;
+  }
+  constexpr W operator[](difference_type n) const
+    requires Advanceable<W>
+  {
+    return W(current + n);
+  }
+  friend constexpr bool operator==(const IotaIterator &x, const IotaIterator &y)
+    requires equality_comparable<W>
+  {
+    return x.current == y.current;
+  }
+  friend constexpr bool operator<(const IotaIterator &x, const IotaIterator &y)
+    requires totally_ordered<W>
+  {
+    return x.current < y.current;
+  }
+  friend constexpr bool operator>(const IotaIterator &x, const IotaIterator &y)
+    requires totally_ordered<W>
+  {
+    return y < x;
+  }
+  friend constexpr bool operator<=(const IotaIterator &x, const IotaIterator &y)
+    requires totally_ordered<W>
+  {
+    return !(y < x);
+  }
+  friend constexpr bool operator>=(const IotaIterator &x, const IotaIterator &y)
+    requires totally_ordered<W>
+  {
+    return !(x < y);
+  }
+  friend constexpr auto operator<=>(const IotaIterator &x,
+                                    const IotaIterator &y)
+    requires(totally_ordered<W> && three_way_comparable<W>)
+  {
+    return x.current <=> y.current;
+  }
+  friend constexpr IotaIterator operator+(IotaIterator i, difference_type n)
+    requires Advanceable<W>
+  {
+    i += n;
+    return i;
+  }
+  friend constexpr IotaIterator operator+(difference_type n, IotaIterator i)
+    requires Advanceable<W>
+  {
+    return i + n;
+  }
+  friend constexpr IotaIterator operator-(IotaIterator i, difference_type n)
+    requires Advanceable<W>
+  {
+    i -= n;
+    return i;
+  }
+  friend constexpr difference_type operator-(const IotaIterator &x,
+                                             const IotaIterator &y)
+    requires Advanceable<W>
+  {
+    if constexpr (integral<W>) {
+      // Widen before subtracting, keeping unsigned values near their
+      // maximum and signed values on opposite sides of zero in range.
+      using U = make_unsigned_t<difference_type>;
+      return static_cast<difference_type>(static_cast<U>(x.current) -
+                                          static_cast<U>(y.current));
+    } else
+      return x.current - y.current;
+  }
+  constexpr const W &__value() const noexcept { return current; }
+};
+template <class W, class Bound> class IotaSentinel {
+  using Iter = IotaIterator<W, Bound>;
+  Bound stop = Bound();
+
+public:
+  IotaSentinel() = default;
+  constexpr explicit IotaSentinel(Bound b) : stop(b) {}
+  constexpr const Bound &__value() const noexcept { return stop; }
+  friend constexpr bool operator==(const Iter &i, const IotaSentinel &s) {
+    return i.__value() == s.stop;
+  }
+  friend constexpr iter_difference_t<W> operator-(const Iter &i,
+                                                  const IotaSentinel &s)
+    requires sized_sentinel_for<Bound, W>
+  {
+    return i.__value() - s.stop;
+  }
+  friend constexpr iter_difference_t<W> operator-(const IotaSentinel &s,
+                                                  const Iter &i)
+    requires sized_sentinel_for<Bound, W>
+  {
+    return s.stop - i.__value();
+  }
+};
+} // namespace __cf_ranges
+} // namespace std

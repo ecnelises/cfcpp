@@ -1,6 +1,8 @@
 #pragma once
 #include <__cf/range_all>
 #include <__cf/range_concepts>
+#include <__cf/range_iota>
 #include <__cf/range_single>
 #include <__cf/subrange>
+#include <__cf/version_ranges>
 #include <__cf/view_interface>

@@ -18,6 +18,8 @@ The last command returns `result=42`. `--entry` uses link symbols, with the exam
 
 Without `--json`, the output of the executed program is forwarded, and the process return value is the low eight bits of the program result. With it, a successfully executed tool returns 0, and the standard output is JSON containing `result`, `steps`, `stdout`, and `stderr`. Upon immediate stop, the tool returns a non-zero value, and diagnostics are written to standard error.
 
+When an operation within the target standard library triggers undefined behavior or an error behavior check, the primary diagnostic points to the expression in the user source code that enters that library call. `notes` The location of the failing instruction within the library and any intermediate calls are preserved. If the library invokes a function passed in by the user, the location stops within the user function, preventing errors inside the callback from being attributed to the library entry point.
+
 | Control items | Default value | Meaning |
 |---|---|---|
 | `--steps` | 1000000 | Explain the execution instruction budget |

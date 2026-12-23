@@ -358,6 +358,32 @@ int main(){ int32_t n = -42; assert(++n); if(true and n < 0) printf("%d", abs(n)
             result = json.loads(tool("", "--run", "--json", "-", input=src))
             self.assertEqual((result["result"], result["stdout"]), (0, "42"))
 
+        def test_library_call_sites(self):
+            cases = ROOT / "tests/conformance/cases/vm"
+            for suffix, reason, header in [
+                ("origin", "precondition", "range_iota"),
+                ("direct", "overflow", "iota_iterator"),
+                ("nested", "overflow", "iota_iterator"),
+                ("cb", "overflow", "invoke_traits"),
+            ]:
+                with self.subTest(suffix=suffix):
+                    source = cases / f"view-iota-{suffix}.cpp"
+                    line, = [i for i, text in enumerate(source.read_text().splitlines(), 1)
+                             if "// cf-fail" in text]
+                    ir = tool("fe", "--target=vm", "-std=c++23", source)
+                    optimized = tool("opt", "-O2", "-", input=ir)
+                    image = tool("codegen", "-o", "-", input=optimized)
+                    diag = json.loads(tool("vm", "--json", input=image, ok=False))
+                    self.assertEqual(diag["code"], "E.vm.ub." + reason)
+                    self.assertEqual(diag["location"]["line"], line)
+                    self.assertEqual(Path(diag["location"]["file"]), source)
+                    notes = [Path(note["location"]["file"]).name for note in diag["notes"]]
+                    self.assertEqual(notes[0], header)
+                    if suffix == "nested":
+                        self.assertIn("ranges_operations", notes[1:])
+                    if suffix == "cb":
+                        self.assertEqual(notes[-1], source.name)
+
         def test_library_diagnostics(self):
             for header, src, reason in [
                 ("vector", "std::vector<int> v{1, 2}; return v[2];", "precondition"),

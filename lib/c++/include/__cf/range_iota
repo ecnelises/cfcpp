@@ -1,0 +1,126 @@
+#pragma once
+#include <__cf/iota_iterator>
+#include <__cf/range_closure>
+#include <__cf/view_interface>
+#include <compare>
+
+namespace std {
+namespace __cf_ranges {
+template <class W, class B>
+concept IotaTypes =
+    weakly_incrementable<W> && semiregular<B> && __cf::WeakEquality<W, B> &&
+#if __cplusplus < 202302L
+    semiregular<W>;
+#else
+    copyable<W>;
+#endif
+template <class W, class B>
+concept IotaBounds = IotaTypes<W, B> && (!integral<W> || !integral<B> ||
+                                         is_signed_v<W> == is_signed_v<B>);
+} // namespace __cf_ranges
+
+namespace ranges {
+template <class W, class Bound = unreachable_sentinel_t>
+  requires __cf_ranges::IotaTypes<W, Bound>
+class iota_view : public view_interface<iota_view<W, Bound>> {
+  using Iter = __cf_ranges::IotaIterator<W, Bound>;
+  using Sentinel = __cf_ranges::IotaSentinel<W, Bound>;
+  using Last = conditional_t<
+      same_as<W, Bound>, Iter,
+      conditional_t<same_as<Bound, unreachable_sentinel_t>, Bound, Sentinel>>;
+  W current = W();
+  Bound stop = Bound();
+  constexpr void validate() const {
+    if constexpr (totally_ordered_with<W, Bound>)
+      __builtin_cfcpp_precondition(bool(current <= stop));
+  }
+
+public:
+  iota_view()
+    requires default_initializable<W>
+  = default;
+  constexpr explicit iota_view(W v) : current(v) { validate(); }
+  constexpr
+#if __cplusplus >= 202302L
+      explicit
+#endif
+      iota_view(type_identity_t<W> v, type_identity_t<Bound> b)
+      : current(v), stop(b) {
+    validate();
+  }
+#if __cplusplus < 202302L
+  constexpr iota_view(Iter i, Sentinel s) : iota_view(*i, s.__value()) {}
+#else
+private:
+  static constexpr const Bound &endpoint(const Last &s) {
+    if constexpr (same_as<Bound, unreachable_sentinel_t>)
+      return s;
+    else
+      return s.__value();
+  }
+
+public:
+  constexpr explicit iota_view(Iter i, Last s)
+      : iota_view(i.__value(), endpoint(s)) {}
+#endif
+  constexpr Iter begin() const { return Iter(current); }
+  constexpr Last end() const {
+    if constexpr (same_as<Bound, unreachable_sentinel_t>)
+      return unreachable_sentinel;
+    else
+      return Last(stop);
+  }
+#if __cplusplus >= 202603L
+  constexpr bool empty() const { return current == stop; }
+#endif
+  constexpr auto size() const
+    requires((same_as<W, Bound> && __cf_ranges::Advanceable<W>) ||
+             (integral<W> && integral<Bound>) || sized_sentinel_for<Bound, W>)
+  {
+    // Subtract in the unsigned common width. This also works when
+    // negating the initial value in W would overflow.
+    using U = make_unsigned_t<decltype(stop - current)>;
+    if constexpr (integral<W> && integral<Bound>)
+      return static_cast<U>(stop) - static_cast<U>(current);
+    else
+      return static_cast<U>(stop - current);
+  }
+};
+template <class W> iota_view(W) -> iota_view<W>;
+template <class W, class B>
+  requires __cf_ranges::IotaBounds<W, B>
+iota_view(W, B) -> iota_view<W, B>;
+template <class W, class Bound>
+inline constexpr bool enable_borrowed_range<iota_view<W, Bound>> = true;
+} // namespace ranges
+namespace __cf_ranges {
+struct Iota {
+  template <class W>
+    requires IotaTypes<decay_t<W>, unreachable_sentinel_t>
+  constexpr auto operator()(W &&w) const {
+    return ranges::iota_view<decay_t<W>>(std::forward<W>(w));
+  }
+  template <class W, class B>
+    requires IotaBounds<decay_t<W>, decay_t<B>>
+  constexpr auto operator()(W &&w, B &&b) const {
+    return ranges::iota_view<decay_t<W>, decay_t<B>>(std::forward<W>(w),
+                                                     std::forward<B>(b));
+  }
+};
+#if __cplusplus >= 202603L
+struct Indices {
+  template <class B>
+    requires IntegerLike<B>
+  constexpr auto operator()(B &&b) const {
+    return Iota{}(remove_cvref_t<B>(0), std::forward<B>(b));
+  }
+};
+#endif
+} // namespace __cf_ranges
+namespace ranges::views {
+inline constexpr __cf_ranges::Iota iota{};
+#if __cplusplus >= 202603L
+inline constexpr __cf_ranges::Indices indices{};
+#endif
+} // namespace ranges::views
+} // namespace std

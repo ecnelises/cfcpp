@@ -13,6 +13,7 @@
 #include <__cf/version_iterator>
 #include <__cf/version_memory>
 #include <__cf/version_optional>
+#include <__cf/version_ranges>
 #include <__cf/version_tuple>
 #include <__cf/version_type_traits>
 #include <__cf/version_utility>
