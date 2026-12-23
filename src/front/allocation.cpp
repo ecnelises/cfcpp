@@ -133,7 +133,7 @@ Expr Parser::storage_operation(Loc loc, bool release) {
 }
 
 Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc) {
-  auto p = arrow ? decay(operand) : address(operand, loc);
+  auto p = arrow ? decay(arrow_pointer(operand, loc)) : address(operand, loc);
   if (!p->type || !p->type->ptr() || p->type->elem->incomplete())
     diagnostic(loc, "explicit destructor needs a complete type", "E.dtor.type");
   auto id = identifier();

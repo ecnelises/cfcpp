@@ -149,15 +149,27 @@ Expr Parser::named(string name, Loc loc) {
   diagnostic(loc, "use of undeclared identifier '" + name + "'",
              "E.lookup.name");
 }
+Expr Parser::arrow_pointer(Expr object, Loc loc) {
+  // [over.ref] A proxy can return another proxy. Re-select on its
+  // result category, allowing different ref-qualified overloads on
+  // the same class, and diagnose a cycle before unbounded expansion.
+  std::unordered_set<Function *> selected;
+  for (int depth = 0; object->type && object->type->object(); ++depth) {
+    auto op = member(object, "operator->", loc, false, false);
+    object = call(op, {}, loc);
+    if (object->fn && !selected.insert(object->fn).second)
+      diagnostic(loc, "circular operator-> delegation",
+                 "E.operator.arrow.cycle");
+    if (depth >= 512)
+      diagnostic(loc, "operator-> chain exceeds implementation limit",
+                 "E.operator.arrow.depth");
+  }
+  return object;
+}
 Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
                     bool read_arguments) {
-  if (arrow) {
-    if (object->type && object->type->object()) {
-      auto op = member(object, "operator->", loc, false, false);
-      object = call(op, {}, loc);
-    }
-    object = deref(object, loc);
-  }
+  if (arrow)
+    object = deref(arrow_pointer(object, loc), loc);
   if (!object->type || !object->type->object())
     diagnostic(loc, "member access requires a class object");
   auto record = object->type->record;

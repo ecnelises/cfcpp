@@ -290,6 +290,13 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
       is("(") &&
       (is("*", 1) || is("&", 1) || is("&&", 1) || starts_member_pointer(1) ||
        (!abstract && !parameter && peek(1).id() && is(")", 2)));
+  // A parameter can have a parenthesized name. Prefer a parameter
+  // type-list if the identifier is itself a type ([dcl.ambig.res]).
+  if (parameter && !abstract && is("(") && peek(1).id() && is(")", 2)) {
+    ++pos;
+    paren = !type_start();
+    --pos;
+  }
   size_t open = pos;
   if (paren)
     group("(", ")");
@@ -334,6 +341,17 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
               !peek(i - 1).is("decltype") &&
               !peek(i - 1).is("__builtin_cfcpp_type")) {
             const auto &next = peek(i + 1);
+            // T(a,b) can declare a parameter of function type only
+            // when a itself starts a parameter declaration. T(a)
+            // remains ambiguous and must keep its declaration reading.
+            if (next.id() && peek(i + 2).is(",")) {
+              auto saved = pos;
+              pos += i + 1;
+              bool begins_type = type_start();
+              pos = saved;
+              if (!begins_type)
+                return false;
+            }
             if (next.kind == Kind::Number || next.kind == Kind::String ||
                 next.kind == Kind::Character || next.is("true") ||
                 next.is("false") || next.is("nullptr") || next.is("{") ||

@@ -183,6 +183,7 @@ class Parser {
   Expr prefix();
   Expr allocation(Loc loc, bool construct_at);
   Expr storage_operation(Loc loc, bool release);
+  Expr arrow_pointer(Expr object, Loc loc);
   Expr explicit_destructor(Expr operand, bool arrow, Loc loc);
   Expr primary();
   Expr lambda();
