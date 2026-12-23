@@ -232,7 +232,7 @@ class Parser {
   Expr numeric_literal(const Token &token, size_t suffix, bool floating);
   Expr member(Expr object, string name, Loc loc, bool arrow,
               bool read_arguments = true, Ty conversion = nullptr);
-  Expr overload_binary(const string &op, Expr a, Expr b, Loc loc);
+  Expr overload_operator(const string &op, Expr a, Expr b, Loc loc);
   void declare_comparison(Function *comparison);
   void define_comparisons(Record &record);
   void define_comparison(Record &record, Function &comparison);

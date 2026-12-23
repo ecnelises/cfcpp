@@ -564,26 +564,10 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
     return ctx.make(N::Address, loc, nullptr, {e}, op);
   if (!e->type)
     diagnostic(loc, "unresolved unary operand");
-  if (e->type->object()) {
-    Args args;
-    if (post)
-      args.push_back(literal(loc, 0));
-    auto methods = functions(e->type->plain->name + "::operator" + op, args,
-                             loc, nullptr, nullptr, e);
-    if (!methods.empty())
-      return invoke(resolve(methods, args, e, loc, op), args, e, loc);
-  }
-  if (e->type->object() || e->type->k == K::Enum) {
-    Args args{e};
-    if (post)
-      args.push_back(literal(loc, 0));
-    auto operators = free_operators("operator" + op, args, loc);
-    auto best = best_overload(operators, args, nullptr);
-    if (best)
-      return invoke(*best, std::move(args), nullptr, loc);
-    if (best.error().kind != OverloadFailure::NoMatch)
-      resolve(operators, args, nullptr, loc, op);
-  }
+  if (e->type->object() || e->type->k == K::Enum)
+    if (auto result =
+            overload_operator(op, e, post ? literal(loc, 0) : nullptr, loc))
+      return result;
   if (op == "+" && e->type->object() && e->type->record->captureless &&
       !ctx.generic.contains(e->type->record->name + "::operator()") &&
       e->type->record->methods.size() == 1)
@@ -619,18 +603,18 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
     diagnostic(loc, "unresolved operand to '" + op + "'");
   if (op == ".*" || op == "->*") {
     if (op == "->*" && (a->type->object() || b->type->object()))
-      if (auto result = overload_binary(op, a, b, loc))
+      if (auto result = overload_operator(op, a, b, loc))
         return result;
     return bind_member(a, b, op == "->*", loc);
   }
   if (a->type->object() || b->type->object() || a->type->k == K::Enum ||
       b->type->k == K::Enum) {
-    if (auto result = overload_binary(op, a, b, loc))
+    if (auto result = overload_operator(op, a, b, loc))
       return result;
     if (op == "==" || op == "!=") {
-      auto eq = op == "!=" ? overload_binary("==", a, b, loc) : nullptr;
+      auto eq = op == "!=" ? overload_operator("==", a, b, loc) : nullptr;
       if (!eq)
-        eq = overload_binary("==", b, a, loc);
+        eq = overload_operator("==", b, a, loc);
       if (eq) {
         if (eq->type->k != K::Bool)
           diagnostic(loc, "a rewritten equality candidate must return bool",
@@ -639,9 +623,9 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
       }
     } else if (op == "<=>" || comparison(op)) {
       if (op != "<=>")
-        if (auto cmp = overload_binary("<=>", a, b, loc))
+        if (auto cmp = overload_operator("<=>", a, b, loc))
           return binary(op, cmp, literal(loc, 0), loc);
-      if (auto cmp = overload_binary("<=>", b, a, loc))
+      if (auto cmp = overload_operator("<=>", b, a, loc))
         return binary(op, literal(loc, 0), cmp, loc);
     }
   }
@@ -749,12 +733,16 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
                   {convert(a, t), convert(b, t)}, op);
 }
 Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
-  if (a->type && a->type->object()) {
+  if (op != "=" && a->type &&
+      (a->type->object() || a->type->k == K::Enum ||
+       (b->type && (b->type->object() || b->type->k == K::Enum)))) {
+    if (auto result = overload_operator(op, a, b, loc))
+      return result;
+  }
+  if (op == "=" && a->type && a->type->object()) {
     auto methods = functions(a->type->plain->name + "::operator" + op, {b}, loc,
                              nullptr, nullptr, a);
     if (!methods.empty()) {
-      if (op != "=")
-        return invoke(resolve(methods, {b}, a, loc, op), {b}, a, loc);
       AssignmentCandidates set(ty, a->type, std::move(methods));
       auto selected = resolve(set.all(), {b}, a, loc, op);
       if (!set.implicit(selected)) {

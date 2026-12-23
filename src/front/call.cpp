@@ -294,12 +294,21 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       return 0;
     return r;
   };
+  // [over.match.oper] Member and non-member operators compete on all
+  // operands. In the mixed set, align the first non-member parameter
+  // with the member's explicit or implicit object parameter.
+  auto free_operator = [&](Function *f) { return object && !f->owner; };
+  auto parameters = [&](Function *f) {
+    return f->non_object_parameters().subspan(size_t(free_operator(f)));
+  };
   for (auto f : set) {
     if (f->method() && !object && !f->ctor)
       continue;
     if (object && !f->accepts_implicit_object(object))
       continue;
-    auto params = f->non_object_parameters();
+    if (free_operator(f) && f->params.empty())
+      continue;
+    auto params = parameters(f);
     if (args.size() > params.size() && !f->variadic)
       continue;
     if (args.size() < params.size() && !params[args.size()]->has_initializer())
@@ -310,7 +319,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     Ty receiver = nullptr;
     if (object) {
       int r = 0;
-      if (f->explicit_object()) {
+      if (f->explicit_object() || free_operator(f)) {
         receiver = f->params.front()->type;
         r = conversion_rank(object, receiver);
         if (r >= 99)
@@ -352,9 +361,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         auto index = i - size_t(object != nullptr);
         if (args[index]->kind == N::Init && !args[index]->type) {
           auto list = [&](Function *f) {
-            if (index >= f->non_object_parameters().size())
+            if (index >= parameters(f).size())
               return false;
-            auto t = f->non_object_parameters()[index]->type;
+            auto t = parameters(f)[index]->type;
             if (t->ref())
               t = t->elem;
             return t->object() &&
@@ -370,9 +379,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           // comparing the worst individual conversions. Unknown bounds
           // initialize exactly the supplied elements.
           auto array = [&](Function *f) -> Ty {
-            if (index >= f->non_object_parameters().size())
+            if (index >= parameters(f).size())
               return nullptr;
-            auto t = f->non_object_parameters()[index]->type;
+            auto t = parameters(f)[index]->type;
             return t->ref() && t->elem->array() ? t->elem : nullptr;
           };
           auto left = array(a.fn), right = array(b.fn);
@@ -405,11 +414,11 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       auto operand = object;
       if (!comparing_object) {
         size_t index = i - size_t(object != nullptr);
-        if (index >= a.fn->non_object_parameters().size() ||
-            index >= b.fn->non_object_parameters().size())
+        if (index >= parameters(a.fn).size() ||
+            index >= parameters(b.fn).size())
           continue;
-        first = a.fn->non_object_parameters()[index]->type;
-        second = b.fn->non_object_parameters()[index]->type;
+        first = parameters(a.fn)[index]->type;
+        second = parameters(b.fn)[index]->type;
         operand = args[index];
       }
       // [over.ics.rank] The final standard sequences are comparable
@@ -528,8 +537,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
              more_constrained(pattern(a.fn), pattern(b.fn));
     }
     if (a.fn->pattern && b.fn->pattern) {
-      auto order = order_call_templates(*this, *a.fn->pattern, *b.fn->pattern,
-                                        args.size());
+      auto order = order_call_templates(
+          *this, *a.fn->pattern, *b.fn->pattern,
+          args.size() + size_t(free_operator(a.fn) && free_operator(b.fn)));
       if (order) {
         if (*order != 0)
           return *order > 0;

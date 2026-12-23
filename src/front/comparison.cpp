@@ -3,29 +3,35 @@
 #include <functional>
 
 namespace cf::front {
-Expr Parser::overload_binary(const string &op, Expr a, Expr b, Loc loc) {
+Expr Parser::overload_operator(const string &op, Expr first, Expr second,
+                               Loc loc) {
   string name = "operator" + op;
-  if (a->type->object()) {
-    auto methods = functions(a->type->plain->name + "::" + name, {b}, loc,
-                             nullptr, nullptr, a);
-    std::erase_if(methods, [&](Function *f) {
-      auto params = f->non_object_parameters();
-      return params.size() != 1 || rank(b, params[0]->type) >= 99 ||
-             !f->accepts_implicit_object(a);
-    });
-    if (!methods.empty())
-      return invoke(resolve(methods, {b}, a, loc, name), {b}, a, loc);
+  Args operands{first};
+  Args rest;
+  if (second) {
+    operands.push_back(second);
+    rest.push_back(second);
   }
-  auto set = free_operators(name, {a, b}, loc);
-  std::erase_if(set, [&](Function *f) {
-    return f->method() || f->params.size() != 2 ||
-           rank(a, f->params[0]->type) >= 99 ||
-           rank(b, f->params[1]->type) >= 99;
-  });
-  if (!set.empty())
-    return invoke(resolve(set, {a, b}, nullptr, loc, name), {a, b}, nullptr,
-                  loc);
-  return nullptr;
+  Overloads set;
+  if (first->type->object()) {
+    auto r = first->type->record;
+    auto source = r->bases.empty() ? r : member_owner(r, name, loc);
+    if (source)
+      set = functions(source->name + "::" + name, rest, loc, nullptr, nullptr,
+                      first);
+  }
+  for (auto f : free_operators(name, operands, loc))
+    if (!f->owner)
+      set.push_back(f);
+  if (set.empty())
+    return nullptr;
+  auto selected = best_overload(set, rest, first);
+  if (!selected && selected.error().kind == OverloadFailure::NoMatch)
+    return nullptr;
+  auto f = selected ? *selected : resolve(set, rest, first, loc, name);
+  if (f->owner)
+    return invoke(f, std::move(rest), first, loc);
+  return invoke(f, std::move(operands), nullptr, loc);
 }
 
 void Parser::declare_comparison(Function *f) {
