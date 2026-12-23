@@ -516,7 +516,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     Expr init = nullptr;
     Ty type = d.type;
     if (member && (equal || is("{")))
-      save_member_default(v, equal);
+      save_default(v, equal);
     else if (direct && is("(")) {
       auto where = pop().loc;
       auto args = list(")");
@@ -643,7 +643,6 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.return_constraint = spec.type_constraint;
   current.variadic = d.variadic;
   current.constant = spec.constant || spec.immediate;
-  current.constrained = constrained;
   current.template_order = template_order;
   current.immediate = spec.immediate;
   current.owner = block ? nullptr : owner;
@@ -688,6 +687,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.function_template =
       current.instantiated &&
       (!declaring_class || specialization != declaring_class->name);
+  // Constraints on the enclosing class do not distinguish its members.
+  current.constrained = current.function_template && constrained;
   current.explicit_ctor = spec.explicit_ctor;
   current.weak =
       !current.local && (spec.inline_decl || current.constant || owner ||
@@ -867,14 +868,17 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (defined && prev->defined)
       diagnostic(d.loc, "redefinition of function '" + current.name + "'");
     for (size_t i = 0; i < d.params.size(); ++i) {
-      auto &old = prev->params[i]->init;
-      auto &now = d.params[i]->init;
-      if (old && now)
+      auto old = prev->params[i];
+      auto now = d.params[i];
+      if (old->has_initializer() && now->has_initializer())
         diagnostic(d.loc, "duplicate default argument");
-      if (old)
-        now = old;
-      else if (now)
-        old = now;
+      if (now->has_initializer())
+        std::swap(old, now);
+      now->init = old->init;
+      if (old->pending_default) {
+        now->pending_default = true;
+        ctx.default_initializers.emplace(now, ctx.default_initializers.at(old));
+      }
     }
     // A matching namespace declaration makes the function visible
     // to ordinary lookup even when its definition was a hidden friend.

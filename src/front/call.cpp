@@ -270,7 +270,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     }
     if (args.size() > f->params.size() && !f->variadic)
       continue;
-    if (args.size() < f->params.size() && !f->params[args.size()]->init)
+    if (args.size() < f->params.size() &&
+        !f->params[args.size()]->has_initializer())
       continue;
     if (!eligible(f))
       continue;
@@ -320,6 +321,27 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
             less = true;
             continue;
           }
+          // [over.ics.rank] Compare initialized element counts before
+          // comparing the worst individual conversions. Unknown bounds
+          // initialize exactly the supplied elements.
+          auto array = [&](Function *f) -> Ty {
+            if (index >= f->params.size())
+              return nullptr;
+            auto t = f->params[index]->type;
+            return t->ref() && t->elem->array() ? t->elem : nullptr;
+          };
+          auto left = array(a.fn), right = array(b.fn);
+          if (left && right && left->elem == right->elem &&
+              left->count != right->count) {
+            auto length = [&](Ty t) {
+              return t->count ? size_t(t->count) : args[index]->children.size();
+            };
+            if (length(left) != length(right) ? length(left) > length(right)
+                                              : !left->count)
+              return false;
+            less = true;
+            continue;
+          }
         }
       }
       if (a.score[i] > b.score[i])
@@ -348,8 +370,16 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         auto operand = args[index];
         Node converted{N::Unresolved, operand->loc};
         if (a.score[i] == 4) {
-          if (!operand->type)
-            continue;
+          if (!operand->type) {
+            // A braced list can materialize the same class temporary
+            // for either reference binding. Compare those bindings too.
+            auto left = first->ref() ? first->elem : first;
+            auto right = second->ref() ? second->elem : second;
+            if (!left->object() || left->plain != right->plain)
+              continue;
+            converted.type = left->plain;
+            operand = &converted;
+          }
           auto fn = conversion_function(operand, first);
           if (fn != conversion_function(operand, second))
             continue;
@@ -420,6 +450,30 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       return true;
     if (a.fn->function_template != b.fn->function_template)
       return !a.fn->function_template;
+    if (!a.fn->function_template) {
+      // [over.match.best] For ordinary functions this tie-break requires
+      // corresponding parameter lists. A requires-clause cannot break a
+      // tie between unrelated parameter types with equal conversion ranks.
+      if (!a.fn->constrained || a.fn->variadic != b.fn->variadic ||
+          !std::ranges::equal(a.fn->params, b.fn->params, [](auto x, auto y) {
+            return x->type->plain == y->type->plain;
+          }))
+        return false;
+      if (!b.fn->constrained)
+        return true;
+      auto pattern = [&](Function *f) {
+        Template def;
+        const auto &clause = ctx.member_constraints.at(f).clause;
+        def.loc = f->loc;
+        def.scope = clause.ns;
+        def.owner = clause.owner;
+        def.trailing = clause.tokens;
+        return def;
+      };
+      return ctx.member_constraints.contains(a.fn) &&
+             ctx.member_constraints.contains(b.fn) &&
+             more_constrained(pattern(a.fn), pattern(b.fn));
+    }
     if (a.fn->pattern && b.fn->pattern) {
       auto order = order_call_templates(*this, *a.fn->pattern, *b.fn->pattern,
                                         args.size());
@@ -489,7 +543,7 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
   if (!f->defined && !f->c_link && !f->no_throw)
     ctx.exceptions = true;
   while (args.size() < f->params.size())
-    args.push_back(f->params[args.size()]->init);
+    args.push_back(parameter_default(f->params[args.size()], loc));
   for (size_t i = 0; i < args.size(); ++i) {
     if (i < f->params.size())
       args[i] = args[i]->kind == N::Init && !args[i]->type

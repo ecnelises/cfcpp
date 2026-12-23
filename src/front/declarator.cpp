@@ -271,22 +271,12 @@ Vars Parser::parameters(bool &variadic) {
     auto v = ctx.variable(d.name, d.type, d.loc, Storage::Parameter);
     declare(v);
     if (take("=")) {
-      v->init = initialize(v->type, is("{") ? braced() : expression(2));
-      // [dcl.fct.default] sizeof and decltype have already discarded
-      // their operands. A remaining use of a parameter is evaluated.
-      auto check = [&](auto &&visit, Expr e) -> void {
-        if (!e)
-          return;
-        if (e->kind == N::Name && e->var &&
-            e->var->storage == Storage::Parameter)
-          diagnostic(e->loc,
-                     "parameter '" + e->var->name +
-                         "' used in a default argument",
-                     "E.param.default");
-        for (auto child : e->children)
-          visit(visit, child);
-      };
-      check(check, v->init);
+      // [temp.inst] An unused default argument is not instantiated
+      // with the signature of the function specialization.
+      if (!specialization.empty())
+        save_default(v, true);
+      else
+        parameter_default(v, v->loc);
       defaults = true;
     } else if (defaults)
       diagnostic(d.loc,

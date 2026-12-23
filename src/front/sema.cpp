@@ -253,6 +253,12 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     if (e->kind != N::Init)
       return 99;
     auto target = to->ref() ? to->elem : to;
+    if (target->array() && e->children.size() == 1) {
+      auto item = e->children.front();
+      if (item->type && item->type->array() &&
+          target->elem->plain == item->type->elem->plain)
+        return rank(item, to, user_conversion);
+    }
     if (to->k == K::Ref && target->array() && !target->elem->is_const)
       return 99;
     if (target->object() &&
@@ -265,9 +271,64 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
         worst = std::max(worst, rank(arg, elem, user_conversion));
       return worst;
     }
-    if (!target->aggregate() && e->children.size() > 1)
-      return 99;
-    return 2;
+    // [over.ics.list] The list has no type of its own. A scalar
+    // parameter uses its single element's conversion, or the identity
+    // sequence for an empty list. A class may require a constructor.
+    const auto &items = e->children;
+    if (to->k == K::Ref && !target->array() &&
+        (!target->is_const || target->is_volatile)) {
+      if (items.size() != 1 || !items.front()->type)
+        return 99;
+      return rank(items.front(), to, user_conversion);
+    }
+    if (target->array()) {
+      if ((!target->count && items.empty()) ||
+          (target->count && items.size() > size_t(target->count)))
+        return 99;
+      int worst = 0;
+      for (auto item : items)
+        worst = std::max(worst, rank(item, target->elem, user_conversion));
+      if (items.size() < size_t(target->count)) {
+        Node empty{N::Init, e->loc};
+        worst = std::max(worst, rank(&empty, target->elem, user_conversion));
+      }
+      return worst;
+    }
+    if (!target->object()) {
+      if (items.empty())
+        return 0;
+      if (items.size() != 1 ||
+          (items.front()->kind == N::Init && !items.front()->type))
+        return 99;
+      return rank(items.front(), to, user_conversion);
+    }
+    auto &record = *target->record;
+    if (items.empty()) {
+      bool declared = false, possible = false;
+      for (auto ctor : record.methods) {
+        if (!ctor->ctor)
+          continue;
+        declared = true;
+        if (ctor->params.empty() || ctor->params.front()->has_initializer()) {
+          possible = true;
+          break;
+        }
+        auto first = ctor->params.front()->type;
+        if (first->ref())
+          first = first->elem;
+        if ((ctor->params.size() == 1 || ctor->params[1]->has_initializer()) &&
+            first->plain->name.starts_with("std::initializer_list<")) {
+          possible = true;
+          break;
+        }
+      }
+      if (declared && !possible &&
+          !ctx.generic.contains(record.name + "::" + unqualified(record.name)))
+        return 99;
+    } else if (items.size() == 1 && items.front()->type &&
+               items.front()->type->plain == target->plain)
+      return rank(items.front(), to, user_conversion);
+    return 4;
   }
   Ty from = e->type;
   bool reference = to->ref();

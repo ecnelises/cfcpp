@@ -188,3 +188,9 @@ The [first array element](cases/library/layout-array-base.cpp) and [nested class
 ### Bit-field width and initialization
 
 All three baseline editions require a diagnostic for the [unnamed const bit-field](cases/diagnostics/bit-field-const-padding.cpp) under [class.bit](https://timsong-cpp.github.io/cppwp/n4861/class.bit). GCC 14 accepts the declaration in C++20 and C++23 modes. [Initializing an unsigned char from a six-bit unsigned field](cases/language/bit-field-narrow-width.cpp) qualifies for the bit-width exception in [N4950](https://timsong-cpp.github.io/cppwp/n4950/dcl.init.list) and [N5050](https://timsong-cpp.github.io/cppwp/n5050/dcl.init.list), but GCC 14 and Clang 19 still reject it in C++23 mode. The [N4861 narrowing rules](https://timsong-cpp.github.io/cppwp/n4861/dcl.init.list) lack this exception. A separate [diagnostic case](cases/diagnostics/bit-field-narrow-cxx20.cpp) covers it.
+
+### Empty initializer lists and arrays with unknown bounds
+
+[dcl.init.aggr](https://timsong-cpp.github.io/cppwp/n5050/dcl.init.aggr#10) in N5050 explicitly prohibits initializing arrays of unknown bound with an empty brace list. [Both direct binding](cases/diagnostics/list-empty-array-ref.cpp) and[binding through parameters](cases/diagnostics/list-empty-array-call.cpp) require the formation of such temporary arrays. GCC 14 still accepts these two examples when `-std=c++20` and `-std=c++23` are used together with `-pedantic-errors`. Clang 19 rejects them in C++20.
+
+[The overload case](cases/language/list-empty-array-overload.cpp) simultaneously provides candidates with known bounds. cfcpp and Clang 19 select it, while GCC 14 selects the parameter with unknown bounds. [over.ics.list](https://timsong-cpp.github.io/cppwp/n5050/over.ics.list#6) There is no specific rule for the worst conversion when bounds are unknown and there are no elements; current implementations exclude this candidate. The report retains this interpretive difference.

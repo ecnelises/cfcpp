@@ -148,8 +148,9 @@ class Parser {
   Ty enumeration(bool define);
   void record_body(Record *r);
   void complete_special_members(Record &record);
-  void save_member_default(Variable *field, bool equal);
+  void save_default(Variable *field, bool equal);
   Expr member_default(Variable *field);
+  Expr parameter_default(Variable *parameter, const Loc &use);
   void default_exceptions(Record &record);
   void require_destructor(Ty type, const Loc &loc);
   void base_clause(Record *r);

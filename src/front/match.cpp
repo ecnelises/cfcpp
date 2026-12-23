@@ -77,36 +77,36 @@ bool TemplateMatch::any(const Tokens &form) const {
   return std::ranges::any_of(form,
                              [&](auto &t) { return parameter(t) != nullptr; });
 }
-bool TemplateMatch::expansion(size_t size) {
-  if (pack_size && *pack_size != size)
-    return false;
-  pack_size = size;
+bool TemplateMatch::expansion(const Tokens &form, size_t size) {
+  // [temp.variadic] Only the packs expanded by the same ellipsis must
+  // agree in length. Another parameter can deduce an independent pack.
+  for (auto &token : form)
+    if (auto p = parameter(token); p && p->pack) {
+      auto &bound = packs[p->name];
+      if (bound.size && *bound.size != size)
+        return false;
+      bound.size = size;
+    }
   return true;
 }
 bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
-  if (param.type == bool(arg.value))
+  if (param.type == bool(arg.value) || (param.type && !param.accepts(arg.type)))
     return false;
-  if (param.type) {
-    if (!param.accepts(arg.type))
-      return false;
-    if (param.pack) {
-      if (pack_position < pack_types.size())
-        return pack_types[pack_position] == arg.type;
-      if (pack_position != pack_types.size())
-        return false;
-      pack_types.push_back(arg.type);
-    } else {
-      auto [it, inserted] = types.emplace(param.name, arg.type);
-      if (!inserted && it->second != arg.type)
-        return false;
+  if (param.pack) {
+    auto &elements = packs[param.name].elements;
+    if (pack_position < elements.size()) {
+      auto previous = elements[pack_position];
+      return param.type
+                 ? previous.type == arg.type
+                 : equivalent_values(parser.ctx, previous.value, arg.value);
     }
-  } else if (param.pack) {
-    if (pack_position < pack_values.size())
-      return equivalent_values(parser.ctx, pack_values[pack_position],
-                               arg.value);
-    if (pack_position != pack_values.size())
+    if (pack_position != elements.size())
       return false;
-    pack_values.push_back(arg.value);
+    elements.push_back(arg);
+  } else if (param.type) {
+    auto [it, inserted] = types.emplace(param.name, arg.type);
+    if (!inserted && it->second != arg.type)
+      return false;
   } else {
     auto [it, inserted] = values.emplace(param.name, arg.value);
     if (!inserted && !equivalent_values(parser.ctx, it->second, arg.value))
@@ -149,7 +149,7 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
     Tokens form = forms.back();
     form.pop_back();
     int before = order;
-    if (!expansion(args.size() - fixed))
+    if (!expansion(form, args.size() - fixed))
       return false;
     auto previous = pack_position;
     for (size_t i = fixed; i < args.size(); ++i) {
@@ -224,14 +224,16 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
       auto &bound_pack = binding.packs[p.name];
       bound_pack.type = p.type;
       auto &keys = bound_pack.names;
-      for (size_t i = 0; i < (p.type ? pack_types.size() : pack_values.size());
-           ++i) {
+      if (!packs.contains(p.name))
+        continue;
+      auto &elements = packs.at(p.name).elements;
+      for (size_t i = 0; i < elements.size(); ++i) {
         auto name = "__cf_pack_" + p.name + "_" + to_string(i);
         keys.push_back(name);
         if (p.type)
-          binding.names[name] = pack_types[i];
+          binding.names[name] = elements[i].type;
         else
-          put(name, pack_values[i]);
+          put(name, elements[i].value);
       }
     } else if (p.type) {
       if (!types.contains(p.name))

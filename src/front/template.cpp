@@ -434,6 +434,14 @@ void Parser::template_decl() {
               def.body[1].is("(") &&
               std::ranges::any_of(def.body, [](auto &t) { return t.is("->"); });
   invent_parameters(def);
+  if (!def.partial &&
+      (def.record || def.alias || (def.variable && !def.is_concept)))
+    for (size_t i = 1; i < def.params.size(); ++i)
+      if (def.params[i - 1].pack)
+        diagnostic(loc,
+                   "template parameter pack must be last in a primary class, "
+                   "variable or alias template",
+                   "E.template.pack");
   if (exporting && !owner && def.partial)
     diagnostic(loc, "a partial specialization cannot be exported",
                "E.module.export");
@@ -495,12 +503,16 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     input.fn = use.fn;
     input.unevaluated = use.unevaluated;
   };
-  bool variadic = !def.params.empty() && def.params.back().pack;
+  auto pack_begin = std::ranges::find(def.params, true, &TemplateParam::pack);
+  size_t pack_index = pack_begin - def.params.begin();
+  bool variadic = pack_begin != def.params.end();
   if (!variadic && args.size() > def.params.size())
     return {};
-  TemplateMatch deduction{*this, def, args.size()};
+  // Explicit arguments after the fixed prefix extend the first pack.
+  // Parameters to its right are deduced or use their defaults.
+  size_t explicit_count = std::min(pack_index, args.size());
+  TemplateMatch deduction{*this, def, explicit_count};
   auto &deduced = deduction.types;
-  auto &pack_types = deduction.pack_types;
   if (!def.conversion_type.empty()) {
     // [temp.deduct.conv] The conversion-type-id supplies the pattern.
     // No fictitious parameter is added to the actual member function.
@@ -546,7 +558,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       return {};
     auto fixed_count = forms.size() - size_t(expanding);
     if (variadic && expanding && call_args.size() >= fixed_count &&
-        !deduction.expansion(call_args.size() - fixed_count))
+        !deduction.expansion(forms.back(), call_args.size() - fixed_count))
       return {};
     size_t count =
         expanding ? call_args.size() : std::min(call_args.size(), forms.size());
@@ -640,12 +652,9 @@ string Parser::bind(const Template &def, vector<Tokens> args,
   for (size_t i = 0; i < def.params.size(); ++i) {
     auto &param = def.params[i];
     if (param.pack) {
-      if (i + 1 != def.params.size())
-        diagnostic(loc, "only a trailing template parameter pack is supported",
-                   "E.template.pack");
-      size_t inferred =
-          param.type ? pack_types.size() : deduction.pack_values.size();
-      size_t count = std::max(inferred, args.size() > i ? args.size() - i : 0);
+      const auto &elements = deduction.packs[param.name].elements;
+      size_t supplied = i == pack_index ? args.size() - explicit_count : 0;
+      size_t count = std::max(elements.size(), supplied);
       auto &bound_pack = scopes.back().packs[param.name];
       bound_pack.type = param.type;
       auto &names = bound_pack.names;
@@ -655,32 +664,31 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         names.push_back(name);
         if (j)
           key += ",";
-        Parser input(ctx, i + j < args.size() ? args[i + j] : Tokens{});
+        Parser input(ctx, j < supplied ? args[i + j] : Tokens{});
         if (!input.done())
           use_context(input);
         input.template_depth = template_depth;
         if (param.type) {
-          auto type =
-              !input.done() ? input.template_argument(param) : pack_types.at(j);
+          auto type = !input.done() ? input.template_argument(param)
+                                    : elements.at(j).type;
           if (!param.accepts(type))
             return {};
           scopes.back().names[name] = type;
           key += type->name;
         } else {
-          auto expr =
-              input.done() ? deduction.pack_values.at(j) : input.expression();
+          auto expr = input.done() ? elements.at(j).value : input.expression();
           bind_value(param, name, expr);
         }
         if (!input.done())
           input.error("unexpected tokens in template pack argument");
       }
-      break;
+      continue;
     }
-    auto input = i < args.size() ? args[i] : param.fallback;
+    auto input = i < explicit_count ? args[i] : param.fallback;
     if (i)
       key += ",";
     Parser value(ctx, std::move(input));
-    if (i < args.size()) {
+    if (i < explicit_count) {
       use_context(value);
     } else {
       // Defaults are written in the template's lexical context and
@@ -691,7 +699,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       value.scopes.push_back(scopes.back());
     }
     value.template_depth = template_depth;
-    if (i < args.size() && !def.record && !def.variable && !def.alias) {
+    if (i < explicit_count && !def.record && !def.variable && !def.alias) {
       // An explicit type cannot supply a non-type template parameter,
       // nor can a literal supply a type. Discard the candidate only.
       if (param.type && !param.template_params && !value.type_start())
@@ -716,17 +724,17 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       }
     }
     if (param.type) {
-      Ty type = i >= args.size() && deduced.contains(param.name)
+      Ty type = i >= explicit_count && deduced.contains(param.name)
                     ? deduced.at(param.name)
                 : !value.done() ? value.template_argument(param)
                                 : nullptr;
-      if (!param.accepts(type) || (i < args.size() && !value.done()))
+      if (!param.accepts(type) || (i < explicit_count && !value.done()))
         return {};
       scopes.back().names[param.name] = type;
       key += type->name;
     } else {
       Expr expression = nullptr;
-      if (i >= args.size() && deduction.values.contains(param.name))
+      if (i >= explicit_count && deduction.values.contains(param.name))
         expression = deduction.values.at(param.name);
       else if (!value.done())
         expression = value.expression();

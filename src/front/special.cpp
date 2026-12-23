@@ -82,7 +82,7 @@ void Parser::complete_special_members(Record &r) {
     }
     if (f->ctor) {
       declared_ctor = true;
-      if (f->params.empty() || f->params.front()->init) {
+      if (f->params.empty() || f->params.front()->has_initializer()) {
         if (ctor.method)
           ctor.deleted = true;
         ctor.method = f;

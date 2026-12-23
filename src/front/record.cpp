@@ -226,7 +226,7 @@ void Parser::record_body(Record *r) {
   for (auto field : r->fields) {
     if (!field->pending_default)
       continue;
-    ctx.member_initializers.at(field).scopes = scopes;
+    ctx.default_initializers.at(field).scopes = scopes;
     if (specialization.empty())
       member_default(field);
   }

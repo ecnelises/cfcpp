@@ -439,7 +439,7 @@ struct Context {
   Map<bool> concept_values;
   std::unordered_map<Function *, DelayedBody> delayed;
   std::unordered_map<Function *, MemberConstraint> member_constraints;
-  std::unordered_map<Variable *, DelayedBody> member_initializers;
+  std::unordered_map<Variable *, DelayedBody> default_initializers;
   Map<Ty> type_instances;
   std::unordered_map<Ty, TemplateInstance> instances;
   Map<string> namespace_alias;

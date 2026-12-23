@@ -19,17 +19,19 @@ struct TemplateMatch {
   int order = 0;
   Map<Ty> types;
   Map<Expr> values;
-  Types pack_types;
-  Args pack_values;
+  struct DeducedPack {
+    vector<TemplateArgument> elements;
+    std::optional<size_t> size;
+  };
+  Map<DeducedPack> packs;
   size_t pack_position = 0;
-  std::optional<size_t> pack_size;
   struct PendingArgument {
     Tokens pattern;
     TemplateArgument actual;
     size_t index;
   };
   vector<PendingArgument> pending_arguments;
-  bool expansion(size_t size);
+  bool expansion(const Tokens &form, size_t size);
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;

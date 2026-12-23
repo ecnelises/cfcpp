@@ -356,6 +356,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
       p.template_depth = g.template_depth;
       g.scopes.back().names[alias.name] = p.type_id();
     }
+    g.specialization = key;
     g.need(name);
     g.need("(");
     bool variadic = false;
@@ -372,7 +373,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
       list_ctor = false;
       if (args.size() > params.size() && !variadic)
         continue;
-      if (args.size() < params.size() && !params[args.size()]->init && has_ctor)
+      if (args.size() < params.size() &&
+          !params[args.size()]->has_initializer() && has_ctor)
         continue;
       for (size_t i = 0; i < args.size(); ++i)
         ranks.push_back(i < params.size() ? rank(args[i], params[i]->type) : 8);

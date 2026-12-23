@@ -177,7 +177,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         // the sole argument. If it cannot initialize any initializer_list
         // parameter, retry with the clauses as separate arguments.
         bool has_default = std::ranges::any_of(constructors, [](auto ctor) {
-          return ctor->params.empty() || ctor->params[0]->init;
+          return ctor->params.empty() || ctor->params[0]->has_initializer();
         });
         if (list_init && (!args.empty() || !has_default)) {
           auto list_ctors = functions(name, {value}, loc);
@@ -187,7 +187,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
           };
           std::erase_if(list_ctors, [&](auto ctor) {
             return ctor->params.empty() ||
-                   (ctor->params.size() > 1 && !ctor->params[1]->init) ||
+                   (ctor->params.size() > 1 &&
+                    !ctor->params[1]->has_initializer()) ||
                    !target(ctor)->name.starts_with("std::initializer_list<") ||
                    rank(value, ctor->params[0]->type) >= 99;
           });

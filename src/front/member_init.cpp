@@ -1,18 +1,21 @@
+#include "front/diagnostic.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
 namespace cf::front {
-// [class.mem.general] Keep the brace-or-equal-initializer until the
-// surrounding class is complete. Skip balanced subexpressions, including
-// lambda bodies, without instantiating names in their operands.
-void Parser::save_member_default(Variable *field, bool equal) {
+// [class.mem.general], [temp.inst] Save a default member initializer
+// or default argument without instantiating names in its operands.
+// Balanced subexpressions such as lambda bodies can contain commas.
+void Parser::save_default(Variable *field, bool equal) {
+  bool parameter = field->storage == Storage::Parameter;
   auto start = pos - size_t(equal);
   if (is("{"))
     group("{", "}");
   else {
     int angles = 0;
     auto expression_start = pos;
-    while (!done() && !is(";") && !is("}") && (angles || !is(","))) {
+    while (!done() && !is(";") && !is("}") && !is(")") &&
+           (angles || !is(","))) {
       if (is("("))
         group("(", ")");
       else if (is("["))
@@ -44,22 +47,86 @@ void Parser::save_member_default(Variable *field, bool equal) {
         pop();
       }
     }
+    if (pos == expression_start && parameter)
+      diagnostic(field->loc, "expected default argument", "E.param.default");
+    if (parameter) {
+      // A direct id-expression in a default argument is potentially
+      // evaluated, independently of template substitution. Leave
+      // unevaluated operands to the full expression parser.
+      size_t first = expression_start;
+      while (first < pos && tokens[first].is("("))
+        ++first;
+      if (first < pos && tokens[first].id() &&
+          scopes.back().vars.contains(tokens[first].text))
+        diagnostic(tokens[first].loc,
+                   "parameter '" + tokens[first].text +
+                       "' used in a default argument",
+                   "E.param.default");
+    }
     if (pos == expression_start)
       diagnostic(field->loc, "expected member initializer", "E.init.member");
   }
   field->pending_default = true;
-  ctx.member_initializers.emplace(
+  ctx.default_initializers.emplace(
       field, DelayedBody{Tokens(tokens.begin() + start, tokens.begin() + pos),
-                         {},
-                         ns,
-                         owner,
+                         parameter ? scopes : vector<Scope>{}, ns, owner,
                          template_depth});
+}
+
+Expr Parser::parameter_default(Variable *v, const Loc &use) {
+  if (v->init)
+    return v->init;
+  auto parse = [&](Parser &parser) {
+    auto value = parser.initialize(
+        v->type, parser.is("{") ? parser.braced() : parser.expression(2));
+    // [dcl.fct.default] sizeof and decltype have already discarded
+    // their operands. A remaining use of a parameter is evaluated.
+    auto check = [&](auto &&visit, Expr e) -> void {
+      if (!e)
+        return;
+      if (e->kind == N::Name && e->var && e->var->storage == Storage::Parameter)
+        diagnostic(e->loc,
+                   "parameter '" + e->var->name +
+                       "' used in a default argument",
+                   "E.param.default");
+      for (auto child : e->children)
+        visit(visit, child);
+    };
+    check(check, value);
+    return value;
+  };
+  if (!v->pending_default)
+    return v->init = parse(*this);
+  auto &saved = ctx.default_initializers.at(v);
+  if (saved.evaluating)
+    diagnostic(use, "recursive instantiation of a default argument",
+               "E.param.default");
+  Parser p(ctx, saved.tokens);
+  p.ns = saved.ns;
+  p.owner = saved.owner;
+  p.scopes = saved.scopes;
+  p.template_depth = std::max(saved.depth, template_depth);
+  saved.evaluating = true;
+  try {
+    p.need("=");
+    v->init = parse(p);
+    if (!p.done())
+      p.error("trailing tokens after default argument");
+  } catch (Error &e) {
+    saved.evaluating = false;
+    v->init = nullptr;
+    note_instantiation(e, ctx.opt, use, "default argument for " + v->name);
+    throw;
+  }
+  v->pending_default = false;
+  ctx.default_initializers.erase(v);
+  return v->init;
 }
 
 Expr Parser::member_default(Variable *field) {
   if (!field->pending_default)
     return field->init;
-  auto &saved = ctx.member_initializers.at(field);
+  auto &saved = ctx.default_initializers.at(field);
   if (saved.evaluating || !saved.owner->complete)
     diagnostic(field->loc,
                "default member initializer requires its enclosing class to be "
@@ -102,7 +169,7 @@ Expr Parser::member_default(Variable *field) {
     saved.evaluating = false;
     throw;
   }
-  ctx.member_initializers.erase(field);
+  ctx.default_initializers.erase(field);
   return field->init;
 }
 
