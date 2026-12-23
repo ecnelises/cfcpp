@@ -1,0 +1,106 @@
+#pragma once
+#include <__cf/random_continuous>
+
+namespace std {
+namespace __cf {
+template <class G> uint64_t geometric_draw(G &gen, double p) {
+  double count = std::log1p(-unit_draw(gen)) / std::log1p(-p);
+  return count >= 0x1p64 ? UINT64_MAX : static_cast<uint64_t>(count);
+}
+template <class G> uint64_t binomial_draw(G &gen, uint64_t n, double p) {
+  // Partition n uniform points at a random order statistic. Its
+  // conditional halves are uniform on their respective subintervals.
+  uint64_t hits = 0;
+  while (n > 32 && p > 0 && p < 1) {
+    uint64_t rank = n / 2 + 1;
+    double left = gamma_draw(gen, double(rank));
+    double right = gamma_draw(gen, double(n - rank + 1));
+    double pivot = left / (left + right);
+    if (p < pivot) {
+      n = rank - 1;
+      p /= pivot;
+    } else {
+      hits += rank;
+      n -= rank;
+      p = (p - pivot) / (1 - pivot);
+    }
+  }
+  if (p >= 1)
+    return hits + n;
+  if (p > 0)
+    for (uint64_t i = 0; i < n; ++i)
+      if (unit_draw(gen) < p)
+        ++hits;
+  return hits;
+}
+template <class G> uint64_t poisson_draw(G &gen, double mean) {
+  // In a unit-rate process, arrival number k has Gamma(k,1) waiting
+  // time. Before that arrival the k-1 event times are uniform given
+  // their common upper bound. Beyond it the process starts afresh.
+  uint64_t events = 0;
+  while (mean >= 32) {
+    if (mean >= 0x1p64)
+      return UINT64_MAX;
+    uint64_t k = static_cast<uint64_t>(mean);
+    double arrival = gamma_draw(gen, double(k));
+    if (arrival > mean) {
+      auto before = binomial_draw(gen, k - 1, mean / arrival);
+      return before > UINT64_MAX - events ? UINT64_MAX : events + before;
+    }
+    if (k > UINT64_MAX - events)
+      return UINT64_MAX;
+    events += k;
+    mean -= arrival;
+  }
+  if (mean > 0) {
+    double limit = std::exp(-mean);
+    double product = open_draw(gen);
+    while (product > limit && events != UINT64_MAX) {
+      ++events;
+      product *= open_draw(gen);
+    }
+  }
+  return events;
+}
+template <class G>
+uint64_t negative_binomial_draw(G &gen, uint64_t k, double p) {
+  if (p == 1)
+    return 0;
+  if (k == 1)
+    return geometric_draw(gen, p);
+  double rate = gamma_draw(gen, double(k)) * (1 - p) / p;
+  return poisson_draw(gen, rate);
+}
+} // namespace __cf
+
+#define __CF_DIST geometric_distribution
+#define __CF_PARAMETER p
+#define __CF_DEFAULT 0.5
+#define __CF_VALID (value > 0 && value < 1)
+#define __CF_DRAW __cf::geometric_draw(gen, value)
+#include <__cf/random_count_members>
+
+#define __CF_DIST poisson_distribution
+#define __CF_PARAMETER mean
+#define __CF_DEFAULT 1
+#define __CF_VALID (value > 0)
+#define __CF_DRAW __cf::poisson_draw(gen, value)
+#include <__cf/random_count_members>
+
+#define __CF_DIST binomial_distribution
+#define __CF_TRIALS t
+#define __CF_BOUNDED
+#define __CF_PARAMETER p
+#define __CF_DEFAULT 0.5
+#define __CF_VALID (value >= 0 && value <= 1)
+#define __CF_DRAW __cf::binomial_draw(gen, count, value)
+#include <__cf/random_count_members>
+
+#define __CF_DIST negative_binomial_distribution
+#define __CF_TRIALS k
+#define __CF_PARAMETER p
+#define __CF_DEFAULT 0.5
+#define __CF_VALID (count > 0 && value > 0 && value <= 1)
+#define __CF_DRAW __cf::negative_binomial_draw(gen, count, value)
+#include <__cf/random_count_members>
+} // namespace std

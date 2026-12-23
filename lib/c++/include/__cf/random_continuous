@@ -1,0 +1,165 @@
+#pragma once
+#include <__cf/random_uniform>
+#include <cmath>
+
+namespace std {
+namespace __cf {
+template <class G> double unit_draw(G &gen) {
+  return std::generate_canonical<double, numeric_limits<double>::digits>(gen);
+}
+template <class G> double open_draw(G &gen) {
+  double u;
+  do {
+    u = unit_draw(gen);
+  } while (!u);
+  return u;
+}
+template <class G> double exponential_draw(G &gen) {
+  return -std::log1p(-unit_draw(gen));
+}
+
+struct NormalPair {
+  bool ready = false;
+  double saved = 0;
+  template <class G> double draw(G &gen) {
+    if (ready) {
+      ready = false;
+      return saved;
+    }
+    // Polar form of the Box-Muller transform.
+    double x, y, square;
+    do {
+      x = 2 * unit_draw(gen) - 1;
+      y = 2 * unit_draw(gen) - 1;
+      square = x * x + y * y;
+    } while (square >= 1 || square == 0);
+    double factor = std::sqrt(-2 * std::log(square) / square);
+    saved = y * factor;
+    ready = true;
+    return x * factor;
+  }
+};
+template <class G> double cauchy_draw(G &gen) {
+  // The direction of a uniform point in the disk is uniform on the
+  // circle. Its slope has the standard Cauchy law.
+  double x, y;
+  do {
+    x = 2 * unit_draw(gen) - 1;
+    y = 2 * unit_draw(gen) - 1;
+  } while (x == 0 || x * x + y * y >= 1);
+  return y / x;
+}
+template <class G> double gamma_draw(G &gen, double shape) {
+  // Marsaglia and Tsang's rejection sampler for shape >= 1. For smaller
+  // shapes sample Gamma(shape + 1) and multiply by U^(1/shape).
+  double d = (shape < 1 ? shape + 1 : shape) - 1.0 / 3;
+  double c = (1.0 / 3) / std::sqrt(d);
+  NormalPair pair;
+  for (;;) {
+    double x = pair.draw(gen);
+    double root = 1 + c * x;
+    if (root <= 0)
+      continue;
+    double v = root * root * root;
+    double u = open_draw(gen);
+    double square = x * x;
+    if (u < 1 - 0.0331 * square * square ||
+        std::log(u) < 0.5 * square + d * (1 - v + std::log(v))) {
+      double value = d * v;
+      if (shape < 1)
+        value *= std::exp(std::log(open_draw(gen)) / shape);
+      return value;
+    }
+  }
+}
+template <class G> double fisher_draw(G &gen, double m, double n) {
+  double x = gamma_draw(gen, m / 2) / m;
+  double y = gamma_draw(gen, n / 2) / n;
+  return x / y;
+}
+template <class G> double student_draw(G &gen, double n) {
+  NormalPair pair;
+  double x = pair.draw(gen);
+  return x / std::sqrt(2 * gamma_draw(gen, n / 2) / n);
+}
+template <class G> double weibull_draw(G &gen, double a) {
+  double x = exponential_draw(gen);
+  return x == 0 ? 0 : std::exp(std::log(x) / a);
+}
+} // namespace __cf
+
+#define __CF_DIST exponential_distribution
+#define __CF_FIRST lambda
+#define __CF_INITIAL 1
+#define __CF_NONNEGATIVE
+#define __CF_DRAW (__cf::exponential_draw(gen) / first)
+#include <__cf/random_density>
+
+#define __CF_DIST normal_distribution
+#define __CF_FIRST mean
+#define __CF_SECOND stddev
+#define __CF_INITIAL 0
+#define __CF_PAIRED
+#define __CF_DRAW (first + second * __pair.draw(gen))
+#include <__cf/random_density>
+
+#define __CF_DIST lognormal_distribution
+#define __CF_FIRST m
+#define __CF_SECOND s
+#define __CF_INITIAL 0
+#define __CF_PAIRED
+#define __CF_NONNEGATIVE
+#define __CF_DRAW std::exp(first + second * __pair.draw(gen))
+#include <__cf/random_density>
+
+#define __CF_DIST cauchy_distribution
+#define __CF_FIRST a
+#define __CF_SECOND b
+#define __CF_INITIAL 0
+#define __CF_DRAW (first + second * __cf::cauchy_draw(gen))
+#include <__cf/random_density>
+
+#define __CF_DIST gamma_distribution
+#define __CF_FIRST alpha
+#define __CF_SECOND beta
+#define __CF_INITIAL 1
+#define __CF_NONNEGATIVE
+#define __CF_DRAW (second * __cf::gamma_draw(gen, first))
+#include <__cf/random_density>
+
+#define __CF_DIST chi_squared_distribution
+#define __CF_FIRST n
+#define __CF_INITIAL 1
+#define __CF_NONNEGATIVE
+#define __CF_DRAW (2 * __cf::gamma_draw(gen, first / 2))
+#include <__cf/random_density>
+
+#define __CF_DIST fisher_f_distribution
+#define __CF_FIRST m
+#define __CF_SECOND n
+#define __CF_INITIAL 1
+#define __CF_NONNEGATIVE
+#define __CF_DRAW __cf::fisher_draw(gen, first, second)
+#include <__cf/random_density>
+
+#define __CF_DIST student_t_distribution
+#define __CF_FIRST n
+#define __CF_INITIAL 1
+#define __CF_DRAW __cf::student_draw(gen, first)
+#include <__cf/random_density>
+
+#define __CF_DIST weibull_distribution
+#define __CF_FIRST a
+#define __CF_SECOND b
+#define __CF_INITIAL 1
+#define __CF_NONNEGATIVE
+#define __CF_DRAW (second * __cf::weibull_draw(gen, first))
+#include <__cf/random_density>
+
+#define __CF_DIST extreme_value_distribution
+#define __CF_FIRST a
+#define __CF_SECOND b
+#define __CF_INITIAL 0
+#define __CF_DRAW (first - second * std::log(-std::log(__cf::open_draw(gen))))
+#include <__cf/random_density>
+} // namespace std

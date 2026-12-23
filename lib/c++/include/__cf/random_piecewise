@@ -1,0 +1,172 @@
+// Both piecewise laws select an interval by its probability mass. The
+// constant law accepts masses, while the linear law accepts heights.
+template <class Real = double> class __CF_PIECEWISE {
+  static_assert(is_floating_point_v<Real>);
+
+public:
+  using result_type = Real;
+  class param_type {
+    vector<Real> __bounds, __density;
+    vector<double> __weights, __cdf;
+    void __unit() {
+      __bounds.clear();
+      __bounds.push_back(0);
+      __bounds.push_back(1);
+      __weights.clear();
+      __weights.push_back(1);
+#if __CF_LINEAR
+      __weights.push_back(1);
+#endif
+    }
+    bool __prepare() {
+      if (__bounds.size() < 2)
+        __unit();
+      double scale = __cf::weight_scale(__weights);
+      if (!scale)
+        return false;
+      size_t n = __bounds.size() - 1;
+      // Keep the span and the sum of all trapezoid areas representable
+      // even when the interval crosses both ends of the binary64 range.
+      double extent = std::fmax(std::abs(double(__bounds[0])),
+                                std::abs(double(__bounds[n])));
+      double unit = extent >= 0x1p1021   ? 0.125
+                    : extent < 0x1p-1020 ? 0x1p512
+                                         : 1;
+      __cdf.clear();
+      __density.clear();
+      for (size_t i = 0; i < n; ++i) {
+        if (!(__bounds[i] < __bounds[i + 1]) || !std::isfinite(__bounds[i]) ||
+            !std::isfinite(__bounds[i + 1]))
+          return false;
+        double mass = __weights[i] / scale;
+#if __CF_LINEAR
+        double width = unit * __bounds[i + 1] - unit * __bounds[i];
+        mass = width * (mass + __weights[i + 1] / scale) * 0.5;
+#endif
+        __cdf.push_back(mass);
+      }
+      double area = __cf::normalize_mass(__cdf);
+      if (!area)
+        return false;
+      for (size_t i = 0; i < __weights.size(); ++i) {
+        double height = (__weights[i] / scale) / area;
+#if !__CF_LINEAR
+        height /= unit * __bounds[i + 1] - unit * __bounds[i];
+#endif
+        __density.push_back(static_cast<Real>(height * unit));
+      }
+      return true;
+    }
+    template <class F> void __evaluate(F &weight) {
+      if (__bounds.size() >= 2) {
+        for (size_t i = 0; i < __bounds.size() - 1 + __CF_LINEAR; ++i) {
+#if __CF_LINEAR
+          __weights.push_back(weight(__bounds[i]));
+#else
+          __weights.push_back(
+              weight(std::lerp(__bounds[i], __bounds[i + 1], Real(0.5))));
+#endif
+        }
+      }
+      __builtin_cfcpp_precondition(__prepare());
+    }
+
+  public:
+    using distribution_type = __CF_PIECEWISE;
+    param_type() { __prepare(); }
+    template <class B, class W> param_type(B first, B last, W weights) {
+      for (; first != last; ++first)
+        __bounds.push_back(*first);
+      if (__bounds.size() >= 2)
+        for (size_t i = 0; i < __bounds.size() - 1 + __CF_LINEAR; ++i) {
+          __weights.push_back(double(*weights));
+          ++weights;
+        }
+      __builtin_cfcpp_precondition(__prepare());
+    }
+    template <class F>
+    param_type(initializer_list<Real> bounds, F weight) : __bounds(bounds) {
+      __evaluate(weight);
+    }
+    template <class F> param_type(size_t count, Real low, Real high, F weight) {
+      if (!count)
+        count = 1;
+      for (size_t i = 0; i < count; ++i)
+        __bounds.push_back(std::lerp(low, high, Real(i) / count));
+      __bounds.push_back(high);
+      __evaluate(weight);
+    }
+    vector<Real> intervals() const { return __bounds; }
+    vector<Real> densities() const { return __density; }
+    bool operator==(const param_type &other) const {
+      return __bounds == other.__bounds && __density == other.__density;
+    }
+    Real __min() const { return __bounds.front(); }
+    Real __max() const { return __bounds.back(); }
+    template <class G> Real __sample(G &gen) const {
+      size_t i = __cf::choose_mass(gen, __cdf);
+      Real low = __bounds[i], high = __bounds[i + 1];
+#if __CF_LINEAR
+      // Invert the local quadratic CDF in rationalized form. Scaling
+      // the two heights first avoids squaring very large weights.
+      double a = __weights[i], b = __weights[i + 1];
+      double scale = a > b ? a : b;
+      a /= scale;
+      b /= scale;
+      double u = __cf::unit_draw(gen);
+      if (!u)
+        return low;
+      double root = std::sqrt((1 - u) * a * a + u * b * b);
+      double fraction = u * (a + b) / (a + root);
+#else
+      double fraction = __cf::unit_draw(gen);
+#endif
+      Real x = std::lerp(low, high, static_cast<Real>(fraction));
+      return x < high ? x : std::nextafter(high, low);
+    }
+    template <class O> void __write(O &out) const {
+      out.precision(numeric_limits<double>::max_digits10);
+      out << __bounds.size();
+      __cf::write_sequence(out, __bounds);
+      __cf::write_sequence(out, __weights);
+    }
+    template <class I> bool __read(I &in) {
+      size_t count;
+      return (in >> count) && count >= 2 &&
+             __cf::read_sequence(in, __bounds, count) &&
+             __cf::read_sequence(in, __weights, count - 1 + __CF_LINEAR) &&
+             __prepare();
+    }
+  };
+
+private:
+  param_type __param;
+
+public:
+  __CF_PIECEWISE() = default;
+  template <class B, class W>
+  __CF_PIECEWISE(B first, B last, W weights) : __param(first, last, weights) {}
+  template <class F>
+  __CF_PIECEWISE(initializer_list<Real> bounds, F weight)
+      : __param(bounds, weight) {}
+  template <class F>
+  __CF_PIECEWISE(size_t count, Real low, Real high, F weight)
+      : __param(count, low, high, weight) {}
+  explicit __CF_PIECEWISE(const param_type &value) : __param(value) {}
+  void reset() {}
+  vector<Real> intervals() const { return __param.intervals(); }
+  vector<Real> densities() const { return __param.densities(); }
+  param_type param() const { return __param; }
+  void param(const param_type &value) { __param = value; }
+  Real min() const { return __param.__min(); }
+  Real max() const { return __param.__max(); }
+  template <class G> Real operator()(G &gen) { return __param.__sample(gen); }
+  template <class G> Real operator()(G &gen, const param_type &p) {
+    return p.__sample(gen);
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const { __param.__write(out); }
+  template <class I> bool __read(I &in) { return __param.__read(in); }
+};
+#undef __CF_PIECEWISE
+#undef __CF_LINEAR

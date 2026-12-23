@@ -88,6 +88,12 @@ int main() { example::Site::record(); }
             self.check_native_model("rb_invariants", 20,
                                     "14400 order pairs and 65536 red-black edits\n")
 
+        def test_random_moments(self):
+            for year in (20, 26):
+                with self.subTest(year=year):
+                    self.check_native_model("random_moments", year,
+                                            "23 distribution checks with 16384 samples each\n")
+
         def test_random_engines(self):
             self.check_native_model("random_engines", 20,
                                     "10000 outputs from each of 9 engines\n")

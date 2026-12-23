@@ -74,5 +74,48 @@ It checks the binary64 representation and generator call count for 15
 radices and five precision requests. It also checks large Philox skips
 with nine word widths, including widths on both sides of 32 bits.
 
-Other distributions, `random_device`, and complete constraint and stream
-coverage remain open.
+## Continuous and count distributions
+
+The normal and lognormal samplers use the polar transform. The saved
+second variate has zero location and unit scale, so a parameter override
+can reuse it. Stream output includes the spare value if present. The
+[continuation test](../tests/conformance/cases/library/random-normal-stream.cpp)
+compares subsequent samples and engine state after restoring a half-used
+pair.
+
+The gamma sampler uses rejection sampling with a shape adjustment below
+one. Chi-squared, Student's t and Fisher's F use gamma variates. The
+Cauchy sampler uses the slope of a random direction. Exponential,
+Weibull and extreme-value sampling use logarithmic transformations.
+The [elementary functions](math.md) run in the target library.
+
+For large trial counts, the binomial sampler partitions uniform points
+at a beta-distributed order statistic. It counts points in one partition
+and continues in the other. For a large Poisson mean, the waiting time
+until event number k is gamma-distributed. Conditional on this event
+occurring after the observation interval, the number of earlier events
+in the interval has a binomial law. Negative binomial sampling uses a
+gamma mixture of Poisson laws with a direct geometric path for one
+success. Unrepresentable counts saturate at the result type's maximum.
+
+## Weighted sampling
+
+Discrete and piecewise distributions use binary search on cumulative
+probabilities. The first cumulative probability strictly above the draw
+selects the outcome. This also skips zero-probability intervals for a
+draw of zero. The [piecewise constant](https://timsong-cpp.github.io/cppwp/n4950/rand.dist.samp.pconst)
+weights give probability masses, so the density divides by interval
+width. The [piecewise linear](https://timsong-cpp.github.io/cppwp/n4950/rand.dist.samp.plinear)
+weights give relative heights. Trapezoid areas determine the interval,
+and inverting its quadratic cumulative function gives the sample.
+Serialization retains the original weights to reproduce normalization.
+
+Run `python3 tests/run.py build/bin Source.test_random_moments` to sample
+23 fixed-seed parameter sets at both optimization levels in C++20 and
+C++26. The [test](../tests/programs/random_moments.cpp) checks 16,384
+draws per set against theoretical moments or the middle half of the
+Cauchy law. These checks can detect sampling errors without requiring
+agreement on a particular sequence. They provide limited coverage of
+tail behavior, extreme scale ratios and floating-point rounding.
+
+`random_device`, complete constraint checks and stream coverage remain open.

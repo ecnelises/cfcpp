@@ -1,6 +1,9 @@
 #pragma once
 #include <__cf/random_adaptor>
+#include <__cf/random_continuous>
+#include <__cf/random_count>
 #include <__cf/random_uniform>
+#include <__cf/random_weight>
 #include <__cf/seed_seq>
 #include <__cf/version_random>
 #if __cplusplus >= 202603L

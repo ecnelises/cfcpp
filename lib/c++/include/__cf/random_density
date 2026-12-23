@@ -1,0 +1,119 @@
+// Instantiate one real-valued distribution. State shared by a pair of
+// normal draws is stored before applying location and scale parameters.
+template <class Real = double> class __CF_DIST {
+  static_assert(is_floating_point_v<Real>);
+
+public:
+  using result_type = Real;
+  struct param_type {
+    using distribution_type = __CF_DIST;
+
+  private:
+    Real __first = __CF_INITIAL;
+#ifdef __CF_SECOND
+    Real __second = 1;
+#endif
+  public:
+    param_type() = default;
+#ifdef __CF_SECOND
+    explicit param_type(Real first, Real second = 1)
+        : __first(first), __second(second) {}
+    Real __CF_SECOND() const { return __second; }
+    bool operator==(const param_type &other) const {
+      return __first == other.__first && __second == other.__second;
+    }
+#else
+    explicit param_type(Real first) : __first(first) {}
+    bool operator==(const param_type &other) const {
+      return __first == other.__first;
+    }
+#endif
+    Real __CF_FIRST() const { return __first; }
+  };
+
+private:
+  param_type __param;
+#ifdef __CF_PAIRED
+  __cf::NormalPair __pair;
+#endif
+public:
+  __CF_DIST() = default;
+#ifdef __CF_SECOND
+  explicit __CF_DIST(Real first, Real second = 1) : __param(first, second) {}
+  Real __CF_SECOND() const { return __param.__CF_SECOND(); }
+#else
+  explicit __CF_DIST(Real first) : __param(first) {}
+#endif
+  explicit __CF_DIST(const param_type &value) : __param(value) {}
+  Real __CF_FIRST() const { return __param.__CF_FIRST(); }
+  void reset() {
+#ifdef __CF_PAIRED
+    __pair.ready = false;
+#endif
+  }
+  param_type param() const { return __param; }
+  void param(const param_type &value) { __param = value; }
+  result_type min() const {
+#ifdef __CF_NONNEGATIVE
+    return 0;
+#else
+    return numeric_limits<Real>::lowest();
+#endif
+  }
+  result_type max() const { return numeric_limits<Real>::max(); }
+  template <class G> result_type operator()(G &gen) {
+    return (*this)(gen, __param);
+  }
+  template <class G>
+  result_type operator()(G &gen, const param_type &parameters) {
+    double first = parameters.__CF_FIRST();
+#ifdef __CF_SECOND
+    double second = parameters.__CF_SECOND();
+#endif
+    return static_cast<Real>(__CF_DRAW);
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const {
+    out.precision(numeric_limits<double>::max_digits10);
+    out << __CF_FIRST();
+#ifdef __CF_SECOND
+    out << out.widen(' ') << __CF_SECOND();
+#endif
+#ifdef __CF_PAIRED
+    out << out.widen(' ') << unsigned(__pair.ready);
+    if (__pair.ready)
+      out << out.widen(' ') << __pair.saved;
+#endif
+  }
+  template <class I> bool __read(I &in) {
+    Real first;
+    if (!(in >> first))
+      return false;
+#if __CF_INITIAL == 1
+    if (!(first > 0))
+      return false;
+#endif
+#ifdef __CF_SECOND
+    Real second;
+    if (!(in >> second) || !(second > 0))
+      return false;
+    __param = param_type(first, second);
+#else
+    __param = param_type(first);
+#endif
+#ifdef __CF_PAIRED
+    if (!__cf::read_word(in, __pair.ready, 1))
+      return false;
+    if (__pair.ready && !(in >> __pair.saved))
+      return false;
+#endif
+    return true;
+  }
+};
+#undef __CF_DIST
+#undef __CF_FIRST
+#undef __CF_SECOND
+#undef __CF_INITIAL
+#undef __CF_NONNEGATIVE
+#undef __CF_PAIRED
+#undef __CF_DRAW

@@ -1,0 +1,160 @@
+#pragma once
+#include <__cf/random_continuous>
+#include <vector>
+
+namespace std {
+namespace __cf {
+// Find the first cumulative probability strictly above u. This skips
+// zero-mass intervals, including a leading run when the draw is zero.
+template <class G> size_t choose_mass(G &gen, const vector<double> &cdf) {
+  if (cdf.size() == 1)
+    return 0;
+  double u = unit_draw(gen);
+  size_t first = 0, last = cdf.size();
+  while (first != last) {
+    size_t mid = first + (last - first) / 2;
+    if (cdf[mid] <= u)
+      first = mid + 1;
+    else
+      last = mid;
+  }
+  return first;
+}
+inline double weight_scale(const vector<double> &weights) {
+  double scale = 0;
+  for (size_t i = 0; i < weights.size(); ++i) {
+    if (!(weights[i] >= 0 && std::isfinite(weights[i])))
+      return 0;
+    if (weights[i] > scale)
+      scale = weights[i];
+  }
+  return scale;
+}
+inline double normalize_mass(vector<double> &cdf) {
+  double total = 0;
+  for (size_t i = 0; i < cdf.size(); ++i) {
+    total += cdf[i];
+    cdf[i] = total;
+  }
+  if (!(total > 0 && std::isfinite(total)))
+    return 0;
+  for (size_t i = 0; i < cdf.size(); ++i)
+    cdf[i] /= total;
+  return total;
+}
+
+template <class I, class T>
+bool read_sequence(I &in, vector<T> &values, size_t n) {
+  values.clear();
+  for (size_t i = 0; i < n; ++i) {
+    T x;
+    if (!(in >> x) || !std::isfinite(x))
+      return false;
+    values.push_back(x);
+  }
+  return true;
+}
+template <class O, class T>
+void write_sequence(O &out, const vector<T> &values) {
+  for (size_t i = 0; i < values.size(); ++i)
+    out << out.widen(' ') << values[i];
+}
+} // namespace __cf
+
+template <class Int = int> class discrete_distribution {
+  static_assert(is_integral_v<Int> && !is_same_v<Int, bool>);
+
+public:
+  using result_type = Int;
+  class param_type {
+    vector<double> __weights, __probabilities, __cdf;
+    bool __prepare() {
+      if (__weights.empty())
+        __weights.push_back(1);
+      double scale = __cf::weight_scale(__weights);
+      if (!scale)
+        return false;
+      __probabilities.clear();
+      for (size_t i = 0; i < __weights.size(); ++i)
+        __probabilities.push_back(__weights[i] / scale);
+      __cdf = __probabilities;
+      double total = __cf::normalize_mass(__cdf);
+      for (size_t i = 0; i < __weights.size(); ++i)
+        __probabilities[i] /= total;
+      return true;
+    }
+
+  public:
+    using distribution_type = discrete_distribution;
+    param_type() { __prepare(); }
+    template <class I> param_type(I first, I last) {
+      for (; first != last; ++first)
+        __weights.push_back(double(*first));
+      __builtin_cfcpp_precondition(__prepare());
+    }
+    param_type(initializer_list<double> weights)
+        : param_type(weights.begin(), weights.end()) {}
+    template <class F>
+    param_type(size_t count, double low, double high, F weight) {
+      if (count) {
+        double step = (high - low) / count;
+        for (size_t i = 0; i < count; ++i)
+          __weights.push_back(weight(low + i * step + step / 2));
+      }
+      __builtin_cfcpp_precondition(__prepare());
+    }
+    vector<double> probabilities() const { return __probabilities; }
+    bool operator==(const param_type &other) const {
+      return __probabilities == other.__probabilities;
+    }
+    template <class G> Int __sample(G &gen) const {
+      return static_cast<Int>(__cf::choose_mass(gen, __cdf));
+    }
+    Int __max() const { return static_cast<Int>(__cdf.size() - 1); }
+    template <class O> void __write(O &out) const {
+      out.precision(numeric_limits<double>::max_digits10);
+      out << __weights.size();
+      __cf::write_sequence(out, __weights);
+    }
+    template <class I> bool __read(I &in) {
+      size_t count;
+      return (in >> count) && count &&
+             count - 1 <= uint64_t(numeric_limits<Int>::max()) &&
+             __cf::read_sequence(in, __weights, count) && __prepare();
+    }
+  };
+
+private:
+  param_type __param;
+
+public:
+  discrete_distribution() = default;
+  template <class I>
+  discrete_distribution(I first, I last) : __param(first, last) {}
+  discrete_distribution(initializer_list<double> weights) : __param(weights) {}
+  template <class F>
+  discrete_distribution(size_t count, double low, double high, F weight)
+      : __param(count, low, high, weight) {}
+  explicit discrete_distribution(const param_type &value) : __param(value) {}
+  void reset() {}
+  vector<double> probabilities() const { return __param.probabilities(); }
+  param_type param() const { return __param; }
+  void param(const param_type &value) { __param = value; }
+  Int min() const { return 0; }
+  Int max() const { return __param.__max(); }
+  template <class G> Int operator()(G &gen) { return __param.__sample(gen); }
+  template <class G> Int operator()(G &gen, const param_type &p) {
+    return p.__sample(gen);
+  }
+  using __cf_random_state = void;
+  template <class O> void __write(O &out) const { __param.__write(out); }
+  template <class I> bool __read(I &in) { return __param.__read(in); }
+};
+
+#define __CF_PIECEWISE piecewise_constant_distribution
+#define __CF_LINEAR 0
+#include <__cf/random_piecewise>
+#define __CF_PIECEWISE piecewise_linear_distribution
+#define __CF_LINEAR 1
+#include <__cf/random_piecewise>
+} // namespace std
