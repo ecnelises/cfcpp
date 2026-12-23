@@ -5,6 +5,7 @@ mode = "run"
 result = 42
 hosted = true
 */
+#include <limits>
 #include <locale>
 #include <ios>
 #include <iterator>
