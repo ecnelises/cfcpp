@@ -743,8 +743,37 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       bind_value(param, param.name, expression);
     }
   }
-  if (variadic)
+  if (variadic) {
+    // Form just the function signature for overload resolution. An
+    // expansion in a discarded candidate's body or mem-initializer is
+    // not instantiated here, even when its packs have different sizes.
+    Tokens body;
+    if (!def.record && !def.alias && !def.variable && !def.guide &&
+        !tokens.empty() && tokens.back().is("}")) {
+      size_t start = tokens.size();
+      int braces = 0;
+      do {
+        auto &token = tokens[--start];
+        braces += int(token.is("}")) - int(token.is("{"));
+      } while (start && braces);
+      if (def.constructor) {
+        int nesting = 0;
+        for (size_t i = 0; i < start; ++i) {
+          auto &t = tokens[i];
+          if (t.is(":") && !nesting) {
+            start = i;
+            break;
+          }
+          nesting += int(t.is("(") || t.is("{") || t.is("["));
+          nesting -= int(t.is(")") || t.is("}") || t.is("]"));
+        }
+      }
+      body.assign(tokens.begin() + start, tokens.end());
+      tokens.resize(start);
+    }
     expand_packs();
+    tokens.insert(tokens.end(), body.begin(), body.end());
+  }
   if (!def.constraint.empty()) {
     if (!satisfies(def))
       return {};

@@ -999,6 +999,9 @@ void Parser::require_body(Function *f, const Loc &use) {
   p.scopes = std::move(saved.scopes);
   p.template_depth = std::max(saved.depth, template_depth);
   try {
+    if (f->pattern &&
+        std::ranges::any_of(f->pattern->params, &TemplateParam::pack))
+      p.expand_packs();
     p.function_body(f);
     if (!p.done())
       p.error("trailing tokens after function definition");
