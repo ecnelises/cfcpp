@@ -1,0 +1,328 @@
+#pragma once
+#include <__cf/invoke>
+#include <__cf/range_adaptor>
+#include <__cf/range_box>
+
+namespace std::__cf_ranges {
+template <class V, class F>
+concept CanTransform =
+    ranges::input_range<V> &&
+    regular_invocable<F &, ranges::range_reference_t<V>> &&
+    !is_void_v<invoke_result_t<F &, ranges::range_reference_t<V>>>;
+
+template <class V, class F>
+concept Transformable = ranges::view<V> && is_object_v<F> &&
+#if __cplusplus >= 202302L
+                        move_constructible<F> &&
+#else
+                        copy_constructible<F> &&
+#endif
+                        CanTransform<V, F>;
+template <class V, class F, bool Forward = ranges::forward_range<V>>
+struct TransformCategory {};
+template <class V, class F> struct TransformCategory<V, F, true> {
+  using Underlying =
+      typename iterator_traits<ranges::iterator_t<V>>::iterator_category;
+  using Result = invoke_result_t<F &, ranges::range_reference_t<V>>;
+  using iterator_category = conditional_t<
+#if __cplusplus >= 202302L
+      is_reference_v<Result>,
+#else
+      is_lvalue_reference_v<Result>,
+#endif
+      conditional_t<derived_from<Underlying, contiguous_iterator_tag>,
+                    random_access_iterator_tag, Underlying>,
+      input_iterator_tag>;
+};
+template <class V>
+using ViewTag = conditional_t<
+    ranges::random_access_range<V>, random_access_iterator_tag,
+    conditional_t<ranges::bidirectional_range<V>, bidirectional_iterator_tag,
+                  conditional_t<ranges::forward_range<V>, forward_iterator_tag,
+                                input_iterator_tag>>>;
+
+template <class V, class F, bool Const>
+struct TransformIterator
+    : TransformCategory<Qualified<Const, V>, Qualified<Const, F>> {
+  using Base = Qualified<Const, V>;
+  using I = ranges::iterator_t<Base>;
+  using Box = Qualified<Const, MovableBox<F>>;
+  using iterator_concept = ViewTag<Base>;
+  using reference =
+      invoke_result_t<Qualified<Const, F> &, ranges::range_reference_t<Base>>;
+  using value_type = remove_cvref_t<reference>;
+  using difference_type = ranges::range_difference_t<Base>;
+  I __current = I();
+  Box *__fun = nullptr;
+
+  TransformIterator()
+    requires default_initializable<I>
+  = default;
+  constexpr TransformIterator(I it, Box *fun)
+      : __current(std::move(it)), __fun(fun) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, I>)
+  constexpr TransformIterator(TransformIterator<V, F, C> x)
+      : __current(std::move(x.__current)), __fun(x.__fun) {}
+#if __cplusplus >= 202302L
+  constexpr const I &base() const & noexcept { return __current; }
+#else
+  constexpr I base() const &
+    requires copyable<I>
+  {
+    return __current;
+  }
+#endif
+  constexpr I base() && { return std::move(__current); }
+  constexpr decltype(auto) operator*() const
+      noexcept(noexcept(std::invoke(**__fun, *__current))) {
+    return std::invoke(**__fun, *__current);
+  }
+  constexpr TransformIterator &operator++() {
+    ++__current;
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (ranges::forward_range<Base>) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  constexpr TransformIterator &operator--()
+    requires ranges::bidirectional_range<Base>
+  {
+    --__current;
+    return *this;
+  }
+  constexpr TransformIterator operator--(int)
+    requires ranges::bidirectional_range<Base>
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr TransformIterator &operator+=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    __current += n;
+    return *this;
+  }
+  constexpr TransformIterator &operator-=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    __current -= n;
+    return *this;
+  }
+  constexpr decltype(auto) operator[](difference_type n) const
+    requires ranges::random_access_range<Base>
+  {
+    return std::invoke(**__fun, __current[n]);
+  }
+  friend constexpr bool operator==(const TransformIterator &x,
+                                   const TransformIterator &y)
+    requires equality_comparable<I>
+  {
+    return x.__current == y.__current;
+  }
+  friend constexpr bool operator<(const TransformIterator &x,
+                                  const TransformIterator &y)
+    requires ranges::random_access_range<Base>
+  {
+    return x.__current < y.__current;
+  }
+  friend constexpr bool operator>(const TransformIterator &x,
+                                  const TransformIterator &y)
+    requires ranges::random_access_range<Base>
+  {
+    return x.__current > y.__current;
+  }
+  friend constexpr bool operator<=(const TransformIterator &x,
+                                   const TransformIterator &y)
+    requires ranges::random_access_range<Base>
+  {
+    return x.__current <= y.__current;
+  }
+  friend constexpr bool operator>=(const TransformIterator &x,
+                                   const TransformIterator &y)
+    requires ranges::random_access_range<Base>
+  {
+    return x.__current >= y.__current;
+  }
+  friend constexpr auto operator<=>(const TransformIterator &x,
+                                    const TransformIterator &y)
+    requires ranges::random_access_range<Base> && three_way_comparable<I>
+  {
+    return x.__current <=> y.__current;
+  }
+  friend constexpr TransformIterator operator+(TransformIterator it,
+                                               difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    it += n;
+    return it;
+  }
+  friend constexpr TransformIterator operator+(difference_type n,
+                                               TransformIterator it)
+    requires ranges::random_access_range<Base>
+  {
+    it += n;
+    return it;
+  }
+  friend constexpr TransformIterator operator-(TransformIterator it,
+                                               difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    it -= n;
+    return it;
+  }
+  friend constexpr difference_type operator-(const TransformIterator &x,
+                                             const TransformIterator &y)
+    requires sized_sentinel_for<I, I>
+  {
+    return x.__current - y.__current;
+  }
+#if __cplusplus < 202302L
+  friend constexpr decltype(auto)
+  iter_move(const TransformIterator &it) noexcept(noexcept(*it)) {
+    if constexpr (is_lvalue_reference_v<decltype(*it)>)
+      return std::move(*it);
+    else
+      return *it;
+  }
+#endif
+};
+template <class S> class TransformSentinel {
+  S last = S();
+
+public:
+  TransformSentinel() = default;
+  constexpr explicit TransformSentinel(S end) : last(std::move(end)) {}
+  template <class U>
+    requires convertible_to<U, S>
+  constexpr TransformSentinel(TransformSentinel<U> other)
+      : last(other.base()) {}
+  constexpr S base() const { return last; }
+  template <class V, class F, bool C>
+    requires sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr bool operator==(const TransformIterator<V, F, C> &it,
+                                   const TransformSentinel &s) {
+    return it.__current == s.last;
+  }
+  template <class V, class F, bool C>
+    requires sized_sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr auto operator-(const TransformIterator<V, F, C> &it,
+                                  const TransformSentinel &s) {
+    return it.__current - s.last;
+  }
+  template <class V, class F, bool C>
+    requires sized_sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr auto operator-(const TransformSentinel &s,
+                                  const TransformIterator<V, F, C> &it) {
+    return s.last - it.__current;
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges {
+template <class V, class F>
+  requires __cf_ranges::Transformable<V, F>
+class transform_view : public view_interface<transform_view<V, F>> {
+  V source = V();
+  __cf_ranges::MovableBox<F> fun;
+
+public:
+  transform_view()
+#if __cplusplus >= 202302L
+    requires default_initializable<V> && default_initializable<F>
+#endif
+  = default;
+  constexpr
+#if __cplusplus >= 202302L
+      explicit
+#endif
+      transform_view(V base, F f)
+      : source(std::move(base)), fun(in_place, std::move(f)) {
+  }
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr auto begin() {
+    return __cf_ranges::TransformIterator<V, F, false>(ranges::begin(source),
+                                                       std::addressof(fun));
+  }
+  constexpr auto end() {
+    if constexpr (common_range<V>)
+      return __cf_ranges::TransformIterator<V, F, false>(ranges::end(source),
+                                                         std::addressof(fun));
+    else
+      return __cf_ranges::TransformSentinel<sentinel_t<V>>(ranges::end(source));
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return ranges::size(source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires approximately_sized_range<V>
+  {
+    return ranges::reserve_hint(source);
+  }
+#endif
+  constexpr auto begin() const
+    requires __cf_ranges::CanTransform<const V, const F>
+  {
+    return __cf_ranges::TransformIterator<V, F, true>(ranges::begin(source),
+                                                      std::addressof(fun));
+  }
+  constexpr auto end() const
+    requires __cf_ranges::CanTransform<const V, const F>
+  {
+    if constexpr (common_range<const V>)
+      return __cf_ranges::TransformIterator<V, F, true>(ranges::end(source),
+                                                        std::addressof(fun));
+    else
+      return __cf_ranges::TransformSentinel<sentinel_t<const V>>(
+          ranges::end(source));
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    return ranges::size(source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<const V>
+  {
+    return ranges::reserve_hint(source);
+  }
+#endif
+};
+template <class R, class F>
+transform_view(R &&, F) -> transform_view<views::all_t<R>, F>;
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+struct TransformAdaptor {
+  template <class R, class F>
+    requires ranges::viewable_range<R> &&
+             Transformable<ranges::views::all_t<R>, decay_t<F>> &&
+             constructible_from<decay_t<F>, F>
+  constexpr auto operator()(R &&r, F &&f) const {
+    using Result = ranges::transform_view<ranges::views::all_t<R>, decay_t<F>>;
+    return Result(ranges::views::all(std::forward<R>(r)), std::forward<F>(f));
+  }
+  template <class F>
+    requires constructible_from<decay_t<F>, F>
+  constexpr auto operator()(F &&f) const {
+    return Bound<TransformAdaptor, decay_t<F>>(std::forward<F>(f));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+inline constexpr __cf_ranges::TransformAdaptor transform{};
+}

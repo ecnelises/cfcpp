@@ -1,0 +1,237 @@
+#pragma once
+#include <__cf/invoke>
+#include <__cf/range_adaptor>
+#include <__cf/range_box>
+namespace std::__cf_ranges {
+template <class V, class F>
+concept Filterable =
+    ranges::view<V> && ranges::input_range<V> && is_object_v<F> &&
+    indirect_unary_predicate<F, ranges::iterator_t<V>>;
+#if __cplusplus >= 202603L
+template <class V, class F>
+concept ConstFilterable =
+    ranges::input_range<const V> && !ranges::forward_range<const V> &&
+    indirect_unary_predicate<const F, ranges::iterator_t<const V>>;
+#endif
+template <class V, bool Forward = ranges::forward_range<V>>
+struct FilterCategory {};
+template <class V> struct FilterCategory<V, true> {
+  using BaseCategory =
+      typename iterator_traits<ranges::iterator_t<V>>::iterator_category;
+  using iterator_category = conditional_t<
+      derived_from<BaseCategory, bidirectional_iterator_tag>,
+      bidirectional_iterator_tag,
+      conditional_t<derived_from<BaseCategory, forward_iterator_tag>,
+                    forward_iterator_tag, BaseCategory>>;
+};
+
+template <class I, class S, class F>
+constexpr I first_match(I first, S last, F &test) {
+  while (first != last && !std::invoke(test, *first))
+    ++first;
+  return first;
+}
+struct NoFilterCache {};
+template <class V, class F, bool Const>
+struct FilterIterator : FilterCategory<Qualified<Const, V>> {
+  using Base = Qualified<Const, V>;
+  using Box = Qualified<Const, MovableBox<F>>;
+  using I = ranges::iterator_t<Base>;
+  using iterator_concept = conditional_t<
+      Const, input_iterator_tag,
+      conditional_t<ranges::bidirectional_range<V>, bidirectional_iterator_tag,
+                    conditional_t<ranges::forward_range<V>,
+                                  forward_iterator_tag, input_iterator_tag>>>;
+  using value_type = ranges::range_value_t<Base>;
+  using reference = ranges::range_reference_t<Base>;
+  using difference_type = ranges::range_difference_t<Base>;
+  I __current = I();
+  Base *__source = nullptr;
+  Box *__test = nullptr;
+  FilterIterator()
+    requires default_initializable<I>
+  = default;
+  constexpr FilterIterator(I it, Base *r, Box *f)
+      : __current(std::move(it)), __source(r), __test(f) {}
+#if __cplusplus >= 202603L
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, I>)
+  constexpr FilterIterator(FilterIterator<V, F, C> x)
+      : __current(std::move(x.__current)), __source(x.__source),
+        __test(x.__test) {}
+#endif
+#if __cplusplus >= 202302L
+  constexpr const I &base() const & noexcept { return __current; }
+#else
+  constexpr I base() const &
+    requires copyable<I>
+  {
+    return __current;
+  }
+#endif
+  constexpr I base() && { return std::move(__current); }
+  constexpr reference operator*() const { return *__current; }
+  constexpr I operator->() const
+    requires(copyable<I> &&
+             (is_pointer_v<I> || requires(I i) { i.operator->(); }))
+  {
+    return __current;
+  }
+  constexpr FilterIterator &operator++() {
+    ++__current;
+    __current = __cf_ranges::first_match(std::move(__current),
+                                         ranges::end(*__source), **__test);
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (ranges::forward_range<Base>) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  constexpr FilterIterator &operator--()
+    requires ranges::bidirectional_range<Base>
+  {
+    do {
+      --__current;
+    } while (!std::invoke(**__test, *__current));
+    return *this;
+  }
+  constexpr FilterIterator operator--(int)
+    requires ranges::bidirectional_range<Base>
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  friend constexpr bool operator==(const FilterIterator &a,
+                                   const FilterIterator &b)
+    requires equality_comparable<I>
+  {
+    return a.__current == b.__current;
+  }
+  friend constexpr ranges::range_rvalue_reference_t<Base>
+  iter_move(const FilterIterator &it) noexcept(
+      noexcept(ranges::iter_move(it.__current))) {
+    return ranges::iter_move(it.__current);
+  }
+  friend constexpr void
+  iter_swap(const FilterIterator &a, const FilterIterator &b) noexcept(
+      noexcept(ranges::iter_swap(a.__current, b.__current)))
+    requires indirectly_swappable<I>
+  {
+    ranges::iter_swap(a.__current, b.__current);
+  }
+};
+template <class S> class FilterSentinel {
+  S last = S();
+
+public:
+  FilterSentinel() = default;
+  constexpr explicit FilterSentinel(S end) : last(std::move(end)) {}
+  constexpr S base() const { return last; }
+  template <class U>
+    requires convertible_to<U, S>
+  constexpr FilterSentinel(FilterSentinel<U> s) : last(s.base()) {}
+  template <class V, class F, bool C>
+    requires sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr bool operator==(const FilterIterator<V, F, C> &it,
+                                   const FilterSentinel &stop) {
+    return it.__current == stop.last;
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges {
+template <class V, class F>
+  requires __cf_ranges::Filterable<V, F>
+class filter_view : public view_interface<filter_view<V, F>> {
+  V source = V();
+  __cf_ranges::MovableBox<F> test;
+  [[no_unique_address]] conditional_t<forward_range<V>,
+                                      __cf_ranges::Cache<iterator_t<V>>,
+                                      __cf_ranges::NoFilterCache> cache;
+
+public:
+  filter_view()
+#if __cplusplus >= 202302L
+    requires default_initializable<V> && default_initializable<F>
+#endif
+  = default;
+  constexpr
+#if __cplusplus >= 202302L
+      explicit
+#endif
+      filter_view(V base, F pred)
+      : source(std::move(base)), test(in_place, std::move(pred)) {
+  }
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr const F &pred() const { return *test; }
+  constexpr auto begin() {
+    using I = __cf_ranges::FilterIterator<V, F, false>;
+    __builtin_cfcpp_precondition(static_cast<bool>(test));
+    if constexpr (forward_range<V>) {
+      if (!cache.value)
+        cache.value.emplace(__cf_ranges::first_match(
+            ranges::begin(source), ranges::end(source), *test));
+      return I(*cache.value, std::addressof(source), std::addressof(test));
+    } else {
+      return I(__cf_ranges::first_match(ranges::begin(source),
+                                        ranges::end(source), *test),
+               std::addressof(source), std::addressof(test));
+    }
+  }
+  constexpr auto end() {
+    if constexpr (common_range<V>)
+      return __cf_ranges::FilterIterator<V, F, false>(
+          ranges::end(source), std::addressof(source), std::addressof(test));
+    else
+      return __cf_ranges::FilterSentinel<sentinel_t<V>>(ranges::end(source));
+  }
+#if __cplusplus >= 202603L
+  constexpr auto begin() const
+    requires __cf_ranges::ConstFilterable<V, F>
+  {
+    return __cf_ranges::FilterIterator<V, F, true>(
+        __cf_ranges::first_match(ranges::begin(source), ranges::end(source),
+                                 *test),
+        std::addressof(source), std::addressof(test));
+  }
+  constexpr auto end() const
+    requires __cf_ranges::ConstFilterable<V, F>
+  {
+    return __cf_ranges::FilterSentinel<sentinel_t<const V>>(
+        ranges::end(source));
+  }
+#endif
+};
+template <class R, class F>
+filter_view(R &&, F) -> filter_view<views::all_t<R>, F>;
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+struct FilterAdaptor {
+  template <class R, class F>
+    requires ranges::viewable_range<R> &&
+             Filterable<ranges::views::all_t<R>, decay_t<F>> &&
+             constructible_from<decay_t<F>, F>
+  constexpr auto operator()(R &&r, F &&f) const {
+    using Result = ranges::filter_view<ranges::views::all_t<R>, decay_t<F>>;
+    return Result(ranges::views::all(std::forward<R>(r)), std::forward<F>(f));
+  }
+  template <class F>
+    requires constructible_from<decay_t<F>, F>
+  constexpr auto operator()(F &&f) const {
+    return Bound<FilterAdaptor, decay_t<F>>(std::forward<F>(f));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+inline constexpr __cf_ranges::FilterAdaptor filter{};
+}

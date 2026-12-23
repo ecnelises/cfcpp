@@ -3,6 +3,8 @@
 #include <optional>
 
 namespace std::__cf_ranges {
+template <bool Const, class T>
+using Qualified = conditional_t<Const, const T, T>;
 template <class V>
 concept SimpleView =
     ranges::view<V> && ranges::range<const V> &&

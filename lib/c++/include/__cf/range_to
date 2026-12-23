@@ -1,0 +1,197 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/from_range>
+#include <__cf/range_transform>
+#include <tuple>
+namespace std::__cf_ranges {
+template <class C>
+concept Reservable =
+    ranges::sized_range<C> && requires(C &c, ranges::range_size_t<C> n) {
+      c.reserve(n);
+      { c.capacity() } -> same_as<decltype(n)>;
+      { c.max_size() } -> same_as<decltype(n)>;
+    };
+template <class C, class R>
+concept DirectElements =
+    !ranges::input_range<C> ||
+    convertible_to<ranges::range_reference_t<R>, ranges::range_value_t<C>>;
+template <class R>
+concept PairInput =
+    ranges::common_range<R> &&
+    derived_from<
+        typename iterator_traits<ranges::iterator_t<R>>::iterator_category,
+        input_iterator_tag>;
+
+template <class C, class R> constexpr void fill_container(C &c, R &r) {
+#if __cplusplus >= 202603L
+  if constexpr (ranges::approximately_sized_range<R> && Reservable<C>)
+    c.reserve(static_cast<ranges::range_size_t<C>>(ranges::reserve_hint(r)));
+  for (auto &&element : r) {
+    using X = decltype(element);
+    if constexpr (requires { c.emplace_back(std::forward<X>(element)); })
+      c.emplace_back(std::forward<X>(element));
+    else if constexpr (requires { c.push_back(std::forward<X>(element)); })
+      c.push_back(std::forward<X>(element));
+    else if constexpr (requires {
+                         c.emplace(c.end(), std::forward<X>(element));
+                       })
+      c.emplace(c.end(), std::forward<X>(element));
+    else
+      c.insert(c.end(), std::forward<X>(element));
+  }
+#else
+  if constexpr (ranges::sized_range<R> && Reservable<C>)
+    c.reserve(static_cast<ranges::range_size_t<C>>(ranges::size(r)));
+  using Ref = ranges::range_reference_t<R>;
+  if constexpr (requires { c.push_back(std::declval<Ref>()); }) {
+    auto out = std::back_inserter(c);
+    for (auto &&element : r)
+      *out++ = std::forward<decltype(element)>(element);
+  } else {
+    auto out = std::inserter(c, c.end());
+    for (auto &&element : r)
+      *out++ = std::forward<decltype(element)>(element);
+  }
+#endif
+}
+template <class C> struct ConvertElement {
+  template <class X> constexpr C operator()(X &&x) const;
+};
+// Used only for deduction when a pair of legacy input iterators is
+// needed to determine the specialization of a container template.
+template <class R> struct DeductionInput {
+  using iterator_category = input_iterator_tag;
+  using value_type = ranges::range_value_t<R>;
+  using difference_type = ptrdiff_t;
+  using reference = ranges::range_reference_t<R>;
+  using pointer = add_pointer_t<reference>;
+  reference operator*() const;
+  pointer operator->() const;
+  DeductionInput &operator++();
+  DeductionInput operator++(int);
+  bool operator==(const DeductionInput &) const;
+};
+} // namespace std::__cf_ranges
+namespace std::ranges {
+template <class C, class R, class... A>
+  requires(!view<C> && input_range<R>)
+constexpr C to(R &&r, A &&...args) {
+  static_assert(is_class_v<C> && same_as<C, remove_cv_t<C>>);
+  if constexpr (__cf_ranges::DirectElements<C, R>) {
+    if constexpr (constructible_from<C, R, A...>)
+      return C(std::forward<R>(r), std::forward<A>(args)...);
+    else if constexpr (constructible_from<C, from_range_t, R, A...>)
+      return C(from_range, std::forward<R>(r), std::forward<A>(args)...);
+    else if constexpr (__cf_ranges::PairInput<R> &&
+                       constructible_from<C, iterator_t<R>, sentinel_t<R>,
+                                          A...>)
+      return C(ranges::begin(r), ranges::end(r), std::forward<A>(args)...);
+    else {
+      C result(std::forward<A>(args)...);
+      __cf_ranges::fill_container(result, r);
+      return result;
+    }
+  } else {
+    static_assert(input_range<range_reference_t<R>>);
+    auto nested =
+        views::transform(ref_view<remove_reference_t<R>>(r),
+                         __cf_ranges::ConvertElement<range_value_t<C>>{});
+    return ranges::to<C>(std::move(nested), std::forward<A>(args)...);
+  }
+}
+template <template <class...> class C, class R, class... A>
+  requires input_range<R>
+constexpr auto to(R &&r, A &&...args) {
+  using I = __cf_ranges::DeductionInput<R>;
+  if constexpr (requires { C(std::declval<R>(), std::declval<A>()...); }) {
+    using Result = decltype(C(std::declval<R>(), std::declval<A>()...));
+    return ranges::to<Result>(std::forward<R>(r), std::forward<A>(args)...);
+  } else if constexpr (requires {
+                         C(from_range, std::declval<R>(), std::declval<A>()...);
+                       }) {
+    using Result =
+        decltype(C(from_range, std::declval<R>(), std::declval<A>()...));
+    return ranges::to<Result>(std::forward<R>(r), std::forward<A>(args)...);
+  } else {
+    using Result =
+        decltype(C(std::declval<I>(), std::declval<I>(), std::declval<A>()...));
+    return ranges::to<Result>(std::forward<R>(r), std::forward<A>(args)...);
+  }
+}
+} // namespace std::ranges
+namespace std::__cf_ranges {
+template <class C>
+template <class X>
+constexpr C ConvertElement<C>::operator()(X &&x) const {
+  return ranges::to<C>(std::forward<X>(x));
+}
+template <class C> struct ToClass {
+  template <class R, class... A>
+    requires ranges::input_range<R>
+  constexpr C operator()(R &&r, A &&...args) const {
+    return ranges::to<C>(std::forward<R>(r), std::forward<A>(args)...);
+  }
+};
+template <template <class...> class C> struct ToTemplate {
+  template <class R, class... A>
+    requires ranges::input_range<R>
+  constexpr auto operator()(R &&r, A &&...args) const {
+    return ranges::to<C>(std::forward<R>(r), std::forward<A>(args)...);
+  }
+};
+// [range.utility.conv.adaptors] The closure owns only the decayed
+// arguments. Select the cv-ref overload before forming the call to to<C>.
+// In particular, a move-only argument can be forwarded by an rvalue call.
+template <class F, class... A> struct ToClosure : Closure<ToClosure<F, A...>> {
+  tuple<A...> bound;
+
+private:
+  template <class R, class B, size_t... I>
+  static constexpr auto convert(R &&r, B &&b, index_sequence<I...>) {
+    return F{}(std::forward<R>(r), std::get<I>(std::forward<B>(b))...);
+  }
+
+public:
+  template <class R>
+    requires ranges::input_range<R>
+  constexpr auto operator()(R &&r) & {
+    return convert(std::forward<R>(r), bound, index_sequence_for<A...>{});
+  }
+  template <class R>
+    requires ranges::input_range<R>
+  constexpr auto operator()(R &&r) const & {
+    return convert(std::forward<R>(r), bound, index_sequence_for<A...>{});
+  }
+  template <class R>
+    requires ranges::input_range<R>
+  constexpr auto operator()(R &&r) && {
+    return convert(std::forward<R>(r), std::move(bound),
+                   index_sequence_for<A...>{});
+  }
+  template <class R>
+    requires ranges::input_range<R>
+  constexpr auto operator()(R &&r) const && {
+    return convert(std::forward<R>(r), std::move(bound),
+                   index_sequence_for<A...>{});
+  }
+};
+template <class F, class... A> constexpr auto to_closure(A &&...args) {
+  return ToClosure<F, decay_t<A>...>{
+      {}, tuple<decay_t<A>...>(std::forward<A>(args)...)};
+}
+} // namespace std::__cf_ranges
+namespace std::ranges {
+template <class C, class... A>
+  requires(!view<C>)
+constexpr auto to(A &&...args) {
+  static_assert(is_class_v<C> && same_as<C, remove_cv_t<C>>);
+  return __cf_ranges::to_closure<__cf_ranges::ToClass<C>>(
+      std::forward<A>(args)...);
+}
+template <template <class...> class C, class... A>
+constexpr auto to(A &&...args) {
+  return __cf_ranges::to_closure<__cf_ranges::ToTemplate<C>>(
+      std::forward<A>(args)...);
+}
+} // namespace std::ranges
+#endif
