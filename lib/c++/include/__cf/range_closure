@@ -1,0 +1,83 @@
+#pragma once
+#include <__cf/range_concepts>
+
+namespace std {
+namespace __cf_ranges {
+template <class D> struct Closure {};
+template <class C>
+concept IsClosure =
+    is_class_v<remove_cvref_t<C>> &&
+    derived_from<remove_cvref_t<C>, Closure<remove_cvref_t<C>>> &&
+    !ranges::range<remove_cvref_t<C>>;
+
+template <class R, class C>
+  requires(IsClosure<C> && ranges::range<R> &&
+           requires(R &&r, C &&c) { std::forward<C>(c)(std::forward<R>(r)); })
+constexpr decltype(auto)
+operator|(R &&r,
+          C &&c) noexcept(noexcept(std::forward<C>(c)(std::forward<R>(r)))) {
+  return std::forward<C>(c)(std::forward<R>(r));
+}
+
+// Preserve the cv-ref category of both bound adaptors. The result
+// of the inner call goes directly to the outer call, even for references.
+template <class C, class D> class Compose : public Closure<Compose<C, D>> {
+  C left;
+  D right;
+
+public:
+  template <class A, class B>
+  constexpr Compose(A &&a, B &&b) noexcept(is_nothrow_constructible_v<C, A> &&
+                                           is_nothrow_constructible_v<D, B>)
+      : left(std::forward<A>(a)), right(std::forward<B>(b)) {}
+  template <class R>
+    requires requires(C &f, D &g, R &&r) { g(f(std::forward<R>(r))); }
+  constexpr decltype(auto)
+  operator()(R &&r) & noexcept(noexcept(right(left(std::forward<R>(r))))) {
+    return right(left(std::forward<R>(r)));
+  }
+  template <class R>
+    requires requires(const C &f, const D &g, R &&r) {
+      g(f(std::forward<R>(r)));
+    }
+  constexpr decltype(auto) operator()(R &&r) const & noexcept(
+      noexcept(right(left(std::forward<R>(r))))) {
+    return right(left(std::forward<R>(r)));
+  }
+  template <class R>
+    requires requires(C &&f, D &&g, R &&r) {
+      std::move(g)(std::move(f)(std::forward<R>(r)));
+    }
+  constexpr decltype(auto) operator()(R &&r) && noexcept(
+      noexcept(std::move(right)(std::move(left)(std::forward<R>(r))))) {
+    return std::move(right)(std::move(left)(std::forward<R>(r)));
+  }
+  template <class R>
+    requires requires(const C &&f, const D &&g, R &&r) {
+      std::move(g)(std::move(f)(std::forward<R>(r)));
+    }
+  constexpr decltype(auto) operator()(R &&r) const && noexcept(
+      noexcept(std::move(right)(std::move(left)(std::forward<R>(r))))) {
+    return std::move(right)(std::move(left)(std::forward<R>(r)));
+  }
+};
+template <class C, class D>
+  requires(IsClosure<C> && IsClosure<D> && constructible_from<decay_t<C>, C> &&
+           constructible_from<decay_t<D>, D>)
+constexpr auto
+operator|(C &&c, D &&d) noexcept(is_nothrow_constructible_v<decay_t<C>, C> &&
+                                 is_nothrow_constructible_v<decay_t<D>, D>) {
+  return Compose<decay_t<C>, decay_t<D>>(std::forward<C>(c),
+                                         std::forward<D>(d));
+}
+} // namespace __cf_ranges
+namespace ranges {
+#if __cplusplus >= 202302L
+template <class D>
+  requires(is_class_v<D> && same_as<D, remove_cv_t<D>>)
+class range_adaptor_closure : public __cf_ranges::Closure<D> {};
+#endif
+namespace views {}
+} // namespace ranges
+namespace views = std::ranges::views;
+} // namespace std

@@ -1,0 +1,170 @@
+#pragma once
+#include <__cf/range_closure>
+#include <__cf/subrange>
+
+namespace std {
+namespace __cf_ranges {
+// An lvalue or an object convertible to R& may bind. A temporary
+// R must not be accepted even when R is const.
+template <class R> struct BindReference {
+  static void bind(R &);
+  static void bind(R &&) = delete;
+};
+template <class T, class R>
+concept CanBindReference = convertible_to<T, R &> && requires {
+  BindReference<R>::bind(std::declval<T>());
+};
+} // namespace __cf_ranges
+
+namespace ranges {
+template <class R>
+  requires(range<R> && is_object_v<R>)
+class ref_view : public view_interface<ref_view<R>> {
+  R *source = nullptr;
+
+public:
+#if __cplusplus < 202302L
+  constexpr ref_view() noexcept = default;
+#endif
+  template <class T>
+    requires(!same_as<remove_cvref_t<T>, ref_view> &&
+             __cf_ranges::CanBindReference<T, R>)
+  constexpr ref_view(T &&t) noexcept(
+      noexcept(static_cast<R &>(std::forward<T>(t))))
+      : source(std::addressof(static_cast<R &>(std::forward<T>(t)))) {}
+  constexpr R &base() const { return *source; }
+  constexpr iterator_t<R> begin() const { return ranges::begin(*source); }
+  constexpr sentinel_t<R> end() const { return ranges::end(*source); }
+  constexpr bool empty() const
+    requires requires(R &r) { ranges::empty(r); }
+  {
+    return ranges::empty(*source);
+  }
+  constexpr auto size() const
+    requires sized_range<R>
+  {
+    return ranges::size(*source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<R>
+  {
+    return ranges::reserve_hint(*source);
+  }
+#endif
+  constexpr auto data() const
+    requires contiguous_range<R>
+  {
+    return ranges::data(*source);
+  }
+};
+template <class R> ref_view(R &) -> ref_view<R>;
+template <class R>
+inline constexpr bool enable_borrowed_range<ref_view<R>> = true;
+
+#if __cplusplus >= 202302L
+template <class R>
+  requires(range<R> && movable<R> && !__cf_ranges::is_initializer_list<R>)
+class owning_view : public view_interface<owning_view<R>> {
+  R source = R();
+
+public:
+  owning_view()
+    requires default_initializable<R>
+  = default;
+  constexpr owning_view(R &&t) noexcept(is_nothrow_move_constructible_v<R>)
+      : source(std::move(t)) {}
+  owning_view(owning_view &&) = default;
+  owning_view &operator=(owning_view &&) = default;
+  constexpr R &base() & noexcept { return source; }
+  constexpr const R &base() const & noexcept { return source; }
+  constexpr R &&base() && noexcept { return std::move(source); }
+  constexpr const R &&base() const && noexcept { return std::move(source); }
+  constexpr iterator_t<R> begin() { return ranges::begin(source); }
+  constexpr sentinel_t<R> end() { return ranges::end(source); }
+  constexpr auto begin() const
+    requires range<const R>
+  {
+    return ranges::begin(source);
+  }
+  constexpr auto end() const
+    requires range<const R>
+  {
+    return ranges::end(source);
+  }
+  constexpr bool empty()
+    requires requires(R &r) { ranges::empty(r); }
+  {
+    return ranges::empty(source);
+  }
+  constexpr auto size()
+    requires sized_range<R>
+  {
+    return ranges::size(source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires approximately_sized_range<R>
+  {
+    return ranges::reserve_hint(source);
+  }
+#endif
+  constexpr auto data()
+    requires contiguous_range<R>
+  {
+    return ranges::data(source);
+  }
+  constexpr bool empty() const
+    requires requires(const R &r) { ranges::empty(r); }
+  {
+    return ranges::empty(source);
+  }
+  constexpr auto size() const
+    requires sized_range<const R>
+  {
+    return ranges::size(source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<const R>
+  {
+    return ranges::reserve_hint(source);
+  }
+#endif
+  constexpr auto data() const
+    requires contiguous_range<const R>
+  {
+    return ranges::data(source);
+  }
+};
+template <class R> owning_view(R &&) -> owning_view<R>;
+template <class R>
+inline constexpr bool enable_borrowed_range<owning_view<R>> =
+    enable_borrowed_range<R>;
+#endif
+} // namespace ranges
+namespace __cf_ranges {
+struct All : Closure<All> {
+  template <class R>
+    requires ranges::viewable_range<R>
+  constexpr auto operator()(R &&r) const {
+    if constexpr (ranges::view<decay_t<R>>)
+      return decay_t<R>(std::forward<R>(r));
+    else if constexpr (is_lvalue_reference_v<R>)
+      return ranges::ref_view<remove_reference_t<R>>(r);
+    else
+#if __cplusplus >= 202302L
+      return ranges::owning_view<remove_reference_t<R>>(std::forward<R>(r));
+#else
+      return ranges::subrange(std::forward<R>(r));
+#endif
+  }
+};
+} // namespace __cf_ranges
+namespace ranges::views {
+inline constexpr __cf_ranges::All all{};
+template <class R>
+  requires viewable_range<R>
+using all_t = decltype(all(std::declval<R>()));
+} // namespace ranges::views
+} // namespace std

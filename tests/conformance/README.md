@@ -169,8 +169,12 @@ The same group checks what happens when destruction of a [local variable](cases/
 
 ### Default construction of range views
 
-[Version differences in view constraints](cases/library/subrange-view-policy.cpp) In C++20, the specification follows [range.view](https://timsong-cpp.github.io/cppwp/n4861/range.view#1) from `view<T>`N4861`default_initializable<T>`. [N4950](https://timsong-cpp.github.io/cppwp/n4950/range.view) and [N5050](https://timsong-cpp.github.io/cppwp/n5050/range.view) do not include this condition. The accompanying libraries for GCC 14 and Clang 19 also allow examples with deleted default constructors to satisfy `view` in C++20 mode. This version-specific reference difference is retained.
+[Version differences in view constraints](cases/library/subrange-view-policy.cpp) In C++20, the specification follows [N4861's range.view](https://timsong-cpp.github.io/cppwp/n4861/range.view#1). Specifically, `view<T>` requires `default_initializable<T>`. [N4950](https://timsong-cpp.github.io/cppwp/n4950/range.view) and [N5050](https://timsong-cpp.github.io/cppwp/n5050/range.view) do not include this condition. libstdc++ 14 and libc++ 19 also allow examples with deleted default constructors to satisfy `view` in C++20 mode. The reference difference for this version is retained.
 
 ### The result of a conversion function is bound to a reference
 
 GCC 14 accepts [initializing an int rvalue reference from a short lvalue](cases/language/rank-result-other.cpp) in C++20 and returns 42. Clang 19 rejects the call. Under [N4861 dcl.init.ref](https://timsong-cpp.github.io/cppwp/n4861/dcl.init.ref), indirect binding first selects a user-defined conversion and then directly initializes the reference from its result. A standard integer promotion is permitted and the reference can bind to the resulting `int` temporary. In the [same-type counterexample](cases/diagnostics/rank-result-reject.cpp), the conversion already returns an `int` lvalue and cannot create an additional same-type temporary by copying.
+
+### Return type of the composite adapter
+
+[The two identity adapters](cases/library/view-all-forward.cpp) composed according to [N4950's range.adaptor.object](https://timsong-cpp.github.io/cppwp/n4950/range.adaptor.object#1) directly invoke the composed object, adhering to the expression equivalence requirements of [func.require](https://timsong-cpp.github.io/cppwp/n4950/func.require#5). Neither the inner nor the outer adapter throws, and both return an array reference. Both GCC 14 and Clang 19 with the default libstdc++ 14 degrade the result to a pointer. GCC 14 also rejects the exception specification assertion. Clang 19 explicitly specified with `-stdlib=libc++` and libc++ 19 passes both checks, and the program returns 42.
