@@ -9,6 +9,8 @@ struct Token {
   Loc loc;
   bool space = false;
   bool library_body = false;
+  // A direct initializer can become token-empty after substitution.
+  bool pack_initializer = false;
   bool is(string_view word) const { return text == word; }
   bool id() const { return kind == Kind::Id; }
   Json json() const;

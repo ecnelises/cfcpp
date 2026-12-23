@@ -276,6 +276,12 @@ class Parser {
   Function *resolve(const Overloads &set, const Args &args, Expr object,
                     Loc loc, string name);
   void template_decl();
+  bool external_member = false;
+  bool member_definition(const Template &head, size_t prefix);
+  void register_class_members(const Template &def, Ty type);
+  Variable *require_static(Variable *data, const Loc &use);
+  void define_member(const MemberDefinition &definition, Ty type,
+                     const Scope &binding);
   bool merge_redeclaration(Template &def,
                            const vector<Template *> &declarations);
   void expand_signature(const Template &def);

@@ -239,6 +239,7 @@ struct Variable {
   // members are found by name in the enclosing scope.
   bool anonymous_union = false;
   bool block_static = false, inline_storage = false;
+  bool definition_requested = false;
   bool object_parameter = false;
   bool imported = false;
   bool is_base = false, is_virtual_base = false;
@@ -471,6 +472,15 @@ struct ModuleVisibility {
   Map<FileSet> visible;
   FileSet headers, exported_names;
 };
+struct MemberDefinition {
+  Tokens tokens;
+  size_t qualifier, member;
+  bool templated, variable = false;
+};
+struct ClassMembers {
+  std::deque<MemberDefinition> definitions;
+  std::deque<std::pair<Ty, Scope>> specializations;
+};
 struct ClassBinding {
   const Template *pattern;
   Scope scope;
@@ -497,8 +507,10 @@ struct Context {
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;
+  std::unordered_map<Variable *, DelayedBody> static_definitions;
   Map<Ty> type_instances;
   std::unordered_map<Ty, ClassBinding> pending_classes;
+  std::unordered_map<const Template *, ClassMembers> class_members;
   std::unordered_map<Ty, TemplateInstance> instances;
   Map<string> namespace_alias;
   std::unordered_set<string> namespaces;

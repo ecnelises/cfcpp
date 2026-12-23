@@ -321,6 +321,7 @@ void Parser::invent_parameters(Template &def) {
     }
 }
 void Parser::template_decl() {
+  auto prefix = pos;
   auto loc = need("template").loc;
   auto &def = ctx.templates.emplace_back();
   def.scope = scope_name();
@@ -338,6 +339,7 @@ void Parser::template_decl() {
     add_constraint(def, requires_clause());
   size_t start = pos, omit = 0, omitted = 0;
   size_t qualifier = 0, qualifier_size = 0;
+  bool qualified_member = false;
   // A namespace-qualified specialization can be written in an enclosing
   // namespace. Resolve the template-id here, then replay the declaration
   // without its qualifier in the scope of the selected primary template.
@@ -468,6 +470,11 @@ void Parser::template_decl() {
     }
     if (!tokens.at(match).id())
       error("expected template name");
+    auto first = match;
+    if (first > start && tokens[first - 1].is("~"))
+      --first;
+    qualified_member =
+        !owner && !def.partial && first > start && tokens[first - 1].is("::");
     if (owner && std::any_of(tokens.begin() + start, tokens.begin() + match,
                              [](const Token &t) { return t.is("friend"); })) {
       def.friend_class = owner;
@@ -502,7 +509,7 @@ void Parser::template_decl() {
       qualified_specialization(first, match, name);
     }
     while (!is(";") && (def.variable || !is("{"))) {
-      if (def.constructor && is(":")) {
+      if ((def.constructor || qualified_member) && is(":")) {
         skip_ctor_initializers();
         break;
       }
@@ -528,6 +535,8 @@ void Parser::template_decl() {
   if (qualifier_size)
     def.body.erase(def.body.begin() + qualifier,
                    def.body.begin() + qualifier + qualifier_size);
+  if (qualified_member && member_definition(def, prefix))
+    return;
   if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
     def.is_concept = true;
     auto equal = std::ranges::find(def.body, "=", &Token::text);

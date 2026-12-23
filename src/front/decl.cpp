@@ -483,10 +483,17 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     if (field && owner) {
       v->owner = owner;
       v->access = member_access;
-    } else if (global && d.name.contains("::") && ctx.globals.contains(name)) {
-      auto previous = ctx.globals.at(name);
-      v->owner = previous->owner;
-      v->access = previous->access;
+    } else if (global && d.name.contains("::")) {
+      if (auto previous = ctx.globals.find(name);
+          previous != ctx.globals.end()) {
+        v->owner = previous->second->owner;
+        v->access = previous->second->access;
+      }
+      if (!v->owner && ctx.names.contains(scope_of(name)))
+        diagnostic(d.loc,
+                   "no static data member named '" + unqualified(name) +
+                       "' in '" + scope_of(name) + "'",
+                   "E.member.definition");
     }
     v->constant = spec.constant;
     v->anonymous_union = anonymous;
@@ -512,6 +519,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
           (global && (spec.inline_decl || (field && spec.constant)) &&
            (!spec.is_static || field) && !ns.contains("__anonymous")) ||
           (v->block_static && fn && fn->weak);
+      if (global && !field && v->owner && external_member)
+        v->inline_storage = true;
       if (v->inline_storage)
         v->is_static = false;
       v->symbol = global ? (c_link ? unqualified(name) : name)
@@ -596,6 +605,11 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     }
     if (global && !field && !anonymous)
       publish(name, nullptr, v);
+    // [basic.scope.class] The initializer after a qualified declarator-id
+    // is in the scope of its class, with access to private members.
+    auto previous_owner = owner;
+    if (global && !field && v->owner)
+      owner = v->owner;
     Expr init = nullptr;
     Ty type = d.type;
     if (v->block_static)
@@ -719,6 +733,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       check_immediate_result(ctx, *v);
     else if (storage == Storage::Global)
       resolve_immediate(ctx, v->init);
+    owner = previous_owner;
     if (storage == Storage::Local || v->block_static) {
       auto node =
           ctx.make(N::Decl, d.loc, nullptr, v->init ? Args{v->init} : Args{});
@@ -1117,13 +1132,14 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.hidden_in = prev->hidden_in;
     f = prev;
     current.exported = prev->exported;
+    current.body_requested = prev->body_requested;
     if (defined)
       *f = std::move(current);
     break;
   }
   if (!f) {
     if (current.owner && current.owner->complete && d.name.contains("::") &&
-        !current.instantiated)
+        (!current.instantiated || external_member))
       diagnostic(d.loc, "no matching declaration for '" + d.name + "'",
                  "E.member.definition");
     if ((current.c_link && std::ranges::any_of(set, &Function::c_link)) ||
@@ -1205,6 +1221,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                                          declaring_class, template_depth});
   } else
     function_body(f);
+  // An out-of-class definition can follow its first use. Unlike inline
+  // members it is installed after record_body has processed the vtable.
+  if (external_member && (f->is_virtual || f->dtor || f->body_requested))
+    require_body(f, d.loc);
   return f;
 }
 void Parser::skip_ctor_initializers() {
@@ -1243,7 +1263,7 @@ void Parser::require_body(Function *f, const Loc &use) {
   // An inline static data initializer can take a member's address
   // before record_body installs the saved definition environments.
   if (!ctx.delayed.contains(f)) {
-    if (f->owner && !f->owner->complete)
+    if (f->owner && (!f->owner->complete || (f->instantiated && !f->defined)))
       f->body_requested = true;
     return;
   }

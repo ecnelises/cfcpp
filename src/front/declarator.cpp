@@ -453,7 +453,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
       }
       return true;
     };
-    if (abstract || is(")") || is("...") || parameter_clause()) {
+    if (abstract || (is(")") && !tokens[pos - 1].pack_initializer) ||
+        is("...") || parameter_clause()) {
       d.function = true;
       d.params = parameters(d.variadic);
       if (abstract || parameter || paren) {

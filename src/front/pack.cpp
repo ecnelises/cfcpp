@@ -225,6 +225,22 @@ void Parser::expand_packs() {
       instantiate(result, pattern, k);
     }
     if (!n) {
+      // [temp.variadic] Substitution of an empty list preserves the
+      // syntactic interpretation. In T x(args...) the empty parentheses
+      // still introduce an initializer. In T f(Types...) they do not.
+      if (start && tokens[start - 1].is("(") && after.is(")")) {
+        bool type_pack = false;
+        for (auto s = scopes.rbegin(); s != scopes.rend(); ++s)
+          if (auto p = s->packs.find(tokens[start].text); p != s->packs.end()) {
+            type_pack = p->second.type;
+            break;
+          }
+        auto saved = pos;
+        pos = start;
+        if (before.is("}") || (!type_pack && !type_start()))
+          tokens[start - 1].pack_initializer = true;
+        pos = saved;
+      }
       if (start && tokens[start - 1].is(","))
         --start;
       else if (end < tokens.size() && tokens[end].is(","))

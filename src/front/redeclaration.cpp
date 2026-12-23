@@ -87,7 +87,8 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   for (auto &t : body.first(open))
     if (t.is("constexpr") || t.is("consteval"))
       result.constant = t.text;
-    else if (!t.is("inline") && !t.is("extern") && !t.is("friend"))
+    else if (!t.is("inline") && !t.is("extern") && !t.is("friend") &&
+             !(def.owner && (t.is("static") || t.is("explicit"))))
       result.value += key({&t, 1}, names);
   int depth = 1;
   auto end = open;
@@ -123,6 +124,14 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
     }
   } else if (stop >= 2 && body[stop - 2].is("="))
     stop -= 2;
+  // A constructor's mem-initializer-list is part of the definition,
+  // outside the signature used for redeclaration matching.
+  if (def.constructor)
+    for (size_t i = end + 1; i < stop; ++i)
+      if (body[i].is(":")) {
+        stop = i;
+        break;
+      }
   if (stop <= end)
     return {};
   size_t suffix = end + 1;
@@ -252,13 +261,15 @@ bool Parser::merge_redeclaration(Template &def,
     }
     return false;
   }
-  if (!def.owner && !def.record && !def.alias && !def.variable && !def.guide &&
+  if (!def.record && !def.alias && !def.variable && !def.guide &&
       !def.friend_class) {
     auto n = def.body.size();
     def.forward =
         n && def.body.back().is(";") && !(n >= 3 && def.body[n - 3].is("="));
+    if (def.owner && !external_member)
+      return false;
     for (auto previous : declarations) {
-      if (previous->owner || previous->record || previous->alias ||
+      if (previous->owner != def.owner || previous->record || previous->alias ||
           previous->variable || previous->guide || previous->friend_class ||
           previous->scope != def.scope)
         continue;
@@ -272,6 +283,15 @@ bool Parser::merge_redeclaration(Template &def,
         // A specialization can be used between its declaration and the
         // definition. Keep its identity, even if parameter names change.
         auto old_params = previous->params;
+        if (def.owner) {
+          def.access = previous->access;
+          // These specifiers belong to the declaration inside the class.
+          auto last = std::ranges::find(
+              previous->body, unqualified(previous->name), &Token::text);
+          for (auto it = previous->body.begin(); it != last; ++it)
+            if (it->is("static") || it->is("explicit"))
+              def.body.insert(def.body.begin(), *it);
+        }
         def.loc = previous->loc;
         def.exported = previous->exported;
         *previous = def;
@@ -297,6 +317,8 @@ bool Parser::merge_redeclaration(Template &def,
           Parser p(ctx, def.body);
           p.scopes = std::move(saved.scopes);
           p.ns = def.scope;
+          p.owner = def.owner;
+          p.member_access = def.access;
           p.template_depth = saved.depth;
           p.template_order = f->template_order;
           p.specialization = id;
@@ -314,6 +336,9 @@ bool Parser::merge_redeclaration(Template &def,
       publish(previous->name, nullptr, nullptr, nullptr, previous);
       return true;
     }
+    if (def.owner && external_member)
+      diagnostic(loc, "no matching declaration for '" + def.name + "'",
+                 "E.member.definition");
   }
   return false;
 }

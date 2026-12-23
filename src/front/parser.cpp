@@ -567,9 +567,9 @@ bool Parser::decl_start() const {
         !is("noexcept", next) && !is("requires", next))
       return false;
   }
-  if (template_scope && is("(", i)) {
-    // The leading class template is a type, but its final qualified name
-    // can denote a static function. Resolve just the nested name.
+  if (template_scope && !peek(i).id()) {
+    // A nested name can denote a static data member (including at the
+    // start of an assignment) or a function. Resolve only the qualifier.
     Parser probe(ctx, Tokens(tokens.begin() + pos, tokens.begin() + pos + i));
     probe.scopes = scopes;
     probe.owner = owner;
@@ -577,8 +577,9 @@ bool Parser::decl_start() const {
     probe.template_depth = template_depth;
     auto member = probe.qualified_id(true);
     if (!probe.lookup_type(member) &&
-        (!probe.candidates(member).empty() || ctx.generic.contains(member) ||
-         probe.lookup(member)))
+        (probe.lookup(member) ||
+         (is("(", i) &&
+          (!probe.candidates(member).empty() || ctx.generic.contains(member)))))
       return false;
   }
   return true;

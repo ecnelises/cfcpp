@@ -181,6 +181,8 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   if (!ctx.names.contains(key))
     diagnostic(loc, "failed to instantiate '" + key + "'");
   auto t = ctx.names.at(key);
+  if (def.record && t->object() && t->record->complete)
+    register_class_members(def, t);
   return ctx.type_instances[key] = t;
 }
 

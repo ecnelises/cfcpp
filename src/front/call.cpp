@@ -59,6 +59,7 @@ Expr Parser::named(string name, Loc loc) {
       return member(ctx.use(self, loc), name, loc, true);
     }
     require_access(*v, loc);
+    v = require_static(v, loc);
     if (v->binding && v->binding->kind == N::Field &&
         v->binding->arg()->kind == N::Name &&
         v->binding->arg()->var->anonymous_union) {
@@ -269,7 +270,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   if (ctx.globals.contains(qualified)) {
     auto data = ctx.globals.at(qualified);
     require_access(*data, loc, through);
-    auto use = ctx.use(data, loc);
+    auto use = ctx.use(require_static(data, loc), loc);
     if (evaluate_object(object, self))
       use->children.push_back(object);
     return use;
