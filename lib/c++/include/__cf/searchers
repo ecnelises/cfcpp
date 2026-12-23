@@ -1,0 +1,160 @@
+#pragma once
+#include <__cf/function_objects>
+#include <__cf/hash>
+#include <__cf/iterator_traits>
+#include <utility>
+#include <vector>
+
+namespace std {
+namespace __cf {
+template <class I, class P, class Eq>
+constexpr pair<I, I> find_sequence(I first, I last, P pattern, P end, Eq &eq) {
+  if (pattern == end)
+    return {first, first};
+  for (; first != last; ++first) {
+    auto text = first;
+    auto p = pattern;
+    for (;;) {
+      if (text == last)
+        return {last, last};
+      if (!eq(*text, *p))
+        break;
+      ++text;
+      ++p;
+      if (p == end)
+        return {first, text};
+    }
+  }
+  return {last, last};
+}
+
+// For each length of a matched suffix, find the smallest positive offset
+// at which it can reappear. The Z array of the reversed pattern supplies
+// all matching lengths in linear time. Only compare hashes here. Collisions
+// can shorten a shift, but cannot cause a possible match to be skipped.
+inline vector<size_t> suffix_shifts(const vector<size_t> &reversed) {
+  auto n = reversed.size();
+  vector<size_t> z(n), shift(n);
+  shift[0] = 1;
+  size_t left = 0, right = 0, longest = 0, border = 0;
+  for (size_t offset = 1; offset < n; ++offset) {
+    size_t k = 0;
+    if (offset < right) {
+      k = z[offset - left];
+      if (k > right - offset)
+        k = right - offset;
+    }
+    while (k < n - offset && reversed[k] == reversed[offset + k])
+      ++k;
+    z[offset] = k;
+    if (offset + k > right) {
+      left = offset;
+      right = offset + k;
+    }
+    if (k == n - offset && k > border)
+      border = k;
+    while (longest < k) {
+      ++longest;
+      shift[longest] = offset;
+    }
+  }
+  for (size_t k = longest + 1; k < n; ++k)
+    shift[k] = n - border;
+  return shift;
+}
+
+template <class P, class Hash, class Eq, bool Horspool> class PatternSearch {
+  P pattern;
+  Hash hash_value;
+  Eq equal;
+  size_t length;
+  vector<size_t> rightmost;
+  vector<size_t> suffix;
+
+public:
+  PatternSearch(P first, P last, const Hash &hash, const Eq &pred)
+      : pattern(first), hash_value(hash), equal(pred),
+        length(first == last ? 0 : static_cast<size_t>(last - first)) {
+    if (length == 0)
+      return;
+    // One-based positions make zero the absent value. Omitting the last
+    // element also gives the positive Horspool shift at the window end.
+    rightmost.resize(length < 16 ? 16 : length);
+    vector<size_t> reverse_hash;
+    if constexpr (!Horspool)
+      reverse_hash.resize(length);
+    for (size_t i = 0; i < length; ++i) {
+      size_t code = hash_value(*(pattern + i));
+      if (i + 1 < length)
+        rightmost[code % rightmost.size()] = i + 1;
+      if constexpr (!Horspool)
+        reverse_hash[length - 1 - i] = code;
+    }
+    if constexpr (!Horspool)
+      suffix = suffix_shifts(reverse_hash);
+  }
+
+  template <class I> pair<I, I> operator()(I first, I last) const {
+    static_assert(is_same_v<typename iterator_traits<P>::value_type,
+                            typename iterator_traits<I>::value_type>);
+    if (!length)
+      return {first, first};
+    if (first == last)
+      return {last, last};
+    auto n = static_cast<size_t>(last - first);
+    for (size_t start = 0; length <= n - start;) {
+      size_t j = length;
+      while (j && equal(*(first + (start + j - 1)), *(pattern + (j - 1))))
+        --j;
+      if (!j)
+        return {first + start, first + (start + length)};
+      // Horspool always uses the final element of the current window.
+      // Boyer-Moore also uses the suffix matched after the mismatch.
+      auto key = Horspool ? length : j;
+      size_t code = hash_value(*(first + (start + key - 1)));
+      auto pos = rightmost[code % rightmost.size()];
+      size_t step = pos < key ? key - pos : 1;
+      if constexpr (!Horspool) {
+        if (step < suffix[length - j])
+          step = suffix[length - j];
+      }
+      start += step;
+    }
+    return {last, last};
+  }
+};
+} // namespace __cf
+
+template <class P, class Eq = equal_to<>> class default_searcher {
+  P first, last;
+  Eq pred;
+
+public:
+  constexpr default_searcher(P begin, P end, Eq eq = Eq())
+      : first(begin), last(end), pred(eq) {}
+  template <class I> constexpr pair<I, I> operator()(I begin, I end) const {
+    auto eq = pred;
+    return __cf::find_sequence(begin, end, first, last, eq);
+  }
+};
+template <class P, class Hash = hash<typename iterator_traits<P>::value_type>,
+          class Eq = equal_to<>>
+class boyer_moore_searcher : public __cf::PatternSearch<P, Hash, Eq, false> {
+  using Base = __cf::PatternSearch<P, Hash, Eq, false>;
+
+public:
+  boyer_moore_searcher(P first, P last, Hash hash_value = Hash(), Eq eq = Eq())
+      : Base(first, last, hash_value, eq) {}
+};
+template <class P, class Hash = hash<typename iterator_traits<P>::value_type>,
+          class Eq = equal_to<>>
+class boyer_moore_horspool_searcher
+    : public __cf::PatternSearch<P, Hash, Eq, true> {
+  using Base = __cf::PatternSearch<P, Hash, Eq, true>;
+
+public:
+  boyer_moore_horspool_searcher(P first, P last, Hash hash_value = Hash(),
+                                Eq eq = Eq())
+      : Base(first, last, hash_value, eq) {}
+};
+} // namespace std

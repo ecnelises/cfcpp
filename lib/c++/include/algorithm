@@ -3,6 +3,47 @@
 #include <iterator>
 
 namespace std {
+template <class I, class P, class Predicate>
+constexpr I search(I first, I last, P pattern, P end, Predicate pred) {
+  return __cf::find_sequence(first, last, pattern, end, pred).first;
+}
+template <class I, class P>
+constexpr I search(I first, I last, P pattern, P end) {
+  return std::search(first, last, pattern, end, equal_to<>{});
+}
+template <class I, class Searcher>
+constexpr I search(I first, I last, const Searcher &searcher) {
+  return searcher(first, last).first;
+}
+#if __cplusplus >= 202603L
+#define __CF_SEARCH_DEFAULT = typename iterator_traits<I>::value_type
+#else
+#define __CF_SEARCH_DEFAULT
+#endif
+template <class I, class Size, class T __CF_SEARCH_DEFAULT, class Predicate>
+constexpr I search_n(I first, I last, Size count, const T &value,
+                     Predicate pred) {
+  if (count <= 0)
+    return first;
+  auto remaining = +count;
+  auto start = first;
+  for (; first != last; ++first) {
+    if (pred(*first, value)) {
+      if (remaining == count)
+        start = first;
+      if (--remaining == 0)
+        return start;
+    } else
+      remaining = count;
+  }
+  return last;
+}
+template <class I, class Size, class T __CF_SEARCH_DEFAULT>
+constexpr I search_n(I first, I last, Size count, const T &value) {
+  return std::search_n(first, last, count, value, equal_to<>{});
+}
+#undef __CF_SEARCH_DEFAULT
+
 template <class T> constexpr const T &min(const T &a, const T &b) {
   return b < a ? b : a;
 }

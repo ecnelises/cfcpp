@@ -7,6 +7,7 @@
 #include <__cf/hash>
 #include <__cf/invoke>
 #include <__cf/reference_wrapper>
+#include <__cf/searchers>
 #include <__cf/version_functional>
 #include <compare>
 #include <utility>

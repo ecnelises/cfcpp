@@ -12,6 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def suite(tool):
     class Source(unittest.TestCase):
+        def test_searchers(self):
+            src = ROOT / "tests/programs/searchers.cpp"
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "searchers"
+                for opt in ("-O0", "-O2"):
+                    with self.subTest(opt=opt):
+                        tool("", "-std=c++20", opt, src, "-o", exe)
+                        result = subprocess.run([exe], timeout=30, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual((result.stdout, result.stderr), ("64897 pairs\n", ""))
+
         def test_vm_arguments_and_limits(self):
             source = r"""
 #include <cstdio>
