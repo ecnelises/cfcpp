@@ -729,7 +729,7 @@ int main() {
                     self.assertEqual("mdspan" in accepted, year >= 23)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",
-                                     "valarray", "map", "set",
+                                     "valarray", "execution", "map", "set",
                                      "unordered_map", "unordered_set"} <= accepted)
             without = json.loads(tool("check", "--headers", "-nostdinc"))
             self.assertEqual(without["total"], without["missing"])
