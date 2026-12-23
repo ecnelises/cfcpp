@@ -14,7 +14,7 @@ This project is based on the publicly available working drafts [N4861](https://t
 | Hierarchy | Current support | Remaining implementation and verification |
 |---|---|---|
 | Lexical and Preprocessing | [UTF-8, identifiers, NFC and named characters](unicode.md), macro expansion, conditional inclusion, dependency tracking, user-defined literals, and partial C++23/26 preprocessing capabilities | Extreme cases of stringization and concatenation, other source file encodings, boundary diagnostics, and system header compatibility across platforms |
-| Syntax and Semantics | Scopes, template deduction and specialization, constraints, [class layout and bit-fields](layout.md), multiple inheritance, virtual base classes, virtual calls, explicit object parameters, RTTI, exceptions, [coroutines](coroutines.md), lambdas, structured bindings, constant evaluation, and defaulted comparisons | Two-phase lookup for templates, complete access and overload resolution rules, special members, various declarators, and new C++26 language features |
+| Syntax and Semantics | Scopes, template deduction and specialization, constraints, [class layout and bit-fields](layout.md), multiple inheritance, virtual base classes, virtual calls, explicit object parameters, RTTI, exceptions, [coroutines](coroutines.md), lambdas, structured bindings, [named reference casts](#named-reference-casts), constant evaluation, and defaulted comparisons | Two-phase lookup for templates, complete access and overload resolution rules, special members, various declarators, and new C++26 language features |
 | Modules | [Named modules, partitions, header units, standard modules, and standalone compilation](modules.md) | Cross-unit ODR, full declaration reachability, entity attachment, and template semantics |
 | Frontend and middle end | [frontend tree](../src/front/ast.hpp), [CFIR](../src/ir/ir.hpp), validation, control flow graph, dominance relations, constant propagation, partial store forwarding, and dead code elimination | Whole object semantics, interprocedural analysis, alias analysis, vectorization, and more systematic optimization verification |
 | Native backends | [Three instruction encoders and three target file writers](../src/backend), scalar integers, pointers, binary32 and binary64, [variadic arguments](varargs.md), partial atomic operations | Full platform ABI coverage, vector and aggregate argument passing, long double precision, cross-compiler class object passing, TLS, exception interoperability, and debugging and unwinding information |
@@ -22,6 +22,25 @@ This project is based on the publicly available working drafts [N4861](https://t
 | Runtime Environment | Linux glibc sysroot tooling, Windows UCRT imports and Darwin libSystem interfaces, standalone VM | Full-platform libc interfaces, all CRT entry points, real-device testing on Windows and Darwin systems, and multithreaded scheduling with data race checking |
 
 The native exception implementation has its own exception state and cleanup conventions, with each generated exception pool storing up to 16 active exception records and lacking thread isolation. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
+
+## Named reference casts
+
+The [cast checker](../src/front/cast.cpp) handles
+[const_cast](https://timsong-cpp.github.io/cppwp/n4950/expr.const.cast)
+and [reinterpret_cast](https://timsong-cpp.github.io/cppwp/n4950/expr.reinterpret.cast)
+separately from explicit conversions. References retain the address of
+the operand, including [bases at a nonzero offset](../tests/conformance/cases/language/reinterpret-pointer.cpp).
+A qualification cast preserves array bounds and the class of a member
+pointer. A cast to an rvalue reference can materialize a class or array
+temporary. A reinterpretation checks each level of qualification and
+preserves the bits of object, function and member pointers on the current
+targets. Conversion to an integer requires at least the pointer width.
+
+The evaluator checks for a reinterpretation at the point of execution.
+[Untaken paths](../tests/conformance/cases/language/reinterpret-skipped.cpp)
+can therefore occur in a constant expression. Runtime aliasing and
+lifetime rules still need broader diagnostics, especially for accesses
+through a reinterpreted pointer.
 
 ## Unknown references in constant evaluation
 

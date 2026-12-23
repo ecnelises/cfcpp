@@ -256,6 +256,7 @@ class Parser {
   Expr deref(Expr value, Loc loc);
   Expr decay(Expr value);
   Expr convert(Expr value, Ty to, bool explicit_cast = false);
+  Expr named_cast(const Token &op, Expr value, Ty target);
   Expr boolean(Expr value) {
     return convert(value, ty[K::Bool], value->type && value->type->object());
   }

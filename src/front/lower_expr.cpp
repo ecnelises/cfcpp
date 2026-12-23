@@ -246,6 +246,8 @@ int Lower::place(Expr e) {
     return b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
   }
   case N::Cast:
+    if (eval && e->text == "reinterpret")
+      external("__cf_reinterpret_cast", ir::Void, {});
     if (e->text == "dynamic")
       return dynamic_conversion(e);
     if (e->text == "base")
@@ -640,6 +642,8 @@ int Lower::value(Expr e) {
     return b.emit(e->text == "~" ? ir::Not : ir::Neg, t, {x});
   }
   case N::Cast: {
+    if (eval && e->text == "reinterpret")
+      external("__cf_reinterpret_cast", ir::Void, {});
     if (e->text == "dynamic")
       return dynamic_conversion(e);
     auto v = value(e->arg());

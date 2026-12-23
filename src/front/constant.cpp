@@ -41,7 +41,7 @@ Maybe quick(Expr e) {
   }
   case N::Cast:
   case N::Unary: {
-    if (e->text == "member-adjust")
+    if (e->text == "member-adjust" || e->text == "reinterpret")
       return {};
     auto a = quick(e->arg());
     if (!a)

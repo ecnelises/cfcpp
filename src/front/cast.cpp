@@ -1,0 +1,97 @@
+#include "front/parser.hpp"
+#include "front/reference.hpp"
+
+namespace cf::front {
+namespace {
+// Compare the cv components of the common part of both qualification
+// decompositions. Changing a nested component requires const at each
+// intervening pointer level, even when the ultimate types differ.
+bool preserves_qualification(Ty from, Ty to) {
+  bool intervening_const = true;
+  for (;;) {
+    if ((from->is_const && !to->is_const) ||
+        (from->is_volatile && !to->is_volatile))
+      return false;
+    if (!intervening_const && (from->is_const != to->is_const ||
+                               from->is_volatile != to->is_volatile))
+      return false;
+    if (!(from->ptr() || from->member() || from->array()) ||
+        !(to->ptr() || to->member() || to->array()))
+      return true;
+    intervening_const &= to->is_const || to->array();
+    from = from->elem;
+    to = to->elem;
+  }
+}
+bool reinterpret_value(Ty from, Ty to) {
+  if (from->ptr() && to->ptr())
+    return preserves_qualification(from->elem, to->elem);
+  if (from->member() && to->member())
+    return from->member_function() == to->member_function() &&
+           preserves_qualification(from->elem, to->elem);
+  if ((from->ptr() || from->k == K::Null) && to->integral())
+    return to->size() >= from->size();
+  if (from->integral() || from->k == K::Enum)
+    return to->ptr() || from->plain == to->plain;
+  return false;
+}
+} // namespace
+
+Expr Parser::named_cast(const Token &op, Expr value, Ty target) {
+  auto loc = op.loc;
+  if (op.is("static_cast")) {
+    // An unresolved overload set acquires its type in convert().
+    if (value->type &&
+        ((target->ptr() && value->type->integral() &&
+          !value->null_constant()) ||
+         (target->integral() && target->k != K::Bool && value->type->ptr())))
+      diagnostic(loc, "invalid static_cast involving a pointer");
+    require_destructor(target, loc);
+    return convert(value, target, true);
+  }
+
+  bool qualify = op.is("const_cast");
+  bool reference = target->ref();
+  if (!reference)
+    value = decay(value);
+  Ty from = value->type;
+  Ty to = reference ? target->elem : target->plain;
+  bool valid = false;
+  if (reference && from && !value->bit_field()) {
+    if (qualify) {
+      valid = from->k != K::Fn && similar_types(from, to, false) &&
+              (value->lvalue ||
+               (target->k == K::RRef && (value->xvalue || from->aggregate())));
+      if (valid && !value->lvalue && !value->xvalue) {
+        require_destructor(from, loc);
+        value = ctx.make(N::Construct, loc, from, {value}, "temporary");
+        value->xvalue = true;
+      }
+    } else {
+      valid =
+          (value->lvalue || value->xvalue) && preserves_qualification(from, to);
+    }
+  } else if (!reference && from) {
+    if (qualify)
+      valid = ((from->ptr() && from->elem->k != K::Fn) ||
+               (from->member() && !from->member_function())) &&
+              similar_types(from, to, false);
+    else
+      valid = reinterpret_value(from, to);
+  }
+  if (!valid)
+    diagnostic(loc,
+               "invalid " + op.text + " from '" +
+                   (from ? from->name : "<overload>") + "' to '" +
+                   target->name + "'",
+               qualify ? "E.cast.const" : "E.cast.reinterpret");
+
+  // Neither operation invokes a user conversion or adjusts to a base.
+  // A reference result denotes the original storage at the same address.
+  auto cast =
+      ctx.make(N::Cast, loc, to, {value}, qualify ? "const" : "reinterpret");
+  cast->lvalue = reference && (target->k == K::Ref || to->k == K::Fn);
+  cast->xvalue = reference && !cast->lvalue;
+  return cast;
+}
+} // namespace cf::front

@@ -464,6 +464,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   }
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
+  if (strict && name == "__cf_reinterpret_cast")
+    fail(loc, "reinterpret_cast is not a constant expression", "E.constexpr");
   if (!strict && name == "__cf_operator_allocate" && args.size() == 2) {
     auto size = args[0].bits, alignment = args[1].bits;
     if (alignment && !std::has_single_bit(alignment))
