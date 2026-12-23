@@ -675,7 +675,8 @@ int main() {
                     self.assertEqual(count, data["missing"] + data["rejected"] + data["accepted"])
                     self.assertEqual([h for h in data["headers"] if h["status"] == "rejected"], [])
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
-                    self.assertTrue({"array", "string", "vector", "iostream", "stdio.h"} <=
+                    self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
+                                     "map", "set", "unordered_map", "unordered_set"} <=
                                     {h["name"] for h in data["headers"] if h["status"] == "accepted"})
             without = json.loads(tool("check", "--headers", "-nostdinc"))
             self.assertEqual(without["total"], without["missing"])

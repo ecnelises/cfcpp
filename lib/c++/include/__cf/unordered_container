@@ -1,0 +1,525 @@
+// One public declaration for the four unordered containers.
+#include <__cf/from_range>
+#include <__cf/function_objects>
+#include <__cf/hash>
+#include <__cf/hash_table>
+#include <__cf/pmr_fwd>
+#include <__cf/range_access>
+#include <initializer_list>
+#if __CF_ASSOC_MAP
+#include <tuple>
+#define __CF_ASSOC_PARAMS                                                      \
+  class Key, class T, class Hash, class Equal, class Alloc
+#define __CF_ASSOC_ARGS Key, T, Hash, Equal, Alloc
+#define __CF_MERGE_ARGS Key, T, H, E, Alloc
+#else
+#define __CF_ASSOC_PARAMS class Key, class Hash, class Equal, class Alloc
+#define __CF_ASSOC_ARGS Key, Hash, Equal, Alloc
+#define __CF_MERGE_ARGS Key, H, E, Alloc
+#endif
+#if __cplusplus >= 202603L
+#define __CF_ASSOC_CX constexpr
+#else
+#define __CF_ASSOC_CX
+#endif
+namespace std {
+#if __CF_ASSOC_MAP
+template <class Key, class T, class Hash = hash<Key>,
+          class Equal = equal_to<Key>,
+          class Alloc = allocator<pair<const Key, T>>>
+#else
+template <class Key, class Hash = hash<Key>, class Equal = equal_to<Key>,
+          class Alloc = allocator<Key>>
+#endif
+class __CF_ASSOC {
+  using Traits = allocator_traits<Alloc>;
+
+public:
+  using key_type = Key;
+#if __CF_ASSOC_MAP
+  using mapped_type = T;
+  using value_type = pair<const Key, T>;
+#else
+  using value_type = Key;
+#endif
+  static_assert(is_same_v<typename Traits::value_type, value_type>);
+  using hasher = Hash;
+  using key_equal = Equal;
+  using allocator_type = Alloc;
+  using reference = value_type &;
+  using const_reference = const value_type &;
+  using pointer = typename Traits::pointer;
+  using const_pointer = typename Traits::const_pointer;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using const_iterator = __cf::HashIterator<value_type, true, false>;
+  using const_local_iterator = __cf::HashIterator<value_type, true, true>;
+#if __CF_ASSOC_MAP
+  using iterator = __cf::HashIterator<value_type, false, false>;
+  using local_iterator = __cf::HashIterator<value_type, false, true>;
+#else
+  using iterator = const_iterator;
+  using local_iterator = const_local_iterator;
+#endif
+  using node_type =
+      __cf::NodeHandle<Key, value_type, Alloc, __cf::HashLink, __CF_ASSOC_MAP>;
+#if !__CF_ASSOC_MULTI
+  using insert_return_type = __cf::InsertReturn<iterator, node_type>;
+#endif
+private:
+  using Lookup = __cf::HashLookup<Hash, Equal>;
+  using Storage = __cf::HashTable<Key, value_type, Hash, Equal, Alloc,
+                                  __CF_ASSOC_MAP, __CF_ASSOC_MULTI>;
+  using Link = __cf::HashLink;
+  using Result = __cf::HashResult;
+  Storage __storage;
+#if __CF_ASSOC_MULTI
+  using Insertion = iterator;
+  static __CF_ASSOC_CX Insertion __result(Result r) { return iterator(r.node); }
+#else
+  using Insertion = pair<iterator, bool>;
+  static __CF_ASSOC_CX Insertion __result(Result r) {
+    return {iterator(r.node), r.inserted};
+  }
+#endif
+public:
+  __CF_ASSOC_CX __CF_ASSOC() : __CF_ASSOC(1) {}
+  __CF_ASSOC_CX explicit __CF_ASSOC(size_type n, const Hash &h = Hash(),
+                                    const Equal &eq = Equal(),
+                                    const Alloc &a = Alloc())
+      : __storage(h, eq, a) {
+    if (n > 1)
+      __storage.resize(n);
+  }
+  __CF_ASSOC_CX explicit __CF_ASSOC(const Alloc &a)
+      : __CF_ASSOC(1, Hash(), Equal(), a) {}
+  __CF_ASSOC_CX __CF_ASSOC(size_type n, const Alloc &a)
+      : __CF_ASSOC(n, Hash(), Equal(), a) {}
+  __CF_ASSOC_CX __CF_ASSOC(size_type n, const Hash &h, const Alloc &a)
+      : __CF_ASSOC(n, h, Equal(), a) {}
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_ASSOC_CX __CF_ASSOC(I f, I l, size_type n = 1, const Hash &h = Hash(),
+                           const Equal &eq = Equal(), const Alloc &a = Alloc())
+      : __CF_ASSOC(n, h, eq, a) {
+    insert(f, l);
+  }
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_ASSOC_CX __CF_ASSOC(I f, I l, size_type n, const Alloc &a)
+      : __CF_ASSOC(f, l, n, Hash(), Equal(), a) {}
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_ASSOC_CX __CF_ASSOC(I f, I l, size_type n, const Hash &h, const Alloc &a)
+      : __CF_ASSOC(f, l, n, h, Equal(), a) {}
+  __CF_ASSOC_CX __CF_ASSOC(initializer_list<value_type> il, size_type n = 1,
+                           const Hash &h = Hash(), const Equal &eq = Equal(),
+                           const Alloc &a = Alloc())
+      : __CF_ASSOC(il.begin(), il.end(), n, h, eq, a) {}
+  __CF_ASSOC_CX __CF_ASSOC(initializer_list<value_type> il, size_type n,
+                           const Alloc &a)
+      : __CF_ASSOC(il, n, Hash(), Equal(), a) {}
+  __CF_ASSOC_CX __CF_ASSOC(initializer_list<value_type> il, size_type n,
+                           const Hash &h, const Alloc &a)
+      : __CF_ASSOC(il, n, h, Equal(), a) {}
+#if __cplusplus >= 202302L
+  template <class R>
+    requires __cf::ContainerRange<R, value_type>
+  __CF_ASSOC_CX __CF_ASSOC(from_range_t, R &&r, size_type n = 1,
+                           const Hash &h = Hash(), const Equal &eq = Equal(),
+                           const Alloc &a = Alloc())
+      : __CF_ASSOC(n, h, eq, a) {
+    insert_range(std::forward<R>(r));
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, value_type>
+  __CF_ASSOC_CX __CF_ASSOC(from_range_t, R &&r, size_type n, const Alloc &a)
+      : __CF_ASSOC(from_range, std::forward<R>(r), n, Hash(), Equal(), a) {}
+  template <class R>
+    requires __cf::ContainerRange<R, value_type>
+  __CF_ASSOC_CX __CF_ASSOC(from_range_t, R &&r, size_type n, const Hash &h,
+                           const Alloc &a)
+      : __CF_ASSOC(from_range, std::forward<R>(r), n, h, Equal(), a) {}
+#endif
+  __CF_ASSOC_CX __CF_ASSOC(const __CF_ASSOC &x)
+      : __CF_ASSOC(x, Traits::select_on_container_copy_construction(
+                          x.__storage.alloc)) {}
+  __CF_ASSOC_CX __CF_ASSOC(const __CF_ASSOC &x, const type_identity_t<Alloc> &a)
+      : __storage(x.__storage.hash_fn, x.__storage.equal, a) {
+    __storage.copy_values(x.__storage);
+  }
+  __CF_ASSOC_CX
+  __CF_ASSOC(__CF_ASSOC &&x) noexcept(is_nothrow_move_constructible_v<Hash> &&
+                                      is_nothrow_move_constructible_v<Equal>)
+      : __storage(std::move(x.__storage)) {}
+  __CF_ASSOC_CX __CF_ASSOC(__CF_ASSOC &&x, const type_identity_t<Alloc> &a)
+      : __storage(x.__storage.hash_fn, x.__storage.equal, a) {
+    __storage.move_values(x.__storage);
+  }
+  __CF_ASSOC_CX ~__CF_ASSOC() = default;
+  __CF_ASSOC_CX __CF_ASSOC &operator=(const __CF_ASSOC &x) {
+    __storage.copy_assign(x.__storage);
+    return *this;
+  }
+  __CF_ASSOC_CX __CF_ASSOC &
+  operator=(__CF_ASSOC &&x) noexcept(Traits::is_always_equal::value &&
+                                     is_nothrow_move_assignable_v<Hash> &&
+                                     is_nothrow_move_assignable_v<Equal>) {
+    __storage.move_assign(x.__storage);
+    return *this;
+  }
+  __CF_ASSOC_CX __CF_ASSOC &operator=(initializer_list<value_type> il) {
+    clear();
+    insert(il);
+    return *this;
+  }
+  __CF_ASSOC_CX allocator_type get_allocator() const noexcept {
+    return __storage.alloc;
+  }
+  __CF_ASSOC_CX hasher hash_function() const { return __storage.hash_fn; }
+  __CF_ASSOC_CX key_equal key_eq() const { return __storage.equal; }
+  __CF_ASSOC_CX iterator begin() noexcept {
+    return iterator(__storage.begin());
+  }
+  __CF_ASSOC_CX const_iterator begin() const noexcept {
+    return const_iterator(__storage.begin());
+  }
+  __CF_ASSOC_CX iterator end() noexcept { return iterator(); }
+  __CF_ASSOC_CX const_iterator end() const noexcept { return const_iterator(); }
+  __CF_ASSOC_CX const_iterator cbegin() const noexcept { return begin(); }
+  __CF_ASSOC_CX const_iterator cend() const noexcept { return end(); }
+  __CF_ASSOC_CX bool empty() const noexcept {
+    return __storage.root.count == 0;
+  }
+  __CF_ASSOC_CX size_type size() const noexcept { return __storage.root.count; }
+  __CF_ASSOC_CX size_type max_size() const noexcept {
+    return Storage::Store::max_size(__storage.alloc);
+  }
+  __CF_ASSOC_CX void clear() noexcept { __storage.clear(); }
+  __CF_ASSOC_CX void
+  swap(__CF_ASSOC &x) noexcept(Traits::is_always_equal::value &&
+                               is_nothrow_swappable_v<Hash> &&
+                               is_nothrow_swappable_v<Equal>) {
+    __storage.swap(x.__storage);
+  }
+
+#include <__cf/associative_modifiers>
+  __CF_ASSOC_CX Storage &__base() noexcept { return __storage; }
+  template <class H, class E>
+  __CF_ASSOC_CX void merge(__CF_ASSOC<__CF_MERGE_ARGS> &x) {
+    __storage.merge(x.__base());
+  }
+  template <class H, class E>
+  __CF_ASSOC_CX void merge(__CF_ASSOC<__CF_MERGE_ARGS> &&x) {
+    merge(x);
+  }
+  template <class H, class E>
+  __CF_ASSOC_CX void merge(__CF_ASSOC_OTHER<__CF_MERGE_ARGS> &x) {
+    __storage.merge(x.__base());
+  }
+  template <class H, class E>
+  __CF_ASSOC_CX void merge(__CF_ASSOC_OTHER<__CF_MERGE_ARGS> &&x) {
+    merge(x);
+  }
+#include <__cf/associative_access>
+
+private:
+  template <class I, class K>
+  __CF_ASSOC_CX pair<I, I> __range(const K &k) const {
+    auto r = __storage.range(k);
+    return {I(r.first), I(r.second)};
+  }
+
+public:
+  __CF_ASSOC_CX iterator find(const key_type &k) {
+    return iterator(__storage.find(k));
+  }
+  __CF_ASSOC_CX const_iterator find(const key_type &k) const {
+    return const_iterator(__storage.find(k));
+  }
+  __CF_ASSOC_CX size_type count(const key_type &k) const {
+    return __storage.count(k);
+  }
+  __CF_ASSOC_CX bool contains(const key_type &k) const {
+    return __storage.find(k) != nullptr;
+  }
+  __CF_ASSOC_CX pair<iterator, iterator> equal_range(const key_type &k) {
+    return __range<iterator>(k);
+  }
+  __CF_ASSOC_CX pair<const_iterator, const_iterator>
+  equal_range(const key_type &k) const {
+    return __range<const_iterator>(k);
+  }
+  template <class K>
+    requires __cf::Transparent<Lookup>
+  __CF_ASSOC_CX iterator find(const K &k) {
+    return iterator(__storage.find(k));
+  }
+  template <class K>
+    requires __cf::Transparent<Lookup>
+  __CF_ASSOC_CX const_iterator find(const K &k) const {
+    return const_iterator(__storage.find(k));
+  }
+  template <class K>
+    requires __cf::Transparent<Lookup>
+  __CF_ASSOC_CX size_type count(const K &k) const {
+    return __storage.count(k);
+  }
+  template <class K>
+    requires __cf::Transparent<Lookup>
+  __CF_ASSOC_CX bool contains(const K &k) const {
+    return __storage.find(k) != nullptr;
+  }
+  template <class K>
+    requires __cf::Transparent<Lookup>
+  __CF_ASSOC_CX pair<iterator, iterator> equal_range(const K &k) {
+    return __range<iterator>(k);
+  }
+  template <class K>
+    requires __cf::Transparent<Lookup>
+  __CF_ASSOC_CX pair<const_iterator, const_iterator>
+  equal_range(const K &k) const {
+    return __range<const_iterator>(k);
+  }
+
+  __CF_ASSOC_CX size_type bucket_count() const noexcept {
+    return __storage.root.width;
+  }
+  __CF_ASSOC_CX size_type max_bucket_count() const noexcept {
+    return __storage.max_buckets();
+  }
+  __CF_ASSOC_CX size_type bucket_size(size_type i) const {
+    return __storage.bucket_size(i);
+  }
+  __CF_ASSOC_CX size_type bucket(const key_type &k) const {
+    return __storage.hash_fn(k) % bucket_count();
+  }
+#if __cplusplus >= 202603L
+  template <class K>
+    requires __cf::Transparent<Lookup>
+  constexpr size_type bucket(const K &k) const {
+    return __storage.hash_fn(k) % bucket_count();
+  }
+#endif
+  __CF_ASSOC_CX local_iterator begin(size_type i) {
+    return local_iterator(__storage.root.bucket(i).first, bucket_count());
+  }
+  __CF_ASSOC_CX const_local_iterator begin(size_type i) const {
+    return const_local_iterator(__storage.root.bucket(i).first, bucket_count());
+  }
+  __CF_ASSOC_CX local_iterator end(size_type i) {
+    __builtin_cfcpp_precondition(i < bucket_count());
+    return local_iterator();
+  }
+  __CF_ASSOC_CX const_local_iterator end(size_type i) const {
+    __builtin_cfcpp_precondition(i < bucket_count());
+    return const_local_iterator();
+  }
+  __CF_ASSOC_CX const_local_iterator cbegin(size_type i) const {
+    return begin(i);
+  }
+  __CF_ASSOC_CX const_local_iterator cend(size_type i) const { return end(i); }
+  __CF_ASSOC_CX float load_factor() const noexcept {
+    return static_cast<float>(size()) / static_cast<float>(bucket_count());
+  }
+  __CF_ASSOC_CX float max_load_factor() const noexcept {
+    return __storage.maximum;
+  }
+  __CF_ASSOC_CX void max_load_factor(float z) {
+    __builtin_cfcpp_precondition(z > 0);
+    __storage.maximum = z;
+  }
+  __CF_ASSOC_CX void rehash(size_type n) { __storage.rehash(n); }
+  __CF_ASSOC_CX void reserve(size_type n) { __storage.reserve(n); }
+  __CF_ASSOC_CX bool __same(const __CF_ASSOC &x) const {
+    return __storage.same(x.__storage);
+  }
+};
+
+template <__CF_ASSOC_PARAMS>
+__CF_ASSOC_CX bool operator==(const __CF_ASSOC<__CF_ASSOC_ARGS> &a,
+                              const __CF_ASSOC<__CF_ASSOC_ARGS> &b) {
+  return a.__same(b);
+}
+template <__CF_ASSOC_PARAMS>
+__CF_ASSOC_CX void
+swap(__CF_ASSOC<__CF_ASSOC_ARGS> &a,
+     __CF_ASSOC<__CF_ASSOC_ARGS> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+template <__CF_ASSOC_PARAMS, class Pred>
+__CF_ASSOC_CX size_t erase_if(__CF_ASSOC<__CF_ASSOC_ARGS> &c, Pred pred) {
+  auto old = c.size();
+  auto i = c.begin();
+  while (i != c.end()) {
+    if (pred(*i))
+      i = c.erase(i);
+    else
+      ++i;
+  }
+  return old - c.size();
+}
+namespace pmr {
+#if __CF_ASSOC_MAP
+template <class Key, class T, class Hash = hash<Key>,
+          class Equal = equal_to<Key>>
+using __CF_ASSOC = std::__CF_ASSOC<Key, T, Hash, Equal,
+                                   polymorphic_allocator<pair<const Key, T>>>;
+#else
+template <class Key, class Hash = hash<Key>, class Equal = equal_to<Key>>
+using __CF_ASSOC =
+    std::__CF_ASSOC<Key, Hash, Equal, polymorphic_allocator<Key>>;
+#endif
+} // namespace pmr
+
+#if __CF_ASSOC_MAP
+template <class I, class H = hash<__cf::MapKey<iter_value_t<I>>>,
+          class E = equal_to<__cf::MapKey<iter_value_t<I>>>,
+          class A = allocator<__cf::MapEntry<iter_value_t<I>>>>
+  requires(__cf::LegacyInput<I> && !is_integral_v<H> &&
+           !__cf::LooksLikeAllocator<H> && !__cf::LooksLikeAllocator<E> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, size_t = 1, H = H(), E = E(), A = A())
+    -> __CF_ASSOC<__cf::MapKey<iter_value_t<I>>,
+                  __cf::MapMapped<iter_value_t<I>>, H, E, A>;
+template <class I, class A>
+  requires(__cf::LegacyInput<I> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, size_t, A)
+    -> __CF_ASSOC<__cf::MapKey<iter_value_t<I>>,
+                  __cf::MapMapped<iter_value_t<I>>,
+                  hash<__cf::MapKey<iter_value_t<I>>>,
+                  equal_to<__cf::MapKey<iter_value_t<I>>>, A>;
+template <class I, class A>
+  requires(__cf::LegacyInput<I> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, A) -> __CF_ASSOC<__cf::MapKey<iter_value_t<I>>,
+                                  __cf::MapMapped<iter_value_t<I>>,
+                                  hash<__cf::MapKey<iter_value_t<I>>>,
+                                  equal_to<__cf::MapKey<iter_value_t<I>>>, A>;
+template <class I, class H, class A>
+  requires(__cf::LegacyInput<I> && !is_integral_v<H> &&
+           !__cf::LooksLikeAllocator<H> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, size_t, H, A)
+    -> __CF_ASSOC<__cf::MapKey<iter_value_t<I>>,
+                  __cf::MapMapped<iter_value_t<I>>, H,
+                  equal_to<__cf::MapKey<iter_value_t<I>>>, A>;
+template <class K, class T, class H = hash<K>, class E = equal_to<K>,
+          class A = allocator<pair<const K, T>>>
+  requires(!is_integral_v<H> && !__cf::LooksLikeAllocator<H> &&
+           !__cf::LooksLikeAllocator<E> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<pair<K, T>>, size_t = 1, H = H(), E = E(), A = A())
+    -> __CF_ASSOC<K, T, H, E, A>;
+template <class K, class T, class A>
+  requires(__cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<pair<K, T>>, size_t, A)
+    -> __CF_ASSOC<K, T, hash<K>, equal_to<K>, A>;
+template <class K, class T, class A>
+  requires(__cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<pair<K, T>>, A)
+    -> __CF_ASSOC<K, T, hash<K>, equal_to<K>, A>;
+template <class K, class T, class H, class A>
+  requires(!is_integral_v<H> && !__cf::LooksLikeAllocator<H> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<pair<K, T>>, size_t, H, A)
+    -> __CF_ASSOC<K, T, H, equal_to<K>, A>;
+#if __cplusplus >= 202302L
+template <class R, class H = hash<__cf::MapKey<ranges::range_value_t<R>>>,
+          class E = equal_to<__cf::MapKey<ranges::range_value_t<R>>>,
+          class A = allocator<__cf::MapEntry<ranges::range_value_t<R>>>>
+  requires(ranges::input_range<R> && !is_integral_v<H> &&
+           !__cf::LooksLikeAllocator<H> && !__cf::LooksLikeAllocator<E> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, size_t = 1, H = H(), E = E(), A = A())
+    -> __CF_ASSOC<__cf::MapKey<ranges::range_value_t<R>>,
+                  __cf::MapMapped<ranges::range_value_t<R>>, H, E, A>;
+template <class R, class A>
+  requires(ranges::input_range<R> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, size_t, A)
+    -> __CF_ASSOC<__cf::MapKey<ranges::range_value_t<R>>,
+                  __cf::MapMapped<ranges::range_value_t<R>>,
+                  hash<__cf::MapKey<ranges::range_value_t<R>>>,
+                  equal_to<__cf::MapKey<ranges::range_value_t<R>>>, A>;
+template <class R, class A>
+  requires(ranges::input_range<R> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, A)
+    -> __CF_ASSOC<__cf::MapKey<ranges::range_value_t<R>>,
+                  __cf::MapMapped<ranges::range_value_t<R>>,
+                  hash<__cf::MapKey<ranges::range_value_t<R>>>,
+                  equal_to<__cf::MapKey<ranges::range_value_t<R>>>, A>;
+template <class R, class H, class A>
+  requires(ranges::input_range<R> && !is_integral_v<H> &&
+           !__cf::LooksLikeAllocator<H> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, size_t, H, A)
+    -> __CF_ASSOC<__cf::MapKey<ranges::range_value_t<R>>,
+                  __cf::MapMapped<ranges::range_value_t<R>>, H,
+                  equal_to<__cf::MapKey<ranges::range_value_t<R>>>, A>;
+#endif
+#else
+template <class I, class H = hash<iter_value_t<I>>,
+          class E = equal_to<iter_value_t<I>>,
+          class A = allocator<iter_value_t<I>>>
+  requires(__cf::LegacyInput<I> && !is_integral_v<H> &&
+           !__cf::LooksLikeAllocator<H> && !__cf::LooksLikeAllocator<E> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, size_t = 1, H = H(), E = E(), A = A())
+    -> __CF_ASSOC<iter_value_t<I>, H, E, A>;
+template <class I, class A>
+  requires(__cf::LegacyInput<I> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, size_t, A)
+    -> __CF_ASSOC<iter_value_t<I>, hash<iter_value_t<I>>,
+                  equal_to<iter_value_t<I>>, A>;
+template <class I, class H, class A>
+  requires(__cf::LegacyInput<I> && !is_integral_v<H> &&
+           !__cf::LooksLikeAllocator<H> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(I, I, size_t, H, A)
+    -> __CF_ASSOC<iter_value_t<I>, H, equal_to<iter_value_t<I>>, A>;
+template <class K, class H = hash<K>, class E = equal_to<K>,
+          class A = allocator<K>>
+  requires(!is_integral_v<H> && !__cf::LooksLikeAllocator<H> &&
+           !__cf::LooksLikeAllocator<E> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<K>, size_t = 1, H = H(), E = E(), A = A())
+    -> __CF_ASSOC<K, H, E, A>;
+template <class K, class A>
+  requires(__cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<K>, size_t, A)
+    -> __CF_ASSOC<K, hash<K>, equal_to<K>, A>;
+template <class K, class H, class A>
+  requires(!is_integral_v<H> && !__cf::LooksLikeAllocator<H> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(initializer_list<K>, size_t, H, A)
+    -> __CF_ASSOC<K, H, equal_to<K>, A>;
+#if __cplusplus >= 202302L
+template <class R, class H = hash<ranges::range_value_t<R>>,
+          class E = equal_to<ranges::range_value_t<R>>,
+          class A = allocator<ranges::range_value_t<R>>>
+  requires(ranges::input_range<R> && !is_integral_v<H> &&
+           !__cf::LooksLikeAllocator<H> && !__cf::LooksLikeAllocator<E> &&
+           __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, size_t = 1, H = H(), E = E(), A = A())
+    -> __CF_ASSOC<ranges::range_value_t<R>, H, E, A>;
+template <class R, class A>
+  requires(ranges::input_range<R> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, size_t, A)
+    -> __CF_ASSOC<ranges::range_value_t<R>, hash<ranges::range_value_t<R>>,
+                  equal_to<ranges::range_value_t<R>>, A>;
+template <class R, class A>
+  requires(ranges::input_range<R> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, A)
+    -> __CF_ASSOC<ranges::range_value_t<R>, hash<ranges::range_value_t<R>>,
+                  equal_to<ranges::range_value_t<R>>, A>;
+template <class R, class H, class A>
+  requires(ranges::input_range<R> && !is_integral_v<H> &&
+           !__cf::LooksLikeAllocator<H> && __cf::LooksLikeAllocator<A>)
+__CF_ASSOC(from_range_t, R &&, size_t, H, A)
+    -> __CF_ASSOC<ranges::range_value_t<R>, H,
+                  equal_to<ranges::range_value_t<R>>, A>;
+#endif
+#endif
+
+} // namespace std
+#undef __CF_ASSOC_PARAMS
+#undef __CF_ASSOC_ARGS
+#undef __CF_MERGE_ARGS
+#undef __CF_ASSOC_CX
+#undef __CF_ASSOC
+#undef __CF_ASSOC_MULTI
+#undef __CF_ASSOC_OTHER

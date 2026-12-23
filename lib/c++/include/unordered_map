@@ -1,0 +1,18 @@
+#pragma once
+#include <__cf/version_unordered_map>
+namespace std {
+template <class Key, class T, class Hash, class Equal, class Alloc>
+class unordered_map;
+template <class Key, class T, class Hash, class Equal, class Alloc>
+class unordered_multimap;
+} // namespace std
+#define __CF_ASSOC_MAP 1
+#define __CF_ASSOC unordered_map
+#define __CF_ASSOC_MULTI 0
+#define __CF_ASSOC_OTHER unordered_multimap
+#include <__cf/unordered_container>
+#define __CF_ASSOC unordered_multimap
+#define __CF_ASSOC_MULTI 1
+#define __CF_ASSOC_OTHER unordered_map
+#include <__cf/unordered_container>
+#undef __CF_ASSOC_MAP

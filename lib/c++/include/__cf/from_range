@@ -1,6 +1,7 @@
 #pragma once
 #if __cplusplus >= 202302L
 #include <__cf/ranges_begin>
+#include <__cf/version_containers_ranges>
 namespace std {
 struct from_range_t {
   explicit from_range_t() = default;

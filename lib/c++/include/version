@@ -9,6 +9,7 @@
 #include <__cf/version_any>
 #include <__cf/version_bitset>
 #include <__cf/version_concepts>
+#include <__cf/version_containers_ranges>
 #include <__cf/version_coroutine>
 #include <__cf/version_cstddef>
 #include <__cf/version_deque>
@@ -42,6 +43,8 @@
 #include <__cf/version_syncstream>
 #include <__cf/version_tuple>
 #include <__cf/version_type_traits>
+#include <__cf/version_unordered_map>
+#include <__cf/version_unordered_set>
 #include <__cf/version_utility>
 #include <__cf/version_variant>
 #include <__cf/version_vector>

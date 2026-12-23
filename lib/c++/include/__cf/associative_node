@@ -4,6 +4,10 @@
 #include <optional>
 
 namespace std::__cf {
+template <class V> using MapKey = remove_const_t<typename V::first_type>;
+template <class V> using MapMapped = typename V::second_type;
+template <class V> using MapEntry = pair<const MapKey<V>, MapMapped<V>>;
+
 // The comparator and uniqueness policy are not part of a node's type.
 // Extraction and merge can transfer ownership across compatible containers.
 template <class V, class Link> struct AssociativeNode : Link {

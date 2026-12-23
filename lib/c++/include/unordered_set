@@ -1,0 +1,17 @@
+#pragma once
+#include <__cf/version_unordered_set>
+namespace std {
+template <class Key, class Hash, class Equal, class Alloc> class unordered_set;
+template <class Key, class Hash, class Equal, class Alloc>
+class unordered_multiset;
+} // namespace std
+#define __CF_ASSOC_MAP 0
+#define __CF_ASSOC unordered_set
+#define __CF_ASSOC_MULTI 0
+#define __CF_ASSOC_OTHER unordered_multiset
+#include <__cf/unordered_container>
+#define __CF_ASSOC unordered_multiset
+#define __CF_ASSOC_MULTI 1
+#define __CF_ASSOC_OTHER unordered_set
+#include <__cf/unordered_container>
+#undef __CF_ASSOC_MAP

@@ -1,0 +1,120 @@
+#if __CF_ASSOC_MAP && !__CF_ASSOC_MULTI
+private:
+template <class K, class... Args>
+__CF_ASSOC_CX Result __try(Link *hint, K &&k, Args &&...args) {
+  auto slot = __storage.locate(k, hint);
+  if (slot.equivalent)
+    return {slot.equivalent, false};
+  return __storage.create_at(
+      slot, piecewise_construct, std::forward_as_tuple(std::forward<K>(k)),
+      std::forward_as_tuple(std::forward<Args>(args)...));
+}
+template <class K, class M>
+__CF_ASSOC_CX Result __assign(Link *hint, K &&k, M &&obj) {
+  static_assert(is_assignable_v<mapped_type &, M &&>);
+  auto result = __try(hint, std::forward<K>(k), std::forward<M>(obj));
+  if (!result.inserted)
+    iterator(result.node)->second = std::forward<M>(obj);
+  return result;
+}
+template <class K> __CF_ASSOC_CX Link *__checked(const K &k) const {
+  auto p = __storage.find(k);
+  if (p == __storage.end())
+    throw out_of_range("key not found");
+  return p;
+}
+
+public:
+__CF_ASSOC_CX mapped_type &at(const key_type &k) {
+  return iterator(__checked(k))->second;
+}
+__CF_ASSOC_CX const mapped_type &at(const key_type &k) const {
+  return const_iterator(__checked(k))->second;
+}
+__CF_ASSOC_CX mapped_type &operator[](const key_type &k) {
+  return try_emplace(k).first->second;
+}
+__CF_ASSOC_CX mapped_type &operator[](key_type &&k) {
+  return try_emplace(std::move(k)).first->second;
+}
+
+template <class... Args>
+__CF_ASSOC_CX Insertion try_emplace(const key_type &k, Args &&...args) {
+  return __result(__try(nullptr, k, std::forward<Args>(args)...));
+}
+template <class... Args>
+__CF_ASSOC_CX Insertion try_emplace(key_type &&k, Args &&...args) {
+  return __result(__try(nullptr, std::move(k), std::forward<Args>(args)...));
+}
+template <class... Args>
+__CF_ASSOC_CX iterator try_emplace(const_iterator hint, const key_type &k,
+                                   Args &&...args) {
+  return iterator(__try(hint.__get(), k, std::forward<Args>(args)...).node);
+}
+template <class... Args>
+__CF_ASSOC_CX iterator try_emplace(const_iterator hint, key_type &&k,
+                                   Args &&...args) {
+  return iterator(
+      __try(hint.__get(), std::move(k), std::forward<Args>(args)...).node);
+}
+template <class M>
+__CF_ASSOC_CX Insertion insert_or_assign(const key_type &k, M &&obj) {
+  return __result(__assign(nullptr, k, std::forward<M>(obj)));
+}
+template <class M>
+__CF_ASSOC_CX Insertion insert_or_assign(key_type &&k, M &&obj) {
+  return __result(__assign(nullptr, std::move(k), std::forward<M>(obj)));
+}
+template <class M>
+__CF_ASSOC_CX iterator insert_or_assign(const_iterator hint, const key_type &k,
+                                        M &&obj) {
+  return iterator(__assign(hint.__get(), k, std::forward<M>(obj)).node);
+}
+template <class M>
+__CF_ASSOC_CX iterator insert_or_assign(const_iterator hint, key_type &&k,
+                                        M &&obj) {
+  return iterator(
+      __assign(hint.__get(), std::move(k), std::forward<M>(obj)).node);
+}
+#if __cplusplus >= 202603L
+template <class K>
+  requires __cf::Transparent<Lookup>
+constexpr mapped_type &at(const K &k) {
+  return iterator(__checked(k))->second;
+}
+template <class K>
+  requires __cf::Transparent<Lookup>
+constexpr const mapped_type &at(const K &k) const {
+  return const_iterator(__checked(k))->second;
+}
+template <class K>
+  requires __cf::Transparent<Lookup>
+constexpr mapped_type &operator[](K &&k) {
+  return try_emplace(std::forward<K>(k)).first->second;
+}
+template <class K, class... Args>
+  requires __cf::HeterogeneousKey<Lookup, K, iterator, const_iterator>
+constexpr Insertion try_emplace(K &&k, Args &&...args) {
+  return __result(
+      __try(nullptr, std::forward<K>(k), std::forward<Args>(args)...));
+}
+template <class K, class... Args>
+  requires __cf::Transparent<Lookup>
+constexpr iterator try_emplace(const_iterator hint, K &&k, Args &&...args) {
+  return iterator(
+      __try(hint.__get(), std::forward<K>(k), std::forward<Args>(args)...)
+          .node);
+}
+template <class K, class M>
+  requires __cf::Transparent<Lookup>
+constexpr Insertion insert_or_assign(K &&k, M &&obj) {
+  return __result(__assign(nullptr, std::forward<K>(k), std::forward<M>(obj)));
+}
+template <class K, class M>
+  requires __cf::Transparent<Lookup>
+constexpr iterator insert_or_assign(const_iterator hint, K &&k, M &&obj) {
+  return iterator(
+      __assign(hint.__get(), std::forward<K>(k), std::forward<M>(obj)).node);
+}
+#endif
+#endif

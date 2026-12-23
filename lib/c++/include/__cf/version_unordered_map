@@ -1,0 +1,12 @@
+#pragma once
+#define __cpp_lib_generic_unordered_lookup 201811L
+#define __cpp_lib_node_extract 201606L
+#define __cpp_lib_erase_if 202002L
+#define __cpp_lib_unordered_map_try_emplace 201411L
+#if __cplusplus >= 202302L
+#define __cpp_lib_associative_heterogeneous_erasure 202110L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_constexpr_unordered_map 202502L
+#define __cpp_lib_associative_heterogeneous_insertion 202306L
+#endif

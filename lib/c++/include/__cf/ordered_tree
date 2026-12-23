@@ -4,10 +4,6 @@
 #include <__cf/rb_tree>
 
 namespace std::__cf {
-template <class V> using MapKey = remove_const_t<typename V::first_type>;
-template <class V> using MapMapped = typename V::second_type;
-template <class V> using MapEntry = pair<const MapKey<V>, MapMapped<V>>;
-
 template <class V, bool Const> struct TreeIterator {
   using value_type = V;
   using iterator_category = bidirectional_iterator_tag;

@@ -34,12 +34,20 @@ Stable merge sort begins with ordered segments of length 1, doubling the segment
 
 N5050 added constant evaluation support for ordered containers. [Erased map nodes](../tests/conformance/cases/library/ordered-node-map-constexpr.cpp) can access `mapped()`. Their [`key()`](https://timsong-cpp.github.io/cppwp/n5050/container.node.observers) are not `constexpr` declared in that draft, and checking [constant expression diagnostics](../tests/conformance/cases/diagnostics/ordered-node-key-constant.cpp). All combinations of custom pointers, allocators, and comparators that throw exceptions still require checking.
 
+## Unordered associative containers
+
+[`<unordered_set>`](../lib/c++/include/unordered_set) and [`<unordered_map>`](../lib/c++/include/unordered_map) provide set, map, and two versions that allow equivalent keys. They share the implementation of [node ownership](../lib/c++/include/__cf/associative_node), [insertion and deletion](../lib/c++/include/__cf/associative_modifiers), and [map access](../lib/c++/include/__cf/associative_access) with ordered containers.
+
+[Hash table](../lib/c++/include/__cf/hash_table)places elements of the same bucket in a contiguous interval of the global chain, where empty buckets do not affect iteration. Equivalent keys within a bucket form a contiguous group, with the head and tail of the group recording each other's positions. During re-bucketing, new buckets are allocated first, and links are rearranged using cached hash values to preserve element addresses and the internal order of equivalent groups. [Collision test](../tests/conformance/cases/library/unordered-policy-collision-order.cpp)maps all keys to the same bucket. When transferring nodes across containers, the destination uses its own hash function and equality predicate.
+
+The VM iterates over invalidated node iterators to extract, re-bucket, and merge, but it still cannot check all uses of raw references, tail iterators, or custom pointers. Extreme values of the floating-point load factor and exception safety still require broader validation. The C++26 [constant evaluation test](../tests/conformance/cases/library/unordered-policy-constant.cpp) uses a user-provided `constexpr` hash function.
+
 ## Re-test
 
 ~~~sh
 python3 tests/run.py build/bin Source.test_segmented_deque Source.test_container_adaptors Source.test_linked_sequences
-python3 tests/run.py build/bin Source.test_red_black_invariants Source.test_ordered_sequences Source.test_ordered_complexity
-make conformance TEST_FLAGS='--filter "/deque-|/ordered-|/adaptor-|/(forward-)?list-" --strict'
+python3 tests/run.py build/bin Source.test_hash_invariants Source.test_red_black_invariants Source.test_ordered_sequences Source.test_ordered_complexity
+make conformance TEST_FLAGS='--filter "/deque-|/ordered-|/unordered-|/adaptor-|/(forward-)?list-" --strict'
 ~~~
 
 [Model testing](../tests/programs/segmented_deque.cpp) uses seed 5050 with a fixed-length array as an independent reference. Each optimization level runs for 24,576 steps, comparing size, bounds, and sampled positions step by step, with full comparisons of order and reverse indices every 31 steps and at the final step. The tests also verify the return values of insertions, element addresses, swaps, and iterators saved before endpoint deletions. Clause tests additionally cover [endpoint construction failure](../tests/conformance/cases/library/deque-end-throw.cpp), [allocation failure](../tests/conformance/cases/library/deque-allocation-failure.cpp), and [deletion complexity](../tests/conformance/cases/library/deque-erase-count.cpp).
@@ -51,3 +59,5 @@ make conformance TEST_FLAGS='--filter "/deque-|/ordered-|/adaptor-|/(forward-)?l
 [Red-black tree tests](../tests/programs/rb_invariants.cpp) Exhaust all insertion and deletion orders for five distinct keys, totaling 14,400 pairs, followed by 65,536 random modifications. At each step, verify parent links, colors, black heights, minimum values, maximum values, ordering, and node counts. [Public interface tests](../tests/programs/ordered_sequences.cpp) Maintain keys and insertion sequences using an independent sorted array, executing 8,192 steps for each of the four containers. Ensure that traversal, boundaries, the relative order of equivalent keys, and deletion return values all match.
 
 [Comparison count test](../tests/programs/ordered_complexity.cpp)Establish reproducible regression thresholds for this implementation, checking sorted input, correct hints, and lookup. The thresholds are chosen by the implementation. The standard asymptotic complexity requirements are in [`associative.reqmts`](https://timsong-cpp.github.io/cppwp/n5050/associative.reqmts), and these constants cannot be used to determine whether another implementation conforms to the standard.
+
+[Hash chain test](../tests/programs/hash_invariants.cpp)Performs 65,536 modifications using 19 keys and 7 hash values. Each step checks bucket boundaries, links, total node count, group endpoints, and insertion order.

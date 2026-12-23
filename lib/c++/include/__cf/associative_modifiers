@@ -1,0 +1,115 @@
+// Operations shared by the ordered and unordered associative containers.
+
+template <class... Args> __CF_ASSOC_CX Insertion emplace(Args &&...args) {
+  return __result(__storage.emplace(nullptr, std::forward<Args>(args)...));
+}
+template <class... Args>
+__CF_ASSOC_CX iterator emplace_hint(const_iterator hint, Args &&...args) {
+  return iterator(
+      __storage.emplace(hint.__get(), std::forward<Args>(args)...).node);
+}
+__CF_ASSOC_CX Insertion insert(const value_type &v) {
+  return __result(__storage.insert(nullptr, v));
+}
+__CF_ASSOC_CX Insertion insert(value_type &&v) {
+  return __result(__storage.insert(nullptr, std::move(v)));
+}
+__CF_ASSOC_CX iterator insert(const_iterator hint, const value_type &v) {
+  return iterator(__storage.insert(hint.__get(), v).node);
+}
+__CF_ASSOC_CX iterator insert(const_iterator hint, value_type &&v) {
+  return iterator(__storage.insert(hint.__get(), std::move(v)).node);
+}
+#if __CF_ASSOC_MAP
+template <class P>
+  requires is_constructible_v<value_type, P &&>
+__CF_ASSOC_CX Insertion insert(P &&v) {
+  return emplace(std::forward<P>(v));
+}
+template <class P>
+  requires is_constructible_v<value_type, P &&>
+__CF_ASSOC_CX iterator insert(const_iterator hint, P &&v) {
+  return emplace_hint(hint, std::forward<P>(v));
+}
+#elif __cplusplus >= 202603L && !__CF_ASSOC_MULTI
+template <class K>
+  requires __cf::HeterogeneousKey<Lookup, K, iterator, const_iterator>
+constexpr Insertion insert(K &&k) {
+  return __result(__storage.create_at(__storage.locate(k), std::forward<K>(k)));
+}
+template <class K>
+  requires __cf::Transparent<Lookup>
+constexpr iterator insert(const_iterator hint, K &&k) {
+  return iterator(
+      __storage.create_at(__storage.locate(k, hint.__get()), std::forward<K>(k))
+          .node);
+}
+#endif
+template <class I>
+  requires __cf::LegacyInput<I>
+__CF_ASSOC_CX void insert(I first, I last) {
+  for (; first != last; ++first)
+    emplace_hint(end(), *first);
+}
+__CF_ASSOC_CX void insert(initializer_list<value_type> il) {
+  insert(il.begin(), il.end());
+}
+#if __cplusplus >= 202302L
+template <class R>
+  requires __cf::ContainerRange<R, value_type>
+__CF_ASSOC_CX void insert_range(R &&r) {
+  auto first = ranges::begin(r);
+  auto last = ranges::end(r);
+  for (; first != last; ++first)
+    emplace_hint(end(), *first);
+}
+#endif
+__CF_ASSOC_CX node_type extract(const_iterator pos) {
+  return __storage.extract(pos.__get());
+}
+__CF_ASSOC_CX node_type extract(const key_type &k) {
+  return __storage.extract_key(k);
+}
+#if __CF_ASSOC_MULTI
+__CF_ASSOC_CX iterator insert(node_type &&node) {
+  return iterator(__storage.insert_node(nullptr, node).node);
+}
+#else
+__CF_ASSOC_CX insert_return_type insert(node_type &&node) {
+  auto result = __storage.insert_node(nullptr, node);
+  return {iterator(result.node), result.inserted, std::move(node)};
+}
+#endif
+__CF_ASSOC_CX iterator insert(const_iterator hint, node_type &&node) {
+  return iterator(__storage.insert_node(hint.__get(), node).node);
+}
+#if __CF_ASSOC_MAP
+__CF_ASSOC_CX iterator erase(iterator pos) {
+  return iterator(__storage.erase(pos.__get()));
+}
+#endif
+__CF_ASSOC_CX iterator erase(const_iterator pos) {
+  return iterator(__storage.erase(pos.__get()));
+}
+__CF_ASSOC_CX size_type erase(const key_type &k) {
+  return __storage.erase_key(k);
+}
+#if __cplusplus >= 202302L
+template <class K>
+  requires __cf::HeterogeneousKey<Lookup, K, iterator, const_iterator>
+__CF_ASSOC_CX size_type erase(K &&k) {
+  return __storage.erase_key(k);
+}
+template <class K>
+  requires __cf::HeterogeneousKey<Lookup, K, iterator, const_iterator>
+__CF_ASSOC_CX node_type extract(K &&k) {
+  return __storage.extract_key(k);
+}
+#endif
+__CF_ASSOC_CX iterator erase(const_iterator first, const_iterator last) {
+  __storage.root.check(last.__get());
+  auto p = first.__get();
+  while (p != last.__get())
+    p = __storage.erase(p);
+  return iterator(p);
+}
