@@ -9,6 +9,7 @@ struct Spec {
        explicit_ctor = false;
   bool is_virtual = false;
   int align = 0;
+  bool thread_storage = false;
   Tokens type_constraint;
 };
 struct Declarator {

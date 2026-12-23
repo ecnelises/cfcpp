@@ -180,11 +180,59 @@ void Lower::globals(const Vars &vars) {
   if (!b.ended())
     b.emit(ir::Ret);
 }
+void Lower::thread_init(const Vars &vars) {
+  out.name = ".Lcf.thread.init";
+  out.local = true;
+  int guard = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, ".Lcf.thread.guard");
+  int init = b.label(), done = b.label();
+  int ready = b.emit(ir::Load, ir::U8, {guard});
+  b.branch(cast(ready, ir::U8, ir::Bool), done, init);
+  b.mark(init);
+  // A later initializer can refer to an earlier member of this group.
+  b.emit(ir::Store, ir::Void, {guard, b.literal(1, ir::U8)});
+  for (auto v : vars)
+    global(*v);
+  if (!b.ended())
+    b.jump(done);
+  b.mark(done);
+  b.emit(ir::Ret);
+}
+void Lower::thread_exit(Variable &v) {
+  int top = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, "__cf_tls_top");
+  int node = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, v.finalizer + ".link");
+  int previous = b.emit(ir::Load, ir::Ptr, {top});
+  b.emit(ir::Store, ir::Void,
+         {node, b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.finalizer)});
+  b.emit(ir::Store, ir::Void, {offset(node, 8), previous});
+  b.emit(ir::Store, ir::Void, {top, node});
+  auto t = module.target;
+  if (checked || t.os == Target::Windows || ctx.opt.freestanding ||
+      ctx.opt.nostdlib ||
+      (t.os == Target::Linux && t != Target::host() && ctx.opt.sysroot.empty()))
+    return;
+  int done = b.label(), first = b.label();
+  b.branch(cast(previous, ir::Ptr, ir::Bool), done, first);
+  b.mark(first);
+  int fn = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, "__cf_tls_fini");
+  int arg = b.literal(0, ir::Ptr);
+  if (t.os == Target::Darwin)
+    external("_tlv_atexit", ir::Void, {fn, arg});
+  else {
+    // The third argument must point into the image containing the thunk.
+    int rc = external("__cxa_thread_atexit_impl", ir::I32, {fn, arg, fn});
+    int failed = b.label();
+    b.branch(cast(rc, ir::I32, ir::Bool), failed, done);
+    b.mark(failed);
+    b.emit(ir::Trap);
+  }
+  b.mark(done);
+}
 void Lower::finalizer(Variable &v) {
   out.name = v.finalizer;
   out.local = true;
   b.loc = v.loc;
-  int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol);
+  int p = b.emit(v.thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {}, 0,
+                 0, v.symbol);
   if (checked && const_object(v.type))
     b.emit(ir::Freeze, ir::Void, {p}, 1);
   destroy_parts(p, v.type, 0);
@@ -215,7 +263,8 @@ void Lower::global(Variable &v) {
   if (v.block_static || v.inline_storage) {
     // State 0 is uninitialized, 1 is owned by the initializing thread,
     // 2 publishes the completed object. An exception restores state 0.
-    state = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol + ".guard");
+    state = b.emit(v.thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {}, 0,
+                   0, v.symbol + ".guard");
     int retry = b.label(), body = b.label(), wait = b.label();
     done = b.label();
     auto zero = b.literal(0, ir::U8), locked = b.literal(1, ir::U8),
@@ -233,7 +282,8 @@ void Lower::global(Variable &v) {
     initializing_guard = state;
   }
   if (v.init && !v.image) {
-    int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol);
+    int p = b.emit(v.thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {}, 0,
+                   0, v.symbol);
     init(p, v.type, v.init);
     finish_temps();
     if (checked && (const_object(v.type) || v.type->ref()))
@@ -241,7 +291,9 @@ void Lower::global(Variable &v) {
   }
   // Register only after construction completes. Local statics can initialize
   // in an order unrelated to their declarations, or never initialize at all.
-  if (!v.finalizer.empty()) {
+  if (!v.finalizer.empty() && v.thread_storage)
+    thread_exit(v);
+  else if (!v.finalizer.empty()) {
     int count = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.registered");
     int stack = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.destructors");
     int used = b.emit(ir::Load, ir::I64, {count});

@@ -362,11 +362,38 @@ struct Arm64 : Encoder {
         save(x.dst);
         break;
       }
+      case ThreadAddr:
       case Addr:
-        out.ref(Page, x.symbol);
-        word(0x90000009); // adrp x9,symbol
-        out.ref(PageOff, x.symbol);
-        word(0x91000129); // add x9,x9,:lo12:symbol
+        if (x.op == Addr) {
+          out.ref(Page, x.symbol);
+          word(0x90000009); // adrp x9,symbol
+          out.ref(PageOff, x.symbol);
+          word(0x91000129); // add x9,x9,:lo12:symbol
+        } else if (target.os == Target::Darwin) {
+          out.ref(TlvPage, x.symbol);
+          word(0x90000000); // adrp x0,symbol@TLVPPAGE
+          out.ref(TlvPageOff, x.symbol);
+          word(0xf9400000); // ldr x0,[x0,symbol@TLVPPAGEOFF]
+          word(0xf9400009); // ldr x9,[x0]
+          word(0xd63f0120); // blr x9
+          word(0xaa0003e9); // mov x9,x0
+        } else {
+          bool win = target.os == Target::Windows;
+          if (win) {
+            out.ref(Page, "_tls_index");
+            word(0x90000009);
+            out.ref(PageOff, "_tls_index");
+            word(0x91000129);
+            mem(true, 9, 9, 0, 4);    // ldr w9,[x9]
+            mem(true, 10, 18, 88, 8); // ldr x10,[x18,#88]
+            word(0xf8697949);         // ldr x9,[x10,x9,lsl #3]
+          } else
+            word(0xd53bd049); // mrs x9,TPIDR_EL0
+          out.ref(win ? SectionHi : ThreadHi, x.symbol);
+          word(0x91400129); // add x9,x9,#hi12,lsl #12
+          out.ref(win ? SectionLo : ThreadLo, x.symbol);
+          word(0x91000129); // add x9,x9,#lo12
+        }
         if (x.imm) {
           literal(x.imm, 10);
           word(0x8b0a0129);

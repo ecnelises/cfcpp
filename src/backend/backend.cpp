@@ -196,21 +196,71 @@ void Encoder::note(const Inst &x) {
     text += " " + to_string(x.extra);
   out.notes[out.pos()] += text + " ";
 }
+namespace {
+// The PE loader locates this directory by its reserved symbol. Contributions
+// from different units share one index and one pair of template boundaries.
+void windows_tls(Image &im, bool callback) {
+  auto block = [&](Section kind, string name, uint32_t size) {
+    auto &s = im.seg[kind];
+    s.align(16);
+    im.symbols.push_back({std::move(name), kind, s.pos(), size, false, true});
+    s.pad(size);
+  };
+  block(ThreadStart, "__cf_tls_start", 16);
+  block(ThreadEnd, "__cf_tls_end", 1);
+  block(Writable, "_tls_index", 4);
+  auto &directory = im.seg[RoData];
+  directory.align(16);
+  im.symbols.push_back({"_tls_used", RoData, directory.pos(), 40, false, true});
+  for (auto name : {"__cf_tls_start", "__cf_tls_end", "_tls_index"}) {
+    directory.ref(Absolute, name);
+    directory.u64(0);
+  }
+  if (callback)
+    directory.ref(Absolute, "__cf_tls_callbacks");
+  directory.u64(0);
+  directory.u32(0);          // zero fill
+  directory.u32(0x00500000); // 16-byte alignment
+  if (callback) {
+    im.symbols.push_back(
+        {"__cf_tls_callbacks", RoData, directory.pos(), 16, false, true});
+    directory.ref(Absolute, "__cf_tls_callback");
+    directory.u64(0);
+    directory.u64(0);
+  }
+}
+void darwin_tlv(Image &im, const Data &d) {
+  auto &vars = im.seg[ThreadVars];
+  im.symbols.push_back({d.name, ThreadVars, vars.pos(), 24, d.local, d.weak});
+  vars.ref(Absolute, "_tlv_bootstrap");
+  vars.u64(0);
+  vars.u64(0); // key supplied by dyld
+  vars.ref(Absolute, d.name + "$tlv$init");
+  vars.u64(0);
+}
+} // namespace
 Image generate(const Module &m, bool listing) {
   m.verify();
   Image im{m.target};
   im.listing = listing;
   for (auto &d : m.data) {
-    auto k = d.readonly ? RoData : Writable;
+    auto k = d.thread_storage ? ThreadData : d.readonly ? RoData : Writable;
     auto &s = im.seg[k];
     s.align(d.align);
-    im.symbols.push_back(
-        {d.name, k, s.pos(), uint32_t(d.bytes.size()), d.local, d.weak});
+    bool descriptor = d.thread_storage && m.target.os == Target::Darwin;
+    if (descriptor)
+      darwin_tlv(im, d);
+    im.symbols.push_back({descriptor ? d.name + "$tlv$init" : d.name, k,
+                          s.pos(), uint32_t(d.bytes.size()),
+                          descriptor || d.local, !descriptor && d.weak});
     for (auto &r : d.fixups)
       s.refs.push_back(
           {s.pos() + uint32_t(r.offset), Absolute, r.symbol, r.addend});
     s.data += d.bytes;
   }
+  if (m.target.os == Target::Windows && !im.seg[ThreadData].data.empty())
+    windows_tls(im, std::ranges::find(m.functions, "__cf_tls_callback",
+                                      &Function::name) != m.functions.end());
   for (auto &f : m.functions) {
     if (f.startup) {
       auto &table = im.seg[f.startup == 1 ? InitArray : FiniArray];
@@ -236,87 +286,6 @@ Image generate(const Module &m, bool listing) {
     im.symbols.push_back(
         {f.name, Text, start, code.pos() - start, f.local, f.weak});
   }
-  im.finish();
-  return im;
-}
-namespace {
-// Keep the architecture-specific entry stub tiny. The portable part of the
-// freestanding CRT is built with the same CFIR encoders as the user program.
-Module dispatch(Target t) {
-  Module m;
-  m.target = t;
-  auto &f = m.functions.emplace_back();
-  f.name = ".Lcf.start";
-  f.local = true;
-  f.result = I32;
-  f.params = {I32, Ptr, Ptr};
-  Builder b{f};
-  int argc = b.emit(Arg, I32, {}, 0), argv = b.emit(Arg, Ptr, {}, 1),
-      env = b.emit(Arg, Ptr, {}, 2);
-  auto walk = [&](bool reverse) {
-    string prefix = reverse ? "__fini_array_" : "__init_array_";
-    int start =
-        b.emit(Addr, Ptr, {}, 0, 0, prefix + (reverse ? "end" : "start"));
-    int end = b.emit(Addr, Ptr, {}, 0, 0, prefix + (reverse ? "start" : "end"));
-    int slot = b.alloc(8, 8);
-    b.emit(Store, Void, {slot, start});
-    int test = b.label(), next = b.label(), done = b.label();
-    b.mark(test);
-    int pos = b.emit(Load, Ptr, {slot});
-    b.branch(b.emit(Ne, Bool, {pos, end}), next, done);
-    b.mark(next);
-    int adj = b.emit(Add, Ptr, {pos, b.literal(reverse ? -8 : 8, I64)});
-    int hook = b.emit(Load, Ptr, {reverse ? adj : pos});
-    b.emit(Store, Void, {slot, adj});
-    b.emit(Indirect, Void, {hook});
-    b.jump(test);
-    b.mark(done);
-  };
-  walk(false);
-  int status = b.emit(Call, I32, {argc, argv, env}, 0, 0, "main");
-  walk(true);
-  b.emit(Ret, Void, {status});
-  return m;
-}
-} // namespace
-Image startup(Target t) {
-  Image im = generate(dispatch(t));
-  auto &code = im.seg[Text];
-  code.align(16);
-  auto entry = code.pos();
-  if (t.os != Target::Linux)
-    fail("Linux startup requested for non-Linux target");
-  // On Linux the initial stack contains argc, argv, the null sentinel and envp.
-  // Terminate via exit_group, so this tiny CRT needs no libc or dynamic loader.
-  if (t.arch == Target::X64) {
-    code.data += unhex("488b3c24488d742408488d54fc10e8");
-    code.ref(CallTarget, ".Lcf.start");
-    code.u32(0);
-    code.data += unhex("89c7b8e70000000f050f0b");
-  } else if (t.arch == Target::ARM64) {
-    code.u32(0xf94003e0); // ldr x0,[sp]
-    code.u32(0x910023e1); // add x1,sp,#8
-    code.u32(0x8b000c22); // add x2,x1,x0,lsl #3
-    code.u32(0x91002042);
-    code.ref(CallTarget, ".Lcf.start");
-    code.u32(0x94000000);
-    code.u32(0xd2800bc8); // mov x8,#94
-    code.u32(0xd4000001);
-    code.u32(0xd4200000);
-  } else {
-    code.u32(0x00013503); // ld a0,0(sp)
-    code.u32(0x00810593);
-    code.u32(0x00351613);
-    code.u32(0x00b60633);
-    code.u32(0x00860613);
-    code.ref(CallTarget, ".Lcf.start");
-    code.u32(0x00000097);
-    code.u32(0x000080e7);
-    code.u32(0x05e00893);
-    code.u32(0x00000073);
-    code.u32(0x00100073);
-  }
-  im.symbols.push_back({"_start", Text, entry, code.pos() - entry});
   im.finish();
   return im;
 }

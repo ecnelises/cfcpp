@@ -85,6 +85,49 @@ def make_suite(tool, loop):
                         else:
                             self.assertEqual(struct.unpack_from("<II", binary), (0xfeedfacf, machine))
 
+        @unittest.skipUnless(importlib.util.find_spec("unicorn"), "needs unicorn")
+        def test_thread_callbacks(self):
+            from emulate import activate_thread, invoke, load_program
+            with tempfile.TemporaryDirectory() as tmp:
+                worker = Path(tmp) / "worker.cpp"
+                worker.write_text("""
+extern "C" int putchar(int);
+struct Status {
+  int counter;
+  ~Status() { putchar('A' + counter - 42); }
+};
+thread_local Status status{41};
+extern "C" int worker() { return ++status.counter; }
+""")
+                for target in ("aarch64-darwin", "x86_64-windows", "aarch64-windows"):
+                    win = target.endswith("windows")
+                    if not shutil.which("lld-link" if win else "ld64.lld"):
+                        continue
+                    entry = "worker" if win else "_worker"
+                    for opt in ("-O0", "-O2"):
+                        with self.subTest(target=target, opt=opt):
+                            exe = Path(tmp) / "worker"
+                            tool("", "--target=" + target, "--entry=" + entry,
+                                 opt, worker, "-o", exe)
+                            runtime, start = load_program(exe, target)
+                            for i in range(2):
+                                if i:
+                                    activate_thread(runtime)
+                                self.assertEqual(invoke(runtime, start), 42)
+                                if win:
+                                    self.assertNotEqual(runtime.thread_callback, 0)
+                                    invoke(runtime, runtime.thread_callback, 0, 2, 0)
+                                if not i:
+                                    self.assertEqual(invoke(runtime, start), 43)
+                                self.assertEqual(runtime.stdout, b"B"[:i])
+                                if win:
+                                    invoke(runtime, runtime.thread_callback, 0, 3, 0)
+                                else:
+                                    callback, context = runtime.thread_finalizers.pop()
+                                    invoke(runtime, callback, context)
+                                    self.assertFalse(runtime.thread_finalizers)
+                            self.assertEqual(runtime.stdout, b"BA")
+
         def test_inline_sections(self):
             common = ("inline int shared=20; inline int& access(){static int n=22; return n;}"
                       "inline int sum(){return shared+access();}")
@@ -96,20 +139,30 @@ def make_suite(tool, loop):
                 last.write_text(common + "int* get(); int* get2(); int first();"
                                 "int main(){if(&shared!=get() || &access()!=get2() || sum()!=first())"
                                 "return 1; return sum();}")
-                for target in TARGETS:
-                    with self.subTest(target=target):
-                        linker = ("ld" if target == "x86_64-linux" else
-                                  "ld.lld" if target.endswith("linux") else
-                                  "lld-link" if target.endswith("windows") else "ld64.lld")
-                        if not shutil.which(linker):
-                            self.skipTest(f"{linker} unavailable")
-                        objects = []
-                        for src in (first, last):
-                            obj = src.with_suffix(".o")
-                            tool("", "--target=" + target, "-ffreestanding", "-c", "-O2", src, "-o", obj)
-                            objects.append(obj)
-                        exe = root / ("joined-" + target)
-                        tool("", "--target=" + target, "-ffreestanding", *objects, "-o", exe)
+                self.check_objects(root, first, last)
+
+        def test_thread_sections(self):
+            cases = Path(__file__).parent / "conformance/cases/language"
+            with tempfile.TemporaryDirectory() as tmp:
+                self.check_objects(Path(tmp), cases / "units/thread-local.cc",
+                                   cases / "thread-local-link.cpp", both_orders=True)
+
+        def check_objects(self, root, first, last, both_orders=False):
+            for target in TARGETS:
+                with self.subTest(target=target):
+                    linker = ("ld" if target == "x86_64-linux" else
+                              "ld.lld" if target.endswith("linux") else
+                              "lld-link" if target.endswith("windows") else "ld64.lld")
+                    if not shutil.which(linker):
+                        self.skipTest(f"{linker} unavailable")
+                    objects = []
+                    for src in (first, last):
+                        obj = root / (src.stem + ".o")
+                        tool("", "--target=" + target, "-ffreestanding", "-c", "-O2", src, "-o", obj)
+                        objects.append(obj)
+                    exe = root / ("joined-" + target)
+                    for order in ([objects, objects[::-1]] if both_orders else [objects]):
+                        tool("", "--target=" + target, "-ffreestanding", *order, "-o", exe)
                         if target.endswith("linux"):
                             command = [exe]
                             if target != "x86_64-linux":

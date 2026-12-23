@@ -31,7 +31,7 @@ void privatize(Module &m, Names &used, size_t unit) {
   };
   for (auto &f : m.functions)
     for (auto &op : f.code)
-      if (op.op == Call || op.op == Addr)
+      if (op.op == Call || op.op == Addr || op.op == ThreadAddr)
         rewrite(op.symbol);
   for (auto &d : m.data)
     for (auto &ref : d.fixups)
@@ -85,6 +85,7 @@ Module merge(vector<Module> modules) {
       }
       auto &other = out.data[it->second];
       if ((!d.weak && !other.weak) || d.align != other.align ||
+          d.thread_storage != other.thread_storage ||
           d.bytes.size() != other.bytes.size())
         conflict(d.name);
       if (!d.weak)
@@ -115,8 +116,11 @@ Module merge(vector<Module> modules) {
 // the program's main. Hosted objects retain platform startup sections.
 void wrap_main(Module &m) {
   vector<string> before, after;
+  bool thread_exit = false;
   Function *main = nullptr;
   for (auto &f : m.functions) {
+    if (f.name == "__cf_tls_fini")
+      thread_exit = true;
     if (f.name == "main")
       main = &f;
     if (f.startup == 1)
@@ -124,7 +128,7 @@ void wrap_main(Module &m) {
     if (f.startup == -1)
       after.push_back(f.name);
   }
-  if (!main || (before.empty() && after.empty()))
+  if (!main || (!thread_exit && before.empty() && after.empty()))
     return;
   for (auto &f : m.functions)
     f.startup = 0;
@@ -141,6 +145,8 @@ void wrap_main(Module &m) {
   for (auto &name : before)
     b.emit(Call, Void, {}, 0, 0, name);
   int status = b.emit(Call, main->result, args, 0, 0, main->name);
+  if (thread_exit)
+    b.emit(Call, Void, {b.literal(0, Ptr)}, 0, 0, "__cf_tls_fini");
   for (auto it = after.rbegin(); it != after.rend(); ++it)
     b.emit(Call, Void, {}, 0, 0, *it);
   b.emit(Ret, Void, status ? vector<int>{status} : vector<int>{});

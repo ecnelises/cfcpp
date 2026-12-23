@@ -33,7 +33,8 @@ Maybe quick(Expr e) {
     // The address of a reference expression designates its referent,
     // never the storage used to implement the reference itself.
     if (child->kind == N::Name && child->children.empty() &&
-        child->var->storage == Storage::Global && !child->var->type->ref())
+        child->var->storage == Storage::Global && !child->var->thread_storage &&
+        !child->var->type->ref())
       return Constant{0, child->var->symbol};
     if (child->kind == N::Function && child->fn)
       return Constant{0, child->fn->symbol};
@@ -158,9 +159,10 @@ bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
 ir::Data storage(const Variable &v) {
   auto t = v.type;
   ir::Data data{v.symbol, string(t->ref() ? 8 : t->size(), '\0'),
-                t->ref() ? 8 : t->align(), v.is_static,
+                std::max(t->ref() ? 8 : t->align(), v.alignment), v.is_static,
                 const_object(t) || t->ref()};
   data.weak = v.inline_storage;
+  data.thread_storage = v.thread_storage;
   return data;
 }
 void add_globals(Context &ctx, ir::Module &module, bool complete) {
@@ -371,6 +373,8 @@ std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
     uint64_t value = vm.run(".Lcf.evaluate");
     if (e->type->ptr() && value) {
       for (auto &d : m.data) {
+        if (d.thread_storage)
+          continue;
         uint64_t addr = vm.address(d.name);
         if (value >= addr && value - addr <= d.bytes.size())
           return Constant{0, d.name, int64_t(value - addr)};
@@ -408,6 +412,10 @@ std::unordered_set<string> select_definitions(ir::Module &m,
       pending.push_back(name);
   };
   mark(entry);
+  // These callbacks are reached from the process or thread exit path.
+  for (auto &f : m.functions)
+    if (f.name == "__cf_tls_fini" || f.name == "__cf_tls_callback")
+      mark(f.name);
   for (auto &f : m.functions) {
     functions[f.name] = &f;
     if ((!f.local && !f.weak) || f.startup)
@@ -442,21 +450,107 @@ bool needs_destruction(Ty t) {
   return !t->record->destructor.trivial;
 }
 namespace {
+// Destructors are linked in actual order of completion. A destructor may
+// register another one, so unlink each node before calling its function.
+void thread_finalizers(ir::Module &m) {
+  m.data.push_back({"__cf_tls_top", string(8, 0), 8, false, false, {}, true});
+  m.data.back().thread_storage = true;
+  auto &f = m.functions.emplace_back();
+  f.name = "__cf_tls_fini";
+  f.params = {ir::Ptr};
+  f.weak = true;
+  ir::Builder b{f};
+  int top = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, "__cf_tls_top");
+  int test = b.label(), pop = b.label(), done = b.label();
+  b.mark(test);
+  int node = b.emit(ir::Load, ir::Ptr, {top});
+  b.branch(b.emit(ir::Ne, ir::Bool, {node, b.literal(0, ir::Ptr)}), pop, done);
+  b.mark(pop);
+  int next = b.emit(ir::Add, ir::Ptr, {node, b.literal(8, ir::I64)});
+  b.emit(ir::Store, ir::Void, {top, b.emit(ir::Load, ir::Ptr, {next})});
+  b.emit(ir::Indirect, ir::Void, {b.emit(ir::Load, ir::Ptr, {node})});
+  b.jump(test);
+  b.mark(done);
+  b.emit(ir::Ret);
+  if (m.target.os == Target::Windows) {
+    auto &callback = m.functions.emplace_back();
+    callback.name = "__cf_tls_callback";
+    callback.params = {ir::Ptr, ir::U32, ir::Ptr};
+    callback.weak = true;
+    ir::Builder c{callback};
+    int reason = c.emit(ir::Arg, ir::U32, {}, 1);
+    int process = c.emit(ir::Eq, ir::Bool, {reason, c.literal(0, ir::U32)});
+    int thread = c.emit(ir::Eq, ir::Bool, {reason, c.literal(3, ir::U32)});
+    int detach = c.label(), leave = c.label();
+    c.branch(c.emit(ir::BitOr, ir::Bool, {process, thread}), detach, leave);
+    c.mark(detach);
+    c.emit(ir::Call, ir::Void, {c.literal(0, ir::Ptr)}, 0, 0, "__cf_tls_fini");
+    c.mark(leave);
+    c.emit(ir::Ret);
+  }
+}
+void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
+                   const Vars &end) {
+  // The first odr-use in a thread can be in another translation unit.
+  // A weak empty hook also permits a constant template from a C object.
+  std::map<string, Variable *> symbols;
+  for (auto &v : ctx.variables) {
+    if (!v.thread_storage || v.storage != Storage::Global || v.binding ||
+        v.block_static)
+      continue;
+    auto &definition = symbols[v.symbol];
+    if (!v.external && !v.imported)
+      definition = &v;
+  }
+  for (auto &v : ctx.variables) {
+    if (!v.thread_storage || v.storage != Storage::Global || v.binding ||
+        v.block_static)
+      continue;
+    if (!symbols.at(v.symbol))
+      v.thread_init = "__cf_tls_init_" + hex_bytes(v.symbol);
+    else if (!begin.empty())
+      v.thread_init = ".Lcf.thread.init";
+  }
+  for (auto &[name, definition] : symbols) {
+    if (definition && (definition->is_static || begin.empty()))
+      continue;
+    auto &hook = m.functions.emplace_back();
+    hook.name = "__cf_tls_init_" + hex_bytes(name);
+    hook.weak = !definition || definition->inline_storage;
+    ir::Builder b{hook};
+    if (definition)
+      b.emit(ir::Call, ir::Void, {}, 0, 0, ".Lcf.thread.init");
+    b.emit(ir::Ret);
+  }
+  if (!begin.empty()) {
+    m.data.push_back({".Lcf.thread.guard", string(1, 0), 1, true});
+    m.data.back().thread_storage = true;
+    Lower(ctx, m).thread_init(begin);
+  }
+  if (!end.empty() || (m.target.os == Target::Windows &&
+                       std::ranges::any_of(m.data, &ir::Data::thread_storage)))
+    thread_finalizers(m);
+  for (auto v : end) {
+    m.data.push_back({v->finalizer + ".link", string(16, 0), 8, true});
+    m.data.back().thread_storage = true;
+    Lower(ctx, m).finalizer(*v);
+  }
+}
 ir::Module lower_unit(Context &ctx) {
   ir::Module module;
   module.target = ctx.opt.target;
   module.dialect = ctx.opt.dialect;
   add_globals(ctx, module, true);
-  Vars begin, end;
+  Vars begin, end, thread_begin, thread_end;
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding || v.imported)
       continue;
     if (needs_destruction(v.type)) {
-      v.finalizer = ".Lcf.destroy." + to_string(end.size());
-      end.push_back(&v);
+      v.finalizer = ".Lcf.destroy." + to_string(end.size() + thread_end.size());
+      (v.thread_storage ? thread_end : end).push_back(&v);
     }
     if ((v.init && !v.image) || !v.finalizer.empty()) {
-      if (v.block_static || v.inline_storage)
+      if (v.block_static || v.inline_storage) {
         module.data.push_back({v.symbol + ".guard",
                                string(1, 0),
                                1,
@@ -464,10 +558,13 @@ ir::Module lower_unit(Context &ctx) {
                                false,
                                {},
                                v.inline_storage});
+        module.data.back().thread_storage = v.thread_storage;
+      }
       if (!v.block_static)
-        begin.push_back(&v);
+        (v.thread_storage ? thread_begin : begin).push_back(&v);
     }
   }
+  lower_threads(ctx, module, thread_begin, thread_end);
   if (!begin.empty())
     Lower(ctx, module).globals(begin);
   if (!end.empty()) {

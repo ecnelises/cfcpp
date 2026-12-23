@@ -38,7 +38,18 @@ struct Bytes {
   }
   void patch(size_t offset, uint64_t value, int size = 4);
 };
-enum Section { Text, RoData, Writable, InitArray, FiniArray, Undefined };
+enum Section {
+  Text,
+  RoData,
+  Writable,
+  InitArray,
+  FiniArray,
+  ThreadData,
+  ThreadVars,
+  ThreadStart,
+  ThreadEnd,
+  Undefined
+};
 enum Reloc {
   Absolute,
   CallTarget,
@@ -48,7 +59,16 @@ enum Reloc {
   GotPage,
   GotPageOff,
   Hi20,
-  Lo12
+  Lo12,
+  ThreadOff32,
+  ThreadHi,
+  ThreadLo,
+  ThreadAdd,
+  TlvPage,
+  TlvPageOff,
+  SectionOff32,
+  SectionHi,
+  SectionLo
 };
 struct Reference {
   uint32_t offset;
@@ -73,10 +93,9 @@ struct Image {
   Target target;
   std::array<Segment, Undefined> seg;
   int section_count() const {
-    if (!seg[FiniArray].data.empty())
-      return 5;
-    if (!seg[InitArray].data.empty())
-      return 4;
+    for (int i = Undefined - 1; i >= InitArray; --i)
+      if (!seg[i].data.empty())
+        return i + 1;
     return 3;
   }
   vector<Symbol> symbols;
@@ -87,7 +106,7 @@ struct Image {
 };
 
 Image generate(const Module &m, bool listing = false);
-Image startup(Target t);
+Image startup(Target t, bool tls);
 string elf(const Image &im);
 string coff(const Image &im);
 string macho(const Image &im);

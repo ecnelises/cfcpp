@@ -1,6 +1,7 @@
 #include "tools/link.hpp"
 #include "backend/backend.hpp"
 #include "ir/vm.hpp"
+#include <algorithm>
 #include <cstdlib>
 
 namespace cf {
@@ -121,6 +122,10 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
   auto entry = [&](string fallback) {
     return opt.entry.empty() ? fallback : opt.entry;
   };
+  bool tls =
+      !objects.empty() || std::ranges::any_of(modules, [](const auto &m) {
+        return std::ranges::any_of(m.data, &ir::Data::thread_storage);
+      });
   bool hosted = !opt.freestanding && !opt.nostdlib;
   if (t.os == Target::Linux) {
     bool cross = t != Target::host();
@@ -195,7 +200,8 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
         }
       }
     } else if (!opt.nostdlib && opt.entry.empty()) {
-      if (auto status = tmp.add(args, "crt0.o", backend::startup(t).object());
+      if (auto status =
+              tmp.add(args, "crt0.o", backend::startup(t, tls).object());
           !status)
         return std::unexpected(std::move(status).error());
     }
@@ -219,6 +225,12 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
       // An interface-only text stub. The executable imports the
       // system's actual libSystem at load time.
       tail.push_back((opt.resources / "runtime/darwin/libSystem.tbd").string());
+    }
+    if (!hosted && !opt.nostdlib && tls) {
+      // Even freestanding Mach-O programs use dyld to resolve TLVs.
+      // Expose only the bootstrap symbol required by the descriptor.
+      args.push_back("-dead_strip_dylibs");
+      tail.push_back((opt.resources / "runtime/darwin/tlv.tbd").string());
     }
   } else {
     // Folding byte-identical COMDATs also merges the observable addresses

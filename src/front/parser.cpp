@@ -436,16 +436,29 @@ void Parser::declare(Variable *v) {
     return;
   auto &table =
       v->storage == Storage::Global ? ctx.globals : scopes.back().vars;
-  if (auto it = table.find(v->name); it != table.end()) {
-    auto prior = it->second->type;
-    bool completes_array = prior->array() && !prior->count &&
-                           v->type->array() && prior->elem == v->type->elem;
-    if (v->storage == Storage::Global && it->second->name == v->name &&
-        (prior == v->type || completes_array) &&
-        (it->second->external || v->external)) {
-      if (v->external)
+  auto it = table.find(v->name);
+  auto previous = it == table.end() ? nullptr : it->second;
+  if (!previous && v->storage == Storage::Global &&
+      ctx.block_externals.contains(v->name))
+    previous = ctx.block_externals.at(v->name);
+  if (previous) {
+    if (v->thread_storage != previous->thread_storage)
+      diagnostic(v->loc,
+                 "inconsistent thread_local declaration of '" + v->name + "'",
+                 "E.decl.thread");
+    auto prior = previous->type;
+    bool compatible_array = prior->array() && v->type->array() &&
+                            (!prior->count || !v->type->count) &&
+                            prior->elem == v->type->elem;
+    if (v->storage == Storage::Global && previous->name == v->name &&
+        (prior == v->type || compatible_array) &&
+        (previous->external || v->external)) {
+      if (v->external && it != table.end())
         return;
-      v->declared_at = it->second->declared_at;
+      if (!previous->owner && previous->external && !previous->is_static)
+        v->is_static = false;
+      v->declared_at = previous->declared_at;
+      v->symbol = previous->symbol;
     } else
       diagnostic(v->loc, "redefinition of '" + v->name + "'",
                  "E.decl.redefinition");

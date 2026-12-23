@@ -42,6 +42,7 @@ enum Op {
   Const,
   Alloc,
   Addr,
+  ThreadAddr,
   Load,
   Store,
   Copy,
@@ -179,6 +180,7 @@ struct Data {
   // Optional VM lifetime map. Inactive bytes remain distinct from
   // zero-initialized storage across a constant image round trip.
   string inactive;
+  bool thread_storage = false;
 };
 struct Module {
   Target target = Target::host();

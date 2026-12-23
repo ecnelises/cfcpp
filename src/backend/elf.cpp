@@ -1,5 +1,6 @@
 #include "backend/backend.hpp"
 #include <algorithm>
+#include <unordered_set>
 
 namespace cf::backend {
 using namespace ir;
@@ -10,6 +11,8 @@ uint32_t kind(Target t, Reloc r) {
   if (t.arch == Target::X64) {
     if (r == Absolute)
       return 1; // R_X86_64_64
+    if (r == ThreadOff32)
+      return 23; // R_X86_64_TPOFF32
     if (r == Pc32)
       return 2;
     if (r == CallTarget)
@@ -17,6 +20,10 @@ uint32_t kind(Target t, Reloc r) {
   } else if (t.arch == Target::ARM64) {
     if (r == Absolute)
       return 257; // R_AARCH64_ABS64
+    if (r == ThreadHi)
+      return 549; // R_AARCH64_TLSLE_ADD_TPREL_HI12
+    if (r == ThreadLo)
+      return 551; // R_AARCH64_TLSLE_ADD_TPREL_LO12_NC
     if (r == Page)
       return 275;
     if (r == PageOff)
@@ -28,6 +35,12 @@ uint32_t kind(Target t, Reloc r) {
       return 2; // R_RISCV_64
     if (r == CallTarget)
       return 19;
+    if (r == ThreadHi)
+      return 29; // R_RISCV_TPREL_HI20
+    if (r == ThreadLo)
+      return 30; // R_RISCV_TPREL_LO12_I
+    if (r == ThreadAdd)
+      return 32; // R_RISCV_TPREL_ADD
     if (r == Hi20)
       return 23;
     if (r == Lo12)
@@ -54,6 +67,11 @@ string elf(const Image &im) {
   for (int i = InitArray; i < Undefined; ++i)
     if (!im.seg[i].data.empty()) {
       index_of[i] = int(parts.size());
+      if (i == ThreadData) {
+        parts.push_back(
+            {".tdata", 1, 0x403, 16}); // SHF_TLS | SHF_ALLOC | SHF_WRITE
+        continue;
+      }
       parts.push_back({i == InitArray ? ".init_array" : ".fini_array",
                        i == InitArray ? 14u : 15u, 3, 8, 0, 0, 8});
     }
@@ -71,12 +89,17 @@ string elf(const Image &im) {
   sym.pad(24);
   names.u8(0);
   std::unordered_map<string, uint64_t> index;
+  std::unordered_set<string> external_tls;
+  for (auto &ref : im.seg[Text].refs)
+    if (ref.kind == ThreadOff32 || ref.kind == ThreadHi)
+      external_tls.insert(ref.symbol);
   for (auto &s : im.symbols) {
     index[s.name] = sym.pos() / 24;
     sym.u32(names.cstr(s.name));
-    int type = s.section == Text                   ? 2
-               : s.section == Undefined || !s.size ? 0
-                                                   : 1;
+    int type = s.section == ThreadData || external_tls.contains(s.name) ? 6
+               : s.section == Text                                      ? 2
+               : s.section == Undefined || !s.size                      ? 0
+                                                                        : 1;
     sym.u8((s.local ? 0 : s.weak ? 32 : 16) | type);
     sym.u8(0);
     sym.u16(s.section == Undefined ? 0 : index_of[s.section]);
@@ -93,8 +116,10 @@ string elf(const Image &im) {
     for (auto &r : im.seg[i].refs) {
       rela.u64(r.offset);
       rela.u64((index.at(r.symbol) << 32) | kind(im.target, r.kind));
-      int64_t adjust =
-          im.target.arch == Target::X64 && r.kind != Absolute ? -4 : 0;
+      int64_t adjust = im.target.arch == Target::X64 &&
+                               (r.kind == Pc32 || r.kind == CallTarget)
+                           ? -4
+                           : 0;
       rela.u64(uint64_t(r.addend) + adjust);
     }
   }

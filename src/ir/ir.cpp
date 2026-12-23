@@ -13,6 +13,7 @@ constexpr string_view ops[] = {"nop",
                                "const",
                                "alloc",
                                "addr",
+                               "thread_addr",
                                "load",
                                "store",
                                "copy",
@@ -165,6 +166,7 @@ Json Module::json() const {
     put(obj, "local", d.local);
     put(obj, "weak", d.weak);
     put(obj, "readonly", d.readonly);
+    put(obj, "thread_local", d.thread_storage);
     if (!d.mutable_bits.empty())
       obj["mutable_bits"] = hex_bytes(d.mutable_bits);
     if (!d.inactive.empty())
@@ -303,6 +305,7 @@ Module Module::parse(const Json &j) {
       d.local = flag(v, "local");
       d.weak = flag(v, "weak");
       d.readonly = flag(v, "readonly");
+      d.thread_storage = flag(v, "thread_local");
       if (!v.get("mutable_bits").null())
         d.mutable_bits = unhex(v.at("mutable_bits").str());
       if (!v.get("inactive").null())

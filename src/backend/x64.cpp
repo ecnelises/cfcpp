@@ -516,9 +516,26 @@ struct X64 : Encoder {
         memory(ax, sp, frame.object[x.dst]);
         save(x.dst);
         break;
+      case ThreadAddr:
       case Addr:
-        bytes({0x48, 0x8d, 0x05});
-        out.ref(Pc32, x.symbol);
+        if (x.op == Addr) {
+          bytes({0x48, 0x8d, 0x05});
+          out.ref(Pc32, x.symbol);
+        } else if (target.os == Target::Windows) {
+          bytes({0x8b, 0x05}); // mov eax,[rip+_tls_index]
+          out.ref(Pc32, "_tls_index");
+          out.u32(0);
+          bytes({0x65, 0x48, 0x8b, 0x0c, 0x25}); // mov rcx,gs:[0x58]
+          out.u32(0x58);
+          bytes({0x48, 0x8b, 0x04, 0xc1}); // mov rax,[rcx+rax*8]
+          bytes({0x48, 0x8d, 0x80});       // lea rax,[rax+secrel]
+          out.ref(SectionOff32, x.symbol);
+        } else {
+          bytes({0x64, 0x48, 0x8b, 0x04, 0x25}); // mov rax,fs:[0]
+          out.u32(0);
+          bytes({0x48, 0x8d, 0x80}); // lea rax,[rax+tpoff]
+          out.ref(ThreadOff32, x.symbol);
+        }
         out.u32(0);
         if (x.imm) {
           literal(x.imm, cx);

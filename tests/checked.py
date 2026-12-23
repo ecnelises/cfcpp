@@ -27,6 +27,38 @@ def make_checked(tool):
             else:
                 self.assertEqual(report["result"], 0)
 
+        def test_thread_storage_image(self):
+            source = ("thread_local int values[2] = {4, 41};"
+                      "int main(){ return ++values[1]; }")
+            module = json.loads(tool("", "--target=vm", "--emit-ir", "-", input=source))
+            data = next(d for d in module["data"] if d["name"] == "values")
+            self.assertTrue(data["thread_local"])
+            text = tool("opt", "-O2", input=json.dumps(module))
+            self.assertEqual(json.loads(tool("vm", input=text))["result"], 42)
+            for fault in ("ordinary", "template", "empty", "function", "fixup", "external"):
+                with self.subTest(fault=fault):
+                    bad = copy.deepcopy(module)
+                    var = next(d for d in bad["data"] if d["name"] == "values")
+                    code = next(f for f in bad["functions"] if f["name"] == "main")["code"]
+                    addr = next(op for op in code if op["op"] == "thread_addr")
+                    if fault == "ordinary":
+                        addr["op"] = "addr"
+                    elif fault == "template":
+                        var["thread_local"] = False
+                    elif fault == "empty":
+                        var["bytes"] = ""
+                    elif fault == "function":
+                        addr["symbol"] = "main"
+                    elif fault == "fixup":
+                        bad["data"].append(dict(name="ptr", align=8, bytes="00" * 8,
+                                                fixups=[dict(offset=0, symbol="values")]))
+                    else:
+                        bad["data"].remove(var)
+                        code.insert(0, dict(id=1+max(op.get("id", 0) for op in code),
+                                            op="addr", type="ptr", symbol="values"))
+                    error = tool("opt", "--verify", "--json", input=json.dumps(bad), ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+
         def test_string_terminator_policy(self):
             # [expr.const.core] The implementation may reject a violation
             # of a library precondition during constant evaluation.

@@ -9,6 +9,8 @@ uint16_t kind(Target t, Reloc r) {
   if (t.arch == Target::X64) {
     if (r == Absolute)
       return 1; // IMAGE_REL_AMD64_ADDR64
+    if (r == SectionOff32)
+      return 11; // IMAGE_REL_AMD64_SECREL
     if (r == CallTarget || r == Pc32)
       return 4;
   } else {
@@ -20,11 +22,16 @@ uint16_t kind(Target t, Reloc r) {
       return 4;
     if (r == PageOff)
       return 6;
+    if (r == SectionHi)
+      return 10; // IMAGE_REL_ARM64_SECREL_HIGH12A
+    if (r == SectionLo)
+      return 9; // IMAGE_REL_ARM64_SECREL_LOW12A
   }
   fail("unsupported COFF relocation");
 }
-constexpr string_view names[] = {".text", ".rdata", ".data", ".CRT$XCU",
-                                 ".CRT$XPU"};
+constexpr string_view names[] = {".text",    ".rdata",   ".data",
+                                 ".CRT$XCU", ".CRT$XPU", ".tls$CF",
+                                 "",         ".tls",     ".tls$ZZZ"};
 struct Part {
   Section section;
   Segment segment;
@@ -44,6 +51,8 @@ struct Layout {
     for (int k = 0; k < im.section_count(); ++k) {
       auto section = Section(k);
       auto &source = im.seg[section];
+      if (k >= InitArray && source.data.empty())
+        continue;
       int primary = int(parts.size());
       parts.push_back({section});
       vector<const Symbol *> items;
@@ -120,13 +129,28 @@ string coff(const Image &im) {
     symbols.u8(2); // IMAGE_COMDAT_SELECT_ANY
     symbols.pad(3);
   }
-  for (auto &s : im.symbols) {
-    index[s.name] = symbols.pos() / 18;
-    if (s.name.size() <= 8)
-      symbols.fixed(s.name, 8);
+  auto name = [&](const string &n) {
+    if (n.size() <= 8)
+      symbols.fixed(n, 8);
     else {
       symbols.u32(0);
-      symbols.u32(strings.cstr(s.name));
+      symbols.u32(strings.cstr(n));
+    }
+  };
+  for (auto &s : im.symbols) {
+    index[s.name] = symbols.pos() / 18;
+    name(s.name);
+    // A COMDAT coalesces matching inline definitions. A strong definition
+    // in another unit must also take precedence over a weak fallback, such
+    // as the empty hook for an external thread variable.
+    if (s.weak && s.section == Text) {
+      symbols.pad(8);
+      symbols.u8(105); // IMAGE_SYM_CLASS_WEAK_EXTERNAL
+      symbols.u8(1);
+      symbols.u32(index[s.name] + 2);
+      symbols.u32(3); // IMAGE_WEAK_EXTERN_SEARCH_ALIAS
+      symbols.pad(10);
+      name(".weak." + s.name);
     }
     auto loc =
         s.section == Undefined ? Location{} : layout.locations.at(s.name);
@@ -170,7 +194,7 @@ string coff(const Image &im) {
     uint32_t flags = part.section == Text     ? 0x60500020
                      : part.section == RoData ? 0x40500040
                                               : 0xc0500040;
-    if (part.section >= InitArray)
+    if (part.section == InitArray || part.section == FiniArray)
       flags = 0x40400040;
     if (part.comdat)
       flags |= 0x00001000;

@@ -2,8 +2,8 @@
 import json
 import struct
 from unicorn import Uc, UC_ARCH_ARM64, UC_ARCH_X86, UC_MODE_ARM, UC_MODE_64
-from unicorn.arm64_const import UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_X0, UC_ARM64_REG_PC
-from unicorn.x86_const import UC_X86_REG_RSP, UC_X86_REG_RAX, UC_X86_REG_RIP
+from unicorn.arm64_const import UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_X0, UC_ARM64_REG_PC, UC_ARM64_REG_X18
+from unicorn.x86_const import UC_X86_REG_RSP, UC_X86_REG_RAX, UC_X86_REG_RIP, UC_X86_REG_GS_BASE, UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_R8
 from runtime_model import Runtime, read_string, GLOBALS
 
 
@@ -42,7 +42,36 @@ def load_pe(data, runtime):
             u.mem_write(base + iat, struct.pack("<Q", runtime.symbol(symbol)))
             lookup += 8
             iat += 8
+    tls, size = struct.unpack_from("<II", data, optional + 112 + 8 * 9)
+    if tls:
+        if size < 40:
+            raise ValueError("truncated PE TLS directory")
+        first, last, index, callbacks, extra, flags = struct.unpack(
+            "<QQQQII", u.mem_read(base + tls, 40))
+        if not 0 < last - first <= (64 << 20) or extra > (64 << 20):
+            raise ValueError("invalid PE TLS template")
+        # A nonzero slot also checks that the generated code reads _tls_index.
+        runtime.thread_template = bytes(u.mem_read(first, last - first)) + bytes(extra)
+        u.mem_write(index, struct.pack("<I", 1))
+        if callbacks:
+            runtime.thread_callback, = struct.unpack("<Q", u.mem_read(callbacks, 8))
+        activate_thread(runtime)
     return base + start
+
+
+def activate_thread(runtime):
+    u = runtime.machine
+    block = runtime.allocate(len(runtime.thread_template))
+    u.mem_write(block, runtime.thread_template)
+    if runtime.windows:
+        slots = runtime.allocate(16)
+        teb = runtime.allocate(0x60)
+        u.mem_write(slots, struct.pack("<QQ", 0, block))
+        u.mem_write(teb + 0x58, struct.pack("<Q", slots))
+        u.reg_write(UC_X86_REG_GS_BASE if runtime.x64 else UC_ARM64_REG_X18, teb)
+    else:
+        runtime.thread_block = block
+    return block
 
 
 def load_macho(data, runtime):
@@ -54,6 +83,8 @@ def load_macho(data, runtime):
     offset = 32
     base = start = symbols = strings = indirect = None
     pointers = []
+    descriptors = []
+    template = None
     libraries = []
     for _ in range(count):
         kind, size = struct.unpack_from("<II", data, offset)
@@ -68,8 +99,14 @@ def load_macho(data, runtime):
             for index in range(sections):
                 section = offset + 72 + 80 * index
                 flags, reserved = struct.unpack_from("<II", data, section + 64)
-                if (flags & 255) in (6, 7):  # non-lazy or lazy symbol pointers
-                    address, length = struct.unpack_from("<QQ", data, section + 32)
+                address, length = struct.unpack_from("<QQ", data, section + 32)
+                if (flags & 255) == 0x11:  # S_THREAD_LOCAL_REGULAR
+                    template = address, length
+                if (flags & 255) == 0x13:  # S_THREAD_LOCAL_VARIABLES
+                    if length % 24:
+                        raise ValueError("truncated TLV descriptor")
+                    descriptors.extend(range(address, address + length, 24))
+                if (flags & 255) in (6, 7, 0x14):  # non-lazy, lazy or TLV pointers
                     pointers.append((address, length, reserved))
         if kind == 0x80000028:
             start, = struct.unpack_from("<Q", data, offset + 8)
@@ -95,33 +132,59 @@ def load_macho(data, runtime):
                 name = data[begin:data.index(0, begin)].decode()
                 value = runtime.symbol(name.removeprefix("_"))
             u.mem_write(address + i*8, struct.pack("<Q", value))
+    if descriptors:
+        if not template or not 0 < template[1] <= (64 << 20):
+            raise ValueError("missing Mach-O thread data")
+        runtime.thread_template = bytes(u.mem_read(*template))
+        thunk = runtime.symbol("_tlv_bootstrap")
+        for desc in descriptors:
+            offset, = struct.unpack("<Q", u.mem_read(desc + 16, 8))
+            if offset >= len(runtime.thread_template):
+                raise ValueError("invalid TLV descriptor offset")
+            u.mem_write(desc, struct.pack("<QQ", thunk, 1))
+        activate_thread(runtime)
     return base + start
 
 
-def execute_report(path, target, stdin=b''):
+TOP, END = 0x9000000, 0xa000000
+
+
+def load_program(path, target, stdin=b''):
     x64 = target.startswith("x86")
     u = Uc(UC_ARCH_X86, UC_MODE_64) if x64 else Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     runtime = Runtime(u, x64, target.endswith("windows"))
     runtime.stdio.stdin.data.extend(stdin)
     loader = load_pe if target.endswith("windows") else load_macho
     start = loader(path.read_bytes(), runtime)
-    top, end = 0x9000000, 0xa000000
-    u.mem_map(top - 0x400000, 0x400000)
-    u.mem_map(end, 0x1000)
+    u.mem_map(TOP - 0x400000, 0x400000)
+    u.mem_map(END, 0x1000)
+    return runtime, start
+
+
+def invoke(runtime, start, *args):
+    u, x64 = runtime.machine, runtime.x64
     if x64:
-        u.reg_write(UC_X86_REG_RSP, top - 40)
-        u.mem_write(top - 40, struct.pack("<Q", end))
+        u.reg_write(UC_X86_REG_RSP, TOP - 40)
+        u.mem_write(TOP - 40, struct.pack("<Q", END))
+        regs = [UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_R8]
     else:
-        u.reg_write(UC_ARM64_REG_SP, top)
-        u.reg_write(UC_ARM64_REG_LR, end)
-        if target.endswith("-darwin"):
-            u.reg_write(UC_ARM64_REG_X0, 1)
-            u.reg_write(UC_ARM64_REG_X0 + 1, GLOBALS + 32)
-    u.emu_start(start, end, count=20_000_000)
-    if runtime.status is None:
-        if u.reg_read(UC_X86_REG_RIP if x64 else UC_ARM64_REG_PC) != end:
-            raise RuntimeError("emulation did not return within the instruction limit")
-        runtime.status = u.reg_read(UC_X86_REG_RAX if x64 else UC_ARM64_REG_X0) & 0xffffffff
+        u.reg_write(UC_ARM64_REG_SP, TOP)
+        u.reg_write(UC_ARM64_REG_LR, END)
+        regs = [UC_ARM64_REG_X0 + i for i in range(3)]
+    for reg, value in zip(regs, args):
+        u.reg_write(reg, value)
+    u.emu_start(start, END, count=20_000_000)
+    if runtime.status is not None:
+        return runtime.status
+    if u.reg_read(UC_X86_REG_RIP if x64 else UC_ARM64_REG_PC) != END:
+        raise RuntimeError("emulation did not return within the instruction limit")
+    return u.reg_read(UC_X86_REG_RAX if x64 else UC_ARM64_REG_X0) & 0xffffffff
+
+
+def execute_report(path, target, stdin=b''):
+    runtime, start = load_program(path, target, stdin)
+    args = () if runtime.windows else (1, GLOBALS + 32)
+    runtime.status = invoke(runtime, start, *args)
     return {"result": runtime.status, "stdout": runtime.stdout.decode(),
             "stderr": runtime.stderr.decode(), "imports": sorted(set(runtime.functions.values()) | runtime.data_imports)}
 

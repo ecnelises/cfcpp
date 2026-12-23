@@ -21,6 +21,10 @@ uint32_t flags(Reloc r) {
     return 0x5d000000;
   case GotPageOff:
     return 0x6c000000;
+  case TlvPage:
+    return 0x8d000000;
+  case TlvPageOff:
+    return 0x9c000000;
   default:
     fail("unsupported arm64 Mach-O relocation");
   }
@@ -90,20 +94,23 @@ string macho(const Image &im) {
   c.u32(count);
   c.u32(0);
   for (int i = 0; i < count; ++i) {
-    constexpr string_view sections[] = {"__text", "__const", "__data",
-                                        "__mod_init_func", "__mod_term_func"};
+    constexpr string_view sections[] = {
+        "__text",          "__const",       "__data",       "__mod_init_func",
+        "__mod_term_func", "__thread_data", "__thread_vars"};
     c.fixed(sections[i], 16);
     c.fixed(i >= 2 ? "__DATA" : "__TEXT", 16);
     c.u64(start[i] - fileoff);
     c.u64(im.seg[i].pos());
     c.u32(start[i]);
-    c.u32(i >= InitArray ? 3 : 4);
+    c.u32(i == InitArray || i == FiniArray || i == ThreadVars ? 3 : 4);
     c.u32(reloc[i]);
     c.u32(im.seg[i].refs.size());
-    c.u32(i == Text        ? 0x80000400
-          : i == InitArray ? 9
-          : i == FiniArray ? 10
-                           : 0);
+    c.u32(i == Text         ? 0x80000400
+          : i == InitArray  ? 9
+          : i == FiniArray  ? 10
+          : i == ThreadData ? 0x11
+          : i == ThreadVars ? 0x13
+                            : 0);
     c.pad(12);
   }
   c.u32(0x32);

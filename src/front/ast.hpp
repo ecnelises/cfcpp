@@ -238,7 +238,8 @@ struct Variable {
   // A nameless union object has a single layout slot even though its
   // members are found by name in the enclosing scope.
   bool anonymous_union = false;
-  bool block_static = false, inline_storage = false;
+  bool block_static = false, inline_storage = false, thread_storage = false;
+  string thread_init;
   bool definition_requested = false;
   size_t declared_at = 0;
   bool object_parameter = false;
@@ -509,6 +510,9 @@ struct Context {
   std::deque<Template> templates;
   Map<Ty> names;
   Map<Variable *> globals;
+  // A block extern declaration participates in namespace redeclaration
+  // checks without making the name visible for ordinary namespace lookup.
+  Map<Variable *> block_externals;
   Map<Variable *> parameter_objects;
   Map<std::pair<Record *, Access>> type_access;
   std::unordered_map<Ty, Vars> enumerators;

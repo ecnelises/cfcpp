@@ -170,6 +170,8 @@ struct Lower {
   void declare(Variable *v);
   void global(Variable &v);
   void globals(const Vars &vars);
+  void thread_init(const Vars &vars);
+  void thread_exit(Variable &v);
   void finalizer(Variable &v);
   void finalize_all();
   void switch_statement(Expr e);

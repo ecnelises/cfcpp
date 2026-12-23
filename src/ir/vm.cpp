@@ -362,6 +362,8 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
       if (f.startup == 1)
         invoke(f.name, {}, 0);
   auto result = invoke(name, params, 0);
+  if (!strict && fns.contains("__cf_tls_fini"))
+    invoke("__cf_tls_fini", {Value{0}}, 0);
   if (!strict)
     for (auto it = mod.functions.rbegin(); it != mod.functions.rend(); ++it)
       if (it->startup == -1)
@@ -425,6 +427,11 @@ string VM::materialize(const string &initializer, Data &dest) {
         }
     if (name.empty() || bits < provenance.lo || bits > provenance.hi)
       error("constant initializer refers to expired or transient storage");
+    if ((owner == out.bits && dest.thread_storage) ||
+        std::ranges::any_of(mod.data, [&](const Data &d) {
+          return d.thread_storage && d.name == name;
+        }))
+      error("constant initializer refers to thread storage");
     auto bounds = pointer(owner).origin;
     Fixup fix{int(off), name, int64_t(bits - owner)};
     if (provenance.lo != bounds.lo || provenance.hi != bounds.hi) {
@@ -1127,8 +1134,10 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
         ub("guard", "failed a semantic check");
       }
       continue;
+    case ThreadAddr:
     case Addr:
-      if (!strict && !addresses.contains(x.symbol)) {
+      // Thread data belongs to this VM instance's initial thread.
+      if (x.op == Addr && !strict && !addresses.contains(x.symbol)) {
         int id = x.symbol == "stdin" || x.symbol == "__stdinp"     ? 0
                  : x.symbol == "stdout" || x.symbol == "__stdoutp" ? 1
                  : x.symbol == "stderr" || x.symbol == "__stderrp" ? 2

@@ -134,7 +134,7 @@ void simplify(Function &f, int level) {
         alias[x.dst] = r;
     }
     if (level >= 2 &&
-        (x.op == Addr || x.op == Const || x.op == Arg ||
+        (x.op == Addr || x.op == ThreadAddr || x.op == Const || x.op == Arg ||
          (x.op >= Cast && x.op <= Ge)) &&
         !alias[x.dst]) {
       Key k{x.op, x.type, x.imm, r, s, x.symbol};

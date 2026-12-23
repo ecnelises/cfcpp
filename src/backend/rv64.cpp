@@ -423,13 +423,23 @@ struct RV64 : Encoder {
         add_offset(a, sp, frame.object[x.dst]);
         save(x.dst);
         break;
+      case ThreadAddr:
       case Addr: {
-        string local = ".Lcfcpp.pcrel." + to_string(out.pos());
-        image.symbols.push_back({local, Text, out.pos(), 0, true});
-        out.ref(Hi20, x.symbol);
-        out.u32(0x297); // auipc t0
-        out.ref(Lo12, local);
-        i(a, a, 0);
+        if (x.op == ThreadAddr) {
+          out.ref(ThreadHi, x.symbol);
+          out.u32(0x2b7); // lui t0,%tprel_hi
+          out.ref(ThreadAdd, x.symbol);
+          r(a, a, 4); // add t0,t0,tp,%tprel_add
+          out.ref(ThreadLo, x.symbol);
+          i(a, a, 0);
+        } else {
+          string local = ".Lcfcpp.pcrel." + to_string(out.pos());
+          image.symbols.push_back({local, Text, out.pos(), 0, true});
+          out.ref(Hi20, x.symbol);
+          out.u32(0x297); // auipc t0
+          out.ref(Lo12, local);
+          i(a, a, 0);
+        }
         if (x.imm) {
           literal(b, x.imm);
           r(a, a, b);

@@ -83,7 +83,10 @@ int Lower::variable(Variable *v) {
   bool unknown_ref = eval && !source && ctx.opt.dialect.year >= 23 &&
                      v->type->ref() && !v->image && !v->constant;
   if (global && !unknown_ref) {
-    int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v->symbol);
+    if (!eval && !v->thread_init.empty())
+      external(v->thread_init, ir::Void, {});
+    int p = b.emit(v->thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {},
+                   0, 0, v->symbol);
     if (v->type->ref())
       p = b.emit(ir::Load, ir::Ptr, {p});
     return p;

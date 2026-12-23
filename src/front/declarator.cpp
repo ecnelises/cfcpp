@@ -58,6 +58,14 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
       spec.init = true;
       continue;
     }
+    if (is("thread_local")) {
+      if (!allow_definition || spec.thread_storage)
+        diagnostic(peek().loc, "invalid thread_local specifier",
+                   "E.decl.thread");
+      pop();
+      spec.thread_storage = true;
+      continue;
+    }
     if (take("extern")) {
       spec.external = true;
       continue;
@@ -385,7 +393,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         owner = scope->record;
     ++pos;
     auto parameter_clause = [&] {
-      if (is("mutable"))
+      if (is("mutable") || is("thread_local"))
         return true;
       if (is("this")) {
         ++pos;

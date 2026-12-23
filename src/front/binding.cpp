@@ -50,6 +50,8 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
   auto holder = ctx.variable(internal, type, loc, storage);
   holder->init = type->array() ? init : initialize(type, init);
   holder->constant = spec.constant;
+  holder->thread_storage = spec.thread_storage;
+  holder->alignment = spec.align;
   holder->block_static = spec.is_static && !global;
   if (storage == Storage::Global) {
     holder->is_static = true;
@@ -213,6 +215,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
           ctx.variable(internal + "." + to_string(i), slot, id.loc, storage);
       hidden->init = initialize(slot, result);
       hidden->constant = spec.constant;
+      hidden->thread_storage = spec.thread_storage;
       hidden->block_static = holder->block_static;
       if (storage == Storage::Global) {
         hidden->is_static = true;
@@ -231,6 +234,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     auto v = ctx.variable(global ? qualify(id.text) : id.text, declared, id.loc,
                           global ? Storage::Global : Storage::Local);
     v->binding = element;
+    v->thread_storage = spec.thread_storage;
     v->constant = spec.constant;
     declare(v);
   }

@@ -401,6 +401,16 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
   bool typedef_decl = take("typedef");
   Spec spec;
   auto base = specifiers(spec, true, true);
+  if (spec.thread_storage) {
+    if (typedef_decl || spec.friend_decl || spec.mutable_field ||
+        (field && (!spec.is_static || spec.external)) || is(";"))
+      diagnostic(loc,
+                 "thread_local requires a variable or a static data member",
+                 "E.decl.thread");
+    // [dcl.stc] A block declaration with thread_local alone implies static.
+    if (!global && !spec.external)
+      spec.is_static = true;
+  }
   if (spec.mutable_field &&
       (!field || typedef_decl || spec.is_static || spec.external ||
        spec.constant || spec.friend_decl))
@@ -429,7 +439,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     size_t save = pos;
     auto pattern = pointer_ops(base);
     if (is("[")) {
-      if (field || typedef_decl || base->plain == ty.decltype_auto)
+      if (field || typedef_decl || spec.external ||
+          base->plain == ty.decltype_auto)
         error("invalid structured binding declaration");
       auto names = binding_names();
       bool brace = is("{"), paren = is("(");
@@ -476,6 +487,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       continue;
     }
     if (d.function) {
+      if (spec.thread_storage)
+        diagnostic(d.loc, "a function cannot have thread storage duration",
+                   "E.decl.thread");
       if (!global) {
         if (decision || spec.is_static || spec.inline_decl || spec.constant ||
             spec.immediate || d.name.contains("::") ||
@@ -504,10 +518,19 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     if (spec.immediate)
       diagnostic(d.loc, "consteval requires a function");
     bool member = field && !spec.is_static;
-    auto storage = member                     ? Storage::Field
-                   : global || spec.is_static ? Storage::Global
-                                              : Storage::Local;
+    bool block_extern = !global && spec.external;
+    if (!global && spec.inline_decl)
+      diagnostic(d.loc, "a block variable cannot be inline", "E.decl.block");
+    if (block_extern && d.name.contains("::"))
+      diagnostic(d.loc,
+                 "a block extern declaration requires an unqualified name",
+                 "E.decl.block");
+    auto storage = member                                     ? Storage::Field
+                   : global || spec.is_static || block_extern ? Storage::Global
+                                                              : Storage::Local;
     string name = global && !member ? qualify(d.name) : d.name;
+    if (block_extern && !ns.empty())
+      name = ns + "::" + name;
     // [class.static.data] An in-class integral constant keeps its
     // initializer when a definition supplies storage. The deprecated
     // constexpr redeclaration similarly introduces no new object.
@@ -520,6 +543,11 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                              prev->init && prev->type->is_const))) {
           auto type = spec.constant && !d.type->ref() ? ty.qualify(d.type, true)
                                                       : d.type;
+          if (spec.thread_storage != prev->thread_storage)
+            diagnostic(d.loc,
+                       "inconsistent thread_local declaration of '" + name +
+                           "'",
+                       "E.decl.thread");
           if (type != prev->type)
             diagnostic(d.loc, "conflicting declaration of '" + name + "'",
                        "E.decl.redefinition");
@@ -557,12 +585,14 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     }
     v->constant = spec.constant;
     v->anonymous_union = anonymous;
+    v->thread_storage = spec.thread_storage;
+    v->alignment = spec.align;
     v->block_static = spec.is_static && !global;
     v->mutable_field = spec.mutable_field;
     v->is_static = spec.is_static ||
                    (spec.constant && global && !spec.inline_decl) ||
-                   (!field && global && d.type->is_const && !spec.external &&
-                    !spec.inline_decl);
+                   (!field && !v->owner && global && d.type->is_const &&
+                    !spec.external && !spec.inline_decl);
     if (module_scope && !field && global && !module_scope->private_fragment &&
         !ns.contains("__anonymous")) {
       if (exporting && ctx.globals.contains(name) &&
@@ -583,8 +613,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         v->inline_storage = true;
       if (v->inline_storage)
         v->is_static = false;
-      v->symbol = global ? (c_link ? unqualified(name) : name)
-                         : ".Lcf.local." + to_string(ctx.unique++);
+      v->symbol = global || block_extern
+                      ? (c_link ? unqualified(name) : name)
+                      : ".Lcf.local." + to_string(ctx.unique++);
       if (v->block_static && v->inline_storage)
         v->symbol = "__cf_static_" + hex_bytes(fn->symbol) + "_" +
                     to_string(local_static_index++);
@@ -619,6 +650,10 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     }
     bool equal = take("=");
     bool direct = !equal && (is("{") || is("("));
+    if (block_extern && (equal || direct))
+      diagnostic(d.loc,
+                 "a block-scope extern declaration cannot have an initializer",
+                 "E.decl.block");
     if (decision && (d.type->array() || (!equal && !is("{"))))
       diagnostic(d.loc,
                  "condition variable requires a brace-or-equal-initializer and "
@@ -651,9 +686,34 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     if (spec.constant && !v->type->placeholder() && !v->type->ref())
       v->type = ty.qualify(v->type, true);
     if (!member) {
-      if (!global && spec.is_static)
-        scopes.back().vars[v->name] = v;
-      else
+      if (!global && (spec.is_static || block_extern)) {
+        auto &bindings = scopes.back().vars;
+        auto prior = bindings.find(d.name);
+        if (prior != bindings.end() &&
+            (!block_extern || prior->second->storage != Storage::Global ||
+             prior->second->block_static))
+          diagnostic(d.loc, "redefinition of '" + d.name + "'",
+                     "E.decl.redefinition");
+        auto binding = v;
+        if (block_extern) {
+          if (ctx.globals.contains(name))
+            binding = ctx.globals.at(name);
+          else
+            binding = ctx.block_externals.emplace(name, v).first->second;
+          if (binding->thread_storage != v->thread_storage)
+            diagnostic(d.loc,
+                       "inconsistent thread_local declaration of '" + name +
+                           "'",
+                       "E.decl.thread");
+          if (binding->type != v->type &&
+              !(v->type->array() && !v->type->count && binding->type->array() &&
+                binding->type->elem == v->type->elem))
+            diagnostic(d.loc, "conflicting declaration of '" + name + "'",
+                       "E.decl.redefinition");
+          v->symbol = binding->symbol;
+        }
+        bindings[d.name] = binding;
+      } else
         declare(v);
     }
     if (delay_data) {
@@ -817,6 +877,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       backing->is_static = !v->inline_storage;
       backing->block_static = v->block_static;
       backing->inline_storage = v->inline_storage;
+      backing->thread_storage = v->thread_storage;
       backing->constant = spec.constant;
       backing->init = ctx.make(N::Init, list->loc, array, list->children);
       static_initialize(ctx, *backing, spec.constant || spec.init);
@@ -837,10 +898,15 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         (v->init->kind == N::Construct || v->init->kind == N::Init)) {
       // Materialized temporaries bound to static references have static
       // duration.
-      auto name = ".Lcf.temporary." + to_string(ctx.unique++);
+      auto name = v->inline_storage
+                      ? "__cf_temporary_" + hex_bytes(v->symbol)
+                      : ".Lcf.temporary." + to_string(ctx.unique++);
       auto tmp = ctx.variable(name, v->init->type, d.loc, Storage::Global);
       tmp->symbol = name;
-      tmp->is_static = true;
+      tmp->is_static = !v->inline_storage;
+      tmp->inline_storage = v->inline_storage;
+      tmp->block_static = v->block_static;
+      tmp->thread_storage = v->thread_storage;
       tmp->constant = spec.constant;
       tmp->init = v->init;
       static_initialize(ctx, *tmp, spec.constant || spec.init);
@@ -848,6 +914,11 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         check_immediate_result(ctx, *tmp);
       else
         resolve_immediate(ctx, tmp->init);
+      if (tmp->block_static) {
+        auto node = ctx.make(N::Decl, d.loc, nullptr, {tmp->init});
+        node->var = tmp;
+        declarations.push_back(node);
+      }
       v->init = ctx.use(tmp, d.loc);
     }
     if (storage == Storage::Global ||

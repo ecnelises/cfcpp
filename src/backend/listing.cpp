@@ -24,7 +24,16 @@ string Image::assembly() const {
     auto &s = seg[i];
     if (s.data.empty())
       continue;
-    if (i >= InitArray) {
+    if (i == ThreadData)
+      text += darwin ? ".section __DATA,__thread_data,thread_local_regular\n"
+              : win  ? ".section .tls$CF,\"dw\"\n"
+                     : ".section .tdata,\"awT\",%progbits\n";
+    else if (i == ThreadVars)
+      text += ".section __DATA,__thread_vars,thread_local_variables\n";
+    else if (i == ThreadStart || i == ThreadEnd)
+      text += i == ThreadStart ? ".section .tls,\"dw\"\n"
+                               : ".section .tls$ZZZ,\"dw\"\n";
+    else if (i >= InitArray) {
       text +=
           darwin ? (i == InitArray
                         ? ".section __DATA,__mod_init_func,mod_init_funcs\n"
@@ -40,7 +49,9 @@ string Image::assembly() const {
               : darwin ? ".section __TEXT,__const\n"
               : win    ? ".section .rdata,\"dr\"\n"
                        : ".section .rodata\n";
-    text += i >= InitArray ? ".p2align 3\n" : ".p2align 4\n";
+    text += i == InitArray || i == FiniArray || i == ThreadVars
+                ? ".p2align 3\n"
+                : ".p2align 4\n";
     std::map<uint32_t, string> labels;
     std::map<uint32_t, const Reference *> refs;
     for (auto &def : symbols)
@@ -53,7 +64,10 @@ string Image::assembly() const {
             prefix += ".weak_definition " + n + "\n";
         }
         if (!win && !darwin && def.size) {
-          prefix += ".type " + n + (i == 0 ? ", %function\n" : ", %object\n");
+          prefix += ".type " + n +
+                    (i == 0            ? ", %function\n"
+                     : i == ThreadData ? ", %tls_object\n"
+                                       : ", %object\n");
           prefix += ".size " + n + ", " + to_string(def.size) + "\n";
         }
         labels[def.offset] += prefix + n + ":\n";
@@ -88,6 +102,43 @@ string Image::assembly() const {
           else
             text += "  call " + n + "\n";
           off += target.arch == Target::RV64 ? 8 : 4;
+          break;
+        case TlvPage:
+          text += "  adrp x0, " + n + "@TLVPPAGE\n";
+          off += 4;
+          break;
+        case TlvPageOff:
+          text += "  ldr x0, [x0, " + n + "@TLVPPAGEOFF]\n";
+          off += 4;
+          break;
+        case ThreadOff32:
+        case SectionOff32:
+          text += "  .long " + n +
+                  (ref.kind == ThreadOff32 ? "@TPOFF\n" : "@SECREL32\n");
+          off += 4;
+          break;
+        case SectionHi:
+        case SectionLo:
+          text += "  add x9, x9, :secrel_" +
+                  string(ref.kind == SectionHi ? "hi12:" : "lo12:") + n + "\n";
+          off += 4;
+          break;
+        case ThreadHi:
+        case ThreadLo: {
+          bool high = ref.kind == ThreadHi;
+          if (target.arch == Target::RV64)
+            text += string(high ? "  lui t0, %tprel_hi("
+                                : "  addi t0, t0, %tprel_lo(") +
+                    n + ")\n";
+          else
+            text += "  add x9, x9, :tprel_" +
+                    string(high ? "hi12:" : "lo12_nc:") + n + "\n";
+          off += 4;
+          break;
+        }
+        case ThreadAdd:
+          text += "  add t0, t0, tp, %tprel_add(" + n + ")\n";
+          off += 4;
           break;
         case GotPage:
           text += "  adrp x9, " + n + "@GOTPAGE\n";

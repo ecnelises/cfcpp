@@ -327,6 +327,8 @@ Json Variable::json() const {
     obj["symbol"] = symbol;
   if (owner)
     obj["access"] = string(access_name(access));
+  if (thread_storage)
+    obj["thread_local"] = true;
   if (storage == Storage::Field)
     obj["offset"] = offset;
   if (is_base)

@@ -37,6 +37,9 @@ class Runtime:
         self.x64 = x64
         self.windows = windows
         self.rand_state = 1
+        self.thread_block = self.thread_callback = 0
+        self.thread_template = b""
+        self.thread_finalizers = []
         self.zone_names = {}
         self.functions = {}
         self.data_imports = set()
@@ -115,6 +118,14 @@ class Runtime:
 
     def call(self, name, a, b, c, d):
         m = self.machine
+        if name == "_tlv_bootstrap" and not self.windows:
+            key, offset = struct.unpack("<QQ", m.mem_read(a + 8, 16))
+            if key != 1 or not self.thread_block or offset >= len(self.thread_template):
+                raise ValueError("invalid TLV access")
+            return self.thread_block + offset
+        if name == "_tlv_atexit" and not self.windows:
+            self.thread_finalizers.append((a, b))
+            return 0
         if name in ("exit", "_Exit", "quick_exit"):
             self.status = a & 0xffffffff
             m.emu_stop()

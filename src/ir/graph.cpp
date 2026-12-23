@@ -127,6 +127,17 @@ void Module::verify() const {
         size_t(state.index) >= it->second.fields.size())
       reject("union state does not match layout");
   };
+  // Resolve the address space of external references even when the
+  // defining translation unit is unavailable. A static relocation
+  // cannot name an object whose address depends on the running thread.
+  std::unordered_set<string> tls;
+  for (auto &d : data)
+    if (d.thread_storage)
+      tls.insert(d.name);
+  for (auto &f : functions)
+    for (auto &x : f.code)
+      if (x.op == ThreadAddr)
+        tls.insert(x.symbol);
   std::unordered_set<string> defs;
   std::unordered_map<string, const Function *> decls;
   auto define = [&](const string &s) {
@@ -136,6 +147,10 @@ void Module::verify() const {
   };
   for (auto &d : data) {
     define(d.name);
+    if (d.thread_storage != tls.contains(d.name))
+      reject("inconsistent thread storage for '" + d.name + "'");
+    if (d.thread_storage && d.bytes.empty())
+      reject("empty thread storage template");
     if (!d.inactive.empty() &&
         (target.arch != Target::VM || d.inactive.size() != d.bytes.size() ||
          !std::ranges::all_of(d.inactive,
@@ -165,6 +180,8 @@ void Module::verify() const {
           reject("relocation outside its union path");
       }
       symbol(r.symbol);
+      if (tls.contains(r.symbol))
+        reject("relocation to thread storage '" + r.symbol + "'");
       if (r.lo < 0 || r.hi < -1 || (r.hi < 0 && r.lo != 0) ||
           (r.hi >= 0 && (r.lo > r.addend || r.addend > r.hi)))
         reject("invalid relocation bounds in '" + d.name + "'");
@@ -181,6 +198,8 @@ void Module::verify() const {
   }
   for (auto &f : functions) {
     define(f.name);
+    if (tls.contains(f.name))
+      reject("function used as thread storage '" + f.name + "'");
     decls[f.name] = &f;
     if (f.startup && ((f.startup != 1 && f.startup != -1) || f.result != Void ||
                       !f.params.empty() || f.variadic))
@@ -223,9 +242,11 @@ void Module::verify() const {
       }
       if (x.op >= End && x.op <= Guard && target.arch != Target::VM)
         bad("checked operation requires the VM target");
-      if (x.op == Addr || x.op == Call)
+      if (x.op == Addr || x.op == Call || x.op == ThreadAddr) {
         symbol(x.symbol);
-      else if (x.op != UnionField && x.op != VaArg && !x.symbol.empty())
+        if (tls.contains(x.symbol) != (x.op == ThreadAddr))
+          bad("inconsistent thread storage for '" + x.symbol + "'");
+      } else if (x.op != UnionField && x.op != VaArg && !x.symbol.empty())
         bad("unexpected symbol");
       if (!x.variadic_types.empty() && x.op != Call && x.op != Indirect)
         bad("variadic types require a call");
@@ -332,6 +353,7 @@ void Module::verify() const {
         break;
       case Alloc:
       case Addr:
+      case ThreadAddr:
         arity(0);
         check(t == Ptr, "expected pointer result");
         break;
