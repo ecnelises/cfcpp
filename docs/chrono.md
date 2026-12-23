@@ -204,6 +204,17 @@ durations with different periods use two-word products. This allows
 comparisons of a subsecond point with an unbounded interval endpoint
 without overflowing a signed tick count.
 
+### Zoned times
+
+A [zoned time](../lib/c++/include/__cf/zoned_time) stores a zone handle and
+an instant at the common precision of the requested duration and seconds.
+The default handle refers to UTC. A [custom handle](../tests/conformance/cases/library/chrono-zoned-traits.cpp)
+can supply different defaults and name lookup through `zoned_traits`.
+Construction from a local time uses the selected zone to resolve the
+instant. Changing the zone of an existing timestamp preserves the instant
+even when the new local time occurs twice. Assignment from a system or
+local time keeps the existing zone.
+
 ### Platform selection
 
 [`current_zone()`](../lib/c++/include/__cf/zone_current) honors an IANA

@@ -1,0 +1,168 @@
+#pragma once
+#include <__cf/chrono_hash>
+#include <__cf/zone_database>
+
+namespace std::chrono {
+template <class T> struct zoned_traits {};
+template <> struct zoned_traits<const time_zone *> {
+  static const time_zone *default_zone() { return chrono::locate_zone("UTC"); }
+  static const time_zone *locate_zone(string_view name) {
+    return chrono::locate_zone(name);
+  }
+};
+} // namespace std::chrono
+
+namespace std::__cf {
+template <class Z>
+concept DefaultZone = requires { chrono::zoned_traits<Z>::default_zone(); };
+template <class Z>
+concept NamedZone = requires(string_view name) {
+  { chrono::zoned_traits<Z>::locate_zone(name) } -> convertible_to<Z>;
+};
+template <class Z, class D>
+concept LocalZone = requires(Z &z) {
+  {
+    z->to_sys(chrono::local_time<D>{})
+  } -> convertible_to<chrono::sys_time<common_type_t<D, chrono::seconds>>>;
+};
+template <class Z, class D>
+concept ChoiceZone = requires(Z &z) {
+  {
+    z->to_sys(chrono::local_time<D>{}, chrono::choose::earliest)
+  } -> convertible_to<chrono::sys_time<common_type_t<D, chrono::seconds>>>;
+};
+template <class Z>
+using ZoneRepresentation =
+    conditional_t<is_convertible_v<Z, string_view>, const chrono::time_zone *,
+                  remove_cvref_t<Z>>;
+} // namespace std::__cf
+
+namespace std::chrono {
+template <class D, class Z = const time_zone *> class zoned_time {
+  static_assert(__cf::Duration<D>);
+
+public:
+  using duration = common_type_t<D, seconds>;
+
+private:
+  using Traits = zoned_traits<Z>;
+  Z __zone;
+  sys_time<duration> __stamp;
+
+public:
+  zoned_time()
+    requires __cf::DefaultZone<Z>
+      : __zone(Traits::default_zone()), __stamp() {}
+  zoned_time(const zoned_time &) = default;
+  zoned_time &operator=(const zoned_time &) = default;
+  zoned_time(const sys_time<D> &t)
+    requires __cf::DefaultZone<Z>
+      : __zone(Traits::default_zone()), __stamp(t) {}
+  explicit zoned_time(Z z) : __zone(std::move(z)), __stamp() {}
+  explicit zoned_time(string_view name)
+    requires __cf::NamedZone<Z>
+      : zoned_time(Traits::locate_zone(name)) {}
+  template <class E>
+    requires is_convertible_v<sys_time<E>, sys_time<D>>
+  zoned_time(const zoned_time<E, Z> &other)
+      : __zone(other.get_time_zone()), __stamp(other.get_sys_time()) {}
+  zoned_time(Z z, const sys_time<D> &t) : __zone(std::move(z)), __stamp(t) {}
+  // [time.zone.zonedtime.overview] The name overloads do not
+  // participate in class template argument deduction.
+  zoned_time(string_view name, const sys_time<type_identity_t<D>> &t)
+    requires __cf::NamedZone<Z>
+      : zoned_time(Traits::locate_zone(name), t) {}
+  zoned_time(Z z, const local_time<D> &t)
+    requires __cf::LocalZone<Z, D>
+      : __zone(std::move(z)), __stamp(__zone->to_sys(t)) {}
+  zoned_time(string_view name, const local_time<type_identity_t<D>> &t)
+    requires(__cf::NamedZone<Z> && __cf::LocalZone<Z, D>)
+      : zoned_time(Traits::locate_zone(name), t) {}
+  zoned_time(Z z, const local_time<D> &t, choose c)
+    requires __cf::ChoiceZone<Z, D>
+      : __zone(std::move(z)), __stamp(__zone->to_sys(t, c)) {}
+  zoned_time(string_view name, const local_time<type_identity_t<D>> &t,
+             choose c)
+    requires(__cf::NamedZone<Z> && __cf::ChoiceZone<Z, D>)
+      : zoned_time(Traits::locate_zone(name), t, c) {}
+  template <class E, class P>
+    requires is_convertible_v<sys_time<E>, sys_time<D>>
+  zoned_time(Z z, const zoned_time<E, P> &other)
+      : __zone(std::move(z)), __stamp(other.get_sys_time()) {}
+  template <class E, class P>
+    requires is_convertible_v<sys_time<E>, sys_time<D>>
+  zoned_time(Z z, const zoned_time<E, P> &other, choose)
+      : zoned_time(std::move(z), other) {}
+  template <class E, class P>
+    requires(__cf::NamedZone<Z> && is_convertible_v<sys_time<E>, sys_time<D>>)
+  zoned_time(string_view name, const zoned_time<E, P> &other)
+      : zoned_time(Traits::locate_zone(name), other) {}
+  template <class E, class P>
+    requires(__cf::NamedZone<Z> && is_convertible_v<sys_time<E>, sys_time<D>>)
+  zoned_time(string_view name, const zoned_time<E, P> &other, choose c)
+      : zoned_time(Traits::locate_zone(name), other, c) {}
+  zoned_time &operator=(const sys_time<D> &t) {
+    __stamp = t;
+    return *this;
+  }
+  zoned_time &operator=(const local_time<D> &t) {
+    __stamp = __zone->to_sys(t);
+    return *this;
+  }
+  operator sys_time<duration>() const { return __stamp; }
+  explicit operator local_time<duration>() const { return get_local_time(); }
+  Z get_time_zone() const { return __zone; }
+  local_time<duration> get_local_time() const {
+    return __zone->to_local(__stamp);
+  }
+  sys_time<duration> get_sys_time() const { return __stamp; }
+  sys_info get_info() const { return __zone->get_info(__stamp); }
+};
+using zoned_seconds = zoned_time<seconds>;
+
+zoned_time() -> zoned_time<seconds>;
+template <class D>
+zoned_time(sys_time<D>) -> zoned_time<common_type_t<D, seconds>>;
+template <class Z>
+zoned_time(Z &&) -> zoned_time<seconds, __cf::ZoneRepresentation<Z>>;
+template <class Z, class D>
+zoned_time(Z &&, sys_time<D>)
+    -> zoned_time<common_type_t<D, seconds>, __cf::ZoneRepresentation<Z>>;
+template <class Z, class D>
+zoned_time(Z &&, local_time<D>, choose = choose::earliest)
+    -> zoned_time<common_type_t<D, seconds>, __cf::ZoneRepresentation<Z>>;
+template <class D, class Z, class P>
+zoned_time(Z &&, zoned_time<D, P>, choose = choose::earliest)
+    -> zoned_time<common_type_t<D, seconds>, __cf::ZoneRepresentation<Z>>;
+
+template <class A, class B, class Z>
+bool operator==(const zoned_time<A, Z> &a, const zoned_time<B, Z> &b) {
+  return a.get_time_zone() == b.get_time_zone() &&
+         a.get_sys_time() == b.get_sys_time();
+}
+template <class C, class Traits, class D, class Z>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &out,
+                                     const zoned_time<D, Z> &t) {
+  basic_ostringstream<C, Traits> s;
+  s.imbue(out.getloc());
+  __cf::write_calendar(s, __cf::stamp(t.get_local_time().time_since_epoch()));
+  s.put(s.widen(' '));
+  __cf::zone_text(s, t.get_info().abbrev);
+  return out << s.str();
+}
+} // namespace std::chrono
+
+#if __cplusplus >= 202603L
+namespace std {
+template <class D, class Z>
+  requires(__cf::EnabledHash<D> && __cf::EnabledHash<Z>)
+struct hash<chrono::zoned_time<D, Z>> {
+  size_t operator()(const chrono::zoned_time<D, Z> &t) const {
+    using T = typename chrono::zoned_time<D, Z>::duration;
+    auto a = hash<Z>()(t.get_time_zone());
+    return hash<T>()(t.get_sys_time().time_since_epoch()) ^
+           (a + (a << 6) + (a >> 2));
+  }
+};
+} // namespace std
+#endif
