@@ -202,6 +202,9 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         }
         return construct(type, args, loc);
       }
+      if (value->text == "direct")
+        if (auto method = direct_conversion(type, args, {}))
+          return construct(type, {invoke(method, {}, args[0], loc)}, loc);
       if (args.size() == 1 && args[0]->type &&
           args[0]->type->plain == type->plain)
         return initialize(type, args[0]);

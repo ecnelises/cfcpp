@@ -554,10 +554,14 @@ Expr Parser::postfix(Expr e) {
         continue;
       }
       take("template");
-      auto id = is("operator") ? operator_id() : identifier().text;
-      while (take("::"))
-        id += "::" + identifier().text;
-      e = member(e, id, t.loc, t.is("->"));
+      Ty conversion = nullptr;
+      auto id = is("operator") ? operator_id(&conversion) : identifier().text;
+      while (take("::")) {
+        take("template");
+        id += "::" +
+              (is("operator") ? operator_id(&conversion) : identifier().text);
+      }
+      e = member(e, id, t.loc, t.is("->"), true, conversion);
     } else if (take("++") || take("--"))
       e = unary(t.text, e, t.loc, true);
     else

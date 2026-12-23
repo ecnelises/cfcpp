@@ -64,6 +64,11 @@ static size_t last_scope(string_view name) {
   size_t p = string_view::npos;
   int depth = 0;
   for (size_t i = 0; i + 1 < name.size(); ++i) {
+    // A conversion-type-id may itself be qualified. Its qualifiers
+    // belong to the operator name, not to the enclosing scope.
+    if (!depth && (i == 0 || (p != string_view::npos && i == p + 2)) &&
+        name.substr(i).starts_with("operator "))
+      break;
     if (name[i] == '<')
       ++depth;
     else if (name[i] == '>' && depth)

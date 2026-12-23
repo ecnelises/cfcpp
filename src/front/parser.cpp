@@ -196,7 +196,7 @@ vector<string> Parser::paths(const string &name) const {
       append(s + "::" + name);
   return result;
 }
-string Parser::operator_id() {
+string Parser::operator_id(Ty *conversion) {
   need("operator");
   if (peek().kind == Kind::String) {
     auto token = pop();
@@ -225,10 +225,17 @@ string Parser::operator_id() {
     }
     return name;
   }
-  if (peek().kind == Kind::Punct)
+  if (peek().kind == Kind::Punct && !is("::"))
     return "operator" + pop().text;
-  if (type_start())
-    return "operator " + type_id()->name;
+  if (type_start()) {
+    // A conversion-declarator is a sequence of pointer operators.
+    // The following parentheses call the function.
+    Spec spec;
+    auto result = pointer_ops(specifiers(spec));
+    if (conversion)
+      *conversion = result;
+    return "operator " + result->name;
+  }
   error("expected an operator");
 }
 // Recognize a template-id or decltype-specifier in a nested-name-specifier

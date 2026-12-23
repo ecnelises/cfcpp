@@ -202,7 +202,7 @@ void Parser::record_body(Record *r) {
       Declarator d{ty[K::Void], destructor ? "~" + name : name, loc};
       d.params = parameters(d.variadic);
       function(d, spec, !destructor, destructor);
-    } else if (is("operator") && peek(1).id()) {
+    } else if (is("operator") && (peek(1).id() || is("::", 1))) {
       conversion_declaration(spec, saved);
     } else {
       pos = saved;

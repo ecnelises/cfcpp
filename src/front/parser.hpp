@@ -105,7 +105,7 @@ class Parser {
                   Record *through = nullptr) const;
   vector<string> paths(const string &name) const;
   string qualified_id(bool allow_operator = false);
-  string operator_id();
+  string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name) const;
   Variable *lookup(const string &name) const;
   Overloads candidates(const string &name) const;
@@ -231,7 +231,7 @@ class Parser {
   Expr user_literal(const Token &token, const string &suffix, Args args);
   Expr numeric_literal(const Token &token, size_t suffix, bool floating);
   Expr member(Expr object, string name, Loc loc, bool arrow,
-              bool read_arguments = true);
+              bool read_arguments = true, Ty conversion = nullptr);
   Expr overload_binary(const string &op, Expr a, Expr b, Loc loc);
   void declare_comparison(Function *comparison);
   void define_comparisons(Record &record);
@@ -257,6 +257,8 @@ class Parser {
   // conversions for its argument ([over.best.ics]).
   Function *conversion_function(Expr object, Ty target,
                                 bool explicit_cast = false);
+  Function *direct_conversion(Ty target, const Args &args,
+                              const Overloads &constructors);
   int rank(Expr arg, Ty to, bool user_conversion = true);
   bool better_pointer_conversion(Expr arg, Ty first, Ty second) const;
   enum class OverloadFailure { NoMatch, Ambiguous, Deleted };

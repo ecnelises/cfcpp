@@ -374,6 +374,17 @@ Expr Parser::trait() {
       for (auto type : rest)
         args.push_back(arg(type));
       auto set = functions(name, args, loc);
+      if (auto method = direct_conversion(t, args, set)) {
+        if (!available(method) || op == "is_trivially_constructible" ||
+            (op == "is_nothrow_constructible" && !method->no_throw))
+          return false;
+        if (!method->result->ref())
+          return true;
+        auto plan = transfer_for(t, false, method->result->k == K::RRef,
+                                 method->result->elem->is_const);
+        return !plan.deleted && available(plan.selected) &&
+               (op != "is_nothrow_constructible" || plan.no_throw);
+      }
       if (!set.empty() || ctx.generic.contains(name)) {
         auto match = best_overload(set, args, nullptr);
         return match && available(*match) &&

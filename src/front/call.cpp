@@ -192,14 +192,14 @@ Expr Parser::arrow_pointer(Expr object, Loc loc) {
   return object;
 }
 Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
-                    bool read_arguments) {
+                    bool read_arguments, Ty conversion) {
   if (arrow)
     object = deref(arrow_pointer(object, loc), loc);
   if (!object->type || !object->type->object())
     diagnostic(loc, "member access requires a class object");
   auto record = object->type->record;
   auto through = record;
-  bool qualified_call = name.contains("::");
+  bool qualified_call = !scope_of(name).empty();
   Record *owner_type = nullptr;
   if (qualified_call) {
     auto selected = lookup_type(scope_of(name));
@@ -248,6 +248,23 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     if (evaluate_object(object, self))
       use->children.push_back(object);
     return use;
+  }
+  if (conversion && ctx.generic.contains(record->name + "::operator")) {
+    // In an explicitly named conversion the conversion-type-id is the
+    // deduction target. It is not a function argument at the call site.
+    auto target = ctx.make(N::Unresolved, loc, conversion);
+    auto set = visible_functions(qualified);
+    std::erase_if(set, [](auto f) { return f->function_template; });
+    for (auto f : specialize(record->name + "::operator", {}, {target}, loc,
+                             nullptr, object))
+      if (f->result == conversion)
+        set.push_back(f);
+    if (!set.empty()) {
+      auto result = ctx.make(N::Function, loc, nullptr, {object}, qualified);
+      result->bits = qualified_call;
+      block_calls.emplace(result, std::move(set));
+      return result;
+    }
   }
   if (!ctx.overloads.contains(qualified) && !ctx.generic.contains(qualified))
     diagnostic(loc, "'" + record->name + "' has no member named '" + name + "'",
@@ -710,6 +727,30 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
                      plan.const_source || field->type->is_const, loc);
 }
 
+// [over.match.copy] A conversion to the destination can supply the
+// reference argument of a copy or move constructor. The implicit special
+// members are represented by transfer plans and do not appear in the
+// constructor overload set. Direct construction with a standard argument
+// conversion takes priority over this user-defined conversion.
+Function *Parser::direct_conversion(Ty target, const Args &args,
+                                    const Overloads &constructors) {
+  if (args.size() != 1 || !args[0]->type || !args[0]->type->object() ||
+      args[0]->type->plain == target->plain)
+    return nullptr;
+  if (!constructors.empty()) {
+    auto match = best_overload(constructors, args, nullptr, false);
+    if (match || match.error().kind != OverloadFailure::NoMatch)
+      return nullptr;
+  }
+  auto method = conversion_function(args[0], target, true);
+  if (!method)
+    return nullptr;
+  auto result = method->result;
+  return (result->ref() ? result->elem : result)->plain == target->plain
+             ? method
+             : nullptr;
+}
+
 Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
   if (t->incomplete())
     diagnostic(loc, "cannot construct incomplete type '" + t->name + "'");
@@ -739,6 +780,11 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       }
       return invoke(plan.method, std::move(args), nullptr, loc);
     }
+    if (!implicit)
+      if (auto method = direct_conversion(t, args, set)) {
+        auto converted = invoke(method, {}, args[0], loc);
+        return construct(t, {converted}, loc);
+      }
     if (!set.empty() || ctx.generic.contains(name)) {
       auto f = resolve(set, args, nullptr, loc, name);
       return invoke(f, std::move(args), nullptr, loc);

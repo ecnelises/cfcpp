@@ -368,8 +368,8 @@ void Parser::template_decl() {
     size_t last_open = 0, last_end = 0;
     vector<Tokens> last_args;
     while (!is(";") && !is("{") && !is("=")) {
-      if (owner && is("operator") && peek(1).id() && !is("new", 1) &&
-          !is("delete", 1) && !is("co_await", 1)) {
+      if (owner && is("operator") && (peek(1).id() || is("::", 1)) &&
+          !is("new", 1) && !is("delete", 1) && !is("co_await", 1)) {
         match = pos++;
         auto first = pos;
         while (!done() && !is("(") && !is(";") && !is("{")) {
