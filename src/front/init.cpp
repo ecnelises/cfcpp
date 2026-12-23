@@ -68,6 +68,18 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   return result;
 }
 
+Expr Parser::direct_list(Ty type, Expr value) {
+  // [dcl.init.list] A single scalar may directly initialize an enum
+  // with a fixed base. Check narrowing on the underlying type first.
+  if (type->k == K::Enum && type->fixed_base && value->children.size() == 1 &&
+      value->text != "designated") {
+    auto v = value->arg();
+    if (v->type && v->type->scalar() && v->type->plain != type->plain &&
+        rank(v, type->elem) < 99)
+      return convert(initialize(type->elem, v, true), type, true);
+  }
+  return initialize(type, value, true);
+}
 Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   Depth guard(*this);
   if (!value)
@@ -285,6 +297,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   if (list_init && value->type && value->type->plain != type->plain &&
       value->type->number() && type->number()) {
     auto from = value->type;
+    if (from->k == K::Enum)
+      from = from->elem;
     bool narrowing = false;
     if (from->real() && !type->real())
       narrowing = true;
@@ -342,7 +356,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
 Expr Parser::initializer(Ty type, bool direct) {
   auto loc = peek().loc;
   if (is("{"))
-    return initialize(type, braced(), true);
+    return direct_list(type, braced());
   if (direct && take("(")) {
     auto args = list(")");
     if (type->object())

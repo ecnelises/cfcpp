@@ -382,6 +382,8 @@ Expr Parser::primary() {
       e->parenthesized = true;
     return e;
   }
+  if (take("__builtin_cfcpp_offsetof"))
+    return parse_offsetof(t.loc);
   if (take("__builtin_addressof")) {
     need("(");
     auto object = expression(2);
@@ -459,7 +461,7 @@ Expr Parser::primary() {
     }
     require_destructor(type, t.loc);
     if (is("{"))
-      return initialize(type, braced(), true);
+      return direct_list(type, braced());
     if (take("(")) {
       auto args = list(")");
       if (type->object())

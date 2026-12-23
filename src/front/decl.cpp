@@ -528,8 +528,10 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       diagnostic(d.loc, "alignas weakens natural alignment");
     if (init) {
       bool list_init = init->kind == N::Init && init->text != "direct";
-      v->init = equal && list_init ? convert(init, type)
-                                   : initialize(type, init, list_init);
+      if (list_init)
+        v->init = equal ? convert(init, type) : direct_list(type, init);
+      else
+        v->init = initialize(type, init);
     } else if (!member && !v->external) {
       if (type->ref())
         diagnostic(d.loc, "reference must have an initializer");

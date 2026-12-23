@@ -282,12 +282,14 @@ Ty Parser::enumeration(bool define) {
     t = ty.add({K::Enum, full, base->size(), base->align()});
     t->elem = base;
     t->scoped = scoped;
+    t->fixed_base = fixed;
     alias(id, t, loc);
   }
   if (t->k != K::Enum)
     diagnostic(loc, "name is not an enumeration");
   if ((body || scoped || explicit_base) &&
-      (scoped != t->scoped || (fixed && base != t->elem)))
+      (scoped != t->scoped || fixed != t->fixed_base ||
+       (fixed && base != t->elem)))
     diagnostic(loc, "inconsistent enumeration redeclaration", "E.enum.base");
   if (!body)
     return t;

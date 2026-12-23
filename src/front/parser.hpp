@@ -130,6 +130,7 @@ class Parser {
   bool starts_member_pointer(size_t offset = 0) const;
   Ty pointer_ops(Ty type);
   Expr member_address(Loc loc);
+  Expr parse_offsetof(Loc loc);
   Function *select_address(Expr expression, Ty target = nullptr);
   Expr select_member(Expr expression, Ty target);
   Expr bind_member(Expr object, Expr pointer, bool arrow, Loc loc);
@@ -178,6 +179,7 @@ class Parser {
   Expr condition(Expr &trial, bool integral = false);
   Expr selection(Args &setup, bool integral = false);
   Expr initializer(Ty type, bool direct = false);
+  Expr direct_list(Ty type, Expr value);
   Expr initialize(Ty type, Expr value, bool list = false);
   Expr braced();
   Args list(string_view end, bool trailing = false);

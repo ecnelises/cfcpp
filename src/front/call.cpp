@@ -44,8 +44,12 @@ Expr Parser::named(string name, Loc loc) {
       return member(ctx.use(self, loc), name, loc, true);
     }
     require_access(*v, loc);
-    if (v->storage == Storage::Enumerator)
+    if (v->storage == Storage::Enumerator) {
+      // Preserve the use site for narrowing and other conversion diagnostics.
+      if (v->type->k == K::Enum && v->folded->kind == N::Literal)
+        return ctx.literal(loc, v->type, v->folded->bits);
       return v->folded;
+    }
     return ctx.use(v, loc);
   }
   const vector<string> *imports = nullptr;

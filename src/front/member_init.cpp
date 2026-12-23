@@ -82,8 +82,12 @@ Expr Parser::member_default(Variable *field) {
     if (!p.done())
       p.error("trailing tokens after member initializer");
     auto list = value->kind == N::Init && value->text != "direct";
-    field->init = equal && list ? p.convert(value, field->type)
-                                : p.initialize(field->type, value, list);
+    if (list && !equal)
+      field->init = p.direct_list(field->type, value);
+    else if (list)
+      field->init = p.convert(value, field->type);
+    else
+      field->init = p.initialize(field->type, value);
     field->initializer_self = p.self;
     field->pending_default = false;
     auto &ctor = p.owner->default_ctor;

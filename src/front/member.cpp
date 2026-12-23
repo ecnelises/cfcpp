@@ -39,6 +39,51 @@ Ty address_type(TypeSystem &types, const Function &function) {
 }
 } // namespace
 
+// [support.types.layout] Walk the actual target layout without forming a
+// pointer or evaluating an object, even for nested array designators.
+Expr Parser::parse_offsetof(Loc loc) {
+  need("(");
+  auto type = type_id();
+  need(",");
+  uint64_t offset = 0;
+  do {
+    auto id = identifier();
+    if (!type->object() || type->incomplete())
+      diagnostic(id.loc, "offsetof requires a complete class type",
+                 "E.offsetof.type");
+    auto record = type->record;
+    auto parent = member_owner(record, id.text, id.loc);
+    auto field = parent ? parent->field(id.text) : nullptr;
+    if (!field || field->is_static || field->type->ref())
+      diagnostic(id.loc, "offsetof requires a non-static data member",
+                 "E.offsetof.field");
+    require_access(*field, id.loc, record);
+    int base = member_offset(record, parent, id.text);
+    if (base < 0)
+      diagnostic(id.loc, "ambiguous or inaccessible base member",
+                 "E.class.conversion");
+    offset += base + field->offset;
+    type = field->type;
+    while (take("[")) {
+      auto index = expression();
+      need("]");
+      if (!type->array() || !index->type ||
+          !(index->type->integral() ||
+            (index->type->k == K::Enum && !index->type->scoped)))
+        diagnostic(index->loc, "invalid offsetof array designator",
+                   "E.offsetof.index");
+      auto n = constant(ctx, index);
+      if (n >= uint64_t(type->count))
+        diagnostic(index->loc, "offsetof array designator out of bounds",
+                   "E.offsetof.index");
+      type = type->elem;
+      offset += n * type->size();
+    }
+  } while (take("."));
+  need(")");
+  return ctx.literal(loc, ty.size_type(), offset);
+}
+
 Expr Parser::member_address(Loc loc) {
   auto start = pos;
   auto name = qualified_id(true);

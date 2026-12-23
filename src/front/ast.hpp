@@ -66,7 +66,7 @@ struct Type {
   Ty plain = nullptr, elem = nullptr;
   int count = 0;
   Types params;
-  bool variadic = false, scoped = false;
+  bool variadic = false, scoped = false, fixed_base = false;
   Record *record = nullptr;
   Template *deduction = nullptr;
   bool needs_info = false;
