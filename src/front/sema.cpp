@@ -241,7 +241,9 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     return 4;
   if (to->ref()) {
     auto t = to->elem;
-    bool same = from->plain == t->plain;
+    bool same =
+        from->plain == t->plain || (t->array() && !t->count && from->array() &&
+                                    t->elem->plain == from->elem->plain);
     bool derived = from->object() && t->object() &&
                    base_offset(from->record, t->record) >= 0;
     bool mutable_ref = to->k == K::Ref && (!t->is_const || t->is_volatile);
@@ -367,6 +369,10 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
       diagnostic(loc,
                  "cannot bind '" + to->name + "' to '" + e->type->name + "'",
                  "E.type.reference");
+    // C++20 allows a known-bound array to bind to a reference to an
+    // unknown-bound array. Keep the bound for temporary materialization.
+    if (t->array() && !t->count && e->type->array())
+      t = ty.array(t->elem, e->type->count, loc);
     if (e->type->plain != t->plain)
       e = convert(e, t, explicit_cast);
     if (!e->lvalue && !e->xvalue) {

@@ -75,15 +75,34 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   if (value->kind == N::Init && !value->type) {
     auto &args = value->children;
     if (type->ref()) {
-      if (args.size() == 1 && value->text != "designated" &&
-          !type->elem->array()) {
+      auto target = type->elem;
+      if (args.size() == 1 && value->text != "designated") {
         auto arg = args.front();
-        if (value->text == "direct" && arg->type && arg->type->object())
-          if (auto conversion = conversion_function(arg, type, true))
-            arg = invoke(conversion, {}, arg, arg->loc);
-        return convert(arg, type);
+        auto source = arg->type;
+        if (value->text == "direct") {
+          if (source && source->object())
+            if (auto conversion = conversion_function(arg, type, true))
+              arg = invoke(conversion, {}, arg, arg->loc);
+          return convert(arg, type);
+        }
+        // [dcl.init.list] A single reference-related element binds
+        // directly. Otherwise copy-list-initialize a result object, so
+        // aggregate initialization, narrowing and explicit constructors
+        // obey the same rules as an ordinary copy-list-initialization.
+        if (source && (source->plain == target->plain ||
+                       (target->array() && !target->count && source->array() &&
+                        target->elem->plain == source->elem->plain) ||
+                       (source->object() && target->object() &&
+                        source->record->offset_to(target->record, false) >= 0)))
+          return convert(arg, type);
       }
-      return convert(initialize(type->elem, value, true), type);
+      if (target->array() && !target->count) {
+        if (args.empty())
+          diagnostic(loc, "cannot deduce array bound from an empty initializer",
+                     "E.type.array");
+        target = ty.array(target->elem, int(args.size()), loc);
+      }
+      return convert(convert(value, target), type);
     }
     if (value->text == "designated") {
       if (!type->object() || !type->record->complete ||
