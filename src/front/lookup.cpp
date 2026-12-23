@@ -21,6 +21,111 @@ Overloads Parser::visible_functions(const string &path) const {
   return result;
 }
 
+// Keep the functions in one lookup result together until the call or
+// address target supplies the types used for overload resolution.
+vector<string> Parser::function_paths(const string &name,
+                                      bool nonmember) const {
+  bool qualified = name.contains("::");
+  bool local_directives = false;
+  if (!qualified)
+    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+      if (auto found = it->using_functions.find(name);
+          found != it->using_functions.end())
+        return found->second;
+      local_directives |= !it->using_ns.empty();
+    }
+  auto visible = [&](const string &path) {
+    return visible_template(path) ||
+           (ctx.overloads.contains(path) && !visible_functions(path).empty());
+  };
+  // Reuse class lookup, including inherited names and module prefixes,
+  // until reaching the first namespace in the scope chain.
+  string start;
+  bool expand = local_directives || !ctx.namespace_uses.empty() ||
+                !ctx.inline_namespaces.empty();
+  for (auto &path : paths(name)) {
+    auto scope = scope_of(path);
+    if (expand && (scope.empty() || ctx.namespaces.contains(scope))) {
+      start = std::move(scope);
+      break;
+    }
+    if (nonmember) {
+      auto it = ctx.names.find(scope);
+      if (it != ctx.names.end() && it->second->object())
+        continue;
+    }
+    if (visible(path))
+      return {path};
+  }
+  if (!expand || (qualified && start.empty() && !scope_of(name).empty()))
+    return {};
+
+  vector<string> result;
+  auto id = unqualified(name);
+  auto collect = [&](const string &scope) {
+    string path = scope.empty() ? id : scope + "::" + id;
+    if (!hidden_header_name(path) && visible(path) &&
+        std::ranges::find(result, path) == result.end())
+      result.push_back(std::move(path));
+  };
+  auto include = [](vector<string> &list, const string &item) {
+    if (std::ranges::find(list, item) == list.end())
+      list.push_back(item);
+  };
+  auto extend = [&](vector<string> &list, const auto &table,
+                    const string &scope) {
+    if (auto i = table.find(scope); i != table.end())
+      for (auto &child : i->second)
+        include(list, child);
+  };
+  if (qualified) {
+    // [namespace.qual] Search a namespace and its inline set first.
+    // Only an empty direct result follows using-directives, independently
+    // for each nominated namespace. A cycle may lead back to the root.
+    vector<string> pending{start};
+    for (size_t i = 0; i < pending.size(); ++i) {
+      vector<string> direct{pending[i]};
+      for (size_t j = 0; j < direct.size(); ++j)
+        extend(direct, ctx.inline_namespaces, direct[j]);
+      bool found = false;
+      for (auto &scope : direct) {
+        auto path = scope.empty() ? id : scope + "::" + id;
+        found |= visible(path) || ctx.globals.contains(path) ||
+                 ctx.names.contains(path);
+        collect(scope);
+      }
+      if (!found)
+        for (auto &scope : direct)
+          extend(pending, ctx.namespace_uses, scope);
+    }
+    return result;
+  }
+
+  // [basic.lookup.unqual] A nominated namespace contributes at the
+  // first enclosing scope that contains it. Keep transitive nominations
+  // active as the search ascends, stopping at the first non-empty level.
+  vector<string> active;
+  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+    for (auto &target : it->using_ns)
+      include(active, target);
+  size_t expanded = 0;
+  for (auto scope = start;; scope = scope_of(scope)) {
+    extend(active, ctx.namespace_uses, scope);
+    extend(active, ctx.inline_namespaces, scope);
+    while (expanded < active.size()) {
+      auto target = active[expanded++];
+      extend(active, ctx.namespace_uses, target);
+      extend(active, ctx.inline_namespaces, target);
+    }
+    collect(scope);
+    for (auto &target : active)
+      if (scope.empty() || target == scope || target.starts_with(scope + "::"))
+        collect(target);
+    if (!result.empty() || scope.empty())
+      return result;
+  }
+}
+
 Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list,
                             const AssociatedClasses *associated, Expr object,
@@ -223,15 +328,10 @@ Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
 Overloads Parser::free_operators(const string &name, const Args &args,
                                  Loc loc) {
   Overloads ordinary;
-  for (auto &path : paths(name)) {
-    if (auto it = ctx.names.find(scope_of(path));
-        it != ctx.names.end() && it->second->object())
-      continue;
-    if (!visible_template(path) && visible_functions(path).empty())
-      continue;
-    ordinary = functions(path, args, loc);
-    break;
-  }
+  for (auto &path : function_paths(name, true))
+    for (auto f : functions(path, args, loc))
+      if (std::ranges::find(ordinary, f) == ordinary.end())
+        ordinary.push_back(f);
   return argument_lookup(name, args, loc, nullptr, std::move(ordinary));
 }
 } // namespace cf::front

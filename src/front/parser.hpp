@@ -115,6 +115,8 @@ class Parser {
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false) const;
   Variable *lookup(const string &name) const;
+  vector<string> function_paths(const string &name,
+                                bool nonmember = false) const;
   Overloads candidates(const string &name) const;
   bool visible_template(const string &path) const;
   Overloads visible_functions(const string &path) const;

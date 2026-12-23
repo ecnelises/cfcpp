@@ -41,6 +41,22 @@ and constraints, before substitution. Cases involving dependent aliases,
 mixed explicit and implicit object parameters in templates, and ranking
 against built-in operators still need work.
 
+## Namespace overloads
+
+[Function lookup](../src/front/lookup.cpp) keeps the declarations found
+at the first nonempty level together until the argument or target types
+are known. During [unqualified lookup](https://eel.is/c++draft/basic.lookup.unqual)
+a using-directive contributes at the enclosing scope that contains its
+target. Qualified namespace lookup considers direct declarations in the
+namespace and its inline set before following directives. Repeated paths
+and cycles do not duplicate candidate functions.
+
+The same grouping applies to [address selection](../tests/conformance/cases/language/lookup-set-address.cpp),
+operators and [literal suffixes](../tests/conformance/cases/language/lookup-set-literal.cpp).
+The frontend can still miss ambiguities involving a mix of function and
+non-function names and declarations that change between a template
+definition and its instantiation.
+
 ## Inherited constructors
 
 [Constructor using-declarations](../src/front/inherited.cpp) record direct

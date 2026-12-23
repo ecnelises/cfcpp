@@ -147,7 +147,8 @@ Expr Parser::named(string name, Loc loc) {
   bool unqualified_id = !name.contains("::");
   Overloads set;
   bool generic = false;
-  for (auto &path : paths(name)) {
+  auto paths_found = function_paths(name);
+  for (auto &path : paths_found) {
     generic = visible_template(path);
     set = visible_functions(path);
     if (generic && is("<"))
@@ -167,11 +168,15 @@ Expr Parser::named(string name, Loc loc) {
     // global overload set after parsing the arguments.
     if (!generic && set.empty())
       block_calls[e] = {};
+    if (paths_found.size() > 1) {
+      additional_sets[e].assign(paths_found.begin() + 1, paths_found.end());
+      generic |= std::ranges::any_of(additional_sets[e], [&](const auto &p) {
+        return visible_template(p);
+      });
+    }
     if ((generic || unqualified_id) && is("<"))
       explicit_template_args[e] = template_args();
-    if (imports && imports->size() > 1)
-      additional_sets[e].assign(imports->begin() + 1, imports->end());
-    else if (generic && !is("(") && explicit_template_args.contains(e)) {
+    if (generic && !is("(") && explicit_template_args.contains(e)) {
       // With a complete explicit argument list even an undeduced target
       // can denote a single specialization (e.g. auto p = &f<int>).
       if (auto chosen = select_address(e)) {
@@ -179,7 +184,8 @@ Expr Parser::named(string name, Loc loc) {
         e->type = chosen->type(ty);
         e->lvalue = true;
       }
-    } else if (set.size() == 1 && (!generic || is("("))) {
+    } else if (paths_found.size() <= 1 && set.size() == 1 &&
+               (!generic || is("("))) {
       e->fn = set.front();
       if (!is("("))
         is_noexcept(e->fn);

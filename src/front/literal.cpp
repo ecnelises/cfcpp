@@ -24,39 +24,50 @@ Expr Parser::numeric_literal(const Token &token, size_t offset, bool floating) {
   argument.text.resize(offset);
   // [lex.ext] A cooked operator of the exact prescribed type takes priority.
   K kind = floating ? K::LongDouble : K::ULLong;
-  for (auto f : set) {
-    if (f->params.size() != 1 || f->params[0]->type->k != kind)
-      continue;
+  Overloads cooked;
+  for (auto f : set)
+    if (f->params.size() == 1 && f->params[0]->type->k == kind)
+      cooked.push_back(f);
+  if (!cooked.empty()) {
     argument.text += floating ? "L" : "ULL";
-    return invoke(f, {number(argument)}, nullptr, token.loc);
+    Args values{number(argument)};
+    auto f = resolve(cooked, values, nullptr, token.loc, name);
+    return invoke(f, std::move(values), nullptr, token.loc);
   }
 
-  Function *raw = nullptr;
+  Overloads raw;
   for (auto f : set)
     if (f->params.size() == 1 && f->params[0]->type->ptr() &&
         f->params[0]->type->elem->k == K::Char)
-      raw = f;
-  for (auto &path : paths(name)) {
+      raw.push_back(f);
+  vector<Tokens> digits;
+  Overloads templates;
+  for (auto &path : function_paths(name)) {
     if (!ctx.generic.contains(path))
       continue;
-    if (raw)
+    if (!raw.empty())
       diagnostic(token.loc,
                  "both a raw literal operator and a literal operator template "
                  "were found",
                  "E.literal.ambiguous");
-    vector<Tokens> digits;
-    for (auto c : argument.text) {
-      auto ch = c == '\'' ? string("'\\''") : string("'") + c + "'";
-      digits.push_back({{Kind::Character, ch, token.loc}});
-    }
+    if (digits.empty())
+      for (auto c : argument.text) {
+        auto ch = c == '\'' ? string("'\\''") : string("'") + c + "'";
+        digits.push_back({{Kind::Character, ch, token.loc}});
+      }
     auto operators = specialize(path, digits, {}, token.loc);
-    auto f = resolve(operators, {}, nullptr, token.loc, path);
+    templates.insert(templates.end(), operators.begin(), operators.end());
+  }
+  if (!digits.empty()) {
+    auto f = resolve(templates, {}, nullptr, token.loc, name);
     return invoke(f, {}, nullptr, token.loc);
   }
-  if (raw) {
+  if (!raw.empty()) {
     Quoted text;
     text.bytes = argument.text;
-    return invoke(raw, {ctx.string_node(token, text)}, nullptr, token.loc);
+    Args values{ctx.string_node(token, text)};
+    auto f = resolve(raw, values, nullptr, token.loc, name);
+    return invoke(f, std::move(values), nullptr, token.loc);
   }
   diagnostic(token.loc,
              "no numeric literal operator for suffix '" + suffix + "'",

@@ -172,7 +172,7 @@ void Parser::using_decl() {
       } else {
         auto id = unqualified(name);
         bool found = false;
-        for (auto &path : paths(name)) {
+        for (auto &path : function_paths(name)) {
           auto set = visible_functions(path);
           if (set.empty() && !visible_template(path))
             continue;
@@ -196,7 +196,6 @@ void Parser::using_decl() {
             }
           }
           found = true;
-          break;
         }
         if (!found)
           diagnostic(loc, "unknown name in using declaration '" + name + "'");

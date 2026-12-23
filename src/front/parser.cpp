@@ -364,10 +364,12 @@ Variable *Parser::lookup(const string &name) const {
   return nullptr;
 }
 Overloads Parser::candidates(const string &name) const {
-  for (auto &p : paths(name))
-    if (auto set = visible_functions(p); !set.empty())
-      return set;
-  return {};
+  Overloads result;
+  for (auto &path : function_paths(name))
+    for (auto f : visible_functions(path))
+      if (std::ranges::find(result, f) == result.end())
+        result.push_back(f);
+  return result;
 }
 void Parser::declare(Variable *v) {
   if (v->name.empty())
