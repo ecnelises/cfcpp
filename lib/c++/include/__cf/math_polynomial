@@ -1,0 +1,157 @@
+#pragma once
+#include <__cf/math_trig>
+
+namespace std::__cf_math {
+inline double special_domain() {
+  report(EDOM);
+  return numeric_limits<double>::quiet_NaN();
+}
+
+inline double hermite_laguerre(unsigned n, unsigned m, double x,
+                               bool laguerre) {
+  if (std::isnan(x))
+    return x;
+  if (n >= 128 || m >= 128 || (laguerre && x < 0))
+    return special_domain();
+  if (!n)
+    return 1;
+  if (absolute(x) > 0x1p180) {
+    // Only the leading monomial can affect the rounded result. Six
+    // factors of this size already exceed the binary64 range.
+    bool negative = (n & 1) && (laguerre || x < 0);
+    if (!std::isfinite(x) || n >= 6) {
+      if (std::isfinite(x))
+        report(ERANGE);
+      return negative ? -HUGE_VAL : HUGE_VAL;
+    }
+    int power;
+    double part = Binary<double>::split(absolute(x), &power);
+    Wide leading{negative ? -1.0 : 1.0, 0};
+    for (unsigned k = 1; k <= n; ++k) {
+      leading = leading.times({laguerre ? part : 2 * part, 0});
+      if (laguerre)
+        leading = leading.divided({double(k), 0});
+    }
+    return scale(leading.hi, power * int(n), leading.lo);
+  }
+  int exponent = 0;
+  Wide older{}, previous{1, 0};
+  for (unsigned k = 1; k <= n; ++k) {
+    Wide next;
+    if (laguerre) {
+      Wide coefficient = Wide::sum(2 * k + m - 1, -x);
+      next = coefficient.times(previous)
+                 .minus(older.times({double(k + m - 1), 0}))
+                 .divided({double(k), 0});
+    } else {
+      next = previous.times({2 * x, 0}).minus(older.times({2.0 * (k - 1), 0}));
+    }
+    older = previous;
+    previous = next;
+    if (absolute(previous.hi) > 0x1p512) {
+      previous = previous.times({0x1p-512, 0});
+      older = older.times({0x1p-512, 0});
+      exponent += 512;
+    }
+  }
+  return scale(previous.hi, exponent, previous.lo);
+}
+
+// cos(theta) can round to 1 at the poles, and its rounding error is
+// magnified by the Legendre recurrence. Retain both reduced components.
+struct PolarAngle {
+  Wide cosine, sine;
+};
+inline PolarAngle polar_angle(double theta) {
+  Angle angle = reduce_angle(absolute(theta));
+  Wide r = angle.radians;
+  Wide square = r.times(r);
+  Wide c{1, 0}, s{1, 0};
+  for (int k = 28; k >= 2; k -= 2) {
+    c = Wide{1, 0}.minus(square.times(c).divided({double(k * (k - 1)), 0}));
+    s = Wide{1, 0}.minus(square.times(s).divided({double(k * (k + 1)), 0}));
+  }
+  s = s.times(r);
+  if (angle.quadrant & 1) {
+    Wide saved = c;
+    c = {-s.hi, -s.lo};
+    s = saved;
+  }
+  if (angle.quadrant & 2)
+    c = {-c.hi, -c.lo};
+  if (s.hi < 0)
+    s = {-s.hi, -s.lo};
+  return {c, s};
+}
+
+inline Wide wide_root(Wide v) {
+  double hi = std::sqrt(v.hi);
+  if (!hi)
+    return {};
+  return Wide::sum(hi, v.minus(Wide::product(hi, hi)).hi / (2 * hi));
+}
+
+inline double legendre_value(unsigned l, unsigned m, double x, bool spherical) {
+  if (std::isnan(x))
+    return x;
+  if (l >= 128 || (spherical ? !std::isfinite(x) || m > l : absolute(x) > 1))
+    return special_domain();
+  if (m > l)
+    return 0;
+  PolarAngle angle;
+  if (spherical)
+    angle = polar_angle(x);
+  else
+    angle = {{x, 0}, wide_root(Wide{1, 0}.minus(Wide::product(x, x)))};
+  // Factor the diagonal P_m^m and the final odd power of cos(theta)
+  // out of the recurrence. This also avoids early underflow near zero.
+  Wide square = angle.cosine.times(angle.cosine);
+  Wide older{}, previous{1, 0};
+  for (unsigned k = 1; k <= l - m; ++k) {
+    Wide term = previous.times({double(2 * (m + k) - 1), 0});
+    if (!(k & 1))
+      term = term.times(square);
+    Wide next = term.minus(older.times({double(2 * m + k - 1), 0}))
+                    .divided({double(k), 0});
+    older = previous;
+    previous = next;
+  }
+  int exponent = 0;
+  if (m) {
+    if (!angle.sine.hi)
+      return 0;
+    int shift;
+    Wide sine{Binary<double>::split(angle.sine.hi, &shift),
+              Binary<double>::scale(angle.sine.lo, -shift)};
+    exponent = shift * int(m);
+    for (unsigned k = 1; k <= m; ++k)
+      previous = previous.times(sine).times({double(2 * k - 1), 0});
+  }
+  if (spherical) {
+    // Accumulate the squared normalization in even binary shifts so
+    // taking its square root does not lose the exponent.
+    Wide factor =
+        Wide{4 * numbers::pi, 8 * half_pi_lo}.divided({2.0 * l + 1, 0});
+    for (unsigned i = l - m + 1; i <= l + m; ++i) {
+      factor = factor.times({double(i), 0});
+      if (factor.hi > 0x1p512) {
+        factor = factor.times({0x1p-512, 0});
+        exponent -= 256;
+      }
+    }
+    previous = previous.divided(wide_root(factor));
+    if (m & 1)
+      previous = {-previous.hi, -previous.lo};
+  }
+  if ((l - m) & 1) {
+    // A subnormal cosine can lose low bits before the diagonal's
+    // exponent is restored. Carry its shift to the final rounding.
+    int shift;
+    Wide cosine{Binary<double>::split(angle.cosine.hi, &shift),
+                Binary<double>::scale(angle.cosine.lo, -shift)};
+    previous = previous.times(cosine);
+    exponent += shift;
+  }
+  return scale(previous.hi, exponent, previous.lo);
+}
+} // namespace std::__cf_math

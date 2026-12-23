@@ -32,6 +32,11 @@ struct Wide {
     Wide s = sum(hi, y.hi);
     return sum(s.hi, s.lo + (lo + y.lo));
   }
+  constexpr Wide minus(Wide y) const { return plus({-y.hi, -y.lo}); }
+  constexpr Wide divided(Wide y) const {
+    Wide q = quotient(hi, y);
+    return sum(q.hi, q.lo + lo / y.hi);
+  }
   constexpr Wide times(Wide y) const {
     Wide p = product(hi, y.hi);
     return sum(p.hi, p.lo + (lo * y.hi + hi * y.lo));

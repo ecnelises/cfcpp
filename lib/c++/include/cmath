@@ -106,8 +106,8 @@ template <class T> constexpr T root(T x) {
     report(EDOM);
   return __builtin_cfcpp_sqrt(x);
 }
-template <class T> constexpr T scale(T x, long exponent) {
-  T result = Binary<T>::scale(x, exponent);
+template <class T> constexpr T scale(T x, long exponent, T residual = T()) {
+  T result = Binary<T>::scale(x, exponent, residual);
   if (x != 0 && std::isfinite(x) && (std::isinf(result) || result == 0))
     report(ERANGE);
   return result;
@@ -330,3 +330,5 @@ __CF_ROOT_CX long double powl(long double x, long double y) {
 } // namespace std
 #undef __CF_ROOT_CX
 #undef __CF_MATH_CX
+
+#include <__cf/math_special>

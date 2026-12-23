@@ -48,13 +48,14 @@ struct Scaled {
     int shift = exponent > other.exponent ? exponent : other.exponent;
     return {aligned(shift).plus(other.aligned(shift)), shift};
   }
-  constexpr double result() const { return Bits::scale(value.hi, exponent); }
+  constexpr double result() const {
+    return Bits::scale(value.hi, exponent, value.lo);
+  }
   constexpr double divided(Scaled other) const {
     if (!value.hi)
       return value.hi;
-    Wide ratio = Wide::quotient(value.hi, other.value);
-    return Bits::scale(ratio.hi + (ratio.lo + value.lo / other.value.hi),
-                       exponent - other.exponent);
+    Wide ratio = value.divided(other.value);
+    return Bits::scale(ratio.hi, exponent - other.exponent, ratio.lo);
   }
 };
 

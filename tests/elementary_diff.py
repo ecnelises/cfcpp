@@ -72,7 +72,7 @@ def encode(trials):
     return "".join(f"{bits(x):x} {bits(y):x} {bits(z):x}\n" for x, y, z in trials)
 
 
-def compare(args, trials, expected, fields, *flags):
+def compare(args, trials, expected, fields, *flags, signed_zero=True):
     data = encode(trials)
     worst = dict.fromkeys(fields, 0)
     failures = 0
@@ -87,7 +87,9 @@ def compare(args, trials, expected, fields, *flags):
                     got = int(text, 16)
                     distance = abs(ordinal(got) - ordinal(want))
                     worst[field] = max(worst[field], distance)
-                    if distance > args.max_ulp or (got != want and not (want & (SIGN - 1))):
+                    zero = signed_zero and not (want & (SIGN - 1))
+                    nonfinite = max(got & (SIGN - 1), want & (SIGN - 1)) >= 0x7ff0000000000000
+                    if distance > args.max_ulp or (got != want and (zero or nonfinite)):
                         if failures < 10:
                             print(level, field, trial, number(got), number(want), distance)
                         failures += 1

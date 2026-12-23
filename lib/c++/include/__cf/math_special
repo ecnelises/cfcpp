@@ -1,0 +1,37 @@
+#pragma once
+#include <__cf/math_polynomial>
+
+namespace std {
+#define __CF_POLYNOMIAL(name, expression)                                      \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  inline __cf_math::Promote<T> name(unsigned n, T x) {                         \
+    return __cf_math::narrow<__cf_math::Promote<T>>(expression);               \
+  }                                                                            \
+  inline float name##f(unsigned n, float x) { return std::name(n, x); }        \
+  inline long double name##l(unsigned n, long double x) {                      \
+    return std::name(n, x);                                                    \
+  }
+
+#define __CF_ASSOCIATED(name, expression)                                      \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  inline __cf_math::Promote<T> name(unsigned n, unsigned m, T x) {             \
+    return __cf_math::narrow<__cf_math::Promote<T>>(expression);               \
+  }                                                                            \
+  inline float name##f(unsigned n, unsigned m, float x) {                      \
+    return std::name(n, m, x);                                                 \
+  }                                                                            \
+  inline long double name##l(unsigned n, unsigned m, long double x) {          \
+    return std::name(n, m, x);                                                 \
+  }
+
+__CF_POLYNOMIAL(hermite, __cf_math::hermite_laguerre(n, 0, x, false))
+__CF_POLYNOMIAL(laguerre, __cf_math::hermite_laguerre(n, 0, x, true))
+__CF_POLYNOMIAL(legendre, __cf_math::legendre_value(n, 0, x, false))
+__CF_ASSOCIATED(assoc_laguerre, __cf_math::hermite_laguerre(n, m, x, true))
+__CF_ASSOCIATED(assoc_legendre, __cf_math::legendre_value(n, m, x, false))
+__CF_ASSOCIATED(sph_legendre, __cf_math::legendre_value(n, m, x, true))
+#undef __CF_ASSOCIATED
+#undef __CF_POLYNOMIAL
+} // namespace std

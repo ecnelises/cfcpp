@@ -67,6 +67,10 @@ ratio: all
 arithmetic: all
 	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)
 
+.PHONY: special-diff
+special-diff: all
+	python3 tests/polynomial_diff.py --compiler $(BIN)/cfcpp $(POLYNOMIAL_FLAGS)
+
 .PHONY: complex-diff
 complex-diff: all
 	python3 tests/complex_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) $(COMPLEX_FLAGS)

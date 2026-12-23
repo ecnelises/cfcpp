@@ -22,6 +22,15 @@ int main() {
     emit(std::atan2(y, x));
     emit(std::asin(z));
     emit(std::acos(z));
+#elif defined(CF_TEST_POLYNOMIAL)
+    unsigned n = unsigned(x), m = unsigned(y);
+    double t = std::abs(z) > 1 ? 1 : z;
+    emit(std::hermite(n, z));
+    emit(std::laguerre(n, std::abs(z)));
+    emit(std::assoc_laguerre(n, m, std::abs(z)));
+    emit(std::legendre(n, t));
+    emit(std::assoc_legendre(n, m, t));
+    emit(std::sph_legendre(n, m, z));
 #elif defined(CF_TEST_POWER)
     emit(std::pow(x, y));
     emit(std::cbrt(x));

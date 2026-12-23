@@ -54,7 +54,7 @@ template <class T> struct Binary {
       }
     }
   }
-  constexpr T scaled(long shift, T source) const {
+  constexpr T scaled(long shift, T source, T residual = T()) const {
     if (shift > bias - exponent)
       return with_sign(value(infinity), source);
     if (shift < -bias - fraction - exponent)
@@ -69,15 +69,18 @@ template <class T> struct Binary {
       Word half = Word(1) << (lost - 1);
       Word tail = significand & ((half << 1) - 1);
       result = significand >> lost;
-      if (tail > half || (tail == half && (result & 1)))
+      // At a midpoint the low word of a split value determines the
+      // rounding direction. An exact tie keeps the even endpoint.
+      bool above = residual ? (residual < 0) == (source < 0) : (result & 1);
+      if (tail > half || (tail == half && above))
         ++result;
     }
     return with_sign(value(result), source);
   }
-  static constexpr T scale(T x, long shift) {
+  static constexpr T scale(T x, long shift, T residual = T()) {
     if (!magnitude(x) || magnitude(x) >= infinity)
       return x;
-    return Binary(x).scaled(shift, x);
+    return Binary(x).scaled(shift, x, residual);
   }
   static constexpr T split(T x, int *exp) {
     if (!magnitude(x) || magnitude(x) >= infinity) {

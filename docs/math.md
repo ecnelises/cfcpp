@@ -187,3 +187,31 @@ from a signed zero. The [extrema tests](../tests/conformance/cases/library/cmath
 distinguish the NaN-propagating maximum and minimum from the `_num`
 variants, which choose the numeric input if only one argument is NaN.
 The extrema order negative zero below positive zero.
+
+## Orthogonal polynomials
+
+The [polynomial implementation](../lib/c++/include/__cf/math_polynomial)
+uses three-term recurrences for Hermite, Laguerre and Legendre values.
+The [classical polynomial](https://dlmf.nist.gov/18.9) and
+[Legendre](https://dlmf.nist.gov/14.10) recurrences operate on a pair of
+binary64 words. The implementation separates powers of two before a
+product or a factorial ratio could overflow. For a subnormal result the
+low word selects the side of a rounding midpoint.
+
+[Associated Legendre](https://timsong-cpp.github.io/cppwp/n4950/sf.cmath.assoc.legendre)
+uses the derivative without a phase factor. Its order can exceed its
+degree, giving a zero derivative. The
+[spherical function](https://eel.is/c++draft/sf.cmath.sph.legendre)
+includes the phase and normalization and requires the order to be at
+most the degree. It uses both reduced trigonometric components to retain
+the sine near a pole. For these polynomial functions cfcpp returns a
+quiet NaN and sets `errno` to `EDOM` when a degree or a Laguerre order
+is 128 or greater. A NaN argument takes precedence and leaves `errno`
+unchanged.
+
+`make special-diff POLYNOMIAL_FLAGS='--count 4096'` evaluates the six
+functions at both optimization levels. The [reference](../tests/polynomial_diff.py)
+forms the polynomial coefficients directly with integer factorials
+and evaluates the sums in decimal arithmetic. The checks include
+subnormal inputs, endpoints and high degrees. The tolerance is one
+binary64 step with either sign accepted for zero.
