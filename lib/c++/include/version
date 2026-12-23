@@ -7,6 +7,7 @@
 #endif
 #include <__cf/version_algorithm>
 #include <__cf/version_any>
+#include <__cf/version_bit>
 #include <__cf/version_bitset>
 #include <__cf/version_cmath>
 #include <__cf/version_complex>

@@ -482,6 +482,19 @@ Expr Parser::primary() {
     return variable_arguments(t.loc);
   if (take("__builtin_cfcpp_atomic"))
     return atomic_expression(t.loc);
+  if (take("__builtin_cfcpp_clz") || take("__builtin_cfcpp_ctz") ||
+      take("__builtin_cfcpp_popcount")) {
+    need("(");
+    auto x = decay(expression(2));
+    need(")");
+    if (!x->type || !x->type->integral() ||
+        !ir::unsigned_integer(x->type->ir_type()))
+      diagnostic(t.loc, "bit count requires an unsigned integer operand",
+                 "E.bit.count");
+    auto type = x->type->plain;
+    return ctx.make(N::Unary, t.loc, type, {convert(x, type)},
+                    t.text.substr(string_view("__builtin_cfcpp_").size()));
+  }
   if (take("__builtin_cfcpp_sqrt")) {
     need("(");
     auto x = decay(expression(2));

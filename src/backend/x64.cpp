@@ -369,6 +369,25 @@ struct X64 : Encoder {
     else
       save(x.dst);
   }
+  // Baseline x86-64 has no POPCNT requirement. Reduce pairs of bits
+  // to nibble counts, then byte counts and finally a horizontal sum.
+  void population() {
+    auto shifted = [&](unsigned n) {
+      bytes({0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe9, n}); // rcx = rax >> n
+    };
+    shifted(1);
+    literal(UINT64_MAX / 3, dx);
+    bytes({0x48, 0x21, 0xd1, 0x48, 0x29, 0xc8}); // rax -= rcx & rdx
+    shifted(2);
+    literal(UINT64_MAX / 5, dx);
+    bytes({0x48, 0x21, 0xd0, 0x48, 0x21, 0xd1, 0x48, 0x01, 0xc8});
+    shifted(4);
+    bytes({0x48, 0x01, 0xc8});
+    literal(UINT64_MAX / 17, dx);
+    bytes({0x48, 0x21, 0xd0});
+    literal(UINT64_MAX / 255, dx);
+    bytes({0x48, 0x0f, 0xaf, 0xc2, 0x48, 0xc1, 0xe8, 56});
+  }
   void arithmetic(const Inst &x) {
     int a = x.args[0];
     Type t = types[a];
@@ -397,6 +416,21 @@ struct X64 : Encoder {
         bytes({0x48, 0x0f, 0xba, 0xf8, t == F32 ? 31u : 63u});
       else
         bytes({0x48, 0xf7, 0xd8});
+      break;
+    case Clz:
+    case Ctz: {
+      // BSF and BSR set ZF on zero and leave the destination undefined.
+      // MOV preserves ZF. Select the full operand width in that case.
+      unsigned width = 8 * size(t);
+      bytes({0x48, 0x0f, x.op == Clz ? 0xbdu : 0xbcu, 0xc0});
+      literal(x.op == Clz ? 2 * width - 1 : width, cx);
+      bytes({0x0f, 0x44, 0xc1}); // cmovz eax,ecx
+      if (x.op == Clz)
+        bytes({0x83, 0xf0, width - 1}); // reverse index from the high bit
+      break;
+    }
+    case Popcount:
+      population();
       break;
     case Not:
       bytes({0x48, 0xf7, 0xd0});

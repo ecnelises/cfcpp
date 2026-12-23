@@ -9,6 +9,9 @@ enum Type { Void, Bool, I8, U8, I16, U16, I32, U32, I64, U64, Ptr, F32, F64 };
 string_view name(Type t);
 Type parse_type(string_view s);
 constexpr bool floating(Type t) { return t == F32 || t == F64; }
+constexpr bool unsigned_integer(Type t) {
+  return t == U8 || t == U16 || t == U32 || t == U64;
+}
 constexpr bool sign(Type t) {
   return t == I8 || t == I16 || t == I32 || t == I64;
 }
@@ -46,6 +49,9 @@ enum Op {
   Cast,
   Neg,
   Sqrt,
+  Clz,
+  Ctz,
+  Popcount,
   Not,
   Add,
   Sub,

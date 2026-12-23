@@ -10,9 +10,32 @@
 - [Integer arithmetic helper code](../lib/c++/include/__cf/integer_arithmetic)uses sign, magnitude low word, and carry. It covers standard signed and unsigned integer types up to 64 bits in existing targets. Saturating operations return the nearest endpoint. [`<stdckdint.h>`](../lib/runtime/include/stdckdint.h) Global function templates are provided with a [N5050 compatible interface](https://timsong-cpp.github.io/cppwp/n5050/numerics.c), writing back values reduced to the target width even when out of range, while returning `true`.
 - The VM reports unrepresentable greatest common divisor operands, least common multiple results, and saturated division by zero as precondition violations. Midpoint of cross-object pointers is caught by pointer difference checks. When static requirements fail, the primary diagnostic points to the call site, while the note retains the location in the C++ header or compatibility header.
 
+## Bit counts in CFIR
+
+[Bit counting](../lib/c++/include/bit) uses the unary instructions
+`clz`, `ctz` and `popcount`. Each takes one unsigned operand and returns
+a value of the same width. CFIR accepts `u8`, `u16`, `u32` and `u64`.
+For zero, the first two operations return the operand width and the third
+returns zero. The header converts the result to `int`. Constant evaluation,
+the optimizer and the VM share the [typed evaluator](../src/ir/eval.cpp).
+
+| Architecture | Leading and trailing zeros | Population count |
+|---|---|---|
+| x86-64 | BSR and BSF with conditional moves for zero | Parallel sums over bit fields and bytes |
+| AArch64 | CLZ with RBIT for trailing zeros and adjustment for narrow types | CNT and ADDV on eight bytes |
+| RV64IMAFD | Binary search over the operand width | Parallel sums over bit fields and bytes |
+
+The encoders work on the baseline instruction sets, including x86-64
+processors without POPCNT and RISC-V processors without Zbb.
+[The native model](../tests/programs/bit_counts.cpp) compares the results
+with individual bit tests for every 8-bit and 16-bit input and 65,536
+samples each at 32 and 64 bits. The cross-target cases cover every
+single-bit position, its complement and zero.
+
 ## Re-test
 
 ~~~sh
+python3 tests/run.py build/bin IR.test_bit_count_ir Source.test_bit_counts
 make arithmetic ARITHMETIC_FLAGS="--seed 5050 --count 16384"
 python3 tests/run.py build/bin Source.test_saturation Source.test_library_mandate_notes
 make conformance TEST_FLAGS='--filter "/numeric-|/accumulate|/gcd-lcm" --strict'

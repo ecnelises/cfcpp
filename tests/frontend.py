@@ -72,6 +72,9 @@ int main() { example::Site::record(); }
         def test_searchers(self):
             self.check_native_model("searchers", 20, "64897 pairs\n")
 
+        def test_bit_counts(self):
+            self.check_native_model("bit_counts", 20, "196864 bit count inputs\n")
+
         def test_packed_bits(self):
             self.check_native_model("packed_bits", 20, "16384 transitions\n")
 

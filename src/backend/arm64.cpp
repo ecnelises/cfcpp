@@ -250,6 +250,28 @@ struct Arm64 : Encoder {
     case Neg:
       word(0xcb0903e9);
       break;
+    case Clz:
+    case Ctz: {
+      int width = 8 * size(t);
+      if (x.op == Ctz) {
+        // Place padding on the low side before RBIT. CLZ then counts
+        // those extra bits even when the operand is zero.
+        if (width != 64)
+          word(0xd3400129 | (width << 16) |
+               ((width - 1) << 10)); // lsl x9,x9,#padding
+        word(0xdac00129);            // rbit x9,x9
+      }
+      word(0xdac01129); // clz x9,x9
+      if (width != 64)
+        word(0xd1000129 | ((64 - width) << 10)); // sub x9,x9,#padding
+      break;
+    }
+    case Popcount:
+      word(0x9e670120); // fmov d0,x9
+      word(0x0e205800); // cnt v0.8b,v0.8b
+      word(0x0e31b800); // addv b0,v0.8b
+      word(0x0e013c09); // umov w9,v0.b[0]
+      break;
     case Not:
       word(0xaa2903e9);
       break;

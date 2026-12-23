@@ -399,6 +399,13 @@ void Module::verify() const {
         arity(1);
         check(t, "missing cast type");
         break;
+      case Clz:
+      case Ctz:
+      case Popcount:
+        arity(1);
+        check(unsigned_integer(t) && t == arg(0),
+              "bit count requires a matching unsigned integer operand");
+        break;
       case Sqrt:
         arity(1);
         check(floating(t) && t == arg(0),

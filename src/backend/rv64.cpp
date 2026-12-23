@@ -270,6 +270,45 @@ struct RV64 : Encoder {
     else
       save(x.dst);
   }
+  // RV64IMAFD does not imply Zbb. Halve the search interval at each
+  // step. The last bit distinguishes an all-zero input from a single bit.
+  void count_zeros(int width, bool trailing) {
+    i(b, zero, trailing ? 1 : width);
+    for (int n = width / 2; n; n /= 2) {
+      if (trailing)
+        i(c, a, 64 - n, 1);
+      else
+        i(c, a, n, 5);
+      cond(c, zero, 12, trailing);
+      if (trailing)
+        i(a, a, n, 5);
+      else
+        i(a, c, 0);
+      i(b, b, trailing ? n : -n);
+    }
+    if (trailing)
+      i(a, a, 1, 7);
+    r(a, b, a, 0, 32);
+  }
+  void population() {
+    // Combine adjacent bit fields and collect the per-byte sums.
+    i(b, a, 1, 5);
+    literal(c, UINT64_MAX / 3);
+    r(b, b, c, 7);
+    r(a, a, b, 0, 32);
+    i(b, a, 2, 5);
+    literal(c, UINT64_MAX / 5);
+    r(a, a, c, 7);
+    r(b, b, c, 7);
+    r(a, a, b);
+    i(b, a, 4, 5);
+    r(a, a, b);
+    literal(c, UINT64_MAX / 17);
+    r(a, a, c, 7);
+    literal(c, UINT64_MAX / 255);
+    r(a, a, c, 0, 1);
+    i(a, a, 56, 5);
+  }
   void arithmetic(const Inst &x) {
     Type t = types[x.args[0]];
     if (floating(t)) {
@@ -301,6 +340,13 @@ struct RV64 : Encoder {
     switch (x.op) {
     case Neg:
       r(a, zero, a, 0, 32);
+      break;
+    case Clz:
+    case Ctz:
+      count_zeros(8 * size(t), x.op == Ctz);
+      break;
+    case Popcount:
+      population();
       break;
     case Not:
       i(a, a, -1, 4);

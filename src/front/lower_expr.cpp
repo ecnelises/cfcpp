@@ -5,6 +5,21 @@
 #include <map>
 
 namespace cf::front {
+ir::Op unary_operation(string_view op) {
+  if (op == "-")
+    return ir::Neg;
+  if (op == "~")
+    return ir::Not;
+  if (op == "clz")
+    return ir::Clz;
+  if (op == "ctz")
+    return ir::Ctz;
+  if (op == "popcount")
+    return ir::Popcount;
+  if (op == "sqrt")
+    return ir::Sqrt;
+  fail("unsupported unary operation '" + string(op) + "'");
+}
 ir::Op operation(const string &op) {
   static const Map<ir::Op> codes = {
       {"+", ir::Add},  {"-", ir::Sub},    {"*", ir::Mul},   {"/", ir::Div},
@@ -646,9 +661,7 @@ int Lower::value(Expr e) {
       return x;
     if (e->text == "!")
       return b.emit(ir::Eq, ir::Bool, {x, b.literal(0, ir::Bool)});
-    if (e->text == "sqrt")
-      return b.emit(ir::Sqrt, t, {x});
-    return b.emit(e->text == "~" ? ir::Not : ir::Neg, t, {x});
+    return b.emit(unary_operation(e->text), t, {x});
   }
   case N::Cast: {
     if (eval && e->text == "reinterpret")

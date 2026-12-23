@@ -110,6 +110,12 @@ std::optional<uint64_t> evaluate(Op op, Type from, Type to, uint64_t a,
     return uint64_t(z);
   }
   switch (op) {
+  case Clz:
+    return std::countl_zero(a) - (64 - width);
+  case Ctz:
+    return a ? std::countr_zero(a) : width;
+  case Popcount:
+    return std::popcount(a);
   case Neg:
     v = 0 - a;
     break;

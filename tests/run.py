@@ -117,6 +117,30 @@ class IR(unittest.TestCase):
                 self.assertEqual(json.loads(r)["result"], n * (n + 1) // 2 if n > 0 else 0)
             self.assertEqual(json.loads(tool("vm", input=module))["result"], 45)
 
+    def test_bit_count_ir(self):
+        for op, x in (("clz", 1 << 21), ("ctz", 1 << 42), ("popcount", (1 << 42) - 1)):
+            with self.subTest(op=op):
+                source = f"int main() {{ return int(__builtin_cfcpp_{op}({x}ull)); }}"
+                original = json.loads(tool("fe", "--target=x86_64-linux", "-", input=source))
+                code = original["functions"][0]["code"]
+                node = next(i for i in code if i["op"] == op)
+                self.assertEqual(node["type"], "u64")
+                for level in ("-O0", "-O1", "-O2"):
+                    ir = tool("opt", level, "-", input=json.dumps(original))
+                    self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+                    if level != "-O0":
+                        self.assertFalse(any(i["op"] == op for i in
+                                             json.loads(ir)["functions"][0]["code"]))
+                for patch in ({"args": []}, {"type": "u8"}, {"type": "i64"}):
+                    bad = copy.deepcopy(original)
+                    bad["functions"][0]["code"][code.index(node)].update(patch)
+                    error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+                for bad_value in ("3", "false", "3.0", "nullptr"):
+                    error = tool("check", "--json", "-", ok=False,
+                                 input=f"int f() {{ return __builtin_cfcpp_{op}({bad_value}); }}")
+                    self.assertIn("E.bit.count", error)
+
     def test_sqrt_ir(self):
         for ty, value in (("f32", "1764.f"), ("f64", "1764.")):
             source = f"int main() {{ return int(__builtin_cfcpp_sqrt({value})); }}"

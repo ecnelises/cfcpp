@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_bit>
 #include <type_traits>
 
 namespace std {
@@ -38,12 +39,7 @@ concept __bit_unsigned =
 template <class T>
   requires __bit_unsigned<T>
 constexpr int countl_zero(T x) noexcept {
-  int n = sizeof(T) * 8;
-  while (x) {
-    --n;
-    x >>= 1;
-  }
-  return n;
+  return __builtin_cfcpp_clz(x);
 }
 template <class T>
   requires __bit_unsigned<T>
@@ -53,14 +49,7 @@ constexpr int countl_one(T x) noexcept {
 template <class T>
   requires __bit_unsigned<T>
 constexpr int countr_zero(T x) noexcept {
-  if (!x)
-    return sizeof(T) * 8;
-  int n = 0;
-  while (!(x & 1u)) {
-    ++n;
-    x >>= 1;
-  }
-  return n;
+  return __builtin_cfcpp_ctz(x);
 }
 template <class T>
   requires __bit_unsigned<T>
@@ -70,12 +59,7 @@ constexpr int countr_one(T x) noexcept {
 template <class T>
   requires __bit_unsigned<T>
 constexpr int popcount(T x) noexcept {
-  int n = 0;
-  while (x) {
-    x &= x - 1;
-    ++n;
-  }
-  return n;
+  return __builtin_cfcpp_popcount(x);
 }
 
 template <class T>
