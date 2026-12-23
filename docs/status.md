@@ -51,6 +51,13 @@ constraint satisfaction. An [alias template](../tests/conformance/cases/template
 can supply the fixed argument. Ordinary function parameters still admit
 implicit conversions during overload resolution.
 
+During [constraint satisfaction](../src/front/constraints.cpp), the
+frontend tracks the template definition and its specialization arguments.
+It diagnoses [cyclic satisfaction](../tests/conformance/cases/diagnostics/constraint-recursive-concept.cpp)
+with `E.constraint.recursive`. Calls involving another overload or
+[different arguments](../tests/conformance/cases/templates/constraint-recursive-levels.cpp)
+can still satisfy the requirement.
+
 ## Namespace overloads
 
 [Function lookup](../src/front/lookup.cpp) keeps the declarations found

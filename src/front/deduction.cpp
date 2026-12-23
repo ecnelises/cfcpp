@@ -23,7 +23,7 @@ Parser::select_specialization(const TemplateInstance &instance,
       continue;
     if (!candidate->constraint.empty()) {
       scopes.push_back(binding);
-      bool accepts = satisfies(*candidate);
+      bool accepts = satisfies(*candidate, key);
       leave();
       if (!accepts)
         continue;

@@ -517,6 +517,7 @@ struct Context {
   Map<vector<Template *>> generic;
   Map<Function *> instantiated;
   Map<bool> concept_values;
+  vector<std::pair<const Template *, string_view>> active_constraints;
   std::unordered_map<Function *, DelayedBody> delayed;
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;

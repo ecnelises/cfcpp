@@ -200,7 +200,28 @@ void Parser::add_constraint(Template &def, Tokens predicate) {
                         predicate.end());
   def.constraint.push_back({Kind::Punct, ")", def.loc});
 }
-bool Parser::satisfies(const Template &def) {
+// [temp.constr.atomic] A cycle in satisfaction is an error, even when
+// discovered while substituting a requirement. Include the template
+// identity so overloads and distinct specializations can call each other.
+bool Parser::check_constraint(const Template *pattern, string_view key) {
+  auto &stack = ctx.active_constraints;
+  auto item = std::pair{pattern, key};
+  if (std::ranges::find(stack, item) != stack.end()) {
+    // add_constraint groups each part with synthetic parentheses.
+    size_t first = 0;
+    while (is("(", first))
+      ++first;
+    diagnostic(peek(first).loc, "satisfaction of constraint depends on itself",
+               "E.constraint.recursive");
+  }
+  stack.push_back(item);
+  struct Leave {
+    Context &ctx;
+    ~Leave() { ctx.active_constraints.pop_back(); }
+  } leave{ctx};
+  return constraint_expression(tokens);
+}
+bool Parser::satisfies(const Template &def, string_view key) {
   Parser p(ctx, def.constraint);
   p.scopes = def.environment;
   p.scopes.push_back(scopes.back());
@@ -208,7 +229,7 @@ bool Parser::satisfies(const Template &def) {
   p.owner = def.friend_class ? def.friend_class : def.owner;
   p.template_depth = template_depth;
   p.expand_packs();
-  return p.constraint_expression(p.tokens);
+  return p.check_constraint(&def, key);
 }
 
 ConstraintForm ConstraintForm::parse(std::span<const Token> source, int depth) {

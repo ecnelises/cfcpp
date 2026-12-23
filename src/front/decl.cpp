@@ -1054,7 +1054,11 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       p.self = self;
       p.ns = ns;
       p.template_depth = template_depth;
-      if (!p.constraint_expression(p.tokens)) {
+      // The function specialization key includes the overload identity.
+      bool satisfied = current.function_template
+                           ? p.check_constraint(nullptr, specialization)
+                           : p.constraint_expression(p.tokens);
+      if (!satisfied) {
         if (ctor)
           skip_ctor_initializers();
         if (is("{"))

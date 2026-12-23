@@ -948,7 +948,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
   if (variadic && !def.record)
     expand_signature(def);
   if (!def.constraint.empty()) {
-    if (!satisfies(def))
+    if (!satisfies(def, key))
       return {};
     constrained = true;
   }
@@ -976,7 +976,7 @@ Expr Parser::template_variable(Template &def, Loc loc) {
     p.scopes.push_back(std::move(binding));
     p.ns = def.scope;
     p.owner = def.owner;
-    bool value = p.constraint_expression(p.tokens);
+    bool value = p.check_constraint(&def, key);
     ctx.concept_values.emplace(key, value);
     return literal(loc, value, K::Bool);
   }
