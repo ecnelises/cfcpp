@@ -1,0 +1,110 @@
+#pragma once
+#include <__cf/range_adaptor>
+
+namespace std {
+namespace __cf_ranges {
+struct NoCache {};
+template <class R>
+concept DirectDrop = ranges::random_access_range<R>
+#if __cplusplus >= 202302L
+                     && ranges::sized_range<R>
+#endif
+    ;
+template <class R, class D> constexpr auto suffix_size(R &r, D count) {
+  auto length = ranges::size(r);
+  auto n = static_cast<decltype(length)>(count);
+  return length < n ? 0 : length - n;
+}
+#if __cplusplus >= 202603L
+template <class R, class D> constexpr auto suffix_hint(R &r, D count) {
+  auto length = static_cast<D>(ranges::reserve_hint(r));
+  return static_cast<make_unsigned_t<D>>(length < count ? 0 : length - count);
+}
+#endif
+} // namespace __cf_ranges
+namespace ranges {
+template <class V>
+  requires view<V>
+class drop_view : public view_interface<drop_view<V>> {
+  V source = V();
+  range_difference_t<V> count = 0;
+  static constexpr bool cache_begin =
+      forward_range<V> && !__cf_ranges::DirectDrop<V>;
+  conditional_t<cache_begin, __cf_ranges::Cache<iterator_t<V>>,
+                __cf_ranges::NoCache>
+      cache;
+
+public:
+  drop_view()
+    requires default_initializable<V>
+  = default;
+  constexpr
+#if __cplusplus >= 202302L
+      explicit
+#endif
+      drop_view(V base, range_difference_t<V> n)
+      : source(std::move(base)), count(n) {
+    __builtin_cfcpp_precondition(n >= 0);
+  }
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr auto begin()
+    requires(!(__cf_ranges::SimpleView<V> && __cf_ranges::DirectDrop<const V>))
+  {
+    if constexpr (cache_begin) {
+      if (!cache.value)
+        cache.value.emplace(
+            ranges::next(ranges::begin(source), count, ranges::end(source)));
+      return *cache.value;
+    } else
+      return ranges::next(ranges::begin(source), count, ranges::end(source));
+  }
+  constexpr auto begin() const
+    requires __cf_ranges::DirectDrop<const V>
+  {
+    return ranges::next(ranges::begin(source), count, ranges::end(source));
+  }
+  constexpr auto end()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return ranges::end(source);
+  }
+  constexpr auto end() const
+    requires range<const V>
+  {
+    return ranges::end(source);
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return __cf_ranges::suffix_size(source, count);
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    return __cf_ranges::suffix_size(source, count);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires approximately_sized_range<V>
+  {
+    return __cf_ranges::suffix_hint(source, count);
+  }
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<const V>
+  {
+    return __cf_ranges::suffix_hint(source, count);
+  }
+#endif
+};
+template <class R>
+drop_view(R &&, range_difference_t<R>) -> drop_view<views::all_t<R>>;
+template <class V>
+inline constexpr bool enable_borrowed_range<drop_view<V>> =
+    enable_borrowed_range<V>;
+} // namespace ranges
+} // namespace std

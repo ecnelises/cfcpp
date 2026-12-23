@@ -1,0 +1,161 @@
+#pragma once
+#include <__cf/range_drop>
+#include <__cf/range_iota>
+#include <__cf/range_repeat>
+#include <__cf/range_single>
+#include <__cf/range_take>
+#include <__cf/string_view>
+#include <span>
+
+namespace std {
+namespace __cf_ranges {
+enum class SliceKind {
+  General,
+  Empty,
+  Span,
+  String,
+  Interval,
+  Iota,
+  Optional,
+  Repeat
+};
+template <class T> inline constexpr SliceKind slice_kind = SliceKind::General;
+template <class T>
+inline constexpr SliceKind slice_kind<ranges::empty_view<T>> = SliceKind::Empty;
+template <class T, size_t N>
+#if __cplusplus < 202302L
+  requires(N == dynamic_extent)
+#endif
+inline constexpr SliceKind slice_kind<span<T, N>> = SliceKind::Span;
+template <class C, class Traits>
+inline constexpr SliceKind slice_kind<basic_string_view<C, Traits>> =
+    SliceKind::String;
+template <class I, class S, ranges::subrange_kind K>
+inline constexpr SliceKind slice_kind<ranges::subrange<I, S, K>> =
+    SliceKind::Interval;
+template <class W, class B>
+inline constexpr SliceKind slice_kind<ranges::iota_view<W, B>> =
+    SliceKind::Iota;
+#if __cplusplus >= 202302L
+template <class W, class B>
+inline constexpr SliceKind slice_kind<ranges::repeat_view<W, B>> =
+    SliceKind::Repeat;
+#endif
+#if __cplusplus >= 202603L
+template <class T>
+inline constexpr SliceKind slice_kind<optional<T>> = SliceKind::Optional;
+#endif
+
+// Preserve specialized view types where [range.take.overview] and
+// [range.drop.overview] specify a direct construction.
+template <bool Prefix> struct Slice {
+  template <class R, class N>
+    requires(ranges::viewable_range<R> &&
+             convertible_to<N, ranges::range_difference_t<R>>)
+  constexpr auto operator()(R &&r, N &&amount) const {
+    using T = remove_cvref_t<R>;
+    using D = ranges::range_difference_t<R>;
+    constexpr auto kind = slice_kind<T>;
+    if constexpr (kind == SliceKind::Empty)
+      return T(std::forward<R>(r));
+#if __cplusplus >= 202302L
+    else if constexpr (kind == SliceKind::Repeat && !Prefix &&
+                       !ranges::sized_range<T>)
+      return T(std::forward<R>(r));
+#endif
+    else {
+      auto count = static_cast<D>(std::forward<N>(amount));
+      __builtin_cfcpp_precondition(count >= 0);
+      if constexpr (kind == SliceKind::Optional && ranges::view<T>) {
+        if ((count > 0) == Prefix)
+          return T(std::forward<R>(r));
+        return T();
+      }
+#if __cplusplus >= 202302L
+      else if constexpr (kind == SliceKind::Repeat) {
+        if constexpr (ranges::sized_range<T>) {
+          auto length = ranges::distance(r);
+          auto n = length < count ? length : count;
+          return ranges::views::repeat(*r.begin(), Prefix ? n : length - n);
+        } else
+          return ranges::views::repeat(*r.begin(), count);
+      }
+#endif
+      else if constexpr (kind != SliceKind::General &&
+                         kind != SliceKind::Optional &&
+                         ranges::random_access_range<T> &&
+                         ranges::sized_range<T>) {
+        auto length = ranges::distance(r);
+        auto n = length < count ? length : count;
+        auto first = ranges::begin(r);
+        auto cut = first + n;
+        if constexpr (kind == SliceKind::Span) {
+          using Result = span<typename T::element_type>;
+          if constexpr (Prefix)
+            return Result(first, static_cast<size_t>(n));
+          else
+            return Result(cut, static_cast<size_t>(length - n));
+        } else if constexpr (kind == SliceKind::String) {
+          if constexpr (Prefix)
+            return T(first, static_cast<size_t>(n));
+          else
+            return T(cut, static_cast<size_t>(length - n));
+        } else if constexpr (kind == SliceKind::Iota) {
+          if constexpr (Prefix)
+            return ranges::views::iota(*first, *cut);
+          else
+#if __cplusplus < 202302L
+              if constexpr (ranges::common_range<T>)
+            return T(*cut, *ranges::end(r));
+          else
+#endif
+            return T(cut, ranges::end(r));
+        } else if constexpr (Prefix)
+          return ranges::subrange<ranges::iterator_t<T>>(first, cut);
+        else if constexpr (sized_sentinel_for<ranges::sentinel_t<T>,
+                                              ranges::iterator_t<T>>)
+          return T(cut, ranges::end(r));
+        else
+          return T(cut, ranges::end(r),
+                   static_cast<make_unsigned_t<D>>(length - n));
+      } else if constexpr (Prefix)
+        return ranges::take_view<ranges::views::all_t<R>>(
+            ranges::views::all(std::forward<R>(r)), count);
+      else
+        return ranges::drop_view<ranges::views::all_t<R>>(
+            ranges::views::all(std::forward<R>(r)), count);
+    }
+  }
+  template <class N>
+    requires constructible_from<decay_t<N>, N>
+  constexpr auto operator()(N &&n) const {
+    return Bound<Slice<Prefix>, decay_t<N>>(std::forward<N>(n));
+  }
+};
+
+struct Counted {
+  template <class I, class N>
+    requires(input_or_output_iterator<decay_t<I>> &&
+             convertible_to<N, iter_difference_t<decay_t<I>>>)
+  constexpr auto operator()(I &&it, N &&count) const {
+    using T = decay_t<I>;
+    using D = iter_difference_t<T>;
+    auto n = static_cast<D>(std::forward<N>(count));
+    __builtin_cfcpp_precondition(n >= 0);
+    if constexpr (contiguous_iterator<T>)
+      return span<remove_reference_t<iter_reference_t<T>>>(
+          std::to_address(it), static_cast<size_t>(n));
+    else if constexpr (random_access_iterator<T>)
+      return ranges::subrange<T>(it, it + n);
+    else
+      return ranges::subrange<counted_iterator<T>, default_sentinel_t>(
+          counted_iterator<T>(std::forward<I>(it), n), default_sentinel);
+  }
+};
+} // namespace __cf_ranges
+namespace ranges::views {
+inline constexpr __cf_ranges::Slice<true> take{};
+inline constexpr __cf_ranges::Slice<false> drop{};
+inline constexpr __cf_ranges::Counted counted{};
+} // namespace ranges::views
+} // namespace std

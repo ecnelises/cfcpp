@@ -1,0 +1,64 @@
+#pragma once
+#include <__cf/range_all>
+#include <optional>
+
+namespace std::__cf_ranges {
+template <class V>
+concept SimpleView =
+    ranges::view<V> && ranges::range<const V> &&
+    same_as<ranges::iterator_t<V>, ranges::iterator_t<const V>> &&
+    same_as<ranges::sentinel_t<V>, ranges::sentinel_t<const V>>;
+
+// A cached iterator belongs to one base object. Neither copying nor
+// moving a view may reuse an iterator into its previous base.
+template <class T> struct Cache {
+  optional<T> value;
+  constexpr Cache() noexcept = default;
+  constexpr Cache(const Cache &) noexcept {}
+  constexpr Cache(Cache &&other) noexcept { other.value.reset(); }
+  constexpr Cache &operator=(const Cache &other) noexcept {
+    if (this != std::addressof(other))
+      value.reset();
+    return *this;
+  }
+  constexpr Cache &operator=(Cache &&other) noexcept {
+    value.reset();
+    other.value.reset();
+    return *this;
+  }
+};
+
+// Partially apply a binary adaptor, forwarding the stored argument with
+// the value category of the closure that is being invoked.
+template <class Op, class T> class Bound : public Closure<Bound<Op, T>> {
+  T argument;
+
+public:
+  template <class U>
+    requires(!same_as<remove_cvref_t<U>, Bound> && constructible_from<T, U>)
+  constexpr explicit Bound(U &&x) noexcept(is_nothrow_constructible_v<T, U>)
+      : argument(std::forward<U>(x)) {}
+  template <class R>
+    requires requires(R &&r, T &a) { Op{}(std::forward<R>(r), a); }
+  constexpr decltype(auto) operator()(R &&r) & {
+    return Op{}(std::forward<R>(r), argument);
+  }
+  template <class R>
+    requires requires(R &&r, const T &a) { Op{}(std::forward<R>(r), a); }
+  constexpr decltype(auto) operator()(R &&r) const & {
+    return Op{}(std::forward<R>(r), argument);
+  }
+  template <class R>
+    requires requires(R &&r, T &&a) { Op{}(std::forward<R>(r), std::move(a)); }
+  constexpr decltype(auto) operator()(R &&r) && {
+    return Op{}(std::forward<R>(r), std::move(argument));
+  }
+  template <class R>
+    requires requires(R &&r, const T &&a) {
+      Op{}(std::forward<R>(r), std::move(a));
+    }
+  constexpr decltype(auto) operator()(R &&r) const && {
+    return Op{}(std::forward<R>(r), std::move(argument));
+  }
+};
+} // namespace std::__cf_ranges

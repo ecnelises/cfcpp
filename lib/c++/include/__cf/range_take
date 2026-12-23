@@ -1,0 +1,147 @@
+#pragma once
+#include <__cf/range_adaptor>
+
+namespace std {
+namespace __cf_ranges {
+template <class S> class TakeSentinel {
+  S last = S();
+
+public:
+  TakeSentinel() = default;
+  constexpr explicit TakeSentinel(S s) : last(std::move(s)) {}
+  template <class T>
+    requires convertible_to<T, S>
+  constexpr TakeSentinel(TakeSentinel<T> s) : last(s.base()) {}
+  constexpr S base() const { return last; }
+  template <class I>
+    requires sentinel_for<S, I>
+  friend constexpr bool operator==(const counted_iterator<I> &it,
+                                   const TakeSentinel &stop) {
+    return it.count() == 0 || it.base() == stop.last;
+  }
+};
+
+template <class R, class D> constexpr auto prefix_size(R &r, D count) {
+  auto length = ranges::size(r);
+  auto n = static_cast<decltype(length)>(count);
+  return n < length ? n : length;
+}
+template <class R, class D> constexpr auto take_begin(R &r, D count) {
+  using I = ranges::iterator_t<R>;
+  using Diff = ranges::range_difference_t<R>;
+  if constexpr (ranges::sized_range<R>) {
+    if constexpr (ranges::random_access_range<R>)
+      return ranges::begin(r);
+    else {
+      auto n = static_cast<Diff>(prefix_size(r, count));
+      return counted_iterator<I>(ranges::begin(r), n);
+    }
+  }
+#if __cplusplus >= 202302L
+  else if constexpr (sized_sentinel_for<ranges::sentinel_t<R>, I>) {
+    auto it = ranges::begin(r);
+    auto length = ranges::end(r) - it;
+    return counted_iterator<I>(std::move(it), length < count ? length : count);
+  }
+#endif
+  else
+    return counted_iterator<I>(ranges::begin(r), count);
+}
+template <class R, class D> constexpr auto take_end(R &r, D count) {
+  using S = ranges::sentinel_t<R>;
+  if constexpr (ranges::sized_range<R>) {
+    if constexpr (ranges::random_access_range<R>)
+      return ranges::begin(r) +
+             static_cast<ranges::range_difference_t<R>>(prefix_size(r, count));
+    else
+      return default_sentinel;
+  }
+#if __cplusplus >= 202302L
+  else if constexpr (sized_sentinel_for<S, ranges::iterator_t<R>>)
+    return default_sentinel;
+#endif
+  else
+    return TakeSentinel<S>(ranges::end(r));
+}
+#if __cplusplus >= 202603L
+template <class R, class D> constexpr auto prefix_hint(R &r, D count) {
+  if constexpr (ranges::approximately_sized_range<R>) {
+    auto n = static_cast<D>(ranges::reserve_hint(r));
+    return static_cast<make_unsigned_t<D>>(n < count ? n : count);
+  }
+  return static_cast<make_unsigned_t<D>>(count);
+}
+#endif
+} // namespace __cf_ranges
+
+namespace ranges {
+template <class V>
+  requires view<V>
+class take_view : public view_interface<take_view<V>> {
+  V source = V();
+  range_difference_t<V> count = 0;
+
+public:
+  take_view()
+    requires default_initializable<V>
+  = default;
+  constexpr
+#if __cplusplus >= 202302L
+      explicit
+#endif
+      take_view(V base, range_difference_t<V> n)
+      : source(std::move(base)), count(n) {
+    __builtin_cfcpp_precondition(n >= 0);
+  }
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr auto begin()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return __cf_ranges::take_begin(source, count);
+  }
+  constexpr auto begin() const
+    requires range<const V>
+  {
+    return __cf_ranges::take_begin(source, count);
+  }
+  constexpr auto end()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return __cf_ranges::take_end(source, count);
+  }
+  constexpr auto end() const
+    requires range<const V>
+  {
+    return __cf_ranges::take_end(source, count);
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return __cf_ranges::prefix_size(source, count);
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    return __cf_ranges::prefix_size(source, count);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint() {
+    return __cf_ranges::prefix_hint(source, count);
+  }
+  constexpr auto reserve_hint() const {
+    return __cf_ranges::prefix_hint(source, count);
+  }
+#endif
+};
+template <class R>
+take_view(R &&, range_difference_t<R>) -> take_view<views::all_t<R>>;
+template <class V>
+inline constexpr bool enable_borrowed_range<take_view<V>> =
+    enable_borrowed_range<V>;
+} // namespace ranges
+} // namespace std

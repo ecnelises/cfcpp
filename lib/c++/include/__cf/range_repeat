@@ -1,0 +1,188 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/iota_iterator>
+#include <__cf/range_box>
+#include <__cf/view_interface>
+#include <tuple>
+
+namespace std {
+namespace __cf_ranges {
+template <class T, class B>
+concept RepeatTypes =
+    move_constructible<T> && is_object_v<T> && same_as<T, remove_cv_t<T>> &&
+    semiregular<B> &&
+    (same_as<B, unreachable_sentinel_t> ||
+     (IntegerLike<B> && (is_signed_v<B> || weakly_incrementable<B>)));
+
+// Comparisons use positions. Every position refers to the same object
+// in the owning view, including after a copy of the iterator.
+template <class T, class Index, bool Bounded> class RepeatIterator {
+  const T *value = nullptr;
+  Index pos = Index();
+
+public:
+  using iterator_concept = random_access_iterator_tag;
+  using iterator_category = random_access_iterator_tag;
+  using value_type = T;
+  using difference_type =
+      conditional_t<is_signed_v<Index>, Index, IotaDifference<Index>>;
+
+  RepeatIterator() = default;
+  constexpr explicit RepeatIterator(const T *v, Index b = Index())
+      : value(v), pos(b) {
+    if constexpr (Bounded)
+      __builtin_cfcpp_precondition(b >= 0);
+  }
+  constexpr const T &operator*() const noexcept { return *value; }
+  constexpr RepeatIterator &operator++() {
+    ++pos;
+    return *this;
+  }
+  constexpr RepeatIterator operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr RepeatIterator &operator--() {
+    if constexpr (Bounded)
+      __builtin_cfcpp_precondition(pos > 0);
+    --pos;
+    return *this;
+  }
+  constexpr RepeatIterator operator--(int) {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr RepeatIterator &operator+=(difference_type n) {
+    if constexpr (Bounded) {
+      // Avoid negating the minimum signed difference.
+      using U = make_unsigned_t<difference_type>;
+      if (n < 0)
+        __builtin_cfcpp_precondition(static_cast<U>(pos) >
+                                     static_cast<U>(-(n + 1)));
+    }
+    pos += n;
+    return *this;
+  }
+  constexpr RepeatIterator &operator-=(difference_type n) {
+    if constexpr (Bounded) {
+      using U = make_unsigned_t<difference_type>;
+      if (n > 0)
+        __builtin_cfcpp_precondition(static_cast<U>(pos) >= static_cast<U>(n));
+    }
+    pos -= n;
+    return *this;
+  }
+  constexpr const T &operator[](difference_type n) const noexcept {
+    return *(*this + n);
+  }
+  friend constexpr bool operator==(const RepeatIterator &a,
+                                   const RepeatIterator &b) {
+    return a.pos == b.pos;
+  }
+  friend constexpr auto operator<=>(const RepeatIterator &a,
+                                    const RepeatIterator &b) {
+    return a.pos <=> b.pos;
+  }
+  friend constexpr RepeatIterator operator+(RepeatIterator i,
+                                            difference_type n) {
+    i += n;
+    return i;
+  }
+  friend constexpr RepeatIterator operator+(difference_type n,
+                                            RepeatIterator i) {
+    i += n;
+    return i;
+  }
+  friend constexpr RepeatIterator operator-(RepeatIterator i,
+                                            difference_type n) {
+    i -= n;
+    return i;
+  }
+  friend constexpr difference_type operator-(const RepeatIterator &a,
+                                             const RepeatIterator &b) {
+    return static_cast<difference_type>(a.pos) -
+           static_cast<difference_type>(b.pos);
+  }
+};
+} // namespace __cf_ranges
+
+namespace ranges {
+template <class T, class Bound = unreachable_sentinel_t>
+  requires __cf_ranges::RepeatTypes<T, Bound>
+class repeat_view : public view_interface<repeat_view<T, Bound>> {
+  static constexpr bool bounded = !same_as<Bound, unreachable_sentinel_t>;
+  using Index = conditional_t<bounded, Bound, ptrdiff_t>;
+  using Iter = __cf_ranges::RepeatIterator<T, Index, bounded>;
+  __cf_ranges::MovableBox<T> value;
+  Bound bound = Bound();
+  constexpr void validate() const {
+    if constexpr (bounded)
+      __builtin_cfcpp_precondition(bound >= 0);
+  }
+
+public:
+  repeat_view()
+    requires default_initializable<T>
+  = default;
+  constexpr explicit repeat_view(const T &v, Bound b = Bound())
+    requires copy_constructible<T>
+      : value(in_place, v), bound(b) {
+    validate();
+  }
+  constexpr explicit repeat_view(T &&v, Bound b = Bound())
+      : value(in_place, std::move(v)), bound(b) {
+    validate();
+  }
+  template <class... Args, class... Counts>
+    requires constructible_from<T, Args...> &&
+                 constructible_from<Bound, Counts...>
+  constexpr explicit repeat_view(piecewise_construct_t, tuple<Args...> args,
+                                 tuple<Counts...> counts = tuple<>{})
+      : value(in_place, std::make_from_tuple<T>(std::move(args))),
+        bound(std::make_from_tuple<Bound>(std::move(counts))) {
+    validate();
+  }
+  constexpr Iter begin() const { return Iter(std::addressof(*value)); }
+  constexpr Iter end() const
+    requires bounded
+  {
+    return Iter(std::addressof(*value), bound);
+  }
+  constexpr unreachable_sentinel_t end() const noexcept {
+    return unreachable_sentinel;
+  }
+  constexpr auto size() const
+    requires bounded
+  {
+    return static_cast<make_unsigned_t<Bound>>(bound);
+  }
+};
+template <class T, class B> repeat_view(T, B) -> repeat_view<T, B>;
+#if __cplusplus >= 202603L
+template <class T> repeat_view(T) -> repeat_view<T>;
+#endif
+} // namespace ranges
+namespace __cf_ranges {
+struct Repeat {
+  template <class T>
+    requires RepeatTypes<decay_t<T>, unreachable_sentinel_t> &&
+             constructible_from<decay_t<T>, T>
+  constexpr auto operator()(T &&v) const {
+    return ranges::repeat_view<decay_t<T>>(std::forward<T>(v));
+  }
+  template <class T, class B>
+    requires RepeatTypes<decay_t<T>, decay_t<B>> &&
+             constructible_from<decay_t<T>, T>
+  constexpr auto operator()(T &&v, B &&b) const {
+    return ranges::repeat_view<decay_t<T>, decay_t<B>>(std::forward<T>(v),
+                                                       std::forward<B>(b));
+  }
+};
+} // namespace __cf_ranges
+namespace ranges::views {
+inline constexpr __cf_ranges::Repeat repeat{};
+} // namespace ranges::views
+} // namespace std
+#endif

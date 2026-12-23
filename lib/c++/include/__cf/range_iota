@@ -23,7 +23,11 @@ namespace ranges {
 template <class W, class Bound = unreachable_sentinel_t>
   requires __cf_ranges::IotaTypes<W, Bound>
 class iota_view : public view_interface<iota_view<W, Bound>> {
-  using Iter = __cf_ranges::IotaIterator<W, Bound>;
+  // Keep the unbounded iterator independent of the sentinel. Otherwise
+  // equality on a counted_iterator can find the sentinel's constrained
+  // hidden friend via ADL while its own traits are still being formed.
+  using Iter = __cf_ranges::IotaIterator<
+      W, conditional_t<same_as<Bound, unreachable_sentinel_t>, void, Bound>>;
   using Sentinel = __cf_ranges::IotaSentinel<W, Bound>;
   using Last = conditional_t<
       same_as<W, Bound>, Iter,

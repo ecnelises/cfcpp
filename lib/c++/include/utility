@@ -3,6 +3,10 @@
 #include <__cf/tuple_meta>
 #include <__cf/version_utility>
 namespace std {
+struct piecewise_construct_t {
+  explicit constexpr piecewise_construct_t() = default;
+};
+inline constexpr piecewise_construct_t piecewise_construct{};
 struct in_place_t {
   explicit constexpr in_place_t() = default;
 };
