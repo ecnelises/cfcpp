@@ -1,0 +1,113 @@
+#pragma once
+#include <__cf/linalg_triangular>
+
+namespace std::linalg {
+template <__detail::Matrix A, __detail::Matrix B, __detail::OutMatrix C>
+void matrix_product(A a, B b, C c) {
+  __detail::multiply<false, false>(a, __detail::General{}, b,
+                                   __detail::Overwrite{}, c);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Matrix B,
+          __detail::OutMatrix C>
+void matrix_product(P &&, A a, B b, C c) noexcept {
+  linalg::matrix_product(a, b, c);
+}
+template <__detail::Matrix A, __detail::Matrix B, __detail::Matrix E,
+          __detail::OutMatrix C>
+void matrix_product(A a, B b, E e, C c) {
+  __detail::multiply<false, false>(a, __detail::General{}, b, e, c);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Matrix B,
+          __detail::Matrix E, __detail::OutMatrix C>
+void matrix_product(P &&, A a, B b, E e, C c) noexcept {
+  linalg::matrix_product(a, b, e, c);
+}
+
+#define __CF_LINALG_STRUCTURED_PRODUCT(name, hermitian)                        \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Matrix B,      \
+            __detail::OutMatrix C>                                             \
+  void name(A a, T t, B b, C c) {                                              \
+    __detail::multiply<false, hermitian>(a, t, b, __detail::Overwrite{}, c);   \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Matrix B, __detail::OutMatrix C>                         \
+  void name(P &&, A a, T t, B b, C c) noexcept {                               \
+    linalg::name(a, t, b, c);                                                  \
+  }                                                                            \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Matrix B,      \
+            __detail::Matrix E, __detail::OutMatrix C>                         \
+  void name(A a, T t, B b, E e, C c) {                                         \
+    __detail::multiply<false, hermitian>(a, t, b, e, c);                       \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Matrix B, __detail::Matrix E, __detail::OutMatrix C>     \
+  void name(P &&, A a, T t, B b, E e, C c) noexcept {                          \
+    linalg::name(a, t, b, e, c);                                               \
+  }                                                                            \
+  template <__detail::Matrix A, __detail::Matrix B, __detail::Triangle T,      \
+            __detail::OutMatrix C>                                             \
+  void name(A a, B b, T t, C c) {                                              \
+    __detail::multiply<true, hermitian>(b, t, a, __detail::Overwrite{}, c);    \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Matrix B,   \
+            __detail::Triangle T, __detail::OutMatrix C>                       \
+  void name(P &&, A a, B b, T t, C c) noexcept {                               \
+    linalg::name(a, b, t, c);                                                  \
+  }                                                                            \
+  template <__detail::Matrix A, __detail::Matrix B, __detail::Triangle T,      \
+            __detail::Matrix E, __detail::OutMatrix C>                         \
+  void name(A a, B b, T t, E e, C c) {                                         \
+    __detail::multiply<true, hermitian>(b, t, a, e, c);                        \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Matrix B,   \
+            __detail::Triangle T, __detail::Matrix E, __detail::OutMatrix C>   \
+  void name(P &&, A a, B b, T t, E e, C c) noexcept {                          \
+    linalg::name(a, b, t, e, c);                                               \
+  }
+__CF_LINALG_STRUCTURED_PRODUCT(symmetric_matrix_product, false)
+__CF_LINALG_STRUCTURED_PRODUCT(hermitian_matrix_product, true)
+#undef __CF_LINALG_STRUCTURED_PRODUCT
+
+template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,
+          __detail::Matrix B, __detail::OutMatrix C>
+void triangular_matrix_product(A a, T t, D d, B b, C c) {
+  __detail::triangle_product<false>(a, t, d, b, __detail::Overwrite{}, c);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T,
+          __detail::Diagonal D, __detail::Matrix B, __detail::OutMatrix C>
+void triangular_matrix_product(P &&, A a, T t, D d, B b, C c) noexcept {
+  linalg::triangular_matrix_product(a, t, d, b, c);
+}
+template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,
+          __detail::Matrix B, __detail::Matrix E, __detail::OutMatrix C>
+void triangular_matrix_product(A a, T t, D d, B b, E e, C c) {
+  __detail::triangle_product<false>(a, t, d, b, e, c);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T,
+          __detail::Diagonal D, __detail::Matrix B, __detail::Matrix E,
+          __detail::OutMatrix C>
+void triangular_matrix_product(P &&, A a, T t, D d, B b, E e, C c) noexcept {
+  linalg::triangular_matrix_product(a, t, d, b, e, c);
+}
+template <__detail::Matrix A, __detail::Matrix B, __detail::Triangle T,
+          __detail::Diagonal D, __detail::OutMatrix C>
+void triangular_matrix_product(A a, B b, T t, D d, C c) {
+  __detail::triangle_product<true>(b, t, d, a, __detail::Overwrite{}, c);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Matrix B,
+          __detail::Triangle T, __detail::Diagonal D, __detail::OutMatrix C>
+void triangular_matrix_product(P &&, A a, B b, T t, D d, C c) noexcept {
+  linalg::triangular_matrix_product(a, b, t, d, c);
+}
+template <__detail::Matrix A, __detail::Matrix B, __detail::Triangle T,
+          __detail::Diagonal D, __detail::Matrix E, __detail::OutMatrix C>
+void triangular_matrix_product(A a, B b, T t, D d, E e, C c) {
+  __detail::triangle_product<true>(b, t, d, a, e, c);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Matrix B,
+          __detail::Triangle T, __detail::Diagonal D, __detail::Matrix E,
+          __detail::OutMatrix C>
+void triangular_matrix_product(P &&, A a, B b, T t, D d, E e, C c) noexcept {
+  linalg::triangular_matrix_product(a, b, t, d, e, c);
+}
+} // namespace std::linalg

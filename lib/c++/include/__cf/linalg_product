@@ -1,0 +1,99 @@
+#pragma once
+#include <__cf/linalg_shape>
+
+namespace std::linalg::__detail {
+struct General {};
+struct Overwrite {};
+
+template <Matrix A, Triangle T> void check_triangle(const A &a, T) {
+  using L = typename A::layout_type;
+  if constexpr (packed<L>)
+    static_assert(is_same_v<typename L::triangle_type, T>);
+  equal_axis<0, 1>(a, a);
+}
+
+// [linalg.general] The tag limits which entries the algorithm may access,
+// even when both triangles have physical storage.
+template <bool Hermitian, Matrix A, class T>
+auto entry(const A &a, T, size_t i, size_t j) {
+  using V = typename A::value_type;
+  if constexpr (!is_same_v<T, General>) {
+    if constexpr (Hermitian) {
+      if (i == j)
+        return V(real_part(read(a, i, j)));
+    }
+    if (is_same_v<T, lower_triangle_t> ? i < j : i > j) {
+      if constexpr (Hermitian)
+        return V(conjugate(read(a, j, i)));
+      else
+        return read(a, j, i);
+    }
+  }
+  return read(a, i, j);
+}
+
+// Regard a vector as a single column. For a right product or solve, use
+// the rows of the other operand and preserve the order of the factors.
+template <bool Right, Object V> size_t count(const V &v) {
+  if constexpr (Vector<V>)
+    return 1;
+  else
+    return v.extent(Right ? 0 : 1);
+}
+template <bool Right, Object V>
+decltype(auto) element(const V &v, size_t i, size_t k) {
+  if constexpr (Vector<V>)
+    return v[i];
+  else if constexpr (Right)
+    return v[k, i];
+  else
+    return v[i, k];
+}
+template <bool Right, Object V> auto value(const V &v, size_t i, size_t k) {
+  using R = typename V::value_type;
+  return R(element<Right>(v, i, k));
+}
+
+template <bool Right, Matrix A, Object X, Object Z>
+void check_product(const A &a, const X &x, const Z &z) {
+  equal_axis<!Right, Right>(a, x);
+  equal_axis<Right, Right>(a, z);
+  if constexpr (Matrix<X>)
+    equal_axis<!Right, !Right>(x, z);
+}
+
+template <bool Right, class R, class Y>
+R initial(const Y &y, size_t i, size_t k) {
+  if constexpr (is_same_v<Y, Overwrite>)
+    return R{};
+  else
+    return value<Right>(y, i, k);
+}
+
+template <bool Right, bool Hermitian, Matrix A, class T, Object X, class Y,
+          Output Z>
+void multiply(const A &a, T t, const X &x, const Y &y, const Z &z) {
+  if constexpr (!is_same_v<T, General>)
+    check_triangle(a, t);
+  check_product<Right>(a, x, z);
+  if constexpr (!is_same_v<Y, Overwrite>)
+    same_shape(y, z);
+  using R = typename Z::value_type;
+  size_t n = a.extent(Right);
+  size_t inner = a.extent(!Right);
+  for (size_t k = 0; k < count<Right>(x); ++k) {
+    for (size_t i = 0; i < n; ++i) {
+      R sum = initial<Right, R>(y, i, k);
+      for (size_t j = 0; j < inner; ++j) {
+        if constexpr (Right)
+          sum +=
+              product<R>(value<Right>(x, j, k), entry<Hermitian>(a, t, j, i));
+        else
+          sum +=
+              product<R>(entry<Hermitian>(a, t, i, j), value<Right>(x, j, k));
+      }
+      element<Right>(z, i, k) = sum;
+    }
+  }
+}
+} // namespace std::linalg::__detail

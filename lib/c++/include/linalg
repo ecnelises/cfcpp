@@ -1,5 +1,9 @@
 #pragma once
 #if __cplusplus >= 202603L
+#include <__cf/linalg_matrix>
+#include <__cf/linalg_matrix_vector>
 #include <__cf/linalg_norm>
+#include <__cf/linalg_rank>
 #include <__cf/linalg_rotation>
+#include <__cf/version_linalg>
 #endif

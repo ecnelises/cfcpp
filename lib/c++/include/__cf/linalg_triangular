@@ -1,0 +1,171 @@
+#pragma once
+#include <__cf/function_objects>
+#include <__cf/linalg_product>
+
+namespace std::linalg::__detail {
+template <bool Right, class R, class A, class X>
+auto term(const A &a, const X &x, size_t i, size_t j, size_t k) {
+  if constexpr (Right)
+    return product<R>(value<true>(x, j, k), read(a, j, i));
+  else
+    return product<R>(read(a, i, j), value<false>(x, j, k));
+}
+
+// Traverse the destination in the order that keeps all remaining input
+// values intact. Each output uses only the strict triangle and one
+// diagonal term, so a unit diagonal need never be constructed.
+template <bool Right, Matrix A, Triangle T, Diagonal D, Object X, class Y,
+          Output Z>
+void triangle_product(const A &a, T t, D, const X &x, const Y &y, const Z &z) {
+  check_triangle(a, t);
+  check_product<Right>(a, x, z);
+  if constexpr (!is_same_v<Y, Overwrite>)
+    same_shape(y, z);
+  using R = typename Z::value_type;
+  constexpr bool lower = is_same_v<T, lower_triangle_t> != Right;
+  size_t n = a.extent(0);
+  for (size_t k = 0; k < count<Right>(x); ++k) {
+    for (size_t p = 0; p < n; ++p) {
+      size_t i = lower ? n - 1 - p : p;
+      R sum = initial<Right, R>(y, i, k);
+      if constexpr (is_same_v<D, implicit_unit_diagonal_t>)
+        sum += value<Right>(x, i, k);
+      else
+        sum += term<Right, R>(a, x, i, i, k);
+      for (size_t j = lower ? 0 : i + 1; j < (lower ? i : n); ++j)
+        sum += term<Right, R>(a, x, i, j, k);
+      element<Right>(z, i, k) = sum;
+    }
+  }
+}
+
+template <bool Right, class R, class V, class Divide>
+R solve_diagonal(R residual, V pivot, Divide &divide) {
+  if constexpr (is_same_v<Divide, divides<void>> && is_integral_v<R> &&
+                is_integral_v<V>) {
+    // A singular system may leave an unspecified value in the output.
+    if (pivot == 0)
+      return R{};
+  }
+  if constexpr (Right || ((is_arithmetic_v<R> || complex_value<R>) &&
+                          (is_arithmetic_v<V> || complex_value<V>)))
+    return divide(residual, pivot);
+  else {
+    // [linalg.reqs.alg] divide(r, p) multiplies by the inverse on the
+    // right. For p*x = r over a skew field, form p^-1 on the left.
+    auto one = divide(pivot, pivot);
+    return divide(one, pivot) * residual;
+  }
+}
+
+template <bool Right, Matrix A, Triangle T, Diagonal D, Object B, Output X,
+          class Divide>
+void solve(const A &a, T t, D, const B &b, const X &x, Divide &divide) {
+  check_triangle(a, t);
+  check_product<Right>(a, x, b);
+  using R = typename X::value_type;
+  constexpr bool lower = is_same_v<T, lower_triangle_t> != Right;
+  size_t n = a.extent(0);
+  for (size_t k = 0; k < count<Right>(b); ++k) {
+    for (size_t p = 0; p < n; ++p) {
+      size_t i = lower ? p : n - 1 - p;
+      R residual = value<Right>(b, i, k);
+      for (size_t j = lower ? 0 : i + 1; j < (lower ? i : n); ++j)
+        residual -= term<Right, R>(a, x, i, j, k);
+      if constexpr (is_same_v<D, explicit_diagonal_t>)
+        residual = solve_diagonal<Right>(residual, read(a, i, i), divide);
+      element<Right>(x, i, k) = residual;
+    }
+  }
+}
+} // namespace std::linalg::__detail
+
+namespace std::linalg {
+template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,
+          __detail::Vector X, __detail::OutVector Y>
+void triangular_matrix_vector_product(A a, T t, D d, X x, Y y) {
+  __detail::triangle_product<false>(a, t, d, x, __detail::Overwrite{}, y);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T,
+          __detail::Diagonal D, __detail::Vector X, __detail::OutVector Y>
+void triangular_matrix_vector_product(P &&, A a, T t, D d, X x, Y y) noexcept {
+  linalg::triangular_matrix_vector_product(a, t, d, x, y);
+}
+template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,
+          __detail::Vector X, __detail::Vector Y, __detail::OutVector Z>
+void triangular_matrix_vector_product(A a, T t, D d, X x, Y y, Z z) {
+  __detail::triangle_product<false>(a, t, d, x, y, z);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T,
+          __detail::Diagonal D, __detail::Vector X, __detail::Vector Y,
+          __detail::OutVector Z>
+void triangular_matrix_vector_product(P &&, A a, T t, D d, X x, Y y,
+                                      Z z) noexcept {
+  linalg::triangular_matrix_vector_product(a, t, d, x, y, z);
+}
+
+#define __CF_LINALG_INPLACE_PRODUCT(name, output, right)                       \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,    \
+            __detail::output X>                                                \
+  void name(A a, T t, D d, X x) {                                              \
+    __detail::triangle_product<right>(a, t, d, x, __detail::Overwrite{}, x);   \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Diagonal D, __detail::output X>                          \
+  void name(P &&, A a, T t, D d, X x) noexcept {                               \
+    linalg::name(a, t, d, x);                                                  \
+  }
+__CF_LINALG_INPLACE_PRODUCT(triangular_matrix_vector_product, OutVector, false)
+__CF_LINALG_INPLACE_PRODUCT(triangular_matrix_left_product, OutMatrix, false)
+__CF_LINALG_INPLACE_PRODUCT(triangular_matrix_right_product, OutMatrix, true)
+#undef __CF_LINALG_INPLACE_PRODUCT
+
+#define __CF_LINALG_SOLVE(name, input, output, right)                          \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,    \
+            __detail::input B, __detail::output X, class Divide>               \
+  void name(A a, T t, D d, B b, X x, Divide divide) {                          \
+    __detail::solve<right>(a, t, d, b, x, divide);                             \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Diagonal D, __detail::input B, __detail::output X,       \
+            class Divide>                                                      \
+  void name(P &&, A a, T t, D d, B b, X x, Divide divide) noexcept {           \
+    __detail::solve<right>(a, t, d, b, x, divide);                             \
+  }                                                                            \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,    \
+            __detail::input B, __detail::output X>                             \
+  void name(A a, T t, D d, B b, X x) {                                         \
+    linalg::name(a, t, d, b, x, divides<void>{});                              \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Diagonal D, __detail::input B, __detail::output X>       \
+  void name(P &&, A a, T t, D d, B b, X x) noexcept {                          \
+    linalg::name(a, t, d, b, x);                                               \
+  }                                                                            \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,    \
+            __detail::output B, class Divide>                                  \
+    requires(!__detail::view<Divide>)                                          \
+  void name(A a, T t, D d, B b, Divide divide) {                               \
+    __detail::solve<right>(a, t, d, b, b, divide);                             \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Diagonal D, __detail::output B, class Divide>            \
+    requires(!__detail::view<Divide>)                                          \
+  void name(P &&, A a, T t, D d, B b, Divide divide) noexcept {                \
+    __detail::solve<right>(a, t, d, b, b, divide);                             \
+  }                                                                            \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Diagonal D,    \
+            __detail::output B>                                                \
+  void name(A a, T t, D d, B b) {                                              \
+    linalg::name(a, t, d, b, divides<void>{});                                 \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Diagonal D, __detail::output B>                          \
+  void name(P &&, A a, T t, D d, B b) noexcept {                               \
+    linalg::name(a, t, d, b);                                                  \
+  }
+__CF_LINALG_SOLVE(triangular_matrix_vector_solve, Vector, OutVector, false)
+__CF_LINALG_SOLVE(triangular_matrix_matrix_left_solve, Matrix, OutMatrix, false)
+__CF_LINALG_SOLVE(triangular_matrix_matrix_right_solve, Matrix, OutMatrix, true)
+#undef __CF_LINALG_SOLVE
+} // namespace std::linalg

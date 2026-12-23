@@ -1,0 +1,175 @@
+#pragma once
+#include <__cf/linalg_product>
+
+namespace std::linalg::__detail {
+template <Vector X, Vector Y, class E, OutMatrix A>
+void outer_product(const X &x, const Y &y, const E &e, const A &a) {
+  equal_axis<0, 0>(a, x);
+  equal_axis<1, 0>(a, y);
+  if constexpr (!is_same_v<E, Overwrite>)
+    same_shape(e, a);
+  using R = typename A::value_type;
+  for_indices(a, [&](auto i, auto j) {
+    auto v = product<R>(read(x, i), read(y, j));
+    if constexpr (is_same_v<E, Overwrite>)
+      a[i, j] = v;
+    else
+      a[i, j] = read(e, i, j) + v;
+  });
+}
+
+// [linalg.algs.blas2.symherrank1, linalg.algs.blas3.rankk] A column
+// contributes one outer product. A pair contributes both cross products.
+struct PairUpdate {};
+template <bool Hermitian, class R, class X, class Y>
+auto outer_term(const X &x, const Y &y) {
+  if constexpr (Hermitian)
+    return product<R>(x, conjugate(y));
+  else
+    return product<R>(x, y);
+}
+
+template <bool Hermitian, class S, Object X, Object Y, class E,
+          TriangleOutput C, Triangle T>
+void rank_update(const S &alpha, const X &x, const Y &y, const E &e, const C &c,
+                 T t) {
+  constexpr bool pair = is_same_v<S, PairUpdate>;
+  check_triangle(c, t);
+  equal_axis<0, 0>(x, c);
+  if constexpr (pair)
+    same_shape(x, y);
+  if constexpr (!is_same_v<E, Overwrite>) {
+    same_shape(e, c);
+    if constexpr (pair || Matrix<X>)
+      check_triangle(e, t);
+  }
+  using R = typename C::value_type;
+  constexpr bool lower = is_same_v<T, lower_triangle_t>;
+  size_t n = c.extent(0);
+  for (size_t i = 0; i < n; ++i) {
+    for (size_t j = lower ? 0 : i; j < (lower ? i + 1 : n); ++j) {
+      R sum{};
+      if constexpr (!is_same_v<E, Overwrite>)
+        sum = entry<Hermitian>(e, t, i, j);
+      for (size_t k = 0; k < count<false>(x); ++k) {
+        auto a = value<false>(x, i, k);
+        auto b = value<false>(y, j, k);
+        if constexpr (pair) {
+          sum += outer_term<Hermitian, R>(a, b);
+          sum += outer_term<Hermitian, R>(value<false>(y, i, k),
+                                          value<false>(x, j, k));
+        } else if constexpr (Hermitian)
+          sum += outer_term<true, R>(product<R>(real_part(alpha), a), b);
+        else
+          sum += outer_term<false, R>(product<R>(alpha, a), b);
+      }
+      if constexpr (Hermitian) {
+        if (i == j) {
+          c[i, j] = real_part(sum);
+          continue;
+        }
+      }
+      c[i, j] = sum;
+    }
+  }
+}
+} // namespace std::linalg::__detail
+
+namespace std::linalg {
+template <__detail::Vector X, __detail::Vector Y, __detail::OutMatrix A>
+void matrix_rank_1_update(X x, Y y, A a) {
+  __detail::outer_product(x, y, __detail::Overwrite{}, a);
+}
+template <__cf::ExecutionPolicy P, __detail::Vector X, __detail::Vector Y,
+          __detail::OutMatrix A>
+void matrix_rank_1_update(P &&, X x, Y y, A a) noexcept {
+  linalg::matrix_rank_1_update(x, y, a);
+}
+template <__detail::Vector X, __detail::Vector Y, __detail::Matrix E,
+          __detail::OutMatrix A>
+void matrix_rank_1_update(X x, Y y, E e, A a) {
+  __detail::outer_product(x, y, e, a);
+}
+template <__cf::ExecutionPolicy P, __detail::Vector X, __detail::Vector Y,
+          __detail::Matrix E, __detail::OutMatrix A>
+void matrix_rank_1_update(P &&, X x, Y y, E e, A a) noexcept {
+  linalg::matrix_rank_1_update(x, y, e, a);
+}
+template <__detail::Vector X, __detail::Vector Y, __detail::OutMatrix A>
+void matrix_rank_1_update_c(X x, Y y, A a) {
+  linalg::matrix_rank_1_update(x, linalg::conjugated(y), a);
+}
+template <__cf::ExecutionPolicy P, __detail::Vector X, __detail::Vector Y,
+          __detail::OutMatrix A>
+void matrix_rank_1_update_c(P &&, X x, Y y, A a) noexcept {
+  linalg::matrix_rank_1_update_c(x, y, a);
+}
+template <__detail::Vector X, __detail::Vector Y, __detail::Matrix E,
+          __detail::OutMatrix A>
+void matrix_rank_1_update_c(X x, Y y, E e, A a) {
+  linalg::matrix_rank_1_update(x, linalg::conjugated(y), e, a);
+}
+template <__cf::ExecutionPolicy P, __detail::Vector X, __detail::Vector Y,
+          __detail::Matrix E, __detail::OutMatrix A>
+void matrix_rank_1_update_c(P &&, X x, Y y, E e, A a) noexcept {
+  linalg::matrix_rank_1_update_c(x, y, e, a);
+}
+
+#define __CF_LINALG_RANK_SCALED(name, kind, hermitian)                         \
+  template <__detail::Scalar S, __detail::kind X, __detail::TriangleOutput C,  \
+            __detail::Triangle T>                                              \
+  void name(S s, X x, C c, T t) {                                              \
+    __detail::rank_update<hermitian>(s, x, x, __detail::Overwrite{}, c, t);    \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Scalar S, __detail::kind X,     \
+            __detail::TriangleOutput C, __detail::Triangle T>                  \
+  void name(P &&, S s, X x, C c, T t) noexcept {                               \
+    linalg::name(s, x, c, t);                                                  \
+  }                                                                            \
+  template <__detail::Scalar S, __detail::kind X, __detail::Matrix E,          \
+            __detail::TriangleOutput C, __detail::Triangle T>                  \
+  void name(S s, X x, E e, C c, T t) {                                         \
+    __detail::rank_update<hermitian>(s, x, x, e, c, t);                        \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Scalar S, __detail::kind X,     \
+            __detail::Matrix E, __detail::TriangleOutput C,                    \
+            __detail::Triangle T>                                              \
+  void name(P &&, S s, X x, E e, C c, T t) noexcept {                          \
+    linalg::name(s, x, e, c, t);                                               \
+  }
+__CF_LINALG_RANK_SCALED(symmetric_matrix_rank_1_update, Vector, false)
+__CF_LINALG_RANK_SCALED(hermitian_matrix_rank_1_update, Vector, true)
+__CF_LINALG_RANK_SCALED(symmetric_matrix_rank_k_update, Matrix, false)
+__CF_LINALG_RANK_SCALED(hermitian_matrix_rank_k_update, Matrix, true)
+#undef __CF_LINALG_RANK_SCALED
+
+#define __CF_LINALG_RANK_PAIR(name, kind, hermitian)                           \
+  template <__detail::kind X, __detail::kind Y, __detail::TriangleOutput C,    \
+            __detail::Triangle T>                                              \
+  void name(X x, Y y, C c, T t) {                                              \
+    __detail::rank_update<hermitian>(__detail::PairUpdate{}, x, y,             \
+                                     __detail::Overwrite{}, c, t);             \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::kind X, __detail::kind Y,       \
+            __detail::TriangleOutput C, __detail::Triangle T>                  \
+  void name(P &&, X x, Y y, C c, T t) noexcept {                               \
+    linalg::name(x, y, c, t);                                                  \
+  }                                                                            \
+  template <__detail::kind X, __detail::kind Y, __detail::Matrix E,            \
+            __detail::TriangleOutput C, __detail::Triangle T>                  \
+  void name(X x, Y y, E e, C c, T t) {                                         \
+    __detail::rank_update<hermitian>(__detail::PairUpdate{}, x, y, e, c, t);   \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::kind X, __detail::kind Y,       \
+            __detail::Matrix E, __detail::TriangleOutput C,                    \
+            __detail::Triangle T>                                              \
+  void name(P &&, X x, Y y, E e, C c, T t) noexcept {                          \
+    linalg::name(x, y, e, c, t);                                               \
+  }
+__CF_LINALG_RANK_PAIR(symmetric_matrix_rank_2_update, Vector, false)
+__CF_LINALG_RANK_PAIR(hermitian_matrix_rank_2_update, Vector, true)
+__CF_LINALG_RANK_PAIR(symmetric_matrix_rank_2k_update, Matrix, false)
+__CF_LINALG_RANK_PAIR(hermitian_matrix_rank_2k_update, Matrix, true)
+#undef __CF_LINALG_RANK_PAIR
+
+} // namespace std::linalg

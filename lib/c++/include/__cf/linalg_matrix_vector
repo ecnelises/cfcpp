@@ -1,0 +1,50 @@
+#pragma once
+#include <__cf/linalg_product>
+
+namespace std::linalg {
+template <__detail::Matrix A, __detail::Vector X, __detail::OutVector Y>
+void matrix_vector_product(A a, X x, Y y) {
+  __detail::multiply<false, false>(a, __detail::General{}, x,
+                                   __detail::Overwrite{}, y);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Vector X,
+          __detail::OutVector Y>
+void matrix_vector_product(P &&, A a, X x, Y y) noexcept {
+  linalg::matrix_vector_product(a, x, y);
+}
+template <__detail::Matrix A, __detail::Vector X, __detail::Vector Y,
+          __detail::OutVector Z>
+void matrix_vector_product(A a, X x, Y y, Z z) {
+  __detail::multiply<false, false>(a, __detail::General{}, x, y, z);
+}
+template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Vector X,
+          __detail::Vector Y, __detail::OutVector Z>
+void matrix_vector_product(P &&, A a, X x, Y y, Z z) noexcept {
+  linalg::matrix_vector_product(a, x, y, z);
+}
+
+#define __CF_LINALG_MATVEC(name, hermitian)                                    \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Vector X,      \
+            __detail::OutVector Y>                                             \
+  void name(A a, T t, X x, Y y) {                                              \
+    __detail::multiply<false, hermitian>(a, t, x, __detail::Overwrite{}, y);   \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Vector X, __detail::OutVector Y>                         \
+  void name(P &&, A a, T t, X x, Y y) noexcept {                               \
+    linalg::name(a, t, x, y);                                                  \
+  }                                                                            \
+  template <__detail::Matrix A, __detail::Triangle T, __detail::Vector X,      \
+            __detail::Vector Y, __detail::OutVector Z>                         \
+  void name(A a, T t, X x, Y y, Z z) {                                         \
+    __detail::multiply<false, hermitian>(a, t, x, y, z);                       \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Matrix A, __detail::Triangle T, \
+            __detail::Vector X, __detail::Vector Y, __detail::OutVector Z>     \
+  void name(P &&, A a, T t, X x, Y y, Z z) noexcept {                          \
+    linalg::name(a, t, x, y, z);                                               \
+  }
+__CF_LINALG_MATVEC(symmetric_matrix_vector_product, false)
+__CF_LINALG_MATVEC(hermitian_matrix_vector_product, true)
+#undef __CF_LINALG_MATVEC
+} // namespace std::linalg

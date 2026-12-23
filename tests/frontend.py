@@ -91,6 +91,9 @@ int main() { example::Site::record(); }
         def test_valarray_selections(self):
             self.check_native_model("valarray_selections", 20, "2048 array selections\n")
 
+        def test_linalg_products(self):
+            self.check_native_model("linalg_products", 26, "9216 matrix systems\n")
+
         def test_mdspan_slices(self):
             self.check_native_model("mdspan_slices", 26, "5120 multidimensional selections\n")
 
@@ -727,6 +730,7 @@ int main() {
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
                     self.assertEqual("mdspan" in accepted, year >= 23)
+                    self.assertEqual("linalg" in accepted, year >= 26)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",
                                      "valarray", "execution", "map", "set",

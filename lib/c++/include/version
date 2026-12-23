@@ -26,6 +26,7 @@
 #include <__cf/version_inplace_vector>
 #include <__cf/version_ios>
 #include <__cf/version_iterator>
+#include <__cf/version_linalg>
 #include <__cf/version_list>
 #include <__cf/version_map>
 #include <__cf/version_mdspan>
