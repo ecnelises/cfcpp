@@ -119,22 +119,4 @@ template <class R> constexpr R narrow(double value) {
   return result;
 }
 } // namespace __cf_math
-
-#define __CF_ELEMENTARY(name, expr)                                            \
-  template <class T>                                                           \
-    requires is_arithmetic_v<T>                                                \
-  __CF_ROOT_CX __cf_math::Promote<T> name(T value) {                           \
-    double x = static_cast<double>(value);                                     \
-    return __cf_math::narrow<__cf_math::Promote<T>>(expr);                     \
-  }                                                                            \
-  __CF_ROOT_CX float name##f(float x) { return std::name(x); }                 \
-  __CF_ROOT_CX long double name##l(long double x) { return std::name(x); }
-__CF_ELEMENTARY(exp, __cf_math::exponential(x, false, false))
-__CF_ELEMENTARY(exp2, __cf_math::exponential(x, true, false))
-__CF_ELEMENTARY(expm1, __cf_math::exponential(x, false, true))
-__CF_ELEMENTARY(log, __cf_math::logarithm(x, 0))
-__CF_ELEMENTARY(log2, __cf_math::logarithm(x, 2))
-__CF_ELEMENTARY(log10, __cf_math::logarithm(x, 10))
-__CF_ELEMENTARY(log1p, __cf_math::log_plus_one(x))
-#undef __CF_ELEMENTARY
 } // namespace std

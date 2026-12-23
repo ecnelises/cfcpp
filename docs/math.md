@@ -98,3 +98,26 @@ model. The report gives the maximum distance between representable
 values for each function. The default two-step tolerance is a regression
 threshold. It does not imply correct rounding or an error bound over
 all inputs.
+
+## Trigonometric functions
+
+The [circular functions](../lib/c++/include/__cf/math_trig) reduce
+finite magnitudes to a quadrant and a remainder of magnitude at most π/4. Below 2^19, the first two pieces of π/2 have 33 significant
+bits each. Multiplication by the quadrant count is exact for each of
+those pieces. For larger angles a window of a 1,344-bit expansion of
+2/π supplies two quadrant bits and 192 fractional bits. The reduction
+complements the fraction before floating-point conversion when the
+nearest multiple is above the input.
+
+The sine and cosine polynomials use the low word of the reduced argument
+to correct the leading result. Tangent takes their ratio. Inverse
+functions use an arctangent series with an additional rotation for
+arguments near the diagonal. The signs of both input zeros matter for
+`atan2`.
+
+Run `python3 tests/trig_diff.py --count 4096` for the [decimal comparison](../tests/trig_diff.py).
+It computes π at 465 digits with the arithmetic-geometric mean iteration,
+checks every table limb and reduces magnitudes up to the binary64 maximum.
+The inverse function model uses repeated half-angle steps. The driver
+checks the signs of zeros and reports the greatest observed distance
+between binary64 results at both optimization levels.

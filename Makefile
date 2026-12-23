@@ -70,6 +70,7 @@ arithmetic: all
 .PHONY: math-diff
 math-diff: all
 	python3 tests/elementary_diff.py --compiler $(BIN)/cfcpp $(ELEMENTARY_FLAGS)
+	python3 tests/trig_diff.py --compiler $(BIN)/cfcpp $(TRIG_FLAGS)
 	python3 tests/math_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) $(MATH_FLAGS)
 
 .PHONY: random-exact

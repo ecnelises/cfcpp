@@ -241,5 +241,41 @@ inline long double nanl(const char *) {
 #include <__cf/math_fma>
 #include <__cf/math_remainder>
 #include <__cf/math_scale>
+#include <__cf/math_trig>
+
+namespace std {
+#define __CF_ELEMENTARY(name, expr)                                            \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  __CF_ROOT_CX __cf_math::Promote<T> name(T value) {                           \
+    double x = static_cast<double>(value);                                     \
+    return __cf_math::narrow<__cf_math::Promote<T>>(expr);                     \
+  }                                                                            \
+  __CF_ROOT_CX float name##f(float x) { return std::name(x); }                 \
+  __CF_ROOT_CX long double name##l(long double x) { return std::name(x); }
+__CF_ELEMENTARY(exp, __cf_math::exponential(x, false, false))
+__CF_ELEMENTARY(exp2, __cf_math::exponential(x, true, false))
+__CF_ELEMENTARY(expm1, __cf_math::exponential(x, false, true))
+__CF_ELEMENTARY(log, __cf_math::logarithm(x, 0))
+__CF_ELEMENTARY(log2, __cf_math::logarithm(x, 2))
+__CF_ELEMENTARY(log10, __cf_math::logarithm(x, 10))
+__CF_ELEMENTARY(log1p, __cf_math::log_plus_one(x))
+__CF_ELEMENTARY(sin, __cf_math::circle(x, 0))
+__CF_ELEMENTARY(cos, __cf_math::circle(x, 1))
+__CF_ELEMENTARY(tan, __cf_math::circle(x, 2))
+__CF_ELEMENTARY(atan, __cf_math::direction(x, 1))
+__CF_ELEMENTARY(asin, __cf_math::inverse_circle(x, false))
+__CF_ELEMENTARY(acos, __cf_math::inverse_circle(x, true))
+#undef __CF_ELEMENTARY
+template <class T, class U>
+  requires(is_arithmetic_v<T> && is_arithmetic_v<U>)
+__CF_ROOT_CX __cf_math::Common<T, U> atan2(T y, U x) {
+  return __cf_math::narrow<__cf_math::Common<T, U>>(__cf_math::direction(y, x));
+}
+__CF_ROOT_CX float atan2f(float y, float x) { return std::atan2(y, x); }
+__CF_ROOT_CX long double atan2l(long double y, long double x) {
+  return std::atan2(y, x);
+}
+} // namespace std
 #undef __CF_ROOT_CX
 #undef __CF_MATH_CX

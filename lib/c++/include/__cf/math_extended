@@ -1,0 +1,34 @@
+#pragma once
+
+namespace std::__cf_math {
+// Keep a second word for range reduction and for intermediate results
+// whose leading bits may cancel. Products here use bounded operands.
+struct Wide {
+  double hi, lo;
+
+  static constexpr Wide sum(double x, double y) {
+    double s = x + y;
+    double v = s - x;
+    return {s, (x - (s - v)) + (y - v)};
+  }
+  static constexpr Wide split(double x) {
+    double t = x * 134217729.0;
+    double h = t - (t - x);
+    return {h, x - h};
+  }
+  static constexpr Wide product(double x, double y) {
+    double p = x * y;
+    Wide a = split(x), b = split(y);
+    double err = ((a.hi * b.hi - p) + a.hi * b.lo + a.lo * b.hi) + a.lo * b.lo;
+    return {p, err};
+  }
+  constexpr Wide plus(Wide y) const {
+    Wide s = sum(hi, y.hi);
+    return sum(s.hi, s.lo + (lo + y.lo));
+  }
+  constexpr Wide times(Wide y) const {
+    Wide p = product(hi, y.hi);
+    return sum(p.hi, p.lo + (lo * y.hi + hi * y.lo));
+  }
+};
+} // namespace std::__cf_math

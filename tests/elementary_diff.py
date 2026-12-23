@@ -54,8 +54,8 @@ def reference(trial, ln2):
                  (ex, Decimal(2)**x, minus, log, log / ln2, y.log10(), plus))
 
 
-def main():
-    parser = ArgumentParser(description=__doc__)
+def arguments(description):
+    parser = ArgumentParser(description=description)
     parser.add_argument("--compiler", default="build/bin/cfcpp")
     parser.add_argument("--count", type=int, default=1024)
     parser.add_argument("--seed", type=int, default=5050)
@@ -63,22 +63,21 @@ def main():
     args = parser.parse_args()
     if args.count < 0 or args.max_ulp < 0:
         parser.error("count and error tolerance must be nonnegative")
-    trials = list(cases(args.seed, args.count))
-    with localcontext() as ctx:
-        ctx.prec = 90
-        ln2 = Decimal(2).ln()
-        expected = [reference(t, ln2) for t in trials]
+    return args
+
+
+def compare(args, trials, expected, fields, *flags):
     data = "".join(f"{bits(x):x} {bits(y):x} {bits(z):x}\n" for x, y, z in trials)
-    worst = dict.fromkeys(FIELDS, 0)
+    worst = dict.fromkeys(fields, 0)
     failures = 0
     with TemporaryDirectory() as tmp:
         exe = Path(tmp) / "probe"
         for level in ("-O0", "-O2"):
-            subprocess.run([args.compiler, "-std=c++26", level, SOURCE, "-o", exe],
+            subprocess.run([args.compiler, "-std=c++26", level, *flags, SOURCE, "-o", exe],
                            check=True, timeout=90)
             lines = subprocess.check_output([exe], input=data, text=True, timeout=90).splitlines()
             for trial, row, ref in zip(trials, lines, expected, strict=True):
-                for field, text, want in zip(FIELDS, row.split(), ref, strict=True):
+                for field, text, want in zip(fields, row.split(), ref, strict=True):
                     got = int(text, 16)
                     distance = abs(ordinal(got) - ordinal(want))
                     worst[field] = max(worst[field], distance)
@@ -88,6 +87,16 @@ def main():
                         failures += 1
     print(f"seed={args.seed} triples={len(trials)} levels=2 max_ulp={worst} failures={failures}")
     return int(failures != 0)
+
+
+def main():
+    args = arguments(__doc__)
+    trials = list(cases(args.seed, args.count))
+    with localcontext() as ctx:
+        ctx.prec = 90
+        ln2 = Decimal(2).ln()
+        expected = [reference(t, ln2) for t in trials]
+    return compare(args, trials, expected, FIELDS)
 
 
 if __name__ == "__main__":

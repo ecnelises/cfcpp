@@ -1,0 +1,182 @@
+#pragma once
+#include <__cf/math_extended>
+#include <numbers>
+
+namespace std::__cf_math {
+inline constexpr double half_pi = numbers::pi / 2;
+inline constexpr double half_pi_lo = 0x1.1a62633145c07p-54;
+
+// Little-endian limbs of floor(2^1344 * 2/pi). See the independent
+// decimal reconstruction in tests/trig_diff.py.
+inline constexpr uint32_t two_over_pi[42] = {
+    0x5ee61b08u, 0xa9e39161u, 0x9af4361du, 0xf0cfbc20u, 0xfc7b6babu,
+    0x56033046u, 0x1f8d5d08u, 0x6bfb5fb1u, 0x8a5292eau, 0x3d0739f7u,
+    0xebe5f17bu, 0x7527bac7u, 0x9e5fea2du, 0x4f463f66u, 0x27cb09b7u,
+    0x6d367ecfu, 0x5a0a6d1fu, 0xef2f118bu, 0xde05980fu, 0x1ff897ffu,
+    0xbdf9283bu, 0x9c845f8bu, 0x835339f4u, 0x3991d639u, 0xb45f7e41u,
+    0xe99c7026u, 0x2ebb4484u, 0xe88235f5u, 0xb129a73eu, 0xfe1deb1cu,
+    0x09d1921cu, 0x06492eeau, 0x424dd2e0u, 0xb7246e3au, 0xdebbc561u,
+    0xfe5163abu, 0x3c439041u, 0xdb629599u, 0xf534ddc0u, 0xfc2757d1u,
+    0x4e441529u, 0xa2f9836eu};
+
+struct Angle {
+  int quadrant;
+  Wide radians;
+};
+struct AngleDigits {
+  uint32_t words[10];
+  constexpr uint32_t at(int bit) const {
+    int shift = bit % 32;
+    return uint32_t((words[bit / 32] >> shift) |
+                    (uint64_t(words[bit / 32 + 1]) << (32 - shift)));
+  }
+};
+constexpr Angle large_angle(double x) {
+  Binary<double> parts(x);
+  // Retain two quadrant bits and 192 fractional bits. Limbs below the
+  // window could only affect the product by less than 2^(53-256).
+  int point = 1344 + 52 - parts.exponent;
+  int start = point / 32 - 8;
+  point -= start * 32;
+  AngleDigits result{};
+  for (int j = 0; j < 2; ++j) {
+    uint64_t digit = uint32_t(parts.significand >> (32 * j));
+    uint64_t carry = 0;
+    for (int i = 0; i < 10 - j; ++i) {
+      if (start + i < 42)
+        carry += digit * two_over_pi[start + i];
+      carry += result.words[i + j];
+      result.words[i + j] = uint32_t(carry);
+      carry >>= 32;
+    }
+  }
+  int quadrant = result.at(point) & 3;
+  bool up = (result.at(point - 1) & 1) != 0;
+  if (up)
+    quadrant = (quadrant + 1) & 3;
+  // Complement before converting to floating point, so a value just
+  // below an integer retains all significant bits of its remainder.
+  Wide fraction{0, 0};
+  for (int i = 6; i > 0; --i) {
+    uint32_t limb = result.at(point - i * 32);
+    if (up)
+      limb = ~limb;
+    Wide partial = Wide::sum(double(limb), fraction.hi);
+    fraction.hi = partial.hi * 0x1p-32;
+    fraction.lo = (partial.lo + fraction.lo) * 0x1p-32;
+  }
+  Wide scale{half_pi, half_pi_lo};
+  Wide radians = fraction.times(scale);
+  if (up)
+    return {quadrant, {-radians.hi, -radians.lo}};
+  return {quadrant, radians};
+}
+
+constexpr Angle reduce_angle(double x) {
+  if (x <= half_pi / 2)
+    return {0, {x, 0}};
+  if (x >= 0x1p19)
+    return large_angle(x);
+  // At most 19 integer bits multiply each 33-bit leading piece.
+  int n = int(x * (2 * numbers::inv_pi) + 0.5);
+  double r = x - n * 0x1.921fb54400000p+0;
+  Wide t = Wide::sum(r, -n * 0x1.0b4611a600000p-34);
+  return {n & 3, Wide::sum(t.hi, t.lo - n * 0x1.3198a2e037073p-69)};
+}
+
+constexpr double circle(double x, int kind) {
+  if (std::isnan(x))
+    return x;
+  if (std::isinf(x)) {
+    report(EDOM);
+    return numeric_limits<double>::quiet_NaN();
+  }
+  if (absolute(x) < 0x1p-28)
+    return kind == 1 ? 1.0 : x;
+  Angle angle = reduce_angle(absolute(x));
+  double y = angle.radians.hi, low = angle.radians.lo;
+  double z = y * y;
+  // Taylor series on [-pi/4, pi/4]. Fold in the range reduction
+  // residual through the derivatives of sine and cosine.
+  double s = -1.0 / 121645100408832000.0;
+  s = 1.0 / 355687428096000.0 + z * s;
+  s = -1.0 / 1307674368000.0 + z * s;
+  s = 1.0 / 6227020800.0 + z * s;
+  s = -1.0 / 39916800.0 + z * s;
+  s = 1.0 / 362880.0 + z * s;
+  s = -1.0 / 5040.0 + z * s;
+  s = 1.0 / 120.0 + z * s;
+  s = -1.0 / 6.0 + z * s;
+  double c = -1.0 / 6402373705728000.0;
+  c = 1.0 / 20922789888000.0 + z * c;
+  c = -1.0 / 87178291200.0 + z * c;
+  c = 1.0 / 479001600.0 + z * c;
+  c = -1.0 / 3628800.0 + z * c;
+  c = 1.0 / 40320.0 + z * c;
+  c = -1.0 / 720.0 + z * c;
+  c = 1.0 / 24.0 + z * c;
+  double head = 1 - z * 0.5;
+  c = head + (((1 - head) - z * 0.5) + (z * z * c - y * low));
+  s = y + (y * z * s + low * c);
+  if (angle.quadrant & 1) {
+    double saved = s;
+    s = c;
+    c = -saved;
+  }
+  if (angle.quadrant & 2) {
+    s = -s;
+    c = -c;
+  }
+  if (x < 0)
+    s = -s;
+  return kind == 0 ? s : kind == 1 ? c : s / c;
+}
+
+// Map a first-octant tangent into [-tan(pi/8), tan(pi/8)].
+constexpr double first_octant(double t) {
+  bool rotate = t > numbers::sqrt2 - 1;
+  double v = rotate ? (t - 1) / (t + 1) : t;
+  if (absolute(v) < 0x1p-28 && !rotate)
+    return v;
+  double square = v * v, p = 0;
+  for (int i = 49; i >= 3; i -= 2)
+    p = 1.0 / i - square * p;
+  double correction = -v * square * p;
+  if (!rotate)
+    return v + correction;
+  Wide sum = Wide::sum(half_pi / 2, v);
+  return sum.hi + (sum.lo + (half_pi_lo / 2 + correction));
+}
+
+constexpr double direction(double y, double x) {
+  if (std::isnan(x) || std::isnan(y))
+    return numeric_limits<double>::quiet_NaN();
+  double a = absolute(x), b = absolute(y);
+  bool left = std::signbit(x);
+  double theta;
+  if (b == 0)
+    theta = left ? numbers::pi : 0;
+  else if (a == b)
+    theta = left ? 3 * (half_pi / 2) : half_pi / 2;
+  else if (a < b) {
+    double phi = first_octant(a / b);
+    theta = half_pi + (half_pi_lo + (left ? phi : -phi));
+  } else {
+    theta = first_octant(b / a);
+    if (left)
+      theta = numbers::pi - (theta - 2 * half_pi_lo);
+  }
+  return Binary<double>::with_sign(theta, y);
+}
+
+constexpr double inverse_circle(double x, bool cosine) {
+  if (std::isnan(x))
+    return x;
+  if (absolute(x) > 1) {
+    report(EDOM);
+    return numeric_limits<double>::quiet_NaN();
+  }
+  double other = root((1 - x) * (1 + x));
+  return cosine ? direction(other, x) : direction(x, other);
+}
+} // namespace std::__cf_math
