@@ -188,6 +188,24 @@ void Parser::invent_parameters(Template &def) {
         diagnostic(tokens[i].loc, "unclosed function parameter list");
       auto forms = split_arguments(
           Tokens(tokens.begin() + i + 2, tokens.begin() + end - 1));
+      if (name == "operator new" || name == "operator new[]" ||
+          name == "operator delete" || name == "operator delete[]") {
+        auto dependent = [&](const Token &t) {
+          return t.is("auto") ||
+                 std::ranges::any_of(def.params, [&](const TemplateParam &p) {
+                   return p.name == t.text;
+                 });
+        };
+        if (forms.size() < 2 ||
+            (forms.size() == 2 && forms.back().size() == 1 &&
+             forms.back()[0].is("...")) ||
+            std::any_of(tokens.begin(), tokens.begin() + i, dependent) ||
+            std::ranges::any_of(forms.front(), dependent))
+          diagnostic(tokens[i].loc,
+                     "storage operator templates require a non-dependent "
+                     "result and first parameter and at least two parameters",
+                     "E.allocation.template");
+      }
       for (auto &form : forms) {
         if (form.empty() || !form.front().is("this"))
           continue;

@@ -450,7 +450,7 @@ int Lower::binary(Expr e) {
 int Lower::external(const string &symbol, ir::Type t, vector<int> args) {
   return b.emit(ir::Call, t, std::move(args), 0, 0, symbol);
 }
-int Lower::call(Expr e, int destination) {
+int Lower::call(Expr e, int destination, vector<int> *arguments) {
   bool indirect = e->kind == N::Indirect;
   bool member = indirect && e->arg()->kind == N::MemberAccess &&
                 e->arg()->type->k == K::Fn;
@@ -511,6 +511,10 @@ int Lower::call(Expr e, int destination) {
     } else
       args.push_back(formal && formal->ref() ? place(arg) : value(arg));
   }
+  // A matching placement delete must reuse the converted arguments if
+  // initialization fails, without evaluating the placement list again.
+  if (arguments)
+    *arguments = args;
   b.loc = e->loc;
   auto id = b.emit(indirect ? ir::Indirect : ir::Call,
                    ret->indirect_value() ? ir::Void : ret->ir_type(),

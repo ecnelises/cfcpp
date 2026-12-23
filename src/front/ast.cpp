@@ -256,8 +256,14 @@ string type_code(Ty t) {
   return path(t->name);
 }
 string Context::mangle(const Function &f) const {
-  if (f.c_link || f.name == "main")
-    return unqualified(f.name);
+  if (f.c_link || f.name == "main") {
+    auto name = unqualified(f.name);
+    // An operator-function-id has no spelling as a C identifier.
+    // Keep the operator code, omitting the overloaded parameter list.
+    if (name.starts_with("operator "))
+      return "_Z" + path(name, false, false, false, K::Void, false, false);
+    return name;
+  }
   string s = "_Z" + path(f.name, f.is_const, f.ctor, f.dtor, f.ref_qualifier,
                          f.explicit_object(), f.is_volatile);
   if (f.params.empty() && !f.variadic)
@@ -321,6 +327,10 @@ Json Node::json() const {
       j["bit_field"] = true;
     j["type"] = type->name;
     j["category"] = lvalue ? "lvalue" : xvalue ? "xvalue" : "prvalue";
+  }
+  if (kind == N::New || kind == N::Delete) {
+    j["array"] = bool(bits);
+    j["array_cookie"] = array_cookie;
   }
   if (kind == N::Literal || kind == N::Case || kind == N::ConstantAddress)
     j["bits"] = int64_t(bits);
@@ -397,7 +407,8 @@ Json Record::json() const {
 Json Context::json() const {
   Json::Array funcs, objects, classes, patterns;
   for (auto &f : functions)
-    funcs.push_back(f.json());
+    if (f.loc.file != "<implicit>")
+      funcs.push_back(f.json());
   for (auto &v : variables)
     if (v.storage == Storage::Global) {
       auto j = v.json();

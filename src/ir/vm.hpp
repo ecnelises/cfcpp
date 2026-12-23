@@ -42,6 +42,15 @@ class VM {
     bool writable;
     Storage storage;
     size_t new_alignment = 0;
+    struct NewObject {
+      size_t size;
+      string_view type;
+      bool array;
+    };
+    // An allocation function can serve many new-expressions from one
+    // region, including suballocations in a user-defined arena.
+    std::map<size_t, vector<NewObject>> new_objects;
+    std::map<size_t, NewObject> allocator_blocks;
     std::map<size_t, Provenance> pointers;
     // Keep ordinary bytes compact. Only partially written bytes need
     // an additional bit mask, which follows representation copies.

@@ -191,6 +191,8 @@ void Parser::coroutine_allocation(Coroutine &info, const Args &parameters,
   Args args{size_value};
   if (scope)
     args.insert(args.end(), parameters.begin(), parameters.end());
+  else if (info.failure && ctx.globals.contains("std::nothrow"))
+    args.push_back(ctx.use(ctx.globals.at("std::nothrow"), loc));
   auto candidates = functions(name, args, loc);
   auto allocation = best_overload(candidates, args, nullptr);
   if (scope && args.size() > 1 && !allocation &&
@@ -199,7 +201,7 @@ void Parser::coroutine_allocation(Coroutine &info, const Args &parameters,
     candidates = functions(name, args, loc);
     allocation = best_overload(candidates, args, nullptr);
   }
-  if (allocation && (scope || !info.failure)) {
+  if (allocation && (scope || !info.failure || args.size() == 2)) {
     auto selected = *allocation;
     if (selected->result != address || selected->params.empty() ||
         selected->params.front()->type != size)

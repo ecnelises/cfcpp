@@ -62,6 +62,9 @@ struct Lower {
     Ty type;
     bool array, placement;
     int constructed, bytes;
+    Function *deallocate = nullptr;
+    vector<int> arguments;
+    bool custom_placement = false;
   };
   // Keep the order of completion relative to temporaries, including an
   // allocation inside a subobject initializer or the result of a return.
@@ -76,6 +79,8 @@ struct Lower {
   void destroy_array(int address, Ty type, int count);
   void init_elements(int address, Ty type, int count, Expr repeated);
   void discard_allocation(const Allocation &allocation);
+  void release_storage(Function *function, int storage, Ty type, int bytes,
+                       bool array);
   int initializing_guard = 0;
   int exception_state();
   int exception_operation(Expr e);
@@ -132,7 +137,7 @@ struct Lower {
   int offset(int p, int64_t n);
   int binary(Expr e);
   int select(Expr e, bool address, int destination = 0);
-  int call(Expr e, int destination = 0);
+  int call(Expr e, int destination = 0, vector<int> *arguments = nullptr);
   int external(const string &symbol, ir::Type t, vector<int> args);
   void init(int p, Ty type, Expr e);
   void init_field(int base, int dest, Variable *field, Expr e);

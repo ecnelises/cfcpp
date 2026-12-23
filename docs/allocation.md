@@ -1,0 +1,34 @@
+# Allocation functions and object lifetime
+
+## Declarations and Selection
+
+[The frontend](../src/front/storage.cpp) establishes 12 global implicit declarations according to [basic.stc.dynamic](https://timsong-cpp.github.io/cppwp/n5050/basic.stc.dynamic.general). Basic types and aligned enumerations may appear in function signatures, but users still require the corresponding declarations to look up standard library type names. If the source file does not include `<new>` and the generated code utilizes implicit declarations, the compiler compiles the [target library](../lib/c++/include/new) in an independent context and merges the required weak definitions. The user's header file search paths and macros do not modify this context. Replacement definitions provided by the program take precedence.
+
+`new` The expression first looks up class members, and the leading `::` can specify a global lookup. Allocation overload resolution uses the requested number of bytes, the required alignment value, and the placement arguments. Only if no match is found does it change whether the alignment value is passed and retry. Ordinary deallocation prefers destroying delete, then considers alignment, with in-class selection preferring the version without a size parameter. Global ordinary deallocation prefers the version with a size parameter for complete single objects or arrays requiring destruction.
+
+The `new` node of the semantic tree retains the number of elements, duplicate initializers, storage address or allocation call, and the explicitly written initializers for each element. `callee` denotes the deallocation function to be called upon initialization failure. You can examine the representation of the side-effectful argument](../tests/conformance/cases/language/class-new-placement.cpp) in [within the semantic tree and CFIR.
+
+~~~sh
+src=tests/conformance/cases/language/class-new-placement.cpp
+build/bin/cfcpp --emit-ast --pretty "$src"
+build/bin/cfcpp-fe --target=vm "$src" | build/bin/cfcpp-opt -O2 - | build/bin/cfcpp-vm --json -
+~~~
+
+## Initialization, Exceptions, and Release
+
+- If a non-throwing allocation function returns a null pointer, initialization is skipped. Allocation is still performed when the number of array elements is zero. Constant evaluation omits calls to replaceable global allocation functions and requires that dynamic storage be deallocated before the evaluation is complete.
+- [Initialization rollback](../src/front/allocation.cpp)saves the transformed placement arguments. If the constructor throws an exception, the compiler destructs the completed array prefix in reverse order and calls the matching deallocation function with the original arguments. If no unique matching placement delete is found, exception propagation continues directly.
+- Native targets use a 16-byte prefix for arrays with non-trivial destructors or for arrays that require passing the size to a class deallocation function. The non-allocating placement array forms in the standard library do not use a prefix. The VM stores the length in the object record.
+- Virtual destruction obtains the complete object address and size from the [dynamic dispatch table](../src/front/dispatch.cpp). The destroying delete of the dynamic type takes over destruction. Explicit global deallocation still dispatches destruction dynamically and bypasses class-specific deallocation.
+- `std::allocator` requests global scalar allocation at runtime. Constant evaluation and the VM distinguish between acquired storage, active elements, and ended lifetimes. The default polymorphic allocation path is described in [memory resources](memory-resources.md).
+
+## Check boundaries
+
+The VM records newly created objects using allocation regions, offsets, and types, and separately verifies the size and alignment of global allocations, the scalar or array category of `new` expressions, and the element type and count of allocator blocks. There is no complete model for free-managed user memory pools, all object replacement scenarios, arbitrary aliasing, or cross-thread interleaving. The runtime does not prove that every unexecuted path is free of undefined behavior. Limitations remain regarding native class layout, target ABI compatibility, and cross-thread isolation when exceptions are thrown.
+
+[Standard tests](../tests/conformance/README.md)and[implementation strategy regressions](../tests/frontend.py)are recorded separately. `std::allocator` The timing and number of calls to global functions, as well as whether coroutine frame allocation can be omitted, are determined by the implementation. The regression suite separately checks the number of calls currently chosen by cfcpp.
+
+~~~sh
+python3 tests/conformance/run.py --filter 'global-new-|class-new-|allocator-storage-' --strict
+python3 tests/run.py build/bin -k replacement_allocation
+~~~

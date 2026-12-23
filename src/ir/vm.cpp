@@ -514,8 +514,94 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   auto object_type = separator == string::npos
                          ? string_view{}
                          : string_view(name).substr(separator + 1);
+  if (!strict && operation == "__cf_allocator_start" && args.size() == 4) {
+    auto p = args[0];
+    auto count = args[1].bits, stride = args[2].bits, alignment = args[3].bits;
+    if (!stride || !std::has_single_bit(alignment) ||
+        count > UINT64_MAX / stride)
+      error("invalid allocator element layout");
+    auto bytes = count * stride;
+    auto [region, offset] = resolve(p, bytes, true, alignment, true);
+    auto &blocks = region->allocator_blocks;
+    if (blocks.contains(offset))
+      ub("lifetime", "overlapping active allocator storage");
+    blocks.emplace(offset, Region::NewObject{count, object_type, true});
+    region->forget(offset, bytes);
+    region->initialized.replace(offset, bytes, bytes, Inactive);
+    p.origin.lo = p.bits;
+    p.origin.hi = p.bits + bytes;
+    return p;
+  }
+  if (!strict && operation == "__cf_allocator_end" && args.size() == 3) {
+    auto p = args[0];
+    auto owner = memory.find(p.origin.owner);
+    if (owner == memory.end())
+      ub("deallocation", "allocator storage already released");
+    auto &region = owner->second;
+    auto offset = p.bits - owner->first;
+    auto it = region.allocator_blocks.find(offset);
+    if (it == region.allocator_blocks.end() || it->second.type != object_type ||
+        it->second.size != args[1].bits)
+      ub("deallocation", "allocator address, type or count mismatch");
+    auto stride = args[2].bits;
+    if (!stride || it->second.size > (region.bytes.size() - offset) / stride)
+      error("invalid allocator element layout");
+    auto size = it->second.size * stride;
+    region.allocator_blocks.erase(it);
+    region.initialized.replace(offset, size, size, Inactive);
+    return 0;
+  }
+  if (strict && operation == "__cf_nonconstant_allocation")
+    error("non-replaceable allocation in a constant expression");
+  if (operation == "__cf_new_object" && args.size() == 4) {
+    auto p = args[0];
+    auto size = args[1].bits, alignment = args[2].bits;
+    if (!std::has_single_bit(alignment))
+      error("invalid allocation alignment");
+    auto [region, offset] = resolve(p, size, true, alignment, true);
+    region->new_objects[offset].push_back(
+        {size, object_type, bool(args[3].bits)});
+    forget_members(*region, p, size);
+    region->begin_object(offset, size, object_type);
+    region->forget(offset, size);
+    region->initialized.replace(offset, size, size, Uninitialized);
+    return p;
+  }
+  if ((operation == "__cf_delete_object" && args.size() == 3) ||
+      (operation == "__cf_abort_new" && args.size() == 2)) {
+    auto p = args[0];
+    auto owner = memory.find(p.origin.owner);
+    if (owner == memory.end())
+      ub("deallocation", "missing or already released dynamic object");
+    auto &region = owner->second;
+    auto offset = p.bits - owner->first;
+    auto it = region.new_objects.find(offset);
+    if (it == region.new_objects.end())
+      ub("deallocation", "pointer does not designate a dynamic object");
+    auto object = it->second.back();
+    if (operation == "__cf_delete_object") {
+      if (object.array != bool(args[1].bits))
+        ub("deallocation", "array and scalar new/delete mismatch");
+      if (!args[2].bits && object_type != object.type)
+        ub("deallocation", "type differs from the dynamically allocated type");
+    } else {
+      region.end_object(offset, object.size, object.type);
+      region.initialized.replace(offset, object.size, object.size, Inactive);
+    }
+    it->second.pop_back();
+    if (it->second.empty())
+      region.new_objects.erase(it);
+    return object.size;
+  }
+  if (operation == "__cf_retire" && args.size() == 2) {
+    auto size = args[1].bits;
+    auto [region, offset] = resolve(args[0], size, false, 1, true);
+    region->initialized.replace(offset, size, size, Inactive);
+    region->forget(offset, size);
+    return 0;
+  }
   if ((operation == "__cf_construct_at" || operation == "__cf_placement") &&
-      args.size() == 3) {
+      (args.size() == 3 || args.size() == 4)) {
     if (strict && mod.dialect.year < 26 && operation == "__cf_placement")
       error("placement new in constant evaluation requires C++26");
     auto p = args[0];
@@ -523,6 +609,13 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     if (!align || (align & (align - 1)) || align > 16)
       error("invalid object alignment");
     auto [r, off] = resolve(p, n, true, align, true);
+    // A non-allocating scalar new-expression may occupy storage from
+    // a direct call to the corresponding global allocation function.
+    if (operation == "__cf_placement" && args.size() == 4 && !args[3].bits &&
+        off == 0 && r->storage == ScalarNew && !p.origin.allocation &&
+        r->allocator_blocks.empty() && n == r->bytes.size() &&
+        !r->new_objects.contains(off))
+      r->new_objects[off].push_back({n, object_type, false});
     if (p.origin.path && !paths[p.origin.path].subobject)
       activate(p, 1, true);
     forget_members(*r, p, n);
@@ -669,11 +762,12 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     if (name == "__cf_new_array")
       return alloc(v.bits, ArrayNew);
     if ((name == "free" && !strict) || name == "__cf_delete" ||
+        (!strict && name == "__cf_operator_release") ||
         name == "__cf_delete_array") {
       if (v.bits) {
-        Storage expected = name == "free"          ? Heap
-                           : name == "__cf_delete" ? ScalarNew
-                                                   : ArrayNew;
+        Storage expected = name == "free"                ? Heap
+                           : name == "__cf_delete_array" ? ArrayNew
+                                                         : ScalarNew;
         if (v.bits != v.origin.owner || !memory.contains(v.bits) ||
             memory.at(v.bits).storage != expected)
           ub("deallocation", "invalid, mismatched, or repeated deallocation");

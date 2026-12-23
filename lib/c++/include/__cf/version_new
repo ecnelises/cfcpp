@@ -1,5 +1,6 @@
 #pragma once
 #define __cpp_lib_hardware_interference_size 201703L
+#define __cpp_lib_destroying_delete 201806L
 #define __cpp_lib_launder 201606L
 #if __cplusplus >= 202603L
 #define __cpp_lib_constexpr_new 202406L

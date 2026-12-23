@@ -1,4 +1,6 @@
 #include "front/lower.hpp"
+#include "front/parser.hpp"
+#include "front/pp.hpp"
 #include "front/union.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
@@ -371,7 +373,8 @@ namespace {
 // Preserve every externally defined function or object and static lifetime
 // routine. Internal entities, implicit template instantiations and inline
 // definitions need code or data only if reachable (possibly via a relocation).
-void select_definitions(ir::Module &m, const string &entry) {
+std::unordered_set<string> select_definitions(ir::Module &m,
+                                              const string &entry) {
   std::unordered_set<string> used;
   vector<string> pending;
   Map<const ir::Function *> functions;
@@ -404,6 +407,7 @@ void select_definitions(ir::Module &m, const string &entry) {
   auto unused = [&](const auto &def) { return !used.contains(def.name); };
   std::erase_if(m.functions, unused);
   std::erase_if(m.data, unused);
+  return used;
 }
 } // namespace
 bool needs_destruction(Ty t) {
@@ -413,7 +417,8 @@ bool needs_destruction(Ty t) {
     return false;
   return !t->record->destructor.trivial;
 }
-ir::Module lower(Context &ctx) {
+namespace {
+ir::Module lower_unit(Context &ctx) {
   ir::Module module;
   module.target = ctx.opt.target;
   module.dialect = ctx.opt.dialect;
@@ -453,7 +458,35 @@ ir::Module lower(Context &ctx) {
     if (f.body && !f.immediate && !f.imported)
       Lower(ctx, module).function(f);
   module.verify();
-  select_definitions(module, ctx.opt.entry);
+  return module;
+}
+} // namespace
+
+ir::Module lower(Context &ctx) {
+  auto module = lower_unit(ctx);
+  auto used = select_definitions(module, ctx.opt.entry);
+  bool storage = std::ranges::any_of(ctx.functions, [&](const Function &f) {
+    return f.loc.file == "<implicit>" && used.contains(f.symbol);
+  });
+  if (storage && !ctx.opt.resources.empty()) {
+    // The implicit declarations do not make any standard-library name
+    // visible. Compile the needed weak defaults in an isolated context,
+    // independent of user macros and header search paths.
+    Options opts;
+    opts.target = ctx.opt.target;
+    opts.dialect = ctx.opt.dialect;
+    opts.resources = ctx.opt.resources;
+    opts.freestanding = ctx.opt.freestanding;
+    opts.nostdlib = ctx.opt.nostdlib;
+    auto header = Preprocessor(opts).run("<storage>", "#include <new>\n");
+    Context runtime(opts);
+    Parser(runtime, header.parser_tokens()).translation_unit();
+    vector<ir::Module> units;
+    units.push_back(std::move(module));
+    units.push_back(lower_unit(runtime));
+    module = ir::merge(std::move(units));
+    select_definitions(module, ctx.opt.entry);
+  }
   return module;
 }
 } // namespace cf::front

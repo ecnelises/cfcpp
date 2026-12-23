@@ -203,7 +203,7 @@ struct Node {
   Function *fn = nullptr;
   bool lvalue = false;
   bool xvalue = false;
-  bool checked = false, parenthesized = false;
+  bool array_cookie = false, parenthesized = false;
   bool integer_literal = false;
   Record *access_through = nullptr;
   Variable *bit_field() const;
@@ -334,6 +334,7 @@ struct Record {
   // before any specialization has entered the method table.
   bool has_constructor_template = false;
   bool is_final = false, abstract = false, virtual_destructor = false;
+  Function *deallocation = nullptr;
   SpecialMember default_ctor, destructor;
   bool const_default = false;
   Record *enclosing = nullptr;

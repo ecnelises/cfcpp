@@ -53,6 +53,10 @@ Observe `code=E.vm.ub.lifetime` and `location`. The native version of the same p
 
 For example, running `cfcpp --run --json tests/conformance/cases/vm/coroutine-local.cpp` reveals the source of stale references. Automatic objects within a frame utilize separate virtual storage, meaning the VM may differ from the native frame in size and address layout. The current checks do not cover all cases of multithreaded handover, forged handles, or storage reuse by all user-defined allocators.
 
+## Dynamic allocation
+
+[Dynamic allocation](allocation.md)tracks the objects created by each `new` expression. The VM checks the form of allocation and deallocation, the matching types, known sizes, and alignment. You can use `cfcpp --run --json tests/conformance/cases/vm/class-new-type.cpp` to verify `E.vm.ub.deallocation` when element types do not match.
+
 ## Memory resources
 
 Allocations from a [polymorphic memory resource](memory-resources.md) establish new pointer identities. The VM checks the lifetime of that allocation and its upstream allocations upon access, and verifies boundaries based on the requested number of bytes. Deallocation must also match the original address, size, and alignment. You can use `tests/conformance/cases/vm/pmr-expired.cpp` to check whether old pointers correctly report `E.vm.ub.lifetime` after in-place reallocation in an external buffer.

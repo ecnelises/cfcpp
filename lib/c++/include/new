@@ -50,7 +50,7 @@ extern "C" {
 void *__cf_operator_allocate(size_t, size_t) noexcept;
 void __cf_operator_check(void *, size_t, size_t, bool) noexcept;
 void __cf_operator_array(void *, bool) noexcept;
-void __cf_delete(void *) noexcept;
+void __cf_operator_release(void *) noexcept;
 }
 #endif
 inline void *try_new(size_t n, size_t alignment) noexcept {
@@ -92,7 +92,7 @@ inline void *allocate_bytes(size_t n, size_t alignment) {
 inline void free_bytes(void *p, size_t alignment) noexcept {
 #ifdef __CFCPP_VM__
   __cf_operator_check(p, 0, alignment, false);
-  __cf_delete(p);
+  __cf_operator_release(p);
 #else
   if (p && alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
     p = *reinterpret_cast<unsigned char **>(static_cast<unsigned char *>(p) -

@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 #include <bit>
@@ -342,10 +343,11 @@ Expr Parser::prefix() {
     }
     --pos;
   }
-  if (is("::") && (is("new", 1) || is("delete", 1)))
+  bool global_storage = is("::") && (is("new", 1) || is("delete", 1));
+  if (global_storage)
     pop();
   if (take("new"))
-    return allocation(t.loc, false);
+    return allocation(t.loc, false, global_storage);
   if (take("__builtin_cfcpp_construct_at"))
     return allocation(t.loc, true);
   if (take("__builtin_cfcpp_allocate"))
@@ -364,9 +366,15 @@ Expr Parser::prefix() {
     if (ctx.opt.dialect.year >= 26 && arg->type->elem->incomplete())
       diagnostic(t.loc, "deleting an incomplete class type",
                  "E.delete.incomplete");
-    require_destructor(arg->type->elem, t.loc);
-    auto n = ctx.make(N::Delete, t.loc, ty[K::Void], {arg});
+    auto type = arg->type->elem;
+    auto deallocate = select_deallocation(type, t.loc, array, global_storage);
+    if (!delete_form(deallocate, ty).destroying)
+      require_destructor(type, t.loc);
+    auto n = ctx.make(N::Delete, t.loc, ty[K::Void], {arg},
+                      global_storage ? "global" : "");
+    n->fn = deallocate;
     n->bits = array;
+    n->array_cookie = array && array_cookie(type, t.loc);
     return n;
   }
   return postfix(primary());

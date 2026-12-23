@@ -65,6 +65,9 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
     add("__cpp_multidimensional_subscript", "202211L");
   }
   add("__cpp_impl_coroutine", "201902L");
+  add("__cpp_impl_destroying_delete", "201806L");
+  add("__cpp_sized_deallocation", "201309L");
+  add("__cpp_aligned_new", "201606L");
   add("__cplusplus", to_string(opt.dialect.macro()) + "L");
   if (opt.dialect.future) {
     add("__CFCPP_FUTURE__");

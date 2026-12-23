@@ -313,6 +313,25 @@ int main() {
                     tool("", opt, src, "-o", exe)
                     self.assertEqual(subprocess.run([exe], timeout=5).returncode, 0)
 
+        def test_replacement_allocation_policy(self):
+            # [allocator.members] leaves call frequency unspecified.
+            # cfcpp deliberately performs the observable replacement calls.
+            cases = ("allocator-storage-replace", "allocator-storage-failure",
+                     "class-new-coroutine-failure", "class-new-replace-nothrow")
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "allocate"
+                for name in cases:
+                    source = ROOT / "tests/programs" / (name + ".cpp")
+                    for opt in ("-O0", "-O2"):
+                        with self.subTest(source=name, opt=opt):
+                            actual = json.loads(tool("", "--run", "--json", opt, source))
+                            self.assertEqual((actual["result"], actual["stdout"], actual["stderr"]),
+                                             (42, "", ""))
+                            tool("", opt, source, "-o", exe)
+                            native = subprocess.run([exe], timeout=10, capture_output=True)
+                            self.assertEqual((native.returncode, native.stdout, native.stderr),
+                                             (42, b"", b""))
+
         def test_synchronized_pool_and_default_resource(self):
             with tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / "tests/programs/pool_threads.cpp"

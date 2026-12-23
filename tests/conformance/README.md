@@ -77,6 +77,13 @@ Each error test case is permitted only one `// cf-fail` marker. Semantic diagnos
 
 The intensity of VM checks is part of this project's execution policy. Undefined behavior has no portable runtime result under the C++ standard. Such cases are not sent to the native backend for execution or handed to the reference compiler. Erroneous behavior in C++26 is counted separately. Well-defined cases can request differential verification via `--reference g++`, and are explicitly skipped if the language macros of the selected compiler do not reach the draft values. Diagnostic numbers from the reference compiler are not included in the comparison. Discrepancies must be judged against the standard clauses, and automatically rewriting expected results based on the output of any compiler is prohibited.
 
+### Differences in the contrast of dynamic allocation
+
+- [Alignment parameter retry](cases/language/class-new-aligned.cpp)Based on [N4861](https://timsong-cpp.github.io/cppwp/n4861/expr.new), [N4950](https://timsong-cpp.github.io/cppwp/n4950/expr.new) and [N5050](https://timsong-cpp.github.io/cppwp/n5050/expr.new). If no match is found for ordinary allocation, the alignment argument is added and resolution is attempted again. Both GCC 14 and Clang 19 rejected this program in local C++23 comparisons.
+- [When matching a deleted placement delete](cases/diagnostics/class-new-placement-deleted.cpp), cfcpp and Clang 19 report an error at the `new` expression, while GCC 14 accepts it. The [expr.new](https://timsong-cpp.github.io/cppwp/n5050/expr.new#29) in N5050 explicitly requires that the selected function be accessible and not deleted.
+- [Non-throwing allocation in constant evaluation](cases/language/class-new-constexpr-nothrow.cpp)is based on [expr.const](https://timsong-cpp.github.io/cppwp/n4950/expr.const)and [new.delete.single](https://timsong-cpp.github.io/cppwp/n4950/new.delete.single).`nothrow`The version is replaceable, and the allocation call is omitted during evaluation. GCC 14 diagnoses it as a call to a non-`constexpr`function in C++20 and C++23, while Clang 19 accepts it in C++23.
+- [Implementation strategy test](../frontend.py)Verify separately the actual number of calls cfcpp makes to the global replacement function. The standard permits allocation omission or reuse, so the specific count is not considered for clause coverage.
+
 ### Reference compiler and library capabilities
 
 ~~~sh

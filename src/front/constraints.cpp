@@ -296,7 +296,7 @@ bool Parser::can_throw(Expr e) const {
   if (!e)
     return false;
   if (implicit_operation_throws(e) || e->kind == N::Throw ||
-      e->kind == N::New ||
+      (e->kind == N::New && !e->arg(2)) ||
       (e->kind == N::Indirect &&
        !(e->arg()->type->k == K::Fn ? e->arg()->type : e->arg()->type->elem)
             ->no_throw) ||

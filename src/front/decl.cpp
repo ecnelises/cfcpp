@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/character.hpp"
 #include "front/diagnostic.hpp"
 #include "front/layout.hpp"
@@ -8,6 +9,11 @@
 
 namespace cf::front {
 void Parser::translation_unit() {
+  if (std::ranges::any_of(tokens, [](const Token &t) {
+        return t.is("new") || t.is("delete") || t.is("co_return") ||
+               t.is("co_await") || t.is("co_yield");
+      }))
+    declare_storage(ctx);
   while (!done())
     item();
 }
@@ -690,9 +696,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   }
   // Class-specific allocation and deallocation functions are static
   // even if their declarations omit the static specifier.
-  bool storage_operator =
-      d.name == "operator new" || d.name == "operator new[]" ||
-      d.name == "operator delete" || d.name == "operator delete[]";
+  auto id = unqualified(d.name);
+  bool storage_operator = id == "operator new" || id == "operator new[]" ||
+                          id == "operator delete" || id == "operator delete[]";
   if (storage_operator && !owner && (!ns.empty() || spec.is_static))
     diagnostic(d.loc,
                "a global allocation or deallocation function must have "
@@ -790,7 +796,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (is("("))
       exception_condition = group("(", ")");
   }
-  if (storage_operator && d.name.starts_with("operator delete") &&
+  if (storage_operator && id.starts_with("operator delete") &&
       !current.explicit_noexcept)
     current.no_throw = true;
   attributes();
@@ -876,6 +882,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (block && !is(";"))
     diagnostic(d.loc, "expected a block-scope function declaration",
                "E.decl.block");
+  if (storage_operator)
+    check_storage_operator(current);
   bool defined = is("{") || is(":") || is("=");
   current.symbol = ctx.mangle(current);
   if (current.instantiated && (!friend_class || current.function_template))
@@ -959,6 +967,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       if (dtor && !current.explicit_noexcept)
         current.no_throw = prev->no_throw;
     }
+    if (storage_operator && current.c_link && !prev->c_link)
+      diagnostic(d.loc,
+                 "incompatible language linkage for '" + current.name + "'",
+                 "E.allocation.scope");
     if (prev->no_throw != current.no_throw)
       diagnostic(d.loc,
                  "incompatible exception specification for '" + current.name +
@@ -1024,7 +1036,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         !current.instantiated)
       diagnostic(d.loc, "no matching declaration for '" + d.name + "'",
                  "E.member.definition");
-    if (!set.empty() && (current.c_link || current.name == "main"))
+    if ((current.c_link && std::ranges::any_of(set, &Function::c_link)) ||
+        (!set.empty() && current.name == "main"))
       diagnostic(d.loc, "function cannot be overloaded");
     f = &ctx.functions.emplace_back(std::move(current));
     set.push_back(f);

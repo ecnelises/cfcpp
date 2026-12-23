@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/lower.hpp"
 
 namespace cf::front {
@@ -22,11 +23,29 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       thunk.out.name = destructor;
       thunk.out.constant = eval;
       thunk.out.local = true;
-      thunk.out.params.push_back(ir::Ptr);
-      thunk.b.loc = r.loc;
-      int top = thunk.b.emit(ir::Arg, ir::Ptr);
+      thunk.out.params = {ir::Ptr, ir::Bool};
+      thunk.out.result = ir::U64;
+      auto &b = thunk.b;
+      b.loc = r.loc;
+      int top = b.emit(ir::Arg, ir::Ptr);
+      int release = b.emit(ir::Arg, ir::Bool, {}, 1);
+      int bytes = b.literal(r.type->size(), ir::U64);
+      auto method = r.deallocation;
+      if (method && method->owner) {
+        int deleting = b.label(), ordinary = b.label();
+        b.branch(release, deleting, ordinary);
+        b.mark(deleting);
+        if (!delete_form(method, ctx.types).destroying) {
+          thunk.destroy(top, r.type);
+          if (thunk.checked)
+            thunk.external("__cf_retire", ir::Void, {top, bytes});
+        }
+        thunk.release_storage(method, top, r.type, bytes, false);
+        b.emit(ir::Ret, ir::Void, {b.literal(0, ir::U64)});
+        b.mark(ordinary);
+      }
       thunk.destroy(top, r.type);
-      thunk.b.emit(ir::Ret);
+      b.emit(ir::Ret, ir::Void, {bytes});
     }
     for (auto &table : r.tables) {
       ir::Data d{table.symbol, string(24 + 16 * table.slots.size(), '\0'), 8,

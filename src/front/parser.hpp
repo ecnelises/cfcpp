@@ -200,7 +200,16 @@ class Parser {
   Args list(string_view end, bool trailing = false);
   Expr expression(int minimum = 1);
   Expr prefix();
-  Expr allocation(Loc loc, bool construct_at);
+  Expr allocation(Loc loc, bool construct_at, bool global = false);
+  Expr allocation_call(Ty type, Loc loc, bool array, bool global,
+                       Args arguments, Variable *&bytes);
+  bool array_cookie(Ty type, Loc loc);
+  Function *usual_deallocation(Ty type, const string &name, bool sized,
+                               bool cleanup);
+  Function *select_deallocation(Ty type, Loc loc, bool array, bool global,
+                                Expr allocation = nullptr,
+                                bool cleanup = false);
+  void check_storage_operator(const Function &method);
   Expr storage_operation(Loc loc, bool release);
   Expr arrow_pointer(Expr object, Loc loc);
   Expr explicit_destructor(Expr operand, bool arrow, Loc loc);

@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/layout.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
@@ -245,6 +246,8 @@ void Parser::record_body(Record *r) {
       member_default(field);
   }
   define_comparisons(*r);
+  if (r->virtual_destructor && !r->abstract)
+    r->deallocation = select_deallocation(r->type, r->loc, false, false);
   // [class.mem.general] A nested class member function body is also a
   // complete-class context of the enclosing class. Keep the inner lookup
   // environment above, then parse bodies after the outer layout is known.
@@ -300,10 +303,14 @@ Ty Parser::enumeration(bool define) {
                  "E.enum.base");
     if (fn)
       full += ".__local." + to_string(ctx.unique++);
-    t = ty.add({K::Enum, full, base->size(), base->align()});
-    t->elem = base;
-    t->scoped = scoped;
-    t->fixed_base = fixed;
+    if (full == "std::align_val_t")
+      t = allocation_alignment(ty);
+    else {
+      t = ty.add({K::Enum, full, base->size(), base->align()});
+      t->elem = base;
+      t->scoped = scoped;
+      t->fixed_base = fixed;
+    }
     alias(id, t, loc);
   }
   if (t->k != K::Enum)

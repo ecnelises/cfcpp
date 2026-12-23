@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 #include <climits>
@@ -13,20 +14,18 @@ uint64_t max_count(Ty type) {
 
 // A new-expression keeps the number of elements, the repeated initializer,
 // optional storage and any individually written initializers distinct.
-Expr Parser::allocation(Loc loc, bool construct_at) {
-  Expr placement = nullptr;
-  bool nothrow = false;
+Expr Parser::allocation(Loc loc, bool construct_at, bool global) {
+  Args arguments;
   Ty type = nullptr;
   if (take("(")) {
     type = enclosed_type();
-    if (!type) {
-      auto arg = expression(2);
-      if (arg->type && arg->type->plain->name == "std::nothrow_t")
-        nothrow = true;
-      else
-        placement = convert(arg, ty.ptr(ty[K::Void]));
+    if (type)
+      need(")");
+    else {
+      arguments = list(")");
+      if (arguments.empty())
+        diagnostic(loc, "empty placement argument list", "E.new.placement");
     }
-    need(")");
   }
   if (!type) {
     if (take("(")) {
@@ -41,7 +40,7 @@ Expr Parser::allocation(Loc loc, bool construct_at) {
     diagnostic(loc, "invalid allocated type", "E.new.type");
   if (type->object() && type->record->abstract)
     diagnostic(loc, "cannot allocate abstract class", "E.class.abstract");
-  if (construct_at && !placement)
+  if (construct_at && arguments.size() != 1)
     diagnostic(loc, "construct_at requires storage", "E.new.placement");
 
   bool array = take("[");
@@ -66,7 +65,22 @@ Expr Parser::allocation(Loc loc, bool construct_at) {
     for (auto it = dimensions.rbegin(); it != dimensions.rend(); ++it)
       type = ty.array(type, *it, loc);
   }
-  Args children{count, nullptr, placement};
+  Variable *bytes = nullptr;
+  Expr call = nullptr, placement = nullptr;
+  Function *release = nullptr;
+  if (construct_at)
+    placement = convert(arguments.front(), ty.ptr(ty[K::Void]));
+  else {
+    call =
+        allocation_call(type, loc, array, global, std::move(arguments), bytes);
+    release = select_deallocation(type, loc, array, global, call, true);
+    if (call && non_allocating(*call->fn, ty)) {
+      placement = call->arg(1);
+      call = nullptr;
+      release = nullptr;
+    }
+  }
+  Args children{count, nullptr, placement ? placement : call};
   if (array) {
     require_destructor(type, loc);
     bool braces = is("{"), parens = is("(");
@@ -96,6 +110,7 @@ Expr Parser::allocation(Loc loc, bool construct_at) {
     children[1] = initializer(type, true);
   else
     children[1] = default_initialize(type, loc);
+  bool nothrow = call && call->fn->no_throw;
   if (!placement && !nothrow && ctx.names.contains("std::bad_alloc"))
     ctx.exceptions = true;
   auto node = ctx.make(N::New, loc, ty.ptr(type), std::move(children),
@@ -104,6 +119,9 @@ Expr Parser::allocation(Loc loc, bool construct_at) {
                        : nothrow    ? "nothrow"
                                     : "");
   node->bits = array;
+  node->array_cookie = array && !placement && array_cookie(type, loc);
+  node->fn = release;
+  node->var = call ? bytes : nullptr;
   return node;
 }
 
@@ -117,7 +135,9 @@ Expr Parser::storage_operation(Loc loc, bool release) {
     need(",");
     auto count = convert(expression(2), ty.size_type());
     need(")");
-    return ctx.make(N::Delete, loc, ty[K::Void], {p, count}, "storage");
+    auto release = ctx.make(N::Delete, loc, ty[K::Void], {p, count}, "storage");
+    release->fn = select_deallocation(p->type->elem, loc, false, true);
+    return release;
   }
   auto type = type_id();
   if (type->incomplete() || type->ref())
@@ -126,8 +146,11 @@ Expr Parser::storage_operation(Loc loc, bool release) {
   auto count = convert(expression(2), ty.size_type());
   need(")");
   ctx.exceptions |= ctx.names.contains("std::bad_alloc");
+  Variable *bytes = nullptr;
+  auto call = allocation_call(type, loc, false, true, {}, bytes);
   auto allocation =
-      ctx.make(N::New, loc, ty.ptr(type), {count, nullptr, nullptr}, "storage");
+      ctx.make(N::New, loc, ty.ptr(type), {count, nullptr, call}, "storage");
+  allocation->var = call ? bytes : nullptr;
   allocation->bits = 1;
   return allocation;
 }
@@ -162,10 +185,12 @@ int Lower::new_expression(Expr e) {
   auto type = e->type->elem;
   const bool array = e->bits;
   const bool raw = e->text == "storage";
-  const bool placement = e->arg(2) != nullptr;
-  const bool nothrow = e->text == "nothrow";
-  const bool cookie =
-      !checked && !placement && !raw && array && needs_destruction(type);
+  auto allocating = e->var ? e->arg(2) : nullptr;
+  const bool placement = !allocating && e->arg(2);
+  const bool custom_placement =
+      allocating && placement_function(*allocating->fn);
+  const bool nothrow = e->text == "nothrow" || placement;
+  const bool cookie = !checked && e->array_cookie;
   auto listed = e->children.size() - 3;
   int count = array ? value(e->arg()) : b.literal(1, ir::U64);
   int result = 0, end = 0;
@@ -200,25 +225,58 @@ int Lower::new_expression(Expr e) {
   if (array)
     n = b.emit(ir::Mul, ir::U64, {n, count});
   int storage = 0, p = 0;
+  int bytes = n;
+  vector<int> arguments;
   if (placement) {
     storage = p = value(e->arg(2));
     if (checked) {
       string op =
           e->text == "construct_at" ? "__cf_construct_at$" : "__cf_placement$";
       p = external(op + hex_bytes(type->plain->name), ir::Ptr,
-                   {p, n, b.literal(type->align(), ir::U64)});
+                   {p, n, b.literal(type->align(), ir::U64),
+                    b.literal(array, ir::Bool)});
     }
   } else {
-    int bytes =
-        cookie ? b.emit(ir::Add, ir::U64, {n, b.literal(cookie_bytes, ir::U64)})
-               : n;
-    string name = raw ? "__cf_allocate" : array ? "__cf_new_array" : "__cf_new";
-    storage = external(checked ? name : "malloc", ir::Ptr, {bytes});
+    if (cookie)
+      bytes = b.emit(ir::Add, ir::U64, {n, b.literal(cookie_bytes, ir::U64)});
+    if (allocating && !eval) {
+      int slot = locals[e->var] = b.alloc(8, 8);
+      b.emit(ir::Store, ir::Void, {slot, bytes});
+      storage = call(allocating, 0, custom_placement ? &arguments : nullptr);
+      if (custom_placement)
+        arguments.front() = storage;
+    } else {
+      // Constant evaluation omits calls to replaceable global operators.
+      // Keep the check on the executed edge, including in constexpr functions
+      // whose allocating branch is never taken.
+      if (eval && allocating) {
+        if (!replaceable_allocation(*allocating->fn))
+          external("__cf_nonconstant_allocation", ir::Void, {});
+        else if (custom_placement)
+          place(allocating->children.back());
+      }
+      string name = raw     ? "__cf_allocate"
+                    : array ? "__cf_new_array"
+                            : "__cf_new";
+      storage = external(checked ? name : "malloc", ir::Ptr, {bytes});
+    }
     ensure(cast(storage, ir::Ptr, ir::Bool), "std::bad_alloc");
     p = storage;
     if (cookie) {
       b.emit(ir::Store, ir::Void, {storage, count});
       p = offset(storage, cookie_bytes);
+    }
+    if (checked && raw && !eval) {
+      b.loc = e->loc;
+      p = external("__cf_allocator_start$" + hex_bytes(type->plain->name),
+                   ir::Ptr,
+                   {p, count, b.literal(type->size(), ir::U64),
+                    b.literal(type->align(), ir::U64)});
+    } else if (checked && !raw) {
+      b.loc = e->loc;
+      p = external("__cf_new_object$" + hex_bytes(type->plain->name), ir::Ptr,
+                   {p, n, b.literal(type->align(), ir::U64),
+                    b.literal(array, ir::Bool)});
     }
   }
   auto repeated = e->arg(1);
@@ -228,8 +286,10 @@ int Lower::new_expression(Expr e) {
       completed = b.alloc(8, 8);
       b.emit(ir::Store, ir::Void, {completed, b.literal(0, ir::U64)});
     }
-    rollback.push_back({temps.size(), Allocation{storage, p, type, array,
-                                                 placement, completed, n}});
+    rollback.push_back(
+        {temps.size(),
+         Allocation{storage, p, type, array, placement, completed, bytes, e->fn,
+                    std::move(arguments), custom_placement && !eval}});
     for (size_t i = 0; i < listed; ++i) {
       init(offset(p, int64_t(i) * type->size()), type, e->arg(i + 3));
       if (completed)
@@ -312,10 +372,42 @@ void Lower::discard_allocation(const Allocation &allocation) {
     // object. Its caller still owns the storage and may try again.
     external("__cf_object_end$" + hex_bytes(allocation.type->plain->name),
              ir::Void, {allocation.address, allocation.bytes});
-  } else if (!allocation.placement)
-    external(checked ? (allocation.array ? "__cf_delete_array" : "__cf_delete")
-                     : "free",
-             ir::Void, {allocation.storage});
+  } else if (!allocation.placement) {
+    if (checked)
+      external("__cf_abort_new", ir::Void,
+               {allocation.address, allocation.bytes});
+    if (allocation.custom_placement) {
+      if (allocation.deallocate)
+        external(allocation.deallocate->symbol, ir::Void, allocation.arguments);
+    } else if (allocation.deallocate || eval)
+      release_storage(allocation.deallocate, allocation.storage,
+                      allocation.type, allocation.bytes, allocation.array);
+  }
+}
+
+void Lower::release_storage(Function *function, int storage, Ty type, int bytes,
+                            bool array) {
+  if (!function || eval) {
+    if (eval && function && function->owner)
+      external("__cf_nonconstant_allocation", ir::Void, {});
+    external(checked ? (array ? "__cf_delete_array" : "__cf_delete") : "free",
+             ir::Void, {storage});
+    return;
+  }
+  auto form = delete_form(function, ctx.types);
+  vector<int> args{storage};
+  if (form.destroying) {
+    auto tag = function->params[1]->type;
+    int value = allocate(tag);
+    if (checked)
+      b.emit(ir::Store, ir::Void, {value, b.literal(0, ir::U8)});
+    args.push_back(value);
+  }
+  if (form.sized)
+    args.push_back(bytes);
+  if (form.aligned)
+    args.push_back(b.literal(type->align(), ir::U64));
+  external(function->symbol, ir::Void, std::move(args));
 }
 
 int Lower::delete_expression(Expr e) {
@@ -323,12 +415,20 @@ int Lower::delete_expression(Expr e) {
   auto type = e->arg()->type->elem;
   if (e->text == "storage") {
     int count = value(e->arg(1));
+    auto stride = b.literal(type->size(), ir::U64);
+    if (eval)
+      return external("__cf_deallocate", ir::Void, {p, count, stride});
     if (checked)
-      return external("__cf_deallocate", ir::Void,
-                      {p, count, b.literal(type->size(), ir::U64)});
-    return external("free", ir::Void, {p});
+      external("__cf_allocator_end$" + hex_bytes(type->plain->name), ir::Void,
+               {p, count, stride});
+    release_storage(e->fn, p, type, b.emit(ir::Mul, ir::U64, {count, stride}),
+                    false);
+    return 0;
   }
   bool explicit_call = e->text == "destroy";
+  bool array = e->bits;
+  bool dynamic = !array && type->object() && type->record->virtual_destructor;
+  auto form = delete_form(e->fn, ctx.types);
   int end = b.label();
   if (!explicit_call) {
     int body = b.label();
@@ -336,35 +436,63 @@ int Lower::delete_expression(Expr e) {
     b.mark(body);
   }
   int storage = p;
-  if (e->bits) {
-    if (needs_destruction(type)) {
+  int bytes = b.literal(type->size(), ir::U64);
+  int table = 0;
+  if (dynamic) {
+    table = b.emit(ir::Load, ir::Ptr, {p});
+    int delta = b.emit(ir::Load, ir::I64, {table});
+    storage = b.emit(ir::Add, ir::Ptr, {p, delta});
+  }
+  if (checked && !explicit_call) {
+    b.loc = e->loc;
+    bytes =
+        external("__cf_delete_object$" + hex_bytes(type->plain->name), ir::U64,
+                 {storage, b.literal(array, ir::Bool),
+                  b.literal(dynamic || form.destroying, ir::Bool)});
+  }
+  if (array) {
+    if (e->array_cookie || form.sized) {
       int count = 0;
+      auto stride = b.literal(type->size(), ir::U64);
       if (checked)
-        count = external("__cf_array_size", ir::U64,
-                         {p, b.literal(type->size(), ir::U64)});
+        count = b.emit(ir::Div, ir::U64, {bytes, stride});
       else {
         storage = offset(p, -int64_t(cookie_bytes));
         count = b.emit(ir::Load, ir::U64, {storage});
+        auto payload = b.emit(ir::Mul, ir::U64, {count, stride});
+        bytes = b.emit(ir::Add, ir::U64,
+                       {payload, b.literal(cookie_bytes, ir::U64)});
       }
-      destroy_array(p, type, count);
+      if (needs_destruction(type))
+        destroy_array(p, type, count);
     }
-  } else if (type->object()) {
-    if (type->record->virtual_destructor) {
-      int table = b.emit(ir::Load, ir::Ptr, {p});
-      int delta = b.emit(ir::Load, ir::I64, {table});
-      storage = b.emit(ir::Add, ir::Ptr, {p, delta});
-      int destructor = b.emit(ir::Load, ir::Ptr, {offset(table, 8)});
-      b.emit(ir::Indirect, ir::Void, {destructor, storage});
-    } else
-      destroy(p, type);
-  }
+  } else if (dynamic) {
+    // The complete-object destructor knows the dynamic size and any class
+    // delete operator. A zero result means the thunk released storage too.
+    int destructor = b.emit(ir::Load, ir::Ptr, {offset(table, 8)});
+    auto use_class = b.literal(!explicit_call && e->text != "global", ir::Bool);
+    bytes = b.emit(ir::Indirect, ir::U64, {destructor, storage, use_class});
+  } else if (type->object() && !form.destroying)
+    destroy(p, type);
   if (explicit_call) {
     if (checked)
       external("__cf_object_end$" + hex_bytes(type->plain->name), ir::Void,
                {p, b.literal(type->size(), ir::U64)});
-  } else
-    external(checked ? (e->bits ? "__cf_delete_array" : "__cf_delete") : "free",
-             ir::Void, {storage});
+  } else {
+    int done = 0;
+    if (dynamic) {
+      int release = b.label();
+      done = b.label();
+      b.branch(cast(bytes, ir::U64, ir::Bool), release, done);
+      b.mark(release);
+    }
+    b.loc = e->loc;
+    if (checked && !form.destroying)
+      external("__cf_retire", ir::Void, {storage, bytes});
+    release_storage(e->fn, storage, type, bytes, array);
+    if (dynamic)
+      b.mark(done);
+  }
   // The deallocation function still runs when the destructor throws.
   if (ctx.exceptions && !destruction_of(type).no_throw)
     check_exception();
