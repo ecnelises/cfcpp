@@ -1,0 +1,15 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/ranges_begin>
+namespace std {
+struct from_range_t {
+  explicit from_range_t() = default;
+};
+inline constexpr from_range_t from_range{};
+namespace __cf {
+template <class R, class T>
+concept ContainerRange =
+    ranges::input_range<R> && convertible_to<ranges::range_reference_t<R>, T>;
+} // namespace __cf
+} // namespace std
+#endif

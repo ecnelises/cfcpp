@@ -1,9 +1,10 @@
 #pragma once
 #include <__cf/exception_base>
-#include <string>
+#include <__cf/string_fwd>
 
 namespace std {
 namespace __cf {
+__CF_EXCEPTION_CXX26 inline const char *string_text(const string &s) noexcept;
 struct ErrorText {
   unsigned owners;
   char *bytes;
@@ -51,7 +52,7 @@ __CF_EXCEPTION_CXX26 inline void release(ErrorText *p) noexcept {
     __CF_EXCEPTION_CXX26 explicit name(const char *text)                       \
         : __message(__cf::copy_text(text)) {}                                  \
     __CF_EXCEPTION_CXX26 explicit name(const string &text)                     \
-        : __message(__cf::copy_text(text.c_str())) {}                          \
+        : __message(__cf::copy_text(__cf::string_text(text))) {}               \
     __CF_EXCEPTION_CXX26 name(const name &other) noexcept                      \
         : __message(__cf::retain(other.__message)) {}                          \
     __CF_EXCEPTION_CXX26 name &operator=(const name &other) noexcept {         \

@@ -130,6 +130,10 @@ The cfcpp frontend receives all units in a single invocation, resolves dependenc
 
 Under C++20 and C++23, Clang 19.1 passes the [indirect import ADL](cases/modules/adl-reachable.cpp) and [private fragment](cases/modules/private.cpp) conformance tests, whereas GCC 14.2 rejects the former and reports unimplemented private module fragments. According to the rules of [basic.lookup.argdep](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.argdep), the `value` in the example belongs to the same module and innermost non-inline namespace as the associated entities, allowing the exported function to be found by argument-dependent lookup, while ordinary lookup still cannot directly use the non-forwarded [api::delta](cases/modules/indirect.cpp). These differences are preserved in the reference results.
 
+## Overlapping string modifications
+
+`make string-edits STRING_FLAGS='--native --standard 26 --count 1024'` At both the VM and native optimization levels, check in-place and reallocation modifications against immutable byte slices. See [input generation and boundaries](../../docs/strings.md). `build/string-edits.json` Record the number of inputs for each execution path. Use `--filter '/text-'` to select the corresponding normal, diagnostic, and runtime error cases in clause tests.
+
 ## Exact checks for compile-time ratios
 
 `make ratio` Generate C++ static assertions from arbitrary-precision results computed in Python `fractions.Fraction`, comparing the numerator, denominator, six relations, and result types of the four operations after reducing `std::ratio`. Division by zero and final unrepresentable results each generate ill-formed programs, requiring the frontend to report `E.static_assert` on the line using the alias. The default set includes 49 decimal pairs, 6 large-number boundary cases, and 128 random inputs with fixed seeds.

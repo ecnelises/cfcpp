@@ -2,8 +2,9 @@
 #include <__cf/char_traits>
 #include <__cf/exception_base>
 #include <__cf/hash>
-#include <__cf/range_enable>
+#include <__cf/ranges_size>
 #include <__cf/reverse_iterator>
+#include <__cf/version_string_view>
 #include <cstddef>
 #include <utility>
 namespace std {
@@ -52,11 +53,23 @@ public:
   constexpr basic_string_view(const C *s, size_t n) : __ptr(s), __length(n) {}
   constexpr basic_string_view(const C *s)
       : __ptr(s), __length(Traits::length(s)) {}
-  template <class End>
-    requires(is_pointer_v<End>)
-  constexpr basic_string_view(const C *first, End last)
-      : __ptr(first), __length(last - first) {}
+  template <class It, class End>
+    requires contiguous_iterator<It> && sized_sentinel_for<End, It> &&
+                 is_same_v<iter_value_t<It>, C> &&
+                 (!is_convertible_v<End, size_type>)
+  constexpr basic_string_view(It first, End last)
+      : __ptr(std::to_address(first)), __length(last - first) {}
 #if __cplusplus >= 202302L
+  template <class R>
+    requires(!is_same_v<remove_cvref_t<R>, basic_string_view>) &&
+                ranges::contiguous_range<R> && ranges::sized_range<R> &&
+                is_same_v<ranges::range_value_t<R>, C> &&
+                (!is_convertible_v<R, const C *>) &&
+                (!requires(remove_cvref_t<R> &r) {
+                  r.operator basic_string_view<C, Traits>();
+                })
+  constexpr explicit basic_string_view(R &&r)
+      : __ptr(ranges::data(r)), __length(ranges::size(r)) {}
   basic_string_view(nullptr_t) = delete;
 #endif
   constexpr const C *data() const noexcept { return __ptr; }
@@ -99,13 +112,18 @@ public:
       n = __length - pos;
     return basic_string_view(__ptr + pos, n);
   }
+#if __cplusplus >= 202603L
+  constexpr basic_string_view subview(size_t pos = 0, size_t n = npos) const {
+    return substr(pos, n);
+  }
+#endif
   constexpr size_t copy(C *dest, size_t n, size_t pos = 0) const {
     if (pos > __length)
       __cf::throw_range("string_view position");
     if (n > __length - pos)
       n = __length - pos;
-    for (size_t i = 0; i < n; ++i)
-      dest[i] = __ptr[i + pos];
+    if (n)
+      Traits::copy(dest, __ptr + pos, n);
     return n;
   }
   constexpr int compare(basic_string_view other) const noexcept {
@@ -129,7 +147,15 @@ public:
     return substr(pos, count).compare(basic_string_view(s, n));
   }
   constexpr auto operator<=>(basic_string_view other) const noexcept {
-    return compare(other) <=> 0;
+    if constexpr (requires { typename Traits::comparison_category; }) {
+      using R = typename Traits::comparison_category;
+      static_assert(is_same_v<R, strong_ordering> ||
+                    is_same_v<R, weak_ordering> ||
+                    is_same_v<R, partial_ordering>);
+      return static_cast<R>(compare(other) <=> 0);
+    } else {
+      return static_cast<weak_ordering>(compare(other) <=> 0);
+    }
   }
   constexpr bool operator==(basic_string_view other) const noexcept {
     return compare(other) == 0;
@@ -243,8 +269,14 @@ public:
   constexpr bool contains(C ch) const noexcept { return find(ch) != npos; }
 #endif
 };
-template <class C>
-basic_string_view(const C *, const C *) -> basic_string_view<C>;
+template <class It, class End>
+  requires contiguous_iterator<It> && sized_sentinel_for<End, It>
+basic_string_view(It, End) -> basic_string_view<iter_value_t<It>>;
+#if __cplusplus >= 202302L
+template <class R>
+  requires ranges::contiguous_range<R> && ranges::sized_range<R>
+basic_string_view(R &&) -> basic_string_view<ranges::range_value_t<R>>;
+#endif
 using string_view = basic_string_view<char>;
 using wstring_view = basic_string_view<wchar_t>;
 using u8string_view = basic_string_view<char8_t>;

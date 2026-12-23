@@ -1,322 +1,914 @@
 #pragma once
+#include <__cf/allocator>
+#include <__cf/from_range>
+#include <__cf/polymorphic_allocator>
 #include <__cf/range_access>
+#include <__cf/ranges_begin>
 #include <__cf/string_view>
+#include <__cf/version_string>
+#include <initializer_list>
 
 namespace std {
-template <class C> class basic_string {
-  C *__data;
-  size_t __length;
-  size_t __capacity;
+namespace __cf {
+template <class T, class C, class Traits>
+concept StringSource =
+    is_convertible_v<const T &, basic_string_view<C, Traits>> &&
+    !is_convertible_v<const T &, const C *>;
+}
+template <class C, class Traits = char_traits<C>, class Alloc = allocator<C>>
+class basic_string {
+  using AT = allocator_traits<Alloc>;
+  using View = basic_string_view<C, Traits>;
+  static_assert(is_same_v<typename Traits::char_type, C>);
+  static_assert(is_same_v<typename AT::value_type, C>);
 
-  constexpr void __set(size_t n) {
-    __length = n;
-    __data[n] = C();
+public:
+  using traits_type = Traits;
+  using allocator_type = Alloc;
+  using value_type = C;
+  using size_type = typename AT::size_type;
+  using difference_type = typename AT::difference_type;
+  using reference = C &;
+  using const_reference = const C &;
+  using pointer = typename AT::pointer;
+  using const_pointer = typename AT::const_pointer;
+  using iterator = C *;
+  using const_iterator = const C *;
+  static constexpr size_type npos = static_cast<size_type>(-1);
+
+private:
+  // The inline representation never stores a pointer into itself. This keeps
+  // a constant-initialized short string independent of its final address.
+  static constexpr size_type __small = 15 / sizeof(C);
+  [[no_unique_address]] Alloc __alloc;
+  pointer __heap{};
+  size_type __len = 0;
+  size_type __cap = __small;
+  C __local[__small + 1]{};
+
+  constexpr bool __dynamic() const noexcept { return __cap > __small; }
+  constexpr void __set(size_type n) noexcept {
+    __len = n;
+    Traits::assign(data()[n], C());
   }
-  constexpr void __grow(size_t n) {
-    if (n > max_size())
-      __cf::throw_length("string size");
-    if (n > __capacity) {
-      size_t next = __capacity > max_size() / 2
-                        ? max_size()
-                        : (__capacity > 0 ? __capacity * 2 : 8);
-      reserve(n > next ? n : next);
+  constexpr void __release() noexcept {
+    if (__dynamic())
+      AT::deallocate(__alloc, __heap, __cap + 1);
+  }
+  constexpr void __reset() noexcept {
+    __heap = pointer();
+    __cap = __small;
+    __set(0);
+  }
+  constexpr void __take(basic_string &other) noexcept {
+    __len = other.__len;
+    __cap = other.__cap;
+    if (other.__dynamic())
+      __heap = other.__heap;
+    else {
+      __heap = pointer();
+      Traits::copy(__local, other.__local, __len + 1);
     }
+    other.__reset();
   }
-  constexpr void __replace(C *p, size_t n, size_t cap) {
-    delete[] __data;
-    __data = p;
-    __capacity = cap;
+  constexpr size_type __growth(size_type n) const {
+    size_type limit = max_size();
+    if (n > limit)
+      __cf::throw_length("string capacity");
+    size_type next = __cap > limit / 2 ? limit : 2 * __cap;
+    return n > next ? n : next;
+  }
+  constexpr pointer __allocate(size_type cap) {
+    pointer next = AT::allocate(__alloc, cap + 1);
+    C *p = std::to_address(next);
+    // [string.require] Character lifetimes begin without calling the
+    // allocator's construct or destroy members.
+    for (size_type i = 0; i <= cap; ++i)
+      __builtin_cfcpp_construct_at(p + i) C;
+    return next;
+  }
+  constexpr void __reallocate(size_type cap) {
+    pointer next{};
+    C *p = __local;
+    if (cap > __small) {
+      next = __allocate(cap);
+      p = std::to_address(next);
+    } else {
+      cap = __small;
+    }
+    Traits::copy(p, data(), __len + 1);
+    __release();
+    __heap = next;
+    __cap = cap;
+  }
+  constexpr View __view() const noexcept { return View(data(), __len); }
+  constexpr basic_string &__replace_view(size_type pos, size_type removed,
+                                         View src) {
+    return __edit(pos, removed, src.data(), src.size(), C());
+  }
+
+  // The input may overlap the prefix, the removed part, the suffix, or the
+  // original terminator. Commit a growing allocation only after reading it.
+  constexpr basic_string &__edit(size_type pos, size_type removed, const C *src,
+                                 size_type count, C fill) {
+    if (pos > __len)
+      __cf::throw_range("string position");
+    if (removed > __len - pos)
+      removed = __len - pos;
+    if (count > max_size() - (__len - removed))
+      __cf::throw_length("string size");
+    size_type n = __len - removed + count;
+    size_type tail = __len - pos - removed;
+    C *old = data();
+    C *dest = old + pos;
+    if (n > __cap) {
+      size_type cap = __growth(n);
+      pointer next = __allocate(cap);
+      C *p = std::to_address(next);
+      Traits::copy(p, old, pos);
+      if (src)
+        Traits::copy(p + pos, src, count);
+      else
+        Traits::assign(p + pos, count, fill);
+      Traits::copy(p + pos + count, dest + removed, tail);
+      __release();
+      __heap = next;
+      __cap = cap;
+    } else if (count > removed && tail) {
+      // Move the suffix and terminator first. Locate the split by equality
+      // because unrelated arrays have no total order in constant expressions.
+      size_type gap = count - removed;
+      size_type split = count;
+      if (src) {
+        for (size_type i = 0; i < count; ++i)
+          if (src + i == dest + removed)
+            split = i;
+        for (size_type j = 0; j <= tail; ++j)
+          if (dest + removed + j == src)
+            split = 0;
+      }
+      Traits::move(dest + count, dest + removed, tail + 1);
+      if (src) {
+        if (split)
+          Traits::move(dest, src, split);
+        if (split < count)
+          Traits::move(dest + split, src + (split + gap), count - split);
+      } else {
+        Traits::assign(dest, count, fill);
+      }
+    } else {
+      if (count) {
+        if (src)
+          Traits::move(dest, src, count);
+        else
+          Traits::assign(dest, count, fill);
+      }
+      if (tail && count != removed)
+        Traits::move(dest + count, dest + removed, tail);
+    }
     __set(n);
+    return *this;
   }
 
 public:
-  using value_type = C;
-  using size_type = size_t;
-  using difference_type = ptrdiff_t;
-  using reference = C &;
-  using const_reference = const C &;
-  using pointer = C *;
-  using const_pointer = const C *;
-  using iterator = C *;
-  using const_iterator = const C *;
-#include <__cf/reverse_members>
-  static constexpr size_t npos = static_cast<size_t>(-1);
-
-  constexpr basic_string() : __data(new C[1]{}), __length(0), __capacity(0) {}
-  constexpr basic_string(const C *s)
-      : __data(nullptr), __length(0), __capacity(0) {
-    while (s[__length] != C())
-      ++__length;
-    __capacity = __length;
-    __data = new C[__length + 1];
-    for (size_t i = 0; i <= __length; ++i)
-      __data[i] = s[i];
+  constexpr basic_string() noexcept(noexcept(Alloc()))
+      : basic_string(Alloc()) {}
+  constexpr explicit basic_string(const Alloc &a) noexcept : __alloc(a) {}
+  constexpr basic_string(const C *s, size_type n, const Alloc &a = Alloc())
+      : basic_string(a) {
+    append(s, n);
   }
-  constexpr basic_string(const C *s, size_t n)
-      : __data(new C[n + 1]), __length(n), __capacity(n) {
-    for (size_t i = 0; i < n; ++i)
-      __data[i] = s[i];
-    __data[n] = C();
+  constexpr basic_string(const C *s, const Alloc &a = Alloc())
+      : basic_string(s, Traits::length(s), a) {}
+  constexpr basic_string(size_type n, C ch, const Alloc &a = Alloc())
+      : basic_string(a) {
+    append(n, ch);
   }
-  constexpr basic_string(size_t n, C ch)
-      : __data(new C[n + 1]), __length(n), __capacity(n) {
-    for (size_t i = 0; i < n; ++i)
-      __data[i] = ch;
-    __data[n] = C();
+  constexpr basic_string(const basic_string &other)
+      : basic_string(other,
+                     AT::select_on_container_copy_construction(other.__alloc)) {
   }
-  constexpr basic_string(const basic_string &rhs)
-      : __data(new C[rhs.size() + 1]), __length(rhs.size()),
-        __capacity(rhs.size()) {
-    for (size_t i = 0; i <= __length; ++i)
-      __data[i] = rhs.__data[i];
+  constexpr basic_string(const basic_string &other, const Alloc &a)
+      : basic_string(other.data(), other.size(), a) {}
+  constexpr basic_string(basic_string &&other) noexcept
+      : __alloc(static_cast<Alloc &&>(other.__alloc)) {
+    __take(other);
   }
-  constexpr basic_string(basic_string &&rhs)
-      : __data(rhs.__data), __length(rhs.__length), __capacity(rhs.__capacity) {
-    rhs.__data = new C[1]{};
-    rhs.__length = 0;
-    rhs.__capacity = 0;
+  constexpr basic_string(basic_string &&other, const Alloc &a)
+      : basic_string(a) {
+    if constexpr (!AT::is_always_equal::value) {
+      if (!(__alloc == other.__alloc)) {
+        append(other);
+        return;
+      }
+    }
+    __take(other);
   }
-  constexpr ~basic_string() { delete[] __data; }
-  constexpr basic_string &operator=(const basic_string &rhs) {
-    if (this != &rhs) {
-      reserve(rhs.size());
-      for (size_t i = 0; i < rhs.size(); ++i)
-        __data[i] = rhs[i];
-      __set(rhs.size());
+  constexpr basic_string(const basic_string &other, size_type pos,
+                         const Alloc &a = Alloc())
+      : basic_string(other, pos, npos, a) {}
+  constexpr basic_string(const basic_string &other, size_type pos, size_type n,
+                         const Alloc &a = Alloc())
+      : basic_string(a) {
+    __replace_view(0, 0, other.__view().substr(pos, n));
+  }
+  template <class T>
+    requires(is_convertible_v<const T &, View>)
+  constexpr basic_string(const T &t, size_type pos, size_type n,
+                         const Alloc &a = Alloc())
+      : basic_string(a) {
+    __replace_view(0, 0, View(t).substr(pos, n));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr explicit basic_string(const T &t, const Alloc &a = Alloc())
+      : basic_string(a) {
+    __replace_view(0, 0, View(t));
+  }
+  template <class I>
+    requires(!is_integral_v<I>)
+  constexpr basic_string(I first, I last, const Alloc &a = Alloc())
+      : basic_string(a) {
+    for (; first != last; ++first)
+      push_back(*first);
+  }
+  constexpr basic_string(initializer_list<C> chars, const Alloc &a = Alloc())
+      : basic_string(chars.begin(), chars.size(), a) {}
+#if __cplusplus >= 202302L
+  basic_string(nullptr_t) = delete;
+  basic_string &operator=(nullptr_t) = delete;
+  constexpr basic_string(basic_string &&other, size_type pos,
+                         const Alloc &a = Alloc())
+      : basic_string(std::move(other), pos, npos, a) {}
+  constexpr basic_string(basic_string &&other, size_type pos, size_type n,
+                         const Alloc &a = Alloc())
+      : basic_string(a) {
+    View part = other.__view().substr(pos, n);
+    if (__alloc == other.__alloc) {
+      __take(other);
+      erase(0, pos);
+      if (__len > n)
+        __set(n);
+    } else {
+      __replace_view(0, 0, part);
+    }
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, C>
+  constexpr basic_string(from_range_t, R &&range, const Alloc &a = Alloc())
+      : basic_string(a) {
+    for (auto &&ch : range)
+      push_back(static_cast<decltype(ch) &&>(ch));
+  }
+#endif
+  constexpr ~basic_string() { __release(); }
+  constexpr basic_string &operator=(const basic_string &other) {
+    if (this != &other) {
+      if constexpr (AT::propagate_on_container_copy_assignment::value) {
+        if (!(__alloc == other.__alloc)) {
+          basic_string tmp(other, other.__alloc);
+          __release();
+          __alloc = other.__alloc;
+          __take(tmp);
+          return *this;
+        }
+        __alloc = other.__alloc;
+      }
+      __replace_view(0, npos, other.__view());
     }
     return *this;
   }
-  constexpr basic_string &operator=(const C *rhs) {
-    basic_string tmp(rhs);
-    swap(tmp);
+  constexpr basic_string &operator=(basic_string &&other) noexcept(
+      AT::propagate_on_container_move_assignment::value ||
+      AT::is_always_equal::value) {
+    if (this == &other)
+      return *this;
+    if constexpr (AT::propagate_on_container_move_assignment::value) {
+      __release();
+      __alloc = static_cast<Alloc &&>(other.__alloc);
+    } else {
+      if constexpr (!AT::is_always_equal::value) {
+        if (!(__alloc == other.__alloc))
+          return __replace_view(0, npos, other.__view());
+      }
+      __release();
+    }
+    __take(other);
     return *this;
   }
-  constexpr basic_string &operator=(C ch) {
-    clear();
-    push_back(ch);
-    return *this;
+  constexpr basic_string &operator=(const C *s) { return assign(s); }
+  constexpr basic_string &operator=(C ch) { return assign(1, ch); }
+  constexpr basic_string &operator=(initializer_list<C> init) {
+    return assign(init);
   }
-  constexpr C *data() noexcept { return __data; }
-  constexpr const C *data() const noexcept { return __data; }
-  constexpr const C *c_str() const noexcept { return __data; }
-  constexpr size_t size() const noexcept { return __length; }
-  constexpr size_t length() const noexcept { return __length; }
-  constexpr size_t capacity() const noexcept { return __capacity; }
-  constexpr size_t max_size() const noexcept {
-    return (npos / 2) / sizeof(C) - 1;
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &operator=(const T &t) {
+    return assign(t);
   }
-  constexpr bool empty() const noexcept { return __length == 0; }
-  constexpr C *begin() noexcept { return __data; }
-  constexpr const C *begin() const noexcept { return __data; }
-  constexpr C *end() noexcept { return __data + __length; }
-  constexpr const C *end() const noexcept { return __data + __length; }
-  constexpr const C *cbegin() const noexcept { return __data; }
-  constexpr const C *cend() const noexcept { return __data + __length; }
-  constexpr C &operator[](size_t i) {
-    __builtin_cfcpp_precondition(i <= __length);
-    return __data[i];
+  constexpr allocator_type get_allocator() const noexcept { return __alloc; }
+
+  constexpr C *data() noexcept {
+    if (__dynamic())
+      return std::to_address(__heap);
+    return __local;
   }
-  constexpr const C &operator[](size_t i) const {
-    __builtin_cfcpp_precondition(i <= __length);
-    return __data[i];
+  constexpr const C *data() const noexcept {
+    if (__dynamic())
+      return std::to_address(__heap);
+    return __local;
   }
-  constexpr C &at(size_t i) {
-    if (i >= __length)
+  constexpr const C *c_str() const noexcept { return data(); }
+  constexpr operator View() const noexcept { return __view(); }
+  constexpr size_type size() const noexcept { return __len; }
+  constexpr size_type length() const noexcept { return __len; }
+  constexpr bool empty() const noexcept { return __len == 0; }
+  constexpr size_type capacity() const noexcept { return __cap; }
+  constexpr size_type max_size() const noexcept {
+    size_type max_count = AT::max_size(__alloc);
+    size_type limit = (npos / 2) / sizeof(C);
+    if (max_count > limit)
+      max_count = limit;
+    return max_count > __small ? max_count - 1 : __small;
+  }
+  constexpr iterator begin() noexcept { return data(); }
+  constexpr const_iterator begin() const noexcept { return data(); }
+  constexpr iterator end() noexcept { return data() + __len; }
+  constexpr const_iterator end() const noexcept { return data() + __len; }
+  constexpr const_iterator cbegin() const noexcept { return begin(); }
+  constexpr const_iterator cend() const noexcept { return end(); }
+#include <__cf/reverse_members>
+  constexpr reference operator[](size_type i) {
+    __builtin_cfcpp_precondition(i <= __len);
+    return data()[i];
+  }
+  constexpr const_reference operator[](size_type i) const {
+    __builtin_cfcpp_precondition(i <= __len);
+    return data()[i];
+  }
+  constexpr reference at(size_type i) {
+    if (i >= __len)
       __cf::throw_range("string::at");
-    return __data[i];
+    return data()[i];
   }
-  constexpr const C &at(size_t i) const {
-    if (i >= __length)
+  constexpr const_reference at(size_type i) const {
+    if (i >= __len)
       __cf::throw_range("string::at");
-    return __data[i];
+    return data()[i];
   }
-  constexpr C &front() { return at(0); }
-  constexpr const C &front() const { return at(0); }
-  constexpr C &back() { return at(__length - 1); }
-  constexpr const C &back() const { return at(__length - 1); }
+  constexpr reference front() {
+    __builtin_cfcpp_precondition(__len != 0);
+    return data()[0];
+  }
+  constexpr const_reference front() const {
+    __builtin_cfcpp_precondition(__len != 0);
+    return data()[0];
+  }
+  constexpr reference back() {
+    __builtin_cfcpp_precondition(__len != 0);
+    return data()[__len - 1];
+  }
+  constexpr const_reference back() const {
+    __builtin_cfcpp_precondition(__len != 0);
+    return data()[__len - 1];
+  }
   constexpr void clear() noexcept { __set(0); }
-  constexpr void reserve(size_t cap) {
-    if (cap <= __capacity)
-      return;
-    if (cap > max_size())
+  constexpr void reserve(size_type n) {
+    if (n > max_size())
       __cf::throw_length("string::reserve");
-    C *p = new C[cap + 1];
-    for (size_t i = 0; i < __length; ++i)
-      p[i] = __data[i];
-    __replace(p, __length, cap);
-  }
-  constexpr void resize(size_t n, C c = C()) {
-    __grow(n);
-    for (size_t i = __length; i < n; ++i)
-      __data[i] = c;
-    __set(n);
+    if (n > __cap)
+      __reallocate(n);
   }
   constexpr void shrink_to_fit() {
-    if (__length < __capacity) {
-      basic_string tmp(*this);
-      swap(tmp);
+    if (__dynamic() && __cap != __len) {
+      try {
+        __reallocate(__len);
+      } catch (...) {
+        // A non-binding request must leave the old buffer intact on failure.
+      }
     }
   }
-  constexpr void push_back(C c) {
-    __grow(__length + 1);
-    __data[__length] = c;
-    __set(__length + 1);
+#if __cplusplus < 202603L
+  constexpr void reserve() { shrink_to_fit(); }
+#endif
+  constexpr void resize(size_type n, C ch) {
+    if (n > __len)
+      append(n - __len, ch);
+    else
+      __set(n);
+  }
+  constexpr void resize(size_type n) { resize(n, C()); }
+#if __cplusplus >= 202302L
+  template <class Operation>
+  constexpr void resize_and_overwrite(size_type n, Operation op) {
+    reserve(n);
+    C *p = data();
+    size_type bound = n;
+    auto count = std::move(op)(p, bound);
+    __builtin_cfcpp_precondition(count >= 0 &&
+                                 static_cast<size_type>(count) <= n);
+    __set(static_cast<size_type>(count));
+  }
+#endif
+  constexpr void push_back(C ch) {
+    if (__len == __cap)
+      __reallocate(__growth(__len + 1));
+    Traits::assign(data()[__len], ch);
+    __set(__len + 1);
   }
   constexpr void pop_back() {
-    __builtin_cfcpp_precondition(!empty());
-    __set(__length - 1);
+    __builtin_cfcpp_precondition(__len != 0);
+    __set(__len - 1);
   }
-  constexpr void swap(basic_string &other) noexcept {
-    std::swap(__data, other.__data);
-    std::swap(__length, other.__length);
-    std::swap(__capacity, other.__capacity);
+  constexpr void
+  swap(basic_string &other) noexcept(AT::propagate_on_container_swap::value ||
+                                     AT::is_always_equal::value) {
+    if (this == &other)
+      return;
+    if constexpr (AT::propagate_on_container_swap::value)
+      __cf::swap_values(__alloc, other.__alloc);
+    else if constexpr (!AT::is_always_equal::value)
+      __builtin_cfcpp_precondition(__alloc == other.__alloc);
+    std::swap(__heap, other.__heap);
+    std::swap(__len, other.__len);
+    std::swap(__cap, other.__cap);
+    for (size_type i = 0; i <= __small; ++i)
+      std::swap(__local[i], other.__local[i]);
   }
-  constexpr basic_string &append(const C *s, size_t n) {
-    if (n > max_size() - __length)
-      __cf::throw_length("string::append");
-    if (__length + n > __capacity) {
-      size_t cap = __capacity > max_size() / 2 ? max_size() : __capacity * 2;
-      if (cap < __length + n)
-        cap = __length + n;
-      C *p = new C[cap + 1];
-      for (size_t i = 0; i < __length; ++i)
-        p[i] = __data[i];
-      for (size_t i = 0; i < n; ++i)
-        p[__length + i] = s[i];
-      __replace(p, __length + n, cap);
-    } else {
-      for (size_t i = 0; i < n; ++i)
-        __data[__length + i] = s[i];
-      __set(__length + n);
-    }
-    return *this;
+
+  constexpr basic_string &append(const C *s, size_type n) {
+    return __edit(__len, 0, s, n, C());
   }
   constexpr basic_string &append(const C *s) {
-    size_t n = 0;
-    while (s[n] != C())
-      ++n;
-    return append(s, n);
+    return append(s, Traits::length(s));
+  }
+  constexpr basic_string &append(size_type n, C ch) {
+    return __edit(__len, 0, nullptr, n, ch);
   }
   constexpr basic_string &append(const basic_string &s) {
     return append(s.data(), s.size());
   }
-  constexpr basic_string &operator+=(C c) {
-    push_back(c);
+  constexpr basic_string &operator+=(const C *s) { return append(s); }
+  constexpr basic_string &operator+=(C ch) {
+    push_back(ch);
     return *this;
   }
-  constexpr basic_string &operator+=(const C *s) { return append(s); }
   constexpr basic_string &operator+=(const basic_string &s) {
     return append(s);
   }
-  constexpr basic_string operator+(const C *s) const {
-    basic_string out(*this);
-    out += s;
-    return out;
+  constexpr basic_string &erase(size_type pos = 0, size_type n = npos) {
+    return __edit(pos, n, nullptr, 0, C());
   }
-  constexpr basic_string operator+(C c) const {
-    basic_string out(*this);
-    out += c;
-    return out;
+  constexpr basic_string &assign(const C *s, size_type n) {
+    return __edit(0, npos, s, n, C());
   }
-  constexpr basic_string operator+(const basic_string &s) const {
-    basic_string out(*this);
-    out += s;
-    return out;
+  constexpr basic_string &assign(const C *s) {
+    return assign(s, Traits::length(s));
   }
-  constexpr basic_string &erase(size_t pos = 0, size_t n = npos) {
-    if (pos > __length)
-      __cf::throw_range("string position");
-    if (n > __length - pos)
-      n = __length - pos;
-    for (size_t i = pos; i + n < __length; ++i)
-      __data[i] = __data[i + n];
-    __set(__length - n);
-    return *this;
+  constexpr basic_string &assign(size_type n, C ch) {
+    return __edit(0, npos, nullptr, n, ch);
   }
-  constexpr basic_string &insert(size_t pos, const basic_string &s) {
-    if (pos > __length)
-      __cf::throw_range("string position");
-    basic_string out(__data, pos);
-    out += s;
-    out.append(__data + pos, __length - pos);
-    swap(out);
-    return *this;
+  constexpr bool operator==(const basic_string &s) const noexcept {
+    return __view() == s.__view();
   }
-  constexpr basic_string substr(size_t pos = 0, size_t n = npos) const {
-    if (pos > __length)
-      __cf::throw_range("string position");
-    if (n > __length - pos)
-      n = __length - pos;
-    return basic_string(__data + pos, n);
-  }
-  constexpr size_t copy(C *dest, size_t count, size_t pos = 0) const {
-    return __view().copy(dest, count, pos);
-  }
-  constexpr basic_string_view<C> __view() const {
-    return basic_string_view<C>(__data, __length);
-  }
-  constexpr operator basic_string_view<C>() const noexcept { return __view(); }
-  constexpr bool operator==(const basic_string &other) const {
-    return __view() == other.__view();
-  }
-  constexpr bool operator!=(const basic_string &other) const {
-    return __view() != other.__view();
+  constexpr auto operator<=>(const basic_string &s) const noexcept {
+    return __view() <=> s.__view();
   }
   constexpr bool operator==(const C *s) const { return __view() == s; }
-  constexpr bool operator!=(const C *s) const { return __view() != s; }
-  constexpr bool operator<(const basic_string &other) const {
-    return __view() < other.__view();
+  constexpr auto operator<=>(const C *s) const { return __view() <=> View(s); }
+
+  constexpr basic_string &assign(const basic_string &s) { return *this = s; }
+  constexpr basic_string &assign(basic_string &&s) noexcept(
+      AT::propagate_on_container_move_assignment::value ||
+      AT::is_always_equal::value) {
+    return *this = std::move(s);
   }
-  constexpr size_t find(C c, size_t pos = 0) const {
-    return __view().find(c, pos);
+  constexpr basic_string &assign(const basic_string &s, size_type pos,
+                                 size_type n = npos) {
+    return __replace_view(0, npos, s.__view().substr(pos, n));
   }
-  constexpr size_t find(basic_string_view<C> part, size_t pos = 0) const {
-    return __view().find(part, pos);
+  constexpr basic_string &append(const basic_string &s, size_type pos,
+                                 size_type n = npos) {
+    return __replace_view(__len, 0, s.__view().substr(pos, n));
   }
-  constexpr bool starts_with(basic_string_view<C> part) const {
-    return __view().starts_with(part);
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &assign(const T &s) {
+    return __replace_view(0, npos, View(s));
   }
-  constexpr bool ends_with(basic_string_view<C> part) const {
-    return __view().ends_with(part);
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &assign(const T &s, size_type pos,
+                                 size_type n = npos) {
+    return __replace_view(0, npos, View(s).substr(pos, n));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &append(const T &s) {
+    return __replace_view(__len, 0, View(s));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &append(const T &s, size_type pos,
+                                 size_type n = npos) {
+    return __replace_view(__len, 0, View(s).substr(pos, n));
+  }
+#if __cplusplus >= 202603L
+  constexpr basic_string &assign(const C *s, size_type pos, size_type n) {
+    return __replace_view(0, npos, View(s).substr(pos, n));
+  }
+  constexpr basic_string &append(const C *s, size_type pos, size_type n) {
+    return __replace_view(__len, 0, View(s).substr(pos, n));
+  }
+#endif
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &operator+=(const T &s) {
+    return append(s);
+  }
+  constexpr basic_string &operator+=(initializer_list<C> chars) {
+    return append(chars);
+  }
+  constexpr basic_string &append(initializer_list<C> chars) {
+    return append(chars.begin(), chars.size());
+  }
+  constexpr basic_string &assign(initializer_list<C> chars) {
+    return assign(chars.begin(), chars.size());
+  }
+  template <class I>
+    requires(!is_integral_v<I>)
+  constexpr basic_string &append(I first, I last) {
+    return append(basic_string(first, last, __alloc));
+  }
+  template <class I>
+    requires(!is_integral_v<I>)
+  constexpr basic_string &assign(I first, I last) {
+    return assign(basic_string(first, last, __alloc));
+  }
+
+  constexpr basic_string &insert(size_type pos, const C *s, size_type n) {
+    return __edit(pos, 0, s, n, C());
+  }
+  constexpr basic_string &insert(size_type pos, const C *s) {
+    return insert(pos, s, Traits::length(s));
+  }
+  constexpr basic_string &insert(size_type pos, size_type n, C ch) {
+    return __edit(pos, 0, nullptr, n, ch);
+  }
+  constexpr basic_string &insert(size_type pos, const basic_string &s) {
+    return __replace_view(pos, 0, s.__view());
+  }
+  constexpr basic_string &insert(size_type pos, const basic_string &s,
+                                 size_type start, size_type n = npos) {
+    return __replace_view(pos, 0, s.__view().substr(start, n));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &insert(size_type pos, const T &s) {
+    return __replace_view(pos, 0, View(s));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &insert(size_type pos, const T &s, size_type start,
+                                 size_type n = npos) {
+    return __replace_view(pos, 0, View(s).substr(start, n));
+  }
+  constexpr iterator insert(const_iterator p, C ch) { return insert(p, 1, ch); }
+  constexpr iterator insert(const_iterator p, size_type count, C ch) {
+    size_type pos = p - cbegin();
+    insert(pos, count, ch);
+    return begin() + pos;
+  }
+  template <class I>
+    requires(!is_integral_v<I>)
+  constexpr iterator insert(const_iterator p, I first, I last) {
+    size_type pos = p - cbegin();
+    insert(pos, basic_string(first, last, __alloc));
+    return begin() + pos;
+  }
+  constexpr iterator insert(const_iterator p, initializer_list<C> chars) {
+    size_type pos = p - cbegin();
+    insert(pos, chars.begin(), chars.size());
+    return begin() + pos;
+  }
+  constexpr iterator erase(const_iterator p) {
+    __builtin_cfcpp_precondition(p != cend());
+    size_type pos = p - cbegin();
+    erase(pos, 1);
+    return begin() + pos;
+  }
+  constexpr iterator erase(const_iterator first, const_iterator last) {
+    size_type pos = first - cbegin();
+    __builtin_cfcpp_precondition(last >= first);
+    erase(pos, last - first);
+    return begin() + pos;
+  }
+
+  constexpr basic_string &replace(size_type pos, size_type count, const C *s,
+                                  size_type n) {
+    return __edit(pos, count, s, n, C());
+  }
+  constexpr basic_string &replace(size_type pos, size_type count, const C *s) {
+    return replace(pos, count, s, Traits::length(s));
+  }
+  constexpr basic_string &replace(size_type pos, size_type count, size_type n,
+                                  C ch) {
+    return __edit(pos, count, nullptr, n, ch);
+  }
+  constexpr basic_string &replace(size_type pos, size_type count,
+                                  const basic_string &s) {
+    return __replace_view(pos, count, s.__view());
+  }
+  constexpr basic_string &replace(size_type pos, size_type count,
+                                  const basic_string &s, size_type start,
+                                  size_type n = npos) {
+    return __replace_view(pos, count, s.__view().substr(start, n));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &replace(size_type pos, size_type count, const T &s) {
+    return __replace_view(pos, count, View(s));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &replace(size_type pos, size_type count, const T &s,
+                                  size_type start, size_type n = npos) {
+    return __replace_view(pos, count, View(s).substr(start, n));
+  }
+  constexpr basic_string &replace(const_iterator first, const_iterator last,
+                                  const basic_string &s) {
+    return replace(first - cbegin(), last - first, s);
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr basic_string &replace(const_iterator first, const_iterator last,
+                                  const T &s) {
+    return replace(first - cbegin(), last - first, s);
+  }
+  constexpr basic_string &replace(const_iterator first, const_iterator last,
+                                  const C *s, size_type n) {
+    return replace(first - cbegin(), last - first, s, n);
+  }
+  constexpr basic_string &replace(const_iterator first, const_iterator last,
+                                  const C *s) {
+    return replace(first - cbegin(), last - first, s);
+  }
+  constexpr basic_string &replace(const_iterator first, const_iterator last,
+                                  size_type n, C ch) {
+    return replace(first - cbegin(), last - first, n, ch);
+  }
+  template <class I>
+    requires(!is_integral_v<I>)
+  constexpr basic_string &replace(const_iterator first, const_iterator last,
+                                  I from, I to) {
+    return replace(first, last, basic_string(from, to, __alloc));
+  }
+  constexpr basic_string &replace(const_iterator first, const_iterator last,
+                                  initializer_list<C> chars) {
+    return replace(first, last, chars.begin(), chars.size());
   }
 #if __cplusplus >= 202302L
-  constexpr bool contains(basic_string_view<C> part) const {
-    return __view().contains(part);
+  template <class R>
+    requires __cf::ContainerRange<R, C>
+  constexpr basic_string &append_range(R &&range) {
+    return append(basic_string(from_range, static_cast<R &&>(range), __alloc));
   }
-  constexpr bool contains(C c) const { return __view().contains(c); }
+  template <class R>
+    requires __cf::ContainerRange<R, C>
+  constexpr basic_string &assign_range(R &&range) {
+    return assign(basic_string(from_range, static_cast<R &&>(range), __alloc));
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, C>
+  constexpr iterator insert_range(const_iterator p, R &&range) {
+    size_type pos = p - cbegin();
+    insert(pos, basic_string(from_range, static_cast<R &&>(range), __alloc));
+    return begin() + pos;
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, C>
+  constexpr basic_string &replace_with_range(const_iterator first,
+                                             const_iterator last, R &&range) {
+    return replace(first, last,
+                   basic_string(from_range, static_cast<R &&>(range), __alloc));
+  }
 #endif
+  constexpr size_type copy(C *s, size_type count, size_type pos = 0) const {
+    View v = __view().substr(pos, count);
+    if (v.size())
+      Traits::copy(s, v.data(), v.size());
+    return v.size();
+  }
+#if __cplusplus >= 202302L
+  constexpr basic_string substr(size_type pos = 0, size_type n = npos) const & {
+    return basic_string(*this, pos, n);
+  }
+  constexpr basic_string substr(size_type pos = 0, size_type n = npos) && {
+    return basic_string(std::move(*this), pos, n);
+  }
+#else
+  constexpr basic_string substr(size_type pos = 0, size_type n = npos) const {
+    return basic_string(*this, pos, n);
+  }
+#endif
+#if __cplusplus >= 202603L
+  constexpr View subview(size_type pos = 0, size_type n = npos) const {
+    return __view().substr(pos, n);
+  }
+#endif
+  constexpr int compare(const basic_string &s) const noexcept {
+    return __view().compare(s.__view());
+  }
+  constexpr int compare(size_type pos, size_type count,
+                        const basic_string &s) const {
+    return __view().compare(pos, count, s.__view());
+  }
+  constexpr int compare(size_type pos, size_type count, const basic_string &s,
+                        size_type start, size_type n = npos) const {
+    return __view().compare(pos, count, s.__view(), start, n);
+  }
+  constexpr int compare(const C *s) const { return __view().compare(View(s)); }
+  constexpr int compare(size_type pos, size_type count, const C *s) const {
+    return __view().compare(pos, count, View(s));
+  }
+  constexpr int compare(size_type pos, size_type count, const C *s,
+                        size_type n) const {
+    return __view().compare(pos, count, s, n);
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr int compare(const T &s) const
+      noexcept(is_nothrow_convertible_v<const T &, View>) {
+    return __view().compare(View(s));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr int compare(size_type pos, size_type count, const T &s) const {
+    return __view().compare(pos, count, View(s));
+  }
+  template <class T>
+    requires __cf::StringSource<T, C, Traits>
+  constexpr int compare(size_type pos, size_type count, const T &s,
+                        size_type start, size_type n = npos) const {
+    return __view().compare(pos, count, View(s), start, n);
+  }
+#define __CF_STRING_FIND(name, initial)                                        \
+  template <class T>                                                           \
+    requires __cf::StringSource<T, C, Traits>                                  \
+  constexpr size_type name(const T &s, size_type pos = initial)                \
+      const noexcept(is_nothrow_convertible_v<const T &, View>) {              \
+    return __view().name(View(s), pos);                                        \
+  }                                                                            \
+  constexpr size_type name(const basic_string &s, size_type pos = initial)     \
+      const noexcept {                                                         \
+    return __view().name(s.__view(), pos);                                     \
+  }                                                                            \
+  constexpr size_type name(C ch, size_type pos = initial) const noexcept {     \
+    return __view().name(ch, pos);                                             \
+  }                                                                            \
+  constexpr size_type name(const C *s, size_type pos, size_type n) const {     \
+    return __view().name(s, pos, n);                                           \
+  }                                                                            \
+  constexpr size_type name(const C *s, size_type pos = initial) const {        \
+    return __view().name(View(s), pos);                                        \
+  }
+  __CF_STRING_FIND(find, 0)
+  __CF_STRING_FIND(rfind, npos)
+  __CF_STRING_FIND(find_first_of, 0)
+  __CF_STRING_FIND(find_last_of, npos)
+  __CF_STRING_FIND(find_first_not_of, 0)
+  __CF_STRING_FIND(find_last_not_of, npos)
+#undef __CF_STRING_FIND
+
+#define __CF_STRING_PRED(name)                                                 \
+  constexpr bool name(View v) const noexcept { return __view().name(v); }      \
+  constexpr bool name(C ch) const noexcept { return __view().name(ch); }       \
+  constexpr bool name(const C *s) const { return __view().name(View(s)); }
+  __CF_STRING_PRED(starts_with)
+  __CF_STRING_PRED(ends_with)
+#if __cplusplus >= 202302L
+  __CF_STRING_PRED(contains)
+#endif
+#undef __CF_STRING_PRED
 };
+
+template <class I, class A = allocator<typename iterator_traits<I>::value_type>>
+  requires(!is_integral_v<I>)
+basic_string(I, I, A = A())
+    -> basic_string<typename iterator_traits<I>::value_type,
+                    char_traits<typename iterator_traits<I>::value_type>, A>;
+template <class C, class Traits, class A = allocator<C>>
+explicit basic_string(basic_string_view<C, Traits>, const A & = A())
+    -> basic_string<C, Traits, A>;
+template <class C, class Traits, class A = allocator<C>>
+basic_string(basic_string_view<C, Traits>, size_t, size_t, const A & = A())
+    -> basic_string<C, Traits, A>;
+#if __cplusplus >= 202302L
+template <class R, class A = allocator<ranges::range_value_t<R>>>
+  requires ranges::input_range<R>
+basic_string(from_range_t, R &&, A = A())
+    -> basic_string<ranges::range_value_t<R>,
+                    char_traits<ranges::range_value_t<R>>, A>;
+#endif
+
+template <class C, class T, class A>
+constexpr void swap(basic_string<C, T, A> &a,
+                    basic_string<C, T, A> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+template <class C, class T, class A, class Predicate>
+constexpr typename basic_string<C, T, A>::size_type
+erase_if(basic_string<C, T, A> &s, Predicate pred) {
+  typename basic_string<C, T, A>::size_type out = 0;
+  for (size_t i = 0; i < s.size(); ++i)
+    if (!pred(s[i])) {
+      if (i != out)
+        T::assign(s[out], s[i]);
+      ++out;
+    }
+  auto count = s.size() - out;
+  if (count)
+    s.erase(out);
+  return count;
+}
+#if __cplusplus >= 202603L
+template <class C, class T, class A, class U = C>
+#else
+template <class C, class T, class A, class U>
+#endif
+constexpr typename basic_string<C, T, A>::size_type
+erase(basic_string<C, T, A> &s, const U &value) {
+  return std::erase_if(s, [&value](const C &ch) { return ch == value; });
+}
+
+template <class C, class T, class A>
+constexpr basic_string<C, T, A> operator+(const basic_string<C, T, A> &lhs,
+                                          const basic_string<C, T, A> &rhs) {
+  basic_string<C, T, A> s(lhs);
+  s += rhs;
+  return s;
+}
+template <class C, class T, class A>
+constexpr basic_string<C, T, A> operator+(basic_string<C, T, A> &&lhs,
+                                          const basic_string<C, T, A> &rhs) {
+  lhs += rhs;
+  return std::move(lhs);
+}
+template <class C, class T, class A>
+constexpr basic_string<C, T, A> operator+(const basic_string<C, T, A> &lhs,
+                                          basic_string<C, T, A> &&rhs) {
+  rhs.insert(0, lhs);
+  return std::move(rhs);
+}
+template <class C, class T, class A>
+constexpr basic_string<C, T, A> operator+(basic_string<C, T, A> &&lhs,
+                                          basic_string<C, T, A> &&rhs) {
+  lhs += rhs;
+  return std::move(lhs);
+}
+
+#define __CF_STRING_PLUS(P, ...)                                               \
+  template <class C, class T, class A>                                         \
+  constexpr basic_string<C, T, A> operator+(const basic_string<C, T, A> &lhs,  \
+                                            P rhs) {                           \
+    basic_string<C, T, A> s(lhs);                                              \
+    s += rhs;                                                                  \
+    return s;                                                                  \
+  }                                                                            \
+  template <class C, class T, class A>                                         \
+  constexpr basic_string<C, T, A> operator+(basic_string<C, T, A> &&lhs,       \
+                                            P rhs) {                           \
+    lhs += rhs;                                                                \
+    return std::move(lhs);                                                     \
+  }                                                                            \
+  template <class C, class T, class A>                                         \
+  constexpr basic_string<C, T, A> operator+(                                   \
+      P lhs, const basic_string<C, T, A> &rhs) {                               \
+    basic_string<C, T, A> s(rhs);                                              \
+    s.insert(__VA_ARGS__);                                                     \
+    return s;                                                                  \
+  }                                                                            \
+  template <class C, class T, class A>                                         \
+  constexpr basic_string<C, T, A> operator+(P lhs,                             \
+                                            basic_string<C, T, A> &&rhs) {     \
+    rhs.insert(__VA_ARGS__);                                                   \
+    return std::move(rhs);                                                     \
+  }
+__CF_STRING_PLUS(C, static_cast<typename basic_string<C, T, A>::size_type>(0),
+                 1, lhs)
+__CF_STRING_PLUS(const C *, 0, lhs)
+#if __cplusplus >= 202603L
+#define __CF_STRING_VIEW_ARG type_identity_t<basic_string_view<C, T>>
+__CF_STRING_PLUS(__CF_STRING_VIEW_ARG, 0, lhs)
+#undef __CF_STRING_VIEW_ARG
+#endif
+#undef __CF_STRING_PLUS
+
 using string = basic_string<char>;
 using wstring = basic_string<wchar_t>;
 using u8string = basic_string<char8_t>;
 using u16string = basic_string<char16_t>;
 using u32string = basic_string<char32_t>;
-inline string operator+(const char *a, const string &b) {
-  string result(a);
-  result += b;
-  return result;
-}
-inline string __cf_decimal(unsigned long long n, bool negative) {
-  char data[24];
-  int k = 24;
-  do {
-    data[--k] = static_cast<char>('0' + n % 10);
-    n /= 10;
-  } while (n);
-  if (negative)
-    data[--k] = '-';
-  return string(data + k, 24 - k);
-}
-inline string to_string(long long n) {
-  return __cf_decimal(n < 0 ? 0ULL - static_cast<unsigned long long>(n)
-                            : static_cast<unsigned long long>(n),
-                      n < 0);
-}
-inline string to_string(int n) { return to_string(static_cast<long long>(n)); }
-inline string to_string(long n) { return to_string(static_cast<long long>(n)); }
-inline string to_string(unsigned n) { return __cf_decimal(n, false); }
-inline string to_string(unsigned long n) { return __cf_decimal(n, false); }
-inline string to_string(unsigned long long n) { return __cf_decimal(n, false); }
 inline namespace literals {
 inline namespace string_literals {
 constexpr string operator""s(const char *s, size_t count) {
@@ -337,14 +929,31 @@ constexpr u32string operator""s(const char32_t *s, size_t count) {
 } // namespace string_literals
 } // namespace literals
 
-template <__cf::Character C> struct hash<basic_string<C>> {
-  size_t operator()(const basic_string<C> &value) const noexcept {
+template <__cf::Character C, class A>
+struct hash<basic_string<C, char_traits<C>, A>> {
+  size_t
+  operator()(const basic_string<C, char_traits<C>, A> &value) const noexcept {
     return __cf::hash_text(value.data(), value.size());
   }
 };
+namespace pmr {
+template <class C, class T = char_traits<C>>
+using basic_string = std::basic_string<C, T, polymorphic_allocator<C>>;
+using string = basic_string<char>;
+using wstring = basic_string<wchar_t>;
+using u8string = basic_string<char8_t>;
+using u16string = basic_string<char16_t>;
+using u32string = basic_string<char32_t>;
+} // namespace pmr
 } // namespace std
 #define __CF_STRING 1
 #ifdef __CF_OSTREAM
 #include <__cf/string_io>
 #endif
+#include <__cf/string_number>
 #include <stdexcept>
+namespace std::__cf {
+__CF_EXCEPTION_CXX26 inline const char *string_text(const string &s) noexcept {
+  return s.c_str();
+}
+} // namespace std::__cf

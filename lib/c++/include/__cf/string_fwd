@@ -1,0 +1,7 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/char_traits>
+namespace std {
+template <class C, class Traits, class Alloc> class basic_string;
+using string = basic_string<char, char_traits<char>, allocator<char>>;
+} // namespace std

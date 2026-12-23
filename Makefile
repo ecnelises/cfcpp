@@ -47,6 +47,10 @@ $(BUILD)/unicode-test: tests/unicode.cpp $(BUILD)/obj/front/unicode.o
 abi: all
 	python3 tests/abi.py --compiler $(BIN)/cfcpp --reference $(ABI_REFERENCE) --json $(BUILD)/abi.json $(ABI_FLAGS)
 
+.PHONY: string-edits
+string-edits: all
+	python3 tests/string_edits.py --compiler $(BIN)/cfcpp --json $(BUILD)/string-edits.json $(STRING_FLAGS)
+
 .PHONY: ratio
 ratio: all
 	python3 tests/ratio_exact.py --compiler $(BIN)/cfcpp-check --json $(BUILD)/ratio.json $(RATIO_FLAGS)

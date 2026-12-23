@@ -22,6 +22,7 @@
 #include <__cf/version_ratio>
 #include <__cf/version_source_location>
 #include <__cf/version_span>
+#include <__cf/version_string>
 #include <__cf/version_tuple>
 #include <__cf/version_type_traits>
 #include <__cf/version_utility>
