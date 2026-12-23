@@ -70,6 +70,12 @@ Expr Parser::member_address(Loc loc) {
         return e;
       }
       auto set = candidates(key);
+      if (!set.empty()) {
+        std::erase_if(set, [&](Function *m) { return !eligible(m); });
+        if (set.empty())
+          diagnostic(loc, "no member satisfies the associated constraints",
+                     "E.overload.none");
+      }
       if (set.size() == 1 && set.front()->method()) {
         auto method = set.front();
         require_access(*method, loc, type->record);
@@ -105,7 +111,7 @@ Expr Parser::select_member(Expr expression, Ty target) {
   Function *chosen = nullptr;
   int rank = 2;
   for (auto method : candidates(expression->text)) {
-    if (!method->method() || method->ctor || method->dtor)
+    if (!method->method() || method->ctor || method->dtor || !eligible(method))
       continue;
     auto actual = address_type(ty, *method);
     if (!member_delta(actual, target))

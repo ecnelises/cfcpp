@@ -251,6 +251,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       continue;
     if (args.size() < f->params.size() && !f->params[args.size()]->init)
       continue;
+    if (!eligible(f))
+      continue;
     vector<int> score;
     if (object)
       score.push_back(f->is_const && !object->type->is_const ? 1 : 0);

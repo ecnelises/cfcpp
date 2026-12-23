@@ -310,9 +310,15 @@ Variable *Parser::lookup(const string &name) const {
   if (owner)
     if (auto *v = owner->field(name))
       return v;
-  for (auto &p : paths(name))
-    if (ctx.globals.contains(p))
-      return ctx.globals.at(p);
+  for (auto &p : paths(name)) {
+    if (auto v = ctx.globals.find(p); v != ctx.globals.end())
+      return v->second;
+    // [basic.lookup.unqual] A nearer function declaration stops the
+    // search even if a variable in an enclosing scope is callable.
+    if (visible_template(p) ||
+        (ctx.overloads.contains(p) && !visible_functions(p).empty()))
+      return nullptr;
+  }
   return nullptr;
 }
 Overloads Parser::candidates(const string &name) const {

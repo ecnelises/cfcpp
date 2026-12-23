@@ -242,6 +242,7 @@ class Parser {
   Function *resolve(const Overloads &set, const Args &args, Expr object,
                     Loc loc, string name);
   void template_decl();
+  bool eligible(Function *method);
   Tokens requires_clause();
   bool concept_name(const string &name) const;
   Tokens applied_constraint(Tokens prefix, const Token &param, bool pack);

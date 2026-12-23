@@ -637,30 +637,45 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.result = declarator(specifiers(trailing), false, true).type;
     current.return_constraint = std::move(trailing.type_constraint);
   }
+  std::optional<MemberConstraint> pending;
   if (is("requires")) {
     if (!current.function_template &&
         (!declaring_class || !declaring_class->name.contains("<")))
       diagnostic(peek().loc, "constraints require a templated declaration",
                  "E.constraint.context");
-    Parser p(ctx, requires_clause());
-    p.scopes = scopes;
-    p.owner = declaring_class;
-    p.self = self;
-    p.ns = ns;
-    p.template_depth = template_depth;
-    if (!p.constraint_expression(p.tokens)) {
-      if (ctor)
-        skip_ctor_initializers();
-      if (is("{"))
-        group("{", "}");
-      else {
-        if (take("="))
-          pop();
-        need(";");
+    // [temp.inst] Instantiating a class is not a use of every
+    // member's associated constraints. A CRTP argument in particular
+    // can still be incomplete while the base is being laid out.
+    // Special members still participate in class completion.
+    if (current.owner && !current.function_template && !ctor && !dtor &&
+        d.name != "operator=" && !current.is_virtual &&
+        d.name != "operator==" && d.name != "operator<=>") {
+      pending.emplace(
+          MemberConstraint{DelayedBody{requires_clause(), scopes, ns,
+                                       declaring_class, template_depth},
+                           self, std::move(exception_condition), std::nullopt});
+      exception_condition.reset();
+    } else {
+      Parser p(ctx, requires_clause());
+      p.scopes = scopes;
+      p.owner = declaring_class;
+      p.self = self;
+      p.ns = ns;
+      p.template_depth = template_depth;
+      if (!p.constraint_expression(p.tokens)) {
+        if (ctor)
+          skip_ctor_initializers();
+        if (is("{"))
+          group("{", "}");
+        else {
+          if (take("="))
+            pop();
+          need(";");
+        }
+        self = enclosing_self;
+        leave();
+        return nullptr;
       }
-      self = enclosing_self;
-      leave();
-      return nullptr;
     }
     current.constrained = true;
   }
@@ -701,6 +716,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.symbol = ctx.mangle(current);
   if (current.instantiated && (!friend_class || current.function_template))
     current.symbol += "$I" + hex_bytes(specialization);
+  if (pending)
+    current.symbol += "$Q" + hex_bytes(render(pending->clause.tokens, true));
   auto &set = ctx.overloads[current.name];
   Function *f = nullptr;
   for (auto prev : set) {
@@ -792,6 +809,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (f->owner)
       f->owner->methods.push_back(f);
   }
+  if (pending)
+    ctx.member_constraints.insert_or_assign(f, std::move(*pending));
   if (!block)
     publish(f->name, nullptr, nullptr, f);
   if (friend_class && spec.friend_decl)

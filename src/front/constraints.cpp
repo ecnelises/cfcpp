@@ -85,6 +85,50 @@ void Parser::constrain_deduction(const Tokens &prefix, Ty pattern, Ty type,
                "E.constraint.placeholder");
 }
 
+// [over.match.viable] Check in the declaration context, with the
+// parameter and implicit object bindings saved before leaving that scope.
+bool Parser::eligible(Function *method) {
+  if (!method->constrained || !method->owner)
+    return true;
+  auto pos = ctx.member_constraints.find(method);
+  if (pos == ctx.member_constraints.end())
+    return true;
+  auto &entry = pos->second;
+  if (entry.satisfied)
+    return *entry.satisfied;
+  auto &saved = entry.clause;
+  if (saved.evaluating)
+    diagnostic(method->loc, "satisfaction of constraint depends on itself",
+               "E.constraint.recursive");
+  Parser p(ctx, saved.tokens);
+  p.ns = saved.ns;
+  p.owner = saved.owner;
+  p.scopes = saved.scopes;
+  p.self = entry.self;
+  p.template_depth = std::max(saved.depth, template_depth);
+  saved.evaluating = true;
+  try {
+    bool satisfied = p.constraint_expression(p.tokens);
+    if (satisfied && entry.exception_condition) {
+      Parser condition(ctx, *entry.exception_condition);
+      condition.ns = p.ns;
+      condition.owner = p.owner;
+      condition.scopes = p.scopes;
+      condition.self = p.self;
+      condition.template_depth = p.template_depth;
+      method->no_throw = constant(ctx, condition.expression());
+      if (!condition.done())
+        condition.error("trailing tokens in exception specification");
+    }
+    entry.satisfied = satisfied;
+  } catch (const Error &) {
+    saved.evaluating = false;
+    throw;
+  }
+  saved.evaluating = false;
+  return *entry.satisfied;
+}
+
 Tokens Parser::requires_clause() {
   need("requires");
   size_t start = pos;

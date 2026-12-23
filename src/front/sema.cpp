@@ -148,25 +148,40 @@ Function *Parser::conversion_function(Expr object, Ty target,
   if (dest && dest->object() &&
       from->record->offset_to(dest->record, false) >= 0)
     return nullptr;
-  // A specialization created for another destination is not an ordinary
-  // conversion function on a later call. Only candidates deduced for the
-  // current target participate. Copy the list before substitution.
+  // [class.conv.fct] A derived conversion hides a base conversion
+  // only for the same conversion-type-id. Keep hiding local to the
+  // inheritance path, and let invoke() perform the base adjustment.
   Overloads methods;
-  for (auto method : from->record->methods)
-    if (!method->pattern || method->pattern->conversion_type.empty())
-      methods.push_back(method);
-  auto conversions = from->record->name + "::operator";
-  if (target && ctx.generic.contains(conversions)) {
-    auto pattern = ctx.make(N::Unresolved, object->loc, target);
-    auto templates = specialize(conversions, {}, {pattern}, object->loc);
-    methods.insert(methods.end(), templates.begin(), templates.end());
-  }
+  auto collect = [&](auto &&visit, Record *r, vector<Ty> hidden) -> void {
+    auto first = methods.size();
+    for (auto method : r->methods)
+      if (method->method() && method->params.empty() && !method->ctor &&
+          !method->dtor && method->name.contains("::operator ") &&
+          method->name.ends_with("::operator " + method->result->name) &&
+          (!method->pattern || method->pattern->conversion_type.empty()) &&
+          std::ranges::find(hidden, method->result) == hidden.end())
+        methods.push_back(method);
+    // A specialization deduced for a different destination must not
+    // participate as a non-template on a later call.
+    auto conversions = r->name + "::operator";
+    if (target && ctx.generic.contains(conversions)) {
+      auto pattern = ctx.make(N::Unresolved, object->loc, target);
+      for (auto method : specialize(conversions, {}, {pattern}, object->loc))
+        if (std::ranges::find(hidden, method->result) == hidden.end())
+          methods.push_back(method);
+    }
+    if (r->bases.empty())
+      return;
+    for (auto i = first; i < methods.size(); ++i)
+      hidden.push_back(methods[i]->result);
+    for (auto base : r->bases)
+      visit(visit, base->type->record, hidden);
+  };
+  collect(collect, from->record, {});
   Overloads choices;
   int best = 99;
   for (auto method : methods) {
-    if (!method->method() || !method->params.empty() || method->ctor ||
-        method->dtor || (method->explicit_ctor && !explicit_cast) ||
-        !method->name.ends_with("::operator " + method->result->name))
+    if (method->explicit_ctor && !explicit_cast)
       continue;
     auto result = method->result;
     auto type = result->ref() ? result->elem : result;
@@ -193,7 +208,7 @@ Function *Parser::conversion_function(Expr object, Ty target,
     value.lvalue = result->k == K::Ref;
     value.xvalue = result->k == K::RRef;
     int quality = target ? rank(&value, target, false) : 0;
-    if (quality >= 99 || quality > best)
+    if (quality >= 99 || quality > best || !eligible(method))
       continue;
     if (quality < best) {
       choices.clear();

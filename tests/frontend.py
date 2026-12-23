@@ -12,6 +12,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def suite(tool):
     class Source(unittest.TestCase):
+        def test_recursive_satisfaction(self):
+            source = """template<class D> struct B {
+  int f() requires requires(D d) { d.f(); } { return 42; }
+};
+struct W : B<W> {};
+int main() { W w; return w.f(); }
+"""
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "recursive.cpp"
+                src.write_text(source)
+                for year in (20, 23, 26):
+                    diag = json.loads(tool("check", f"-std=c++{year}", "--json", src, ok=False))
+                    self.assertEqual(diag["code"], "E.constraint.recursive")
+                    self.assertEqual(diag["location"]["line"], 2)
+
         def test_searchers(self):
             src = ROOT / "tests/programs/searchers.cpp"
             with tempfile.TemporaryDirectory() as tmp:

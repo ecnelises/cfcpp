@@ -87,7 +87,7 @@ Function *Parser::select_address(Expr e, Ty target) {
   int best = -1;
   bool tied = false;
   for (auto f : set) {
-    if (f->method() || f == chosen)
+    if (f->method() || f == chosen || !eligible(f))
       continue;
     if (f->result->placeholder())
       require_body(f, e->loc);

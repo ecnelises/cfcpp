@@ -38,7 +38,8 @@ Expr Parser::condition(Expr &trial, bool integral) {
     for (auto method : value->type->record->methods)
       if (!method->explicit_ctor && method->params.empty() &&
           (method->result->integral() || method->result->k == K::Enum) &&
-          method->name.ends_with("::operator " + method->result->name)) {
+          method->name.ends_with("::operator " + method->result->name) &&
+          eligible(method)) {
         if (target && target != method->result)
           diagnostic(loc, "ambiguous conversion of switch condition",
                      "E.condition.switch");

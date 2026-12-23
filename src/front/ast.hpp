@@ -361,6 +361,12 @@ struct DelayedBody {
   int depth;
   bool evaluating = false;
 };
+struct MemberConstraint {
+  DelayedBody clause;
+  Variable *self;
+  std::optional<Tokens> exception_condition;
+  std::optional<bool> satisfied;
+};
 // Store argument identity independently of the diagnostic spelling of a
 // class specialization. A non-type argument has a folded value.
 struct TemplateArgument {
@@ -422,6 +428,7 @@ struct Context {
   Map<Function *> instantiated;
   Map<bool> concept_values;
   std::unordered_map<Function *, DelayedBody> delayed;
+  std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Variable *, DelayedBody> member_initializers;
   Map<Ty> type_instances;
   std::unordered_map<Ty, TemplateInstance> instances;
