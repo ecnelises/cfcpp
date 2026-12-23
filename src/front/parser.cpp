@@ -503,18 +503,65 @@ bool Parser::decl_start() const {
     // [stmt.ambig] A parenthesized declarator takes precedence only if
     // the complete statement can be a declaration. For example, T(x);
     // declares x while T(x).swap(y); begins with a conversion.
-    size_t close = i;
-    int depth = 0;
-    for (; close + pos < tokens.size(); ++close) {
-      if (is("(", close))
-        ++depth;
-      else if (is(")", close) && --depth == 0)
+    auto past_group = [&](size_t j) {
+      auto end = is("(", j) ? ")" : "]";
+      auto start = j;
+      size_t depth = 1;
+      while (++j + pos < tokens.size()) {
+        if (is(peek(start).text, j))
+          ++depth;
+        else if (is(end, j) && !--depth)
+          return j + 1;
+      }
+      return tokens.size() - pos;
+    };
+    // Check subsequent declarators as well. A call or subscript may
+    // look like a declarator suffix until a later token rules it out.
+    size_t next = i;
+    for (;;) {
+      size_t groups = 0;
+      for (;;) {
+        if (is("(", next)) {
+          ++groups;
+          ++next;
+        } else if (is("*", next) || is("&", next) || is("&&", next)) {
+          ++next;
+          while (is("const", next) || is("volatile", next))
+            ++next;
+        } else if (starts_member_pointer(next)) {
+          // A nested-name-specifier followed by '*' cannot be an
+          // expression. Its function suffix may be cv/ref-qualified.
+          return true;
+        } else
+          break;
+      }
+      if (!peek(next).id() || is("this", next) || is("true", next) ||
+          is("false", next) || is("nullptr", next))
+        return false;
+      ++next;
+      while (true) {
+        while (is("(", next) || is("[", next))
+          next = past_group(next);
+        if (!groups)
+          break;
+        if (!is(")", next))
+          return false;
+        ++next;
+        --groups;
+      }
+      if (!is(",", next))
         break;
+      ++next;
     }
-    if (is(".", close + 1) || is("->", close + 1))
-      return false;
-    if (!is("*", i + 1) && !is("&", i + 1) && !is("&&", i + 1) &&
-        !starts_member_pointer(i + 1) && !(peek(i + 1).id() && close == i + 2))
+    if (is("->", next) && is("auto")) {
+      Parser probe(ctx, Tokens(tokens.begin() + pos + next + 1, tokens.end()));
+      probe.scopes = scopes;
+      probe.owner = owner;
+      probe.ns = ns;
+      return probe.type_start();
+    }
+    if (!is(";", next) && !is("=", next) && !is("{", next) && !is(":", next) &&
+        !is("noexcept", next) && !is("requires", next))
       return false;
   }
   if (template_scope && is("(", i)) {

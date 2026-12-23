@@ -323,10 +323,23 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   d.type = pointer_ops(base);
   if (parameter && d.type->placeholder())
     take("...");
+  // Parentheses around just the identifier do not change how a
+  // following initializer, parameter list or array bound is parsed.
+  // Parse T(x)(42) just like T x(42), not as a pointer to a function.
+  size_t wrappers = 0;
+  if (!abstract && !parameter) {
+    while (is("(", wrappers))
+      ++wrappers;
+    if (!peek(wrappers).id())
+      wrappers = 0;
+    for (size_t i = 0; i < wrappers; ++i)
+      if (!is(")", wrappers + 1 + i))
+        wrappers = 0;
+  }
   bool paren =
-      is("(") &&
+      !wrappers && is("(") &&
       (is("*", 1) || is("&", 1) || is("&&", 1) || starts_member_pointer(1) ||
-       (!abstract && !parameter && peek(1).id() && is(")", 2)));
+       (!abstract && !parameter && is("(", 1)));
   // A parameter can have a parenthesized name. Prefer a parameter
   // type-list if the identifier is itself a type ([dcl.ambig.res]).
   if (parameter && !abstract && is("(") && peek(1).id() && is(")", 2)) {
@@ -335,7 +348,12 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
     --pos;
   }
   size_t open = pos;
-  if (paren)
+  if (wrappers) {
+    pos += wrappers;
+    d.loc = peek().loc;
+    d.name = identifier().text;
+    pos += wrappers;
+  } else if (paren)
     group("(", ")");
   else if (!abstract && (peek().id() || is("::"))) {
     d.loc = peek().loc;
@@ -435,7 +453,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
       }
       return true;
     };
-    if (paren || abstract || is(")") || is("...") || parameter_clause()) {
+    if (abstract || is(")") || is("...") || parameter_clause()) {
       d.function = true;
       d.params = parameters(d.variadic);
       if (abstract || parameter || paren) {
