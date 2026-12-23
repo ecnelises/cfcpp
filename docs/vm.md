@@ -47,6 +47,12 @@ Observe `code=E.vm.ub.lifetime` and `location`. The native version of the same p
 * Constant evaluation employs stricter access and external call constraints. When a static assertion or `constexpr` initialization fails, the frontend returns the evaluation error to the source program for diagnostics. In C++26, certain uninitialized reads in automatic storage are individually classified as `E.vm.erroneous.uninitialized`; see [for the expected differences among dialects](../tests/conformance/cases/vm/auto-indeterminate.cpp).
 * `cfcpp.vm/1` is a replayable JSON image containing CFIR. The interpreter validates the input, and the runtime only models a limited C interface. Unimplemented symbols, explicit traps, exceptional termination, and resource limits have distinct error types.
 
+## Bit fields
+
+[Class layout and bit-fields](layout.md) specify the selected allocation and alignment rules. When a byte is partially initialized, the VM maintains an additional bit mask for it. Writing to a field does not cause adjacent fields to become initialized. `memcpy` copies the mask. Reading an uninitialized plain integer field in automatic storage reports undefined behavior in C++20 and C++23, and error behavior in C++26.
+
+Consecutive non-zero-width bit-fields share a single memory location under [intro.memory](https://timsong-cpp.github.io/cppwp/n5050/intro.memory) even if they occupy different allocation units. The frontend can identify a subset of direct access paths that are free of ordering conflicts, distinguishing between zero-width bit-fields, ordinary members, and distinct outer objects. Dynamic aliasing, equivalence relations between different pointers, conditional execution, and multi-threaded races are not yet fully checked.
+
 ## Lifetime of union members
 
 The VM records the currently active member within each storage block by offset and union type. Even when multiple members share the same address, pointers still carry the member path from the outermost to the innermost level. Taking the address of a member does not read the member. When accessing an object through a pointer, reference, or member pointer, the VM verifies this path level by level and reports `E.vm.ub.union` if an inactive member is accessed.
@@ -57,7 +63,7 @@ The VM records the currently active member within each storage block by offset a
 
 The target's CFIR uses `unions` to describe layout, `union_field` to record member selection, and `union_activate` to indicate the start of a lifetime. The `active` of global data and the `path` of relocation entries can be passed between independent tools. The interpreter limits the size of the member path table to approximately one million entries, reporting `E.vm.limit` if this limit is exceeded.
 
-Common initial sequence checks share layout computation with `is_standard_layout`, `is_layout_compatible`, and member pointer queries. It checks for base class duplication, member access permissions, reference members, nested member types, and alignment requirements, and limits the readable prefix according to actual member offsets. Bit fields, `[[no_unique_address]]`, aliasing conversions, and storage reuse rules still need to be completed.
+Common initial sequence checking shares layout computation with `is_standard_layout`, `is_layout_compatible`, and member pointer queries. It checks for base class duplication, member access permissions, reference members, nested member types, and alignment requirements, and limits the readable prefix according to actual member offsets. Bit-fields participate in the common initial sequence determination. `common` provides the total number of bytes, while the optional `common_tail` records the number of low-order bits allowed to be read within the last incomplete byte. `[[no_unique_address]]`, aliasing conversions, and storage reuse rules still need to be completed.
 
 ## The Boundary with the Standard Abstract Machine
 

@@ -1,4 +1,5 @@
 #include "front/diagnostic.hpp"
+#include "front/layout.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
@@ -349,7 +350,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
   }
   Args declarations;
   do {
-    auto d = declarator(base);
+    auto d =
+        field && is(":") ? Declarator{base, {}, peek().loc} : declarator(base);
     if (typedef_decl) {
       alias(d.name, d.type, d.loc);
       continue;
@@ -463,6 +465,32 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       if (v->symbol.contains("::") || v->symbol.contains("<"))
         v->symbol = "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";
     }
+    if (field && take(":")) {
+      if (!member || spec.constant || spec.align)
+        diagnostic(
+            d.loc,
+            "bit-field cannot be static, constexpr or explicitly aligned",
+            "E.bitfield.specifier");
+      if (!d.type->integral() && d.type->k != K::Enum)
+        diagnostic(d.loc, "bit-field requires an integral or enumeration type",
+                   "E.bitfield.type");
+      auto width = expression(3);
+      if (!width->type ||
+          (!width->type->integral() &&
+           !(width->type->k == K::Enum && !width->type->scoped)))
+        diagnostic(width->loc, "bit-field width must be integral",
+                   "E.bitfield.width");
+      auto n = constant(ctx, width);
+      if (n > INT_MAX || (!n && !name.empty()))
+        diagnostic(width->loc, "invalid bit-field width", "E.bitfield.width");
+      v->bit_width = int(n);
+      if (name.empty() &&
+          (d.type->is_const || d.type->is_volatile || is("=") || is("{")))
+        diagnostic(
+            d.loc,
+            "unnamed bit-field cannot have cv qualifiers or an initializer",
+            "E.bitfield.unnamed");
+    }
     bool equal = take("=");
     bool direct = !equal && (is("{") || is("("));
     if (decision && (d.type->array() || (!equal && !is("{"))))
@@ -553,15 +581,12 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         diagnostic(d.loc,
                    "only one union member may have a default initializer",
                    "E.union.initializer");
-      int alignment = std::max(type->ref() ? 8 : type->align(), spec.align);
-      int size = type->ref() ? 8 : type->size();
-      v->alignment = alignment;
-      owner->align = std::max(owner->align, alignment);
-      v->offset = owner->is_union ? 0 : int(align_up(owner->size, alignment));
-      if (int64_t(v->offset) + size > INT_MAX / 2)
-        diagnostic(d.loc, "class size exceeds implementation limit");
-      owner->size = std::max(owner->size, v->offset + size);
-      owner->fields.push_back(v);
+      v->alignment = std::max(type->ref() ? 8 : type->align(), spec.align);
+      place_field(*owner, *v);
+      if (name.empty())
+        owner->padding.emplace_back(owner->fields.size(), v);
+      else
+        owner->fields.push_back(v);
       continue;
     }
     if (v->init && type->scalar() && !type->member_function() &&

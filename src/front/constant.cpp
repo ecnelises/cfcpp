@@ -123,6 +123,9 @@ bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
       auto f = type->array() ? nullptr
                : init->var   ? init->var
                              : type->record->fields.at(j);
+      // The evaluator handles sub-byte initialization and padding.
+      if (f && f->is_bit_field())
+        return false;
       auto elem = f ? f->type : type->elem;
       if (f && type->record->is_union && init->arg(j)) {
         auto &record = *type->record;
@@ -211,17 +214,28 @@ bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0) {
       if (!initialized(t->elem, mask, data, at + i * t->elem->size()))
         return false;
   } else if (t->object()) {
+    auto member_ready = [&](Variable *field) {
+      int start = at + field->offset;
+      if (!field->is_bit_field())
+        return initialized(field->type, mask, data, start);
+      auto bits = (UINT64_MAX >> (64 - field->value_bits()))
+                  << field->bit_shift;
+      for (int i = 0; i < field->type->size(); ++i)
+        if (uint8_t(bits >> (8 * i)) & ~uint8_t(mask[start + i]))
+          return false;
+      return true;
+    };
     if (t->record->is_union) {
       for (auto &member : data.active)
         if (member.offset == at && member.type == t->record->name)
-          return initialized(t->record->fields.at(member.index)->type, mask,
-                             data, at);
+          return member_ready(t->record->fields.at(member.index));
       return true;
     }
     for (auto field : t->record->fields)
-      if (!initialized(field->type, mask, data, at + field->offset))
+      if (!member_ready(field))
         return false;
-  } else if (mask.substr(at, t->ref() ? 8 : t->size()).contains('\0'))
+  } else if (mask.substr(at, t->ref() ? 8 : t->size())
+                 .find_first_not_of(char(0xff)) != string_view::npos)
     return false;
   return true;
 }

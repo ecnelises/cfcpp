@@ -28,7 +28,8 @@ VM::Value VM::project(Value p, const Inst &inst, uint64_t index) {
   return p;
 }
 
-void VM::check_members(const Region &r, Value p, size_t n, bool writing) const {
+void VM::check_members(const Region &r, Value p, size_t n, bool writing,
+                       int bit_end) const {
   size_t at = p.bits - p.origin.owner;
   for (size_t id = p.origin.path; id; id = paths[id].parent) {
     auto &path = paths[id];
@@ -41,11 +42,18 @@ void VM::check_members(const Region &r, Value p, size_t n, bool writing) const {
     if (!strict && !writing && path.subobject && it != r.unions.end()) {
       auto layout = mod.unions.find(path.type);
       if (layout != mod.unions.end()) {
-        auto &common = layout->second.fields.at(path.index).common;
+        auto &field = layout->second.fields.at(path.index);
+        auto &common = field.common;
         auto current = size_t(it->second.index);
         if (current < common.size() && at >= path.at) {
           auto limit = size_t(common[current]);
-          if (at - path.at < limit && n <= limit - (at - path.at))
+          auto relative = at - path.at;
+          if (bit_end && relative <= limit) {
+            auto tail =
+                field.common_tail.empty() ? 0 : field.common_tail[current];
+            if (size_t(bit_end) <= 8 * (limit - relative) + tail)
+              continue;
+          } else if (relative < limit && n <= limit - relative)
             continue;
         }
       }

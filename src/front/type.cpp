@@ -241,6 +241,18 @@ Ty TypeSystem::decay(Ty t) {
     return ptr(t);
   return t->plain;
 }
+Ty TypeSystem::promote(Expr e) {
+  // [conv.prom] The value set of an integral bit-field can be smaller
+  // than the value set of its declared type.
+  if (auto field = e->bit_field(); field && e->type->integral()) {
+    int bits = field->value_bits();
+    if (bits < 32 || (bits == 32 && ir::sign(e->type->ir_type())))
+      return (*this)[K::Int];
+    if (bits == 32)
+      return (*this)[K::UInt];
+  }
+  return promote(e->type);
+}
 Ty TypeSystem::promote(Ty t) {
   t = t->plain;
   if (t->k == K::Enum && !t->scoped)

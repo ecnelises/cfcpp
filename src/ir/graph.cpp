@@ -103,10 +103,16 @@ void Module::verify() const {
           (!field.common.empty() &&
            field.common.size() != layout.fields.size()))
         reject("invalid union field layout");
-      for (size_t i = 0; i < field.common.size(); ++i)
-        if (field.common[i] < 0 || field.common[i] > field.size ||
-            field.common[i] > layout.fields[i].size)
+      if (!field.common_tail.empty() &&
+          field.common_tail.size() != field.common.size())
+        reject("invalid common initial sequence tail");
+      for (size_t i = 0; i < field.common.size(); ++i) {
+        int bits = field.common_tail.empty() ? 0 : field.common_tail[i];
+        auto limit = std::min(field.size, layout.fields[i].size);
+        if (field.common[i] < 0 || field.common[i] > limit || bits < 0 ||
+            bits > 7 || (bits && field.common[i] == limit))
           reject("invalid common initial sequence");
+      }
     }
   }
   auto check_state = [&](const UnionState &state) {
@@ -217,7 +223,8 @@ void Module::verify() const {
       }
       if ((x.op == Copy || x.op == Fill) && (x.imm <= 0 || x.imm > INT_MAX))
         bad("invalid memory span");
-      if (x.vol && x.op != Load && x.op != Store)
+      if (x.vol && x.op != Load && x.op != Store && x.op != LoadBits &&
+          x.op != StoreBits)
         bad("volatile requires a load or store");
     }
     if (frame + 8ull * max_id > INT_MAX / 2)
@@ -329,6 +336,17 @@ void Module::verify() const {
                   (x.op != AtomicCompare || arg(2) == t),
               "invalid atomic read-modify-write");
         break;
+      case LoadBits:
+      case StoreBits: {
+        bool read = x.op == LoadBits;
+        arity(read ? 1 : 2);
+        Type unit = read ? t : arg(1);
+        check(arg(0) == Ptr && (read || !t) && unit >= Bool && unit <= U64 &&
+                  x.imm >= 1 && x.imm <= (unit == Bool ? 1 : 8 * size(unit)) &&
+                  x.extra >= 0 && x.extra <= 8 * size(unit) - x.imm,
+              "invalid bit-field access");
+        break;
+      }
       case AtomicLoad:
       case Load:
         arity(1);

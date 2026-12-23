@@ -53,7 +53,12 @@ void VM::copy(Value a, Value b, size_t n, bool aggregate) {
   for (auto it = source->pointers.lower_bound(off);
        it != source->pointers.end() && it->first + 8 <= off + n; ++it)
     origins[pos + it->first - off] = it->second;
+  std::map<size_t, uint8_t> partial;
+  for (auto it = source->partial.lower_bound(off);
+       it != source->partial.end() && it->first < off + n; ++it)
+    partial[pos + it->first - off] = it->second;
   dest->forget(pos, n);
+  dest->partial.insert(partial.begin(), partial.end());
   dest->bytes.replace(pos, n, bytes);
   copy_members(*dest, a, *source, b, n);
   dest->initialized.replace(pos, n, init);

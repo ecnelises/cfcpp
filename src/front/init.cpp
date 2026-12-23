@@ -326,6 +326,21 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         }
       }
     }
+    // [dcl.init.list] Since N4950 the width of the source
+    // bit-field can make the conversion non-narrowing.
+    if (narrowing && ctx.opt.dialect.year >= 23 && type->integral() &&
+        from->integral()) {
+      auto field = value->bit_field();
+      if (field && field->bit_width < from->size() * 8) {
+        int width = field->value_bits();
+        bool source_signed = ir::sign(from->ir_type());
+        bool target_signed = ir::sign(type->ir_type());
+        int target_bits = type->k == K::Bool ? 1 : type->size() * 8;
+        if ((!source_signed || target_signed) &&
+            width - int(source_signed) <= target_bits - int(target_signed))
+          narrowing = false;
+      }
+    }
     if (narrowing)
       diagnostic(loc,
                  "narrowing conversion from '" + from->name + "' to '" +

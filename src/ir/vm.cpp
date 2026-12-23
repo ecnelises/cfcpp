@@ -36,9 +36,26 @@ Module load_image(const Json &j, string &entry) {
     fail("native IR in VM image");
   return m;
 }
+uint8_t VM::Region::known_bits(size_t at) const {
+  if (initialized[at] == Initialized)
+    return 0xff;
+  auto it = partial.find(at);
+  return it == partial.end() ? 0 : it->second;
+}
+void VM::Region::initialize_bits(size_t at, uint8_t mask) {
+  if (!mask || initialized[at] == Initialized)
+    return;
+  uint8_t bits = known_bits(at) | mask;
+  if (bits == 0xff) {
+    initialized[at] = Initialized;
+    partial.erase(at);
+  } else
+    partial[at] = bits;
+}
 void VM::Region::forget(size_t at, size_t size) {
   if (!size)
     return;
+  partial.erase(partial.lower_bound(at), partial.lower_bound(at + size));
   auto first = pointers.lower_bound(at > 7 ? at - 7 : 0);
   pointers.erase(first, pointers.lower_bound(at + size));
 }
@@ -137,8 +154,8 @@ VM::Value VM::pointer(uint64_t p) const {
   return p;
 }
 std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
-                                            size_t alignment,
-                                            bool storage_only) {
+                                            size_t alignment, bool storage_only,
+                                            int bit_end) {
   if (!p.bits)
     ub("null", "null pointer access");
   if (!checked && !p.origin.owner)
@@ -158,7 +175,7 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
       string_view(r.initialized).substr(off, n).contains(Inactive))
     ub("lifetime", "access to storage outside an object's lifetime");
   if (!storage_only && n && p.origin.path)
-    check_members(r, p, n, writing);
+    check_members(r, p, n, writing, bit_end);
   if (checked && p.bits % alignment)
     ub("alignment", "misaligned object access");
   if (writing && !r.writable)
@@ -169,14 +186,50 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
     error("access to mutable static storage in constant evaluation");
   return {&r, off};
 }
+[[noreturn]] void VM::uninitialized(const Region &r) {
+  if (mod.dialect.year >= 26 && r.storage == Automatic && !strict)
+    error("read of erroneous bytes from uninitialized automatic storage",
+          "E.vm.erroneous.uninitialized");
+  ub("uninitialized", "read of an uninitialized object");
+}
+uint64_t VM::bit_access(Value p, Type type, int shift, int width,
+                        std::optional<uint64_t> write) {
+  auto n = size(type);
+  auto [r, o] = resolve(p, n, write.has_value(), n, false, shift + width);
+  if (write && !r->pointers.empty()) {
+    // A sub-byte write also invalidates a saved pointer representation.
+    auto first = o + shift / 8;
+    auto end = o + (shift + width + 7) / 8;
+    r->pointers.erase(r->pointers.lower_bound(first > 7 ? first - 7 : 0),
+                      r->pointers.lower_bound(end));
+  }
+  uint64_t mask = UINT64_MAX >> (64 - width);
+  uint64_t result = 0;
+  for (int i = 0; i < n; ++i) {
+    uint8_t part = uint8_t((mask << shift) >> (8 * i));
+    if (!part)
+      continue;
+    auto at = o + i;
+    auto old = uint8_t(r->bytes[at]);
+    if (write) {
+      auto bits = uint8_t((*write << shift) >> (8 * i));
+      r->bytes[at] = char((old & ~part) | (bits & part));
+      r->initialize_bits(at, part);
+    } else {
+      if ((r->known_bits(at) & part) != part)
+        uninitialized(*r);
+      result |= uint64_t(old & part) << (8 * i);
+    }
+  }
+  result >>= shift;
+  if (sign(type) && (result & (uint64_t{1} << (width - 1))))
+    result |= ~mask;
+  return result;
+}
 string VM::read_bytes(Value p, size_t n) {
   auto [r, o] = resolve(p, n);
-  if (string_view(r->initialized).substr(o, n).contains('\0')) {
-    if (mod.dialect.year >= 26 && r->storage == Automatic && !strict)
-      error("read of erroneous bytes from uninitialized automatic storage",
-            "E.vm.erroneous.uninitialized");
-    ub("uninitialized", "read of an uninitialized object");
-  }
+  if (string_view(r->initialized).substr(o, n).contains('\0'))
+    uninitialized(*r);
   return r->bytes.substr(o, n);
 }
 void VM::put(Value p, string_view bytes, Provenance origin) {
@@ -291,9 +344,11 @@ string VM::materialize(const string &initializer, Data &dest) {
   dest.bytes = r.bytes;
   // Inactive bytes (e.g. a union's previous larger member) cannot
   // distinguish two template parameter objects with the same value.
-  for (size_t i = 0; i < dest.bytes.size(); ++i)
-    if (r.initialized[i] != Initialized)
-      dest.bytes[i] = '\0';
+  string mask(dest.bytes.size(), '\0');
+  for (size_t i = 0; i < dest.bytes.size(); ++i) {
+    mask[i] = char(r.known_bits(i));
+    dest.bytes[i] &= mask[i];
+  }
   dest.fixups.clear();
   dest.active.clear();
   for (auto &[key, member] : r.unions)
@@ -330,7 +385,7 @@ string VM::materialize(const string &initializer, Data &dest) {
     dest.fixups.push_back(std::move(fix));
     dest.bytes.replace(off, 8, 8, '\0');
   }
-  return r.initialized;
+  return mask;
 }
 VM::Value VM::builtin(const string &name, const vector<Value> &args) {
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
@@ -636,8 +691,7 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
     case Guard:
       if (!a.bits) {
         if (x.imm == 1)
-          ub("unsequenced",
-             "unsequenced modifications or access to the same object");
+          ub("unsequenced", "unsequenced accesses to the same memory location");
         if (x.imm == 2)
           ub("missing-return",
              "flowed off the end of a value-returning function");
@@ -663,6 +717,12 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth) {
       if (checked && x.type == Bool && (v.bits & 255) > 1)
         ub("representation", "invalid bool representation");
       break;
+    case LoadBits:
+      v = bit_access(a, x.type, x.extra, int(x.imm), std::nullopt);
+      break;
+    case StoreBits:
+      bit_access(a, types[s], x.extra, int(x.imm), b.bits);
+      continue;
     case AtomicFence:
       continue;
     case AtomicCompare:

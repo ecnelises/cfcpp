@@ -45,6 +45,8 @@ constexpr string_view ops[] = {"nop",
                                "atomic_compare",
                                "atomic_fence",
                                "end",
+                               "load_bits",
+                               "store_bits",
                                "freeze",
                                "bounds",
                                "union_field",
@@ -230,6 +232,12 @@ Json Module::json() const {
                                  {"size", f.size},
                                  {"implicit", f.implicit},
                                  {"common", std::move(common)}});
+        if (!f.common_tail.empty()) {
+          Json::Array tail;
+          for (int bits : f.common_tail)
+            tail.emplace_back(bits);
+          fields.back()["common_tail"] = std::move(tail);
+        }
       }
       layouts.emplace_back(Json{{"type", type},
                                 {"size", layout.size},
@@ -257,6 +265,9 @@ Module Module::parse(const Json &j) {
                                  f.at("implicit").boolean()};
         for (auto &size : f.at("common").array())
           field.common.push_back(size.integer());
+        if (!f.get("common_tail").null())
+          for (auto &bits : f.at("common_tail").array())
+            field.common_tail.push_back(bits.integer());
         layout.fields.push_back(std::move(field));
       }
     }

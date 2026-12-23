@@ -71,6 +71,8 @@ enum Op {
   AtomicCompare,
   AtomicFence,
   End,
+  LoadBits,
+  StoreBits,
   Freeze,
   Bounds,
   UnionField,
@@ -128,6 +130,9 @@ struct UnionLayout {
     int size;
     bool implicit;
     vector<int> common;
+    // Additional readable low bits after the last whole byte of a
+    // common sequence. Older cfcpp.ir/1 images omit this vector.
+    vector<int> common_tail;
     bool operator==(const Field &) const = default;
   };
   int size;

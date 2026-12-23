@@ -68,6 +68,52 @@ int main() { U v{5}; v.b=v.a; return *pointer; }
                     error = tool("opt", "--verify", "--json", input=json.dumps(bad), ok=False)
                     self.assertEqual(json.loads(error)["code"], "E.ir.verify")
 
+        def test_bit_fields(self):
+            text = """
+struct Bits { unsigned low : 3; int high : 6; };
+int main() { Bits b; b.high = -2; b.low = 1; return 39 + b.low - b.high; }
+"""
+            ir = json.loads(tool("fe", "--target=vm", "-", input=text))
+            code = ir["functions"][0]["code"]
+            for op in ("load_bits", "store_bits"):
+                matches = [(i["imm"], i.get("extra", 0)) for i in code if i["op"] == op]
+                self.assertIn((6, 3), matches)
+                self.assertIn((3, 0), matches)
+                for change in (dict(imm=0), dict(imm=-1), dict(imm=33),
+                               dict(extra=-1), dict(imm=8, extra=25), dict(args=[])):
+                    with self.subTest(op=op, change=change):
+                        bad = copy.deepcopy(ir)
+                        ins = next(i for i in bad["functions"][0]["code"] if i["op"] == op)
+                        ins.update(change)
+                        error = tool("opt", "--verify", "--json", input=json.dumps(bad), ok=False)
+                        self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+            optimized = tool("opt", "-O2", "-", input=json.dumps(ir))
+            self.assertEqual(json.loads(tool("vm", "--json", input=optimized))["result"], 42)
+            native = json.loads(tool("fe", "--target=x86_64-linux", "-", input=text))
+            ops = {i["op"] for i in native["functions"][0]["code"]}
+            self.assertTrue({"and", "or", "shl", "shr"} <= ops)
+            self.assertFalse({"load_bits", "store_bits"} & ops)
+
+        def test_union_bit_prefix(self):
+            text = """
+struct A { unsigned x : 3, y : 6; };
+struct B { unsigned head : 3, tail : 5; };
+union Both { A a; B b; };
+int main() { Both u{{2, 7}}; return u.b.tail; }
+"""
+            ir = json.loads(tool("fe", "--target=vm", "-", input=text))
+            field = ir["unions"][0]["fields"][1]
+            self.assertEqual(field["common"][0], 0)
+            self.assertEqual(field["common_tail"][0], 3)
+            image = tool("codegen", "-O2", "-o", "-", input=json.dumps(ir))
+            report = json.loads(tool("vm", "--json", input=image, ok=False))
+            self.assertEqual(report["code"], "E.vm.ub.union")
+            for tail in ([-1, 0], [8, 0], [3], [0, 0, 0]):
+                with self.subTest(tail=tail):
+                    field["common_tail"] = tail
+                    error = tool("opt", "--verify", "--json", input=json.dumps(ir), ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+
         def test_integer_rules(self):
             for ty in ("i32", "u32"):
                 code = [("const", ty, [], dict(imm=2**31 - 1 if ty == "i32" else 2**32 - 1)),

@@ -39,6 +39,11 @@ class VM {
     bool writable;
     Storage storage;
     std::map<size_t, Provenance> pointers;
+    // Keep ordinary bytes compact. Only partially written bytes need
+    // an additional bit mask, which follows representation copies.
+    std::map<size_t, uint8_t> partial;
+    uint8_t known_bits(size_t at) const;
+    void initialize_bits(size_t at, uint8_t mask);
     void forget(size_t at, size_t size);
     struct Placement {
       size_t size;
@@ -73,12 +78,17 @@ class VM {
   void release(uint64_t p);
   std::pair<Region *, size_t> resolve(Value p, size_t n, bool writing = false,
                                       size_t alignment = 1,
-                                      bool storage_only = false);
+                                      bool storage_only = false,
+                                      int bit_end = 0);
   Value project(Value p, const Inst &inst, uint64_t index);
   void activate(Value p, size_t count, bool explicit_init);
-  void check_members(const Region &r, Value p, size_t n, bool writing) const;
+  void check_members(const Region &r, Value p, size_t n, bool writing,
+                     int bit_end = 0) const;
   void forget_members(Region &r, Value p, size_t size);
   void copy_members(Region &dst, Value a, const Region &src, Value b, size_t n);
+  [[noreturn]] void uninitialized(const Region &r);
+  uint64_t bit_access(Value p, Type type, int shift, int width,
+                      std::optional<uint64_t> write);
   string read_bytes(Value p, size_t n);
   void put(Value p, string_view bytes, Provenance origin);
   Value invoke(const string &name, const vector<Value> &args, int depth);

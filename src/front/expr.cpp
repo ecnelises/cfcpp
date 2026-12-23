@@ -225,17 +225,23 @@ Expr Parser::prefix() {
   }
   if (take("sizeof") || take("alignof")) {
     Ty type = nullptr;
+    auto inspect = [&](Expr operand) {
+      if (operand->bit_field())
+        diagnostic(t.loc, t.text + " cannot be applied to a bit-field",
+                   "E.bitfield.sizeof");
+      return operand->type;
+    };
     if (take("(")) {
       type = enclosed_type();
       if (!type) {
         ++unevaluated;
-        type = expression()->type;
+        type = inspect(expression());
         --unevaluated;
       }
       need(")");
     } else {
       ++unevaluated;
-      type = prefix()->type;
+      type = inspect(prefix());
       --unevaluated;
     }
     if (!type || type->incomplete())

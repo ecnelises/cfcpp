@@ -52,6 +52,23 @@ Expr Parser::named(string name, Loc loc) {
     }
     return ctx.use(v, loc);
   }
+  // [expr.prim.id] An unevaluated operand may name a non-static
+  // member without an object. Preserve the declared type for decltype.
+  if (name.contains("::") && (unevaluated || self)) {
+    auto id = unqualified(name);
+    auto scope = lookup_type(scope_of(name));
+    if (scope && scope->object())
+      if (auto base = member_owner(scope->record, id, loc))
+        if (auto field = base->field(id)) {
+          require_access(*field, loc, scope->record);
+          if (self && owner && owner->offset_to(scope->record, false) >= 0) {
+            auto object = ctx.use(self, loc);
+            return member(object, name, loc, true);
+          }
+          if (unevaluated)
+            return ctx.use(field, loc);
+        }
+  }
   const vector<string> *imports = nullptr;
   if (!name.contains("::")) {
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {

@@ -119,6 +119,7 @@ struct TypeSystem {
   Ty function(Ty result, const Types &params, bool variadic = false);
   Ty decay(Ty t);
   Ty promote(Ty type);
+  Ty promote(Expr e);
   Ty common(Ty lhs, Ty rhs);
   Ty unsigned_of(Ty t);
   Ty size_type() const {
@@ -200,6 +201,7 @@ struct Node {
   bool checked = false, parenthesized = false;
   bool integer_literal = false;
   Record *access_through = nullptr;
+  Variable *bit_field() const;
   bool null_constant() const {
     return type && (type->k == K::Null || (integer_literal && !bits));
   }
@@ -216,6 +218,10 @@ struct Variable {
   Storage storage = Storage::Local;
   string symbol;
   int offset = 0, alignment = 0;
+  // [class.bit] Width and placement belong to the declarator, not its type.
+  int bit_width = -1, bit_shift = 0;
+  bool is_bit_field() const { return bit_width >= 0; }
+  int value_bits() const;
   Expr init = nullptr;
   Expr folded = nullptr;
   Expr binding = nullptr;
@@ -320,6 +326,9 @@ struct Record {
   int offset_to(const Record *base, bool public_only = true) const;
   void layout_dispatch();
   Vars fields;
+  // Unnamed bit-fields contribute to layout, never to aggregate elements.
+  vector<std::pair<size_t, Variable *>> padding;
+  int unit_bytes = 0, used_bits = 0;
   Overloads methods, comparisons;
   Variable *field(string_view name) const;
   Json json() const;

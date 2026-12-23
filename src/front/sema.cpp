@@ -121,6 +121,9 @@ Expr Parser::decay(Expr e) {
   return e;
 }
 Expr Parser::address(Expr e, Loc loc) {
+  if (e->bit_field())
+    diagnostic(loc, "cannot take the address of a bit-field",
+               "E.bitfield.address");
   if (e->kind == N::Function && e->fn) {
     require_access(*e->fn, loc);
     if (!unevaluated)
@@ -330,7 +333,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (compatible_ptr(from, to))
     return to->elem->k == K::Void ? 2 : 1;
   if (from->number() && to->number() && to->k != K::Enum) {
-    if (ty.promote(from) == to->plain ||
+    if (ty.promote(e) == to->plain ||
         (from->k == K::Float && to->k == K::Double))
       return 1;
     return 2;
@@ -403,6 +406,13 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
       diagnostic(loc,
                  "cannot bind '" + to->name + "' to '" + e->type->name + "'",
                  "E.type.reference");
+    if (e->bit_field()) {
+      if (to->k == K::Ref && (!t->is_const || t->is_volatile))
+        diagnostic(loc, "cannot bind a mutable reference to a bit-field",
+                   "E.bitfield.reference");
+      // A const reference observes a temporary copy of the field.
+      e = ctx.make(N::Cast, loc, e->type->plain, {e}, "value");
+    }
     // C++20 allows a known-bound array to bind to a reference to an
     // unknown-bound array. Keep the bound for temporary materialization.
     if (t->array() && !t->count && e->type->array())
@@ -530,7 +540,7 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
     return e;
   if (!e->type->number() || (op == "~" && e->type->real()))
     diagnostic(loc, "invalid operand to '" + op + "'");
-  auto t = ty.promote(e->type);
+  auto t = ty.promote(e);
   return ctx.make(N::Unary, loc, t, {convert(e, t)}, op);
 }
 Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
@@ -663,7 +673,8 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
         loc,
         "invalid enumeration operands to usual arithmetic conversions in C++26",
         "E.type.enum.arithmetic");
-  auto t = op == "<<" || op == ">>" ? ty.promote(x) : ty.common(x, y);
+  auto t = op == "<<" || op == ">>" ? ty.promote(a)
+                                    : ty.common(ty.promote(a), ty.promote(b));
   return ctx.make(N::Binary, loc, comparison(op) ? ty[K::Bool] : t,
                   {convert(a, t), convert(b, t)}, op);
 }

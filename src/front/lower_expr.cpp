@@ -1,6 +1,7 @@
 #include "front/lower.hpp"
 #include <algorithm>
 #include <bit>
+#include <map>
 
 namespace cf::front {
 ir::Op operation(const string &op) {
@@ -13,14 +14,26 @@ ir::Op operation(const string &op) {
     fail("unsupported binary operation '" + op + "'");
   return codes.at(op);
 }
-int Lower::load(int p, Ty t) {
+int Lower::load(int p, Ty t, Variable *bits) {
+  if (bits) {
+    if (auto it = selected_bits.find(p); it != selected_bits.end())
+      return access_bits(p, t, it->second, std::nullopt);
+    return load_bits(p, t, bits);
+  }
   if (t->aggregate() || t->member_function() || t->k == K::Fn)
     return p;
   int id = b.emit(ir::Load, t->ir_type(), {p});
   out.code.back().vol = t->is_volatile;
   return id;
 }
-void Lower::store(int p, int v, Ty t) {
+void Lower::store(int p, int v, Ty t, Variable *bits) {
+  if (bits) {
+    if (auto it = selected_bits.find(p); it != selected_bits.end()) {
+      access_bits(p, t, it->second, v);
+      return;
+    }
+    return store_bits(p, v, t, bits);
+  }
   if (t->aggregate() || t->member_function()) {
     b.emit(ir::Copy, ir::Void, {p, v}, t->size());
     return;
@@ -87,25 +100,73 @@ void Lower::guard(int reason, Loc loc) {
   if (checked)
     b.emit(ir::Guard, ir::Void, {b.literal(0, ir::Bool)}, reason);
 }
+namespace {
+// [intro.memory] The storage unit is an implementation detail. Adjacent
+// nonzero bit-fields form a single memory location across unit boundaries.
+Variable *group_start(Variable *field) {
+  if (!field->is_bit_field() || !field->owner || field->owner->is_union)
+    return field;
+  auto &members = field->owner->fields;
+  auto i = std::ranges::find(members, field) - members.begin();
+  auto first = i;
+  while (first > 0 && members[first - 1]->is_bit_field())
+    --first;
+  for (auto [index, pad] : field->owner->padding)
+    if (!pad->bit_width && index <= size_t(i) && index > size_t(first))
+      first = index;
+  return members.at(first);
+}
+
+// Keep the containing object's identity. Equal field declarations on
+// distinct objects and identically named fields of nested objects do
+// not imply a conflict. Only follow simple, side-effect-free paths.
+Vars access_path(Expr n) {
+  Vars path;
+  while (n) {
+    if (n->kind == N::Name) {
+      if (n->var->binding) {
+        n = n->var->binding;
+        continue;
+      }
+      path.push_back(n->var);
+      return path;
+    }
+    if (n->kind == N::Field)
+      path.push_back(group_start(n->var));
+    else if (n->kind == N::Deref && n->text != "[]")
+      path.push_back(nullptr);
+    else if (n->kind != N::Cast ||
+             (n->text != "base" && n->text != "reference"))
+      return {};
+    n = n->arg();
+  }
+  return {};
+}
+} // namespace
 // Track direct scalar accesses on unconditionally evaluated operands. Short
 // circuit and conditional branches have their own sequencing boundaries.
 void Lower::check_sequencing(Expr a, Expr other, const Loc &loc) {
   if (!checked)
     return;
-  std::unordered_map<Variable *, bool> access;
+  std::map<Vars, bool> access;
   bool conflict = false;
   auto walk = [&](auto &&visit, Expr n, bool lhs, bool write) -> void {
     if (!n || conflict)
       return;
-    if (n->kind == N::Name) {
-      auto v = n->var;
-      if (!v->type->scalar())
+    if (n->kind == N::Name || n->kind == N::Field || n->kind == N::Deref) {
+      if (n->type->scalar()) {
+        auto path = access_path(n);
+        if (!path.empty()) {
+          bool effect = write || n->type->is_volatile;
+          if (lhs)
+            access[std::move(path)] |= effect;
+          else if (auto it = access.find(path);
+                   it != access.end() && (effect || it->second))
+            conflict = true;
+        }
+      }
+      if (n->kind == N::Name)
         return;
-      if (lhs)
-        access[v] |= write;
-      else if (access.contains(v) && (write || access[v]))
-        conflict = true;
-      return;
     }
     if (n->kind == N::Call || n->kind == N::Indirect || n->kind == N::Address ||
         n->kind == N::Conditional)
@@ -191,20 +252,20 @@ int Lower::place(Expr e) {
       transfer(dest, rhs, e->type, true, !e->arg(1)->lvalue,
                e->arg(1)->type->is_const);
     else
-      store(dest, rhs, e->type);
+      store(dest, rhs, e->type, e->arg()->bit_field());
     return dest;
   }
   case N::Update: {
     auto p = place(e->arg());
     auto t = e->type;
-    auto old = load(p, t);
+    auto old = load(p, t, e->arg()->bit_field());
     bool inc = e->text == "++";
     auto kind = t->ir_type();
     int changed;
     if (t->ptr())
       changed = offset(old, (inc ? 1 : -1) * t->elem->size());
     else {
-      auto promoted = ctx.types.promote(t)->ir_type();
+      auto promoted = ctx.types.promote(e->arg())->ir_type();
       int v = cast(old, kind, promoted);
       int delta = b.literal(promoted == ir::F64   ? 0x3ff0000000000000ull
                             : promoted == ir::F32 ? 0x3f800000u
@@ -214,7 +275,7 @@ int Lower::place(Expr e) {
       changed = cast(b.emit(inc ? ir::Add : ir::Sub, promoted, {v, delta}),
                      promoted, kind);
     }
-    store(p, changed, t);
+    store(p, changed, t, e->arg()->bit_field());
     return e->bits ? old : p;
   }
   case N::Conditional:
@@ -266,6 +327,9 @@ int Lower::select(Expr e, bool address, int destination) {
     destination = allocate(e->type);
   ir::Type t = destination ? ir::Void : address ? ir::Ptr : e->type->ir_type();
   int result = t == ir::Void ? 0 : b.alloc(ir::size(t), ir::size(t));
+  BitChoice fields;
+  if (address && e->bit_field())
+    fields.slot = b.alloc(4, 4);
   int yes = b.label(), no = b.label(), join = b.label();
   int c = value(e->arg());
   auto split = out.code.size();
@@ -282,8 +346,11 @@ int Lower::select(Expr e, bool address, int destination) {
         throw_expression(arm);
       else if (destination)
         init(destination, e->type, arm);
-      else
+      else {
         v = address ? place(arm) : value(arm);
+        if (fields.slot && !b.ended())
+          remember_bits(fields, v, arm->bit_field());
+      }
     }
     if (result && !b.ended())
       b.emit(ir::Store, ir::Void, {result, v});
@@ -313,7 +380,10 @@ int Lower::select(Expr e, bool address, int destination) {
     temps.push_back({destination, e->type, e});
   if (destination)
     return destination;
-  return result ? b.emit(ir::Load, t, {result}) : 0;
+  int id = result ? b.emit(ir::Load, t, {result}) : 0;
+  if (fields.slot && !fields.choices.empty())
+    selected_bits.emplace(id, std::move(fields));
+  return id;
 }
 int Lower::binary(Expr e) {
   auto a = e->arg(), c = e->arg(1);
@@ -468,7 +538,7 @@ int Lower::value(Expr e) {
     // constant without reading the stored representation.
     if (e->type->k == K::Null)
       return b.literal(0, e->type->ir_type());
-    return load(p, e->type);
+    return load(p, e->type, e->bit_field());
   }
   auto t = e->type ? e->type->ir_type() : ir::Void;
   switch (e->kind) {

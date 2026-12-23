@@ -233,6 +233,36 @@ string Context::mangle(const Function &f) const {
     s += "z";
   return s;
 }
+int Variable::value_bits() const {
+  auto base = type->k == K::Enum ? type->elem : type;
+  return std::min(bit_width, base->k == K::Bool ? 1 : base->size() * 8);
+}
+Variable *Node::bit_field() const {
+  if (!lvalue && !xvalue)
+    return nullptr;
+  switch (kind) {
+  case N::Name:
+    if (var && var->is_bit_field())
+      return var;
+    if (var && var->binding)
+      return var->binding->bit_field();
+    return nullptr;
+  case N::Field:
+    return var && var->is_bit_field() ? var : nullptr;
+  case N::Update:
+  case N::Assign:
+  case N::Cast:
+    return arg()->bit_field();
+  case N::Binary:
+    return text == "," ? arg(1)->bit_field() : nullptr;
+  case N::Conditional:
+    if (auto first = arg(1)->bit_field())
+      return first;
+    return arg(2)->bit_field();
+  default:
+    return nullptr;
+  }
+}
 Json Variable::json() const {
   Json obj{{"name", name}, {"type", type->name}, {"location", loc.json()}};
   if (!symbol.empty())
@@ -241,6 +271,10 @@ Json Variable::json() const {
     obj["access"] = string(access_name(access));
   if (storage == Storage::Field)
     obj["offset"] = offset;
+  if (is_bit_field()) {
+    obj["bit_width"] = bit_width;
+    obj["bit_shift"] = bit_shift;
+  }
   if (constant)
     obj["constexpr"] = true;
   return obj;
@@ -248,6 +282,8 @@ Json Variable::json() const {
 Json Node::json() const {
   Json j{{"kind", node_name(kind)}, {"location", loc.json()}};
   if (type) {
+    if (bit_field())
+      j["bit_field"] = true;
     j["type"] = type->name;
     j["category"] = lvalue ? "lvalue" : xvalue ? "xvalue" : "prvalue";
   }

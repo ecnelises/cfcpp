@@ -13,8 +13,14 @@ ir::UnionLayout layout_of(Record &record) {
     ir::UnionLayout::Field candidate{field->name, field->type->size(),
                                      ctor.trivial && !ctor.deleted};
     if (standard && field->type->object() && !field->type->record->is_union)
-      for (auto other : record.fields)
-        candidate.common.push_back(common_bytes(field->type, other->type));
+      for (auto other : record.fields) {
+        auto end = common_bits(field->type, other->type);
+        candidate.common.push_back(int(end / 8));
+        candidate.common_tail.push_back(int(end % 8));
+      }
+    if (std::ranges::all_of(candidate.common_tail,
+                            [](int bits) { return !bits; }))
+      candidate.common_tail.clear();
     layout.fields.push_back(std::move(candidate));
   }
   return layout;

@@ -12,12 +12,18 @@ void Lower::completed_part(int address, Ty type) {
 void Lower::init_field(int base, int dest, Variable *field, Expr e) {
   // The same initializer can run for many objects, including array
   // elements. Bind its implicit object to the destination for this use.
+  auto initialize = [&] {
+    if (field->is_bit_field())
+      store_bits(dest, value(e), field->type, field);
+    else
+      init(dest, field->type, e);
+  };
   auto self = field->initializer_self;
   if (!self)
-    return init(dest, field->type, e);
+    return initialize();
   auto old = initializer_objects[self];
   initializer_objects[self] = base;
-  init(dest, field->type, e);
+  initialize();
   if (old)
     initializer_objects[self] = old;
   else

@@ -19,6 +19,16 @@ struct Lower {
   std::unordered_map<Variable *, int> initializer_objects;
   std::unordered_map<Variable *, int> locals;
   std::unordered_map<Expr, int> bound;
+  // A glvalue conditional may select between different fields or
+  // between a field and an ordinary object of the same type.
+  struct BitChoice {
+    int slot = 0;
+    Vars choices;
+  };
+  std::unordered_map<int, BitChoice> selected_bits;
+  void remember_bits(BitChoice &choice, int address, Variable *field);
+  int access_bits(int p, Ty t, const BitChoice &choice,
+                  std::optional<int> write);
   struct Lifetime {
     int address;
     Ty type;
@@ -98,8 +108,10 @@ struct Lower {
   void activate_assignment(int dest, Expr lhs);
   int variable(Variable *var);
   int cast(int v, ir::Type from, ir::Type to);
-  int load(int p, Ty t);
-  void store(int p, int v, Ty t);
+  int load(int p, Ty t, Variable *bits = nullptr);
+  void store(int p, int v, Ty t, Variable *bits = nullptr);
+  int load_bits(int p, Ty t, Variable *field);
+  void store_bits(int p, int value, Ty t, Variable *field);
   int offset(int p, int64_t n);
   int binary(Expr e);
   int select(Expr e, bool address, int destination = 0);

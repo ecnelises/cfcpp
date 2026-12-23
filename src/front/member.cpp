@@ -73,7 +73,7 @@ Expr Parser::member_relationship(Loc loc, bool pair) {
       return binary("!=", encoded(a), number(0), loc);
     return binary("==", encoded(a), number(member_bias), loc);
   }
-  int limit = common_bytes(x->type, y->type);
+  auto limit = common_bits(x->type, y->type) / 8;
   if (!limit || !layout_compatible(a->type->elem, b->type->elem))
     return no();
   // A null member pointer is zero. Unsigned subtraction also excludes
@@ -103,6 +103,9 @@ Expr Parser::parse_offsetof(Loc loc) {
       diagnostic(id.loc, "offsetof requires a non-static data member",
                  "E.offsetof.field");
     require_access(*field, id.loc, record);
+    if (field->is_bit_field())
+      diagnostic(id.loc, "offsetof cannot select a bit-field",
+                 "E.bitfield.address");
     int base = member_offset(record, parent, id.text);
     if (base < 0)
       diagnostic(id.loc, "ambiguous or inaccessible base member",
@@ -144,6 +147,9 @@ Expr Parser::member_address(Loc loc) {
                    "E.class.conversion");
       if (auto field = parent->field(id)) {
         require_access(*field, loc, type->record);
+        if (field->is_bit_field())
+          diagnostic(loc, "cannot form a pointer to a bit-field",
+                     "E.bitfield.address");
         if (field->type->ref())
           diagnostic(loc, "cannot form a pointer to a reference member",
                      "E.member.reference");

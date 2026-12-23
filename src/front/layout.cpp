@@ -1,11 +1,15 @@
 #include "front/layout.hpp"
 #include <algorithm>
+#include <climits>
 #include <map>
 
 namespace cf::front {
 bool empty_class(Ty type) {
   if (!type->object() || type->record->is_union || type->record->polymorphic())
     return false;
+  for (auto [at, pad] : type->record->padding)
+    if (pad->bit_width)
+      return false;
   return std::ranges::all_of(type->record->fields, [](Variable *field) {
     return field->is_base && empty_class(field->type);
   });
@@ -45,7 +49,7 @@ bool hierarchy(Record *r, Records &bases, Record *&data_owner) {
     if (!bases.insert(parent).second || !hierarchy(parent, bases, data_owner))
       return false;
   }
-  if (r->fields.size() != r->bases.size()) {
+  if (r->fields.size() != r->bases.size() || !r->padding.empty()) {
     if (data_owner)
       return false;
     data_owner = r;
@@ -53,12 +57,26 @@ bool hierarchy(Record *r, Records &bases, Record *&data_owner) {
   return true;
 }
 
+Vars declarations(Record *r) {
+  Vars result;
+  auto pad = r->padding.begin();
+  for (size_t i = r->bases.size(); i <= r->fields.size(); ++i) {
+    while (pad != r->padding.end() && pad->first == i) {
+      result.push_back(pad->second);
+      ++pad;
+    }
+    if (i < r->fields.size())
+      result.push_back(r->fields[i]);
+  }
+  return result;
+}
+
 Vars data_members(Record *r) {
   Records bases;
   Record *owner = nullptr;
   if (!hierarchy(r, bases, owner) || !owner)
     return {};
-  return Vars(owner->fields.begin() + owner->bases.size(), owner->fields.end());
+  return declarations(owner);
 }
 
 // Cache within a single query. Template instantiation may complete other
@@ -95,7 +113,9 @@ class Layout {
   bool classes(Record *a, Record *b) {
     if (a->is_union != b->is_union)
       return false;
-    auto x = data_members(a), y = data_members(b);
+    // Only non-static data members participate in union compatibility.
+    auto x = a->is_union ? a->fields : data_members(a),
+         y = b->is_union ? b->fields : data_members(b);
     if (x.size() != y.size())
       return false;
     if (!a->is_union)
@@ -140,7 +160,8 @@ public:
     size_t i = 0;
     for (; i < std::min(a.size(), b.size()); ++i) {
       auto x = a[i], y = b[i];
-      if (x->alignment != y->alignment || !compatible(x->type, y->type))
+      if (x->alignment != y->alignment || x->bit_width != y->bit_width ||
+          !compatible(x->type, y->type))
         break;
     }
     return i;
@@ -149,20 +170,58 @@ public:
 } // namespace
 bool standard_layout(Ty type) { return Layout{}.standard(type); }
 bool layout_compatible(Ty a, Ty b) { return Layout{}.compatible(a, b); }
-int common_bytes(Ty a, Ty b) {
+int64_t common_bits(Ty a, Ty b) {
   Layout layout;
   if (!a->object() || !b->object() || a->record->is_union ||
       b->record->is_union || !layout.standard(a) || !layout.standard(b))
     return 0;
   auto x = data_members(a->record), y = data_members(b->record);
   auto count = layout.prefix(x, y);
-  int end = 0;
+  int64_t end = 0;
   for (size_t i = 0; i < count; ++i) {
-    if (x[i]->offset != y[i]->offset)
+    if (x[i]->offset != y[i]->offset || x[i]->bit_shift != y[i]->bit_shift)
       break;
-    end = x[i]->offset + x[i]->type->size();
+    if (x[i]->bit_width != 0) {
+      end = int64_t(x[i]->offset) * 8;
+      end += x[i]->is_bit_field() ? x[i]->bit_shift + x[i]->value_bits()
+                                  : int64_t(x[i]->type->size()) * 8;
+    }
   }
   return end;
+}
+
+void place_field(Record &record, Variable &field) {
+  auto type = field.type;
+  int bytes = type->ref() ? 8 : type->size();
+  int width = field.bit_width;
+  int align = field.alignment;
+  if (width != 0)
+    record.align = std::max(record.align, align);
+  // Allocation units are aligned to the declared type. Adjacent fields
+  // share one unit when their storage sizes agree and the new value fits.
+  if (width > 0 && !record.is_union && record.unit_bytes == bytes &&
+      width <= bytes * 8 - record.used_bits) {
+    field.offset = record.size - bytes;
+    field.bit_shift = record.used_bits;
+    record.used_bits += width;
+    return;
+  }
+  record.used_bits = record.unit_bytes = 0;
+  field.offset = record.is_union ? 0 : int(align_up(record.size, align));
+  field.bit_shift = 0;
+  if (width == 0)
+    bytes = 0;
+  else if (width > 0) {
+    if (width > bytes * 8)
+      bytes = int((int64_t(width) + 7) / 8);
+    else {
+      record.used_bits = width;
+      record.unit_bytes = bytes;
+    }
+  }
+  if (int64_t(field.offset) + bytes > INT_MAX / 2)
+    fail(field.loc, "class size exceeds implementation limit");
+  record.size = std::max(record.size, field.offset + bytes);
 }
 
 void place_empty_bases(Record &record) {
@@ -176,12 +235,9 @@ void place_empty_bases(Record &record) {
     if (!empty_class(base->type))
       size = base->type->size();
   }
-  for (auto field : record.fields) {
-    if (field->is_base)
-      continue;
-    field->offset = int(align_up(size, field->alignment));
-    size = field->offset + field->type->size();
-  }
   record.size = size;
+  record.used_bits = record.unit_bytes = 0;
+  for (auto field : declarations(&record))
+    place_field(record, *field);
 }
 } // namespace cf::front
