@@ -352,6 +352,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
   while (!scan.done() && !scan.is("{"))
     scan.pop();
   Tokens fields{{Kind::Id, name, loc}, {Kind::Punct, "(", loc}};
+  bool designated = list_init && init->text == "designated";
+  size_t supplied_fields = 0;
   bool has_ctor = false;
   if (scan.take("{")) {
     while (!scan.done() && !scan.is("}")) {
@@ -362,6 +364,9 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         scan.pos += 2;
         continue;
       }
+      // Attributes on a data member do not become part of its type in
+      // the fictional function's parameter list.
+      scan.attributes();
       auto start = scan.pos;
       bool field = true;
       Template member;
@@ -435,7 +440,13 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         aliases.push_back({first[1].text, Tokens(first + 3, last)});
       if (last - first >= 3 && first->is("typedef") && last[-1].id())
         aliases.push_back({last[-1].text, Tokens(first + 1, last - 1)});
-      if (field && end > start) {
+      // [over.match.class.deduct] Each initializer contributes one
+      // parameter. Designated initialization can skip earlier members,
+      // including members whose types depend on default template arguments.
+      if (field && end > start && supplied_fields < args.size() &&
+          (!designated ||
+           scan.tokens[end - 1].is(args[supplied_fields]->text))) {
+        ++supplied_fields;
         if (fields.size() > 2)
           fields.push_back({Kind::Punct, ",", loc});
         fields.insert(fields.end(), scan.tokens.begin() + start,
@@ -445,8 +456,9 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
     }
   }
   if (!has_ctor && (!user_guides || args.empty())) {
-    if (args.empty())
-      fields.resize(2);
+    if (designated)
+      for (auto &arg : args)
+        arg = arg->children.front();
     fields.push_back({Kind::Punct, ")", loc});
     implicit(std::move(fields));
   }
