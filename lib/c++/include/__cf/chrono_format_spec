@@ -1,0 +1,83 @@
+#pragma once
+#include <format>
+
+namespace std::__cf {
+// Availability is a property of the type. Values such as an invalid
+// weekday or a null abbreviation are checked when rendering a field.
+enum ChronoPart : unsigned {
+  cal_day = 1,
+  cal_month = 2,
+  cal_year = 4,
+  cal_weekday = 8,
+  cal_date = cal_day | cal_month | cal_year | cal_weekday,
+  cal_clock = 16,
+  cal_zone = 32,
+  cal_duration = 64,
+  cal_real = 128
+};
+constexpr unsigned chrono_conversion(int code, int modifier, unsigned parts) {
+  using __fmt::one_of;
+  if ((modifier == 'E' && !one_of(code, "cCxXyYz")) ||
+      (modifier == 'O' && !one_of(code, "deHImMSuUVwWyz")))
+    __fmt::fail("invalid modifier in chrono conversion");
+  if (one_of(code, "%nt"))
+    return 0;
+  if (one_of(code, "aAuw"))
+    return cal_weekday;
+  if (one_of(code, "bBhm"))
+    return cal_month;
+  if (one_of(code, "CyY"))
+    return cal_year;
+  if (one_of(code, "de"))
+    return cal_day;
+  if (one_of(code, "qQ") || (code == 'j' && (parts & cal_duration)))
+    return cal_duration;
+  if (one_of(code, "DFgGjUVWx"))
+    return cal_date;
+  if (code == 'c')
+    return cal_date | cal_clock;
+  if (one_of(code, "HIMprRSTX"))
+    return cal_clock;
+  if (code == 'z' || code == 'Z')
+    return cal_zone;
+  __fmt::fail("invalid chrono conversion");
+}
+
+template <class C> struct ChronoSpec {
+  __fmt::field<C> field;
+  basic_string_view<C> pattern;
+  bool count = false, suffix = false, clock = false;
+
+  constexpr void read(__fmt::cursor<C> &c, unsigned parts) {
+    c.alignment(field);
+    if (c.peek() == '0')
+      __fmt::fail("invalid chrono field width");
+    c.dimensions(field);
+    if (field.precision >= 0 && !(parts & cal_real))
+      __fmt::fail("precision requires a duration with a floating-point count");
+    auto first = c.pos;
+    if (first < c.size && c.peek() != '}' && c.peek() != '%')
+      __fmt::fail("expected a chrono conversion");
+    while (c.pos < c.size && c.peek() != '}') {
+      auto ch = c.read();
+      if (ch == '{')
+        __fmt::fail("unexpected brace in chrono format");
+      if (ch != '%')
+        continue;
+      int mod = c.peek() == 'E' || c.peek() == 'O' ? c.read() : 0;
+      int code = c.read();
+      unsigned required = chrono_conversion(code, mod, parts);
+      if ((parts & required) != required)
+        __fmt::fail(
+            "chrono conversion needs information absent from this type");
+      if (code == 'Q')
+        count = true;
+      if (code == 'q')
+        suffix = true;
+      if (code == 'j' || (required & cal_clock))
+        clock = true;
+    }
+    pattern = basic_string_view<C>(c.data + first, c.pos - first);
+  }
+};
+} // namespace std::__cf

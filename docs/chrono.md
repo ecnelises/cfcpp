@@ -285,3 +285,59 @@ Run `make chrono-parse` to [compare native results](../tests/chrono_parse.py)
 with Python calendar data for all 146,097 days from 1800 through 2199.
 Each date has four independent calendar inputs and a timestamp with
 microseconds and an offset.
+
+## Formatting
+
+The [chrono formatters](../lib/c++/include/__cf/chrono_format) reuse the
+[formatting library](format.md) for argument indexing, dynamic dimensions,
+Unicode padding, and the output iterator. A wrapper preserves the source
+of a local reading when its abbreviation and offset are known.
+
+~~~cpp
+#include <chrono>
+#include <format>
+using namespace std::chrono;
+
+int main() {
+  auto t = sys_days(2024y / July / 4) + 12h + 30min;
+  zoned_time local("America/New_York", t);
+  auto text = std::format("{:%F %T %Z %Ez}", local);
+  return text == "2024-07-04 08:30:00 EDT -04:00" ? 0 : 1;
+}
+~~~
+
+The [parser](../lib/c++/include/__cf/chrono_format_spec) checks the
+conversion letter, modifier and information available from the argument
+type. A duration cannot provide a weekday. An indexed weekday can supply
+its weekday even if the index is invalid. Following the interpretation in
+[LWG 3856](https://cplusplus.github.io/LWG/issue3856), a month and the
+`last` marker alone cannot supply a day number. Value-dependent errors,
+such as a missing abbreviation passed to `local_time_format`, throw
+`format_error` during output.
+
+[Field extraction](../lib/c++/include/__cf/chrono_format_fields) splits
+integral durations into whole days and the time of day using unsigned
+magnitudes. This handles a [minimum signed count](../tests/conformance/cases/library/chrono-format-min.cpp)
+without overflow. The `%j` field reports the day count and `%H` the hour
+within that day. A separate `hh_mm_ss` object retains its stored hours.
+A negative duration or `hh_mm_ss` places one sign before the first
+conversion as specified in [time.format](https://timsong-cpp.github.io/cppwp/n5050/time.format).
+For a floating duration, this implementation follows the proposal in
+[LWG 4560](https://cplusplus.github.io/LWG/issue4560) and uses a fixed
+number of fractional digits for an explicit precision on the default
+output or `%Q`. The period determines the number of fractional digits
+for `%S`. Implementations differ on these details.
+
+The [renderer](../lib/c++/include/__cf/chrono_format_render) shares week
+calculations, classic names and composite conversions with `strftime`.
+The `L` option uses the formatting locale for numeric output and the
+decimal separator. Alternate era, localized names, and alternative digit
+sets still use classic spellings. The clock and calendar representations
+retain their existing range limits. User-defined duration representations,
+non-finite floating times and combinations of invalid date fields need
+further work.
+
+The native [format test](../tests/programs/chrono_format.cpp) compares
+each date in a four-century cycle with separately generated Python dates,
+including ISO weeks, both week origins, and local timestamps with offsets
+crossing midnight. Run it with `make chrono-format`.

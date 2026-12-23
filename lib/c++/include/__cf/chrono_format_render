@@ -1,0 +1,172 @@
+#pragma once
+#include <__cf/chrono_format_fields>
+
+namespace std::__cf {
+// All ordinary C-locale conversions fit in one small buffer. Append a
+// variable-length abbreviation, duration count or literal directly.
+template <class C> struct ChronoRender : ChronoFields {
+  basic_string<C> result, count, suffix;
+  C radix = '.';
+
+  void write(const char *s, size_t n) {
+    if constexpr (is_same_v<C, char>)
+      result.append(s, n);
+    else
+      for (size_t i = 0; i < n; ++i)
+        result.push_back(C(s[i]));
+  }
+  void name() {
+    if (!abbrev.data())
+      __fmt::fail("missing time zone abbreviation");
+    if constexpr (is_same_v<C, char>)
+      result.append(abbrev);
+    else {
+      for (size_t pos = 0; pos < abbrev.size();) {
+        auto item = __fmt::decode(abbrev.data() + pos, abbrev.size() - pos);
+        if (item.point == __fmt::invalid_point)
+          __fmt::fail("invalid UTF-8 abbreviation");
+        C units[2];
+        int n = encode_units(units, item.point);
+        result.append(units, n);
+        pos += item.size;
+      }
+    }
+  }
+  void displacement(TimeWriter &b, bool colon) {
+    if (!has_offset)
+      __fmt::fail("missing time zone offset");
+    b.put(offset < 0 ? '-' : '+');
+    auto mag = offset < 0 ? 0ull - static_cast<uintmax_t>(offset)
+                          : static_cast<uintmax_t>(offset);
+    b.unsigned_number(mag / 3600);
+    if (colon)
+      b.put(':');
+    b.unsigned_number(mag / 60 % 60);
+  }
+  void seconds(TimeWriter &b) {
+    b.number(time.second);
+    if (time.width) {
+      write(b.out, b.used);
+      result.push_back(radix);
+      b.used = 0;
+      b.number(time.fraction, time.width);
+    }
+  }
+  void convert(char code, bool modified, bool duration) {
+    char storage[80];
+    TimeWriter b{storage, sizeof(storage), 0};
+    if (__fmt::one_of(code, "aAc") && unsigned(date.tm_wday) >= 7)
+      __fmt::fail("invalid weekday");
+    if (__fmt::one_of(code, "bBch") && unsigned(date.tm_mon) >= 12)
+      __fmt::fail("invalid month");
+    if ((__fmt::one_of(code, "gGUVW") || (code == 'j' && !duration)) &&
+        date.tm_yday < 0)
+      __fmt::fail("invalid date for a week or ordinal day");
+    if (__fmt::one_of(code, "cDdeFx") && date.tm_mday < 0)
+      __fmt::fail("invalid weekday occurrence");
+    switch (code) {
+    case 'Q':
+      result.append(count);
+      return;
+    case 'q':
+      result.append(suffix);
+      return;
+    case 'Z':
+      name();
+      return;
+    case 'z':
+      displacement(b, modified);
+      break;
+    case 'H':
+      b.number(time.hour);
+      break;
+    case 'I':
+      b.number((time.hour % 12 + 11) % 12 + 1);
+      break;
+    case 'p':
+      b.write(time.hour % 24 < 12 ? "AM" : "PM");
+      break;
+    case 'M':
+      b.number(time.minute);
+      break;
+    case 'R':
+    case 'T':
+      b.number(time.hour);
+      b.put(':');
+      b.number(time.minute);
+      if (code == 'T') {
+        b.put(':');
+        seconds(b);
+      }
+      break;
+    case 'S':
+      seconds(b);
+      break;
+    case 'j':
+      if (duration)
+        b.unsigned_number(whole_days, 1);
+      else
+        b.number(date.tm_yday + 1, 3);
+      break;
+    case 'D':
+    case 'x':
+    case 'y': {
+      if (code != 'y')
+        b.format("%m/%d/", date);
+      int y = date.tm_year + 1900;
+      b.number((y < 0 ? -y : y) % 100);
+      break;
+    }
+    case 'g': {
+      auto y = iso_week(date.tm_year + 1900, date.tm_yday, date.tm_wday).year;
+      b.number((y < 0 ? -y : y) % 100);
+      break;
+    }
+    case 'u':
+    case 'w':
+      if (date.tm_wday < 0)
+        __fmt::fail("invalid date for weekday");
+      b.number(code == 'u' && !date.tm_wday ? 7 : date.tm_wday, 1);
+      break;
+    default: {
+      date.tm_hour = int(time.hour % 24);
+      date.tm_min = time.minute;
+      date.tm_sec = time.second;
+      char fmt[] = {'%', code, 0};
+      b.format(fmt, date);
+      break;
+    }
+    }
+    write(storage, b.used);
+  }
+  void render(basic_string_view<C> pattern, bool duration) {
+    if (negative)
+      result.push_back(C('-'));
+    for (size_t i = 0; i < pattern.size(); ++i) {
+      if (pattern[i] != '%') {
+        result.push_back(pattern[i]);
+        continue;
+      }
+      ++i;
+      bool modified = pattern[i] == 'O' || pattern[i] == 'E';
+      if (modified)
+        ++i;
+      convert(char(pattern[i]), modified, duration);
+    }
+  }
+  void default_local() {
+    convert('F', false, false);
+    result.push_back(C(' '));
+    convert('T', false, false);
+    result.push_back(C(' '));
+    name();
+  }
+  template <class T> void default_calendar(const T &v) {
+    char storage[128];
+    TimeWriter b{storage, sizeof(storage), 0};
+    calendar_text(b, v);
+    for (size_t i = 0; i < b.used; ++i)
+      result.push_back(storage[i] == '.' ? radix : C(storage[i]));
+  }
+};
+} // namespace std::__cf

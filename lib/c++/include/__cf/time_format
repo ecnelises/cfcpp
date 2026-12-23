@@ -47,10 +47,14 @@ struct TimeWriter {
     }
   }
   void number(long long x, int width = 2, char fill = '0') {
+    auto magnitude = static_cast<unsigned long long>(x);
     if (x < 0) {
       put('-');
-      x = -x;
+      magnitude = 0ull - magnitude;
     }
+    unsigned_number(magnitude, width, fill);
+  }
+  void unsigned_number(unsigned long long x, int width = 2, char fill = '0') {
     char digits[20];
     int i = 0;
     do {

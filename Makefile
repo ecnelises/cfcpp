@@ -79,6 +79,10 @@ zone-diff: all
 chrono-parse: all
 	python3 tests/chrono_parse.py --compiler $(BIN)/cfcpp
 
+.PHONY: chrono-format
+chrono-format: all
+	python3 tests/chrono_parse.py --compiler $(BIN)/cfcpp --format
+
 .PHONY: arithmetic
 arithmetic: all
 	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)

@@ -1,0 +1,203 @@
+#pragma once
+#include <__cf/chrono_format_render>
+
+namespace std::__cf {
+template <class Clock>
+inline constexpr bool formatted_clock =
+    is_same_v<Clock, chrono::system_clock> ||
+    is_same_v<Clock, chrono::utc_clock> ||
+    is_same_v<Clock, chrono::gps_clock> ||
+    is_same_v<Clock, chrono::tai_clock> ||
+    is_same_v<Clock, chrono::file_clock> || is_same_v<Clock, chrono::local_t>;
+
+template <class C, class T, class Context>
+basic_string<C> chrono_stream(const T &v, const __fmt::field<C> &field,
+                              Context &ctx) {
+  basic_ostringstream<C> os;
+  if (field.localized)
+    os.imbue(ctx.locale());
+  else
+    os.imbue(locale::classic());
+  if (field.precision >= 0) {
+    os.setf(ios_base::fixed, ios_base::floatfield);
+    os.precision(field.precision);
+  }
+  os << v;
+  return os.str();
+}
+template <class C, class D, class Context>
+void chrono_duration(ChronoRender<C> &out, const D &v,
+                     const ChronoSpec<C> &spec, const __fmt::field<C> &field,
+                     Context &ctx) {
+  using R = typename D::rep;
+  using P = typename D::period;
+  out.negative = v < D::zero();
+  if (spec.clock)
+    out.elapsed(v);
+  if (spec.count) {
+    if constexpr (is_arithmetic_v<R>) {
+      auto count = v.count();
+      __fmt::field<C> number;
+      number.localized = field.localized;
+      if (field.precision >= 0) {
+        number.precision = field.precision;
+        number.presentation = 'f';
+      }
+      if constexpr (is_integral_v<R>) {
+        auto mag = static_cast<uintmax_t>(count);
+        if (out.negative)
+          mag = uintmax_t(0) - mag;
+        __fmt::emit(out.count, __fmt::wrap<C>(mag), number, ctx);
+      } else {
+        if (out.negative)
+          count = -count;
+        __fmt::emit(out.count, __fmt::wrap<C>(count), number, ctx);
+      }
+    } else {
+      auto mag = out.negative ? -v.count() : v.count();
+      out.count = chrono_stream(mag, field, ctx);
+    }
+  }
+  if (spec.suffix) {
+    basic_ostringstream<C> os;
+    duration_unit(os, P::num, P::den);
+    out.suffix = os.str();
+  }
+}
+template <class T, class C, unsigned Parts> class ChronoFormatter {
+  ChronoSpec<C> spec;
+
+public:
+  constexpr auto parse(basic_format_parse_context<C> &pc) {
+    spec = ChronoSpec<C>();
+    spec.read(pc.__cursor(), Parts);
+    return pc.begin();
+  }
+  template <class Context>
+  typename Context::iterator format(const T &v, Context &ctx) const {
+    auto field = __fmt::resolve(spec.field, ctx);
+    ChronoRender<C> out;
+    if (field.localized)
+      out.radix = use_facet<numpunct<C>>(ctx.locale()).decimal_point();
+    if (spec.pattern.empty()) {
+      if constexpr (Parts & cal_duration || is_same_v<T, chrono::sys_info> ||
+                    is_same_v<T, chrono::local_info>)
+        out.result = chrono_stream(v, field, ctx);
+      else if constexpr (is_same_v<T, chrono::sys_days> ||
+                         is_same_v<T, chrono::local_days>)
+        out.default_calendar(chrono::year_month_day(v));
+      else if constexpr (requires { v.time_since_epoch(); })
+        out.default_calendar(formatted_stamp(v));
+      else if constexpr ((Parts & cal_date) == cal_date &&
+                         (Parts & cal_clock)) {
+        out.load(v);
+        out.default_local();
+      } else
+        out.default_calendar(v);
+    } else {
+      if constexpr (Parts & cal_duration)
+        chrono_duration(out, v, spec, field, ctx);
+      else
+        out.load(v);
+      out.render(spec.pattern, Parts & cal_duration);
+    }
+    if (!field.width)
+      return __fmt::copy_to(ctx.out(), out.result);
+    field.precision = -1;
+    basic_string<C> padded;
+    __fmt::format_text(padded, field, out.result.data(), out.result.size(),
+                       '"');
+    return __fmt::copy_to(ctx.out(), padded);
+  }
+};
+} // namespace std::__cf
+
+namespace std {
+#if __cplusplus >= 202603L
+#define __CF_CHRONO_LOCKING(Type)                                              \
+  template <>                                                                  \
+  inline constexpr bool                                                        \
+      enable_nonlocking_formatter_optimization<chrono::Type> = true;
+#else
+#define __CF_CHRONO_LOCKING(Type)
+#endif
+#define __CF_CHRONO_FORMATTER(Type, Parts)                                     \
+  template <class C>                                                           \
+  struct formatter<chrono::Type, C>                                            \
+      : __cf::ChronoFormatter<chrono::Type, C, Parts> {};                      \
+  __CF_CHRONO_LOCKING(Type)
+__CF_CHRONO_FORMATTER(day, __cf::cal_day)
+__CF_CHRONO_FORMATTER(month, __cf::cal_month)
+__CF_CHRONO_FORMATTER(year, __cf::cal_year)
+__CF_CHRONO_FORMATTER(weekday, __cf::cal_weekday)
+__CF_CHRONO_FORMATTER(weekday_indexed, __cf::cal_weekday)
+__CF_CHRONO_FORMATTER(weekday_last, __cf::cal_weekday)
+__CF_CHRONO_FORMATTER(month_day, __cf::cal_month | __cf::cal_day)
+__CF_CHRONO_FORMATTER(month_day_last, __cf::cal_month)
+__CF_CHRONO_FORMATTER(month_weekday, __cf::cal_month | __cf::cal_weekday)
+__CF_CHRONO_FORMATTER(month_weekday_last, __cf::cal_month | __cf::cal_weekday)
+__CF_CHRONO_FORMATTER(year_month, __cf::cal_month | __cf::cal_year)
+__CF_CHRONO_FORMATTER(year_month_day, __cf::cal_date)
+__CF_CHRONO_FORMATTER(year_month_day_last, __cf::cal_date)
+__CF_CHRONO_FORMATTER(year_month_weekday, __cf::cal_date)
+__CF_CHRONO_FORMATTER(year_month_weekday_last, __cf::cal_date)
+__CF_CHRONO_FORMATTER(sys_info, __cf::cal_zone)
+__CF_CHRONO_FORMATTER(local_info, __cf::cal_zone)
+#undef __CF_CHRONO_FORMATTER
+#undef __CF_CHRONO_LOCKING
+template <class R, class P, class C>
+struct formatter<chrono::duration<R, P>, C>
+    : __cf::ChronoFormatter<chrono::duration<R, P>, C,
+                            __cf::cal_clock | __cf::cal_duration |
+                                (is_floating_point_v<R> ? __cf::cal_real
+                                                        : 0u)> {};
+template <class D, class C>
+struct formatter<chrono::hh_mm_ss<D>, C>
+    : __cf::ChronoFormatter<chrono::hh_mm_ss<D>, C, __cf::cal_clock> {};
+template <class Clock, class D, class C>
+  requires(__cf::formatted_clock<Clock>)
+struct formatter<chrono::time_point<Clock, D>, C>
+    : __cf::ChronoFormatter<
+          chrono::time_point<Clock, D>, C,
+          __cf::cal_date | __cf::cal_clock |
+              (is_same_v<Clock, chrono::local_t> ? 0u : __cf::cal_zone)> {};
+template <class D, class C>
+struct formatter<__cf::LocalTimeFormat<D>, C>
+    : __cf::ChronoFormatter<__cf::LocalTimeFormat<D>, C,
+                            __cf::cal_date | __cf::cal_clock | __cf::cal_zone> {
+};
+template <class D, class Z, class C>
+struct formatter<chrono::zoned_time<D, Z>, C>
+    : formatter<__cf::LocalTimeFormat<common_type_t<D, chrono::seconds>>, C> {
+  template <class Context>
+  typename Context::iterator format(const chrono::zoned_time<D, Z> &t,
+                                    Context &ctx) const {
+    using Base =
+        formatter<__cf::LocalTimeFormat<common_type_t<D, chrono::seconds>>, C>;
+    auto info = t.get_info();
+    return Base::format(chrono::local_time_format(t.get_local_time(),
+                                                  &info.abbrev, &info.offset),
+                        ctx);
+  }
+};
+#if __cplusplus >= 202603L
+template <class R, class P>
+inline constexpr bool
+    enable_nonlocking_formatter_optimization<chrono::duration<R, P>> =
+        enable_nonlocking_formatter_optimization<R>;
+template <class D>
+inline constexpr bool
+    enable_nonlocking_formatter_optimization<chrono::hh_mm_ss<D>> = true;
+template <class Clock, class D>
+  requires(__cf::formatted_clock<Clock>)
+inline constexpr bool
+    enable_nonlocking_formatter_optimization<chrono::time_point<Clock, D>> =
+        true;
+template <class D>
+inline constexpr bool
+    enable_nonlocking_formatter_optimization<__cf::LocalTimeFormat<D>> = true;
+template <class D>
+inline constexpr bool enable_nonlocking_formatter_optimization<
+    chrono::zoned_time<D, const chrono::time_zone *>> = true;
+#endif
+} // namespace std

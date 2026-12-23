@@ -1,0 +1,146 @@
+#pragma once
+#include <__cf/chrono_format_spec>
+#include <__cf/chrono_scale_output>
+#include <__cf/zoned_time>
+
+namespace std::__cf {
+template <class D> struct LocalTimeFormat {
+  chrono::local_time<D> time;
+  const string *abbrev;
+  const chrono::seconds *offset;
+};
+} // namespace std::__cf
+
+namespace std::chrono {
+template <class D>
+__cf::LocalTimeFormat<D> local_time_format(local_time<D> t,
+                                           const string *abbrev = nullptr,
+                                           const seconds *offset = nullptr) {
+  return {t, abbrev, offset};
+}
+} // namespace std::chrono
+
+namespace std::__cf {
+template <class Clock, class D>
+DateTime formatted_stamp(const chrono::time_point<Clock, D> &t) {
+  if constexpr (is_same_v<Clock, chrono::utc_clock> ||
+                is_same_v<Clock, chrono::tai_clock> ||
+                is_same_v<Clock, chrono::gps_clock>)
+    return clock_stamp(t);
+  else
+    return stamp(t.time_since_epoch());
+}
+
+struct ChronoFields {
+  tm date{};
+  WallTime time{};
+  uintmax_t whole_days = 0;
+  bool negative = false;
+  string_view abbrev{};
+  long long offset = 0;
+  bool has_offset = false;
+
+  void load(chrono::day d) { date.tm_mday = int(unsigned(d)); }
+  void load(chrono::month m) { date.tm_mon = int(unsigned(m)) - 1; }
+  void load(chrono::year y) { date.tm_year = int(y) - 1900; }
+  void load(chrono::weekday w) { date.tm_wday = int(w.c_encoding()); }
+  void load(chrono::weekday_indexed w) { load(w.weekday()); }
+  void load(chrono::weekday_last w) { load(w.weekday()); }
+  void load(chrono::month_day d) {
+    load(d.month());
+    load(d.day());
+  }
+  void load(chrono::month_day_last d) { load(d.month()); }
+  void load(chrono::month_weekday w) {
+    load(w.month());
+    load(w.weekday_indexed());
+  }
+  void load(chrono::month_weekday_last w) {
+    load(w.month());
+    load(w.weekday_last());
+  }
+  void load(chrono::year_month m) {
+    load(m.year());
+    load(m.month());
+  }
+  void load(chrono::year_month_day d) {
+    load(d.year());
+    load(d.month());
+    load(d.day());
+    if (d.ok()) {
+      date.tm_yday = int(month_start(int(d.year()), unsigned(d.month())) +
+                         unsigned(d.day()) - 1);
+      date.tm_wday =
+          int(civil_weekday(chrono::sys_days(d).time_since_epoch().count()));
+    } else {
+      date.tm_yday = -1;
+      date.tm_wday = -1;
+    }
+  }
+  void load(chrono::year_month_day_last d) { load(chrono::year_month_day(d)); }
+  template <class T> void occurrence(T w) {
+    if (w.ok())
+      load(chrono::year_month_day(chrono::sys_days(w)));
+    else {
+      load(w.year());
+      load(w.month());
+      load(w.weekday());
+      date.tm_yday = -1;
+      date.tm_mday = -1;
+    }
+  }
+  void load(chrono::year_month_weekday w) { occurrence(w); }
+  void load(chrono::year_month_weekday_last w) { occurrence(w); }
+  void load(const DateTime &t) {
+    load(t.date);
+    time = t.time;
+  }
+  template <class D> void load(const chrono::hh_mm_ss<D> &t) {
+    negative = t.is_negative();
+    time = clock_fields(t);
+  }
+  template <class D> void elapsed(D d) {
+    if constexpr (is_integral_v<typename D::rep>) {
+      auto split = clock_parts(d, 86400);
+      whole_days = split.units;
+      time = clock_remainder<D>(split);
+    } else {
+      auto magnitude = negative ? -d : d;
+      auto whole = chrono::duration_cast<chrono::days>(magnitude);
+      whole_days = whole.count();
+      auto left = magnitude - whole;
+      time = clock_fields(chrono::hh_mm_ss<decltype(left)>(left));
+    }
+  }
+  template <class Clock, class D>
+  void load(const chrono::time_point<Clock, D> &t) {
+    load(formatted_stamp(t));
+    if constexpr (!is_same_v<Clock, chrono::local_t>) {
+      has_offset = true;
+      if constexpr (is_same_v<Clock, chrono::tai_clock>)
+        abbrev = "TAI";
+      else if constexpr (is_same_v<Clock, chrono::gps_clock>)
+        abbrev = "GPS";
+      else
+        abbrev = "UTC";
+    }
+  }
+  void zone(const string *name, const chrono::seconds *delta) {
+    if (name)
+      abbrev = string_view(name->data(), name->size());
+    if (delta) {
+      offset = delta->count();
+      has_offset = true;
+    }
+  }
+  template <class D> void load(const LocalTimeFormat<D> &t) {
+    load(t.time);
+    zone(t.abbrev, t.offset);
+  }
+  void load(const chrono::sys_info &i) { zone(&i.abbrev, &i.offset); }
+  void load(const chrono::local_info &i) {
+    if (i.result == chrono::local_info::unique)
+      load(i.first);
+  }
+};
+} // namespace std::__cf

@@ -20,6 +20,14 @@ constexpr WallTime clock_fields(const chrono::hh_mm_ss<D> &v) {
           static_cast<long long>(v.subseconds().count()),
           int(v.fractional_width)};
 }
+template <class D> constexpr WallTime clock_remainder(ClockParts parts) {
+  constexpr int width = chrono::hh_mm_ss<D>::fractional_width;
+  auto fraction =
+      decimal_part(parts.numerator, D::period::den, decimal_ticks(width));
+  return {static_cast<long long>(parts.seconds / 3600),
+          int(parts.seconds / 60 % 60), int(parts.seconds % 60),
+          static_cast<long long>(fraction), width};
+}
 template <class D> constexpr DateTime stamp(D d) {
   using P = typename D::period;
   if constexpr (is_integral_v<typename D::rep>) {
@@ -37,13 +45,8 @@ template <class D> constexpr DateTime stamp(D d) {
         }
       }
     }
-    constexpr int width = chrono::hh_mm_ss<D>::fractional_width;
-    auto fraction = decimal_part(parts.numerator, P::den, decimal_ticks(width));
     chrono::sys_days dp{chrono::days(static_cast<long long>(parts.units))};
-    return {chrono::year_month_day(dp),
-            {static_cast<long long>(parts.seconds / 3600),
-             int(parts.seconds / 60 % 60), int(parts.seconds % 60),
-             static_cast<long long>(fraction), width}};
+    return {chrono::year_month_day(dp), clock_remainder<D>(parts)};
   } else {
     auto day = chrono::floor<chrono::days>(d);
     auto rem = d - day;

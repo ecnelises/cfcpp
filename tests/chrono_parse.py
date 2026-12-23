@@ -1,4 +1,4 @@
-"""Check chrono parsers over one Gregorian cycle with Python calendar data."""
+"""Check chrono parsing and formatting over one Gregorian cycle with Python calendar data."""
 from argparse import ArgumentParser
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -32,15 +32,17 @@ def samples(output):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, default=ROOT / "build/bin/cfcpp")
+    parser.add_argument("--format", action="store_true", help="check formatting instead of parsing")
     args = parser.parse_args()
+    program = "chrono_format" if args.format else "chrono_parse"
     with TemporaryDirectory() as temp:
         path = Path(temp) / "samples"
         with path.open("w") as f:
             samples(f)
-        exe = Path(temp) / "parse"
+        exe = Path(temp) / program
         for opt in ("-O0", "-O2"):
             subprocess.run([args.compiler, "-std=c++20", opt,
-                            ROOT / "tests/programs/chrono_parse.cpp", "-o", exe], check=True)
+                            ROOT / "tests/programs" / f"{program}.cpp", "-o", exe], check=True)
             with path.open() as f:
                 result = subprocess.run([exe], stdin=f, stdout=subprocess.PIPE, text=True, timeout=180)
             print(opt, result.stdout.strip(), flush=True)
