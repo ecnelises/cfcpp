@@ -6,6 +6,7 @@
 #define __cpp_lib_initializer_list 202511L
 #endif
 #include <__cf/version_any>
+#include <__cf/version_bitset>
 #include <__cf/version_concepts>
 #include <__cf/version_coroutine>
 #include <__cf/version_cstddef>

@@ -1,0 +1,331 @@
+#pragma once
+#include <__cf/version_bitset>
+#include <bit>
+#include <iosfwd>
+#include <string>
+
+#if __cplusplus >= 202302L
+#define __CF_BITSET_CX constexpr
+#else
+#define __CF_BITSET_CX
+#endif
+
+namespace std {
+template <size_t N> class bitset {
+  using Word = unsigned long long;
+  static constexpr size_t __width = sizeof(Word) * 8;
+  static constexpr size_t __words = N / __width + (N % __width != 0);
+  // Keep spare high bits zero. The extra slot for bitset<0> is always zero.
+  Word __bits[__words ? __words : 1]{};
+
+  static constexpr Word __mask(size_t pos) noexcept {
+    return Word(1) << (pos % __width);
+  }
+  constexpr void __trim() noexcept {
+    if constexpr (N % __width != 0)
+      __bits[__words - 1] &= (Word(1) << (N % __width)) - 1;
+  }
+  static constexpr void __check(size_t pos) {
+    if (pos >= N)
+      __cf::throw_range("bitset position");
+  }
+  template <class C, class Traits>
+  constexpr void __read(basic_string_view<C, Traits> text, size_t pos, size_t n,
+                        C zero, C one) {
+    auto field = text.substr(pos, n);
+    size_t used = field.size() < N ? field.size() : N;
+    // Even the discarded characters belong to the effective input range.
+    for (size_t i = 0; i < field.size(); ++i) {
+      if (Traits::eq(field[i], zero))
+        continue;
+      if (!Traits::eq(field[i], one))
+        throw invalid_argument("bitset digit");
+      if (i < used) {
+        size_t index = used - i - 1;
+        __bits[index / __width] |= __mask(index);
+      }
+    }
+  }
+
+public:
+  class reference {
+    friend class bitset;
+    Word *__word;
+    Word __bit;
+    constexpr reference(Word *p, Word mask) noexcept : __word(p), __bit(mask) {}
+    constexpr void __assign(bool value) const noexcept {
+      if (value)
+        *__word |= __bit;
+      else
+        *__word &= ~__bit;
+    }
+
+  public:
+    __CF_BITSET_CX reference(const reference &) noexcept = default;
+    __CF_BITSET_CX ~reference() = default;
+    __CF_BITSET_CX reference &operator=(bool value) noexcept {
+      __assign(value);
+      return *this;
+    }
+    __CF_BITSET_CX reference &operator=(const reference &other) noexcept {
+      __assign(static_cast<bool>(other));
+      return *this;
+    }
+    __CF_BITSET_CX operator bool() const noexcept {
+      return (*__word & __bit) != 0;
+    }
+    __CF_BITSET_CX bool operator~() const noexcept {
+      return !static_cast<bool>(*this);
+    }
+    __CF_BITSET_CX reference &flip() noexcept {
+      *__word ^= __bit;
+      return *this;
+    }
+#if __cplusplus >= 202603L
+    constexpr const reference &operator=(bool value) const noexcept {
+      __assign(value);
+      return *this;
+    }
+    friend constexpr void swap(reference a, reference b) noexcept {
+      bool old = a;
+      a = b;
+      b = old;
+    }
+    friend constexpr void swap(reference a, bool &b) noexcept {
+      bool old = a;
+      a = b;
+      b = old;
+    }
+    friend constexpr void swap(bool &a, reference b) noexcept {
+      bool old = a;
+      a = b;
+      b = old;
+    }
+#endif
+  };
+
+  constexpr bitset() noexcept = default;
+  constexpr bitset(unsigned long long value) noexcept {
+    if constexpr (N != 0) {
+      __bits[0] = value;
+      __trim();
+    }
+  }
+  template <class C, class Traits, class Alloc>
+  __CF_BITSET_CX explicit bitset(
+      const basic_string<C, Traits, Alloc> &s,
+      typename basic_string<C, Traits, Alloc>::size_type pos = 0,
+      typename basic_string<C, Traits, Alloc>::size_type n =
+          basic_string<C, Traits, Alloc>::npos,
+      C zero = C('0'), C one = C('1')) {
+    __read(basic_string_view<C, Traits>(s.data(), s.size()), pos, n, zero, one);
+  }
+#if __cplusplus >= 202603L
+  template <class C, class Traits>
+  constexpr explicit bitset(
+      basic_string_view<C, Traits> s,
+      typename basic_string_view<C, Traits>::size_type pos = 0,
+      typename basic_string_view<C, Traits>::size_type n =
+          basic_string_view<C, Traits>::npos,
+      C zero = C('0'), C one = C('1')) {
+    __read(s, pos, n, zero, one);
+  }
+#endif
+  template <class C>
+#if __cplusplus >= 202603L
+    requires(!is_array_v<C> && is_trivially_copyable_v<C> &&
+             is_standard_layout_v<C> && is_trivially_default_constructible_v<C>)
+#endif
+  __CF_BITSET_CX explicit bitset(const C *s, size_t n = static_cast<size_t>(-1),
+                                 C zero = C('0'), C one = C('1')) {
+    if (n == static_cast<size_t>(-1))
+      n = char_traits<C>::length(s);
+    __read(basic_string_view<C>(s, n), 0, n, zero, one);
+  }
+
+  constexpr size_t size() const noexcept { return N; }
+  constexpr bool operator[](size_t pos) const {
+    __builtin_cfcpp_precondition(pos < N);
+    return (__bits[pos / __width] & __mask(pos)) != 0;
+  }
+  __CF_BITSET_CX reference operator[](size_t pos) {
+    __builtin_cfcpp_precondition(pos < N);
+    return reference(__bits + pos / __width, __mask(pos));
+  }
+  __CF_BITSET_CX bool test(size_t pos) const {
+    __check(pos);
+    return (*this)[pos];
+  }
+  __CF_BITSET_CX bitset &set() noexcept {
+    for (size_t i = 0; i < __words; ++i)
+      __bits[i] = ~Word(0);
+    __trim();
+    return *this;
+  }
+  __CF_BITSET_CX bitset &set(size_t pos, bool value = true) {
+    __check(pos);
+    (*this)[pos] = value;
+    return *this;
+  }
+  __CF_BITSET_CX bitset &reset() noexcept {
+    for (size_t i = 0; i < __words; ++i)
+      __bits[i] = 0;
+    return *this;
+  }
+  __CF_BITSET_CX bitset &reset(size_t pos) { return set(pos, false); }
+  __CF_BITSET_CX bitset &flip() noexcept {
+    for (size_t i = 0; i < __words; ++i)
+      __bits[i] = ~__bits[i];
+    __trim();
+    return *this;
+  }
+  __CF_BITSET_CX bitset &flip(size_t pos) {
+    __check(pos);
+    __bits[pos / __width] ^= __mask(pos);
+    return *this;
+  }
+  __CF_BITSET_CX bitset operator~() const noexcept {
+    bitset v = *this;
+    v.flip();
+    return v;
+  }
+  __CF_BITSET_CX bitset &operator&=(const bitset &other) noexcept {
+    for (size_t i = 0; i < __words; ++i)
+      __bits[i] &= other.__bits[i];
+    return *this;
+  }
+  __CF_BITSET_CX bitset &operator|=(const bitset &other) noexcept {
+    for (size_t i = 0; i < __words; ++i)
+      __bits[i] |= other.__bits[i];
+    return *this;
+  }
+  __CF_BITSET_CX bitset &operator^=(const bitset &other) noexcept {
+    for (size_t i = 0; i < __words; ++i)
+      __bits[i] ^= other.__bits[i];
+    return *this;
+  }
+
+  // Visit destination words in the direction that preserves unread sources.
+  // A whole-word shift never evaluates the carry from the adjacent word.
+  __CF_BITSET_CX bitset &operator<<=(size_t pos) noexcept {
+    if (pos >= N)
+      return reset();
+    size_t words = pos / __width;
+    size_t offset = pos % __width;
+    for (size_t i = __words; i > words; --i) {
+      size_t src = i - 1 - words;
+      Word v = __bits[src] << offset;
+      if (offset && src)
+        v |= __bits[src - 1] >> (__width - offset);
+      __bits[i - 1] = v;
+    }
+    for (size_t i = 0; i < words; ++i)
+      __bits[i] = 0;
+    __trim();
+    return *this;
+  }
+  __CF_BITSET_CX bitset &operator>>=(size_t pos) noexcept {
+    if (pos >= N)
+      return reset();
+    size_t words = pos / __width;
+    size_t offset = pos % __width;
+    for (size_t i = words; i < __words; ++i) {
+      Word v = __bits[i] >> offset;
+      if (offset && i + 1 < __words)
+        v |= __bits[i + 1] << (__width - offset);
+      __bits[i - words] = v;
+    }
+    for (size_t i = __words - words; i < __words; ++i)
+      __bits[i] = 0;
+    return *this;
+  }
+  __CF_BITSET_CX bitset operator<<(size_t pos) const noexcept {
+    bitset v = *this;
+    v <<= pos;
+    return v;
+  }
+  __CF_BITSET_CX bitset operator>>(size_t pos) const noexcept {
+    bitset v = *this;
+    v >>= pos;
+    return v;
+  }
+
+  __CF_BITSET_CX size_t count() const noexcept {
+    size_t n = 0;
+    for (size_t i = 0; i < __words; ++i)
+      n += std::popcount(__bits[i]);
+    return n;
+  }
+  __CF_BITSET_CX bool all() const noexcept { return count() == N; }
+  __CF_BITSET_CX bool any() const noexcept {
+    for (size_t i = 0; i < __words; ++i)
+      if (__bits[i])
+        return true;
+    return false;
+  }
+  __CF_BITSET_CX bool none() const noexcept { return !any(); }
+  __CF_BITSET_CX bool operator==(const bitset &other) const noexcept {
+    for (size_t i = 0; i < __words; ++i)
+      if (__bits[i] != other.__bits[i])
+        return false;
+    return true;
+  }
+  __CF_BITSET_CX unsigned long long to_ullong() const {
+    for (size_t i = 1; i < __words; ++i)
+      if (__bits[i])
+        throw overflow_error("bitset::to_ullong");
+    return __bits[0];
+  }
+  __CF_BITSET_CX unsigned long to_ulong() const {
+    Word value = to_ullong();
+    if (value > static_cast<unsigned long>(-1))
+      throw overflow_error("bitset::to_ulong");
+    return static_cast<unsigned long>(value);
+  }
+  template <class C = char, class Traits = char_traits<C>,
+            class Alloc = allocator<C>>
+  __CF_BITSET_CX basic_string<C, Traits, Alloc>
+  to_string(C zero = C('0'), C one = C('1')) const {
+    basic_string<C, Traits, Alloc> output(N, zero);
+    for (size_t i = 0; i < N; ++i)
+      if ((*this)[i])
+        Traits::assign(output[N - i - 1], one);
+    return output;
+  }
+};
+
+template <size_t N>
+__CF_BITSET_CX bitset<N> operator&(const bitset<N> &a,
+                                   const bitset<N> &b) noexcept {
+  bitset<N> result = a;
+  result &= b;
+  return result;
+}
+template <size_t N>
+__CF_BITSET_CX bitset<N> operator|(const bitset<N> &a,
+                                   const bitset<N> &b) noexcept {
+  bitset<N> result = a;
+  result |= b;
+  return result;
+}
+template <size_t N>
+__CF_BITSET_CX bitset<N> operator^(const bitset<N> &a,
+                                   const bitset<N> &b) noexcept {
+  bitset<N> result = a;
+  result ^= b;
+  return result;
+}
+
+template <size_t N> struct hash<bitset<N>> {
+  size_t operator()(const bitset<N> &bits) const noexcept {
+    size_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < N; ++i)
+      h = (h ^ size_t(bits[i])) * 1099511628211ULL;
+    return h;
+  }
+};
+template <size_t N> ostream &operator<<(ostream &os, const bitset<N> &bits) {
+  return os << bits.to_string();
+}
+} // namespace std
+#undef __CF_BITSET_CX

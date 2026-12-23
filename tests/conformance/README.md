@@ -134,6 +134,17 @@ Under C++20 and C++23, Clang 19.1 passes the [indirect import ADL](cases/modules
 
 `make string-edits STRING_FLAGS='--native --standard 26 --count 1024'` At both the VM and native optimization levels, check in-place and reallocation modifications against immutable byte slices. See [input generation and boundaries](../../docs/strings.md). `build/string-edits.json` Record the number of inputs for each execution path. Use `--filter '/text-'` to select the corresponding normal, diagnostic, and runtime error cases in clause tests.
 
+## Fixed-width independent bitset model
+
+~~~sh
+make bitset BITSET_FLAGS='--standard 26 --native --count 48'
+make bitset BITSET_FLAGS='--standard 20 --widths 0 63 64 65 129'
+~~~
+
+[Generators](../bitset_exact.py)are compared against `std::bitset<N>`using Python arbitrary-precision integers. Each input consists of two non-negative integers and a shift amount. The result is restricted to the low N bits, with word boundaries, the bit width itself, values exceeding the bit width, and the maximum `size_t` selected individually. Each width uses an independent deterministic seed to support isolated replay. On the C++ side, `set`constructs the value bit by bit, then verifies AND, OR, XOR, NOT, left and right shifts, the two original operands, and various counting properties bit by bit from read-only indices. `build/bitset.json`stores the number of inputs, compiler, and source code digest for each bit width.
+
+Clause test `--filter '/bitset-'` See also proxy references, shifts, conversions, exceptions, stream output, hashing, and VM preconditions. Per [bitset.cons], characters exceeding the target width within the valid range must still be checked, see [cases where the discarded portion contains invalid characters](cases/library/bitset-tail.cpp). The libstdc++ used by GCC 14.2 declares `__cpp_lib_constexpr_bitset` as 202202 under C++23, which is lower than the 202207 specified in N4950 [version.syn]. Test cases that directly check the macro retain this discrepancy. Pre-checks for the required capability are performed only for constant evaluation test cases that demand it.
+
 ## Exact checks for compile-time ratios
 
 `make ratio` Generate C++ static assertions from arbitrary-precision results computed in Python `fractions.Fraction`, comparing the numerator, denominator, six relations, and result types of the four operations after reducing `std::ratio`. Division by zero and final unrepresentable results each generate ill-formed programs, requiring the frontend to report `E.static_assert` on the line using the alias. The default set includes 49 decimal pairs, 6 large-number boundary cases, and 128 random inputs with fixed seeds.

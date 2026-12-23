@@ -87,6 +87,7 @@ make -j4 test TEST_FLAGS=--strict
 make future
 make numeric
 make string-edits STRING_FLAGS='--native'
+make bitset BITSET_FLAGS='--native'
 make abi ABI_REFERENCE=clang++-19
 make unicode
 make -j4 style
