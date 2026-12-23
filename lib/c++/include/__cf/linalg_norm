@@ -1,0 +1,174 @@
+#pragma once
+#include <__cf/linalg_vector>
+#include <__cf/math_extended>
+
+namespace std::linalg::__detail {
+// Accumulate squares relative to an exact power of two. A larger input
+// rescales the two words independently. Restoring the exponent only after
+// taking the root avoids overflow and underflow in the original squares.
+struct Squares {
+  int exponent = 0;
+  __cf_math::Wide sum{};
+  void add(double x) {
+    if (!std::isfinite(x)) {
+      if (!std::isnan(sum.hi))
+        sum = {std::abs(x), 0};
+      return;
+    }
+    if (!x || !std::isfinite(sum.hi))
+      return;
+    int e = std::ilogb(x);
+    if (!sum.hi)
+      exponent = e;
+    if (e > exponent) {
+      int change = 2 * (exponent - e);
+      sum = {std::scalbn(sum.hi, change), std::scalbn(sum.lo, change)};
+      exponent = e;
+    }
+    double part = std::scalbn(x, -exponent);
+    sum = sum.plus(__cf_math::Wide::product(part, part));
+  }
+  template <class T> void include(const T &x) {
+    if constexpr (complex_value<T>) {
+      add(x.real());
+      add(x.imag());
+    } else
+      add(x);
+  }
+  double norm() const {
+    if (!sum.hi || !std::isfinite(sum.hi))
+      return sum.hi;
+    double root = std::sqrt(sum.hi);
+    auto error = sum.minus(__cf_math::Wide::product(root, root));
+    return std::scalbn(root + error.hi / (2 * root), exponent);
+  }
+};
+
+template <Object V, Scalar S> S euclidean(const V &v, S init) {
+  static_assert(Floating<typename V::value_type> && Floating<S>);
+  Squares squares;
+  squares.include(init);
+  for_indices(v, [&](auto... i) { squares.include(read(v, i...)); });
+  return S(squares.norm());
+}
+
+template <class R, class T> constexpr auto component_sum(const T &x) {
+  if constexpr (is_arithmetic_v<T>)
+    return magnitude(x);
+  else if constexpr (complex_value<T> && Floating<R>) {
+    using F = common_type_t<RealType<R>, RealType<T>>;
+    return F(magnitude(x.real())) + F(magnitude(x.imag()));
+  } else
+    return magnitude(real_part(x)) + magnitude(imag_part(x));
+}
+template <class X>
+using Magnitude = decltype(magnitude(declval<typename X::value_type>()));
+
+template <class A, class S> constexpr auto initial_sum() {
+  if constexpr (Floating<S> && Floating<typename A::value_type>)
+    return common_type_t<RealType<S>, Magnitude<A>>{};
+  else
+    return Magnitude<A>{};
+}
+
+template <bool Rows, Matrix A, Scalar S> S max_sum(const A &a, S init) {
+  using I = typename A::index_type;
+  using T = typename A::value_type;
+  using Sum = decltype(initial_sum<A, S>());
+  if (!a.extent(Rows ? 0 : 1))
+    return init;
+  Sum maximum{};
+  for (I i = 0; i < a.extent(Rows ? 0 : 1); ++i) {
+    Sum total{};
+    for (I j = 0; j < a.extent(Rows ? 1 : 0); ++j) {
+      auto x = read(a, Rows ? i : j, Rows ? j : i);
+      if constexpr (complex_value<T> && is_floating_point_v<Sum>)
+        total = total + std::hypot(Sum(x.real()), Sum(x.imag()));
+      else
+        total = total + magnitude(x);
+    }
+    if constexpr (is_floating_point_v<Sum>)
+      if (std::isnan(total)) {
+        maximum = total;
+        break;
+      }
+    if (maximum < total)
+      maximum = total;
+  }
+  if constexpr (complex_value<S>)
+    return init + typename S::value_type(maximum);
+  else
+    return init + maximum;
+}
+} // namespace std::linalg::__detail
+
+namespace std::linalg {
+template <__detail::Vector X, __detail::Scalar S>
+S vector_two_norm(X x, S init) {
+  return __detail::euclidean(x, init);
+}
+template <__detail::Matrix A, __detail::Scalar S>
+S matrix_frob_norm(A a, S init) {
+  return __detail::euclidean(a, init);
+}
+template <__detail::Matrix A, __detail::Scalar S>
+S matrix_one_norm(A a, S init) {
+  return __detail::max_sum<false>(a, init);
+}
+template <__detail::Matrix A, __detail::Scalar S>
+S matrix_inf_norm(A a, S init) {
+  return __detail::max_sum<true>(a, init);
+}
+
+template <__detail::Vector X, __detail::Scalar S>
+S vector_abs_sum(X x, S init) {
+  for (typename X::index_type i = 0; i < x.extent(0); ++i) {
+    auto part = __detail::component_sum<S>(__detail::read(x, i));
+    if constexpr (__detail::complex_value<S>)
+      init = init + typename S::value_type(part);
+    else
+      init = init + part;
+  }
+  return init;
+}
+
+template <__detail::Vector X> typename X::size_type vector_idx_abs_max(X x) {
+  using Size = typename X::size_type;
+  using T = typename X::value_type;
+  if (x.empty())
+    return numeric_limits<Size>::max();
+  Size index = 0;
+  auto best = __detail::component_sum<T>(__detail::read(x, 0));
+  for (typename X::index_type i = 1; i < x.extent(0); ++i) {
+    auto current = __detail::component_sum<T>(__detail::read(x, i));
+    if (best < current) {
+      best = current;
+      index = i;
+    }
+  }
+  return index;
+}
+template <__cf::ExecutionPolicy P, __detail::Vector X>
+typename X::size_type vector_idx_abs_max(P &&, X x) noexcept {
+  return linalg::vector_idx_abs_max(x);
+}
+
+#define __CF_LINALG_REDUCTION(name, Kind, Result)                              \
+  template <__detail::Kind X> auto name(X x) {                                 \
+    return linalg::name(x, Result{});                                          \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Kind X>                         \
+  auto name(P &&, X x) noexcept {                                              \
+    return linalg::name(x);                                                    \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Kind X, __detail::Scalar S>     \
+  S name(P &&, X x, S init) noexcept {                                         \
+    return linalg::name(x, init);                                              \
+  }
+__CF_LINALG_REDUCTION(vector_two_norm, Vector, __detail::Magnitude<X>)
+__CF_LINALG_REDUCTION(vector_abs_sum, Vector, typename X::value_type)
+__CF_LINALG_REDUCTION(matrix_frob_norm, Matrix, __detail::Magnitude<X>)
+__CF_LINALG_REDUCTION(matrix_one_norm, Matrix, __detail::Magnitude<X>)
+__CF_LINALG_REDUCTION(matrix_inf_norm, Matrix, __detail::Magnitude<X>)
+#undef __CF_LINALG_REDUCTION
+} // namespace std::linalg

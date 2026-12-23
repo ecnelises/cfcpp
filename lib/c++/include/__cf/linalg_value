@@ -1,0 +1,78 @@
+#pragma once
+#include <__cf/complex_math>
+#include <__cf/execution_policy>
+#include <__cf/linalg_packed>
+
+namespace std::linalg::__detail {
+template <class T> inline constexpr bool view = false;
+template <class T, class E, class L, class A>
+inline constexpr bool view<mdspan<T, E, L, A>> = true;
+template <class L> inline constexpr bool packed = false;
+template <class T, class O>
+inline constexpr bool packed<layout_blas_packed<T, O>> = true;
+
+template <class T>
+concept Vector = view<T> && T::rank() == 1;
+template <class T>
+concept Matrix = view<T> && T::rank() == 2;
+template <class T>
+concept Object = Vector<T> || Matrix<T>;
+template <class T>
+concept Assignable =
+    Object<T> &&
+    is_assignable_v<typename T::reference, typename T::element_type>;
+template <class T>
+concept Output = Assignable<T> && T::is_always_unique();
+template <class T>
+concept OutVector = Vector<T> && Output<T>;
+template <class T>
+concept OutMatrix = Matrix<T> && Output<T>;
+template <class T>
+concept TriangleOutput =
+    Matrix<T> && Assignable<T> &&
+    (T::is_always_unique() || packed<typename T::layout_type>);
+template <class T>
+concept Scalar = semiregular<T> && (!view<T>) && (!is_execution_policy_v<T>);
+
+// [linalg.helpers] Find operations on user values through ADL, excluding
+// conversions to the arithmetic overloads from the surrounding namespace.
+template <class T> T abs(T) = delete;
+template <class T> T real(const T &) = delete;
+template <class T> T imag(const T &) = delete;
+template <class T> T conj(const T &) = delete;
+
+template <class T>
+concept Conjugatable = !is_arithmetic_v<T> && requires(const T &x) { conj(x); };
+
+template <class T> constexpr auto magnitude(const T &x) {
+  if constexpr (is_unsigned_v<T>)
+    return x;
+  else if constexpr (is_arithmetic_v<T>)
+    return std::abs(x);
+  else
+    return abs(x);
+}
+template <class T> constexpr decltype(auto) conjugate(const T &x) {
+  if constexpr (Conjugatable<T>)
+    return conj(x);
+  else
+    return T(x);
+}
+template <class T> constexpr auto real_part(const T &x) {
+  if constexpr (!is_arithmetic_v<T> && requires { real(x); })
+    return real(x);
+  else
+    return x;
+}
+template <class T> constexpr auto imag_part(const T &x) {
+  if constexpr (!is_arithmetic_v<T> && requires { imag(x); })
+    return imag(x);
+  else
+    return T{};
+}
+
+template <class V, class... I> constexpr auto read(const V &v, I... indices) {
+  using T = typename V::value_type;
+  return T(v[indices...]);
+}
+} // namespace std::linalg::__detail

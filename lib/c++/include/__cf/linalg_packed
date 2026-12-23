@@ -1,0 +1,124 @@
+#pragma once
+#include <mdspan>
+namespace std::linalg {
+struct column_major_t {
+  explicit column_major_t() = default;
+};
+struct row_major_t {
+  explicit row_major_t() = default;
+};
+struct upper_triangle_t {
+  explicit upper_triangle_t() = default;
+};
+struct lower_triangle_t {
+  explicit lower_triangle_t() = default;
+};
+struct implicit_unit_diagonal_t {
+  explicit implicit_unit_diagonal_t() = default;
+};
+struct explicit_diagonal_t {
+  explicit explicit_diagonal_t() = default;
+};
+inline constexpr column_major_t column_major{};
+inline constexpr row_major_t row_major{};
+inline constexpr upper_triangle_t upper_triangle{};
+inline constexpr lower_triangle_t lower_triangle{};
+inline constexpr implicit_unit_diagonal_t implicit_unit_diagonal{};
+inline constexpr explicit_diagonal_t explicit_diagonal{};
+
+namespace __detail {
+template <class T>
+concept Triangle =
+    is_same_v<T, upper_triangle_t> || is_same_v<T, lower_triangle_t>;
+template <class T>
+concept Diagonal =
+    is_same_v<T, implicit_unit_diagonal_t> || is_same_v<T, explicit_diagonal_t>;
+
+template <class I> constexpr bool fits_triangle(size_t n) noexcept {
+  // The intermediate product n * (n + 1) must fit before division.
+  return n == 0 || n < size_t(numeric_limits<I>::max()) / n;
+}
+} // namespace __detail
+
+template <class Triangle, class Order> class layout_blas_packed {
+  static_assert(__detail::Triangle<Triangle>);
+  static_assert(is_same_v<Order, column_major_t> ||
+                is_same_v<Order, row_major_t>);
+
+public:
+  using triangle_type = Triangle;
+  using storage_order_type = Order;
+  template <class E> struct mapping {
+    static_assert(__cf::is_extents<E> && E::rank() == 2);
+    using extents_type = E;
+    using index_type = typename E::index_type;
+    using size_type = typename E::size_type;
+    using rank_type = typename E::rank_type;
+    using layout_type = layout_blas_packed;
+    static_assert(E::rank_dynamic() ||
+                  (E::static_extent(0) == E::static_extent(1) &&
+                   __detail::fits_triangle<index_type>(E::static_extent(0))));
+
+    constexpr mapping() noexcept = default;
+    constexpr mapping(const mapping &) noexcept = default;
+    constexpr mapping(const E &e) noexcept : __extents(e) {
+      __builtin_cfcpp_precondition(
+          e.extent(0) == e.extent(1) &&
+          __detail::fits_triangle<index_type>(e.extent(0)));
+    }
+    template <class F>
+      requires is_constructible_v<E, F>
+    constexpr explicit(!is_convertible_v<F, E>)
+        mapping(const mapping<F> &other) noexcept
+        : mapping(E(other.extents())) {}
+    constexpr mapping &operator=(const mapping &) noexcept = default;
+    constexpr const E &extents() const noexcept { return __extents; }
+    constexpr index_type required_span_size() const noexcept {
+      auto n = __extents.extent(0);
+      return n * (n + 1) / 2;
+    }
+    template <class I, class J>
+      requires(__cf::MdIndex<index_type, I> && __cf::MdIndex<index_type, J>)
+    constexpr index_type operator()(I row, J col) const noexcept {
+      auto i = __cf::md_index<index_type>(std::move(row));
+      auto j = __cf::md_index<index_type>(std::move(col));
+      auto n = __extents.extent(0);
+      __builtin_cfcpp_precondition(i < n && j < __extents.extent(1));
+      // Symmetric positions name one stored element. Triangles packed
+      // from their short edge have successive strip lengths 1, 2, ..., n.
+      if (i > j)
+        std::swap(i, j);
+      if constexpr (is_same_v<Triangle, upper_triangle_t> ==
+                    is_same_v<Order, column_major_t>)
+        return i + j * (j + 1) / 2;
+      else
+        return j + n * i - i * (i + 1) / 2;
+    }
+    static constexpr bool is_always_unique() noexcept {
+      return E::static_extent(0) < 2 || E::static_extent(1) < 2;
+    }
+    static constexpr bool is_always_exhaustive() noexcept { return true; }
+    static constexpr bool is_always_strided() noexcept {
+      return is_always_unique();
+    }
+    constexpr bool is_unique() const noexcept {
+      return __extents.extent(0) < 2;
+    }
+    constexpr bool is_exhaustive() const noexcept { return true; }
+    constexpr bool is_strided() const noexcept { return is_unique(); }
+    constexpr index_type stride(rank_type r) const noexcept {
+      __builtin_cfcpp_precondition(is_strided() && r < 2);
+      return 1;
+    }
+
+    template <class F>
+    friend constexpr bool operator==(const mapping &x,
+                                     const mapping<F> &y) noexcept {
+      return x.extents() == y.extents();
+    }
+
+  private:
+    [[no_unique_address]] E __extents{};
+  };
+};
+} // namespace std::linalg

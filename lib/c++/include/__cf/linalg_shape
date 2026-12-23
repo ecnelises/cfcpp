@@ -1,0 +1,56 @@
+#pragma once
+#include <__cf/linalg_transpose>
+
+namespace std::linalg::__detail {
+template <class T> inline constexpr bool complex_value = false;
+template <class T> inline constexpr bool complex_value<complex<T>> = true;
+template <class T>
+concept Floating = is_floating_point_v<T> || complex_value<T>;
+template <class T> struct Real {
+  using type = T;
+};
+template <class T> struct Real<complex<T>> {
+  using type = T;
+};
+template <class T> using RealType = typename Real<T>::type;
+
+// [linalg.helpers.mandates] Check all known dimensions before inspecting
+// any runtime bounds. The two views can have different index types.
+template <size_t I, size_t J, class X, class Y>
+constexpr void equal_axis(const X &x, const Y &y) {
+  static_assert(X::static_extent(I) == dynamic_extent ||
+                Y::static_extent(J) == dynamic_extent ||
+                X::static_extent(I) == Y::static_extent(J));
+  __builtin_cfcpp_precondition(std::cmp_equal(x.extent(I), y.extent(J)));
+}
+template <class X, class Y> constexpr void same_shape(const X &x, const Y &y) {
+  static_assert(X::rank() == Y::rank());
+  equal_axis<0, 0>(x, y);
+  if constexpr (X::rank() == 2)
+    equal_axis<1, 1>(x, y);
+}
+
+template <Object V, class F> constexpr void for_indices(const V &v, F f) {
+  using I = typename V::index_type;
+  for (I i = 0; i < v.extent(0); ++i) {
+    if constexpr (V::rank() == 1)
+      f(i);
+    else
+      for (I j = 0; j < v.extent(1); ++j)
+        f(i, j);
+  }
+}
+
+// Widen floating operands before multiplication when the accumulator has
+// higher precision. Integer and user-defined products keep their operators.
+template <class R, class X, class Y>
+constexpr auto product(const X &x, const Y &y) {
+  if constexpr (Floating<R> && Floating<X> && Floating<Y>) {
+    using Value = common_type_t<RealType<R>, RealType<X>, RealType<Y>>;
+    using Left = conditional_t<complex_value<X>, complex<Value>, Value>;
+    using Right = conditional_t<complex_value<Y>, complex<Value>, Value>;
+    return Left(x) * Right(y);
+  } else
+    return x * y;
+}
+} // namespace std::linalg::__detail

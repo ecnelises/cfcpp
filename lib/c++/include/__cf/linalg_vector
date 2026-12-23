@@ -1,0 +1,93 @@
+#pragma once
+#include <__cf/linalg_shape>
+
+namespace std::linalg {
+template <__detail::Output X, __detail::Output Y>
+  requires(X::rank() == Y::rank())
+void swap_elements(X x, Y y) {
+  __detail::same_shape(x, y);
+  __detail::for_indices(x, [&](auto... i) {
+    using std::swap;
+    swap(x[i...], y[i...]);
+  });
+}
+template <__cf::ExecutionPolicy P, __detail::Output X, __detail::Output Y>
+  requires(X::rank() == Y::rank())
+void swap_elements(P &&, X x, Y y) noexcept {
+  linalg::swap_elements(x, y);
+}
+
+template <__detail::Scalar S, __detail::Output X> void scale(S alpha, X x) {
+  __detail::for_indices(
+      x, [&](auto... i) { x[i...] = alpha * __detail::read(x, i...); });
+}
+template <__cf::ExecutionPolicy P, __detail::Scalar S, __detail::Output X>
+void scale(P &&, S alpha, X x) noexcept {
+  linalg::scale(alpha, x);
+}
+
+template <__detail::Object X, __detail::Output Y>
+  requires(X::rank() == Y::rank())
+void copy(X x, Y y) {
+  __detail::same_shape(x, y);
+  __detail::for_indices(x, [&](auto... i) { y[i...] = x[i...]; });
+}
+template <__cf::ExecutionPolicy P, __detail::Object X, __detail::Output Y>
+  requires(X::rank() == Y::rank())
+void copy(P &&, X x, Y y) noexcept {
+  linalg::copy(x, y);
+}
+
+template <__detail::Object X, __detail::Object Y, __detail::Output Z>
+  requires(X::rank() == Y::rank() && X::rank() == Z::rank())
+void add(X x, Y y, Z z) {
+  __detail::same_shape(z, x);
+  __detail::same_shape(z, y);
+  __detail::for_indices(z, [&](auto... i) {
+    z[i...] = __detail::read(x, i...) + __detail::read(y, i...);
+  });
+}
+template <__cf::ExecutionPolicy P, __detail::Object X, __detail::Object Y,
+          __detail::Output Z>
+  requires(X::rank() == Y::rank() && X::rank() == Z::rank())
+void add(P &&, X x, Y y, Z z) noexcept {
+  linalg::add(x, y, z);
+}
+
+template <__detail::Vector X, __detail::Vector Y, __detail::Scalar S>
+S dot(X x, Y y, S init) {
+  __detail::same_shape(x, y);
+  for (typename X::index_type i = 0; i < x.extent(0); ++i)
+    init =
+        init + __detail::product<S>(__detail::read(x, i), __detail::read(y, i));
+  return init;
+}
+template <__detail::Vector X, __detail::Vector Y> auto dot(X x, Y y) {
+  using R = decltype(declval<typename X::value_type>() *
+                     declval<typename Y::value_type>());
+  return linalg::dot(x, y, R{});
+}
+template <__detail::Vector X, __detail::Vector Y, __detail::Scalar S>
+S dotc(X x, Y y, S init) {
+  return linalg::dot(linalg::conjugated(x), y, init);
+}
+template <__detail::Vector X, __detail::Vector Y> auto dotc(X x, Y y) {
+  using R = decltype(__detail::conjugate(declval<typename X::value_type>()) *
+                     declval<typename Y::value_type>());
+  return linalg::dotc(x, y, R{});
+}
+
+#define __CF_LINALG_DOT(name)                                                  \
+  template <__cf::ExecutionPolicy P, __detail::Vector X, __detail::Vector Y,   \
+            __detail::Scalar S>                                                \
+  S name(P &&, X x, Y y, S init) noexcept {                                    \
+    return linalg::name(x, y, init);                                           \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::Vector X, __detail::Vector Y>   \
+  auto name(P &&, X x, Y y) noexcept {                                         \
+    return linalg::name(x, y);                                                 \
+  }
+__CF_LINALG_DOT(dot)
+__CF_LINALG_DOT(dotc)
+#undef __CF_LINALG_DOT
+} // namespace std::linalg

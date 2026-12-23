@@ -1,0 +1,84 @@
+#pragma once
+#include <__cf/linalg_shape>
+
+namespace std::linalg {
+template <class Real> struct setup_givens_rotation_result {
+  Real c;
+  Real s;
+  Real r;
+};
+template <class Real> struct setup_givens_rotation_result<complex<Real>> {
+  Real c;
+  complex<Real> s;
+  complex<Real> r;
+};
+
+namespace __detail {
+template <class T> constexpr T greater_magnitude(T a, T b) {
+  auto x = std::abs(a), y = std::abs(b);
+  return x < y ? y : x;
+}
+template <class T> constexpr complex<T> phase(complex<T> z, T scale) {
+  if (!scale)
+    return {1, 0};
+  auto unit = z / scale;
+  return unit / std::abs(unit);
+}
+} // namespace __detail
+
+template <floating_point Real>
+setup_givens_rotation_result<Real> setup_givens_rotation(Real a,
+                                                         Real b) noexcept {
+  Real scale = __detail::greater_magnitude(a, b);
+  if (!scale)
+    return {1, 0, 0};
+  Real x = a / scale, y = b / scale;
+  Real length = std::hypot(x, y);
+  return {x / length, y / length, scale * length};
+}
+template <floating_point Real>
+setup_givens_rotation_result<complex<Real>>
+setup_givens_rotation(complex<Real> a, complex<Real> b) noexcept {
+  Real first = __detail::greater_magnitude(a.real(), a.imag());
+  Real second = __detail::greater_magnitude(b.real(), b.imag());
+  if (!second)
+    return {1, {}, a};
+  Real scale = first < second ? second : first;
+  // Normalize a independently so that its phase survives even when
+  // the cosine rounds to zero. A real cosine fixes r's complex phase.
+  auto u = __detail::phase(a, first);
+  auto y = b / scale;
+  Real ax = std::abs(a / scale);
+  Real length = std::hypot(ax, std::abs(y));
+  auto sine = u * (std::conj(y) / length);
+  return {ax / length, sine, (u * length) * scale};
+}
+
+namespace __detail {
+template <class X, class Y, class Real, class S>
+void rotate(X x, Y y, Real c, S s) {
+  same_shape(x, y);
+  auto sc = conjugate(s);
+  for (typename X::index_type i = 0; i < x.extent(0); ++i) {
+    auto a = read(x, i);
+    auto b = read(y, i);
+    x[i] = c * a + s * b;
+    y[i] = c * b - sc * a;
+  }
+}
+} // namespace __detail
+
+#define __CF_LINALG_ROTATE(S)                                                  \
+  template <__detail::OutVector X, __detail::OutVector Y, floating_point Real> \
+  void apply_givens_rotation(X x, Y y, Real c, S s) {                          \
+    __detail::rotate(x, y, c, s);                                              \
+  }                                                                            \
+  template <__cf::ExecutionPolicy P, __detail::OutVector X,                    \
+            __detail::OutVector Y, floating_point Real>                        \
+  void apply_givens_rotation(P &&, X x, Y y, Real c, S s) noexcept {           \
+    __detail::rotate(x, y, c, s);                                              \
+  }
+__CF_LINALG_ROTATE(Real)
+__CF_LINALG_ROTATE(complex<Real>)
+#undef __CF_LINALG_ROTATE
+} // namespace std::linalg

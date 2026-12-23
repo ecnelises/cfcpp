@@ -1,0 +1,93 @@
+#pragma once
+#include <__cf/linalg_value>
+
+namespace std::linalg {
+template <class Factor, class A> class scaled_accessor {
+public:
+  using element_type =
+      const decltype(declval<Factor>() * declval<typename A::element_type>());
+  using reference = remove_const_t<element_type>;
+  using data_handle_type = typename A::data_handle_type;
+  using offset_policy = scaled_accessor<Factor, typename A::offset_policy>;
+  static_assert(is_copy_constructible_v<reference> &&
+                !is_reference_v<element_type> && semiregular<Factor>);
+  constexpr scaled_accessor() = default;
+  template <class B>
+    requires is_constructible_v<A, const B &>
+  constexpr explicit(!is_convertible_v<B, A>)
+      scaled_accessor(const scaled_accessor<Factor, B> &other)
+      : __factor(other.scaling_factor()), __nested(other.nested_accessor()) {}
+  constexpr scaled_accessor(const Factor &scale, const A &a)
+      : __factor(scale), __nested(a) {}
+  constexpr reference access(data_handle_type p, size_t i) const {
+    using Value = typename A::element_type;
+    return __factor * Value(__nested.access(p, i));
+  }
+  constexpr typename A::offset_policy::data_handle_type
+  offset(data_handle_type p, size_t i) const {
+    return __nested.offset(p, i);
+  }
+  constexpr const Factor &scaling_factor() const noexcept { return __factor; }
+  constexpr const A &nested_accessor() const noexcept { return __nested; }
+
+private:
+  [[no_unique_address]] Factor __factor{};
+  [[no_unique_address]] A __nested{};
+};
+
+template <class Factor, class T, class E, class L, class A>
+constexpr auto scaled(Factor alpha, mdspan<T, E, L, A> x) {
+  using Access = scaled_accessor<Factor, A>;
+  return mdspan<typename Access::element_type, E, L, Access>(
+      x.data_handle(), x.mapping(), Access(alpha, x.accessor()));
+}
+
+template <class A> class conjugated_accessor {
+public:
+  using element_type =
+      const decltype(__detail::conjugate(declval<typename A::element_type>()));
+  using reference = remove_const_t<element_type>;
+  using data_handle_type = typename A::data_handle_type;
+  using offset_policy = conjugated_accessor<typename A::offset_policy>;
+  static_assert(is_copy_constructible_v<reference> &&
+                !is_reference_v<element_type>);
+  constexpr conjugated_accessor() = default;
+  constexpr conjugated_accessor(const A &a) : __nested(a) {}
+  template <class B>
+    requires is_constructible_v<A, const B &>
+  constexpr explicit(!is_convertible_v<B, A>)
+      conjugated_accessor(const conjugated_accessor<B> &other)
+      : __nested(other.nested_accessor()) {}
+  constexpr reference access(data_handle_type p, size_t i) const {
+    using Value = typename A::element_type;
+    return __detail::conjugate(Value(__nested.access(p, i)));
+  }
+  constexpr typename A::offset_policy::data_handle_type
+  offset(data_handle_type p, size_t i) const {
+    return __nested.offset(p, i);
+  }
+  constexpr const A &nested_accessor() const noexcept { return __nested; }
+
+private:
+  [[no_unique_address]] A __nested{};
+};
+
+namespace __detail {
+template <class A> inline constexpr bool conjugating = false;
+template <class A>
+inline constexpr bool conjugating<conjugated_accessor<A>> = true;
+} // namespace __detail
+template <class T, class E, class L, class A>
+constexpr auto conjugated(mdspan<T, E, L, A> x) {
+  if constexpr (__detail::conjugating<A>) {
+    using Access = remove_cvref_t<decltype(x.accessor().nested_accessor())>;
+    return mdspan<typename Access::element_type, E, L, Access>(
+        x.data_handle(), x.mapping(), x.accessor().nested_accessor());
+  } else if constexpr (__detail::Conjugatable<remove_cv_t<T>>) {
+    using Access = conjugated_accessor<A>;
+    return mdspan<typename Access::element_type, E, L, Access>(
+        x.data_handle(), x.mapping(), Access(x.accessor()));
+  } else
+    return x;
+}
+} // namespace std::linalg

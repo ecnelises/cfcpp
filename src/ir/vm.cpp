@@ -102,8 +102,9 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   size_t frames = trace.size();
   auto library = [&](size_t i) { return fns.at(trace[i].second)->library; };
   bool precondition = code == "E.vm.ub.precondition";
-  bool checked =
-      code.starts_with("E.vm.ub.") || code.starts_with("E.vm.erroneous.");
+  bool checked = code.starts_with("E.vm.ub.") ||
+                 code.starts_with("E.vm.erroneous.") ||
+                 code == "E.vm.terminate";
   bool at_call = checked && frames && trace.back().first && library(frames - 1);
   if (at_call) {
     while (frames > 1 && library(frames - 1) && library(frames - 2) &&

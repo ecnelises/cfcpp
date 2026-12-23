@@ -1,0 +1,126 @@
+#pragma once
+#include <__cf/linalg_access>
+
+namespace std::linalg {
+namespace __detail {
+template <class I, size_t M, size_t N>
+constexpr extents<I, N, M> transpose_extents(const extents<I, M, N> &e) {
+  return extents<I, N, M>(e.extent(1), e.extent(0));
+}
+template <class E>
+using TransposeExtents = decltype(transpose_extents(declval<E>()));
+} // namespace __detail
+
+template <class L> class layout_transpose {
+public:
+  using nested_layout_type = L;
+  template <class E> struct mapping {
+    static_assert(__cf::is_extents<E> && E::rank() == 2);
+    using extents_type = E;
+    using index_type = typename E::index_type;
+    using size_type = typename E::size_type;
+    using rank_type = typename E::rank_type;
+    using layout_type = layout_transpose;
+
+  private:
+    using Nested = typename L::template mapping<__detail::TransposeExtents<E>>;
+    [[no_unique_address]] Nested __nested;
+    [[no_unique_address]] E __extents;
+
+  public:
+    constexpr explicit mapping(const Nested &map)
+        : __nested(map), __extents(__detail::transpose_extents(map.extents())) {
+    }
+    constexpr const E &extents() const noexcept { return __extents; }
+    constexpr index_type required_span_size() const {
+      return __nested.required_span_size();
+    }
+    template <class I, class J>
+    constexpr index_type operator()(I i, J j) const {
+      return __nested(j, i);
+    }
+    constexpr const Nested &nested_mapping() const noexcept { return __nested; }
+    static constexpr bool is_always_unique() noexcept {
+      return Nested::is_always_unique();
+    }
+    static constexpr bool is_always_exhaustive() noexcept {
+      return Nested::is_always_exhaustive();
+    }
+    static constexpr bool is_always_strided() noexcept {
+      return Nested::is_always_strided();
+    }
+    constexpr bool is_unique() const { return __nested.is_unique(); }
+    constexpr bool is_exhaustive() const { return __nested.is_exhaustive(); }
+    constexpr bool is_strided() const { return __nested.is_strided(); }
+    constexpr index_type stride(size_t r) const {
+      __builtin_cfcpp_precondition(r < 2 && is_strided());
+      return __nested.stride(1 - r);
+    }
+    template <class F>
+    friend constexpr bool operator==(const mapping &x, const mapping<F> &y)
+      requires requires {
+        { x.nested_mapping() == y.nested_mapping() } -> convertible_to<bool>;
+      }
+    {
+      return x.nested_mapping() == y.nested_mapping();
+    }
+  };
+};
+
+namespace __detail {
+template <class T> inline constexpr bool transposing = false;
+template <class L>
+inline constexpr bool transposing<layout_transpose<L>> = true;
+
+template <class M> constexpr auto transpose_mapping(const M &m) {
+  using L = typename M::layout_type;
+  auto e = transpose_extents(m.extents());
+  using E = decltype(e);
+  if constexpr (is_same_v<L, layout_left>)
+    return layout_right::mapping<E>(e);
+  else if constexpr (is_same_v<L, layout_right>)
+    return layout_left::mapping<E>(e);
+  else if constexpr (is_same_v<L, layout_stride>) {
+    array<typename M::index_type, 2> strides{m.stride(1), m.stride(0)};
+    return layout_stride::mapping<E>(e, strides);
+  } else if constexpr (__cf::md_padded<L>) {
+    constexpr bool left = is_same_v<typename L::__dense, layout_left>;
+    constexpr size_t pad = M::padding_value;
+    using Flipped =
+        conditional_t<left, layout_right_padded<pad>, layout_left_padded<pad>>;
+    using Out = typename Flipped::template mapping<E>;
+    // A static padding multiple may be smaller than the actual stride.
+    // Preserve the multiple and let the mapping recompute the same pitch.
+    if constexpr (pad == dynamic_extent) {
+      auto pitch = m.stride(left ? 1 : 0);
+      if (pitch)
+        return Out(e, pitch);
+    }
+    return Out(e);
+  } else if constexpr (packed<L>) {
+    using Triangle =
+        conditional_t<is_same_v<typename L::triangle_type, upper_triangle_t>,
+                      lower_triangle_t, upper_triangle_t>;
+    using Order =
+        conditional_t<is_same_v<typename L::storage_order_type, column_major_t>,
+                      row_major_t, column_major_t>;
+    return typename layout_blas_packed<Triangle, Order>::template mapping<E>(e);
+  } else if constexpr (transposing<L>)
+    return m.nested_mapping();
+  else
+    return typename layout_transpose<L>::template mapping<E>(m);
+}
+} // namespace __detail
+
+template <class T, class E, class L, class A>
+constexpr auto transposed(mdspan<T, E, L, A> x) {
+  static_assert(E::rank() == 2);
+  auto map = __detail::transpose_mapping(x.mapping());
+  return mdspan(x.data_handle(), map, x.accessor());
+}
+
+template <class T, class E, class L, class A>
+constexpr auto conjugate_transposed(mdspan<T, E, L, A> x) {
+  return linalg::conjugated(linalg::transposed(x));
+}
+} // namespace std::linalg
