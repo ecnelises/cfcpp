@@ -13,7 +13,7 @@ void *operator new(std::size_t s) {
     return p;
   std::abort();
 }
-void operator delete(void *p) {
+void operator delete(void *p) noexcept {
   ++calls;
   std::free(p);
 }
