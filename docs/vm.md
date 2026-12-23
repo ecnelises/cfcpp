@@ -88,6 +88,27 @@ The target's CFIR uses `unions` to describe layout, `union_field` to record memb
 
 Common initial sequence checking shares layout computation with `is_standard_layout`, `is_layout_compatible`, and member pointer queries. It checks for base class duplication, member access permissions, reference members, nested member types, and alignment requirements, and limits the readable prefix according to actual member offsets. Bit-fields participate in the common initial sequence determination. `common` provides the total number of bytes, while the optional `common_tail` records the number of low-order bits allowed to be read within the last incomplete byte. `[[no_unique_address]]`, aliasing conversions, and storage reuse rules still need to be completed.
 
+### Starting only the array lifetime
+
+C++26 [`std::start_lifetime`](https://timsong-cpp.github.io/cppwp/n5050/obj.lifetime) accepts complete aggregate types that can have their lifetime implicitly started. Repeated calls on a live object have no effect. Starting the lifetime of a union array member does not initialize the slot or start the lifetime of the elements. This allows for the implementation of embedded fixed-capacity containers.
+
+```cpp
+#include <memory>
+union U { int old; int slots[4]; };
+constexpr U table = [] {
+  U u;
+  std::start_lifetime(u.slots);
+  std::construct_at(&u.slots[1], 40);
+  u.slots[2] = 2;
+  return u;
+}();
+static_assert(table.slots[1] + table.slots[2] == 42);
+```
+
+As per [basic.memobj](https://timsong-cpp.github.io/cppwp/n5050/basic.memobj#11), [inactive slots](../tests/conformance/cases/library/start-lifetime-sparse.cpp) do not contribute values to constant objects. If the lifetime of a struct within a slot is explicitly started, its [plain fields](../tests/conformance/cases/diagnostics/start-lifetime-missing-element-fields.cpp) must be checked individually. `std::is_implicit_lifetime` Provided since C++23. The array itself satisfies this property, but its elements may not.
+
+In the VM image, the optional `element_size` for array member layout denotes the innermost stride. The `inactive` of constant data is a byte-encoded hexadecimal string, where `00` indicates no additional restriction, `01` indicates out of lifetime, and `02` refers to fields in live class objects that have not yet been started. When omitted, the existing image semantics are inherited. The [test](../tests/checked.py) verifies cross-process optimization, loading, and error localization, and rejects mismatched strides, mask lengths, and states. This representation currently cannot distinguish all empty subobjects with the same address or overlapping bit fields.
+
 ## The Boundary with the Standard Abstract Machine
 
 [Clause intro.abstract](https://timsong-cpp.github.io/cppwp/n5050/intro.abstract) permits a specific implementation to choose its evaluation method, provided that the prescribed observable behavior is satisfied in a program with a definition. Reporting undefined behavior immediately upon encounter is the execution strategy of this target. The standard does not prescribe a unified checker interface for all undefined behavior. The criteria for determining violations of library contracts, erroneous behavior, unspecified results, implementation-defined choices, ill-formed programs, and runtime undefined behavior are each distinct.

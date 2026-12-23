@@ -181,7 +181,8 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
       n > r.bytes.size() - off)
     ub("bounds", "out-of-bounds access");
   if (!storage_only && n &&
-      string_view(r.initialized).substr(off, n).contains(Inactive))
+      string_view(r.initialized).substr(off, n).find_first_of(inactive_bytes) !=
+          string_view::npos)
     ub("lifetime", "access to storage outside an object's lifetime");
   if (!storage_only && n && p.origin.path)
     check_members(r, p, n, writing, bit_end);
@@ -304,6 +305,9 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
     auto &region = memory.at(p);
     region.bytes = d.bytes;
     region.mutable_bits = d.mutable_bits;
+    for (size_t i = 0; i < d.inactive.size(); ++i)
+      if (d.inactive[i])
+        region.initialized[i] = d.inactive[i] == 1 ? Inactive : InactiveMember;
     for (auto &member : d.active)
       region.unions[{member.offset, member.type}] = {member.extent,
                                                      member.index};
@@ -389,6 +393,14 @@ string VM::materialize(const string &initializer, Data &dest) {
   for (size_t i = 0; i < dest.bytes.size(); ++i) {
     mask[i] = char(r.known_bits(i));
     dest.bytes[i] &= mask[i];
+  }
+  dest.inactive.clear();
+  if (mod.dialect.year >= 26 && (r.initialized.contains(Inactive) ||
+                                 r.initialized.contains(InactiveMember))) {
+    dest.inactive.reserve(dest.bytes.size());
+    for (auto byte : r.initialized)
+      dest.inactive.push_back(byte == InactiveMember ? 2
+                                                     : char(byte == Inactive));
   }
   dest.fixups.clear();
   dest.active.clear();
@@ -558,6 +570,43 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   auto object_type = separator == string::npos
                          ? string_view{}
                          : string_view(name).substr(separator + 1);
+  if (operation == "__cf_start_lifetime" && args.size() == 4) {
+    auto p = args[0];
+    auto n = args[1].bits, align = args[2].bits;
+    bool array = args[3].bits;
+    if (!n || !std::has_single_bit(align))
+      error("invalid explicit lifetime layout");
+    auto [r, off] = resolve(p, n, false, align, true);
+    // [obj.lifetime] Repeating the operation on a live object is a
+    // no-op, even when none of its array elements have been constructed.
+    bool member = false;
+    if (p.origin.path) {
+      auto &path = paths[p.origin.path];
+      member = !path.subobject && path.at == off &&
+               n == p.origin.hi - p.origin.lo &&
+               (array || !mod.unions.at(string(path.type))
+                              .fields.at(path.index)
+                              .element_size);
+      if (member) {
+        auto active = r->unions.find({off, path.type});
+        if (active != r->unions.end() && active->second.index == path.index)
+          return 0;
+      }
+    }
+    if (!member &&
+        string_view(r->initialized)
+                .substr(off, n)
+                .find_first_not_of(inactive_bytes) != string_view::npos)
+      return 0;
+    resolve(p, n, true, align, true);
+    if (member)
+      activate(p, 1, true);
+    forget_members(*r, p, n);
+    r->begin_object(off, n, object_type);
+    r->forget(off, n);
+    r->initialized.replace(off, n, n, array ? Inactive : InactiveMember);
+    return 0;
+  }
   if (!strict && operation == "__cf_allocator_start" && args.size() == 4) {
     auto p = args[0];
     auto count = args[1].bits, stride = args[2].bits, alignment = args[3].bits;
@@ -678,7 +727,10 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       check_members(*r, p, n, false);
       auto &member = paths[p.origin.path];
       if (!member.subobject && member.at == off &&
-          n == p.origin.hi - p.origin.lo)
+          n == p.origin.hi - p.origin.lo &&
+          !mod.unions.at(string(member.type))
+               .fields.at(member.index)
+               .element_size)
         r->unions.erase({off, member.type});
     }
     forget_members(*r, p, n);

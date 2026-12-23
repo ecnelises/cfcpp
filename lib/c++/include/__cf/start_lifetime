@@ -1,0 +1,11 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <type_traits>
+namespace std {
+template <class T> constexpr void start_lifetime(T &r) noexcept {
+  static_assert(sizeof(T) > 0 && is_aggregate_v<T> &&
+                is_implicit_lifetime_v<T>);
+  __builtin_cfcpp_start_lifetime(r);
+}
+} // namespace std
+#endif

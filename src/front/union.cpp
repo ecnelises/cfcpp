@@ -12,6 +12,12 @@ ir::UnionLayout layout_of(Record &record) {
     auto ctor = default_construction_of(field->type);
     ir::UnionLayout::Field candidate{field->name, field->type->size(),
                                      ctor.trivial && !ctor.deleted};
+    if (field->type->array()) {
+      Ty item = field->type->elem;
+      while (item->array())
+        item = item->elem;
+      candidate.element_size = item->size();
+    }
     if (standard && field->type->object() && !field->type->record->is_union)
       for (auto other : record.fields) {
         auto end = common_bits(field->type, other->type);

@@ -140,6 +140,9 @@ struct UnionLayout {
     // Additional readable low bits after the last whole byte of a
     // common sequence. Older cfcpp.ir/1 images omit this vector.
     vector<int> common_tail;
+    // Array members can contain independently live elements in C++26.
+    // A nested array uses the stride of its innermost elements.
+    int element_size = 0;
     bool operator==(const Field &) const = default;
   };
   int size;
@@ -166,6 +169,9 @@ struct Data {
   // One bit per object bit. Only needed for const objects containing
   // mutable members. An empty mask protects the complete representation.
   string mutable_bits;
+  // Optional VM lifetime map. Inactive bytes remain distinct from
+  // zero-initialized storage across a constant image round trip.
+  string inactive;
 };
 struct Module {
   Target target = Target::host();

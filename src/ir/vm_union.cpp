@@ -119,22 +119,39 @@ void VM::activate(Value p, size_t count, bool explicit_init) {
   for (auto id : std::views::reverse(order)) {
     auto &path = paths[id];
     auto layout = mod.unions.find(path.type);
-    if (!explicit_init && (layout == mod.unions.end() ||
-                           !layout->second.fields.at(path.index).implicit))
+    if (layout == mod.unions.end() ||
+        (!explicit_init && !layout->second.fields.at(path.index).implicit))
       continue;
     Region::UnionKey key{path.at, path.type};
     auto current = r.unions.find(key);
-    if (current != r.unions.end() && current->second.index == path.index)
-      continue;
-    Value base = p;
-    base.bits = p.origin.owner + path.at;
-    base.origin.path = path.parent;
-    forget_members(r, base, path.extent);
-    r.unions.emplace(key, Region::ActiveMember{path.extent, path.index});
-    // No initialization is performed by lifetime creation. In particular,
-    // a partial assignment must not reveal a prior member's equal bytes.
-    r.forget(path.at, path.extent);
-    r.initialized.replace(path.at, path.extent, path.extent, Uninitialized);
+    const auto &field = layout->second.fields.at(path.index);
+    bool array_assignment =
+        !explicit_init && mod.dialect.year >= 26 && field.element_size;
+    if (current == r.unions.end() || current->second.index != path.index) {
+      Value base = p;
+      base.bits = p.origin.owner + path.at;
+      base.origin.path = path.parent;
+      forget_members(r, base, path.extent);
+      r.unions.emplace(key, Region::ActiveMember{path.extent, path.index});
+      // No initialization is performed by lifetime creation. In particular,
+      // a partial assignment must not reveal a prior member's equal bytes.
+      r.forget(path.at, path.extent);
+      r.initialized.replace(path.at, path.extent, path.extent,
+                            array_assignment ? Inactive : Uninitialized);
+    }
+    if (array_assignment) {
+      // Only the selected union elemental subobject is needed for this
+      // assignment. Leave the other elements and any live fields intact.
+      auto offset = p.bits - p.origin.owner;
+      if (offset < path.at || offset - path.at >= size_t(field.size))
+        ub("bounds", "assignment outside a union array");
+      auto start = offset - (offset - path.at) % field.element_size;
+      if (string_view(r.initialized)
+              .substr(start, field.element_size)
+              .find_first_not_of(Inactive) == string_view::npos)
+        r.initialized.replace(start, field.element_size, field.element_size,
+                              Uninitialized);
+    }
   }
 }
 } // namespace cf::ir

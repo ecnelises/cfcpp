@@ -190,6 +190,7 @@ enum class N {
   VarArgs,
   BitCast,
   StringData,
+  StartLifetime,
   Trap
 };
 string_view node_name(N n);

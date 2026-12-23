@@ -103,6 +103,9 @@ void Module::verify() const {
           (!field.common.empty() &&
            field.common.size() != layout.fields.size()))
         reject("invalid union field layout");
+      if (field.element_size < 0 ||
+          (field.element_size && field.size % field.element_size))
+        reject("invalid union array stride");
       if (!field.common_tail.empty() &&
           field.common_tail.size() != field.common.size())
         reject("invalid common initial sequence tail");
@@ -133,6 +136,11 @@ void Module::verify() const {
   };
   for (auto &d : data) {
     define(d.name);
+    if (!d.inactive.empty() &&
+        (target.arch != Target::VM || d.inactive.size() != d.bytes.size() ||
+         !std::ranges::all_of(d.inactive,
+                              [](char byte) { return uint8_t(byte) <= 2; })))
+      reject("invalid subobject lifetime map");
     if (!d.mutable_bits.empty() &&
         (!d.readonly || d.mutable_bits.size() != d.bytes.size() ||
          target.arch != Target::VM))

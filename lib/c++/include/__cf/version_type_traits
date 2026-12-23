@@ -20,6 +20,7 @@
 #define __cpp_lib_void_t 201411L
 #if __cplusplus >= 202302L
 #define __cpp_lib_common_reference 202302L
+#define __cpp_lib_is_implicit_lifetime 202302L
 #define __cpp_lib_is_scoped_enum 202011L
 #define __cpp_lib_reference_from_temporary 202202L
 #endif

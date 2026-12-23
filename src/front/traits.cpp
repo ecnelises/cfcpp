@@ -268,6 +268,27 @@ Expr Parser::trait() {
     }
     if (op == "is_trivially_copyable")
       return trivially_copyable(t);
+    if (op == "is_implicit_lifetime") {
+      // [basic.types.general] Arrays qualify independently of the
+      // element type. [class.prop] Accessibility is not eligibility.
+      if (!t->object())
+        return t->scalar() || t->array();
+      auto &r = *t->record;
+      auto &dtor = r.destructor;
+      if (aggregate(t) &&
+          (!dtor.method || dtor.method->defaulted || dtor.method->is_deleted))
+        return true;
+      if (!dtor.trivial || dtor.deleted)
+        return false;
+      if (r.default_ctor.trivial && !r.default_ctor.deleted)
+        return true;
+      for (bool move : {false, true}) {
+        auto ctor = transfer_for(t->plain, false, move, false);
+        if (ctor.trivial && !ctor.deleted)
+          return true;
+      }
+      return false;
+    }
     if (op == "is_destructible" || op == "is_nothrow_destructible" ||
         op == "is_trivially_destructible") {
       auto plan = destruction_of(t);

@@ -10,6 +10,7 @@
 #if __cplusplus >= 202603L
 #define __cpp_lib_is_sufficiently_aligned 202411L
 #define __cpp_lib_smart_ptr_owner_equality 202306L
+#define __cpp_lib_start_lifetime 202603L
 #endif
 #if __cplusplus >= 202302L
 #define __cpp_lib_allocate_at_least 202302L

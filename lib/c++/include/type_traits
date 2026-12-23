@@ -78,6 +78,9 @@ __CF_TRAIT(is_trivially_destructible)
 __CF_TRAIT(is_standard_layout)
 __CF_TRAIT(is_empty)
 __CF_TRAIT(is_aggregate)
+#if __cplusplus >= 202302L
+__CF_TRAIT(is_implicit_lifetime)
+#endif
 __CF_TRAIT(is_polymorphic)
 __CF_TRAIT(is_abstract)
 __CF_TRAIT(is_final)

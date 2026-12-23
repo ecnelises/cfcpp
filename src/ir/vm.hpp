@@ -39,7 +39,16 @@ class VM {
   };
   enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew, Allocator };
   // The byte mask separates lack of a value from lack of a live object.
-  enum ByteState : char { Uninitialized = 0, Initialized = 1, Inactive = 2 };
+  // InactiveMember is storage for an inactive field of a *live*
+  // class. Unlike an inactive array element, an ordinary class field
+  // is still a constituent of that class for [basic.memobj].
+  enum ByteState : char {
+    Uninitialized = 0,
+    Initialized = 1,
+    Inactive = 2,
+    InactiveMember = 3
+  };
+  static constexpr char inactive_bytes[]{Inactive, InactiveMember, 0};
   struct Region {
     string bytes, initialized;
     bool writable;

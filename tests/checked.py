@@ -46,6 +46,41 @@ static_assert(check());
                     self.assertEqual((report["location"]["line"], report["location"]["column"]), (4, 8))
                     self.assertIn("terminator", report["message"])
 
+        def test_partial_union_image(self):
+            source = """#include <memory>
+union U { int previous; int items[4]; };
+constexpr U table = [] {
+  U u;
+  std::start_lifetime(u.items);
+  std::construct_at(u.items + 1, 40);
+  u.items[2] = 2;
+  return u;
+}();
+int main() { return table.items[0]; }
+"""
+            ir = json.loads(tool("fe", "-std=c++26", "--target=vm", "-", input=source))
+            layout = next(u for u in ir["unions"] if u["type"] == "U")
+            self.assertEqual(layout["fields"][1]["element_size"], 4)
+            data = next(d for d in ir["data"] if d["name"] == "table")
+            self.assertEqual(data["inactive"], "01" * 4 + "00" * 8 + "01" * 4)
+            for level in ("-O0", "-O2"):
+                with self.subTest(level=level):
+                    optimized = tool("opt", level, "-", input=json.dumps(ir))
+                    result = next(d for d in json.loads(optimized)["data"] if d["name"] == "table")
+                    self.assertEqual(result["inactive"], data["inactive"])
+                    image = tool("codegen", "-o", "-", input=optimized)
+                    report = json.loads(tool("vm", "--json", input=image, ok=False))
+                    self.assertEqual(report["code"], "E.vm.ub.lifetime")
+                    self.assertEqual(report["location"]["line"], 10)
+            for key, value in (("element_size", -4), ("element_size", 3),
+                               ("inactive", "01"), ("inactive", "ff" * 16)):
+                with self.subTest(key=key, value=value):
+                    obj = data if key == "inactive" else layout["fields"][1]
+                    old, obj[key] = obj[key], value
+                    error = tool("opt", "--verify", "--json", input=json.dumps(ir), ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+                    obj[key] = old
+
         def test_union_image(self):
             source = """
 union U { int a; int b; };

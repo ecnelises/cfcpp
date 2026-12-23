@@ -4,6 +4,7 @@
 #include <__cf/allocator_construct_at>
 #include <__cf/hash>
 #include <__cf/shared_ptr>
+#include <__cf/start_lifetime>
 #include <__cf/unique_ptr>
 #include <__cf/version_memory>
 

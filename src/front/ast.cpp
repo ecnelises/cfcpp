@@ -57,6 +57,7 @@ string_view node_name(N n) {
                                           "varargs",
                                           "bit_cast",
                                           "string_data",
+                                          "start_lifetime",
                                           "trap"};
   static_assert(std::size(table) == int(N::Trap) + 1);
   return table[int(n)];

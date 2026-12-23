@@ -53,7 +53,7 @@ VM::Value VM::memory_resource(string_view name, const vector<Value> &args) {
         id, ResourceAllocation{args.front(), p, size, alignment});
     // The storage may have contained a destroyed object in an earlier use.
     for (size_t i = off; i < off + size; ++i)
-      if (region->initialized[i] == Inactive)
+      if (region->initialized[i] >= Inactive)
         region->initialized[i] = Uninitialized;
     p.origin.lo = p.bits;
     p.origin.hi = p.bits + size;

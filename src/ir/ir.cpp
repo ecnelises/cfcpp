@@ -163,6 +163,8 @@ Json Module::json() const {
     put(obj, "readonly", d.readonly);
     if (!d.mutable_bits.empty())
       obj["mutable_bits"] = hex_bytes(d.mutable_bits);
+    if (!d.inactive.empty())
+      obj["inactive"] = hex_bytes(d.inactive);
     if (!d.active.empty())
       obj["active"] = encode_members(d.active);
     if (!d.fixups.empty()) {
@@ -244,6 +246,8 @@ Json Module::json() const {
                                  {"size", f.size},
                                  {"implicit", f.implicit},
                                  {"common", std::move(common)}});
+        if (f.element_size)
+          fields.back()["element_size"] = f.element_size;
         if (!f.common_tail.empty()) {
           Json::Array tail;
           for (int bits : f.common_tail)
@@ -277,6 +281,8 @@ Module Module::parse(const Json &j) {
                                  f.at("implicit").boolean()};
         for (auto &size : f.at("common").array())
           field.common.push_back(size.integer());
+        if (!f.get("element_size").null())
+          field.element_size = f.at("element_size").integer();
         if (!f.get("common_tail").null())
           for (auto &bits : f.at("common_tail").array())
             field.common_tail.push_back(bits.integer());
@@ -295,6 +301,8 @@ Module Module::parse(const Json &j) {
       d.readonly = flag(v, "readonly");
       if (!v.get("mutable_bits").null())
         d.mutable_bits = unhex(v.at("mutable_bits").str());
+      if (!v.get("inactive").null())
+        d.inactive = unhex(v.at("inactive").str());
       if (!v.get("active").null())
         d.active = decode_members(v.at("active"));
       if (!v.get("fixups").null())

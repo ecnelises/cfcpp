@@ -643,6 +643,18 @@ int Lower::value(Expr e) {
     return new_expression(e);
   case N::Delete:
     return delete_expression(e);
+  case N::StartLifetime: {
+    auto type = e->arg()->type;
+    int p = place(e->arg());
+    // [obj.lifetime] Starting the object does not write its storage.
+    // The checked interpreter additionally records its active subobjects.
+    if (checked)
+      external("__cf_start_lifetime$" + hex_bytes(type->plain->name), ir::Void,
+               {p, b.literal(type->size(), ir::U64),
+                b.literal(type->align(), ir::U64),
+                b.literal(type->array(), ir::Bool)});
+    return 0;
+  }
   case N::Trap:
     if (e->text == "constant-diagnostic" && eval)
       return external("__cf_constexpr_error", ir::Void, {value(e->arg())});

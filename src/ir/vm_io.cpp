@@ -20,6 +20,12 @@ void VM::copy(Value a, Value b, size_t n, bool aggregate) {
               .substr(at, n)
               .find_first_not_of(Inactive) != string_view::npos)
         return false;
+      // An active array member may have no live elements. The union
+      // itself is still a valid source for a trivial representation copy.
+      for (auto it = r->unions.lower_bound({at, {}});
+           it != r->unions.end() && it->first.first == at; ++it)
+        if (size_t(it->second.extent) == n)
+          return false;
       auto i = r->active.find(at);
       return i == r->active.end() ||
              std::ranges::none_of(i->second, [n](const auto &object) {

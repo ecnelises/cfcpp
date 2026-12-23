@@ -193,6 +193,7 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
           describe(fixup.path);
       } else {
         d.active.clear();
+        d.inactive.clear();
         for (auto &fixup : d.fixups)
           fixup.path.clear();
       }
@@ -219,16 +220,26 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
   }
 }
 bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0,
-                 bool as_base = false) {
+                 bool as_base = false, bool union_element = false) {
+  // [basic.memobj] Only live union elemental subobjects contribute
+  // values. This exception propagates through arrays, not through the
+  // ordinary fields of a class stored in a union.
+  if (union_element && !data.inactive.empty() &&
+      string_view(data.inactive)
+              .substr(at, t->size())
+              .find_first_not_of(char(1)) == string_view::npos)
+    return true;
   if (t->array()) {
     for (int i = 0; i < t->count; ++i)
-      if (!initialized(t->elem, mask, data, at + i * t->elem->size()))
+      if (!initialized(t->elem, mask, data, at + i * t->elem->size(), false,
+                       union_element))
         return false;
   } else if (t->object()) {
     auto member_ready = [&](Variable *field) {
       int start = at + field->offset;
       if (!field->is_bit_field())
-        return initialized(field->type, mask, data, start, field->is_base);
+        return initialized(field->type, mask, data, start, field->is_base,
+                           t->record->is_union && field->type->array());
       auto bits = (UINT64_MAX >> (64 - field->value_bits()))
                   << field->bit_shift;
       for (int i = 0; i < field->type->size(); ++i)
