@@ -1,3 +1,4 @@
+#include "front/diagnostic.hpp"
 #include "front/match.hpp"
 #include <algorithm>
 
@@ -1016,11 +1017,7 @@ Overloads Parser::specialize(const string &name,
           result.push_back(f);
         }
       } catch (const Error &e) {
-        if (!e.notes.empty() ||
-            !(e.code == "E.template.disabled" || e.code == "E.lookup.type" ||
-              e.code == "E.type.array" || e.code == "E.type.reference" ||
-              e.code == "E.type.conversion" || e.code == "E.member.access" ||
-              e.code == "E.trait"))
+        if (!invalid_signature(e))
           throw;
       }
     }

@@ -348,19 +348,29 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc) {
                    : g.bind(guide, {}, args, loc, *this);
     if (key.empty())
       continue;
-    for (auto i : used) {
-      auto &alias = aliases[i];
-      Parser p(ctx, alias.type);
-      p.ns = g.ns;
-      p.scopes = g.scopes;
-      p.template_depth = g.template_depth;
-      g.scopes.back().names[alias.name] = p.type_id();
-    }
-    g.specialization = key;
-    g.need(name);
-    g.need("(");
     bool variadic = false;
-    auto params = g.parameters(variadic);
+    Vars params;
+    try {
+      for (auto i : used) {
+        auto &alias = aliases[i];
+        Parser p(ctx, alias.type);
+        p.ns = g.ns;
+        p.scopes = g.scopes;
+        p.template_depth = g.template_depth;
+        // The spelling of a member alias is stored independently of
+        // the guide signature, so expand its packs after deduction too.
+        p.expand_packs();
+        g.scopes.back().names[alias.name] = p.type_id();
+      }
+      g.specialization = key;
+      g.need(name);
+      g.need("(");
+      params = g.parameters(variadic);
+    } catch (const Error &e) {
+      if (!invalid_signature(e))
+        throw;
+      continue;
+    }
     vector<int> ranks;
     if (list_ctor && params.size() == 1 && params[0]->type->object() &&
         params[0]->type->record->name.starts_with("std::initializer_list<") &&

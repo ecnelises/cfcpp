@@ -2,6 +2,16 @@
 #include "tools/options.hpp"
 
 namespace cf::front {
+// Failure to form the immediate signature can remove an overload or
+// deduction guide. Errors in a nested instantiation retain their notes
+// and must propagate to the user.
+inline bool invalid_signature(const Error &e) {
+  return e.notes.empty() &&
+         (e.code == "E.template.disabled" || e.code == "E.lookup.type" ||
+          e.code == "E.type.array" || e.code == "E.type.reference" ||
+          e.code == "E.type.conversion" || e.code == "E.member.access" ||
+          e.code == "E.trait");
+}
 // Library mandates are often expressed as dependent static_asserts. Point
 // at the requesting declaration or call and keep the exact header location.
 // An assertion in the user's own template remains the primary diagnostic.
