@@ -213,6 +213,15 @@ void Parser::record_body(Record *r) {
     ctx.delayed.emplace(
         func, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
   }
+  // A default member initializer is a complete-class context. A template
+  // specialization needs the definition only when the initializer is used.
+  for (auto field : r->fields) {
+    if (!field->pending_default)
+      continue;
+    ctx.member_initializers.at(field).scopes = scopes;
+    if (specialization.empty())
+      member_default(field);
+  }
   define_comparisons(*r);
   for (size_t i = pending_start; i < deferred.size(); ++i) {
     auto f = deferred[i].first;

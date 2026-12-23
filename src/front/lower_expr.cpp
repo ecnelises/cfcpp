@@ -449,6 +449,11 @@ int Lower::call(Expr e, int destination) {
 }
 int Lower::value(Expr e) {
   b.loc = e->loc;
+  if (e->kind == N::Name && !initializer_objects.empty()) {
+    if (auto it = initializer_objects.find(e->var);
+        it != initializer_objects.end())
+      return it->second;
+  }
   if (e->kind == N::Name && e->var->folded &&
       (eval || e->var->storage == Storage::Enumerator) &&
       !e->type->is_volatile) {

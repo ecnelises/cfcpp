@@ -8,6 +8,21 @@ void Lower::completed_part(int address, Ty type) {
     rollback.push_back({temps.size(), std::pair{address, type}});
 }
 
+void Lower::init_field(int base, int dest, Variable *field, Expr e) {
+  // The same initializer can run for many objects, including array
+  // elements. Bind its implicit object to the destination for this use.
+  auto self = field->initializer_self;
+  if (!self)
+    return init(dest, field->type, e);
+  auto old = initializer_objects[self];
+  initializer_objects[self] = base;
+  init(dest, field->type, e);
+  if (old)
+    initializer_objects[self] = old;
+  else
+    initializer_objects.erase(self);
+}
+
 void Lower::init(int p, Ty type, Expr e) {
   if (type->ref()) {
     b.emit(ir::Store, ir::Void, {p, place(e)});
@@ -88,7 +103,10 @@ void Lower::init(int p, Ty type, Expr e) {
       int address = offset(p, field ? field->offset : i * part->size());
       if (field && type->record->is_union)
         address = union_field(address, field, true);
-      init(address, part, e->arg(i));
+      if (field)
+        init_field(p, address, field, e->arg(i));
+      else
+        init(address, part, e->arg(i));
       completed_part(address, part);
     }
     if (type->array() && e->bits)
@@ -457,7 +475,7 @@ void Lower::statement(Expr e) {
     if (e->var->storage == Storage::Field) {
       int slot = offset(object, e->var->offset);
       slot = union_field(slot, e->var, true);
-      init(slot, e->var->type, e->arg());
+      init_field(object, slot, e->var, e->arg());
       if (e->var->type->aggregate())
         constructing.emplace_back(slot, e->var->type);
     } else

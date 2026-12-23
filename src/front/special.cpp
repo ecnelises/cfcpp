@@ -99,8 +99,9 @@ void Parser::complete_special_members(Record &r) {
   dtor.trivial = !virtual_dtor;
   const bool relaxed_union = r.is_union && ctx.opt.dialect.year >= 26;
   const bool initialized_union =
-      r.is_union &&
-      std::ranges::any_of(r.fields, [](auto field) { return field->init; });
+      r.is_union && std::ranges::any_of(r.fields, [](auto field) {
+        return field->has_initializer();
+      });
   // [dcl.init] A user-provided constructor can leave a member
   // uninitialized. Otherwise every subobject needs its own initializer
   // or the same const-default-constructibility guarantee.
@@ -121,13 +122,13 @@ void Parser::complete_special_members(Record &r) {
     if (!relaxed_union) {
       dtor.trivial &= sub_dtor.trivial;
       dtor.deleted |= sub_dtor.deleted || (r.is_union && !sub_dtor.trivial);
-    } else if (field->init && !sub_dtor.trivial)
+    } else if (field->has_initializer() && !sub_dtor.trivial)
       dtor.deleted = true;
 
     all_const &= elem->is_const;
-    if (!relaxed_union || field->init)
+    if (!relaxed_union || field->has_initializer())
       ctor.deleted |= sub_dtor.deleted;
-    if (field->init) {
+    if (field->has_initializer()) {
       ctor.trivial = false;
       ctor.no_throw &= !can_throw(field->init);
       continue;

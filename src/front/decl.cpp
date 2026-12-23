@@ -421,7 +421,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       publish(name, nullptr, v);
     Expr init = nullptr;
     Ty type = d.type;
-    if (direct && is("(")) {
+    if (member && (equal || is("{")))
+      save_member_default(v, equal);
+    else if (direct && is("(")) {
       auto where = pop().loc;
       auto args = list(")");
       if (type->k == K::Auto || (type->ref() && type->elem->k == K::Auto)) {
@@ -476,9 +478,10 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       if (owner->is_union && type->ref())
         diagnostic(d.loc, "union member cannot have reference type",
                    "E.union.reference");
-      if (owner->is_union && v->init &&
-          std::ranges::any_of(owner->fields,
-                              [](auto field) { return field->init; }))
+      if (owner->is_union && v->has_initializer() &&
+          std::ranges::any_of(owner->fields, [](auto field) {
+            return field->has_initializer();
+          }))
         diagnostic(d.loc,
                    "only one union member may have a default initializer",
                    "E.union.initializer");
@@ -957,10 +960,11 @@ void Parser::function_body(Function *f) {
           prelude.push_back(ctx.make(N::SetDynamic, f->loc));
           set_dynamic = false;
         }
-        auto value =
-            init.contains(field->name) ? init.at(field->name) : field->init;
-        if (f->owner->is_union &&
-            (!value || (!init.empty() && !init.contains(field->name))))
+        if (f->owner->is_union && !init.empty() && !init.contains(field->name))
+          continue;
+        auto value = init.contains(field->name) ? init.at(field->name)
+                                                : member_default(field);
+        if (f->owner->is_union && !value)
           continue;
         if (!value && field->type->aggregate()) {
           auto saved_base = initializing_base;

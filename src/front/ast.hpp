@@ -228,6 +228,9 @@ struct Variable {
   Record *owner = nullptr;
   Access access = Access::Public;
   string finalizer;
+  Variable *initializer_self = nullptr;
+  bool pending_default = false;
+  bool has_initializer() const { return init || pending_default; }
   Json json() const;
 };
 struct Function {
@@ -356,6 +359,7 @@ struct DelayedBody {
   string ns;
   Record *owner;
   int depth;
+  bool evaluating = false;
 };
 // Store argument identity independently of the diagnostic spelling of a
 // class specialization. A non-type argument has a folded value.
@@ -418,6 +422,7 @@ struct Context {
   Map<Function *> instantiated;
   Map<bool> concept_values;
   std::unordered_map<Function *, DelayedBody> delayed;
+  std::unordered_map<Variable *, DelayedBody> member_initializers;
   Map<Ty> type_instances;
   std::unordered_map<Ty, TemplateInstance> instances;
   Map<string> namespace_alias;

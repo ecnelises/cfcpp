@@ -56,10 +56,11 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   body.template_depth = template_depth;
   body.unevaluated = unevaluated;
   for (auto f : r.fields) {
-    if (r.is_union && !f->init)
+    if (r.is_union && !f->has_initializer())
       continue;
     body.initializing_base = f->is_base ? f->type->record : nullptr;
-    auto init = f->init ? f->init : body.default_initialize(f->type, loc);
+    auto init = f->has_initializer() ? body.member_default(f)
+                                     : body.default_initialize(f->type, loc);
     if (r.is_union)
       result->var = f;
     result->children.push_back(init);
@@ -128,7 +129,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
           return n;
         }
         if (!init)
-          init = field->init;
+          init = member_default(field);
         if (!init && field->type->ref())
           diagnostic(loc, "uninitialized reference member");
         if (!init)
@@ -197,8 +198,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       }
       if (r.is_union && args.empty())
         for (auto field : r.fields)
-          if (field->init) {
-            auto result = ctx.make(N::Init, loc, type, {field->init});
+          if (field->has_initializer()) {
+            auto result = ctx.make(N::Init, loc, type, {member_default(field)});
             result->var = field;
             return result;
           }
@@ -238,7 +239,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         auto f = r.fields[i];
         Expr init = clause(f->type);
         if (!init)
-          init = f->init;
+          init = member_default(f);
         if (!init && f->type->ref())
           diagnostic(loc, "missing initializer for reference member '" +
                               f->name + "'");

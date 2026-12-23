@@ -16,6 +16,7 @@ struct Lower {
   ir::Function &out;
   ir::Builder b;
   int result_address = 0, object = 0;
+  std::unordered_map<Variable *, int> initializer_objects;
   std::unordered_map<Variable *, int> locals;
   std::unordered_map<Expr, int> bound;
   struct Lifetime {
@@ -105,6 +106,7 @@ struct Lower {
   int call(Expr e, int destination = 0);
   int external(const string &symbol, ir::Type t, vector<int> args);
   void init(int p, Ty type, Expr e);
+  void init_field(int base, int dest, Variable *field, Expr e);
   void transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
                 bool const_source);
   void destroy(int p, Ty type);

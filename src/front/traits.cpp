@@ -43,7 +43,7 @@ bool trivial(Ty t, bool copy_only) {
     }
   }
   for (auto f : t->record->fields)
-    if ((!copy_only && f->init) || !trivial(f->type, copy_only))
+    if ((!copy_only && f->has_initializer()) || !trivial(f->type, copy_only))
       return false;
   return true;
 }
@@ -319,6 +319,8 @@ Expr Parser::trait() {
       if (rest.empty() && elem->object() &&
           !ctx.generic.contains(elem->record->name +
                                 "::" + unqualified(elem->record->name))) {
+        if (op == "is_nothrow_constructible")
+          default_exceptions(*elem->record);
         auto plan = default_construction_of(t);
         return !plan.deleted && available(plan.method) &&
                (op != "is_trivially_constructible" || plan.trivial) &&
