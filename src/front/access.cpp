@@ -204,7 +204,9 @@ bool Parser::friend_type(Record &record, bool pattern) {
     return false;
   }
   auto name = qualified_id();
-  Ty type = is("<") ? template_type(name, loc) : lookup_type(name);
+  // Naming a specialization as a friend needs its identity only.
+  // It may even derive from the granting class, still being defined.
+  Ty type = is("<") ? template_type(name, loc, true) : lookup_type(name);
   if (!take(";")) {
     pos = start;
     return false;
