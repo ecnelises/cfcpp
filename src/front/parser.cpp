@@ -365,7 +365,7 @@ void Parser::declare(Variable *v) {
     auto prior = it->second->type;
     bool completes_array = prior->array() && !prior->count &&
                            v->type->array() && prior->elem == v->type->elem;
-    if (v->storage == Storage::Global &&
+    if (v->storage == Storage::Global && it->second->name == v->name &&
         (prior == v->type || completes_array) &&
         (it->second->external || v->external)) {
       if (v->external)

@@ -161,8 +161,18 @@ void Parser::using_decl() {
         continue;
       } else if (auto v = lookup(name)) {
         require_access(*v, loc);
-        scopes.back().vars[unqualified(name)] = v;
-        publish(qualify(unqualified(name)), nullptr, v);
+        // A namespace binding must survive delayed parsing and template
+        // instantiation. Keep the original object and its linkage.
+        auto id = unqualified(name);
+        auto &table = fn ? scopes.back().vars : ctx.globals;
+        if (!fn)
+          id = qualify(id);
+        auto [it, inserted] = table.emplace(id, v);
+        if (!inserted && it->second != v)
+          diagnostic(loc, "conflicting using declaration for '" + id + "'",
+                     "E.decl.redefinition");
+        if (!fn)
+          publish(id, nullptr, v);
       } else {
         auto id = unqualified(name);
         bool found = false;
