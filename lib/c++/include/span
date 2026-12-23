@@ -1,0 +1,194 @@
+#pragma once
+#include <__cf/span_storage>
+#include <__cf/version_span>
+
+namespace std {
+template <class T, size_t Extent> class span {
+  static_assert(is_object_v<T> && !is_abstract_v<T> && sizeof(T) > 0);
+  __cf::SpanStorage<T, Extent> storage;
+  constexpr T *offset(size_t n) const noexcept {
+    return n ? storage.ptr + n : storage.ptr;
+  }
+
+public:
+  using element_type = T;
+  using value_type = remove_cv_t<T>;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using pointer = T *;
+  using const_pointer = const T *;
+  using reference = T &;
+  using const_reference = const T &;
+  using iterator = pointer;
+  using reverse_iterator = std::reverse_iterator<iterator>;
+#if __cplusplus >= 202302L
+  using const_iterator = std::const_iterator<iterator>;
+  using const_reverse_iterator = std::const_iterator<reverse_iterator>;
+#endif
+  static constexpr size_type extent = Extent;
+
+  constexpr span() noexcept
+    requires(Extent == dynamic_extent || Extent == 0)
+  = default;
+  template <class I>
+    requires __cf::SpanIterator<I, T>
+  constexpr explicit(Extent != dynamic_extent) span(I first, size_t count)
+      : storage(std::to_address(first), count) {}
+  template <class I, class S>
+    requires(__cf::SpanIterator<I, T> && sized_sentinel_for<S, I> &&
+             !is_convertible_v<S, size_t>)
+  constexpr explicit(Extent != dynamic_extent) span(I first, S last)
+      : storage(std::to_address(first), static_cast<size_t>(last - first)) {}
+  template <size_t N>
+    requires(Extent == dynamic_extent || N == Extent)
+  constexpr span(type_identity_t<T> (&arr)[N]) noexcept : storage(arr, N) {}
+  template <class U, size_t N>
+    requires((Extent == dynamic_extent || Extent == N) &&
+             __cf::SpanElement<U, T>)
+  constexpr span(array<U, N> &arr) noexcept : storage(arr.data(), N) {}
+  template <class U, size_t N>
+    requires((Extent == dynamic_extent || Extent == N) &&
+             __cf::SpanElement<const U, T>)
+  constexpr span(const array<U, N> &arr) noexcept : storage(arr.data(), N) {}
+  template <class R>
+    requires __cf::SpanRange<R, T>
+  constexpr explicit(Extent != dynamic_extent) span(R &&r)
+      : storage(ranges::data(r), ranges::size(r)) {}
+  constexpr span(const span &) noexcept = default;
+  template <class U, size_t N>
+    requires((Extent == dynamic_extent || N == dynamic_extent || Extent == N) &&
+             __cf::SpanElement<U, T>)
+  constexpr explicit(Extent != dynamic_extent && N == dynamic_extent)
+      span(const span<U, N> &s) noexcept
+      : storage(s.data(), s.size()) {}
+  constexpr span &operator=(const span &) noexcept = default;
+
+  template <size_t Count> constexpr span<T, Count> first() const {
+    static_assert(Count <= Extent);
+    __builtin_cfcpp_precondition(Count <= size());
+    return span<T, Count>(data(), Count);
+  }
+  template <size_t Count> constexpr span<T, Count> last() const {
+    static_assert(Count <= Extent);
+    __builtin_cfcpp_precondition(Count <= size());
+    return span<T, Count>(offset(size() - Count), Count);
+  }
+  template <size_t Offset, size_t Count = dynamic_extent>
+  constexpr auto subspan() const {
+    static_assert(Offset <= Extent &&
+                  (Count == dynamic_extent || Count <= Extent - Offset));
+    __builtin_cfcpp_precondition(
+        Offset <= size() &&
+        (Count == dynamic_extent || Count <= size() - Offset));
+    if constexpr (Count != dynamic_extent)
+      return span<T, Count>(offset(Offset), Count);
+    else if constexpr (Extent != dynamic_extent)
+      return span<T, Extent - Offset>(offset(Offset), size() - Offset);
+    else
+      return span<T, dynamic_extent>(offset(Offset), size() - Offset);
+  }
+  constexpr span<T, dynamic_extent> first(size_t count) const {
+    __builtin_cfcpp_precondition(count <= size());
+    return span<T, dynamic_extent>(data(), count);
+  }
+  constexpr span<T, dynamic_extent> last(size_t count) const {
+    __builtin_cfcpp_precondition(count <= size());
+    return span<T, dynamic_extent>(offset(size() - count), count);
+  }
+  constexpr span<T, dynamic_extent>
+  subspan(size_t pos, size_t count = dynamic_extent) const {
+    __builtin_cfcpp_precondition(
+        pos <= size() && (count == dynamic_extent || count <= size() - pos));
+    return span<T, dynamic_extent>(
+        offset(pos), count == dynamic_extent ? size() - pos : count);
+  }
+  constexpr size_type size() const noexcept { return storage.size(); }
+  constexpr size_type size_bytes() const noexcept { return size() * sizeof(T); }
+  constexpr bool empty() const noexcept { return size() == 0; }
+  constexpr reference operator[](size_type idx) const {
+    __builtin_cfcpp_precondition(idx < size());
+    return data()[idx];
+  }
+#if __cplusplus >= 202603L
+#if __STDC_HOSTED__
+  constexpr reference at(size_type idx) const {
+    if (idx >= size())
+      __cf::throw_range("span::at");
+    return data()[idx];
+  }
+#else
+  reference at(size_type) const = delete;
+#endif
+#endif
+  constexpr reference front() const {
+    __builtin_cfcpp_precondition(!empty());
+    return *data();
+  }
+  constexpr reference back() const {
+    __builtin_cfcpp_precondition(!empty());
+    return data()[size() - 1];
+  }
+  constexpr pointer data() const noexcept { return storage.ptr; }
+  constexpr iterator begin() const noexcept { return data(); }
+  constexpr iterator end() const noexcept { return offset(size()); }
+  constexpr reverse_iterator rbegin() const noexcept {
+    return reverse_iterator(end());
+  }
+  constexpr reverse_iterator rend() const noexcept {
+    return reverse_iterator(begin());
+  }
+#if __cplusplus >= 202302L
+  constexpr const_iterator cbegin() const noexcept {
+    return const_iterator(begin());
+  }
+  constexpr const_iterator cend() const noexcept {
+    return const_iterator(end());
+  }
+  constexpr const_reverse_iterator crbegin() const noexcept {
+    return const_reverse_iterator(rbegin());
+  }
+  constexpr const_reverse_iterator crend() const noexcept {
+    return const_reverse_iterator(rend());
+  }
+#endif
+};
+template <class I, class S>
+  requires contiguous_iterator<I>
+span(I, S)
+    -> span<remove_reference_t<iter_reference_t<I>>, __cf::span_extent<S>>;
+template <class T, size_t N> span(T (&)[N]) -> span<T, N>;
+template <class T, size_t N> span(array<T, N> &) -> span<T, N>;
+template <class T, size_t N> span(const array<T, N> &) -> span<const T, N>;
+template <class R>
+  requires ranges::contiguous_range<R>
+span(R &&) -> span<remove_reference_t<ranges::range_reference_t<R>>>;
+namespace ranges {
+template <class T, size_t N>
+inline constexpr bool enable_view<span<T, N>> =
+#if __cplusplus < 202302L
+    N == 0 || N == dynamic_extent;
+#else
+    true;
+#endif
+template <class T, size_t N>
+inline constexpr bool enable_borrowed_range<span<T, N>> = true;
+} // namespace ranges
+template <class T, size_t N>
+#if __cplusplus >= 202603L
+  requires(!is_volatile_v<T>)
+#endif
+span<const byte, __cf::byte_extent<T, N>> as_bytes(span<T, N> s) noexcept {
+  return span<const byte, __cf::byte_extent<T, N>>(
+      reinterpret_cast<const byte *>(s.data()), s.size_bytes());
+}
+template <class T, size_t N>
+  requires(!is_const_v<T>
+#if __cplusplus >= 202603L
+           && !is_volatile_v<T>
+#endif
+           )
+span<byte, __cf::byte_extent<T, N>> as_writable_bytes(span<T, N> s) noexcept {
+  return span<byte, __cf::byte_extent<T, N>>(reinterpret_cast<byte *>(s.data()),
+                                             s.size_bytes());
+}
+} // namespace std

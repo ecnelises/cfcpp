@@ -1,0 +1,62 @@
+#pragma once
+#include <__cf/range_concepts>
+#include <array>
+#include <cstddef>
+#include <limits>
+
+namespace std {
+inline constexpr size_t dynamic_extent = numeric_limits<size_t>::max();
+template <class T, size_t Extent = dynamic_extent> class span;
+
+namespace __cf {
+template <class T, size_t Extent> struct SpanStorage {
+  T *ptr = nullptr;
+  constexpr SpanStorage() noexcept = default;
+  constexpr SpanStorage(T *p, size_t n) noexcept : ptr(p) {
+    __builtin_cfcpp_precondition(n == Extent);
+  }
+  static constexpr size_t size() noexcept { return Extent; }
+};
+template <class T> struct SpanStorage<T, dynamic_extent> {
+  T *ptr = nullptr;
+  size_t count = 0;
+  constexpr SpanStorage() noexcept = default;
+  constexpr SpanStorage(T *p, size_t n) noexcept : ptr(p), count(n) {}
+  constexpr size_t size() const noexcept { return count; }
+};
+template <class T> inline constexpr bool span_source = true;
+template <class T, size_t N>
+inline constexpr bool span_source<span<T, N>> = false;
+template <class T, size_t N>
+inline constexpr bool span_source<array<T, N>> = false;
+template <class U, class T>
+concept SpanElement = is_convertible_v<U (*)[], T (*)[]>;
+template <class I, class T>
+concept SpanIterator = contiguous_iterator<I> &&
+                       SpanElement<remove_reference_t<iter_reference_t<I>>, T>;
+template <class R, class T>
+concept SpanRange =
+    span_source<remove_cvref_t<R>> && !is_array_v<remove_cvref_t<R>> &&
+    ranges::contiguous_range<R> && ranges::sized_range<R> &&
+    (ranges::borrowed_range<R> || is_const_v<T>) &&
+    SpanElement<remove_reference_t<ranges::range_reference_t<R>>, T>;
+
+template <class E> inline constexpr size_t span_extent = dynamic_extent;
+#if __cplusplus >= 202603L
+template <class T>
+concept IntegralConstantLike =
+    requires { T::value; } && integral<remove_cvref_t<decltype(T::value)>> &&
+    !same_as<bool, remove_cvref_t<decltype(T::value)>> &&
+    convertible_to<T, decltype(T::value)> &&
+    equality_comparable_with<T, decltype(T::value)> &&
+    bool_constant<T() == T::value>::value &&
+    bool_constant<static_cast<decltype(T::value)>(T()) == T::value>::value;
+template <class E>
+  requires IntegralConstantLike<E>
+inline constexpr size_t span_extent<E> = {E::value};
+#endif
+template <class T, size_t N>
+inline constexpr size_t byte_extent =
+    N == dynamic_extent ? dynamic_extent : sizeof(T) * N;
+} // namespace __cf
+} // namespace std
