@@ -479,15 +479,6 @@ public:
   constexpr basic_string &assign(size_type n, C ch) {
     return __edit(0, npos, nullptr, n, ch);
   }
-  constexpr bool operator==(const basic_string &s) const noexcept {
-    return __view() == s.__view();
-  }
-  constexpr auto operator<=>(const basic_string &s) const noexcept {
-    return __view() <=> s.__view();
-  }
-  constexpr bool operator==(const C *s) const { return __view() == s; }
-  constexpr auto operator<=>(const C *s) const { return __view() <=> View(s); }
-
   constexpr basic_string &assign(const basic_string &s) { return *this = s; }
   constexpr basic_string &assign(basic_string &&s) noexcept(
       AT::propagate_on_container_move_assignment::value ||
@@ -850,6 +841,25 @@ template <class C, class T, class A, class U>
 constexpr typename basic_string<C, T, A>::size_type
 erase(basic_string<C, T, A> &s, const U &value) {
   return std::erase_if(s, [&value](const C &ch) { return ch == value; });
+}
+
+template <class C, class T, class A>
+constexpr bool operator==(const basic_string<C, T, A> &lhs,
+                          const basic_string<C, T, A> &rhs) noexcept {
+  return basic_string_view<C, T>(lhs) == basic_string_view<C, T>(rhs);
+}
+template <class C, class T, class A>
+constexpr bool operator==(const basic_string<C, T, A> &lhs, const C *rhs) {
+  return basic_string_view<C, T>(lhs) == basic_string_view<C, T>(rhs);
+}
+template <class C, class T, class A>
+constexpr auto operator<=>(const basic_string<C, T, A> &lhs,
+                           const basic_string<C, T, A> &rhs) noexcept {
+  return basic_string_view<C, T>(lhs) <=> basic_string_view<C, T>(rhs);
+}
+template <class C, class T, class A>
+constexpr auto operator<=>(const basic_string<C, T, A> &lhs, const C *rhs) {
+  return basic_string_view<C, T>(lhs) <=> basic_string_view<C, T>(rhs);
 }
 
 template <class C, class T, class A>

@@ -146,26 +146,6 @@ public:
   constexpr int compare(size_t pos, size_t count, const C *s, size_t n) const {
     return substr(pos, count).compare(basic_string_view(s, n));
   }
-  constexpr auto operator<=>(basic_string_view other) const noexcept {
-    if constexpr (requires { typename Traits::comparison_category; }) {
-      using R = typename Traits::comparison_category;
-      static_assert(is_same_v<R, strong_ordering> ||
-                    is_same_v<R, weak_ordering> ||
-                    is_same_v<R, partial_ordering>);
-      return static_cast<R>(compare(other) <=> 0);
-    } else {
-      return static_cast<weak_ordering>(compare(other) <=> 0);
-    }
-  }
-  constexpr bool operator==(basic_string_view other) const noexcept {
-    return compare(other) == 0;
-  }
-  constexpr bool operator!=(basic_string_view other) const noexcept {
-    return compare(other) != 0;
-  }
-  constexpr bool operator<(basic_string_view other) const noexcept {
-    return compare(other) < 0;
-  }
   constexpr bool starts_with(basic_string_view part) const noexcept {
     return part.size() <= __length && substr(0, part.size()) == part;
   }
@@ -269,6 +249,27 @@ public:
   constexpr bool contains(C ch) const noexcept { return find(ch) != npos; }
 #endif
 };
+template <class C, class Traits>
+constexpr bool
+operator==(basic_string_view<C, Traits> lhs,
+           type_identity_t<basic_string_view<C, Traits>> rhs) noexcept {
+  return lhs.compare(rhs) == 0;
+}
+template <class C, class Traits>
+constexpr auto
+operator<=>(basic_string_view<C, Traits> lhs,
+            type_identity_t<basic_string_view<C, Traits>> rhs) noexcept {
+  if constexpr (requires { typename Traits::comparison_category; }) {
+    using R = typename Traits::comparison_category;
+    static_assert(is_same_v<R, strong_ordering> ||
+                  is_same_v<R, weak_ordering> ||
+                  is_same_v<R, partial_ordering>);
+    return static_cast<R>(lhs.compare(rhs) <=> 0);
+  } else {
+    return static_cast<weak_ordering>(lhs.compare(rhs) <=> 0);
+  }
+}
+
 template <class It, class End>
   requires contiguous_iterator<It> && sized_sentinel_for<End, It>
 basic_string_view(It, End) -> basic_string_view<iter_value_t<It>>;

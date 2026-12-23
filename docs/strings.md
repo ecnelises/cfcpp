@@ -2,6 +2,16 @@
 
 [`basic_string`](../lib/c++/include/string) and [`basic_string_view`](../lib/c++/include/__cf/string_view) use the character type and `char_traits` of the target platform. The terminating character of an empty string is always readable. A view represents a sequence with a length and does not guarantee a null character at the end. Comparison, search, and copy operations all handle embedded null characters.
 
+## Comparisons
+
+The [view comparisons](https://eel.is/c++draft/string.view.comparison)
+deduce the character type and traits from the first view. The second
+parameter uses `type_identity_t`, so an owning string or another type
+convertible to a view can appear on either side through the usual
+comparison rewrites. Both [string](https://eel.is/c++draft/string.cmp)
+and view operators are [non-member functions](../tests/conformance/cases/library/text-compare-qualified.cpp)
+that callers can also name directly.
+
 ## Storage and Modification
 
 Strings reserve space for `15 / sizeof(CharT)` characters plus a terminating character within the object. Short strings do not store a pointer to themselves, facilitating constant initialization. Long strings use `allocator_traits` to allocate space including the terminating character and explicitly begin the lifetime of the characters. In accordance with [string.require], the construction and destruction of characters do not invoke the allocator's `construct` or `destroy` hooks.
