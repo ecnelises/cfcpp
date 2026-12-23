@@ -3,6 +3,29 @@
 #include <algorithm>
 
 namespace cf::front {
+std::partial_ordering order_references(Ty first, Ty second,
+                                       bool compare_category) {
+  using Order = std::partial_ordering;
+  if (!first->ref() || !second->ref())
+    return Order::equivalent;
+  auto x = first->k, y = second->k;
+  if ((x == y || !compare_category) &&
+      first->elem->plain == second->elem->plain) {
+    auto cv = [](Ty t) { return int(t->is_const) + 2 * int(t->is_volatile); };
+    auto p = cv(first->elem), q = cv(second->elem);
+    if (p != q && (p & q) == q)
+      return Order::less;
+    if (p != q && (p & q) == p)
+      return Order::greater;
+  }
+  // An rvalue reference to an object is preferred when both bindings
+  // are viable. Binding a function lvalue reverses that preference.
+  if (!compare_category || x == y)
+    return Order::equivalent;
+  if (first->elem->k == K::Fn && second->elem->k == K::Fn)
+    std::swap(x, y);
+  return x == K::RRef ? Order::greater : Order::less;
+}
 namespace {
 // A type parameter in the transformed template stands for a fresh,
 // distinct type. Keep it symbolic throughout [temp.deduct.partial] so

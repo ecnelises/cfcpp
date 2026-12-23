@@ -312,11 +312,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
   // [over.ics.rank] Direct binding with added top-level cv is still
   // an exact match. Compare cv only when both sequences bind references.
   auto conversion_rank = [&](Expr argument, Ty parameter) {
-    int r = rank(argument, parameter, user_conversion);
-    if (r == 1 && argument->type && parameter->ref() &&
-        argument->type->plain == parameter->elem->plain)
-      return 0;
-    return r;
+    return standard_rank(rank(argument, parameter, user_conversion), argument,
+                         parameter);
   };
   // [over.match.oper] Member and non-member operators compete on all
   // operands. In the mixed set, align the first non-member parameter
@@ -480,11 +477,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         converted.xvalue = t->k == K::RRef;
         operand = &converted;
         auto final_rank = [&](Ty dest) {
-          int r = rank(operand, dest, false);
-          if (r == 1 && dest->ref() &&
-              operand->type->plain == dest->elem->plain)
-            return 0;
-          return r;
+          return standard_rank(rank(operand, dest, false), operand, dest);
         };
         int left = final_rank(first), right = final_rank(second);
         if (left > right)
@@ -500,37 +493,15 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         less = true;
         continue;
       }
-      auto x = first->k;
-      auto y = second->k;
       auto unqualified = [](Function *f) {
         return f->implicit_object() && f->ref_qualifier == K::Void;
       };
       bool compare_category =
           !comparing_object || (!unqualified(a.fn) && !unqualified(b.fn));
-      if (first->ref() && second->ref() && (x == y || !compare_category) &&
-          first->elem->plain == second->elem->plain) {
-        auto cv = [](Ty type) {
-          return int(type->is_const) + 2 * int(type->is_volatile);
-        };
-        auto p = cv(first->elem), q = cv(second->elem);
-        if (p != q && (p & q) == q)
-          return false;
-        if (p != q && (p & q) == p)
-          less = true;
-      }
-      // A viable rvalue reference to an object binds to an rvalue,
-      // including a temporary produced by array decay or promotion
-      // of an lvalue. Only binding to a function lvalue reverses the
-      // preference. Decay to a function pointer is not such a binding.
-      if (first->ref() && second->ref() && first->elem->k == K::Fn &&
-          second->elem->k == K::Fn)
-        std::swap(x, y);
-      if (!compare_category)
-        continue;
-      if (x == K::Ref && y == K::RRef)
+      auto preference = order_references(first, second, compare_category);
+      if (preference < 0)
         return false;
-      if (x == K::RRef && y == K::Ref)
-        less = true;
+      less |= preference > 0;
     }
     if (less)
       return true;

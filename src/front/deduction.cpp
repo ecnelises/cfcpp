@@ -231,6 +231,41 @@ struct Guide {
   size_t visible_aliases = 0;
 };
 
+// [temp.local], [over.match.class.deduct] The fictional function is
+// formed in namespace scope. Spell out the current specialization when
+// the injected class name denotes a type in its parameter list.
+Tokens injected_type(const Template &def, const string &name, const Loc &loc) {
+  Tokens result{{Kind::Id, name, loc}, {Kind::Punct, "<", loc}};
+  for (auto &p : def.params) {
+    if (result.size() > 2)
+      result.push_back({Kind::Punct, ",", loc});
+    result.push_back({Kind::Id, p.name, loc});
+    if (p.pack)
+      result.push_back({Kind::Punct, "...", loc});
+  }
+  result.push_back({Kind::Punct, ">", loc});
+  return result;
+}
+void expand_injected(Tokens &tokens, const Tokens &type) {
+  auto &name = type.front().text;
+  Tokens result;
+  size_t start = 0;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    if (!tokens[i].is(name) ||
+        (i + 1 < tokens.size() && tokens[i + 1].is("<")) ||
+        (i && (tokens[i - 1].is("::") || tokens[i - 1].is(".") ||
+               tokens[i - 1].is("->"))))
+      continue;
+    result.insert(result.end(), tokens.begin() + start, tokens.begin() + i);
+    result.insert(result.end(), type.begin(), type.end());
+    start = i + 1;
+  }
+  if (start) {
+    result.insert(result.end(), tokens.begin() + start, tokens.end());
+    tokens = std::move(result);
+  }
+}
+
 // [over.match.class.deduct] A member alias in a constructor parameter
 // does not make that parameter a non-deduced context. Walk declarations
 // backwards to resolve aliases of earlier aliases. Keep the real types
@@ -293,6 +328,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       args[0]->type->record->name.starts_with(def.name + "<"))
     return qualify_result(args[0]->type->plain);
 
+  auto injected = injected_type(def, name, loc);
   vector<MemberAlias> aliases;
   vector<Guide> guides;
   for (auto t : ctx.generic.at(def.name))
@@ -354,6 +390,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
             Tokens sig = std::move(specifier);
             sig.push_back(scan.tokens[scan.pos - 1]);
             auto params = scan.group("(", ")", true);
+            expand_injected(params, injected);
             sig.insert(sig.end(), params.begin(), params.end());
             implicit(std::move(sig));
             if (!member.params.empty()) {
@@ -367,16 +404,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
                 add_constraint(guide, member.constraint);
               auto &out = guide.body;
               out.push_back({Kind::Punct, "->", loc});
-              out.push_back({Kind::Id, name, loc});
-              out.push_back({Kind::Punct, "<", loc});
-              for (size_t i = 0; i < def.params.size(); ++i) {
-                if (i)
-                  out.push_back({Kind::Punct, ",", loc});
-                out.push_back({Kind::Id, def.params[i].name, loc});
-                if (def.params[i].pack)
-                  out.push_back({Kind::Punct, "...", loc});
-              }
-              out.push_back({Kind::Punct, ">", loc});
+              out.insert(out.end(), injected.begin(), injected.end());
               out.push_back({Kind::Punct, ";", loc});
             }
           } else
@@ -419,10 +447,13 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
     implicit(std::move(fields));
   }
 
+  for (auto &alias : aliases)
+    expand_injected(alias.type, injected);
   struct Candidate {
     string key;
     Scope bindings;
     vector<int> rank;
+    vector<Ty> parameters;
     const Template *pattern;
     int order;
     bool list;
@@ -484,6 +515,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       continue;
     }
     vector<int> ranks;
+    vector<Ty> types;
     if (list_ctor && params.size() == 1)
       complete_class(params[0]->type, loc);
     if (list_ctor && params.size() == 1 && params[0]->type->object() &&
@@ -491,8 +523,10 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         !params[0]->type->record->fields.empty() &&
         params[0]->type->record->fields[0]->type->ptr()) {
       Ty element = params[0]->type->record->fields[0]->type->elem;
-      for (auto arg : args)
-        ranks.push_back(rank(arg, element));
+      for (auto arg : args) {
+        types.push_back(element);
+        ranks.push_back(standard_rank(rank(arg, element), arg, element));
+      }
     } else {
       list_ctor = false;
       if (args.size() > params.size() && !variadic)
@@ -500,8 +534,12 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       if (args.size() < params.size() &&
           !params[args.size()]->has_initializer() && has_ctor)
         continue;
-      for (size_t i = 0; i < args.size(); ++i)
-        ranks.push_back(i < params.size() ? rank(args[i], params[i]->type) : 8);
+      for (size_t i = 0; i < args.size(); ++i) {
+        auto type = i < params.size() ? params[i]->type : nullptr;
+        types.push_back(type);
+        ranks.push_back(type ? standard_rank(rank(args[i], type), args[i], type)
+                             : 8);
+      }
     }
     if (std::ranges::any_of(ranks, [](int r) { return r >= 99; }))
       continue;
@@ -531,8 +569,9 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         continue;
       g.scopes.back() = std::move(target.scopes.back());
     }
-    viable.push_back({key, std::move(g.scopes.back()), std::move(ranks), &guide,
-                      g.template_order, list_ctor, explicit_guide});
+    viable.push_back({key, std::move(g.scopes.back()), std::move(ranks),
+                      std::move(types), &guide, g.template_order, list_ctor,
+                      explicit_guide});
   }
   auto better = [&](const Candidate &a, const Candidate &b) {
     if (a.list != b.list)
@@ -541,7 +580,23 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
     for (size_t i = 0; i < a.rank.size(); ++i) {
       if (a.rank[i] > b.rank[i])
         return false;
-      less |= a.rank[i] < b.rank[i];
+      if (a.rank[i] < b.rank[i]) {
+        less = true;
+        continue;
+      }
+      auto x = a.parameters[i], y = b.parameters[i];
+      if (!x || !y || a.rank[i] == 4)
+        continue;
+      if (better_pointer_conversion(args[i], y, x))
+        return false;
+      if (better_pointer_conversion(args[i], x, y)) {
+        less = true;
+        continue;
+      }
+      auto preference = order_references(x, y);
+      if (preference < 0)
+        return false;
+      less |= preference > 0;
     }
     if (less)
       return true;
