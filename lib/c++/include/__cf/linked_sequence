@@ -1,0 +1,487 @@
+// Shared sequence requirements for <list> and <forward_list>. Public
+// iterator operations remain distinct, as do their splice conventions.
+#include <__cf/from_range>
+#include <__cf/list_chain>
+#include <__cf/pmr_fwd>
+#include <__cf/range_access>
+#include <initializer_list>
+#if __cplusplus >= 202603L
+#define __CF_LIST_CX constexpr
+#else
+#define __CF_LIST_CX
+#endif
+namespace std {
+template <class T, class Alloc = allocator<T>> class __CF_LIST {
+  using Traits = allocator_traits<Alloc>;
+  static_assert(is_same_v<typename Traits::value_type, T>);
+  using Chain = __cf::ListChain<T, Alloc, __CF_LIST_BOTH>;
+  using Link = typename Chain::Link;
+  Chain __chain;
+  // Iterators survive splice, merge and swap. In the VM check their
+  // current membership at point of use without retaining the old owner.
+  __CF_LIST_CX Link *
+  __position(__cf::ListIterator<T, __CF_LIST_BOTH, true> i) const noexcept {
+#ifdef __CFCPP_VM__
+    auto p = __chain.head();
+    if (i.__node != p) {
+      p = p->next;
+      while (p != __chain.end() && p != i.__node)
+        p = p->next;
+      __builtin_cfcpp_precondition(p == i.__node);
+    }
+#endif
+    return i.__node;
+  }
+
+public:
+  using value_type = T;
+  using allocator_type = Alloc;
+  using pointer = typename Traits::pointer;
+  using const_pointer = typename Traits::const_pointer;
+  using reference = T &;
+  using const_reference = const T &;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using iterator = __cf::ListIterator<T, __CF_LIST_BOTH, false>;
+  using const_iterator = __cf::ListIterator<T, __CF_LIST_BOTH, true>;
+#if __CF_LIST_BOTH
+  using reverse_iterator = std::reverse_iterator<iterator>;
+  using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+#endif
+
+  __CF_LIST_CX __CF_LIST() noexcept(is_nothrow_default_constructible_v<Alloc>)
+      : __CF_LIST(Alloc()) {}
+  __CF_LIST_CX explicit __CF_LIST(const Alloc &a) noexcept : __chain(a) {}
+  __CF_LIST_CX explicit __CF_LIST(size_type n, const Alloc &a = Alloc())
+      : __CF_LIST(a) {
+    __chain.fill_after(__chain.head(), n);
+  }
+  __CF_LIST_CX __CF_LIST(size_type n, const T &x, const Alloc &a = Alloc())
+      : __CF_LIST(a) {
+    __chain.fill_after(__chain.head(), n, x);
+  }
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_LIST_CX __CF_LIST(I first, I last, const Alloc &a = Alloc())
+      : __CF_LIST(a) {
+    __chain.copy_after(__chain.head(), first, last);
+  }
+  __CF_LIST_CX __CF_LIST(initializer_list<T> il, const Alloc &a = Alloc())
+      : __CF_LIST(il.begin(), il.end(), a) {}
+  __CF_LIST_CX __CF_LIST(const __CF_LIST &x)
+      : __CF_LIST(
+            x, Traits::select_on_container_copy_construction(x.__chain.alloc)) {
+  }
+  __CF_LIST_CX __CF_LIST(__CF_LIST &&x) noexcept
+      : __chain(std::move(x.__chain)) {}
+  __CF_LIST_CX __CF_LIST(const __CF_LIST &x, const type_identity_t<Alloc> &a)
+      : __CF_LIST(a) {
+    __chain.copy_after(__chain.head(), x.begin(), x.end());
+  }
+  __CF_LIST_CX __CF_LIST(
+      __CF_LIST &&x,
+      const type_identity_t<Alloc> &a) noexcept(Traits::is_always_equal::value)
+      : __CF_LIST(a) {
+    __chain.move_values(x.__chain);
+  }
+  __CF_LIST_CX ~__CF_LIST() = default;
+  __CF_LIST_CX __CF_LIST &operator=(const __CF_LIST &x) {
+    __chain.copy_assign(x.__chain);
+    return *this;
+  }
+  __CF_LIST_CX __CF_LIST &
+  operator=(__CF_LIST &&x) noexcept(Traits::is_always_equal::value) {
+    __chain.move_assign(x.__chain);
+    return *this;
+  }
+  __CF_LIST_CX __CF_LIST &operator=(initializer_list<T> il) {
+    assign(il);
+    return *this;
+  }
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_LIST_CX void assign(I first, I last) {
+    __CF_LIST batch(first, last, get_allocator());
+    __chain.swap_nodes(batch.__chain);
+  }
+  __CF_LIST_CX void assign(size_type n, const T &value) {
+    __CF_LIST batch(n, value, get_allocator());
+    __chain.swap_nodes(batch.__chain);
+  }
+  __CF_LIST_CX void assign(initializer_list<T> il) {
+    assign(il.begin(), il.end());
+  }
+  __CF_LIST_CX allocator_type get_allocator() const noexcept {
+    return __chain.alloc;
+  }
+
+  __CF_LIST_CX iterator begin() noexcept { return iterator(__chain.root.next); }
+  __CF_LIST_CX const_iterator begin() const noexcept {
+    return const_iterator(__chain.root.next);
+  }
+  __CF_LIST_CX iterator end() noexcept { return iterator(__chain.end()); }
+  __CF_LIST_CX const_iterator end() const noexcept {
+    return const_iterator(__chain.end());
+  }
+  __CF_LIST_CX const_iterator cbegin() const noexcept { return begin(); }
+  __CF_LIST_CX const_iterator cend() const noexcept { return end(); }
+  __CF_LIST_CX bool empty() const noexcept {
+    return __chain.root.next == __chain.end();
+  }
+  __CF_LIST_CX size_type max_size() const noexcept {
+    return __chain.max_size();
+  }
+  __CF_LIST_CX reference front() {
+    __builtin_cfcpp_precondition(!empty());
+    return *begin();
+  }
+  __CF_LIST_CX const_reference front() const {
+    __builtin_cfcpp_precondition(!empty());
+    return *begin();
+  }
+  template <class... Args>
+  __CF_LIST_CX reference emplace_front(Args &&...args) {
+    auto node =
+        __chain.emplace_after(__chain.head(), std::forward<Args>(args)...);
+    return Chain::value(node);
+  }
+  __CF_LIST_CX void push_front(const T &x) { emplace_front(x); }
+  __CF_LIST_CX void push_front(T &&x) { emplace_front(std::move(x)); }
+  __CF_LIST_CX void pop_front() { __chain.erase_after(__chain.head()); }
+  __CF_LIST_CX void clear() noexcept { __chain.clear(); }
+  __CF_LIST_CX void resize(size_type n) { __chain.resize(n); }
+  __CF_LIST_CX void resize(size_type n, const value_type &x) {
+    __chain.resize(n, x);
+  }
+  __CF_LIST_CX void
+  swap(__CF_LIST &x) noexcept(Traits::is_always_equal::value) {
+    __chain.swap(x.__chain);
+  }
+
+#if __cplusplus >= 202302L
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_LIST_CX __CF_LIST(from_range_t, R &&r, const Alloc &a = Alloc())
+      : __CF_LIST(a) {
+    prepend_range(std::forward<R>(r));
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_LIST_CX void assign_range(R &&r) {
+    __CF_LIST batch(from_range, std::forward<R>(r), get_allocator());
+    __chain.swap_nodes(batch.__chain);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_LIST_CX void prepend_range(R &&r) {
+    __chain.copy_after(__chain.head(), ranges::begin(r), ranges::end(r));
+  }
+#endif
+
+#if __CF_LIST_BOTH
+  __CF_LIST_CX size_type size() const noexcept { return __chain.root.size; }
+  __CF_LIST_CX reverse_iterator rbegin() noexcept {
+    return reverse_iterator(end());
+  }
+  __CF_LIST_CX const_reverse_iterator rbegin() const noexcept {
+    return const_reverse_iterator(end());
+  }
+  __CF_LIST_CX reverse_iterator rend() noexcept {
+    return reverse_iterator(begin());
+  }
+  __CF_LIST_CX const_reverse_iterator rend() const noexcept {
+    return const_reverse_iterator(begin());
+  }
+  __CF_LIST_CX const_reverse_iterator crbegin() const noexcept {
+    return rbegin();
+  }
+  __CF_LIST_CX const_reverse_iterator crend() const noexcept { return rend(); }
+  __CF_LIST_CX reference back() {
+    __builtin_cfcpp_precondition(!empty());
+    return Chain::value(__chain.root.prev);
+  }
+  __CF_LIST_CX const_reference back() const {
+    __builtin_cfcpp_precondition(!empty());
+    return Chain::value(__chain.root.prev);
+  }
+  template <class... Args> __CF_LIST_CX reference emplace_back(Args &&...args) {
+    auto node =
+        __chain.emplace_after(__chain.root.prev, std::forward<Args>(args)...);
+    return Chain::value(node);
+  }
+  __CF_LIST_CX void push_back(const T &x) { emplace_back(x); }
+  __CF_LIST_CX void push_back(T &&x) { emplace_back(std::move(x)); }
+  __CF_LIST_CX void pop_back() {
+    __builtin_cfcpp_precondition(!empty());
+    __chain.erase_after(__chain.root.prev->prev);
+  }
+  template <class... Args>
+  __CF_LIST_CX iterator emplace(const_iterator pos, Args &&...args) {
+    return iterator(__chain.emplace_after(__position(pos)->prev,
+                                          std::forward<Args>(args)...));
+  }
+  __CF_LIST_CX iterator insert(const_iterator pos, const T &x) {
+    return emplace(pos, x);
+  }
+  __CF_LIST_CX iterator insert(const_iterator pos, T &&x) {
+    return emplace(pos, std::move(x));
+  }
+  __CF_LIST_CX iterator insert(const_iterator pos, size_type n, const T &x) {
+    Link *before = __position(pos)->prev;
+    __chain.fill_after(before, n, x);
+    return iterator(before->next);
+  }
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_LIST_CX iterator insert(const_iterator pos, I first, I last) {
+    Link *before = __position(pos)->prev;
+    __chain.copy_after(before, first, last);
+    return iterator(before->next);
+  }
+  __CF_LIST_CX iterator insert(const_iterator pos, initializer_list<T> il) {
+    return insert(pos, il.begin(), il.end());
+  }
+#if __cplusplus >= 202302L
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_LIST_CX iterator insert_range(const_iterator pos, R &&r) {
+    Link *before = __position(pos)->prev;
+    __chain.copy_after(before, ranges::begin(r), ranges::end(r));
+    return iterator(before->next);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_LIST_CX void append_range(R &&r) {
+    insert_range(end(), std::forward<R>(r));
+  }
+#endif
+  __CF_LIST_CX iterator erase(const_iterator pos) noexcept {
+    return iterator(__chain.erase_after(__position(pos)->prev));
+  }
+  __CF_LIST_CX iterator erase(const_iterator first,
+                              const_iterator last) noexcept {
+    __chain.erase_until(__position(first)->prev, __position(last));
+    return iterator(last.__node);
+  }
+  __CF_LIST_CX void splice(const_iterator pos, list &x) noexcept {
+    __builtin_cfcpp_precondition(this != std::addressof(x) &&
+                                 get_allocator() == x.get_allocator());
+    __chain.commit(__position(pos)->prev, x.__chain, x.__chain.root.prev);
+  }
+  __CF_LIST_CX void splice(const_iterator pos, list &&x) noexcept {
+    splice(pos, x);
+  }
+  __CF_LIST_CX void splice(const_iterator pos, list &x,
+                           const_iterator i) noexcept {
+    __builtin_cfcpp_precondition(get_allocator() == x.get_allocator() &&
+                                 i != x.end());
+    __chain.transfer(__position(pos)->prev, x.__chain, x.__position(i)->prev,
+                     i.__node);
+  }
+  __CF_LIST_CX void splice(const_iterator pos, list &&x,
+                           const_iterator i) noexcept {
+    splice(pos, x, i);
+  }
+  __CF_LIST_CX void splice(const_iterator pos, list &x, const_iterator first,
+                           const_iterator last) noexcept {
+    __builtin_cfcpp_precondition(get_allocator() == x.get_allocator());
+    auto start = x.__position(first);
+    auto stop = x.__position(last);
+    if (first == last)
+      return;
+#ifdef __CFCPP_VM__
+    __position(pos);
+    for (auto p = first; p != last; ++p)
+      __builtin_cfcpp_precondition(p != pos);
+#endif
+    size_t n = 0;
+    if (this != std::addressof(x))
+      for (auto p = first; p != last; ++p)
+        ++n;
+    __chain.transfer(__position(pos)->prev, x.__chain, start->prev, stop->prev,
+                     n);
+  }
+  __CF_LIST_CX void splice(const_iterator pos, list &&x, const_iterator first,
+                           const_iterator last) noexcept {
+    splice(pos, x, first, last);
+  }
+#else
+
+  __CF_LIST_CX iterator before_begin() noexcept {
+    return iterator(__chain.head());
+  }
+  __CF_LIST_CX const_iterator before_begin() const noexcept {
+    return const_iterator(__chain.head());
+  }
+  __CF_LIST_CX const_iterator cbefore_begin() const noexcept {
+    return before_begin();
+  }
+  template <class... Args>
+  __CF_LIST_CX iterator emplace_after(const_iterator pos, Args &&...args) {
+    __builtin_cfcpp_precondition(pos != end());
+    return iterator(
+        __chain.emplace_after(__position(pos), std::forward<Args>(args)...));
+  }
+  __CF_LIST_CX iterator insert_after(const_iterator pos, const T &x) {
+    return emplace_after(pos, x);
+  }
+  __CF_LIST_CX iterator insert_after(const_iterator pos, T &&x) {
+    return emplace_after(pos, std::move(x));
+  }
+  __CF_LIST_CX iterator insert_after(const_iterator pos, size_type n,
+                                     const T &x) {
+    __builtin_cfcpp_precondition(pos != end());
+    return iterator(__chain.fill_after(__position(pos), n, x));
+  }
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_LIST_CX iterator insert_after(const_iterator pos, I first, I last) {
+    __builtin_cfcpp_precondition(pos != end());
+    return iterator(__chain.copy_after(__position(pos), first, last));
+  }
+  __CF_LIST_CX iterator insert_after(const_iterator pos,
+                                     initializer_list<T> il) {
+    return insert_after(pos, il.begin(), il.end());
+  }
+#if __cplusplus >= 202302L
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_LIST_CX iterator insert_range_after(const_iterator pos, R &&r) {
+    __builtin_cfcpp_precondition(pos != end());
+    return iterator(
+        __chain.copy_after(__position(pos), ranges::begin(r), ranges::end(r)));
+  }
+#endif
+  __CF_LIST_CX iterator erase_after(const_iterator pos) noexcept {
+    return iterator(__chain.erase_after(__position(pos)));
+  }
+  __CF_LIST_CX iterator erase_after(const_iterator first,
+                                    const_iterator last) noexcept {
+    __chain.erase_until(__position(first), __position(last));
+    return iterator(last.__node);
+  }
+  __CF_LIST_CX void splice_after(const_iterator pos, forward_list &x) noexcept {
+    __builtin_cfcpp_precondition(this != std::addressof(x));
+    splice_after(pos, x, x.before_begin(), x.end());
+  }
+  __CF_LIST_CX void splice_after(const_iterator pos,
+                                 forward_list &&x) noexcept {
+    splice_after(pos, x);
+  }
+  __CF_LIST_CX void splice_after(const_iterator pos, forward_list &x,
+                                 const_iterator i) noexcept {
+    __builtin_cfcpp_precondition(get_allocator() == x.get_allocator() &&
+                                 pos != end() && i != x.end() &&
+                                 x.__position(i)->next != nullptr);
+    __chain.transfer(__position(pos), x.__chain, i.__node, i.__node->next);
+  }
+  __CF_LIST_CX void splice_after(const_iterator pos, forward_list &&x,
+                                 const_iterator i) noexcept {
+    splice_after(pos, x, i);
+  }
+  __CF_LIST_CX void splice_after(const_iterator pos, forward_list &x,
+                                 const_iterator first,
+                                 const_iterator last) noexcept {
+    __builtin_cfcpp_precondition(get_allocator() == x.get_allocator() &&
+                                 pos != end() && first != x.end());
+    Link *to = __position(pos);
+    Link *tail = x.__position(first);
+    Link *stop = x.__position(last);
+    while (tail->next != stop) {
+      __builtin_cfcpp_precondition(tail->next != nullptr && tail->next != to);
+      tail = tail->next;
+    }
+    __chain.transfer(to, x.__chain, first.__node, tail);
+  }
+  __CF_LIST_CX void splice_after(const_iterator pos, forward_list &&x,
+                                 const_iterator first,
+                                 const_iterator last) noexcept {
+    splice_after(pos, x, first, last);
+  }
+#endif
+
+  __CF_LIST_CX size_type remove(const T &value) {
+    return remove_if([&value](const T &x) { return x == value; });
+  }
+  template <class Pred> __CF_LIST_CX size_type remove_if(Pred pred) {
+    return __chain.remove_if(pred);
+  }
+  __CF_LIST_CX size_type unique() { return unique(__cf::ListEqual{}); }
+  template <class Pred> __CF_LIST_CX size_type unique(Pred pred) {
+    return __chain.unique(pred);
+  }
+  __CF_LIST_CX void merge(__CF_LIST &x) { merge(x, __cf::ListLess{}); }
+  __CF_LIST_CX void merge(__CF_LIST &&x) { merge(x); }
+  template <class Compare> __CF_LIST_CX void merge(__CF_LIST &x, Compare comp) {
+    __chain.merge(x.__chain, comp);
+  }
+  template <class Compare>
+  __CF_LIST_CX void merge(__CF_LIST &&x, Compare comp) {
+    __chain.merge(x.__chain, comp);
+  }
+  __CF_LIST_CX void sort() { sort(__cf::ListLess{}); }
+  template <class Compare> __CF_LIST_CX void sort(Compare comp) {
+    __chain.sort(comp);
+  }
+  __CF_LIST_CX void reverse() noexcept { __chain.reverse(); }
+};
+template <class I, class A = allocator<iter_value_t<I>>>
+  requires __cf::LegacyInput<I>
+__CF_LIST(I, I, A = A()) -> __CF_LIST<iter_value_t<I>, A>;
+#if __cplusplus >= 202302L
+template <class R, class A = allocator<ranges::range_value_t<R>>>
+  requires ranges::input_range<R>
+__CF_LIST(from_range_t, R &&, A = A())
+    -> __CF_LIST<ranges::range_value_t<R>, A>;
+#endif
+template <class T, class A>
+__CF_LIST_CX bool operator==(const __CF_LIST<T, A> &x,
+                             const __CF_LIST<T, A> &y) {
+#if __CF_LIST_BOTH
+  if (x.size() != y.size())
+    return false;
+#endif
+  auto a = x.begin(), b = y.begin();
+  for (; a != x.end() && b != y.end(); ++a, ++b)
+    if (!(*a == *b))
+      return false;
+  return a == x.end() && b == y.end();
+}
+template <class T, class A>
+  requires requires(const T &x) { __cf::synth_compare(x, x); }
+__CF_LIST_CX auto operator<=>(const __CF_LIST<T, A> &x,
+                              const __CF_LIST<T, A> &y) {
+  using Result = decltype(__cf::synth_compare(x.front(), y.front()));
+  auto a = x.begin(), b = y.begin();
+  for (; a != x.end() && b != y.end(); ++a, ++b) {
+    auto order = __cf::synth_compare(*a, *b);
+    if (order != 0)
+      return order;
+  }
+  return static_cast<Result>((a != x.end()) <=> (b != y.end()));
+}
+template <class T, class A>
+__CF_LIST_CX void swap(__CF_LIST<T, A> &a,
+                       __CF_LIST<T, A> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+#if __cplusplus >= 202603L
+template <class T, class A, class U = T>
+#else
+template <class T, class A, class U>
+#endif
+__CF_LIST_CX size_t erase(__CF_LIST<T, A> &c, const U &value) {
+  return c.remove_if([&value](const T &x) { return x == value; });
+}
+template <class T, class A, class Pred>
+__CF_LIST_CX size_t erase_if(__CF_LIST<T, A> &c, Pred pred) {
+  return c.remove_if(pred);
+}
+namespace pmr {
+template <class T>
+using __CF_LIST = std::__CF_LIST<T, polymorphic_allocator<T>>;
+}
+} // namespace std
+#undef __CF_LIST
+#undef __CF_LIST_CX
+#undef __CF_LIST_BOTH

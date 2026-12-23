@@ -1,0 +1,408 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/iterator_traits>
+#include <__cf/synth_compare>
+#include <limits>
+
+namespace std::__cf {
+// The forward chain needs only one pointer, including in the container.
+// In the bidirectional chain an embedded sentinel closes a ring.
+template <bool Both> struct ListLink {
+  ListLink *next = nullptr;
+#ifdef __CFCPP_VM__
+  bool sentinel = false;
+#endif
+};
+template <> struct ListLink<true> {
+  ListLink *next = nullptr;
+#ifdef __CFCPP_VM__
+  bool sentinel = false;
+#endif
+  ListLink *prev = nullptr;
+};
+template <bool Both> struct ListHead : ListLink<Both> {};
+template <> struct ListHead<true> : ListLink<true> {
+  size_t size = 0;
+};
+
+// Construct the shell separately. The element's lifetime is controlled
+// by allocator_traits, even for scoped allocators and immovable values.
+template <class T, bool Both> struct ListNode : ListLink<Both> {
+  union {
+    T value;
+  };
+  constexpr ListNode() noexcept {}
+  constexpr ~ListNode() {}
+};
+
+template <class T, bool Both, bool Const> struct ListIterator {
+  using iterator_category =
+      conditional_t<Both, bidirectional_iterator_tag, forward_iterator_tag>;
+  using iterator_concept = iterator_category;
+  using value_type = T;
+  using difference_type = ptrdiff_t;
+  using pointer = conditional_t<Const, const T *, T *>;
+  using reference = conditional_t<Const, const T &, T &>;
+  using Link = ListLink<Both>;
+  Link *__node = nullptr;
+  constexpr ListIterator() noexcept = default;
+  constexpr explicit ListIterator(Link *p) noexcept : __node(p) {}
+  template <bool C>
+    requires(Const && !C)
+  constexpr ListIterator(const ListIterator<T, Both, C> &other) noexcept
+      : __node(other.__node) {}
+  constexpr reference operator*() const noexcept {
+    __builtin_cfcpp_precondition(__node != nullptr);
+#ifdef __CFCPP_VM__
+    __builtin_cfcpp_precondition(!__node->sentinel);
+#endif
+    return static_cast<ListNode<T, Both> *>(__node)->value;
+  }
+  constexpr pointer operator->() const noexcept {
+    return std::addressof(**this);
+  }
+  constexpr ListIterator &operator++() noexcept {
+    __builtin_cfcpp_precondition(__node != nullptr);
+#ifdef __CFCPP_VM__
+    if constexpr (Both)
+      __builtin_cfcpp_precondition(!__node->sentinel);
+#endif
+    __node = __node->next;
+    return *this;
+  }
+  constexpr ListIterator operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr ListIterator &operator--() noexcept
+    requires Both
+  {
+#ifdef __CFCPP_VM__
+    __builtin_cfcpp_precondition(__node != nullptr && !__node->prev->sentinel);
+#endif
+    __node = __node->prev;
+    return *this;
+  }
+  constexpr ListIterator operator--(int) noexcept
+    requires Both
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  template <bool C>
+  constexpr bool
+  operator==(const ListIterator<T, Both, C> &other) const noexcept {
+    return __node == other.__node;
+  }
+};
+
+template <class T, class Alloc, bool Both> struct ListChain {
+  using Traits = allocator_traits<Alloc>;
+  using Link = ListLink<Both>;
+  using Node = ListNode<T, Both>;
+  using Nodes = typename Traits::template rebind_alloc<Node>;
+  using Storage = allocator_traits<Nodes>;
+  ListHead<Both> root;
+  [[no_unique_address]] Alloc alloc;
+
+  constexpr Link *head() const noexcept {
+    return const_cast<ListHead<Both> *>(std::addressof(root));
+  }
+  constexpr Link *end() const noexcept {
+    if constexpr (Both)
+      return head();
+    else
+      return nullptr;
+  }
+  static constexpr void link(Link *left, Link *right) noexcept {
+    left->next = right;
+    if constexpr (Both)
+      right->prev = left;
+  }
+  constexpr void reset() noexcept {
+#ifdef __CFCPP_VM__
+    head()->sentinel = true;
+#endif
+    link(head(), end());
+    if constexpr (Both)
+      root.size = 0;
+  }
+  constexpr explicit ListChain(const Alloc &a) noexcept : alloc(a) { reset(); }
+  constexpr ListChain(ListChain &&x) noexcept : alloc(std::move(x.alloc)) {
+    reset();
+    take(x);
+  }
+  constexpr ~ListChain() { clear(); }
+  constexpr size_t max_size() const noexcept {
+    Nodes pool(alloc);
+    auto n = Storage::max_size(pool);
+    constexpr auto limit =
+        static_cast<size_t>(numeric_limits<ptrdiff_t>::max());
+    return n < limit ? n : limit;
+  }
+  static constexpr T &value(Link *p) noexcept {
+    return static_cast<Node *>(p)->value;
+  }
+  template <class... Args>
+  constexpr Link *emplace_after(Link *at, Args &&...args) {
+    Nodes pool(alloc);
+    auto mem = Storage::allocate(pool, 1);
+    auto node = std::construct_at(std::to_address(mem));
+    try {
+      Traits::construct(alloc, std::addressof(node->value),
+                        std::forward<Args>(args)...);
+    } catch (...) {
+      std::destroy_at(node);
+      Storage::deallocate(pool, mem, 1);
+      throw;
+    }
+    link(node, at->next);
+    link(at, node);
+    if constexpr (Both)
+      ++root.size;
+    return node;
+  }
+  constexpr Link *erase_after(Link *at) noexcept {
+    __builtin_cfcpp_precondition(at != nullptr && at->next != end());
+    auto node = static_cast<Node *>(at->next);
+    link(at, node->next);
+    if constexpr (Both)
+      --root.size;
+    Nodes pool(alloc);
+    using Pointer = typename Storage::pointer;
+    auto mem = pointer_traits<Pointer>::pointer_to(*node);
+    Traits::destroy(alloc, std::addressof(node->value));
+    std::destroy_at(node);
+    Storage::deallocate(pool, mem, 1);
+    return at->next;
+  }
+  constexpr void erase_until(Link *at, Link *last) noexcept {
+    while (at->next != last)
+      erase_after(at);
+  }
+  constexpr void clear() noexcept { erase_until(head(), end()); }
+
+  // Attach a whole chain to an empty container, or transfer (before,last]
+  // after 'at'. Never cache a container address in an element iterator.
+  constexpr void take(ListChain &x) noexcept {
+    if (x.root.next == x.end())
+      return;
+    if constexpr (Both) {
+      link(head(), x.root.next);
+      link(x.root.prev, end());
+      root.size = x.root.size;
+    } else
+      root.next = x.root.next;
+    x.reset();
+  }
+  constexpr void swap_nodes(ListChain &x) noexcept {
+    if (this == std::addressof(x))
+      return;
+    if constexpr (Both) {
+      ListChain temp(alloc);
+      temp.take(x);
+      x.take(*this);
+      take(temp);
+    } else
+      std::swap(root.next, x.root.next);
+  }
+  constexpr void transfer(Link *at, ListChain &x, Link *before, Link *last,
+                          size_t count = 1) noexcept {
+    if (at == before || at == last || before == last)
+      return;
+    Link *first = before->next;
+    link(before, last->next);
+    link(last, at->next);
+    link(at, first);
+    if constexpr (Both) {
+      if (this != std::addressof(x)) {
+        root.size += count;
+        x.root.size -= count;
+      }
+    }
+  }
+  constexpr void commit(Link *at, ListChain &batch, Link *tail) noexcept {
+    if constexpr (Both)
+      transfer(at, batch, batch.head(), tail, batch.root.size);
+    else
+      transfer(at, batch, batch.head(), tail);
+  }
+  template <class... Args>
+  constexpr Link *fill_after(Link *at, size_t n, Args &&...args) {
+    ListChain batch(alloc);
+    auto tail = batch.head();
+    for (size_t i = 0; i < n; ++i)
+      tail = batch.emplace_after(tail, std::forward<Args>(args)...);
+    commit(at, batch, tail);
+    return n ? tail : at;
+  }
+  template <class I, class S>
+  constexpr Link *copy_after(Link *at, I first, S last) {
+    ListChain batch(alloc);
+    auto tail = batch.head();
+    for (; first != last; ++first)
+      tail = batch.emplace_after(tail, *first);
+    if (tail == batch.head())
+      return at;
+    commit(at, batch, tail);
+    return tail;
+  }
+  template <class... Args> constexpr void resize(size_t n, Args &&...args) {
+    if constexpr (Both) {
+      if (n >= root.size) {
+        fill_after(root.prev, n - root.size, std::forward<Args>(args)...);
+        return;
+      }
+    }
+    auto p = head();
+    while (n && p->next != end()) {
+      p = p->next;
+      --n;
+    }
+    if (n)
+      fill_after(p, n, std::forward<Args>(args)...);
+    else
+      erase_until(p, end());
+  }
+
+  constexpr void copy_assign(const ListChain &x) {
+    if (this == std::addressof(x))
+      return;
+    if constexpr (Traits::propagate_on_container_copy_assignment::value) {
+      if (!(alloc == x.alloc))
+        clear();
+      alloc = x.alloc;
+    }
+    ListChain batch(alloc);
+    auto tail = batch.head();
+    for (auto p = x.root.next; p != x.end(); p = p->next)
+      tail = batch.emplace_after(tail, static_cast<const T &>(value(p)));
+    swap_nodes(batch);
+  }
+  constexpr void move_values(ListChain &x) {
+    if constexpr (!Traits::is_always_equal::value) {
+      if (!(alloc == x.alloc)) {
+        ListChain batch(alloc);
+        auto tail = batch.head();
+        for (auto p = x.root.next; p != x.end(); p = p->next)
+          tail = batch.emplace_after(tail, std::move(value(p)));
+        swap_nodes(batch);
+        return;
+      }
+    }
+    clear();
+    take(x);
+  }
+  constexpr void move_assign(ListChain &x) {
+    if (this == std::addressof(x))
+      return;
+    if constexpr (Traits::propagate_on_container_move_assignment::value) {
+      clear();
+      alloc = std::move(x.alloc);
+      take(x);
+    } else
+      move_values(x);
+  }
+  constexpr void swap(ListChain &x) noexcept(Traits::is_always_equal::value) {
+    if (this == std::addressof(x))
+      return;
+    if constexpr (Traits::propagate_on_container_swap::value) {
+      using std::swap;
+      swap(alloc, x.alloc);
+    } else
+      __builtin_cfcpp_precondition(alloc == x.alloc);
+    swap_nodes(x);
+  }
+  constexpr void reverse() noexcept {
+    auto first = root.next;
+    if (first == end())
+      return;
+    while (first->next != end())
+      transfer(head(), *this, first, first->next);
+  }
+  template <class Compare> constexpr void merge(ListChain &x, Compare &less) {
+    if (this == std::addressof(x))
+      return;
+    __builtin_cfcpp_precondition(alloc == x.alloc);
+    auto before = head();
+    while (x.root.next != x.end()) {
+      if (before->next == end() ||
+          less(value(x.root.next), value(before->next)))
+        transfer(before, x, x.head(), x.root.next);
+      before = before->next;
+    }
+  }
+  // Stable bottom-up merge sort. Each comparison precedes a single
+  // nonthrowing splice. Even if the predicate throws, the original
+  // sentinel still owns every node and all iterators remain usable.
+  template <class Compare> constexpr void sort(Compare &less) {
+    for (size_t width = 1;; width *= 2) {
+      auto before = head();
+      size_t runs = 0;
+      while (before->next != end()) {
+        ++runs;
+        auto middle = before;
+        for (size_t i = 0; i < width && middle->next != end(); ++i)
+          middle = middle->next;
+        if (middle->next == end())
+          break;
+        size_t right = 0;
+        while (before != middle && right < width && middle->next != end()) {
+          if (less(value(middle->next), value(before->next))) {
+            transfer(before, *this, middle, middle->next);
+            ++right;
+          }
+          before = before->next;
+        }
+        while (right < width && middle->next != end()) {
+          middle = middle->next;
+          ++right;
+        }
+        before = middle;
+      }
+      if (runs <= 1)
+        return;
+    }
+  }
+  // Hold removed nodes until the comparisons finish: remove(value)
+  // permits the argument to refer to an element being erased.
+  template <class Pred> constexpr size_t remove_if(Pred &pred) {
+    ListChain removed(alloc);
+    size_t n = 0;
+    auto p = head();
+    while (p->next != end()) {
+      if (pred(value(p->next))) {
+        removed.transfer(removed.head(), *this, p, p->next);
+        ++n;
+      } else
+        p = p->next;
+    }
+    return n;
+  }
+  template <class Pred> constexpr size_t unique(Pred &pred) {
+    size_t n = 0;
+    auto p = root.next;
+    while (p != end() && p->next != end()) {
+      if (pred(value(p), value(p->next))) {
+        erase_after(p);
+        ++n;
+      } else
+        p = p->next;
+    }
+    return n;
+  }
+};
+
+struct ListLess {
+  template <class T> constexpr bool operator()(const T &a, const T &b) const {
+    return a < b;
+  }
+};
+struct ListEqual {
+  template <class T> constexpr bool operator()(const T &a, const T &b) const {
+    return a == b;
+  }
+};
+} // namespace std::__cf

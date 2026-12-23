@@ -16,13 +16,23 @@ As specified by [N4861](https://timsong-cpp.github.io/cppwp/n4861/priqueue.cons)
 
 The [`priority_queue` deduction guides](https://timsong-cpp.github.io/cppwp/n4950/priqueue.overview) include three-, four-, and five-argument forms that start with an iterator pair and end with an allocator. libstdc++ 14 supports the allocator-taking constructors when the type is explicit, but lacks these deduction guides. The tests cover the [allocator alone](../tests/conformance/cases/library/adaptor-heap-pair-allocator.cpp), [comparator and allocator](../tests/conformance/cases/library/adaptor-heap-pair-compare-allocator.cpp), [copied container](../tests/conformance/cases/library/adaptor-heap-copy-combined.cpp), and [moved container](../tests/conformance/cases/library/adaptor-heap-move-combined.cpp). All four programs return 42 with Clang 19 and libc++ 19 in C++23 mode at both `-O0` and `-O2`. The report retains the GCC differences.
 
+## Linked list
+
+[`<list>`](../lib/c++/include/list) uses a sentinel-based doubly linked circular list to record the head, tail, and element count, while [`<forward_list>`](../lib/c++/include/forward_list) retains only forward links. In the latter, `before_begin()` points to the list head, and `end()` is a null pointer. Both share [for node management and operations](../lib/c++/include/__cf/list_chain), while externally preserving [their respective insertion positions, return values, and range rules](../lib/c++/include/__cf/linked_sequence). The C++20 clause name is [`forwardlist.ops`](https://timsong-cpp.github.io/cppwp/n4861/forwardlist.ops), and subsequent drafts adopt [`forward.list.ops`](https://timsong-cpp.github.io/cppwp/n4950/forward.list.ops).
+
+Node allocation uses a rebinding allocator, and elements are constructed and destroyed via `allocator_traits`. Batch insertion first builds a temporary chain, then splices it into the target sequence only after all operations succeed. [The third copy throws](../tests/conformance/cases/library/list-insert-exception.cpp) and [allocation interruption](../tests/conformance/cases/library/forward-list-allocation-exception.cpp) verifies the rollback path. `remove` Retains detached nodes until the comparison ends, allowing values to be deleted [references to elements within the container](../tests/conformance/cases/library/list-remove-alias.cpp).
+
+Stable merge sort begins with ordered segments of length 1, doubling the segment length in each round. At most one node is moved after each successful comparison. If the comparator throws an exception, existing links remain traversable. Merge and splice operations do not reconstruct elements. The VM checks the current list ownership at modification sites and marks additional sentinels to distinguish `--end()` from [`--begin()`](../tests/conformance/cases/vm/list-prev-begin.cpp). These extra checks increase the VM's traversal cost. Native targets do not perform per-iteration scans. All combinations of custom pointers and allocators, as well as all invalidated iterators, remain unexhausted.
+
 ## Re-test
 
 ~~~sh
-python3 tests/run.py build/bin Source.test_segmented_deque Source.test_container_adaptors
-make conformance TEST_FLAGS='--filter "/deque-|/adaptor-" --strict'
+python3 tests/run.py build/bin Source.test_segmented_deque Source.test_container_adaptors Source.test_linked_sequences
+make conformance TEST_FLAGS='--filter "/deque-|/adaptor-|/(forward-)?list-" --strict'
 ~~~
 
 [Model testing](../tests/programs/segmented_deque.cpp) uses seed 5050 with a fixed-length array as an independent reference. Each optimization level runs for 24,576 steps, comparing size, bounds, and sampled positions step by step, with full comparisons of order and reverse indices every 31 steps and at the final step. The tests also verify the return values of insertions, element addresses, swaps, and iterators saved before endpoint deletions. Clause tests additionally cover [endpoint construction failure](../tests/conformance/cases/library/deque-end-throw.cpp), [allocation failure](../tests/conformance/cases/library/deque-allocation-failure.cpp), and [deletion complexity](../tests/conformance/cases/library/deque-erase-count.cpp).
 
 [Adapter model test](../tests/programs/container_adaptors.cpp) Using seed 4861, 16,384 operations were executed. At each step, the expected first-in-first-out and last-in-first-out orders are maintained independently using arrays, the maximum and minimum values are found via a frequency table, and every pair of parent and child elements is checked within the heap.
+
+[Linked list model test](../tests/programs/linked_sequences.cpp) Using seed 4950, perform 8,192 edits for each of the two linked lists. Independent arrays store insertion indices, keys, addresses, and iterators. Verify element order, iterator ownership, live counts, and reverse traversal of doubly linked lists step by step. Elements are non-copyable and non-movable.

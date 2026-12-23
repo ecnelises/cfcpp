@@ -14,12 +14,14 @@
 #include <__cf/version_deque>
 #include <__cf/version_exception>
 #include <__cf/version_expected>
+#include <__cf/version_forward_list>
 #include <__cf/version_fstream>
 #include <__cf/version_functional>
 #include <__cf/version_generator>
 #include <__cf/version_inplace_vector>
 #include <__cf/version_ios>
 #include <__cf/version_iterator>
+#include <__cf/version_list>
 #include <__cf/version_memory>
 #include <__cf/version_memory_resource>
 #include <__cf/version_new>

@@ -1,0 +1,5 @@
+#pragma once
+#include <__cf/version_forward_list>
+#define __CF_LIST forward_list
+#define __CF_LIST_BOTH 0
+#include <__cf/linked_sequence>
