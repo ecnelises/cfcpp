@@ -126,3 +126,26 @@ In the strict mode of the aforementioned EDG version, 107 source files yielded 3
 * [Destructors](../tests/conformance/cases/diagnostics/virtual-base-constexpr-destructor.cpp) were accepted by EDG in both C++20 and C++23. [N4861](https://timsong-cpp.github.io/cppwp/n4861/dcl.constexpr) and [N4950](https://timsong-cpp.github.io/cppwp/n4950/dcl.constexpr) impose restrictions on classes with virtual bases. cfcpp rejects these two declarations.
 * The aforementioned restrictions have been removed in [N5050](https://timsong-cpp.github.io/cppwp/n5050/dcl.constexpr). C++26 includes five positive examples checking construction, dispatch, diamond sharing, address equality, and global constant initialization. EDG rejects these programs. See [shared subobject](../tests/conformance/cases/language/virtual-base-constexpr-identity.cpp) for examples.
 * [The absence of a default constructor](../tests/conformance/cases/diagnostics/virtual-base-no-default.cpp) is rejected by both compilers in all three versions. EDG locates the primary error at the derived class declaration, with a note pointing to the line of the marked object definition. Since the checker requires the primary error line to match, all three cases are still counted as differences. This line number requirement originates from the project's diagnostic tests, as the standard does not specify that diagnostics should point to this line.
+
+## Nested mutable subobjects
+
+[The original test case](../tests/conformance/cases/diagnostics/const-object-read-nested.cpp)performs an lvalue-to-rvalue conversion on an object whose lifetime began before constant evaluation. According to [N4950 expr.const](https://timsong-cpp.github.io/cppwp/n4950/expr.const)and [N5050 expr.const.core](https://timsong-cpp.github.io/cppwp/n5050/expr.const.core), `mutable`the subobject does not satisfy the constant read condition here. Even if the object was previously zero-initialized, it may subsequently be legally modified.
+
+~~~cpp
+struct X { int n; mutable int m; };
+struct W { X a[2]; };
+constexpr W w{};
+static_assert(w.a[1].m == 0);
+~~~
+
+On Linux x86-64, compile the variants in the table below item by item using C++23 strict mode. All assertions compare the listed expressions with 0, where "accepted" in the table indicates that no diagnostic is issued.
+
+| Declaration | Read | EDG 7.0 | GCC 14 | Clang 19 | cfcpp |
+|---|---|---|---|---|---|
+| `constexpr X x{};` | `x.m` | Reject | Reject | Reject | Reject |
+| `constexpr X a[2]{};` | `a[1].m` | Accept | Accept | Reject | Reject |
+| `constexpr W w{};` | `w.a[1].m` | Accept | Accept | Reject | Reject |
+| `constexpr W w{{{0,0},{0,0}}};` | `w.a[1].m` | Reject | Reject | Reject | Reject |
+| `constexpr W w{};` | `w.a[1].n` | Accept | Accept | Accept | Accept |
+
+Run the same-group clause tests using `--filter '/const-object-'`. In EDG strict mode, three discrepancies were observed out of 123 observations across 41 source files, all originating from the third row of the table above and corresponding to C++20, 23, and 26 respectively. Additionally, six out-of-bounds write test cases are executed only in the check VM.

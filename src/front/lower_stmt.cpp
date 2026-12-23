@@ -62,7 +62,7 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
     if (n) {
       temps.push_back({data, ctx.types.array(type_of, n, e->loc), e});
       if (checked)
-        b.emit(ir::Freeze, ir::Void, {data});
+        protect(data, temps.back().type);
     }
     b.emit(ir::Store, ir::Void, {p, data});
     b.emit(ir::Store, ir::Void, {offset(p, 8), b.literal(n, ir::U64)});
@@ -166,7 +166,10 @@ void Lower::finalizer(Variable &v) {
   out.name = v.finalizer;
   out.local = true;
   b.loc = v.loc;
-  destroy_parts(b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol), v.type, 0);
+  int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol);
+  if (checked && const_object(v.type))
+    b.emit(ir::Freeze, ir::Void, {p}, 1);
+  destroy_parts(p, v.type, 0);
   b.emit(ir::Ret);
 }
 void Lower::finalize_all() {
@@ -215,8 +218,8 @@ void Lower::global(Variable &v) {
     int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.symbol);
     init(p, v.type, v.init);
     finish_temps();
-    if (checked && (v.type->is_const || v.type->ref()))
-      b.emit(ir::Freeze, ir::Void, {p});
+    if (checked && (const_object(v.type) || v.type->ref()))
+      protect(p, v.type);
   }
   // Register only after construction completes. Local statics can initialize
   // in an order unrelated to their declarations, or never initialize at all.
@@ -257,8 +260,8 @@ void Lower::declare(Variable *v) {
     if (v->init->kind == N::Init)
       extend(v->init, start);
   }
-  if (checked && v->type->is_const && !v->type->object())
-    b.emit(ir::Freeze, ir::Void, {p});
+  if (checked && const_object(v->type))
+    protect(p, v->type);
   live.push_back({p, v->type});
 }
 void Lower::destroy(int p, Ty type, bool as_base) {
@@ -358,6 +361,8 @@ void Lower::end_lifetime(Lifetime life) {
     b.branch(cast(p, ir::Ptr, ir::Bool), body, done);
     b.mark(body);
   }
+  if (checked && const_object(life.type) && needs_destruction(life.type))
+    b.emit(ir::Freeze, ir::Void, {p}, 1);
   destroy(p, life.type);
   if (checked && p != coroutine.promise)
     b.emit(ir::End, ir::Void, {p});

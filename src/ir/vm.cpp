@@ -162,7 +162,7 @@ VM::Value VM::pointer(uint64_t p) const {
 }
 std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
                                             size_t alignment, bool storage_only,
-                                            int bit_end) {
+                                            int bit_end, int bit_begin) {
   if (!p.bits)
     ub("null", "null pointer access");
   if (!checked && !p.origin.owner)
@@ -187,8 +187,28 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
     check_members(r, p, n, writing, bit_end);
   if (checked && p.bits % alignment)
     ub("alignment", "misaligned object access");
-  if (writing && !r.writable)
-    ub("const", "modification of a read-only object");
+  // [dcl.type.cv] A bit-field write can share a storage unit with
+  // immutable bits. Limit the check to the bits this operation touches.
+  if (!r.writable && (writing || (strict && r.storage == Static))) {
+    if (r.mutable_bits.empty()) {
+      if (writing)
+        ub("const", "modification of a read-only object");
+    } else {
+      size_t end = bit_end ? size_t(bit_end) : n * 8;
+      for (size_t i = bit_begin / 8; i < (end + 7) / 8; ++i) {
+        unsigned accessed = 255;
+        if (i == size_t(bit_begin / 8))
+          accessed &= 255U << (bit_begin % 8);
+        if (i == end / 8)
+          accessed &= (1U << (end % 8)) - 1;
+        unsigned allowed = uint8_t(r.mutable_bits[off + i]);
+        if (writing && (accessed & ~allowed))
+          ub("const", "modification of a read-only subobject");
+        if (strict && r.storage == Static && (accessed & allowed))
+          error("access to a mutable static subobject in constant evaluation");
+      }
+    }
+  }
   // [expr.const] Forming an address or moving within an array does not
   // read its value. A later load or store still checks the static object.
   if (strict && n && r.storage == Static && r.writable)
@@ -204,7 +224,8 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
 uint64_t VM::bit_access(Value p, Type type, int shift, int width,
                         std::optional<uint64_t> write) {
   auto n = size(type);
-  auto [r, o] = resolve(p, n, write.has_value(), n, false, shift + width);
+  auto [r, o] =
+      resolve(p, n, write.has_value(), n, false, shift + width, shift);
   if (write && !r->pointers.empty()) {
     // A sub-byte write also invalidates a saved pointer representation.
     auto first = o + shift / 8;
@@ -282,6 +303,7 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
     addresses[d.name] = p;
     auto &region = memory.at(p);
     region.bytes = d.bytes;
+    region.mutable_bits = d.mutable_bits;
     for (auto &member : d.active)
       region.unions[{member.offset, member.type}] = {member.extent,
                                                      member.index};
@@ -919,7 +941,13 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
       auto [m, o] = resolve(a, 0);
       if (o != 0)
         error("cannot freeze a partial object");
-      m->writable = false;
+      // The most derived destructor is allowed to modify the object
+      // once its lifetime ends, including dispatch and base links.
+      m->writable = x.imm == 1;
+      m->mutable_bits.clear();
+      if (x.args.size() == 2)
+        m->mutable_bits = read_bytes(b, m->bytes.size());
+
       continue;
     }
     case Bounds:

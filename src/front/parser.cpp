@@ -431,8 +431,9 @@ bool Parser::type_start() const {
   return false;
 }
 bool Parser::decl_start() const {
-  if (is("static") || is("extern") || is("constexpr") || is("constinit") ||
-      is("inline") || is("typedef") || is("alignas") || is("thread_local"))
+  if (is("static") || is("extern") || is("mutable") || is("constexpr") ||
+      is("constinit") || is("inline") || is("typedef") || is("alignas") ||
+      is("thread_local"))
     return true;
   if (!type_start())
     return false;

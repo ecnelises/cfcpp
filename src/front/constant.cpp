@@ -161,7 +161,7 @@ ir::Data storage(const Variable &v) {
   auto t = v.type;
   ir::Data data{v.symbol, string(t->ref() ? 8 : t->size(), '\0'),
                 t->ref() ? 8 : t->align(), v.is_static,
-                t->is_const || t->ref() || (t->array() && t->elem->is_const)};
+                const_object(t) || t->ref()};
   data.weak = v.inline_storage;
   return data;
 }
@@ -198,6 +198,13 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
       }
       if (!complete && !v.constant && !v.folded && !v.type->ref())
         d.readonly = false;
+      if (d.readonly && const_object(v.type)) {
+        auto mask = mutable_mask(v.type);
+        if (module.target.arch == Target::VM)
+          d.mutable_bits = std::move(mask);
+        else if (!mask.empty() || needs_destruction(v.type))
+          d.readonly = false;
+      }
     } else if (complete) {
       auto &d = module.data.emplace_back(storage(v));
       if (v.init) {

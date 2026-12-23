@@ -374,6 +374,11 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
   bool typedef_decl = take("typedef");
   Spec spec;
   auto base = specifiers(spec, true, true);
+  if (spec.mutable_field &&
+      (!field || typedef_decl || spec.is_static || spec.external ||
+       spec.constant || spec.friend_decl))
+    diagnostic(loc, "mutable requires a non-static data member",
+               "E.decl.mutable");
   if (decision && (spec.is_static || spec.external || spec.init ||
                    spec.inline_decl || typedef_decl))
     diagnostic(loc, "invalid specifier on a condition variable",
@@ -410,6 +415,15 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
   do {
     auto d =
         field && is(":") ? Declarator{base, {}, peek().loc} : declarator(base);
+    if (spec.mutable_field) {
+      Ty t = d.type;
+      while (t->array())
+        t = t->elem;
+      if (d.function || t->ref() || t->is_const)
+        diagnostic(d.loc,
+                   "mutable requires a non-const non-reference data member",
+                   "E.decl.mutable");
+    }
     if (typedef_decl) {
       alias(d.name, d.type, d.loc);
       continue;

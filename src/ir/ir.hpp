@@ -163,6 +163,9 @@ struct Data {
   vector<Fixup> fixups;
   bool weak = false;
   vector<UnionState> active;
+  // One bit per object bit. Only needed for const objects containing
+  // mutable members. An empty mask protects the complete representation.
+  string mutable_bits;
 };
 struct Module {
   Target target = Target::host();

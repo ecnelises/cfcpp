@@ -161,6 +161,8 @@ Json Module::json() const {
     put(obj, "local", d.local);
     put(obj, "weak", d.weak);
     put(obj, "readonly", d.readonly);
+    if (!d.mutable_bits.empty())
+      obj["mutable_bits"] = hex_bytes(d.mutable_bits);
     if (!d.active.empty())
       obj["active"] = encode_members(d.active);
     if (!d.fixups.empty()) {
@@ -291,6 +293,8 @@ Module Module::parse(const Json &j) {
       d.local = flag(v, "local");
       d.weak = flag(v, "weak");
       d.readonly = flag(v, "readonly");
+      if (!v.get("mutable_bits").null())
+        d.mutable_bits = unhex(v.at("mutable_bits").str());
       if (!v.get("active").null())
         d.active = decode_members(v.at("active"));
       if (!v.get("fixups").null())

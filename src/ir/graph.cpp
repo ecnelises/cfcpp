@@ -133,6 +133,10 @@ void Module::verify() const {
   };
   for (auto &d : data) {
     define(d.name);
+    if (!d.mutable_bits.empty() &&
+        (!d.readonly || d.mutable_bits.size() != d.bytes.size() ||
+         target.arch != Target::VM))
+      reject("invalid mutable bit mask");
     if (d.local && d.weak)
       reject("a local data definition cannot be weak");
     if (d.align < 1 || d.align > 16 || !std::has_single_bit(unsigned(d.align)))
@@ -266,8 +270,13 @@ void Module::verify() const {
         arity(0);
         check(!t, "unexpected result");
         break;
-      case End:
       case Freeze:
+        check(!t && (x.args.size() == 1 || x.args.size() == 2) &&
+                  arg(0) == Ptr && (x.imm == 0 || x.imm == 1) &&
+                  (x.args.size() == 1 || (x.imm == 0 && arg(1) == Ptr)),
+              "invalid freeze operation");
+        break;
+      case End:
         arity(1);
         check(!t && arg(0) == Ptr, "expected lifetime address");
         break;

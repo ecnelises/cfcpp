@@ -133,6 +133,43 @@ int main() { Both u{{2, 7}}; return u.b.tail; }
                     error = tool("opt", "--verify", "--json", input=json.dumps(ir), ok=False)
                     self.assertEqual(json.loads(error)["code"], "E.ir.verify")
 
+        def test_const_lifetime(self):
+            source = """
+struct Bits {
+  unsigned low : 3;
+  mutable unsigned cache : 5;
+  unsigned high : 3;
+};
+constexpr Bits global{3, 0, 7};
+int main() {
+  const Bits local{1, 0, 0};
+  ++local.cache;
+  global.cache = local.cache;
+  const_cast<Bits&>(global).high = 3;
+  return 0;
+}
+"""
+            ir = json.loads(tool("fe", "--target=vm", "-", input=source))
+            data = next(obj for obj in ir["data"] if obj["name"] == "global")
+            self.assertTrue(data["readonly"])
+            self.assertEqual(data["mutable_bits"], "f8000000")
+            code = next(f["code"] for f in ir["functions"] if f["name"] == "main")
+            freeze = next(i for i in code if i["op"] == "freeze" and len(i["args"]) == 2)
+            optimized = tool("opt", "-O2", "-", input=json.dumps(ir))
+            image = tool("codegen", "-o", "-", input=optimized)
+            result = json.loads(tool("vm", "--json", input=image, ok=False))
+            self.assertEqual((result["code"], result["location"]["line"]), ("E.vm.ub.const", 12))
+            for obj, field, value in [(data, "mutable_bits", "ff"), (data, "readonly", False),
+                                      (freeze, "imm", 2), (freeze, "imm", 1),
+                                      (freeze, "args", [])]:
+                with self.subTest(field=field, value=value):
+                    saved = obj.copy()
+                    obj[field] = value
+                    error = tool("opt", "--verify", "--json", input=json.dumps(ir), ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+                    obj.clear()
+                    obj.update(saved)
+
         def test_integer_rules(self):
             for ty in ("i32", "u32"):
                 code = [("const", ty, [], dict(imm=2**31 - 1 if ty == "i32" else 2**32 - 1)),

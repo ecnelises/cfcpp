@@ -44,6 +44,7 @@ class VM {
     string bytes, initialized;
     bool writable;
     Storage storage;
+    string mutable_bits;
     size_t new_alignment = 0;
     struct NewObject {
       size_t size;
@@ -95,7 +96,7 @@ class VM {
   std::pair<Region *, size_t> resolve(Value p, size_t n, bool writing = false,
                                       size_t alignment = 1,
                                       bool storage_only = false,
-                                      int bit_end = 0);
+                                      int bit_end = 0, int bit_begin = 0);
   Value project(Value p, const Inst &inst, uint64_t index);
   void activate(Value p, size_t count, bool explicit_init);
   void check_members(const Region &r, Value p, size_t n, bool writing,

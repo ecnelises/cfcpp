@@ -8,6 +8,8 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval);
 void emit_exceptions(Context &ctx, ir::Module &module, bool eval);
 ir::Op operation(const string &op);
 bool needs_destruction(Ty type);
+bool const_object(Ty type);
+string mutable_mask(Ty type);
 struct Lower {
   Context &ctx;
   ir::Module &module;
@@ -166,6 +168,7 @@ struct Lower {
   void switch_statement(Expr e);
   void loop(Expr e);
   int allocate(Ty t);
+  void protect(int address, Ty type);
   void guard(int reason, Loc loc);
   void check_sequencing(Expr a, Expr other, const Loc &loc);
 };

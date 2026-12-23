@@ -74,7 +74,10 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
       spec.is_static = true;
       continue;
     }
-    if (take("mutable")) {
+    if (is("mutable")) {
+      if (spec.mutable_field)
+        diagnostic(peek().loc, "duplicate mutable specifier", "E.decl.mutable");
+      pop();
       spec.mutable_field = true;
       continue;
     }
@@ -243,6 +246,8 @@ Ty Parser::type_id(bool name_only) {
   Spec spec;
   auto loc = peek().loc;
   auto type = declarator(specifiers(spec, false, true), false, true).type;
+  if (spec.mutable_field)
+    diagnostic(loc, "mutable in a type-id", "E.decl.mutable");
   if (!name_only)
     complete_class(type, loc);
   return type;
@@ -277,6 +282,8 @@ Vars Parser::parameters(bool &variadic) {
     Spec spec;
     Ty base = specifiers(spec, false, true);
     auto d = declarator(base, true);
+    if (spec.mutable_field)
+      diagnostic(start, "mutable parameter", "E.decl.mutable");
     if (object && (is("=") || is("...")))
       diagnostic(start,
                  "an explicit object parameter cannot have a default argument "
@@ -360,6 +367,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         owner = scope->record;
     ++pos;
     auto parameter_clause = [&] {
+      if (is("mutable"))
+        return true;
       if (is("this")) {
         ++pos;
         bool type = type_start();
