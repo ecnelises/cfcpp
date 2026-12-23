@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/range_access>
 #include <initializer_list>
 #include <stdexcept>
 

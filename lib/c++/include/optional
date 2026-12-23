@@ -1,4 +1,7 @@
 #pragma once
+#if __cplusplus >= 202603L
+#include <__cf/range_access>
+#endif
 #include <__cf/allocator>
 #include <__cf/hash>
 #include <__cf/invoke>

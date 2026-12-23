@@ -1,0 +1,252 @@
+#pragma once
+#include <concepts>
+
+namespace std {
+struct input_iterator_tag {};
+struct output_iterator_tag {};
+struct forward_iterator_tag : input_iterator_tag {};
+struct bidirectional_iterator_tag : forward_iterator_tag {};
+struct random_access_iterator_tag : bidirectional_iterator_tag {};
+struct contiguous_iterator_tag : random_access_iterator_tag {};
+
+namespace __cf {
+template <class T> using WithReference = T &;
+template <class T>
+concept CanReference = requires { typename WithReference<T>; };
+template <class T>
+concept Dereferenceable = requires(T &t) {
+  { *t } -> CanReference;
+};
+template <class T>
+concept HasValueType = requires { typename T::value_type; };
+template <class T>
+concept HasElementType = requires { typename T::element_type; };
+template <class T> struct ObjectValue {};
+template <class T>
+  requires(is_object_v<T>)
+struct ObjectValue<T> {
+  using value_type = remove_cv_t<T>;
+};
+} // namespace __cf
+
+template <class T>
+  requires __cf::Dereferenceable<T>
+using iter_reference_t = decltype(*std::declval<T &>());
+
+template <class T> struct incrementable_traits {};
+template <class T>
+  requires(is_object_v<T>)
+struct incrementable_traits<T *> {
+  using difference_type = ptrdiff_t;
+};
+template <class T>
+struct incrementable_traits<const T> : incrementable_traits<T> {};
+template <class T>
+  requires(!is_const_v<T> && requires { typename T::difference_type; })
+struct incrementable_traits<T> {
+  using difference_type = typename T::difference_type;
+};
+template <class T>
+  requires(
+      !is_const_v<T> && !is_pointer_v<T> &&
+      !requires { typename T::difference_type; } &&
+      requires(const T &a, const T &b) {
+        { a - b } -> integral;
+      })
+struct incrementable_traits<T> {
+  using difference_type =
+      make_signed_t<decltype(std::declval<T>() - std::declval<T>())>;
+};
+
+template <class T> struct indirectly_readable_traits {};
+template <class T>
+struct indirectly_readable_traits<T *> : __cf::ObjectValue<T> {};
+template <class T>
+  requires(is_array_v<T>)
+struct indirectly_readable_traits<T> {
+  using value_type = remove_cv_t<remove_extent_t<T>>;
+};
+template <class T>
+  requires(!is_array_v<T>)
+struct indirectly_readable_traits<const T> : indirectly_readable_traits<T> {};
+template <class T>
+  requires(!is_const_v<T> && __cf::HasValueType<T> && !__cf::HasElementType<T>)
+struct indirectly_readable_traits<T>
+    : __cf::ObjectValue<typename T::value_type> {};
+template <class T>
+  requires(!is_const_v<T> && !__cf::HasValueType<T> && __cf::HasElementType<T>)
+struct indirectly_readable_traits<T>
+    : __cf::ObjectValue<typename T::element_type> {};
+template <class T>
+  requires(!is_const_v<T> && __cf::HasValueType<T> && __cf::HasElementType<T> &&
+           same_as<remove_cv_t<typename T::value_type>,
+                   remove_cv_t<typename T::element_type>>)
+struct indirectly_readable_traits<T>
+    : __cf::ObjectValue<typename T::value_type> {};
+
+namespace __cf {
+// [iterator.traits] Legacy iterator detection is independent of the
+// modern iterator concepts, which in turn consult iterator_traits.
+template <class I>
+concept LegacyIterator = requires(I i) {
+  { *i } -> CanReference;
+  { ++i } -> same_as<I &>;
+  { *i++ } -> CanReference;
+} && copyable<I>;
+template <class I>
+concept LegacyInput =
+    LegacyIterator<I> && equality_comparable<I> && requires(I i) {
+      typename incrementable_traits<I>::difference_type;
+      typename indirectly_readable_traits<I>::value_type;
+      typename common_reference_t<
+          iter_reference_t<I> &&,
+          typename indirectly_readable_traits<I>::value_type &>;
+      typename common_reference_t<
+          decltype(*i++) &&,
+          typename indirectly_readable_traits<I>::value_type &>;
+      requires signed_integral<
+          typename incrementable_traits<I>::difference_type>;
+    };
+template <class I>
+concept LegacyForward =
+    LegacyInput<I> && constructible_from<I> &&
+    is_reference_v<iter_reference_t<I>> &&
+    same_as<remove_cvref_t<iter_reference_t<I>>,
+            typename indirectly_readable_traits<I>::value_type> &&
+    requires(I i) {
+      { i++ } -> convertible_to<const I &>;
+      { *i++ } -> same_as<iter_reference_t<I>>;
+    };
+template <class I>
+concept LegacyBidirectional = LegacyForward<I> && requires(I i) {
+  { --i } -> same_as<I &>;
+  { i-- } -> convertible_to<const I &>;
+  { *i-- } -> same_as<iter_reference_t<I>>;
+};
+template <class I>
+concept LegacyRandom =
+    LegacyBidirectional<I> && totally_ordered<I> &&
+    requires(I i, typename incrementable_traits<I>::difference_type n) {
+      { i += n } -> same_as<I &>;
+      { i -= n } -> same_as<I &>;
+      { i + n } -> same_as<I>;
+      { n + i } -> same_as<I>;
+      { i - n } -> same_as<I>;
+      { i - i } -> same_as<decltype(n)>;
+      { i[n] } -> convertible_to<iter_reference_t<I>>;
+    };
+template <class I>
+concept DeclaredIterator = requires {
+  typename I::difference_type;
+  typename I::value_type;
+  typename I::reference;
+  typename I::iterator_category;
+};
+template <class I, class Fallback = void> struct IteratorPointer {
+  using type = Fallback;
+};
+template <class I, class Fallback>
+  requires requires { typename I::pointer; }
+struct IteratorPointer<I, Fallback> {
+  using type = typename I::pointer;
+};
+template <class I> struct ArrowResult {
+  using type = void;
+};
+template <class I>
+  requires requires(I &i) { i.operator->(); }
+struct ArrowResult<I> {
+  using type = decltype(std::declval<I &>().operator->());
+};
+template <class I> struct IteratorReference {
+  using type = iter_reference_t<I>;
+};
+template <class I>
+  requires requires { typename I::reference; }
+struct IteratorReference<I> {
+  using type = typename I::reference;
+};
+template <class I> struct IteratorCategory {
+  using type = conditional_t<
+      LegacyRandom<I>, random_access_iterator_tag,
+      conditional_t<LegacyBidirectional<I>, bidirectional_iterator_tag,
+                    conditional_t<LegacyForward<I>, forward_iterator_tag,
+                                  input_iterator_tag>>>;
+};
+template <class I>
+  requires requires { typename I::iterator_category; }
+struct IteratorCategory<I> {
+  using type = typename I::iterator_category;
+};
+template <class I> struct OutputDifference {
+  using type = void;
+};
+template <class I>
+  requires requires { typename incrementable_traits<I>::difference_type; }
+struct OutputDifference<I> {
+  using type = typename incrementable_traits<I>::difference_type;
+};
+template <class I> struct LegacyTraits {};
+template <class I>
+  requires DeclaredIterator<I>
+struct LegacyTraits<I> {
+  using iterator_category = typename I::iterator_category;
+  using value_type = typename I::value_type;
+  using difference_type = typename I::difference_type;
+  using pointer = typename IteratorPointer<I>::type;
+  using reference = typename I::reference;
+};
+template <class I>
+  requires(!DeclaredIterator<I> && LegacyInput<I>)
+struct LegacyTraits<I> {
+  using iterator_category = typename IteratorCategory<I>::type;
+  using value_type = typename indirectly_readable_traits<I>::value_type;
+  using difference_type = typename incrementable_traits<I>::difference_type;
+  using pointer =
+      typename IteratorPointer<I, typename ArrowResult<I>::type>::type;
+  using reference = typename IteratorReference<I>::type;
+};
+template <class I>
+  requires(!DeclaredIterator<I> && !LegacyInput<I> && LegacyIterator<I>)
+struct LegacyTraits<I> {
+  using iterator_category = output_iterator_tag;
+  using value_type = void;
+  using difference_type = typename OutputDifference<I>::type;
+  using pointer = void;
+  using reference = void;
+};
+} // namespace __cf
+
+template <class I> struct iterator_traits : __cf::LegacyTraits<I> {
+  using __cf_primary = I;
+};
+template <class T>
+  requires(is_object_v<T>)
+struct iterator_traits<T *> {
+  using iterator_concept = contiguous_iterator_tag;
+  using iterator_category = random_access_iterator_tag;
+  using value_type = remove_cv_t<T>;
+  using difference_type = ptrdiff_t;
+  using pointer = T *;
+  using reference = T &;
+};
+namespace __cf {
+template <class I>
+concept PrimaryTraits = requires {
+  typename iterator_traits<I>::__cf_primary;
+} && same_as<typename iterator_traits<I>::__cf_primary, I>;
+template <class I>
+using DifferenceSource =
+    conditional_t<PrimaryTraits<I>, incrementable_traits<I>,
+                  iterator_traits<I>>;
+template <class I>
+using ValueSource =
+    conditional_t<PrimaryTraits<I>, indirectly_readable_traits<I>,
+                  iterator_traits<I>>;
+} // namespace __cf
+template <class I>
+using iter_difference_t =
+    typename __cf::DifferenceSource<remove_cvref_t<I>>::difference_type;
+template <class I>
+using iter_value_t = typename __cf::ValueSource<remove_cvref_t<I>>::value_type;
+} // namespace std

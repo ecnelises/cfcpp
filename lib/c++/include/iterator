@@ -1,47 +1,53 @@
 #pragma once
-#include <cstddef>
+#include <__cf/iterator_traits>
+#include <__cf/range_access>
+#include <compare>
+#include <concepts>
 #include <initializer_list>
 namespace std {
-template <class R> constexpr auto begin(R &r) { return r.begin(); }
-template <class R> constexpr auto end(R &r) { return r.end(); }
-template <class R> constexpr auto cbegin(const R &r) { return r.begin(); }
-template <class R> constexpr auto cend(const R &r) { return r.end(); }
-template <class R> constexpr auto data(R &r) { return r.data(); }
-template <class R> constexpr auto size(const R &r) { return r.size(); }
-template <class R> constexpr auto ssize(const R &r) {
-  return static_cast<ptrdiff_t>(r.size());
-}
-template <class R> constexpr bool empty(const R &r) { return r.empty(); }
-template <class I> constexpr ptrdiff_t distance(I first, I last) {
-  ptrdiff_t n = 0;
-  while (first != last) {
-    ++first;
-    ++n;
-  }
-  return n;
-}
-template <class I, class D> constexpr void advance(I &iter, D n) {
-  while (n > 0) {
-    ++iter;
-    --n;
-  }
-  while (n < 0) {
-    --iter;
-    ++n;
+template <class I, class Distance> constexpr void advance(I &i, Distance n) {
+  using Category = typename iterator_traits<I>::iterator_category;
+  using Difference = typename iterator_traits<I>::difference_type;
+  auto delta = static_cast<Difference>(n);
+  if constexpr (is_base_of_v<random_access_iterator_tag, Category>) {
+    i += delta;
+  } else {
+    if constexpr (is_base_of_v<bidirectional_iterator_tag, Category>) {
+      while (delta < 0) {
+        --i;
+        ++delta;
+      }
+    } else
+      __builtin_cfcpp_precondition(delta >= 0);
+    while (delta > 0) {
+      ++i;
+      --delta;
+    }
   }
 }
-template <class I> constexpr I next(I iter, ptrdiff_t n = 1) {
-  std::advance(iter, n);
-  return iter;
+template <class I>
+constexpr typename iterator_traits<I>::difference_type distance(I first,
+                                                                I last) {
+  using Category = typename iterator_traits<I>::iterator_category;
+  if constexpr (is_base_of_v<random_access_iterator_tag, Category>)
+    return last - first;
+  else {
+    typename iterator_traits<I>::difference_type n = 0;
+    while (first != last) {
+      ++first;
+      ++n;
+    }
+    return n;
+  }
 }
-template <class I> constexpr I prev(I iter, ptrdiff_t n = 1) {
-  std::advance(iter, -n);
-  return iter;
+template <class I>
+constexpr I next(I i, typename iterator_traits<I>::difference_type n = 1) {
+  std::advance(i, n);
+  return i;
 }
-struct input_iterator_tag {};
-struct output_iterator_tag {};
-struct forward_iterator_tag {};
-struct bidirectional_iterator_tag {};
-struct random_access_iterator_tag {};
-struct contiguous_iterator_tag {};
+template <class I>
+constexpr I prev(I i, typename iterator_traits<I>::difference_type n = 1) {
+  std::advance(i, -n);
+  return i;
+}
 } // namespace std

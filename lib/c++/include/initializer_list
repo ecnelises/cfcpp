@@ -2,8 +2,8 @@
 #include <cstddef>
 namespace std {
 template <class T> class initializer_list {
-  const T *__first;
-  size_t __count;
+  const T *__first = nullptr;
+  size_t __count = 0;
 
 public:
   using value_type = T;
@@ -12,8 +12,23 @@ public:
   using size_type = size_t;
   using iterator = const T *;
   using const_iterator = const T *;
+  constexpr initializer_list() noexcept = default;
+#if __cplusplus >= 202603L
+  constexpr const T *data() const noexcept { return __first; }
+  constexpr bool empty() const noexcept { return __count == 0; }
+#endif
   constexpr size_t size() const noexcept { return __count; }
   constexpr const T *begin() const noexcept { return __first; }
   constexpr const T *end() const noexcept { return __first + __count; }
 };
+#if __cplusplus < 202603L
+template <class T> constexpr const T *begin(initializer_list<T> l) noexcept {
+  return l.begin();
+}
+template <class T> constexpr const T *end(initializer_list<T> l) noexcept {
+  return l.end();
+}
+#else
+#define __cpp_lib_initializer_list 202511L
+#endif
 } // namespace std

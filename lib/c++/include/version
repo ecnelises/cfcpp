@@ -2,11 +2,15 @@
 #if __cplusplus >= 202302L
 #define __cpp_lib_modules 202207L
 #endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_initializer_list 202511L
+#endif
 #include <__cf/version_any>
 #include <__cf/version_concepts>
 #include <__cf/version_exception>
 #include <__cf/version_expected>
 #include <__cf/version_functional>
+#include <__cf/version_iterator>
 #include <__cf/version_memory>
 #include <__cf/version_optional>
 #include <__cf/version_tuple>
