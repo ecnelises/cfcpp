@@ -40,6 +40,10 @@ The driver test compiles and executes `tests/programs/searchers.cpp` on the loca
 - [Sequence](../programs/range_sequences.cpp)compares 43,720 pairs of ternary sequences, with text length up to 6 and pattern length up to 3. It also checks the partial order and heap property of each prefix.
 - [Order statistics](../programs/order_statistics.cpp)Generate arrays of lengths 1 to 128 according to five distributions, compute the expected values for each rank using independent frequency tables, and verify the partitioning condition and element multiplicities, performing a total of 41,280 selections.
 
+### Independent model of integer arithmetic
+
+[Numerical algorithms and integer boundaries](../../docs/numeric.md) list exhaustive tests for 8-bit inputs, 64-bit random and boundary generators, VM counterexamples, and reference discrepancies. After executing `make arithmetic`, check `build/arithmetic.json`; both optimization levels should show zero discrepancies.
+
 ### Linux Cross Execution
 
 The optional cfcpp-sysroot tool unpacks a fixed version of Debian glibc, development files, and Linux UAPI headers into a new directory, requiring Python 3 and dpkg-deb. The initial run requires network access, after which the --offline option can be used to read from a verified archive cache. The --list option outputs all targets, download URLs, sizes, and expected SHA-256 hashes. The --verify option recalculates the file tree digest and checks it against the local manifest to detect unexpected modifications. The manifest resides in the same directory as the files and cannot be used to verify unknown file trees submitted by third parties. The repository does not contain third-party binary files.

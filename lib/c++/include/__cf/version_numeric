@@ -1,0 +1,10 @@
+#pragma once
+#define __cpp_lib_constexpr_numeric 201911L
+#define __cpp_lib_gcd_lcm 201606L
+#define __cpp_lib_interpolate 201902L
+#if __cplusplus >= 202302L
+#define __cpp_lib_ranges_iota 202202L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_saturation_arithmetic 202603L
+#endif

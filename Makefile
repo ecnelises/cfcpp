@@ -63,7 +63,11 @@ bitset: all
 ratio: all
 	python3 tests/ratio_exact.py --compiler $(BIN)/cfcpp-check --json $(BUILD)/ratio.json $(RATIO_FLAGS)
 
-numeric: all ratio
+.PHONY: arithmetic
+arithmetic: all
+	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)
+
+numeric: all ratio arithmetic
 	python3 tests/charconv_exact.py --compiler $(BIN)/cfcpp --count 512
 	python3 tests/float_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) --count 8192
 

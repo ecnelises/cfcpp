@@ -1,0 +1,73 @@
+#pragma once
+#include <limits>
+#include <type_traits>
+
+namespace std::__cf_numeric {
+using Word = unsigned long long;
+
+// [basic.fundamental] distinguishes the signed and unsigned integer
+// types from bool and the distinct character types.
+template <class T>
+concept Integer =
+    is_integral_v<T> && !is_same_v<remove_cv_t<T>, bool> &&
+    !is_same_v<remove_cv_t<T>, char> && !is_same_v<remove_cv_t<T>, wchar_t> &&
+    !is_same_v<remove_cv_t<T>, char8_t> &&
+    !is_same_v<remove_cv_t<T>, char16_t> &&
+    !is_same_v<remove_cv_t<T>, char32_t>;
+
+template <class T> constexpr Word magnitude(T x) noexcept {
+  Word bits = static_cast<Word>(x);
+  return x < 0 ? 0ull - bits : bits;
+}
+
+#if __cplusplus >= 202603L
+// The low word and a carry are sufficient for both clamping and the
+// wrapped result of <stdckdint.h>. Never negate a signed minimum.
+struct Exact {
+  Word low;
+  bool negative;
+  bool carry;
+
+  template <class R> constexpr bool fits() const noexcept {
+    if (carry)
+      return false;
+    if (negative)
+      return low <= magnitude(numeric_limits<R>::min());
+    return low <= static_cast<Word>(numeric_limits<R>::max());
+  }
+  template <class R> constexpr R wrapped() const noexcept {
+    return static_cast<R>(negative ? 0ull - low : low);
+  }
+  template <class R> constexpr R clamp() const noexcept {
+    if (fits<R>())
+      return wrapped<R>();
+    return negative ? numeric_limits<R>::min() : numeric_limits<R>::max();
+  }
+  template <class R> constexpr bool store(R *p) const noexcept {
+    *p = wrapped<R>();
+    return !fits<R>();
+  }
+};
+
+template <class T> constexpr Exact expand(T x) noexcept {
+  return {magnitude(x), x < 0, false};
+}
+
+constexpr Exact combine(Exact a, Exact b, bool subtract) noexcept {
+  if (subtract)
+    b.negative = !b.negative;
+  if (a.negative == b.negative) {
+    Word sum = a.low + b.low;
+    return {sum, a.negative, sum < a.low};
+  }
+  if (a.low < b.low)
+    return {b.low - a.low, b.negative, false};
+  return {a.low - b.low, a.negative, false};
+}
+
+constexpr Exact multiply(Exact a, Exact b) noexcept {
+  bool carry = b.low != 0 && a.low > numeric_limits<Word>::max() / b.low;
+  return {a.low * b.low, a.negative != b.negative, carry};
+}
+#endif
+} // namespace std::__cf_numeric

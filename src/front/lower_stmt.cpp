@@ -1,3 +1,4 @@
+#include "front/diagnostic.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
 #include <algorithm>
@@ -607,10 +608,7 @@ void Lower::function(Function &f, bool as_base) {
   out.local = f.local;
   out.weak = f.weak;
   out.constant = f.constant;
-  if (checked && !ctx.opt.resources.empty()) {
-    auto headers = (ctx.opt.resources / "c++/include").lexically_normal();
-    out.library = f.loc.file.starts_with(headers.string() + "/");
-  }
+  out.library = checked && is_library_location(f.loc, ctx.opt);
   b.loc = f.loc;
   // A function address is a constant even if a call to the function
   // would be invalid in constant evaluation. Keep only the signature

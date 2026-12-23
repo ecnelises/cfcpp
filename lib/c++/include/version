@@ -22,6 +22,7 @@
 #include <__cf/version_memory>
 #include <__cf/version_memory_resource>
 #include <__cf/version_new>
+#include <__cf/version_numeric>
 #include <__cf/version_optional>
 #include <__cf/version_ranges>
 #include <__cf/version_ratio>
@@ -29,6 +30,7 @@
 #include <__cf/version_span>
 #include <__cf/version_spanstream>
 #include <__cf/version_sstream>
+#include <__cf/version_stdckdint>
 #include <__cf/version_string>
 #include <__cf/version_syncstream>
 #include <__cf/version_tuple>

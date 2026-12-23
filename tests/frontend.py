@@ -78,6 +78,9 @@ int main() { example::Site::record(); }
         def test_range_sequences(self):
             self.check_native_model("range_sequences", 23, "43720 pairs\n")
 
+        def test_saturation(self):
+            self.check_native_model("saturation", 26, "131072 saturation pairs\n")
+
         def test_order_statistics(self):
             self.check_native_model("order_statistics", 20, "41280 selections\n")
 
@@ -656,6 +659,21 @@ int main(){ int32_t n = -42; assert(++n); if(true and n < 0) printf("%d", abs(n)
                         self.assertIn("ranges_operations", notes[1:])
                     if suffix == "cb":
                         self.assertEqual(notes[-1], source.name)
+
+        def test_library_mandate_notes(self):
+            cases = ROOT / "tests/conformance/cases/diagnostics"
+            for suffix, header in [("checked-bool", "stdckdint.h"), ("gcd-bool", "numeric")]:
+                with self.subTest(suffix=suffix):
+                    path = cases / f"numeric-{suffix}.cpp"
+                    line, = [i for i, text in enumerate(path.read_text().splitlines(), 1)
+                             if "// cf-fail" in text]
+                    diag = json.loads(tool("check", "-std=c++26", "--json", path, ok=False))
+                    self.assertEqual(diag["code"], "E.static_assert")
+                    self.assertEqual(Path(diag["location"]["file"]), path)
+                    self.assertEqual(diag["location"]["line"], line)
+                    note, = [n for n in diag["notes"] if "library requirement" in n["message"]]
+                    self.assertEqual(Path(note["location"]["file"]).name, header)
+                    self.assertGreater(note["location"]["line"], 0)
 
         def test_library_diagnostics(self):
             for header, src, reason in [

@@ -1,81 +1,352 @@
 #pragma once
+#include <__cf/function_objects>
+#include <__cf/integer_arithmetic>
+#include <__cf/version_numeric>
+#if __cplusplus >= 202302L
+#include <__cf/algorithm_result>
+#endif
 #include <iterator>
+#include <optional>
+#include <utility>
+
 namespace std {
+
+template <class I, class T, class Op>
+constexpr T accumulate(I first, I last, T init, Op op) {
+  for (; first != last; ++first)
+    init = op(std::move(init), *first);
+  return init;
+}
 template <class I, class T> constexpr T accumulate(I first, I last, T init) {
-  for (; first != last; ++first)
-    init = init + *first;
+  return std::accumulate(first, last, std::move(init), plus<>{});
+}
+
+template <class I, class J, class T, class Add, class Mul>
+constexpr T inner_product(I first, I last, J other, T init, Add add, Mul mul) {
+  for (; first != last; ++first, ++other)
+    init = add(std::move(init), mul(*first, *other));
   return init;
 }
-template <class I, class T, class F>
-constexpr T accumulate(I first, I last, T init, F op) {
-  for (; first != last; ++first)
-    init = op(init, *first);
-  return init;
+template <class I, class J, class T>
+constexpr T inner_product(I first, I last, J other, T init) {
+  return std::inner_product(first, last, other, std::move(init), plus<>{},
+                            multiplies<>{});
 }
+
+namespace __cf_numeric {
+// Reductions and scans require construction of the running value but
+// need not have an assignment operator. Reconstruct only in that case.
+template <class T, bool = is_move_assignable_v<T>> struct Running {
+  T value;
+  constexpr T &get() { return value; }
+  constexpr void set(T next) { value = std::move(next); }
+};
+template <class T> struct Running<T, false> {
+  optional<T> value;
+  constexpr explicit Running(T &&init) : value(in_place, std::move(init)) {}
+  constexpr T &get() { return *value; }
+  constexpr void set(T next) { value.emplace(std::move(next)); }
+};
+} // namespace __cf_numeric
+template <class I, class T, class Add, class Unary>
+constexpr T transform_reduce(I first, I last, T init, Add add,
+                             Unary transform) {
+  __cf_numeric::Running<T> sum{std::move(init)};
+  for (; first != last; ++first)
+    sum.set(add(sum.get(), transform(*first)));
+  return std::move(sum.get());
+}
+template <class I, class J, class T, class Add, class Mul>
+constexpr T transform_reduce(I first, I last, J other, T init, Add add,
+                             Mul mul) {
+  __cf_numeric::Running<T> sum{std::move(init)};
+  for (; first != last; ++first, ++other)
+    sum.set(add(sum.get(), mul(*first, *other)));
+  return std::move(sum.get());
+}
+template <class I, class J, class T>
+constexpr T transform_reduce(I first, I last, J other, T init) {
+  return std::transform_reduce(first, last, other, std::move(init), plus<>{},
+                               multiplies<>{});
+}
+template <class I, class T, class Op>
+constexpr T reduce(I first, I last, T init, Op op) {
+  return std::transform_reduce(first, last, std::move(init), std::move(op),
+                               identity{});
+}
+template <class I, class T> constexpr T reduce(I first, I last, T init) {
+  return std::reduce(first, last, std::move(init), plus<>{});
+}
+template <class I>
+constexpr typename iterator_traits<I>::value_type reduce(I first, I last) {
+  using T = typename iterator_traits<I>::value_type;
+  return std::reduce(first, last, T{});
+}
+template <class I, class O, class Op>
+constexpr O partial_sum(I first, I last, O result, Op op) {
+  if (first == last)
+    return result;
+  using T = typename iterator_traits<I>::value_type;
+  T sum(*first);
+  *result = sum;
+  ++result;
+  while (++first != last) {
+    sum = op(std::move(sum), *first);
+    *result = sum;
+    ++result;
+  }
+  return result;
+}
+template <class I, class O> constexpr O partial_sum(I first, I last, O result) {
+  return std::partial_sum(first, last, result, plus<>{});
+}
+template <class I, class O, class Op>
+constexpr O adjacent_difference(I first, I last, O result, Op op) {
+  if (first == last)
+    return result;
+  using T = typename iterator_traits<I>::value_type;
+  T previous(*first);
+  *result = previous;
+  ++result;
+  while (++first != last) {
+    T current(*first);
+    *result = op(current, std::move(previous));
+    ++result;
+    previous = std::move(current);
+  }
+  return result;
+}
+template <class I, class O>
+constexpr O adjacent_difference(I first, I last, O result) {
+  return std::adjacent_difference(first, last, result, minus<>{});
+}
+
+template <class I, class O, class T, class Op, class Unary>
+constexpr O transform_exclusive_scan(I first, I last, O result, T init, Op op,
+                                     Unary unary) {
+  __cf_numeric::Running<T> sum{std::move(init)};
+  // A single-pass increment can invalidate all references to the
+  // previous element. Save an ordinary input value before reading ahead.
+  // Do not evaluate a final unused sum (which could overflow).
+  using V = typename iterator_traits<I>::value_type;
+  using Ref = decltype(*first);
+  if constexpr (!forward_iterator<I> && is_same_v<V, remove_cvref_t<Ref>> &&
+                is_constructible_v<V, Ref>) {
+    while (first != last) {
+      V saved(*first);
+      ++first;
+      *result = sum.get();
+      ++result;
+      if (first != last)
+        sum.set(op(sum.get(), unary(std::forward<Ref>(saved))));
+    }
+    return result;
+  }
+  while (first != last) {
+    // A forward iterator also permits looking ahead through a copy.
+    // Compute the next prefix before writing over a possible alias.
+    if constexpr (forward_iterator<I>) {
+      I next = first;
+      if (++next == last) {
+        *result = sum.get();
+        ++result;
+        break;
+      }
+    }
+    T next = op(sum.get(), unary(*first));
+    *result = sum.get();
+    ++result;
+    ++first;
+    sum.set(std::move(next));
+  }
+  return result;
+}
+template <class I, class O, class T, class Op>
+constexpr O exclusive_scan(I first, I last, O result, T init, Op op) {
+  return std::transform_exclusive_scan(first, last, result, std::move(init),
+                                       std::move(op), identity{});
+}
+template <class I, class O, class T>
+constexpr O exclusive_scan(I first, I last, O result, T init) {
+  return std::exclusive_scan(first, last, result, std::move(init), plus<>{});
+}
+template <class I, class O, class Op, class Unary, class T>
+constexpr O transform_inclusive_scan(I first, I last, O result, Op op,
+                                     Unary unary, T init) {
+  __cf_numeric::Running<T> sum{std::move(init)};
+  for (; first != last; ++first, ++result) {
+    sum.set(op(sum.get(), unary(*first)));
+    *result = sum.get();
+  }
+  return result;
+}
+template <class I, class O, class Op, class Unary>
+constexpr O transform_inclusive_scan(I first, I last, O result, Op op,
+                                     Unary unary) {
+  if (first == last)
+    return result;
+  auto init = unary(*first);
+  *result = init;
+  ++first;
+  ++result;
+  return std::transform_inclusive_scan(first, last, result, std::move(op),
+                                       std::move(unary), std::move(init));
+}
+template <class I, class O, class Op, class T>
+constexpr O inclusive_scan(I first, I last, O result, Op op, T init) {
+  return std::transform_inclusive_scan(first, last, result, std::move(op),
+                                       identity{}, std::move(init));
+}
+template <class I, class O, class Op>
+constexpr O inclusive_scan(I first, I last, O result, Op op) {
+  if (first == last)
+    return result;
+  using T = typename iterator_traits<I>::value_type;
+  T init(*first);
+  *result = init;
+  ++first;
+  ++result;
+  return std::inclusive_scan(first, last, result, std::move(op),
+                             std::move(init));
+}
+template <class I, class O>
+constexpr O inclusive_scan(I first, I last, O result) {
+  return std::inclusive_scan(first, last, result, plus<>{});
+}
+
 template <class I, class T> constexpr void iota(I first, I last, T value) {
   for (; first != last; ++first, ++value)
     *first = value;
 }
-template <class I, class J, class T>
-constexpr T inner_product(I first, I last, J other, T init) {
-  for (; first != last; ++first, ++other)
-    init = init + *first * *other;
-  return init;
-}
-template <class I, class O> constexpr O partial_sum(I first, I last, O out) {
-  if (first == last)
-    return out;
-  auto total = *first;
-  *out = total;
-  while (++first != last) {
-    total += *first;
-    *++out = total;
+#if __cplusplus >= 202302L
+namespace ranges {
+template <class O, class T> using iota_result = out_value_result<O, T>;
+namespace __cf_algo {
+struct Iota {
+  template <class O, class S, class T>
+    requires input_or_output_iterator<O> && sentinel_for<S, O> &&
+             weakly_incrementable<T> && indirectly_writable<O, const T &>
+  constexpr iota_result<O, T> operator()(O first, S last, T value) const {
+    while (first != last) {
+      *first = std::as_const(value);
+      ++first;
+      ++value;
+    }
+    return {std::move(first), std::move(value)};
   }
-  return ++out;
-}
-template <class I, class O>
-constexpr O adjacent_difference(I first, I last, O out) {
-  if (first == last)
-    return out;
-  auto previous = *first;
-  *out = previous;
-  while (++first != last) {
-    auto next = *first;
-    *++out = next - previous;
-    previous = next;
+  template <class R, class T>
+    requires weakly_incrementable<T> && output_range<R, const T &>
+  constexpr iota_result<borrowed_iterator_t<R>, T> operator()(R &&r,
+                                                              T value) const {
+    auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(value));
+    return {std::move(result.out), std::move(result.value)};
   }
-  return ++out;
+};
+} // namespace __cf_algo
+inline constexpr __cf_algo::Iota iota{};
+} // namespace ranges
+#endif
+
+namespace __cf_numeric {
+template <class C, class T> constexpr Word argument(T x) noexcept {
+  static_assert(is_integral_v<T> && !is_same_v<remove_cv_t<T>, bool>);
+  Word v = magnitude(x);
+  __builtin_cfcpp_precondition(v <=
+                               static_cast<Word>(numeric_limits<C>::max()));
+  return v;
 }
-template <class I, class T> constexpr T reduce(I first, I last, T init) {
-  return std::accumulate(first, last, init);
-}
-template <class I, class T, class F>
-constexpr T reduce(I first, I last, T init, F op) {
-  return std::accumulate(first, last, init, op);
-}
-template <class M, class N> constexpr auto gcd(M m, N n) {
-  auto a = m + N(0);
-  auto b = n + M(0);
-  if (a < 0)
-    a = -a;
-  if (b < 0)
-    b = -b;
+constexpr Word divisor(Word a, Word b) noexcept {
   while (b != 0) {
-    auto r = a % b;
+    Word next = a % b;
     a = b;
-    b = r;
+    b = next;
   }
   return a;
 }
-template <class M, class N> constexpr auto lcm(M m, N n) {
-  auto g = std::gcd(m, n);
-  auto value = g == 0 ? g : (m / g) * n;
-  return value < 0 ? -value : value;
+} // namespace __cf_numeric
+template <class M, class N> constexpr common_type_t<M, N> gcd(M m, N n) {
+  using namespace __cf_numeric;
+  using C = common_type_t<M, N>;
+  return static_cast<C>(divisor(argument<C>(m), argument<C>(n)));
 }
-template <class T> constexpr T midpoint(T a, T b) noexcept {
-  using W = unsigned long long;
-  if (a < b)
-    return a + static_cast<T>((static_cast<W>(b) - static_cast<W>(a)) / 2);
-  return a - static_cast<T>((static_cast<W>(a) - static_cast<W>(b)) / 2);
+template <class M, class N> constexpr common_type_t<M, N> lcm(M m, N n) {
+  using namespace __cf_numeric;
+  using C = common_type_t<M, N>;
+  Word a = argument<C>(m);
+  Word b = argument<C>(n);
+  if (a == 0 || b == 0)
+    return 0;
+  a /= divisor(a, b);
+  __builtin_cfcpp_precondition(a <=
+                               static_cast<Word>(numeric_limits<C>::max()) / b);
+  return static_cast<C>(a * b);
 }
+
+template <class T>
+  requires(is_arithmetic_v<T> && !is_same_v<remove_cv_t<T>, bool>)
+constexpr T midpoint(T a, T b) noexcept {
+  if constexpr (is_integral_v<T>) {
+    using U = make_unsigned_t<T>;
+    if (a < b) {
+      U gap = static_cast<U>(b) - static_cast<U>(a);
+      return static_cast<T>(a + static_cast<T>(gap / 2));
+    }
+    U gap = static_cast<U>(a) - static_cast<U>(b);
+    return static_cast<T>(a - static_cast<T>(gap / 2));
+  } else {
+    // Keep the small operand intact when halving it could underflow.
+    // The addition of the two half-sized large operands is safe.
+    T high = numeric_limits<T>::max() / 2;
+    T low = numeric_limits<T>::min() * 2;
+    T x = a < 0 ? -a : a;
+    T y = b < 0 ? -b : b;
+    if (x <= high && y <= high)
+      return (a + b) / 2;
+    if (x < low)
+      return a + b / 2;
+    if (y < low)
+      return a / 2 + b;
+    return a / 2 + b / 2;
+  }
+}
+template <class T>
+  requires is_object_v<T>
+constexpr T *midpoint(T *a, T *b) {
+  static_assert(sizeof(T) > 0);
+  return a + (b - a) / 2;
+}
+
+#if __cplusplus >= 202603L
+template <__cf_numeric::Integer T>
+constexpr T saturating_add(T x, T y) noexcept {
+  using namespace __cf_numeric;
+  Exact value = combine(expand(x), expand(y), false);
+  return value.clamp<T>();
+}
+template <__cf_numeric::Integer T>
+constexpr T saturating_sub(T x, T y) noexcept {
+  using namespace __cf_numeric;
+  Exact value = combine(expand(x), expand(y), true);
+  return value.clamp<T>();
+}
+template <__cf_numeric::Integer T>
+constexpr T saturating_mul(T x, T y) noexcept {
+  using namespace __cf_numeric;
+  Exact value = multiply(expand(x), expand(y));
+  return value.clamp<T>();
+}
+template <__cf_numeric::Integer T>
+constexpr T saturating_div(T x, T y) noexcept {
+  __builtin_cfcpp_precondition(y != 0);
+  if constexpr (is_signed_v<T>)
+    if (x == numeric_limits<T>::min() && y == -1)
+      return numeric_limits<T>::max();
+  return static_cast<T>(x / y);
+}
+template <__cf_numeric::Integer R, __cf_numeric::Integer T>
+constexpr R saturating_cast(T x) noexcept {
+  __cf_numeric::Exact value = __cf_numeric::expand(x);
+  return value.clamp<R>();
+}
+#endif
 } // namespace std
