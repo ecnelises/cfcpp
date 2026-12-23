@@ -53,6 +53,10 @@ Observe `code=E.vm.ub.lifetime` and `location`. The native version of the same p
 
 For example, running `cfcpp --run --json tests/conformance/cases/vm/coroutine-local.cpp` reveals the source of stale references. Automatic objects within a frame utilize separate virtual storage, meaning the VM may differ from the native frame in size and address layout. The current checks do not cover all cases of multithreaded handover, forged handles, or storage reuse by all user-defined allocators.
 
+## Memory resources
+
+Allocations from a [polymorphic memory resource](memory-resources.md) establish new pointer identities. The VM checks the lifetime of that allocation and its upstream allocations upon access, and verifies boundaries based on the requested number of bytes. Deallocation must also match the original address, size, and alignment. You can use `tests/conformance/cases/vm/pmr-expired.cpp` to check whether old pointers correctly report `E.vm.ub.lifetime` after in-place reallocation in an external buffer.
+
 ## Variable arguments
 
 [The parameter list](varargs.md)is tracked per call frame, with the read cursor retaining paired type and source information. `E.vm.ub.va-list`indicates a list lifetime or pairing error, `E.vm.ub.va-exhausted`corresponds to out-of-bounds parameter access, `E.vm.ub.va-type`corresponds to a type mismatch, and `E.vm.ub.va-start`corresponds to a trailing named parameter that does not meet the requirements in older versions. Tests execute these paths within the VM.

@@ -23,6 +23,7 @@ class VM {
   struct Provenance {
     uint64_t owner = 0, lo = 0, hi = 0;
     size_t path = 0;
+    uint64_t allocation = 0;
     bool operator==(const Provenance &) const = default;
   };
   struct Value {
@@ -103,8 +104,21 @@ class VM {
   std::unordered_map<uint64_t, ArgumentSequence> sequences;
   std::unordered_map<uint64_t, int> active_lists;
   // Suspended frames retain independently tracked automatic objects.
-  std::unordered_map<uint64_t, std::unordered_map<uint64_t, uint64_t>>
-      coroutine_slots;
+  struct CoroutineFrame {
+    uint64_t limit;
+    std::unordered_map<uint64_t, uint64_t> objects;
+  };
+  std::map<uint64_t, CoroutineFrame> coroutine_frames;
+  // A resource can subdivide a parent allocation. Equal addresses returned
+  // on two occasions must not give a stale pointer a new lifetime.
+  struct ResourceAllocation {
+    Value resource, backing;
+    uint64_t size, alignment;
+  };
+  uint64_t next_allocation = 1;
+  std::unordered_map<uint64_t, ResourceAllocation> resource_allocations;
+  Value memory_resource(string_view name, const vector<Value> &args);
+  void check_allocation(uint64_t allocation) const;
   Value cursor(Value list);
   Value next_argument(Value list, Type type, string_view spelling);
   Value invoke(const string &name, const vector<Value> &args, int depth,

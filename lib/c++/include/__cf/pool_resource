@@ -1,0 +1,192 @@
+#pragma once
+#include <__cf/memory_resource>
+
+namespace std::pmr {
+struct pool_options {
+  size_t max_blocks_per_chunk = 0;
+  size_t largest_required_pool_block = 0;
+};
+} // namespace std::pmr
+
+namespace std::__cf {
+class PoolGuard {
+  atomic_flag *lock;
+
+public:
+  explicit PoolGuard(atomic_flag *flag) : lock(flag) {
+    if (lock)
+      while (lock->test_and_set(memory_order_acquire)) {
+      }
+  }
+  ~PoolGuard() {
+    if (lock)
+      lock->clear(memory_order_release);
+  }
+};
+
+class PoolStorage {
+  // Lanes 0..9 have strides 8, 16, ..., 4096. Larger requests have their
+  // own upstream allocation. Keep the bitmap outside the client storage.
+  static constexpr size_t direct = 10;
+  struct Chunk {
+    Chunk *next;
+    void *data;
+    size_t bytes, alignment, count;
+    unsigned long long available;
+  };
+  Chunk *lanes[direct + 1]{};
+  pmr::pool_options config;
+  pmr::memory_resource *source;
+  atomic_flag flag;
+  bool shared;
+  atomic_flag *lock() { return shared ? &flag : nullptr; }
+  static size_t rounded(size_t n) {
+    size_t stride = 8;
+    while (stride < n)
+      stride *= 2;
+    return stride;
+  }
+  size_t index(size_t bytes, size_t alignment) const {
+    if (bytes > config.largest_required_pool_block || alignment > 4096)
+      return direct;
+    size_t i = 0;
+    while ((size_t(8) << i) < bytes || (size_t(8) << i) < alignment)
+      ++i;
+    return i;
+  }
+  Chunk *grow(size_t i, size_t size, size_t alignment, size_t count) {
+    auto pad = alignof(Chunk) - 1;
+    if (size > static_cast<size_t>(-1) - sizeof(Chunk) - pad)
+      throw bad_alloc{};
+    if (alignment < alignof(Chunk))
+      alignment = alignof(Chunk);
+    auto payload = (size + pad) & ~pad;
+    auto n = payload + sizeof(Chunk);
+    auto data = source->allocate(n, alignment);
+    auto p =
+        reinterpret_cast<Chunk *>(static_cast<unsigned char *>(data) + payload);
+    auto mask = count == 64 ? ~0ULL : (1ULL << count) - 1;
+    lanes[i] =
+        std::construct_at(p, Chunk{lanes[i], data, n, alignment, count, mask});
+    return lanes[i];
+  }
+  void free_chunk(Chunk *p) {
+    auto data = p->data;
+    auto n = p->bytes;
+    auto alignment = p->alignment;
+    std::destroy_at(p);
+    source->deallocate(data, n, alignment);
+  }
+
+public:
+  PoolStorage(const pmr::pool_options &opts, pmr::memory_resource *r,
+              bool thread_safe)
+      : config(opts), source(r), shared(thread_safe) {
+    __builtin_cfcpp_precondition(source != nullptr);
+    auto &largest = config.largest_required_pool_block;
+    largest = (!largest || largest > 4096) ? 4096 : rounded(largest);
+    auto &max = config.max_blocks_per_chunk;
+    if (!max || max > 64)
+      max = 64;
+  }
+  pmr::memory_resource *upstream() const { return source; }
+  pmr::pool_options options() const { return config; }
+  void release(pmr::memory_resource *owner) {
+    PoolGuard guard(lock());
+#ifdef __CFCPP_VM__
+    pmr::__cf_pmr_release(owner);
+#endif
+    for (size_t i = 0; i <= direct; ++i) {
+      while (lanes[i]) {
+        auto block = lanes[i];
+        lanes[i] = block->next;
+        free_chunk(block);
+      }
+    }
+  }
+  void *allocate(size_t bytes, size_t alignment) {
+    PoolGuard guard(lock());
+    auto i = index(bytes, alignment);
+    if (i == direct)
+      return grow(i, bytes ? bytes : 1, alignment, 1)->data;
+    auto stride = size_t(8) << i;
+    auto chunk = lanes[i];
+    while (chunk && !chunk->available)
+      chunk = chunk->next;
+    if (!chunk) {
+      size_t count = lanes[i] ? 2 * lanes[i]->count : 4;
+      if (count > config.max_blocks_per_chunk)
+        count = config.max_blocks_per_chunk;
+      chunk = grow(i, stride * count, stride, count);
+    }
+    size_t slot = 0;
+    while (!(chunk->available & (1ULL << slot)))
+      ++slot;
+    chunk->available &= chunk->available - 1;
+    return static_cast<unsigned char *>(chunk->data) + stride * slot;
+  }
+  void deallocate(void *p, size_t bytes, size_t alignment) {
+    PoolGuard guard(lock());
+    auto i = index(bytes, alignment);
+    if (i == direct) {
+      auto link = &lanes[i];
+      while (*link && (*link)->data != p)
+        link = &(*link)->next;
+      __builtin_cfcpp_precondition(*link != nullptr);
+      auto block = *link;
+      *link = block->next;
+      free_chunk(block);
+      return;
+    }
+    auto stride = size_t(8) << i;
+    for (auto chunk = lanes[i]; chunk; chunk = chunk->next) {
+      auto offset =
+          reinterpret_cast<size_t>(p) - reinterpret_cast<size_t>(chunk->data);
+      if (offset < stride * chunk->count) {
+        auto bit = 1ULL << (offset / stride);
+        __builtin_cfcpp_precondition(!(offset % stride) &&
+                                     !(chunk->available & bit));
+        chunk->available |= bit;
+        return;
+      }
+    }
+    __builtin_cfcpp_precondition(false);
+  }
+};
+} // namespace std::__cf
+
+namespace std::pmr {
+#define __CF_POOL_RESOURCE(Name, Shared)                                       \
+  class Name : public memory_resource {                                        \
+    __cf::PoolStorage storage;                                                 \
+                                                                               \
+  public:                                                                      \
+    Name(const pool_options &opts, memory_resource *resource)                  \
+        : storage(opts, resource, Shared) {}                                   \
+    Name() : Name(pool_options(), get_default_resource()) {}                   \
+    explicit Name(memory_resource *resource)                                   \
+        : Name(pool_options(), resource) {}                                    \
+    explicit Name(const pool_options &opts)                                    \
+        : Name(opts, get_default_resource()) {}                                \
+    Name(const Name &) = delete;                                               \
+    Name &operator=(const Name &) = delete;                                    \
+    ~Name() override { release(); }                                            \
+    void release() { storage.release(this); }                                  \
+    memory_resource *upstream_resource() const { return storage.upstream(); }  \
+    pool_options options() const { return storage.options(); }                 \
+                                                                               \
+  protected:                                                                   \
+    void *do_allocate(size_t bytes, size_t alignment) override {               \
+      return storage.allocate(bytes, alignment);                               \
+    }                                                                          \
+    void do_deallocate(void *p, size_t bytes, size_t alignment) override {     \
+      storage.deallocate(p, bytes, alignment);                                 \
+    }                                                                          \
+    bool do_is_equal(const memory_resource &other) const noexcept override {   \
+      return this == &other;                                                   \
+    }                                                                          \
+  };
+__CF_POOL_RESOURCE(synchronized_pool_resource, true)
+__CF_POOL_RESOURCE(unsynchronized_pool_resource, false)
+#undef __CF_POOL_RESOURCE
+} // namespace std::pmr

@@ -1,0 +1,3 @@
+#pragma once
+#define __cpp_lib_memory_resource 201603L
+#define __cpp_lib_polymorphic_allocator 201902L

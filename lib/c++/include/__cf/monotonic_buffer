@@ -1,0 +1,105 @@
+#pragma once
+#include <__cf/memory_resource>
+
+namespace std::pmr {
+class monotonic_buffer_resource : public memory_resource {
+  struct Block {
+    Block *previous;
+    void *address;
+    size_t bytes;
+    size_t alignment;
+  };
+  memory_resource *upstream;
+  Block *blocks = nullptr;
+  void *initial = nullptr;
+  size_t capacity = 0;
+  size_t first_size;
+  void *cursor = nullptr;
+  size_t space = 0;
+  size_t next_size;
+
+  static size_t increase(size_t size) {
+    return size > static_cast<size_t>(-1) / 2 ? static_cast<size_t>(-1)
+                                              : 2 * size;
+  }
+  void grow(size_t bytes, size_t alignment) {
+    // Store the link at the end. The upstream address keeps the alignment
+    // requested by the caller and the entire prefix is available for data.
+    auto size = bytes > next_size ? bytes : next_size;
+    auto pad = alignof(Block) - 1;
+    if (size > static_cast<size_t>(-1) - sizeof(Block) - pad)
+      throw bad_alloc{};
+    size = (size + pad) & ~pad;
+    if (alignment < alignof(Block))
+      alignment = alignof(Block);
+    auto n = size + sizeof(Block);
+    void *raw = upstream->allocate(n, alignment);
+    auto trailer =
+        reinterpret_cast<Block *>(static_cast<unsigned char *>(raw) + size);
+    blocks = std::construct_at(trailer, Block{blocks, raw, n, alignment});
+    cursor = raw;
+    space = size;
+    next_size = increase(next_size);
+  }
+
+public:
+  explicit monotonic_buffer_resource(memory_resource *resource)
+      : monotonic_buffer_resource(1024, resource) {}
+  monotonic_buffer_resource(size_t initial_size, memory_resource *resource)
+      : upstream(resource), first_size(initial_size), next_size(initial_size) {
+    __builtin_cfcpp_precondition(upstream && initial_size > 0);
+  }
+  monotonic_buffer_resource(void *buffer, size_t buffer_size,
+                            memory_resource *resource)
+      : upstream(resource), initial(buffer), capacity(buffer_size),
+        first_size(increase(buffer_size ? buffer_size : 1)), cursor(buffer),
+        space(buffer_size), next_size(first_size) {
+    __builtin_cfcpp_precondition(upstream && (buffer || !buffer_size));
+  }
+  monotonic_buffer_resource()
+      : monotonic_buffer_resource(get_default_resource()) {}
+  explicit monotonic_buffer_resource(size_t initial_size)
+      : monotonic_buffer_resource(initial_size, get_default_resource()) {}
+  monotonic_buffer_resource(void *buffer, size_t buffer_size)
+      : monotonic_buffer_resource(buffer, buffer_size, get_default_resource()) {
+  }
+  monotonic_buffer_resource(const monotonic_buffer_resource &) = delete;
+  monotonic_buffer_resource &
+  operator=(const monotonic_buffer_resource &) = delete;
+  ~monotonic_buffer_resource() override { release(); }
+  void release() {
+#ifdef __CFCPP_VM__
+    __cf_pmr_release(this);
+#endif
+    while (blocks) {
+      auto block = blocks;
+      blocks = block->previous;
+      auto ptr = block->address;
+      auto bytes = block->bytes;
+      auto alignment = block->alignment;
+      std::destroy_at(block);
+      upstream->deallocate(ptr, bytes, alignment);
+    }
+    cursor = initial;
+    space = capacity;
+    next_size = first_size;
+  }
+  memory_resource *upstream_resource() const { return upstream; }
+
+protected:
+  void *do_allocate(size_t bytes, size_t alignment) override {
+    if (!bytes)
+      bytes = 1;
+    if (!cursor || !std::align(alignment, bytes, cursor, space))
+      grow(bytes, alignment);
+    void *result = cursor;
+    cursor = static_cast<unsigned char *>(cursor) + bytes;
+    space -= bytes;
+    return result;
+  }
+  void do_deallocate(void *, size_t, size_t) override {}
+  bool do_is_equal(const memory_resource &other) const noexcept override {
+    return this == &other;
+  }
+};
+} // namespace std::pmr

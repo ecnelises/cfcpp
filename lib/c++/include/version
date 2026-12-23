@@ -12,8 +12,10 @@
 #include <__cf/version_exception>
 #include <__cf/version_expected>
 #include <__cf/version_functional>
+#include <__cf/version_generator>
 #include <__cf/version_iterator>
 #include <__cf/version_memory>
+#include <__cf/version_memory_resource>
 #include <__cf/version_optional>
 #include <__cf/version_ranges>
 #include <__cf/version_span>

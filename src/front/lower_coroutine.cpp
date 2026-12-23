@@ -71,15 +71,16 @@ void persist(Lower &lower, FrameLayout &layout) {
 } // namespace
 
 void Lower::free_coroutine() {
+  auto deallocate = source->coroutine->deallocate;
+  vector<int> args{coroutine.frame};
+  if (deallocate && deallocate->params.size() == 2)
+    args.push_back(b.emit(ir::Load, ir::U64,
+                          {offset(coroutine.frame, coroutine.size_offset)}));
   if (checked)
     external("__cf_coro_detach", ir::Void, {coroutine.frame});
-  if (auto deallocate = source->coroutine->deallocate) {
-    vector<int> args{coroutine.frame};
-    if (deallocate->params.size() == 2)
-      args.push_back(b.emit(ir::Load, ir::U64,
-                            {offset(coroutine.frame, coroutine.size_offset)}));
+  if (deallocate)
     external(deallocate->symbol, ir::Void, std::move(args));
-  } else
+  else
     external(checked ? "__cf_delete" : "free", ir::Void, {coroutine.frame});
 }
 

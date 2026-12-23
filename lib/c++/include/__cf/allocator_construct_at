@@ -1,0 +1,22 @@
+#pragma once
+#include <__cf/allocator>
+#include <tuple>
+
+namespace std {
+namespace __cf {
+template <class T, class Tuple, size_t... I>
+constexpr T *construct_elements(T *p, Tuple &&args,
+                                integer_sequence<size_t, I...>) {
+  return std::construct_at(p, std::get<I>(std::forward<Tuple>(args))...);
+}
+} // namespace __cf
+template <class T, class Alloc, class... Args>
+constexpr T *uninitialized_construct_using_allocator(T *p, const Alloc &a,
+                                                     Args &&...args) {
+  auto values =
+      std::uses_allocator_construction_args<T>(a, std::forward<Args>(args)...);
+  return std::__cf::construct_elements(
+      p, std::move(values),
+      make_index_sequence<tuple_size_v<decltype(values)>>{});
+}
+} // namespace std

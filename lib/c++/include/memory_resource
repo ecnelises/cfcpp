@@ -1,0 +1,5 @@
+#pragma once
+#include <__cf/monotonic_buffer>
+#include <__cf/polymorphic_allocator>
+#include <__cf/pool_resource>
+#include <__cf/version_memory_resource>

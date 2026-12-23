@@ -1,0 +1,6 @@
+#pragma once
+#include <cstddef>
+namespace std::pmr {
+class memory_resource;
+template <class T = byte> class polymorphic_allocator;
+} // namespace std::pmr

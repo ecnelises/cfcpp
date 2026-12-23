@@ -169,6 +169,8 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
     p = pointer(p.bits);
   if (!p.origin.owner)
     ub("provenance", "pointer has no associated object");
+  if (p.origin.allocation)
+    check_allocation(p.origin.allocation);
   auto it = memory.find(p.origin.owner);
   if (it == memory.end())
     ub("lifetime", "access outside object lifetime");
@@ -398,20 +400,34 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
                       const vector<string> &types) {
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
+  if (!strict && name.starts_with("__cf_pmr_"))
+    return memory_resource(name, args);
   if (!strict && name == "__cf_coro_attach" && args.size() == 2) {
     auto frame = args.front();
-    resolve(frame, args[1].bits, true, 8);
-    if (!coroutine_slots.try_emplace(frame.bits).second)
+    auto size = args[1].bits;
+    auto [region, off] = resolve(frame, size, true, 8, true);
+    auto limit = frame.bits + size;
+    auto next_frame = coroutine_frames.lower_bound(frame.bits);
+    if ((next_frame != coroutine_frames.end() && next_frame->first < limit) ||
+        (next_frame != coroutine_frames.begin() &&
+         std::prev(next_frame)->second.limit > frame.bits))
       ub("lifetime", "overlapping active coroutine frames");
+    coroutine_frames.emplace_hint(next_frame, frame.bits,
+                                  CoroutineFrame{limit});
+    // A rebound allocator supplies uninitialized storage. Begin the frame
+    // lifetime without touching an adjacent allocator or any other metadata.
+    region->begin_object(off, size, "coroutine frame");
+    region->forget(off, size);
+    region->initialized.replace(off, size, size, Uninitialized);
     return 0;
   }
   if (!strict && ((name == "__cf_coro_detach" && args.size() == 1) ||
                   (name == "__cf_coro_slot" && args.size() == 3))) {
     auto frame = args.front();
-    auto it = coroutine_slots.find(frame.bits);
-    if (it == coroutine_slots.end() || !memory.contains(frame.origin.owner))
+    auto it = coroutine_frames.find(frame.bits);
+    if (it == coroutine_frames.end() || !memory.contains(frame.origin.owner))
       ub("lifetime", "invalid or expired coroutine frame");
-    auto &objects = it->second;
+    auto &objects = it->second.objects;
     if (args.size() == 3) {
       auto &slot = objects[args[1].bits];
       if (slot && memory.contains(slot))
@@ -423,7 +439,13 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     for (auto [_, address] : objects)
       if (memory.contains(address))
         release(address);
-    coroutine_slots.erase(it);
+    auto size = it->second.limit - frame.bits;
+    auto [region, off] = resolve(frame, size, true, 8, true);
+    if (!region->end_object(off, size, "coroutine frame"))
+      ub("lifetime", "coroutine frame lifetime ended before destruction");
+    region->forget(off, size);
+    region->initialized.replace(off, size, size, Inactive);
+    coroutine_frames.erase(it);
     return 0;
   }
   if (name == "__cf_eh_state" && args.empty()) {

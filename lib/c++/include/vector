@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/pmr_fwd>
 #include <__cf/range_access>
 #include <initializer_list>
 #include <stdexcept>
@@ -493,3 +494,7 @@ constexpr size_t erase(vector<T, Alloc> &v, const U &value) {
                        [&value](const T &element) { return element == value; });
 }
 } // namespace std
+
+namespace std::pmr {
+template <class T> using vector = std::vector<T, polymorphic_allocator<T>>;
+}

@@ -1,0 +1,39 @@
+#pragma once
+#include <cstddef>
+#include <type_traits>
+
+namespace std {
+namespace __cf {
+constexpr bool valid_alignment(size_t n) {
+  return n != 0 && (n & (n - 1)) == 0;
+}
+template <class T> inline bool aligned(T *p, size_t n) {
+  return !(reinterpret_cast<size_t>(p) & (n - 1));
+}
+} // namespace __cf
+inline void *align(size_t alignment, size_t size, void *&ptr, size_t &space) {
+  __builtin_cfcpp_precondition(__cf::valid_alignment(alignment));
+  auto address = reinterpret_cast<size_t>(ptr);
+  auto padding = (size_t(0) - address) & (alignment - 1);
+  if (size > space || padding > space - size)
+    return nullptr;
+  if (padding)
+    ptr = static_cast<unsigned char *>(ptr) + padding;
+  space -= padding;
+  return ptr;
+}
+template <size_t N, class T> constexpr T *assume_aligned(T *ptr) {
+  static_assert(__cf::valid_alignment(N));
+  __builtin_cfcpp_precondition(ptr != nullptr);
+  if (!std::is_constant_evaluated())
+    __builtin_cfcpp_precondition(__cf::aligned(ptr, N));
+  return ptr;
+}
+#if __cplusplus >= 202603L
+template <size_t Alignment, class T> bool is_sufficiently_aligned(T *ptr) {
+  static_assert(__cf::valid_alignment(Alignment));
+  __builtin_cfcpp_precondition(ptr != nullptr);
+  return __cf::aligned(ptr, Alignment);
+}
+#endif
+} // namespace std

@@ -67,6 +67,20 @@ int main(int argc, char* argv[]) {
                                       src, ok=False))
                 self.assertEqual(err["code"], "E.driver")
 
+        def test_recursive_generator_example(self):
+            src = ROOT / "examples/generator.cpp"
+            expected = "7\n9\n11\n19\n"
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "traverse"
+                for opt in ("-O0", "-O2"):
+                    result = json.loads(tool("", "--run", "--json", opt, "-std=c++26", src))
+                    self.assertEqual((result["result"], result["stdout"], result["stderr"]),
+                                     (0, expected, ""))
+                    tool("", "-std=c++23", opt, src, "-o", exe)
+                    native = subprocess.run([exe], capture_output=True, text=True, timeout=10)
+                    self.assertEqual((native.returncode, native.stdout, native.stderr),
+                                     (0, expected, ""))
+
         def test_coroutine_transfer(self):
             src = ROOT / "tests/conformance/cases/language/coroutine-transfer-chain.cpp"
             ast = json.loads(tool("", "--emit-ast", "--target=vm", src))
@@ -288,6 +302,27 @@ int main() {
                     tool("", opt, src, "-o", exe)
                     for _ in range(3):
                         self.assertEqual(subprocess.run([exe], timeout=10).returncode, 0)
+
+        def test_pool_policy(self):
+            src = ROOT / "tests/programs/pool_policy.cpp"
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "chunks"
+                for opt in ("-O0", "-O2"):
+                    result = json.loads(tool("", "--run", "--json", opt, src))
+                    self.assertEqual(result["result"], 0)
+                    tool("", opt, src, "-o", exe)
+                    self.assertEqual(subprocess.run([exe], timeout=5).returncode, 0)
+
+        def test_synchronized_pool_and_default_resource(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = ROOT / "tests/programs/pool_threads.cpp"
+                exe = Path(tmp) / "pool"
+                for opt in ("-O0", "-O2"):
+                    tool("", opt, src, "-o", exe)
+                    for attempt in range(3):
+                        with self.subTest(opt=opt, attempt=attempt):
+                            result = subprocess.run([exe], timeout=15)
+                            self.assertEqual(result.returncode, 0)
 
         def test_shared_ownership_race(self):
             with tempfile.TemporaryDirectory() as tmp:

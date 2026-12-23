@@ -1,0 +1,260 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/generator_allocator>
+#include <__cf/polymorphic_allocator>
+#include <__cf/range_elements_of>
+#include <__cf/version_generator>
+#include <__cf/view_interface>
+#include <coroutine>
+#include <exception>
+
+namespace std {
+namespace __cf {
+// The root owns an intrusive stack of suspended promises. Only the current
+// leaf supplies the value and advances when the iterator is incremented.
+template <class Y> struct GeneratorState {
+  GeneratorState *root = nullptr;
+  GeneratorState *parent = nullptr;
+  GeneratorState *active = nullptr;
+  coroutine_handle<> owner;
+  add_pointer_t<Y> current = nullptr;
+  exception_ptr error;
+  bool started = false;
+};
+template <class Y> struct GeneratorFinal {
+  GeneratorState<Y> *state;
+  bool await_ready() const noexcept { return false; }
+  coroutine_handle<> await_suspend(coroutine_handle<>) const noexcept {
+    state->root->active = state->parent;
+    if (state->parent)
+      return state->parent->owner;
+    return noop_coroutine();
+  }
+  void await_resume() const noexcept {}
+};
+template <class Y> struct GeneratorCopy {
+  GeneratorState<Y> *state;
+  remove_cvref_t<Y> copy;
+  GeneratorCopy(GeneratorState<Y> *s, const remove_reference_t<Y> &value)
+      : state(s), copy(value) {}
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(coroutine_handle<>) noexcept {
+    state->current = std::addressof(copy);
+  }
+  void await_resume() const noexcept {}
+};
+
+template <class Y, class G> struct GeneratorNest {
+  GeneratorState<Y> *parent;
+  G child;
+  bool await_ready() const noexcept { return false; }
+  coroutine_handle<> await_suspend(coroutine_handle<>) noexcept {
+    auto &next = child.__state();
+    __builtin_cfcpp_precondition(!next.started);
+    next.started = true;
+    next.parent = parent;
+    next.root = parent->root;
+    next.root->active = &next;
+    return next.owner;
+  }
+  void await_resume() {
+    auto &error = child.__state().error;
+    if (error)
+      rethrow_exception(error);
+  }
+};
+template <class G, class A, class I, class S>
+G generator_nested(allocator_arg_t, A, I first, S last) {
+  for (; first != last; ++first)
+    co_yield static_cast<typename G::yielded>(*first);
+}
+
+template <class Value, class Ref, class P> class GeneratorIterator {
+  coroutine_handle<P> handle;
+
+public:
+  using value_type = Value;
+  using difference_type = ptrdiff_t;
+  using iterator_concept = input_iterator_tag;
+  explicit GeneratorIterator(coroutine_handle<P> h) noexcept : handle(h) {}
+  GeneratorIterator(GeneratorIterator &&other) noexcept : handle(other.handle) {
+    other.handle = nullptr;
+  }
+  GeneratorIterator &operator=(GeneratorIterator &&other) noexcept {
+    auto h = other.handle;
+    other.handle = nullptr;
+    handle = h;
+    return *this;
+  }
+  Ref operator*() const noexcept(is_nothrow_copy_constructible_v<Ref>) {
+    __builtin_cfcpp_precondition(handle && !handle.done());
+    auto p = handle.promise().__state.active;
+    __builtin_cfcpp_precondition(p && p->current);
+    return static_cast<Ref>(*p->current);
+  }
+  GeneratorIterator &operator++() {
+    __builtin_cfcpp_precondition(handle && !handle.done());
+    handle.promise().__state.active->owner.resume();
+    return *this;
+  }
+  void operator++(int) { ++*this; }
+  friend bool operator==(const GeneratorIterator &it, default_sentinel_t) {
+    return it.handle.done();
+  }
+};
+} // namespace __cf
+
+template <class Ref, class Val = void, class Allocator = void>
+class generator
+    : public ranges::view_interface<generator<Ref, Val, Allocator>> {
+  static_assert(!is_void_v<Ref>);
+  using Value = conditional_t<is_void_v<Val>, remove_cvref_t<Ref>, Val>;
+  using Reference = conditional_t<is_void_v<Val>, Ref &&, Ref>;
+  using RRef = conditional_t<is_reference_v<Reference>,
+                             remove_reference_t<Reference> &&, Reference>;
+  static_assert(__cf::generator_allocator<Allocator>());
+  static_assert(is_object_v<Value> && same_as<Value, remove_cv_t<Value>>);
+  static_assert(is_reference_v<Reference> ||
+                (is_object_v<Reference> &&
+                 same_as<Reference, remove_cv_t<Reference>> &&
+                 copy_constructible<Reference>));
+  static_assert(common_reference_with<Reference &&, Value &> &&
+                common_reference_with<Reference &&, RRef &&> &&
+                common_reference_with<RRef &&, const Value &>);
+
+public:
+  using yielded =
+      conditional_t<is_reference_v<Reference>, Reference, const Reference &>;
+  struct promise_type;
+
+private:
+  using Handle = coroutine_handle<promise_type>;
+  using Iter = __cf::GeneratorIterator<Value, Reference, promise_type>;
+  Handle handle;
+  explicit generator(Handle h) noexcept : handle(h) {}
+
+public:
+  struct promise_type {
+    __cf::GeneratorState<yielded> __state;
+    generator get_return_object() noexcept {
+      auto h = Handle::from_promise(*this);
+      __state.owner = h;
+      __state.root = &__state;
+      return generator(h);
+    }
+    suspend_always initial_suspend() const noexcept { return {}; }
+    __cf::GeneratorFinal<yielded> final_suspend() noexcept {
+      return {&__state};
+    }
+    suspend_always yield_value(yielded value) noexcept {
+      __state.current = std::addressof(value);
+      return {};
+    }
+    auto yield_value(const remove_reference_t<yielded> &value)
+      requires(is_rvalue_reference_v<yielded> &&
+               constructible_from<remove_cvref_t<yielded>,
+                                  const remove_reference_t<yielded> &>)
+    {
+      return __cf::GeneratorCopy<yielded>{&__state, value};
+    }
+    template <class R2, class V2, class A2, class Unused>
+      requires same_as<typename std::generator<R2, V2, A2>::yielded, yielded>
+    auto yield_value(
+        ranges::elements_of<std::generator<R2, V2, A2> &&, Unused> g) noexcept {
+      return __cf::GeneratorNest<yielded, std::generator<R2, V2, A2>>{
+          &__state, std::move(g.range)};
+    }
+#if __cplusplus >= 202603L
+    template <class R2, class V2, class A2, class Unused>
+      requires same_as<typename std::generator<R2, V2, A2>::yielded, yielded>
+    auto yield_value(
+        ranges::elements_of<std::generator<R2, V2, A2> &, Unused> g) noexcept {
+      return __cf::GeneratorNest<yielded, std::generator<R2, V2, A2>>{
+          &__state, std::move(g.range)};
+    }
+#endif
+    template <class R, class A>
+      requires ranges::input_range<R> &&
+               convertible_to<ranges::range_reference_t<R>, yielded>
+    auto yield_value(ranges::elements_of<R, A> r)
+#if __cplusplus < 202603L
+        noexcept
+#endif
+    {
+#if __cplusplus < 202603L
+      using Child = std::generator<yielded, ranges::range_value_t<R>, A>;
+#else
+      using Child = std::generator<yielded, void, A>;
+#endif
+      return __cf::GeneratorNest<yielded, Child>{
+          &__state, __cf::generator_nested<Child>(allocator_arg, r.allocator,
+                                                  ranges::begin(r.range),
+                                                  ranges::end(r.range))};
+    }
+    void *operator new(size_t size)
+      requires(same_as<Allocator, void> || default_initializable<Allocator>)
+    {
+      using A = conditional_t<is_void_v<Allocator>, allocator<byte>, Allocator>;
+      return __cf::GeneratorMemory<A>::allocate(size, A());
+    }
+    template <class A, class... Args>
+#if __cplusplus < 202603L
+      requires(same_as<Allocator, void> || convertible_to<const A &, Allocator>)
+#endif
+    void *operator new(size_t size, allocator_arg_t, const A &alloc,
+                       const Args &...) {
+      return __cf::allocate_generator<Allocator>(size, alloc);
+    }
+    template <class This, class A, class... Args>
+#if __cplusplus < 202603L
+      requires(same_as<Allocator, void> || convertible_to<const A &, Allocator>)
+#endif
+    void *operator new(size_t size, const This &, allocator_arg_t,
+                       const A &alloc, const Args &...) {
+      return __cf::allocate_generator<Allocator>(size, alloc);
+    }
+    void operator delete(void *p, size_t size) noexcept {
+      __cf::release_generator(p, size);
+    }
+    void await_transform() = delete;
+    void return_void() const noexcept {}
+    void unhandled_exception() {
+      if (!__state.parent)
+        throw;
+      __state.error = current_exception();
+    }
+  };
+  generator(const generator &) = delete;
+  generator(generator &&other) noexcept : handle(other.handle) {
+    other.handle = nullptr;
+  }
+  ~generator() {
+    if (handle)
+      handle.destroy();
+  }
+  generator &operator=(generator other) noexcept {
+    auto h = other.handle;
+    other.handle = handle;
+    handle = h;
+    return *this;
+  }
+  __cf::GeneratorState<yielded> &__state() {
+    __builtin_cfcpp_precondition(bool(handle));
+    return handle.promise().__state;
+  }
+  Iter begin() {
+    __builtin_cfcpp_precondition(handle && !handle.promise().__state.started);
+    auto &state = handle.promise().__state;
+    state.started = true;
+    state.active = &state;
+    handle.resume();
+    return Iter(handle);
+  }
+  default_sentinel_t end() const noexcept { return default_sentinel; }
+};
+namespace pmr {
+template <class Ref, class Val = void>
+using generator = std::generator<Ref, Val, polymorphic_allocator<>>;
+}
+} // namespace std
+#endif

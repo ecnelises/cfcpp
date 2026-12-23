@@ -1,0 +1,72 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/allocator_tag>
+
+namespace std::__cf {
+// The public generator type need not name the allocator passed to the
+// coroutine. Keep an erased deallocation entry and an equal allocator past
+// the end of the frame, where both outlive destruction of the promise.
+template <class A> constexpr bool generator_allocator() {
+  if constexpr (is_void_v<A>)
+    return true;
+  else
+    return is_pointer_v<typename allocator_traits<A>::pointer>;
+}
+using GeneratorUnit = max_align_t;
+static_assert(sizeof(GeneratorUnit) == __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+static_assert(alignof(GeneratorUnit) == __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+
+struct GeneratorRelease {
+  void (*invoke)(GeneratorUnit *, size_t);
+};
+constexpr size_t generator_units(size_t n) {
+  return n / sizeof(GeneratorUnit) + (n % sizeof(GeneratorUnit) != 0);
+}
+inline void release_generator(void *frame, size_t size) noexcept {
+  auto p = static_cast<GeneratorUnit *>(frame);
+  auto count = generator_units(size);
+  auto entry = reinterpret_cast<GeneratorRelease *>(p + count);
+  auto invoke = entry->invoke;
+  std::destroy_at(entry);
+  invoke(p, count);
+}
+template <class A> struct GeneratorMemory {
+  using Traits =
+      typename allocator_traits<A>::template rebind_traits<GeneratorUnit>;
+  using B = typename Traits::allocator_type;
+  static_assert(is_pointer_v<typename Traits::pointer>);
+  static_assert(alignof(B) <= alignof(GeneratorUnit));
+  static size_t units(size_t count) {
+    return count + 1 + generator_units(sizeof(B));
+  }
+  static void release(GeneratorUnit *p, size_t count) noexcept {
+    auto source = reinterpret_cast<B *>(p + count + 1);
+    B alloc(*source);
+    std::destroy_at(source);
+    Traits::deallocate(alloc, p, units(count));
+  }
+  static void *allocate(size_t size, const A &source) {
+    B alloc(source);
+    auto count = generator_units(size);
+    auto n = units(count);
+    if (n > Traits::max_size(alloc))
+      throw bad_array_new_length{};
+    auto p = Traits::allocate(alloc, n);
+    try {
+      std::construct_at(reinterpret_cast<B *>(p + count + 1), alloc);
+    } catch (...) {
+      Traits::deallocate(alloc, p, n);
+      throw;
+    }
+    std::construct_at(reinterpret_cast<GeneratorRelease *>(p + count),
+                      GeneratorRelease{&release});
+    return p;
+  }
+};
+template <class Allocator, class A>
+void *allocate_generator(size_t size, const A &source) {
+  static_assert(is_void_v<Allocator> || is_convertible_v<const A &, Allocator>);
+  using Selected = conditional_t<is_void_v<Allocator>, A, Allocator>;
+  return GeneratorMemory<Selected>::allocate(size, Selected(source));
+}
+} // namespace std::__cf

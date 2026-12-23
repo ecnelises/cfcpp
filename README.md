@@ -62,6 +62,8 @@ The [module example and interface format](docs/modules.md) show how to scan, pre
 
 The [coroutine example](docs/coroutines.md) shows lowering from the semantic tree to CFIR, suspension and resumption, frame ownership, and verification commands.
 
+Run `cfcpp --run -std=c++23 examples/generator.cpp` for an [in-order binary tree traversal](examples/generator.cpp). The program combines nested `std::generator` calls, `ranges::elements_of`, and `views::take` to print the first four values. See [polymorphic memory resources](docs/memory-resources.md) for allocator and pool behavior.
+
 ## Targets
 
 | `--target` | Output | Linking and current execution coverage |

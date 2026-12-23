@@ -1,0 +1,15 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/allocator>
+#include <__cf/range_concepts>
+namespace std::ranges {
+template <class R, class Allocator = std::allocator<byte>>
+  requires range<R>
+struct elements_of {
+  [[no_unique_address]] R range;
+  [[no_unique_address]] Allocator allocator = Allocator();
+};
+template <class R, class Allocator = std::allocator<byte>>
+elements_of(R &&, Allocator = Allocator()) -> elements_of<R &&, Allocator>;
+} // namespace std::ranges
+#endif
