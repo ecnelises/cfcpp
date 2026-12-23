@@ -1,0 +1,243 @@
+#pragma once
+#include <__cf/binary_float>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
+
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling MATH_ERRNO
+#define FP_NAN 0
+#define FP_INFINITE 1
+#define FP_ZERO 2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL 4
+#define FP_ILOGB0 INT_MIN
+#define FP_ILOGBNAN INT_MAX
+#define HUGE_VAL (std::numeric_limits<double>::infinity())
+#define HUGE_VALF (std::numeric_limits<float>::infinity())
+#define HUGE_VALL (std::numeric_limits<long double>::infinity())
+#define INFINITY HUGE_VALF
+#define NAN (std::numeric_limits<float>::quiet_NaN())
+#if __cplusplus >= 202302L
+#define __CF_MATH_CX constexpr
+#else
+#define __CF_MATH_CX inline
+#endif
+#if __cplusplus >= 202603L
+#define __CF_ROOT_CX constexpr
+#else
+#define __CF_ROOT_CX inline
+#endif
+
+namespace std {
+using float_t = float;
+using double_t = double;
+
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX int fpclassify(T x) {
+  using B = __cf_math::Binary<__cf_math::Promote<T>>;
+  auto magnitude = B::magnitude(x);
+  if (!magnitude)
+    return FP_ZERO;
+  if (magnitude < B::unit)
+    return FP_SUBNORMAL;
+  if (magnitude < B::infinity)
+    return FP_NORMAL;
+  return magnitude == B::infinity ? FP_INFINITE : FP_NAN;
+}
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX bool signbit(T x) {
+  using B = __cf_math::Binary<__cf_math::Promote<T>>;
+  return (B::bits(x) & B::sign) != 0;
+}
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX bool isfinite(T x) {
+  return std::fpclassify(x) >= FP_ZERO;
+}
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX bool isinf(T x) {
+  return std::fpclassify(x) == FP_INFINITE;
+}
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX bool isnan(T x) {
+  return std::fpclassify(x) == FP_NAN;
+}
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX bool isnormal(T x) {
+  return std::fpclassify(x) == FP_NORMAL;
+}
+
+#define __CF_FP_COMPARE(name, op)                                              \
+  template <class T, class U>                                                  \
+    requires(is_arithmetic_v<T> && is_arithmetic_v<U>)                         \
+  __CF_MATH_CX bool name(T x, U y) {                                           \
+    using R = __cf_math::Common<T, U>;                                         \
+    return !std::isnan(x) && !std::isnan(y) && (R(x) op R(y));                 \
+  }
+__CF_FP_COMPARE(isgreater, >)
+__CF_FP_COMPARE(isgreaterequal, >=)
+__CF_FP_COMPARE(isless, <)
+__CF_FP_COMPARE(islessequal, <=)
+__CF_FP_COMPARE(islessgreater, !=)
+#undef __CF_FP_COMPARE
+template <class T, class U>
+  requires(is_arithmetic_v<T> && is_arithmetic_v<U>)
+__CF_MATH_CX bool isunordered(T x, U y) {
+  return std::isnan(x) || std::isnan(y);
+}
+
+namespace __cf_math {
+constexpr void report(int code) {
+  if (__builtin_is_constant_evaluated())
+    __builtin_cfcpp_constexpr_error("math domain or range error");
+  else
+    errno = code;
+}
+template <class T> constexpr T root(T x) {
+  if (x < 0)
+    report(EDOM);
+  return __builtin_cfcpp_sqrt(x);
+}
+template <class T> constexpr T scale(T x, long exponent) {
+  T result = Binary<T>::scale(x, exponent);
+  if (x != 0 && std::isfinite(x) && (std::isinf(result) || result == 0))
+    report(ERANGE);
+  return result;
+}
+template <class T> constexpr T absolute(T x) {
+  return Binary<T>::value(Binary<T>::magnitude(x));
+}
+template <class T> constexpr T lesser(T x, T y) {
+  if (std::isnan(y))
+    return x;
+  return x < y || (x == y && std::signbit(x)) ? x : y;
+}
+template <class T> constexpr T greater(T x, T y) {
+  if (std::isnan(y))
+    return x;
+  return x > y || (x == y && !std::signbit(x)) ? x : y;
+}
+template <class T> constexpr T interpolate(T a, T b, T t) {
+  if ((a <= 0 && b >= 0) || (a >= 0 && b <= 0))
+    return t * b + (T(1) - t) * a;
+  if (t == 1)
+    return b;
+  T value = a + t * (b - a);
+  if ((t > 1) == (b > a))
+    return value < b ? b : value;
+  return value > b ? b : value;
+}
+template <class T> constexpr T norm(T x, T y, T z) {
+  x = absolute(x);
+  y = absolute(y);
+  z = absolute(z);
+  if (std::isinf(x) || std::isinf(y) || std::isinf(z))
+    return numeric_limits<T>::infinity();
+  if (std::isnan(x) || std::isnan(y) || std::isnan(z))
+    return numeric_limits<T>::quiet_NaN();
+  T largest = greater(x, greater(y, z));
+  if (!largest)
+    return 0;
+  x /= largest;
+  y /= largest;
+  z /= largest;
+  T result = largest * __builtin_cfcpp_sqrt(x * x + y * y + z * z);
+  if (std::isinf(result))
+    report(ERANGE);
+  return result;
+}
+} // namespace __cf_math
+
+template <class T>
+  requires is_floating_point_v<T>
+__CF_MATH_CX T abs(T x) {
+  return __cf_math::absolute(x);
+}
+template <class T, class U, class V>
+  requires(is_arithmetic_v<T> && is_arithmetic_v<U> && is_arithmetic_v<V>)
+constexpr auto lerp(T a, U b, V t) {
+  using R = __cf_math::Common<__cf_math::Common<T, U>, V>;
+  return __cf_math::interpolate(R(a), R(b), R(t));
+}
+template <class T, class U, class V>
+  requires(is_arithmetic_v<T> && is_arithmetic_v<U> && is_arithmetic_v<V>)
+__CF_ROOT_CX auto hypot(T a, U b, V c) {
+  using R = __cf_math::Common<__cf_math::Common<T, U>, V>;
+  return __cf_math::norm(R(a), R(b), R(c));
+}
+
+#define __CF_UNARY_MATH(cx, name, body)                                        \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  cx __cf_math::Promote<T> name(T input) {                                     \
+    using R = __cf_math::Promote<T>;                                           \
+    R x = input;                                                               \
+    return body;                                                               \
+  }                                                                            \
+  cx float name##f(float x) { return std::name(x); }                           \
+  cx long double name##l(long double x) { return std::name(x); }
+
+__CF_UNARY_MATH(__CF_ROOT_CX, sqrt, __cf_math::root(x))
+__CF_UNARY_MATH(__CF_MATH_CX, fabs, __cf_math::absolute(x))
+__CF_UNARY_MATH(__CF_MATH_CX, trunc, __cf_math::Binary<R>::truncate(x))
+__CF_UNARY_MATH(__CF_MATH_CX, floor,
+                std::trunc(x) > x ? std::trunc(x) - R(1) : std::trunc(x))
+__CF_UNARY_MATH(__CF_MATH_CX, ceil,
+                std::trunc(x) < x ? std::trunc(x) + R(1) : std::trunc(x))
+__CF_UNARY_MATH(__CF_MATH_CX, round, __cf_math::Binary<R>::nearest(x))
+#undef __CF_UNARY_MATH
+
+#define __CF_BINARY_MATH(cx, name, body)                                       \
+  template <class T, class U>                                                  \
+    requires(is_arithmetic_v<T> && is_arithmetic_v<U>)                         \
+  cx __cf_math::Common<T, U> name(T a, U b) {                                  \
+    using R = __cf_math::Common<T, U>;                                         \
+    R x = a, y = b;                                                            \
+    return body;                                                               \
+  }                                                                            \
+  cx float name##f(float x, float y) { return std::name(x, y); }               \
+  cx long double name##l(long double x, long double y) {                       \
+    return std::name(x, y);                                                    \
+  }
+__CF_BINARY_MATH(__CF_ROOT_CX, hypot, __cf_math::norm(x, y, R(0)))
+__CF_BINARY_MATH(__CF_MATH_CX, copysign, __cf_math::Binary<R>::with_sign(x, y))
+__CF_BINARY_MATH(__CF_MATH_CX, nextafter, __cf_math::Binary<R>::adjacent(x, y))
+__CF_BINARY_MATH(__CF_MATH_CX, fmin, __cf_math::lesser(x, y))
+__CF_BINARY_MATH(__CF_MATH_CX, fmax, __cf_math::greater(x, y))
+__CF_BINARY_MATH(__CF_MATH_CX, fdim, x <= y ? R(0) : x - y)
+#undef __CF_BINARY_MATH
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX __cf_math::Promote<T> nexttoward(T x, long double y) {
+  using R = __cf_math::Promote<T>;
+  if (std::isnan(x))
+    return x;
+  if (std::isnan(y) || static_cast<long double>(x) == y)
+    return static_cast<R>(y);
+  R limit = numeric_limits<R>::infinity();
+  return std::nextafter(R(x), x < y ? limit : -limit);
+}
+__CF_MATH_CX float nexttowardf(float x, long double y) {
+  return std::nexttoward(x, y);
+}
+__CF_MATH_CX long double nexttowardl(long double x, long double y) {
+  return std::nexttoward(x, y);
+}
+inline float nanf(const char *) { return numeric_limits<float>::quiet_NaN(); }
+inline double nan(const char *) { return numeric_limits<double>::quiet_NaN(); }
+inline long double nanl(const char *) {
+  return numeric_limits<long double>::quiet_NaN();
+}
+
+} // namespace std
+#include <__cf/math_remainder>
+#include <__cf/math_scale>
+#undef __CF_ROOT_CX
+#undef __CF_MATH_CX

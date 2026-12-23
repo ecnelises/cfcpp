@@ -37,6 +37,10 @@ template <class F> std::optional<uint64_t> real(Op op, F x, F y, bool strict) {
       return {};
     result = x / y;
     break;
+  case Sqrt:
+    if (strict && x < 0)
+      return {};
+    return bits(std::sqrt(x));
   case Neg:
     result = -x;
     break;

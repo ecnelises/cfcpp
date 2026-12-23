@@ -45,6 +45,7 @@ enum Op {
   Fill,
   Cast,
   Neg,
+  Sqrt,
   Not,
   Add,
   Sub,

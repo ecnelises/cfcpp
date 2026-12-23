@@ -287,6 +287,8 @@ struct RV64 : Encoder {
       } else {
         if (x.op == Neg)
           r(0, 0, 0, 1, 0x10 + fmt, 0x53);
+        else if (x.op == Sqrt)
+          r(0, 0, 0, 7, 0x2c + fmt, 0x53);
         else
           r(0, 0, 1, 0, 4 * (x.op - Add) + fmt, 0x53);
         floating_stack(false, x.dst);

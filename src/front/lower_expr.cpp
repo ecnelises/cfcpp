@@ -635,6 +635,8 @@ int Lower::value(Expr e) {
       return x;
     if (e->text == "!")
       return b.emit(ir::Eq, ir::Bool, {x, b.literal(0, ir::Bool)});
+    if (e->text == "sqrt")
+      return b.emit(ir::Sqrt, t, {x});
     return b.emit(e->text == "~" ? ir::Not : ir::Neg, t, {x});
   }
   case N::Cast: {

@@ -1,0 +1,89 @@
+#pragma once
+#include <__cf/binary_float>
+
+namespace std {
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX __cf_math::Promote<T> frexp(T x, int *exp) {
+  return __cf_math::Binary<__cf_math::Promote<T>>::split(x, exp);
+}
+__CF_MATH_CX float frexpf(float x, int *exp) { return std::frexp(x, exp); }
+__CF_MATH_CX long double frexpl(long double x, int *exp) {
+  return std::frexp(x, exp);
+}
+
+#define __CF_SCALE(name, E)                                                    \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  __CF_MATH_CX __cf_math::Promote<T> name(T x, E exp) {                        \
+    return __cf_math::scale<__cf_math::Promote<T>>(x, exp);                    \
+  }                                                                            \
+  __CF_MATH_CX float name##f(float x, E exp) { return std::name(x, exp); }     \
+  __CF_MATH_CX long double name##l(long double x, E exp) {                     \
+    return std::name(x, exp);                                                  \
+  }
+__CF_SCALE(ldexp, int)
+__CF_SCALE(scalbn, int)
+__CF_SCALE(scalbln, long)
+#undef __CF_SCALE
+
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX int ilogb(T x) {
+  if (x == 0 || !std::isfinite(x))
+    __cf_math::report(EDOM);
+  if (x == 0)
+    return FP_ILOGB0;
+  if (std::isnan(x))
+    return FP_ILOGBNAN;
+  if (std::isinf(x))
+    return INT_MAX;
+  using B = __cf_math::Binary<__cf_math::Promote<T>>;
+  B parts(x);
+  return parts.exponent;
+}
+__CF_MATH_CX int ilogbf(float x) { return std::ilogb(x); }
+__CF_MATH_CX int ilogbl(long double x) { return std::ilogb(x); }
+
+template <class T>
+  requires is_arithmetic_v<T>
+__CF_MATH_CX __cf_math::Promote<T> logb(T x) {
+  using R = __cf_math::Promote<T>;
+  if (x == 0) {
+    __cf_math::report(ERANGE);
+    return -numeric_limits<R>::infinity();
+  }
+  if (!std::isfinite(x))
+    return std::fabs(x);
+  return static_cast<R>(std::ilogb(x));
+}
+__CF_MATH_CX float logbf(float x) { return std::logb(x); }
+__CF_MATH_CX long double logbl(long double x) { return std::logb(x); }
+
+template <class T>
+  requires is_floating_point_v<T>
+__CF_MATH_CX T modf(T x, T *whole) {
+  *whole = std::trunc(x);
+  if (std::isnan(x))
+    return x;
+  if (*whole == x)
+    return std::copysign(T(0), x);
+  return x - *whole;
+}
+__CF_MATH_CX float modff(float x, float *whole) { return std::modf(x, whole); }
+__CF_MATH_CX long double modfl(long double x, long double *whole) {
+  return std::modf(x, whole);
+}
+
+#define __CF_LROUND(name, R)                                                   \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  __CF_MATH_CX R name(T x) {                                                   \
+    return static_cast<R>(std::round(x));                                      \
+  }                                                                            \
+  __CF_MATH_CX R name##f(float x) { return std::name(x); }                     \
+  __CF_MATH_CX R name##l(long double x) { return std::name(x); }
+__CF_LROUND(lround, long)
+__CF_LROUND(llround, long long)
+#undef __CF_LROUND
+} // namespace std

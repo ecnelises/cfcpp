@@ -1,0 +1,83 @@
+#pragma once
+#include <__cf/binary_float>
+
+namespace std {
+namespace __cf_math {
+// Shift the normalized significands instead of forming a floating-point
+// quotient. The remainder always fits in a significand plus one bit.
+template <class T> constexpr T reduce(T x, T y, bool nearest, int *quotient) {
+  *quotient = 0;
+  if (std::isnan(x) || std::isnan(y))
+    return std::isnan(x) ? x : y;
+  if (std::isinf(x) || y == 0) {
+    report(EDOM);
+    return numeric_limits<T>::quiet_NaN();
+  }
+  if (x == 0 || std::isinf(y))
+    return x;
+  using B = Binary<T>;
+  B a(x);
+  B b(y);
+  int shift = a.exponent - b.exponent;
+  bool negative = std::signbit(x);
+  bool opposite = negative != std::signbit(y);
+  if (shift < 0) {
+    if (!nearest || shift < -1 || a.significand <= b.significand)
+      return x;
+    *quotient = opposite ? -1 : 1;
+    return std::copysign(absolute(y) - absolute(x), -x);
+  }
+  auto rem = a.significand;
+  auto divisor = b.significand;
+  unsigned low = 0;
+  for (;;) {
+    low <<= 1;
+    if (rem >= divisor) {
+      rem -= divisor;
+      ++low;
+    }
+    if (!shift--)
+      break;
+    rem <<= 1;
+  }
+  // A tie chooses the even quotient. Incrementing the quotient reverses
+  // the sign of the residual, including for a negative divisor.
+  if (nearest && (rem * 2 > divisor || (rem * 2 == divisor && (low & 1)))) {
+    ++low;
+    rem = divisor - rem;
+    negative = !negative;
+  }
+  int tail = int(low & 127);
+  *quotient = opposite ? -tail : tail;
+  T result = B::scale(static_cast<T>(rem), b.exponent - B::fraction);
+  return negative ? -result : result;
+}
+} // namespace __cf_math
+template <class T, class U>
+  requires(is_arithmetic_v<T> && is_arithmetic_v<U>)
+__CF_MATH_CX __cf_math::Common<T, U> remquo(T x, U y, int *quo) {
+  using R = __cf_math::Common<T, U>;
+  return __cf_math::reduce(R(x), R(y), true, quo);
+}
+__CF_MATH_CX float remquof(float x, float y, int *quo) {
+  return std::remquo(x, y, quo);
+}
+__CF_MATH_CX long double remquol(long double x, long double y, int *quo) {
+  return std::remquo(x, y, quo);
+}
+#define __CF_REMAINDER(name, nearest)                                          \
+  template <class T, class U>                                                  \
+    requires(is_arithmetic_v<T> && is_arithmetic_v<U>)                         \
+  __CF_MATH_CX __cf_math::Common<T, U> name(T x, U y) {                        \
+    using R = __cf_math::Common<T, U>;                                         \
+    int quo = 0;                                                               \
+    return __cf_math::reduce(R(x), R(y), nearest, &quo);                       \
+  }                                                                            \
+  __CF_MATH_CX float name##f(float x, float y) { return std::name(x, y); }     \
+  __CF_MATH_CX long double name##l(long double x, long double y) {             \
+    return std::name(x, y);                                                    \
+  }
+__CF_REMAINDER(fmod, false)
+__CF_REMAINDER(remainder, true)
+#undef __CF_REMAINDER
+} // namespace std

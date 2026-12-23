@@ -1,0 +1,63 @@
+# Floating-point math
+
+The [C++ header](../lib/c++/include/cmath) and [compatibility header](../lib/runtime/include/math.h)
+share binary32 and binary64 implementations. Integer arguments participate
+in the additional math overloads with the rank of double. The existing
+target model computes long double expressions in binary64, including
+where object storage occupies 16 bytes.
+
+## Square root in CFIR
+
+The unary instruction `{"op":"sqrt","type":"f64","id":2,"args":[1]}`
+takes one floating-point value and produces a value of the same type.
+The verifier rejects width changes, integer operands and wrong argument
+counts. Both the constant evaluator and the VM use the typed arithmetic
+evaluator. Constant propagation can replace the instruction with a literal.
+Variable operands lower directly to the following instructions.
+
+| Target architecture | binary32 | binary64 |
+| --- | --- | --- |
+| x86-64 | SQRTSS | SQRTSD |
+| AArch64 | FSQRT S | FSQRT D |
+| RV64 | FSQRT.S | FSQRT.D |
+
+The implementation uses the target's default rounding mode. The library
+checks negative arguments before computing the root. The C++26 overloads
+permit constant evaluation. A negative finite argument is a domain error.
+The two- and three-argument norms divide by the largest magnitude before
+squaring to avoid intermediate overflow.
+
+## Representation and rounding
+
+[Binary decomposition](../lib/c++/include/__cf/binary_float) extracts
+the integer significand and exponent without division. Subnormal inputs
+are normalized before scaling. A result below the minimum normal value
+is rounded once, with halfway cases going to the even significand.
+Classification, sign transfer and stepping to an adjacent value work on
+the representation, including the two encodings of zero.
+
+[The remainder calculation](../lib/c++/include/__cf/math_remainder)
+performs binary long division without forming a floating-point quotient.
+It tracks low quotient bits for `remquo` and uses quotient parity to
+resolve ties in `remainder`. The residual has the sign of the dividend
+for `fmod`. An exact zero retains that sign for all three interfaces.
+
+## Verification and limits
+
+~~~sh
+python3 tests/run.py build/bin IR.test_sqrt_ir
+make conformance TEST_FLAGS='--strict --filter "/cmath-"'
+make math-diff MATH_FLAGS='--count 4096'
+~~~
+
+The [differential driver](../tests/math_diff.py) feeds the same finite
+operands to the native target and a reference C++ implementation. It
+compares 16 fields at each optimization level, including both signs of
+zero, normalized and subnormal boundaries, the low three quotient bits,
+and split exponents. The clause tests cover exceptional inputs separately.
+
+The current implementation has partial math coverage. Dynamic changes
+to rounding modes, floating-point exception flags, NaN payload strings,
+the full set of error conditions and the complete elementary and special
+function families remain open. The library uses the target errno interface
+for the domain and range errors it reports.

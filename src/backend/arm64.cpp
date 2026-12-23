@@ -236,7 +236,9 @@ struct Arm64 : Encoder {
       } else {
         constexpr uint32_t codes[] = {0x1e212800, 0x1e213800, 0x1e210800,
                                       0x1e211800};
-        word(fmt | (x.op == Neg ? 0x1e214000 : codes[x.op - Add]));
+        word(fmt | (x.op == Neg    ? 0x1e214000
+                    : x.op == Sqrt ? 0x1e21c000
+                                   : codes[x.op - Add]));
         fp(false, x.dst);
       }
       return;

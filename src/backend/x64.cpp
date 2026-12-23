@@ -372,6 +372,12 @@ struct X64 : Encoder {
   void arithmetic(const Inst &x) {
     int a = x.args[0];
     Type t = types[a];
+    if (x.op == Sqrt) {
+      fp_stack(true, 0, frame.value[a], t);
+      bytes({t == F32 ? 0xf3u : 0xf2u, 0x0f, 0x51, 0xc0});
+      fp_stack(false, 0, frame.value[x.dst], t);
+      return;
+    }
     if (floating(t) && binary(x.op)) {
       fp_stack(true, 0, frame.value[a], t);
       fp_stack(true, 1, frame.value[x.args[1]], t);

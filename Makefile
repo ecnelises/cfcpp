@@ -67,6 +67,10 @@ ratio: all
 arithmetic: all
 	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)
 
+.PHONY: math-diff
+math-diff: all
+	python3 tests/math_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) $(MATH_FLAGS)
+
 .PHONY: random-exact
 random-exact: all
 	python3 tests/random_exact.py --compiler $(BIN)/cfcpp --json $(BUILD)/random-exact.json $(RANDOM_FLAGS)

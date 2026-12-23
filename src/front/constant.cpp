@@ -56,9 +56,10 @@ Maybe quick(Expr e) {
       return a;
     if (e->text == "!")
       return Constant{uint64_t(!a->bits)};
-    auto op = e->kind == N::Cast ? ir::Cast
-              : e->text == "-"   ? ir::Neg
-                                 : ir::Not;
+    auto op = e->kind == N::Cast  ? ir::Cast
+              : e->text == "sqrt" ? ir::Sqrt
+              : e->text == "-"    ? ir::Neg
+                                  : ir::Not;
     auto bits =
         ir::evaluate(op, e->arg()->type->ir_type(), t, a->bits, 0, true);
     if (bits)

@@ -1287,6 +1287,8 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
       auto result = evaluate(x.op, from, x.type, a.bits, b.bits,
                              strict || (checked && !floating(from)));
       if (!result) {
+        if (x.op == Sqrt)
+          ub("domain", "square root of a negative number");
         if (x.op == Shl || x.op == Shr)
           ub("shift", "negative or excessive shift count");
         if (x.op == Cast)

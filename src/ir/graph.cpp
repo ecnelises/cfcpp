@@ -399,6 +399,11 @@ void Module::verify() const {
         arity(1);
         check(t, "missing cast type");
         break;
+      case Sqrt:
+        arity(1);
+        check(floating(t) && t == arg(0),
+              "sqrt requires a matching floating operand");
+        break;
       case Not:
       case Neg:
         arity(1);

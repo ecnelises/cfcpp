@@ -1,0 +1,108 @@
+#pragma once
+#include <cstdint>
+#include <limits>
+
+namespace std::__cf_math {
+template <class T> using Promote = conditional_t<is_integral_v<T>, double, T>;
+template <class T, class U>
+using Common = common_type_t<Promote<T>, Promote<U>>;
+
+// The current target model evaluates long double in binary64, including
+// on targets whose ABI reserves a larger object representation.
+template <class T> struct Binary {
+  using Storage = conditional_t<is_same_v<T, float>, float, double>;
+  using Word = conditional_t<is_same_v<T, float>, uint32_t, uint64_t>;
+  static constexpr int fraction = numeric_limits<Storage>::digits - 1;
+  static constexpr int bias = numeric_limits<Storage>::max_exponent - 1;
+  static constexpr Word sign = Word(1) << (sizeof(Word) * 8 - 1);
+  static constexpr Word unit = Word(1) << fraction;
+  static constexpr Word infinity = sign - unit;
+  static constexpr Word bits(T x) {
+    return std::bit_cast<Word>(static_cast<Storage>(x));
+  }
+  static constexpr T value(Word x) { return std::bit_cast<Storage>(x); }
+  static constexpr Word magnitude(T x) { return bits(x) & ~sign; }
+  static constexpr T with_sign(T x, T y) {
+    return value(magnitude(x) | (bits(y) & sign));
+  }
+  static constexpr T adjacent(T x, T y) {
+    if (magnitude(x) > infinity)
+      return x;
+    if (magnitude(y) > infinity || x == y)
+      return y;
+    if (x == 0)
+      return with_sign(value(1), y);
+    Word u = bits(x);
+    return value((x < y) == (x > 0) ? u + 1 : u - 1);
+  }
+
+  // Decompose a finite, nonzero number into a normalized significand
+  // (including the leading bit) and an unbiased exponent.
+  Word significand;
+  int exponent;
+  constexpr explicit Binary(T x) {
+    Word raw = magnitude(x);
+    exponent = int(raw >> fraction) - bias;
+    significand = raw & (unit - 1);
+    if (raw >= unit)
+      significand |= unit;
+    else {
+      ++exponent;
+      while (significand < unit) {
+        significand <<= 1;
+        --exponent;
+      }
+    }
+  }
+  constexpr T scaled(long shift, T source) const {
+    if (shift > bias - exponent)
+      return with_sign(value(infinity), source);
+    if (shift < -bias - fraction - exponent)
+      return with_sign(T(0), source);
+    int field = exponent + int(shift) + bias;
+    Word result;
+    if (field > 0)
+      result = (Word(field) << fraction) | (significand & (unit - 1));
+    else {
+      // Only the subnormal case loses bits. Round once, to nearest even.
+      int lost = 1 - field;
+      Word half = Word(1) << (lost - 1);
+      Word tail = significand & ((half << 1) - 1);
+      result = significand >> lost;
+      if (tail > half || (tail == half && (result & 1)))
+        ++result;
+    }
+    return with_sign(value(result), source);
+  }
+  static constexpr T scale(T x, long shift) {
+    if (!magnitude(x) || magnitude(x) >= infinity)
+      return x;
+    return Binary(x).scaled(shift, x);
+  }
+  static constexpr T split(T x, int *exp) {
+    if (!magnitude(x) || magnitude(x) >= infinity) {
+      *exp = 0;
+      return x;
+    }
+    Binary parts(x);
+    *exp = parts.exponent + 1;
+    return parts.scaled(-*exp, x);
+  }
+  static constexpr T truncate(T x) {
+    int exp = int(magnitude(x) >> fraction) - bias;
+    if (exp >= fraction)
+      return x;
+    if (exp < 0)
+      return value(bits(x) & sign);
+    return value(bits(x) & ~((Word(1) << (fraction - exp)) - 1));
+  }
+  static constexpr T nearest(T x) {
+    if (magnitude(x) >= infinity)
+      return x;
+    T whole = truncate(x);
+    return magnitude(x - whole) < magnitude(T(0.5))
+               ? whole
+               : whole + with_sign(T(1), x);
+  }
+};
+} // namespace std::__cf_math

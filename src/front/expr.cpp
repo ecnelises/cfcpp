@@ -472,6 +472,16 @@ Expr Parser::primary() {
     return variable_arguments(t.loc);
   if (take("__builtin_cfcpp_atomic"))
     return atomic_expression(t.loc);
+  if (take("__builtin_cfcpp_sqrt")) {
+    need("(");
+    auto x = decay(expression(2));
+    need(")");
+    if (!x->type || !x->type->real())
+      diagnostic(t.loc, "square root requires a floating operand",
+                 "E.sqrt.type");
+    auto type = x->type->plain;
+    return ctx.make(N::Unary, t.loc, type, {convert(x, type)}, "sqrt");
+  }
   if (take("__builtin_cfcpp_bit_cast"))
     return parse_bit_cast(t.loc);
   if (is("__builtin_cfcpp_trait"))

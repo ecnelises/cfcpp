@@ -117,6 +117,29 @@ class IR(unittest.TestCase):
                 self.assertEqual(json.loads(r)["result"], n * (n + 1) // 2 if n > 0 else 0)
             self.assertEqual(json.loads(tool("vm", input=module))["result"], 45)
 
+    def test_sqrt_ir(self):
+        for ty, value in (("f32", "1764.f"), ("f64", "1764.")):
+            source = f"int main() {{ return int(__builtin_cfcpp_sqrt({value})); }}"
+            original = json.loads(tool("fe", "--target=x86_64-linux", "-", input=source))
+            code = original["functions"][0]["code"]
+            root = next(i for i in code if i["op"] == "sqrt")
+            self.assertEqual(root["type"], ty)
+            for level in ("-O0", "-O1", "-O2"):
+                ir = tool("opt", level, "-", input=json.dumps(original))
+                self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+                if level != "-O0":
+                    self.assertNotIn("sqrt", [i["op"] for i in
+                                              json.loads(ir)["functions"][0]["code"]])
+            for patch in ({"args": []}, {"type": "i32"},
+                          {"type": "f32" if ty == "f64" else "f64"}):
+                bad = copy.deepcopy(original)
+                bad["functions"][0]["code"][code.index(root)].update(patch)
+                err = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+                self.assertEqual(json.loads(err)["code"], "E.ir.verify")
+        error = tool("check", "--json", "-", ok=False,
+                     input="int f() { return __builtin_cfcpp_sqrt(9); }")
+        self.assertIn("E.sqrt.type", error)
+
     def test_variadic_ir(self):
         source = ROOT / "tests/conformance/cases/library/varargs-mixed.cpp"
         original = json.loads(tool("fe", "--target=vm", source))
