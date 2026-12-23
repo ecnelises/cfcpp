@@ -1,0 +1,89 @@
+// Included inside namespace std for the two permitted cv-qualifiers.
+template <class R, bool NoThrow, class... A>
+class function_ref<R(A...) __CF_REF_CV noexcept(NoThrow)> {
+  template <class...> friend class function_ref;
+  using Signature = R(A...) noexcept(NoThrow);
+  using Thunk = R (*)(void *, A &&...) noexcept(NoThrow);
+
+  Thunk thunk;
+  void *entity;
+
+  template <class... T> static constexpr bool callable() {
+    if constexpr (NoThrow)
+      return is_nothrow_invocable_r_v<R, T..., A...>;
+    else
+      return is_invocable_r_v<R, T..., A...>;
+  }
+  template <class T> static constexpr bool compatible() {
+    return __cf::compatible_ref<T, R(A...), __CF_REF_CONST, NoThrow>;
+  }
+
+public:
+  template <class F>
+    requires(is_function_v<F> && callable<F>())
+  function_ref(F *f) noexcept
+      : thunk(&__cf::RefTarget<F, Signature>::call),
+        entity(reinterpret_cast<void *>(f)) {
+    __builtin_cfcpp_precondition(f != nullptr);
+  }
+  template <class F>
+    requires(!is_same_v<remove_cvref_t<F>, function_ref> &&
+             !is_member_pointer_v<remove_reference_t<F>> &&
+             !is_function_v<remove_pointer_t<decay_t<F>>> &&
+             callable<__CF_REF_CV remove_reference_t<F> &>())
+  constexpr function_ref(F &&f) noexcept {
+    using T = __CF_REF_CV remove_reference_t<F>;
+    if constexpr (compatible<remove_cvref_t<F>>()) {
+      thunk = f.thunk;
+      entity = f.entity;
+    } else {
+      thunk = &__cf::RefTarget<T, Signature>::call;
+      entity = __cf::ref_entity(__builtin_addressof(f));
+    }
+  }
+  template <auto C, class F>
+    requires(callable<const F &>())
+  constexpr function_ref(constant_wrapper<C, F>) noexcept
+      : thunk(
+            &__cf::RefConstant<constant_wrapper<C, F>, void, Signature>::call),
+        entity(nullptr) {
+    using Value = constant_wrapper<C, F>;
+    static_assert(__cf::valid_constant_target<F, Value>());
+    if constexpr (sizeof...(A) != 0 &&
+                  (... && __cf::ConstexprParameter<remove_cvref_t<A>>))
+      static_assert(!requires {
+        typename constant_wrapper<std::invoke(Value::value,
+                                              remove_cvref_t<A>::value...)>;
+      });
+  }
+  template <auto C, class F, class U>
+    requires(!is_rvalue_reference_v<U &&> &&
+             callable<const F &, __CF_REF_CV remove_reference_t<U> &>())
+  constexpr function_ref(constant_wrapper<C, F>, U &&obj) noexcept {
+    using Value = constant_wrapper<C, F>;
+    using T = __CF_REF_CV remove_reference_t<U>;
+    static_assert(__cf::valid_constant_target<F, Value>());
+    thunk = &__cf::RefConstant<Value, T &, Signature>::call;
+    entity = __cf::ref_entity(__builtin_addressof(obj));
+  }
+  template <auto C, class F, class T>
+    requires(callable<const F &, __CF_REF_CV T *>())
+  constexpr function_ref(constant_wrapper<C, F>, __CF_REF_CV T *obj) noexcept {
+    using Value = constant_wrapper<C, F>;
+    static_assert(__cf::valid_constant_target<F, Value>());
+    if constexpr (is_member_pointer_v<F>)
+      __builtin_cfcpp_precondition(obj != nullptr);
+    thunk = &__cf::RefConstant<Value, __CF_REF_CV T *, Signature>::call;
+    entity = __cf::ref_entity(obj);
+  }
+  constexpr function_ref(const function_ref &) noexcept = default;
+  constexpr function_ref &operator=(const function_ref &) noexcept = default;
+  template <class T>
+    requires(!compatible<T>() && !is_pointer_v<T> &&
+             !__cf::is_constant_wrapper<T>)
+  function_ref &operator=(T) = delete;
+
+  R operator()(A... args) const noexcept(NoThrow) {
+    return thunk(entity, static_cast<A &&>(args)...);
+  }
+};

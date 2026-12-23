@@ -1,0 +1,115 @@
+#pragma once
+#include <__cf/constant_wrapper>
+#include <__cf/invoke>
+
+namespace std {
+template <class...> class function_ref;
+
+namespace __cf {
+// [func.wrap.ref.class] Every target ABI in cfcpp represents object and
+// function pointers in a single pointer-sized word. The function pointer
+// round trip is used only by the non-constexpr pointer constructor.
+template <class Target, class Signature> struct RefTarget;
+template <class T, class R, bool NoThrow, class... A>
+struct RefTarget<T, R(A...) noexcept(NoThrow)> {
+  static R call(void *entity, A &&...args) noexcept(NoThrow) {
+    if constexpr (is_function_v<T>)
+      return std::invoke_r<R>(reinterpret_cast<T *>(entity),
+                              static_cast<A &&>(args)...);
+    else
+      return std::invoke_r<R>(*static_cast<T *>(entity),
+                              static_cast<A &&>(args)...);
+  }
+};
+template <class Constant, class Target, class Signature> struct RefConstant;
+template <class C, class T, class R, bool NoThrow, class... A>
+struct RefConstant<C, T, R(A...) noexcept(NoThrow)> {
+  static R call(void *entity, A &&...args) noexcept(NoThrow) {
+    if constexpr (is_void_v<T>)
+      return std::invoke_r<R>(C::value, static_cast<A &&>(args)...);
+    else if constexpr (is_pointer_v<T>)
+      return std::invoke_r<R>(C::value, static_cast<T>(entity),
+                              static_cast<A &&>(args)...);
+    else
+      return std::invoke_r<R>(C::value,
+                              *static_cast<remove_reference_t<T> *>(entity),
+                              static_cast<A &&>(args)...);
+  }
+};
+template <class T> constexpr void *ref_entity(T *ptr) noexcept {
+  return const_cast<void *>(static_cast<const volatile void *>(ptr));
+}
+template <class T> inline constexpr bool is_constant_wrapper = false;
+template <auto C, class F>
+inline constexpr bool is_constant_wrapper<constant_wrapper<C, F>> = true;
+
+template <class From, class To, bool Const, bool NoThrow>
+inline constexpr bool compatible_ref = false;
+template <class R, bool E, bool NoThrow, class... A>
+inline constexpr bool
+    compatible_ref<function_ref<R(A...) noexcept(E)>, R(A...), false, NoThrow> =
+        !NoThrow || E;
+template <class R, bool E, bool Const, bool NoThrow, class... A>
+inline constexpr bool compatible_ref<function_ref<R(A...) const noexcept(E)>,
+                                     R(A...), Const, NoThrow> = !NoThrow || E;
+
+template <class F, class Value> constexpr bool valid_constant_target() {
+  if constexpr (is_pointer_v<F> || is_member_pointer_v<F>)
+    return Value::value != nullptr;
+  else
+    return true;
+}
+} // namespace __cf
+
+#define __CF_REF_CV
+#define __CF_REF_CONST false
+#include <__cf/ref_members>
+#undef __CF_REF_CONST
+#undef __CF_REF_CV
+#define __CF_REF_CV const
+#define __CF_REF_CONST true
+#include <__cf/ref_members>
+#undef __CF_REF_CONST
+#undef __CF_REF_CV
+
+template <class F>
+  requires(is_function_v<F>)
+function_ref(F *) -> function_ref<F>;
+template <auto C, class F>
+  requires(is_function_v<remove_pointer_t<F>>)
+function_ref(constant_wrapper<C, F>) -> function_ref<remove_pointer_t<F>>;
+namespace __cf {
+// [func.wrap.ref.deduct] Binding a member consumes the implied object.
+// A free function consumes its first parameter instead.
+template <class F, class T> struct BoundSignature {};
+template <class M, class G, class T>
+  requires(is_object_v<M> && is_invocable_v<M G::*, T &>)
+struct BoundSignature<M G::*, T> {
+  using Result = invoke_result_t<M G::*, T &>;
+  using type = Result() noexcept;
+};
+template <class R, class T, class G, bool E, class... A>
+struct BoundSignature<R (*)(G, A...) noexcept(E), T> {
+  using type = R(A...) noexcept(E);
+};
+#define __CF_BOUND_SIGNATURE(CVREF, EXCEPT)                                    \
+  template <class R, class T, class G, class... A>                             \
+  struct BoundSignature<R (G::*)(A...) CVREF EXCEPT, T> {                      \
+    using type = R(A...) EXCEPT;                                               \
+  };
+__CF_BOUND_SIGNATURE(, )
+__CF_BOUND_SIGNATURE(, noexcept)
+__CF_BOUND_SIGNATURE(&, )
+__CF_BOUND_SIGNATURE(&, noexcept)
+__CF_BOUND_SIGNATURE(const, )
+__CF_BOUND_SIGNATURE(const, noexcept)
+__CF_BOUND_SIGNATURE(const &, )
+__CF_BOUND_SIGNATURE(const &, noexcept)
+#undef __CF_BOUND_SIGNATURE
+} // namespace __cf
+
+template <auto C, class F, class T>
+  requires requires { typename __cf::BoundSignature<F, T>::type; }
+function_ref(constant_wrapper<C, F>, T &&)
+    -> function_ref<typename __cf::BoundSignature<F, T>::type>;
+} // namespace std

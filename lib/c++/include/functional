@@ -13,3 +13,6 @@
 #if __cplusplus >= 202302L
 #include <__cf/qualified_function>
 #endif
+#if __cplusplus >= 202603L
+#include <__cf/function_ref>
+#endif
