@@ -128,6 +128,9 @@ bool implicit_operation_throws(Expr e, Ty result) {
     return transfers(e->var->type, e->arg());
   case N::Return:
     return transfers(result, e->arg());
+  case N::Conditional:
+    return !e->lvalue && !e->xvalue &&
+           (transfers(e->type, e->arg(1)) || transfers(e->type, e->arg(2)));
   case N::Assign:
     return e->type->object() && !transfer_for(e->type, true, !e->arg(1)->lvalue,
                                               e->arg(1)->type->is_const)

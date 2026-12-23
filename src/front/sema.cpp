@@ -892,7 +892,13 @@ Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
     else
       diagnostic(loc, "incompatible conditional operands",
                  "E.type.conditional");
-    if (t->k != K::Void) {
+    if (t->object()) {
+      // [expr.cond] Both operands must be able to initialize the result
+      // object. Select and check a transfer from each glvalue here so its
+      // constructor body is available when the chosen arm is lowered.
+      yes = initialize(t, yes);
+      no = initialize(t, no);
+    } else if (t->k != K::Void) {
       yes = convert(yes, t);
       no = convert(no, t);
     }

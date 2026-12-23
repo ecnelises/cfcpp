@@ -319,7 +319,9 @@ int Lower::place(Expr e) {
   case N::Await:
     return await_expression(e, true);
   case N::Conditional:
-    return select(e, true);
+    // Accessing a member of a class prvalue materializes the result
+    // object, even if the selected operand already has an address.
+    return select(e, e->lvalue || e->xvalue || !e->type->indirect_value());
   case N::VarArgs:
     return variable_arguments(e);
   case N::Call:
