@@ -454,6 +454,13 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     p.origin.terminator = uint8_t(width);
     return p;
   }
+  if (strict && name == "__cf_unknown_binding" && args.size() == 1) {
+    auto [region, at] = resolve(args.front(), 0);
+    if (at || region->storage != Automatic || region->writable)
+      error("invalid constant evaluation binding");
+    region->unknown_binding = true;
+    return 0;
+  }
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
   if (!strict && name == "__cf_operator_allocate" && args.size() == 2) {
@@ -1222,6 +1229,15 @@ VM::Value VM::invoke(const string &name, const vector<Value> &args, int depth,
         break;
       }
       Type from = types[r];
+      if (strict && comparison(x.op) && from == Ptr && a.bits && b.bits &&
+          a.origin.owner != b.origin.owner) {
+        auto unknown = [&](const Value &p) {
+          auto it = memory.find(p.origin.owner);
+          return it != memory.end() && it->second.unknown_binding;
+        };
+        if (unknown(a) || unknown(b))
+          error("comparison depends on an unknown reference binding");
+      }
       if (checked && (x.op == Div || x.op == Mod) &&
           (b.bits == 0 ||
            (floating(from) && b.bits == (uint64_t(1) << (8 * size(from) - 1)))))

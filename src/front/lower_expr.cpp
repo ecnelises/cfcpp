@@ -63,7 +63,10 @@ int Lower::variable(Variable *v) {
     return place(v->binding);
   if (auto it = locals.find(v); it != locals.end())
     return it->second;
-  if (v->storage == Storage::Global) {
+  bool global = v->storage == Storage::Global;
+  bool unknown_ref = eval && !source && ctx.opt.dialect.year >= 23 &&
+                     v->type->ref() && !v->image && !v->constant;
+  if (global && !unknown_ref) {
     int p = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v->symbol);
     if (v->type->ref())
       p = b.emit(ir::Load, ir::Ptr, {p});
@@ -82,15 +85,31 @@ int Lower::variable(Variable *v) {
       b.emit(ir::Freeze, ir::Void, {p});
     return p;
   }
-  if (eval && !source && v->type->object() && !v->type->incomplete() &&
-      (v->storage == Storage::Parameter || v->storage == Storage::Local)) {
-    // Naming an enclosing object and calling a constexpr member that
-    // never reads its state is valid. Allocate an identity without any
-    // initialized bytes, so every actual read or mutation still fails.
-    auto p = allocate(v->type);
-    locals[v] = p;
-    b.emit(ir::Freeze, ir::Void, {p});
-    return p;
+  if (eval && !source &&
+      (unknown_ref || v->storage == Storage::Local ||
+       v->storage == Storage::Parameter)) {
+    // [expr.const] Preserve the identity of an enclosing object without
+    // making its value available. P2280 also gives each unknown reference
+    // a stable, unspecified binding throughout this evaluation.
+    bool self = v->name == "this" && v->type->ptr();
+    if (unknown_ref ||
+        (!v->type->ref() && (!self || ctx.opt.dialect.year >= 23))) {
+      auto type = self || unknown_ref ? v->type->elem : v->type;
+      if (!type->incomplete() && type->k != K::Fn && type->size() > 0) {
+        int p = allocate(type);
+        b.emit(ir::Freeze, ir::Void, {p});
+        if (unknown_ref || self)
+          external("__cf_unknown_binding", ir::Void, {p});
+        if (self) {
+          auto slot = allocate(v->type);
+          b.emit(ir::Store, ir::Void, {slot, p});
+          b.emit(ir::Freeze, ir::Void, {slot});
+          p = slot;
+        }
+        locals[v] = p;
+        return p;
+      }
+    }
   }
   fail(b.loc, "cannot access '" + v->name + "' outside its scope",
        eval ? "E.constexpr" : "E.lower");

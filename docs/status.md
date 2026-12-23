@@ -23,6 +23,14 @@ This project is based on the publicly available working drafts [N4861](https://t
 
 The native exception implementation has its own exception state and cleanup conventions, with each generated exception pool storing up to 16 active exception records and lacking thread isolation. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+## Unknown references in constant evaluation
+
+Starting with C++23, as specified in [N4950 expr.const paragraph 8](https://timsong-cpp.github.io/cppwp/n4950/expr.const#8), a single object identity is reserved for external references during one evaluation. It is permissible to pass references, obtain known array bounds, and invoke non-virtual members that do not read object state. The interpreter does not construct values for these objects, nor does it conclude that two arguments do not alias based on the different addresses of two temporary storage locations. The C++20 mode retains the reference restrictions from [N4861 expr.const paragraph 5](https://timsong-cpp.github.io/cppwp/n4861/expr.const#5), while still allowing the passing of local arrays that do not read values.
+
+* [Array length](../tests/conformance/cases/language/unknown-reference-bound.cpp) and[multi-dimensional arrays](../tests/conformance/cases/language/unknown-reference-nested.cpp) are determined by type evaluation.
+* [Reading runtime values](../tests/conformance/cases/diagnostics/unknown-reference-pass.cpp), [virtual calls dependent on unknown dynamic types](../tests/conformance/cases/diagnostics/unknown-reference-virtual.cpp), and [allowing unknown references to escape](../tests/conformance/cases/diagnostics/unknown-reference-escape.cpp) must be diagnosed.
+* [Unprovable address comparison](../tests/conformance/cases/diagnostics/unknown-reference-compare.cpp) Cross-checks instructions in the callee against the call site. Coverage is still required for unknown-boundary arrays, overlapping subobjects, and partial `this` usage.
+
 ## Class template instantiation
 
 The frontend handles the [class template name and definition](../src/front/deduction.cpp) separately. After binding the class template arguments, it retains a type usable for name comparison, deduction, and pointer formation. When it needs to compute a layout, resolve members, determine base conversions, look up hidden friends, or test polymorphism, it uses the definitions and specializations visible at that point. With only a forward declaration available, it retains the original type for later completion. Template parameters match by position, so definitions may rename them. Immediate checking of explicit specializations, two-phase lookup, inter-translation-unit instantiation points, and the ordering of multiple specializations still need work.
