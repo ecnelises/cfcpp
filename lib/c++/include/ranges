@@ -40,3 +40,4 @@ using borrowed_iterator_t =
     conditional_t<borrowed_range<R>, iterator_t<R>, dangling>;
 } // namespace ranges
 } // namespace std
+#include <__cf/view_interface>

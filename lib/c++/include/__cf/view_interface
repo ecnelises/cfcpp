@@ -1,0 +1,146 @@
+#pragma once
+#include <iterator>
+
+namespace std {
+namespace __cf_ranges {
+template <class R>
+concept CanTestEmpty = ranges::forward_range<R>
+#if __cplusplus >= 202302L
+                       || ranges::sized_range<R>
+#endif
+    ;
+template <class R> constexpr bool view_empty(R &r) {
+#if __cplusplus >= 202302L
+  if constexpr (ranges::sized_range<R>)
+    return ranges::size(r) == 0;
+  else
+#endif
+    return ranges::begin(r) == ranges::end(r);
+}
+template <class R> constexpr auto view_size(R &r) {
+  auto n = ranges::end(r) - ranges::begin(r);
+#if __cplusplus >= 202302L
+  return static_cast<make_unsigned_t<decltype(n)>>(n);
+#else
+  return n;
+#endif
+}
+} // namespace __cf_ranges
+
+namespace ranges {
+template <class D>
+  requires(is_class_v<D> && same_as<D, remove_cv_t<D>>)
+class view_interface : public
+#if __cplusplus >= 202302L
+                       __cf_ranges::ViewMarker
+#else
+                       view_base
+#endif
+{
+  constexpr D &derived() noexcept { return static_cast<D &>(*this); }
+  constexpr const D &derived() const noexcept {
+    return static_cast<const D &>(*this);
+  }
+
+public:
+  constexpr bool empty()
+    requires __cf_ranges::CanTestEmpty<D>
+  {
+    return __cf_ranges::view_empty(derived());
+  }
+#if __cplusplus >= 202302L
+  constexpr auto cbegin()
+    requires input_range<D>
+  {
+    return ranges::cbegin(derived());
+  }
+  constexpr auto cend()
+    requires input_range<D>
+  {
+    return ranges::cend(derived());
+  }
+#endif
+  constexpr explicit operator bool()
+    requires requires(D &r) { ranges::empty(r); }
+  {
+    return !ranges::empty(derived());
+  }
+  constexpr auto data()
+    requires(range<D> && contiguous_iterator<iterator_t<D>>)
+  {
+    return std::to_address(ranges::begin(derived()));
+  }
+  constexpr auto size()
+    requires __cf_ranges::SizeByDistance<D>
+  {
+    return __cf_ranges::view_size(derived());
+  }
+  constexpr decltype(auto) front()
+    requires forward_range<D>
+  {
+    __builtin_cfcpp_precondition(!empty());
+    return *ranges::begin(derived());
+  }
+  constexpr decltype(auto) back()
+    requires(bidirectional_range<D> && common_range<D>)
+  {
+    __builtin_cfcpp_precondition(!empty());
+    return *ranges::prev(ranges::end(derived()));
+  }
+  template <class R = D>
+    requires random_access_range<R>
+  constexpr decltype(auto) operator[](range_difference_t<R> n) {
+    return ranges::begin(derived())[n];
+  }
+  constexpr bool empty() const
+    requires __cf_ranges::CanTestEmpty<const D>
+  {
+    return __cf_ranges::view_empty(derived());
+  }
+#if __cplusplus >= 202302L
+  constexpr auto cbegin() const
+    requires input_range<const D>
+  {
+    return ranges::cbegin(derived());
+  }
+  constexpr auto cend() const
+    requires input_range<const D>
+  {
+    return ranges::cend(derived());
+  }
+#endif
+  constexpr explicit operator bool() const
+    requires requires(const D &r) { ranges::empty(r); }
+  {
+    return !ranges::empty(derived());
+  }
+  constexpr auto data() const
+    requires(range<const D> && contiguous_iterator<iterator_t<const D>>)
+  {
+    return std::to_address(ranges::begin(derived()));
+  }
+  constexpr auto size() const
+    requires __cf_ranges::SizeByDistance<const D>
+  {
+    return __cf_ranges::view_size(derived());
+  }
+  constexpr decltype(auto) front() const
+    requires forward_range<const D>
+  {
+    __builtin_cfcpp_precondition(!empty());
+    return *ranges::begin(derived());
+  }
+  constexpr decltype(auto) back() const
+    requires(bidirectional_range<const D> && common_range<const D>)
+  {
+    __builtin_cfcpp_precondition(!empty());
+    return *ranges::prev(ranges::end(derived()));
+  }
+  template <class R = const D>
+    requires random_access_range<R>
+  constexpr decltype(auto) operator[](range_difference_t<R> n) const {
+    return ranges::begin(derived())[n];
+  }
+};
+} // namespace ranges
+} // namespace std
