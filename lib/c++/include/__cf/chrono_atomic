@@ -1,0 +1,89 @@
+#pragma once
+#include <__cf/chrono_leap>
+
+namespace std::chrono {
+class utc_clock {
+public:
+  using duration = system_clock::duration;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = utc_time<duration>;
+  static constexpr bool is_steady = false;
+
+  template <class D>
+  static sys_time<common_type_t<D, seconds>> to_sys(const utc_time<D> &t) {
+    using C = common_type_t<D, seconds>;
+    using R = typename C::rep;
+    auto info = get_leap_second_info(t);
+    if (!info.is_leap_second)
+      return sys_time<C>(t.time_since_epoch() - info.elapsed);
+    // All instants during the insertion map to the last distinct
+    // representable tick before midnight on the system clock.
+    C boundary{seconds(__cf::leap_dates[info.elapsed.count() - 1])};
+    if constexpr (is_floating_point_v<R>)
+      return sys_time<C>(
+          C(__cf_math::Binary<R>::adjacent(boundary.count(), R(0))));
+    else
+      return sys_time<C>(boundary - C(1));
+  }
+  template <class D>
+  static utc_time<common_type_t<D, seconds>> from_sys(const sys_time<D> &t) {
+    auto d = t.time_since_epoch();
+    auto n = __cf::leaps_through(__cf::leap_key(d), false);
+    return utc_time<common_type_t<D, seconds>>(d + seconds(n));
+  }
+  static time_point now() { return from_sys(system_clock::now()); }
+};
+
+class tai_clock;
+template <class D> using tai_time = time_point<tai_clock, D>;
+using tai_seconds = tai_time<seconds>;
+class tai_clock {
+public:
+  using duration = utc_clock::duration;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = tai_time<duration>;
+  static constexpr bool is_steady = false;
+
+  template <class D>
+  static utc_time<common_type_t<D, seconds>>
+  to_utc(const tai_time<D> &t) noexcept {
+    return utc_time<common_type_t<D, seconds>>(t.time_since_epoch() -
+                                               seconds(378691210));
+  }
+  template <class D>
+  static tai_time<common_type_t<D, seconds>>
+  from_utc(const utc_time<D> &t) noexcept {
+    return tai_time<common_type_t<D, seconds>>(t.time_since_epoch() +
+                                               seconds(378691210));
+  }
+  static time_point now() { return from_utc(utc_clock::now()); }
+};
+
+class gps_clock;
+template <class D> using gps_time = time_point<gps_clock, D>;
+using gps_seconds = gps_time<seconds>;
+class gps_clock {
+public:
+  using duration = utc_clock::duration;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = gps_time<duration>;
+  static constexpr bool is_steady = false;
+
+  template <class D>
+  static utc_time<common_type_t<D, seconds>>
+  to_utc(const gps_time<D> &t) noexcept {
+    return utc_time<common_type_t<D, seconds>>(t.time_since_epoch() +
+                                               seconds(315964809));
+  }
+  template <class D>
+  static gps_time<common_type_t<D, seconds>>
+  from_utc(const utc_time<D> &t) noexcept {
+    return gps_time<common_type_t<D, seconds>>(t.time_since_epoch() -
+                                               seconds(315964809));
+  }
+  static time_point now() { return from_utc(utc_clock::now()); }
+};
+} // namespace std::chrono

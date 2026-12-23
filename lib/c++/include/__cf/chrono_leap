@@ -1,0 +1,116 @@
+#pragma once
+#include <__cf/chrono_clocks>
+
+namespace std::__cf {
+// IERS Bulletin C 72. POSIX seconds at the midnight after each
+// insertion, excluding the initial ten-second TAI offset in 1972.
+inline constexpr long long leap_dates[] = {
+    78796800,   94694400,   126230400, 157766400, 189302400,  220924800,
+    252460800,  283996800,  315532800, 362793600, 394329600,  425865600,
+    489024000,  567993600,  631152000, 662688000, 709948800,  741484800,
+    773020800,  820454400,  867715200, 915148800, 1136073600, 1230768000,
+    1341100800, 1435708800, 1483228800};
+inline constexpr int leap_count = sizeof(leap_dates) / sizeof(leap_dates[0]);
+
+// Bound the search key before looking up a date. Converting a distant
+// insertion to ticks of the input type can overflow even near its epoch.
+template <class D> constexpr long long leap_key(D d) {
+  if (d <= D::zero())
+    return 0;
+  using P = typename D::period;
+  constexpr auto end = leap_dates[leap_count - 1] + leap_count;
+  if constexpr (is_integral_v<typename D::rep>) {
+    auto product = ratio_product(static_cast<uintmax_t>(d.count()), P::num);
+    if (product.high >= P::den)
+      return end;
+    auto n = ratio_divmod(product, P::den).quotient;
+    return n < end ? static_cast<long long>(n) : end;
+  } else if constexpr (is_floating_point_v<typename D::rep>) {
+    auto n = chrono::duration<double>(d).count();
+    return n < end ? static_cast<long long>(n) : end;
+  } else
+    return chrono::duration_cast<chrono::seconds>(d).count();
+}
+// On the UTC scale each inserted second starts at the POSIX date plus
+// the count of preceding insertions. All entries in this table are positive.
+constexpr int leaps_through(long long key, bool utc) {
+  int first = 0, last = leap_count;
+  while (first < last) {
+    int mid = (first + last) / 2;
+    if (key < leap_dates[mid] + (utc ? mid : 0))
+      last = mid;
+    else
+      first = mid + 1;
+  }
+  return first;
+}
+struct LeapEntry {
+  long long stamp;
+  int adjustment;
+};
+} // namespace std::__cf
+
+namespace std::chrono {
+class leap_second {
+  sys_seconds __date;
+  seconds __value;
+
+public:
+  constexpr explicit leap_second(__cf::LeapEntry entry)
+      : __date(seconds(entry.stamp)), __value(entry.adjustment) {}
+  leap_second(const leap_second &) = default;
+  leap_second &operator=(const leap_second &) = default;
+  constexpr sys_seconds date() const noexcept { return __date; }
+  constexpr seconds value() const noexcept { return __value; }
+
+  // LWG 4139. Keep these out of the overload set used to check
+  // three_way_comparable_with on the two system time points.
+  friend constexpr bool operator==(const leap_second &x,
+                                   const leap_second &y) noexcept {
+    return x.date() == y.date();
+  }
+  friend constexpr strong_ordering operator<=>(const leap_second &x,
+                                               const leap_second &y) noexcept {
+    return x.date() <=> y.date();
+  }
+  template <class D>
+  friend constexpr bool operator==(const leap_second &x,
+                                   const sys_time<D> &y) noexcept {
+    return x.date() == y;
+  }
+#define __CF_LEAP_COMPARE(op)                                                  \
+  template <class D>                                                           \
+  friend constexpr bool operator op(const leap_second &x,                      \
+                                    const sys_time<D> &y) noexcept {           \
+    return x.date() op y;                                                      \
+  }                                                                            \
+  template <class D>                                                           \
+  friend constexpr bool operator op(const sys_time<D> &x,                      \
+                                    const leap_second &y) noexcept {           \
+    return x op y.date();                                                      \
+  }
+  __CF_LEAP_COMPARE(<)
+  __CF_LEAP_COMPARE(>)
+  __CF_LEAP_COMPARE(<=)
+  __CF_LEAP_COMPARE(>=)
+#undef __CF_LEAP_COMPARE
+  template <class D>
+    requires three_way_comparable_with<sys_seconds, sys_time<D>>
+  friend constexpr auto operator<=>(const leap_second &x,
+                                    const sys_time<D> &y) noexcept {
+    return x.date() <=> y;
+  }
+};
+struct leap_second_info {
+  bool is_leap_second;
+  seconds elapsed;
+};
+class utc_clock;
+template <class D> using utc_time = time_point<utc_clock, D>;
+using utc_seconds = utc_time<seconds>;
+template <class D> leap_second_info get_leap_second_info(const utc_time<D> &u) {
+  auto key = __cf::leap_key(u.time_since_epoch());
+  auto n = __cf::leaps_through(key, true);
+  return {n > 0 && key == __cf::leap_dates[n - 1] + n - 1, seconds(n)};
+}
+} // namespace std::chrono

@@ -125,3 +125,38 @@ in nanoseconds near the lower limit. [Stream insertion](../lib/c++/include/__cf/
 uses the C locale for weekday and month names, honors the stream's decimal
 point and applies padding to the complete field. C++26 adds calendar
 hashing.
+
+## Atomic time scales and clock conversions
+
+[`utc_clock`](../lib/c++/include/__cf/chrono_atomic) counts the inserted
+seconds since 1970. TAI counts from 1958-01-01 and GPS from 1980-01-06.
+All three read the system clock through `utc_clock::from_sys`. A system
+clock without a distinct leap-second tick cannot observe that interval
+directly. A UTC time point constructed inside the interval still prints
+a seconds field of 60 with the original fraction.
+
+The [table](../lib/c++/include/__cf/chrono_leap) contains the 27 positive
+insertions through [IERS Bulletin C 72](https://hpiers.obspm.fr/iers/bul/bulc/bulletinc.dat).
+Its entries are the effective dates from the
+[IANA leap second list](https://data.iana.org/time-zones/tzdb/leap-seconds.list)
+in Unix seconds. The initial TAI offset is separate. For a UTC query,
+binary search adds the preceding insertion count to each date. Every
+point within an insertion maps to the last representable system tick
+before midnight. The [native test](../tests/programs/leap_cycles.cpp)
+checks 248,913 points against the calendar dates, including the nanosecond
+on either side of each boundary. A future negative leap second would
+require changes to this positive-insertion model.
+
+The comparison operators of `leap_second` are hidden friends following
+the suggestion in [LWG 4139](https://cplusplus.github.io/LWG/issue4139).
+The namespace-scope declaration in the draft makes its own constraint
+participate when comparing two system times. Argument-dependent lookup
+finds the hidden friends for comparisons involving a leap second. A
+qualified function call cannot name those friends directly.
+
+[`clock_cast`](../lib/c++/include/__cf/chrono_cast) selects the shortest
+valid expression in [time.clock.cast.fn](https://timsong-cpp.github.io/cppwp/n5050/time.clock.cast.fn).
+It checks a direct conversion first, then paths via the system clock or
+UTC, then paths using both clocks. Equal best lengths are ambiguous.
+User specializations of `clock_time_conversion` participate in each
+step and can change the duration type.

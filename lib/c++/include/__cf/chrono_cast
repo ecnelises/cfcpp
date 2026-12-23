@@ -1,0 +1,126 @@
+#pragma once
+#include <__cf/chrono_atomic>
+
+namespace std::__cf {
+template <class C> struct ClockIdentity {
+  template <class D>
+  chrono::time_point<C, D> operator()(const chrono::time_point<C, D> &t) const {
+    return t;
+  }
+};
+template <class C, class T> struct TimePointFor : false_type {};
+template <class C, class D>
+struct TimePointFor<C, chrono::time_point<C, D>> : true_type {};
+} // namespace std::__cf
+
+namespace std::chrono {
+template <class Dest, class Source> struct clock_time_conversion {};
+template <class C>
+struct clock_time_conversion<C, C> : __cf::ClockIdentity<C> {};
+template <>
+struct clock_time_conversion<system_clock, system_clock>
+    : __cf::ClockIdentity<system_clock> {};
+template <>
+struct clock_time_conversion<utc_clock, utc_clock>
+    : __cf::ClockIdentity<utc_clock> {};
+
+template <> struct clock_time_conversion<utc_clock, system_clock> {
+  template <class D>
+  utc_time<common_type_t<D, seconds>> operator()(const sys_time<D> &t) const {
+    return utc_clock::from_sys(t);
+  }
+};
+template <> struct clock_time_conversion<system_clock, utc_clock> {
+  template <class D>
+  sys_time<common_type_t<D, seconds>> operator()(const utc_time<D> &t) const {
+    return utc_clock::to_sys(t);
+  }
+};
+template <class C> struct clock_time_conversion<system_clock, C> {
+  template <class D>
+    requires requires(const time_point<C, D> &t) { C::to_sys(t); }
+  auto operator()(const time_point<C, D> &t) const {
+    static_assert(
+        __cf::TimePointFor<system_clock, decltype(C::to_sys(t))>::value,
+        "to_sys must return a sys_time");
+    return C::to_sys(t);
+  }
+};
+template <class C> struct clock_time_conversion<C, system_clock> {
+  template <class D>
+    requires requires(const sys_time<D> &t) { C::from_sys(t); }
+  auto operator()(const sys_time<D> &t) const {
+    static_assert(__cf::TimePointFor<C, decltype(C::from_sys(t))>::value,
+                  "from_sys must return a time_point of the destination clock");
+    return C::from_sys(t);
+  }
+};
+template <class C> struct clock_time_conversion<utc_clock, C> {
+  template <class D>
+    requires requires(const time_point<C, D> &t) { C::to_utc(t); }
+  auto operator()(const time_point<C, D> &t) const {
+    static_assert(__cf::TimePointFor<utc_clock, decltype(C::to_utc(t))>::value,
+                  "to_utc must return a UTC time point");
+    return C::to_utc(t);
+  }
+};
+template <class C> struct clock_time_conversion<C, utc_clock> {
+  template <class D>
+    requires requires(const utc_time<D> &t) { C::from_utc(t); }
+  auto operator()(const utc_time<D> &t) const {
+    static_assert(__cf::TimePointFor<C, decltype(C::from_utc(t))>::value,
+                  "from_utc must return a time_point of the destination clock");
+    return C::from_utc(t);
+  }
+};
+} // namespace std::chrono
+
+namespace std::__cf {
+template <class To, class From>
+using ConvertClock = chrono::clock_time_conversion<To, From>;
+template <class To, class From, class D>
+concept ClockDirect = requires(const chrono::time_point<From, D> &t) {
+  ConvertClock<To, From>{}(t);
+};
+template <class To, class From, class D, class Via>
+concept ClockVia = requires(const chrono::time_point<From, D> &t) {
+  ConvertClock<To, Via>{}(ConvertClock<Via, From>{}(t));
+};
+template <class To, class From, class D, class First, class Last>
+concept ClockThrough = requires(const chrono::time_point<From, D> &t) {
+  ConvertClock<To, Last>{}(
+      ConvertClock<Last, First>{}(ConvertClock<First, From>{}(t)));
+};
+} // namespace std::__cf
+
+namespace std::chrono {
+// [time.clock.cast.fn] Only compare routes at the first viable length.
+template <class To, class From, class D>
+  requires(__cf::ClockDirect<To, From, D> ||
+           __cf::ClockVia<To, From, D, system_clock> ||
+           __cf::ClockVia<To, From, D, utc_clock> ||
+           __cf::ClockThrough<To, From, D, system_clock, utc_clock> ||
+           __cf::ClockThrough<To, From, D, utc_clock, system_clock>)
+auto clock_cast(const time_point<From, D> &t) {
+  if constexpr (__cf::ClockDirect<To, From, D>)
+    return clock_time_conversion<To, From>{}(t);
+  else if constexpr (__cf::ClockVia<To, From, D, system_clock>) {
+    static_assert(!__cf::ClockVia<To, From, D, utc_clock>,
+                  "ambiguous clock conversion");
+    return clock_time_conversion<To, system_clock>{}(
+        clock_time_conversion<system_clock, From>{}(t));
+  } else if constexpr (__cf::ClockVia<To, From, D, utc_clock>)
+    return clock_time_conversion<To, utc_clock>{}(
+        clock_time_conversion<utc_clock, From>{}(t));
+  else if constexpr (__cf::ClockThrough<To, From, D, system_clock, utc_clock>) {
+    static_assert(!__cf::ClockThrough<To, From, D, utc_clock, system_clock>,
+                  "ambiguous clock conversion");
+    return clock_time_conversion<To, utc_clock>{}(
+        clock_time_conversion<utc_clock, system_clock>{}(
+            clock_time_conversion<system_clock, From>{}(t)));
+  } else
+    return clock_time_conversion<To, system_clock>{}(
+        clock_time_conversion<system_clock, utc_clock>{}(
+            clock_time_conversion<utc_clock, From>{}(t)));
+}
+} // namespace std::chrono

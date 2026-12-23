@@ -1,0 +1,47 @@
+#pragma once
+#include <__cf/chrono_atomic>
+#include <__cf/chrono_output>
+
+namespace std::__cf {
+template <class D> DateTime clock_stamp(const chrono::utc_time<D> &t) {
+  auto info = chrono::get_leap_second_info(t);
+  auto result = stamp(t.time_since_epoch() - info.elapsed);
+  if (info.is_leap_second)
+    result.time.second = 60;
+  return result;
+}
+// Change epochs in days after splitting off the time of day. Moving
+// a nanosecond count to the system epoch first could exceed its range.
+template <class D> constexpr DateTime epoch_stamp(D d, long long start) {
+  auto result = stamp(d);
+  result.date = chrono::year_month_day(chrono::sys_days(result.date) +
+                                       chrono::days(start));
+  return result;
+}
+template <class D>
+constexpr DateTime clock_stamp(const chrono::tai_time<D> &t) {
+  return epoch_stamp(t.time_since_epoch(), civil_days(1958, 1, 1));
+}
+template <class D>
+constexpr DateTime clock_stamp(const chrono::gps_time<D> &t) {
+  return epoch_stamp(t.time_since_epoch(), civil_days(1980, 1, 6));
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+template <class C, class Traits, class D>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &out,
+                                     const utc_time<D> &t) {
+  return __cf::write_calendar(out, __cf::clock_stamp(t));
+}
+template <class C, class Traits, class D>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &out,
+                                     const tai_time<D> &t) {
+  return __cf::write_calendar(out, __cf::clock_stamp(t));
+}
+template <class C, class Traits, class D>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &out,
+                                     const gps_time<D> &t) {
+  return __cf::write_calendar(out, __cf::clock_stamp(t));
+}
+} // namespace std::chrono

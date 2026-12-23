@@ -112,6 +112,9 @@ int main() { example::Site::record(); }
         def test_chrono_durations(self):
             self.check_native_model("chrono_durations", 20, "65536 tick conversions\n")
 
+        def test_leap_cycles(self):
+            self.check_native_model("leap_cycles", 20, "248913 leap second samples\n")
+
         def test_local_time(self):
             expected = ("2024-03-10 01:59:59 PST -0800\n"
                         "2024-03-10 03:00:00 PDT -0700\n"

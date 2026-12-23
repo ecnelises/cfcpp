@@ -1133,9 +1133,14 @@ Overloads Parser::specialize(const string &name,
                        {}, p.scopes, def->scope, def->owner, p.template_depth});
           result.push_back(f);
         }
-      } catch (const Error &e) {
-        if (!invalid_signature(e))
-          throw;
+      } catch (Error &e) {
+        if (invalid_signature(e))
+          continue;
+        // A constraint can instantiate a nested body to deduce its
+        // return type. Preserve the requesting call for failed mandates.
+        if (e.code == "E.static_assert")
+          note_instantiation(e, ctx.opt, loc, def->name);
+        throw;
       }
     }
   }
