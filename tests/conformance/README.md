@@ -31,6 +31,30 @@ On each run, the compiler, tools, target standard library, simulation loader, an
 
 Under the same source code, standard version, target, and frontend options, the tester first generates and independently validates an unoptimized IR, then feeds the identical bytes to each optimization level. Each level independently runs the optimizer, code generation, linking, and execution using a separate working directory. The `front_ir_sha256` recorded for each item can be used to verify that the inputs for each level are identical. Failed translations are not reused. Specifying `--repeat-front` allows each optimization level to translate independently from the source code. Since the IR contains paths from the snapshot directory, cross-round comparisons should use the digests of the test case, compiler, and libraries.
 
+### Live progress and resources
+
+Use `--progress 100` for long runs. The runner emits one JSON object
+per line on standard error. Standard output still carries the text
+summary and failure diagnostics.
+
+~~~sh
+python3 tests/conformance/run.py --bin build/bin -j2 --strict \
+  --progress 100 --json build/test.json 2>build/test-progress.jsonl
+~~~
+
+Records use `cfcpp.progress/1`. The first gives the total planned
+observations and zero counts. Each update gives cumulative counts, the
+completed observation count and its last case ID, configuration and
+status. Updates follow plan order every N observations, on FAIL, ERROR
+or XPASS and at the last observation. The process exit status also
+accounts for report writing and strict mode. The default interval of
+zero disables progress records.
+
+At most two optimization sweeps per worker are submitted at once.
+The final report retains one row per observation. The runner streams
+JSON and JUnit serialization to temporary files before replacing the
+requested reports.
+
 ### Exhaustive regression tests for search algorithms
 
 The driver test compiles and executes `tests/programs/searchers.cpp` on the local machine using two optimization levels of C++20. It exhaustively combines all binary patterns of lengths 0 through 6 with all binary texts of lengths 0 through 8, resulting in a total of 64,897 pairs. Expected positions are determined by independent displacement and mask calculations. For each input pair, the first and last iterators returned by the three standard searchers are compared, and the two Boyer-Moore searchers are compared again using a hash that is always zero. This bounded exhaustive search supplements clause-by-clause testing but does not prove correctness for arbitrary lengths.

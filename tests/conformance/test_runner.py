@@ -1,5 +1,7 @@
 """Regression tests for the test oracles themselves."""
 from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,7 +15,8 @@ import xml.etree.ElementTree as ET
 
 from runner.execute import Invocation, Translation, Verdict, compare, diagnostic, outcome, run_one
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
-from run import counts, junit, schedule, sweeps, runtime_roots, report_row, reference_skip
+from run import (bounded_map, counts, junit, progress, schedule, sweeps, runtime_roots,
+                 report_row, reference_skip, write)
 
 
 class TestHarness(unittest.TestCase):
@@ -433,12 +436,48 @@ class TestHarness(unittest.TestCase):
 
     def test_reports_distinguish_gaps(self):
         results = [dict(status=s, id="case", configuration="cfg", clauses={}, phase="front",
-                        detail="<failure>") for s in ["PASS", "FAIL", "ERROR", "XFAIL", "XPASS", "SKIP"]]
-        root = ET.fromstring(junit({"results": results, "counts": counts(results)}))
+                        detail="<failure>\x00") for s in ["PASS", "FAIL", "ERROR", "XFAIL", "XPASS", "SKIP"]]
+        with TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "results" / "report.xml"
+            write(dest, junit({"results": results, "counts": counts(results)}))
+            root = ET.parse(dest).getroot()
+        self.assertEqual(root.find("testcase/failure").text, "<failure>?")
         self.assertEqual(root.attrib["tests"], "6")
         self.assertEqual(root.attrib["failures"], "2")
         self.assertEqual(root.attrib["skipped"], "2")
         self.assertEqual(root.attrib["errors"], "1")
+
+    def test_bounded_submission(self):
+        items = iter(range(10))
+        seen = []
+
+        def source():
+            for i in items:
+                seen.append(i)
+                yield i
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            output = bounded_map(pool, lambda i: i * i, source(), 4)
+            self.assertEqual(next(output), 0)
+            self.assertEqual(seen, list(range(4)))
+            self.assertEqual(list(output), [i * i for i in range(1, 10)])
+            self.assertEqual(list(bounded_map(pool, int, [], 2)), [])
+
+    def test_live_progress(self):
+        rows = [dict(status=s, id=f"case-{i}", configuration="cfg")
+                for i, s in enumerate(["PASS", "ERROR", "PASS", "XFAIL", "FAIL", "SKIP", "PASS"])]
+        stream = StringIO()
+        self.assertEqual(list(progress(rows, 0, len(rows), stream)), rows)
+        self.assertEqual(stream.getvalue(), "")
+        self.assertEqual(list(progress(rows, 3, len(rows), stream)), rows)
+        records = [json.loads(line) for line in stream.getvalue().splitlines()]
+        self.assertEqual([r["completed"] for r in records], [0, 2, 3, 5, 6, 7])
+        for record in records:
+            self.assertEqual(record["format"], "cfcpp.progress/1")
+            self.assertEqual(record["total"], len(rows))
+            self.assertEqual(record["counts"], counts(rows[:record["completed"]]))
+        self.assertEqual(records[1]["id"], "case-1")
+        self.assertEqual(records[-1]["status"], "PASS")
 
     def test_edition_index(self):
         cases, data = load_cases()

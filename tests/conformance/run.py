@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Traceable, black-box checks for the installed cfcpp binaries."""
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
 import hashlib
-from itertools import chain, groupby
+from itertools import chain, groupby, islice
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,20 +26,21 @@ STATUSES = ("PASS", "FAIL", "ERROR", "XFAIL", "XPASS", "SKIP")
 BAD = {"FAIL", "ERROR", "XPASS"}
 
 
-def write(path, text):
+def write(path, chunks):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(text, encoding="utf-8")
+    with temp.open("w", encoding="utf-8") as stream:
+        stream.writelines(chunks)
     temp.replace(path)
 
 
 def junit(report):
     counts = report["counts"]
-    root = ET.Element("testsuite", name="cfcpp", tests=str(sum(counts.values())),
-                      failures=str(counts["FAIL"]+counts["XPASS"]), errors=str(counts["ERROR"]),
-                      skipped=str(counts["SKIP"]+counts["XFAIL"]))
+    yield (f'<testsuite name="cfcpp" tests="{sum(counts.values())}" '
+           f'failures="{counts["FAIL"] + counts["XPASS"]}" errors="{counts["ERROR"]}" '
+           f'skipped="{counts["SKIP"] + counts["XFAIL"]}">\n')
     for r in report["results"]:
-        node = ET.SubElement(root, "testcase", name=r["id"], classname=r["configuration"])
+        node = ET.Element("testcase", name=r["id"], classname=r["configuration"])
         props = ET.SubElement(node, "properties")
         for label, clause in r["clauses"].items():
             ET.SubElement(props, "property", name=label, value=clause["url"])
@@ -48,8 +49,9 @@ def junit(report):
             tag = ("error" if status == "ERROR" else "failure" if status in BAD else "skipped")
             detail = ET.SubElement(node, tag, type=status, message=r["phase"])
             detail.text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "?", r["detail"])
-    ET.indent(root)
-    return ET.tostring(root, encoding="unicode") + "\n"
+        ET.indent(node, level=1)
+        yield "  " + ET.tostring(node, encoding="unicode") + "\n"
+    yield "</testsuite>\n"
 
 
 def counts(items):
@@ -148,6 +150,35 @@ def sweeps(plan, repeat_front):
         yield tuple(jobs)
 
 
+def bounded_map(pool, func, items, limit):
+    # Python 3.11's Executor.map eagerly submits the entire input. Keep a
+    # second batch ready per worker while reporting in stable plan order.
+    items = iter(items)
+    pending = deque(pool.submit(func, item) for item in islice(items, limit))
+    while pending:
+        yield pending.popleft().result()
+        for item in islice(items, 1):
+            pending.append(pool.submit(func, item))
+
+
+def progress(rows, interval, total, stream):
+    if not interval:
+        yield from rows
+        return
+    totals = dict.fromkeys(STATUSES, 0)
+
+    def emit(completed, **fields):
+        print(json.dumps({"format": "cfcpp.progress/1", "completed": completed,
+                          "total": total, "counts": totals, **fields}), file=stream, flush=True)
+
+    emit(0)
+    for index, row in enumerate(rows, 1):
+        totals[row["status"]] += 1
+        if index % interval == 0 or index == total or row["status"] in BAD:
+            emit(index, id=row["id"], configuration=row["configuration"], status=row["status"])
+        yield row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=BASE.parents[1] / "build/bin")
@@ -162,6 +193,8 @@ def main():
     parser.add_argument("--filter", default="", help="regular expression on case identifiers")
     parser.add_argument("-j", "--jobs", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=20)
+    parser.add_argument("--progress", type=int, default=0, metavar="N",
+                        help="write a JSON progress record to stderr every N observations")
     parser.add_argument("--sysroot", action="append", default=[], metavar="TARGET=DIR",
                         help="use this libc sysroot and QEMU prefix for a hosted Linux cross target")
     parser.add_argument("--reference", help="path or name of GCC, Clang, EDG cpfe or EDG eccp")
@@ -187,6 +220,7 @@ def main():
     require(set(years) <= set(YEARS) and len(set(years)) == len(years), "invalid standards")
     require(set(levels) <= {0, 1, 2, 3} and len(set(levels)) == len(levels), "invalid levels")
     require(1 <= args.jobs <= 64 and args.timeout > 0, "invalid job count or timeout")
+    require(args.progress >= 0, "invalid progress interval")
     ids = re.compile(args.filter)
     cases = [c for c in cases if c.year in years and ids.search(c.id)]
     require(cases, "no matching cases")
@@ -220,9 +254,10 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
                 "EDG execution requires the eccp driver")
         reference_modes = probe_reference(oracle, args.reference_arg, required, kind, years)
     roots = runtime_roots(args.sysroot, targets, host)
-    plan = list(schedule(cases, host, targets, levels, oracle, roots, args.future,
-                         args.reference_arg, kind, args.reference_only))
-    require(plan, "no applicable tests for the selected targets")
+    plan = partial(schedule, cases, host, targets, levels, oracle, roots, args.future,
+                   args.reference_arg, kind, args.reference_only)
+    total = sum(1 for _ in plan())
+    require(total, "no applicable tests for the selected targets")
     run = partial(run_one, binary=binary, host=host, timeout=args.timeout)
 
     def check(job, translation):
@@ -244,21 +279,22 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         translation = Translation()
         return [check(job, translation) for job in jobs]
 
-    groups = defaultdict(list)
+    groups = defaultdict(Counter)
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        batches = pool.map(check_sweep, sweeps(plan, args.repeat_front))
-        for row in chain.from_iterable(batches):
+        batches = bounded_map(pool, check_sweep, sweeps(plan(), args.repeat_front), 2 * args.jobs)
+        for row in progress(chain.from_iterable(batches), args.progress, total, sys.stderr):
             results.append(row)
             for key in ("role", "standard", "mode", "target", "configuration"):
-                groups[key, row[key]].append(row)
+                groups[key, row[key]][row["status"]] += 1
             if row["engine"]:
-                groups["engine", row["engine"]].append(row)
+                groups["engine", row["engine"]][row["status"]] += 1
             if row["status"] in BAD:
-                print(row["status"], row["configuration"], row["id"], row["phase"], row["detail"])
+                print(row["status"], row["configuration"], row["id"], row["phase"], row["detail"],
+                      flush=True)
     by = defaultdict(dict)
     for (key, name), group in groups.items():
-        by[key][name] = counts(group)
+        by[key][name] = {s: group[s] for s in STATUSES}
     references = {}
     for y in years:
         labels = {label for row in results if row["draft"] == DRAFTS[y] and
@@ -298,7 +334,8 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
             data["edg_translation_flags"] = edg.translation_flags(args.reference_arg)
             data["reference_dialect"] = "strict_gnu" if "--g++" in args.reference_arg else "strict"
     if args.json:
-        write(args.json, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        chunks = json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(data)
+        write(args.json, chain(chunks, ("\n",)))
     if args.junit:
         write(args.junit, junit(data))
     if args.future:
