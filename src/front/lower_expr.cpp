@@ -278,6 +278,8 @@ int Lower::place(Expr e) {
     store(p, changed, t, e->arg()->bit_field());
     return e->bits ? old : p;
   }
+  case N::Await:
+    return await_expression(e, true);
   case N::Conditional:
     return select(e, true);
   case N::VarArgs:
@@ -550,6 +552,8 @@ int Lower::value(Expr e) {
   }
   auto t = e->type ? e->type->ir_type() : ir::Void;
   switch (e->kind) {
+  case N::Await:
+    return await_expression(e, false);
   case N::MemberAddress:
     return member_value(e);
   case N::Literal:

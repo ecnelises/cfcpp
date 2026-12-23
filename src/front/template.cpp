@@ -369,7 +369,8 @@ void Parser::template_decl() {
         break;
       }
       if (is("operator") &&
-          (peek(1).kind == Kind::Punct || peek(1).kind == Kind::String)) {
+          (peek(1).kind == Kind::Punct || peek(1).kind == Kind::String ||
+           is("new", 1) || is("delete", 1) || is("co_await", 1))) {
         // Store the full operator-function-id as one name, just as
         // for the synthesized call operator of a generic lambda.
         size_t first = pos;

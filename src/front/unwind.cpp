@@ -155,7 +155,7 @@ void emit_exceptions(Context &ctx, ir::Module &module, bool eval) {
   } while (changed);
   std::map<string, Ty> thrown;
   for (auto &e : ctx.nodes) {
-    if (e.kind == N::New) {
+    if (e.kind == N::New || e.kind == N::Coroutine) {
       for (string name : {"std::bad_alloc", "std::bad_array_new_length"}) {
         auto it = ctx.names.find(name);
         if (it != ctx.names.end() && !it->second->incomplete()) {
@@ -280,6 +280,8 @@ void Lower::propagate(int frame) {
   if (handlers.empty()) {
     for (auto i = constructing.rbegin(); i != constructing.rend(); ++i)
       destroy(i->first, i->second);
+    if (coroutine.frame)
+      free_coroutine();
   }
   unwinding = false;
   if (handlers.empty() &&
@@ -439,7 +441,16 @@ void Lower::try_block(Expr e) {
         live.push_back({dest, var->type});
       }
     }
+    // An exception that escapes the promise's handler suspends the
+    // coroutine at its final suspend point. Keep the promise and parameter
+    // copies alive until the owner destroys the frame.
+    bool unhandled = coroutine.exceptional_final && source &&
+                     source->coroutine->unhandled == handler->arg();
+    if (unhandled)
+      handlers.push_back({coroutine.exceptional_final, start});
     statement(handler->arg());
+    if (unhandled)
+      handlers.pop_back();
     cleanup(start);
     live.resize(start);
     b.jump(done);

@@ -166,6 +166,9 @@ enum class N {
   Block,
   Decl,
   Return,
+  Coroutine,
+  Await,
+  CoReturn,
   If,
   For,
   While,
@@ -242,6 +245,15 @@ struct Variable {
   bool has_initializer() const { return init || pending_default; }
   Json json() const;
 };
+struct Coroutine {
+  Variable *promise = nullptr;
+  Variable *handle = nullptr, *frame_size = nullptr;
+  Function *deallocate = nullptr;
+  Expr allocate = nullptr, failure = nullptr;
+  Expr result = nullptr, initial = nullptr, body = nullptr;
+  Expr unhandled = nullptr, final = nullptr, fallthrough = nullptr;
+  bool return_void = false;
+};
 struct Function {
   string name, symbol;
   string deletion_message;
@@ -260,6 +272,8 @@ struct Function {
        is_deleted = false, ctor = false, dtor = false;
   bool instantiated = false, defined = false, defaulted = false;
   bool body_requested = false;
+  bool ordinary_return = false;
+  std::optional<Coroutine> coroutine;
   bool function_template = false, explicit_ctor = false;
   bool no_throw = false, explicit_noexcept = false, constrained = false;
   int template_order = 0;

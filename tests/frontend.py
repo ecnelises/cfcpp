@@ -67,6 +67,22 @@ int main(int argc, char* argv[]) {
                                       src, ok=False))
                 self.assertEqual(err["code"], "E.driver")
 
+        def test_coroutine_transfer(self):
+            src = ROOT / "tests/conformance/cases/language/coroutine-transfer-chain.cpp"
+            ast = json.loads(tool("", "--emit-ast", "--target=vm", src))
+            function, = [f for f in ast["functions"] if f.get("coroutine")]
+            self.assertEqual(function["name"], "link")
+            self.assertEqual(function["coroutine"]["promise"], "Task::promise_type")
+            self.assertEqual(function["body"]["kind"], "coroutine")
+            raw = tool("fe", "--target=vm", src)
+            for opt in ("-O0", "-O2"):
+                ir = tool("opt", opt, "-", input=raw)
+                self.assertTrue(json.loads(tool("opt", "--verify", "-", input=ir))["valid"])
+                # 640 transfers must fit in a small budget of nested calls.
+                result = json.loads(tool("vm", "--json", "--depth=18", "-", input=ir))
+                self.assertEqual(result["result"], 42)
+                self.assertEqual((result["stdout"], result["stderr"]), ("", ""))
+
         def test_vm_files(self):
             source = r"""
 #include <cerrno>

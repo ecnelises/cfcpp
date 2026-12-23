@@ -141,11 +141,14 @@ Expr Parser::lambda() {
   else if (!is("{"))
     since(23, loc, "lambda specifiers without a parameter clause");
   bool is_mutable = false, is_static = false, immediate = false;
+  bool explicit_constant = false;
   while (is("constexpr") || is("mutable") || is("consteval") || is("static")) {
     if (take("mutable"))
       is_mutable = true;
     else if (take("consteval"))
       immediate = true;
+    else if (take("constexpr"))
+      explicit_constant = true;
     else if (take("static")) {
       since(23, loc, "static lambda");
       is_static = true;
@@ -214,7 +217,11 @@ Expr Parser::lambda() {
   };
   if (is_static)
     word("static");
-  word(immediate ? "consteval" : "constexpr");
+  bool coroutine_syntax = std::ranges::any_of(body, [](const Token &t) {
+    return t.is("co_await") || t.is("co_yield") || t.is("co_return");
+  });
+  if (immediate || explicit_constant || !coroutine_syntax)
+    word(immediate ? "consteval" : "constexpr");
   word("auto");
   word("operator()");
   punct("(");

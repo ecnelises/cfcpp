@@ -398,6 +398,34 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
                       const vector<string> &types) {
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
+  if (!strict && name == "__cf_coro_attach" && args.size() == 2) {
+    auto frame = args.front();
+    resolve(frame, args[1].bits, true, 8);
+    if (!coroutine_slots.try_emplace(frame.bits).second)
+      ub("lifetime", "overlapping active coroutine frames");
+    return 0;
+  }
+  if (!strict && ((name == "__cf_coro_detach" && args.size() == 1) ||
+                  (name == "__cf_coro_slot" && args.size() == 3))) {
+    auto frame = args.front();
+    auto it = coroutine_slots.find(frame.bits);
+    if (it == coroutine_slots.end() || !memory.contains(frame.origin.owner))
+      ub("lifetime", "invalid or expired coroutine frame");
+    auto &objects = it->second;
+    if (args.size() == 3) {
+      auto &slot = objects[args[1].bits];
+      if (slot && memory.contains(slot))
+        release(slot);
+      auto p = alloc(args[2].bits, Automatic);
+      slot = p.bits;
+      return p;
+    }
+    for (auto [_, address] : objects)
+      if (memory.contains(address))
+        release(address);
+    coroutine_slots.erase(it);
+    return 0;
+  }
   if (name == "__cf_eh_state" && args.empty()) {
     if (!exception_state.bits)
       exception_state = alloc(32, Automatic, true);

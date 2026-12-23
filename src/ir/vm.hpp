@@ -102,6 +102,9 @@ class VM {
   };
   std::unordered_map<uint64_t, ArgumentSequence> sequences;
   std::unordered_map<uint64_t, int> active_lists;
+  // Suspended frames retain independently tracked automatic objects.
+  std::unordered_map<uint64_t, std::unordered_map<uint64_t, uint64_t>>
+      coroutine_slots;
   Value cursor(Value list);
   Value next_argument(Value list, Type type, string_view spelling);
   Value invoke(const string &name, const vector<Value> &args, int depth,

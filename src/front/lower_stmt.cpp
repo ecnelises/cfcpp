@@ -69,8 +69,11 @@ void Lower::init(int p, Ty type, Expr e) {
     value(e->arg());
     return init(p, type, e->arg(1));
   }
-  if (e->kind == N::Conditional && type->indirect_value() && !e->lvalue &&
+  if (e->kind == N::Await && type->indirect_value() && !e->lvalue &&
       !e->xvalue) {
+    await_expression(e, false, p);
+  } else if (e->kind == N::Conditional && type->indirect_value() &&
+             !e->lvalue && !e->xvalue) {
     select(e, false, p);
   } else if (e->kind == N::Construct) {
     if (e->fn && e->fn->defaulted && e->bits && !empty_class(type))
@@ -338,7 +341,7 @@ void Lower::end_lifetime(Lifetime life) {
     b.mark(body);
   }
   destroy(p, life.type);
-  if (checked)
+  if (checked && p != coroutine.promise)
     b.emit(ir::End, ir::Void, {p});
   if (ctx.exceptions && !unwinding && !destruction_of(life.type).no_throw)
     check_exception();
@@ -489,6 +492,9 @@ void Lower::statement(Expr e) {
       declare(e->var);
     finish_temps();
     break;
+  case N::CoReturn:
+    coroutine_return(e);
+    break;
   case N::Return: {
     int v = 0;
     if (!e->children.empty()) {
@@ -589,6 +595,8 @@ void Lower::function(Function &f) {
     b.emit(ir::Trap);
     return;
   }
+  if (f.coroutine)
+    return outline_coroutine(f);
   auto argument = [&](ir::Type t) {
     int number = out.params.size();
     out.params.push_back(t);

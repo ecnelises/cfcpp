@@ -49,6 +49,13 @@ class Parser {
   std::optional<TemplateInstance> current_instance;
   int template_order = 0;
   int local_static_index = 0;
+  int handler_depth = 0, static_init_depth = 0;
+  Coroutine &start_coroutine(Loc loc);
+  Expr coroutine_call(string name, Args args, Loc loc);
+  Expr await_expression(Expr operand, Loc loc, string origin);
+  Expr coroutine_return(Expr operand, Loc loc);
+  void coroutine_allocation(Coroutine &info, const Args &parameters, Loc loc);
+  void complete_coroutine(Function *f);
   vector<std::pair<Function *, Tokens>> deferred;
   std::unordered_map<Expr, vector<Tokens>> explicit_template_args;
   std::unordered_set<Expr> unqualified_calls;

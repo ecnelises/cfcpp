@@ -55,7 +55,9 @@ Expr Parser::try_block() {
       handler->children.push_back(ctx.string_node({Kind::String, "", at}, q));
     }
     need(")");
+    ++handler_depth;
     handler->children.insert(handler->children.begin(), compound(false));
+    --handler_depth;
     attempt->children.push_back(handler);
     leave();
     if (any && is("catch"))

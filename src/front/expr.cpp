@@ -211,6 +211,17 @@ Ty Parser::enclosed_type() {
 Expr Parser::prefix() {
   Depth guard(*this);
   auto t = peek();
+  if (take("co_await") || take("co_yield")) {
+    start_coroutine(t.loc);
+    if (handler_depth || static_init_depth)
+      diagnostic(t.loc, "await outside a suspension context",
+                 "E.coroutine.context");
+    if (t.is("co_await"))
+      return await_expression(prefix(), t.loc, "explicit");
+    auto item = is("{") ? braced() : expression(2);
+    return await_expression(coroutine_call("yield_value", {item}, t.loc), t.loc,
+                            "yield");
+  }
   if (is("+") || is("-") || is("!") || is("~") || is("*") || is("&") ||
       is("++") || is("--")) {
     pop();

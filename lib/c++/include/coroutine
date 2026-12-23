@@ -1,0 +1,146 @@
+#pragma once
+#include <__cf/hash>
+#include <__cf/version_coroutine>
+#include <compare>
+#include <cstddef>
+#include <type_traits>
+
+namespace std {
+namespace __cf {
+template <class R> struct PromiseLookup {};
+template <class R>
+  requires requires { typename R::promise_type; }
+struct PromiseLookup<R> {
+  using promise_type = typename R::promise_type;
+};
+
+// The prologue and the outlined continuation share this 16-byte prefix.
+// A positive state names a suspension point. The promise follows the prefix.
+struct CoroutineFrame {
+  void *(*step)(void *, int);
+  int state;
+  int final;
+};
+inline CoroutineFrame *suspended(void *ptr) {
+  auto frame = static_cast<CoroutineFrame *>(ptr);
+  __builtin_cfcpp_precondition(frame && frame->state > 0);
+  return frame;
+}
+inline void resume(void *ptr) {
+  // A returned handle transfers control after the current invocation has
+  // exited. A chain of symmetric transfers does not grow the native stack.
+  do {
+    auto frame = suspended(ptr);
+    __builtin_cfcpp_precondition(!frame->final);
+    ptr = frame->step(ptr, 1);
+  } while (ptr);
+}
+inline void destroy(void *ptr) {
+  auto frame = suspended(ptr);
+  frame->step(ptr, 2);
+}
+} // namespace __cf
+
+template <class R, class... ArgTypes>
+struct coroutine_traits : __cf::PromiseLookup<R> {};
+
+template <class Promise = void> struct coroutine_handle;
+#define __CF_COROUTINE_HANDLE                                                  \
+  constexpr coroutine_handle() noexcept : __ptr(nullptr) {}                    \
+  constexpr coroutine_handle(nullptr_t) noexcept : __ptr(nullptr) {}           \
+  coroutine_handle &operator=(nullptr_t) noexcept {                            \
+    __ptr = nullptr;                                                           \
+    return *this;                                                              \
+  }                                                                            \
+  constexpr void *address() const noexcept { return __ptr; }                   \
+  static constexpr coroutine_handle from_address(void *addr) {                 \
+    coroutine_handle h;                                                        \
+    h.__ptr = addr;                                                            \
+    return h;                                                                  \
+  }                                                                            \
+  constexpr explicit operator bool() const noexcept {                          \
+    return __ptr != nullptr;                                                   \
+  }                                                                            \
+  bool done() const { return __cf::suspended(__ptr)->final != 0; }             \
+  void operator()() const { resume(); }                                        \
+  void resume() const { __cf::resume(__ptr); }                                 \
+  void destroy() const { __cf::destroy(__ptr); }
+
+template <> struct coroutine_handle<void> {
+  __CF_COROUTINE_HANDLE
+private:
+  void *__ptr;
+};
+template <class Promise> struct coroutine_handle {
+  __CF_COROUTINE_HANDLE
+  constexpr operator coroutine_handle<>() const noexcept {
+    return coroutine_handle<>::from_address(__ptr);
+  }
+  static coroutine_handle from_promise(Promise &p) {
+    auto ptr = reinterpret_cast<char *>(__builtin_addressof(p));
+    return from_address(ptr - sizeof(__cf::CoroutineFrame));
+  }
+  Promise &promise() const {
+    __builtin_cfcpp_precondition(__ptr != nullptr);
+    auto ptr = static_cast<char *>(__ptr);
+    return *reinterpret_cast<Promise *>(ptr + sizeof(__cf::CoroutineFrame));
+  }
+
+private:
+  void *__ptr;
+};
+#undef __CF_COROUTINE_HANDLE
+
+constexpr bool operator==(coroutine_handle<> a, coroutine_handle<> b) noexcept {
+  return a.address() == b.address();
+}
+constexpr strong_ordering operator<=>(coroutine_handle<> a,
+                                      coroutine_handle<> b) noexcept {
+  return compare_three_way{}(a.address(), b.address());
+}
+template <class P> struct hash<coroutine_handle<P>> {
+  size_t operator()(coroutine_handle<P> h) const noexcept {
+    return hash<void *>{}(h.address());
+  }
+};
+
+struct noop_coroutine_promise {};
+namespace __cf {
+inline void *noop_step(void *, int) { return nullptr; }
+inline CoroutineFrame noop_frame{&noop_step, 1, 0};
+inline noop_coroutine_promise noop_promise;
+} // namespace __cf
+template <> struct coroutine_handle<noop_coroutine_promise> {
+  constexpr operator coroutine_handle<>() const noexcept {
+    return coroutine_handle<>::from_address(address());
+  }
+  constexpr explicit operator bool() const noexcept { return true; }
+  constexpr bool done() const noexcept { return false; }
+  constexpr void operator()() const noexcept {}
+  constexpr void resume() const noexcept {}
+  constexpr void destroy() const noexcept {}
+  noop_coroutine_promise &promise() const noexcept {
+    return __cf::noop_promise;
+  }
+  constexpr void *address() const noexcept { return &__cf::noop_frame; }
+
+private:
+  constexpr explicit coroutine_handle(int) noexcept {}
+  friend coroutine_handle noop_coroutine() noexcept;
+};
+using noop_coroutine_handle = coroutine_handle<noop_coroutine_promise>;
+inline noop_coroutine_handle noop_coroutine() noexcept {
+  return noop_coroutine_handle(0);
+}
+
+struct suspend_never {
+  constexpr bool await_ready() const noexcept { return true; }
+  constexpr void await_suspend(coroutine_handle<>) const noexcept {}
+  constexpr void await_resume() const noexcept {}
+};
+struct suspend_always {
+  constexpr bool await_ready() const noexcept { return false; }
+  constexpr void await_suspend(coroutine_handle<>) const noexcept {}
+  constexpr void await_resume() const noexcept {}
+};
+} // namespace std

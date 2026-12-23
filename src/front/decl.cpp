@@ -532,6 +532,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       publish(name, nullptr, v);
     Expr init = nullptr;
     Ty type = d.type;
+    if (v->block_static)
+      ++static_init_depth;
     if (member && (equal || is("{")))
       save_default(v, equal);
     else if (direct && is("(")) {
@@ -547,6 +549,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       init = braced();
     else if (equal)
       init = expression(2);
+    if (v->block_static)
+      --static_init_depth;
     if (type->k == K::Auto && init && init->kind == N::Init && !init->type) {
       if (type == ty.decltype_auto || init->children.size() != 1 || equal)
         diagnostic(d.loc, "cannot deduce auto from this braced list");
@@ -684,7 +688,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (param->object() && param->record->lambda)
       current.local = true;
   }
-  current.is_static = owner && spec.is_static;
+  // Class-specific allocation and deallocation functions are static
+  // even if their declarations omit the static specifier.
+  bool storage_operator =
+      d.name == "operator new" || d.name == "operator new[]" ||
+      d.name == "operator delete" || d.name == "operator delete[]";
+  current.is_static = owner && (spec.is_static || storage_operator);
   if (current.explicit_object()) {
     if (!owner || block || ctor || dtor || spec.friend_decl)
       diagnostic(d.loc, "explicit object parameter requires a member function",
@@ -1220,6 +1229,8 @@ void Parser::function_body(Function *f) {
     }
   }
   f->body = compound(false);
+  if (f->coroutine)
+    complete_coroutine(f);
   f->body->children.insert(f->body->children.begin(), prelude.begin(),
                            prelude.end());
   if (f->result->placeholder()) {

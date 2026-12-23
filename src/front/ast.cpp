@@ -33,6 +33,9 @@ string_view node_name(N n) {
                                           "block",
                                           "declaration",
                                           "return",
+                                          "coroutine",
+                                          "await",
+                                          "co_return",
                                           "if",
                                           "for",
                                           "while",
@@ -173,12 +176,18 @@ Expr Context::string_node(const Token &t, const Quoted &q) {
 namespace {
 string component(string_view s) {
   static const Map<string> op = {
-      {"operator+", "pl"},  {"operator-", "mi"},  {"operator*", "ml"},
-      {"operator/", "dv"},  {"operator==", "eq"}, {"operator!=", "ne"},
-      {"operator[]", "ix"}, {"operator()", "cl"}, {"operator<", "lt"},
-      {"operator>", "gt"},  {"operator<<", "ls"}, {"operator>>", "rs"},
-      {"operator=", "aS"},  {"operator++", "pp"}, {"operator--", "mm"},
-      {"operator+=", "pL"}, {"operator-=", "mI"}, {"operator<=>", "ss"}};
+      {"operator+", "pl"},        {"operator-", "mi"},
+      {"operator*", "ml"},        {"operator/", "dv"},
+      {"operator==", "eq"},       {"operator!=", "ne"},
+      {"operator[]", "ix"},       {"operator()", "cl"},
+      {"operator<", "lt"},        {"operator>", "gt"},
+      {"operator<<", "ls"},       {"operator>>", "rs"},
+      {"operator=", "aS"},        {"operator++", "pp"},
+      {"operator--", "mm"},       {"operator+=", "pL"},
+      {"operator-=", "mI"},       {"operator<=>", "ss"},
+      {"operator new", "nw"},     {"operator delete", "dl"},
+      {"operator new[]", "na"},   {"operator delete[]", "da"},
+      {"operator co_await", "aw"}};
   if (op.contains(string(s)))
     return op.at(string(s));
   string safe;
@@ -352,6 +361,13 @@ Json Function::json() const {
     j["explicit_object"] = true;
   if (ref_qualifier != K::Void)
     j["ref_qualifier"] = ref_qualifier == K::Ref ? "&" : "&&";
+  if (coroutine) {
+    Json info{{"promise", coroutine->promise->type->name},
+              {"handle", coroutine->handle->type->name}};
+    if (coroutine->deallocate)
+      info["deallocate"] = coroutine->deallocate->symbol;
+    j["coroutine"] = std::move(info);
+  }
   if (body)
     j["body"] = body->json();
   return j;

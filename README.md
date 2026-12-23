@@ -60,6 +60,8 @@ Run `cfcpp --help` for available options. The `-std=c++20`, `-std=c++23`, and `-
 
 The [module example and interface format](docs/modules.md) show how to scan, precompile, import, and link four source files. Run `cfcpp --run --json examples/modules/*.cpp examples/modules/*.cppm` to try the example.
 
+The [coroutine example](docs/coroutines.md) shows lowering from the semantic tree to CFIR, suspension and resumption, frame ownership, and verification commands.
+
 ## Targets
 
 | `--target` | Output | Linking and current execution coverage |

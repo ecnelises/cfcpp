@@ -215,6 +215,8 @@ string Parser::operator_id() {
     need(")");
     return "operator()";
   }
+  if (take("co_await"))
+    return "operator co_await";
   if (is("new") || is("delete")) {
     string name = "operator " + pop().text;
     if (take("[")) {

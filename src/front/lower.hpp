@@ -96,6 +96,22 @@ struct Lower {
       : ctx(c), module(m), eval(evaluate), checked(m.target.arch == Target::VM),
         out(m.functions.emplace_back()), b{out} {}
   void function(Function &f);
+  struct Suspension {
+    int resume, cancel;
+  };
+  struct CoroutineState {
+    int frame = 0, action = 0, promise = 0;
+    int final = 0, release = 0, size_offset = 0;
+    int exceptional_final = 0;
+    size_t keep = 0;
+    vector<Suspension> points;
+    std::unordered_set<int> transient;
+    bool handle_initial = false;
+  } coroutine;
+  void outline_coroutine(Function &f);
+  void coroutine_return(Expr e);
+  int await_expression(Expr e, bool address, int destination = 0);
+  void free_coroutine();
   void statement(Expr e);
   int value(Expr e);
   int member_value(Expr e);

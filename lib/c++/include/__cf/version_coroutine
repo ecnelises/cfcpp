@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_coroutine 201902L

@@ -230,7 +230,7 @@ void Parser::record_body(Record *r) {
   // body. A class specialization does not instantiate every member.
   for (size_t i = pending_start; i < deferred.size(); ++i) {
     auto &[func, body] = deferred[i];
-    if (func->is_deleted)
+    if (func->is_deleted || func->body || ctx.delayed.contains(func))
       continue;
     ctx.delayed.emplace(
         func, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
@@ -245,15 +245,20 @@ void Parser::record_body(Record *r) {
       member_default(field);
   }
   define_comparisons(*r);
-  for (size_t i = pending_start; i < deferred.size(); ++i) {
-    auto f = deferred[i].first;
-    // Ordinary class template members, including copy and move constructors,
-    // are instantiated only on use. The vtable and destruction still need
-    // definitions when the class is completed.
-    if (!f->instantiated || f->is_virtual || f->dtor || f->body_requested)
-      require_body(f, f->loc);
+  // [class.mem.general] A nested class member function body is also a
+  // complete-class context of the enclosing class. Keep the inner lookup
+  // environment above, then parse bodies after the outer layout is known.
+  if (!previous || previous->complete) {
+    for (size_t i = pending_start; i < deferred.size(); ++i) {
+      auto f = deferred[i].first;
+      // Ordinary class template members, including copy and move constructors,
+      // are instantiated only on use. The vtable and destruction still need
+      // definitions when the class is completed.
+      if (!f->instantiated || f->is_virtual || f->dtor || f->body_requested)
+        require_body(f, f->loc);
+    }
+    deferred.resize(pending_start);
   }
-  deferred.resize(pending_start);
   leave();
   owner = previous;
   member_access = previous_access;

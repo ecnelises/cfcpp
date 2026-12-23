@@ -64,6 +64,7 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
     add("__cpp_static_call_operator", "202207L");
     add("__cpp_multidimensional_subscript", "202211L");
   }
+  add("__cpp_impl_coroutine", "201902L");
   add("__cplusplus", to_string(opt.dialect.macro()) + "L");
   if (opt.dialect.future) {
     add("__CFCPP_FUTURE__");

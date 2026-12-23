@@ -105,7 +105,18 @@ Expr Parser::statement() {
     return try_block();
   if (take(";"))
     return empty(loc);
+  if (take("co_return")) {
+    start_coroutine(loc);
+    Expr operand = nullptr;
+    if (!is(";"))
+      operand = is("{") ? braced() : expression();
+    need(";");
+    return coroutine_return(operand, loc);
+  }
   if (take("return")) {
+    if (fn->coroutine)
+      diagnostic(loc, "return in a coroutine", "E.coroutine.return");
+    fn->ordinary_return = true;
     Expr e = nullptr;
     if (!is(";"))
       e = is("{") ? braced() : expression();
