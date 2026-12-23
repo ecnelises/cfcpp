@@ -31,6 +31,10 @@ int main() {
     emit(std::legendre(n, t));
     emit(std::assoc_legendre(n, m, t));
     emit(std::sph_legendre(n, m, z));
+#elif defined(CF_TEST_SPECIAL)
+    emit(std::beta(x, y));
+    emit(std::expint(z));
+    emit(std::riemann_zeta(z));
 #elif defined(CF_TEST_POWER)
     emit(std::pow(x, y));
     emit(std::cbrt(x));

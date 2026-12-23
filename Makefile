@@ -70,6 +70,7 @@ arithmetic: all
 .PHONY: special-diff
 special-diff: all
 	python3 tests/polynomial_diff.py --compiler $(BIN)/cfcpp $(POLYNOMIAL_FLAGS)
+	python3 tests/special_diff.py --compiler $(BIN)/cfcpp $(SPECIAL_FLAGS)
 
 .PHONY: complex-diff
 complex-diff: all

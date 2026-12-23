@@ -215,3 +215,33 @@ forms the polynomial coefficients directly with integer factorials
 and evaluates the sums in decimal arithmetic. The checks include
 subnormal inputs, endpoints and high degrees. The tolerance is one
 binary64 step with either sign accepted for zero.
+
+## Beta, the exponential integral and the Riemann zeta function
+
+The [integral and gamma routines](../lib/c++/include/__cf/math_special_gamma)
+use a finite product for small integral beta parameters and otherwise
+combine logarithms. For widely separated parameters the implementation
+expands the ratio of two gamma functions before taking the difference.
+This retains the contribution of the smaller parameter even when the sum
+of the two would round to the larger one.
+
+The exponential integral combines its [power series](https://dlmf.nist.gov/6.6)
+with a backward continued fraction for arguments below minus four and
+an [asymptotic expansion](https://dlmf.nist.gov/6.12) above 46. Combining
+the exponential with its scale before rounding extends the useful range
+beyond that of the exponential alone.
+
+The [zeta implementation](../lib/c++/include/__cf/math_zeta) completes a
+finite sum with an [Euler-Maclaurin tail](https://dlmf.nist.gov/25.2).
+For arguments below minus one half it uses
+[reflection](https://dlmf.nist.gov/25.4) with the sine argument reduced
+in units of half pi. Negative even integers give exact zeros. The pole
+at one reports a domain error. The exponential integral at zero returns
+negative infinity and reports a range error.
+
+`make special-diff SPECIAL_FLAGS='--count 4096'` also runs a
+[reference comparison](../tests/special_diff.py) on LP64 hosts with
+[GNU MPFR](https://www.mpfr.org/mpfr-current/mpfr.html) available as
+`libmpfr.so.6`. It evaluates at 192 bits and uses 1280-bit log-gamma
+values for large beta arguments to avoid overflow of intermediate gamma
+factors. This is an optional host test dependency.

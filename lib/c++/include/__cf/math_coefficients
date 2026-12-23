@@ -100,4 +100,35 @@ inline constexpr Wide log_gamma_terms[] = {
     {-0x1.41414146e3e31p-57, -0x1.e4773ea130b4ap-112},
     {0x1.3b13b13ec2f3ap-58, 0x1.41c5b07ad14b9p-115},
 };
+inline constexpr Wide zeta_logs[] = {
+    {0x1.62e42fefa39efp-1, 0x1.abc9e3b39803fp-56},
+    {0x1.193ea7aad030bp+0, -0x1.a256f99caabebp-54},
+    {0x1.62e42fefa39efp+0, 0x1.abc9e3b39803fp-55},
+    {0x1.9c041f7ed8d33p+0, 0x1.abf7dde94581dp-54},
+    {0x1.cab0bfa2a2002p+0, 0x1.9136fea076849p-55},
+    {0x1.f2272ae325a57p+0, 0x1.51bda525b3c98p-54},
+    {0x1.0a2b23f3bab73p+1, 0x1.a06bb56359018p-53},
+    {0x1.193ea7aad030bp+1, -0x1.a256f99caabebp-53},
+    {0x1.26bb1bbb55516p+1, -0x1.f48ad494ea3e9p-53},
+    {0x1.32ee3b77f374cp+1, -0x1.210e8d00cd605p-53},
+    {0x1.3e116bcd39e7dp+1, -0x1.98e40f85bd797p-55},
+    {0x1.485042b318c51p+1, -0x1.798231075c028p-59},
+    {0x1.51cca16d7bba7p+1, 0x1.de580f094ce54p-53},
+    {0x1.5aa16394d481fp+1, 0x1.341c89935864ap-59},
+    {0x1.62e42fefa39efp+1, 0x1.abc9e3b39803fp-54},
+};
+inline constexpr Wide euler_terms[] = {
+    {0x1.5555555555555p-4, 0x1.5555555555555p-58},
+    {-0x1.6c16c16c16c17p-10, 0x1.f49f49f49f49fp-65},
+    {0x1.1566abc011567p-15, -0x1.50ffbaa655100p-69},
+    {-0x1.bbd779334ef0bp-21, 0x1.4e65f77088199p-75},
+    {0x1.66a8f2bf70ebep-26, -0x1.75a7bb0599f07p-80},
+    {-0x1.22805d644267fp-31, 0x1.16a73200360d2p-88},
+    {0x1.d6db2c4e09162p-37, -0x1.1ed444b9ec588p-95},
+    {-0x1.7da4e1f79955cp-42, -0x1.2ff894d037a17p-96},
+    {0x1.355871d652e9ep-47, -0x1.88d4ccd141422p-101},
+    {-0x1.f57d968caacf1p-53, 0x1.9c31f0af5255fp-108},
+    {0x1.967e1f09c376fp-58, -0x1.3ea5a927db8abp-116},
+    {-0x1.497d9033a2b5cp-63, -0x1.b843f32aad364p-117},
+};
 } // namespace std::__cf_math

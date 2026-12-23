@@ -1,0 +1,87 @@
+#pragma once
+#include <__cf/math_special_gamma>
+
+namespace std::__cf_math {
+// A two-word exponential for the finite sum in the critical strip.
+// Terms there cancel the integral in the Euler-Maclaurin tail.
+inline Wide reduced_exponential(Wide x) {
+  int k = int(Binary<double>::nearest(x.hi * numbers::log2e));
+  Wide r = x.minus(zeta_logs[0].times({double(k), 0}));
+  // Only the leading terms need a low word after reduction.
+  double p = 1;
+  for (int j = 18; j >= 6; --j)
+    p = 1 + r.hi * p / j;
+  Wide result = Wide::quotient(1, {24, 0}).plus({r.hi * (p / 120), 0});
+  result = Wide::quotient(1, {6, 0}).plus(result.times(r));
+  result = Wide{0.5, 0}.plus(result.times(r));
+  result = Wide{1, 0}.plus(r).plus(result.times(r.times(r)));
+  return {Binary<double>::scale(result.hi, k),
+          Binary<double>::scale(result.lo, k)};
+}
+
+// Sum to 15 and complete the tail analytically. The largest ratio of
+// consecutive correction terms occurs at the upper end, where 16^-s
+// already makes the entire tail much smaller than a binary64 step.
+inline double zeta_series(Wide s) {
+  if (s.hi >= 54)
+    return 1;
+  Wide sum{1, 0};
+  for (int k = 2; k <= 16; ++k) {
+    Wide e = zeta_logs[k - 2].times({-s.hi, -s.lo});
+    Wide term = s.hi < 1 ? reduced_exponential(e) : Wide{precise_exp(e), 0};
+    if (k < 16) {
+      sum = sum.plus(term);
+      continue;
+    }
+    Wide integral = Wide::quotient(16, s.minus({1, 0})).plus({0.5, 0});
+    Wide rising = s.times({1. / 16, 0});
+    for (int j = 0; j < 12; ++j) {
+      integral = integral.plus(rising.times(euler_terms[j]));
+      rising = rising.times(s.plus({2. * j + 1, 0}))
+                   .times(s.plus({2. * j + 2, 0}))
+                   .times({1. / 256, 0});
+    }
+    sum = sum.plus(term.times(integral));
+  }
+  return sum.hi;
+}
+
+inline double zeta_value(double x) {
+  if (std::isnan(x))
+    return x;
+  if (x == 1 || x == -HUGE_VAL)
+    return special_domain();
+  if (absolute(x) < 0x1p-56)
+    return -0.5;
+  if (x >= -0.5)
+    return zeta_series({x, 0});
+  // Reduce the argument of the reflection sine in units of pi/2.
+  // This preserves negative even zeros and their nearest neighbors.
+  double a = -x;
+  double phase = a - 4 * Binary<double>::truncate(a * .25);
+  bool negative = phase < 2;
+  if (!negative)
+    phase -= 2;
+  if (phase > 1)
+    phase = 2 - phase;
+  if (!phase)
+    return 0;
+  if (a >= 300) {
+    report(ERANGE);
+    return negative ? -HUGE_VAL : HUGE_VAL;
+  }
+  Wide angle = Wide{half_pi, half_pi_lo}.times({phase, 0});
+  double sine = std::sin(angle.hi);
+  Wide log_sine =
+      precise_log(sine).plus({angle.lo * std::cos(angle.hi) / sine, 0});
+  Wide reflected = Wide::sum(1, a);
+  Wide log_pi{0x1.250d048e7a1bdp+0, 0x1.7abf2ad8d5088p-57};
+  Wide value = positive_log_gamma(reflected)
+                   .plus(precise_log(zeta_series(reflected)))
+                   .plus(log_sine)
+                   .minus(zeta_logs[0].times({a, 0}))
+                   .minus(log_pi.times(reflected));
+  double magnitude = precise_exp(value);
+  return negative ? -magnitude : magnitude;
+}
+} // namespace std::__cf_math

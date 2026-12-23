@@ -1,5 +1,7 @@
 #pragma once
 #include <__cf/math_polynomial>
+#include <__cf/math_special_gamma>
+#include <__cf/math_zeta>
 
 namespace std {
 #define __CF_POLYNOMIAL(name, expression)                                      \
@@ -34,4 +36,29 @@ __CF_ASSOCIATED(assoc_legendre, __cf_math::legendre_value(n, m, x, false))
 __CF_ASSOCIATED(sph_legendre, __cf_math::legendre_value(n, m, x, true))
 #undef __CF_ASSOCIATED
 #undef __CF_POLYNOMIAL
+#define __CF_SPECIAL_UNARY(name, expression)                                   \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  inline __cf_math::Promote<T> name(T x) {                                     \
+    return __cf_math::narrow<__cf_math::Promote<T>>(expression);               \
+  }                                                                            \
+  inline float name##f(float x) { return std::name(x); }                       \
+  inline long double name##l(long double x) { return std::name(x); }
+
+#define __CF_SPECIAL_BINARY(name, expression)                                  \
+  template <class T, class U>                                                  \
+    requires(is_arithmetic_v<T> && is_arithmetic_v<U>)                         \
+  inline __cf_math::Common<T, U> name(T x, U y) {                              \
+    return __cf_math::narrow<__cf_math::Common<T, U>>(expression);             \
+  }                                                                            \
+  inline float name##f(float x, float y) { return std::name(x, y); }           \
+  inline long double name##l(long double x, long double y) {                   \
+    return std::name(x, y);                                                    \
+  }
+
+__CF_SPECIAL_UNARY(expint, __cf_math::exponential_integral(x))
+__CF_SPECIAL_UNARY(riemann_zeta, __cf_math::zeta_value(x))
+__CF_SPECIAL_BINARY(beta, __cf_math::beta_value(x, y))
+#undef __CF_SPECIAL_UNARY
+#undef __CF_SPECIAL_BINARY
 } // namespace std

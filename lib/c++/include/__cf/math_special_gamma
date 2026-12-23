@@ -1,0 +1,126 @@
+#pragma once
+#include <__cf/math_gamma>
+#include <__cf/math_polynomial>
+
+namespace std::__cf_math {
+inline Wide euler_constant() { return Wide{1, 0}.minus(log_gamma_terms[0]); }
+
+// Only the leading word of psi(x) is needed to account for a small
+// displacement of the argument passed to log Gamma.
+inline Wide positive_log_gamma(Wide x) {
+  if (x.hi < 0x1p-56)
+    return Wide{}.minus(precise_log(x.hi)).minus({x.lo / x.hi, 0});
+  Wide value = log_gamma(x.hi);
+  if (!x.lo)
+    return value;
+  double y = x.hi;
+  double correction = 0;
+  while (y < 12) {
+    correction -= 1 / y;
+    ++y;
+  }
+  double u = 1 / y;
+  double z = u * u;
+  double tail =
+      1. / 12 - z * (1. / 120 - z * (1. / 252 - z * (1. / 240 - z / 132)));
+  double psi = correction + ((std::log(y) - 0.5 * u) - z * tail);
+  return value.plus({x.lo * psi, 0});
+}
+
+inline double beta_value(double a, double b) {
+  if (std::isnan(a) || std::isnan(b))
+    return numeric_limits<double>::quiet_NaN();
+  if (a <= 0 || b <= 0)
+    return special_domain();
+  if (std::isinf(a) || std::isinf(b))
+    return 0;
+  double x = a < b ? a : b;
+  double y = a < b ? b : a;
+  if (x >= 550) {
+    report(ERANGE);
+    return 0;
+  }
+  if (x == 1 || y == 1) {
+    double value = x == 1 ? 1 / y : 1 / x;
+    if (std::isinf(value))
+      report(ERANGE);
+    return value;
+  }
+  // An integral argument terminates the beta recurrence. In this
+  // range every intermediate, including the product, stays normal.
+  if (x > 0x1p-500 && y < 0x1p20) {
+    double integer = x <= 32 && x == std::trunc(x) ? x : y;
+    if (integer <= 32 && integer == std::trunc(integer)) {
+      double other = integer == x ? y : x;
+      Wide product = Wide::quotient(1, {other, 0});
+      for (int i = 1; i < int(integer); ++i)
+        product = product.times({double(i), 0}).divided(Wide::sum(other, i));
+      return product.hi;
+    }
+  }
+  Wide value = positive_log_gamma({x, 0});
+  if (y < 0x1p20) {
+    value = value.plus(positive_log_gamma({y, 0}))
+                .minus(positive_log_gamma(Wide::sum(x, y)));
+  } else {
+    // Combine the two Stirling expansions algebraically before
+    // evaluating. Even x+y can be indistinguishable from y here.
+    // (1+r) log(1+r) / r - 1 = r/2 - r^2/6 + r^3/12 - ...
+    double r = x / y;
+    double p =
+        1. / 2 -
+        r * (1. / 6 - r * (1. / 12 - r * (1. / 20 - r * (1. / 30 - r / 42))));
+    double remainder =
+        0.5 * std::log1p(r) - x * r * p + (r / (1 + r)) / (12 * y);
+    value = value.minus(precise_log(y).times({x, 0})).plus({remainder, 0});
+  }
+  return precise_exp(value);
+}
+
+inline double exponential_integral(double x) {
+  if (std::isnan(x) || x == HUGE_VAL)
+    return x;
+  if (x == -HUGE_VAL)
+    return -0.0;
+  if (x == 0) {
+    report(ERANGE);
+    return -HUGE_VAL;
+  }
+  if (x < -746 || x > 717) {
+    report(ERANGE);
+    return x < 0 ? -0.0 : HUGE_VAL;
+  }
+  if (x < -4) {
+    // Evaluate the continued fraction for exp(a) E1(a) backwards.
+    // Keeping -a separate from the logarithm of the denominator
+    // postpones underflow until the last scaling operation.
+    double a = -x;
+    double fraction = 0;
+    for (int k = 12 + int(420 / a); k > 0; --k)
+      fraction = (k * k) / (a + (2 * k + 1) - fraction);
+    Wide divisor = Wide::sum(a, 1).minus({fraction, 0});
+    Wide log_d = precise_log(divisor.hi).plus({divisor.lo / divisor.hi, 0});
+    return -precise_exp(Wide{x, 0}.minus(log_d));
+  }
+  if (x > 46) {
+    // Truncate the asymptotic series at or before the least term.
+    double tail = 0;
+    for (int k = 46; k > 0; --k)
+      tail = (k / x) * (1 + tail);
+    Wide log_sum{std::log1p(tail), 0};
+    return precise_exp(Wide{x, 0}.minus(precise_log(x)).plus(log_sum));
+  }
+  // Extra precision matters near the positive zero, where the three
+  // terms of the power series cancel almost completely.
+  Wide sum = euler_constant().plus(precise_log(absolute(x)));
+  Wide term{1, 0};
+  for (int k = 1; k <= 200; ++k) {
+    term = term.times({x, 0}).divided({double(k), 0});
+    Wide part = x >= 1 ? Wide{term.hi / k, 0} : term.divided({double(k), 0});
+    sum = sum.plus(part);
+    if (absolute(part.hi) < absolute(sum.hi) * (x >= 1 ? 0x1p-62 : 0x1p-98))
+      break;
+  }
+  return sum.hi;
+}
+} // namespace std::__cf_math
