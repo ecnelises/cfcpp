@@ -78,6 +78,8 @@ Use `-c` to generate cross-target object files. Linux cross-linking requires a m
 
 ## Development and verification
 
+The [EDG comparison guide](docs/edg.md) covers frontend-only checks and native Linux execution. EDG results can be recorded separately from GCC and Clang results.
+
 ~~~sh
 make -j4 test TEST_FLAGS=--strict
 make future

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from . import edg
 from .plan import VM_MODES
 
 
@@ -20,6 +21,11 @@ class Invocation:
     sysroot: Path | None = None
     future: bool = False
     reference_args: tuple[str, ...] = ()
+    reference_kind: str = "gnu"
+
+    @property
+    def translation_only(self):
+        return bool(self.reference) and self.reference_kind == "edg"
 
     @property
     def standard(self):
@@ -149,10 +155,63 @@ def native(job, exe, host, tmp, timeout, models):
                    engine="native" if job.target == host else "qemu-user")
 
 
+def edg_reference(job, tmp, timeout):
+    case = job.case
+    phase = "reference-translate"
+    engine = "edg-frontend"
+    if case.uses_modules:
+        return Verdict("SKIP", phase, "EDG module mapping unavailable", engine=engine)
+    flags = edg.flags(job.reference, case.year, job.reference_args)
+    run = not job.translation_only and case.mode == "run"
+    exe = tmp / "oracle"
+    objects = []
+    # EDG emits intermediate files into the working directory. A separate
+    # directory per test isolates generated C, prelink metadata and objects.
+    paths = [*case.extra_sources(), case.path]
+    for i, path in enumerate(paths):
+        primary = i + 1 == len(paths)
+        if not run:
+            args = ["--no_code_gen", path]
+        elif primary:
+            args = [path, *objects, "-o", exe]
+        else:
+            obj = tmp / f"unit{i}.o"
+            objects.append(obj)
+            args = ["-c", path, "-o", obj]
+        p = invoke([*flags, *args], tmp, timeout)
+        if p.returncode < 0 or any(fault in p.stderr for fault in edg.FAULTS):
+            return Verdict("ERROR", phase, f"EDG terminated ({p.returncode}) / " +
+                           excerpt(p.stderr), engine=engine)
+        if p.returncode == 4 and (header := edg.unavailable_header(p.stderr)):
+            return Verdict("SKIP", phase, "unavailable EDG header " + header, engine=engine)
+        # EDG treats an active #error as a catastrophic source diagnostic.
+        # All other catastrophic failures stay distinct from normal errors.
+        directive = p.returncode == 4 and edg.DIRECTIVE.search(p.stderr)
+        if primary and case.mode == "diagnose":
+            code = edg.error_number(p.stderr, path, case.line, p.returncode)
+            if (p.returncode == 2 or directive) and code:
+                return Verdict("PASS", phase, code=code, engine=engine)
+            if p.returncode not in (0, 2) and not directive:
+                return Verdict("ERROR", phase, excerpt(p.stderr), engine=engine)
+            return Verdict("FAIL", phase, f"expected EDG error on line {case.line} / " +
+                           excerpt(p.stderr), engine=engine)
+        if p.returncode:
+            rejected = directive or p.returncode == 2 or (run and p.returncode == 1)
+            status = "FAIL" if rejected else "ERROR"
+            return Verdict(status, phase, excerpt(p.stderr), engine=engine)
+    if not run:
+        return Verdict("PASS", phase, engine=engine)
+    proc = invoke([exe], tmp, timeout)
+    return replace(compare(case, proc.returncode, proc.stdout, proc.stderr, "reference-execute"),
+                   engine="edg-native")
+
+
 def reference(job, tmp, timeout):
     case = job.case
     if case.mode in VM_MODES:
         raise ValueError("checked-only behavior cannot be sent to a reference compiler")
+    if job.reference_kind in ("edg", "edg-run"):
+        return edg_reference(job, tmp, timeout)
     exe = tmp / "oracle"
     flags = [job.reference, *job.reference_args, f"-std=c++{case.year}", "-pedantic-errors"]
     objects = []

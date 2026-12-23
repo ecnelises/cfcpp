@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from functools import partial
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+from runner import edg
 from runner.execute import Invocation, Verdict, outcome, run_one
 from runner.snapshot import snapshot
 from runner.plan import BASE, DRAFTS, VM_MODES, YEARS, load_cases, load_gaps, require
@@ -69,7 +71,7 @@ def report_row(job, verdict, lookup):
             "reference_requires": dict(case.reference_requires),
             "expect": {"code": case.code, "line": case.line, "column": case.column} if case.code
             else {"result": case.result, "stdout": case.stdout, "stderr": case.stderr}
-            if case.mode == "run" else {"translation": "accepted"},
+            if case.mode == "run" and not job.translation_only else {"translation": "accepted"},
             **asdict(verdict)}
 
 
@@ -83,14 +85,16 @@ def reference_skip(case, features):
     return ""
 
 
-def probe_reference(exe, flags, required):
+def probe_reference(exe, flags, required, kind="gnu", years=YEARS):
     available = {}
     # Expand feature macros through the reference preprocessor. A library may
     # define them in terms of another macro. No cfcpp invocation is gated.
     source = "#if __has_include(<version>)\n#include <version>\n#endif\n"
     for name in sorted({"__cplusplus", *required}):
         source += f'#ifdef {name}\nCFCPP_PROBE "{name}" {name}\n#endif\n'
-    for year in YEARS:
+    if kind in ("edg", "edg-run"):
+        return edg.probe(exe, flags, source, years)
+    for year in years:
         p = subprocess.run([exe, *flags, f"-std=c++{year}", "-x", "c++", "-E", "-P", "-"],
                            input=source.encode(), capture_output=True, timeout=20)
         values = re.findall(rb'^CFCPP_PROBE "(\w+)"\s+(\d+)[Ll]?\s*$', p.stdout, re.MULTILINE)
@@ -111,18 +115,20 @@ def runtime_roots(options, targets, host):
     return result
 
 
-def schedule(cases, host, targets, levels, oracle, roots=None, future=False, reference_args=()):
+def schedule(cases, host, targets, levels, oracle, roots=None, future=False, reference_args=(),
+             reference_kind="gnu", reference_only=False):
     require(not (oracle and future), "reference tests are limited to standard modes")
     for case in cases:
         require(not future or case.year == 26, "future needs C++26 baseline cases")
-        for target in targets:
+        for target in (() if reference_only else targets):
             if case.mode in VM_MODES and target != "vm":
                 continue
             for level in levels if case.mode in (VM_MODES | {"run"}) else (None,):
                 root = (roots or {}).get(target) if case.hosted else None
                 yield Invocation(case, target, level, sysroot=root, future=future)
         if oracle and case.mode not in VM_MODES:
-            yield Invocation(case, host, 0 if case.mode == "run" else None, oracle,
+            level = 0 if case.mode == "run" and reference_kind == "gnu" else None
+            yield Invocation(case, host, level, oracle, reference_kind=reference_kind,
                              reference_args=tuple(reference_args))
 
 
@@ -140,7 +146,11 @@ def main():
     parser.add_argument("--timeout", type=int, default=20)
     parser.add_argument("--sysroot", action="append", default=[], metavar="TARGET=DIR",
                         help="use this libc sysroot and QEMU prefix for a hosted Linux cross target")
-    parser.add_argument("--reference", help="GCC/Clang differential check on defined behavior")
+    parser.add_argument("--reference", help="path or name of GCC, Clang, EDG cpfe or EDG eccp")
+    parser.add_argument("--reference-kind", choices=("gnu", "edg", "edg-run"),
+                        help="GCC/Clang, EDG translation only, or EDG with runtime checks")
+    parser.add_argument("--reference-only", action="store_true",
+                        help="run only the reference side of a test plan")
     parser.add_argument("--reference-arg", action="append", default=[],
                         help="additional reference compiler argument (e.g. --reference-arg=-stdlib=libc++)")
     parser.add_argument("--json", type=Path)
@@ -149,6 +159,8 @@ def main():
     parser.add_argument("--strict", action="store_true", help="fail on known gaps or skipped runs")
     args = parser.parse_args()
     require(args.reference or not args.reference_arg, "--reference-arg requires --reference")
+    require(args.reference or not (args.reference_kind or args.reference_only),
+            "--reference-kind and --reference-only require --reference")
     cases, lookup = load_cases()
     gaps = load_gaps(cases)
     require(not (args.reference and args.future), "reference tests are limited to standard modes")
@@ -178,16 +190,20 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
     targets = supported if args.targets == "all" else [
         host if x == "host" else x for x in args.targets.split(",")]
     require(set(targets) <= set(supported) and len(targets) == len(set(targets)), "invalid targets")
-    oracle, reference_modes = "", {}
+    oracle, reference_modes, kind = "", {}, "gnu"
     if args.reference:
         oracle = shutil.which(args.reference)
         require(oracle, "reference compiler is unavailable")
         oracle = str(Path(oracle).absolute())
         required = {key for case in cases for key, _ in case.reference_requires}
-        reference_modes = probe_reference(oracle, args.reference_arg, required)
+        kind = args.reference_kind or {"cpfe": "edg", "eccp": "edg-run"}.get(
+            Path(oracle).name, "gnu")
+        require(not (kind == "edg-run" and Path(oracle).name == "cpfe"),
+                "EDG execution requires the eccp driver")
+        reference_modes = probe_reference(oracle, args.reference_arg, required, kind, years)
     roots = runtime_roots(args.sysroot, targets, host)
     plan = list(schedule(cases, host, targets, levels, oracle, roots, args.future,
-                         args.reference_arg))
+                         args.reference_arg, kind, args.reference_only))
     require(plan, "no applicable tests for the selected targets")
     run = partial(run_one, binary=binary, host=host, timeout=args.timeout)
 
@@ -217,7 +233,8 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         by[key][name] = counts(group)
     references = {}
     for y in years:
-        labels = {label for row in results if row["draft"] == DRAFTS[y] and row["role"] == "cfcpp"
+        labels = {label for row in results if row["draft"] == DRAFTS[y] and
+                  row["role"] == ("reference" if args.reference_only else "cfcpp")
                   for label in row["clauses"]}
         references[DRAFTS[y]] = {"indexed_labels": len(lookup[y]), "referenced_labels": sorted(labels),
                                  "unreferenced_count": len(lookup[y].keys() - labels)}
@@ -233,7 +250,19 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
     if oracle:
         data["reference_args"] = args.reference_arg
         data["reference_features"] = reference_modes
-        data["reference"] = subprocess.check_output([oracle, "--version"], text=True).splitlines()[0]
+        banner = subprocess.run([oracle, "--version"], text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, check=True, timeout=30).stdout
+        data["reference"] = banner.splitlines()[0] if banner else Path(oracle).name
+        data["reference_kind"] = kind
+        data["reference_only"] = args.reference_only
+        with open(oracle, "rb") as file:
+            data["reference_sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
+        if kind in ("edg", "edg-run"):
+            frontend = Path(oracle).with_name("cpfe")
+            if frontend.is_file():
+                with frontend.open("rb") as file:
+                    data["edg_cpfe_sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
+            data["reference_dialect"] = "strict_gnu" if "--g++" in args.reference_arg else "strict"
     if args.json:
         write(args.json, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     if args.junit:

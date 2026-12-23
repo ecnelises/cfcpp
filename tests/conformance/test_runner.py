@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib
+from runner import edg
 from runner.snapshot import snapshot, TOOLS
 from subprocess import CompletedProcess
 import unittest
@@ -171,6 +172,73 @@ class TestHarness(unittest.TestCase):
         jobs = list(schedule([case], "host", ["vm"], [0], "ref", reference_args=["-stdlib=libc++"]))
         self.assertEqual(jobs[0].reference_args, ())
         self.assertEqual(jobs[1].reference_args, ("-stdlib=libc++",))
+
+    def test_edg_reference_diagnostics(self):
+        job = Invocation(self.case, "host", None, "cpfe", reference_kind="edg")
+        target = b'"fixture.cpp", line 7: error #2933: invalid invocation\n'
+        other = b'"other.cpp", line 7: error #2933: invalid invocation\n'
+        for status, diagnostic, expected in [
+            (2, target, "PASS"), (2, other, "FAIL"), (0, b"", "FAIL"),
+            (2, other + target.replace(b"error", b"note"), "FAIL"),
+            (2, target.replace(b"line 7", b"line 71"), "FAIL"),
+            (0, target.replace(b"error", b"warning"), "FAIL"),
+            (4, b'catastrophic error #1696: cannot open source file "version"', "SKIP"),
+            (4, b'"fixture.cpp", line 7: catastrophic error #35: #error directive: stop', "PASS"),
+            (4, target, "ERROR"),
+            (4, b"Command-line error: invalid flag", "ERROR"),
+            (2, target + b"Compilation aborted.", "ERROR"), (-11, target, "ERROR")
+        ]:
+            with self.subTest(diagnostic=diagnostic, status=status):
+                proc = CompletedProcess([], status, b"", diagnostic)
+                with patch("runner.execute.invoke", return_value=proc) as invoke:
+                    verdict = run_one(job, Path("."), "host", 1)
+                    self.assertEqual(verdict.status, expected)
+                    if expected == "PASS":
+                        self.assertEqual(verdict.code, "35" if status == 4 else "2933")
+                    self.assertIn("--strict", invoke.call_args.args[0])
+                    self.assertIn("--no_code_gen", invoke.call_args.args[0])
+
+    def test_edg_translation_and_execution(self):
+        case = replace(self.case, mode="run", code="", stdout="ok\n", result=42)
+        jobs = list(schedule([case], "host", ["host", "vm"], [0, 2], "cpfe",
+                             reference_kind="edg", reference_only=True))
+        self.assertEqual(len(jobs), 1)
+        translated = CompletedProcess([], 0, b"", b"")
+        with patch("runner.execute.invoke", return_value=translated) as invoke:
+            verdict = run_one(jobs[0], Path("."), "host", 1)
+            row = report_row(jobs[0], verdict, {20: {"dcl.pre": "9"}})
+            self.assertEqual(row["expect"], {"translation": "accepted"})
+            self.assertEqual(row["engine"], "edg-frontend")
+            self.assertEqual(invoke.call_count, 1)
+        job = replace(jobs[0], reference_kind="edg-run", reference="eccp",
+                      reference_args=("--g++",))
+        for out, expected in ((b"ok\n", "PASS"), (b"ok", "FAIL")):
+            proc = CompletedProcess([], 42, out, b"")
+            with patch("runner.execute.invoke", side_effect=[translated, proc]) as invoke:
+                verdict = run_one(job, Path("."), "host", 1)
+                self.assertEqual((verdict.status, verdict.engine), (expected, "edg-native"))
+                self.assertEqual(invoke.call_count, 2)
+                flags = invoke.call_args_list[0].args[0]
+                self.assertIn("--strict_gnu", flags)
+                self.assertNotIn("--strict", flags)
+                self.assertNotIn("--no_code_gen", flags)
+        for mode in VM_MODES:
+            self.assertFalse(list(schedule([replace(case, mode=mode)], "host", ["vm"], [0],
+                                           "eccp", reference_kind="edg-run", reference_only=True)))
+        modular = replace(case, clauses=("module.unit",))
+        with patch("runner.execute.invoke") as invoke:
+            result = run_one(replace(job, case=modular), Path("."), "host", 1)
+            self.assertEqual(result.status, "SKIP")
+            invoke.assert_not_called()
+
+    def test_edg_probe(self):
+        output = b'CFCPP_PROBE "__EDG_VERSION__" 700\nCFCPP_PROBE "__cplusplus" 202400L\n'
+        with patch("runner.edg.subprocess.run", return_value=CompletedProcess([], 0, output, b"")):
+            values = edg.probe("cpfe", (), "", [26])
+            self.assertIn("edition", reference_skip(replace(self.case, year=26), values[26]))
+        with patch("runner.edg.subprocess.run", return_value=CompletedProcess([], 4, b"", b"")):
+            with self.assertRaisesRegex(ValueError, "EDG_BASE"):
+                edg.probe("cpfe", (), "", [23])
 
     def test_negative_oracle(self):
         serialize = lambda: json.dumps(self.record).encode()

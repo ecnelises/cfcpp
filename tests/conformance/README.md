@@ -86,6 +86,8 @@ The intensity of VM checks is part of this project's execution policy. Undefined
 
 ### Reference compiler and library capabilities
 
+[EDG 7.0](../../docs/edg.md)describes how to run the strict frontend `cpfe`, the configuration with native execution capabilities `eccp`, and the compatibility configuration using the system libstdc++. When comparing only translation results, `--reference-only --reference-kind edg`can be added, while preserving the summary of test cases, drafts, diagnostic locations, and executables.
+
 ~~~sh
 python3 tests/conformance/run.py --standards 20,23 --reference g++ --json build/gcc.json
 python3 tests/conformance/run.py --standards 20,23 --reference clang++ \

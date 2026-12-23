@@ -1,0 +1,73 @@
+# EDG comparison test
+
+[EDG](https://github.com/edgcpp/compiler) is an optional external reference implementation licensed under the [Apache 2.0 with LLVM Exception](https://github.com/edgcpp/compiler/blob/5f9fcbce53aa90a5e15fc6aefbf9d978f78c9976/LICENSE.txt). The build, installation, and compilation processes of cfcpp do not depend on EDG. The following commands use the public source code of EDG 7.0 on x86-64 Linux, with the source directory, build tree, and reference runtime all located outside the cfcpp repository.
+
+## Build once
+
+Git, CMake, Ninja, Python 3, and GCC are required. First, build cfcpp in the cfcpp root directory, then configure it according to the EDG [build instructions](https://github.com/edgcpp/compiler/blob/5f9fcbce53aa90a5e15fc6aefbf9d978f78c9976/BUILD.md). Select only the local runtime library here. The test suite in the reference repository is large, so reserve at least 6 GiB of space.
+
+~~~sh
+make -j4
+export EDG_SRC="$PWD/../edg-src"
+export EDG_BUILD="$PWD/../edg-build"
+git init "$EDG_SRC"
+git -C "$EDG_SRC" remote add origin https://github.com/edgcpp/compiler.git
+git -C "$EDG_SRC" fetch --depth=1 origin 5f9fcbce53aa90a5e15fc6aefbf9d978f78c9976
+git -C "$EDG_SRC" checkout --detach FETCH_HEAD
+(
+  cd "$EDG_SRC" &&
+  cmake --preset linux-gcc-release -B "$EDG_BUILD" \
+    -DCMAKE_CXX_FLAGS_RELEASE='-O1 -DNDEBUG' \
+    -DEDG_CPP_RT_LIBS=linux_x86_64 \
+    -DEDG_BASE="$EDG_SRC/bases/docker/dev-env/gcc" \
+    -DEDG_BUILD_IDENTIFIER="$(git rev-parse --short HEAD)" &&
+  cmake --build "$EDG_BUILD" -j3
+)
+. "$EDG_BUILD/environment.sh"
+"$CPFE" --version
+~~~
+
+## Strict ISO mode
+
+Start with a set of immediate function test cases that do not depend on system headers. In the command, `cpfe` performs only front-end translation, while `eccp` also invokes EDG's own C code generator and an external C toolchain to execute programs with deterministic behavior. Both modes read the same set of [draft clause test cases](../tests/conformance/README.md).
+
+~~~sh
+unset EDG_USE_SYSTEM_HEADERS
+python3 tests/conformance/run.py --reference "$CPFE" --reference-only \
+  --json build/edg-strict.json --junit build/edg-strict.xml
+
+python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/eccp" \
+  --targets vm,host --filter 'consteval-|immediate-' \
+  --json build/edg-consteval.json --junit build/edg-consteval.xml
+~~~
+
+- `--reference` distinguishes `cpfe`, `eccp`, and the GNU-style driver by executable file name. When using renamed programs or wrapper scripts, you can explicitly pass `--reference-kind edg`, `edg-run`, or `gnu`. `eccp` can also specify `--reference-kind edg` to perform translation only.
+- `--reference-only` Reuses the same test case snapshot and target information, scheduling only the reference project. By default, cfcpp is tested simultaneously. Reference differences are recorded in `role=reference`, and any difference causes the entire command to return a non-zero exit code. See `by.role` and `by.engine` for details.
+- The execution class test case for `edg-frontend` only checks translation, with `expect.translation` set to `accepted`. `edg-native` verifies the return value and the two output streams. During diagnostics, it checks the file, line number, and exit code of the main error, preserving the EDG diagnostic number. EDG descriptions, warnings, and compiler failures do not satisfy the expected error diagnostics. EDG reports the `#error` instruction with exit code 4 and `#35`.
+- Each compilation is performed in an independent directory. Cases are explicitly skipped when reference headers are missing, module mapping is not implemented, the language macro is too low, or library features are insufficient. VM-specific test cases are never sent to external reference implementations. `future` There is no reference implementation.
+- Strict mode `cpfe` relies on predefined macros in `EDG_BASE`. It does not provide a general standard library, so directly comparing use cases that depend on standard headers will result in a large number of skips.
+
+## Pairing with the system libstdc++
+
+Use the officially provided `edg-scrape-compiler` to obtain the local header directory and version. The following configuration indicates that EDG is in GNU-compatible ISO mode and records it as `reference_dialect=strict_gnu`. It has different extensions and version macros compared to the strict mode above.
+
+~~~sh
+(
+  export PATH="$EDG_SRC/dev_tools/bin:$PATH"
+  export EDG_USE_SYSTEM_HEADERS=1
+  export EDG_GCC_INCL_SCRAPE="$(edg-scrape-compiler gcc --lang c++ includes)"
+  export EDG_GCC_CINCL_SCRAPE="$(edg-scrape-compiler gcc --lang c includes)"
+  export EDG_GCC_VER_SCRAPE="$(edg-scrape-compiler gcc version)"
+  python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/eccp" \
+    --reference-arg=--g++ --filter 'source-location-|scoped-allocator-' \
+    --json build/edg-library.json --junit build/edg-library.xml
+)
+~~~
+
+Under the GCC 14.2 header environment, the `--c++26` preprocessing probe for this configuration returns `202400L`, which is lower than the `202603L` in N5050, so it is not included in the C++26 pass count. In strict mode, the same version of EDG returns `202603L`. The report includes the actual macros, version lines, the SHA-256 of the entry file, and an identifiable `cpfe` digest from the same directory. System headers and the runtime library are still provided by the external environment.
+
+## Discrepancy review
+
+- [Immediate conversion constructors](../tests/conformance/cases/diagnostics/immediate-class.cpp)take ordinary function parameters. According to [N4861](https://timsong-cpp.github.io/cppwp/n4861/expr.const), [N4950](https://timsong-cpp.github.io/cppwp/n4950/expr.const), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/expr.const.imm), the implicit call here must also be constant-evaluated. None of the three strict modes in the aforementioned EDG version reported an error.
+- Starting with C++23, if a default member initializer contains an expression that requires immediate evaluation, the [entire aggregate initialization](../tests/conformance/cases/language/consteval-aggregate.cpp) requires immediate evaluation. When the previous member is 21, both EDG and cfcpp produce a runtime result of 42. GCC 14 and Clang 19 reject this example. [When the previous member comes from a runtime parameter](../tests/conformance/cases/diagnostics/consteval-aggregate-runtime.cpp), cfcpp rejects it, while EDG does not report the required diagnostic in either C++23 or C++26.
+- The primary diagnostic location for the same program may vary; for example, when [reads an uninitialized bit field](../tests/conformance/cases/diagnostics/bit-field-uninitialized.cpp), EDG places the primary error at the static assertion, while the specific read only generates a note. The report preserves this difference in localization, and it cannot be used to conclude that EDG accepted the input.
