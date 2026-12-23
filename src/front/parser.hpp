@@ -114,6 +114,7 @@ class Parser {
   string qualified_id(bool allow_operator = false);
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false) const;
+  Variable *implicit_field(const string &name, bool as_template = false) const;
   Variable *lookup(const string &name) const;
   vector<string> function_paths(const string &name,
                                 bool nonmember = false) const;

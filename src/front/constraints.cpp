@@ -32,6 +32,8 @@ bool Parser::concept_name(const string &name) const {
         it->block_functions.contains(name) ||
         it->using_functions.contains(name))
       return false;
+  if (implicit_field(name, is("<")))
+    return false;
   for (auto &path : paths(name, is("<"))) {
     if (ctx.names.contains(path) || ctx.globals.contains(path) ||
         (ctx.overloads.contains(path) && !visible_functions(path).empty()))

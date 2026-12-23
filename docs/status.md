@@ -96,6 +96,14 @@ The frontend can still miss ambiguities involving a mix of function and
 non-function names and declarations that change between a template
 definition and its instantiation.
 
+Inherited fields take precedence over outer variables and types in both
+[expression lookup](../tests/conformance/cases/language/lookup-field-outer.cpp)
+and [type classification](../tests/conformance/cases/language/lookup-field-directive.cpp).
+Lookup selects the declaring subobject before checking access. This also
+applies when the object comes from [a lambda capture](../tests/conformance/cases/language/lookup-field-nested.cpp).
+A class using-declaration can [select a field](../tests/conformance/cases/language/lookup-field-using.cpp)
+from one of several bases.
+
 ## Inherited constructors
 
 [Constructor using-declarations](../src/front/inherited.cpp) record direct

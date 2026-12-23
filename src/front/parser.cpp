@@ -379,6 +379,28 @@ Ty Parser::lookup_type(const string &name, bool as_template) const {
   }
   return nullptr;
 }
+Variable *Parser::implicit_field(const string &name, bool as_template) const {
+  if (!owner || name.contains("::"))
+    return nullptr;
+  auto record = owner;
+  // A capture shadows a member of the enclosing object. For any other
+  // name, [expr.prim.lambda] retains the member lookup of that object.
+  if (owner->lambda && !owner->field(name)) {
+    auto host = owner->field("__cf_host");
+    if (!host)
+      return nullptr;
+    auto t = host->type;
+    record = (t->ptr() ? t->elem : t)->record;
+  }
+  if (!record->bases.empty()) {
+    record = member_owner(record, name, peek().loc, as_template);
+    if (!record)
+      return nullptr;
+  }
+  auto field = record->field(name);
+  // A layout slot for a base subobject is not a data member.
+  return field && !field->is_base && !later_member(field) ? field : nullptr;
+}
 Variable *Parser::lookup(const string &name) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
     if (auto v = it->vars.find(name); v != it->vars.end())
@@ -387,9 +409,8 @@ Variable *Parser::lookup(const string &name) const {
         it->using_functions.contains(name))
       return nullptr;
   }
-  if (owner)
-    if (auto *v = owner->field(name); v && !later_member(v))
-      return v;
+  if (auto field = implicit_field(name))
+    return field;
   for (auto &p : paths(name)) {
     if (auto v = ctx.globals.find(p);
         v != ctx.globals.end() && !later_member(v->second))
@@ -479,7 +500,7 @@ bool Parser::type_start() const {
     if (unqualified(owner->name) == name ||
         unqualified(owner->name).starts_with(name + "<"))
       return true;
-    if (auto field = owner->field(name); field && !field->is_base)
+    if (implicit_field(name, is("<", i)))
       return false;
   }
   if (is("...", i) && is("[", i + 1))

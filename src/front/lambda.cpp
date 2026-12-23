@@ -68,7 +68,8 @@ Expr Parser::lambda() {
     auto v = lookup(t.text);
     if (!v ||
         (v->storage != Storage::Local && v->storage != Storage::Parameter &&
-         !(owner && owner->lambda && v->storage == Storage::Field)))
+         !(owner && owner->lambda && owner->field(t.text) &&
+           v->storage == Storage::Field)))
       diagnostic(t.loc, "'" + t.text + "' is not a capturable variable",
                  "E.lambda.capture");
     auto e = named(t.text, t.loc);
@@ -191,7 +192,8 @@ Expr Parser::lambda() {
       auto v = lookup(t.text);
       if (v &&
           (v->storage == Storage::Local || v->storage == Storage::Parameter ||
-           (owner && owner->lambda && v->storage == Storage::Field)))
+           (owner && owner->lambda && owner->field(t.text) &&
+            v->storage == Storage::Field)))
         ordinary(t, mode == '&');
       else if (!closure.field("__cf_host") &&
                (t.is("this") || (v && v->storage == Storage::Field) ||

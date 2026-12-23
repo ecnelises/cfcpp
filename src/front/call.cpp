@@ -29,6 +29,11 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc,
   if (r->field(name) || ctx.names.contains(q) || ctx.globals.contains(q) ||
       ctx.overloads.contains(q) || ctx.generic.contains(q))
     return r;
+  // A using-declaration can select one of several inherited fields.
+  if (auto it = r->imports.find(name);
+      it != r->imports.end() && it->second.size() == 1 &&
+      it->second.front().declaring->field(name))
+    return it->second.front().declaring;
   Record *result = nullptr;
   for (auto base : r->bases) {
     auto found = member_owner(base->type->record, name, loc, as_template);
@@ -64,6 +69,11 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc,
 Expr Parser::named(string name, Loc loc) {
   if (auto v = lookup(name)) {
     if (v->storage == Storage::Field) {
+      if (owner && owner->lambda && !owner->field(name) &&
+          owner->field("__cf_host")) {
+        auto host = named("__cf_host", loc);
+        return member(host, name, loc, host->type->ptr());
+      }
       if (fn && fn->explicit_object() && owner && owner->lambda)
         return member(ctx.use(fn->params.front(), loc), name, loc, false);
       if (!self && unevaluated)
