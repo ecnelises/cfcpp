@@ -1,0 +1,211 @@
+#pragma once
+#include <__cf/iter_swap>
+#include <variant>
+
+namespace std {
+namespace __cf {
+template <class I>
+concept HasArrow = requires(const I &i) { i.operator->(); };
+template <class I>
+concept CommonArrow =
+    indirectly_readable<const I> &&
+    (HasArrow<I> || is_reference_v<iter_reference_t<I>> ||
+     constructible_from<iter_value_t<I>, iter_reference_t<I>>);
+template <class I>
+concept CopyPostfix =
+    indirectly_readable<I> &&
+    constructible_from<iter_value_t<I>, iter_reference_t<I>> &&
+    move_constructible<iter_value_t<I>>;
+template <class I> struct CommonProxy {
+  iter_value_t<I> value;
+  constexpr explicit CommonProxy(iter_reference_t<I> &&x)
+      : value(std::forward<iter_reference_t<I>>(x)) {}
+  constexpr const iter_value_t<I> &operator*() const noexcept { return value; }
+  constexpr const iter_value_t<I> *operator->() const noexcept {
+    return std::addressof(value);
+  }
+};
+struct CommonAccess {
+  template <class T> static constexpr const auto &read(const T &i) {
+    return i.storage;
+  }
+};
+} // namespace __cf
+
+template <class I, class S>
+  requires(input_or_output_iterator<I> && sentinel_for<S, I> &&
+           !same_as<I, S> && copyable<I>)
+class common_iterator {
+  template <class, class> friend class common_iterator;
+  friend struct __cf::CommonAccess;
+  variant<I, S> storage;
+  template <class T> static constexpr variant<I, S> convert(const T &src) {
+    __builtin_cfcpp_precondition(!src.valueless_by_exception());
+    if (src.index() == 0)
+      return variant<I, S>(in_place_index<0>, std::get<0>(src));
+    return variant<I, S>(in_place_index<1>, std::get<1>(src));
+  }
+
+public:
+  constexpr common_iterator()
+    requires default_initializable<I>
+  = default;
+  constexpr common_iterator(I i) : storage(in_place_index<0>, std::move(i)) {}
+  constexpr common_iterator(S s) : storage(in_place_index<1>, std::move(s)) {}
+  template <class J, class T>
+    requires(convertible_to<const J &, I> && convertible_to<const T &, S>)
+  constexpr common_iterator(const common_iterator<J, T> &other)
+      : storage(convert(other.storage)) {}
+  template <class J, class T>
+    requires(convertible_to<const J &, I> && convertible_to<const T &, S> &&
+             assignable_from<I &, const J &> && assignable_from<S &, const T &>)
+  constexpr common_iterator &operator=(const common_iterator<J, T> &other) {
+    const auto &src = other.storage;
+    __builtin_cfcpp_precondition(!src.valueless_by_exception());
+    if (src.index() == 0) {
+      if (storage.index() == 0)
+        std::get<0>(storage) = std::get<0>(src);
+      else
+        storage.template emplace<0>(std::get<0>(src));
+    } else {
+      if (storage.index() == 1)
+        std::get<1>(storage) = std::get<1>(src);
+      else
+        storage.template emplace<1>(std::get<1>(src));
+    }
+    return *this;
+  }
+  constexpr decltype(auto) operator*() {
+    __builtin_cfcpp_precondition(storage.index() == 0);
+    return *std::get<0>(storage);
+  }
+  constexpr decltype(auto) operator*() const
+    requires __cf::Dereferenceable<const I>
+  {
+    __builtin_cfcpp_precondition(storage.index() == 0);
+    return *std::get<0>(storage);
+  }
+  constexpr auto operator->() const
+    requires __cf::CommonArrow<I>
+  {
+    __builtin_cfcpp_precondition(storage.index() == 0);
+    const auto &it = std::get<0>(storage);
+    if constexpr (is_pointer_v<I> || __cf::HasArrow<I>)
+      return it;
+    else if constexpr (is_reference_v<iter_reference_t<I>>) {
+      auto &&item = *it;
+      return std::addressof(item);
+    } else
+      return __cf::CommonProxy<I>(*it);
+  }
+  constexpr common_iterator &operator++() {
+    __builtin_cfcpp_precondition(storage.index() == 0);
+    ++std::get<0>(storage);
+    return *this;
+  }
+  constexpr decltype(auto) operator++(int) {
+    __builtin_cfcpp_precondition(storage.index() == 0);
+    if constexpr (forward_iterator<I>) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else if constexpr (requires(I &i) {
+                           { *i++ } -> __cf::CanReference;
+                         } || !__cf::CopyPostfix<I>) {
+      return std::get<0>(storage)++;
+    } else {
+      __cf::CommonProxy<I> old(**this);
+      ++*this;
+      return old;
+    }
+  }
+  template <class J, class T>
+    requires(sentinel_for<T, I> && sentinel_for<S, J>)
+  friend constexpr bool operator==(const common_iterator &a,
+                                   const common_iterator<J, T> &b) {
+    const auto &x = a.storage;
+    const auto &y = __cf::CommonAccess::read(b);
+    __builtin_cfcpp_precondition(!x.valueless_by_exception() &&
+                                 !y.valueless_by_exception());
+    if (x.index() == 1) {
+      if (y.index() == 1)
+        return true;
+      return std::get<1>(x) == std::get<0>(y);
+    }
+    if (y.index() == 1)
+      return std::get<0>(x) == std::get<1>(y);
+    if constexpr (equality_comparable_with<I, J>)
+      return std::get<0>(x) == std::get<0>(y);
+    else
+      return true;
+  }
+  template <class J, class T>
+    requires(sized_sentinel_for<J, I> && sized_sentinel_for<T, I> &&
+             sized_sentinel_for<S, J>)
+  friend constexpr iter_difference_t<J>
+  operator-(const common_iterator &a, const common_iterator<J, T> &b) {
+    const auto &x = a.storage;
+    const auto &y = __cf::CommonAccess::read(b);
+    __builtin_cfcpp_precondition(!x.valueless_by_exception() &&
+                                 !y.valueless_by_exception());
+    if (x.index() == 1) {
+      if (y.index() == 1)
+        return 0;
+      return std::get<1>(x) - std::get<0>(y);
+    }
+    if (y.index() == 1)
+      return std::get<0>(x) - std::get<1>(y);
+    return std::get<0>(x) - std::get<0>(y);
+  }
+  friend constexpr decltype(auto) iter_move(const common_iterator &i) noexcept(
+      noexcept(ranges::iter_move(std::declval<const I &>())))
+    requires input_iterator<I>
+  {
+    __builtin_cfcpp_precondition(i.storage.index() == 0);
+    return ranges::iter_move(std::get<0>(i.storage));
+  }
+  template <class J, class T>
+    requires indirectly_swappable<J, I>
+  friend constexpr void
+  iter_swap(const common_iterator &a, const common_iterator<J, T> &b) noexcept(
+      noexcept(ranges::iter_swap(std::declval<const I &>(),
+                                 std::declval<const J &>()))) {
+    const auto &y = __cf::CommonAccess::read(b);
+    __builtin_cfcpp_precondition(a.storage.index() == 0 && y.index() == 0);
+    ranges::iter_swap(std::get<0>(a.storage), std::get<0>(y));
+  }
+};
+
+namespace __cf {
+template <class C> struct CommonPointer {
+  using type = void;
+};
+template <class C>
+  requires HasArrow<C>
+struct CommonPointer<C> {
+  using type = decltype(std::declval<const C &>().operator->());
+};
+template <class I>
+concept CommonForwardTag =
+    requires { typename iterator_traits<I>::iterator_category; } &&
+    derived_from<typename iterator_traits<I>::iterator_category,
+                 forward_iterator_tag>;
+} // namespace __cf
+template <class I, class S> struct incrementable_traits<common_iterator<I, S>> {
+  using difference_type = iter_difference_t<I>;
+};
+template <class I, class S>
+  requires input_iterator<I>
+struct iterator_traits<common_iterator<I, S>> {
+  using iterator_concept =
+      conditional_t<forward_iterator<I>, forward_iterator_tag,
+                    input_iterator_tag>;
+  using iterator_category =
+      conditional_t<__cf::CommonForwardTag<I>, forward_iterator_tag,
+                    input_iterator_tag>;
+  using value_type = iter_value_t<I>;
+  using difference_type = iter_difference_t<I>;
+  using pointer = typename __cf::CommonPointer<common_iterator<I, S>>::type;
+  using reference = iter_reference_t<I>;
+};
+} // namespace std

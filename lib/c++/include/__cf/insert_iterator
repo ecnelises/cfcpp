@@ -1,0 +1,97 @@
+#pragma once
+#include <__cf/ranges_begin>
+
+namespace std {
+namespace __cf {
+template <class C> struct InsertTypes {
+  using iterator_category = output_iterator_tag;
+  using value_type = void;
+  using difference_type = ptrdiff_t;
+  using pointer = void;
+  using reference = void;
+  using container_type = C;
+};
+} // namespace __cf
+
+template <class C> class back_insert_iterator : public __cf::InsertTypes<C> {
+protected:
+  C *container = nullptr;
+
+public:
+#if __cplusplus < 202302L
+  constexpr back_insert_iterator() noexcept = default;
+#endif
+  constexpr explicit back_insert_iterator(C &c)
+      : container(std::addressof(c)) {}
+  constexpr back_insert_iterator &operator=(const typename C::value_type &x) {
+    container->push_back(x);
+    return *this;
+  }
+  constexpr back_insert_iterator &operator=(typename C::value_type &&x) {
+    container->push_back(std::move(x));
+    return *this;
+  }
+  constexpr back_insert_iterator &operator*() { return *this; }
+  constexpr back_insert_iterator &operator++() { return *this; }
+  constexpr back_insert_iterator operator++(int) { return *this; }
+};
+template <class C> constexpr back_insert_iterator<C> back_inserter(C &c) {
+  return back_insert_iterator<C>(c);
+}
+
+template <class C> class front_insert_iterator : public __cf::InsertTypes<C> {
+protected:
+  C *container = nullptr;
+
+public:
+#if __cplusplus < 202302L
+  constexpr front_insert_iterator() noexcept = default;
+#endif
+  constexpr explicit front_insert_iterator(C &c)
+      : container(std::addressof(c)) {}
+  constexpr front_insert_iterator &operator=(const typename C::value_type &x) {
+    container->push_front(x);
+    return *this;
+  }
+  constexpr front_insert_iterator &operator=(typename C::value_type &&x) {
+    container->push_front(std::move(x));
+    return *this;
+  }
+  constexpr front_insert_iterator &operator*() { return *this; }
+  constexpr front_insert_iterator &operator++() { return *this; }
+  constexpr front_insert_iterator operator++(int) { return *this; }
+};
+template <class C> constexpr front_insert_iterator<C> front_inserter(C &c) {
+  return front_insert_iterator<C>(c);
+}
+
+template <class C> class insert_iterator : public __cf::InsertTypes<C> {
+protected:
+  C *container = nullptr;
+  ranges::iterator_t<C> iter{};
+
+public:
+#if __cplusplus < 202302L
+  insert_iterator() = default;
+#endif
+  constexpr insert_iterator(C &c, ranges::iterator_t<C> i)
+      : container(std::addressof(c)), iter(i) {}
+  constexpr insert_iterator &operator=(const typename C::value_type &x) {
+    iter = container->insert(iter, x);
+    ++iter;
+    return *this;
+  }
+  constexpr insert_iterator &operator=(typename C::value_type &&x) {
+    iter = container->insert(iter, std::move(x));
+    ++iter;
+    return *this;
+  }
+  constexpr insert_iterator &operator*() { return *this; }
+  constexpr insert_iterator &operator++() { return *this; }
+  constexpr insert_iterator &operator++(int) { return *this; }
+};
+template <class C>
+constexpr insert_iterator<C> inserter(C &c, ranges::iterator_t<C> i) {
+  return insert_iterator<C>(c, i);
+}
+} // namespace std

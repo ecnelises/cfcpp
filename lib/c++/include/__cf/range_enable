@@ -1,7 +1,18 @@
 #pragma once
+#include <concepts>
+
 namespace std {
+namespace __cf_ranges {
+struct ViewMarker {};
+} // namespace __cf_ranges
 namespace ranges {
-template <class T> inline constexpr bool enable_view = false;
+struct view_base {};
+template <class T>
+inline constexpr bool enable_view = derived_from<T, view_base>
+#if __cplusplus >= 202302L
+                                    || derived_from<T, __cf_ranges::ViewMarker>
+#endif
+    ;
 template <class T> inline constexpr bool enable_borrowed_range = false;
 } // namespace ranges
 } // namespace std

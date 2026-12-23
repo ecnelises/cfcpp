@@ -1,0 +1,97 @@
+#pragma once
+#include <__cf/ranges_begin>
+#include <__cf/reverse_iterator>
+
+namespace std {
+namespace __cf_ranges {
+template <class R>
+concept Reversible = ranges::common_range<R> && ranges::bidirectional_range<R>;
+
+void rbegin() = delete;
+#if __cplusplus < 202302L
+template <class T> void rbegin(T &) = delete;
+template <class T> void rbegin(const T &) = delete;
+#endif
+template <class R>
+concept MemberRbegin = requires(R &r) {
+  { r.rbegin() } -> IteratorResult;
+};
+template <class R>
+concept AdlRbegin = __cf_swap::ClassOrEnum<R> && requires(R &r) {
+  { rbegin(r) } -> IteratorResult;
+};
+template <class R> constexpr bool rbegin_nothrow() {
+  if constexpr (MemberRbegin<R>) {
+    using I = decltype(std::declval<R &>().rbegin());
+    return noexcept(std::declval<R &>().rbegin()) && nothrow_decay<I>;
+  } else if constexpr (AdlRbegin<R>) {
+    using I = decltype(rbegin(std::declval<R &>()));
+    return noexcept(rbegin(std::declval<R &>())) && nothrow_decay<I>;
+  } else
+    return noexcept(
+        std::make_reverse_iterator(ranges::end(std::declval<R &>())));
+}
+struct ReverseBegin {
+  template <class R>
+    requires(Borrowable<R> &&
+             (MemberRbegin<R> || AdlRbegin<R> || Reversible<R>))
+  constexpr auto operator()(R &&r) const noexcept(rbegin_nothrow<R>()) {
+    if constexpr (MemberRbegin<R>)
+      return r.rbegin();
+    else if constexpr (AdlRbegin<R>)
+      return rbegin(r);
+    else
+      return std::make_reverse_iterator(ranges::end(r));
+  }
+};
+} // namespace __cf_ranges
+namespace ranges {
+inline constexpr __cf_ranges::ReverseBegin rbegin{};
+}
+
+namespace __cf_ranges {
+void rend() = delete;
+#if __cplusplus < 202302L
+template <class T> void rend(T &) = delete;
+template <class T> void rend(const T &) = delete;
+#endif
+template <class S, class R>
+concept ReverseSentinelResult =
+    sentinel_for<decay_t<S>, decltype(ranges::rbegin(std::declval<R &>()))> &&
+    (!is_reference_v<S> || constructible_from<decay_t<S>, S>);
+template <class R>
+concept MemberRend = requires(R &r) {
+  { r.rend() } -> ReverseSentinelResult<R>;
+};
+template <class R>
+concept AdlRend = __cf_swap::ClassOrEnum<R> && requires(R &r) {
+  { rend(r) } -> ReverseSentinelResult<R>;
+};
+template <class R> constexpr bool rend_nothrow() {
+  if constexpr (MemberRend<R>) {
+    using S = decltype(std::declval<R &>().rend());
+    return noexcept(std::declval<R &>().rend()) && nothrow_decay<S>;
+  } else if constexpr (AdlRend<R>) {
+    using S = decltype(rend(std::declval<R &>()));
+    return noexcept(rend(std::declval<R &>())) && nothrow_decay<S>;
+  } else
+    return noexcept(
+        std::make_reverse_iterator(ranges::begin(std::declval<R &>())));
+}
+struct ReverseEnd {
+  template <class R>
+    requires(Borrowable<R> && (MemberRend<R> || AdlRend<R> || Reversible<R>))
+  constexpr auto operator()(R &&r) const noexcept(rend_nothrow<R>()) {
+    if constexpr (MemberRend<R>)
+      return r.rend();
+    else if constexpr (AdlRend<R>)
+      return rend(r);
+    else
+      return std::make_reverse_iterator(ranges::begin(r));
+  }
+};
+} // namespace __cf_ranges
+namespace ranges {
+inline constexpr __cf_ranges::ReverseEnd rend{};
+}
+} // namespace std

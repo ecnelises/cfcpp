@@ -2,6 +2,7 @@
 #include <__cf/char_traits>
 #include <__cf/exception_base>
 #include <__cf/hash>
+#include <__cf/range_enable>
 #include <__cf/reverse_iterator>
 #include <cstddef>
 #include <utility>
@@ -271,6 +272,13 @@ constexpr u32string_view operator""sv(const char32_t *s,
 } // namespace string_view_literals
 } // namespace literals
 
+namespace ranges {
+template <class C, class Traits>
+inline constexpr bool enable_borrowed_range<basic_string_view<C, Traits>> =
+    true;
+template <class C, class Traits>
+inline constexpr bool enable_view<basic_string_view<C, Traits>> = true;
+} // namespace ranges
 template <__cf::Character C> struct hash<basic_string_view<C>> {
   size_t operator()(const basic_string_view<C> &value) const noexcept {
     return __cf::hash_text(value.data(), value.size());

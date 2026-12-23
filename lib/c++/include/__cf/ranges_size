@@ -1,0 +1,186 @@
+#pragma once
+#include <__cf/ranges_begin>
+
+namespace std {
+namespace ranges {
+template <class R> inline constexpr bool disable_sized_range = false;
+}
+
+namespace __cf_ranges {
+void size() = delete;
+#if __cplusplus < 202302L
+template <class T> void size(T &) = delete;
+template <class T> void size(const T &) = delete;
+#endif
+template <class T>
+concept IntegerLike = integral<decay_t<T>> && (!same_as<decay_t<T>, bool>);
+template <class R>
+concept MemberSize =
+    (!ranges::disable_sized_range<remove_cvref_t<R>>) && requires(R &r) {
+      { r.size() } -> IntegerLike;
+    };
+template <class R>
+concept AdlSize = (!ranges::disable_sized_range<remove_cvref_t<R>>) &&
+                  __cf_swap::ClassOrEnum<R> && requires(R &r) {
+                    { size(r) } -> IntegerLike;
+                  };
+template <class R>
+concept SizeByDistance =
+    ranges::forward_range<R> &&
+    sized_sentinel_for<ranges::sentinel_t<R>, ranges::iterator_t<R>>;
+template <class R> constexpr bool size_nothrow() {
+  if constexpr (is_bounded_array_v<remove_reference_t<R>>)
+    return true;
+  else if constexpr (MemberSize<R>)
+    return noexcept(std::declval<R &>().size());
+  else if constexpr (AdlSize<R>)
+    return noexcept(size(std::declval<R &>()));
+  else
+    return noexcept(ranges::end(std::declval<R &>()) -
+                    ranges::begin(std::declval<R &>()));
+}
+struct Size {
+  template <class R>
+    requires(is_bounded_array_v<remove_reference_t<R>> || MemberSize<R> ||
+             AdlSize<R> || SizeByDistance<R>)
+  constexpr auto operator()(R &&r) const noexcept(size_nothrow<R>()) {
+    if constexpr (is_bounded_array_v<remove_reference_t<R>>)
+      return extent_v<remove_reference_t<R>>;
+    else if constexpr (MemberSize<R>)
+      return r.size();
+    else if constexpr (AdlSize<R>)
+      return size(r);
+    else {
+      using N = make_unsigned_t<ranges::range_difference_t<R>>;
+      return static_cast<N>(ranges::end(r) - ranges::begin(r));
+    }
+  }
+};
+} // namespace __cf_ranges
+namespace ranges {
+inline constexpr __cf_ranges::Size size{};
+}
+
+namespace __cf_ranges {
+template <class R>
+concept HasSize = requires(R &r) { ranges::size(r); };
+struct SignedSize {
+  template <class R>
+    requires HasSize<R>
+  constexpr auto operator()(R &&r) const noexcept(noexcept(ranges::size(r))) {
+    using D = make_signed_t<decltype(ranges::size(r))>;
+    using N = conditional_t<(sizeof(D) < sizeof(ptrdiff_t)), ptrdiff_t, D>;
+    return static_cast<N>(ranges::size(r));
+  }
+};
+#if __cplusplus >= 202603L
+void reserve_hint() = delete;
+template <class R>
+concept MemberHint = requires(R &r) {
+  { r.reserve_hint() } -> IntegerLike;
+};
+template <class R>
+concept AdlHint = __cf_swap::ClassOrEnum<R> && requires(R &r) {
+  { reserve_hint(r) } -> IntegerLike;
+};
+template <class R> constexpr bool hint_nothrow() {
+  if constexpr (HasSize<R>)
+    return noexcept(ranges::size(std::declval<R &>()));
+  else if constexpr (MemberHint<R>)
+    return noexcept(std::declval<R &>().reserve_hint());
+  else
+    return noexcept(reserve_hint(std::declval<R &>()));
+}
+struct ReserveHint {
+  template <class R>
+    requires(HasSize<R> || MemberHint<R> || AdlHint<R>)
+  constexpr auto operator()(R &&r) const noexcept(hint_nothrow<R>()) {
+    if constexpr (HasSize<R>)
+      return ranges::size(r);
+    else if constexpr (MemberHint<R>)
+      return r.reserve_hint();
+    else
+      return reserve_hint(r);
+  }
+};
+#endif
+
+template <class R>
+concept MemberEmpty = requires(R &r) { bool(r.empty()); };
+template <class R> constexpr bool empty_nothrow() {
+  if constexpr (MemberEmpty<R>)
+    return noexcept(bool(std::declval<R &>().empty()));
+  else if constexpr (HasSize<R>)
+    return noexcept(ranges::size(std::declval<R &>()) == 0);
+  else
+    return noexcept(bool(ranges::begin(std::declval<R &>()) ==
+                         ranges::end(std::declval<R &>())));
+}
+struct Empty {
+  template <class R>
+    requires(MemberEmpty<R> || HasSize<R> || ranges::forward_range<R>)
+  constexpr bool operator()(R &&r) const noexcept(empty_nothrow<R>()) {
+    if constexpr (MemberEmpty<R>)
+      return bool(r.empty());
+    else if constexpr (HasSize<R>)
+      return ranges::size(r) == 0;
+    else
+      return bool(ranges::begin(r) == ranges::end(r));
+  }
+};
+
+template <class T>
+concept ObjectPointer =
+    is_pointer_v<decay_t<T>> && is_object_v<remove_pointer_t<decay_t<T>>>;
+template <class R>
+concept MemberData = requires(R &r) {
+  { r.data() } -> ObjectPointer;
+};
+template <class R>
+concept BeginData = requires(R &r) {
+  { ranges::begin(r) } -> contiguous_iterator;
+};
+template <class R> constexpr bool data_nothrow() {
+  if constexpr (MemberData<R>)
+    return noexcept(std::declval<R &>().data());
+  else
+    return noexcept(std::to_address(ranges::begin(std::declval<R &>())));
+}
+struct Data {
+  template <class R>
+    requires(Borrowable<R> && (MemberData<R> || BeginData<R>))
+  constexpr auto operator()(R &&r) const noexcept(data_nothrow<R>()) {
+    if constexpr (MemberData<R>)
+      return r.data();
+    else
+      return std::to_address(ranges::begin(r));
+  }
+};
+} // namespace __cf_ranges
+
+namespace ranges {
+inline constexpr __cf_ranges::SignedSize ssize{};
+inline constexpr __cf_ranges::Empty empty{};
+inline constexpr __cf_ranges::Data data{};
+#if __cplusplus >= 202603L
+inline constexpr __cf_ranges::ReserveHint reserve_hint{};
+template <class R>
+concept approximately_sized_range =
+    range<R> && requires(R &r) { ranges::reserve_hint(r); };
+template <class R>
+concept sized_range = approximately_sized_range<R> && __cf_ranges::HasSize<R>;
+#else
+template <class R>
+concept sized_range = range<R> && __cf_ranges::HasSize<R>;
+#endif
+template <class R>
+  requires sized_range<R>
+using range_size_t = decltype(ranges::size(std::declval<R &>()));
+template <class R>
+concept contiguous_range =
+    random_access_range<R> && contiguous_iterator<iterator_t<R>> &&
+    requires(R &r) {
+      { ranges::data(r) } -> same_as<add_pointer_t<range_reference_t<R>>>;
+    };
+} // namespace ranges
+} // namespace std

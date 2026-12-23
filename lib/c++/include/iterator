@@ -1,9 +1,17 @@
 #pragma once
+#include <__cf/common_iterator>
+#include <__cf/const_iterator>
 #include <__cf/counted_iterator>
 #include <__cf/indirect_callable>
+#include <__cf/insert_iterator>
 #include <__cf/iterator_traits>
 #include <__cf/move_iterator>
 #include <__cf/range_access>
+#include <__cf/ranges_begin>
+#include <__cf/ranges_const>
+#include <__cf/ranges_operations>
+#include <__cf/ranges_reverse>
+#include <__cf/ranges_size>
 #include <compare>
 #include <concepts>
 #include <initializer_list>

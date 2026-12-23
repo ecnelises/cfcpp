@@ -1,0 +1,258 @@
+#pragma once
+#include <__cf/iterator_concepts>
+#include <compare>
+
+#if __cplusplus >= 202302L
+namespace std {
+template <class I>
+  requires input_iterator<I>
+class basic_const_iterator;
+
+namespace __cf {
+template <class I>
+concept ConstantIterator =
+    input_iterator<I> &&
+    same_as<iter_const_reference_t<I>, iter_reference_t<I>>;
+template <class I> inline constexpr bool is_const_adaptor = false;
+template <class I>
+inline constexpr bool is_const_adaptor<basic_const_iterator<I>> = true;
+template <class I> struct ConstCategory {};
+template <class I>
+  requires forward_iterator<I>
+struct ConstCategory<I> {
+  using iterator_category = typename iterator_traits<I>::iterator_category;
+};
+} // namespace __cf
+
+template <class I>
+  requires input_iterator<I>
+class basic_const_iterator : public __cf::ConstCategory<I> {
+  I current = I();
+  using Ref = iter_const_reference_t<I>;
+  using Rvalue =
+      common_reference_t<const iter_value_t<I> &&, iter_rvalue_reference_t<I>>;
+
+public:
+#if __cplusplus >= 202603L
+  using iterator_type = I;
+#endif
+  using iterator_concept = conditional_t<
+      contiguous_iterator<I>, contiguous_iterator_tag,
+      conditional_t<
+          random_access_iterator<I>, random_access_iterator_tag,
+          conditional_t<bidirectional_iterator<I>, bidirectional_iterator_tag,
+                        conditional_t<forward_iterator<I>, forward_iterator_tag,
+                                      input_iterator_tag>>>>;
+  using value_type = iter_value_t<I>;
+  using difference_type = iter_difference_t<I>;
+
+  basic_const_iterator()
+    requires default_initializable<I>
+  = default;
+  constexpr basic_const_iterator(I it) : current(std::move(it)) {}
+  template <class U>
+    requires convertible_to<U, I>
+  constexpr basic_const_iterator(basic_const_iterator<U> it)
+      : current(std::move(it).base()) {}
+  template <class T>
+    requires(!same_as<remove_cvref_t<T>, basic_const_iterator> &&
+             convertible_to<T, I>)
+  constexpr basic_const_iterator(T &&it) : current(std::forward<T>(it)) {}
+  constexpr const I &base() const & noexcept { return current; }
+  constexpr I base() && { return std::move(current); }
+  constexpr Ref operator*() const { return static_cast<Ref>(*current); }
+  constexpr const value_type *operator->() const
+    requires(is_lvalue_reference_v<iter_reference_t<I>> &&
+             same_as<remove_cvref_t<iter_reference_t<I>>, value_type>)
+  {
+    if constexpr (contiguous_iterator<I>)
+      return std::to_address(current);
+    else
+      return std::addressof(*current);
+  }
+  constexpr basic_const_iterator &operator++() {
+    ++current;
+    return *this;
+  }
+  constexpr void operator++(int)
+    requires(!forward_iterator<I>)
+  {
+    ++current;
+  }
+  constexpr basic_const_iterator operator++(int)
+    requires forward_iterator<I>
+  {
+    auto old = *this;
+    ++current;
+    return old;
+  }
+  constexpr basic_const_iterator &operator--()
+    requires bidirectional_iterator<I>
+  {
+    --current;
+    return *this;
+  }
+  constexpr basic_const_iterator operator--(int)
+    requires bidirectional_iterator<I>
+  {
+    auto old = *this;
+    --current;
+    return old;
+  }
+  constexpr basic_const_iterator &operator+=(difference_type n)
+    requires random_access_iterator<I>
+  {
+    current += n;
+    return *this;
+  }
+  constexpr basic_const_iterator &operator-=(difference_type n)
+    requires random_access_iterator<I>
+  {
+    current -= n;
+    return *this;
+  }
+  constexpr Ref operator[](difference_type n) const
+    requires random_access_iterator<I>
+  {
+    return static_cast<Ref>(current[n]);
+  }
+
+  template <class S>
+    requires sentinel_for<S, I>
+  constexpr bool operator==(const S &s) const {
+    return current == s;
+  }
+#if __cplusplus >= 202603L
+  template <class CI>
+    requires(!__cf::is_const_adaptor<CI> && __cf::ConstantIterator<CI> &&
+             convertible_to<const I &, CI>)
+  constexpr operator CI() const & {
+    return current;
+  }
+  template <class CI>
+    requires(!__cf::is_const_adaptor<CI> && __cf::ConstantIterator<CI> &&
+             convertible_to<I, CI>)
+  constexpr operator CI() && {
+    return std::move(current);
+  }
+#endif
+
+#define __CF_CONST_COMPARE(OP)                                                 \
+  constexpr bool operator OP(const basic_const_iterator &y) const              \
+    requires random_access_iterator<I>                                         \
+  {                                                                            \
+    return current OP y.current;                                               \
+  }                                                                            \
+  template <class U>                                                           \
+    requires(!same_as<remove_cvref_t<U>, basic_const_iterator> &&              \
+             random_access_iterator<I> && totally_ordered_with<I, U>)          \
+  constexpr bool operator OP(const U &y) const {                               \
+    return current OP y;                                                       \
+  }                                                                            \
+  template <class U>                                                           \
+    requires(!__cf::is_const_adaptor<U> && random_access_iterator<I> &&        \
+             totally_ordered_with<I, U>)                                       \
+  friend constexpr bool operator OP(const U &x,                                \
+                                    const basic_const_iterator &y) {           \
+    return x OP y.current;                                                     \
+  }
+  __CF_CONST_COMPARE(<)
+  __CF_CONST_COMPARE(>)
+  __CF_CONST_COMPARE(<=)
+  __CF_CONST_COMPARE(>=)
+#undef __CF_CONST_COMPARE
+  constexpr auto operator<=>(const basic_const_iterator &y) const
+    requires(random_access_iterator<I> && three_way_comparable<I>)
+  {
+    return current <=> y.current;
+  }
+  template <class U>
+    requires(!same_as<remove_cvref_t<U>, basic_const_iterator> &&
+             random_access_iterator<I> && totally_ordered_with<I, U> &&
+             three_way_comparable_with<I, U>)
+  constexpr auto operator<=>(const U &y) const {
+    return current <=> y;
+  }
+
+  friend constexpr basic_const_iterator operator+(const basic_const_iterator &i,
+                                                  difference_type n)
+    requires random_access_iterator<I>
+  {
+    return basic_const_iterator(i.current + n);
+  }
+  friend constexpr basic_const_iterator operator+(difference_type n,
+                                                  const basic_const_iterator &i)
+    requires random_access_iterator<I>
+  {
+    return basic_const_iterator(i.current + n);
+  }
+  friend constexpr basic_const_iterator operator-(const basic_const_iterator &i,
+                                                  difference_type n)
+    requires random_access_iterator<I>
+  {
+    return basic_const_iterator(i.current - n);
+  }
+  template <class S>
+    requires sized_sentinel_for<S, I>
+  constexpr difference_type operator-(const S &y) const {
+    return current - y;
+  }
+  template <class S>
+    requires(!__cf::is_const_adaptor<S> && sized_sentinel_for<S, I>)
+  friend constexpr difference_type operator-(const S &x,
+                                             const basic_const_iterator &y) {
+    return x - y.current;
+  }
+  friend constexpr Rvalue iter_move(const basic_const_iterator &i) noexcept(
+      noexcept(static_cast<Rvalue>(ranges::iter_move(i.current)))) {
+    return static_cast<Rvalue>(ranges::iter_move(i.current));
+  }
+};
+
+template <class I>
+  requires input_iterator<I>
+using const_iterator =
+    conditional_t<__cf::ConstantIterator<I>, I, basic_const_iterator<I>>;
+namespace __cf {
+template <class S> struct ConstSentinel {
+  using type = S;
+};
+template <class S>
+  requires input_iterator<S>
+struct ConstSentinel<S> {
+  using type = const_iterator<S>;
+};
+} // namespace __cf
+template <class S>
+  requires semiregular<S>
+using const_sentinel = typename __cf::ConstSentinel<S>::type;
+template <class I>
+  requires input_iterator<I>
+constexpr const_iterator<I> make_const_iterator(I i) {
+  return i;
+}
+template <class S>
+  requires semiregular<S>
+constexpr const_sentinel<S> make_const_sentinel(S s) {
+  return s;
+}
+
+template <class T, class U>
+  requires(!__cf::is_const_adaptor<U> && common_with<T, U> &&
+           input_iterator<common_type_t<T, U>>)
+struct common_type<basic_const_iterator<T>, U> {
+  using type = basic_const_iterator<common_type_t<T, U>>;
+};
+template <class T, class U>
+  requires(!__cf::is_const_adaptor<U> && common_with<T, U> &&
+           input_iterator<common_type_t<T, U>>)
+struct common_type<U, basic_const_iterator<T>> {
+  using type = basic_const_iterator<common_type_t<T, U>>;
+};
+template <class T, class U>
+  requires(common_with<T, U> && input_iterator<common_type_t<T, U>>)
+struct common_type<basic_const_iterator<T>, basic_const_iterator<U>> {
+  using type = basic_const_iterator<common_type_t<T, U>>;
+};
+} // namespace std
+#endif

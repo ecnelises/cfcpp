@@ -1,0 +1,158 @@
+#pragma once
+#include <__cf/iterator_concepts>
+#include <__cf/range_enable>
+
+namespace std {
+namespace __cf_ranges {
+template <class R>
+concept Borrowable = is_lvalue_reference_v<R> ||
+                     ranges::enable_borrowed_range<remove_cvref_t<R>>;
+
+template <class T>
+inline constexpr bool nothrow_decay =
+    !is_reference_v<T> || is_nothrow_constructible_v<decay_t<T>, T>;
+template <class T>
+concept IteratorResult =
+    input_or_output_iterator<decay_t<T>> &&
+    (!is_reference_v<T> || constructible_from<decay_t<T>, T>);
+
+// Stop ordinary lookup before std::begin. Only associated namespaces
+// participate when an array or a member call does not supply the iterator.
+void begin() = delete;
+#if __cplusplus < 202302L
+template <class T> void begin(T &) = delete;
+template <class T> void begin(const T &) = delete;
+#endif
+template <class R>
+concept MemberBegin = requires(R &r) {
+  { r.begin() } -> IteratorResult;
+};
+template <class R>
+concept AdlBegin = __cf_swap::ClassOrEnum<R> && requires(R &r) {
+  { begin(r) } -> IteratorResult;
+};
+
+template <class R> constexpr bool begin_nothrow() {
+  if constexpr (is_array_v<remove_reference_t<R>>)
+    return true;
+  else if constexpr (MemberBegin<R>) {
+    using I = decltype(std::declval<R &>().begin());
+    return noexcept(std::declval<R &>().begin()) && nothrow_decay<I>;
+  } else {
+    using I = decltype(begin(std::declval<R &>()));
+    return noexcept(begin(std::declval<R &>())) && nothrow_decay<I>;
+  }
+}
+struct Begin {
+  template <class R>
+    requires(Borrowable<R> && (is_array_v<remove_reference_t<R>> ||
+                               MemberBegin<R> || AdlBegin<R>))
+  constexpr auto operator()(R &&r) const noexcept(begin_nothrow<R>()) {
+    if constexpr (is_array_v<remove_reference_t<R>>)
+      return r + 0;
+    else if constexpr (MemberBegin<R>)
+      return r.begin();
+    else
+      return begin(r);
+  }
+};
+} // namespace __cf_ranges
+namespace ranges {
+inline constexpr __cf_ranges::Begin begin{};
+template <class R>
+using iterator_t = decltype(ranges::begin(std::declval<R &>()));
+} // namespace ranges
+
+namespace __cf_ranges {
+void end() = delete;
+#if __cplusplus < 202302L
+template <class T> void end(T &) = delete;
+template <class T> void end(const T &) = delete;
+#endif
+template <class S, class R>
+concept SentinelResult =
+    sentinel_for<decay_t<S>, ranges::iterator_t<R>> &&
+    (!is_reference_v<S> || constructible_from<decay_t<S>, S>);
+template <class R>
+concept MemberEnd = requires(R &r) {
+  { r.end() } -> SentinelResult<R>;
+};
+template <class R>
+concept AdlEnd = __cf_swap::ClassOrEnum<R> && requires(R &r) {
+  { end(r) } -> SentinelResult<R>;
+};
+template <class R> constexpr bool end_nothrow() {
+  if constexpr (is_bounded_array_v<remove_reference_t<R>>)
+    return true;
+  else if constexpr (MemberEnd<R>) {
+    using S = decltype(std::declval<R &>().end());
+    return noexcept(std::declval<R &>().end()) && nothrow_decay<S>;
+  } else {
+    using S = decltype(end(std::declval<R &>()));
+    return noexcept(end(std::declval<R &>())) && nothrow_decay<S>;
+  }
+}
+struct End {
+  template <class R>
+    requires(Borrowable<R> && (is_bounded_array_v<remove_reference_t<R>> ||
+                               MemberEnd<R> || AdlEnd<R>))
+  constexpr auto operator()(R &&r) const noexcept(end_nothrow<R>()) {
+    if constexpr (is_bounded_array_v<remove_reference_t<R>>)
+      return r + extent_v<remove_reference_t<R>>;
+    else if constexpr (MemberEnd<R>)
+      return r.end();
+    else
+      return end(r);
+  }
+};
+} // namespace __cf_ranges
+namespace ranges {
+inline constexpr __cf_ranges::End end{};
+template <class R>
+concept range = requires(R &r) {
+  ranges::begin(r);
+  ranges::end(r);
+};
+template <class R>
+concept borrowed_range = range<R> && __cf_ranges::Borrowable<R>;
+template <class R>
+  requires range<R>
+using sentinel_t = decltype(ranges::end(std::declval<R &>()));
+template <class R>
+  requires range<R>
+using range_difference_t = iter_difference_t<iterator_t<R>>;
+template <class R>
+  requires range<R>
+using range_value_t = iter_value_t<iterator_t<R>>;
+template <class R>
+  requires range<R>
+using range_reference_t = iter_reference_t<iterator_t<R>>;
+template <class R>
+  requires range<R>
+using range_rvalue_reference_t = iter_rvalue_reference_t<iterator_t<R>>;
+#if __cplusplus >= 202302L
+template <class R>
+  requires range<R>
+using range_const_reference_t = iter_const_reference_t<iterator_t<R>>;
+#endif
+template <class R, class T>
+concept output_range = range<R> && output_iterator<iterator_t<R>, T>;
+template <class R>
+concept input_range = range<R> && input_iterator<iterator_t<R>>;
+template <class R>
+concept forward_range = input_range<R> && forward_iterator<iterator_t<R>>;
+template <class R>
+concept bidirectional_range =
+    forward_range<R> && bidirectional_iterator<iterator_t<R>>;
+template <class R>
+concept random_access_range =
+    bidirectional_range<R> && random_access_iterator<iterator_t<R>>;
+template <class R>
+concept common_range = range<R> && same_as<iterator_t<R>, sentinel_t<R>>;
+#if __cplusplus >= 202302L
+template <class R>
+concept constant_range =
+    input_range<R> && same_as<range_reference_t<R>, range_const_reference_t<R>>;
+#endif
+} // namespace ranges
+} // namespace std

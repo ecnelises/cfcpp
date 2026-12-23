@@ -1,0 +1,87 @@
+#pragma once
+#include <__cf/const_iterator>
+#include <__cf/ranges_reverse>
+#include <__cf/ranges_size>
+
+namespace std {
+namespace __cf_ranges {
+#if __cplusplus >= 202302L
+// A const object can still yield a mutable iterator. Prefer its own
+// const overload only when that makes the range constant.
+template <class R>
+  requires ranges::input_range<R>
+constexpr auto &possibly_const(R &r) noexcept {
+  if constexpr (ranges::constant_range<const R> && !ranges::constant_range<R>)
+    return std::as_const(r);
+  else
+    return r;
+}
+template <class T> constexpr auto as_const_pointer(const T *p) noexcept {
+  return p;
+}
+#define __CF_CONST_ACCESS(Type, name, Adaptor)                                 \
+  struct Type {                                                                \
+    template <class R>                                                         \
+      requires(Borrowable<R> &&                                                \
+               requires(R &r) {                                                \
+                 typename Adaptor<decltype(ranges::name(possibly_const(r)))>;  \
+               })                                                              \
+    constexpr auto operator()(R &&r) const                                     \
+        noexcept(noexcept(Adaptor<decltype(ranges::name(possibly_const(r)))>(  \
+            ranges::name(possibly_const(r))))) {                               \
+      using Result = Adaptor<decltype(ranges::name(possibly_const(r)))>;       \
+      return Result(ranges::name(possibly_const(r)));                          \
+    }                                                                          \
+  };
+struct ConstData {
+  template <class R>
+    requires(Borrowable<R> &&
+             requires(R &r) { ranges::data(possibly_const(r)); })
+  constexpr auto operator()(R &&r) const
+      noexcept(noexcept(ranges::data(possibly_const(r)))) {
+    return as_const_pointer(ranges::data(possibly_const(r)));
+  }
+};
+#else
+#define __CF_CONST_ACCESS(Type, name, Adaptor)                                 \
+  struct Type {                                                                \
+    template <class R>                                                         \
+      requires(Borrowable<R> &&                                                \
+               requires(R &r) { ranges::name(std::as_const(r)); })             \
+    constexpr auto operator()(R &&r) const                                     \
+        noexcept(noexcept(ranges::name(std::as_const(r)))) {                   \
+      return ranges::name(std::as_const(r));                                   \
+    }                                                                          \
+  };
+__CF_CONST_ACCESS(ConstData, data, unused)
+#endif
+__CF_CONST_ACCESS(ConstBegin, begin, const_iterator)
+__CF_CONST_ACCESS(ConstEnd, end, const_sentinel)
+__CF_CONST_ACCESS(ConstReverseBegin, rbegin, const_iterator)
+__CF_CONST_ACCESS(ConstReverseEnd, rend, const_sentinel)
+#undef __CF_CONST_ACCESS
+} // namespace __cf_ranges
+
+namespace ranges {
+inline constexpr __cf_ranges::ConstBegin cbegin{};
+inline constexpr __cf_ranges::ConstEnd cend{};
+inline constexpr __cf_ranges::ConstReverseBegin crbegin{};
+inline constexpr __cf_ranges::ConstReverseEnd crend{};
+inline constexpr __cf_ranges::ConstData cdata{};
+#if __cplusplus >= 202603L
+template <class R>
+  requires range<R>
+using const_iterator_t = decltype(ranges::cbegin(std::declval<R &>()));
+template <class R>
+  requires range<R>
+using const_sentinel_t = decltype(ranges::cend(std::declval<R &>()));
+#elif __cplusplus >= 202302L
+template <class R>
+  requires range<R>
+using const_iterator_t = const_iterator<iterator_t<R>>;
+template <class R>
+  requires range<R>
+using const_sentinel_t = const_sentinel<sentinel_t<R>>;
+#endif
+} // namespace ranges
+} // namespace std
