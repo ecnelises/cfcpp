@@ -54,20 +54,26 @@ def reference(trial, ln2):
                  (ex, Decimal(2)**x, minus, log, log / ln2, y.log10(), plus))
 
 
-def arguments(description):
+def arguments(description, reference=False):
     parser = ArgumentParser(description=description)
     parser.add_argument("--compiler", default="build/bin/cfcpp")
     parser.add_argument("--count", type=int, default=1024)
     parser.add_argument("--seed", type=int, default=5050)
     parser.add_argument("--max-ulp", type=int, default=2)
+    if reference:
+        parser.add_argument("--reference", default="g++")
     args = parser.parse_args()
     if args.count < 0 or args.max_ulp < 0:
         parser.error("count and error tolerance must be nonnegative")
     return args
 
 
+def encode(trials):
+    return "".join(f"{bits(x):x} {bits(y):x} {bits(z):x}\n" for x, y, z in trials)
+
+
 def compare(args, trials, expected, fields, *flags):
-    data = "".join(f"{bits(x):x} {bits(y):x} {bits(z):x}\n" for x, y, z in trials)
+    data = encode(trials)
     worst = dict.fromkeys(fields, 0)
     failures = 0
     with TemporaryDirectory() as tmp:

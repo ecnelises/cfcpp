@@ -67,6 +67,11 @@ ratio: all
 arithmetic: all
 	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)
 
+.PHONY: gamma-diff
+gamma-diff: all
+	python3 scripts/math_coefficients.py --check
+	python3 tests/gamma_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) $(GAMMA_FLAGS)
+
 .PHONY: math-diff
 math-diff: all
 	python3 tests/elementary_diff.py --compiler $(BIN)/cfcpp $(ELEMENTARY_FLAGS)

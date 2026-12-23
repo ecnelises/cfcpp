@@ -1,6 +1,9 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#if defined(CF_QUAD_REFERENCE)
+#include <quadmath.h>
+#endif
 
 using Word = unsigned long long;
 void emit(double result) { std::printf("%llx ", std::bit_cast<Word>(result)); }
@@ -29,6 +32,18 @@ int main() {
     double a = std::fabs(x);
     emit(std::acosh(a < 1 ? a + 1 : a));
     emit(std::atanh(std::fabs(z) < 1 ? z : z / (1 + std::fabs(z))));
+#elif defined(CF_QUAD_REFERENCE)
+    emit(erfq(x));
+    emit(erfcq(x));
+    emit(tgammaq(y));
+    emit(lgammaq(y));
+    emit(lgammaq(z));
+#elif defined(CF_TEST_GAMMA)
+    emit(std::erf(x));
+    emit(std::erfc(x));
+    emit(std::tgamma(y));
+    emit(std::lgamma(y));
+    emit(std::lgamma(z));
 #else
     emit(std::exp(x));
     emit(std::exp2(x));

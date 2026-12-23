@@ -239,6 +239,7 @@ inline long double nanl(const char *) {
 } // namespace std
 #include <__cf/math_exp>
 #include <__cf/math_fma>
+#include <__cf/math_gamma>
 #include <__cf/math_hyperbolic>
 #include <__cf/math_power>
 #include <__cf/math_remainder>
@@ -275,6 +276,10 @@ __CF_ELEMENTARY(tanh, __cf_math::hyperbolic_tangent(x))
 __CF_ELEMENTARY(asinh, __cf_math::inverse_hyperbolic(x, false))
 __CF_ELEMENTARY(acosh, __cf_math::inverse_hyperbolic(x, true))
 __CF_ELEMENTARY(atanh, __cf_math::inverse_hyperbolic_tangent(x))
+__CF_ELEMENTARY(erf, __cf_math::error_integral(x, false))
+__CF_ELEMENTARY(erfc, __cf_math::error_integral(x, true))
+__CF_ELEMENTARY(lgamma, __cf_math::gamma_function(x, true))
+__CF_ELEMENTARY(tgamma, __cf_math::gamma_function(x, false))
 #undef __CF_ELEMENTARY
 template <class T, class U>
   requires(is_arithmetic_v<T> && is_arithmetic_v<U>)

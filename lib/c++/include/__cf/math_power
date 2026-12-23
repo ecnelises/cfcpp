@@ -32,7 +32,8 @@ constexpr Wide precise_log(double x) {
     m *= 2;
     --exponent;
   }
-  Wide whole = Wide{ln2_hi, ln2_lo}.times({double(exponent), 0});
+  Wide whole =
+      Wide{numbers::ln2, 0x1.abc9e3b39803fp-56}.times({double(exponent), 0});
   if (m == 1)
     return whole;
   Wide z = Wide::quotient(m - 1, Wide::sum(m, 1));

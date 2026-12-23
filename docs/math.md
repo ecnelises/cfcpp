@@ -145,3 +145,31 @@ functions. It covers powers of both neighbors of one, subnormal powers
 of two, negative bases with integer exponents and boundary values for
 the hyperbolic functions. Use `python3 tests/power_diff.py --count 4096`
 or `make math-diff` to include the other numerical checks.
+
+## Error and gamma functions
+
+The [error function implementation](../lib/c++/include/__cf/math_gamma)
+uses a [power series](https://dlmf.nist.gov/7.6#i) through magnitude
+1.5. For larger arguments the [continued fraction](https://dlmf.nist.gov/7.9#E1)
+evaluates the complementary tail directly. Near underflow the exponential
+is scaled up by a power of two until after multiplication by the fraction.
+
+For small arguments the gamma recurrence shifts the argument to the
+interval from 1.5 to 2.5. A [series for log gamma](https://dlmf.nist.gov/5.7#E3)
+centered at two gives the logarithm there. The implementation also uses
+[Stirling's expansion](https://dlmf.nist.gov/5.11#E1) above the transition
+at twelve and [reflection](https://dlmf.nist.gov/5.5#ii) below negative
+twelve. Close to a negative integer it computes the logarithm of the
+distance to the pole separately. This avoids rounding the large terms
+before they cancel.
+
+[The generator](../scripts/math_coefficients.py) builds pairs of binary64
+coefficients from decimal and rational calculations. It independently
+checks convergence with two Euler-Maclaurin cutoffs. Regenerate with
+`python3 scripts/math_coefficients.py`.
+
+Run `make gamma-diff CXX=g++ GAMMA_FLAGS='--count 4096'` to check the
+generated file and compare both optimization levels against a host
+[binary128 probe](../tests/gamma_diff.py). This optional test needs GCC
+with the quadmath header and library. The target implementation has no
+quadmath dependency.
