@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -196,6 +197,7 @@ void Parser::record_body(Record *r) {
   merge_members(ctx, *r);
   complete_special_members(*r);
   r->layout_dispatch();
+  place_empty_bases(*r);
   r->size = int(align_up(std::max(1, r->size), r->align));
   r->complete = true;
   for (auto method : r->methods) {

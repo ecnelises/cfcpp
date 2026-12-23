@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 
 namespace cf::front {
@@ -175,6 +176,10 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
       check_exception();
     return;
   }
+  // An empty base can share its address with a nonempty subobject.
+  // A trivial assignment through an empty base reference writes no bytes.
+  if (plan.trivial && empty_class(type))
+    return;
   if (plan.trivial || (type->object() && type->record->is_union)) {
     b.emit(ir::Copy, ir::Void, {dest, src}, type->size());
     return;

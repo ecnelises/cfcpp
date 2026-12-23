@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 #include <algorithm>
 #include <functional>
@@ -66,7 +67,7 @@ void Lower::init(int p, Ty type, Expr e) {
       !e->xvalue) {
     select(e, false, p);
   } else if (e->kind == N::Construct) {
-    if (e->fn && e->fn->defaulted && e->bits)
+    if (e->fn && e->fn->defaulted && e->bits && !empty_class(type))
       b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
     if (e->fn)
       call(e, p);
@@ -80,7 +81,7 @@ void Lower::init(int p, Ty type, Expr e) {
     // Aggregate initialization initializes the elements individually.
     // Zeroing the entire destination would mask an uninitialized scalar
     // in a class element whose user-provided constructor did not write it.
-    if (e->text == "value" ||
+    if ((e->text == "value" && !empty_class(type)) ||
         (type->array() && !type->elem->aggregate() && e->text != "default"))
       b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
     if (checked && e->text == "value" && type->object() &&

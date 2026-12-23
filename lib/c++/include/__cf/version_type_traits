@@ -5,6 +5,8 @@
 #define __cpp_lib_is_final 201402L
 #define __cpp_lib_is_invocable 201703L
 #define __cpp_lib_is_nothrow_convertible 201806L
+#define __cpp_lib_is_layout_compatible 201907L
+#define __cpp_lib_is_pointer_interconvertible 201907L
 #define __cpp_lib_is_null_pointer 201309L
 #define __cpp_lib_is_swappable 201603L
 #define __cpp_lib_logical_traits 201510L

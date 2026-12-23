@@ -215,7 +215,7 @@ struct Variable {
   Loc loc;
   Storage storage = Storage::Local;
   string symbol;
-  int offset = 0;
+  int offset = 0, alignment = 0;
   Expr init = nullptr;
   Expr folded = nullptr;
   Expr binding = nullptr;

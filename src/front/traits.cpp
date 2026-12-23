@@ -1,4 +1,5 @@
 #include "front/assignment.hpp"
+#include "front/layout.hpp"
 #include "front/parser.hpp"
 #include "front/reference.hpp"
 #include <algorithm>
@@ -14,13 +15,6 @@ bool aggregate(Ty t) {
   if (t->array())
     return true;
   return t->object() && t->record->aggregate();
-}
-bool empty_class(Ty t) {
-  if (!t->object() || t->record->is_union || t->record->polymorphic())
-    return false;
-  return std::ranges::all_of(t->record->fields, [](Variable *f) {
-    return f->is_base && empty_class(f->type);
-  });
 }
 bool trivial(Ty t, bool copy_only) {
   if (t->array())
@@ -242,6 +236,17 @@ Expr Parser::trait() {
       return t->object() && t->record->is_final;
     if (op == "has_virtual_destructor")
       return t->object() && t->record->virtual_destructor;
+    if (op == "is_standard_layout")
+      return standard_layout(t);
+    if (op == "is_layout_compatible")
+      return layout_compatible(t, other());
+    if (op == "is_pointer_interconvertible_base_of") {
+      auto u = other();
+      return t->object() && u->object() && !t->record->is_union &&
+             (t->plain == u->plain ||
+              (standard_layout(u) &&
+               u->record->offset_to(t->record, false) >= 0));
+    }
     if (op == "is_empty")
       return empty_class(t);
     if (op == "is_aggregate")

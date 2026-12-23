@@ -555,6 +555,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                    "E.union.initializer");
       int alignment = std::max(type->ref() ? 8 : type->align(), spec.align);
       int size = type->ref() ? 8 : type->size();
+      v->alignment = alignment;
       owner->align = std::max(owner->align, alignment);
       v->offset = owner->is_union ? 0 : int(align_up(owner->size, alignment));
       if (int64_t(v->offset) + size > INT_MAX / 2)

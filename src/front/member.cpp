@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -38,6 +39,50 @@ Ty address_type(TypeSystem &types, const Function &function) {
   return types.member(function.owner, signature);
 }
 } // namespace
+
+// [meta.member] The library supplies its by-value parameters here.
+// Derive the admissible range from the class layout at instantiation.
+// The actual pointers may still be chosen at run time.
+Expr Parser::member_relationship(Loc loc, bool pair) {
+  need("(");
+  auto a = expression(2);
+  Expr b = nullptr;
+  if (pair) {
+    need(",");
+    b = expression(2);
+  }
+  need(")");
+  auto owner = [&](Expr e) {
+    if (!e->type || !e->type->member() || !e->type->record->complete)
+      diagnostic(e->loc, "expected a pointer to a member of a complete class",
+                 "E.member.trait");
+    return e->type->record;
+  };
+  auto x = owner(a), y = b ? owner(b) : nullptr;
+  auto no = [&] { return ctx.literal(loc, ty[K::Bool], 0); };
+  if (a->type->member_function() || (b && b->type->member_function()) ||
+      !standard_layout(x->type))
+    return no();
+  auto word = ty[K::ULLong];
+  auto encoded = [&](Expr p) {
+    return ctx.make(N::Cast, loc, word, {p}, "member-encoding");
+  };
+  auto number = [&](uint64_t n) { return ctx.literal(loc, word, n); };
+  if (!pair) {
+    if (x->is_union)
+      return binary("!=", encoded(a), number(0), loc);
+    return binary("==", encoded(a), number(member_bias), loc);
+  }
+  int limit = common_bytes(x->type, y->type);
+  if (!limit || !layout_compatible(a->type->elem, b->type->elem))
+    return no();
+  // A null member pointer is zero. Unsigned subtraction also excludes
+  // adjustments that would point before the common sequence.
+  auto delta = binary("-", encoded(a), number(member_bias), loc);
+  auto within = binary("<", delta, number(limit), loc);
+  auto same = binary("==", encoded(a), encoded(b), loc);
+  return binary("&&", within, same, loc);
+}
 
 // [support.types.layout] Walk the actual target layout without forming a
 // pointer or evaluating an object, even for nested array designators.

@@ -131,6 +131,7 @@ class Parser {
   Ty pointer_ops(Ty type);
   Expr member_address(Loc loc);
   Expr parse_offsetof(Loc loc);
+  Expr member_relationship(Loc loc, bool pair);
   Function *select_address(Expr expression, Ty target = nullptr);
   Expr select_member(Expr expression, Ty target);
   Expr bind_member(Expr object, Expr pointer, bool arrow, Loc loc);

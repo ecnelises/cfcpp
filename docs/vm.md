@@ -57,7 +57,7 @@ The VM records the currently active member within each storage block by offset a
 
 The target's CFIR uses `unions` to describe layout, `union_field` to record member selection, and `union_activate` to indicate the start of a lifetime. The `active` of global data and the `path` of relocation entries can be passed between independent tools. The interpreter limits the size of the member path table to approximately one million entries, reporting `E.vm.limit` if this limit is exceeded.
 
-The common initial sequence check currently covers some layouts with no base classes or reference members, equal member access, and matching types and offsets in the prefix. Bit-fields, more complex layout compatibility, aliasing conversions, and storage reuse still need work.
+Common initial sequence checks share layout computation with `is_standard_layout`, `is_layout_compatible`, and member pointer queries. It checks for base class duplication, member access permissions, reference members, nested member types, and alignment requirements, and limits the readable prefix according to actual member offsets. Bit fields, `[[no_unique_address]]`, aliasing conversions, and storage reuse rules still need to be completed.
 
 ## The Boundary with the Standard Abstract Machine
 

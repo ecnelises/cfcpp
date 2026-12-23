@@ -75,6 +75,7 @@ __CF_TRAIT(is_volatile)
 __CF_TRAIT(is_trivial)
 __CF_TRAIT(is_trivially_copyable)
 __CF_TRAIT(is_trivially_destructible)
+__CF_TRAIT(is_standard_layout)
 __CF_TRAIT(is_empty)
 __CF_TRAIT(is_aggregate)
 __CF_TRAIT(is_polymorphic)
@@ -101,10 +102,21 @@ __CF_RELATION(reference_constructs_from_temporary)
 __CF_RELATION(reference_converts_from_temporary)
 #endif
 __CF_RELATION(is_base_of)
+__CF_RELATION(is_layout_compatible)
+__CF_RELATION(is_pointer_interconvertible_base_of)
 __CF_RELATION(is_assignable)
 __CF_RELATION(is_nothrow_assignable)
 __CF_RELATION(is_trivially_assignable)
 #undef __CF_RELATION
+
+template <class S, class M>
+constexpr bool is_pointer_interconvertible_with_class(M S::*m) noexcept {
+  return __builtin_cfcpp_interconvertible(m);
+}
+template <class S1, class S2, class M1, class M2>
+constexpr bool is_corresponding_member(M1 S1::*a, M2 S2::*b) noexcept {
+  return __builtin_cfcpp_corresponding(a, b);
+}
 
 #define __CF_CONSTRUCT(name, test, ...)                                        \
   template <class T>                                                           \

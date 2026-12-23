@@ -1,44 +1,13 @@
 #include "front/union.hpp"
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 #include <algorithm>
 
 namespace cf::front {
 namespace {
-// Restrict common-sequence inspection to layouts for which the frontend
-// can establish the standard-layout requirements from the stored fields.
-bool simple_layout(Ty type) {
-  while (type->array())
-    type = type->elem;
-  if (!type->object())
-    return !type->ref();
-  auto record = type->record;
-  if (record->polymorphic() || !record->bases.empty())
-    return false;
-  for (auto field : record->fields)
-    if (field->access != record->fields.front()->access ||
-        !simple_layout(field->type))
-      return false;
-  return true;
-}
-int common_bytes(Ty a, Ty b) {
-  if (!a->object() || !b->object() || a->record->is_union ||
-      b->record->is_union)
-    return 0;
-  auto &first = a->record->fields;
-  auto &second = b->record->fields;
-  int limit = 0;
-  for (size_t i = 0; i < std::min(first.size(), second.size()); ++i) {
-    auto x = first[i], y = second[i];
-    if (x->type->plain != y->type->plain || x->offset != y->offset ||
-        x->type->align() != y->type->align())
-      break;
-    limit = x->offset + x->type->size();
-  }
-  return limit;
-}
 ir::UnionLayout layout_of(Record &record) {
   ir::UnionLayout layout{record.size};
-  bool standard = simple_layout(record.type);
+  bool standard = standard_layout(record.type);
   for (auto field : record.fields) {
     auto ctor = default_construction_of(field->type);
     ir::UnionLayout::Field candidate{field->name, field->type->size(),

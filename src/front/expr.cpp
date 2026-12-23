@@ -382,6 +382,10 @@ Expr Parser::primary() {
       e->parenthesized = true;
     return e;
   }
+  if (take("__builtin_cfcpp_interconvertible"))
+    return member_relationship(t.loc, false);
+  if (take("__builtin_cfcpp_corresponding"))
+    return member_relationship(t.loc, true);
   if (take("__builtin_cfcpp_offsetof"))
     return parse_offsetof(t.loc);
   if (take("__builtin_addressof")) {
