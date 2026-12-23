@@ -46,8 +46,10 @@ struct TemplateMatch {
                                        bool call);
   bool argument(Tokens form, TemplateArgument arg, bool call = false,
                 bool lvalue = false, bool exact = false);
-  bool list(const vector<Tokens> &forms, const vector<TemplateArgument> &args,
+  bool list(const vector<Tokens> &forms, std::span<const TemplateArgument> args,
             bool exact = false);
+  bool template_id(const vector<Tokens> &forms,
+                   const TemplateInstance &instance, bool exact = false);
   bool capture(const TemplateParam &param, TemplateArgument arg);
   bool default_arguments(const Template &primary,
                          const vector<TemplateArgument> &args, size_t count);

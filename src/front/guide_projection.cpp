@@ -249,15 +249,9 @@ string DeductionGuide::result(Parser &bound, const Template &target,
   Template partial = target;
   partial.partial = true;
   TemplateMatch match{bound, partial};
-  if (actual.args.size() > projection.size() &&
-      (projection.empty() || projection.back().empty() ||
-       !projection.back().back().is("..."))) {
-    if (!match.default_arguments(*source, actual.args, projection.size()))
-      return {};
-    actual.args.resize(projection.size());
-  }
   Scope binding;
-  if (!match.list(projection, actual.args) || !match.bind_partial(binding, loc))
+  if (!match.template_id(projection, actual) ||
+      !match.bind_partial(binding, loc))
     return {};
 
   vector<Tokens> deduced;

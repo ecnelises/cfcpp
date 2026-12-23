@@ -46,6 +46,11 @@ against built-in operators still need work.
 The [matcher](../src/front/match.cpp) checks fixed arguments of a
 deduced template-id and the defaults for omitted arguments while
 [searching base classes](../tests/conformance/cases/templates/deduce-fixed-base.cpp).
+The same check applies to [class and variable specializations](../tests/conformance/cases/templates/specialize-default-variable.cpp)
+and reverse deduction through an alias. The primary declaration supplies
+the scope for a default. A [dependent default](../tests/conformance/cases/templates/specialize-default-partial.cpp)
+can refer to earlier arguments, and a placeholder constant parameter
+retains its [deduced type](../tests/conformance/cases/templates/specialize-default-auto.cpp).
 Arguments supplied explicitly are available for dependent checks before
 constraint satisfaction. An [alias template](../tests/conformance/cases/templates/deduce-fixed-alias.cpp)
 can supply the fixed argument. Ordinary function parameters still admit

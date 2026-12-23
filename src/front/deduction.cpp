@@ -16,7 +16,7 @@ Parser::select_specialization(const TemplateInstance &instance,
     if (!candidate->partial)
       continue;
     TemplateMatch match{*this, *candidate};
-    if (!match.list(candidate->pattern, instance.args))
+    if (!match.template_id(candidate->pattern, instance))
       continue;
     Scope binding;
     if (!match.bind_partial(binding, loc))

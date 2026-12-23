@@ -133,13 +133,32 @@ bool TemplateMatch::fixed(Tokens form, TemplateArgument arg) {
     return false;
   }
 }
+bool TemplateMatch::template_id(const vector<Tokens> &forms,
+                                const TemplateInstance &instance, bool exact) {
+  auto &args = instance.args;
+  bool expanding =
+      !forms.empty() && !forms.back().empty() && forms.back().back().is("...");
+  // A template-id in a specialization, a deduction guide or a nested
+  // parameter type denotes the same completed argument list. Omission
+  // is possible only for a default, never for a nonempty trailing pack.
+  if (!expanding && args.size() > forms.size()) {
+    auto &patterns = parser.ctx.generic.at(instance.name);
+    auto primary = std::ranges::find_if(patterns, [](auto p) {
+      return (p->record || p->variable) && !p->partial;
+    });
+    if (primary == patterns.end() ||
+        !default_arguments(**primary, args, forms.size()))
+      return false;
+    return list(forms, std::span(args).first(forms.size()), exact);
+  }
+  return list(forms, args, exact);
+}
 bool TemplateMatch::list(const vector<Tokens> &forms,
-                         const vector<TemplateArgument> &args, bool exact) {
+                         std::span<const TemplateArgument> args, bool exact) {
   bool expanding =
       !forms.empty() && !forms.back().empty() && forms.back().back().is("...");
   auto fixed = forms.size() - size_t(expanding);
-  if (args.size() < fixed ||
-      (args.size() != fixed && !expanding && def.partial))
+  if (args.size() < fixed || (args.size() != fixed && !expanding))
     return false;
   for (size_t i = 0; i < fixed; ++i)
     if (!argument(forms[i], args[i], false, false, exact))
@@ -161,7 +180,7 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
   }
   return true;
 }
-// An omitted argument of a nested template-id denotes that template's
+// An omitted argument of a template-id denotes that template's
 // default, not a wildcard. Check it in the primary's lexical environment
 // with the preceding actual arguments in scope ([temp.param]).
 bool TemplateMatch::default_arguments(const Template &primary,
@@ -186,9 +205,16 @@ bool TemplateMatch::default_arguments(const Template &primary,
         if (param.type) {
           if (value.template_argument(param) != arg.type)
             return false;
-        } else if (!arg.value || constant(value.ctx, value.expression()) !=
-                                     constant(value.ctx, arg.value)) {
-          return false;
+        } else {
+          if (!arg.value)
+            return false;
+          auto result = value.expression();
+          if (std::ranges::find(param.declared, "auto", &Token::text) !=
+                  param.declared.end() &&
+              value.decay(result)->type->plain != arg.type->plain)
+            return false;
+          if (!equivalent_values(value.ctx, result, arg.value))
+            return false;
         }
         if (!value.done())
           return false;
@@ -495,19 +521,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
         return false;
       }
       ++candidate.order;
-      auto args = it->second.args;
-      if (args.size() > nested.size() &&
-          (nested.empty() || nested.back().empty() ||
-           !nested.back().back().is("..."))) {
-        auto &patterns = parser.ctx.generic.at(it->second.name);
-        auto primary = std::ranges::find_if(
-            patterns, [](auto def) { return def->record && !def->partial; });
-        if (primary == patterns.end() ||
-            !candidate.default_arguments(**primary, args, nested.size()))
-          return false;
-        args.resize(nested.size());
-      }
-      return candidate.list(nested, args, true);
+      return candidate.template_id(nested, it->second, true);
     };
     // Implicit deduction guides for initializer-list constructors
     // receive one expression per initializer-clause.
