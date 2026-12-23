@@ -1,0 +1,6 @@
+#pragma once
+#include <__cf/version_stack>
+#define __CF_ADAPTOR stack
+#define __CF_LIFO
+#include <__cf/sequence_adaptor>
+#undef __CF_LIFO

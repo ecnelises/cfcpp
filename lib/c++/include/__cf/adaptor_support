@@ -1,0 +1,37 @@
+#pragma once
+#include <__cf/allocator_tag>
+#include <__cf/from_range>
+#include <__cf/range_to>
+#include <compare>
+#include <deque>
+#include <iterator>
+
+namespace std::__cf {
+// [container.adaptors.general] Exclude allocator arguments from the
+// comparator and underlying-container positions of deduction guides.
+template <class A>
+concept AdaptorAllocator = requires(A &a) {
+  typename A::value_type;
+  a.allocate(size_t{});
+};
+template <class C>
+concept AdaptorContainer =
+    !AdaptorAllocator<C> && requires { typename C::value_type; };
+
+#if __cplusplus >= 202302L
+template <class C, class R> constexpr void append_adaptor(C &c, R &&r) {
+  if constexpr (requires { c.append_range(std::forward<R>(r)); })
+    c.append_range(std::forward<R>(r));
+  else {
+    auto out = std::back_inserter(c);
+    for (auto &&x : r)
+      *out++ = std::forward<decltype(x)>(x);
+  }
+}
+#endif
+template <class T>
+constexpr void swap_adaptor(T &a, T &b) noexcept(is_nothrow_swappable_v<T>) {
+  using std::swap;
+  swap(a, b);
+}
+} // namespace std::__cf

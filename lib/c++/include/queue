@@ -1,0 +1,5 @@
+#pragma once
+#include <__cf/priority_queue>
+#include <__cf/version_queue>
+#define __CF_ADAPTOR queue
+#include <__cf/sequence_adaptor>

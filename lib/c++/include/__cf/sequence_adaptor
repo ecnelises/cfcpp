@@ -1,0 +1,163 @@
+// Shared declarations for <queue> and <stack>. The owning header supplies
+// the class name and selects the access and removal operations.
+#include <__cf/adaptor_support>
+#if __cplusplus >= 202603L
+#define __CF_ADAPT_CX constexpr
+#else
+#define __CF_ADAPT_CX
+#endif
+namespace std {
+template <class T, class Container = deque<T>> class __CF_ADAPTOR {
+  static_assert(is_same_v<T, typename Container::value_type>);
+
+public:
+  using value_type = typename Container::value_type;
+  using reference = typename Container::reference;
+  using const_reference = typename Container::const_reference;
+  using size_type = typename Container::size_type;
+  using container_type = Container;
+
+protected:
+  Container c;
+
+public:
+  __CF_ADAPT_CX __CF_ADAPTOR()
+    requires is_default_constructible_v<Container>
+      : __CF_ADAPTOR(Container()) {}
+  __CF_ADAPT_CX explicit __CF_ADAPTOR(const Container &source) : c(source) {}
+  __CF_ADAPT_CX explicit __CF_ADAPTOR(Container &&source)
+      : c(std::move(source)) {}
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_ADAPT_CX explicit __CF_ADAPTOR(const A &a) : c(a) {}
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_ADAPT_CX __CF_ADAPTOR(const Container &source, const A &a)
+      : c(source, a) {}
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_ADAPT_CX __CF_ADAPTOR(Container &&source, const A &a)
+      : c(std::move(source), a) {}
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_ADAPT_CX __CF_ADAPTOR(const __CF_ADAPTOR &source, const A &a)
+      : c(source.c, a) {}
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_ADAPT_CX __CF_ADAPTOR(__CF_ADAPTOR &&source, const A &a)
+      : c(std::move(source.c), a) {}
+#if __cplusplus >= 202302L
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_ADAPT_CX __CF_ADAPTOR(I first, I last) : c(first, last) {}
+  template <class I, class A>
+    requires __cf::LegacyInput<I> && uses_allocator_v<Container, A>
+  __CF_ADAPT_CX __CF_ADAPTOR(I first, I last, const A &a) : c(first, last, a) {}
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_ADAPT_CX __CF_ADAPTOR(from_range_t, R &&r)
+      : c(ranges::to<Container>(std::forward<R>(r))) {}
+  template <class R, class A>
+    requires __cf::ContainerRange<R, T> && uses_allocator_v<Container, A>
+  __CF_ADAPT_CX __CF_ADAPTOR(from_range_t, R &&r, const A &a)
+      : c(ranges::to<Container>(std::forward<R>(r), a)) {}
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_ADAPT_CX void push_range(R &&r) {
+    __cf::append_adaptor(c, std::forward<R>(r));
+  }
+#endif
+  __CF_ADAPT_CX bool empty() const { return c.empty(); }
+  __CF_ADAPT_CX size_type size() const { return c.size(); }
+#ifdef __CF_LIFO
+  __CF_ADAPT_CX reference top() { return c.back(); }
+  __CF_ADAPT_CX const_reference top() const { return c.back(); }
+  __CF_ADAPT_CX void pop() { c.pop_back(); }
+#else
+  __CF_ADAPT_CX reference front() { return c.front(); }
+  __CF_ADAPT_CX const_reference front() const { return c.front(); }
+  __CF_ADAPT_CX reference back() { return c.back(); }
+  __CF_ADAPT_CX const_reference back() const { return c.back(); }
+  __CF_ADAPT_CX void pop() { c.pop_front(); }
+#endif
+  __CF_ADAPT_CX void push(const value_type &x) { c.push_back(x); }
+  __CF_ADAPT_CX void push(value_type &&x) { c.push_back(std::move(x)); }
+  template <class... A> __CF_ADAPT_CX decltype(auto) emplace(A &&...args) {
+    return c.emplace_back(std::forward<A>(args)...);
+  }
+  __CF_ADAPT_CX void
+  swap(__CF_ADAPTOR &q) noexcept(is_nothrow_swappable_v<Container>) {
+    __cf::swap_adaptor(c, q.c);
+  }
+  __CF_ADAPT_CX const Container &__base() const noexcept { return c; }
+};
+template <class C>
+  requires __cf::AdaptorContainer<C>
+__CF_ADAPTOR(C) -> __CF_ADAPTOR<typename C::value_type, C>;
+template <class C, class A>
+  requires __cf::AdaptorContainer<C> && uses_allocator_v<C, A>
+__CF_ADAPTOR(C, A) -> __CF_ADAPTOR<typename C::value_type, C>;
+#if __cplusplus >= 202302L
+template <class I>
+  requires __cf::LegacyInput<I>
+__CF_ADAPTOR(I, I) -> __CF_ADAPTOR<iter_value_t<I>>;
+template <class I, class A>
+  requires __cf::LegacyInput<I> && __cf::AdaptorAllocator<A>
+__CF_ADAPTOR(I, I, A)
+    -> __CF_ADAPTOR<iter_value_t<I>, deque<iter_value_t<I>, A>>;
+template <class R>
+  requires ranges::input_range<R>
+__CF_ADAPTOR(from_range_t, R &&) -> __CF_ADAPTOR<ranges::range_value_t<R>>;
+template <class R, class A>
+  requires ranges::input_range<R> && __cf::AdaptorAllocator<A>
+__CF_ADAPTOR(from_range_t, R &&, A)
+    -> __CF_ADAPTOR<ranges::range_value_t<R>,
+                    deque<ranges::range_value_t<R>, A>>;
+#endif
+template <class T, class C, class A>
+struct uses_allocator<__CF_ADAPTOR<T, C>, A> : uses_allocator<C, A>::type {};
+template <class T, class C>
+  requires is_swappable_v<C>
+__CF_ADAPT_CX void swap(__CF_ADAPTOR<T, C> &a,
+                        __CF_ADAPTOR<T, C> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+template <class T, class C>
+__CF_ADAPT_CX bool operator==(const __CF_ADAPTOR<T, C> &a,
+                              const __CF_ADAPTOR<T, C> &b) {
+  return a.__base() == b.__base();
+}
+template <class T, class C>
+__CF_ADAPT_CX bool operator!=(const __CF_ADAPTOR<T, C> &a,
+                              const __CF_ADAPTOR<T, C> &b) {
+  return a.__base() != b.__base();
+}
+template <class T, class C>
+__CF_ADAPT_CX bool operator<(const __CF_ADAPTOR<T, C> &a,
+                             const __CF_ADAPTOR<T, C> &b) {
+  return a.__base() < b.__base();
+}
+template <class T, class C>
+__CF_ADAPT_CX bool operator>(const __CF_ADAPTOR<T, C> &a,
+                             const __CF_ADAPTOR<T, C> &b) {
+  return a.__base() > b.__base();
+}
+template <class T, class C>
+__CF_ADAPT_CX bool operator<=(const __CF_ADAPTOR<T, C> &a,
+                              const __CF_ADAPTOR<T, C> &b) {
+  return a.__base() <= b.__base();
+}
+template <class T, class C>
+__CF_ADAPT_CX bool operator>=(const __CF_ADAPTOR<T, C> &a,
+                              const __CF_ADAPTOR<T, C> &b) {
+  return a.__base() >= b.__base();
+}
+template <class T, class C>
+  requires three_way_comparable<C>
+__CF_ADAPT_CX compare_three_way_result_t<C>
+operator<=>(const __CF_ADAPTOR<T, C> &a, const __CF_ADAPTOR<T, C> &b) {
+  return a.__base() <=> b.__base();
+}
+} // namespace std
+#undef __CF_ADAPT_CX
+#undef __CF_ADAPTOR

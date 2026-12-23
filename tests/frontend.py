@@ -81,6 +81,9 @@ int main() { example::Site::record(); }
         def test_segmented_deque(self):
             self.check_native_model("segmented_deque", 20, "24576 deque edits\n")
 
+        def test_container_adaptors(self):
+            self.check_native_model("container_adaptors", 20, "16384 adaptor transitions\n")
+
         def test_saturation(self):
             self.check_native_model("saturation", 26, "131072 saturation pairs\n")
 

@@ -8,11 +8,21 @@
 
 Use `allocator_traits` to obtain the element and table storage, rebinding the table's allocator during construction. If the construction of a single endpoint element fails, the uncommitted table and new block are discarded. This covers propagation, non-propagation, moves to unequal allocators, and `pmr::deque`. Complex custom pointers, all exception combinations for multi-element operations, and implementation limits still require verification. C++23 enables `from_range` and range modification, while C++26 constant evaluation covers allocation, insertion, deletion, shrinkage, and deallocation.
 
+## Queues, Stacks, and Priority Queues
+
+[`<queue>`](../lib/c++/include/queue) and [`<stack>`](../lib/c++/include/stack) share the construction, allocator, and comparison logic of the [sequence container adapter](../lib/c++/include/__cf/sequence_adaptor). Queues pop from the front, while stacks pop from the back. `emplace` preserves the container's return type, such as the proxy reference](../tests/conformance/cases/library/adaptor-stack-proxy.cpp) of [`vector<bool>`. The [priority queue](../lib/c++/include/__cf/priority_queue) builds a heap based on the comparator and adjusts along the heap path when inserting or deleting a single element. Swapping exchanges both the comparator and the underlying container.
+
+As specified by [N4861](https://timsong-cpp.github.io/cppwp/n4861/priqueue.cons), the C++20 priority queue iterator constructors append to the supplied or default container. Starting in C++23, constructors that take only iterators and a comparator construct the container directly from the iterator pair. `push_range` uses `append_range` when available and falls back to inserting one element at a time. Iterator pair constructors for `queue` and `stack` and range constructors for all three adaptors are available from C++23. C++26 supports constant evaluation. Formatting specializations and complete feature-test macro coverage across the adaptors still need work.
+
+The [`priority_queue` deduction guides](https://timsong-cpp.github.io/cppwp/n4950/priqueue.overview) include three-, four-, and five-argument forms that start with an iterator pair and end with an allocator. libstdc++ 14 supports the allocator-taking constructors when the type is explicit, but lacks these deduction guides. The tests cover the [allocator alone](../tests/conformance/cases/library/adaptor-heap-pair-allocator.cpp), [comparator and allocator](../tests/conformance/cases/library/adaptor-heap-pair-compare-allocator.cpp), [copied container](../tests/conformance/cases/library/adaptor-heap-copy-combined.cpp), and [moved container](../tests/conformance/cases/library/adaptor-heap-move-combined.cpp). All four programs return 42 with Clang 19 and libc++ 19 in C++23 mode at both `-O0` and `-O2`. The report retains the GCC differences.
+
 ## Re-test
 
 ~~~sh
-python3 tests/run.py build/bin Source.test_segmented_deque
-make conformance TEST_FLAGS='--filter "/deque-" --strict'
+python3 tests/run.py build/bin Source.test_segmented_deque Source.test_container_adaptors
+make conformance TEST_FLAGS='--filter "/deque-|/adaptor-" --strict'
 ~~~
 
 [Model testing](../tests/programs/segmented_deque.cpp) uses seed 5050 with a fixed-length array as an independent reference. Each optimization level runs for 24,576 steps, comparing size, bounds, and sampled positions step by step, with full comparisons of order and reverse indices every 31 steps and at the final step. The tests also verify the return values of insertions, element addresses, swaps, and iterators saved before endpoint deletions. Clause tests additionally cover [endpoint construction failure](../tests/conformance/cases/library/deque-end-throw.cpp), [allocation failure](../tests/conformance/cases/library/deque-allocation-failure.cpp), and [deletion complexity](../tests/conformance/cases/library/deque-erase-count.cpp).
+
+[Adapter model test](../tests/programs/container_adaptors.cpp) Using seed 4861, 16,384 operations were executed. At each step, the expected first-in-first-out and last-in-first-out orders are maintained independently using arrays, the maximum and minimum values are found via a frequency table, and every pair of parent and child elements is checked within the heap.

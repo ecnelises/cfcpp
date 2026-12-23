@@ -1,0 +1,246 @@
+#pragma once
+#include <__cf/adaptor_support>
+#include <__cf/algorithm_heap>
+#include <vector>
+#if __cplusplus >= 202603L
+#define __CF_PRIORITY_CX constexpr
+#else
+#define __CF_PRIORITY_CX
+#endif
+namespace std {
+template <class T, class Container = vector<T>,
+          class Compare = less<typename Container::value_type>>
+class priority_queue {
+  static_assert(is_same_v<T, typename Container::value_type>);
+
+public:
+  using value_type = typename Container::value_type;
+  using reference = typename Container::reference;
+  using const_reference = typename Container::const_reference;
+  using size_type = typename Container::size_type;
+  using container_type = Container;
+  using value_compare = Compare;
+
+protected:
+  Container c;
+  Compare comp;
+
+private:
+  __CF_PRIORITY_CX void rebuild() { std::make_heap(c.begin(), c.end(), comp); }
+  template <class I> __CF_PRIORITY_CX void append(I first, I last) {
+    c.insert(c.end(), first, last);
+    rebuild();
+  }
+
+public:
+  __CF_PRIORITY_CX priority_queue()
+    requires is_default_constructible_v<Compare> &&
+             is_default_constructible_v<Container>
+      : priority_queue(Compare()) {}
+  __CF_PRIORITY_CX explicit priority_queue(const Compare &x)
+      : priority_queue(x, Container()) {}
+  __CF_PRIORITY_CX priority_queue(const Compare &x, const Container &source)
+      : c(source), comp(x) {
+    rebuild();
+  }
+  __CF_PRIORITY_CX priority_queue(const Compare &x, Container &&source)
+      : c(std::move(source)), comp(x) {
+    rebuild();
+  }
+
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_PRIORITY_CX priority_queue(I first, I last, const Compare &x,
+                                  const Container &source)
+      : c(source), comp(x) {
+    append(first, last);
+  }
+#if __cplusplus >= 202302L
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_PRIORITY_CX priority_queue(I first, I last, const Compare &x = Compare())
+      : c(first, last), comp(x) {
+    rebuild();
+  }
+  template <class I>
+    requires __cf::LegacyInput<I>
+  __CF_PRIORITY_CX priority_queue(I first, I last, const Compare &x,
+                                  Container &&source)
+      : c(std::move(source)), comp(x) {
+    append(first, last);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_PRIORITY_CX priority_queue(from_range_t, R &&r,
+                                  const Compare &x = Compare())
+      : c(ranges::to<Container>(std::forward<R>(r))), comp(x) {
+    rebuild();
+  }
+#else
+  // N4861 inserts the input sequence into a supplied or default container.
+  template <class I>
+    requires __cf::LegacyInput<I>
+  priority_queue(I first, I last, const Compare &x = Compare(),
+                 Container &&source = Container())
+      : c(std::move(source)), comp(x) {
+    append(first, last);
+  }
+#endif
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX explicit priority_queue(const A &a) : c(a), comp() {}
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(const Compare &x, const A &a)
+      : c(a), comp(x) {}
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(const Compare &x, const Container &source,
+                                  const A &a)
+      : c(source, a), comp(x) {
+    rebuild();
+  }
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(const Compare &x, Container &&source,
+                                  const A &a)
+      : c(std::move(source), a), comp(x) {
+    rebuild();
+  }
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(const priority_queue &q, const A &a)
+      : c(q.c, a), comp(q.comp) {}
+  template <class A>
+    requires uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(priority_queue &&q, const A &a)
+      : c(std::move(q.c), a), comp(std::move(q.comp)) {}
+#if __cplusplus >= 202302L
+  template <class I, class A>
+    requires __cf::LegacyInput<I> && uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(I first, I last, const A &a)
+      : c(first, last, a), comp() {
+    rebuild();
+  }
+  template <class I, class A>
+    requires __cf::LegacyInput<I> && uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(I first, I last, const Compare &x, const A &a)
+      : c(first, last, a), comp(x) {
+    rebuild();
+  }
+  template <class I, class A>
+    requires __cf::LegacyInput<I> && uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(I first, I last, const Compare &x,
+                                  const Container &source, const A &a)
+      : c(source, a), comp(x) {
+    append(first, last);
+  }
+  template <class I, class A>
+    requires __cf::LegacyInput<I> && uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(I first, I last, const Compare &x,
+                                  Container &&source, const A &a)
+      : c(std::move(source), a), comp(x) {
+    append(first, last);
+  }
+  template <class R, class A>
+    requires __cf::ContainerRange<R, T> && uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(from_range_t, R &&r, const Compare &x,
+                                  const A &a)
+      : c(ranges::to<Container>(std::forward<R>(r), a)), comp(x) {
+    rebuild();
+  }
+  template <class R, class A>
+    requires __cf::ContainerRange<R, T> && uses_allocator_v<Container, A>
+  __CF_PRIORITY_CX priority_queue(from_range_t, R &&r, const A &a)
+      : c(ranges::to<Container>(std::forward<R>(r), a)), comp() {
+    rebuild();
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  __CF_PRIORITY_CX void push_range(R &&r) {
+    __cf::append_adaptor(c, std::forward<R>(r));
+    rebuild();
+  }
+#endif
+  __CF_PRIORITY_CX bool empty() const { return c.empty(); }
+  __CF_PRIORITY_CX size_type size() const { return c.size(); }
+  __CF_PRIORITY_CX const_reference top() const { return c.front(); }
+  __CF_PRIORITY_CX void push(const value_type &x) {
+    c.push_back(x);
+    std::push_heap(c.begin(), c.end(), comp);
+  }
+  __CF_PRIORITY_CX void push(value_type &&x) {
+    c.push_back(std::move(x));
+    std::push_heap(c.begin(), c.end(), comp);
+  }
+  template <class... A> __CF_PRIORITY_CX void emplace(A &&...args) {
+    c.emplace_back(std::forward<A>(args)...);
+    std::push_heap(c.begin(), c.end(), comp);
+  }
+  __CF_PRIORITY_CX void pop() {
+    std::pop_heap(c.begin(), c.end(), comp);
+    c.pop_back();
+  }
+  __CF_PRIORITY_CX void
+  swap(priority_queue &q) noexcept(is_nothrow_swappable_v<Container> &&
+                                   is_nothrow_swappable_v<Compare>) {
+    __cf::swap_adaptor(c, q.c);
+    __cf::swap_adaptor(comp, q.comp);
+  }
+};
+template <class F, class C>
+  requires(!__cf::AdaptorAllocator<F> && __cf::AdaptorContainer<C>)
+priority_queue(F, C) -> priority_queue<typename C::value_type, C, F>;
+template <class I, class F = less<iter_value_t<I>>,
+          class C = vector<iter_value_t<I>>>
+  requires(__cf::LegacyInput<I> && !__cf::AdaptorAllocator<F> &&
+           __cf::AdaptorContainer<C>)
+priority_queue(I, I, F = F(), C = C()) -> priority_queue<iter_value_t<I>, C, F>;
+template <class F, class C, class A>
+  requires(!__cf::AdaptorAllocator<F> && __cf::AdaptorContainer<C> &&
+           uses_allocator_v<C, A>)
+priority_queue(F, C, A) -> priority_queue<typename C::value_type, C, F>;
+#if __cplusplus >= 202302L
+template <class I, class A>
+  requires(__cf::LegacyInput<I> && __cf::AdaptorAllocator<A>)
+priority_queue(I, I, A)
+    -> priority_queue<iter_value_t<I>, vector<iter_value_t<I>, A>>;
+template <class I, class F, class A>
+  requires(__cf::LegacyInput<I> && !__cf::AdaptorAllocator<F> &&
+           __cf::AdaptorAllocator<A>)
+priority_queue(I, I, F, A)
+    -> priority_queue<iter_value_t<I>, vector<iter_value_t<I>, A>, F>;
+template <class I, class F, class C, class A>
+  requires(__cf::LegacyInput<I> && !__cf::AdaptorAllocator<F> &&
+           __cf::AdaptorContainer<C> && uses_allocator_v<C, A>)
+priority_queue(I, I, F, C, A) -> priority_queue<typename C::value_type, C, F>;
+template <class R, class F = less<ranges::range_value_t<R>>>
+  requires(ranges::input_range<R> && !__cf::AdaptorAllocator<F>)
+priority_queue(from_range_t, R &&, F = F())
+    -> priority_queue<ranges::range_value_t<R>,
+                      vector<ranges::range_value_t<R>>, F>;
+template <class R, class F, class A>
+  requires(ranges::input_range<R> && !__cf::AdaptorAllocator<F> &&
+           __cf::AdaptorAllocator<A>)
+priority_queue(from_range_t, R &&, F, A)
+    -> priority_queue<ranges::range_value_t<R>,
+                      vector<ranges::range_value_t<R>, A>, F>;
+template <class R, class A>
+  requires(ranges::input_range<R> && __cf::AdaptorAllocator<A>)
+priority_queue(from_range_t, R &&, A)
+    -> priority_queue<ranges::range_value_t<R>,
+                      vector<ranges::range_value_t<R>, A>>;
+#endif
+
+template <class T, class C, class F, class A>
+struct uses_allocator<priority_queue<T, C, F>, A> : uses_allocator<C, A>::type {
+};
+template <class T, class C, class F>
+  requires is_swappable_v<C> && is_swappable_v<F>
+__CF_PRIORITY_CX void
+swap(priority_queue<T, C, F> &a,
+     priority_queue<T, C, F> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+} // namespace std
+#undef __CF_PRIORITY_CX

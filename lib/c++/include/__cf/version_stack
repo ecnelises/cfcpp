@@ -1,0 +1,7 @@
+#pragma once
+#if __cplusplus >= 202302L
+#define __cpp_lib_adaptor_iterator_pair_constructor 202106L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_constexpr_stack 202502L
+#endif
