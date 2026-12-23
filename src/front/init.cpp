@@ -148,8 +148,13 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
           n->var = field;
           return n;
         }
-        if (!init)
-          init = member_default(field, loc);
+        // [dcl.init.aggr] A default member initializer has already
+        // initialized the field's type in the enclosing class context.
+        // Substitution of the use location does not re-initialize it.
+        if (!init && field->has_initializer()) {
+          members.push_back(member_default(field, loc));
+          continue;
+        }
         if (!init && field->type->ref())
           diagnostic(loc, "uninitialized reference member");
         if (!init)
@@ -263,8 +268,10 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       for (size_t i = 0; i < max; ++i) {
         auto f = r.fields[i];
         Expr init = clause(f->type);
-        if (!init)
-          init = member_default(f, loc);
+        if (!init && f->has_initializer()) {
+          members.push_back(member_default(f, loc));
+          continue;
+        }
         if (!init && f->type->ref())
           diagnostic(loc, "missing initializer for reference member '" +
                               f->name + "'");
