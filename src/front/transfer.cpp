@@ -73,8 +73,13 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
   for (auto field : record->fields) {
     if (!assignment && record->abstract && field->is_virtual_base)
       continue;
-    auto sub = transfer_for(field->type, assignment, result.move,
-                            result.const_source || field->type->is_const);
+    // [class.copy.ctor], [class.copy.assign] Inspect the selected
+    // element function even when the member is an array of class type.
+    Ty part = field->type;
+    while (part->array())
+      part = part->elem;
+    auto sub = transfer_for(part, assignment, result.move,
+                            result.const_source || part->is_const);
     result.deleted |= sub.deleted || (record->is_union && !sub.trivial);
     if (sub.selected && !sub.selected->owner->permits(
                             sub.selected->access, record, selected,

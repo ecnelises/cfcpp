@@ -750,11 +750,27 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
     require_access(*plan.selected, loc, type->record);
   if (unevaluated || plan.trivial)
     return;
-  if (plan.method)
-    return require_body(plan.method, loc);
-  for (auto field : type->record->fields)
-    prepare_transfer(field->type, assignment, plan.move,
-                     plan.const_source || field->type->is_const, loc);
+  // transfer_for has already checked each subobject in the context of
+  // the enclosing special member. Only the outer call is made from the
+  // use site. Requiring a delayed body must not recheck access there.
+  auto materialize = [&](auto &&visit, Ty t, const Transfer &step) -> void {
+    if (step.method)
+      return require_body(step.method, loc);
+    for (auto field : t->record->fields) {
+      if (!assignment && t->record->abstract && field->is_virtual_base)
+        continue;
+      Ty part = field->type;
+      while (part->array())
+        part = part->elem;
+      if (!part->object())
+        continue;
+      auto sub = transfer_for(part, assignment, step.move,
+                              step.const_source || part->is_const);
+      if (!sub.trivial)
+        visit(visit, part, sub);
+    }
+  };
+  materialize(materialize, type, plan);
 }
 
 // [over.match.copy] A conversion to the destination can supply the
