@@ -229,14 +229,46 @@ void Parser::template_decl() {
   if (is("requires"))
     add_constraint(def, requires_clause());
   size_t start = pos, omit = 0, omitted = 0;
+  size_t qualifier = 0, qualifier_size = 0;
+  // A namespace-qualified specialization can be written in an enclosing
+  // namespace. Resolve the template-id here, then replay the declaration
+  // without its qualifier in the scope of the selected primary template.
+  auto qualified_specialization = [&](size_t first, size_t last,
+                                      const string &name) {
+    for (auto &path : paths(name)) {
+      auto found = ctx.generic.find(path);
+      if (found == ctx.generic.end())
+        continue;
+      for (auto primary : found->second) {
+        if (primary->partial || primary->variable != def.variable ||
+            primary->record != def.record || primary->owner)
+          continue;
+        if (!ns.empty() && primary->scope != ns &&
+            !primary->scope.starts_with(ns + "::"))
+          diagnostic(loc, "specialization outside an enclosing namespace",
+                     "E.template.scope");
+        def.name = path;
+        def.scope = primary->scope;
+        qualifier = first - start;
+        qualifier_size = last - first;
+        return;
+      }
+    }
+    diagnostic(loc, "no primary template for '" + name + "'",
+               "E.template.specialization");
+  };
   attributes();
   def.record = is("struct") || is("class") || is("union");
   def.alias = is("using");
   if (def.record || def.alias) {
     pop();
-    def.name = qualify(qualified_id());
+    auto first = pos;
+    auto name = qualified_id();
+    def.name = qualify(name);
     if (def.record && is("<")) {
       def.partial = true;
+      if (!owner && pos > first + 1)
+        qualified_specialization(first, pos - 1, name);
       omit = pos - start;
       def.pattern = template_args();
       omitted = pos - start - omit;
@@ -319,6 +351,22 @@ void Parser::template_decl() {
     def.name = def.friend_class
                    ? (ns.empty() ? "" : ns + "::") + tokens[match].text
                    : qualify(tokens[match].text);
+    if (!owner && def.variable && def.partial && match > start &&
+        tokens[match - 1].is("::")) {
+      auto first = match;
+      while (first > start && tokens[first - 1].is("::")) {
+        --first;
+        if (first == start || !tokens[first - 1].id() ||
+            keyword(tokens[first - 1].text))
+          break;
+        --first;
+      }
+      auto saved = pos;
+      pos = first;
+      auto name = qualified_id();
+      pos = saved;
+      qualified_specialization(first, match, name);
+    }
     while (!is(";") && (def.variable || !is("{"))) {
       if (def.constructor && is(":")) {
         skip_ctor_initializers();
@@ -343,6 +391,9 @@ void Parser::template_decl() {
   def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
   if (omitted)
     def.body.erase(def.body.begin() + omit, def.body.begin() + omit + omitted);
+  if (qualifier_size)
+    def.body.erase(def.body.begin() + qualifier,
+                   def.body.begin() + qualifier + qualifier_size);
   if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
     def.is_concept = true;
     auto equal = std::ranges::find(def.body, "=", &Token::text);
