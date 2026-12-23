@@ -1,0 +1,159 @@
+#pragma once
+#include <__cf/chrono_clocks>
+#include <__cf/civil>
+#include <__cf/zone_data>
+#include <string>
+
+namespace std::chrono {
+enum class choose { earliest, latest };
+struct sys_info {
+  sys_seconds begin;
+  sys_seconds end;
+  seconds offset;
+  minutes save;
+  string abbrev;
+};
+struct local_info {
+  static constexpr int unique = 0;
+  static constexpr int nonexistent = 1;
+  static constexpr int ambiguous = 2;
+  int result;
+  sys_info first;
+  sys_info second;
+};
+} // namespace std::chrono
+
+namespace std::__cf {
+inline constexpr auto zone_min = numeric_limits<long long>::min();
+inline constexpr auto zone_max = numeric_limits<long long>::max();
+
+// The table uses fixed-width six-bit digits. No alignment, byte order,
+// path name or target runtime is implied by the representation.
+inline int zone_index(const char *p, int width) noexcept {
+  int value = 0;
+  for (int i = 0; i < width; ++i)
+    value = value * 64 + (p[i] - '0');
+  return value;
+}
+inline long long zone_stamp(const char *p) noexcept {
+  return (static_cast<long long>(zone_index(p, 3)) - 131072) * 262144 +
+         zone_index(p + 3, 3);
+}
+inline long long zone_shift(long long t, int d) noexcept {
+  if (d > 0 && t > zone_max - d)
+    return zone_max;
+  if (d < 0 && t < zone_min - d)
+    return zone_min;
+  return t + d;
+}
+inline long long zone_transition(long long year, const char *p) noexcept {
+  unsigned m = p[0] - '0';
+  int week = p[1] - '0';
+  int weekday = p[2] - '0';
+  auto begin = civil_days(year, m, 1);
+  int day = positive_mod(weekday - 4 - begin, 7) + 7 * (week - 1);
+  if (week == 5 && day >= last_day(year, m))
+    day -= 7;
+  // Rule times can cross midnight in either direction. Split the day
+  // before converting to seconds, including the partial endpoint days.
+  int offset = zone_index(p + 3, 4) - (1 << 23);
+  auto date = begin + day + floor_div(offset, 86400);
+  int seconds = positive_mod(offset, 86400);
+  if (date > zone_max / 86400)
+    return zone_max;
+  if (date < floor_div(zone_min, 86400))
+    return zone_min;
+  if (date < zone_min / 86400)
+    return zone_shift((date + 1) * 86400, seconds - 86400);
+  return zone_shift(date * 86400, seconds);
+}
+
+struct ZoneInterval {
+  long long begin;
+  long long end;
+  int type;
+
+  const char *fields() const { return zone_types() + type * 12; }
+  int offset() const { return zone_index(fields(), 3) - 86400; }
+  chrono::sys_info info() const {
+    auto p = fields();
+    return {chrono::sys_seconds(chrono::seconds(begin)),
+            chrono::sys_seconds(chrono::seconds(end)),
+            chrono::seconds(offset()),
+            chrono::minutes(zone_index(p + 3, 2) - 2048),
+            string(p + 6, static_cast<size_t>(p[5] - '0'))};
+  }
+};
+
+inline ZoneInterval zone_interval(const char *record, long long key) {
+  auto changes = zone_transitions() + 8 * zone_index(record, 3);
+  auto count = zone_index(record + 3, 2);
+  int l = 0, r = count;
+  while (l < r) {
+    int mid = (l + r) / 2;
+    if (key < zone_stamp(changes + 8 * mid))
+      r = mid;
+    else
+      l = mid + 1;
+  }
+  auto p = changes + 8 * l;
+  ZoneInterval result{l ? zone_stamp(p - 8) : zone_min,
+                      l < count ? zone_stamp(p) : zone_max,
+                      zone_index(l ? p - 2 : record + 5, 2)};
+  if (l < count || record[7] == '0')
+    return result;
+
+  // The TZif footer starts after the final explicit record, which can
+  // have the same type as its predecessor. Evaluate both rules in the
+  // adjacent years to cover southern seasons and year boundaries.
+  auto rule = zone_rules() + (record[7] - '0' - 1) * 18;
+  auto cutoff = zone_stamp(record + 8);
+  auto year = civil_date(floor_div(key < cutoff ? cutoff : key, 86400)).year;
+  for (long long y = year - 1; y <= year + 1; ++y) {
+    for (int j = 0; j < 2; ++j) {
+      auto at = zone_transition(y, rule + 4 + j * 7);
+      if (at <= cutoff || at == zone_max)
+        continue;
+      if (at > key) {
+        if (at < result.end)
+          result.end = at;
+      } else if (at > result.begin) {
+        result.begin = at;
+        result.type = zone_index(rule + (1 - j) * 2, 2);
+      }
+    }
+  }
+  return result;
+}
+
+// All UTC offsets in the snapshot have magnitude less than a day.
+// Walk the intervals that can supply this local second in time order.
+// This also covers half-hour overlaps and a skipped civil date.
+inline chrono::local_info zone_local(const char *record, long long key) {
+  long long first = zone_shift(key, -86400), last = zone_shift(key, 86400);
+  auto current = zone_interval(record, first);
+  ZoneInterval previous = current;
+  ZoneInterval match{};
+  bool found = false;
+  for (;;) {
+    auto candidate = zone_shift(key, -current.offset());
+    if (candidate < current.begin) {
+      if (!found)
+        return {chrono::local_info::nonexistent, previous.info(),
+                current.info()};
+      break;
+    }
+    if (candidate < current.end || current.end == zone_max) {
+      if (found)
+        return {chrono::local_info::ambiguous, match.info(), current.info()};
+      found = true;
+      match = current;
+    }
+    if (current.end == zone_max || current.end > last)
+      break;
+    previous = current;
+    current = zone_interval(record, current.end);
+  }
+  return {chrono::local_info::unique, match.info(), {}};
+}
+} // namespace std::__cf

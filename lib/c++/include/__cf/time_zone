@@ -1,0 +1,92 @@
+#pragma once
+#include <__cf/zone_info>
+
+namespace std::__cf {
+struct ZoneRecord {
+  const char *name;
+};
+struct ZoneLink {
+  string_view name;
+  string_view target;
+};
+} // namespace std::__cf
+
+namespace std::chrono {
+class time_zone {
+  const char *__row;
+  const char *__data() const noexcept { return __row + 1 + (*__row - '0'); }
+
+public:
+  explicit time_zone(__cf::ZoneRecord record) noexcept : __row(record.name) {}
+  time_zone(time_zone &&) = default;
+  time_zone &operator=(time_zone &&) = default;
+
+  string_view name() const noexcept {
+    return string_view(__row + 1, static_cast<size_t>(*__row - '0'));
+  }
+  template <class D> sys_info get_info(const sys_time<D> &t) const {
+    auto key = chrono::floor<seconds>(t.time_since_epoch()).count();
+    return __cf::zone_interval(__data(), key).info();
+  }
+  template <class D> local_info get_info(const local_time<D> &t) const {
+    auto key = chrono::floor<seconds>(t.time_since_epoch()).count();
+    return __cf::zone_local(__data(), key);
+  }
+  template <class D>
+  sys_time<common_type_t<D, seconds>> to_sys(const local_time<D> &t) const {
+    auto i = get_info(t);
+    if (i.result == local_info::nonexistent)
+      throw nonexistent_local_time(t, i);
+    if (i.result == local_info::ambiguous)
+      throw ambiguous_local_time(t, i);
+    return sys_time<common_type_t<D, seconds>>(t.time_since_epoch() -
+                                               i.first.offset);
+  }
+  template <class D>
+  sys_time<common_type_t<D, seconds>> to_sys(const local_time<D> &t,
+                                             choose z) const {
+    auto i = get_info(t);
+    using S = sys_time<common_type_t<D, seconds>>;
+    if (i.result == local_info::nonexistent)
+      return S(i.first.end);
+    if (i.result == local_info::ambiguous && z == choose::latest)
+      return S(t.time_since_epoch() - i.second.offset);
+    return S(t.time_since_epoch() - i.first.offset);
+  }
+  template <class D>
+  local_time<common_type_t<D, seconds>> to_local(const sys_time<D> &t) const {
+    auto key = chrono::floor<seconds>(t.time_since_epoch()).count();
+    auto offset = __cf::zone_interval(__data(), key).offset();
+    return local_time<common_type_t<D, seconds>>(t.time_since_epoch() +
+                                                 seconds(offset));
+  }
+};
+inline bool operator==(const time_zone &x, const time_zone &y) noexcept {
+  return x.name() == y.name();
+}
+inline strong_ordering operator<=>(const time_zone &x,
+                                   const time_zone &y) noexcept {
+  return x.name() <=> y.name();
+}
+
+class time_zone_link {
+  string_view __name;
+  string_view __target;
+
+public:
+  explicit time_zone_link(__cf::ZoneLink link) noexcept
+      : __name(link.name), __target(link.target) {}
+  time_zone_link(time_zone_link &&) = default;
+  time_zone_link &operator=(time_zone_link &&) = default;
+  string_view name() const noexcept { return __name; }
+  string_view target() const noexcept { return __target; }
+};
+inline bool operator==(const time_zone_link &x,
+                       const time_zone_link &y) noexcept {
+  return x.name() == y.name();
+}
+inline strong_ordering operator<=>(const time_zone_link &x,
+                                   const time_zone_link &y) noexcept {
+  return x.name() <=> y.name();
+}
+} // namespace std::chrono

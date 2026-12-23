@@ -3,6 +3,36 @@
 #include <__cf/chrono_duration>
 #include <bit>
 
+namespace std::__cf {
+// When the common tick count uses the full signed word, either scaling
+// multiplication can overflow. Compare the two magnitudes before narrowing.
+// Keep the specified modular conversions for unsigned and narrower reps.
+template <class R, class P, class S, class Q>
+inline constexpr bool wide_ticks =
+    !is_same_v<P, Q> && is_integral_v<R> && is_integral_v<S> &&
+    is_signed_v<common_type_t<R, S>> &&
+    sizeof(common_type_t<R, S>) == sizeof(intmax_t);
+
+template <class Period, class D> constexpr RatioWide tick_product(D d) {
+  using Factor = ratio_divide<typename D::period, Period>;
+  auto x = static_cast<uintmax_t>(d.count());
+  if (d.count() < 0)
+    x = uintmax_t(0) - x;
+  return ratio_product(x, Factor::num);
+}
+template <class D, class A, class B>
+constexpr strong_ordering compare_ticks(A a, B b) {
+  if ((a.count() < 0) != (b.count() < 0))
+    return a.count() < 0 ? strong_ordering::less : strong_ordering::greater;
+  auto x = tick_product<typename D::period>(a);
+  auto y = tick_product<typename D::period>(b);
+  if (x.high == y.high && x.low == y.low)
+    return strong_ordering::equal;
+  return ratio_before(x, y) != (a.count() < 0) ? strong_ordering::less
+                                               : strong_ordering::greater;
+}
+} // namespace std::__cf
+
 namespace std::chrono {
 template <class R, class P, class S, class Q>
 constexpr common_type_t<duration<R, P>, duration<S, Q>>
@@ -61,12 +91,18 @@ operator%(const duration<R, P> &a, const duration<S, Q> &b) {
 template <class R, class P, class S, class Q>
 constexpr bool operator==(const duration<R, P> &a, const duration<S, Q> &b) {
   using D = common_type_t<duration<R, P>, duration<S, Q>>;
-  return D(a).count() == D(b).count();
+  if constexpr (__cf::wide_ticks<R, P, S, Q>)
+    return __cf::compare_ticks<D>(a, b) == 0;
+  else
+    return D(a).count() == D(b).count();
 }
 template <class R, class P, class S, class Q>
 constexpr bool operator<(const duration<R, P> &a, const duration<S, Q> &b) {
   using D = common_type_t<duration<R, P>, duration<S, Q>>;
-  return D(a).count() < D(b).count();
+  if constexpr (__cf::wide_ticks<R, P, S, Q>)
+    return __cf::compare_ticks<D>(a, b) < 0;
+  else
+    return D(a).count() < D(b).count();
 }
 template <class R, class P, class S, class Q>
 constexpr bool operator>(const duration<R, P> &a, const duration<S, Q> &b) {
@@ -84,7 +120,10 @@ template <class R, class P, class S, class Q>
   requires three_way_comparable<common_type_t<R, S>>
 constexpr auto operator<=>(const duration<R, P> &a, const duration<S, Q> &b) {
   using D = common_type_t<duration<R, P>, duration<S, Q>>;
-  return D(a).count() <=> D(b).count();
+  if constexpr (__cf::wide_ticks<R, P, S, Q>)
+    return __cf::compare_ticks<D>(a, b);
+  else
+    return D(a).count() <=> D(b).count();
 }
 } // namespace std::chrono
 

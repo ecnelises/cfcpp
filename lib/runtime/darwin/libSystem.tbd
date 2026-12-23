@@ -84,6 +84,7 @@ exports:
       _qsort,
       _quick_exit,
       _rand,
+      _readlink,
       _realloc,
       _remove,
       _rename,

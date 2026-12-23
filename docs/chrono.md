@@ -160,3 +160,80 @@ It checks a direct conversion first, then paths via the system clock or
 UTC, then paths using both clocks. Equal best lengths are ambiguous.
 User specializations of `clock_time_conversion` participate in each
 step and can change the duration type.
+
+## Time zones
+
+The [database](../lib/c++/include/__cf/zone_database) contains the 345 zones
+and 253 links in [IANA tzdata 2026f](https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz)
+with the standard geographic inputs, `etcetera`, `factory` and `backward`.
+This selection omits optional `backzone` records. Names and links are
+sorted separately. Each alias resolves to the same object as its target.
+The program uses its embedded snapshot for its lifetime. In the terminology
+of [time.zone.db.remote](https://timsong-cpp.github.io/cppwp/n5050/time.zone.db.remote),
+the remote version stays equal to the local version. Reloading returns the
+current database with all references and iterators intact. Updating the
+snapshot requires regenerating the tables and recompiling the program.
+
+[Generation](../scripts/zone_data.py) checks the release digest and passes
+the selected text inputs to the host `zic -b slim`. The generator reads the
+64-bit [TZif](https://www.rfc-editor.org/rfc/rfc9636.html) timestamps and
+uses Python's `zoneinfo` to obtain the corresponding offsets and
+abbreviations. TZif records a daylight flag. The `save` member is an
+estimate based on `dst()` rounded to minutes. Local conversions always use
+the full UTC offset in seconds, including historical offsets.
+
+[The tables](../lib/c++/include/__cf/zone_data) use six-bit digits starting
+at ASCII `0`, most significant first. A zone record contains a counted
+name, a transition span, an initial type, a rule index and, for recurring
+zones, the time at which the footer takes effect. Each transition uses six
+digits for the biased second and two for the type index. The 12-character
+type record contains the offset, daylight adjustment and abbreviation.
+The 18-character rule record holds two types and two calendar rules with
+UTC times relative to midnight. A final TZif marker can have the same type
+as its predecessor. The generator retains this boundary separately so
+future rules cannot affect dates before the marker.
+
+[System-time queries](../lib/c++/include/__cf/zone_lookup) use binary
+search and evaluate recurring rules in adjacent years as needed.
+Local-time queries walk the intervals within one day of the wall time.
+The [conversion functions](../lib/c++/include/__cf/time_zone) return
+the selected instant in an overlap and the common transition in a gap.
+Without a choice they throw the corresponding exception and describe
+both sides of the transition. Comparisons between full-width signed
+durations with different periods use two-word products. This allows
+comparisons of a subsecond point with an unbounded interval endpoint
+without overflowing a signed tick count.
+
+### Platform selection
+
+[`current_zone()`](../lib/c++/include/__cf/zone_current) honors an IANA
+name or a zoneinfo path in `TZ`, including a leading colon. Unrecognized
+names and arbitrary POSIX rule expressions can cause `runtime_error`.
+Linux and Darwin also read the target of the `/etc/localtime` symlink.
+A copy of a TZif file alone cannot identify a unique name. The VM
+[imports the configured name](../src/ir/vm_time.cpp) as a read-only
+string. The guest supplies no file name or environment variable key.
+
+Windows uses [GetDynamicTimeZoneInformation](https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/nf-timezoneapi-getdynamictimezoneinformation)
+and [Unicode CLDR 48](https://unicode.org/cldr/charts/48/supplemental/zone_tzid.html)
+world defaults for the 139 Windows keys. The default mapping can differ
+from a specific territory's mapping. Local overrides of daylight rules
+are outside the embedded database. See the [Unicode license](../licenses/Unicode.txt).
+
+### Rebuilding and checking the data
+
+The generated headers are checked in. An ordinary build needs no downloads.
+To regenerate from local copies, run
+
+```sh
+python3 scripts/zone_data.py --archive tzdata2026f.tar.gz
+python3 scripts/windows_zones.py --source windowsZones.xml
+make zone-diff ZONE_FLAGS='--archive tzdata2026f.tar.gz'
+```
+
+Without a local input the scripts download the pinned release and verify
+its digest. The [differential test](../tests/zone_diff.py) compares native
+output against Python's TZif reader. It checks both boundaries of gaps
+and overlaps and discovers future changes independently by probing the
+reference clock. The 2026f run exercises 75,093 samples per optimization
+level, including dates in 2038, 2100, 2400 and 9998.

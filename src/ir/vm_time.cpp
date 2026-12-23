@@ -1,6 +1,8 @@
 #include "ir/vm.hpp"
 #include <cerrno>
+#include <cstdlib>
 #include <ctime>
+#include <filesystem>
 
 namespace cf::ir {
 std::optional<VM::Value> VM::time_call(const string &name,
@@ -27,6 +29,31 @@ std::optional<VM::Value> VM::time_call(const string &name,
     if (rc == 0 && (args[1].bits || name == "clock_gettime"))
       put(args[1], pack(t.tv_sec, 8) + pack(t.tv_nsec, 8), {});
     return uint32_t(rc);
+  }
+
+  // Copy time zone strings into read-only guest storage and retain
+  // their provenance on subsequent calls.
+  auto zone_name = [&](const string &text) {
+    auto &p = zone_names[text];
+    if (!p.bits) {
+      p = alloc(text.size() + 1, Static, true, false);
+      memory.at(p.bits).bytes.replace(0, text.size(), text);
+    }
+    return p;
+  };
+  // The guest can only request the configured zone. Neither an
+  // environment variable name nor a path comes from the program.
+  if (name == "__cf_current_zone" && args.empty()) {
+    if (auto tz = std::getenv("TZ"))
+      return zone_name(tz);
+    std::error_code error;
+    auto path = std::filesystem::read_symlink("/etc/localtime", error);
+    if (!error) {
+      auto zone = path.string();
+      if (auto pos = zone.rfind("zoneinfo/"); pos != string::npos)
+        return zone_name(zone.substr(pos + 9));
+    }
+    return Value(0);
   }
 
   bool local = name == "localtime_r" && args.size() == 2;
@@ -68,18 +95,9 @@ std::optional<VM::Value> VM::time_call(const string &name,
     bytes += pack(field, 4);
   bytes += pack(t.tm_gmtoff, 8);
   put(buffer, bytes, {});
-  // Time-zone abbreviations have static storage. Keep a read-only copy
-  // in guest memory and store its provenance along with the pointer.
   Value zone;
-  if (t.tm_zone) {
-    auto &p = zone_names[t.tm_zone];
-    if (!p.bits) {
-      string text = t.tm_zone;
-      p = alloc(text.size() + 1, Static, true, false);
-      memory.at(p.bits).bytes.replace(0, text.size(), text);
-    }
-    zone = p;
-  }
+  if (t.tm_zone)
+    zone = zone_name(t.tm_zone);
   buffer.bits += 48;
   put(buffer, pack(zone.bits, 8), zone.origin);
   return result;

@@ -1,6 +1,7 @@
 #pragma once
 #if __cplusplus >= 202603L
 #include <__cf/chrono_dates>
+#include <__cf/chrono_leap>
 #include <__cf/hash>
 namespace std {
 template <class R, class P>
@@ -17,6 +18,11 @@ struct hash<chrono::time_point<C, D>> {
   size_t operator()(const chrono::time_point<C, D> &p) const
       noexcept(noexcept(hash<D>()(p.time_since_epoch()))) {
     return hash<D>()(p.time_since_epoch());
+  }
+};
+template <> struct hash<chrono::leap_second> {
+  size_t operator()(const chrono::leap_second &x) const noexcept {
+    return hash<chrono::sys_seconds>()(x.date());
   }
 };
 // Pack the stored fields. Distinct invalid calendar dates can normalize

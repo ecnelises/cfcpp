@@ -1,0 +1,97 @@
+#pragma once
+#include <__cf/chrono_leap>
+#include <__cf/time_zone>
+#include <forward_list>
+#include <vector>
+
+namespace std::__cf {
+template <class T> const T *find_zone(const vector<T> &v, string_view name) {
+  size_t first = 0, last = v.size();
+  while (first < last) {
+    size_t mid = first + (last - first) / 2;
+    int cmp = v[mid].name().compare(name);
+    if (cmp == 0)
+      return &v[mid];
+    if (cmp < 0)
+      first = mid + 1;
+    else
+      last = mid;
+  }
+  return nullptr;
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+struct tzdb {
+  string version;
+  vector<time_zone> zones;
+  vector<time_zone_link> links;
+  vector<leap_second> leap_seconds;
+
+  const time_zone *locate_zone(string_view name) const {
+    if (auto p = __cf::find_zone(zones, name))
+      return p;
+    if (auto link = __cf::find_zone(links, name))
+      if (auto p = __cf::find_zone(zones, link->target()))
+        return p;
+    throw runtime_error("unknown time zone: " + string(name));
+  }
+  const time_zone *current_zone() const;
+};
+
+class tzdb_list {
+  forward_list<tzdb> __entries;
+  tzdb_list() {
+    auto &db = __entries.emplace_front();
+    db.version = __cf::zone_version;
+    db.zones.reserve(__cf::zone_count);
+    db.links.reserve(__cf::zone_link_count);
+    db.leap_seconds.reserve(__cf::leap_count);
+    auto p = __cf::zone_zones();
+    for (int i = 0; i < __cf::zone_count; ++i) {
+      db.zones.emplace_back(__cf::ZoneRecord{p});
+      p += 1 + (*p - '0');
+      p += 8 + (p[7] == '0' ? 0 : 6);
+    }
+    p = __cf::zone_links();
+    for (int i = 0; i < __cf::zone_link_count; ++i) {
+      size_t length = static_cast<size_t>(*p++ - '0');
+      string_view name(p, length);
+      p += length;
+      auto index = __cf::zone_index(p, 2);
+      db.links.emplace_back(__cf::ZoneLink{name, db.zones[index].name()});
+      p += 2;
+    }
+    for (int i = 0; i < __cf::leap_count; ++i)
+      db.leap_seconds.emplace_back(__cf::LeapEntry{__cf::leap_dates[i], 1});
+  }
+  friend tzdb_list &get_tzdb_list();
+
+public:
+  tzdb_list(const tzdb_list &) = delete;
+  tzdb_list &operator=(const tzdb_list &) = delete;
+  using const_iterator = forward_list<tzdb>::const_iterator;
+  const tzdb &front() const noexcept { return __entries.front(); }
+  const_iterator erase_after(const_iterator p) {
+    return __entries.erase_after(p);
+  }
+  const_iterator begin() const noexcept { return __entries.begin(); }
+  const_iterator end() const noexcept { return __entries.end(); }
+  const_iterator cbegin() const noexcept { return begin(); }
+  const_iterator cend() const noexcept { return end(); }
+};
+inline tzdb_list &get_tzdb_list() {
+  static tzdb_list data;
+  return data;
+}
+inline const tzdb &get_tzdb() { return get_tzdb_list().front(); }
+inline const time_zone *locate_zone(string_view name) {
+  return get_tzdb().locate_zone(name);
+}
+inline const time_zone *current_zone() { return get_tzdb().current_zone(); }
+
+// The deployed program carries a fixed database. Local and remote
+// versions agree for its lifetime, so reload preserves every reference.
+inline string remote_version() { return __cf::zone_version; }
+inline const tzdb &reload_tzdb() { return get_tzdb(); }
+} // namespace std::chrono

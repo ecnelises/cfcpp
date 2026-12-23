@@ -68,6 +68,10 @@ calendar-range: all
 	$(BIN)/cfcpp -std=c++20 -O2 tests/programs/calendar_range.cpp -o $(BUILD)/calendar-range
 	$(BUILD)/calendar-range
 
+.PHONY: zone-diff
+zone-diff: all
+	python3 tests/zone_diff.py --compiler $(BIN)/cfcpp $(ZONE_FLAGS)
+
 .PHONY: arithmetic
 arithmetic: all
 	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)

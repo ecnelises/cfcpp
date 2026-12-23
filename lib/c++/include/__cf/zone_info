@@ -1,0 +1,94 @@
+#pragma once
+#include <__cf/chrono_output>
+#include <__cf/chrono_units>
+#include <__cf/zone_lookup>
+#include <stdexcept>
+
+namespace std::__cf {
+// Some local times, including floating representations, lack an
+// insertion operator. Their conversions can still report transitions.
+template <class D>
+ostream &write_local(ostream &os, const chrono::local_time<D> &t) {
+  if constexpr (requires { os << t; })
+    return os << t;
+  else
+    return write_calendar(os, stamp(t.time_since_epoch()));
+}
+template <class D>
+string gap_text(const chrono::local_time<D> &t, const chrono::local_info &i) {
+  ostringstream os;
+  write_local(os, t)
+      << " is in a gap between\n"
+      << chrono::local_seconds(i.first.end.time_since_epoch()) + i.first.offset
+      << ' ' << i.first.abbrev << " and\n"
+      << chrono::local_seconds(i.second.begin.time_since_epoch()) +
+             i.second.offset
+      << ' ' << i.second.abbrev << " which are both equivalent to\n"
+      << i.first.end << " UTC";
+  return os.str();
+}
+template <class D>
+string overlap_text(const chrono::local_time<D> &t,
+                    const chrono::local_info &i) {
+  ostringstream os;
+  write_local(os, t) << " is ambiguous. It could be\n";
+  write_local(os, t) << ' ' << i.first.abbrev << " == ";
+  write_local(os, t - i.first.offset) << " UTC or\n";
+  write_local(os, t) << ' ' << i.second.abbrev << " == ";
+  write_local(os, t - i.second.offset) << " UTC";
+  return os.str();
+}
+template <class C, class Traits>
+basic_ostream<C, Traits> &zone_text(basic_ostream<C, Traits> &out,
+                                    const string &value) {
+  basic_string<C, Traits> text;
+  text.reserve(value.size());
+  for (char c : value)
+    text.push_back(out.widen(c));
+  return out << text;
+}
+} // namespace std::__cf
+
+namespace std::chrono {
+class nonexistent_local_time : public runtime_error {
+public:
+  template <class D>
+  nonexistent_local_time(const local_time<D> &t, const local_info &i)
+      : runtime_error(__cf::gap_text(t, i)) {}
+};
+class ambiguous_local_time : public runtime_error {
+public:
+  template <class D>
+  ambiguous_local_time(const local_time<D> &t, const local_info &i)
+      : runtime_error(__cf::overlap_text(t, i)) {}
+};
+
+template <class C, class Traits>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &out,
+                                     const sys_info &i) {
+  ostringstream s;
+  s << '[';
+  if (i.begin == sys_seconds::min())
+    s << "min";
+  else
+    s << i.begin;
+  s << ", ";
+  if (i.end == sys_seconds::max())
+    s << "max";
+  else
+    s << i.end;
+  s << ") " << i.offset << ' ' << i.save << ' ' << i.abbrev;
+  return __cf::zone_text(out, s.str());
+}
+template <class C, class Traits>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &out,
+                                     const local_info &i) {
+  ostringstream s;
+  if (i.result == local_info::unique)
+    s << "unique " << i.first;
+  else
+    s << (i.result == local_info::ambiguous ? "ambiguous " : "nonexistent ")
+      << i.first << ' ' << i.second;
+  return __cf::zone_text(out, s.str());
+}
+} // namespace std::chrono

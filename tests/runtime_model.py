@@ -129,7 +129,21 @@ class Runtime:
             return 0
         if name == "clock":
             return time.process_time_ns() // (1000000 if self.windows else 1000)
+        if name == "getenv":
+            # Exercise platform discovery with an empty guest environment.
+            return 0
+        if name == "readlink" and not self.windows:
+            if read_string(m, a) != b"/etc/localtime":
+                return -1
+            path = b"/var/db/timezone/zoneinfo/America/Los_Angeles"[:c]
+            m.mem_write(b, path)
+            return len(path)
         if self.windows:
+            if name == "GetDynamicTimeZoneInformation":
+                key = "Pacific Standard Time".encode("utf-16-le")
+                m.mem_write(a, bytes(432))
+                m.mem_write(a + 172, key)
+                return 1
             if name == "GetSystemTimePreciseAsFileTime":
                 m.mem_write(a, struct.pack("<Q", time.time_ns() // 100 + 116444736000000000))
                 return 0

@@ -1,0 +1,87 @@
+#pragma once
+#include <__cf/zone_database>
+#include <cstdlib>
+#if defined(_WIN32)
+#include <__cf/zone_keys>
+#endif
+
+namespace std::__cf {
+inline string_view zone_from_path(string_view name) {
+  if (name.starts_with(':'))
+    name.remove_prefix(1);
+  auto pos = name.rfind("zoneinfo/");
+  if (pos != string_view::npos)
+    name.remove_prefix(pos + 9);
+  if (name.starts_with("posix/") || name.starts_with("right/"))
+    name.remove_prefix(6);
+  if (name.empty() || name == "UTC0")
+    return "UTC";
+  return name;
+}
+#if defined(__CFCPP_VM__)
+extern "C" const char *__cf_current_zone();
+#elif defined(_WIN32)
+// DYNAMIC_TIME_ZONE_INFORMATION contains two SYSTEMTIME records and
+// two display names before the locale-independent registry key.
+struct WindowsZone {
+  long bias;
+  unsigned short standard[32];
+  unsigned short start[8];
+  long standard_bias;
+  unsigned short daylight[32];
+  unsigned short end[8];
+  long daylight_bias;
+  unsigned short key[128];
+  unsigned char disabled;
+};
+static_assert(sizeof(WindowsZone) == 432);
+extern "C" unsigned long GetDynamicTimeZoneInformation(WindowsZone *);
+inline string_view windows_zone() {
+  WindowsZone data{};
+  if (GetDynamicTimeZoneInformation(&data) == 0xffffffffUL)
+    return {};
+  auto p = zone_keys();
+  while (*p) {
+    size_t i = 0;
+    while (p[i] != '\t' && i < 128 && data.key[i] == p[i])
+      ++i;
+    bool match = i < 128 && !data.key[i] && p[i] == '\t';
+    while (*p != '\t')
+      ++p;
+    auto start = ++p;
+    while (*p != '\n')
+      ++p;
+    if (match)
+      return string_view(start, static_cast<size_t>(p - start));
+    ++p;
+  }
+  return {};
+}
+#else
+extern "C" long readlink(const char *, char *, size_t);
+#endif
+} // namespace std::__cf
+
+namespace std::chrono {
+inline const time_zone *tzdb::current_zone() const {
+#if defined(__CFCPP_VM__)
+  if (auto name = __cf::__cf_current_zone())
+    return locate_zone(__cf::zone_from_path(name));
+#else
+  if (auto name = std::getenv("TZ"))
+    return locate_zone(__cf::zone_from_path(name));
+#if defined(_WIN32)
+  auto name = __cf::windows_zone();
+  if (!name.empty())
+    return locate_zone(name);
+#else
+  char path[1024];
+  auto n = __cf::readlink("/etc/localtime", path, sizeof(path));
+  if (n > 0 && n < static_cast<long>(sizeof(path)))
+    return locate_zone(
+        __cf::zone_from_path(string_view(path, static_cast<size_t>(n))));
+#endif
+#endif
+  throw runtime_error("cannot determine the current time zone");
+}
+} // namespace std::chrono

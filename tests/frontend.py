@@ -115,6 +115,16 @@ int main() { example::Site::record(); }
         def test_leap_cycles(self):
             self.check_native_model("leap_cycles", 20, "248913 leap second samples\n")
 
+        def test_current_zone(self):
+            src = ROOT / "tests/programs/current_zone.cpp"
+            for tz, expected in (("US/Eastern", "America/New_York"),
+                                 (":/usr/share/zoneinfo/Asia/Katmandu", "Asia/Kathmandu"),
+                                 ("UTC0", "Etc/UTC")):
+                with self.subTest(tz=tz), patch.dict(os.environ, TZ=tz):
+                    self.check_native_model("current_zone", 20, expected + "\n")
+                    result = json.loads(tool("", "--run", "--json", "-std=c++20", src))
+                    self.assertEqual((result["result"], result["stdout"]), (0, expected + "\n"))
+
         def test_local_time(self):
             expected = ("2024-03-10 01:59:59 PST -0800\n"
                         "2024-03-10 03:00:00 PDT -0700\n"
