@@ -98,10 +98,11 @@ def load_macho(data, runtime):
     return base + start
 
 
-def execute_report(path, target):
+def execute_report(path, target, stdin=b''):
     x64 = target.startswith("x86")
     u = Uc(UC_ARCH_X86, UC_MODE_64) if x64 else Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     runtime = Runtime(u, x64, target.endswith("windows"))
+    runtime.stdio.stdin.data.extend(stdin)
     loader = load_pe if target.endswith("windows") else load_macho
     start = loader(path.read_bytes(), runtime)
     top, end = 0x9000000, 0xa000000
@@ -132,5 +133,6 @@ def execute(path, target):
 if __name__ == "__main__":
     import sys
     from pathlib import Path
-    result = execute_report(Path(sys.argv[1]), sys.argv[2])
+    stdin = sys.stdin.buffer.read() if "--stdin" in sys.argv else b""
+    result = execute_report(Path(sys.argv[1]), sys.argv[2], stdin)
     print(json.dumps(result) if "--json" in sys.argv else result["result"])

@@ -178,7 +178,7 @@ code = "E.type.reference"
 int& bad = 42; // cf-fail
 ```
 
-When using `run`, explicitly specify a `result` from 0 to 255, with the default requirement that both stdout and stderr are empty. Write `hosted = true` when a host library is required. Test compilation or execution exceptions, timeouts, invalid JSON, error diagnostics, and mismatched outputs all result in failure. The test framework executes the programs in the test cases, and it is advisable to run trusted cases in an isolated test environment.
+When using `run`, explicitly specify a `result` from 0 to 255; the optional `stdin`, `stdout`, and `stderr` are TOML strings that default to empty. The runner passes the UTF-8 bytes of `stdin` to each target and reference implementation, preserving embedded null bytes and newlines, and then compares the two outputs byte by byte. Specify `hosted = true` when host libraries are required. Test compilation or execution exceptions, timeouts, invalid JSON, diagnostic errors, and mismatched outputs all result in failure. The test framework executes the programs in the test cases, so it is advisable to run trusted cases in an isolated test environment.
 
 Known implementation gaps are stored in [gaps.toml](gaps.toml). Records must specify the test case, version, phase, diagnostic number, diagnostic feature, and the reason for non-implementation. A failure that does not match a record still fails. If a test case unexpectedly passes, it returns XPASS and causes the test command to fail; after verifying the behavior, delete or narrow the record. Crashes and validator failures cannot be masked by records. Strict mode returns failure for both SKIP and XFAIL.
 

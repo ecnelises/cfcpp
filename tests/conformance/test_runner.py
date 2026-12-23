@@ -64,6 +64,27 @@ class TestHarness(unittest.TestCase):
             with self.assertRaises(ValueError):
                 snapshot(source, [case], second, base)
 
+    def test_run_streams(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            path = root / "suite/stream.cpp"
+            path.parent.mkdir()
+            def fixture(value, mode="run"):
+                metadata = ('/* cf-test\npurpose = "exact streams from metadata"\n'
+                            'clauses = ["cstdio.syn"]\n'
+                            f'mode = "{mode}"\nstdin = {json.dumps(value)}\n')
+                if mode == "run":
+                    metadata += 'result = 42\nhosted = true\n'
+                path.write_text(metadata + '*/\nint main() { return 42; }\n')
+                return load_cases(root)[0][0]
+            self.assertEqual(fixture("a\0b\r\n").stdin.encode(), b"a\0b\r\n")
+            self.assertEqual(fixture("").stdin, "")
+            for invalid in [True, 42, ["a"]]:
+                with self.assertRaises(ValueError):
+                    fixture(invalid)
+            with self.assertRaises(ValueError):
+                fixture("unused", "accept")
+
     def test_multi_unit_metadata(self):
         with TemporaryDirectory() as work:
             root = Path(work)

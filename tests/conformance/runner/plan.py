@@ -10,7 +10,7 @@ DRAFTS = {20: "n4861", 23: "n4950", 26: "n5050"}
 YEARS = tuple(DRAFTS)
 VM_MODES = {"vm-ub", "vm-erroneous", "vm-policy"}
 MODES = {"diagnose", "constexpr", "accept", "run"} | VM_MODES
-FIELDS = {"reference_requires", "mode", "clauses", "code", "column", "result", "stdout", "stderr", "hosted"}
+FIELDS = {"reference_requires", "mode", "clauses", "code", "column", "result", "stdin", "stdout", "stderr", "hosted"}
 TAG = re.compile(r"^/\* cf-test\n(.*?)\n\*/\n", re.DOTALL)
 
 
@@ -27,6 +27,7 @@ class Case:
     line: int = 0
     column: int = 0
     result: int = 0
+    stdin: str = ""
     stdout: str = ""
     stderr: str = ""
     hosted: bool = False
@@ -131,12 +132,12 @@ def parse_case(path, root, lookup):
         if mode == "constexpr":
             require("static_assert" in source, "constexpr case must contain a static_assert")
         if mode == "run":
-            fields = {"stdout", "stderr", "result", "hosted"}
+            fields = {"stdin", "stdout", "stderr", "result", "hosted"}
             require(type(cfg.get("result")) is int and 0 <= cfg["result"] <= 255,
                     "portable run result must be an explicit integer in [0,255]")
             require(type(cfg.get("hosted", False)) is bool, "hosted must be a boolean")
-            require(all(type(cfg.get(k, "")) is str for k in ("stdout", "stderr")),
-                    "run output must be an exact string")
+            require(all(type(cfg.get(k, "")) is str for k in ("stdin", "stdout", "stderr")),
+                    "run streams must be exact strings")
         if mode == "diagnose" or mode in VM_MODES:
             fields = {"code", "line", "column"}
             require(len(expected) == 1, "place exactly one // cf-fail marker on the offending line")
