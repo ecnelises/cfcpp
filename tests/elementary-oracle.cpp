@@ -35,6 +35,13 @@ int main() {
     emit(std::beta(x, y));
     emit(std::expint(z));
     emit(std::riemann_zeta(z));
+#elif defined(CF_TEST_ELLIPTIC)
+    emit(std::comp_ellint_1(x));
+    emit(std::comp_ellint_2(x));
+    emit(std::comp_ellint_3(x, y));
+    emit(std::ellint_1(x, z));
+    emit(std::ellint_2(x, z));
+    emit(std::ellint_3(x, y, z));
 #elif defined(CF_TEST_POWER)
     emit(std::pow(x, y));
     emit(std::cbrt(x));

@@ -1,0 +1,215 @@
+#pragma once
+#include <__cf/math_polynomial>
+
+namespace std::__cf_math {
+// Carlson's R_C for x >= 0 and y > 0. At nearly equal arguments
+// evaluate atan(t)/t or atanh(t)/t as a series in t squared.
+inline double symmetric_rc(double x, double y) {
+  double d = y - x;
+  if (absolute(d) < 0x1p-6 * x) {
+    double r = d / x;
+    double p = 0;
+    for (int i = 19; i >= 1; i -= 2)
+      p = 1.0 / i - r * p;
+    return p / std::sqrt(x);
+  }
+  double root = std::sqrt(absolute(d));
+  if (d > 0)
+    return std::atan2(root, std::sqrt(x)) / root;
+  if (y < 0.5 * x)
+    return std::log((std::sqrt(x) + root) / std::sqrt(y)) / root;
+  return std::atanh(root / std::sqrt(x)) / root;
+}
+
+struct SymmetricIntegrals {
+  double first, correction;
+};
+
+// With mean A, expand the product of (1-d_i t)^(-1/2) where
+// d_i = (A-x_i)/A. The linear term vanishes. Integration divides
+// term j by 2*j+1 for R_F and by 2*j+3 for the other two functions.
+inline double symmetric_tail(double x, double y, double z, double p,
+                             double mean, bool weighted) {
+  double terms[5] = {x, y, z, p, p};
+  double second = 0, third = 0, fourth = 0, fifth = 0;
+  for (int i = 0; i < (weighted ? 5 : 3); ++i) {
+    double d = (mean - terms[i]) / mean;
+    double t = d * d;
+    second += t;
+    third += t * d;
+    fourth += t * t;
+    fifth += t * t * d;
+  }
+  second /= 4;
+  third /= 6;
+  fourth = fourth / 8 + second * second / 2;
+  fifth = fifth / 10 + second * third;
+  int n = weighted ? 3 : 1;
+  return second / (n + 4) + third / (n + 6) + fourth / (n + 8) +
+         fifth / (n + 10);
+}
+inline Wide quarter_sum(Wide x, Wide y) {
+  Wide sum = x.plus(y);
+  return {0.25 * sum.hi, 0.25 * sum.lo};
+}
+
+// Duplication leaves R_F unchanged. For R_D or R_J accumulate the
+// correction in the same steps and apply the remaining factor of 1/4.
+// The correction returned here is one third of R_D or R_J.
+inline SymmetricIntegrals symmetric_integrals(double x0, double y0, double z0,
+                                              double p0, int kind) {
+  Wide x{x0, 0}, y{y0, 0}, z{z0, 0}, p{p0, 0};
+  Wide correction{};
+  double scale = 1;
+  for (int iteration = 0; iteration < 32; ++iteration) {
+    double mean = (x.hi + y.hi + z.hi) / 3;
+    double tolerance = 0x1p-11 * mean;
+    if (absolute(x.hi - mean) <= tolerance &&
+        absolute(y.hi - mean) <= tolerance &&
+        absolute(z.hi - mean) <= tolerance &&
+        (kind != 3 || absolute(p.hi - mean) <= tolerance))
+      break;
+    Wide a = wide_root(x), b = wide_root(y), c = wide_root(z);
+    Wide ab = a.times(b);
+    Wide lambda = ab.plus(a.plus(b).times(c));
+    if (kind == 2)
+      correction =
+          correction.plus(Wide::quotient(scale, c.times(z.plus(lambda))));
+    if (kind == 3) {
+      Wide alpha = p.times(a.plus(b).plus(c)).plus(ab.times(c));
+      Wide beta = wide_root(p).times(p.plus(lambda));
+      correction = correction.plus(
+          {scale * symmetric_rc(alpha.hi * alpha.hi, beta.hi * beta.hi), 0});
+      p = quarter_sum(p, lambda);
+    }
+    x = quarter_sum(x, lambda);
+    y = quarter_sum(y, lambda);
+    z = quarter_sum(z, lambda);
+    scale *= 0.25;
+  }
+  Wide sum = x.plus(y).plus(z);
+  Wide mean = sum.divided({3, 0});
+  double tail = symmetric_tail(x.hi, y.hi, z.hi, 0, mean.hi, false);
+  Wide first = Wide::sum(1, tail).divided(wide_root(mean));
+  if (kind != 1) {
+    Wide last = kind == 2 ? z : p;
+    double weighted = sum.plus(last).plus(last).hi / 5;
+    double part = symmetric_tail(x.hi, y.hi, z.hi, last.hi, weighted, true);
+    correction = correction.plus(
+        {scale * (1. / 3 + part) / (weighted * std::sqrt(weighted)), 0});
+  }
+  return {first.hi, correction.hi};
+}
+
+inline double elliptic_pole() {
+  report(ERANGE);
+  return HUGE_VAL;
+}
+
+// Principal interval with nonnegative sine and cosine. Evaluate
+// 1-k^2 sin^2(phi) from the complementary modulus near a pole.
+inline double elliptic_quadrant(int kind, double k, double nu, Wide sine,
+                                Wide cosine) {
+  double s = absolute(sine.hi), c = absolute(cosine.hi);
+  double m = k * k, complement = (1 - k) * (1 + k);
+  double x = c * c, y = complement + m * x;
+  if (!s)
+    return 0;
+  if (kind == 1 || (kind == 3 && !nu))
+    return s * symmetric_integrals(x, y, 1, 1, 1).first;
+  if (kind == 2) {
+    if (k == 1)
+      return s;
+    // Permute R_D to use three nonnegative terms even when k is
+    // adjacent to one and both R_F and R_D are large.
+    auto pair = symmetric_integrals(x, 1, y, y, 2);
+    return s * (complement * (pair.first + m * s * s * pair.correction) +
+                m * c / std::sqrt(y));
+  }
+  if (nu < -1) {
+    // Change the characteristic to k^2/nu. Directly subtracting two
+    // almost equal integrals would lose a small positive result.
+    double q = m / nu;
+    double p = 1 - (q * s) * s;
+    auto pair = symmetric_integrals(x, y, 1, p, 3);
+    double extra = symmetric_rc(x * y, (1 - (nu * s) * s) * p);
+    return s * (extra - q * s * s * pair.correction);
+  }
+  double p;
+  if (nu > 1) {
+    // Resolve which side of the pole contains the endpoint. Splitting
+    // nu also keeps the significand products in range.
+    int shift;
+    double fraction = Binary<double>::split(nu, &shift);
+    int a = shift / 2;
+    Wide left{sine.hi, sine.lo};
+    Wide right = left;
+    left = left.times({Binary<double>::scale(1, a), 0});
+    right = right.times({Binary<double>::scale(fraction, shift - a), 0});
+    if (absolute(left.hi) > 2)
+      return special_domain();
+    p = Wide{1, 0}.minus(left.times(right)).hi;
+    if (p < 0)
+      return special_domain();
+    if (!p)
+      return elliptic_pole();
+  } else
+    p = nu > 0.5 ? (1 - nu) + nu * x : 1 - (nu * s) * s;
+  auto pair = symmetric_integrals(x, y, 1, p, 3);
+  return s * (pair.first + (nu * s) * s * pair.correction);
+}
+
+inline double complete_elliptic(int kind, double k, double nu) {
+  if (nu > 1)
+    return special_domain();
+  if (nu == 1 || (k == 1 && kind != 2))
+    return elliptic_pole();
+  if (!k)
+    return half_pi / std::sqrt(1 - nu);
+  return elliptic_quadrant(kind, k, nu, {1, 0}, {0, 0});
+}
+inline double elliptic(int kind, double modulus, double nu, double phi,
+                       bool complete) {
+  if (std::isnan(modulus) || std::isnan(nu) || std::isnan(phi))
+    return numeric_limits<double>::quiet_NaN();
+  double k = absolute(modulus);
+  if (k > 1)
+    return special_domain();
+  if (nu == -HUGE_VAL)
+    return Binary<double>::with_sign(0, phi);
+  if (complete)
+    return complete_elliptic(kind, k, nu);
+  if (!phi || (!k && !nu))
+    return phi;
+  if (nu == HUGE_VAL)
+    return special_domain();
+  double a = absolute(phi);
+  if (a <= half_pi) {
+    PolarAngle angle = polar_angle(a);
+    double value = elliptic_quadrant(kind, k, nu, angle.sine, angle.cosine);
+    return Binary<double>::with_sign(value, phi);
+  }
+  double whole = complete_elliptic(kind, k, nu);
+  if (!std::isfinite(whole))
+    return Binary<double>::with_sign(whole, phi);
+  if (a >= 0x1p54)
+    return phi * (whole * (2 * numbers::inv_pi));
+  // Use the reduced phase for the small term. Counting whole periods
+  // separately avoids subtracting a rounded multiple of pi from phi.
+  double turns = Binary<double>::truncate(a * numbers::inv_pi);
+  Wide r =
+      Wide{a, 0}.minus(Wide{numbers::pi, 2 * half_pi_lo}.times({turns, 0}));
+  if (r.hi > half_pi || (r.hi == half_pi && r.lo > half_pi_lo)) {
+    ++turns;
+    r = r.minus({numbers::pi, 2 * half_pi_lo});
+  } else if (r.hi < -half_pi || (r.hi == -half_pi && r.lo < -half_pi_lo)) {
+    --turns;
+    r = r.plus({numbers::pi, 2 * half_pi_lo});
+  }
+  PolarAngle angle = polar_angle(a);
+  double part = elliptic_quadrant(kind, k, nu, angle.sine, angle.cosine);
+  return Binary<double>::with_sign(
+      Wide::product(2 * turns, whole).plus({r.hi < 0 ? -part : part, 0}).hi,
+      phi);
+}
+} // namespace std::__cf_math

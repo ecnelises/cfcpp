@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/math_elliptic>
 #include <__cf/math_polynomial>
 #include <__cf/math_special_gamma>
 #include <__cf/math_zeta>
@@ -59,6 +60,25 @@ __CF_ASSOCIATED(sph_legendre, __cf_math::legendre_value(n, m, x, true))
 __CF_SPECIAL_UNARY(expint, __cf_math::exponential_integral(x))
 __CF_SPECIAL_UNARY(riemann_zeta, __cf_math::zeta_value(x))
 __CF_SPECIAL_BINARY(beta, __cf_math::beta_value(x, y))
+__CF_SPECIAL_UNARY(comp_ellint_1, __cf_math::elliptic(1, x, 0, 0, true))
+__CF_SPECIAL_UNARY(comp_ellint_2, __cf_math::elliptic(2, x, 0, 0, true))
+__CF_SPECIAL_BINARY(comp_ellint_3, __cf_math::elliptic(3, x, y, 0, true))
+__CF_SPECIAL_BINARY(ellint_1, __cf_math::elliptic(1, x, 0, y, false))
+__CF_SPECIAL_BINARY(ellint_2, __cf_math::elliptic(2, x, 0, y, false))
 #undef __CF_SPECIAL_UNARY
 #undef __CF_SPECIAL_BINARY
+
+template <class T, class U, class V>
+  requires(is_arithmetic_v<T> && is_arithmetic_v<U> && is_arithmetic_v<V>)
+inline __cf_math::Common<__cf_math::Common<T, U>, V> ellint_3(T k, U nu,
+                                                              V phi) {
+  using R = __cf_math::Common<__cf_math::Common<T, U>, V>;
+  return __cf_math::narrow<R>(__cf_math::elliptic(3, k, nu, phi, false));
+}
+inline float ellint_3f(float k, float nu, float phi) {
+  return std::ellint_3(k, nu, phi);
+}
+inline long double ellint_3l(long double k, long double nu, long double phi) {
+  return std::ellint_3(k, nu, phi);
+}
 } // namespace std

@@ -245,3 +245,29 @@ negative infinity and reports a range error.
 `libmpfr.so.6`. It evaluates at 192 bits and uses 1280-bit log-gamma
 values for large beta arguments to avoid overflow of intermediate gamma
 factors. This is an optional host test dependency.
+
+## Elliptic integrals
+
+The [six elliptic integrals](../lib/c++/include/__cf/math_elliptic) use
+[Carlson symmetric forms](https://dlmf.nist.gov/19.25).
+[Duplication](https://dlmf.nist.gov/19.26) reduces the spread of the
+arguments. A degree-five expansion in deviations from their weighted
+mean completes the integral. For the second kind, permuting the
+arguments of the symmetric integral gives a sum of nonnegative terms.
+A [change of characteristic](https://dlmf.nist.gov/19.7#iii) avoids
+subtraction of nearly equal terms for a large negative characteristic
+in the third kind.
+
+Incomplete integrals account for full periods separately from the
+last quadrant. With a characteristic above one, the real integral
+is evaluated up to its first pole. An interval crossing that pole
+reports a domain error. The [adjacent endpoints](../tests/conformance/cases/library/cmath-elliptic-pole.cpp)
+exercise this decision when the sine alone would round away information
+needed to determine the sign of the denominator.
+
+`make special-diff ELLIPTIC_FLAGS='--count 1024'` includes a separate
+[binary128 quadrature](../tests/elliptic-oracle.cpp) with GCC and
+libquadmath. The reference integrates the defining functions with a
+tanh-sinh substitution. It changes the variable in the third integral
+for large negative characteristics. The [comparison](../tests/elliptic_diff.py)
+includes moduli and characteristics one binary64 step below one.

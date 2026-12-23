@@ -71,6 +71,7 @@ arithmetic: all
 special-diff: all
 	python3 tests/polynomial_diff.py --compiler $(BIN)/cfcpp $(POLYNOMIAL_FLAGS)
 	python3 tests/special_diff.py --compiler $(BIN)/cfcpp $(SPECIAL_FLAGS)
+	python3 tests/elliptic_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) $(ELLIPTIC_FLAGS)
 
 .PHONY: complex-diff
 complex-diff: all
