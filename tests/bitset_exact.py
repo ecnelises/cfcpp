@@ -9,7 +9,7 @@ from random import Random
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 
-from row_checks import run_batch
+from row_checks import freeze, run_batch
 
 
 WIDTHS = [0, 1, 7, 31, 32, 33, 63, 64, 65, 127, 128, 129, 191, 192, 193, 255, 256, 257, 513]
@@ -113,6 +113,7 @@ def main():
     stats = Counter()
     totals = {}
     with TemporaryDirectory(prefix='cfcpp-bitset-') as directory:
+        snapshot = freeze(args, Path(directory))
         path = Path(directory) / 'trial.cpp'
         for width in args.widths:
             limbs = max(1, (width + 63) // 64)
@@ -132,7 +133,7 @@ def main():
     report = dict(format='cfcpp.bitset/1', standard='c++' + args.standard,
                   seed=args.seed, random_per_width=args.count, samples=totals,
                   source_sha256=digest.hexdigest(), checks=dict(stats),
-                  compiler_sha256=hashlib.sha256(args.compiler.read_bytes()).hexdigest())
+                  compiler_sha256=snapshot['tools']['cfcpp'], snapshot_sha256=snapshot)
     print(json.dumps(report, sort_keys=True))
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)

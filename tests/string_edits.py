@@ -9,7 +9,7 @@ from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from row_checks import run_batch
+from row_checks import freeze, run_batch
 
 
 def edits(rng, count):
@@ -97,6 +97,7 @@ def main():
     digest = hashlib.sha256()
     stats = Counter()
     with TemporaryDirectory(prefix='cfcpp-string-') as directory:
+        snapshot = freeze(args, Path(directory))
         path = Path(directory) / 'edit.cpp'
         for start in range(0, len(cases), args.batch):
             rows = [example(case) for case in cases[start:start + args.batch]]
@@ -106,7 +107,7 @@ def main():
     report = dict(format='cfcpp.string-edits/1', standard='c++' + args.standard,
                   seed=args.seed, batch=args.batch, random=args.count, edits=len(cases),
                   source_sha256=digest.hexdigest(), checks=dict(stats),
-                  compiler_sha256=hashlib.sha256(args.compiler.read_bytes()).hexdigest())
+                  compiler_sha256=snapshot['tools']['cfcpp'], snapshot_sha256=snapshot)
     print(json.dumps(report, sort_keys=True))
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)

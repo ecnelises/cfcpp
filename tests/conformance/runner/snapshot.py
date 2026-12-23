@@ -22,10 +22,11 @@ def tree_digest(root):
     return tree.hexdigest()
 
 
-def snapshot(source, cases, destination, base=BASE):
+def snapshot_tools(source, destination, base=BASE, driver=None):
+    """Make every invocation in a batch use the same compiler and target library."""
     binary = destination / "bin"
     binary.mkdir()
-    original = (source / "cfcpp").resolve(strict=True)
+    original = (driver or source / "cfcpp").resolve(strict=True)
     prefix = original.parent.parent
     resources = next((path for path in (prefix / "lib/cfcpp", prefix.parent / "lib",
                                         base.parents[1] / "lib")
@@ -34,11 +35,18 @@ def snapshot(source, cases, destination, base=BASE):
     library = destination / "lib/cfcpp"
     shutil.copytree(resources, library)
     for name in TOOLS:
-        path = source / name
+        path = original if name == "cfcpp" else source / name
         if name != "cfcpp" and path.resolve(strict=True) == original:
             (binary / name).symlink_to("cfcpp")
         else:
             shutil.copy2(path, binary / name)
+    artifacts = {"tools": {name: digest(binary / name) for name in TOOLS},
+                 "library": tree_digest(library)}
+    return binary, artifacts
+
+
+def snapshot(source, cases, destination, base=BASE):
+    binary, artifacts = snapshot_tools(source, destination, base)
     models = destination / "models"
     models.mkdir()
     for name in ("emulate.py", "runtime_model.py", "stdio_model.py"):
@@ -53,8 +61,6 @@ def snapshot(source, cases, destination, base=BASE):
         for name, expected in case.units:
             require(hashes[files[case.path].parent / name] == expected,
                     f"translation unit changed during setup: {case.id} / {name}")
-    artifacts = {"tools": {name: digest(binary / name) for name in TOOLS},
-                 "library": tree_digest(library), "cases": tree_digest(frozen),
-                 "emulator_models": tree_digest(models),
-                 "clause_index": digest(base / "clauses.tsv"), "known_gaps": digest(base / "gaps.toml")}
+    artifacts.update(cases=tree_digest(frozen), emulator_models=tree_digest(models),
+                     clause_index=digest(base / "clauses.tsv"), known_gaps=digest(base / "gaps.toml"))
     return binary, [replace(case, path=files[case.path]) for case in cases], artifacts

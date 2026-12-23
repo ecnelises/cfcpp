@@ -3,6 +3,14 @@ from itertools import product
 import json
 import subprocess
 
+from conformance.runner.snapshot import snapshot_tools
+
+
+def freeze(args, directory):
+    binary, artifacts = snapshot_tools(args.compiler.parent, directory, driver=args.compiler)
+    args.compiler = binary / 'cfcpp'
+    return artifacts
+
 
 def run_batch(args, path, source, start, rows, stats, steps=16000000):
     path.write_text(source, encoding='ascii')
@@ -27,6 +35,8 @@ def run_batch(args, path, source, start, rows, stats, steps=16000000):
             if p.stdout or p.stderr:
                 raise SystemExit(f'unexpected native output {p.stdout!r} {p.stderr!r}')
             index = p.returncode
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise SystemExit(f'{engine} -O{level} malformed exit index: {index!r}')
         if index:
             bad = rows[index - 1] if 0 < index <= len(rows) else 'unexpected exit'
             raise SystemExit(f'{engine} -O{level} case {start + index - 1} ({index}) {bad}')
