@@ -6,18 +6,26 @@ vector<Tokens> split_arguments(const Tokens &ts) {
   if (ts.empty())
     return {};
   vector<Tokens> result(1);
-  int depth = 0;
+  // In a balanced group relational and shift operators cannot alter
+  // the surrounding template argument boundaries ([temp.names]).
+  int groups = 0, angles = 0;
   for (auto &t : ts) {
-    if (t.is(",") && !depth) {
+    if (t.is(",") && !groups && !angles) {
       result.emplace_back();
       continue;
     }
-    if (t.is("(") || t.is("[") || t.is("<") || t.is("{"))
-      ++depth;
-    if (t.is(")") || t.is("]") || t.is(">") || t.is("}"))
-      --depth;
-    if (t.is(">>") && depth >= 2)
-      depth -= 2;
+    if (t.is("(") || t.is("[") || t.is("{"))
+      ++groups;
+    else if (t.is(")") || t.is("]") || t.is("}"))
+      --groups;
+    else if (!groups) {
+      if (t.is("<"))
+        ++angles;
+      else if (t.is(">") && angles)
+        --angles;
+      else if (t.is(">>"))
+        angles = std::max(0, angles - 2);
+    }
     result.back().push_back(t);
   }
   return result;
