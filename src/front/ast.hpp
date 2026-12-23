@@ -345,6 +345,7 @@ struct Scope {
   Map<Variable *> vars;
   Map<Ty> names;
   vector<string> using_ns;
+  Map<string> namespace_alias;
   Map<vector<string>> using_functions;
   Map<Overloads> block_functions;
   struct Pack {
@@ -435,6 +436,7 @@ struct Context {
   Map<string> namespace_alias;
   std::unordered_set<string> namespaces;
   Map<vector<string>> inline_namespaces;
+  Map<vector<string>> namespace_uses;
   vector<ir::Data> strings;
   Map<string> literals;
   bool exceptions = false;

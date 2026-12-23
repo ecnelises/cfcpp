@@ -143,18 +143,31 @@ vector<string> Parser::paths(const string &name) const {
       }
     }
     result.push_back(std::move(path));
-    if (ctx.inline_namespaces.empty())
+    if (ctx.inline_namespaces.empty() && ctx.namespace_uses.empty())
       return;
-    // [namespace.def] The implicit using-directive of an inline namespace
-    // survives leaving the namespace body and applies to qualified lookup.
+    // [namespace.def], [namespace.udir] Keep namespace directives
+    // visible across extensions. A directive can lead back to a
+    // namespace already searched, so visit each path only once.
     size_t first = result.size() - 1;
     for (size_t i = first; i < result.size(); ++i) {
-      auto it = ctx.inline_namespaces.find(scope_of(result[i]));
-      if (it == ctx.inline_namespaces.end())
-        continue;
-      auto id = unqualified(result[i]);
-      for (auto &child : it->second)
-        result.push_back(child + "::" + id);
+      auto scope = scope_of(result[i]);
+      auto expand = [&](const auto &table) {
+        if (auto found = table.find(scope); found != table.end()) {
+          auto id = unqualified(result[i]);
+          for (auto &child : found->second) {
+            auto next = child + "::" + id;
+            if (std::find(result.begin() + first, result.end(), next) ==
+                result.end())
+              result.push_back(std::move(next));
+          }
+        }
+      };
+      expand(ctx.inline_namespaces);
+      const auto &key = result[i];
+      if (!ctx.names.contains(key) && !ctx.globals.contains(key) &&
+          !ctx.overloads.contains(key) && !ctx.generic.contains(key) &&
+          !ctx.namespaces.contains(key) && !ctx.namespace_alias.contains(key))
+        expand(ctx.namespace_uses);
     }
   };
   if (name.starts_with("::")) {
@@ -271,13 +284,9 @@ string Parser::qualified_id(bool ops) {
       break;
     if (auto type = lookup_type(name))
       name = type->plain->name;
-    if (!ctx.namespace_alias.empty())
-      for (auto &candidate : paths(name))
-        if (auto it = ctx.namespace_alias.find(candidate);
-            it != ctx.namespace_alias.end()) {
-          name = it->second;
-          break;
-        }
+    if (fn || !ctx.namespace_alias.empty())
+      if (auto target = namespace_target(name, true))
+        name = "::" + *target;
     name += "::";
     take("template");
   }
@@ -371,13 +380,9 @@ bool Parser::type_start() const {
     return false;
   name += peek(i++).text;
   while (is("::", i) && peek(i + 1).id()) {
-    if (!ctx.namespace_alias.empty())
-      for (auto &candidate : paths(name))
-        if (auto it = ctx.namespace_alias.find(candidate);
-            it != ctx.namespace_alias.end()) {
-          name = it->second;
-          break;
-        }
+    if (fn || !ctx.namespace_alias.empty())
+      if (auto target = namespace_target(name, true))
+        name = "::" + *target;
     if (auto type = lookup_type(name))
       name = type->plain->name;
     name += "::" + peek(i + 1).text;

@@ -97,6 +97,10 @@ Expr Parser::statement() {
   auto loc = peek().loc;
   if (is("{"))
     return compound();
+  if (is("namespace")) {
+    namespace_decl(false);
+    return empty(loc);
+  }
   if (is("try"))
     return try_block();
   if (take(";"))

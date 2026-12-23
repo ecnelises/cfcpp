@@ -9,31 +9,97 @@ void Parser::translation_unit() {
   while (!done())
     item();
 }
+// Store a canonical target when introducing an alias. The target
+// can itself end in an alias, including a block-scope declaration.
+std::optional<string> Parser::namespace_target(const string &name,
+                                               bool aliases_only) const {
+  if (!name.contains("::"))
+    for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope)
+      if (auto it = scope->namespace_alias.find(name);
+          it != scope->namespace_alias.end())
+        return it->second;
+  for (auto &path : paths(name)) {
+    if (auto it = ctx.namespace_alias.find(path);
+        it != ctx.namespace_alias.end())
+      return it->second;
+    if (ctx.namespaces.contains(path)) {
+      if (aliases_only)
+        return {};
+      return path;
+    }
+  }
+  return {};
+}
 void Parser::namespace_decl(bool inlined) {
   auto loc = need("namespace").loc;
   attributes();
   auto prev = ns;
-  string name = is("{") ? "__anonymous" : qualified_id();
+  // An original namespace definition introduces each component,
+  // without looking up an outer namespace of the same spelling.
+  string name = "__anonymous";
+  vector<std::pair<string, bool>> components;
+  if (!is("{"))
+    name = identifier().text;
+  components.emplace_back(name, inlined);
+  while (take("::")) {
+    if (inlined)
+      diagnostic(loc, "inline in a nested namespace definition must follow ::",
+                 "E.namespace.inline");
+    bool nested_inline = take("inline");
+    components.emplace_back(identifier().text, nested_inline);
+  }
   if (take("=")) {
-    string target = qualified_id();
+    if (inlined || components.size() != 1 || name == "__anonymous")
+      diagnostic(loc, "invalid namespace alias name", "E.namespace.alias");
+    auto target_name = qualified_id();
+    auto target = namespace_target(target_name);
+    if (!target)
+      diagnostic(loc, "unknown namespace '" + target_name + "'",
+                 "E.namespace.target");
     need(";");
-    auto qualified = qualify(name);
-    ctx.namespace_alias[qualified] = target;
-    if (exporting && module_scope)
-      module_scope->binding(qualified).namespace_alias = target;
+    auto qualified = fn ? name : qualify(name);
+    auto &aliases = fn ? scopes.back().namespace_alias : ctx.namespace_alias;
+    auto prev = aliases.find(qualified);
+    if ((prev != aliases.end() && prev->second != *target) ||
+        (fn ? (scopes.back().names.contains(name) ||
+               scopes.back().vars.contains(name))
+            : (ctx.namespaces.contains(qualified) ||
+               ctx.names.contains(qualified) ||
+               ctx.globals.contains(qualified) ||
+               ctx.overloads.contains(qualified))))
+      diagnostic(loc, "conflicting namespace alias '" + name + "'",
+                 "E.namespace.conflict");
+    aliases[qualified] = *target;
+    if (exporting && !fn && module_scope)
+      module_scope->binding(qualified).namespace_alias = *target;
     return;
   }
-  auto qualified = qualify(name);
-  if (name == "__anonymous")
-    scopes.back().using_ns.push_back(qualified);
-  if (inlined && !ctx.namespaces.contains(qualified))
-    ctx.inline_namespaces[prev].push_back(qualified);
-  ns = qualified;
-  ctx.namespaces.insert(ns);
+  if (fn)
+    diagnostic(loc, "a namespace definition requires namespace scope",
+               "E.namespace.scope");
   if (exporting && name == "__anonymous")
     diagnostic(loc, "an unnamed namespace cannot be exported",
                "E.module.export");
-  publish(ns);
+  for (auto &[component, is_inline] : components) {
+    auto qualified = qualify(component);
+    if (ctx.namespace_alias.contains(qualified))
+      diagnostic(loc, "cannot reopen a namespace alias",
+                 "E.namespace.conflict");
+    auto &nested = ctx.inline_namespaces;
+    if (is_inline) {
+      auto &children = nested[ns];
+      if (!ctx.namespaces.contains(qualified))
+        children.push_back(qualified);
+      else if (std::ranges::find(children, qualified) == children.end())
+        diagnostic(loc, "namespace was not originally inline",
+                   "E.namespace.inline");
+    }
+    if (component == "__anonymous" && !ctx.namespaces.contains(qualified))
+      ctx.namespace_uses[ns].push_back(qualified);
+    ns = qualified;
+    ctx.namespaces.insert(ns);
+    publish(ns);
+  }
   need("{");
   push();
   while (!take("}"))
@@ -61,12 +127,12 @@ void Parser::using_decl() {
     }
   } else if (take("namespace")) {
     auto name = qualified_id();
-    for (auto &p : paths(name))
-      if (ctx.namespaces.contains(p)) {
-        name = p;
-        break;
-      }
-    scopes.back().using_ns.push_back(name);
+    auto target = namespace_target(name);
+    if (!target)
+      diagnostic(loc, "unknown namespace '" + name + "'", "E.namespace.target");
+    auto &used = fn ? scopes.back().using_ns : ctx.namespace_uses[ns];
+    if (std::ranges::find(used, *target) == used.end())
+      used.push_back(*target);
   } else {
     take("typename");
     auto name = qualified_id(true);
@@ -914,6 +980,12 @@ void Parser::function_body(Function *f) {
   auto old_fn = fn;
   auto old_self = self;
   fn = f;
+  auto enclosing_ns = ns;
+  if (!f->owner && !friend_class && f->name.contains("::")) {
+    auto declared_in = scope_of(f->name);
+    if (ctx.namespaces.contains(declared_in))
+      ns = declared_in;
+  }
   if (f->result->placeholder())
     f->return_pattern = f->result;
   local_static_index = 0;
@@ -1029,6 +1101,7 @@ void Parser::function_body(Function *f) {
                         f->loc);
   }
   leave();
+  ns = std::move(enclosing_ns);
   fn = old_fn;
   self = old_self;
 }
