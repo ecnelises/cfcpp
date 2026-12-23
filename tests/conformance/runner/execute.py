@@ -1,5 +1,6 @@
 """Run only defined behavior on native machines or a reference compiler."""
 from dataclasses import dataclass, replace
+import hashlib
 import importlib.util
 import json
 import re
@@ -261,7 +262,27 @@ def reference(job, tmp, timeout):
     return compare(case, run.returncode, run.stdout, run.stderr, "reference-execute")
 
 
-def run_one(job, binary, host, timeout):
+@dataclass
+class Translation:
+    """One verified, immutable CFIR input for an optimization-level sweep."""
+    key: tuple = ()
+    module: bytes | None = None
+    digest: str = ""
+
+    def bind(self, job, binary, args):
+        # Never reuse a translation across distinct cases, snapshots, modes,
+        # targets, sysroots or commands, even if scheduling changes.
+        key = (replace(job, level=None), binary, tuple(args))
+        if self.key and self.key != key:
+            raise ValueError("incompatible front-end inputs in one sweep")
+        self.key = key
+
+    def accept(self, module):
+        self.module = module
+        self.digest = hashlib.sha256(module).hexdigest()
+
+
+def run_one(job, binary, host, timeout, translation=None):
     case, target = job.case, job.target
     phase = "prepare"
     try:
@@ -288,22 +309,26 @@ def run_one(job, binary, host, timeout):
                 return diagnostic(tool("check", *args), phase, case, True)
 
             phase = "front"
-            fe = tool("fe", *args)
-            fail = diagnostic(fe, phase, case)
-            if fail:
-                return fail
-            ir = json.loads(fe.stdout)
-            if not job.check_module(ir):
-                return error(phase, "unexpected module metadata")
-            phase = "verify"
-            verification = tool("opt", "--verify", "-", input=fe.stdout)
-            if verification.returncode or json.loads(verification.stdout) != {"valid": True}:
-                return error(phase, excerpt(verification.stderr))
+            if translation is None:
+                translation = Translation()
+            translation.bind(job, binary, args)
+            if translation.module is None:
+                fe = tool("fe", *args)
+                fail = diagnostic(fe, phase, case)
+                if fail:
+                    return fail
+                if not job.check_module(json.loads(fe.stdout)):
+                    return error(phase, "unexpected module metadata")
+                phase = "verify"
+                verification = tool("opt", "--verify", "-", input=fe.stdout)
+                if verification.returncode or json.loads(verification.stdout) != {"valid": True}:
+                    return error(phase, excerpt(verification.stderr))
+                translation.accept(fe.stdout)
             if case.mode in {"constexpr", "accept"}:
-                return Verdict("PASS", phase)
+                return Verdict("PASS", "verify")
 
             phase = "opt"
-            optimized = tool("opt", f"-O{job.level}", "-", input=fe.stdout)
+            optimized = tool("opt", f"-O{job.level}", "-", input=translation.module)
             if optimized.returncode:
                 return error(phase, excerpt(optimized.stderr))
             if not job.check_module(json.loads(optimized.stdout)):

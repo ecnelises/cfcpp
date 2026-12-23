@@ -3,9 +3,10 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 import hashlib
+from itertools import chain, groupby
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,7 +17,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from runner import edg
-from runner.execute import Invocation, Verdict, outcome, run_one
+from runner.execute import Invocation, Translation, Verdict, outcome, run_one
 from runner.snapshot import snapshot
 from runner.plan import BASE, DRAFTS, VM_MODES, YEARS, load_cases, load_gaps, require
 
@@ -132,6 +133,15 @@ def schedule(cases, host, targets, levels, oracle, roots=None, future=False, ref
                              reference_args=tuple(reference_args))
 
 
+def sweeps(plan, repeat_front):
+    if repeat_front:
+        for job in plan:
+            yield (job,)
+        return
+    for _, jobs in groupby(plan, lambda job: replace(job, level=None)):
+        yield tuple(jobs)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=BASE.parents[1] / "build/bin")
@@ -141,6 +151,8 @@ def main():
     modes.add_argument("--future", action="store_true",
                        help="run only the experimental mode on C++26 baseline cases")
     parser.add_argument("--levels", default="0,2", help="comma-separated optimization levels")
+    parser.add_argument("--repeat-front", action="store_true",
+                        help="independently compile source for each optimization level")
     parser.add_argument("--filter", default="", help="regular expression on case identifiers")
     parser.add_argument("-j", "--jobs", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=20)
@@ -207,20 +219,30 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
     require(plan, "no applicable tests for the selected targets")
     run = partial(run_one, binary=binary, host=host, timeout=args.timeout)
 
-    def check(job):
+    def check(job, translation):
         case = job.case
         if job.reference and (why := reference_skip(case, reference_modes[case.year])):
             v = Verdict("SKIP", "reference", why)
         else:
-            v = run(job)
+            v = run(job, translation=translation)
         if not job.reference:
             v = outcome(v, gaps.get((case.id, case.year)))
-        return report_row(job, v, lookup)
+        row = report_row(job, v, lookup)
+        if translation.digest:
+            row["front_ir_sha256"] = translation.digest
+        return row
+
+    def check_sweep(jobs):
+        # Keep no IR in the result queue. In-flight bytes are bounded by
+        # the worker count and are not shared across worker threads.
+        translation = Translation()
+        return [check(job, translation) for job in jobs]
 
     groups = defaultdict(list)
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        for row in pool.map(check, plan):
+        batches = pool.map(check_sweep, sweeps(plan, args.repeat_front))
+        for row in chain.from_iterable(batches):
             results.append(row)
             for key in ("role", "standard", "mode", "target", "configuration"):
                 groups[key, row[key]].append(row)
@@ -239,6 +261,7 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         references[DRAFTS[y]] = {"indexed_labels": len(lookup[y]), "referenced_labels": sorted(labels),
                                  "unreferenced_count": len(lookup[y].keys() - labels)}
     data = {"format": "cfcpp.tests/1", "compiler": version,
+            "repeat_front": args.repeat_front,
             "binary_sha256": hashes["tools"]["cfcpp"], "snapshot_sha256": hashes,
             "cross_sysroots": {target: str(root) for target, root in roots.items()},
             "clause_index_sha256": hashes["clause_index"],

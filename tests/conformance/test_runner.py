@@ -11,9 +11,9 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from runner.execute import Invocation, Verdict, compare, diagnostic, outcome, run_one
+from runner.execute import Invocation, Translation, Verdict, compare, diagnostic, outcome, run_one
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
-from run import counts, junit, schedule, runtime_roots, report_row, reference_skip
+from run import counts, junit, schedule, sweeps, runtime_roots, report_row, reference_skip
 
 
 class TestHarness(unittest.TestCase):
@@ -118,6 +118,45 @@ class TestHarness(unittest.TestCase):
                     self.assertEqual(command[0].name, name)
                     self.assertEqual([arg for arg in command[1:] if str(arg).startswith(
                         ("-ffreestanding", "--sysroot="))], flags)
+
+    def test_same_verified_input_per_optimization_sweep(self):
+        host = "x86_64-linux"
+        module = json.dumps({"format": "cfcpp.ir/1", "standard": "c++20", "target": host}).encode()
+        case = replace(self.case, mode="run", code="", result=0)
+        jobs = list(schedule([case], host, [host, "vm"], [0, 2], "ref"))
+        groups = list(sweeps(jobs, False))
+        self.assertEqual([len(group) for group in groups], [2, 2, 1])
+        self.assertEqual(list(sweeps(jobs, True)), [(job,) for job in jobs])
+        translation = Translation()
+        replies = (module, b'{"valid":true}', module, b"", b"", module, b"", b"")
+        with patch("runner.execute.invoke",
+                   side_effect=[CompletedProcess([], 0, data, b"") for data in replies]) as log:
+            for job in groups[0]:
+                self.assertEqual(run_one(job, Path("bin"), host, 1, translation).status, "PASS")
+            self.assertEqual(translation.digest, hashlib.sha256(module).hexdigest())
+            self.assertEqual(log.call_count, 8)
+            for index, opt in ((2, "-O0"), (5, "-O2")):
+                self.assertIn(opt, log.call_args_list[index].args[0])
+                self.assertEqual(log.call_args_list[index].args[3], module)
+            self.assertNotEqual(log.call_args_list[2].args[1], log.call_args_list[5].args[1])
+            for other in (groups[1][0], replace(job, sysroot=Path("different")),
+                          replace(job, case=replace(case, year=26))):
+                result = run_one(other, Path("bin"), host, 1, translation)
+                self.assertEqual(result.status, "ERROR")
+                self.assertIn("incompatible", result.detail)
+            self.assertEqual(log.call_count, 8)
+
+    def test_invalid_translation_is_never_shared(self):
+        job = Invocation(replace(self.case, mode="run", code=""), "vm", 0)
+        translation = Translation()
+        proc = CompletedProcess([], 0, b'{"format":"invalid","standard":"c++20","target":"vm"}', b"")
+        with patch("runner.execute.invoke", return_value=proc) as invoke:
+            for level in (0, 2):
+                result = run_one(replace(job, level=level), Path("bin"), "host", 1, translation)
+                self.assertEqual((result.status, result.phase), ("ERROR", "front"))
+            self.assertEqual(invoke.call_count, 2)
+            self.assertIsNone(translation.module)
+            self.assertFalse(translation.digest)
 
     def test_cross_libc_selection(self):
         cross, host = "riscv64-linux", "x86_64-linux"
