@@ -1,7 +1,7 @@
 #pragma once
 #include <__cf/invoke>
 #if __cplusplus >= 202603L
-#include <compare>
+#include <__cf/synth_compare>
 #endif
 
 namespace std {
@@ -84,26 +84,6 @@ struct basic_common_reference<T, R, TQ, RQ> {
 #endif
 
 #if __cplusplus >= 202603L
-namespace __cf {
-template <class T, class U>
-  requires(
-      requires(T &x, U &y) { x <=> y; } ||
-      requires(T &x, U &y) {
-        x < y;
-        y < x;
-      })
-constexpr auto synth_compare(T &x, U &y) {
-  if constexpr (requires { x <=> y; })
-    return x <=> y;
-  else {
-    if (x < y)
-      return weak_ordering::less;
-    if (y < x)
-      return weak_ordering::greater;
-    return weak_ordering::equivalent;
-  }
-}
-} // namespace __cf
 template <class T, class U>
   requires(is_same_v<remove_const_t<T>, remove_const_t<U>> &&
            requires(T &x, U &y) { x == y; })

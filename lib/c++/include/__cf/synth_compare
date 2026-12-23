@@ -1,0 +1,22 @@
+#pragma once
+#include <compare>
+namespace std {
+namespace __cf {
+template <class T, class U>
+  requires requires(const T &x, const U &y) {
+    { x < y } -> BooleanTestable;
+    { y < x } -> BooleanTestable;
+  }
+constexpr auto synth_compare(const T &x, const U &y) {
+  if constexpr (three_way_comparable_with<T, U>)
+    return x <=> y;
+  else {
+    if (x < y)
+      return weak_ordering::less;
+    if (y < x)
+      return weak_ordering::greater;
+    return weak_ordering::equivalent;
+  }
+}
+} // namespace __cf
+} // namespace std

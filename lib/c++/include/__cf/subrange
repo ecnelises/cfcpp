@@ -215,5 +215,9 @@ struct tuple_element<1, const ranges::subrange<I, S, K>> {
 namespace __cf {
 template <class I, class S, ranges::subrange_kind K>
 inline constexpr bool tuple_like<ranges::subrange<I, S, K>> = true;
-}
+#if __cplusplus >= 202302L
+template <class I, class S, ranges::subrange_kind K>
+inline constexpr bool is_subrange<ranges::subrange<I, S, K>> = true;
+#endif
+} // namespace __cf
 } // namespace std

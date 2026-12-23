@@ -1,0 +1,101 @@
+#pragma once
+#include <__cf/sequence>
+#include <__cf/tuple_meta>
+#include <__cf/version_utility>
+namespace std {
+struct piecewise_construct_t {
+  explicit constexpr piecewise_construct_t() = default;
+};
+inline constexpr piecewise_construct_t piecewise_construct{};
+struct in_place_t {
+  explicit constexpr in_place_t() = default;
+};
+inline constexpr in_place_t in_place{};
+template <class T> struct in_place_type_t {
+  explicit constexpr in_place_type_t() = default;
+};
+template <class T> inline constexpr in_place_type_t<T> in_place_type{};
+template <size_t I> struct in_place_index_t {
+  explicit constexpr in_place_index_t() = default;
+};
+template <size_t I> inline constexpr in_place_index_t<I> in_place_index{};
+
+template <class T> constexpr remove_reference_t<T> &&move(T &&x) noexcept {
+  return static_cast<remove_reference_t<T> &&>(x);
+}
+template <class T>
+constexpr conditional_t<!is_nothrow_move_constructible_v<T> &&
+                            is_copy_constructible_v<T>,
+                        const T &, T &&>
+move_if_noexcept(T &x) noexcept {
+  return static_cast<T &&>(x);
+}
+template <class T> constexpr T &&forward(remove_reference_t<T> &x) noexcept {
+  return static_cast<T &&>(x);
+}
+template <class T> constexpr T &&forward(remove_reference_t<T> &&x) noexcept {
+  static_assert(!is_lvalue_reference_v<T>);
+  return static_cast<T &&>(x);
+}
+namespace __cf {
+// [forward] The pattern supplies const and the reference category. Keep
+// any cv-qualification already present on the forwarded object.
+template <class T, class U> constexpr auto &&forward_like(U &&value) noexcept {
+  using U0 = remove_reference_t<U>;
+  using V =
+      conditional_t<is_const_v<remove_reference_t<T>>, add_const_t<U0>, U0>;
+  if constexpr (is_lvalue_reference_v<T &&>)
+    return static_cast<V &>(value);
+  else
+    return static_cast<V &&>(value);
+}
+} // namespace __cf
+#if __cplusplus >= 202302L
+template <class T, class U> constexpr auto &&forward_like(U &&value) noexcept {
+  return __cf::forward_like<T>(static_cast<U &&>(value));
+}
+#endif
+template <class T> constexpr const T &as_const(T &x) noexcept { return x; }
+template <class T> void as_const(const T &&) = delete;
+template <class T, class U = T> constexpr T exchange(T &a, U &&b) {
+  T old = static_cast<T &&>(a);
+  a = static_cast<U &&>(b);
+  return old;
+}
+#if __cplusplus >= 202302L
+template <class T>
+constexpr underlying_type_t<T> to_underlying(T value) noexcept {
+  return static_cast<underlying_type_t<T>>(value);
+}
+#endif
+template <class A, class B> constexpr bool cmp_equal(A a, B b) {
+  if ((a < 0) != (b < 0))
+    return false;
+  return static_cast<unsigned long long>(a) ==
+         static_cast<unsigned long long>(b);
+}
+template <class A, class B> constexpr bool cmp_less(A a, B b) {
+  if ((a < 0) != (b < 0))
+    return a < 0;
+  return static_cast<unsigned long long>(a) <
+         static_cast<unsigned long long>(b);
+}
+template <class A, class B> constexpr bool cmp_not_equal(A a, B b) {
+  return !cmp_equal(a, b);
+}
+template <class A, class B> constexpr bool cmp_greater(A a, B b) {
+  return cmp_less(b, a);
+}
+template <class A, class B> constexpr bool cmp_less_equal(A a, B b) {
+  return !cmp_less(b, a);
+}
+template <class A, class B> constexpr bool cmp_greater_equal(A a, B b) {
+  return !cmp_less(a, b);
+}
+#if __cplusplus >= 202302L
+[[noreturn]] inline void unreachable() noexcept { __builtin_unreachable(); }
+#endif
+} // namespace std
+#if __cplusplus >= 202603L
+#include <__cf/constant_wrapper>
+#endif
