@@ -1,0 +1,175 @@
+#pragma once
+#include <__cf/format_parse>
+#include <__cf/monostate>
+#include <__cf/numeric_locale>
+#include <__cf/visit_invoke>
+
+namespace std {
+template <class Context> class basic_format_arg {
+  using C = typename Context::char_type;
+  using Value = __fmt::argument<C>;
+  Value __value;
+
+public:
+  class handle {
+    Value __arg;
+
+  public:
+    constexpr explicit handle(Value v) : __arg(v) {}
+    constexpr void format(basic_format_parse_context<C> &p, Context &f) const {
+      __arg.apply(p, addressof(f), __arg.object);
+    }
+  };
+  constexpr basic_format_arg() noexcept : __value{} {}
+  constexpr explicit basic_format_arg(Value v) noexcept : __value(v) {}
+  constexpr explicit operator bool() const noexcept {
+    return __value.kind != __fmt::unknown;
+  }
+
+  template <class R, bool Exact, class F> constexpr R __visit(F &&f) const {
+    auto n = __value.negative ? 0ULL - __value.number : __value.number;
+    // Pass a distinct value of the promoted alternative to the visitor.
+#define __CF_ARG(kind, expr)                                                   \
+  case __fmt::kind:                                                            \
+    return __cf::visit_invoke<R, Exact>(static_cast<F &&>(f), expr)
+    switch (__value.kind) {
+      __CF_ARG(sint, static_cast<int>(n));
+      __CF_ARG(uint, static_cast<unsigned int>(n));
+      __CF_ARG(swide, static_cast<long long>(n));
+      __CF_ARG(uwide, static_cast<unsigned long long>(n));
+      __CF_ARG(boolean, bool(n));
+      __CF_ARG(character, static_cast<C>(n));
+      __CF_ARG(real32, static_cast<float>(__value.real));
+      __CF_ARG(real64, static_cast<double>(__value.real));
+      __CF_ARG(extended, static_cast<long double>(__value.real));
+      __CF_ARG(cstring, static_cast<const C *>(__value.chars));
+      __CF_ARG(text, basic_string_view<C>(__value.chars, __value.length));
+      __CF_ARG(pointer, static_cast<const void *>(__value.object));
+      __CF_ARG(custom, handle(__value));
+    default:
+      return __cf::visit_invoke<R, Exact>(static_cast<F &&>(f), monostate{});
+    }
+#undef __CF_ARG
+  }
+#if __cplusplus >= 202603L
+  template <class F> constexpr decltype(auto) visit(F &&f) const {
+    return __visit<invoke_result_t<F, monostate>, true>(static_cast<F &&>(f));
+  }
+  template <class R, class F> constexpr R visit(F &&f) const {
+    return __visit<R, false>(static_cast<F &&>(f));
+  }
+#endif
+};
+template <class F, class Context>
+constexpr decltype(auto) visit_format_arg(F &&f,
+                                          basic_format_arg<Context> arg) {
+  return arg.template __visit<invoke_result_t<F, monostate>, true>(
+      static_cast<F &&>(f));
+}
+namespace __fmt {
+template <class Context, size_t N> struct store {
+  argument<typename Context::char_type> values[N + 1];
+};
+} // namespace __fmt
+template <class Context> class basic_format_args {
+  using Value = __fmt::argument<typename Context::char_type>;
+  const Value *__ptr;
+  size_t __size;
+
+public:
+#if __cplusplus < 202603L
+  constexpr basic_format_args() noexcept : __ptr(nullptr), __size(0) {}
+#endif
+  constexpr basic_format_args(const Value *p, size_t n) noexcept
+      : __ptr(p), __size(n) {}
+  template <size_t N>
+  constexpr basic_format_args(const __fmt::store<Context, N> &s) noexcept
+      : __ptr(s.values), __size(N) {}
+  constexpr basic_format_arg<Context> get(size_t i) const noexcept {
+    if (i < __size)
+      return basic_format_arg<Context>(__ptr[i]);
+    return basic_format_arg<Context>();
+  }
+  constexpr const Value *__data() const noexcept { return __ptr; }
+  constexpr size_t __count() const noexcept { return __size; }
+};
+template <class Context, size_t N>
+basic_format_args(__fmt::store<Context, N>) -> basic_format_args<Context>;
+
+template <class Out, class C> class basic_format_context {
+public:
+  using iterator = Out;
+  using char_type = C;
+  template <class T> using formatter_type = formatter<T, C>;
+
+private:
+  using Args = basic_format_args<basic_format_context>;
+  const __fmt::argument<C> *__data;
+  size_t __count;
+  Out __dest;
+  const std::locale *__loc;
+
+public:
+  constexpr basic_format_context(Args args, Out dest, const std::locale *loc)
+      : __data(args.__data()), __count(args.__count()), __dest(std::move(dest)),
+        __loc(loc) {}
+  basic_format_context(const basic_format_context &) = delete;
+  basic_format_context &operator=(const basic_format_context &) = delete;
+  constexpr basic_format_arg<basic_format_context>
+  arg(size_t id) const noexcept {
+    return Args(__data, __count).get(id);
+  }
+  std::locale locale() { return __loc ? *__loc : std::locale(); }
+  constexpr iterator out() { return std::move(__dest); }
+  constexpr void advance_to(iterator it) { __dest = std::move(it); }
+  constexpr __fmt::context<C> __nested(basic_string<C> &text) const {
+    using Storage = basic_format_args<__fmt::context<C>>;
+    return __fmt::context<C>(Storage(__data, __count), std::back_inserter(text),
+                             __loc);
+  }
+  constexpr int __dimension(size_t id) const {
+    if (id >= __count)
+      __fmt::fail("argument index out of range");
+    const auto &v = __data[id];
+    if (!__fmt::integer(v.kind) || v.negative || v.number > 2147483647u)
+      __fmt::fail("invalid width or precision");
+    return static_cast<int>(v.number);
+  }
+};
+template <class Context = format_context, class... Args>
+constexpr auto make_format_args(Args &...args) {
+  using C = typename Context::char_type;
+  return __fmt::store<Context, sizeof...(Args)>{
+      {__fmt::wrap<C, Context>(args)...}};
+}
+template <class... Args> constexpr auto make_wformat_args(Args &...args) {
+  return make_format_args<wformat_context>(args...);
+}
+namespace __fmt {
+template <class C, class Context>
+constexpr field<C> resolve(field<C> f, Context &ctx) {
+  if (f.width_arg != no_index)
+    f.width = ctx.__dimension(f.width_arg);
+  if (f.precision_arg != no_index)
+    f.precision = ctx.__dimension(f.precision_arg);
+  return f;
+}
+template <class T, class C, class F = formatter<remove_const_t<T>, C>>
+concept formattable_as =
+    semiregular<F> && requires(F &f, const F &cf, T &&x, context<C> &fc,
+                               basic_format_parse_context<C> &pc) {
+      {
+        f.parse(pc)
+      } -> same_as<typename basic_format_parse_context<C>::iterator>;
+      { cf.format(x, fc) } -> same_as<typename context<C>::iterator>;
+    };
+} // namespace __fmt
+#if __cplusplus >= 202302L
+template <class T, class C>
+concept formattable = __fmt::formattable_as<remove_reference_t<T>, C>;
+#endif
+#if __cplusplus >= 202603L
+template <class T>
+inline constexpr bool enable_nonlocking_formatter_optimization = false;
+#endif
+} // namespace std

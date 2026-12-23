@@ -119,11 +119,58 @@ def character_names(ucd):
     yield from table("NameIndex", "name_index", offsets)
 
 
+def grapheme_data(ucd):
+    # One 32-bit word per constant run. Bits 10..30 hold its last code point.
+    props = [0] * 0x110000
+    def mark(span, flags):
+        first, last = interval(span)
+        for c in range(first, last + 1):
+            props[c] |= flags
+
+    classes = ("Other CR LF Control Extend ZWJ Regional_Indicator Prepend "
+               "SpacingMark L V T LV LVT").split()
+    for span, name in fields(ucd, "auxiliary/GraphemeBreakProperty"):
+        mark(span, classes.index(name))
+    for span, name, *tail in fields(ucd, "DerivedCoreProperties"):
+        if name == "InCB":
+            value = ("None", "Consonant", "Extend", "Linker").index(tail[0])
+            mark(span, value << 4)
+        if name == "Grapheme_Extend":
+            mark(span, 512)
+    for span, name in fields(ucd, "emoji/emoji-data"):
+        if name == "Extended_Pictographic":
+            mark(span, 64)
+    for span, width in fields(ucd, "EastAsianWidth"):
+        if width in ("W", "F"):
+            mark(span, 128)
+    for span in ("4DC0..4DFF", "1F300..1F5FF", "1F900..1F9FF"):
+        mark(span, 128)
+    for span, category in fields(ucd, "extracted/DerivedGeneralCategory"):
+        if category[0] in "CZ":
+            mark(span, 256)
+    props[32] &= ~256
+
+    # LV and LVT alternate regularly throughout the Hangul syllable block.
+    for cp in range(0xAC00, 0xD7A4):
+        assert props[cp] == 128 + (13 if (cp - 0xAC00) % 28 else 12)
+        props[cp] = 128
+    rows = [(cp << 10) | v for cp, v in enumerate(props)
+            if cp == len(props) - 1 or props[cp + 1] != v]
+    yield NOTICE + "#pragma once\n\nnamespace std::__fmt {\n"
+    yield f"inline constexpr unsigned property_count = {len(rows)};\n"
+    yield "// clang-format off\nconstexpr const char32_t *property_data() {\n  return\n"
+    for i in range(0, len(rows), 6):
+        block = "".join(f"\\x{x:08x}" for x in rows[i:i + 6])
+        yield f'      U"{block}"' + (";\n" if i + 6 >= len(rows) else "\n")
+    yield "}\n// clang-format on\n} // namespace std::__fmt\n"
+
+
 def tables(ucd, check):
-    for file, generate in (("unicode_data.inc", properties),
-                           ("unicode_names.inc", character_names)):
+    for file, generate in (("src/front/unicode_data.inc", properties),
+                           ("src/front/unicode_names.inc", character_names),
+                           ("lib/c++/include/__cf/format_data", grapheme_data)):
         data = "".join(generate(ucd)).encode("ascii")
-        path = ROOT / "src" / "front" / file
+        path = ROOT / file
         if check:
             if path.read_bytes() != data:
                 raise SystemExit(f"outdated Unicode data in {path}")

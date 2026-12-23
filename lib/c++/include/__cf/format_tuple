@@ -1,0 +1,128 @@
+#pragma once
+#include <__cf/format_render>
+#include <tuple>
+
+namespace std::__fmt {
+template <class C>
+constexpr basic_string_view<C> literal(const char *narrow,
+                                       const wchar_t *wide) {
+  if constexpr (is_same_v<C, char>)
+    return narrow;
+  else
+    return wide;
+}
+template <class C> struct sequence {
+  using View = basic_string_view<C>;
+  field<C> outer;
+  View separator = literal<C>(", ", L", ");
+  View opening, closing;
+  constexpr sequence(View a, View b) : opening(a), closing(b) {}
+  constexpr void set_separator(View s) noexcept { separator = s; }
+  constexpr void set_brackets(View a, View b) noexcept {
+    opening = a;
+    closing = b;
+  }
+  constexpr void options(cursor<C> &c) {
+    outer = field<C>();
+    if (c.peek() != ':')
+      c.alignment(outer);
+    if (c.peek() == '0')
+      fail("invalid sequence width");
+    if (digit(c.peek()) || c.peek() == '{')
+      outer.width = c.dimension(outer.width_arg);
+  }
+  template <class Context>
+  constexpr auto finish(const basic_string<C> &s, Context &ctx) const {
+    auto f = resolve(outer, ctx);
+    if (f.width == 0)
+      return copy_to(ctx.out(), s);
+    basic_string<C> padded;
+    format_text(padded, f, s.data(), s.size(), '"');
+    return copy_to(ctx.out(), padded);
+  }
+};
+template <class F, class P>
+constexpr void parse_empty(F &fmt, P &pc, bool debug) {
+  auto end = fmt.parse(pc);
+  if (end != pc.begin())
+    fail("expected an empty element specification");
+  if constexpr (requires { fmt.set_debug_format(); })
+    if (debug)
+      fmt.set_debug_format();
+}
+template <class Object, class C, class... Ts>
+struct tuple_formatter : sequence<C> {
+private:
+  using Elements = tuple<formatter<remove_cvref_t<Ts>, C>...>;
+  Elements elements;
+  using Source =
+      conditional_t<(formattable<const Ts, C> && ...), const Object, Object>;
+  template <size_t I, class P> constexpr void prepare(P &pc) {
+    if constexpr (I < sizeof...(Ts)) {
+      parse_empty(std::get<I>(elements), pc, true);
+      prepare<I + 1>(pc);
+    }
+  }
+  template <size_t I, class Context>
+  constexpr void write(Source &values, basic_string<C> &s,
+                       Context &inner) const {
+    if constexpr (I < sizeof...(Ts)) {
+      if constexpr (I != 0)
+        s.append(this->separator);
+      auto &f = std::get<I>(elements);
+      inner.advance_to(f.format(std::get<I>(values), inner));
+      write<I + 1>(values, s, inner);
+    }
+  }
+
+public:
+  constexpr tuple_formatter()
+      : sequence<C>(literal<C>("(", L"("), literal<C>(")", L")")) {}
+  template <class P> constexpr typename P::iterator parse(P &pc) {
+    auto &c = pc.__cursor();
+    this->options(c);
+    if (c.peek() == 'm') {
+      if (sizeof...(Ts) != 2)
+        fail("map entries have two elements");
+      ++c.pos;
+      this->set_separator(literal<C>(": ", L": "));
+      this->set_brackets({}, {});
+    } else if (c.peek() == 'n') {
+      ++c.pos;
+      this->set_brackets({}, {});
+    }
+    if (c.pos < c.size && c.peek() != '}')
+      fail("invalid tuple specifier");
+    prepare<0>(pc);
+    return pc.begin();
+  }
+  template <class Context>
+  constexpr typename Context::iterator format(Source &values,
+                                              Context &ctx) const {
+    basic_string<C> s(this->opening);
+    auto inner = ctx.__nested(s);
+    write<0>(values, s, inner);
+    s.append(this->closing);
+    return this->finish(s, ctx);
+  }
+};
+} // namespace std::__fmt
+namespace std {
+template <class C, class A, class B>
+  requires(formattable<A, C> && formattable<B, C>)
+struct formatter<pair<A, B>, C> : __fmt::tuple_formatter<pair<A, B>, C, A, B> {
+};
+template <class C, class... T>
+  requires(formattable<T, C> && ...)
+struct formatter<tuple<T...>, C>
+    : __fmt::tuple_formatter<tuple<T...>, C, T...> {};
+#if __cplusplus >= 202603L
+template <class A, class B>
+inline constexpr bool enable_nonlocking_formatter_optimization<pair<A, B>> =
+    enable_nonlocking_formatter_optimization<remove_cvref_t<A>> &&
+    enable_nonlocking_formatter_optimization<remove_cvref_t<B>>;
+template <class... T>
+inline constexpr bool enable_nonlocking_formatter_optimization<tuple<T...>> =
+    (enable_nonlocking_formatter_optimization<remove_cvref_t<T>> && ...);
+#endif
+} // namespace std

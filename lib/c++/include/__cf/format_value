@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/insert_iterator>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -24,30 +25,60 @@ namespace __cf {
 template <class Alloc> class BitReference;
 }
 #endif
+template <class T, class C = char> struct formatter {
+  formatter() = delete;
+  formatter(const formatter &) = delete;
+  formatter &operator=(const formatter &) = delete;
+};
+template <class C> class basic_format_parse_context;
+template <class Out, class C> class basic_format_context;
+template <class Context> class basic_format_args;
+template <class Context> class basic_format_arg;
 namespace __fmt {
-#if __cplusplus >= 202302L
-template <class T> inline constexpr bool bit_reference = false;
-template <class A>
-inline constexpr bool bit_reference<__cf::BitReference<A>> = true;
-#endif
+template <class C>
+using context = basic_format_context<back_insert_iterator<basic_string<C>>, C>;
+}
+using format_context = __fmt::context<char>;
+using wformat_context = __fmt::context<wchar_t>;
+using format_args = basic_format_args<format_context>;
+using wformat_args = basic_format_args<wformat_context>;
+using format_parse_context = basic_format_parse_context<char>;
+using wformat_parse_context = basic_format_parse_context<wchar_t>;
+namespace __fmt {
+// Keep the promoted type for argument visitation. Parsing and rendering
+// use a common presentation for several of these alternatives.
 enum tag {
   unknown,
   sint,
   uint,
+  swide,
+  uwide,
   boolean,
   character,
   text,
+  cstring,
   real32,
   real64,
-  pointer
+  extended,
+  pointer,
+  custom
 };
-struct value {
+constexpr bool integer(tag k) {
+  return k == sint || k == uint || k == swide || k == uwide;
+}
+constexpr bool floating(tag k) {
+  return k == real32 || k == real64 || k == extended;
+}
+constexpr bool string_kind(tag k) { return k == text || k == cstring; }
+template <class C> struct argument {
   tag kind;
   bool negative;
   unsigned long long number;
-  double real;
-  const char *chars;
+  long double real;
+  const C *chars;
   size_t length;
+  const void *object;
+  void (*apply)(basic_format_parse_context<C> &, void *, const void *);
 };
 [[noreturn]] constexpr void fail(const char *message) {
   if (__builtin_is_constant_evaluated())
@@ -55,70 +86,107 @@ struct value {
   else
     throw format_error(message);
 }
-template <class T> constexpr tag kind_of() {
-  using U = __builtin_cfcpp_type(decay, T);
-  if constexpr (__builtin_cfcpp_trait(is_same, U, char))
+template <class T, class C> inline constexpr bool string_type = false;
+template <class C, class Traits, class Alloc>
+inline constexpr bool string_type<basic_string<C, Traits, Alloc>, C> = true;
+template <class C, class Traits>
+inline constexpr bool string_type<basic_string_view<C, Traits>, C> = true;
+
+template <class T, class C> constexpr tag builtin_kind() {
+  using U = decay_t<T>;
+  if constexpr (is_same_v<U, C> || is_same_v<U, char>)
     return character;
-  if constexpr (__builtin_cfcpp_trait(is_same, U, bool))
+  else if constexpr (is_same_v<U, bool>)
     return boolean;
-#if __cplusplus >= 202302L
-  if constexpr (bit_reference<U>)
-    return boolean;
-#endif
-  if constexpr (__builtin_cfcpp_trait(is_integral, U)) {
-    if constexpr (__builtin_cfcpp_trait(is_signed, U))
-      return sint;
+  else if constexpr (is_same_v<U, wchar_t> || is_same_v<U, char8_t> ||
+                     is_same_v<U, char16_t> || is_same_v<U, char32_t>)
+    return unknown;
+  else if constexpr (is_integral_v<U>) {
+    if constexpr (is_signed_v<U>)
+      return sizeof(U) <= sizeof(int) ? sint : swide;
     else
-      return uint;
-  }
-  if constexpr (__builtin_cfcpp_trait(is_same, U, float))
+      return sizeof(U) <= sizeof(unsigned int) ? uint : uwide;
+  } else if constexpr (is_same_v<U, float>)
     return real32;
-  if constexpr (__builtin_cfcpp_trait(is_floating_point, U))
+  else if constexpr (is_same_v<U, double>)
     return real64;
-  if constexpr (__builtin_cfcpp_trait(is_same, U, const char *) ||
-                __builtin_cfcpp_trait(is_same, U, char *) ||
-                __builtin_cfcpp_trait(is_same, U, string) ||
-                __builtin_cfcpp_trait(is_same, U, string_view))
+  else if constexpr (is_same_v<U, long double>)
+    return extended;
+  else if constexpr (is_same_v<U, const C *> || is_same_v<U, C *>)
+    return cstring;
+  else if constexpr (string_type<U, C>)
     return text;
-  if constexpr (__builtin_cfcpp_trait(is_same, U, void *) ||
-                __builtin_cfcpp_trait(is_same, U, const void *) ||
-                __builtin_cfcpp_trait(is_null_pointer, U))
+  else if constexpr (is_same_v<U, void *> || is_same_v<U, const void *> ||
+                     is_null_pointer_v<U>)
     return pointer;
-  return unknown;
+  else
+    return unknown;
 }
-template <class T> constexpr value type_value() {
-  value v{};
-  v.kind = kind_of<T>();
+template <class T, class C, class Context> struct dispatch {
+  using U = remove_cvref_t<T>;
+  static constexpr void apply(basic_format_parse_context<C> &pc, void *output,
+                              const void *object) {
+    typename Context::template formatter_type<U> f;
+    pc.advance_to(f.parse(pc));
+    if (output) {
+      auto *fc = static_cast<Context *>(output);
+      const auto &cf = f;
+      const auto *p = static_cast<const U *>(object);
+      if constexpr (requires(const U &x, Context &ctx) { cf.format(x, ctx); })
+        fc->advance_to(cf.format(*p, *fc));
+      else
+        fc->advance_to(cf.format(*const_cast<U *>(p), *fc));
+    }
+  }
+};
+template <class T, class C = char, class Context = context<C>>
+constexpr argument<C> type_value() {
+  argument<C> v{};
+  v.kind = builtin_kind<T, C>();
+  if constexpr (builtin_kind<T, C>() == unknown) {
+    using F = typename Context::template formatter_type<remove_cvref_t<T>>;
+    if constexpr (requires(F &f, const F &cf, basic_format_parse_context<C> &p,
+                           Context &c, T &arg) {
+                    F{};
+                    f.parse(p);
+                    cf.format(arg, c);
+                  }) {
+      v.kind = custom;
+      v.apply = &dispatch<T, C, Context>::apply;
+    }
+  }
   return v;
 }
-template <class T> constexpr value wrap(T &data) {
-  auto v = type_value<T>();
-  if constexpr (kind_of<T>() == text) {
-    if constexpr (__builtin_cfcpp_trait(is_pointer,
-                                        __builtin_cfcpp_type(decay, T))) {
-      v.chars = data;
-      if (!v.chars)
-        fail("null string argument");
-      while (v.chars[v.length])
-        ++v.length;
-    } else {
-      v.chars = data.data();
-      v.length = data.size();
-    }
-  } else if constexpr (kind_of<T>() == real32 || kind_of<T>() == real64) {
+template <class C = char, class Context = context<C>, class T>
+constexpr argument<C> wrap(T &data) {
+  auto v = type_value<T, C, Context>();
+  constexpr tag k = builtin_kind<T, C>();
+  if constexpr (k == cstring) {
+    v.chars = data;
+    if (!v.chars)
+      fail("null string argument");
+  } else if constexpr (k == text) {
+    v.chars = data.data();
+    v.length = data.size();
+  } else if constexpr (floating(k))
     v.real = data;
-  } else if constexpr (kind_of<T>() == pointer) {
-    v.number = reinterpret_cast<uintptr_t>(data);
-  } else if constexpr (kind_of<T>() == boolean) {
+  else if constexpr (k == pointer)
+    v.object = data;
+  else if constexpr (k == boolean)
     v.number = static_cast<bool>(data);
-  } else if constexpr (kind_of<T>() != unknown) {
+  else if constexpr (k == character && is_same_v<C, wchar_t> &&
+                     is_same_v<decay_t<T>, char>)
+    v.number = static_cast<unsigned char>(data);
+  else if constexpr (k != unknown) {
     v.number = static_cast<unsigned long long>(data);
     if (data < 0) {
       v.number = 0ull - v.number;
       v.negative = true;
     }
   } else {
-    static_assert(false, "this argument has no enabled formatter");
+    if (v.kind == unknown)
+      fail("this argument has no enabled formatter");
+    v.object = addressof(data);
   }
   return v;
 }

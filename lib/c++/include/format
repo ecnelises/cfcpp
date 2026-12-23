@@ -1,190 +1,108 @@
 #pragma once
-#include <__cf/float_text>
 #include <__cf/format_render>
 
 namespace std {
-namespace __fmt {
-inline void format_real(string &out, field f, const value &v,
-                        const numpunct<char> *punct) {
-  auto b = __fp::decode(v.real, v.kind == real32);
-  int precision = f.precision;
-  if (precision < 0 && f.presentation && f.presentation != 'a' &&
-      f.presentation != 'A')
-    precision = 6;
-  if (b.nan || b.infinite) {
-    f.zero = false;
-    precision = -1;
-  }
-  char local[1200];
-  string storage;
-  char *data = local;
-  size_t capacity = sizeof(local);
-  if (precision > 800) {
-    capacity = static_cast<size_t>(precision) + 400;
-    storage.resize(capacity);
-    data = storage.data();
-  }
-  __fp::sink writer{data, capacity, 0};
-  __fp::write(writer, b, f.presentation, precision, f.alternate);
-  if (writer.count > capacity)
-    fail("floating conversion exceeded buffer");
-  char sign[1];
-  auto n = sign_prefix(sign, b.negative, f.sign);
-  size_t digits = 0;
-  if (punct)
-    while (digits < writer.count && digit(data[digits]))
-      ++digits;
-  pad_number(out, f, data, writer.count, digits, sign, n, punct);
-}
-inline void render(string &output, const value &v, const field &f,
-                   const locale &loc) {
-  const numpunct<char> *punct =
-      f.localized ? &use_facet<numpunct<char>>(loc) : nullptr;
-  char code = f.presentation;
-  if (v.kind == text)
-    format_text(output, f, v.chars, v.length, '"');
-  else if (v.kind == boolean && (!code || code == 's')) {
-    if (punct) {
-      string word = v.number ? punct->truename() : punct->falsename();
-      format_text(output, f, word.data(), word.size(), '"');
-    } else
-      format_text(output, f, v.number ? "true" : "false", v.number ? 4 : 5,
-                  '"');
-  } else if ((v.kind == character && (!code || code == '?')) || code == 'c') {
-    if (v.kind != character && (v.negative || v.number > 127))
-      fail("value cannot be represented as char");
-    char c = static_cast<char>(v.negative ? 0ull - v.number : v.number);
-    format_text(output, f, &c, 1, '\'');
-  } else if (v.kind == real32 || v.kind == real64)
-    format_real(output, f, v, punct);
-  else
-    format_integer(output, f, v, punct);
-}
-} // namespace __fmt
-
-class format_args {
-  const __fmt::value *__ptr;
-  size_t __size;
-
-public:
-#if __cplusplus < 202603L
-  constexpr format_args() noexcept : __ptr(nullptr), __size(0) {}
-#endif
-  constexpr format_args(const __fmt::value *ptr, size_t count) noexcept
-      : __ptr(ptr), __size(count) {}
-  constexpr const __fmt::value *__data() const noexcept { return __ptr; }
-  constexpr size_t __count() const noexcept { return __size; }
-};
-template <size_t N> struct __format_store : format_args {
-  __fmt::value __items[1 + N];
-  explicit __format_store(const __fmt::value *ptr) : format_args(__items, N) {
-    for (size_t i = 0; i < N; ++i)
-      __items[i] = ptr[i];
-  }
-  __format_store(const __format_store &other) : format_args(__items, N) {
-    for (size_t i = 0; i < N; ++i)
-      __items[i] = other.__items[i];
-  }
-};
-template <class... Args> auto make_format_args(Args &...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  return __format_store<sizeof...(Args)>(values);
-}
-inline string vformat(const locale &loc, string_view fmt, format_args args) {
-  __fmt::cursor c{
-      fmt.data(), fmt.size(), args.__data(), args.__count(), false, 0, 0, 0};
-  string result;
-  while (c.pos < c.size) {
-    char ch = c.read();
-    if (c.escaped(ch))
-      result.push_back(ch);
-    else {
-      auto f = c.replacement();
-      __fmt::render(result, c.args[f.index], f, loc);
-    }
-  }
-  return result;
-}
-inline string vformat(string_view fmt, format_args args) {
-  return vformat(locale(), fmt, args);
-}
-template <class... Args>
-string format(typename type_identity<format_string<Args...>>::type fmt,
-              Args &&...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  return vformat(fmt.get(), format_args(values, sizeof...(Args)));
-}
-template <class... Args>
-size_t formatted_size(typename type_identity<format_string<Args...>>::type fmt,
-                      Args &&...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  return vformat(fmt.get(), format_args(values, sizeof...(Args))).size();
-}
-template <class Out>
-Out vformat_to(Out out, string_view fmt, format_args args) {
-  auto result = vformat(fmt, args);
-  for (size_t i = 0; i < result.size(); ++i)
-    *out++ = result[i];
-  return out;
-}
-template <class Out, class... Args>
-Out format_to(Out out, typename type_identity<format_string<Args...>>::type fmt,
-              Args &&...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  return vformat_to(out, fmt.get(), format_args(values, sizeof...(Args)));
-}
 template <class Out> struct format_to_n_result {
   Out out;
-  ptrdiff_t size;
+  iter_difference_t<Out> size;
 };
-template <class Out, class... Args>
-format_to_n_result<Out>
-format_to_n(Out out, ptrdiff_t n,
-            typename type_identity<format_string<Args...>>::type fmt,
-            Args &&...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  auto result = vformat(fmt.get(), format_args(values, sizeof...(Args)));
-  for (ptrdiff_t i = 0; i < n && static_cast<size_t>(i) < result.size(); ++i)
-    *out++ = result[i];
-  return format_to_n_result<Out>{out, static_cast<ptrdiff_t>(result.size())};
+namespace __fmt {
+template <class Out, class C>
+constexpr format_to_n_result<Out> copy_prefix(Out out, iter_difference_t<Out> n,
+                                              const basic_string<C> &text) {
+  using D = iter_difference_t<Out>;
+  auto size = static_cast<D>(text.size());
+  for (D i = 0; i < n && i < size; ++i)
+    *out++ = text[i];
+  return {std::move(out), size};
 }
-template <class... Args>
-string format(const locale &loc,
-              typename type_identity<format_string<Args...>>::type fmt,
-              Args &&...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  return vformat(loc, fmt.get(), format_args(values, sizeof...(Args)));
+template <class C, class... Args>
+constexpr basic_string<C> compose(const locale *loc,
+                                  basic_string_view<C> pattern, Args &...args) {
+  argument<C> values[1 + sizeof...(Args)] = {wrap<C>(args)...};
+  return run<C>(pattern, basic_format_args<context<C>>(values, sizeof...(Args)),
+                loc);
 }
-template <class... Args>
-size_t formatted_size(const locale &loc,
-                      typename type_identity<format_string<Args...>>::type fmt,
-                      Args &&...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  return vformat(loc, fmt.get(), format_args(values, sizeof...(Args))).size();
-}
-template <class Out>
-Out vformat_to(Out out, const locale &loc, string_view fmt, format_args args) {
-  auto result = vformat(loc, fmt, args);
-  for (char c : result)
-    *out++ = c;
-  return out;
-}
-template <class Out, class... Args>
-Out format_to(Out out, const locale &loc,
-              typename type_identity<format_string<Args...>>::type fmt,
-              Args &&...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  return vformat_to(out, loc, fmt.get(), format_args(values, sizeof...(Args)));
-}
-template <class Out, class... Args>
-format_to_n_result<Out>
-format_to_n(Out out, ptrdiff_t n, const locale &loc,
-            typename type_identity<format_string<Args...>>::type fmt,
-            Args &&...args) {
-  __fmt::value values[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  auto result = vformat(loc, fmt.get(), format_args(values, sizeof...(Args)));
-  for (ptrdiff_t i = 0; i < n && static_cast<size_t>(i) < result.size(); ++i)
-    *out++ = result[i];
-  return format_to_n_result<Out>{out, static_cast<ptrdiff_t>(result.size())};
-}
+} // namespace __fmt
+#if __cplusplus >= 202603L
+#define __CF_FMT_CONSTEXPR constexpr
+#else
+#define __CF_FMT_CONSTEXPR
+#endif
+#define __CF_FORMAT_FUNCTIONS(C, Pattern, Store)                               \
+  inline __CF_FMT_CONSTEXPR basic_string<C> vformat(basic_string_view<C> fmt,  \
+                                                    Store args) {              \
+    return __fmt::run<C>(fmt, args, nullptr);                                  \
+  }                                                                            \
+  inline basic_string<C> vformat(const locale &loc, basic_string_view<C> fmt,  \
+                                 Store args) {                                 \
+    return __fmt::run<C>(fmt, args, &loc);                                     \
+  }                                                                            \
+  template <class... Args>                                                     \
+  __CF_FMT_CONSTEXPR basic_string<C> format(                                   \
+      typename type_identity<Pattern<Args...>>::type fmt, Args &&...args) {    \
+    return __fmt::compose<C>(nullptr, fmt.get(), args...);                     \
+  }                                                                            \
+  template <class... Args>                                                     \
+  basic_string<C> format(const locale &loc,                                    \
+                         typename type_identity<Pattern<Args...>>::type fmt,   \
+                         Args &&...args) {                                     \
+    return __fmt::compose<C>(&loc, fmt.get(), args...);                        \
+  }                                                                            \
+  template <class... Args>                                                     \
+  __CF_FMT_CONSTEXPR size_t formatted_size(                                    \
+      typename type_identity<Pattern<Args...>>::type fmt, Args &&...args) {    \
+    return __fmt::compose<C>(nullptr, fmt.get(), args...).size();              \
+  }                                                                            \
+  template <class... Args>                                                     \
+  size_t formatted_size(const locale &loc,                                     \
+                        typename type_identity<Pattern<Args...>>::type fmt,    \
+                        Args &&...args) {                                      \
+    return __fmt::compose<C>(&loc, fmt.get(), args...).size();                 \
+  }                                                                            \
+  template <class Out>                                                         \
+  __CF_FMT_CONSTEXPR Out vformat_to(Out out, basic_string_view<C> fmt,         \
+                                    Store args) {                              \
+    return __fmt::copy_to(std::move(out), vformat(fmt, args));                 \
+  }                                                                            \
+  template <class Out>                                                         \
+  Out vformat_to(Out out, const locale &loc, basic_string_view<C> fmt,         \
+                 Store args) {                                                 \
+    return __fmt::copy_to(std::move(out), vformat(loc, fmt, args));            \
+  }                                                                            \
+  template <class Out, class... Args>                                          \
+  __CF_FMT_CONSTEXPR Out format_to(                                            \
+      Out out, typename type_identity<Pattern<Args...>>::type fmt,             \
+      Args &&...args) {                                                        \
+    return __fmt::copy_to(std::move(out),                                      \
+                          __fmt::compose<C>(nullptr, fmt.get(), args...));     \
+  }                                                                            \
+  template <class Out, class... Args>                                          \
+  Out format_to(Out out, const locale &loc,                                    \
+                typename type_identity<Pattern<Args...>>::type fmt,            \
+                Args &&...args) {                                              \
+    return __fmt::copy_to(std::move(out),                                      \
+                          __fmt::compose<C>(&loc, fmt.get(), args...));        \
+  }                                                                            \
+  template <class Out, class... Args>                                          \
+  __CF_FMT_CONSTEXPR format_to_n_result<Out> format_to_n(                      \
+      Out out, iter_difference_t<Out> n,                                       \
+      typename type_identity<Pattern<Args...>>::type fmt, Args &&...args) {    \
+    return __fmt::copy_prefix(std::move(out), n,                               \
+                              __fmt::compose<C>(nullptr, fmt.get(), args...)); \
+  }                                                                            \
+  template <class Out, class... Args>                                          \
+  format_to_n_result<Out> format_to_n(                                         \
+      Out out, iter_difference_t<Out> n, const locale &loc,                    \
+      typename type_identity<Pattern<Args...>>::type fmt, Args &&...args) {    \
+    return __fmt::copy_prefix(std::move(out), n,                               \
+                              __fmt::compose<C>(&loc, fmt.get(), args...));    \
+  }
+__CF_FORMAT_FUNCTIONS(char, format_string, format_args)
+__CF_FORMAT_FUNCTIONS(wchar_t, wformat_string, wformat_args)
+#undef __CF_FORMAT_FUNCTIONS
+#undef __CF_FMT_CONSTEXPR
 } // namespace std
+#if __cplusplus >= 202302L
+#include <__cf/format_range>
+#endif

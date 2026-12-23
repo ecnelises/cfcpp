@@ -1,125 +1,100 @@
 #pragma once
-#include <__cf/format_parse>
-#include <__cf/numeric_locale>
-namespace std {
-namespace __fmt {
-inline void repeat(string &out, char c, size_t n) {
-  if (n > 0) {
-    size_t start = out.size();
-    if (n > out.max_size() - start)
-      throw length_error("formatted string too long");
-    out.resize(start + n, c);
-  }
+#include <__cf/float_text>
+#include <__cf/format_context>
+
+namespace std::__fmt {
+template <class C> constexpr void repeat(basic_string<C> &out, C c, size_t n) {
+  if (n > out.max_size() - out.size())
+    throw length_error("formatted string too long");
+  if (n)
+    out.resize(out.size() + n, c);
 }
-inline void pad(string &out, const field &f, const char *bytes, size_t n,
-                size_t width, bool number, const char *prefix,
-                size_t prefix_size) {
+template <class C>
+constexpr void fill_width(basic_string<C> &out, const field<C> &f, size_t n) {
+  if (f.fill_size == 1)
+    repeat(out, f.fill[0], n);
+  else
+    for (size_t i = 0; i < n; ++i)
+      out.append(f.fill, f.fill_size);
+}
+template <class C>
+constexpr void pad(basic_string<C> &out, const field<C> &f, const C *bytes,
+                   size_t n, size_t width, bool number = false,
+                   const char *prefix = nullptr, size_t prefix_size = 0) {
   size_t total = width + prefix_size;
   size_t extra = static_cast<size_t>(f.width) > total ? f.width - total : 0;
   char align = f.align ? f.align : number ? '>' : '<';
   bool zeros = number && f.zero && !f.align;
   size_t left = zeros || align == '<' ? 0 : align == '^' ? extra / 2 : extra;
-  repeat(out, f.fill, left);
-  if (prefix_size)
-    out.append(prefix, prefix_size);
+  fill_width(out, f, left);
+  for (size_t i = 0; i < prefix_size; ++i)
+    out.push_back(C(prefix[i]));
   if (zeros)
-    repeat(out, '0', extra);
+    repeat(out, C('0'), extra);
   if (n)
     out.append(bytes, n);
   if (!zeros)
-    repeat(out, f.fill, extra - left);
+    fill_width(out, f, extra - left);
 }
-inline void escape(string &out, const char *bytes, size_t length, char quote) {
-  const char *digits = "0123456789abcdef";
-  out.push_back(quote);
-  for (size_t i = 0; i < length; ++i) {
-    unsigned char c = bytes[i];
-    if (c == '\n')
-      out.append("\\n");
-    else if (c == '\t')
-      out.append("\\t");
-    else if (c == '\r')
-      out.append("\\r");
-    else if (c == '\\' || c == quote) {
-      out.push_back('\\');
-      out.push_back(c);
-    } else if (c < 32 || c == 127) {
-      out.append("\\u{");
-      if (c > 15)
-        out.push_back(digits[c / 16]);
-      out.push_back(digits[c % 16]);
-      out.push_back('}');
-    } else
-      out.push_back(c);
-  }
-  out.push_back(quote);
-}
-
-inline void format_text(string &out, const field &f, const char *bytes,
-                        size_t n, char quote) {
-  string debug;
+template <class C>
+constexpr void format_text(basic_string<C> &out, const field<C> &f,
+                           const C *bytes, size_t n, char quote) {
+  basic_string<C> debug;
   if (f.presentation == '?') {
     escape(debug, bytes, n, quote);
     bytes = debug.data();
     n = debug.size();
   }
+  if (!f.width && f.precision < 0) {
+    if (n)
+      out.append(bytes, n);
+    return;
+  }
+  grapheme state;
   size_t width = 0, length = 0;
   while (length < n) {
-    unsigned char lead = bytes[length];
-    size_t size = lead < 192 ? 1 : lead < 224 ? 2 : lead < 240 ? 3 : 4;
-    unsigned point = size == 1   ? lead
-                     : size == 2 ? lead & 31
-                     : size == 3 ? lead & 15
-                                 : lead & 7;
-    if (length + size > n)
-      size = 1;
-    for (size_t i = 1; i < size; ++i) {
-      unsigned char continuation = bytes[length + i];
-      if ((continuation & 192) != 128) {
-        size = 1;
+    auto item = decode(bytes + length, n - length);
+    auto props = properties(item.point);
+    if (state.advance(props)) {
+      size_t columns = (props & double_width) ? 2 : 1;
+      if (f.precision >= 0 &&
+          width + columns > static_cast<size_t>(f.precision))
         break;
-      }
-      point = point * 64 + (continuation & 63);
+      width += columns;
     }
-    size_t columns = 1;
-    if ((point >= 0x1100 && point <= 0x115f) ||
-        (point >= 0x2e80 && point <= 0xa4cf) ||
-        (point >= 0xac00 && point <= 0xd7a3) ||
-        (point >= 0xf900 && point <= 0xfaff) ||
-        (point >= 0xff01 && point <= 0xff60) ||
-        (point >= 0x1f300 && point <= 0x1faff) ||
-        (point >= 0x20000 && point <= 0x3fffd))
-      columns = 2;
-    if (width && ((point >= 0x300 && point <= 0x36f) ||
-                  (point >= 0xfe00 && point <= 0xfe0f)))
-      columns = 0;
-    if (f.precision >= 0 && width + columns > static_cast<size_t>(f.precision))
-      break;
-    length += size;
-    width += columns;
+    length += item.size;
   }
-  pad(out, f, bytes, length, width, false, nullptr, 0);
+  pad(out, f, bytes, length, width);
 }
-inline size_t sign_prefix(char *prefix, bool negative, char sign) {
+constexpr size_t sign_prefix(char *prefix, bool negative, char sign) {
   if (!negative && sign != '+' && sign != ' ')
     return 0;
   prefix[0] = negative ? '-' : sign;
   return 1;
 }
-inline void pad_number(string &out, const field &f, const char *text,
-                       size_t size, size_t digits, const char *prefix,
-                       size_t prefix_size, const numpunct<char> *punct) {
-  if (!punct) {
-    pad(out, f, text, size, size, true, prefix, prefix_size);
-    return;
+template <class C>
+constexpr void pad_number(basic_string<C> &out, const field<C> &f,
+                          const char *text, size_t size, size_t digits,
+                          const char *prefix, size_t prefix_size,
+                          const numpunct<C> *punct) {
+  if constexpr (is_same_v<C, char>) {
+    if (!punct) {
+      pad(out, f, text, size, size, true, prefix, prefix_size);
+      return;
+    }
   }
-  string localized;
-  __cf::append_number(localized, *punct, text, size, digits);
+  basic_string<C> localized;
+  if (punct)
+    __cf::append_number(localized, *punct, text, size, digits);
+  else
+    for (size_t i = 0; i < size; ++i)
+      localized.push_back(C(text[i]));
   pad(out, f, localized.data(), localized.size(), localized.size(), true,
       prefix, prefix_size);
 }
-inline void format_integer(string &out, const field &f, const value &v,
-                           const numpunct<char> *punct) {
+template <class C>
+constexpr void format_integer(basic_string<C> &out, const field<C> &f,
+                              const argument<C> &v, const numpunct<C> *punct) {
   char code = f.presentation;
   char prefix[3];
   size_t count = sign_prefix(prefix, v.negative, f.sign);
@@ -136,13 +111,169 @@ inline void format_integer(string &out, const field &f, const value &v,
   const char *alphabet = upper ? "0123456789ABCDEF" : "0123456789abcdef";
   char digits[64];
   int first = 64;
-  auto number = v.number;
+  auto number = v.kind == pointer && v.object
+                    ? reinterpret_cast<uintptr_t>(v.object)
+                    : v.number;
   do {
     digits[--first] = alphabet[number % base];
     number /= base;
-  } while (number != 0);
+  } while (number);
   pad_number(out, f, digits + first, 64 - first, 64 - first, prefix, count,
              punct);
 }
-} // namespace __fmt
+template <class C>
+void format_real(basic_string<C> &out, field<C> f, const argument<C> &v,
+                 const numpunct<C> *punct) {
+  auto b = __fp::decode(v.real, v.kind == real32);
+  int precision = f.precision;
+  if (precision < 0 && f.presentation && f.presentation != 'a' &&
+      f.presentation != 'A')
+    precision = 6;
+  if (b.nan || b.infinite) {
+    f.zero = false;
+    precision = -1;
+  }
+  char local[1200];
+  string storage;
+  char *data = local;
+  size_t capacity = sizeof(local);
+  if (precision > 800) {
+    capacity = static_cast<size_t>(precision) + 400;
+    storage.resize(capacity);
+    data = storage.data();
+  }
+  __fp::sink writer{data, capacity, 0};
+  __fp::write(writer, b, f.presentation, precision, f.alternate);
+  if (writer.count > capacity)
+    fail("floating conversion exceeded buffer");
+  char sign[1];
+  auto n = sign_prefix(sign, b.negative, f.sign);
+  size_t digits = 0;
+  if (punct)
+    while (digits < writer.count && digit(data[digits]))
+      ++digits;
+  pad_number(out, f, data, writer.count, digits, sign, n, punct);
+}
+template <class C>
+constexpr void render(basic_string<C> &output, const argument<C> &v,
+                      const field<C> &f, const numpunct<C> *punct) {
+  auto code = f.presentation;
+  if (string_kind(v.kind)) {
+    auto n = v.length;
+    if (v.kind == cstring)
+      while (v.chars[n])
+        ++n;
+    format_text(output, f, v.chars, n, '"');
+  } else if (v.kind == boolean && (!code || code == 's')) {
+    basic_string<C> word;
+    if (punct)
+      word = v.number ? punct->truename() : punct->falsename();
+    else {
+      auto s = v.number ? "true" : "false";
+      while (*s)
+        word.push_back(C(*s++));
+    }
+    format_text(output, f, word.data(), word.size(), '"');
+  } else if ((v.kind == character && (!code || code == '?')) || code == 'c') {
+    if (v.kind != character) {
+      auto limit =
+          v.negative
+              ? 0ull -
+                    static_cast<unsigned long long>(numeric_limits<C>::lowest())
+              : static_cast<unsigned long long>(numeric_limits<C>::max());
+      if (v.number > limit)
+        fail("value cannot be represented as a character");
+    }
+    C c = static_cast<C>(v.negative ? 0ull - v.number : v.number);
+    format_text(output, f, &c, 1, '\'');
+  } else if (floating(v.kind))
+    format_real(output, f, v, punct);
+  else
+    format_integer(output, f, v, punct);
+}
+template <class C, class Context>
+constexpr void emit(basic_string<C> &out, const argument<C> &v,
+                    const field<C> &spec, Context &ctx) {
+  auto f = resolve(spec, ctx);
+  if (f.localized)
+    render(out, v, f, addressof(use_facet<numpunct<C>>(ctx.locale())));
+  else
+    render(out, v, f, static_cast<const numpunct<C> *>(nullptr));
+}
+template <class C>
+constexpr basic_string<C> run(basic_string_view<C> fmt,
+                              basic_format_args<context<C>> args,
+                              const locale *loc) {
+  basic_format_parse_context<C> pc(fmt, args.__data(), args.__count());
+  auto &c = pc.__cursor();
+  basic_string<C> result;
+  context<C> fc(args, back_inserter(result), loc);
+  while (c.pos < c.size) {
+    auto ch = c.read();
+    if (c.escaped(ch))
+      result.push_back(ch);
+    else {
+      auto id = c.open();
+      const auto &v = c.args[id];
+      if (v.kind == custom)
+        v.apply(pc, &fc, v.object);
+      else
+        emit(result, v, c.spec(v.kind), fc);
+      c.close();
+    }
+  }
+  return result;
+}
+template <class Out, class C>
+constexpr Out copy_to(Out out, const basic_string<C> &text) {
+  for (C ch : text)
+    *out++ = ch;
+  return out;
+}
+} // namespace std::__fmt
+namespace std {
+template <class T, class C>
+  requires((is_same_v<C, char> || is_same_v<C, wchar_t>) &&
+           is_same_v<T, remove_cvref_t<T>> &&
+           __fmt::builtin_kind<T, C>() != __fmt::unknown)
+struct formatter<T, C> {
+private:
+  __fmt::field<C> __spec;
+
+public:
+  constexpr auto parse(basic_format_parse_context<C> &pc) {
+    __spec = pc.__cursor().spec(__fmt::builtin_kind<T, C>());
+    return pc.begin();
+  }
+  template <class Context>
+  constexpr auto format(const T &v, Context &ctx) const {
+    basic_string<C> result;
+    __fmt::emit(result, __fmt::wrap<C>(v), __spec, ctx);
+    return __fmt::copy_to(ctx.out(), result);
+  }
+#if __cplusplus >= 202302L
+  constexpr void set_debug_format() noexcept
+    requires(__fmt::string_kind(__fmt::builtin_kind<T, C>()) ||
+             __fmt::builtin_kind<T, C>() == __fmt::character)
+  {
+    __spec.presentation = '?';
+  }
+#endif
+};
+#if __cplusplus >= 202302L
+template <class Alloc, class C>
+struct formatter<__cf::BitReference<Alloc>, C> : formatter<bool, C> {
+  template <class Context>
+  constexpr auto format(const __cf::BitReference<Alloc> &ref,
+                        Context &ctx) const {
+    return formatter<bool, C>::format(bool(ref), ctx);
+  }
+};
+#endif
+#if __cplusplus >= 202603L
+template <class T>
+  requires(__fmt::builtin_kind<T, char>() != __fmt::unknown ||
+           __fmt::builtin_kind<T, wchar_t>() != __fmt::unknown)
+inline constexpr bool enable_nonlocking_formatter_optimization<T> = true;
+#endif
 } // namespace std

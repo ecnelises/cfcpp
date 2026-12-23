@@ -1,0 +1,165 @@
+#pragma once
+#include <__cf/format_data>
+#include <__cf/format_value>
+#include <__cf/unicode_io>
+
+namespace std::__fmt {
+inline constexpr unsigned invalid_point = 0x110000;
+struct decoded {
+  unsigned point;
+  size_t size;
+};
+
+// Consume a single code unit on error. Debug presentation escapes each
+// ill-formed unit separately, including truncated UTF-8 sequences.
+template <class C> constexpr decoded decode(const C *text, size_t n) {
+  unsigned point;
+  int length;
+  if constexpr (sizeof(C) == 1)
+    length = __cf::decode_utf8(text, text + n, point);
+  else
+    length = __cf::decode_units(text, text + n, point);
+  if (length <= 0)
+    return {invalid_point, 1};
+  return {point, size_t(length)};
+}
+
+enum cluster_class {
+  other,
+  cr,
+  lf,
+  control,
+  extend,
+  zwj,
+  regional,
+  prepend,
+  spacing,
+  hangul_l,
+  hangul_v,
+  hangul_t,
+  hangul_lv,
+  hangul_lvt
+};
+enum property {
+  pictograph = 64,
+  double_width = 128,
+  escape_point = 256,
+  combining = 512
+};
+constexpr unsigned properties(unsigned point) {
+  if (point < 128) {
+    if (point >= 32 && point != 127)
+      return other;
+    return escape_point | unsigned(point == 13   ? cr
+                                   : point == 10 ? lf
+                                                 : control);
+  }
+  if (point == invalid_point)
+    return control;
+  if (point >= 0xac00 && point <= 0xd7a3)
+    return double_width |
+           unsigned((point - 0xac00) % 28 ? hangul_lvt : hangul_lv);
+  auto data = property_data();
+  unsigned lo = 0, hi = property_count;
+  while (lo < hi) {
+    unsigned mid = (lo + hi) / 2;
+    if ((data[mid] >> 10) < point)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return data[lo] & 1023;
+}
+
+// UAX #29, extended grapheme clusters. The three unbounded lookbehinds
+// only need a regional parity bit and the suffixes for GB9c and GB11.
+struct grapheme {
+  unsigned previous = control;
+  unsigned indic = 0;
+  bool emoji = false, after_join = false, odd = false;
+  constexpr bool boundary(unsigned curr, unsigned props) const {
+    if (previous == cr && curr == lf)
+      return false;
+    if ((previous && previous <= control) || (curr && curr <= control))
+      return true;
+    if (previous == hangul_l && (curr == hangul_l || curr == hangul_v ||
+                                 curr == hangul_lv || curr == hangul_lvt))
+      return false;
+    if ((previous == hangul_lv || previous == hangul_v) &&
+        (curr == hangul_v || curr == hangul_t))
+      return false;
+    if ((previous == hangul_lvt || previous == hangul_t) && curr == hangul_t)
+      return false;
+    if (curr == extend || curr == zwj || curr == spacing || previous == prepend)
+      return false;
+    if (indic == 2 && (props & 48) == 16)
+      return false;
+    if (after_join && (props & pictograph))
+      return false;
+    return !(odd && curr == regional);
+  }
+  constexpr bool advance(unsigned props) {
+    unsigned curr = props & 15;
+    bool start = boundary(curr, props);
+    unsigned kind = props & 48;
+    if (kind == 16)
+      indic = 1;
+    else if (kind == 48 && indic)
+      indic = 2;
+    else if (!kind)
+      indic = 0;
+    after_join = emoji && curr == zwj;
+    emoji = (props & pictograph) || (curr == extend && emoji);
+    odd = curr == regional && !odd;
+    previous = curr;
+    return start;
+  }
+};
+template <class C>
+constexpr void escape_code(basic_string<C> &out, C kind, unsigned value) {
+  const char *digits = "0123456789abcdef";
+  C reversed[8];
+  int n = 0;
+  do {
+    reversed[n++] = C(digits[value & 15]);
+    value >>= 4;
+  } while (value);
+  out.push_back(C('\\'));
+  out.push_back(kind);
+  out.push_back(C('{'));
+  while (n)
+    out.push_back(reversed[--n]);
+  out.push_back(C('}'));
+}
+template <class C>
+constexpr void escape(basic_string<C> &out, const C *bytes, size_t length,
+                      char quote) {
+  out.push_back(C(quote));
+  bool literal = false;
+  for (size_t i = 0; i < length;) {
+    auto item = decode(bytes + i, length - i);
+    auto c = item.point;
+    bool follows_literal = literal;
+    literal = false;
+    if (c == invalid_point)
+      escape_code(out, C('x'), static_cast<make_unsigned_t<C>>(bytes[i]));
+    else if (c == '\n' || c == '\t' || c == '\r') {
+      out.push_back(C('\\'));
+      out.push_back(C(c == '\n' ? 'n' : c == '\t' ? 't' : 'r'));
+    } else if (c == '\\' || c == unsigned(quote)) {
+      out.push_back(C('\\'));
+      out.push_back(C(c));
+    } else {
+      auto props = properties(c);
+      if ((props & escape_point) || ((props & combining) && !follows_literal))
+        escape_code(out, C('u'), c);
+      else {
+        out.append(bytes + i, item.size);
+        literal = true;
+      }
+    }
+    i += item.size;
+  }
+  out.push_back(C(quote));
+}
+} // namespace std::__fmt

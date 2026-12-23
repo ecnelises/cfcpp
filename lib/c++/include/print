@@ -35,17 +35,13 @@ inline void vprint_nonunicode(FILE *stream, string_view pattern,
   template <class... Args>                                                     \
   void name(typename type_identity<format_string<Args...>>::type fmt,          \
             Args &&...args) {                                                  \
-    __fmt::value data[1 + sizeof...(Args)] = {__fmt::wrap(args)...};           \
-    __fmt::write(nullptr, fmt.get(), format_args(data, sizeof...(Args)),       \
-                 newline);                                                     \
+    __fmt::write(nullptr, fmt.get(), std::make_format_args(args...), newline); \
   }                                                                            \
   template <class... Args>                                                     \
   void name(FILE *file,                                                        \
             typename type_identity<format_string<Args...>>::type fmt,          \
             Args &&...args) {                                                  \
-    __fmt::value data[1 + sizeof...(Args)] = {__fmt::wrap(args)...};           \
-    __fmt::write(file, fmt.get(), format_args(data, sizeof...(Args)),          \
-                 newline);                                                     \
+    __fmt::write(file, fmt.get(), std::make_format_args(args...), newline);    \
   }
 __CF_PRINT_FUNCTION(print, false)
 __CF_PRINT_FUNCTION(println, true)

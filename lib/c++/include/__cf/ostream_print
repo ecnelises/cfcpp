@@ -20,19 +20,16 @@ template <class... Args>
 void print(ostream &os,
            typename type_identity<format_string<Args...>>::type fmt,
            Args &&...args) {
-  __fmt::value data[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
-  vprint_unicode(os, fmt.get(), format_args(data, sizeof...(Args)));
+  vprint_unicode(os, fmt.get(), std::make_format_args(args...));
 }
 template <class... Args>
 void println(ostream &os,
              typename type_identity<format_string<Args...>>::type fmt,
              Args &&...args) {
-  __fmt::value data[1 + sizeof...(Args)] = {__fmt::wrap(args)...};
 #if __cplusplus >= 202603L
-  auto line =
-      vformat(os.getloc(), fmt.get(), format_args(data, sizeof...(Args)));
+  auto line = vformat(os.getloc(), fmt.get(), std::make_format_args(args...));
 #else
-  auto line = vformat(fmt.get(), format_args(data, sizeof...(Args)));
+  auto line = vformat(fmt.get(), std::make_format_args(args...));
 #endif
   line.push_back('\n');
   os.write(line.data(), line.size());

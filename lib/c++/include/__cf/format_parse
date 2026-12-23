@@ -1,42 +1,44 @@
 #pragma once
-#include <__cf/format_value>
+#include <__cf/format_unicode>
 
 namespace std {
 namespace __fmt {
-constexpr bool digit(char c) { return c >= '0' && c <= '9'; }
-constexpr bool align_char(char c) { return c == '<' || c == '>' || c == '^'; }
-constexpr bool one_of(char c, const char *options) {
+constexpr bool digit(int c) { return c >= '0' && c <= '9'; }
+constexpr bool align_char(int c) { return c == '<' || c == '>' || c == '^'; }
+constexpr bool one_of(int c, const char *options) {
   for (size_t i = 0; options[i]; ++i)
     if (c == options[i])
       return true;
   return false;
 }
-struct field {
-  size_t index;
-  char fill;
-  char align;
-  char sign;
-  char presentation;
-  bool alternate;
-  bool zero;
-  bool localized;
-  int width;
-  int precision;
+inline constexpr size_t no_index = size_t(-1);
+template <class C> struct field {
+  C fill[4] = {' '};
+  int fill_size = 1;
+  char align = 0;
+  char sign = 0;
+  char presentation = 0;
+  bool alternate = false;
+  bool zero = false;
+  bool localized = false;
+  int width = 0;
+  int precision = -1;
+  size_t width_arg = no_index;
+  size_t precision_arg = no_index;
 };
-struct cursor {
-  const char *data;
+// A cursor belongs to the entire format string. Nested specifications
+// and user formatters share the indexing mode and next automatic id.
+template <class C> struct cursor {
+  const C *data;
   size_t size;
-  const value *args;
+  const argument<C> *args;
   size_t count;
-  bool checking;
-  size_t pos;
-  size_t next;
-  int mode;
-
-  constexpr char peek(size_t n = 0) const {
-    return pos + n < size ? data[pos + n] : '\0';
+  size_t pos = 0, next = 0;
+  int mode = 0;
+  constexpr C peek(size_t n = 0) const {
+    return pos + n < size ? data[pos + n] : C();
   }
-  constexpr char read() {
+  constexpr C read() {
     if (pos == size)
       fail("incomplete format field");
     return data[pos++];
@@ -53,88 +55,101 @@ struct cursor {
     } while (digit(peek()));
     return n;
   }
-  constexpr size_t index() {
-    bool manual = digit(peek());
+  constexpr size_t check(bool manual, size_t id) {
     int now = manual ? 2 : 1;
     if (mode != 0 && mode != now)
       fail("mixed automatic and manual argument indices");
     mode = now;
-    if (peek() == '0' && digit(peek(1)))
-      fail("leading zero in argument index");
-    size_t id = manual ? static_cast<size_t>(digits()) : next++;
-    if (id >= count)
+    if (!manual)
+      id = next++;
+    if ((args || __builtin_is_constant_evaluated()) && id >= count)
       fail("argument index out of range");
-    if (args[id].kind == unknown)
-      fail("argument is not formattable");
     return id;
   }
-  constexpr int dimension() {
-    if (peek() != '{')
-      return digits();
-    read();
-    auto id = index();
-    if (read() != '}')
-      fail("invalid nested replacement field");
-    const auto &v = args[id];
-    if (v.kind != uint && v.kind != sint)
-      fail("width or precision must be integral");
-    if (checking)
-      return 1;
-    if (v.negative || v.number > 2147483647u)
-      fail("invalid width or precision");
-    return static_cast<int>(v.number);
+  constexpr size_t index() {
+    if (peek() == '0' && digit(peek(1)))
+      fail("leading zero in argument index");
+    return digit(peek()) ? check(true, static_cast<size_t>(digits()))
+                         : check(false, 0);
   }
-  // The same grammar and type checks are used for immediate construction
-  // of basic_format_string and for vformat with a runtime string.
-  constexpr field replacement() {
-    field f{};
-    f.fill = ' ';
-    f.precision = -1;
-    f.index = index();
-    if (peek() == ':') {
-      read();
-      if (peek() != '}' && align_char(peek(1))) {
-        if (peek() == '{')
-          fail("invalid fill character");
-        f.fill = read();
-        f.align = read();
-      } else if (align_char(peek()))
-        f.align = read();
-      if (one_of(peek(), "+- "))
-        f.sign = read();
-      if (peek() == '#') {
-        f.alternate = true;
-        read();
-      }
-      if (peek() == '0') {
-        f.zero = true;
-        read();
-      }
-      if (digit(peek()) || peek() == '{')
-        f.width = dimension();
-      if (peek() == '.') {
-        read();
-        f.precision = dimension();
-      }
-      if (peek() == 'L') {
-        read();
-        f.localized = true;
-      }
-      if (peek() != '}')
-        f.presentation = read();
-    }
+  constexpr size_t open() {
+    auto id = index();
+    if (args[id].kind == unknown)
+      fail("argument is not formattable");
+    if (peek() == ':')
+      ++pos;
+    else if (peek() != '}')
+      fail("invalid format specification");
+    return id;
+  }
+  constexpr void close() {
     if (read() != '}')
       fail("invalid format specification");
-    auto k = args[f.index].kind;
+  }
+  constexpr int dimension(size_t &ref) {
+    if (peek() != '{')
+      return digits();
+    ++pos;
+    ref = index();
+    if (read() != '}')
+      fail("invalid nested replacement field");
+    if (args && !integer(args[ref].kind))
+      fail("width or precision must be integral");
+    return 0;
+  }
+  constexpr void alignment(field<C> &f) {
+    if (pos == size || peek() == '}')
+      return;
+    auto scalar = decode(data + pos, size - pos);
+    if (align_char(peek(scalar.size))) {
+      if (peek() == '{' || scalar.point == invalid_point)
+        fail("invalid fill character");
+      f.fill_size = int(scalar.size);
+      for (int i = 0; i < f.fill_size; ++i)
+        f.fill[i] = read();
+      f.align = char(read());
+    } else if (align_char(peek()))
+      f.align = char(read());
+  }
+  constexpr void dimensions(field<C> &f) {
+    if (digit(peek()) || peek() == '{')
+      f.width = dimension(f.width_arg);
+    if (peek() == '.') {
+      ++pos;
+      f.precision = dimension(f.precision_arg);
+    }
+    if (peek() == 'L') {
+      ++pos;
+      f.localized = true;
+    }
+  }
+  constexpr field<C> spec(tag k) {
+    field<C> f{};
+    alignment(f);
+    if (one_of(peek(), "+- "))
+      f.sign = char(read());
+    if (peek() == '#') {
+      f.alternate = true;
+      ++pos;
+    }
+    if (peek() == '0') {
+      f.zero = true;
+      ++pos;
+    }
+    dimensions(f);
+    if (pos < size && peek() != '}') {
+      if (peek() > 127 || !peek())
+        fail("invalid presentation type");
+      f.presentation = char(read());
+    }
     auto type = f.presentation;
     bool numeric = one_of(type, "bBdoxX");
-    bool real = k == real32 || k == real64;
-    bool plain =
-        k == text || (k == boolean && !numeric) || (k == character && !numeric);
+    bool plain = string_kind(k) || (k == boolean && !numeric) ||
+                 (k == character && !numeric);
     bool ok = !type;
-    if (real)
+    if (floating(k))
       ok = ok || one_of(type, "aAeEfFgG");
-    else if (k == text)
+    else if (string_kind(k))
       ok = ok || type == 's';
     else if (k == boolean)
       ok = ok || numeric || type == 's';
@@ -143,7 +158,7 @@ struct cursor {
     else
       ok = ok || numeric || type == 'c';
 #if __cplusplus >= 202302L
-    if ((k == text || k == character) && type == '?')
+    if ((string_kind(k) || k == character) && type == '?')
       ok = true;
 #endif
 #if __cplusplus >= 202603L
@@ -152,21 +167,21 @@ struct cursor {
 #endif
     if (!ok)
       fail("incompatible presentation type");
-    if (f.localized && (k == text || k == pointer))
+    if (f.localized && (string_kind(k) || k == pointer))
       fail("locale-specific form requires an arithmetic argument");
     if ((plain || type == 'c' || k == pointer) && (f.sign || f.alternate))
       fail("sign and alternate form require a numeric presentation");
     if (f.zero && (plain || type == 'c'))
       fail("zero padding requires a numeric presentation");
-    if (f.precision >= 0 && !real && k != text)
+    if (f.precision >= 0 && !floating(k) && !string_kind(k))
       fail("precision not allowed for this argument");
     return f;
   }
-  constexpr bool escaped(char c) {
+  constexpr bool escaped(C c) {
     if (c != '{' && c != '}')
       return true;
     if (peek() == c) {
-      read();
+      ++pos;
       return true;
     }
     if (c == '}')
@@ -174,25 +189,138 @@ struct cursor {
     return false;
   }
 };
-constexpr void validate(string_view fmt, const value *args, size_t length) {
-  cursor c{fmt.data(), fmt.size(), args, length, true, 0, 0, 0};
-  while (c.pos < c.size) {
-    char ch = c.read();
-    if (!c.escaped(ch))
-      c.replacement();
+#if __cplusplus >= 202603L
+template <class T, class C>
+inline constexpr bool dynamic_type =
+    is_same_v<T, bool> || is_same_v<T, C> || is_same_v<T, int> ||
+    is_same_v<T, unsigned int> || is_same_v<T, long long> ||
+    is_same_v<T, unsigned long long> || is_same_v<T, float> ||
+    is_same_v<T, double> || is_same_v<T, long double> ||
+    is_same_v<T, const C *> || is_same_v<T, basic_string_view<C>> ||
+    is_same_v<T, const void *>;
+template <class C, class... Ts> constexpr bool valid_dynamic_types() {
+  if constexpr (!sizeof...(Ts) || !(dynamic_type<Ts, C> && ...))
+    return false;
+  else {
+    tag kinds[] = {builtin_kind<Ts, C>()...};
+    unsigned seen = 0;
+    for (auto k : kinds) {
+      if (seen & (1u << k))
+        return false;
+      seen |= 1u << k;
+    }
+    return true;
   }
 }
+#endif
 } // namespace __fmt
+template <class C> class basic_format_parse_context {
+  __fmt::cursor<C> __state;
+
+public:
+  using char_type = C;
+  using const_iterator = typename basic_string_view<C>::const_iterator;
+  using iterator = const_iterator;
+#if __cplusplus < 202603L
+  constexpr explicit basic_format_parse_context(basic_string_view<C> fmt,
+                                                size_t count = 0) noexcept
+      : __state{fmt.data(), fmt.size(), nullptr, count} {}
+#else
+  constexpr explicit basic_format_parse_context(
+      basic_string_view<C> fmt) noexcept
+      : __state{fmt.data(), fmt.size(), nullptr, 0} {}
+#endif
+  constexpr basic_format_parse_context(basic_string_view<C> fmt,
+                                       const __fmt::argument<C> *args,
+                                       size_t count) noexcept
+      : __state{fmt.data(), fmt.size(), args, count} {}
+  basic_format_parse_context(const basic_format_parse_context &) = delete;
+  basic_format_parse_context &
+  operator=(const basic_format_parse_context &) = delete;
+  constexpr iterator begin() const noexcept {
+    return __state.data + __state.pos;
+  }
+  constexpr iterator end() const noexcept {
+    return __state.data + __state.size;
+  }
+  constexpr void advance_to(iterator it) { __state.pos = it - __state.data; }
+  constexpr size_t next_arg_id() { return __state.check(false, 0); }
+  constexpr void check_arg_id(size_t id) { __state.check(true, id); }
+  constexpr __fmt::cursor<C> &__cursor() noexcept { return __state; }
+#if __cplusplus >= 202603L
+  template <class... Ts> constexpr void check_dynamic_spec(size_t id) noexcept {
+    static_assert(__fmt::valid_dynamic_types<C, Ts...>());
+    if (__builtin_is_constant_evaluated()) {
+      if (id >= __state.count || !__state.args)
+        __fmt::fail("dynamic format argument is out of range");
+      auto k = __state.args[id].kind;
+      if (!((k == __fmt::builtin_kind<Ts, C>()) || ...))
+        __fmt::fail("invalid dynamic format argument type");
+    }
+  }
+  constexpr void check_dynamic_spec_integral(size_t id) noexcept {
+    check_dynamic_spec<int, unsigned int, long long, unsigned long long>(id);
+  }
+  constexpr void check_dynamic_spec_string(size_t id) noexcept {
+    check_dynamic_spec<const C *, basic_string_view<C>>(id);
+  }
+#endif
+};
+namespace __fmt {
+template <class C>
+constexpr void validate(basic_string_view<C> fmt, const argument<C> *args,
+                        size_t length) {
+  basic_format_parse_context<C> p(fmt, args, length);
+  auto &c = p.__cursor();
+  while (c.pos < c.size) {
+    auto ch = c.read();
+    if (c.escaped(ch))
+      continue;
+    auto id = c.open();
+    if (args[id].kind == custom)
+      args[id].apply(p, nullptr, nullptr);
+    else
+      c.spec(args[id].kind);
+    c.close();
+  }
+}
+#if __cplusplus >= 202603L
+template <class C> struct dynamic_string {
+  basic_string_view<C> view;
+  constexpr dynamic_string(basic_string_view<C> s) noexcept : view(s) {}
+  dynamic_string(const dynamic_string &) = delete;
+  dynamic_string &operator=(const dynamic_string &) = delete;
+};
+#endif
+} // namespace __fmt
+#if __cplusplus >= 202603L
+constexpr __fmt::dynamic_string<char> dynamic_format(string_view fmt) noexcept {
+  return fmt;
+}
+constexpr __fmt::dynamic_string<wchar_t>
+dynamic_format(wstring_view fmt) noexcept {
+  return fmt;
+}
+#endif
 template <class C, class... Args> class basic_format_string {
   basic_string_view<C> __view;
 
 public:
-  consteval basic_format_string(const C *s) : __view(s) {
-    __fmt::value types[1 + sizeof...(Args)] = {__fmt::type_value<Args>()...};
+  template <class T>
+    requires is_convertible_v<const T &, basic_string_view<C>>
+  consteval basic_format_string(const T &s) : __view(s) {
+    __fmt::argument<C> types[1 + sizeof...(Args)] = {
+        __fmt::type_value<Args, C>()...};
     __fmt::validate(__view, types, sizeof...(Args));
   }
+#if __cplusplus >= 202603L
+  constexpr basic_format_string(__fmt::dynamic_string<C> s) noexcept
+      : __view(s.view) {}
+#endif
   constexpr basic_string_view<C> get() const noexcept { return __view; }
 };
 template <class... Args>
 using format_string = basic_format_string<char, Args...>;
+template <class... Args>
+using wformat_string = basic_format_string<wchar_t, Args...>;
 } // namespace std

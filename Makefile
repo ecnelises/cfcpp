@@ -36,7 +36,10 @@ $(BUILD)/obj/%.o: src/%.cpp
 test check: regression conformance
 
 UCD_FLAGS = $(if $(UCD_ARCHIVE),--archive "$(UCD_ARCHIVE)")
-.PHONY: unicode
+.PHONY: unicode format-unicode
+format-unicode: all
+	python3 tests/format_unicode.py --compiler $(BIN)/cfcpp $(UCD_FLAGS)
+
 unicode: $(BUILD)/unicode-test
 	python3 tests/check_unicode.py $(UCD_FLAGS) $<
 

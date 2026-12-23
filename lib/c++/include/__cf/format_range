@@ -1,0 +1,186 @@
+#pragma once
+#include <__cf/format_tuple>
+
+namespace std {
+enum class range_format { disabled, map, set, sequence, string, debug_string };
+namespace __fmt {
+template <class T> inline constexpr bool entry = false;
+template <class A, class B> inline constexpr bool entry<pair<A, B>> = true;
+template <class A, class B> inline constexpr bool entry<tuple<A, B>> = true;
+template <class R> constexpr range_format kind() {
+  static_assert(ranges::input_range<R> && is_same_v<R, remove_cvref_t<R>>);
+  using U = remove_cvref_t<ranges::range_reference_t<R>>;
+  if constexpr (is_same_v<U, R>)
+    return range_format::disabled;
+  else if constexpr (requires { typename R::key_type; }) {
+    if constexpr (entry<U> && requires { typename R::mapped_type; })
+      return range_format::map;
+    else
+      return range_format::set;
+  } else
+    return range_format::sequence;
+}
+template <class R, class C>
+concept ConstRange = ranges::input_range<const R> &&
+                     formattable<ranges::range_reference_t<const R>, C>;
+template <class R, class C>
+using source_range = conditional_t<ConstRange<R, C>, const R, R>;
+
+template <class F, class C> constexpr void map_entry(F &f) {
+  f.set_brackets({}, {});
+  f.set_separator(literal<C>(": ", L": "));
+}
+} // namespace __fmt
+template <class R> inline constexpr range_format format_kind = __fmt::kind<R>();
+
+template <class T, class C = char>
+  requires(is_same_v<T, remove_cvref_t<T>> && formattable<T, C>)
+struct range_formatter {
+private:
+  using View = basic_string_view<C>;
+  __fmt::sequence<C> __seq;
+  formatter<T, C> __element;
+  bool __string = false, __debug = false;
+
+public:
+  constexpr range_formatter()
+      : __seq(__fmt::literal<C>("[", L"["), __fmt::literal<C>("]", L"]")) {}
+  constexpr void set_separator(View sep) noexcept { __seq.set_separator(sep); }
+  constexpr void set_brackets(View a, View b) noexcept {
+    __seq.set_brackets(a, b);
+  }
+  constexpr formatter<T, C> &underlying() noexcept { return __element; }
+  template <class P> constexpr typename P::iterator parse(P &pc) {
+    auto &c = pc.__cursor();
+    __seq.options(c);
+    bool bare = c.peek() == 'n';
+    if (bare)
+      ++c.pos;
+    __debug = c.peek() == '?' && c.peek(1) == 's';
+    if (__debug)
+      ++c.pos;
+    __string = c.peek() == 's';
+    if (__string) {
+      ++c.pos;
+      if (!is_same_v<T, C> || bare || c.peek() == ':')
+        __fmt::fail("invalid string range specification");
+    } else if (c.peek() == 'm') {
+      ++c.pos;
+      if constexpr (__fmt::entry<T>) {
+        set_brackets(__fmt::literal<C>("{", L"{"),
+                     __fmt::literal<C>("}", L"}"));
+        set_separator(__fmt::literal<C>(", ", L", "));
+        __fmt::map_entry<formatter<T, C>, C>(__element);
+      } else
+        __fmt::fail("a map range requires pairs or two-element tuples");
+    }
+    if (bare)
+      set_brackets({}, {});
+    if (c.peek() == ':') {
+      ++c.pos;
+      return __element.parse(pc);
+    }
+    if (c.pos < c.size && c.peek() != '}')
+      __fmt::fail("invalid range specification");
+    __fmt::parse_empty(__element, pc, !__string);
+    return pc.begin();
+  }
+  template <class R, class Context>
+    requires(ranges::input_range<R> &&
+             formattable<ranges::range_reference_t<R>, C> &&
+             is_same_v<remove_cvref_t<ranges::range_reference_t<R>>, T>)
+  constexpr typename Context::iterator format(R &&r, Context &ctx) const {
+    basic_string<C> text;
+    if constexpr (is_same_v<T, C>) {
+      if (__string) {
+        for (auto ch : r)
+          text.push_back(ch);
+        if (!__debug)
+          return __seq.finish(text, ctx);
+        basic_string<C> escaped;
+        __fmt::escape(escaped, text.data(), text.size(), '"');
+        return __seq.finish(escaped, ctx);
+      }
+    }
+    text.append(__seq.opening);
+    auto inner = ctx.__nested(text);
+    bool first = true;
+    for (auto &&v : r) {
+      if (!first)
+        text.append(__seq.separator);
+      first = false;
+      inner.advance_to(__element.format(v, inner));
+    }
+    text.append(__seq.closing);
+    return __seq.finish(text, ctx);
+  }
+};
+namespace __fmt {
+template <range_format K, class R, class C> struct range_default {
+private:
+  using Source = source_range<R, C>;
+  using T = remove_cvref_t<ranges::range_reference_t<Source>>;
+  range_formatter<T, C> underlying;
+
+public:
+  constexpr range_default() {
+    if constexpr (K == range_format::set || K == range_format::map)
+      underlying.set_brackets(literal<C>("{", L"{"), literal<C>("}", L"}"));
+    if constexpr (K == range_format::map) {
+      static_assert(entry<T>);
+      map_entry<formatter<T, C>, C>(underlying.underlying());
+    }
+  }
+  constexpr void set_separator(basic_string_view<C> s) noexcept
+    requires(K == range_format::sequence)
+  {
+    underlying.set_separator(s);
+  }
+  constexpr void set_brackets(basic_string_view<C> a,
+                              basic_string_view<C> b) noexcept
+    requires(K == range_format::sequence)
+  {
+    underlying.set_brackets(a, b);
+  }
+  template <class P> constexpr typename P::iterator parse(P &pc) {
+    return underlying.parse(pc);
+  }
+  template <class Context>
+  constexpr typename Context::iterator format(Source &v, Context &ctx) const {
+    return underlying.format(v, ctx);
+  }
+};
+template <range_format K, class R, class C>
+  requires(K == range_format::string || K == range_format::debug_string)
+struct range_default<K, R, C> {
+private:
+  using Source = conditional_t<ranges::input_range<const R>, const R, R>;
+  static_assert(is_same_v<remove_cvref_t<ranges::range_reference_t<R>>, C>);
+  formatter<basic_string<C>, C> underlying;
+
+public:
+  template <class P> constexpr typename P::iterator parse(P &pc) {
+    auto i = underlying.parse(pc);
+    if constexpr (K == range_format::debug_string)
+      underlying.set_debug_format();
+    return i;
+  }
+  template <class Context>
+  constexpr typename Context::iterator format(Source &v, Context &ctx) const {
+    basic_string<C> text;
+    for (auto ch : v)
+      text.push_back(ch);
+    return underlying.format(text, ctx);
+  }
+};
+template <class R, class C>
+concept FormattedRange =
+    is_same_v<R, remove_cvref_t<R>> && (builtin_kind<R, char>() == unknown) &&
+    (builtin_kind<R, wchar_t>() == unknown) && ranges::input_range<R> &&
+    (format_kind<R> != range_format::disabled) &&
+    formattable<ranges::range_reference_t<R>, C>;
+} // namespace __fmt
+template <class R, class C>
+  requires __fmt::FormattedRange<R, C>
+struct formatter<R, C> : __fmt::range_default<format_kind<R>, R, C> {};
+} // namespace std
