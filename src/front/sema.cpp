@@ -1,5 +1,6 @@
 #include "front/assignment.hpp"
 #include "front/parser.hpp"
+#include "front/reference.hpp"
 #include <algorithm>
 #include <bit>
 
@@ -17,7 +18,8 @@ bool qualification_conversion(Ty from, Ty to) {
   // [conv.qual] A difference at a deeper level requires const on
   // every intervening pointer, preventing writes of a more qualified
   // pointer through an alias such as const int**.
-  if (from->ptr() && to->ptr())
+  if ((from->ptr() && to->ptr()) ||
+      (from->member() && to->member() && from->record == to->record))
     return to->is_const && qualification_conversion(from->elem, to->elem);
   if (from->array() && to->array() && (from->count == to->count || !to->count))
     return qualification_conversion(from->elem, to->elem);
@@ -271,9 +273,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     return 4;
   if (to->ref()) {
     auto t = to->elem;
-    bool same =
-        from->plain == t->plain || (t->array() && !t->count && from->array() &&
-                                    t->elem->plain == from->elem->plain);
+    bool same = similar_types(from, t);
     bool derived = from->object() && t->object() &&
                    base_offset(from->record, t->record) >= 0;
     bool mutable_ref = to->k == K::Ref && (!t->is_const || t->is_volatile);
@@ -282,8 +282,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
         return 99;
       if (mutable_ref && !e->lvalue && from->k != K::Fn)
         return 99;
-      if ((from->is_const && !t->is_const) ||
-          (from->is_volatile && !t->is_volatile))
+      if (!includes_cv(t, from) || (same && !qualification_conversion(from, t)))
         return 99;
       return same ? int(from != t) : 2;
     }
@@ -408,7 +407,15 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
     // unknown-bound array. Keep the bound for temporary materialization.
     if (t->array() && !t->count && e->type->array())
       t = ty.array(t->elem, e->type->count, loc);
-    if (e->type->plain != t->plain)
+    // A qualification adjustment can bind to the original pointer
+    // object. Materializing a pointer copy would lose later writes.
+    if ((e->lvalue || e->xvalue) && e->type->plain != t->plain &&
+        similar_types(e->type, t) && qualification_conversion(e->type, t)) {
+      auto qualified = ctx.make(N::Cast, loc, t, {e}, "reference");
+      qualified->lvalue = e->lvalue;
+      qualified->xvalue = e->xvalue;
+      e = qualified;
+    } else if (e->type->plain != t->plain)
       e = convert(e, t, explicit_cast);
     if (!e->lvalue && !e->xvalue) {
       e = ctx.make(N::Construct, loc, t, {e}, "temporary");

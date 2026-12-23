@@ -382,12 +382,13 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           if (p != q && (p & q) == p)
             less = true;
         }
-        // Function lvalues may also bind to an rvalue reference.
-        // In that case [over.ics.rank] prefers the lvalue reference.
-        if (operand->type && operand->type->k == K::Fn)
+        // A viable rvalue reference to an object binds to an rvalue,
+        // including a temporary produced by array decay or promotion
+        // of an lvalue. Only binding to a function lvalue reverses the
+        // preference. Decay to a function pointer is not such a binding.
+        if (first->ref() && second->ref() && first->elem->k == K::Fn &&
+            second->elem->k == K::Fn)
           std::swap(x, y);
-        else if (operand->lvalue)
-          continue;
       }
       if (x == K::Ref && y == K::RRef)
         return false;

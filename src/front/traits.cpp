@@ -1,5 +1,6 @@
 #include "front/assignment.hpp"
 #include "front/parser.hpp"
+#include "front/reference.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -302,7 +303,7 @@ Expr Parser::trait() {
         return source->k != K::Fn;
       auto origin = source->elem;
       auto target = t->elem;
-      return origin->plain != target->plain &&
+      return !similar_types(origin, target) &&
              !(origin->object() && target->object() &&
                origin->record->offset_to(target->record, true) >= 0);
     }
