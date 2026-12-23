@@ -22,6 +22,12 @@ struct Wide {
     double err = ((a.hi * b.hi - p) + a.hi * b.lo + a.lo * b.hi) + a.lo * b.lo;
     return {p, err};
   }
+  static constexpr Wide quotient(double x, Wide divisor) {
+    double q = x / divisor.hi;
+    Wide p = product(q, divisor.hi);
+    double error = ((x - p.hi) - p.lo) - q * divisor.lo;
+    return sum(q, error / divisor.hi);
+  }
   constexpr Wide plus(Wide y) const {
     Wide s = sum(hi, y.hi);
     return sum(s.hi, s.lo + (lo + y.lo));

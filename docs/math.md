@@ -121,3 +121,27 @@ checks every table limb and reduces magnitudes up to the binary64 maximum.
 The inverse function model uses repeated half-angle steps. The driver
 checks the signs of zeros and reports the greatest observed distance
 between binary64 results at both optimization levels.
+
+## Powers, roots and hyperbolic functions
+
+The [power implementation](../lib/c++/include/__cf/math_power) keeps a
+second word through the logarithm, multiplication by the exponent and
+subtraction of a multiple of log(2). This preserves accuracy when a base
+close to one meets a large exponent. The signs of results at negative
+bases depend on the parity of integer exponents. The cube root separates
+the exponent into a multiple of three and a remainder, uses Newton
+iteration on a bounded interval and corrects the result using a
+two-word residual.
+
+The [hyperbolic functions](../lib/c++/include/__cf/math_hyperbolic) use
+`expm1` and `log1p` near zero. For large arguments, `sinh` and `cosh`
+reduce the final binary exponent by one before scaling. This handles
+the interval where the exponential overflows but its half is finite.
+The inverse functions use a logarithmic expression at large magnitudes
+to avoid squaring inputs near the largest finite value.
+
+The [power comparison](../tests/power_diff.py) exercises all eight
+functions. It covers powers of both neighbors of one, subnormal powers
+of two, negative bases with integer exponents and boundary values for
+the hyperbolic functions. Use `python3 tests/power_diff.py --count 4096`
+or `make math-diff` to include the other numerical checks.

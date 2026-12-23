@@ -239,6 +239,8 @@ inline long double nanl(const char *) {
 } // namespace std
 #include <__cf/math_exp>
 #include <__cf/math_fma>
+#include <__cf/math_hyperbolic>
+#include <__cf/math_power>
 #include <__cf/math_remainder>
 #include <__cf/math_scale>
 #include <__cf/math_trig>
@@ -266,6 +268,13 @@ __CF_ELEMENTARY(tan, __cf_math::circle(x, 2))
 __CF_ELEMENTARY(atan, __cf_math::direction(x, 1))
 __CF_ELEMENTARY(asin, __cf_math::inverse_circle(x, false))
 __CF_ELEMENTARY(acos, __cf_math::inverse_circle(x, true))
+__CF_ELEMENTARY(cbrt, __cf_math::cube_root(x))
+__CF_ELEMENTARY(sinh, __cf_math::hyperbolic(x, false))
+__CF_ELEMENTARY(cosh, __cf_math::hyperbolic(x, true))
+__CF_ELEMENTARY(tanh, __cf_math::hyperbolic_tangent(x))
+__CF_ELEMENTARY(asinh, __cf_math::inverse_hyperbolic(x, false))
+__CF_ELEMENTARY(acosh, __cf_math::inverse_hyperbolic(x, true))
+__CF_ELEMENTARY(atanh, __cf_math::inverse_hyperbolic_tangent(x))
 #undef __CF_ELEMENTARY
 template <class T, class U>
   requires(is_arithmetic_v<T> && is_arithmetic_v<U>)
@@ -275,6 +284,15 @@ __CF_ROOT_CX __cf_math::Common<T, U> atan2(T y, U x) {
 __CF_ROOT_CX float atan2f(float y, float x) { return std::atan2(y, x); }
 __CF_ROOT_CX long double atan2l(long double y, long double x) {
   return std::atan2(y, x);
+}
+template <class T, class U>
+  requires(is_arithmetic_v<T> && is_arithmetic_v<U>)
+__CF_ROOT_CX __cf_math::Common<T, U> pow(T x, U y) {
+  return __cf_math::narrow<__cf_math::Common<T, U>>(__cf_math::power(x, y));
+}
+__CF_ROOT_CX float powf(float x, float y) { return std::pow(x, y); }
+__CF_ROOT_CX long double powl(long double x, long double y) {
+  return std::pow(x, y);
 }
 } // namespace std
 #undef __CF_ROOT_CX

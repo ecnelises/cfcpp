@@ -17,27 +17,7 @@ constexpr double exp_tail(double z) {
   return 0.5 * z * z * p;
 }
 
-constexpr double exponential(double x, bool base_two, bool minus_one) {
-  if (std::isnan(x) || x == HUGE_VAL)
-    return x;
-  if (x == -HUGE_VAL)
-    return minus_one ? -1.0 : 0.0;
-  if (x == 0)
-    return minus_one ? x : 1.0;
-  if (x >= (base_two ? 1024.0 : 710.0)) {
-    report(ERANGE);
-    return HUGE_VAL;
-  }
-  if (x <= (base_two ? -1075.0 : -746.0)) {
-    if (minus_one)
-      return -1;
-    report(ERANGE);
-    return 0;
-  }
-  int k = static_cast<int>(
-      Binary<double>::nearest(base_two ? x : x * numbers::log2e));
-  double high = base_two ? (x - k) * ln2_hi : x - k * ln2_hi;
-  double low = base_two ? (x - k) * ln2_lo : -k * ln2_lo;
+constexpr double finish_exp(int k, double high, double low, bool minus_one) {
   double z = high + low;
   double tail = exp_tail(z);
   tail += ((high - z) + low) * (1 + (z + tail));
@@ -59,6 +39,30 @@ constexpr double exponential(double x, bool base_two, bool minus_one) {
   }
   double value = scale(1 + (z + tail), k);
   return minus_one ? value - 1 : value;
+}
+
+constexpr double exponential(double x, bool base_two, bool minus_one) {
+  if (std::isnan(x) || x == HUGE_VAL)
+    return x;
+  if (x == -HUGE_VAL)
+    return minus_one ? -1.0 : 0.0;
+  if (x == 0)
+    return minus_one ? x : 1.0;
+  if (x >= (base_two ? 1024.0 : 710.0)) {
+    report(ERANGE);
+    return HUGE_VAL;
+  }
+  if (x <= (base_two ? -1075.0 : -746.0)) {
+    if (minus_one)
+      return -1;
+    report(ERANGE);
+    return 0;
+  }
+  int k = static_cast<int>(
+      Binary<double>::nearest(base_two ? x : x * numbers::log2e));
+  double high = base_two ? (x - k) * ln2_hi : x - k * ln2_hi;
+  double low = base_two ? (x - k) * ln2_lo : -k * ln2_lo;
+  return finish_exp(k, high, low, minus_one);
 }
 
 // log(1+u) = 2 atanh(u/(2+u)). Keep the leading u separate so the

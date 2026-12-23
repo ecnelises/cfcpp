@@ -1,0 +1,75 @@
+#pragma once
+#include <__cf/math_exp>
+
+namespace std::__cf_math {
+constexpr double hyperbolic(double x, bool cosine) {
+  if (std::isnan(x))
+    return x;
+  double a = absolute(x);
+  if (a < 0x1p-28)
+    return cosine ? 1.0 : x;
+  double value;
+  if (a <= 1) {
+    double t = exponential(a, false, true);
+    value = cosine ? 1 + (0.5 * t) * (t / (1 + t)) : 0.5 * (t + t / (1 + t));
+  } else if (a <= 20) {
+    double t = exponential(a, false, false);
+    value = 0.5 * (cosine ? t + 1 / t : t - 1 / t);
+  } else if (a < 711) {
+    // Subtract log(2) in the range reduction so exp(x) need not fit.
+    int k = int(Binary<double>::nearest(a * numbers::log2e));
+    value = finish_exp(k - 1, a - k * ln2_hi, -k * ln2_lo, false);
+  } else {
+    if (std::isfinite(a))
+      report(ERANGE);
+    value = HUGE_VAL;
+  }
+  return cosine ? value : Binary<double>::with_sign(value, x);
+}
+constexpr double hyperbolic_tangent(double x) {
+  if (std::isnan(x))
+    return x;
+  double a = absolute(x);
+  if (a < 0x1p-28)
+    return x;
+  double value = 1;
+  if (a < 20) {
+    double t = exponential(2 * a, false, true);
+    value = a <= 1 ? t / (t + 2) : 1 - 2 / (t + 2);
+  }
+  return Binary<double>::with_sign(value, x);
+}
+constexpr double inverse_hyperbolic(double x, bool cosine) {
+  if (std::isnan(x))
+    return x;
+  if (cosine && x < 1) {
+    report(EDOM);
+    return numeric_limits<double>::quiet_NaN();
+  }
+  double a = absolute(x);
+  if (a < 0x1p-28 || std::isinf(a))
+    return x;
+  double value;
+  if (a >= 0x1p28)
+    value = logarithm(a, 0) + numbers::ln2;
+  else if (cosine)
+    value = log_plus_one((a - 1) + root((a - 1) * (a + 1)));
+  else
+    value = log_plus_one(a + a * a / (1 + root(1 + a * a)));
+  return Binary<double>::with_sign(value, x);
+}
+constexpr double inverse_hyperbolic_tangent(double x) {
+  double a = absolute(x);
+  if (std::isnan(x) || a < 0x1p-28)
+    return x;
+  if (a > 1) {
+    report(EDOM);
+    return numeric_limits<double>::quiet_NaN();
+  }
+  if (a == 1) {
+    report(ERANGE);
+    return Binary<double>::with_sign(HUGE_VAL, x);
+  }
+  return Binary<double>::with_sign(0.5 * log_plus_one(2 * a / (1 - a)), x);
+}
+} // namespace std::__cf_math

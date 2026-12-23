@@ -19,6 +19,16 @@ int main() {
     emit(std::atan2(y, x));
     emit(std::asin(z));
     emit(std::acos(z));
+#elif defined(CF_TEST_POWER)
+    emit(std::pow(x, y));
+    emit(std::cbrt(x));
+    emit(std::sinh(z));
+    emit(std::cosh(z));
+    emit(std::tanh(z));
+    emit(std::asinh(z));
+    double a = std::fabs(x);
+    emit(std::acosh(a < 1 ? a + 1 : a));
+    emit(std::atanh(std::fabs(z) < 1 ? z : z / (1 + std::fabs(z))));
 #else
     emit(std::exp(x));
     emit(std::exp2(x));
