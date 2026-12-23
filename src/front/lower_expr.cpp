@@ -478,6 +478,25 @@ int Lower::binary(Expr e) {
 int Lower::external(const string &symbol, ir::Type t, vector<int> args) {
   return b.emit(ir::Call, t, std::move(args), 0, 0, symbol);
 }
+void Lower::call_arguments(Expr e, Ty signature, size_t first,
+                           vector<int> &args) {
+  for (size_t i = first; i < e->children.size(); ++i) {
+    auto arg = e->arg(i);
+    auto formal = i - first < signature->params.size()
+                      ? signature->params[i - first]
+                      : nullptr;
+    if (!formal && arg->type->indirect_value())
+      formal = arg->type;
+    if (formal && formal->indirect_value()) {
+      int copy = allocate(formal);
+      init(copy, formal, arg);
+      args.push_back(copy);
+      temps.push_back({copy, formal});
+    } else
+      args.push_back(formal && formal->ref() ? place(arg) : value(arg));
+  }
+}
+
 int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   bool indirect = e->kind == N::Indirect;
   bool member = indirect && e->arg()->kind == N::MemberAccess &&
@@ -524,21 +543,11 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     ++first;
   }
   size_t fixed = signature->params.size() + args.size() - indirect;
-  for (size_t i = first; i < e->children.size(); ++i) {
-    auto arg = e->arg(i);
-    auto formal = i - first < signature->params.size()
-                      ? signature->params[i - first]
-                      : nullptr;
-    if (!formal && arg->type->indirect_value())
-      formal = arg->type;
-    if (formal && formal->indirect_value()) {
-      int copy = allocate(formal);
-      init(copy, formal, arg);
-      args.push_back(copy);
-      temps.push_back({copy, formal});
-    } else
-      args.push_back(formal && formal->ref() ? place(arg) : value(arg));
-  }
+  if (inherited_call && inherited_call->expression == e)
+    args.insert(args.end(), inherited_call->arguments.begin(),
+                inherited_call->arguments.end());
+  else
+    call_arguments(e, signature, first, args);
   // A matching placement delete must reuse the converted arguments if
   // initialization fails, without evaluating the placement list again.
   if (arguments)

@@ -49,6 +49,10 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                    args, loc, associated, object, address_target);
     result.insert(result.end(), selected.begin(), selected.end());
   }
+  if (!args.empty() && !ctx.inheriting.empty()) {
+    if (auto it = ctx.inheriting.find(name); it != ctx.inheriting.end())
+      inherited_candidates(result, *it->second, args, loc);
+  }
   return result;
 }
 

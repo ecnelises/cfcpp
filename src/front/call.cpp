@@ -507,6 +507,23 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       return true;
     if (a.fn->function_template != b.fn->function_template)
       return !a.fn->function_template;
+    // A derived constructor wins the tie for matching parameter types
+    // at each supplied argument. Defaulted trailing parameters may differ.
+    if (a.fn->ctor && b.fn->ctor && a.fn->owner != b.fn->owner) {
+      auto same = [&](size_t i) {
+        auto at = [i](Function *f) {
+          return i < f->params.size() ? f->params[i]->type->plain : nullptr;
+        };
+        return at(a.fn) == at(b.fn);
+      };
+      bool corresponding = true;
+      for (size_t i = 0; i < args.size(); ++i)
+        corresponding &= same(i);
+      if (corresponding && a.fn->owner->offset_to(b.fn->owner, false) != -1)
+        return true;
+      if (corresponding && b.fn->owner->offset_to(a.fn->owner, false) != -1)
+        return false;
+    }
     if (!a.fn->function_template) {
       // [over.match.best] For ordinary functions this tie-break requires
       // corresponding parameter lists. A requires-clause cannot break a
@@ -848,7 +865,7 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       }
     if (!set.empty() || ctx.generic.contains(name)) {
       auto f = resolve(set, args, nullptr, loc, name);
-      return invoke(f, std::move(args), nullptr, loc);
+      return invoke_constructor(*t->record, f, std::move(args), loc);
     }
     if (!args.empty() && !t->record->aggregate())
       diagnostic(loc, "class '" + t->name + "' is not an aggregate",

@@ -133,6 +133,8 @@ bool implicit_operation_throws(Expr e, Ty result) {
                                               e->arg(1)->type->is_const)
                                      .no_throw;
   case N::Construct:
+    if (e->text == "inherited")
+      return false; // The original base call is a separate child.
     if (!e->fn)
       return transfers(e->type, e->arg());
     [[fallthrough]];

@@ -97,6 +97,12 @@ class Parser {
   void require_access(const Variable &v, const Loc &loc,
                       Record *through = nullptr) const;
   void require_type_access(const string &name, const Loc &loc) const;
+  bool inherit_constructors(const string &name, const Loc &loc);
+  void inherited_candidates(Overloads &result, Record &record, const Args &args,
+                            const Loc &loc);
+  Expr invoke_constructor(Record &target, Function *ctor, Args args, Loc loc);
+  bool inherited_viable(Record &target, Function *ctor, const Args &args,
+                        const Loc &loc, bool nonthrowing);
   bool import_member(const string &name, const Loc &loc);
   int member_offset(Record *derived, Record *base, const string &name) const;
   int base_offset(Record *derived, Record *base) const;

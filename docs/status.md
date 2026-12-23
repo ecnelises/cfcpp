@@ -23,6 +23,33 @@ This project is based on the publicly available working drafts [N4861](https://t
 
 The native exception implementation has its own exception state and cleanup conventions, with each generated exception pool storing up to 16 active exception records and lacking thread isolation. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+## Inherited constructors
+
+[Constructor using-declarations](../src/front/inherited.cpp) record direct
+base classes, including [base packs](../tests/conformance/cases/language/inherited-ctor-pack.cpp).
+Overload resolution considers the original constructor and checks access
+at the call site. The selected function supplies its default arguments and
+template bindings. The other bases and members follow default construction
+rules. The [argument order test](../tests/conformance/cases/language/inherited-ctor-order.cpp)
+checks that argument evaluation precedes even an earlier base subobject.
+Shared virtual bases have one initializer. Multiple distinct subobjects
+on the selected paths trigger a diagnostic.
+
+The [variadic case](../tests/conformance/cases/language/inherited-ctor-variadic.cpp)
+passes an extra argument through a derived object with a nonzero base
+offset. GCC 14 on Linux reports an unimplemented feature for that call.
+In the [virtual base case](../tests/conformance/cases/language/inherited-ctor-virtual-argument.cpp)
+Clang 19 evaluates a side effect in an omitted call. The expected result
+follows [class.inhctor.init](https://timsong-cpp.github.io/cppwp/n5050/class.inhctor.init).
+Further work includes C++23 class template argument deduction from
+inherited constructors and broader access checks in dependent hierarchies.
+
+A [constructor constraint](../tests/conformance/cases/language/constructor-constraint-constexpr.cpp)
+can call a constexpr member of the same class. Where a class has multiple
+default constructors, [selection at class completion](../src/front/special.cpp)
+determines which one supplies the exception specification and triviality
+for type queries.
+
 ## Named reference casts
 
 The [cast checker](../src/front/cast.cpp) handles

@@ -368,6 +368,8 @@ struct Record {
   // bases records the direct edges. fields is construction order, with
   // one entry per shared virtual base at its front ([class.base.init]).
   Vars bases, virtual_bases;
+  // Direct edges nominated by constructor using-declarations.
+  Vars inherited_bases;
   int embedded_size = 0;
   int base_size() const { return embedded_size ? embedded_size : size; }
   Variable *virtual_base(const Record *base) const;
@@ -510,6 +512,7 @@ struct Context {
   Map<std::pair<Record *, Access>> type_access;
   std::unordered_map<Ty, Vars> enumerators;
   Map<Overloads> overloads;
+  Map<Record *> inheriting;
   Map<vector<Template *>> generic;
   Map<Function *> instantiated;
   Map<bool> concept_values;

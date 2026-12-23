@@ -295,7 +295,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       }
       auto name = r.name + "::" + unqualified(r.name);
       auto constructors = candidates(name);
-      if (!constructors.empty() || ctx.generic.contains(name)) {
+      if (!constructors.empty() || ctx.generic.contains(name) ||
+          !r.inherited_bases.empty()) {
         if (list_init) {
           auto set = initializer_list_candidates(name, value);
           if (!set.empty()) {
@@ -303,7 +304,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
             auto first = selected->params[0]->type;
             auto target = first->ref() ? first->elem->plain : first->plain;
             auto list = initialize(target, value, true);
-            return invoke(selected, {list}, nullptr, loc);
+            return invoke_constructor(r, selected, {list}, loc);
           }
         }
         return construct(type, args, loc);

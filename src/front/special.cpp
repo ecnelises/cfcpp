@@ -99,6 +99,7 @@ void Parser::complete_special_members(Record &r) {
   auto &dtor = r.destructor;
   bool virtual_dtor = false;
   bool declared_ctor = false;
+  Overloads defaults;
   bool dynamic = !r.virtual_bases.empty();
   for (auto f : r.methods) {
     dynamic |= f->is_virtual;
@@ -108,12 +109,16 @@ void Parser::complete_special_members(Record &r) {
     }
     if (f->ctor) {
       declared_ctor = true;
-      if (f->params.empty() || f->params.front()->has_initializer()) {
-        if (ctor.method)
-          ctor.deleted = true;
-        ctor.method = f;
-      }
+      if (f->params.empty() || f->params.front()->has_initializer())
+        defaults.push_back(f);
     }
+  }
+  if (!defaults.empty()) {
+    auto chosen = best_overload(defaults, {}, nullptr);
+    if (chosen)
+      ctor.method = *chosen;
+    else if (chosen.error().kind == OverloadFailure::Deleted)
+      ctor.method = chosen.error().deleted;
   }
   for (auto base : r.bases) {
     dynamic |= base->type->record->polymorphic();

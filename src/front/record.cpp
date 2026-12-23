@@ -248,10 +248,19 @@ void Parser::record_body(Record *r) {
   // Abstractness determines which virtual bases are potentially
   // constructed subobjects of this class ([class.base.init]).
   r->layout_dispatch();
-  complete_special_members(*r);
   place_empty_bases(*r);
   r->size = int(align_up(std::max(1, r->size), r->align));
   r->complete = true;
+  // Install all signatures and definition contexts before parsing any
+  // body. A class specialization does not instantiate every member.
+  for (size_t i = pending_start; i < deferred.size(); ++i) {
+    auto &[func, body] = deferred[i];
+    if (func->is_deleted || func->body || ctx.delayed.contains(func))
+      continue;
+    ctx.delayed.emplace(
+        func, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
+  }
+  complete_special_members(*r);
   for (auto method : r->methods) {
     if (!method->defaulted || !transfer_member(*method))
       continue;
@@ -263,15 +272,6 @@ void Parser::record_body(Record *r) {
       method->no_throw = plan.no_throw;
     if (plan.deleted)
       method->body = nullptr;
-  }
-  // Install all signatures and definition contexts before parsing any
-  // body. A class specialization does not instantiate every member.
-  for (size_t i = pending_start; i < deferred.size(); ++i) {
-    auto &[func, body] = deferred[i];
-    if (func->is_deleted || func->body || ctx.delayed.contains(func))
-      continue;
-    ctx.delayed.emplace(
-        func, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
   }
   for (auto method : r->methods)
     if (method->body_requested && method->defaulted && transfer_member(*method))

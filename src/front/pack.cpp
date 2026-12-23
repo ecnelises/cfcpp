@@ -193,8 +193,8 @@ void Parser::expand_packs() {
     int nested = 0;
     while (start) {
       auto &t = tokens[start - 1];
-      if (!nested &&
-          (opening(t) || t.is("<") || t.is(",") || t.is(";") || t.is("=")))
+      if (!nested && (opening(t) || t.is("<") || t.is(",") || t.is(";") ||
+                      t.is("=") || t.is(":") || t.is("using")))
         break;
       if (closing(t) || t.is(">"))
         ++nested;
@@ -245,6 +245,10 @@ void Parser::expand_packs() {
         --start;
       else if (end < tokens.size() && tokens[end].is(","))
         ++end;
+      // No base-clause or using-declarator remains after an empty pack.
+      else if (start && ((tokens[start - 1].is(":") && after.is("{")) ||
+                         (tokens[start - 1].is("using") && after.is(";"))))
+        --start;
     }
     replace(start, end, result);
     i = start + result.size();

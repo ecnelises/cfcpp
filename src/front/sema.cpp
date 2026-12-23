@@ -336,7 +336,8 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     if (e->text == "designated")
       return 99;
     auto name = record.name + "::" + unqualified(record.name);
-    if (candidates(name).empty() && !ctx.generic.contains(name)) {
+    if (candidates(name).empty() && !ctx.generic.contains(name) &&
+        record.inherited_bases.empty()) {
       if (related())
         return rank(single, to, user_conversion);
       return items.empty() ? 4 : 99;

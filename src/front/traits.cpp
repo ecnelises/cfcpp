@@ -344,7 +344,8 @@ Expr Parser::trait() {
         return match && available(*match) &&
                available(destruction_of(dest).method) &&
                !destruction_of(dest).deleted &&
-               (op == "is_convertible" || is_noexcept(*match));
+               inherited_viable(*dest->record, *match, {expr}, loc,
+                                op == "is_nothrow_convertible");
       }
       return true;
     }
@@ -426,7 +427,8 @@ Expr Parser::trait() {
       if (!set.empty() || ctx.generic.contains(name)) {
         auto match = best_overload(set, args, nullptr);
         return match && available(*match) &&
-               (op != "is_nothrow_constructible" || is_noexcept(*match)) &&
+               inherited_viable(*t->record, *match, args, loc,
+                                op == "is_nothrow_constructible") &&
                (op != "is_trivially_constructible" || (*match)->defaulted);
       }
       if (!t->record->aggregate() || rest.size() > t->record->fields.size())

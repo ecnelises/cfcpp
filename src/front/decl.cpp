@@ -143,52 +143,59 @@ void Parser::using_decl() {
     if (std::ranges::find(used, *target) == used.end())
       used.push_back(*target);
   } else {
-    take("typename");
-    auto name = qualified_id(true);
-    if (take("="))
-      alias(name, type_id(true), loc);
-    else if (auto t = lookup_type(name)) {
-      require_type_access(name, loc);
-      alias(unqualified(name), t, loc);
-    } else if (owner && !fn && import_member(name, loc)) {
-      need(";");
-      return;
-    } else if (auto v = lookup(name)) {
-      require_access(*v, loc);
-      scopes.back().vars[unqualified(name)] = v;
-      publish(qualify(unqualified(name)), nullptr, v);
-    } else {
-      auto id = unqualified(name);
-      bool found = false;
-      for (auto &path : paths(name)) {
-        auto set = visible_functions(path);
-        if (set.empty() && !visible_template(path))
-          continue;
-        if (fn) {
-          scopes.back().using_functions[id].push_back(path);
-        } else {
-          auto add = [](auto &sequence, auto items) {
-            for (auto item : items)
-              if (std::ranges::find(sequence, item) == sequence.end())
-                sequence.push_back(item);
-          };
-          if (!set.empty()) {
-            add(ctx.overloads[qualify(id)], set);
-            for (auto f : set)
-              publish(qualify(id), nullptr, nullptr, f);
-          }
-          if (visible_template(path)) {
-            add(ctx.generic[qualify(id)], ctx.generic.at(path));
-            for (auto def : ctx.generic.at(path))
-              publish(qualify(id), nullptr, nullptr, nullptr, def);
-          }
-        }
-        found = true;
+    bool first = true;
+    do {
+      take("typename");
+      auto name = qualified_id(true);
+      if (first && take("=")) {
+        alias(name, type_id(true), loc);
         break;
       }
-      if (!found)
-        diagnostic(loc, "unknown name in using declaration '" + name + "'");
-    }
+      first = false;
+      if (owner && !fn && inherit_constructors(name, loc))
+        continue;
+      if (auto t = lookup_type(name)) {
+        require_type_access(name, loc);
+        alias(unqualified(name), t, loc);
+      } else if (owner && !fn && import_member(name, loc)) {
+        continue;
+      } else if (auto v = lookup(name)) {
+        require_access(*v, loc);
+        scopes.back().vars[unqualified(name)] = v;
+        publish(qualify(unqualified(name)), nullptr, v);
+      } else {
+        auto id = unqualified(name);
+        bool found = false;
+        for (auto &path : paths(name)) {
+          auto set = visible_functions(path);
+          if (set.empty() && !visible_template(path))
+            continue;
+          if (fn) {
+            scopes.back().using_functions[id].push_back(path);
+          } else {
+            auto add = [](auto &sequence, auto items) {
+              for (auto item : items)
+                if (std::ranges::find(sequence, item) == sequence.end())
+                  sequence.push_back(item);
+            };
+            if (!set.empty()) {
+              add(ctx.overloads[qualify(id)], set);
+              for (auto f : set)
+                publish(qualify(id), nullptr, nullptr, f);
+            }
+            if (visible_template(path)) {
+              add(ctx.generic[qualify(id)], ctx.generic.at(path));
+              for (auto def : ctx.generic.at(path))
+                publish(qualify(id), nullptr, nullptr, nullptr, def);
+            }
+          }
+          found = true;
+          break;
+        }
+        if (!found)
+          diagnostic(loc, "unknown name in using declaration '" + name + "'");
+      }
+    } while (take(","));
   }
   need(";");
 }
@@ -1025,10 +1032,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     // [temp.inst] Instantiating a class is not a use of every
     // member's associated constraints. A CRTP argument in particular
     // can still be incomplete while the base is being laid out.
-    // Special members still participate in class completion.
-    if (current.owner && !current.function_template && !ctor && !dtor &&
-        d.name != "operator=" && !current.is_virtual &&
-        d.name != "operator==" && d.name != "operator<=>") {
+    // Default constructors participate once the complete class and
+    // any constexpr functions in their constraints are available.
+    if (current.owner && !current.function_template && !dtor &&
+        (!ctor || !transfer_member(current)) && d.name != "operator=" &&
+        !current.is_virtual && d.name != "operator==" &&
+        d.name != "operator<=>") {
       pending.emplace(
           MemberConstraint{DelayedBody{requires_clause(), scopes, ns,
                                        declaring_class, template_depth},

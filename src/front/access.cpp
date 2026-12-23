@@ -15,8 +15,8 @@ string_view access_name(Access access) {
 }
 
 bool Record::aggregate() const {
-  if (lambda || has_constructor_template || !virtual_bases.empty() ||
-      polymorphic())
+  if (lambda || has_constructor_template || !inherited_bases.empty() ||
+      !virtual_bases.empty() || polymorphic())
     return false;
   for (auto field : fields)
     if (field->access != Access::Public)

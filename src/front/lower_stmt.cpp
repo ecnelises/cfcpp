@@ -89,6 +89,23 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
              !e->lvalue && !e->xvalue) {
     select(e, false, p);
   } else if (e->kind == N::Construct) {
+    if (e->text == "inherited") {
+      // [class.inhctor.init] The base call follows its normal place in
+      // construction order, but all parameters precede every subobject.
+      InheritedCall invocation{e->arg()};
+      auto outer = inherited_call;
+      if (!(as_base && e->bits))
+        call_arguments(invocation.expression, e->fn->type(ctx.types), 0,
+                       invocation.arguments);
+      inherited_call = &invocation;
+      init(p, type, e->arg(1), as_base);
+      inherited_call = outer;
+      return;
+    }
+    if (e->text == "inherited base") {
+      call(inherited_call->expression, p, nullptr, true);
+      return;
+    }
     if (e->fn && e->fn->defaulted && e->bits && !empty_class(type))
       zero();
     if (e->fn)

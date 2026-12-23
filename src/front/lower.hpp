@@ -145,6 +145,12 @@ struct Lower {
   int offset(int p, int64_t n);
   int binary(Expr e);
   int select(Expr e, bool address, int destination = 0);
+  struct InheritedCall {
+    Expr expression;
+    vector<int> arguments;
+  };
+  InheritedCall *inherited_call = nullptr;
+  void call_arguments(Expr e, Ty signature, size_t first, vector<int> &args);
   int call(Expr e, int destination = 0, vector<int> *arguments = nullptr,
            bool as_base = false);
   int external(const string &symbol, ir::Type t, vector<int> args);
