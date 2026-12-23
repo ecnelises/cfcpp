@@ -516,6 +516,11 @@ void Lower::statement(Expr e) {
     break;
   }
   case N::If: {
+    if (e->text == "consteval") {
+      // The other arm may contain functions with no runtime definition.
+      statement(e->arg(eval != bool(e->bits) ? 1 : 2));
+      break;
+    }
     int yes = b.label(), no = b.label(), end = b.label();
     b.branch(full_expression(e->arg()), yes, no);
     b.mark(yes);

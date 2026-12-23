@@ -288,6 +288,7 @@ Expr Parser::lambda_pointer(Expr e, Ty dest) {
     stub.loc = e->loc;
     stub.local = stub.defined = true;
     stub.constant = fn->constant;
+    stub.immediate = fn->immediate;
     stub.no_throw = fn->no_throw;
     stub.result = fn->result;
     Args args;

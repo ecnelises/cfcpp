@@ -1,0 +1,156 @@
+#include "front/immediate.hpp"
+#include <algorithm>
+
+namespace cf::front {
+namespace {
+[[noreturn]] void address_error(const Loc &loc) {
+  fail(loc, "address of an immediate function escapes an immediate context",
+       "E.immediate.address");
+}
+
+void check_address(const Context &ctx, string_view symbol, const Loc &loc) {
+  if (symbol.empty())
+    return;
+  for (auto &f : ctx.functions)
+    if (f.immediate && f.symbol == symbol)
+      address_error(loc);
+}
+
+bool may_escalate(const Context &ctx, const Function *f) {
+  if (!f || ctx.opt.dialect.year < 23)
+    return false;
+  return (f->owner && f->owner->lambda && f->name.ends_with("::operator()")) ||
+         (f->defaulted && (ctx.opt.dialect.year >= 26 || f->ctor || f->dtor ||
+                           f->name.ends_with("::operator="))) ||
+         (f->constant && f->instantiated && !f->dtor);
+}
+
+// [expr.const.imm] A default member initializer can make the aggregate
+// itself an immediate invocation. Only the complete initialization has a
+// destination object against which earlier members can be read.
+bool escalating_initializers(Context &ctx, Expr e,
+                             std::unordered_set<Expr> &visited) {
+  if (ctx.opt.dialect.year < 23 || e->kind != N::Init || !e->type ||
+      !e->type->object() || e->text == "initializer_list")
+    return false;
+  auto &fields = e->type->record->fields;
+  for (size_t i = 0; i < e->children.size() && i < fields.size(); ++i) {
+    auto field = e->var ? e->var : fields[i];
+    auto child = e->arg(i);
+    if (!child || child != field->init)
+      continue;
+    try {
+      resolve_immediate(ctx, child);
+      visited.insert(child);
+    } catch (const Error &error) {
+      if (error.code != "E.constexpr" && error.code != "E.immediate.address")
+        throw;
+      return true;
+    }
+  }
+  return false;
+}
+
+Expr evaluate(Context &ctx, Expr e) {
+  auto type = e->type;
+  const auto &loc = e->loc;
+  bool glvalue = e->lvalue || e->xvalue;
+  if (!glvalue && (type->object() || type->member_function())) {
+    // Only publish a backing image once evaluation succeeds. A failed
+    // trial in a template may instead promote the enclosing function.
+    Variable value{"<immediate>", type, loc, Storage::Global};
+    value.symbol = ".Lcf.immediate." + to_string(ctx.unique++);
+    value.constant = value.is_static = true;
+    value.init = e;
+    static_initialize(ctx, value, true);
+    check_immediate_result(ctx, value);
+    value.image->readonly = true;
+    value.init = nullptr;
+    auto result = ctx.use(&ctx.variables.emplace_back(std::move(value)), loc);
+    result->lvalue = false;
+    return result;
+  }
+
+  // A glvalue is materialized as the identity of its referent. Evaluating
+  // the lvalue-to-rvalue conversion here would also read mutable globals.
+  auto source =
+      glvalue ? ctx.make(N::Address, loc, ctx.types.ptr(type), {e}) : e;
+  auto c = *try_constant(ctx, source, true);
+  if (type->k == K::Void)
+    return ctx.make(N::Cast, loc, type,
+                    {ctx.literal(loc, ctx.types[K::Int], 0)});
+  if (c.address.empty()) {
+    if (glvalue)
+      fail(loc, "invalid constant reference", "E.constexpr");
+    return ctx.literal(loc, type, c.bits);
+  }
+  check_address(ctx, c.address, loc);
+  auto address = ctx.make(N::ConstantAddress, loc, source->type, {}, c.address);
+  address->bits = uint64_t(c.offset);
+  if (!glvalue)
+    return address;
+  auto result = ctx.make(N::Deref, loc, type, {address}, "*");
+  result->lvalue = e->lvalue;
+  result->xvalue = e->xvalue;
+  return result;
+}
+} // namespace
+
+void check_immediate_result(const Context &ctx, const Variable &value) {
+  if (value.image)
+    for (auto &fixup : value.image->fixups)
+      check_address(ctx, fixup.symbol,
+                    value.init ? value.init->loc : value.loc);
+}
+
+void resolve_immediate(Context &ctx, Expr root, Function *owner) {
+  if (!root || (owner && owner->immediate))
+    return;
+
+  // Walk from the outside in. Parsing arguments left-to-right cannot tell
+  // whether a function id or a nested call belongs to an immediate invocation
+  // until overload resolution has selected the enclosing function.
+  Args work{root};
+  std::unordered_set<Expr> visited;
+  while (!work.empty()) {
+    auto e = work.back();
+    work.pop_back();
+    if (!e || !visited.insert(e).second)
+      continue;
+    if (e->kind == N::If && e->text == "consteval") {
+      work.push_back(e->arg(e->bits ? 1 : 2));
+      continue;
+    }
+    if (e->kind == N::Decl && e->var) {
+      if (e->var->storage == Storage::Global)
+        continue;
+      if (e->var->folded && e->var->type->integral() &&
+          !e->var->type->is_volatile) {
+        e->var->init = e->var->folded;
+        e->children = {e->var->init};
+        continue;
+      }
+    }
+    auto aggregate = escalating_initializers(ctx, e, visited);
+    if (aggregate || (e->fn && e->fn->immediate)) {
+      try {
+        if (e->kind == N::Function || e->kind == N::MemberAddress)
+          address_error(e->loc);
+        if (aggregate || e->kind == N::Call || e->kind == N::Construct) {
+          auto result = evaluate(ctx, e);
+          *e = *result;
+          continue;
+        }
+      } catch (const Error &error) {
+        if (error.code != "E.constexpr" && error.code != "E.immediate.address")
+          throw;
+        if (!may_escalate(ctx, owner))
+          fail(e->loc, error.what(), error.code);
+        owner->constant = owner->immediate = true;
+        return;
+      }
+    }
+    work.insert(work.end(), e->children.rbegin(), e->children.rend());
+  }
+}
+} // namespace cf::front

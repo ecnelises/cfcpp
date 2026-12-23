@@ -52,6 +52,7 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   auto t = opt.target;
   add("__CFCPP__");
   add("__cpp_modules", "201907L");
+  add("__cpp_consteval", opt.dialect.year >= 23 ? "202211L" : "201811L");
   add("__cpp_char8_t", opt.dialect.year >= 23 ? "202207L" : "201811L");
   add("__cpp_raw_strings", "200710L");
   add("__cpp_unicode_characters", "200704L");
@@ -59,6 +60,7 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   if (opt.dialect.year >= 26)
     add("__cpp_deleted_function", "202403L");
   if (opt.dialect.year >= 23) {
+    add("__cpp_if_consteval", "202106L");
     add("__cpp_named_character_escapes", "202207L");
     add("__cpp_explicit_this_parameter", "202110L");
     add("__cpp_static_call_operator", "202207L");

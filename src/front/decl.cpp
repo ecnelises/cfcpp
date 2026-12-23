@@ -1,6 +1,7 @@
 #include "front/allocation.hpp"
 #include "front/character.hpp"
 #include "front/diagnostic.hpp"
+#include "front/immediate.hpp"
 #include "front/layout.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
@@ -640,12 +641,20 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       tmp->constant = spec.constant;
       tmp->init = v->init;
       static_initialize(ctx, *tmp, spec.constant || spec.init);
+      if (tmp->image)
+        check_immediate_result(ctx, *tmp);
+      else
+        resolve_immediate(ctx, tmp->init);
       v->init = ctx.use(tmp, d.loc);
     }
     if (storage == Storage::Global ||
         (spec.constant &&
          (type->aggregate() || type->member_function() || type->ref())))
       static_initialize(ctx, *v, spec.constant || spec.init);
+    if (v->image)
+      check_immediate_result(ctx, *v);
+    else if (storage == Storage::Global)
+      resolve_immediate(ctx, v->init);
     if (storage == Storage::Local || v->block_static) {
       auto node =
           ctx.make(N::Decl, d.loc, nullptr, v->init ? Args{v->init} : Args{});
@@ -1286,6 +1295,7 @@ void Parser::function_body(Function *f) {
     constrain_deduction(f->return_constraint, f->return_pattern, f->result,
                         f->loc);
   }
+  resolve_immediate(ctx, f->body, f);
   leave();
   ns = std::move(enclosing_ns);
   fn = old_fn;

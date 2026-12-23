@@ -162,6 +162,10 @@ Expr Parser::statement() {
   if (take("if")) {
     bool ce = take("constexpr");
     bool reverse = take("!");
+    if (ce && is("consteval"))
+      diagnostic(peek().loc,
+                 "cannot combine constexpr and consteval on an if statement",
+                 "E.if.consteval");
     bool immediate = take("consteval");
     if (reverse && !immediate)
       error("expected consteval");
@@ -206,6 +210,10 @@ Expr Parser::statement() {
     }
     leave();
     auto if_node = ctx.make(N::If, loc, nullptr, {cond, yes, no});
+    if (immediate) {
+      if_node->text = "consteval";
+      if_node->bits = reverse;
+    }
     if (setup.empty())
       return if_node;
     setup.push_back(if_node);
