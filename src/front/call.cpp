@@ -829,6 +829,18 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       }
       return invoke(plan.method, std::move(args), nullptr, loc);
     }
+    // A constructor declaration need not mention the implicitly declared
+    // copy and move constructors. They can still initialize the base
+    // subobject of a derived argument if no declared constructor matches.
+    if (args.size() == 1 && args[0]->type && args[0]->type->object()) {
+      auto source = args[0]->type;
+      complete_class(source, loc);
+      if (base_offset(source->record, t->record) >= 0) {
+        auto selected = best_overload(set, args, nullptr);
+        if (!selected && selected.error().kind == OverloadFailure::NoMatch)
+          return initialize(t, args[0]);
+      }
+    }
     if (!implicit)
       if (auto method = direct_conversion(t, args, set)) {
         auto converted = invoke(method, {}, args[0], loc);

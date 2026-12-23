@@ -318,33 +318,41 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
         return 99;
       return rank(items.front(), to, user_conversion);
     }
+    Depth guard(*this);
     auto &record = *target->record;
-    if (items.empty()) {
-      bool declared = false, possible = false;
-      for (auto ctor : record.methods) {
-        if (!ctor->ctor)
-          continue;
-        declared = true;
-        if (ctor->params.empty() || ctor->params.front()->has_initializer()) {
-          possible = true;
-          break;
-        }
-        auto first = ctor->params.front()->type;
-        if (first->ref())
-          first = first->elem;
-        if ((ctor->params.size() == 1 || ctor->params[1]->has_initializer()) &&
-            first->plain->name.starts_with("std::initializer_list<")) {
-          possible = true;
-          break;
-        }
-      }
-      if (declared && !possible &&
-          !ctx.generic.contains(record.name + "::" + unqualified(record.name)))
-        return 99;
-    } else if (items.size() == 1 && items.front()->type &&
-               items.front()->type->plain == target->plain)
-      return rank(items.front(), to, user_conversion);
-    return 4;
+    auto single = items.size() == 1 ? items.front() : nullptr;
+    auto related = [&] {
+      if (!single || !single->type || !single->type->object())
+        return false;
+      complete_class(single->type, e->loc);
+      return single->type->plain == target->plain ||
+             base_offset(single->type->record, &record) >= 0;
+    };
+    if (record.aggregate()) {
+      if (related())
+        return rank(single, to, user_conversion);
+      return aggregate_viable(record, e) ? 4 : 99;
+    }
+    if (e->text == "designated")
+      return 99;
+    auto name = record.name + "::" + unqualified(record.name);
+    if (candidates(name).empty() && !ctx.generic.contains(name)) {
+      if (related())
+        return rank(single, to, user_conversion);
+      return items.empty() ? 4 : 99;
+    }
+    // [over.ics.list] An initializer-list constructor is preferred even
+    // for a single element of the same class. In phase two the implicit
+    // copy and move operations participate for a related source.
+    if (!initializer_list_candidates(name, e).empty())
+      return 4;
+    if (related())
+      return rank(single, to, user_conversion);
+    auto set = functions(name, items, e->loc);
+    auto best = best_overload(set, items, nullptr);
+    // An ambiguous conversion sequence or a deleted constructor stays
+    // in the outer set. Diagnose it only if that candidate wins.
+    return !best && best.error().kind == OverloadFailure::NoMatch ? 99 : 4;
   }
   Ty from = e->type;
   bool reference = to->ref();

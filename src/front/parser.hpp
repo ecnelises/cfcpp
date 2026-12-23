@@ -203,6 +203,8 @@ class Parser {
   Expr direct_list(Ty type, Expr value);
   Expr initialize(Ty type, Expr value, bool list = false);
   Expr braced();
+  Expr aggregate_clause(Ty type, const Args &clauses, size_t &consumed);
+  bool aggregate_viable(Record &r, Expr list);
   Args list(string_view end, bool trailing = false);
   Expr expression(int minimum = 1);
   Expr prefix();
@@ -263,6 +265,7 @@ class Parser {
                                 bool explicit_cast = false);
   Function *direct_conversion(Ty target, const Args &args,
                               const Overloads &constructors);
+  Overloads initializer_list_candidates(const string &name, Expr list);
   int rank(Expr arg, Ty to, bool user_conversion = true);
   bool better_pointer_conversion(Expr arg, Ty first, Ty second) const;
   enum class OverloadFailure { NoMatch, Ambiguous, Deleted };

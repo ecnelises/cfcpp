@@ -2,7 +2,6 @@
 #include "front/parser.hpp"
 #include <algorithm>
 #include <climits>
-#include <functional>
 
 namespace cf::front {
 // [dcl.init] Default-initialization of an ordinary scalar leaves its
@@ -88,6 +87,103 @@ Expr Parser::direct_list(Ty type, Expr value) {
   }
   return initialize(type, value, true);
 }
+// [over.match.list] Phase one uses the entire list as one argument.
+// Both implicit conversion ranking and actual construction must agree on
+// whether to retry with the individual clauses. Do not instantiate a
+// constructor body to determine its viability.
+Overloads Parser::initializer_list_candidates(const string &name, Expr list) {
+  if (list->children.empty() &&
+      std::ranges::any_of(candidates(name), [](auto ctor) {
+        return ctor->params.empty() || ctor->params[0]->has_initializer();
+      }))
+    return {};
+  auto set = functions(name, {list}, list->loc);
+  std::erase_if(set, [&](auto ctor) {
+    auto &params = ctor->params;
+    if (params.empty() || (params.size() > 1 && !params[1]->has_initializer()))
+      return true;
+    auto first = params[0]->type;
+    auto target = first->ref() ? first->elem->plain : first->plain;
+    return !target->name.starts_with("std::initializer_list<") ||
+           rank(list, first) >= 99 || !eligible(ctor);
+  });
+  return set;
+}
+
+// [dcl.init.aggr] An expression that can initialize the whole element
+// appertains to it. Otherwise, recurse into a nonempty aggregate before
+// consuming a clause. Use the same grouping during overload resolution.
+Expr Parser::aggregate_clause(Ty type, const Args &clauses, size_t &consumed) {
+  if (consumed == clauses.size())
+    return nullptr;
+  Depth guard(*this);
+  auto next = clauses[consumed];
+  size_t elements = 0;
+  if (next->kind != N::Init && type->aggregate()) {
+    if (type->array()) {
+      if (!(character_array(type) && next->kind == N::String))
+        elements = type->count;
+    } else {
+      complete_class(type, next->loc);
+      auto &r = *type->record;
+      if (r.aggregate() && !r.fields.empty() && rank(next, type) >= 99)
+        elements = r.is_union ? 1 : r.fields.size();
+    }
+  }
+  if (!elements) {
+    ++consumed;
+    return next;
+  }
+  Args group;
+  for (size_t i = 0; i < elements && consumed < clauses.size(); ++i) {
+    auto elem = type->array() ? type->elem : type->record->fields[i]->type;
+    group.push_back(aggregate_clause(elem, clauses, consumed));
+  }
+  return ctx.make(N::Init, next->loc, nullptr, std::move(group));
+}
+
+// [over.ics.list] Only viability is tested here. In particular, the
+// order of designators is checked *after* the selected overload is known.
+bool Parser::aggregate_viable(Record &r, Expr list) {
+  const auto &args = list->children;
+  bool designated = list->text == "designated";
+  if (r.is_union && args.empty())
+    return true;
+  if (r.is_union && designated && args.size() != 1)
+    return false;
+  size_t used = 0;
+  for (auto field : r.fields) {
+    Expr arg = nullptr;
+    if (designated) {
+      for (auto item : args) {
+        if (!field->is_base && field->name == item->text)
+          arg = item->arg();
+        else if (field->anonymous_union &&
+                 field->type->record->field(item->text))
+          arg = ctx.make(N::Init, item->loc, nullptr, {item}, "designated");
+        else
+          continue;
+        ++used;
+        break;
+      }
+    } else
+      arg = aggregate_clause(field->type, args, used);
+    if (!arg &&
+        (r.is_union || field->has_initializer() || field->anonymous_union))
+      continue;
+    if (!arg && field->type->ref())
+      return false;
+    if (arg && arg->kind == N::String && character_array(field->type))
+      continue;
+    Node empty{N::Init, list->loc};
+    if (rank(arg ? arg : &empty, field->type) >= 99)
+      return false;
+    if (r.is_union)
+      break;
+  }
+  return used == args.size();
+}
+
 Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   Depth guard(*this);
   if (!value)
@@ -200,28 +296,13 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       auto name = r.name + "::" + unqualified(r.name);
       auto constructors = candidates(name);
       if (!constructors.empty() || ctx.generic.contains(name)) {
-        // [over.match.list] In phase one the *entire* braced list is
-        // the sole argument. If it cannot initialize any initializer_list
-        // parameter, retry with the clauses as separate arguments.
-        bool has_default = std::ranges::any_of(constructors, [](auto ctor) {
-          return ctor->params.empty() || ctor->params[0]->has_initializer();
-        });
-        if (list_init && (!args.empty() || !has_default)) {
-          auto list_ctors = functions(name, {value}, loc);
-          auto target = [](Function *ctor) {
-            auto type = ctor->params[0]->type;
-            return type->ref() ? type->elem->plain : type->plain;
-          };
-          std::erase_if(list_ctors, [&](auto ctor) {
-            return ctor->params.empty() ||
-                   (ctor->params.size() > 1 &&
-                    !ctor->params[1]->has_initializer()) ||
-                   !target(ctor)->name.starts_with("std::initializer_list<") ||
-                   rank(value, ctor->params[0]->type) >= 99;
-          });
-          if (!list_ctors.empty()) {
-            auto selected = resolve(list_ctors, {value}, nullptr, loc, name);
-            auto list = initialize(target(selected), value, true);
+        if (list_init) {
+          auto set = initializer_list_candidates(name, value);
+          if (!set.empty()) {
+            auto selected = resolve(set, {value}, nullptr, loc, name);
+            auto first = selected->params[0]->type;
+            auto target = first->ref() ? first->elem->plain : first->plain;
+            auto list = initialize(target, value, true);
             return invoke(selected, {list}, nullptr, loc);
           }
         }
@@ -230,9 +311,13 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       if (value->text == "direct")
         if (auto method = direct_conversion(type, args, {}))
           return construct(type, {invoke(method, {}, args[0], loc)}, loc);
-      if (args.size() == 1 && args[0]->type &&
-          args[0]->type->plain == type->plain)
-        return initialize(type, args[0]);
+      if (args.size() == 1 && args[0]->type && args[0]->type->object()) {
+        auto source = args[0]->type;
+        complete_class(source, loc);
+        if (source->plain == type->plain ||
+            base_offset(source->record, &r) >= 0)
+          return initialize(type, args[0]);
+      }
       if (!r.aggregate()) {
         if (!args.empty())
           diagnostic(loc, "class '" + type->name + "' is not an aggregate",
@@ -253,39 +338,11 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
           }
       size_t max =
           r.is_union ? std::min<size_t>(r.fields.size(), 1) : r.fields.size();
-      // Appertainment of initializer clauses descends into aggregate
-      // subobjects when the braces of a nested list have been elided.
       size_t consumed = 0;
-      std::function<Expr(Ty)> clause = [&](Ty target) -> Expr {
-        if (consumed == args.size())
-          return nullptr;
-        auto next = args[consumed];
-        bool nested = target->aggregate() && next->kind != N::Init &&
-                      !(character_array(target) && next->kind == N::String) &&
-                      !(next->type && target->plain == next->type->plain);
-        if (nested && target->object() &&
-            (!candidates(target->record->name +
-                         "::" + unqualified(target->record->name))
-                  .empty() ||
-             target->record->fields.empty()))
-          nested = false;
-        if (!nested) {
-          ++consumed;
-          return next;
-        }
-        Args group;
-        size_t n = target->array() ? size_t(target->count)
-                                   : target->record->fields.size();
-        for (size_t i = 0; i < n && consumed < args.size(); ++i)
-          group.push_back(clause(target->array()
-                                     ? target->elem
-                                     : target->record->fields[i]->type));
-        return ctx.make(N::Init, next->loc, nullptr, std::move(group));
-      };
       Args members;
       for (size_t i = 0; i < max; ++i) {
         auto f = r.fields[i];
-        Expr init = clause(f->type);
+        Expr init = aggregate_clause(f->type, args, consumed);
         if (!init && f->has_initializer()) {
           members.push_back(member_default(f, loc));
           continue;
