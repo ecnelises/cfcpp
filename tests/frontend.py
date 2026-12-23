@@ -69,6 +69,17 @@ int main() { example::Site::record(); }
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual((result.stdout, result.stderr), ("64897 pairs\n", ""))
 
+        def test_packed_bits(self):
+            src = ROOT / "tests/programs/packed_bits.cpp"
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "packed-bits"
+                for opt in ("-O0", "-O2"):
+                    with self.subTest(opt=opt):
+                        tool("", "-std=c++20", opt, src, "-o", exe)
+                        result = subprocess.run([exe], timeout=30, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual((result.stdout, result.stderr), ("16384 transitions\n", ""))
+
         def test_vm_arguments_and_limits(self):
             source = r"""
 #include <cstdio>

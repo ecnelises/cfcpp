@@ -19,7 +19,17 @@ public:
     return *this;
   }
 };
+#if __cplusplus >= 202302L
+namespace __cf {
+template <class Alloc> class BitReference;
+}
+#endif
 namespace __fmt {
+#if __cplusplus >= 202302L
+template <class T> inline constexpr bool bit_reference = false;
+template <class A>
+inline constexpr bool bit_reference<__cf::BitReference<A>> = true;
+#endif
 enum tag {
   unknown,
   sint,
@@ -51,6 +61,10 @@ template <class T> constexpr tag kind_of() {
     return character;
   if constexpr (__builtin_cfcpp_trait(is_same, U, bool))
     return boolean;
+#if __cplusplus >= 202302L
+  if constexpr (bit_reference<U>)
+    return boolean;
+#endif
   if constexpr (__builtin_cfcpp_trait(is_integral, U)) {
     if constexpr (__builtin_cfcpp_trait(is_signed, U))
       return sint;
@@ -95,6 +109,8 @@ template <class T> constexpr value wrap(T &data) {
     v.real = data;
   } else if constexpr (kind_of<T>() == pointer) {
     v.number = reinterpret_cast<uintptr_t>(data);
+  } else if constexpr (kind_of<T>() == boolean) {
+    v.number = static_cast<bool>(data);
   } else if constexpr (kind_of<T>() != unknown) {
     v.number = static_cast<unsigned long long>(data);
     if (data < 0) {

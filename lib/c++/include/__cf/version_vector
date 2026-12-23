@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_constexpr_vector 201907L

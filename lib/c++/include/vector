@@ -1,7 +1,10 @@
 #pragma once
 #include <__cf/allocator>
+#include <__cf/container_range>
 #include <__cf/pmr_fwd>
 #include <__cf/range_access>
+#include <__cf/synth_compare>
+#include <__cf/version_vector>
 #include <initializer_list>
 #include <stdexcept>
 
@@ -104,9 +107,9 @@ template <class T, class Alloc = allocator<T>> class vector {
     requires(!is_integral_v<Input>)
   constexpr void __range(Input first, Input last) {
     try {
-      if constexpr (is_pointer_v<Input>) {
+      if constexpr (forward_iterator<Input>) {
         if (first != last)
-          reserve(static_cast<size_t>(last - first));
+          reserve(static_cast<size_t>(ranges::distance(first, last)));
       }
       for (; first != last; ++first)
         emplace_back(*first);
@@ -235,6 +238,52 @@ public:
       : __alloc(alloc) {
     __range(first, last);
   }
+#if __cplusplus >= 202302L
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  constexpr vector(from_range_t, R &&rg, const Alloc &alloc = Alloc())
+      : __alloc(alloc) {
+    try {
+      auto hint = __cf::container_hint(rg);
+      if (hint)
+        reserve(hint);
+      for (auto &&value : rg)
+        emplace_back(static_cast<decltype(value) &&>(value));
+    } catch (...) {
+      __release();
+      throw;
+    }
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  constexpr void assign_range(R &&rg) {
+    vector next(from_range, static_cast<R &&>(rg), __alloc);
+    swap(next);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  constexpr void append_range(R &&rg) {
+    auto hint = __cf::container_hint(rg);
+    if (hint > max_size() - __size)
+      throw length_error("vector::append_range");
+    if (hint > __capacity - __size)
+      reserve(__growth(__size + hint));
+    auto old = __size;
+    try {
+      for (auto &&value : rg)
+        emplace_back(static_cast<decltype(value) &&>(value));
+    } catch (...) {
+      __truncate(old);
+      throw;
+    }
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, T>
+  constexpr iterator insert_range(const_iterator pos, R &&rg) {
+    vector items(from_range, static_cast<R &&>(rg), __alloc);
+    return __insert_all(__size == 0 ? 0 : pos - cbegin(), items);
+  }
+#endif
   constexpr vector(initializer_list<T> init, const Alloc &alloc)
       : __alloc(alloc) {
     __copy(init.begin(), init.size());
@@ -462,24 +511,52 @@ public:
     if (__size != other.size())
       return false;
     for (size_t i = 0; i < __size; ++i)
-      if (__storage[i] != other[i])
+      if (!(__storage[i] == other[i]))
         return false;
     return true;
   }
 };
+} // namespace std
+#include <__cf/vector_bool>
+namespace std {
 template <class T, class Alloc>
 constexpr void swap(vector<T, Alloc> &a, vector<T, Alloc> &b) noexcept {
   a.swap(b);
 }
-template <class T> vector(T *, T *) -> vector<remove_cv_t<T>>;
+template <class Input, class Alloc = allocator<iter_value_t<Input>>>
+  requires(!is_integral_v<Input>)
+vector(Input, Input, Alloc = Alloc()) -> vector<iter_value_t<Input>, Alloc>;
+#if __cplusplus >= 202302L
+template <class R, class Alloc = allocator<ranges::range_value_t<R>>>
+  requires ranges::input_range<R>
+vector(from_range_t, R &&, Alloc = Alloc())
+    -> vector<ranges::range_value_t<R>, Alloc>;
+#endif
+
+template <class T, class Alloc>
+  requires requires(const T &x) { __cf::synth_compare(x, x); }
+constexpr auto operator<=>(const vector<T, Alloc> &a,
+                           const vector<T, Alloc> &b) {
+  using Result = decltype(__cf::synth_compare(a[0], b[0]));
+  for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+    auto result = __cf::synth_compare(a[i], b[i]);
+    if (result != 0)
+      return result;
+  }
+  return static_cast<Result>(a.size() <=> b.size());
+}
 
 template <class T, class Alloc, class Predicate>
 constexpr size_t erase_if(vector<T, Alloc> &v, Predicate predicate) {
   size_t out = 0;
   for (size_t i = 0; i < v.size(); ++i) {
     if (!predicate(v[i])) {
-      if (out != i)
-        v[out] = static_cast<T &&>(v[i]);
+      if (out != i) {
+        if constexpr (is_same_v<T, bool>)
+          v[out] = v[i];
+        else
+          v[out] = static_cast<T &&>(v[i]);
+      }
       ++out;
     }
   }
@@ -488,7 +565,11 @@ constexpr size_t erase_if(vector<T, Alloc> &v, Predicate predicate) {
     v.erase(v.begin() + out, v.end());
   return removed;
 }
+#if __cplusplus >= 202603L
+template <class T, class Alloc, class U = T>
+#else
 template <class T, class Alloc, class U>
+#endif
 constexpr size_t erase(vector<T, Alloc> &v, const U &value) {
   return std::erase_if(v,
                        [&value](const T &element) { return element == value; });

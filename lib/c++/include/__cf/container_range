@@ -1,0 +1,24 @@
+#pragma once
+#include <__cf/from_range>
+#include <__cf/ranges_operations>
+namespace std {
+namespace __cf {
+#if __cplusplus >= 202302L
+// Obtain a capacity estimate before consuming the range. In particular,
+// do not call begin() twice for a single-pass range with a size or hint.
+template <class R> constexpr size_t container_hint(R &r) {
+#if __cplusplus >= 202603L
+  if constexpr (ranges::approximately_sized_range<R>)
+    return static_cast<size_t>(ranges::reserve_hint(r));
+#else
+  if constexpr (ranges::sized_range<R>)
+    return static_cast<size_t>(ranges::size(r));
+#endif
+  else if constexpr (ranges::forward_range<R>)
+    return static_cast<size_t>(ranges::distance(r));
+  else
+    return 0;
+}
+#endif
+} // namespace __cf
+} // namespace std

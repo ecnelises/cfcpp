@@ -1,0 +1,464 @@
+#pragma once
+#include <__cf/hash>
+namespace std {
+namespace __cf {
+using BitWord = unsigned long long;
+inline constexpr size_t bit_width_word = sizeof(BitWord) * 8;
+
+template <class Alloc> class BitReference {
+  BitWord *__word;
+  BitWord __mask;
+
+  constexpr void __write(bool value) const noexcept {
+    if (value)
+      *__word |= __mask;
+    else
+      *__word &= ~__mask;
+  }
+
+public:
+  constexpr BitReference(BitWord *word, BitWord mask) noexcept
+      : __word(word), __mask(mask) {}
+  constexpr BitReference(const BitReference &) noexcept = default;
+  constexpr BitReference &operator=(bool value) noexcept {
+    __write(value);
+    return *this;
+  }
+  constexpr BitReference &operator=(const BitReference &other) noexcept {
+    __write(static_cast<bool>(other));
+    return *this;
+  }
+#if __cplusplus >= 202302L
+  constexpr const BitReference &operator=(bool value) const noexcept {
+    __write(value);
+    return *this;
+  }
+#endif
+  constexpr operator bool() const noexcept { return (*__word & __mask) != 0; }
+  constexpr void flip() noexcept { *__word ^= __mask; }
+  friend constexpr void swap(BitReference a, BitReference b) noexcept {
+    bool old = a;
+    a = b;
+    b = old;
+  }
+  friend constexpr void swap(BitReference a, bool &b) noexcept {
+    bool old = a;
+    a = b;
+    b = old;
+  }
+  friend constexpr void swap(bool &a, BitReference b) noexcept {
+    bool old = a;
+    a = b;
+    b = old;
+  }
+};
+
+// Keep the allocation address, not the address of the vector. Outstanding
+// iterators therefore keep referring to their elements after vector::swap.
+template <class Alloc, bool Const> struct BitIterator {
+  using iterator_concept = random_access_iterator_tag;
+  using iterator_category = random_access_iterator_tag;
+  using value_type = bool;
+  using difference_type = ptrdiff_t;
+  using pointer = void;
+  using reference = conditional_t<Const, bool, BitReference<Alloc>>;
+  using Words = conditional_t<Const, const BitWord *, BitWord *>;
+  Words __data = nullptr;
+  ptrdiff_t __pos = 0;
+
+  constexpr BitIterator() noexcept = default;
+  constexpr BitIterator(Words data, ptrdiff_t pos) noexcept
+      : __data(data), __pos(pos) {}
+  template <bool C>
+    requires(Const && !C)
+  constexpr BitIterator(const BitIterator<Alloc, C> &other) noexcept
+      : __data(other.__data), __pos(other.__pos) {}
+
+  constexpr reference operator*() const noexcept {
+    auto word = __data + __pos / bit_width_word;
+    auto mask = 1ULL << (__pos % bit_width_word);
+    if constexpr (Const)
+      return (*word & mask) != 0;
+    else
+      return reference(word, mask);
+  }
+  constexpr reference operator[](ptrdiff_t n) const noexcept {
+    return *(*this + n);
+  }
+  constexpr BitIterator &operator++() noexcept {
+    ++__pos;
+    return *this;
+  }
+  constexpr BitIterator &operator--() noexcept {
+    --__pos;
+    return *this;
+  }
+  constexpr BitIterator operator++(int) noexcept {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr BitIterator operator--(int) noexcept {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr BitIterator &operator+=(ptrdiff_t n) noexcept {
+    __pos += n;
+    return *this;
+  }
+  constexpr BitIterator &operator-=(ptrdiff_t n) noexcept {
+    __pos -= n;
+    return *this;
+  }
+  friend constexpr BitIterator operator+(BitIterator i, ptrdiff_t n) noexcept {
+    i += n;
+    return i;
+  }
+  friend constexpr BitIterator operator+(ptrdiff_t n, BitIterator i) noexcept {
+    i += n;
+    return i;
+  }
+  friend constexpr BitIterator operator-(BitIterator i, ptrdiff_t n) noexcept {
+    i -= n;
+    return i;
+  }
+  template <bool C>
+  constexpr ptrdiff_t
+  operator-(const BitIterator<Alloc, C> &rhs) const noexcept {
+    return __pos - rhs.__pos;
+  }
+  template <bool C>
+  constexpr bool operator==(const BitIterator<Alloc, C> &rhs) const noexcept {
+    return __data == rhs.__data && __pos == rhs.__pos;
+  }
+  template <bool C>
+  constexpr strong_ordering
+  operator<=>(const BitIterator<Alloc, C> &rhs) const noexcept {
+    return __pos <=> rhs.__pos;
+  }
+};
+} // namespace __cf
+
+template <class Alloc> class vector<bool, Alloc> {
+  using Traits = allocator_traits<Alloc>;
+  static_assert(is_same_v<typename Traits::value_type, bool>);
+  using Word = __cf::BitWord;
+  using StorageAlloc = typename Traits::template rebind_alloc<Word>;
+  using Storage = vector<Word, StorageAlloc>;
+  static constexpr size_t __width = __cf::bit_width_word;
+
+  Storage __words;
+  size_t __size = 0;
+
+  static constexpr size_t __count(size_t n) noexcept {
+    return n / __width + (n % __width != 0);
+  }
+  constexpr void __check(size_t n) const {
+    if (n > max_size())
+      throw length_error("vector<bool> capacity");
+  }
+  // Bits beyond size() are always zero, including after a shrink or flip.
+  constexpr void __trim() noexcept {
+    if (__size % __width)
+      __words.back() &= (1ULL << (__size % __width)) - 1;
+  }
+
+public:
+  using value_type = bool;
+  using allocator_type = Alloc;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using reference = __cf::BitReference<Alloc>;
+  using const_reference = bool;
+  using pointer = reference *;
+  using const_pointer = const bool *;
+  using iterator = __cf::BitIterator<Alloc, false>;
+  using const_iterator = __cf::BitIterator<Alloc, true>;
+#include <__cf/reverse_members>
+
+  constexpr vector() noexcept(noexcept(Alloc()))
+      : __words(StorageAlloc(Alloc())) {}
+  constexpr explicit vector(const Alloc &alloc) noexcept
+      : __words(StorageAlloc(alloc)) {}
+  constexpr explicit vector(size_t count, const Alloc &alloc = Alloc())
+      : __words(StorageAlloc(alloc)) {
+    resize(count);
+  }
+  constexpr vector(size_t count, const bool &value,
+                   const Alloc &alloc = Alloc())
+      : __words(StorageAlloc(alloc)) {
+    resize(count, value);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  constexpr vector(Input first, Input last, const Alloc &alloc = Alloc())
+      : __words(StorageAlloc(alloc)) {
+    if constexpr (forward_iterator<Input>)
+      if (first != last)
+        reserve(static_cast<size_t>(ranges::distance(first, last)));
+    for (; first != last; ++first)
+      push_back(*first);
+  }
+  constexpr vector(initializer_list<bool> init, const Alloc &alloc = Alloc())
+      : __words(StorageAlloc(alloc)) {
+    reserve(init.size());
+    for (bool bit : init)
+      push_back(bit);
+  }
+  constexpr vector(const vector &other)
+      : __words(other.__words), __size(other.__size) {}
+  constexpr vector(const vector &other, const type_identity_t<Alloc> &alloc)
+      : __words(other.__words, StorageAlloc(alloc)), __size(other.__size) {}
+  constexpr vector(vector &&other) noexcept
+      : __words(static_cast<Storage &&>(other.__words)), __size(other.__size) {
+    other.__size = 0;
+  }
+  constexpr vector(vector &&other, const type_identity_t<Alloc> &alloc)
+      : __words(static_cast<Storage &&>(other.__words), StorageAlloc(alloc)),
+        __size(other.__size) {
+    other.clear();
+  }
+  constexpr vector &operator=(const vector &other) {
+    __words = other.__words;
+    __size = other.__size;
+    return *this;
+  }
+  constexpr vector &operator=(vector &&other) noexcept(
+      Traits::propagate_on_container_move_assignment::value ||
+      Traits::is_always_equal::value) {
+    if (this != &other) {
+      __words = static_cast<Storage &&>(other.__words);
+      __size = other.__size;
+      other.clear();
+    }
+    return *this;
+  }
+  constexpr vector &operator=(initializer_list<bool> init) {
+    assign(init);
+    return *this;
+  }
+  constexpr void assign(size_t n, const bool &value) {
+    vector tmp(n, value, get_allocator());
+    swap(tmp);
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  constexpr void assign(Input first, Input last) {
+    vector tmp(first, last, get_allocator());
+    swap(tmp);
+  }
+  constexpr void assign(initializer_list<bool> init) {
+    assign(init.begin(), init.end());
+  }
+  constexpr allocator_type get_allocator() const noexcept {
+    return Alloc(__words.get_allocator());
+  }
+
+  constexpr iterator begin() noexcept { return iterator(__words.data(), 0); }
+  constexpr const_iterator begin() const noexcept {
+    return const_iterator(__words.data(), 0);
+  }
+  constexpr iterator end() noexcept {
+    return iterator(__words.data(), static_cast<ptrdiff_t>(__size));
+  }
+  constexpr const_iterator end() const noexcept {
+    return const_iterator(__words.data(), static_cast<ptrdiff_t>(__size));
+  }
+  constexpr const_iterator cbegin() const noexcept { return begin(); }
+  constexpr const_iterator cend() const noexcept { return end(); }
+  constexpr size_t size() const noexcept { return __size; }
+  constexpr bool empty() const noexcept { return __size == 0; }
+  constexpr size_t max_size() const noexcept {
+    size_t limit = static_cast<size_t>(-1) >> 1;
+    return __words.max_size() > limit / __width ? limit
+                                                : __words.max_size() * __width;
+  }
+  constexpr size_t capacity() const noexcept {
+    return __words.capacity() * __width;
+  }
+  constexpr void reserve(size_t n) {
+    __check(n);
+    __words.reserve(__count(n));
+  }
+  constexpr void shrink_to_fit() { __words.shrink_to_fit(); }
+  constexpr void resize(size_t n, bool value = false) {
+    __check(n);
+    __words.resize(__count(n), value ? ~0ULL : 0ULL);
+    if (value && n > __size && __size % __width)
+      __words[__size / __width] |= ~0ULL << (__size % __width);
+    __size = n;
+    __trim();
+  }
+  constexpr reference operator[](size_t i) {
+    return begin()[static_cast<ptrdiff_t>(i)];
+  }
+  constexpr bool operator[](size_t i) const {
+    return begin()[static_cast<ptrdiff_t>(i)];
+  }
+  constexpr reference at(size_t i) {
+    if (i >= __size)
+      throw out_of_range("vector<bool>::at");
+    return (*this)[i];
+  }
+  constexpr bool at(size_t i) const {
+    if (i >= __size)
+      throw out_of_range("vector<bool>::at");
+    return (*this)[i];
+  }
+  constexpr reference front() { return (*this)[0]; }
+  constexpr bool front() const { return (*this)[0]; }
+  constexpr reference back() { return (*this)[__size - 1]; }
+  constexpr bool back() const { return (*this)[__size - 1]; }
+
+  constexpr void push_back(const bool &value) {
+    if (__size == max_size())
+      throw length_error("vector<bool>::push_back");
+    if (__size % __width == 0)
+      __words.push_back(0);
+    if (value)
+      __words.back() |= 1ULL << (__size % __width);
+    ++__size;
+  }
+  template <class... Args> constexpr reference emplace_back(Args &&...args) {
+    push_back(bool(static_cast<Args &&>(args)...));
+    return back();
+  }
+  constexpr void pop_back() {
+    --__size;
+    if (__size % __width == 0)
+      __words.pop_back();
+    else
+      __trim();
+  }
+
+private:
+  constexpr iterator __gap(const_iterator pos, size_t n) {
+    if (n > max_size() - __size)
+      throw length_error("vector<bool>::insert");
+    auto index = static_cast<size_t>(pos - cbegin());
+    if (n) {
+      size_t old = __size;
+      resize(old + n);
+      for (size_t i = old; i > index; --i)
+        (*this)[i + n - 1] = (*this)[i - 1];
+    }
+    return begin() + static_cast<ptrdiff_t>(index);
+  }
+  constexpr iterator __insert(const_iterator pos, const vector &other) {
+    auto it = __gap(pos, other.size());
+    for (size_t i = 0; i < other.size(); ++i)
+      it[static_cast<ptrdiff_t>(i)] = other[i];
+    return it;
+  }
+
+public:
+  constexpr iterator insert(const_iterator pos, const bool &value) {
+    return insert(pos, 1, value);
+  }
+  constexpr iterator insert(const_iterator pos, size_t count,
+                            const bool &value) {
+    auto it = __gap(pos, count);
+    for (size_t i = 0; i < count; ++i)
+      it[static_cast<ptrdiff_t>(i)] = value;
+    return it;
+  }
+  template <class Input>
+    requires(!is_integral_v<Input>)
+  constexpr iterator insert(const_iterator pos, Input first, Input last) {
+    vector next(first, last, get_allocator());
+    return __insert(pos, next);
+  }
+  constexpr iterator insert(const_iterator pos, initializer_list<bool> values) {
+    return insert(pos, values.begin(), values.end());
+  }
+  template <class... Args>
+  constexpr iterator emplace(const_iterator pos, Args &&...args) {
+    return insert(pos, bool(static_cast<Args &&>(args)...));
+  }
+  constexpr iterator erase(const_iterator first, const_iterator last) {
+    auto offset = first - cbegin();
+    auto count = last - first;
+    if (count) {
+      auto it = begin() + offset;
+      auto source = it + count;
+      while (source != end()) {
+        *it = *source;
+        ++it;
+        ++source;
+      }
+      resize(__size - count);
+    }
+    return begin() + offset;
+  }
+  constexpr iterator erase(const_iterator pos) { return erase(pos, pos + 1); }
+#if __cplusplus >= 202302L
+  template <class R>
+    requires __cf::ContainerRange<R, bool>
+  constexpr vector(from_range_t, R &&rg, const Alloc &alloc = Alloc())
+      : __words(StorageAlloc(alloc)) {
+    append_range(static_cast<R &&>(rg));
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, bool>
+  constexpr void assign_range(R &&rg) {
+    vector tmp(from_range, static_cast<R &&>(rg), get_allocator());
+    swap(tmp);
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, bool>
+  constexpr void append_range(R &&rg) {
+    auto hint = __cf::container_hint(rg);
+    if (hint && hint <= max_size() - __size)
+      reserve(__size + hint);
+    size_t old = __size;
+    try {
+      for (auto &&value : rg)
+        push_back(static_cast<decltype(value) &&>(value));
+    } catch (...) {
+      resize(old);
+      throw;
+    }
+  }
+  template <class R>
+    requires __cf::ContainerRange<R, bool>
+  constexpr iterator insert_range(const_iterator pos, R &&rg) {
+    vector tmp(from_range, static_cast<R &&>(rg), get_allocator());
+    return __insert(pos, tmp);
+  }
+#endif
+
+  constexpr void
+  swap(vector &other) noexcept(Traits::propagate_on_container_swap::value ||
+                               Traits::is_always_equal::value) {
+    __words.swap(other.__words);
+    std::swap(__size, other.__size);
+  }
+  static constexpr void swap(reference x, reference y) noexcept {
+    bool old = x;
+    x = y;
+    y = old;
+  }
+  constexpr void flip() noexcept {
+    for (auto &word : __words)
+      word = ~word;
+    __trim();
+  }
+  constexpr void clear() noexcept {
+    __words.clear();
+    __size = 0;
+  }
+  constexpr bool operator==(const vector &other) const {
+    return __size == other.__size && __words == other.__words;
+  }
+};
+
+template <class Alloc> struct hash<vector<bool, Alloc>> {
+  size_t operator()(const vector<bool, Alloc> &bits) const noexcept {
+    size_t result = bits.size();
+    for (bool bit : bits)
+      result = result * 65599u + static_cast<size_t>(bit);
+    return result;
+  }
+};
+} // namespace std
