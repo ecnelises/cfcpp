@@ -1,0 +1,168 @@
+#pragma once
+#include <__cf/complex_value>
+
+#if __cplusplus >= 202603L
+#define __CF_COMPLEX_CX constexpr
+#else
+#define __CF_COMPLEX_CX inline
+#endif
+
+#include <__cf/complex_functions>
+
+namespace std {
+template <class T> __CF_COMPLEX_CX T abs(const complex<T> &z) {
+  return std::hypot(z.real(), z.imag());
+}
+template <class T> __CF_COMPLEX_CX T arg(const complex<T> &z) {
+  return std::atan2(z.imag(), z.real());
+}
+template <class T> __CF_COMPLEX_CX complex<T> proj(const complex<T> &z) {
+  if (std::isinf(z.real()) || std::isinf(z.imag()))
+    return {numeric_limits<T>::infinity(), std::copysign(T(0), z.imag())};
+  return z;
+}
+template <class T>
+__CF_COMPLEX_CX complex<T> polar(const T &r, const T &theta = T()) {
+  return {r * std::cos(theta), r * std::sin(theta)};
+}
+
+#define __CF_COMPLEX_SCALAR(cx, name)                                          \
+  template <class T>                                                           \
+    requires is_arithmetic_v<T>                                                \
+  cx auto name(T x) {                                                          \
+    return std::name(complex<__cf_math::Promote<T>>(x));                       \
+  }
+__CF_COMPLEX_SCALAR(constexpr, real)
+__CF_COMPLEX_SCALAR(constexpr, imag)
+__CF_COMPLEX_SCALAR(constexpr, norm)
+__CF_COMPLEX_SCALAR(constexpr, conj)
+__CF_COMPLEX_SCALAR(__CF_COMPLEX_CX, arg)
+__CF_COMPLEX_SCALAR(__CF_COMPLEX_CX, proj)
+#undef __CF_COMPLEX_SCALAR
+
+template <class T> __CF_COMPLEX_CX complex<T> sqrt(const complex<T> &z) {
+  auto v = __cf_complex::principal_root(z.real(), z.imag());
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> log(const complex<T> &z) {
+  return {T(__cf_complex::log_magnitude(z.real(), z.imag())), std::arg(z)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> log10(const complex<T> &z) {
+  return std::log(z) / std::numbers::ln10_v<T>;
+}
+template <class T> __CF_COMPLEX_CX complex<T> exp(const complex<T> &z) {
+  auto v = __cf_complex::exponential(z.real(), z.imag());
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> sinh(const complex<T> &z) {
+  auto v = __cf_complex::hyperbolic(z.real(), z.imag(), false);
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> cosh(const complex<T> &z) {
+  auto v = __cf_complex::hyperbolic(z.real(), z.imag(), true);
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> tanh(const complex<T> &z) {
+  auto v = __cf_complex::tangent(z.real(), z.imag());
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> sin(const complex<T> &z) {
+  auto v = __cf_complex::hyperbolic(-z.imag(), z.real(), false);
+  return {T(v.imag), T(-v.real)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> cos(const complex<T> &z) {
+  auto v = __cf_complex::hyperbolic(-z.imag(), z.real(), true);
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> tan(const complex<T> &z) {
+  auto v = __cf_complex::tangent(-z.imag(), z.real());
+  return {T(v.imag), T(-v.real)};
+}
+
+template <class T> __CF_COMPLEX_CX complex<T> asin(const complex<T> &z) {
+  auto v = __cf_complex::inverse_circle(z.real(), z.imag(), false);
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> acos(const complex<T> &z) {
+  auto v = __cf_complex::inverse_circle(z.real(), z.imag(), true);
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> asinh(const complex<T> &z) {
+  auto v = __cf_complex::inverse_circle(-z.imag(), z.real(), false);
+  return {T(v.imag), T(-v.real)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> acosh(const complex<T> &z) {
+  auto v = __cf_complex::inverse_circle(z.real(), z.imag(), true);
+  return {T(std::abs(v.imag)), T(std::copysign(v.real, z.imag()))};
+}
+template <class T> __CF_COMPLEX_CX complex<T> atanh(const complex<T> &z) {
+  auto v = __cf_complex::inverse_tangent(z.real(), z.imag());
+  return {T(v.real), T(v.imag)};
+}
+template <class T> __CF_COMPLEX_CX complex<T> atan(const complex<T> &z) {
+  auto v = __cf_complex::inverse_tangent(-z.imag(), z.real());
+  return {T(v.imag), T(-v.real)};
+}
+
+namespace __cf_complex {
+template <class T>
+__CF_COMPLEX_CX complex<T> raise(complex<T> base, complex<T> exponent) {
+  if (exponent == T(0))
+    return complex<T>(1);
+  if (base == T(0) && exponent.real() > 0)
+    return complex<T>();
+  if (exponent.imag() == 0 && std::abs(exponent.real()) <= T(64) &&
+      std::trunc(exponent.real()) == exponent.real()) {
+    int n = int(exponent.real());
+    if (n < 0) {
+      base = T(1) / base;
+      n = -n;
+    }
+    complex<T> result(1);
+    while (n) {
+      if (n & 1)
+        result *= base;
+      n >>= 1;
+      if (n)
+        base *= base;
+    }
+    return result;
+  }
+  return std::exp(exponent * std::log(base));
+}
+} // namespace __cf_complex
+
+template <class T>
+__CF_COMPLEX_CX complex<T> pow(const complex<T> &base,
+                               const complex<T> &exponent) {
+  return __cf_complex::raise(base, exponent);
+}
+template <class T>
+__CF_COMPLEX_CX complex<T> pow(const complex<T> &base, const T &exponent) {
+  return __cf_complex::raise(base, complex<T>(exponent));
+}
+template <class T>
+__CF_COMPLEX_CX complex<T> pow(const T &base, const complex<T> &exponent) {
+  return __cf_complex::raise(complex<T>(base), exponent);
+}
+
+template <class T, class U>
+  requires(!is_same_v<T, U>)
+__CF_COMPLEX_CX auto pow(const complex<T> &base, const complex<U> &exponent) {
+  using R = common_type_t<T, U>;
+  return __cf_complex::raise(complex<R>(base), complex<R>(exponent));
+}
+template <class T, class U>
+  requires(is_arithmetic_v<U> && !is_same_v<T, U>)
+__CF_COMPLEX_CX auto pow(const complex<T> &base, const U &exponent) {
+  using R = __cf_math::Common<T, U>;
+  return __cf_complex::raise(complex<R>(base), complex<R>(exponent));
+}
+template <class T, class U>
+  requires(is_arithmetic_v<T> && !is_same_v<T, U>)
+__CF_COMPLEX_CX auto pow(const T &base, const complex<U> &exponent) {
+  using R = __cf_math::Common<T, U>;
+  return __cf_complex::raise(complex<R>(base), complex<R>(exponent));
+}
+} // namespace std
+#undef __CF_COMPLEX_CX

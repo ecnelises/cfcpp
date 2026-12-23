@@ -1,0 +1,7 @@
+#pragma once
+#define __cpp_lib_complex_udls 201309L
+#if __cplusplus >= 202603L
+#define __cpp_lib_constexpr_complex 202306L
+#else
+#define __cpp_lib_constexpr_complex 201711L
+#endif

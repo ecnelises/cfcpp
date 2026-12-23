@@ -9,6 +9,7 @@
 #include <__cf/version_any>
 #include <__cf/version_bitset>
 #include <__cf/version_cmath>
+#include <__cf/version_complex>
 #include <__cf/version_concepts>
 #include <__cf/version_containers_ranges>
 #include <__cf/version_coroutine>

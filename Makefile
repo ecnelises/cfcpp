@@ -67,6 +67,10 @@ ratio: all
 arithmetic: all
 	python3 tests/integer_arithmetic.py --compiler $(BIN)/cfcpp --json $(BUILD)/arithmetic.json $(ARITHMETIC_FLAGS)
 
+.PHONY: complex-diff
+complex-diff: all
+	python3 tests/complex_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) $(COMPLEX_FLAGS)
+
 .PHONY: gamma-diff
 gamma-diff: all
 	python3 scripts/math_coefficients.py --check

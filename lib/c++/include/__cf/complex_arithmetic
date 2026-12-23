@@ -1,0 +1,109 @@
+#pragma once
+#include <__cf/binary_float>
+#include <__cf/math_extended>
+
+namespace std::__cf_complex {
+using Bits = __cf_math::Binary<double>;
+using Wide = __cf_math::Wide;
+
+struct Parts {
+  double real, imag;
+};
+constexpr bool finite(double x) { return Bits::magnitude(x) < Bits::infinity; }
+constexpr bool infinite(double x) {
+  return Bits::magnitude(x) == Bits::infinity;
+}
+constexpr double unit(double x) {
+  return Bits::with_sign(infinite(x) ? 1 : 0, x);
+}
+constexpr double or_zero(double x) {
+  return finite(x) ? x : Bits::with_sign(0, x);
+}
+
+// Scale each product independently. A single scale shared by both
+// components can discard a small component before a cross product that
+// would have been representable.
+struct Scaled {
+  Wide value;
+  int exponent;
+  static constexpr Scaled product(double a, double b) {
+    if (!a || !b)
+      return {{a * b, 0}, 0};
+    int p, q;
+    double x = Bits::split(a, &p);
+    double y = Bits::split(b, &q);
+    return {Wide::product(x, y), p + q};
+  }
+  constexpr Wide aligned(int shift) const {
+    return {Bits::scale(value.hi, exponent - shift),
+            Bits::scale(value.lo, exponent - shift)};
+  }
+  constexpr Scaled add(Scaled other) const {
+    if (!value.hi && !other.value.hi)
+      return {{value.hi + other.value.hi, 0}, 0};
+    if (!value.hi)
+      return other;
+    if (!other.value.hi)
+      return *this;
+    int shift = exponent > other.exponent ? exponent : other.exponent;
+    return {aligned(shift).plus(other.aligned(shift)), shift};
+  }
+  constexpr double result() const { return Bits::scale(value.hi, exponent); }
+  constexpr double divided(Scaled other) const {
+    if (!value.hi)
+      return value.hi;
+    Wide ratio = Wide::quotient(value.hi, other.value);
+    return Bits::scale(ratio.hi + (ratio.lo + value.lo / other.value.hi),
+                       exponent - other.exponent);
+  }
+};
+
+constexpr Parts multiply(double a, double b, double c, double d) {
+  if (finite(a) && finite(b) && finite(c) && finite(d)) {
+    Scaled re = Scaled::product(a, c).add(Scaled::product(-b, d));
+    Scaled im = Scaled::product(a, d).add(Scaled::product(b, c));
+    return {re.result(), im.result()};
+  }
+  bool left = infinite(a) || infinite(b);
+  bool right = infinite(c) || infinite(d);
+  if (!left && !right) {
+    double nan = numeric_limits<double>::quiet_NaN();
+    return {nan, nan};
+  }
+  a = left ? unit(a) : or_zero(a);
+  b = left ? unit(b) : or_zero(b);
+  c = right ? unit(c) : or_zero(c);
+  d = right ? unit(d) : or_zero(d);
+  double inf = numeric_limits<double>::infinity();
+  return {inf * (a * c - b * d), inf * (a * d + b * c)};
+}
+constexpr Parts divide(double a, double b, double c, double d) {
+  double inf = numeric_limits<double>::infinity();
+  if (c == 0 && d == 0) {
+    double scale = Bits::with_sign(inf, c);
+    return {scale * a, scale * b};
+  }
+  if (finite(a) && finite(b) && finite(c) && finite(d)) {
+    if (!d)
+      return {a / c, b / c};
+    if (!c)
+      return {b / d, -a / d};
+    Scaled denominator = Scaled::product(c, c).add(Scaled::product(d, d));
+    Scaled re = Scaled::product(a, c).add(Scaled::product(b, d));
+    Scaled im = Scaled::product(b, c).add(Scaled::product(-a, d));
+    return {re.divided(denominator), im.divided(denominator)};
+  }
+  if ((infinite(a) || infinite(b)) && finite(c) && finite(d)) {
+    a = unit(a);
+    b = unit(b);
+    return {inf * (a * c + b * d), inf * (b * c - a * d)};
+  }
+  if ((infinite(c) || infinite(d)) && finite(a) && finite(b)) {
+    c = unit(c);
+    d = unit(d);
+    return {0.0 * (a * c + b * d), 0.0 * (b * c - a * d)};
+  }
+  double nan = numeric_limits<double>::quiet_NaN();
+  return {nan, nan};
+}
+} // namespace std::__cf_complex

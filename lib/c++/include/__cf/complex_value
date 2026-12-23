@@ -1,0 +1,188 @@
+#pragma once
+#include <__cf/complex_arithmetic>
+#include <__cf/tuple_meta>
+#include <cmath>
+
+namespace std {
+template <class T> class complex {
+  T __parts[2];
+
+public:
+  using value_type = T;
+  constexpr complex(const T &re = T(), const T &im = T()) : __parts{re, im} {}
+  constexpr complex(const complex &) = default;
+  template <class X>
+  constexpr explicit(!is_same_v<common_type_t<T, X>, T>)
+      complex(const complex<X> &value)
+      : __parts{static_cast<T>(value.real()), static_cast<T>(value.imag())} {}
+  constexpr T real() const { return __parts[0]; }
+  constexpr T imag() const { return __parts[1]; }
+  constexpr void real(T value) { __parts[0] = value; }
+  constexpr void imag(T value) { __parts[1] = value; }
+
+  constexpr complex &operator=(const complex &) = default;
+  constexpr complex &operator=(const T &value) {
+    real(value);
+    imag(T());
+    return *this;
+  }
+  constexpr complex &operator+=(const T &value) {
+    __parts[0] += value;
+    return *this;
+  }
+  constexpr complex &operator-=(const T &value) {
+    __parts[0] -= value;
+    return *this;
+  }
+  constexpr complex &operator*=(const T &value) {
+    T factor = value;
+    __parts[0] *= factor;
+    __parts[1] *= factor;
+    return *this;
+  }
+  constexpr complex &operator/=(const T &value) {
+    T divisor = value;
+    __parts[0] /= divisor;
+    __parts[1] /= divisor;
+    return *this;
+  }
+
+  template <class X> constexpr complex &operator=(const complex<X> &other) {
+    real(other.real());
+    imag(other.imag());
+    return *this;
+  }
+  template <class X> constexpr complex &operator+=(const complex<X> &other) {
+    __parts[0] += other.real();
+    __parts[1] += other.imag();
+    return *this;
+  }
+  template <class X> constexpr complex &operator-=(const complex<X> &other) {
+    __parts[0] -= other.real();
+    __parts[1] -= other.imag();
+    return *this;
+  }
+  template <class X> constexpr complex &operator*=(const complex<X> &other) {
+    auto result =
+        __cf_complex::multiply(real(), imag(), other.real(), other.imag());
+    real(result.real);
+    imag(result.imag);
+    return *this;
+  }
+  template <class X> constexpr complex &operator/=(const complex<X> &other) {
+    auto result =
+        __cf_complex::divide(real(), imag(), other.real(), other.imag());
+    real(result.real);
+    imag(result.imag);
+    return *this;
+  }
+#if __cplusplus >= 202603L
+  constexpr T &__part(size_t i) noexcept { return __parts[i]; }
+  constexpr const T &__part(size_t i) const noexcept { return __parts[i]; }
+#endif
+};
+
+#define __CF_COMPLEX_OP(op, assign)                                            \
+  template <class T>                                                           \
+  constexpr complex<T> operator op(const complex<T> &x, const complex<T> &y) { \
+    complex<T> result(x);                                                      \
+    result assign y;                                                           \
+    return result;                                                             \
+  }                                                                            \
+  template <class T>                                                           \
+  constexpr complex<T> operator op(const complex<T> &x, const T & y) {         \
+    complex<T> result(x);                                                      \
+    result assign y;                                                           \
+    return result;                                                             \
+  }
+__CF_COMPLEX_OP(+, +=)
+__CF_COMPLEX_OP(-, -=)
+__CF_COMPLEX_OP(*, *=)
+__CF_COMPLEX_OP(/, /=)
+#undef __CF_COMPLEX_OP
+
+template <class T>
+constexpr complex<T> operator+(const T &x, const complex<T> &y) {
+  return y + x;
+}
+template <class T>
+constexpr complex<T> operator-(const T &x, const complex<T> &y) {
+  return {x - y.real(), -y.imag()};
+}
+template <class T>
+constexpr complex<T> operator*(const T &x, const complex<T> &y) {
+  return y * x;
+}
+template <class T>
+constexpr complex<T> operator/(const T &x, const complex<T> &y) {
+  return complex<T>(x) / y;
+}
+template <class T> constexpr complex<T> operator+(const complex<T> &x) {
+  return x;
+}
+template <class T> constexpr complex<T> operator-(const complex<T> &x) {
+  return {-x.real(), -x.imag()};
+}
+template <class T>
+constexpr bool operator==(const complex<T> &x, const complex<T> &y) {
+  return x.real() == y.real() && x.imag() == y.imag();
+}
+template <class T> constexpr bool operator==(const complex<T> &x, const T &y) {
+  return x.real() == y && x.imag() == T();
+}
+template <class T> constexpr T real(const complex<T> &x) { return x.real(); }
+template <class T> constexpr T imag(const complex<T> &x) { return x.imag(); }
+template <class T> constexpr T norm(const complex<T> &x) {
+  return x.real() * x.real() + x.imag() * x.imag();
+}
+template <class T> constexpr complex<T> conj(const complex<T> &x) {
+  return {x.real(), -x.imag()};
+}
+
+#if __cplusplus >= 202603L
+template <class T>
+struct tuple_size<complex<T>> : integral_constant<size_t, 2> {};
+template <size_t I, class T> struct tuple_element<I, complex<T>> {
+  static_assert(I < 2);
+  using type = T;
+};
+namespace __cf {
+template <class T> inline constexpr bool tuple_like<complex<T>> = true;
+} // namespace __cf
+template <size_t I, class T> constexpr T &get(complex<T> &z) noexcept {
+  static_assert(I < 2);
+  return z.__part(I);
+}
+template <size_t I, class T>
+constexpr const T &get(const complex<T> &z) noexcept {
+  static_assert(I < 2);
+  return z.__part(I);
+}
+template <size_t I, class T> constexpr T &&get(complex<T> &&z) noexcept {
+  static_assert(I < 2);
+  return static_cast<T &&>(z.__part(I));
+}
+template <size_t I, class T>
+constexpr const T &&get(const complex<T> &&z) noexcept {
+  static_assert(I < 2);
+  return static_cast<const T &&>(z.__part(I));
+}
+#endif
+
+inline namespace literals {
+inline namespace complex_literals {
+constexpr complex<double> operator""i(long double x) { return {0, double(x)}; }
+constexpr complex<double> operator""i(unsigned long long x) {
+  return {0, double(x)};
+}
+constexpr complex<float> operator""if(long double x) { return {0, float(x)}; }
+constexpr complex<float> operator""if(unsigned long long x) {
+  return {0, float(x)};
+}
+constexpr complex<long double> operator""il(long double x) { return {0, x}; }
+constexpr complex<long double> operator""il(unsigned long long x) {
+  return {0, static_cast<long double>(x)};
+}
+} // namespace complex_literals
+} // namespace literals
+} // namespace std

@@ -1,0 +1,45 @@
+#pragma once
+#include <__cf/complex_value>
+#include <sstream>
+
+namespace std {
+template <class T, class C, class Traits>
+basic_ostream<C, Traits> &operator<<(basic_ostream<C, Traits> &out,
+                                     const complex<T> &value) {
+  basic_ostringstream<C, Traits> text;
+  text.flags(out.flags());
+  text.imbue(out.getloc());
+  text.precision(out.precision());
+  text << text.widen('(') << value.real() << text.widen(',') << value.imag()
+       << text.widen(')');
+  return out << text.str();
+}
+
+template <class T, class C, class Traits>
+basic_istream<C, Traits> &operator>>(basic_istream<C, Traits> &in,
+                                     complex<T> &value) {
+  // Formatted extractions honor skipws separately at each delimiter.
+  // Commit only after a complete scalar, parenthesized real or pair.
+  T re, im{};
+  C c;
+  if (!(in >> c))
+    return in;
+  if (c != in.widen('(')) {
+    if (!(in.putback(c) >> re))
+      return in;
+  } else {
+    if (!(in >> re >> c))
+      return in;
+    if (c == in.widen(',')) {
+      if (!(in >> im >> c))
+        return in;
+    }
+    if (c != in.widen(')')) {
+      in.setstate(ios_base::failbit);
+      return in;
+    }
+  }
+  value = complex<T>(re, im);
+  return in;
+}
+} // namespace std

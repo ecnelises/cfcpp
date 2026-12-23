@@ -54,12 +54,12 @@ def reference(trial, ln2):
                  (ex, Decimal(2)**x, minus, log, log / ln2, y.log10(), plus))
 
 
-def arguments(description, reference=False):
+def arguments(description, reference=False, max_ulp=2):
     parser = ArgumentParser(description=description)
     parser.add_argument("--compiler", default="build/bin/cfcpp")
     parser.add_argument("--count", type=int, default=1024)
     parser.add_argument("--seed", type=int, default=5050)
-    parser.add_argument("--max-ulp", type=int, default=2)
+    parser.add_argument("--max-ulp", type=int, default=max_ulp)
     if reference:
         parser.add_argument("--reference", default="g++")
     args = parser.parse_args()

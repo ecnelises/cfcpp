@@ -1,0 +1,187 @@
+#pragma once
+#include <__cf/complex_arithmetic>
+#include <cmath>
+
+namespace std::__cf_complex {
+inline constexpr double infinity = numeric_limits<double>::infinity();
+inline constexpr double quiet_nan = numeric_limits<double>::quiet_NaN();
+
+__CF_COMPLEX_CX double log_magnitude(double x, double y) {
+  double a = std::abs(x), b = std::abs(y);
+  if (infinite(a) || infinite(b))
+    return infinity;
+  if (!finite(a) || !finite(b))
+    return quiet_nan;
+  double high = a >= b ? a : b;
+  double low = a >= b ? b : a;
+  if (!high)
+    return -infinity;
+  if (high >= 0.5 && high <= 1.25) {
+    // Near the unit circle hypot can round to one even when the
+    // logarithm is nonzero. Form the difference of squares first.
+    Wide delta =
+        Wide::product(high, high).plus({-1, 0}).plus(Wide::product(low, low));
+    return 0.5 * std::log1p(delta.hi);
+  }
+  double ratio = low / high;
+  return std::log(high) + 0.5 * std::log1p(ratio * ratio);
+}
+
+__CF_COMPLEX_CX Parts principal_root(double x, double y) {
+  if (infinite(y))
+    return {infinity, y};
+  if (infinite(x)) {
+    if (x > 0)
+      return {x, finite(y) ? Bits::with_sign(0, y) : y};
+    return {finite(y) ? 0.0 : quiet_nan, Bits::with_sign(infinity, y)};
+  }
+  if (!finite(x) || !finite(y))
+    return {quiet_nan, quiet_nan};
+  if (!y) {
+    if (x < 0)
+      return {0, Bits::with_sign(std::sqrt(-x), y)};
+    return {std::sqrt(std::abs(x)), y};
+  }
+  // Compute the larger component from a scaled norm. Recover the
+  // smaller component from twice the product, avoiding cancellation.
+  double a = std::abs(x), b = std::abs(y);
+  double scale = a > b ? a : b;
+  double length = std::hypot(a / scale, b / scale);
+  double t = std::sqrt(scale) * std::sqrt(0.5 * (length + a / scale));
+  if (x >= 0)
+    return {t, y / (2 * t)};
+  return {b / (2 * t), Bits::with_sign(t, y)};
+}
+
+__CF_COMPLEX_CX double exp_product(double x, double factor, bool half) {
+  if (factor == 0 || x == -infinity)
+    return Bits::with_sign(0, factor);
+  if (x > 700) {
+    // Scale the trigonometric factor before forming the exponential
+    // so a tiny factor can keep the component finite.
+    double part = std::exp(0.25 * x);
+    double product = (factor * part) * (half ? 0.5 : 1.0);
+    return ((product * part) * part) * part;
+  }
+  double weight = std::exp(x);
+  return (half ? 0.5 * weight : weight) * factor;
+}
+__CF_COMPLEX_CX Parts exponential(double x, double y) {
+  if (y == 0)
+    return {std::exp(x), y};
+  if (!finite(y)) {
+    if (x == -infinity)
+      return {0, Bits::with_sign(0, y)};
+    return {x == infinity ? infinity : quiet_nan, quiet_nan};
+  }
+  return {exp_product(x, std::cos(y), false),
+          exp_product(x, std::sin(y), false)};
+}
+
+__CF_COMPLEX_CX Parts hyperbolic(double x, double y, bool cosine) {
+  if (!y) {
+    if (cosine)
+      return {std::cosh(x), std::signbit(x) ? -y : y};
+    return {std::sinh(x), y};
+  }
+  if (!finite(y)) {
+    if (!x)
+      return cosine ? Parts{quiet_nan, 0} : Parts{x, quiet_nan};
+    if (infinite(x))
+      return {cosine ? infinity : x, quiet_nan};
+    return {quiet_nan, quiet_nan};
+  }
+  double c = std::cos(y), s = std::sin(y);
+  if (std::abs(x) > 20) {
+    double re = exp_product(std::abs(x), c, true);
+    double im = exp_product(std::abs(x), s, true);
+    if (x < 0) {
+      if (cosine)
+        im = -im;
+      else
+        re = -re;
+    }
+    return {re, im};
+  }
+  if (cosine)
+    return {std::cosh(x) * c, std::sinh(x) * s};
+  return {std::sinh(x) * c, std::cosh(x) * s};
+}
+
+__CF_COMPLEX_CX Parts tangent(double x, double y) {
+  if (!y)
+    return {std::tanh(x), y};
+  if (!x)
+    return {x, std::tan(y)};
+  if (!finite(y))
+    return infinite(x) ? Parts{Bits::with_sign(1, x), 0}
+                       : Parts{quiet_nan, quiet_nan};
+  double c = std::cos(y), s = std::sin(y);
+  if (std::abs(x) > 20) {
+    double factor = std::abs(x) > 400 ? 0 : std::exp(-2 * std::abs(x));
+    return {Bits::with_sign(1, x), (4 * s * c) * factor};
+  }
+  double sh = std::sinh(x);
+  double denominator = sh * sh + c * c;
+  return {sh * std::cosh(x) / denominator, s * c / denominator};
+}
+
+// In elliptic coordinates let h be the mean distance from the two foci
+// -1 and 1. The inverse sine has sin(real) = x/h and cosh(imag) = h.
+// Rationalize both distances before subtracting the larger of |x| and 1.
+__CF_COMPLEX_CX Parts inverse_circle(double x, double y, bool cosine) {
+  double a = std::abs(x), b = std::abs(y);
+  if (!a) {
+    double height = std::asinh(y);
+    return cosine ? Parts{numbers::pi / 2, -height} : Parts{x, height};
+  }
+  if (!finite(x) || !finite(y) || a > 0x1p500 || b > 0x1p500) {
+    double height = Bits::with_sign(log_magnitude(a, b) + numbers::ln2, y);
+    return cosine ? Parts{std::atan2(b, x), -height}
+                  : Parts{std::atan2(x, b), height};
+  }
+  double u = std::abs(a - 1);
+  double r = std::hypot(a + 1, b), s = std::hypot(u, b);
+  double h = 0.5 * (r + s);
+  double t = 0;
+  if (b) {
+    if (a == 1)
+      t = std::sqrt(b) * std::sqrt(0.5 * (1 + b / (r + 2)));
+    else
+      t = b * std::sqrt(0.5 * (1 / (r + (a + 1)) + 1 / (s + u)));
+  }
+  double larger = std::hypot(t, std::sqrt(u));
+  double horizontal = (a < 1 ? larger : t) * std::sqrt(h + a);
+  double vertical = (a > 1 ? larger : t) * std::sqrt(h + 1);
+  double height = Bits::with_sign(std::asinh(vertical), y);
+  if (cosine)
+    return {std::atan2(horizontal, x), -height};
+  return {std::atan2(x, horizontal), height};
+}
+
+__CF_COMPLEX_CX Parts inverse_tangent(double x, double y) {
+  double a = std::abs(x), b = std::abs(y);
+  if (!a)
+    return {x, std::atan(y)};
+  if (infinite(a) || infinite(b))
+    return {Bits::with_sign(0, x),
+            std::isnan(y) ? y : Bits::with_sign(numbers::pi / 2, y)};
+  if (!finite(a) || !finite(b))
+    return {quiet_nan, quiet_nan};
+  if (a > 0x1p500 || b > 0x1p500) {
+    double m = a > b ? a : b;
+    double re = (x / m) / ((a / m) * (a / m) + (b / m) * (b / m)) / m;
+    return {re, Bits::with_sign(numbers::pi / 2, y)};
+  }
+  if (a == 1 && !b)
+    return {Bits::with_sign(infinity, x), y};
+  double re;
+  if (a == 1 && b < 0x1p-500)
+    re = 0.5 * (numbers::ln2 - std::log(b));
+  else
+    re = 0.25 * std::log1p(4 * a / ((1 - a) * (1 - a) + b * b));
+  double denominator =
+      Wide{1, 0}.plus(Wide::product(-a, a)).plus(Wide::product(-b, b)).hi;
+  return {Bits::with_sign(re, x), 0.5 * std::atan2(2 * y, denominator)};
+}
+} // namespace std::__cf_complex
