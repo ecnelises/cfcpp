@@ -225,7 +225,12 @@ class Parser {
   int rank(Expr arg, Ty to, bool user_conversion = true);
   bool better_pointer_conversion(Expr arg, Ty first, Ty second) const;
   enum class OverloadFailure { NoMatch, Ambiguous, Deleted };
-  using Selection = std::expected<Function *, OverloadFailure>;
+  struct Rejection {
+    OverloadFailure kind;
+    Function *deleted = nullptr;
+  };
+  using Selection = std::expected<Function *, Rejection>;
+  string unevaluated_string();
   Selection best_overload(const Overloads &set, const Args &args, Expr object,
                           bool user_conversion = true);
   void modifiable(Expr value, Loc loc);

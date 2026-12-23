@@ -21,6 +21,7 @@ string string_literal(string_view bytes);
 struct Quoted {
   string prefix, bytes, suffix;
   vector<uint32_t> units;
+  bool numeric_escape = false;
 };
 Quoted decode(const Token &t, Dialect d);
 struct Integer {

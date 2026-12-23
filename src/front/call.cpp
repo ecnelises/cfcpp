@@ -124,6 +124,10 @@ Expr Parser::named(string name, Loc loc) {
       e->type = e->fn->type(ty);
       e->lvalue = true;
     }
+    // A direct call may still gain a better candidate through ADL.
+    // A non-call use of a single function already designates that function.
+    if (e->fn && e->fn->is_deleted && !is("("))
+      diagnostic(loc, e->fn->deleted_diagnostic(name), "E.overload.deleted");
     // Before the first specialization there is no entry in the ordinary
     // overload table. Its class template still supplies an implicit object.
     auto base = !set.empty() ? set.front()->owner
@@ -258,7 +262,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       viable.push_back({f, std::move(score)});
   }
   if (viable.empty())
-    return std::unexpected(OverloadFailure::NoMatch);
+    return std::unexpected(Rejection{OverloadFailure::NoMatch});
   auto better = [&](const Match &a, const Match &b) {
     bool less = false;
     for (size_t i = 0; i < a.score.size(); ++i) {
@@ -367,9 +371,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     }
   }
   if (!best)
-    return std::unexpected(OverloadFailure::Ambiguous);
+    return std::unexpected(Rejection{OverloadFailure::Ambiguous});
   if (best->is_deleted)
-    return std::unexpected(OverloadFailure::Deleted);
+    return std::unexpected(Rejection{OverloadFailure::Deleted, best});
   return best;
 }
 
@@ -378,7 +382,7 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
   auto selected = best_overload(set, args, object);
   if (selected)
     return *selected;
-  if (selected.error() == OverloadFailure::NoMatch) {
+  if (selected.error().kind == OverloadFailure::NoMatch) {
     string signature = name + "(";
     for (size_t i = 0; i < args.size(); ++i) {
       if (i)
@@ -388,13 +392,15 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
     diagnostic(loc, "no viable overload for '" + signature + ")'",
                "E.overload.none");
   }
-  if (selected.error() == OverloadFailure::Ambiguous)
+  if (selected.error().kind == OverloadFailure::Ambiguous)
     diagnostic(loc, "ambiguous overload for '" + name + "'",
                "E.overload.ambiguous");
-  diagnostic(loc, "use of deleted function '" + name + "'",
+  diagnostic(loc, selected.error().deleted->deleted_diagnostic(name),
              "E.overload.deleted");
 }
 Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
+  if (f->is_deleted)
+    diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
   Record *through = object && object->type ? object->type->record : nullptr;
   if (object && object->access_through)
     through = object->access_through;

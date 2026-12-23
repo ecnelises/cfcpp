@@ -474,6 +474,7 @@ Quoted decode(const Token &t, Dialect d) {
     }
     q.units.push_back(cp);
     if (numeric) {
+      q.numeric_escape = true;
       if (cp > 255 && (q.prefix.empty() || q.prefix == "u8"))
         bad(t.loc, "numeric escape exceeds character width");
       q.bytes += char(cp);

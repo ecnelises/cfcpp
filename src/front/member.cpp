@@ -66,7 +66,9 @@ Expr Parser::member_address(Loc loc) {
       if (set.size() == 1 && set.front()->method()) {
         auto method = set.front();
         require_access(*method, loc, type->record);
-        if (method->is_deleted || method->ctor || method->dtor)
+        if (method->is_deleted)
+          diagnostic(loc, method->deleted_diagnostic(key), "E.member.address");
+        if (method->ctor || method->dtor)
           diagnostic(loc, "invalid address of a member function",
                      "E.member.address");
         if (!unevaluated || method->result->placeholder())
@@ -108,7 +110,7 @@ Expr Parser::select_member(Expr expression, Ty target) {
     } else if (quality == rank)
       chosen = nullptr;
   }
-  if (!chosen || chosen->is_deleted)
+  if (!chosen)
     return nullptr;
   require_access(*chosen, expression->loc, expression->access_through);
   auto e = ctx.make(N::MemberAddress, expression->loc,

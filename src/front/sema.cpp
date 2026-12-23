@@ -340,8 +340,7 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
       diagnostic(e->loc, "target type does not select a unique function",
                  "E.overload.address");
     if (f->is_deleted)
-      diagnostic(e->loc, "use of deleted function '" + f->name + "'",
-                 "E.overload.deleted");
+      diagnostic(e->loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
     auto selected = ctx.make(N::Function, e->loc, f->type(ty), {}, f->name);
     selected->fn = f;
     selected->lvalue = true;
@@ -351,6 +350,9 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
     auto selected = select_member(e, to);
     if (!selected)
       diagnostic(e->loc, "cannot select an overloaded member function",
+                 "E.member.address");
+    if (selected->fn->is_deleted)
+      diagnostic(e->loc, selected->fn->deleted_diagnostic(e->text),
                  "E.member.address");
     e = selected;
     if (!unevaluated)
@@ -460,7 +462,7 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
     auto best = best_overload(operators, args, nullptr);
     if (best)
       return invoke(*best, std::move(args), nullptr, loc);
-    if (best.error() != OverloadFailure::NoMatch)
+    if (best.error().kind != OverloadFailure::NoMatch)
       resolve(operators, args, nullptr, loc, op);
   }
   if (op == "+" && e->type->object() && e->type->record->captureless &&

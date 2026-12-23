@@ -52,6 +52,8 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   auto t = opt.target;
   add("__CFCPP__");
   add("__cpp_modules", "201907L");
+  if (opt.dialect.year >= 26)
+    add("__cpp_deleted_function", "202403L");
   if (opt.dialect.year >= 23) {
     add("__cpp_static_call_operator", "202207L");
     add("__cpp_multidimensional_subscript", "202211L");

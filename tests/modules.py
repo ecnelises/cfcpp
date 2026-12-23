@@ -106,6 +106,16 @@ def module_suite(tool):
             self.write("ordinary.cpp", "int main(){}")
             self.diagnostic("E.module.interface", "--precompile", "ordinary.cpp")
 
+        def test_deleted_header_unit(self):
+            self.write("choices.hpp", 'int pick(double) = delete("use " "whole numbers");\n'
+                       'inline int pick(int n) { return n; }')
+            self.write("use.cpp", 'import "choices.hpp";\nint main(){return pick(42);}')
+            self.check_result("-std=c++26", "use.cpp")
+            self.write("bad.cpp", 'import "choices.hpp";\nint main(){return pick(3.5);}')
+            error = self.diagnostic("E.overload.deleted", "-std=c++26", "-fsyntax-only", "bad.cpp")
+            self.assertIn("use whole numbers", error["message"])
+            self.assertEqual(error["location"]["line"], 2)
+
         def test_dependency_diagnostics(self):
             self.write("a.cppm", "export module A;\nimport B;")
             self.write("b.cppm", "export module B;\nimport A;")

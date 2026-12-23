@@ -117,17 +117,34 @@ void Parser::using_decl() {
   }
   need(";");
 }
+string Parser::unevaluated_string() {
+  if (peek().kind != Kind::String)
+    diagnostic(peek().loc, "expected a string literal", "E.string.unevaluated");
+  string result;
+  while (peek().kind == Kind::String) {
+    auto token = pop();
+    auto text = decode(token, ctx.opt.dialect);
+    if (!text.suffix.empty())
+      diagnostic(token.loc, "unexpected literal suffix",
+                 "E.string.unevaluated");
+    if (ctx.opt.dialect.year >= 26 &&
+        (!text.prefix.empty() || text.numeric_escape))
+      diagnostic(
+          token.loc,
+          "unevaluated string with an encoding prefix or a numeric escape",
+          "E.string.unevaluated");
+    result += text.bytes;
+  }
+  return result;
+}
+
 void Parser::parse_static_assert() {
   auto start = need("static_assert");
   need("(");
   auto cond = boolean(expression(2));
   string reason;
-  if (take(",")) {
-    if (peek().kind != Kind::String)
-      error("expected a static assertion string");
-    while (peek().kind == Kind::String)
-      reason += decode(pop(), ctx.opt.dialect).bytes;
-  }
+  if (take(","))
+    reason = unevaluated_string();
   need(")");
   need(";");
   if (!constant(ctx, cond))
@@ -717,6 +734,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                  "incompatible exception specification for '" + current.name +
                      "'",
                  "E.except.spec");
+    if (is("=") && is("delete", 1))
+      diagnostic(d.loc, "deleted definition must be the first declaration",
+                 "E.delete.redeclaration");
     if (defined && prev->defined)
       diagnostic(d.loc, "redefinition of function '" + current.name + "'");
     for (size_t i = 0; i < d.params.size(); ++i) {
@@ -772,9 +792,17 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                    "E.virtual.member");
       f->pure = true;
       f->defined = false;
-    } else if (take("delete"))
+    } else if (take("delete")) {
       f->is_deleted = true;
-    else if (take("default")) {
+      f->weak = !f->local;
+      if (take("(")) {
+        if (ctx.opt.dialect.year < 26)
+          diagnostic(d.loc, "a deleted function message requires C++26",
+                     "E.delete.version");
+        f->deletion_message = unevaluated_string();
+        need(")");
+      }
+    } else if (take("default")) {
       f->defaulted = true;
       if (f->name.ends_with("operator<=>") || f->name.ends_with("operator=="))
         declare_comparison(f);

@@ -77,6 +77,13 @@ string scope_of(string_view name) {
   auto p = last_scope(name);
   return p == string_view::npos ? "" : string(name.substr(0, p));
 }
+string Function::deleted_diagnostic(string_view display) const {
+  auto message = "use of deleted function '" + string(display) + "'";
+  if (!deletion_message.empty())
+    message += ": " + deletion_message;
+  return message;
+}
+
 Ty Function::type(TypeSystem &ts) const {
   Types types;
   for (auto v : params)

@@ -232,6 +232,8 @@ struct Variable {
 };
 struct Function {
   string name, symbol;
+  string deletion_message;
+  string deleted_diagnostic(string_view display) const;
   Loc loc;
   Ty result = nullptr, return_pattern = nullptr;
   Tokens return_constraint;
