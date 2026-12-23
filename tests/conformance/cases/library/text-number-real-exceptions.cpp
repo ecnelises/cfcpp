@@ -6,6 +6,7 @@ result = 42
 hosted = true
 */
 #include <string>
+#include <stdexcept>
 int main() {
   try {
     std::stof("1e500");

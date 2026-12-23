@@ -6,6 +6,7 @@ result = 42
 hosted = true
 */
 #include <string>
+#include <stdexcept>
 int main() {
   try {
     std::stoull(L"18446744073709551616");
