@@ -98,7 +98,7 @@ Ty Template::placeholder(TypeSystem &types) {
 
 Ty Parser::template_argument(const TemplateParam &param) {
   if (!param.template_params)
-    return type_id();
+    return type_id(true);
   if (!peek().id() && !is("::"))
     return nullptr;
   auto name = qualified_id();
@@ -842,7 +842,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         use_context(probe);
         probe.template_depth = template_depth;
         try {
-          probe.type_id();
+          probe.type_id(true);
           if (probe.done() != param.type)
             return {};
         } catch (const Error &e) {
@@ -873,7 +873,10 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       bind_value(param, param.name, expression);
     }
   }
-  if (variadic)
+  // Class bodies are expanded once, after selection. Expanding here
+  // would leak parameter names from member functions into the binding
+  // used when completing the class, including other members' packs.
+  if (variadic && !def.record)
     expand_signature(def);
   if (!def.constraint.empty()) {
     if (!satisfies(def))
@@ -944,7 +947,7 @@ Expr Parser::template_variable(Template &def, Loc loc) {
   }
   return ctx.use(v, loc);
 }
-Ty Parser::template_type(string name, Loc loc) {
+Ty Parser::template_type(string name, Loc loc, bool name_only) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   auto args = template_args();
@@ -956,7 +959,7 @@ Ty Parser::template_type(string name, Loc loc) {
       for (auto def : patterns)
         if ((def->record && !def->partial) || def->alias) {
           require_access(def->owner, def->access, def->name, loc);
-          Parser p(ctx, def->body);
+          Parser p(ctx, def->record ? Tokens{} : def->body);
           p.template_depth = template_depth + 1;
           p.scopes = scopes;
           p.ns = scope_name();
@@ -964,7 +967,11 @@ Ty Parser::template_type(string name, Loc loc) {
           auto key = p.bind(*def, args, {}, loc, *this);
           if (key.empty())
             continue;
-          return p.instantiate_class(*def, key, loc);
+          auto type = def->record ? p.name_class(*def, key, loc)
+                                  : p.instantiate_class(*def, key, loc);
+          if (!name_only || is("::"))
+            complete_class(type, loc);
+          return type;
         }
     }
   diagnostic(loc, "no matching class template '" + name + "'", "E.template");

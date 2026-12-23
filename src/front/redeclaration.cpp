@@ -223,6 +223,35 @@ bool merge_function_template(Template &previous, Template &def) {
 bool Parser::merge_redeclaration(Template &def,
                                  const vector<Template *> &declarations) {
   auto loc = def.loc;
+  if (def.record && def.partial) {
+    for (auto previous : declarations) {
+      if (!previous->record || !previous->partial ||
+          previous->pattern.size() != def.pattern.size())
+        continue;
+      Names left, right;
+      if (!equivalent(previous->params, def.params, left, right) ||
+          key(previous->constraint, left) != key(def.constraint, right))
+        continue;
+      bool same = true;
+      for (size_t i = 0; i < def.pattern.size(); ++i)
+        if (key(previous->pattern[i], left) != key(def.pattern[i], right)) {
+          same = false;
+          break;
+        }
+      if (!same)
+        continue;
+      if (!previous->forward && !def.forward)
+        diagnostic(loc,
+                   "redefinition of class template specialization '" +
+                       def.name + "'",
+                   "E.template.redecl");
+      if (!def.forward)
+        *previous = def;
+      publish(previous->name, nullptr, nullptr, nullptr, previous);
+      return true;
+    }
+    return false;
+  }
   if (!def.owner && !def.record && !def.alias && !def.variable && !def.guide &&
       !def.friend_class) {
     auto n = def.body.size();

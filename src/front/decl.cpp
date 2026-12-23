@@ -146,7 +146,7 @@ void Parser::using_decl() {
     take("typename");
     auto name = qualified_id(true);
     if (take("="))
-      alias(name, type_id(), loc);
+      alias(name, type_id(true), loc);
     else if (auto t = lookup_type(name)) {
       require_type_access(name, loc);
       alias(unqualified(name), t, loc);
@@ -373,7 +373,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
   size_t declaration_start = pos;
   bool typedef_decl = take("typedef");
   Spec spec;
-  auto base = specifiers(spec, true);
+  auto base = specifiers(spec, true, true);
   if (decision && (spec.is_static || spec.external || spec.init ||
                    spec.inline_decl || typedef_decl))
     diagnostic(loc, "invalid specifier on a condition variable",
@@ -527,6 +527,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     v->external = (spec.external || (field && spec.is_static &&
                                      !spec.inline_decl && !spec.constant)) &&
                   !equal && !direct;
+    if (!v->external)
+      complete_class(d.type, d.loc);
     if (spec.constant && !v->type->placeholder() && !v->type->ref())
       v->type = ty.qualify(v->type, true);
     if (!member) {
@@ -578,6 +580,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       type = ty.array(type->elem, n, d.loc);
     }
     v->type = type;
+    if (!v->external && type != d.type)
+      complete_class(type, d.loc);
     if (!v->external && type->object() && type->record->abstract)
       diagnostic(d.loc, "object of abstract class type '" + type->name + "'",
                  "E.class.abstract");
@@ -1187,6 +1191,9 @@ void Parser::require_body(Function *f, const Loc &use) {
   }
 }
 void Parser::function_body(Function *f) {
+  complete_class(f->result, f->loc);
+  for (auto v : f->params)
+    complete_class(v->type, v->loc);
   auto old_fn = fn;
   auto old_self = self;
   fn = f;

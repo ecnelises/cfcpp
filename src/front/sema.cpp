@@ -155,6 +155,9 @@ Function *Parser::conversion_function(Expr object, Ty target,
   if (!from->object())
     return nullptr;
   auto dest = target && target->ref() ? target->elem : target;
+  if (dest && from->plain == dest->plain)
+    return nullptr;
+  complete_class(from, object->loc);
   if (dest && dest->object() &&
       from->record->offset_to(dest->record, false) >= 0)
     return nullptr;
@@ -257,6 +260,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     if (e->kind != N::Init)
       return 99;
     auto target = to->ref() ? to->elem : to;
+    complete_class(target, e->loc);
     if (target->array() && e->children.size() == 1) {
       auto item = e->children.front();
       if (item->type && item->type->array() &&
@@ -388,6 +392,11 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
         return 4;
     return 99;
   }
+  if (to->object() && from->object())
+    complete_class(from, e->loc);
+  if (from->ptr() && to->ptr() && from->elem->object() && to->elem->object() &&
+      from->elem->plain != to->elem->plain)
+    complete_class(from->elem, e->loc);
   if (to->object() && from->object() &&
       base_offset(from->record, to->record) >= 0)
     return 2;
@@ -415,6 +424,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   // operator T&() bind to T&& via an invented copy ([dcl.init.ref]).
   if (!reference && from->object() && conversion_function(e, to))
     return 4;
+  complete_class(to, e->loc);
   if (to->object() && !to->incomplete()) {
     const auto &record = to->record->name;
     auto set = functions(record + "::" + unqualified(record), {e}, e->loc);
@@ -518,6 +528,11 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
   Ty src = pointer_pair ? from->elem : from;
   Ty dst = pointer_pair ? to->elem : to;
   if (src->object() && dst->object() && src->plain != dst->plain) {
+    // Determine the subobject displacement before falling back to
+    // conversion ranking. A later viable conversion alone would lose it.
+    complete_class(src, loc);
+    if (explicit_cast)
+      complete_class(dst, loc);
     int delta = base_offset(src->record, dst->record);
     if (delta >= 0 && (!pointer_pair || !src->is_const || dst->is_const))
       return base_cast(e, to, delta);
@@ -578,6 +593,8 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
   if (op == "*")
     return deref(e, loc);
   if (op == "++" || op == "--") {
+    if (e->type->ptr())
+      complete_class(e->type->elem, loc);
     modifiable(e, loc);
     if ((!e->type->number() && !e->type->ptr()) || e->type->k == K::Bool ||
         (e->type->ptr() && e->type->elem->incomplete()))
@@ -688,6 +705,8 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
     auto value = ctx.make(N::Init, loc, tag->second, {code});
     return construct(ctx.names.at(category), {value}, loc);
   }
+  if ((op == "+" || op == "-") && x->ptr())
+    complete_class(x->elem, loc);
   if ((op == "+" || op == "-") && x->ptr() && !x->elem->incomplete()) {
     if (y->integral())
       return ctx.make(N::Binary, loc, x->plain, {a, convert(b, ty.diff_type())},
@@ -740,6 +759,7 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
       return result;
   }
   if (op == "=" && a->type && a->type->object()) {
+    complete_class(a->type, loc);
     auto methods = functions(a->type->plain->name + "::operator" + op, {b}, loc,
                              nullptr, nullptr, a);
     if (!methods.empty()) {

@@ -90,3 +90,25 @@ python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/eccp" \
   --filter 'language/(compare-eval|comparison-short-circuit|default-array-comparison|reverse-comparison|unwind-(aggtemp|heaparr|order|returnobj|returntemp))$|compare-middle|compare-zero-' \
   --json build/edg-ordering-unwind.json --junit build/edg-ordering-unwind.xml
 ~~~
+
+## Class template instantiation timing and RTTI
+
+In the EDG 7.0 strict mode of commit `5f9fcbce53aa90a5e15fc6aefbf9d978f78c9976`, the following comparison separates contexts that require a complete class for the first time from the syntax for polymorphic base classes. In each example, a derived object is passed as a base class reference or pointer, with the expectation of retrieving the derived class type using `typeid`.
+
+| Translation unit | cfcpp VM and Linux x86-64 | EDG `eccp` |
+|---|---|---|
+| [Ordinary class](../tests/conformance/cases/language/rtti-demand-ordinary.cpp) | 42 | 42 |
+| [The template first queries the size](../tests/conformance/cases/language/rtti-demand-size.cpp) | 42 | 42 |
+| [First define the derived class](../tests/conformance/cases/language/rtti-demand-derived.cpp) | 42 | 42 |
+| [first used in typeid, virtual destructor](../tests/conformance/cases/language/template-demand-typeid-glvalue.cpp) | 42 | 1 |
+| [Use a regular virtual function](../tests/conformance/cases/language/rtti-demand-method.cpp) | 42 | 1 |
+| [Dereferencing a pointer](../tests/conformance/cases/language/rtti-demand-indirect.cpp) | 42 | 1 |
+
+The results for the C++20, 23, and 26 configurations are all as listed in the table. [temp.inst](https://timsong-cpp.github.io/cppwp/n5050/temp.inst#2) requires the instantiation of the corresponding class when completeness affects semantics, while [expr.typeid](https://timsong-cpp.github.io/cppwp/n5050/expr.typeid) requires the type of the most derived object referred to by a polymorphic class glvalue. A return value of 1 indicates that the execution classified it as a base class. This discrepancy can be verified using the following command, with all failures retained in the reference column.
+
+~~~sh
+python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/eccp" \
+  --targets vm,host --levels 0,2 \
+  --filter 'rtti-demand-|template-demand-typeid-glvalue' \
+  --json build/edg-typeid.json --junit build/edg-typeid.xml
+~~~

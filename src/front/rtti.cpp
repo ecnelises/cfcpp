@@ -22,6 +22,7 @@ Expr Parser::type_id_expression(Loc loc) {
   need(")");
   if (type && type->ref())
     type = type->elem;
+  complete_class(type, loc);
   if (!type || (type->object() && type->incomplete()))
     diagnostic(loc, "typeid requires a complete class type",
                "E.typeid.incomplete");
@@ -47,6 +48,8 @@ Expr Parser::dynamic_conversion(Expr e, Ty target, Loc loc) {
       (target->k == K::Ref && !e->lvalue))
     diagnostic(loc, "invalid dynamic_cast operand", "E.cast.dynamic");
   Ty dest = target->elem, from = ref ? e->type : e->type->elem;
+  complete_class(from, loc);
+  complete_class(dest, loc);
   bool to_void = !ref && dest->k == K::Void;
   if (!from->object() || from->incomplete() ||
       (!to_void && (!dest->object() || dest->incomplete())) ||

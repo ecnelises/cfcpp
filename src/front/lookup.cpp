@@ -1,5 +1,6 @@
 #include "front/parser.hpp"
 #include <algorithm>
+#include <functional>
 
 namespace cf::front {
 bool Parser::visible_template(const string &path) const {
@@ -114,6 +115,7 @@ namespace {
 // declaration of a type do not extend its associated namespaces.
 struct Associations {
   const Context &ctx;
+  std::function<void(Ty)> complete;
   std::unordered_set<Record *> classes;
   std::unordered_set<Ty> visited;
   vector<string> namespaces;
@@ -164,6 +166,9 @@ struct Associations {
       return enclose(t->name);
     if (!t->object())
       return;
+    // [temp.inst] A class definition affects ADL through its bases
+    // and hidden friend declarations, even in an unevaluated operand.
+    complete(t);
     auto record = t->record;
     classes.insert(record);
     enclose(record->name);
@@ -193,7 +198,7 @@ struct Associations {
 Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
                                   const vector<Tokens> *explicit_list,
                                   Overloads initial) {
-  Associations associated{ctx};
+  Associations associated{ctx, [&](Ty t) { complete_class(t, loc); }};
   for (auto e : args)
     associated.argument(e);
   for (auto &scope : associated.namespaces) {

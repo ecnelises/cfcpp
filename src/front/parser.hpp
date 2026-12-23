@@ -47,7 +47,6 @@ class Parser {
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
   string specialization;
   bool instantiating_function = false;
-  std::optional<TemplateInstance> current_instance;
   int template_order = 0;
   int local_static_index = 0;
   int handler_depth = 0, static_init_depth = 0;
@@ -133,8 +132,9 @@ class Parser {
   Expr empty(Loc loc) { return ctx.make(N::Empty, loc); }
   bool type_start() const;
   bool decl_start() const;
-  Ty specifiers(Spec &spec, bool allow_definition = false);
-  Ty type_id();
+  Ty specifiers(Spec &spec, bool allow_definition = false,
+                bool name_only = false);
+  Ty type_id(bool name_only = false);
   Ty enclosed_type();
   bool starts_member_pointer(size_t offset = 0) const;
   Ty pointer_ops(Ty type);
@@ -292,7 +292,9 @@ class Parser {
   bool can_throw(Expr e) const;
   string bind(const Template &def, vector<Tokens> args, const Args &call_args,
               Loc loc, const Parser &use);
-  Ty template_type(string name, Loc loc);
+  Ty template_type(string name, Loc loc, bool name_only = false);
+  Ty name_class(const Template &def, const string &key, Loc loc);
+  void complete_class(Ty type, const Loc &loc) const;
   std::optional<std::pair<const Template *, Scope>>
   select_specialization(const TemplateInstance &instance, const string &key,
                         Loc loc);

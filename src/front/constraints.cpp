@@ -314,6 +314,8 @@ bool Parser::constraint_expression(const Tokens &source) {
 bool Parser::can_throw(Expr e) const {
   if (!e)
     return false;
+  if (!e->lvalue && !e->xvalue)
+    complete_class(e->type, e->loc);
   if (implicit_operation_throws(e) || e->kind == N::Throw ||
       (e->kind == N::New && !e->arg(2)) ||
       (e->kind == N::Indirect &&
@@ -353,7 +355,7 @@ bool Parser::requirements() {
     error("empty requirement body");
   while (!take("}")) {
     if (take("typename")) {
-      type_id();
+      type_id(true);
     } else if (take("requires")) {
       auto start = pos;
       while (!is(";")) {
@@ -372,6 +374,8 @@ bool Parser::requirements() {
       ++unevaluated;
       auto e = expression();
       --unevaluated;
+      if (!e->lvalue && !e->xvalue)
+        complete_class(e->type, e->loc);
       if (compound) {
         need("}");
         if (take("noexcept") && can_throw(e))

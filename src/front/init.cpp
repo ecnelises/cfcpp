@@ -10,6 +10,7 @@ namespace cf::front {
 // the selected default constructor is not user-provided.
 Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   Depth guard(*this);
+  complete_class(type, loc);
   if (!zero && type->is_const &&
       !const_default_constructible(type, ctx.opt.dialect.year))
     diagnostic(loc,
@@ -87,6 +88,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   if (!value)
     return nullptr;
   auto loc = value->loc;
+  complete_class(type, loc);
   if (value->kind == N::Init && !value->type) {
     auto &args = value->children;
     if (type->ref()) {

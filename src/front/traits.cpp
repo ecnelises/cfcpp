@@ -68,15 +68,15 @@ Ty Parser::transform() {
   if (op == "conditional" || op == "enable_if") {
     bool choose = constant(ctx, boolean(expression(2)));
     need(",");
-    Ty a = type_id(), b = nullptr;
+    Ty a = type_id(true), b = nullptr;
     if (take(","))
-      b = type_id();
+      b = type_id(true);
     need(")");
     if (!(choose ? a : b))
       diagnostic(loc, "disabled type in substitution", "E.template.disabled");
     return choose ? a : b;
   }
-  Ty t = type_id();
+  Ty t = type_id(true);
   need(")");
   if (op == "remove_reference")
     return t->ref() ? t->elem : t;
@@ -136,7 +136,7 @@ Expr Parser::trait() {
   need("(");
   auto op = identifier().text;
   need(",");
-  Ty t = type_id();
+  Ty t = type_id(true);
   if (op == "extent" || op == "rank" || op == "alignment_of") {
     uint64_t result = 0;
     if (op == "extent") {
@@ -152,14 +152,16 @@ Expr Parser::trait() {
         t = t->elem;
         ++result;
       }
-    } else
+    } else {
+      complete_class(t->ref() ? t->elem : t, loc);
       result = t->align();
+    }
     need(")");
     return ctx.literal(loc, ty.size_type(), result);
   }
   Types rest;
   while (take(","))
-    rest.push_back(type_id());
+    rest.push_back(type_id(true));
   need(")");
   auto other = [&]() {
     if (rest.size() != 1)
@@ -180,9 +182,6 @@ Expr Parser::trait() {
   auto test = [&]() -> bool {
     if (op == "is_same")
       return t == other();
-    if (op == "can_default_initialize")
-      return !t->is_const ||
-             const_default_constructible(t, ctx.opt.dialect.year);
     if (op == "is_void")
       return t->k == K::Void;
     if (op == "is_null_pointer")
@@ -232,6 +231,29 @@ Expr Parser::trait() {
       return scalar_base(t)->is_const;
     if (op == "is_volatile")
       return scalar_base(t)->is_volatile;
+    if (op == "is_signed")
+      return t->real() || (t->integral() && ir::sign(t->ir_type()));
+    if (op == "is_unsigned")
+      return t->integral() && !ir::sign(t->ir_type());
+    if (op == "is_bounded_array")
+      return t->array() && t->count != 0;
+    if (op == "is_unbounded_array")
+      return t->array() && t->count == 0;
+    if (op == "is_base_of") {
+      auto u = other();
+      if (u->object() && t->object() && u->plain != t->plain)
+        complete_class(u, loc);
+      return t->object() && !t->record->is_union && u->object() &&
+             u->record->offset_to(t->record, false) != -1;
+    }
+    // The primary type categories, cv queries and is_same only examine
+    // the type itself. Later traits can inspect the class definition.
+    complete_class(t, loc);
+    for (auto type : rest)
+      complete_class(type, loc);
+    if (op == "can_default_initialize")
+      return !t->is_const ||
+             const_default_constructible(t, ctx.opt.dialect.year);
     if (op == "is_trivial") {
       auto ctor = default_construction_of(scalar_base(t));
       return !ctor.deleted && ctor.trivial && trivially_copyable(t);
@@ -268,19 +290,6 @@ Expr Parser::trait() {
       return empty_class(t);
     if (op == "is_aggregate")
       return aggregate(t);
-    if (op == "is_signed")
-      return t->real() || (t->integral() && ir::sign(t->ir_type()));
-    if (op == "is_unsigned")
-      return t->integral() && !ir::sign(t->ir_type());
-    if (op == "is_bounded_array")
-      return t->array() && t->count != 0;
-    if (op == "is_unbounded_array")
-      return t->array() && t->count == 0;
-    if (op == "is_base_of") {
-      auto u = other();
-      return t->object() && !t->record->is_union && u->object() &&
-             u->record->offset_to(t->record, false) != -1;
-    }
     if (op == "is_convertible" || op == "is_nothrow_convertible") {
       auto dest = other();
       if (t->k == K::Void || dest->k == K::Void)
@@ -405,6 +414,7 @@ Expr Parser::trait() {
       auto dest = target->type;
       bool trivial_only = op == "is_trivially_assignable";
       bool nonthrowing = op == "is_nothrow_assignable";
+      complete_class(dest, loc);
       if (dest->incomplete() || dest->array() || source->type->k == K::Void)
         return false;
       if (!dest->object()) {

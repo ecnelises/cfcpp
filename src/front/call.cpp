@@ -199,6 +199,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     object = deref(arrow_pointer(object, loc), loc);
   if (!object->type || !object->type->object())
     diagnostic(loc, "member access requires a class object");
+  complete_class(object->type, loc);
   auto record = object->type->record;
   auto through = record;
   bool qualified_call = !scope_of(name).empty();
@@ -593,6 +594,10 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
              "E.overload.deleted");
 }
 Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
+  if (!unevaluated)
+    complete_class(f->result, loc);
+  for (auto v : f->params)
+    complete_class(v->type, loc);
   if (f->is_deleted)
     diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
   Record *through = object && object->type ? object->type->record : nullptr;
@@ -712,6 +717,8 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
                                       : default_promotion(args[i]);
   args.insert(args.begin(), callee);
   Ty t = type->elem;
+  if (!unevaluated)
+    complete_class(t, loc);
   auto e = ctx.make(N::Indirect, loc, t->ref() ? t->elem : t, std::move(args));
   e->lvalue = t->k == K::Ref;
   e->xvalue = t->k == K::RRef;
@@ -765,6 +772,7 @@ Function *Parser::direct_conversion(Ty target, const Args &args,
 }
 
 Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
+  complete_class(t, loc);
   if (t->incomplete())
     diagnostic(loc, "cannot construct incomplete type '" + t->name + "'");
   if (t->object()) {

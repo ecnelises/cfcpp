@@ -23,6 +23,12 @@ This project is based on the publicly available working drafts [N4861](https://t
 
 The native exception implementation has its own exception state and cleanup conventions, with each generated exception pool storing up to 16 active exception records and lacking thread isolation. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+## Class template instantiation
+
+The frontend handles the [class template name and definition](../src/front/deduction.cpp) separately. After binding the class template arguments, it retains a type usable for name comparison, deduction, and pointer formation. When it needs to compute a layout, resolve members, determine base conversions, look up hidden friends, or test polymorphism, it uses the definitions and specializations visible at that point. With only a forward declaration available, it retains the original type for later completion. Template parameters match by position, so definitions may rename them. Immediate checking of explicit specializations, two-phase lookup, inter-translation-unit instantiation points, and the ordering of multiple specializations still need work.
+
+[Positive example](../tests/conformance/cases/language/template-demand-partial.cpp)introduces a partial specialization between the alias and the object definition. [Negative example](../tests/conformance/cases/diagnostics/template-demand-access.cpp)requires member access to trigger a static assertion in the class. [RTTI contrast](edg.md#class-template-instantiation-timing-and-rtti)additionally verifies the instantiation timing relied upon by polymorphism queries.
+
 ## Error codes and error categories
 
 [`<system_error>`](../lib/c++/include/system_error) provides `error_code`, `error_condition`, two standard categories, enumeration customization, comparison, hashing, and `system_error`. Custom error categories can override two `equivalent` overloads. Comparisons between error codes and conditions query the categories on both sides in sequence. `generic_category()` and `system_category()` each use static objects within inline functions, and [cross-translation unit tests](../tests/conformance/cases/library/error-code-translation.cpp) verify their addresses and error code comparisons.

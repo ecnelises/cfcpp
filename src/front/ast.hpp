@@ -457,6 +457,10 @@ struct ModuleVisibility {
   Map<FileSet> visible;
   FileSet headers, exported_names;
 };
+struct ClassBinding {
+  const Template *pattern;
+  Scope scope;
+};
 struct Context {
   const Options &opt;
   std::optional<ModuleVisibility> modules;
@@ -480,6 +484,7 @@ struct Context {
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;
   Map<Ty> type_instances;
+  std::unordered_map<Ty, ClassBinding> pending_classes;
   std::unordered_map<Ty, TemplateInstance> instances;
   Map<string> namespace_alias;
   std::unordered_set<string> namespaces;

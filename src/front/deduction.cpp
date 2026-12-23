@@ -49,30 +49,113 @@ Parser::select_specialization(const TemplateInstance &instance,
              "E.template.ambiguous");
 }
 
-Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
-  if (auto cached = ctx.type_instances.find(key);
-      cached != ctx.type_instances.end()) {
-    auto type = cached->second;
-    if (def.forward || !def.record || !type->incomplete())
-      return type;
-    // The forward declaration has since acquired a definition. Reuse
-    // its type identity so pointers already formed keep the right type.
-    ctx.type_instances.erase(cached);
-  } else if (ctx.names.contains(key))
-    return ctx.names.at(key);
-  if (def.record && !def.partial) {
-    current_instance = template_instance(def, scopes.back());
-    if (auto choice = select_specialization(*current_instance, key, loc)) {
-      auto &[best, winning] = *choice;
-      Parser p(ctx, best->body);
-      p.template_depth = template_depth;
-      p.ns = best->scope;
-      p.scopes = best->environment;
-      p.scopes.push_back(std::move(winning));
-      p.expand_packs();
-      p.current_instance = std::move(current_instance);
-      return p.instantiate_class(*best, key, loc);
+// [temp.inst] Forming a specialization and instantiating its definition
+// are separate operations. Retain the canonical type and primary arguments
+// for deduction, even before a matching partial specialization is declared.
+Ty Parser::name_class(const Template &def, const string &key, Loc loc) {
+  if (auto existing = ctx.names.find(key); existing != ctx.names.end())
+    return existing->second;
+  auto &r = ctx.records.emplace_back(key, loc);
+  auto type = ty.add({K::Record, key});
+  r.type = type;
+  type->record = &r;
+  r.enclosing = def.owner;
+  for (auto &token : def.body) {
+    if (token.is("class") || token.is("struct") || token.is("union")) {
+      r.is_union = token.is("union");
+      r.is_class = token.is("class");
+      break;
     }
+  }
+  ctx.instances[type] = template_instance(def, scopes.back());
+  ctx.names.emplace(key, type);
+  ctx.type_instances.emplace(key, type);
+  ctx.pending_classes.emplace(type,
+                              ClassBinding{&def, std::move(scopes.back())});
+  return type;
+}
+
+void Parser::complete_class(Ty type, const Loc &loc) const {
+  if (!type || !type->object() || type->record->complete)
+    return;
+  type = type->plain;
+  auto it = ctx.pending_classes.find(type);
+  if (it == ctx.pending_classes.end())
+    return;
+  const auto *original = it->second.pattern;
+  const auto *def = original;
+  if (def->forward) {
+    auto &patterns = ctx.generic.at(def->name);
+    for (auto candidate : patterns)
+      if (candidate->record && !candidate->partial)
+        def = candidate;
+    if (def->forward && patterns.size() == 1)
+      return;
+  }
+  if (template_depth > 96)
+    fail(loc, "template instantiation depth exceeded", "E.template");
+  // Remove the binding while resolving this specialization so recursive
+  // references see its existing, still-incomplete type.
+  auto entry = ctx.pending_classes.extract(it);
+  auto &binding = entry.mapped().scope;
+  if (def != original) {
+    // The definition may give the original parameter names a permutation
+    // or replace unnamed parameters. Rename all entries simultaneously.
+    auto old = std::move(binding);
+    binding = {};
+    for (size_t i = 0; i < def->params.size(); ++i) {
+      const auto &from = original->params[i].name;
+      const auto &to = def->params[i].name;
+      if (auto it = old.names.find(from); it != old.names.end())
+        binding.names[to] = it->second;
+      if (auto it = old.vars.find(from); it != old.vars.end())
+        binding.vars[to] = it->second;
+      if (auto it = old.packs.find(from); it != old.packs.end()) {
+        binding.packs[to] = it->second;
+        for (auto &name : it->second.names) {
+          if (old.names.contains(name))
+            binding.names[name] = old.names.at(name);
+          if (old.vars.contains(name))
+            binding.vars[name] = old.vars.at(name);
+        }
+      }
+    }
+  }
+  Parser p(ctx, {});
+  p.scopes = def->environment;
+  p.scopes.push_back(std::move(binding));
+  p.template_depth = template_depth + 1;
+  p.ns = def->scope;
+  p.owner = def->owner;
+  auto choice =
+      p.select_specialization(ctx.instances.at(type), type->name, loc);
+  if (choice ? choice->first->forward : def->forward) {
+    // A completeness query (for example inside a requires expression)
+    // can precede the definition. Keep the primary arguments available.
+    entry.mapped().pattern = def;
+    binding = std::move(p.scopes.back());
+    ctx.pending_classes.insert(std::move(entry));
+    return;
+  }
+  if (choice) {
+    def = choice->first;
+    p.scopes = def->environment;
+    p.scopes.push_back(std::move(choice->second));
+    p.ns = def->scope;
+    p.owner = def->owner;
+  }
+  p.constrained = !def->constraint.empty();
+  p.tokens = def->body;
+  if (std::ranges::any_of(def->params, &TemplateParam::pack))
+    p.expand_packs();
+  p.instantiate_class(*def, type->name, loc);
+}
+
+Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
+  if (def.alias) {
+    if (auto cached = ctx.type_instances.find(key);
+        cached != ctx.type_instances.end())
+      return cached->second;
   }
   ns = def.scope;
   owner = def.owner;
@@ -399,6 +482,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       continue;
     }
     vector<int> ranks;
+    if (list_ctor && params.size() == 1)
+      complete_class(params[0]->type, loc);
     if (list_ctor && params.size() == 1 && params[0]->type->object() &&
         params[0]->type->record->name.starts_with("std::initializer_list<") &&
         !params[0]->type->record->fields.empty() &&
@@ -428,7 +513,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       g.need(name);
       auto arguments = g.template_args();
       g.need(";");
-      Parser target(ctx, def.body);
+      Parser target(ctx, {});
       target.template_depth = g.template_depth;
       target.scopes = g.scopes;
       target.ns = def.scope;
@@ -490,13 +575,11 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       diagnostic(
           loc, "copy-list-initialization selected an explicit deduction guide",
           "E.init.explicit");
-    Parser p(ctx, def.body);
-    p.template_depth = template_depth + 1;
-    p.scopes = def.environment;
-    p.scopes.push_back(std::move(candidate.bindings));
-    p.ns = def.scope;
-    p.expand_packs();
-    return qualify_result(p.instantiate_class(def, candidate.key, loc));
+    Parser p(ctx, {});
+    p.scopes.back() = std::move(candidate.bindings);
+    auto type = p.name_class(def, candidate.key, loc);
+    complete_class(type, loc);
+    return qualify_result(type);
   }
   diagnostic(loc,
              "class template argument deduction " +

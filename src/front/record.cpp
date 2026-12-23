@@ -36,13 +36,6 @@ Ty Parser::record(bool define) {
   }
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
-  // The injected-class-name denotes the current specialization even
-  // inside a base-clause or a member declaration. Its primary arguments
-  // are needed for deduction before the record is complete.
-  if (current_instance && full == specialization) {
-    ctx.instances[t] = std::move(*current_instance);
-    current_instance.reset();
-  }
   if (define)
     publish(full, t);
   if (take("final"))

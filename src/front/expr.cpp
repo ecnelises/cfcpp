@@ -272,6 +272,9 @@ Expr Parser::prefix() {
       type = inspect(prefix());
       --unevaluated;
     }
+    if (type && type->ref())
+      type = type->elem;
+    complete_class(type, t.loc);
     if (!type || type->incomplete())
       diagnostic(t.loc, t.text + " requires a complete type");
     return ctx.literal(t.loc, ty.size_type(),
@@ -363,6 +366,7 @@ Expr Parser::prefix() {
         arg->type->elem->k == K::Fn)
       diagnostic(t.loc, "delete requires a pointer to object type",
                  "E.delete.type");
+    complete_class(arg->type->elem, t.loc);
     if (ctx.opt.dialect.year >= 26 && arg->type->elem->incomplete())
       diagnostic(t.loc, "deleting an incomplete class type",
                  "E.delete.incomplete");

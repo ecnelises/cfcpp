@@ -33,9 +33,10 @@ Expr Parser::allocation(Loc loc, bool construct_at, bool global) {
       need(")");
     } else {
       Spec spec;
-      type = pointer_ops(specifiers(spec));
+      type = pointer_ops(specifiers(spec, false, true));
     }
   }
+  complete_class(type, loc);
   if (type->incomplete() || type->ref())
     diagnostic(loc, "invalid allocated type", "E.new.type");
   if (type->object() && type->record->abstract)
@@ -129,6 +130,8 @@ Expr Parser::storage_operation(Loc loc, bool release) {
   need("(");
   if (release) {
     auto p = decay(expression(2));
+    if (p->type && p->type->ptr())
+      complete_class(p->type->elem, loc);
     if (!p->type || !p->type->ptr() || p->type->elem->incomplete())
       diagnostic(loc, "deallocate requires storage for complete objects",
                  "E.delete.type");
@@ -157,6 +160,8 @@ Expr Parser::storage_operation(Loc loc, bool release) {
 
 Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc) {
   auto p = arrow ? decay(arrow_pointer(operand, loc)) : address(operand, loc);
+  if (p->type && p->type->ptr())
+    complete_class(p->type->elem, loc);
   if (!p->type || !p->type->ptr() || p->type->elem->incomplete())
     diagnostic(loc, "explicit destructor needs a complete type", "E.dtor.type");
   auto id = identifier();

@@ -269,6 +269,7 @@ string Parser::qualified_id(bool ops) {
   if (is("decltype")) {
     auto where = peek().loc;
     auto type = decltype_specifier();
+    complete_class(type, where);
     if (!type->object() && type->k != K::Enum)
       diagnostic(where, "decltype does not name a class or enumeration",
                  "E.type.decltype");
@@ -291,8 +292,10 @@ string Parser::qualified_id(bool ops) {
     }
     if ((is("::") && is("*", 1)) || !take("::"))
       break;
-    if (auto type = lookup_type(name))
+    if (auto type = lookup_type(name)) {
+      complete_class(type, part.loc);
       name = type->plain->name;
+    }
     if (fn || !ctx.namespace_alias.empty())
       if (auto target = namespace_target(name, true))
         name = "::" + *target;
@@ -392,8 +395,10 @@ bool Parser::type_start() const {
     if (fn || !ctx.namespace_alias.empty())
       if (auto target = namespace_target(name, true))
         name = "::" + *target;
-    if (auto type = lookup_type(name))
+    if (auto type = lookup_type(name)) {
+      complete_class(type, peek().loc);
       name = type->plain->name;
+    }
     name += "::" + peek(i + 1).text;
     i += 2;
   }

@@ -5,6 +5,9 @@
 namespace cf::front {
 Expr Parser::overload_operator(const string &op, Expr first, Expr second,
                                Loc loc) {
+  complete_class(first->type, loc);
+  if (second)
+    complete_class(second->type, loc);
   string name = "operator" + op;
   Args operands{first};
   Args rest;

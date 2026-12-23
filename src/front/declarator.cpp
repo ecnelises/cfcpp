@@ -30,7 +30,7 @@ Ty Parser::decltype_specifier() {
   return t;
 }
 
-Ty Parser::specifiers(Spec &spec, bool allow_definition) {
+Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
   Depth guard(*this);
   bool c = false, v = false, sg = false, us = false;
   int longs = 0, shorts = 0;
@@ -165,7 +165,7 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition) {
           Tokens(tokens.begin() + first, tokens.begin() + pos);
       continue;
     }
-    t = is("<") ? template_type(name, where) : lookup_type(name);
+    t = is("<") ? template_type(name, where, name_only) : lookup_type(name);
     if (t)
       require_type_access(name, where);
     if (!t)
@@ -205,6 +205,8 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition) {
     diagnostic(loc, "consteval and constexpr cannot be combined");
   if (spec.is_static && spec.external)
     diagnostic(loc, "static and extern cannot be combined");
+  if (!name_only)
+    complete_class(t, loc);
   return ty.qualify(t, c, v);
 }
 Ty Parser::pointer_ops(Ty t) {
@@ -237,10 +239,13 @@ Ty Parser::pointer_ops(Ty t) {
   }
   return t;
 }
-Ty Parser::type_id() {
+Ty Parser::type_id(bool name_only) {
   Spec spec;
-  Ty t = specifiers(spec);
-  return declarator(t, false, true).type;
+  auto loc = peek().loc;
+  auto type = declarator(specifiers(spec, false, true), false, true).type;
+  if (!name_only)
+    complete_class(type, loc);
+  return type;
 }
 Vars Parser::parameters(bool &variadic) {
   Vars params;
@@ -270,7 +275,7 @@ Vars Parser::parameters(bool &variadic) {
                    "E.object.position");
     }
     Spec spec;
-    Ty base = specifiers(spec);
+    Ty base = specifiers(spec, false, true);
     auto d = declarator(base, true);
     if (object && (is("=") || is("...")))
       diagnostic(start,
@@ -344,6 +349,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
     }
     attributes();
   }
+  if (!bounds.empty())
+    complete_class(d.type, d.loc);
   for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
     d.type = ty.array(d.type, *it, d.loc);
   if (is("(")) {

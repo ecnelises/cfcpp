@@ -59,6 +59,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     static_initialize(ctx, *holder, spec.constant);
   auto object = ctx.use(holder, loc);
   auto t = object->type;
+  complete_class(t, loc);
   // [dcl.struct.bind] selects the tuple protocol only when the complete
   // specialization of tuple_size<E> has a member named value. Form the
   // template-id in an isolated scope to avoid collisions with user names.
