@@ -519,7 +519,10 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       if (auto order = order_call_templates(*this, x, y, args.size())) {
         if (*order > 0 || *order < 0)
           return *order > 0;
-        if (*order == 0) {
+        if (*order == 0 &&
+            (!x.constraint.empty() || !x.trailing.empty() ||
+             !y.constraint.empty() || !y.trailing.empty()) &&
+            constraint_parameters(*this, x, y)) {
           if (more_constrained(x, y))
             return true;
           if (more_constrained(y, x))

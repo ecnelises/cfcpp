@@ -65,6 +65,16 @@ with `E.constraint.recursive`. Calls involving another overload or
 [different arguments](../tests/conformance/cases/templates/constraint-recursive-levels.cpp)
 can still satisfy the requirement.
 
+[Function template ordering](../src/front/partial.cpp) compares the original
+parameter lists when deduction succeeds in both directions. A constraint
+can break the tie only when the declarations correspond. This check
+retains reference qualifiers and parameters omitted from the call. The
+same rule applies to [deduction guides](../tests/conformance/cases/templates/order-correspond-guide.cpp).
+For one [reversed operator](../tests/conformance/cases/templates/order-correspond-remap.cpp),
+the deducible occurrences determine the permutation of template parameters
+used to compare atomic constraints. The structural comparison still
+has limited coverage of dependent expressions and function declarators.
+
 ## Namespace overloads
 
 [Function lookup](../src/front/lookup.cpp) keeps the declarations found

@@ -153,6 +153,28 @@ struct Signature {
   bool pack = false;
 };
 
+std::optional<vector<Tokens>> parameter_forms(const Template &def) {
+  auto name = unqualified(def.name);
+  auto begin = def.body.begin(), end = def.body.end();
+  auto width = 1 + def.conversion_type.size();
+  while (begin != end && !(begin->is(name) && size_t(end - begin) > width &&
+                           (begin + width)->is("(")))
+    ++begin;
+  if (begin == end)
+    return {};
+  begin += width + 1;
+  int depth = 1;
+  auto last = begin;
+  for (; last != end; ++last) {
+    depth += int(last->is("(")) - int(last->is(")"));
+    if (!depth)
+      break;
+  }
+  if (last == end)
+    return {};
+  return split_arguments(Tokens(begin, last));
+}
+
 std::optional<Signature> signature(Parser &parser, const Template &def,
                                    size_t count) {
   if (!def.conversion_type.empty()) {
@@ -164,24 +186,10 @@ std::optional<Signature> signature(Parser &parser, const Template &def,
       return {};
     return Signature{{std::move(*type)}};
   }
-  auto name = unqualified(def.name);
-  auto begin = def.body.begin(), end = def.body.end();
-  while (begin != end &&
-         !(begin->is(name) && begin + 1 != end && (begin + 1)->is("(")))
-    ++begin;
-  if (begin == end)
+  auto parsed = parameter_forms(def);
+  if (!parsed)
     return {};
-  begin += 2;
-  int depth = 1;
-  auto last = begin;
-  for (; last != end; ++last) {
-    depth += int(last->is("(")) - int(last->is(")"));
-    if (!depth)
-      break;
-  }
-  if (last == end)
-    return {};
-  auto forms = split_arguments(Tokens(begin, last));
+  auto &forms = *parsed;
   Signature result;
   if (!forms.empty())
     result.pack = std::ranges::any_of(
@@ -261,7 +269,113 @@ bool accepts(const Signature &parameters, const Signature &arguments) {
   }
   return true;
 }
+
+// Establish a one-to-one mapping from the types in the original
+// declarations. Partial deduction itself strips references and top-level
+// cv-qualifiers, which would conflate a reference with a value parameter.
+struct Correspondence {
+  const Template &first, &second;
+  vector<size_t> position;
+  vector<bool> used;
+  bool reversed;
+
+  bool same(const Pattern &a, const Pattern &b, bool outer = false) {
+    if (a.reference != b.reference || a.cv.size() != b.cv.size() ||
+        a.expansion != b.expansion || a.parameter != b.parameter ||
+        a.arguments.size() != b.arguments.size())
+      return false;
+    for (size_t i = 0; i < a.cv.size(); ++i)
+      if (!(outer && a.reference == K::Void && i + 1 == a.cv.size()) &&
+          a.cv[i] != b.cv[i])
+        return false;
+    if (a.parameter) {
+      auto index = [](const Template &def, const string &name) -> size_t {
+        auto id = name.substr(0, name.find('#'));
+        return std::ranges::find(def.params, id, &TemplateParam::name) -
+               def.params.begin();
+      };
+      size_t x = index(first, a.name), y = index(second, b.name);
+      if (x >= position.size() || y >= used.size() || (!reversed && x != y))
+        return false;
+      if (position[x] != position.size())
+        return position[x] == y;
+      if (used[y])
+        return false;
+      position[x] = y;
+      used[y] = true;
+      return true;
+    }
+    if (a.name != b.name)
+      return false;
+    for (size_t i = 0; i < a.arguments.size(); ++i)
+      if (!same(a.arguments[i], b.arguments[i]))
+        return false;
+    return true;
+  }
+};
 } // namespace
+
+bool constraint_parameters(Parser &parser, const Template &first,
+                           const Template &second, vector<size_t> *reorder) {
+  size_t n = first.params.size();
+  if (n != second.params.size())
+    return false;
+  auto a = parameter_forms(first), b = parameter_forms(second);
+  if (!a || !b || a->size() != b->size())
+    return false;
+  if (reorder)
+    std::ranges::reverse(*b);
+  Correspondence mapping{first, second, vector<size_t>(n, n), vector<bool>(n),
+                         reorder != nullptr};
+  TemplateMatch left{parser, first}, right{parser, second};
+  for (size_t i = 0; i < a->size(); ++i) {
+    auto x = read_type(left, (*a)[i], 0, true);
+    auto y = read_type(right, (*b)[i], 0, true);
+    if (x && y) {
+      if (!mapping.same(*x, *y, true))
+        return false;
+    } else {
+      // Some declarators cannot yet be represented structurally. For
+      // ordinary candidates compare their dependent tokens by position.
+      if (reorder)
+        return false;
+      auto spelling = [](Tokens tokens, const Template &t) {
+        tokens.erase(std::ranges::find(tokens, "=", &Token::text),
+                     tokens.end());
+        auto id = parameter_id(tokens);
+        if (id < tokens.size())
+          tokens.erase(tokens.begin() + id);
+        for (auto &token : tokens)
+          for (size_t j = 0; j < t.params.size(); ++j)
+            if (token.text == t.params[j].name)
+              token.text = "$" + to_string(j);
+        return render(tokens, true);
+      };
+      if (spelling((*a)[i], first) != spelling((*b)[i], second))
+        return false;
+    }
+  }
+  if (!first.conversion_type.empty() || !second.conversion_type.empty()) {
+    auto x = read_type(left, first.conversion_type, 0, true);
+    auto y = read_type(right, second.conversion_type, 0, true);
+    if (!x || !y || !mapping.same(*x, *y))
+      return false;
+  }
+  if (!reorder)
+    return equivalent_parameters(first.params, second.params);
+  // Every parameter must occur in a deducible position. Consequently
+  // these occurrences determine the permutation without searching.
+  vector<TemplateParam> permuted;
+  for (auto index : mapping.position) {
+    if (index == n)
+      return false;
+    permuted.push_back(second.params[index]);
+  }
+  if (!equivalent_parameters(first.params, permuted))
+    return false;
+  *reorder = std::move(mapping.position);
+  return true;
+}
 
 std::optional<std::partial_ordering>
 order_call_templates(Parser &parser, const Template &first,

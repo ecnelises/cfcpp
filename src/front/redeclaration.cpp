@@ -176,6 +176,12 @@ bool corresponding_templates(const Template &a, const Template &b) {
   return x && y && x->value == y->value && x->ends.size() == y->ends.size();
 }
 
+bool equivalent_parameters(const vector<TemplateParam> &a,
+                           const vector<TemplateParam> &b) {
+  Names left, right;
+  return equivalent(a, b, left, right);
+}
+
 bool equivalent_heads(const Template &a, const Template &b) {
   Names left, right;
   return equivalent(a.params, b.params, left, right) &&

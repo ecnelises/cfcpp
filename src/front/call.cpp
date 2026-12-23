@@ -608,12 +608,26 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         } else if (a.fn->template_order != b.fn->template_order)
           return a.fn->template_order > b.fn->template_order;
       }
+      vector<size_t> reorder;
+      if (comparable && (a.fn->constrained || b.fn->constrained) &&
+          a.fn->pattern && b.fn->pattern)
+        comparable = constraint_parameters(
+            *this, *a.fn->pattern, *b.fn->pattern,
+            a.reversed != b.reversed ? &reorder : nullptr);
       if (comparable && a.fn->constrained != b.fn->constrained)
         return a.fn->constrained;
       if (comparable && a.fn->constrained && a.fn->pattern && b.fn->pattern) {
-        if (more_constrained(*a.fn->pattern, *b.fn->pattern))
+        const Template *other = b.fn->pattern;
+        std::optional<Template> adjusted;
+        if (!reorder.empty()) {
+          adjusted = *other;
+          for (size_t i = 0; i < reorder.size(); ++i)
+            adjusted->params[i] = other->params[reorder[i]];
+          other = &*adjusted;
+        }
+        if (more_constrained(*a.fn->pattern, *other))
           return true;
-        if (more_constrained(*b.fn->pattern, *a.fn->pattern))
+        if (more_constrained(*other, *a.fn->pattern))
           return false;
       }
     }

@@ -16,6 +16,13 @@ inline int standard_rank(int rank, Expr argument, Ty parameter) {
 std::partial_ordering order_references(Ty first, Ty second,
                                        bool compare_category = true);
 
+// [temp.func.order] A constraint tie-break requires corresponding
+// function parameters. For one reversed candidate, record the ordering
+// of its template parameters that makes the signatures correspond.
+bool constraint_parameters(Parser &parser, const Template &first,
+                           const Template &second,
+                           vector<size_t> *reorder = nullptr);
+
 // nullopt identifies a declarator whose dependent components cannot be
 // represented by the structural comparison. Unordered means that deduction
 // actually failed in both directions.
