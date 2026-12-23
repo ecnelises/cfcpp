@@ -179,8 +179,8 @@ class Parser {
   Expr dynamic_conversion(Expr e, Ty target, Loc loc);
   Expr type_id_expression(Loc loc);
   void item();
-  std::optional<string> namespace_target(const string &name,
-                                         bool aliases_only = false) const;
+  std::optional<string> namespace_target(const string &name) const;
+  void resolve_qualifier(string &name, const Loc &loc) const;
   void namespace_decl(bool inlined);
   void using_decl();
   void parse_static_assert();

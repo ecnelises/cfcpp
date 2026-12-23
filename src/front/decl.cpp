@@ -20,8 +20,7 @@ void Parser::translation_unit() {
 }
 // Store a canonical target when introducing an alias. The target
 // can itself end in an alias, including a block-scope declaration.
-std::optional<string> Parser::namespace_target(const string &name,
-                                               bool aliases_only) const {
+std::optional<string> Parser::namespace_target(const string &name) const {
   if (!name.contains("::"))
     for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope)
       if (auto it = scope->namespace_alias.find(name);
@@ -31,11 +30,8 @@ std::optional<string> Parser::namespace_target(const string &name,
     if (auto it = ctx.namespace_alias.find(path);
         it != ctx.namespace_alias.end())
       return it->second;
-    if (ctx.namespaces.contains(path)) {
-      if (aliases_only)
-        return {};
+    if (ctx.namespaces.contains(path))
       return path;
-    }
   }
   return {};
 }

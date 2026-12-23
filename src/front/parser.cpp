@@ -264,6 +264,19 @@ bool Parser::followed_by_scope() const {
   }
   return false;
 }
+// [basic.lookup.qual] Resolve each nested-name-specifier before looking
+// up its next component. A using-directive may have introduced the first
+// namespace under a shorter spelling than its canonical path.
+void Parser::resolve_qualifier(string &name, const Loc &loc) const {
+  if (auto type = lookup_type(name)) {
+    complete_class(type, loc);
+    name = type->plain->name;
+  } else if (fn || !ctx.namespace_alias.empty() ||
+             !ctx.namespace_uses.empty() || !ctx.inline_namespaces.empty()) {
+    if (auto target = namespace_target(name); target && *target != name)
+      name = "::" + *target;
+  }
+}
 string Parser::qualified_id(bool ops) {
   string name = take("::") ? "::" : "";
   if (is("decltype")) {
@@ -292,13 +305,7 @@ string Parser::qualified_id(bool ops) {
     }
     if ((is("::") && is("*", 1)) || !take("::"))
       break;
-    if (auto type = lookup_type(name)) {
-      complete_class(type, part.loc);
-      name = type->plain->name;
-    }
-    if (fn || !ctx.namespace_alias.empty())
-      if (auto target = namespace_target(name, true))
-        name = "::" + *target;
+    resolve_qualifier(name, part.loc);
     name += "::";
     take("template");
   }
@@ -407,13 +414,7 @@ bool Parser::type_start() const {
     return false;
   name += peek(i++).text;
   while (is("::", i) && peek(i + 1).id()) {
-    if (fn || !ctx.namespace_alias.empty())
-      if (auto target = namespace_target(name, true))
-        name = "::" + *target;
-    if (auto type = lookup_type(name)) {
-      complete_class(type, peek().loc);
-      name = type->plain->name;
-    }
+    resolve_qualifier(name, peek().loc);
     name += "::" + peek(i + 1).text;
     i += 2;
   }
