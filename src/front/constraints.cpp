@@ -108,25 +108,44 @@ bool Parser::eligible(Function *method) {
   p.template_depth = std::max(saved.depth, template_depth);
   saved.evaluating = true;
   try {
-    bool satisfied = p.constraint_expression(p.tokens);
-    if (satisfied && entry.exception_condition) {
-      Parser condition(ctx, *entry.exception_condition);
-      condition.ns = p.ns;
-      condition.owner = p.owner;
-      condition.scopes = p.scopes;
-      condition.self = p.self;
-      condition.template_depth = p.template_depth;
-      method->no_throw = constant(ctx, condition.expression());
-      if (!condition.done())
-        condition.error("trailing tokens in exception specification");
-    }
-    entry.satisfied = satisfied;
+    entry.satisfied = p.constraint_expression(p.tokens);
   } catch (const Error &) {
     saved.evaluating = false;
     throw;
   }
   saved.evaluating = false;
   return *entry.satisfied;
+}
+
+bool Parser::is_noexcept(Function *method) {
+  auto pos = ctx.exception_conditions.find(method);
+  if (pos == ctx.exception_conditions.end())
+    return method->no_throw;
+  auto &entry = pos->second;
+  auto &saved = entry.expression;
+  if (saved.evaluating)
+    diagnostic(method->loc, "exception specification depends on itself",
+               "E.noexcept.recursive");
+  Parser condition(ctx, saved.tokens);
+  condition.ns = saved.ns;
+  condition.owner = saved.owner;
+  condition.friend_class = entry.friend_class;
+  condition.scopes = saved.scopes;
+  condition.self = entry.self;
+  condition.template_depth = std::max(saved.depth, template_depth);
+  saved.evaluating = true;
+  try {
+    method->no_throw = constant(ctx, condition.boolean(condition.expression()));
+    if (!condition.done())
+      condition.error("trailing tokens in exception specification");
+  } catch (const Error &) {
+    saved.evaluating = false;
+    throw;
+  }
+  if (method->owner && method->owner->default_ctor.method == method)
+    method->owner->default_ctor.no_throw = method->no_throw;
+  ctx.exception_conditions.erase(method);
+  return method->no_throw;
 }
 
 Tokens Parser::requires_clause() {

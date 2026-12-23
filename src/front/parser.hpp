@@ -278,6 +278,7 @@ class Parser {
                            const vector<Template *> &declarations);
   void expand_signature(const Template &def);
   bool eligible(Function *method);
+  bool is_noexcept(Function *method);
   Tokens requires_clause();
   bool concept_name(const string &name) const;
   Tokens applied_constraint(Tokens prefix, const Token &param, bool pack);

@@ -180,6 +180,7 @@ Expr Parser::member_address(Loc loc) {
         if (method->ctor || method->dtor)
           diagnostic(loc, "invalid address of a member function",
                      "E.member.address");
+        is_noexcept(method);
         if (!unevaluated || method->result->placeholder())
           require_body(method, loc);
         auto e =
@@ -210,6 +211,7 @@ Expr Parser::select_member(Expr expression, Ty target) {
     if (!method->implicit_object() || method->ctor || method->dtor ||
         !eligible(method))
       continue;
+    is_noexcept(method);
     auto actual = address_type(ty, *method);
     if (!member_delta(actual, target))
       continue;

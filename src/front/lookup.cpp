@@ -91,6 +91,7 @@ Function *Parser::select_address(Expr e, Ty target) {
       continue;
     if (f->result->placeholder())
       require_body(f, e->loc);
+    is_noexcept(f);
     auto actual = f->type(ty);
     if (target && actual != target &&
         (!f->no_throw ||

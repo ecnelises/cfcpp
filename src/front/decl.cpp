@@ -833,8 +833,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       pending.emplace(
           MemberConstraint{DelayedBody{requires_clause(), scopes, ns,
                                        declaring_class, template_depth},
-                           self, std::move(exception_condition), std::nullopt});
-      exception_condition.reset();
+                           self, std::nullopt});
     } else {
       Parser p(ctx, requires_clause());
       p.scopes = scopes;
@@ -859,7 +858,18 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     }
     current.constrained = true;
   }
-  if (exception_condition) {
+  // [except.spec] A viable overload may never be selected. Delay the
+  // exception condition independently of its associated constraints.
+  // Transfer operations and virtual overrides still participate in
+  // completion of the class's special members and dispatch table.
+  std::optional<ExceptionCondition> delayed_spec;
+  if (exception_condition && current.instantiated && !current.is_virtual &&
+      !dtor && !transfer_member(current) && !storage_operator) {
+    delayed_spec.emplace(
+        ExceptionCondition{DelayedBody{std::move(*exception_condition), scopes,
+                                       ns, owner, template_depth},
+                           self, friend_class});
+  } else if (exception_condition) {
     Parser condition(ctx, std::move(*exception_condition));
     condition.scopes = scopes;
     condition.ns = ns;
@@ -1056,6 +1066,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   }
   if (pending)
     ctx.member_constraints.insert_or_assign(f, std::move(*pending));
+  if (delayed_spec)
+    ctx.exception_conditions.insert_or_assign(f, std::move(*delayed_spec));
   if (!block)
     publish(f->name, nullptr, nullptr, f);
   if (friend_class && spec.friend_decl)
@@ -1136,7 +1148,10 @@ void Parser::skip_ctor_initializers() {
   }
 }
 void Parser::require_body(Function *f, const Loc &use) {
-  if (!f || f->body)
+  if (!f)
+    return;
+  is_noexcept(f);
+  if (f->body)
     return;
   // An inline static data initializer can take a member's address
   // before record_body installs the saved definition environments.

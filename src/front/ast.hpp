@@ -406,8 +406,12 @@ struct DelayedBody {
 struct MemberConstraint {
   DelayedBody clause;
   Variable *self;
-  std::optional<Tokens> exception_condition;
   std::optional<bool> satisfied;
+};
+struct ExceptionCondition {
+  DelayedBody expression;
+  Variable *self;
+  Record *friend_class;
 };
 // Store argument identity independently of the diagnostic spelling of a
 // class specialization. A non-type argument has a folded value.
@@ -472,6 +476,7 @@ struct Context {
   Map<bool> concept_values;
   std::unordered_map<Function *, DelayedBody> delayed;
   std::unordered_map<Function *, MemberConstraint> member_constraints;
+  std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;
   Map<Ty> type_instances;
   std::unordered_map<Ty, TemplateInstance> instances;

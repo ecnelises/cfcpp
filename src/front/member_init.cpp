@@ -182,9 +182,14 @@ void Parser::default_exceptions(Record &record) {
   std::unordered_set<Record *> seen;
   auto check = [&](auto &recurse, Record &r) -> void {
     auto &ctor = r.default_ctor;
-    if (!seen.insert(&r).second || ctor.deleted || !ctor.no_throw ||
-        (ctor.method &&
-         (!ctor.method->defaulted || ctor.method->explicit_noexcept)))
+    if (!seen.insert(&r).second || ctor.deleted)
+      return;
+    if (ctor.method &&
+        (!ctor.method->defaulted || ctor.method->explicit_noexcept)) {
+      ctor.no_throw = is_noexcept(ctor.method);
+      return;
+    }
+    if (!ctor.no_throw)
       return;
     for (auto field : r.fields) {
       if (field->has_initializer()) {

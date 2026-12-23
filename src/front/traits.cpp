@@ -297,7 +297,7 @@ Expr Parser::trait() {
                (op == "is_convertible" || plan.no_throw);
       }
       if (auto f = conversion_function(expr, dest))
-        return available(f) && (op == "is_convertible" || f->no_throw);
+        return available(f) && (op == "is_convertible" || is_noexcept(f));
       if (dest->object() && rank(expr, dest, false) >= 99) {
         const auto &name = dest->record->name;
         auto set = functions(name + "::" + unqualified(name), {expr}, loc);
@@ -306,7 +306,7 @@ Expr Parser::trait() {
         return match && available(*match) &&
                available(destruction_of(dest).method) &&
                !destruction_of(dest).deleted &&
-               (op == "is_convertible" || (*match)->no_throw);
+               (op == "is_convertible" || is_noexcept(*match));
       }
       return true;
     }
@@ -353,7 +353,7 @@ Expr Parser::trait() {
         auto value = arg(rest.front());
         if (auto method = conversion_function(value, t, true))
           return available(method) && op != "is_trivially_constructible" &&
-                 (op != "is_nothrow_constructible" || method->no_throw);
+                 (op != "is_nothrow_constructible" || is_noexcept(method));
       }
       if (rest.size() == 1 && t->object() &&
           arg(rest.front())->type->plain == t->plain) {
@@ -376,7 +376,7 @@ Expr Parser::trait() {
       auto set = functions(name, args, loc);
       if (auto method = direct_conversion(t, args, set)) {
         if (!available(method) || op == "is_trivially_constructible" ||
-            (op == "is_nothrow_constructible" && !method->no_throw))
+            (op == "is_nothrow_constructible" && !is_noexcept(method)))
           return false;
         if (!method->result->ref())
           return true;
@@ -388,7 +388,7 @@ Expr Parser::trait() {
       if (!set.empty() || ctx.generic.contains(name)) {
         auto match = best_overload(set, args, nullptr);
         return match && available(*match) &&
-               (op != "is_nothrow_constructible" || (*match)->no_throw) &&
+               (op != "is_nothrow_constructible" || is_noexcept(*match)) &&
                (op != "is_trivially_constructible" || (*match)->defaulted);
       }
       if (!t->record->aggregate() || rest.size() > t->record->fields.size())
@@ -412,7 +412,7 @@ Expr Parser::trait() {
           return false;
         if (auto conversion = conversion_function(source, dest))
           return available(conversion) && !trivial_only &&
-                 (!nonthrowing || conversion->no_throw);
+                 (!nonthrowing || is_noexcept(conversion));
         return rank(source, dest, false) < 99;
       }
 
@@ -446,7 +446,7 @@ Expr Parser::trait() {
           return false;
         if (auto conversion = conversion_function(source, dest)) {
           if (!available(conversion) || trivial_only ||
-              (nonthrowing && !conversion->no_throw))
+              (nonthrowing && !is_noexcept(conversion)))
             return false;
         } else if (rank(source, dest, false) >= 99) {
           if (trivial_only)
@@ -457,7 +457,7 @@ Expr Parser::trait() {
                 functions(name + "::" + unqualified(name), {source}, loc);
             std::erase_if(ctors, [](auto f) { return f->explicit_ctor; });
             auto ctor = best_overload(ctors, {source}, nullptr, false);
-            if (!ctor || !available(*ctor) || !(*ctor)->no_throw)
+            if (!ctor || !available(*ctor) || !is_noexcept(*ctor))
               return false;
           }
         }

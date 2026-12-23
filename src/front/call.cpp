@@ -147,6 +147,8 @@ Expr Parser::named(string name, Loc loc) {
       }
     } else if (set.size() == 1 && (!generic || is("("))) {
       e->fn = set.front();
+      if (!is("("))
+        is_noexcept(e->fn);
       e->type = e->fn->type(ty);
       e->lvalue = true;
     }
@@ -587,6 +589,7 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
   if (object && object->access_through)
     through = object->access_through;
   require_access(*f, loc, through);
+  is_noexcept(f);
   if (f->source_location)
     return source_location(f->result, loc, fn ? unqualified(fn->name) : "");
   if (!unevaluated || f->result->placeholder())
