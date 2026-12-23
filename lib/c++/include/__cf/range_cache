@@ -1,0 +1,153 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/range_adaptor>
+namespace std {
+namespace __cf_ranges {
+// Initialize the element directly from *i. Passing a materialized value
+// to optional::emplace would require a move and exclude immovable values.
+template <class V> struct CachedValue {
+  ranges::range_reference_t<V> value;
+  constexpr explicit CachedValue(const ranges::iterator_t<V> &i) : value(*i) {}
+};
+template <class V>
+using LatestCache = Cache<
+    conditional_t<is_reference_v<ranges::range_reference_t<V>>,
+                  add_pointer_t<ranges::range_reference_t<V>>, CachedValue<V>>>;
+
+template <class V> class LatestIterator {
+  using I = ranges::iterator_t<V>;
+  LatestCache<V> *cache;
+  I current;
+
+public:
+  using difference_type = ranges::range_difference_t<V>;
+  using value_type = ranges::range_value_t<V>;
+  using iterator_concept = input_iterator_tag;
+  constexpr LatestIterator(LatestCache<V> &slot, I it)
+      : cache(std::addressof(slot)), current(std::move(it)) {}
+  LatestIterator(LatestIterator &&) = default;
+  LatestIterator &operator=(LatestIterator &&) = default;
+  constexpr I base() && { return std::move(current); }
+  constexpr const I &base() const & noexcept { return current; }
+  constexpr ranges::range_reference_t<V> &operator*() const {
+    auto &slot = cache->value;
+    if constexpr (is_reference_v<ranges::range_reference_t<V>>) {
+      if (!slot) {
+        auto &&ref = *current;
+        slot.emplace(std::addressof(ref));
+      }
+      return **slot;
+    } else {
+      if (!slot)
+        slot.emplace(current);
+      return slot->value;
+    }
+  }
+  constexpr LatestIterator &operator++() {
+    cache->value.reset();
+    ++current;
+    return *this;
+  }
+  constexpr void operator++(int) { ++*this; }
+  friend constexpr ranges::range_rvalue_reference_t<V>
+  iter_move(const LatestIterator &x) noexcept(
+      noexcept(ranges::iter_move(x.current))) {
+    return ranges::iter_move(x.current);
+  }
+  friend constexpr void
+  iter_swap(const LatestIterator &x, const LatestIterator &y) noexcept(
+      noexcept(ranges::iter_swap(x.current, y.current)))
+    requires indirectly_swappable<I>
+  {
+    ranges::iter_swap(x.current, y.current);
+  }
+};
+template <class V> class LatestSentinel {
+  using S = ranges::sentinel_t<V>;
+  using I = LatestIterator<V>;
+  S last = S();
+
+public:
+  LatestSentinel() = default;
+  constexpr explicit LatestSentinel(S e) : last(std::move(e)) {}
+  constexpr S base() const { return last; }
+  friend constexpr bool operator==(const I &i, const LatestSentinel &s) {
+    return i.base() == s.last;
+  }
+  friend constexpr ranges::range_difference_t<V>
+  operator-(const LatestSentinel &s, const I &i)
+    requires sized_sentinel_for<S, ranges::iterator_t<V>>
+  {
+    return s.last - i.base();
+  }
+  friend constexpr ranges::range_difference_t<V>
+  operator-(const I &i, const LatestSentinel &s)
+    requires sized_sentinel_for<S, ranges::iterator_t<V>>
+  {
+    return i.base() - s.last;
+  }
+};
+} // namespace __cf_ranges
+namespace ranges {
+template <class V>
+  requires view<V> && input_range<V>
+class cache_latest_view : public view_interface<cache_latest_view<V>> {
+  V source = V();
+  __cf_ranges::LatestCache<V> cache;
+
+public:
+  cache_latest_view()
+    requires default_initializable<V>
+  = default;
+  constexpr explicit cache_latest_view(V v) : source(std::move(v)) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr auto begin() {
+    return __cf_ranges::LatestIterator<V>(cache, ranges::begin(source));
+  }
+  constexpr auto end() {
+    return __cf_ranges::LatestSentinel<V>(ranges::end(source));
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return ranges::size(source);
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    return ranges::size(source);
+  }
+  constexpr auto reserve_hint()
+    requires approximately_sized_range<V>
+  {
+    return ranges::reserve_hint(source);
+  }
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<const V>
+  {
+    return ranges::reserve_hint(source);
+  }
+};
+template <class R>
+cache_latest_view(R &&) -> cache_latest_view<views::all_t<R>>;
+} // namespace ranges
+namespace __cf_ranges {
+struct CacheLatest : Closure<CacheLatest> {
+  template <class R>
+    requires ranges::viewable_range<R> && ranges::input_range<R>
+  constexpr auto operator()(R &&r) const {
+    return ranges::cache_latest_view<ranges::views::all_t<R>>(
+        ranges::views::all(std::forward<R>(r)));
+  }
+};
+} // namespace __cf_ranges
+namespace ranges::views {
+inline constexpr __cf_ranges::CacheLatest cache_latest{};
+}
+} // namespace std
+#endif

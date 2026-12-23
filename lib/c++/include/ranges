@@ -1,10 +1,12 @@
 #pragma once
 #include <__cf/range_all>
 #include <__cf/range_as>
+#include <__cf/range_cache>
 #include <__cf/range_concepts>
 #include <__cf/range_drop>
 #include <__cf/range_elements_of>
 #include <__cf/range_filter>
+#include <__cf/range_input>
 #include <__cf/range_iota>
 #include <__cf/range_repeat>
 #include <__cf/range_single>
