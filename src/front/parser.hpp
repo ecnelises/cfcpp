@@ -184,6 +184,8 @@ class Parser {
                      bool dtor = false, bool block = false);
   void function_body(Function *f);
   void require_body(Function *f, const Loc &use);
+  void require_transfer_parts(Ty type, bool assignment, const Transfer &plan,
+                              const Loc &loc);
   Expr statement();
   Expr try_block();
   Expr throw_expression(Loc loc);

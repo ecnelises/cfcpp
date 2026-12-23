@@ -750,6 +750,11 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
     require_access(*plan.selected, loc, type->record);
   if (unevaluated || plan.trivial)
     return;
+  require_transfer_parts(type, assignment, plan, loc);
+}
+
+void Parser::require_transfer_parts(Ty type, bool assignment,
+                                    const Transfer &plan, const Loc &loc) {
   // transfer_for has already checked each subobject in the context of
   // the enclosing special member. Only the outer call is made from the
   // use site. Requiring a delayed body must not recheck access there.

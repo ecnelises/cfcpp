@@ -1133,7 +1133,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       else if (!ctor && !dtor && !transfer_member(*f))
         diagnostic(d.loc, "unsupported defaulted member");
       else if (transfer_member(*f)) {
-        f->body = ctx.make(N::Block, d.loc);
+        // Request the memberwise definition only on use. The subobject
+        // functions it selects can themselves have dependent bodies.
         f->constant = true;
       } else if (ctor && owner && !owner->complete)
         deferred.emplace_back(
@@ -1180,6 +1181,20 @@ void Parser::require_body(Function *f, const Loc &use) {
   is_noexcept(f);
   if (f->body)
     return;
+  // A defaulted operation may be called directly (including a qualified
+  // base call or a pointer to member) rather than as a transfer expression.
+  // Arrange for its member operations to be emitted in either case.
+  if (f->defaulted && transfer_member(*f) && f->owner->complete) {
+    if (!f->is_deleted) {
+      auto param = f->non_object_parameters().front()->type;
+      auto plan = transfer_for(f->owner->type, !f->ctor, param->k == K::RRef,
+                               param->elem->is_const);
+      f->body = ctx.make(N::Block, f->loc);
+      if (!plan.trivial)
+        require_transfer_parts(f->owner->type, !f->ctor, plan, use);
+    }
+    return;
+  }
   // An inline static data initializer can take a member's address
   // before record_body installs the saved definition environments.
   if (!ctx.delayed.contains(f)) {

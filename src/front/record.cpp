@@ -246,6 +246,9 @@ void Parser::record_body(Record *r) {
     ctx.delayed.emplace(
         func, DelayedBody{std::move(body), scopes, ns, owner, template_depth});
   }
+  for (auto method : r->methods)
+    if (method->body_requested && method->defaulted && transfer_member(*method))
+      require_body(method, method->loc);
   // A default member initializer is a complete-class context. A template
   // specialization needs the definition only when the initializer is used.
   for (auto field : r->fields) {
