@@ -24,6 +24,15 @@ def flags(exe, year, extra):
             "--no_wrap_diagnostics"]
 
 
+def translation_flags(extra):
+    # With no linker/prelinker pass, the EDG default 'none' can leave
+    # odr-used non-inline template bodies unchecked. Respect explicit modes.
+    explicit = any(arg == "--instantiate" or arg.startswith("--instantiate=")
+                   or re.fullmatch(r"-t(none|used|all|local)?", arg)
+                   for arg in extra)
+    return ["--no_code_gen"] if explicit else ["--instantiate", "used", "--no_code_gen"]
+
+
 def probe(exe, extra, source, years):
     available = {}
     with TemporaryDirectory(prefix="cfcpp-edg-") as directory:

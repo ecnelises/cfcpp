@@ -295,6 +295,7 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
             if frontend.is_file():
                 with frontend.open("rb") as file:
                     data["edg_cpfe_sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
+            data["edg_translation_flags"] = edg.translation_flags(args.reference_arg)
             data["reference_dialect"] = "strict_gnu" if "--g++" in args.reference_arg else "strict"
     if args.json:
         write(args.json, json.dumps(data, ensure_ascii=False, indent=2) + "\n")

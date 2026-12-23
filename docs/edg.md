@@ -47,6 +47,18 @@ python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/eccp" \
 - Each compilation is performed in an independent directory. Cases are explicitly skipped when reference headers are missing, module mapping is not implemented, the language macro is too low, or library features are insufficient. VM-specific test cases are never sent to external reference implementations. `future` There is no reference implementation.
 - Strict mode `cpfe` relies on predefined macros in `EDG_BASE`. It does not provide a general standard library, so directly comparing use cases that depend on standard headers will result in a large number of skips.
 
+## Template instantiation options
+
+The EDG [command-line documentation](https://github.com/edgcpp/compiler/blob/5f9fcbce53aa90a5e15fc6aefbf9d978f78c9976/doc/source/ext_intf.rst) lists the default instantiation mode for external templates as `none`. When running `cpfe --no_code_gen` alone, a called non-inline member template may still have its function body completely unchecked. Ordinary functions, uninstantiated classes, and called functions should be tested separately.
+
+When translating only, the driver passes `--instantiate used --no_code_gen`. This approach checks the invoked templates while preserving the deferred instantiation of uninvoked members in class templates. The `edg_translation_flags` in the JSON records this set of automatically added parameters. Explicitly specifying `--reference-arg=-tnone` reproduces the old default behavior. During actual compilation and linking, `eccp` still manages its own instantiation process. This option does not change cfcpp or its test expectations.
+
+~~~sh
+python3 tests/conformance/run.py --reference "$EDG_BUILD/bin/cpfe" \
+  --reference-only --filter 'template-member-|pack-init-' \
+  --json build/edg-members.json
+~~~
+
 ## Pairing with the system libstdc++
 
 Use the officially provided `edg-scrape-compiler` to obtain the local header directory and version. The following configuration indicates that EDG is in GNU-compatible ISO mode and records it as `reference_dialect=strict_gnu`. It has different extensions and version macros compared to the strict mode above.

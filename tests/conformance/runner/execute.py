@@ -207,7 +207,7 @@ def edg_reference(job, tmp, timeout):
     for i, path in enumerate(paths):
         primary = i + 1 == len(paths)
         if not run:
-            args = ["--no_code_gen", path]
+            args = [*edg.translation_flags(job.reference_args), path]
         elif primary:
             args = [path, *objects, "-o", exe]
         else:

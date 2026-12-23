@@ -323,7 +323,15 @@ class TestHarness(unittest.TestCase):
                     if expected == "PASS":
                         self.assertEqual(verdict.code, "35" if status == 4 else "2933")
                     self.assertIn("--strict", invoke.call_args.args[0])
-                    self.assertIn("--no_code_gen", invoke.call_args.args[0])
+                    self.assertEqual(invoke.call_args.args[0][-4:-1],
+                                     ["--instantiate", "used", "--no_code_gen"])
+
+    def test_edg_instantiation_policy(self):
+        for options in (("--instantiate", "none"), ("-tall",), ("-tlocal",),
+                        ("--instantiate=local",), ("-t", "used")):
+            self.assertEqual(edg.translation_flags(options), ["--no_code_gen"])
+        self.assertEqual(edg.translation_flags(("--g++", "-trace")),
+                         ["--instantiate", "used", "--no_code_gen"])
 
     def test_edg_translation_and_execution(self):
         case = replace(self.case, mode="run", code="", stdout="ok\n", result=42)
@@ -336,6 +344,8 @@ class TestHarness(unittest.TestCase):
             row = report_row(jobs[0], verdict, {20: {"dcl.pre": "9"}})
             self.assertEqual(row["expect"], {"translation": "accepted"})
             self.assertEqual(row["engine"], "edg-frontend")
+            self.assertEqual(invoke.call_args.args[0][-4:-1],
+                             ["--instantiate", "used", "--no_code_gen"])
             self.assertEqual(invoke.call_count, 1)
         job = replace(jobs[0], reference_kind="edg-run", reference="eccp",
                       reference_args=("--g++",))
@@ -349,6 +359,7 @@ class TestHarness(unittest.TestCase):
                 self.assertIn("--strict_gnu", flags)
                 self.assertNotIn("--strict", flags)
                 self.assertNotIn("--no_code_gen", flags)
+                self.assertNotIn("--instantiate", flags)
         for mode in VM_MODES:
             self.assertFalse(list(schedule([replace(case, mode=mode)], "host", ["vm"], [0],
                                            "eccp", reference_kind="edg-run", reference_only=True)))
