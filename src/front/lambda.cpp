@@ -181,11 +181,51 @@ Expr Parser::lambda() {
   Tokens qualifiers(tokens.begin() + begin, tokens.begin() + pos);
   auto body = group("{", "}", true);
   if (mode) {
+    // An implicit use of an inherited member can require this before any
+    // specialization of a member template has been formed. In nested
+    // closures the captured host is still the original enclosing object.
+    auto host = owner;
+    if (host && host->lambda) {
+      auto field = host->field("__cf_host");
+      auto type = field ? field->type : nullptr;
+      host = type ? (type->ptr() ? type->elem : type)->record : nullptr;
+    }
+    auto needs_object = [&](const Token &t, Record *record) {
+      if (!self || !record || closure.field("__cf_host"))
+        return false;
+      auto source = member_owner(record, t.text, t.loc);
+      if (!source)
+        return false;
+      if (auto field = source->field(t.text); field && !field->is_base)
+        return true;
+      auto key = source->name + "::" + t.text;
+      if (auto it = ctx.overloads.find(key);
+          it != ctx.overloads.end() &&
+          std::ranges::any_of(it->second, [](auto f) { return f->method(); }))
+        return true;
+      auto it = ctx.generic.find(key);
+      return it != ctx.generic.end() &&
+             std::ranges::any_of(it->second, [](auto def) {
+               return def->owner && !def->record && !def->alias &&
+                      !def->variable && !def->is_concept && !def->friend_class;
+             });
+    };
     for (size_t i = 1; i < body.size(); ++i) {
       auto &t = body[i];
       if (!t.id() || closure.field(t.text) || body[i - 1].is(".") ||
-          body[i - 1].is("->") || body[i - 1].is("::"))
+          body[i - 1].is("->"))
         continue;
+      if (body[i - 1].is("::")) {
+        if (host && !closure.field("__cf_host") && i >= 2 && body[i - 2].id() &&
+            (i < 3 || !body[i - 3].is("&"))) {
+          auto base = lookup_type(body[i - 2].text);
+          if (base && base->object() &&
+              host->offset_to(base->record, false) >= 0 &&
+              needs_object(t, base->record))
+            capture_this(t, false);
+        }
+        continue;
+      }
       if (std::ranges::any_of(parameters,
                               [&](const Token &p) { return p.text == t.text; }))
         continue;
@@ -197,7 +237,14 @@ Expr Parser::lambda() {
         ordinary(t, mode == '&');
       else if (!closure.field("__cf_host") &&
                (t.is("this") || (v && v->storage == Storage::Field) ||
-                (owner && ctx.overloads.contains(owner->name + "::" + t.text))))
+                (!v &&
+                 !std::ranges::any_of(
+                     scopes,
+                     [&](auto &scope) {
+                       return scope.using_functions.contains(t.text) ||
+                              scope.block_functions.contains(t.text);
+                     }) &&
+                 needs_object(t, host))))
         capture_this(t, false);
     }
   }

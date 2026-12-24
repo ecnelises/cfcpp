@@ -145,9 +145,33 @@ Expr Parser::named(string name, Loc loc) {
   if (!imports && owner && owner->lambda && owner->field("__cf_host")) {
     auto host = named("__cf_host", loc);
     Ty type = host->type->ptr() ? host->type->elem : host->type;
-    if (type->record->field(name) ||
-        ctx.overloads.contains(type->record->name + "::" + name))
-      return member(host, name, loc, host->type->ptr());
+    // The enclosing object remains the receiver even when the declaration
+    // is inherited. A qualified call also suppresses virtual dispatch.
+    auto record = type->record;
+    auto id = name;
+    if (name.contains("::")) {
+      auto qualifier = lookup_type(scope_of(name));
+      if (qualifier && qualifier->object() &&
+          record->offset_to(qualifier->record, false) >= 0) {
+        record = qualifier->record;
+        id = unqualified(name);
+      } else
+        record = nullptr;
+    }
+    if (record) {
+      if (auto source = member_owner(record, id, loc)) {
+        auto key = source->name + "::" + id;
+        auto function_template = [&](auto def) {
+          return !def->record && !def->alias && !def->variable &&
+                 !def->is_concept && !def->friend_class;
+        };
+        if (source->field(id) || ctx.overloads.contains(key) ||
+            (ctx.generic.contains(key) &&
+             std::ranges::any_of(ctx.generic.at(key), function_template)))
+          return member(host, name.contains("::") ? key : id, loc,
+                        host->type->ptr());
+      }
+    }
   }
   if (name == "__func__" && fn) {
     Quoted q;
