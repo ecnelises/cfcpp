@@ -1,0 +1,417 @@
+#pragma once
+#include <__cf/basic_regex>
+
+namespace std::__cf_re {
+
+// Backtracking only needs offsets. Keep the original iterators for result
+// construction and avoid copying the input, even for a linked sequence.
+template <class I> class Input {
+  using Category = typename iterator_traits<I>::iterator_category;
+  static constexpr bool direct =
+      is_base_of_v<random_access_iterator_tag, Category>;
+  I first;
+  vector<I> positions;
+
+public:
+  size_t size = 0;
+  Input(I begin, I end) : first(begin) {
+    if constexpr (direct) {
+      if (begin != end)
+        size = end - begin;
+    } else {
+      for (; begin != end; ++begin)
+        positions.push_back(begin);
+      size = positions.size();
+      positions.push_back(end);
+    }
+  }
+  I at(size_t pos) const {
+    if constexpr (direct)
+      return pos ? first + pos : first;
+    else
+      return positions[pos];
+  }
+  typename iterator_traits<I>::value_type operator[](size_t pos) const {
+    if (pos == none) {
+      auto i = first;
+      return *--i;
+    }
+    return *at(pos);
+  }
+};
+
+struct Change {
+  size_t index, old;
+};
+struct Choice {
+  Op kind;
+  size_t pc, pos, undo;
+  size_t bound = 0;
+  size_t body = none;
+};
+
+template <class I, class C, class R> class Executor {
+  const Program<C, R> &p;
+  rc::match_flag_type flags;
+  Input<I> input;
+  bool whole;
+  // Each capture owns a pair of endpoints. Each repetition owns a
+  // counter and a starting position for the zero-progress test.
+  vector<size_t> registers;
+  vector<size_t> best;
+  vector<Change> changes;
+  vector<Choice> choices;
+  size_t pc = none, pos = 0, start = 0, budget;
+
+  void step() {
+    if (!budget)
+      throw regex_error(rc::error_complexity);
+    --budget;
+  }
+  size_t counter(size_t loop) const { return 2 * (p.groups + 1 + loop); }
+  void write(size_t i, size_t value) {
+    if (registers[i] == value)
+      return;
+    if (!choices.empty()) {
+      if (changes.size() == 1048576)
+        throw regex_error(rc::error_stack);
+      changes.push_back({i, registers[i]});
+    }
+    registers[i] = value;
+  }
+  void restore(size_t size) {
+    while (changes.size() > size) {
+      auto change = changes.back();
+      changes.pop_back();
+      registers[change.index] = change.old;
+    }
+  }
+  bool begin_line() const {
+    if (pos || flags & rc::match_prev_avail)
+      return p.multiline() && p.line(input[pos - 1]);
+    return !(flags & rc::match_not_bol);
+  }
+  bool end_line() const {
+    if (pos < input.size)
+      return p.multiline() && p.line(input[pos]);
+    return !(flags & rc::match_not_eol);
+  }
+  bool boundary() const {
+    bool previous = flags & rc::match_prev_avail;
+    if (!pos && !previous && (flags & rc::match_not_bow))
+      return false;
+    if (pos == input.size && (flags & rc::match_not_eow))
+      return false;
+    bool left = (pos || previous) && p.traits.isctype(input[pos - 1], p.word);
+    bool right = pos < input.size && p.traits.isctype(input[pos], p.word);
+    return left != right;
+  }
+  size_t set_width(size_t id, size_t offset, C c) {
+    auto set = p.sets[id];
+    size_t width = 0;
+    for (size_t i = set.first; i < set.last; ++i) {
+      step();
+      const auto &item = p.tests[i];
+      bool match = false;
+      switch (item.kind) {
+      case Test::Single:
+        match = p.equal(item.low, c);
+        break;
+      case Test::Range:
+        match = p.range(c, item);
+        break;
+      case Test::Category:
+      case Test::Complement:
+        match =
+            p.traits.isctype(c, item.mask) != (item.kind == Test::Complement);
+        break;
+      case Test::Collating: {
+        const auto &key = p.keys[item.key];
+        if (key.size() > input.size - offset)
+          break;
+        size_t j = 0;
+        while (j < key.size() && p.equal(key[j], input[offset + j])) {
+          step();
+          ++j;
+        }
+        if (j == key.size() && j > width)
+          width = j;
+        break;
+      }
+      case Test::Equivalent:
+        match = p.traits.transform_primary(&c, &c + 1) == p.keys[item.key];
+        break;
+      }
+      if (match && !width)
+        width = 1;
+      if (width && set.negative)
+        return 0;
+    }
+    return set.negative ? 1 : width;
+  }
+  size_t width(const Instruction &inst, size_t offset) {
+    if (offset == input.size)
+      return 0;
+    C c = input[offset];
+    if (inst.op == Op::Literal)
+      return p.equal(c, static_cast<C>(inst.arg));
+    if (inst.op == Op::Any)
+      return p.ecma ? !p.line(c) : c != C();
+    return set_width(inst.arg, offset, c);
+  }
+  bool reference(size_t id) {
+    auto a = registers[2 * id], b = registers[2 * id + 1];
+    if (a == none || b == none)
+      return p.ecma;
+    if (b - a > input.size - pos)
+      return false;
+    for (size_t i = a; i < b; ++i) {
+      step();
+      if (!p.equal(input[i], input[pos + i - a]))
+        return false;
+    }
+    pos += b - a;
+    return true;
+  }
+  void save(Op op, size_t next, size_t offset, size_t bound = 0,
+            size_t body = none) {
+    if (choices.size() == 262144)
+      throw regex_error(rc::error_stack);
+    choices.push_back({op, next, offset, changes.size(), bound, body});
+  }
+  // The lower bound on a greedy span and upper bound on a lazy span
+  // replace a stack entry per character. Extend a lazy span on demand.
+  bool span(const Repetition &loop) {
+    size_t available = input.size - pos;
+    if (available < loop.minimum)
+      return false;
+    auto low = pos + loop.minimum;
+    auto high = loop.maximum < available ? pos + loop.maximum : input.size;
+    const auto &body = p.code[loop.body];
+    while (pos < (loop.lazy ? low : high) && width(body, pos)) {
+      step();
+      ++pos;
+    }
+    if (pos < low)
+      return false;
+    if (loop.lazy && pos < high)
+      save(Op::Span, pc, pos, high, loop.body);
+    if (!loop.lazy && pos > low)
+      save(Op::Span, pc, pos - 1, low);
+    return true;
+  }
+  bool retry() {
+    while (!choices.empty()) {
+      step();
+      auto choice = choices.back();
+      choices.pop_back();
+      restore(choice.undo);
+      if (choice.kind == Op::Positive)
+        continue;
+      pc = choice.pc;
+      pos = choice.pos;
+      if (choice.kind == Op::Span) {
+        if (choice.body == none) {
+          if (pos > choice.bound)
+            save(Op::Span, pc, pos - 1, choice.bound);
+        } else {
+          if (!width(p.code[choice.body], pos))
+            continue;
+          ++pos;
+          if (pos < choice.bound)
+            save(Op::Span, pc, pos, choice.bound, choice.body);
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+  // Success commits one lookahead. Its internal choices cannot be
+  // retried from the enclosing expression. A positive assertion keeps
+  // the captured ranges and both kinds leave the cursor unchanged.
+  bool asserted() {
+    while (choices.back().kind != Op::Positive &&
+           choices.back().kind != Op::Negative)
+      choices.pop_back();
+    auto marker = choices.back();
+    choices.pop_back();
+    pc = marker.pc;
+    pos = marker.pos;
+    if (marker.kind == Op::Positive)
+      return true;
+    restore(marker.undo);
+    return false;
+  }
+  void repeat(size_t id) {
+    const auto &loop = p.loops[id];
+    auto count = registers[counter(id)];
+    if (count < loop.minimum)
+      pc = loop.enter;
+    else if (count < loop.maximum) {
+      if (loop.lazy)
+        save(Op::Split, loop.enter, pos);
+      else {
+        save(Op::Split, pc, pos);
+        pc = loop.enter;
+      }
+    }
+  }
+  bool execute(Instruction inst) {
+    size_t arg = inst.arg;
+    switch (inst.op) {
+    case Op::Empty:
+      return true;
+    case Op::Literal:
+    case Op::Any:
+    case Op::Set: {
+      size_t n = width(inst, pos);
+      pos += n;
+      return n != 0;
+    }
+    case Op::Begin:
+      return begin_line();
+    case Op::End:
+      return end_line();
+    case Op::Boundary:
+      return boundary();
+    case Op::NonBoundary:
+      return !boundary();
+    case Op::Start:
+      write(2 * arg, pos);
+      write(2 * arg + 1, none);
+      return true;
+    case Op::Finish:
+      write(2 * arg + 1, pos);
+      return true;
+    case Op::Reference:
+      return reference(arg);
+    case Op::Split:
+      save(Op::Split, arg, pos);
+      return true;
+    case Op::Positive:
+    case Op::Negative:
+      save(inst.op, pc, pos);
+      pc = arg;
+      return true;
+    case Op::Asserted:
+      return asserted();
+    case Op::Reset:
+      write(counter(arg), 0);
+      return true;
+    case Op::Repeat:
+      repeat(arg);
+      return true;
+    case Op::Enter: {
+      const auto &loop = p.loops[arg];
+      write(counter(arg) + 1, pos);
+      // Nested captures are relative to the final match of their parent.
+      for (size_t i = 2 * loop.first_group; i < 2 * loop.past_group; ++i)
+        write(i, none);
+      return true;
+    }
+    case Op::Advance: {
+      size_t index = counter(arg);
+      auto n = registers[index];
+      if (registers[index + 1] == pos && n >= p.loops[arg].minimum) {
+        // POSIX prefers an empty submatch to a non-participating one.
+        // Terminate this path after the first such iteration.
+        if (p.ecma || n)
+          return false;
+        write(index, p.loops[arg].maximum);
+        return true;
+      }
+      write(index, n + 1);
+      return true;
+    }
+    case Op::Span:
+      return span(p.loops[arg]);
+    default:
+      return false;
+    }
+  }
+  bool better() const {
+    if (best.empty() || pos != best[1])
+      return best.empty() || pos > best[1];
+    for (size_t i = 2; i < 2 * (p.groups + 1); i += 2) {
+      if (registers[i] == none && best[i] == none)
+        continue;
+      if (registers[i] == none || best[i] == none)
+        return best[i] == none;
+      size_t length = registers[i + 1] - registers[i];
+      size_t previous = best[i + 1] - best[i];
+      if (length != previous)
+        return length > previous;
+    }
+    return false;
+  }
+  bool attempt(size_t entry, size_t offset) {
+    pc = entry;
+    pos = offset;
+    changes.clear();
+    for (auto &value : registers)
+      value = none;
+    registers[0] = start;
+    do {
+      step();
+      auto inst = p.code[pc];
+      pc = inst.next;
+      if (inst.op == Op::Accept) {
+        if ((!whole || pos == input.size) &&
+            (pos != start || !(flags & rc::match_not_null))) {
+          if (better()) {
+            registers[1] = pos;
+            best = registers;
+          }
+          if (p.ecma || flags & rc::match_any)
+            return true;
+        }
+      } else if (execute(inst))
+        continue;
+      if (!retry())
+        break;
+    } while (true);
+    return !best.empty();
+  }
+  bool search_prefix() {
+    size_t length = 0;
+    for (size_t i = 0; i < input.size; ++i) {
+      C c = input[i];
+      while (length && !p.equal(c, p.prefix[length]))
+        length = p.fallback[length - 1];
+      if (p.equal(c, p.prefix[length]))
+        ++length;
+      if (length == p.prefix.size()) {
+        start = i + 1 - length;
+        if (attempt(p.tail, i + 1))
+          return true;
+        length = p.fallback[length - 1];
+      }
+    }
+    return false;
+  }
+
+public:
+  Executor(I first, I last, const Program<C, R> &program,
+           rc::match_flag_type options, bool full)
+      : p(program), flags(options), input(first, last), whole(full),
+        registers(2 * (p.groups + 1 + p.loops.size())),
+        budget(2097152 + 128 * input.size) {}
+  bool run() {
+    if (p.root == none)
+      return false;
+    if (!whole && !(flags & rc::match_continuous) && !p.prefix.empty())
+      return search_prefix();
+    do {
+      if (attempt(p.root, start))
+        return true;
+      if (whole || flags & rc::match_continuous)
+        break;
+    } while (++start <= input.size);
+    return false;
+  }
+  bool matched(size_t group) const { return best[2 * group] != none; }
+  I endpoint(size_t index) const {
+    return input.at(best[index] == none ? input.size : best[index]);
+  }
+};
+} // namespace std::__cf_re

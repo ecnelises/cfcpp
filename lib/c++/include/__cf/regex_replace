@@ -1,0 +1,77 @@
+#pragma once
+#include <__cf/regex_iterator>
+
+namespace std {
+namespace __cf_re {
+template <class O, class I, class R, class C>
+O replace(O out, I first, I last, const basic_regex<C, R> &e, const C *fmt,
+          size_t size, rc::match_flag_type flags) {
+  bool copy = !(flags & rc::format_no_copy);
+  I remaining = first;
+  regex_iterator<I, C, R> current(first, last, e, flags), end;
+  for (; current != end; ++current) {
+    if (copy)
+      out = copy_submatch(out, current->prefix());
+    out = current->format(out, fmt, fmt + size, flags);
+    remaining = (*current)[0].second;
+    if (flags & rc::format_first_only)
+      break;
+  }
+  if (copy)
+    for (; remaining != last; ++remaining)
+      *out++ = *remaining;
+  return out;
+}
+} // namespace __cf_re
+template <class O, class I, class R, class C, class U, class B>
+O regex_replace(
+    O out, I first, I last, const basic_regex<C, R> &e,
+    const basic_string<C, U, B> &fmt,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return __cf_re::replace(out, first, last, e, fmt.data(), fmt.size(), flags);
+}
+template <class R, class C, class T, class A, class U, class B>
+basic_string<C, T, A> regex_replace(
+    const basic_string<C, T, A> &s, const basic_regex<C, R> &e,
+    const basic_string<C, U, B> &fmt,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  basic_string<C, T, A> result;
+  std::regex_replace(std::back_inserter(result), s.begin(), s.end(), e, fmt,
+                     flags);
+  return result;
+}
+template <class R, class C, class U, class B>
+basic_string<C> regex_replace(
+    const C *s, const basic_regex<C, R> &e, const basic_string<C, U, B> &fmt,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  basic_string<C> result;
+  std::regex_replace(std::back_inserter(result), s,
+                     s + char_traits<C>::length(s), e, fmt, flags);
+  return result;
+}
+template <class O, class I, class R, class C>
+O regex_replace(
+    O out, I first, I last, const basic_regex<C, R> &e, const C *fmt,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return __cf_re::replace(out, first, last, e, fmt, char_traits<C>::length(fmt),
+                          flags);
+}
+template <class R, class C, class T, class A>
+basic_string<C, T, A> regex_replace(
+    const basic_string<C, T, A> &s, const basic_regex<C, R> &e, const C *fmt,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  basic_string<C, T, A> result;
+  std::regex_replace(std::back_inserter(result), s.begin(), s.end(), e, fmt,
+                     flags);
+  return result;
+}
+template <class R, class C>
+basic_string<C> regex_replace(
+    const C *s, const basic_regex<C, R> &e, const C *fmt,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  basic_string<C> result;
+  std::regex_replace(std::back_inserter(result), s,
+                     s + char_traits<C>::length(s), e, fmt, flags);
+  return result;
+}
+} // namespace std

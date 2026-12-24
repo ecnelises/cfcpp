@@ -205,6 +205,9 @@ int main() { example::Site::record(); }
                 with self.subTest(year=year):
                     self.check_native_model("raw_storage", year, "1290 construction trials\n")
 
+        def test_regex_limits(self):
+            self.check_native_model("regex_limits", 20, "1048577 characters and two resource limits\n")
+
         def test_range_sequences(self):
             self.check_native_model("range_sequences", 23, "43720 pairs\n")
 
@@ -939,6 +942,7 @@ int main() {
                     self.assertEqual("linalg" in accepted, year >= 26)
                     self.assertEqual("hive" in accepted, year >= 26)
                     self.assertEqual("text_encoding" in accepted, year >= 26)
+                    self.assertIn("regex", accepted)
                     self.assertEqual("hazard_pointer" in accepted, year >= 26)
                     self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)

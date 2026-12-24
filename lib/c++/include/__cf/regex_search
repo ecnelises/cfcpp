@@ -1,0 +1,120 @@
+#pragma once
+#include <__cf/match_results>
+#include <__cf/regex_executor>
+
+namespace std {
+namespace __cf_re {
+template <class I, class A, class C, class R>
+bool apply(I first, I last, match_results<I, A> &m, const basic_regex<C, R> &e,
+           rc::match_flag_type flags, bool full) {
+  auto program = e.__program();
+  if (!program || program->root == none) {
+    m.__reset(first, last, 0);
+    return false;
+  }
+  try {
+    Executor<I, C, R> exec(first, last, *program, flags, full);
+    bool found = exec.run();
+    m.__reset(first, last, found ? 1 + e.mark_count() : 0);
+    for (size_t i = 0; i < m.size(); ++i)
+      m.__capture(i, exec.endpoint(2 * i), exec.endpoint(2 * i + 1),
+                  exec.matched(i));
+    return found;
+  } catch (const bad_alloc &) {
+    throw regex_error(rc::error_stack);
+  }
+}
+} // namespace __cf_re
+
+template <class I, class A, class C, class R>
+bool regex_match(
+    I first, I last, match_results<I, A> &m, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return __cf_re::apply(first, last, m, e, flags, true);
+}
+template <class I, class C, class R>
+bool regex_match(
+    I first, I last, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  match_results<I> m;
+  return std::regex_match(first, last, m, e, flags);
+}
+template <class C, class A, class R>
+bool regex_match(
+    const C *s, match_results<const C *, A> &m, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return std::regex_match(s, s + char_traits<C>::length(s), m, e, flags);
+}
+template <class C, class R>
+bool regex_match(
+    const C *s, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return std::regex_match(s, s + char_traits<C>::length(s), e, flags);
+}
+template <class T, class B, class A, class C, class R>
+bool regex_match(
+    const basic_string<C, T, B> &s,
+    match_results<typename basic_string<C, T, B>::const_iterator, A> &m,
+    const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return std::regex_match(s.begin(), s.end(), m, e, flags);
+}
+template <class T, class B, class A, class C, class R>
+bool regex_match(
+    const basic_string<C, T, B> &&,
+    match_results<typename basic_string<C, T, B>::const_iterator, A> &,
+    const basic_regex<C, R> &,
+    regex_constants::match_flag_type = regex_constants::match_default) = delete;
+template <class T, class B, class C, class R>
+bool regex_match(
+    const basic_string<C, T, B> &s, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return std::regex_match(s.begin(), s.end(), e, flags);
+}
+
+template <class I, class A, class C, class R>
+bool regex_search(
+    I first, I last, match_results<I, A> &m, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return __cf_re::apply(first, last, m, e, flags, false);
+}
+template <class I, class C, class R>
+bool regex_search(
+    I first, I last, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  match_results<I> m;
+  return std::regex_search(first, last, m, e, flags);
+}
+template <class C, class A, class R>
+bool regex_search(
+    const C *s, match_results<const C *, A> &m, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return std::regex_search(s, s + char_traits<C>::length(s), m, e, flags);
+}
+template <class C, class R>
+bool regex_search(
+    const C *s, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return std::regex_search(s, s + char_traits<C>::length(s), e, flags);
+}
+template <class T, class B, class A, class C, class R>
+bool regex_search(
+    const basic_string<C, T, B> &s,
+    match_results<typename basic_string<C, T, B>::const_iterator, A> &m,
+    const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return std::regex_search(s.begin(), s.end(), m, e, flags);
+}
+template <class T, class B, class A, class C, class R>
+bool regex_search(
+    const basic_string<C, T, B> &&,
+    match_results<typename basic_string<C, T, B>::const_iterator, A> &,
+    const basic_regex<C, R> &,
+    regex_constants::match_flag_type = regex_constants::match_default) = delete;
+template <class T, class B, class C, class R>
+bool regex_search(
+    const basic_string<C, T, B> &s, const basic_regex<C, R> &e,
+    regex_constants::match_flag_type flags = regex_constants::match_default) {
+  return std::regex_search(s.begin(), s.end(), e, flags);
+}
+} // namespace std

@@ -1,0 +1,88 @@
+#pragma once
+#include <__cf/regex_search>
+
+namespace std {
+template <class I, class C = typename iterator_traits<I>::value_type,
+          class R = regex_traits<C>>
+class regex_iterator {
+public:
+  using regex_type = basic_regex<C, R>;
+  using iterator_category = forward_iterator_tag;
+#if __cplusplus >= 202302L
+  using iterator_concept = input_iterator_tag;
+#endif
+  using value_type = match_results<I>;
+  using difference_type = ptrdiff_t;
+  using pointer = const value_type *;
+  using reference = const value_type &;
+
+private:
+  using __flags_type = regex_constants::match_flag_type;
+  I __first{}, __last{};
+  const regex_type *__expr = nullptr;
+  __flags_type __flags{};
+  value_type __match;
+
+public:
+  regex_iterator() = default;
+  regex_iterator(I first, I last, const regex_type &expr,
+                 __flags_type flags = regex_constants::match_default)
+      : __first(first), __last(last), __expr(std::addressof(expr)),
+        __flags(flags) {
+    if (!std::regex_search(first, last, __match, expr, flags))
+      __expr = nullptr;
+  }
+  regex_iterator(I, I, const regex_type &&,
+                 __flags_type = regex_constants::match_default) = delete;
+  regex_iterator(const regex_iterator &) = default;
+  regex_iterator &operator=(const regex_iterator &) = default;
+  bool operator==(const regex_iterator &other) const {
+    if (!__expr || !other.__expr)
+      return __expr == other.__expr;
+    return __first == other.__first && __last == other.__last &&
+           __expr == other.__expr && __flags == other.__flags &&
+           __match[0] == other.__match[0];
+  }
+#if __cplusplus >= 202302L
+  bool operator==(default_sentinel_t) const { return !__expr; }
+#endif
+  reference operator*() const {
+    __builtin_cfcpp_precondition(__expr != nullptr);
+    return __match;
+  }
+  pointer operator->() const { return std::addressof(operator*()); }
+  regex_iterator &operator++() {
+    __builtin_cfcpp_precondition(__expr != nullptr);
+    I previous = __match[0].second;
+    I next = previous;
+    if (previous == __match[0].first) {
+      if (previous == __last) {
+        __expr = nullptr;
+        return *this;
+      }
+      auto flags = __flags | regex_constants::match_not_null |
+                   regex_constants::match_continuous;
+      if (std::regex_search(next, __last, __match, *__expr, flags)) {
+        __match.__rebase(__first, previous);
+        return *this;
+      }
+      ++next;
+    }
+    __flags |= regex_constants::match_prev_avail;
+    if (std::regex_search(next, __last, __match, *__expr, __flags))
+      __match.__rebase(__first, previous);
+    else
+      __expr = nullptr;
+    return *this;
+  }
+  regex_iterator operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+};
+using cregex_iterator = regex_iterator<const char *>;
+using wcregex_iterator = regex_iterator<const wchar_t *>;
+using sregex_iterator = regex_iterator<string::const_iterator>;
+using wsregex_iterator = regex_iterator<wstring::const_iterator>;
+} // namespace std

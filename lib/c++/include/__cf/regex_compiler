@@ -1,0 +1,271 @@
+#pragma once
+#include <__cf/regex_program>
+
+namespace std::__cf_re {
+template <class C, class R> class Compiler {
+  using Mask = typename Program<C, R>::Mask;
+  using Item = typename Program<C, R>::Item;
+  Program<C, R> &p;
+  const C *text;
+  size_t length, pos = 0;
+  bool bre, newline, awk_mode;
+  size_t depth = 0, largest_reference = 0;
+  bool closed[10]{};
+
+  bool done() const { return pos == length; }
+  bool at(char c, size_t look = 0) const {
+    return look < length - pos && text[pos + look] == c;
+  }
+  bool take(char c) {
+    if (!at(c))
+      return false;
+    ++pos;
+    return true;
+  }
+  bool special(char c) const { return bre ? at('\\') && at(c, 1) : at(c); }
+  void consume_special() { pos += bre ? 2 : 1; }
+  bool separator() const { return (!bre && at('|')) || (newline && at('\n')); }
+  bool quantifier() const {
+    return at('*') || special('{') || (!bre && (at('?') || at('+')));
+  }
+  size_t number(rc::error_type error) {
+    size_t start = pos, n = 0;
+    while (!done()) {
+      int digit = p.traits.value(text[pos], 10);
+      if (digit < 0)
+        break;
+      if (n > (none - 1 - digit) / 10)
+        throw regex_error(error);
+      n = n * 10 + digit;
+      ++pos;
+    }
+    if (start == pos)
+      throw regex_error(error);
+    return n;
+  }
+
+#include <__cf/regex_bracket>
+
+  size_t emit(Op op, size_t arg = 0) {
+    size_t pc = p.code.size();
+    p.code.push_back({op, arg});
+    return pc;
+  }
+  Fragment single(Op op, size_t arg = 0) {
+    auto pc = emit(op, arg);
+    return {pc, pc};
+  }
+  Fragment link(Fragment left, Fragment right) {
+    if (left.first == none)
+      return right;
+    p.code[left.last].next = right.first;
+    return {left.first, right.last};
+  }
+  Fragment group(bool &assertion) {
+    consume_special();
+    if (++depth > 128)
+      throw regex_error(rc::error_space);
+    bool capture = true, positive = false;
+    if (p.ecma && take('?')) {
+      capture = false;
+      if (take('='))
+        positive = assertion = true;
+      else if (take('!'))
+        assertion = true;
+      else if (!take(':'))
+        throw regex_error(rc::error_paren);
+    }
+    size_t id = capture ? ++p.groups : 0;
+    Fragment body = alternatives();
+    if (!special(')'))
+      throw regex_error(rc::error_paren);
+    consume_special();
+    --depth;
+    if (assertion) {
+      link(body, single(Op::Asserted));
+      return single(positive ? Op::Positive : Op::Negative, body.first);
+    }
+    if (!capture)
+      return body;
+    if (id < 10)
+      closed[id] = true;
+    return link(link(single(Op::Start, id), body), single(Op::Finish, id));
+  }
+  Fragment escaped(bool &assertion) {
+    if (done())
+      throw regex_error(rc::error_escape);
+    auto c = text[pos++];
+    if (p.ecma && (c == 'b' || c == 'B')) {
+      assertion = true;
+      return single(c == 'b' ? Op::Boundary : Op::NonBoundary);
+    }
+    int digit = p.traits.value(c, 10);
+    if (digit > 0 && (bre || p.ecma)) {
+      size_t ref = digit;
+      if (bre) {
+        if (!closed[ref])
+          throw regex_error(rc::error_backref);
+      } else {
+        --pos;
+        ref = number(rc::error_backref);
+        if (ref > largest_reference)
+          largest_reference = ref;
+      }
+      return single(Op::Reference, ref);
+    }
+    if (shorthand(c)) {
+      auto start = p.tests.size();
+      p.tests.push_back(category(c));
+      p.sets.push_back({start, start + 1, false});
+      return single(Op::Set, p.sets.size() - 1);
+    }
+    return single(Op::Literal, static_cast<size_t>(escape(c)));
+  }
+  Fragment term(bool first, bool &assertion) {
+    if (special('('))
+      return group(assertion);
+    if (take('['))
+      return single(Op::Set, bracket());
+    if (take('.'))
+      return single(Op::Any);
+    if ((!bre || first) && take('^')) {
+      assertion = true;
+      return single(Op::Begin);
+    }
+    if (take('$')) {
+      if (!bre || done() || special(')') || separator()) {
+        assertion = true;
+        return single(Op::End);
+      }
+      return single(Op::Literal, '$');
+    }
+    if (quantifier() && !(first && bre && at('*')))
+      throw regex_error(rc::error_badrepeat);
+    if (p.ecma && (at('}') || at(']')))
+      throw regex_error(at('}') ? rc::error_brace : rc::error_brack);
+    if (take('\\'))
+      return escaped(assertion);
+    return single(Op::Literal, static_cast<size_t>(text[pos++]));
+  }
+
+  // A counted repetition has one copy of its body regardless of the
+  // bounds. A run of single code units needs only a pair of endpoints.
+  bool unit(Fragment atom) const {
+    if (atom.first != atom.last)
+      return false;
+    auto inst = p.code[atom.first];
+    if (inst.op == Op::Literal || inst.op == Op::Any)
+      return true;
+    if (inst.op != Op::Set)
+      return false;
+    auto set = p.sets[inst.arg];
+    for (size_t i = set.first; i != set.last; ++i)
+      if (p.tests[i].kind == Test::Collating)
+        return false;
+    return true;
+  }
+  Fragment repeat(Fragment body, size_t first_group) {
+    size_t low = 0, high = none;
+    if (take('+'))
+      low = 1;
+    else if (take('?'))
+      high = 1;
+    else if (!take('*')) {
+      consume_special();
+      low = number(rc::error_badbrace);
+      if (!take(','))
+        high = low;
+      else if (!special('}'))
+        high = number(rc::error_badbrace);
+      if (!special('}'))
+        throw regex_error(rc::error_brace);
+      consume_special();
+      if (high < low)
+        throw regex_error(rc::error_badbrace);
+    }
+    size_t id = p.loops.size();
+    p.loops.push_back({low, high, body.first, first_group, p.groups + 1,
+                       p.ecma && take('?')});
+    if (unit(body))
+      return single(Op::Span, id);
+    auto loop = link(single(Op::Reset, id), single(Op::Repeat, id));
+    p.loops[id].enter = emit(Op::Enter, id);
+    p.code[p.loops[id].enter].next = body.first;
+    auto step = link(body, single(Op::Advance, id));
+    p.code[step.last].next = loop.last;
+    return loop;
+  }
+  Fragment sequence() {
+    Fragment result;
+    while (!done() && !separator() && !special(')')) {
+      size_t first = p.groups + 1;
+      bool assertion = false;
+      auto body = term(result.first == none, assertion);
+      if (quantifier() && !assertion)
+        body = repeat(body, first);
+      result = link(result, body);
+    }
+    if (result.first == none)
+      return single(Op::Empty);
+    return result;
+  }
+  Fragment alternatives() {
+    auto left = sequence();
+    while (separator()) {
+      ++pos;
+      auto right = sequence();
+      auto split = emit(Op::Split, right.first);
+      auto join = emit(Op::Empty);
+      p.code[split].next = left.first;
+      p.code[left.last].next = join;
+      p.code[right.last].next = join;
+      left = {split, join};
+    }
+    return left;
+  }
+  // A leading literal run has no side effects. Its prefix table lets
+  // an unanchored search resume at overlapping occurrences after the
+  // rest of the program has failed.
+  void prefix_table() {
+    size_t pc = p.root;
+    size_t length = 0;
+    while (p.code[pc].op == Op::Literal) {
+      auto c = static_cast<C>(p.code[pc].arg);
+      if (!p.prefix.empty()) {
+        while (length && !p.equal(c, p.prefix[length]))
+          length = p.fallback[length - 1];
+        if (p.equal(c, p.prefix[length]))
+          ++length;
+      }
+      p.prefix.push_back(c);
+      p.fallback.push_back(length);
+      pc = p.code[pc].next;
+    }
+    p.tail = pc;
+  }
+
+public:
+  Compiler(Program<C, R> &program, const C *first, size_t size)
+      : p(program), text(first), length(size),
+        bre(p.flags & (rc::basic | rc::grep)),
+        newline(p.flags & (rc::grep | rc::egrep)), awk_mode(p.flags & rc::awk) {
+  }
+  void compile() {
+    unsigned grammar = p.flags & (rc::ECMAScript | rc::basic | rc::extended |
+                                  rc::grep | rc::egrep | rc::awk);
+    if (grammar & (grammar - 1))
+      throw regex_error(rc::error_badrepeat);
+    p.ecma = !grammar || grammar == rc::ECMAScript;
+    C word = 'w';
+    p.word = p.traits.lookup_classname(&word, &word + 1);
+    auto tree = alternatives();
+    if (!done())
+      throw regex_error(rc::error_paren);
+    if (largest_reference > p.groups)
+      throw regex_error(rc::error_backref);
+    p.root = link(tree, single(Op::Accept)).first;
+    if (p.flags & rc::optimize)
+      prefix_table();
+  }
+};
+} // namespace std::__cf_re

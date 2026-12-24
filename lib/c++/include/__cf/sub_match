@@ -1,0 +1,93 @@
+#pragma once
+#include <__cf/pair>
+#include <iosfwd>
+#include <iterator>
+#include <string>
+
+namespace std {
+template <class I> class sub_match : public pair<I, I> {
+public:
+  using value_type = typename iterator_traits<I>::value_type;
+  using difference_type = typename iterator_traits<I>::difference_type;
+  using iterator = I;
+  using string_type = basic_string<value_type>;
+  bool matched;
+
+  constexpr sub_match() : pair<I, I>(), matched(false) {}
+  difference_type length() const {
+    return matched ? std::distance(this->first, this->second) : 0;
+  }
+  operator string_type() const { return str(); }
+  string_type str() const {
+    return matched ? string_type(this->first, this->second) : string_type();
+  }
+  int compare(const sub_match &other) const {
+    return str().compare(other.str());
+  }
+  int compare(const string_type &other) const { return str().compare(other); }
+  int compare(const value_type *other) const { return str().compare(other); }
+  void swap(sub_match &other) noexcept(is_nothrow_swappable_v<I>) {
+    pair<I, I>::swap(other);
+    std::swap(matched, other.matched);
+  }
+  void __set(I begin, I end, bool present) {
+    this->first = begin;
+    this->second = end;
+    matched = present;
+  }
+};
+
+template <class I>
+bool operator==(const sub_match<I> &a, const sub_match<I> &b) {
+  return a.compare(b) == 0;
+}
+template <class I>
+auto operator<=>(const sub_match<I> &a, const sub_match<I> &b) {
+  return a.compare(b) <=> 0;
+}
+template <class I, class T, class A>
+bool operator==(
+    const sub_match<I> &a,
+    const basic_string<typename iterator_traits<I>::value_type, T, A> &b) {
+  using S = typename sub_match<I>::string_type;
+  return a.compare(S(b.data(), b.size())) == 0;
+}
+template <class I, class T, class A>
+auto operator<=>(
+    const sub_match<I> &a,
+    const basic_string<typename iterator_traits<I>::value_type, T, A> &b) {
+  using S = typename sub_match<I>::string_type;
+  return a.compare(S(b.data(), b.size())) <=> 0;
+}
+template <class I>
+bool operator==(const sub_match<I> &a,
+                const typename iterator_traits<I>::value_type *b) {
+  return a.compare(b) == 0;
+}
+template <class I>
+auto operator<=>(const sub_match<I> &a,
+                 const typename iterator_traits<I>::value_type *b) {
+  return a.compare(b) <=> 0;
+}
+template <class I>
+bool operator==(const sub_match<I> &a,
+                const typename iterator_traits<I>::value_type &b) {
+  using S = typename sub_match<I>::string_type;
+  return a.compare(S(1, b)) == 0;
+}
+template <class I>
+auto operator<=>(const sub_match<I> &a,
+                 const typename iterator_traits<I>::value_type &b) {
+  using S = typename sub_match<I>::string_type;
+  return a.compare(S(1, b)) <=> 0;
+}
+template <class C, class T, class I>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &os,
+                                const sub_match<I> &m) {
+  return os << m.str();
+}
+using csub_match = sub_match<const char *>;
+using wcsub_match = sub_match<const wchar_t *>;
+using ssub_match = sub_match<string::const_iterator>;
+using wssub_match = sub_match<wstring::const_iterator>;
+} // namespace std

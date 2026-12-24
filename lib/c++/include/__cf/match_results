@@ -1,0 +1,209 @@
+#pragma once
+#include <__cf/regex_constants>
+#include <__cf/sub_match>
+#include <vector>
+
+namespace std {
+namespace __cf_re {
+template <class O, class I> O copy_submatch(O out, const sub_match<I> &m) {
+  if (m.matched)
+    for (auto i = m.first; i != m.second; ++i)
+      *out++ = *i;
+  return out;
+}
+} // namespace __cf_re
+template <class I, class A = allocator<sub_match<I>>> class match_results {
+public:
+  using value_type = sub_match<I>;
+  using const_reference = const value_type &;
+  using reference = value_type &;
+  using const_iterator = typename vector<value_type, A>::const_iterator;
+  using iterator = const_iterator;
+  using difference_type = typename iterator_traits<I>::difference_type;
+  using size_type = typename allocator_traits<A>::size_type;
+  using allocator_type = A;
+  using char_type = typename iterator_traits<I>::value_type;
+  using string_type = basic_string<char_type>;
+
+private:
+  using __flags = regex_constants::match_flag_type;
+  vector<value_type, A> __matches;
+  value_type __prefix, __suffix, __absent;
+  I __origin{};
+  bool __ready = false;
+
+  static bool __digit(char_type c) { return c >= '0' && c <= '9'; }
+
+public:
+  match_results() : match_results(A()) {}
+  explicit match_results(const A &a) : __matches(a) {}
+  match_results(const match_results &) = default;
+  match_results(const match_results &m, const A &a)
+      : __matches(m.__matches, a), __prefix(m.__prefix), __suffix(m.__suffix),
+        __absent(m.__absent), __origin(m.__origin), __ready(m.__ready) {}
+  match_results(match_results &&) noexcept = default;
+  match_results(match_results &&m, const A &a)
+      : __matches(std::move(m.__matches), a), __prefix(std::move(m.__prefix)),
+        __suffix(std::move(m.__suffix)), __absent(std::move(m.__absent)),
+        __origin(std::move(m.__origin)), __ready(m.__ready) {}
+  match_results &operator=(const match_results &) = default;
+  match_results &operator=(match_results &&) = default;
+  bool ready() const { return __ready; }
+  size_type size() const { return __matches.size(); }
+  size_type max_size() const { return __matches.max_size(); }
+  bool empty() const { return __matches.empty(); }
+  difference_type length(size_type sub = 0) const {
+    return (*this)[sub].length();
+  }
+  difference_type position(size_type sub = 0) const {
+    return std::distance(__origin, (*this)[sub].first);
+  }
+  string_type str(size_type sub = 0) const { return (*this)[sub].str(); }
+  const_reference operator[](size_type n) const {
+    __builtin_cfcpp_precondition(ready());
+    if (n < size())
+      return __matches[n];
+    return __absent;
+  }
+  const_reference prefix() const {
+    __builtin_cfcpp_precondition(ready());
+    return __prefix;
+  }
+  const_reference suffix() const {
+    __builtin_cfcpp_precondition(ready());
+    return __suffix;
+  }
+  const_iterator begin() const { return __matches.begin(); }
+  const_iterator end() const { return __matches.end(); }
+  const_iterator cbegin() const { return begin(); }
+  const_iterator cend() const { return end(); }
+  template <class O>
+  O format(O out, const char_type *first, const char_type *last,
+           __flags flags = regex_constants::format_default) const {
+    __builtin_cfcpp_precondition(ready());
+    bool sed = flags & regex_constants::format_sed;
+    while (first != last) {
+      char_type c = *first++;
+      if (sed) {
+        if (c == '&')
+          out = __cf_re::copy_submatch(out, (*this)[0]);
+        else if (c == '\\' && first != last) {
+          c = *first++;
+          if (__digit(c))
+            out = __cf_re::copy_submatch(out, (*this)[c - '0']);
+          else
+            *out++ = c;
+        } else
+          *out++ = c;
+        continue;
+      }
+      if (c != '$' || first == last) {
+        *out++ = c;
+        continue;
+      }
+      char_type next = *first;
+      if (next == '$')
+        *out++ = c;
+      else if (next == '&')
+        out = __cf_re::copy_submatch(out, (*this)[0]);
+      else if (next == 0x60)
+        out = __cf_re::copy_submatch(out, prefix());
+      else if (next == '\'')
+        out = __cf_re::copy_submatch(out, suffix());
+      else if (__digit(next)) {
+        unsigned index = next - '0';
+        if (first + 1 != last && __digit(first[1]))
+          index = 10 * index + *++first - '0';
+        out = __cf_re::copy_submatch(out, (*this)[index]);
+      } else {
+        *out++ = c;
+        continue;
+      }
+      ++first;
+    }
+    return out;
+  }
+  template <class O, class T, class B>
+  O format(O out, const basic_string<char_type, T, B> &fmt,
+           __flags flags = regex_constants::format_default) const {
+    return format(out, fmt.data(), fmt.data() + fmt.size(), flags);
+  }
+  template <class T, class B>
+  basic_string<char_type, T, B>
+  format(const basic_string<char_type, T, B> &fmt,
+         __flags flags = regex_constants::format_default) const {
+    basic_string<char_type, T, B> result;
+    format(std::back_inserter(result), fmt, flags);
+    return result;
+  }
+  string_type format(const char_type *fmt,
+                     __flags flags = regex_constants::format_default) const {
+    string_type result;
+    format(std::back_inserter(result), fmt,
+           fmt + char_traits<char_type>::length(fmt), flags);
+    return result;
+  }
+  allocator_type get_allocator() const { return __matches.get_allocator(); }
+  void swap(match_results &other) {
+    __matches.swap(other.__matches);
+    __prefix.swap(other.__prefix);
+    __suffix.swap(other.__suffix);
+    __absent.swap(other.__absent);
+    __cf::swap_values(__origin, other.__origin);
+    std::swap(__ready, other.__ready);
+  }
+  void __reset(I first, I last, size_t count) {
+    __origin = first;
+    __matches.resize(count);
+    __absent.__set(last, last, false);
+    __prefix = __suffix = __absent;
+    __ready = true;
+  }
+  void __capture(size_t index, I first, I last, bool present) {
+    __matches[index].__set(first, last, present);
+    if (!index) {
+      __prefix.__set(__origin, first, __origin != first);
+      __suffix.__set(last, __absent.first, last != __absent.first);
+    }
+  }
+  void __rebase(I origin, I previous) {
+    __origin = origin;
+    __prefix.__set(previous, __matches[0].first,
+                   previous != __matches[0].first);
+  }
+};
+template <class I, class A>
+void swap(match_results<I, A> &a, match_results<I, A> &b) {
+  a.swap(b);
+}
+template <class I, class A>
+bool operator==(const match_results<I, A> &a, const match_results<I, A> &b) {
+  if (a.ready() != b.ready())
+    return false;
+  if (!a.ready())
+    return true;
+  if (a.size() != b.size())
+    return false;
+  if (a.empty())
+    return true;
+  if (a.prefix() != b.prefix() || a.suffix() != b.suffix())
+    return false;
+  for (size_t i = 0; i < a.size(); ++i)
+    if (a[i] != b[i])
+      return false;
+  return true;
+}
+using cmatch = match_results<const char *>;
+using wcmatch = match_results<const wchar_t *>;
+using smatch = match_results<string::const_iterator>;
+using wsmatch = match_results<wstring::const_iterator>;
+namespace pmr {
+template <class I>
+using match_results =
+    std::match_results<I, polymorphic_allocator<sub_match<I>>>;
+using cmatch = match_results<const char *>;
+using wcmatch = match_results<const wchar_t *>;
+using smatch = match_results<string::const_iterator>;
+using wsmatch = match_results<wstring::const_iterator>;
+} // namespace pmr
+} // namespace std

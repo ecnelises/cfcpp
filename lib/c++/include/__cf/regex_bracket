@@ -1,0 +1,166 @@
+// Character escapes and bracket expressions in __cf_re::Compiler.
+C numeric_escape(int radix, unsigned count, bool exact) {
+  unsigned n = 0;
+  for (unsigned i = 0; i < count; ++i) {
+    int digit = done() ? -1 : p.traits.value(text[pos], radix);
+    if (digit < 0) {
+      if (exact || !i)
+        throw regex_error(rc::error_escape);
+      break;
+    }
+    ++pos;
+    n = n * radix + digit;
+  }
+  if (radix == 16 && count == 4 &&
+      n > static_cast<unsigned>(numeric_limits<C>::max()))
+    throw regex_error(rc::error_escape);
+  return static_cast<C>(n);
+}
+
+C escape(C c) {
+  if (p.ecma || awk_mode) {
+    switch (c) {
+    case 'b':
+      return '\b';
+    case 'f':
+      return '\f';
+    case 'n':
+      return '\n';
+    case 'r':
+      return '\r';
+    case 't':
+      return '\t';
+    case 'v':
+      return '\v';
+    }
+  }
+  if (p.ecma) {
+    if (c == 'x')
+      return numeric_escape(16, 2, true);
+    if (c == 'u')
+      return numeric_escape(16, 4, true);
+    if (c == '0') {
+      if (!done() && p.traits.value(text[pos], 10) >= 0)
+        throw regex_error(rc::error_escape);
+      return C();
+    }
+    if (c == 'c') {
+      if (done())
+        throw regex_error(rc::error_escape);
+      auto letter = text[pos++];
+      if ((letter < 'a' || letter > 'z') && (letter < 'A' || letter > 'Z'))
+        throw regex_error(rc::error_escape);
+      return static_cast<C>(letter % 32);
+    }
+  } else if (awk_mode) {
+    if (c == 'a')
+      return '\a';
+    if (p.traits.value(c, 8) >= 0) {
+      --pos;
+      return numeric_escape(8, 3, false);
+    }
+  }
+  return c;
+}
+
+bool shorthand(C c) const {
+  return p.ecma &&
+         (c == 'd' || c == 's' || c == 'w' || c == 'D' || c == 'S' || c == 'W');
+}
+Item category(C c) const {
+  bool invert = c == 'D' || c == 'S' || c == 'W';
+  if (invert)
+    c = static_cast<C>(c + 'a' - 'A');
+  auto mask = p.traits.lookup_classname(&c, &c + 1, bool(p.flags & rc::icase));
+  if (mask == Mask())
+    throw regex_error(rc::error_ctype);
+  return {invert ? Test::Complement : Test::Category, C(), C(), mask};
+}
+
+Item named_test() {
+  C delimiter = text[pos + 1];
+  pos += 2;
+  size_t first = pos;
+  while (!done() && !(text[pos] == delimiter && at(']', 1)))
+    ++pos;
+  if (done())
+    throw regex_error(rc::error_brack);
+  auto begin = text + first, end = text + pos;
+  pos += 2;
+  if (delimiter == ':') {
+    auto mask =
+        p.traits.lookup_classname(begin, end, bool(p.flags & rc::icase));
+    if (mask == Mask())
+      throw regex_error(rc::error_ctype);
+    return {Test::Category, C(), C(), mask};
+  }
+  auto name = p.traits.lookup_collatename(begin, end);
+  if (name.empty())
+    throw regex_error(rc::error_collate);
+  Item result;
+  if (delimiter == '=') {
+    auto key = p.traits.transform_primary(name.begin(), name.end());
+    if (key.empty())
+      throw regex_error(rc::error_collate);
+    result.kind = Test::Equivalent;
+    result.key = p.keys.size();
+    p.keys.push_back(std::move(key));
+  } else if (name.size() == 1)
+    result.low = name[0];
+  else {
+    result.kind = Test::Collating;
+    result.key = p.keys.size();
+    p.keys.push_back(std::move(name));
+  }
+  return result;
+}
+
+Item class_item() {
+  if (at('[') && (at(':', 1) || at('=', 1) || at('.', 1)))
+    return named_test();
+  C c = text[pos++];
+  if (c == '\\' && (p.ecma || awk_mode)) {
+    if (done())
+      throw regex_error(rc::error_escape);
+    c = text[pos++];
+    if (shorthand(c))
+      return category(c);
+    if (p.ecma && p.traits.value(c, 10) > 0)
+      throw regex_error(rc::error_escape);
+    c = escape(c);
+  }
+  return {Test::Single, c};
+}
+
+size_t bracket() {
+  size_t first = p.tests.size();
+  bool negative = take('^');
+  // In POSIX grammars a closing bracket immediately following the
+  // opening bracket or its negation represents itself.
+  if (!p.ecma && take(']'))
+    p.tests.push_back({Test::Single, C(']')});
+  while (!done() && !at(']')) {
+    auto item = class_item();
+    if (at('-') && pos + 1 < length && !at(']', 1)) {
+      ++pos;
+      auto end = class_item();
+      if (item.kind != Test::Single || end.kind != Test::Single)
+        throw regex_error(rc::error_range);
+      item.kind = Test::Range;
+      item.high = end.low;
+      if (p.flags & rc::collate) {
+        item.key = p.keys.size();
+        p.keys.push_back(p.key(item.low));
+        p.keys.push_back(p.key(item.high));
+        if (p.keys[item.key + 1] < p.keys[item.key])
+          throw regex_error(rc::error_range);
+      } else if (item.high < item.low)
+        throw regex_error(rc::error_range);
+    }
+    p.tests.push_back(item);
+  }
+  if (!take(']'))
+    throw regex_error(rc::error_brack);
+  p.sets.push_back({first, p.tests.size(), negative});
+  return p.sets.size() - 1;
+}

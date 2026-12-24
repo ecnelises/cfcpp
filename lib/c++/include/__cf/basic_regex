@@ -1,0 +1,126 @@
+#pragma once
+#include <__cf/regex_compiler>
+#include <__cf/shared_ptr>
+
+namespace std {
+template <class C, class R = regex_traits<C>> class basic_regex {
+public:
+  using value_type = C;
+  using traits_type = R;
+  using string_type = typename R::string_type;
+  using flag_type = regex_constants::syntax_option_type;
+  using locale_type = typename R::locale_type;
+  static constexpr flag_type icase = regex_constants::icase;
+  static constexpr flag_type nosubs = regex_constants::nosubs;
+  static constexpr flag_type optimize = regex_constants::optimize;
+  static constexpr flag_type collate = regex_constants::collate;
+  static constexpr flag_type ECMAScript = regex_constants::ECMAScript;
+  static constexpr flag_type basic = regex_constants::basic;
+  static constexpr flag_type extended = regex_constants::extended;
+  static constexpr flag_type awk = regex_constants::awk;
+  static constexpr flag_type grep = regex_constants::grep;
+  static constexpr flag_type egrep = regex_constants::egrep;
+  static constexpr flag_type multiline = regex_constants::multiline;
+
+private:
+  using __program_type = __cf_re::Program<C, R>;
+  shared_ptr<__program_type> __code;
+  void __compile(const C *p, size_t n, flag_type f) {
+    try {
+      auto code = std::make_shared<__program_type>();
+      code->flags = f;
+      if (__code)
+        code->traits.imbue(__code->traits.getloc());
+      __cf_re::Compiler<C, R> compiler(*code, p, n);
+      compiler.compile();
+      __code.swap(code);
+    } catch (const bad_alloc &) {
+      throw regex_error(regex_constants::error_space);
+    }
+  }
+
+public:
+  basic_regex() : __code(std::make_shared<__program_type>()) {}
+  explicit basic_regex(const C *p, flag_type f = ECMAScript) {
+    __compile(p, R::length(p), f);
+  }
+  basic_regex(const C *p, size_t n, flag_type f = ECMAScript) {
+    __compile(p, n, f);
+  }
+  basic_regex(const basic_regex &) = default;
+  basic_regex(basic_regex &&) noexcept = default;
+  template <class S, class A>
+  explicit basic_regex(const basic_string<C, S, A> &s,
+                       flag_type f = ECMAScript) {
+    __compile(s.data(), s.size(), f);
+  }
+  template <class I> basic_regex(I first, I last, flag_type f = ECMAScript) {
+    assign(first, last, f);
+  }
+  basic_regex(initializer_list<C> il, flag_type f = ECMAScript) {
+    __compile(il.begin(), il.size(), f);
+  }
+  basic_regex &operator=(const basic_regex &) = default;
+  basic_regex &operator=(basic_regex &&) noexcept = default;
+  basic_regex &operator=(const C *p) { return assign(p); }
+  basic_regex &operator=(initializer_list<C> il) { return assign(il); }
+  template <class S, class A>
+  basic_regex &operator=(const basic_string<C, S, A> &s) {
+    return assign(s);
+  }
+  basic_regex &assign(const basic_regex &other) { return *this = other; }
+  basic_regex &assign(basic_regex &&other) noexcept {
+    return *this = std::move(other);
+  }
+  basic_regex &assign(const C *p, flag_type f = ECMAScript) {
+    return assign(p, R::length(p), f);
+  }
+  basic_regex &assign(const C *p, size_t n, flag_type f = ECMAScript) {
+    __compile(p, n, f);
+    return *this;
+  }
+  template <class S, class A>
+  basic_regex &assign(const basic_string<C, S, A> &s,
+                      flag_type f = ECMAScript) {
+    return assign(s.data(), s.size(), f);
+  }
+  template <class I>
+  basic_regex &assign(I first, I last, flag_type f = ECMAScript) {
+    return assign(string_type(first, last), f);
+  }
+  basic_regex &assign(initializer_list<C> il, flag_type f = ECMAScript) {
+    return assign(il.begin(), il.size(), f);
+  }
+  unsigned mark_count() const {
+    return __code && !(__code->flags & nosubs)
+               ? static_cast<unsigned>(__code->groups)
+               : 0;
+  }
+  flag_type flags() const { return __code ? __code->flags : flag_type{}; }
+  locale_type imbue(locale_type loc) {
+    auto fresh = std::make_shared<__program_type>();
+    fresh->flags = flags();
+    if (__code)
+      fresh->traits.imbue(getloc());
+    auto old = fresh->traits.imbue(loc);
+    __code.swap(fresh);
+    return old;
+  }
+  locale_type getloc() const {
+    return __code ? __code->traits.getloc() : R().getloc();
+  }
+  void swap(basic_regex &other) { __code.swap(other.__code); }
+  const __program_type *__program() const { return __code.get(); }
+};
+
+template <class I>
+basic_regex(I, I,
+            regex_constants::syntax_option_type = regex_constants::ECMAScript)
+    -> basic_regex<typename iterator_traits<I>::value_type>;
+template <class C, class R>
+void swap(basic_regex<C, R> &a, basic_regex<C, R> &b) {
+  a.swap(b);
+}
+using regex = basic_regex<char>;
+using wregex = basic_regex<wchar_t>;
+} // namespace std

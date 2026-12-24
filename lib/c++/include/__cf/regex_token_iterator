@@ -1,0 +1,116 @@
+#pragma once
+#include <__cf/regex_iterator>
+
+namespace std {
+template <class I, class C = typename iterator_traits<I>::value_type,
+          class R = regex_traits<C>>
+class regex_token_iterator {
+public:
+  using regex_type = basic_regex<C, R>;
+  using iterator_category = forward_iterator_tag;
+#if __cplusplus >= 202302L
+  using iterator_concept = input_iterator_tag;
+#endif
+  using value_type = sub_match<I>;
+  using difference_type = ptrdiff_t;
+  using pointer = const value_type *;
+  using reference = const value_type &;
+
+private:
+  using __flags = regex_constants::match_flag_type;
+  using __iterator = regex_iterator<I, C, R>;
+  __iterator __pos;
+  value_type __tail;
+  vector<int> __subs;
+  size_t __index = 0;
+  bool __gaps = false;
+
+  bool __done() const { return !__tail.matched && __pos == __iterator(); }
+
+public:
+  regex_token_iterator() = default;
+  regex_token_iterator(I first, I last, const regex_type &expr, int sub = 0,
+                       __flags flags = regex_constants::match_default)
+      : regex_token_iterator(first, last, expr, vector<int>{sub}, flags) {}
+  regex_token_iterator(I first, I last, const regex_type &expr,
+                       const vector<int> &subs,
+                       __flags flags = regex_constants::match_default)
+      : __pos(first, last, expr, flags), __subs(subs) {
+    for (int sub : __subs) {
+      __builtin_cfcpp_precondition(sub >= -1);
+      if (sub == -1)
+        __gaps = true;
+    }
+    if (__subs.empty())
+      __pos = __iterator();
+    if (__gaps && __pos == __iterator())
+      __tail.__set(first, last, true);
+  }
+  regex_token_iterator(I first, I last, const regex_type &expr,
+                       initializer_list<int> subs,
+                       __flags flags = regex_constants::match_default)
+      : regex_token_iterator(first, last, expr, vector<int>(subs), flags) {}
+  template <size_t N>
+  regex_token_iterator(I first, I last, const regex_type &expr,
+                       const int (&subs)[N],
+                       __flags flags = regex_constants::match_default)
+      : regex_token_iterator(first, last, expr, vector<int>(subs, subs + N),
+                             flags) {}
+  regex_token_iterator(I, I, const regex_type &&, int = 0,
+                       __flags = regex_constants::match_default) = delete;
+  regex_token_iterator(I, I, const regex_type &&, const vector<int> &,
+                       __flags = regex_constants::match_default) = delete;
+  regex_token_iterator(I, I, const regex_type &&, initializer_list<int>,
+                       __flags = regex_constants::match_default) = delete;
+  template <size_t N>
+  regex_token_iterator(I, I, const regex_type &&, const int (&)[N],
+                       __flags = regex_constants::match_default) = delete;
+  regex_token_iterator(const regex_token_iterator &) = default;
+  regex_token_iterator &operator=(const regex_token_iterator &) = default;
+
+  bool operator==(const regex_token_iterator &other) const {
+    if (__tail.matched || other.__tail.matched)
+      return __tail.matched && other.__tail.matched && __tail == other.__tail;
+    if (__pos != other.__pos)
+      return false;
+    return __done() || (__index == other.__index && __subs == other.__subs);
+  }
+#if __cplusplus >= 202302L
+  bool operator==(default_sentinel_t) const { return __done(); }
+#endif
+  // Derive the reference on demand so copies never point into the old
+  // iterator's match results or its final piece of unmatched text.
+  reference operator*() const {
+    __builtin_cfcpp_precondition(!__done());
+    if (__tail.matched)
+      return __tail;
+    auto id = __subs[__index];
+    if (id == -1)
+      return __pos->prefix();
+    return (*__pos)[id];
+  }
+  pointer operator->() const { return std::addressof(operator*()); }
+  regex_token_iterator &operator++() {
+    __builtin_cfcpp_precondition(!__done());
+    if (__tail.matched)
+      __tail.matched = false;
+    else if (++__index == __subs.size()) {
+      __index = 0;
+      value_type suffix = __pos->suffix();
+      ++__pos;
+      if (__pos == __iterator() && __gaps && suffix.matched)
+        __tail = suffix;
+    }
+    return *this;
+  }
+  regex_token_iterator operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+};
+using cregex_token_iterator = regex_token_iterator<const char *>;
+using wcregex_token_iterator = regex_token_iterator<const wchar_t *>;
+using sregex_token_iterator = regex_token_iterator<string::const_iterator>;
+using wsregex_token_iterator = regex_token_iterator<wstring::const_iterator>;
+} // namespace std

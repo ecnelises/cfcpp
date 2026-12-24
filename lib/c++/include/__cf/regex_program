@@ -1,0 +1,116 @@
+#pragma once
+#include <__cf/regex_constants>
+#include <__cf/regex_traits>
+#include <limits>
+#include <vector>
+
+namespace std::__cf_re {
+namespace rc = std::regex_constants;
+inline constexpr size_t none = size_t(-1);
+
+enum class Op {
+  Empty,
+  Literal,
+  Any,
+  Set,
+  Begin,
+  End,
+  Boundary,
+  NonBoundary,
+  Start,
+  Finish,
+  Reference,
+  Split,
+  Positive,
+  Negative,
+  Asserted,
+  Reset,
+  Repeat,
+  Enter,
+  Advance,
+  Span,
+  Accept
+};
+
+// Links are indices so growing a program cannot invalidate an earlier
+// branch target. A split tries next first and saves arg for backtracking.
+struct Instruction {
+  Op op;
+  size_t arg = 0;
+  size_t next = none;
+};
+struct Fragment {
+  size_t first = none;
+  size_t last = none;
+};
+struct Repetition {
+  size_t minimum, maximum;
+  size_t body;
+  size_t first_group, past_group;
+  bool lazy;
+  size_t enter = none;
+};
+
+enum class Test { Single, Range, Category, Complement, Collating, Equivalent };
+template <class C, class Mask> struct ClassTest {
+  Test kind = Test::Single;
+  C low{}, high{};
+  Mask mask{};
+  size_t key = none;
+};
+struct CharacterSet {
+  size_t first, last;
+  bool negative;
+};
+
+template <class C, class R> struct Program {
+  using String = typename R::string_type;
+  using Mask = typename R::char_class_type;
+  using Item = ClassTest<C, Mask>;
+
+  R traits;
+  rc::syntax_option_type flags{};
+  bool ecma = true;
+  size_t groups = 0;
+  size_t root = none;
+  vector<Instruction> code;
+  vector<Repetition> loops;
+  vector<CharacterSet> sets;
+  vector<Item> tests;
+  vector<String> keys;
+  Mask word{};
+  vector<C> prefix;
+  vector<size_t> fallback;
+  size_t tail = none;
+
+  C translate(C c) const {
+    if (flags & rc::icase)
+      return traits.translate_nocase(c);
+    if (flags & rc::collate)
+      return traits.translate(c);
+    return c;
+  }
+  bool equal(C a, C b) const { return translate(a) == translate(b); }
+  String key(C c) const {
+    C t = translate(c);
+    return traits.transform(&t, &t + 1);
+  }
+  bool range(C c, const Item &item) const {
+    if (flags & rc::collate) {
+      auto k = key(c);
+      return keys[item.key] <= k && k <= keys[item.key + 1];
+    }
+    if (item.low <= c && c <= item.high)
+      return true;
+    if (!(flags & rc::icase))
+      return false;
+    auto folded = traits.translate_nocase(c);
+    return traits.translate_nocase(item.low) <= folded &&
+           folded <= traits.translate_nocase(item.high);
+  }
+  bool line(C c) const {
+    return c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029;
+  }
+  bool multiline() const { return ecma && (flags & rc::multiline); }
+};
+} // namespace std::__cf_re

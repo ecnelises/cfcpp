@@ -1,0 +1,185 @@
+#pragma once
+#include <__cf/collate>
+#include <typeinfo>
+
+namespace std {
+namespace __cf {
+// Portable character names accepted by the classic locale in addition
+// to single-character collating elements.
+inline int collating_character(const string &name) {
+  struct Entry {
+    const char *name;
+    char character;
+  };
+  static constexpr Entry table[] = {{"NUL", 0},
+                                    {"alert", '\a'},
+                                    {"backspace", '\b'},
+                                    {"tab", '\t'},
+                                    {"newline", '\n'},
+                                    {"vertical-tab", '\v'},
+                                    {"form-feed", '\f'},
+                                    {"carriage-return", '\r'},
+                                    {"space", ' '},
+                                    {"exclamation-mark", '!'},
+                                    {"quotation-mark", '"'},
+                                    {"number-sign", '#'},
+                                    {"dollar-sign", '$'},
+                                    {"percent-sign", '%'},
+                                    {"ampersand", '&'},
+                                    {"apostrophe", 39},
+                                    {"left-parenthesis", '('},
+                                    {"right-parenthesis", ')'},
+                                    {"asterisk", '*'},
+                                    {"plus-sign", '+'},
+                                    {"comma", ','},
+                                    {"hyphen-minus", '-'},
+                                    {"hyphen", '-'},
+                                    {"period", '.'},
+                                    {"full-stop", '.'},
+                                    {"slash", '/'},
+                                    {"solidus", '/'},
+                                    {"zero", '0'},
+                                    {"one", '1'},
+                                    {"two", '2'},
+                                    {"three", '3'},
+                                    {"four", '4'},
+                                    {"five", '5'},
+                                    {"six", '6'},
+                                    {"seven", '7'},
+                                    {"eight", '8'},
+                                    {"nine", '9'},
+                                    {"colon", ':'},
+                                    {"semicolon", ';'},
+                                    {"less-than-sign", '<'},
+                                    {"equals-sign", '='},
+                                    {"greater-than-sign", '>'},
+                                    {"question-mark", '?'},
+                                    {"commercial-at", '@'},
+                                    {"left-square-bracket", '['},
+                                    {"backslash", '\\'},
+                                    {"reverse-solidus", '\\'},
+                                    {"right-square-bracket", ']'},
+                                    {"circumflex", '^'},
+                                    {"circumflex-accent", '^'},
+                                    {"underscore", '_'},
+                                    {"low-line", '_'},
+                                    {"grave-accent", 96},
+                                    {"left-brace", '{'},
+                                    {"left-curly-bracket", '{'},
+                                    {"vertical-line", '|'},
+                                    {"right-brace", '}'},
+                                    {"right-curly-bracket", '}'},
+                                    {"tilde", '~'}};
+  for (const auto &entry : table)
+    if (name == entry.name)
+      return entry.character;
+  return -1;
+}
+
+inline constexpr unsigned regex_word = (1u << 16) | ctype_base::alnum;
+inline unsigned regex_class(const string &name, bool insensitive) {
+  using M = ctype_base;
+  if (name == "w")
+    return regex_word;
+  if (name == "d" || name == "digit")
+    return M::digit;
+  if (name == "s" || name == "space")
+    return M::space;
+  if (name == "alnum")
+    return M::alnum;
+  if (name == "alpha")
+    return M::alpha;
+  if (name == "upper")
+    return insensitive ? M::alpha : M::upper;
+  if (name == "lower")
+    return insensitive ? M::alpha : M::lower;
+  if (name == "blank")
+    return M::blank;
+  if (name == "cntrl")
+    return M::cntrl;
+  if (name == "graph")
+    return M::graph;
+  if (name == "print")
+    return M::print;
+  if (name == "punct")
+    return M::punct;
+  if (name == "xdigit")
+    return M::xdigit;
+  return 0;
+}
+} // namespace __cf
+
+template <class C> struct regex_traits {
+  using char_type = C;
+  using string_type = basic_string<C>;
+  using locale_type = locale;
+  using char_class_type = unsigned;
+
+private:
+  locale_type __locale;
+  const ctype<C> &__facet() const { return std::use_facet<ctype<C>>(__locale); }
+
+public:
+  regex_traits() = default;
+  static size_t length(const C *p) { return char_traits<C>::length(p); }
+  C translate(C c) const { return c; }
+  C translate_nocase(C c) const { return __facet().tolower(c); }
+
+  template <class I> string_type transform(I first, I last) const {
+    string_type s(first, last);
+    return std::use_facet<collate<C>>(__locale).transform(s.data(),
+                                                          s.data() + s.size());
+  }
+  template <class I> string_type transform_primary(I first, I last) const {
+    const auto &facet = std::use_facet<collate<C>>(__locale);
+    if (typeid(facet) == typeid(collate_byname<C>))
+      return transform(first, last);
+    return {};
+  }
+  template <class I> string_type lookup_collatename(I first, I last) const {
+    if (first == last)
+      return {};
+    C c = *first;
+    if (++first == last)
+      return string_type(1, c);
+    auto &facet = __facet();
+    string key(1, facet.narrow(c, 0));
+    for (; first != last; ++first)
+      key.push_back(facet.narrow(*first, 0));
+    int n = __cf::collating_character(key);
+    if (n < 0)
+      return {};
+    return string_type(1, facet.widen(static_cast<char>(n)));
+  }
+  template <class I>
+  char_class_type lookup_classname(I first, I last,
+                                   bool insensitive = false) const {
+    auto &facet = __facet();
+    string key;
+    for (; first != last; ++first)
+      key.push_back(facet.narrow(facet.tolower(*first), 0));
+    return __cf::regex_class(key, insensitive);
+  }
+  bool isctype(C c, char_class_type mask) const {
+    auto &facet = __facet();
+    return facet.is(static_cast<ctype_base::mask>(mask), c) ||
+           ((mask & __cf::regex_word) == __cf::regex_word &&
+            c == facet.widen('_'));
+  }
+  int value(C c, int radix) const {
+    __builtin_cfcpp_precondition(radix == 8 || radix == 10 || radix == 16);
+    char ch = __facet().narrow(c, 0);
+    int n = ch >= '0' && ch <= '9'   ? ch - '0'
+            : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
+            : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10
+                                     : -1;
+    return n < radix ? n : -1;
+  }
+  locale_type imbue(locale_type loc) {
+    auto old = __locale;
+    __locale = loc;
+    return old;
+  }
+  locale_type getloc() const { return __locale; }
+};
+} // namespace std
