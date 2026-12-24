@@ -32,7 +32,7 @@ struct Options {
   vector<string> inputs;
   string output;
   bool json = false, pretty = false, verbose = false, freestanding = false,
-       nostdinc = false, eager_library = false;
+       nostdinc = false, eager_library = false, stacktrace = false;
   bool target_set = false, std_set = false, nostdlib = false;
   int level = 0;
   string entry;

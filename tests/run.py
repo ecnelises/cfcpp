@@ -207,6 +207,55 @@ class IR(unittest.TestCase):
             error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
             self.assertEqual(json.loads(error)["code"], "E.ir.verify")
 
+    def test_breakpoint_ir(self):
+        source = """#include <debugging>
+int main() {
+  std::breakpoint();
+  return 42;
+}"""
+        original = tool("fe", "-std=c++26", "--target=vm", "-", input=source)
+        for level in ("-O0", "-O1", "-O2"):
+            ir = tool("opt", level, "-", input=original)
+            err = json.loads(tool("vm", "--json", "-", input=ir, ok=False))
+            self.assertEqual(err["code"], "E.vm.breakpoint")
+            self.assertEqual(err["location"]["line"], 3)
+            functions = json.loads(ir)["functions"]
+            body = next(f["code"] for f in functions
+                        if any(i["op"] == "breakpoint" for i in f["code"]))
+            self.assertEqual(body[-1]["op"], "ret")
+        bad = json.loads(original)
+        inst = next(i for f in bad["functions"] for i in f["code"]
+                    if i["op"] == "breakpoint")
+        inst.update(type="i32", dst=1)
+        error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+        self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+        for arch, opcode in (("x86_64", "0xcc"),
+                             ("aarch64", "0x00, 0x00, 0x20, 0xd4"),
+                             ("riscv64", "0x73, 0x00, 0x10, 0x00")):
+            asm = tool("", "-std=c++26", "-O2", "-S", f"--target={arch}-linux",
+                       "-o", "-", "-", input=source)
+            self.assertIn(".byte " + opcode, asm)
+
+    def test_stacktrace_ir(self):
+        source = ROOT / "tests/conformance/cases/library/stacktrace-current.cpp"
+        original = tool("fe", "--target=vm", "-std=c++23", source)
+        for level in ("-O0", "-O1", "-O2"):
+            ir = tool("opt", level, "-", input=original)
+            self.assertTrue(json.loads(tool("opt", "--verify", "-", input=ir))["valid"])
+            self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = Path(tmp) / "bridge.cpp"
+            bridge.write_text("int capture(); int bridge() { return capture(); }")
+            caller = Path(tmp) / "caller.cpp"
+            caller.write_text("""#include <stacktrace>
+int bridge();
+int capture() { return std::stacktrace::current().size(); }
+int main() { return bridge(); }
+""")
+            for flags, count in (([], 2), (["-fstacktrace"], 3)):
+                result = tool("", "--json", "--run", "-std=c++23", *flags, bridge, caller)
+                self.assertEqual(json.loads(result)["result"], count)
+
     def test_variadic_ir(self):
         source = ROOT / "tests/conformance/cases/library/varargs-mixed.cpp"
         original = json.loads(tool("fe", "--target=vm", source))

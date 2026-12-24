@@ -6,6 +6,7 @@ namespace cf::front {
 void emit_tables(Context &ctx, ir::Module &module, bool eval);
 void emit_rtti(Context &ctx, ir::Module &module, bool eval);
 void emit_exceptions(Context &ctx, ir::Module &module, bool eval);
+void attach_stacktrace(const Context &ctx, ir::Module &module);
 ir::Op unary_operation(string_view op);
 ir::Op operation(const string &op);
 bool needs_destruction(Ty type);

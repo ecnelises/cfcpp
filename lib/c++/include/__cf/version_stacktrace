@@ -1,0 +1,8 @@
+#pragma once
+#include <__cf/version_formatters>
+#if __cplusplus >= 202302L
+#define __cpp_lib_stacktrace 202011L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_hardened_basic_stacktrace 202506L
+#endif

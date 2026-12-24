@@ -81,6 +81,7 @@ enum Op {
   FenvGet,
   FenvSet,
   SaveContext,
+  Breakpoint,
   VaStart,
   VaArg,
   VaCopy,

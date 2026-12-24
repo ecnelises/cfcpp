@@ -629,6 +629,8 @@ int Lower::value(Expr e) {
     return 0;
   case N::Atomic:
     return atomic_expression(e);
+  case N::Breakpoint:
+    return b.emit(ir::Breakpoint);
   case N::NonlocalJump: {
     int env = value(e->arg());
     if (e->children.size() == 1) {

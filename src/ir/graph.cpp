@@ -296,6 +296,7 @@ void Module::verify() const {
       case Label:
       case Jump:
       case Trap:
+      case Breakpoint:
         arity(0);
         check(!t, "unexpected result");
         break;

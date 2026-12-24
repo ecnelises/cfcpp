@@ -649,6 +649,9 @@ struct X64 : Encoder {
         branch(x.imm, true);
         branch(x.extra);
         break;
+      case Breakpoint:
+        out.u8(0xcc); // int3
+        break;
       case Trap:
         bytes({0x0f, 0x0b});
         break;

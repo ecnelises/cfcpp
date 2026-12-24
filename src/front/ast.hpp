@@ -195,6 +195,7 @@ enum class N {
   Atomic,
   Fenv,
   NonlocalJump,
+  Breakpoint,
   VarArgs,
   BitCast,
   StringData,

@@ -1,0 +1,14 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/version_debugging>
+
+namespace std {
+inline void breakpoint() noexcept { __builtin_cfcpp_breakpoint(); }
+// A program can replace this weak default to supply its debugger query.
+inline bool is_debugger_present() noexcept { return false; }
+inline void breakpoint_if_debugging() noexcept {
+  if (is_debugger_present())
+    breakpoint();
+}
+} // namespace std
+#endif

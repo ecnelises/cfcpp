@@ -488,6 +488,11 @@ Expr Parser::primary() {
     return variable_arguments(t.loc);
   if (take("__builtin_cfcpp_atomic"))
     return atomic_expression(t.loc);
+  if (take("__builtin_cfcpp_breakpoint")) {
+    need("(");
+    need(")");
+    return ctx.make(N::Breakpoint, t.loc, ty[K::Void]);
+  }
   if (take("__builtin_cfcpp_setjmp") || take("__builtin_cfcpp_longjmp")) {
     bool save = t.is("__builtin_cfcpp_setjmp");
     auto buffer = lookup_type("std::__cf_jump_state");

@@ -1,0 +1,33 @@
+#pragma once
+#include <__cf/format_render>
+
+namespace std::__fmt {
+// Thread ids and stacktrace entries accept only fill, alignment and width.
+template <class C> struct label_format {
+  field<C> outer;
+
+  template <class P> constexpr typename P::iterator parse(P &pc, char align) {
+    auto &c = pc.__cursor();
+    outer = field<C>();
+    c.alignment(outer);
+    if (!outer.align)
+      outer.align = align;
+    if (c.peek() == '0')
+      fail("invalid field width");
+    if (digit(c.peek()) || c.peek() == '{')
+      outer.width = c.dimension(outer.width_arg);
+    if (c.pos < c.size && c.peek() != '}')
+      fail("expected fill, alignment or width");
+    return pc.begin();
+  }
+
+  template <class Context>
+  typename Context::iterator write(Context &ctx,
+                                   const basic_string<C> &text) const {
+    auto spec = resolve(outer, ctx);
+    basic_string<C> out;
+    format_text(out, spec, text.data(), text.size(), '"');
+    return copy_to(ctx.out(), out);
+  }
+};
+} // namespace std::__fmt

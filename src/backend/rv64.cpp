@@ -544,6 +544,7 @@ struct RV64 : Encoder {
         jump(x.imm);
         jump(x.extra);
         break;
+      case Breakpoint:
       case Trap:
         out.u32(0x00100073);
         break;

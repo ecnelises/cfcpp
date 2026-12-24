@@ -988,6 +988,8 @@ int main() {
                     self.assertTrue({"cfenv", "fenv.h"} <= accepted)
                     self.assertTrue({"csignal", "signal.h"} <= accepted)
                     self.assertTrue({"csetjmp", "setjmp.h"} <= accepted)
+                    self.assertEqual("stacktrace" in accepted, year >= 23)
+                    self.assertEqual("debugging" in accepted, year >= 26)
                     self.assertEqual("hazard_pointer" in accepted, year >= 26)
                     self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)

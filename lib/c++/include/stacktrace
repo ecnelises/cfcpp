@@ -1,0 +1,257 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/format_label>
+#include <__cf/hash>
+#include <__cf/version_stacktrace>
+#include <compare>
+#include <cstdint>
+#include <iterator>
+#include <ostream>
+#include <string>
+#include <vector>
+
+// The frontend emits immutable call-site descriptors and an activation
+// record for each caller. Only the head of the chain is thread-local.
+struct __cf_trace_site {
+  const char *function;
+  const char *file;
+  std::uint_least32_t line;
+  std::uint_least32_t column;
+};
+struct __cf_trace_frame {
+  const __cf_trace_site *site;
+  const __cf_trace_frame *parent;
+};
+extern "C" {
+inline thread_local const __cf_trace_frame *__cf_trace_top = nullptr;
+}
+
+namespace std {
+class stacktrace_entry {
+  const __cf_trace_site *__site = nullptr;
+
+public:
+  using native_handle_type = const __cf_trace_site *;
+  constexpr stacktrace_entry() noexcept = default;
+  constexpr stacktrace_entry(const stacktrace_entry &) noexcept = default;
+  constexpr stacktrace_entry &
+  operator=(const stacktrace_entry &) noexcept = default;
+  constexpr native_handle_type native_handle() const noexcept { return __site; }
+  constexpr explicit operator bool() const noexcept {
+    return __site != nullptr;
+  }
+
+  string description() const { return string(__site ? __site->function : ""); }
+  string source_file() const { return string(__site ? __site->file : ""); }
+  uint_least32_t source_line() const { return __site ? __site->line : 0; }
+
+  friend constexpr bool operator==(const stacktrace_entry &x,
+                                   const stacktrace_entry &y) noexcept {
+    return x.__site == y.__site;
+  }
+  friend constexpr strong_ordering
+  operator<=>(const stacktrace_entry &x, const stacktrace_entry &y) noexcept {
+    return x.__site <=> y.__site;
+  }
+
+  static stacktrace_entry __from(native_handle_type site) noexcept {
+    stacktrace_entry entry;
+    entry.__site = site;
+    return entry;
+  }
+};
+
+template <class Allocator> class basic_stacktrace {
+  using Traits = allocator_traits<Allocator>;
+  vector<stacktrace_entry, Allocator> __frames;
+
+public:
+  using value_type = stacktrace_entry;
+  using const_reference = const value_type &;
+  using reference = value_type &;
+  using const_iterator = const value_type *;
+  using iterator = const_iterator;
+  using reverse_iterator = std::reverse_iterator<iterator>;
+  using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+  using difference_type = ptrdiff_t;
+  using size_type = size_t;
+  using allocator_type = Allocator;
+
+  static basic_stacktrace
+  current(const allocator_type &alloc = allocator_type()) noexcept {
+    return current(0, alloc);
+  }
+  static basic_stacktrace
+  current(size_type skip,
+          const allocator_type &alloc = allocator_type()) noexcept {
+    return current(skip, size_type(-1) - skip, alloc);
+  }
+  static basic_stacktrace
+  current(size_type skip, size_type max_depth,
+          const allocator_type &alloc = allocator_type()) noexcept {
+    __builtin_cfcpp_precondition(skip <= size_type(-1) - max_depth);
+    basic_stacktrace result(alloc);
+    auto frame = __cf_trace_top;
+    while (frame && skip) {
+      frame = frame->parent;
+      --skip;
+    }
+    // Determine the exact allocation size before invoking user code.
+    size_type count = 0;
+    for (auto p = frame; p && count < max_depth; p = p->parent)
+      ++count;
+    try {
+      result.__frames.reserve(count);
+      for (size_type i = 0; i < count; ++i) {
+        result.__frames.push_back(stacktrace_entry::__from(frame->site));
+        frame = frame->parent;
+      }
+    } catch (...) {
+      return basic_stacktrace(alloc);
+    }
+    return result;
+  }
+
+  basic_stacktrace() noexcept(
+      is_nothrow_default_constructible_v<allocator_type>) = default;
+  explicit basic_stacktrace(const allocator_type &alloc) noexcept
+      : __frames(alloc) {}
+  basic_stacktrace(const basic_stacktrace &) = default;
+  basic_stacktrace(basic_stacktrace &&) noexcept = default;
+  basic_stacktrace(const basic_stacktrace &other, const allocator_type &alloc)
+      : __frames(other.__frames, alloc) {}
+  basic_stacktrace(basic_stacktrace &&other, const allocator_type &alloc)
+      : __frames(std::move(other.__frames), alloc) {}
+  basic_stacktrace &operator=(const basic_stacktrace &) = default;
+  basic_stacktrace &operator=(basic_stacktrace &&) noexcept(
+      Traits::propagate_on_container_move_assignment::value ||
+      Traits::is_always_equal::value) = default;
+  allocator_type get_allocator() const noexcept {
+    return __frames.get_allocator();
+  }
+  const_iterator begin() const noexcept { return __frames.begin(); }
+  const_iterator end() const noexcept { return __frames.end(); }
+  const_reverse_iterator rbegin() const noexcept {
+    return const_reverse_iterator(end());
+  }
+  const_reverse_iterator rend() const noexcept {
+    return const_reverse_iterator(begin());
+  }
+  const_iterator cbegin() const noexcept { return begin(); }
+  const_iterator cend() const noexcept { return end(); }
+  const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+  const_reverse_iterator crend() const noexcept { return rend(); }
+  [[nodiscard]] bool empty() const noexcept { return __frames.empty(); }
+  size_type size() const noexcept { return __frames.size(); }
+  size_type max_size() const noexcept { return __frames.max_size(); }
+  const_reference operator[](size_type index) const { return __frames[index]; }
+  const_reference at(size_type index) const { return __frames.at(index); }
+
+  void swap(basic_stacktrace &other) noexcept(
+      Traits::propagate_on_container_swap::value ||
+      Traits::is_always_equal::value) {
+    __frames.swap(other.__frames);
+  }
+};
+
+using stacktrace = basic_stacktrace<allocator<stacktrace_entry>>;
+namespace pmr {
+using stacktrace = basic_stacktrace<polymorphic_allocator<stacktrace_entry>>;
+}
+
+template <class A, class B>
+bool operator==(const basic_stacktrace<A> &x,
+                const basic_stacktrace<B> &y) noexcept {
+  if (x.size() != y.size())
+    return false;
+  for (size_t i = 0; i != x.size(); ++i)
+    if (x[i] != y[i])
+      return false;
+  return true;
+}
+template <class A, class B>
+strong_ordering operator<=>(const basic_stacktrace<A> &x,
+                            const basic_stacktrace<B> &y) noexcept {
+  if (x.size() != y.size())
+    return x.size() <=> y.size();
+  for (size_t i = 0; i != x.size(); ++i)
+    if (x[i] != y[i])
+      return x[i] <=> y[i];
+  return strong_ordering::equal;
+}
+template <class A>
+void swap(basic_stacktrace<A> &a,
+          basic_stacktrace<A> &b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
+
+inline string to_string(const stacktrace_entry &f) {
+  if (!f)
+    return string();
+  string out = f.description();
+  out += " at ";
+  out += f.source_file();
+  out += ':';
+  out += std::to_string(f.source_line());
+  return out;
+}
+template <class A> string to_string(const basic_stacktrace<A> &st) {
+  string out;
+  for (size_t i = 0; i != st.size(); ++i) {
+    if (i)
+      out += '\n';
+    out += '#';
+    out += std::to_string(i);
+    out += ' ';
+    out += std::to_string(st[i]);
+  }
+  return out;
+}
+inline ostream &operator<<(ostream &os, const stacktrace_entry &f) {
+  return os << std::to_string(f);
+}
+template <class A>
+ostream &operator<<(ostream &os, const basic_stacktrace<A> &st) {
+  return os << std::to_string(st);
+}
+
+template <> struct formatter<stacktrace_entry> {
+  __fmt::label_format<char> __spec;
+  template <class P> constexpr typename P::iterator parse(P &pc) {
+    return __spec.parse(pc, '<');
+  }
+  template <class Context>
+  typename Context::iterator format(const stacktrace_entry &f,
+                                    Context &ctx) const {
+    return __spec.write(ctx, std::to_string(f));
+  }
+};
+template <class A> struct formatter<basic_stacktrace<A>> {
+  template <class P> constexpr typename P::iterator parse(P &pc) {
+    auto &c = pc.__cursor();
+    if (c.pos < c.size && c.peek() != '}')
+      __fmt::fail("a stacktrace requires an empty format specification");
+    return pc.begin();
+  }
+  template <class Context>
+  typename Context::iterator format(const basic_stacktrace<A> &st,
+                                    Context &ctx) const {
+    return __fmt::copy_to(ctx.out(), std::to_string(st));
+  }
+};
+template <> struct hash<stacktrace_entry> {
+  size_t operator()(const stacktrace_entry &f) const noexcept {
+    return hash<stacktrace_entry::native_handle_type>()(f.native_handle());
+  }
+};
+template <class A> struct hash<basic_stacktrace<A>> {
+  size_t operator()(const basic_stacktrace<A> &st) const noexcept {
+    size_t seed = st.size();
+    for (const auto &f : st)
+      seed ^= hash<stacktrace_entry>()(f) + 0x9e3779b97f4a7c15ULL +
+              (seed << 6) + (seed >> 2);
+    return seed;
+  }
+};
+} // namespace std
+#endif

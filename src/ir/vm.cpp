@@ -209,7 +209,7 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   bool precondition = code == "E.vm.ub.precondition";
   bool checked = code.starts_with("E.vm.ub.") ||
                  code.starts_with("E.vm.erroneous.") ||
-                 code == "E.vm.terminate";
+                 code == "E.vm.terminate" || code == "E.vm.breakpoint";
   bool at_call = checked && frames && trace.back().first && library(frames - 1);
   if (at_call) {
     while (frames > 1 && library(frames - 1) && library(frames - 2) &&
@@ -1533,6 +1533,8 @@ void VM::execute_frame() {
       }
       return;
     }
+    case Breakpoint:
+      error("execution reached a breakpoint", "E.vm.breakpoint");
     case Trap:
       error("execution reached a trap in '" + name + "'", "E.vm.trap");
     default: {

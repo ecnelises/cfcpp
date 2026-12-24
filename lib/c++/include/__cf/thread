@@ -7,7 +7,7 @@
 #include <system_error>
 #include <tuple>
 #if __cplusplus >= 202302L
-#include <__cf/format_render>
+#include <__cf/format_label>
 #endif
 
 namespace std {
@@ -139,28 +139,13 @@ basic_ostream<C, T> &operator<<(basic_ostream<C, T> &out, thread::id id) {
 }
 #if __cplusplus >= 202302L
 template <class C> struct formatter<thread::id, C> {
-  __fmt::field<C> __outer;
+  __fmt::label_format<C> __spec;
   template <class P> constexpr typename P::iterator parse(P &pc) {
-    auto &c = pc.__cursor();
-    __outer = __fmt::field<C>();
-    c.alignment(__outer);
-    if (!__outer.align)
-      __outer.align = '>';
-    if (c.peek() == '0')
-      __fmt::fail("invalid thread id width");
-    if (__fmt::digit(c.peek()) || c.peek() == '{')
-      __outer.width = c.dimension(__outer.width_arg);
-    if (c.pos < c.size && c.peek() != '}')
-      __fmt::fail("invalid thread id specifier");
-    return pc.begin();
+    return __spec.parse(pc, '>');
   }
   template <class Context>
   typename Context::iterator format(thread::id id, Context &ctx) const {
-    auto text = __cf::id_text<C>(id);
-    auto field = __fmt::resolve(__outer, ctx);
-    basic_string<C> out;
-    __fmt::format_text(out, field, text.data(), text.size(), '"');
-    return __fmt::copy_to(ctx.out(), out);
+    return __spec.write(ctx, __cf::id_text<C>(id));
   }
 };
 #endif

@@ -1304,17 +1304,20 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc, "deleted definition must be the first declaration",
                  "E.delete.redeclaration");
     if (defined && prev->defined) {
-      // The target header supplies weak defaults for the replaceable
-      // global forms. A user definition takes precedence in either order.
+      // Target headers supply weak defaults for replaceable functions.
+      // A user definition takes precedence in either order.
+      bool debugger = current.name == "std::is_debugger_present" &&
+                      current.params.empty() && current.result == ty[K::Bool];
+      const char *header = debugger ? "debugging" : "new";
       auto fallback = [&](const Function &op) {
         return !ctx.opt.resources.empty() &&
-               op.loc.file == (ctx.opt.resources / "c++/include/new")
+               op.loc.file == (ctx.opt.resources / "c++/include" / header)
                                   .lexically_normal()
                                   .string();
       };
       bool placement = current.params.size() == 2 &&
                        current.params.back()->type == ty.ptr(ty[K::Void]);
-      if (!storage_operator || owner || placement ||
+      if ((!storage_operator && !debugger) || owner || placement ||
           fallback(*prev) == fallback(current))
         diagnostic(d.loc, "redefinition of function '" + current.name + "'");
       if (fallback(current)) {

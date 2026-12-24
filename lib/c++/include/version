@@ -19,6 +19,7 @@
 #include <__cf/version_coroutine>
 #include <__cf/version_cstddef>
 #include <__cf/version_cstdlib>
+#include <__cf/version_debugging>
 #include <__cf/version_deque>
 #include <__cf/version_encoding>
 #include <__cf/version_exception>
@@ -61,6 +62,7 @@
 #include <__cf/version_spanstream>
 #include <__cf/version_sstream>
 #include <__cf/version_stack>
+#include <__cf/version_stacktrace>
 #include <__cf/version_stdatomic>
 #include <__cf/version_stdbit>
 #include <__cf/version_stdckdint>

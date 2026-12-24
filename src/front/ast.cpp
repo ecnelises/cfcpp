@@ -56,6 +56,7 @@ string_view node_name(N n) {
                                           "atomic",
                                           "floating_environment",
                                           "nonlocal_jump",
+                                          "breakpoint",
                                           "varargs",
                                           "bit_cast",
                                           "string_data",

@@ -540,6 +540,12 @@ ir::Module lower_unit(Context &ctx) {
   module.target = ctx.opt.target;
   module.dialect = ctx.opt.dialect;
   add_globals(ctx, module, true);
+  bool trace = ctx.globals.contains("__cf_trace_top");
+  if (ctx.opt.stacktrace && !trace) {
+    module.data.push_back(
+        {"__cf_trace_top", string(8, 0), 8, false, false, {}, true});
+    module.data.back().thread_storage = true;
+  }
   Vars begin, end, thread_begin, thread_end;
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding || v.imported)
@@ -580,6 +586,8 @@ ir::Module lower_unit(Context &ctx) {
       if (f.ctor && !f.owner->virtual_bases.empty())
         Lower(ctx, module).function(f, true);
     }
+  if (trace || ctx.opt.stacktrace)
+    attach_stacktrace(ctx, module);
   module.verify();
   return module;
 }

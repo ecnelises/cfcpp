@@ -501,6 +501,7 @@ struct Arm64 : Encoder {
         jump(x.imm);
         jump(x.extra);
         break;
+      case Breakpoint:
       case Trap:
         word(0xd4200000);
         break;

@@ -272,6 +272,10 @@ The `current()` of [`std::source_location`](../lib/c++/include/source_location) 
 
 When referring to default arguments, the [frontend](../src/front/source_location.cpp) retains the name lookup results from the declaration and rebinds the `current()` that appear directly within them. Default member initializers use the location of the definition of the selected constructor or the location of aggregate initialization. `current()` called from other function bodies retain the location within that function. Implicitly generated default constructors use the location of the class definition.
 
+The [stacktrace and debugging guide](stacktrace.md) covers C++23 call
+site capture, allocator failure, thread and coroutine behavior, and the
+C++26 breakpoint instructions.
+
 ## Conformance requirements
 
 Standard diagnostic rules, non-well-formed programs requiring no diagnostics, implementation-defined behavior, unspecified behavior, undefined behavior, and C++26 error behavior should be handled separately. Tests do not determine expectations solely based on the results of a specific host compiler, nor do they specify portable native execution output for programs with undefined behavior. The criteria for determining check modes are detailed in the [VM documentation](vm.md).
