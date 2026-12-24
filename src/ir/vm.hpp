@@ -141,7 +141,8 @@ class VM {
                                    const vector<Value> &args);
   std::unordered_map<string, const Function *> fns;
   std::unordered_map<string, uint64_t> addresses;
-  std::unordered_map<uint64_t, string> indirect;
+  std::unordered_map<uint64_t, const Function *> indirect;
+  uint64_t bind_function(const Function &function);
   std::map<uint64_t, Region> memory;
   uint32_t rand_state = 1;
   uint64_t next = 0x10000, used = 0, registers = 0;
@@ -249,7 +250,8 @@ public:
   vector<string> program_arguments;
   uint64_t run(const string &name, const vector<uint64_t> &args = {});
   string materialize(const string &initializer, Data &dest);
-  uint64_t address(const string &sym) const;
+  uint64_t address(const string &sym);
+  const Function *function_at(uint64_t p) const;
   string read(uint64_t p, size_t n);
   void write(uint64_t p, string_view bytes);
 };

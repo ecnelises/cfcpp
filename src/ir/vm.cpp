@@ -9,6 +9,90 @@ namespace {
 struct ImmediateExit {
   uint32_t status;
 };
+
+// The virtual C runtime has no CFIR bodies. Keep signatures for address
+// formation and the same indirect argument checks used for guest code.
+// Types here describe the LP64 VM ABI, including the fixed variadic prefix.
+const Function *runtime_function(const string &name) {
+  static const Function functions[] = {
+      {"memcpy", Ptr, {Ptr, Ptr, U64}},
+      {"memmove", Ptr, {Ptr, Ptr, U64}},
+      {"memset", Ptr, {Ptr, I32, U64}},
+      {"memcmp", I32, {Ptr, Ptr, U64}},
+      {"strcmp", I32, {Ptr, Ptr}},
+      {"strncmp", I32, {Ptr, Ptr, U64}},
+      {"strlen", U64, {Ptr}},
+      {"strcoll", I32, {Ptr, Ptr}},
+      {"strxfrm", U64, {Ptr, Ptr, U64}},
+      {"strerror", Ptr, {I32}},
+      {"abort", Void},
+      {"_Exit", Void, {I32}},
+      {"malloc", Ptr, {U64}},
+      {"calloc", Ptr, {U64, U64}},
+      {"realloc", Ptr, {Ptr, U64}},
+      {"free", Void, {Ptr}},
+      {"srand", Void, {U32}},
+      {"rand", I32},
+      {"clock", I64},
+      {"mktime", I64, {Ptr}},
+      {"fopen", Ptr, {Ptr, Ptr}},
+      {"freopen", Ptr, {Ptr, Ptr, Ptr}},
+      {"tmpfile", Ptr},
+      {"tmpnam", Ptr, {Ptr}},
+      {"perror", Void, {Ptr}},
+      {"remove", I32, {Ptr}},
+      {"rename", I32, {Ptr, Ptr}},
+      {"setbuf", Void, {Ptr, Ptr}},
+      {"setvbuf", I32, {Ptr, Ptr, I32, U64}},
+      {"fclose", I32, {Ptr}},
+      {"fflush", I32, {Ptr}},
+      {"feof", I32, {Ptr}},
+      {"ferror", I32, {Ptr}},
+      {"clearerr", Void, {Ptr}},
+      {"ftell", I64, {Ptr}},
+      {"rewind", Void, {Ptr}},
+      {"fseek", I32, {Ptr, I64, I32}},
+      {"fgetpos", I32, {Ptr, Ptr}},
+      {"fsetpos", I32, {Ptr, Ptr}},
+      {"fread", U64, {Ptr, U64, U64, Ptr}},
+      {"fwrite", U64, {Ptr, U64, U64, Ptr}},
+      {"puts", I32, {Ptr}},
+      {"putchar", I32, {I32}},
+      {"getchar", I32},
+      {"fgetc", I32, {Ptr}},
+      {"getc", I32, {Ptr}},
+      {"ungetc", I32, {I32, Ptr}},
+      {"fputc", I32, {I32, Ptr}},
+      {"putc", I32, {I32, Ptr}},
+      {"fputs", I32, {Ptr, Ptr}},
+      {"fgets", Ptr, {Ptr, I32, Ptr}},
+      {.name = "printf", .result = I32, .params = {Ptr}, .variadic = true},
+      {.name = "fprintf",
+       .result = I32,
+       .params = {Ptr, Ptr},
+       .variadic = true},
+      {.name = "sprintf",
+       .result = I32,
+       .params = {Ptr, Ptr},
+       .variadic = true},
+      {.name = "snprintf",
+       .result = I32,
+       .params = {Ptr, U64, Ptr},
+       .variadic = true},
+      {.name = "scanf", .result = I32, .params = {Ptr}, .variadic = true},
+      {.name = "fscanf", .result = I32, .params = {Ptr, Ptr}, .variadic = true},
+      {.name = "sscanf", .result = I32, .params = {Ptr, Ptr}, .variadic = true},
+      {"vprintf", I32, {Ptr, Ptr}},
+      {"vfprintf", I32, {Ptr, Ptr, Ptr}},
+      {"vsprintf", I32, {Ptr, Ptr, Ptr}},
+      {"vsnprintf", I32, {Ptr, U64, Ptr, Ptr}},
+      {"vscanf", I32, {Ptr, Ptr}},
+      {"vfscanf", I32, {Ptr, Ptr, Ptr}},
+      {"vsscanf", I32, {Ptr, Ptr, Ptr}},
+  };
+  auto it = std::ranges::find(functions, name, &Function::name);
+  return it == std::end(functions) ? nullptr : it;
+}
 } // namespace
 string VM::pack(uint64_t v, int n) {
   string bytes;
@@ -286,14 +370,26 @@ void VM::put(Value p, string_view bytes, Provenance origin) {
 }
 string VM::read(uint64_t p, size_t n) { return read_bytes(pointer(p), n); }
 void VM::write(uint64_t p, string_view bytes) { put(pointer(p), bytes, {}); }
-uint64_t VM::address(const string &sym) const {
+uint64_t VM::bind_function(const Function &function) {
+  auto p = 0x4000000000000000ull + 16 * indirect.size();
+  indirect[p] = &function;
+  addresses[function.name] = p;
+  return p;
+}
+const Function *VM::function_at(uint64_t p) const {
+  auto entry = indirect.find(p);
+  return entry == indirect.end() ? nullptr : entry->second;
+}
+uint64_t VM::address(const string &sym) {
   if (current->id != 1)
     if (auto it = current->locals.find(sym); it != current->locals.end())
       return it->second;
   auto it = addresses.find(sym);
-  if (it == addresses.end())
-    error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
-  return it->second;
+  if (it != addresses.end())
+    return it->second;
+  if (auto f = runtime_function(sym))
+    return bind_function(*f);
+  error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
 }
 VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
     : mod(m), strict(constexpr_mode),
@@ -302,9 +398,7 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
   current = &threads[1];
   for (auto &f : m.functions) {
     fns[f.name] = &f;
-    auto p = 0x4000000000000000ull + 16 * indirect.size();
-    indirect[p] = f.name;
-    addresses[f.name] = p;
+    bind_function(f);
   }
   for (auto &d : m.data)
     addresses[d.name] = template_data(d);
@@ -1262,7 +1356,7 @@ void VM::execute_frame() {
       if (x.op == Indirect) {
         if (!indirect.contains(a.bits) || (checked && a.origin.owner != a.bits))
           ub("function-pointer", "invalid indirect call");
-        auto &fn = *fns.at(indirect.at(a.bits));
+        auto &fn = *indirect.at(a.bits);
         if (checked) {
           if (fn.result != x.type || params.size() < fn.params.size() ||
               (!fn.variadic && params.size() != fn.params.size()) ||
@@ -1273,7 +1367,8 @@ void VM::execute_frame() {
               ub("call-type", "incompatible argument in indirect call");
         }
       }
-      const auto &callee = x.op == Indirect ? indirect.at(a.bits) : x.symbol;
+      const auto &callee =
+          x.op == Indirect ? indirect.at(a.bits)->name : x.symbol;
       if (auto it = fns.find(callee); it != fns.end()) {
         enter(*current, *it->second, std::move(params), x.dst,
               &x.variadic_types);

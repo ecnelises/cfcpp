@@ -43,6 +43,7 @@ class Runtime:
         self.thread_template = b""
         self.zone_names = {}
         self.functions = {}
+        self.stubs = {}
         self.data_imports = set()
         self.stdout = bytearray()
         self.stderr = bytearray()
@@ -75,7 +76,10 @@ class Runtime:
         if name in self.stdio.symbols:
             self.data_imports.add(name)
             return self.stdio.symbols[name]
+        if name in self.stubs:
+            return self.stubs[name]
         address = STUBS + 16 * len(self.functions)
+        self.stubs[name] = address
         self.functions[address] = name
         self.machine.mem_write(address, b"\xc3" if self.x64 else b"\xc0\x03\x5f\xd6")
         return address

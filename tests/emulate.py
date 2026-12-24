@@ -75,6 +75,71 @@ def activate_thread(runtime):
     return block
 
 
+def macho_import(runtime, libraries, ordinal, name):
+    if not 0 < ordinal <= len(libraries) or libraries[ordinal-1] != b"/usr/lib/libSystem.B.dylib":
+        raise ValueError("unexpected external dylib")
+    return runtime.symbol(name.removeprefix("_"))
+
+
+def bind_macho(program, runtime, segments, libraries):
+    # LC_DYLD_INFO pointer binds also cover addresses embedded in ordinary
+    # globals. These locations have no entry in the indirect symbol table.
+    pos = ordinal = addend = offset = 0
+    name = None
+    base = size = 0
+
+    def integer(signed=False):
+        nonlocal pos
+        value = 0
+        for shift in range(0, 64, 7):
+            if pos == len(program):
+                break
+            byte = program[pos]
+            pos += 1
+            value |= (byte & 127) << shift
+            if byte < 128:
+                if signed and byte & 64:
+                    value -= 1 << (shift + 7)
+                return value
+        raise ValueError("invalid Mach-O bind integer")
+
+    while pos < len(program):
+        op, arg = divmod(program[pos], 16)
+        pos += 1
+        if op == 0:
+            break
+        if op in (1, 2):
+            ordinal = arg if op == 1 else integer()
+        elif op == 4:
+            end = program.index(0, pos)
+            name = program[pos:end].decode()
+            pos = end + 1
+        elif op == 5:
+            if arg != 1:
+                raise ValueError("expected Mach-O pointer bind")
+        elif op == 6:
+            addend = integer(signed=True)
+        elif op == 7:
+            if arg >= len(segments):
+                raise ValueError("missing Mach-O bind segment")
+            base, size = segments[arg]
+            offset = integer()
+        elif op == 8:
+            # LLD uses a wrapping unsigned delta to move backwards.
+            offset = (offset + integer()) & 0xffffffffffffffff
+        elif 9 <= op <= 12:
+            count = integer() if op == 12 else 1
+            skip = integer() if op in (10, 12) else arg * 8 if op == 11 else 0
+            if not base or not name or offset + (count-1) * (8+skip) + 8 > size:
+                raise ValueError("invalid Mach-O bind location")
+            value = macho_import(runtime, libraries, ordinal, name) + addend
+            for _ in range(count):
+                runtime.machine.mem_write(base + offset, struct.pack("<Q", value))
+                offset = (offset + 8 + skip) & 0xffffffffffffffff
+        else:
+            raise ValueError("unsupported Mach-O bind opcode")
+
+
 def load_macho(data, runtime):
     u = runtime.machine
     magic, arch = struct.unpack_from("<II", data, 0)
@@ -84,6 +149,8 @@ def load_macho(data, runtime):
     offset = 32
     base = start = symbols = strings = indirect = None
     pointers = []
+    segments = []
+    bindings = b""
     descriptors = []
     template = None
     libraries = []
@@ -91,6 +158,7 @@ def load_macho(data, runtime):
         kind, size = struct.unpack_from("<II", data, offset)
         if kind == 0x19:  # LC_SEGMENT_64, preferred base (no slide)
             addr, n, f, length = struct.unpack_from("<4Q", data, offset + 24)
+            segments.append((addr, n))
             if n and addr:
                 u.mem_map(addr, (n+4095) & -4096)
                 u.mem_write(addr, data[f:f+length])
@@ -111,6 +179,9 @@ def load_macho(data, runtime):
                     pointers.append((address, length, reserved))
         if kind == 0x80000028:
             start, = struct.unpack_from("<Q", data, offset + 8)
+        if kind in (0x22, 0x80000022):
+            begin, length = struct.unpack_from("<II", data, offset + 16)
+            bindings = data[begin:begin+length]
         if kind == 2:
             symbols, _, strings = struct.unpack_from("<III", data, offset + 8)
         if kind == 0xb:
@@ -119,6 +190,7 @@ def load_macho(data, runtime):
             name_offset, = struct.unpack_from("<I", data, offset + 8)
             libraries.append(data[offset + name_offset:offset + size].split(b"\0")[0])
         offset += size
+    bind_macho(bindings, runtime, segments, libraries)
     for address, length, reserved in pointers:
         for i in range(length // 8):
             index, = struct.unpack_from("<I", data, indirect + (reserved + i) * 4)
@@ -126,12 +198,9 @@ def load_macho(data, runtime):
                 continue
             name_idx, kind, _, desc, value = struct.unpack_from("<IBBHQ", data, symbols + index*16)
             if kind & 14 == 0:  # N_UNDF
-                ordinal = desc >> 8
-                if not 0 < ordinal <= len(libraries) or libraries[ordinal-1] != b"/usr/lib/libSystem.B.dylib":
-                    raise ValueError("unexpected external dylib")
                 begin = strings + name_idx
                 name = data[begin:data.index(0, begin)].decode()
-                value = runtime.symbol(name.removeprefix("_"))
+                value = macho_import(runtime, libraries, desc >> 8, name)
             u.mem_write(address + i*8, struct.pack("<Q", value))
     if descriptors:
         if not template or not 0 < template[1] <= (64 << 20):

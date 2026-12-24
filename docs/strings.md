@@ -2,6 +2,17 @@
 
 [`basic_string`](../lib/c++/include/string) and [`basic_string_view`](../lib/c++/include/__cf/string_view) use the character type and `char_traits` of the target platform. The terminating character of an empty string is always readable. A view represents a sequence with a length and does not guarantee a null character at the end. Comparison, search, and copy operations all handle embedded null characters.
 
+## Freestanding C strings
+
+The [freestanding operations](https://timsong-cpp.github.io/cppwp/n5050/cstring.syn)
+in `<cstring>` and `<string.h>` work without linking a target C runtime.
+[The byte primitives](../lib/c++/include/__cf/freestanding_string)
+compare unsigned bytes and select the direction of an overlapping
+move using the flat address space of the native targets. Hosted builds
+use the corresponding libc functions. The checked VM tracks pointer
+provenance and initialization across a copy and diagnoses overlapping
+`memcpy` ranges.
+
 ## Comparisons
 
 The [view comparisons](https://eel.is/c++draft/string.view.comparison)

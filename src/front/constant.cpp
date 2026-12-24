@@ -379,9 +379,8 @@ std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
         if (value >= addr && value - addr <= d.bytes.size())
           return Constant{0, d.name, int64_t(value - addr)};
       }
-      for (auto &f : m.functions)
-        if (value == vm.address(f.name))
-          return Constant{0, f.name};
+      if (auto fn = vm.function_at(value))
+        return Constant{0, fn->name};
       fail(e->loc, "pointer is not a constant address", "E.constexpr");
     }
     return Constant{value};

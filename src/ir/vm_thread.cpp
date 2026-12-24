@@ -175,8 +175,9 @@ std::optional<VM::Value> VM::thread_call(const string &name,
     if (!indirect.contains(start.bits) ||
         (checked && start.origin.owner != start.bits))
       ub("function-pointer", "invalid thread entry address");
-    auto &fn = *fns.at(indirect.at(start.bits));
-    if (fn.result != Ptr || fn.params != vector<Type>{Ptr} || fn.variadic)
+    auto &fn = *indirect.at(start.bits);
+    if (!fns.contains(fn.name) || fn.result != Ptr ||
+        fn.params != vector<Type>{Ptr} || fn.variadic)
       ub("call-type", "thread entry must take and return a pointer");
     resolve(args[0], 8, true, 8);
     auto id = next_thread++;

@@ -28,6 +28,31 @@ When an operation within the target standard library triggers undefined behavior
 
 These restrictions constrain the partial execution resources of the VM, while compile time, parsing memory, and host overhead should be constrained separately; executing untrusted compiler input still requires the use of an isolated environment.
 
+## Function addresses
+
+Guest definitions take precedence over [virtual C functions](../src/ir/vm.cpp).
+The VM assigns an address to a runtime function when a relocation or
+address expression first needs it. An indirect call checks the pointer
+origin, result type, fixed parameter types, argument count and variadic
+boundary before dispatch. These checks use CFIR types, so distinct
+source pointer types can share the same representation. A call through
+`&std::memcpy`, for example, preserves initialization and provenance
+and diagnoses overlap just like a direct call.
+
+Constant evaluation can preserve a function address in an initializer.
+This does not make the runtime function callable in a constant expression.
+An unresolved symbol still produces `E.vm.unresolved`. A signature
+mismatch produces `E.vm.ub.call-type` at the call site.
+
+For comparison, the [Mach-O test loader](../tests/emulate.py) processes
+the pointer bind opcodes in
+[dyld information](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h).
+Each imported function receives one stub address. The
+[same address](../tests/conformance/cases/library/runtime-pointer-table.cpp)
+can occur in ordinary data, thread templates and the indirect symbol
+table. The model loads at the preferred address and supports the
+libSystem imports used by the tests.
+
 ## Guest threads
 
 The [interpreter](../src/ir/vm_thread.cpp) stores resumable call frames

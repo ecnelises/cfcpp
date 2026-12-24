@@ -7,15 +7,19 @@
 
 namespace std {
 extern "C" {
+#if __STDC_HOSTED__ || defined(__CFCPP_VM__)
 void *memcpy(void *, const void *, size_t) noexcept;
 void *memmove(void *, const void *, size_t) noexcept;
 void *memset(void *, int, size_t) noexcept;
 int memcmp(const void *, const void *, size_t) noexcept;
 int strcmp(const char *, const char *) noexcept;
 int strncmp(const char *, const char *, size_t) noexcept;
+size_t strlen(const char *) noexcept;
+#else
+#include <__cf/freestanding_string>
+#endif
 int strcoll(const char *, const char *) noexcept;
 size_t strxfrm(char *, const char *, size_t) noexcept;
-size_t strlen(const char *) noexcept;
 char *strerror(int) noexcept;
 }
 
