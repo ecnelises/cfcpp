@@ -6,10 +6,74 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+import tomllib
 
 from run import STATUSES, write
 from runner.plan import BASE, DRAFTS, VM_MODES, load_cases, load_gaps, require
 from runner.snapshot import snapshot
+
+
+def requirements(reviews, cases, lookup, results):
+    """Join reviewed requirements to the same validated observations as the clause table."""
+    plan = {(case.id, case.year): case for case in cases}
+    roles = ("positive", "negative", "boundary", "difference")
+    matrix = {}
+    for name, rule in reviews.items():
+        require(isinstance(rule, dict) and
+                set(rule) <= {"clause", "claim", "support", "years", *roles},
+                f"{name}: invalid requirement fields")
+        clause, claim = rule.get("clause"), rule.get("claim")
+        require(all(isinstance(s, str) and s.strip() for s in (clause, claim)),
+                f"{name}: expected clause and claim")
+        years = rule.get("years", list(DRAFTS))
+        require(isinstance(years, list) and years and all(type(y) is int and y in DRAFTS for y in years)
+                and len(set(years)) == len(years), f"{name}: invalid editions")
+        support = rule.get("support")
+        require(support in ("implemented", "partial", "unimplemented", "unverified", "known-failure"),
+                f"{name}: invalid review")
+        editions = {}
+        for year in years:
+            require(clause in lookup[year], f"{name}: unknown clause for C++{year}")
+            editions[f"c++{year}"] = {"draft": DRAFTS[year], "number": lookup[year][clause],
+                                     "evidence": []}
+        seen = set()
+        for role in roles:
+            ids = rule.get(role, [])
+            require(isinstance(ids, list) and all(isinstance(i, str) for i in ids),
+                    f"{name}: expected a list of {role} cases")
+            for case_id in ids:
+                require(case_id not in seen, f"{name}: repeated case {case_id}")
+                seen.add(case_id)
+                expectations = set()
+                for year in years:
+                    case = plan.get((case_id, year))
+                    require(case and clause in case.clauses,
+                            f"{name}: {case_id} must cite {clause} in C++{year}")
+                    if role in ("negative", "positive"):
+                        require((case.mode in ("diagnose", *VM_MODES)) == (role == "negative"),
+                                f"{name}: {case_id} has the wrong polarity")
+                    expected = {"mode": case.mode}
+                    if case.code:
+                        expected["code"] = case.code
+                    if case.mode == "run":
+                        expected["result"] = case.result
+                        if case.stdout or case.stderr:
+                            expected.update(stdout=case.stdout, stderr=case.stderr)
+                    expectations.add(tuple(expected.items()))
+                    status = results.get((case_id, DRAFTS[year]), "UNMEASURED")
+                    editions[f"c++{year}"]["evidence"].append(
+                        {"id": case_id, "role": role, "expected": expected, "vm_O0": status})
+                require(role != "difference" or len(expectations) > 1,
+                        f"{name}: {case_id} has no edition difference")
+        require(seen or support in ("unimplemented", "unverified"), f"{name}: missing evidence")
+        matrix[name] = {"claim": claim, "clause": clause, "review": support, "editions": editions}
+    return matrix
+
+
+def reviewed_cases(cases, lookup, results):
+    reviews = tomllib.loads((BASE / "requirements.toml").read_text())
+    require(reviews, "empty requirement inventory")
+    return requirements(reviews, cases, lookup, results)
 
 
 def observations(files, cases, hashes):
@@ -72,6 +136,7 @@ def main():
         binary, cases, hashes = snapshot(args.bin.resolve(), cases, Path(work))
         measured = observations(args.report, cases, hashes)
         report = {"format": "cfcpp.inventory/1", "snapshot_sha256": hashes,
+                  "requirements": reviewed_cases(cases, lookup, measured),
                   "case_files": len({case.id for case in cases}), "editions": {}}
         for year in DRAFTS:
             standard = f"c++{year}"

@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from inventory import edition, observations
+from inventory import edition, observations, requirements, reviewed_cases
 from runner.execute import Invocation, Translation, Verdict, compare, diagnostic, outcome, run_one
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
 from run import (bounded_map, counts, junit, progress, schedule, sweeps, runtime_roots,
@@ -125,6 +125,29 @@ class TestHarness(unittest.TestCase):
                 save(dict(row, **change))
                 with self.assertRaises(ValueError):
                     observations([report], cases, hashes)
+
+    def test_requirement_evidence(self):
+        cases = [self.case, replace(self.case, year=26, mode="run", code="", result=42)]
+        lookup = {20: {"dcl.pre": "1"}, 26: {"dcl.pre": "2"}}
+        rule = dict(clause="dcl.pre", claim="Edition change", support="partial",
+                    years=[20, 26], difference=[self.case.id])
+        results = {(self.case.id, "n5050"): "PASS"}
+
+        def evaluate(**changes):
+            return requirements({"rule": dict(rule, **changes)}, cases, lookup, results)["rule"]
+
+        row = evaluate()
+        self.assertEqual(row["review"], "partial")
+        old, new = [e["evidence"][0] for e in row["editions"].values()]
+        self.assertEqual(old["vm_O0"], "UNMEASURED")
+        self.assertEqual(old["expected"]["code"], self.case.code)
+        self.assertEqual(new["vm_O0"], "PASS")
+        self.assertEqual(new["expected"], {"mode": "run", "result": 42})
+        for change in [dict(positive=[self.case.id]), dict(support="PASS"), dict(years=[20]),
+                       dict(difference=["unknown"]), dict(difference=[]), dict(clause="bad"),
+                       dict(difference=[], negative=[self.case.id]), dict(years=[20, 20])]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                evaluate(**change)
 
     def test_run_streams(self):
         with TemporaryDirectory() as work:
@@ -513,6 +536,7 @@ class TestHarness(unittest.TestCase):
     def test_edition_index(self):
         cases, data = load_cases()
         load_gaps(cases)
+        reviewed_cases(cases, data, {})
         self.assertNotIn("expr.assign", data[23])
         self.assertEqual(data[26]["expr.assign"], "7.6.19")
         self.assertNotIn("cpp.embed", data[20])

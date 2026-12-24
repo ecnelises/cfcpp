@@ -44,6 +44,20 @@ make conformance-strict TEST_FLAGS='--targets vm --levels 0 --progress 500'
 make inventory INVENTORY_FLAGS='--report build/strict.json'
 ~~~
 
+The `requirements` table joins [reviewed claims](requirements.toml) to
+the same VM observations. Each claim names one clause and applies to the
+listed years, defaulting to all three. The review describes the narrow
+claim and can be `implemented`, `partial`, `unimplemented`, `unverified`
+or `known-failure`. An observed pass never upgrades a review.
+
+Give each fixture one role per claim. A positive case must translate,
+a negative case expects a diagnostic or checked trap, and a boundary
+case exercises an edge condition. A difference case must change its
+expected mode, diagnostic, return or output across the listed editions.
+The harness validates fixture IDs and clause tags in every edition.
+An unmeasured observation remains `UNMEASURED` even for an implemented
+claim. The table is a sample. Several entries share a fixture.
+
 The inventory accepts multiple `--report` inputs for disjoint selections.
 It checks the compiler, library, fixture tree (including shared headers
 and binary resources), models, clause index and gap table against the

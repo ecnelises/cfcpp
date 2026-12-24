@@ -1,0 +1,69 @@
+# A review applies only to the stated behavior. Each fixture must cite
+# the clause in every listed edition. An observation never changes a review.
+[qualified-function-declarators]
+clause = "dcl.fct"
+claim = "An ordinary pointer or reference cannot target a cv/ref-qualified function. A pointer to member can."
+support = "implemented"
+positive = ["templates/qualified-function-substitution"]
+negative = ["language/qualified-function-pointer", "language/qualified-function-reference"]
+boundary = ["library/trait-referenceable"]
+
+[alias-unused-arguments]
+clause = "temp.alias"
+claim = "Substitute unused dependent type arguments when matching partial specializations through an alias."
+support = "implemented"
+boundary = ["templates/alias-unused-argument"]
+positive = ["templates/alias-deduce-part"]
+
+[unknown-bound-deduction]
+clause = "temp.deduct.type"
+claim = "An unknown array bound does not supply a deduced non-type template argument."
+support = "implemented"
+boundary = ["templates/unknown-array-bound"]
+
+[cv-array-elements]
+clause = "meta.trans.cv"
+claim = "Top-level cv transformations affect array elements and preserve the cv of a pointee."
+support = "implemented"
+positive = ["library/trait-cv-arrays"]
+boundary = ["library/trait-incomplete-specialization"]
+
+[reference-formation]
+clause = "meta.trans.ref"
+claim = "Reference transformations preserve non-referenceable types and collapse existing references."
+support = "implemented"
+positive = ["library/remove-reference-shapes"]
+boundary = ["library/trait-referenceable", "library/trait-incomplete-specialization"]
+
+[pointer-formation]
+clause = "meta.trans.ptr"
+claim = "Adding a pointer handles cv void and qualified functions. Removing one preserves inner qualifiers."
+support = "implemented"
+positive = ["library/trait-pointer-layers"]
+boundary = ["library/trait-referenceable", "library/trait-incomplete-specialization"]
+
+[member-pointer-categories]
+clause = "meta.unary.cat"
+claim = "Classify ordinary, data member and function member pointers independently of top-level cv."
+support = "implemented"
+positive = ["library/member-pointer-traits"]
+boundary = ["library/trait-pointer-layers"]
+
+[array-dimensions]
+clause = "meta.unary.prop.query"
+claim = "Rank includes unknown bounds and extent counts dimensions from the outside."
+support = "implemented"
+positive = ["library/meta-arrays"]
+boundary = ["library/trait-unknown-array", "library/trait-class-deduction"]
+
+[array-decay]
+clause = "meta.trans.other"
+claim = "Array decay removes one bound while retaining the nested element type and its qualifiers."
+support = "implemented"
+boundary = ["library/trait-unknown-array"]
+
+[fold-subsumption]
+clause = "temp.constr.order"
+claim = "Corresponding logical folds over the same pack can participate in constraint subsumption from C++26."
+support = "implemented"
+difference = ["templates/constraint-fold"]
