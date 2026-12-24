@@ -26,18 +26,39 @@ async function check(bytes, expected, text = '') {
   passed++
 }
 
+async function compareVM(source, flags, value, output = '') {
+  const reference = JSON.parse(tool('cfcpp', ['--json', '--run', ...flags, source]))
+  assert.equal(reference.result, value, source)
+  assert.equal(reference.stdout, output, source)
+  const module = tool('cfcpp', ['--target=wasm64', ...flags, source, '-o', '-'])
+  await check(module, reference.result, reference.stdout)
+}
+
+// Selected freestanding fixtures. Keep the hosted matrix independent of Node.
+const fixtures = [
+  [20, 'language/range-for-lifetime-old'],
+  [23, 'language/range-for-lifetime-order'],
+  [26, 'language/range-for-lifetime-order'],
+  [26, 'templates/constraint-fold'],
+  [23, 'language/active-union-common'],
+  [23, 'language/adl-member-pointer'],
+  [23, 'language/auto-function-pointer'],
+  [23, 'language/auto-pointer-ref'],
+  [23, 'language/anonymous-union-alignment'],
+  [23, 'language/bit-field-aggregate'],
+  [23, 'language/byte-transfer-aggregate'],
+  [23, 'language/byte-transfer-std-bit-cast-enum']
+]
+
 for (const opt of ['-O0', '-O2']) {
   for (const [name, value, output] of [
     ['sum', 45], ['geometry', 42, 'hello cfcpp\n'],
     ['records', 0, '1 lime\n3 apple\n3 olive\n'], ['generator', 0, '7\n9\n11\n19\n']
   ]) {
-    const source = 'examples/' + name + '.cpp'
-    const module = tool('cfcpp', ['--target=wasm64', opt, source, '-o', '-'])
-    await check(module, value, output)
-    const reference = JSON.parse(tool('cfcpp', ['--json', '--run', opt, source]))
-    assert.equal(reference.result, value)
-    assert.equal(reference.stdout, output ?? '')
+    await compareVM('examples/' + name + '.cpp', [opt], value, output)
   }
+  for (const [edition, name] of fixtures)
+    await compareVM('tests/conformance/cases/' + name + '.cpp', [opt, '-std=c++' + edition], 42)
   for (const edition of ['20', '23', '26']) {
     const source = readFileSync('examples/range-lifetime.cpp')
     await check(compile(source, opt, '-std=c++' + edition), edition === '20' ? 1 : 0)

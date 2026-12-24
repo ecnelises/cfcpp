@@ -9,7 +9,7 @@ node scripts/wasm.mjs build/records.wasm
 make wasm
 ```
 
-The runner prints the same three sorted rows as the native example. It passes the return value of a parameterless `main` to the shell, so `examples/sum.cpp` exits with 45. The test target uses a Memory64 engine, tested with Node 24.4. It compares sample programs with the checked VM, exercises C++20/23/26 range lifetimes and validates modules from the split pipeline.
+The runner prints the same three sorted rows as the native example. It passes the return value of a parameterless `main` to the shell, so `examples/sum.cpp` exits with 45. The test target uses a Memory64 engine, tested with Node 24.4. It compares sample programs and selected conformance fixtures with the checked VM at `-O0` and `-O2`. Cases exercise C++20/23/26 range lifetimes, fold constraints, function pointers, union layout and byte transfers. It also validates modules from the split pipeline.
 
 ```sh
 build/bin/cfcpp-fe --target=wasm64 examples/sum.cpp |
