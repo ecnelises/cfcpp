@@ -129,9 +129,11 @@ the rounded product. The clause tests cover exceptional inputs separately.
 
 The current implementation has partial math coverage. Directed rounding and
 exception flags for transcendental functions, NaN payload strings,
-extended floating-point types and the full set of error conditions
-remain open. The library uses the target errno interface
-for the domain and range errors it reports.
+additional [extended formats](status.md#fixed-width-floating-point-types)
+and the full set of error conditions remain open. The library uses the
+target errno interface for the domain and range errors it reports.
+The VM and freestanding targets use a thread-local integer supplied by
+[`<cerrno>`](../lib/c++/include/cerrno).
 
 ## Exponentials and logarithms
 

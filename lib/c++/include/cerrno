@@ -177,7 +177,7 @@
 #define EWOULDBLOCK 11
 #endif
 
-#if defined(__CFCPP_VM__)
+#if defined(__CFCPP_VM__) || !__STDC_HOSTED__
 inline thread_local int __cf_errno = 0;
 #define errno __cf_errno
 #elif defined(_WIN32)
