@@ -226,6 +226,7 @@ Json Module::json() const {
       if (in.loc)
         n["loc"] = in.loc.json();
       put(n, "volatile", in.vol);
+      put(n, "byte_transfer", in.byte_transfer);
       code.push_back(std::move(n));
     }
     Json fn{{"name", f.name},
@@ -237,6 +238,12 @@ Json Module::json() const {
     put(fn, "variadic", f.variadic);
     put(fn, "constexpr", f.constant);
     put(fn, "library", f.library);
+    if (!f.indeterminate_params.empty()) {
+      Json::Array indices;
+      for (int i : f.indeterminate_params)
+        indices.emplace_back(i);
+      fn["indeterminate_params"] = std::move(indices);
+    }
     if (f.startup)
       fn["startup"] = f.startup;
     fns.push_back(std::move(fn));
@@ -341,6 +348,9 @@ Module Module::parse(const Json &j) {
       f.startup = v.at("startup").integer();
     for (auto &p : v.at("params").array())
       f.params.push_back(parse_type(p.str()));
+    if (!v.get("indeterminate_params").null())
+      for (auto &i : v.at("indeterminate_params").array())
+        f.indeterminate_params.push_back(i.integer());
     for (auto &entry : v.at("code").array()) {
       auto &n = f.code.emplace_back();
       n.op = parse_op(entry.at("op").str());
@@ -361,6 +371,7 @@ Module Module::parse(const Json &j) {
         for (auto &type : entry.at("variadic_types").array())
           n.variadic_types.push_back(type.str());
       n.vol = flag(entry, "volatile");
+      n.byte_transfer = flag(entry, "byte_transfer");
       if (auto &l = entry.get("loc"); !l.null())
         n.loc = {l.at("file").str(), l.at("line").integer(),
                  l.at("column").integer()};

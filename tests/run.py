@@ -208,6 +208,53 @@ class IR(unittest.TestCase):
             error = tool("vm", "--json", "--entry=" + name, "--arg=0", "-", input=checked, ok=False)
             self.assertEqual(json.loads(error)["code"], "E.vm.ub.division")
 
+    def test_byte_transfer_ir(self):
+        source = """struct C { unsigned char bits:3; int n; };
+extern "C" int pick(C x [[indeterminate]], int index, C y [[indeterminate]]) {
+    unsigned char byte = index ? x.bits : y.bits;
+    byte = 42;
+    return byte;
+}
+int main() { auto p = pick; C x, y; return p(x, 1, y); }"""
+        for target in ("vm", "x86_64-linux"):
+            raw = tool("fe", "-std=c++26", "--target=" + target, "-", input=source)
+            original = json.loads(raw)
+            for level in ("-O0", "-O1", "-O2"):
+                ir = tool("opt", level, "-", input=raw)
+                pick = next(f for f in json.loads(ir)["functions"] if f["name"] == "pick")
+                ops = {x["op"] for x in pick["code"] if x.get("byte_transfer")}
+                if target == "vm":
+                    self.assertEqual(pick["indeterminate_params"], [0, 2])
+                    self.assertEqual(ops, {"load", "load_bits"})
+                    self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+                else:
+                    self.assertNotIn("indeterminate_params", pick)
+                    self.assertFalse(ops)
+
+            def reject(*, indices=None, op=None, kind=None, standard="c++26"):
+                bad = copy.deepcopy(original)
+                bad["standard"] = standard
+                fn = next(f for f in bad["functions"] if f["name"] == "pick")
+                if indices is not None:
+                    fn["indeterminate_params"] = indices
+                if op:
+                    node = next(x for x in fn["code"] if x["op"] == op
+                                and (kind is None or x.get("type") == kind))
+                    node["byte_transfer"] = True
+                error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+                self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+
+            if target == "vm":
+                for indices in ([-1], [1], [3], [0, 0], [2, 0]):
+                    reject(indices=indices)
+                reject(standard="c++23")
+                for op in ("arg", "store"):
+                    reject(op=op)
+                reject(op="load", kind="i32")
+            else:
+                reject(indices=[0])
+                reject(op="load", kind="u8")
+
     def test_bit_count_ir(self):
         for op, x in (("clz", 1 << 21), ("ctz", 1 << 42), ("popcount", (1 << 42) - 1)):
             with self.subTest(op=op):

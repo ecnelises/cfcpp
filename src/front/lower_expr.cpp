@@ -28,6 +28,14 @@ bool discarded_read(Expr e) {
   return (e->lvalue || e->xvalue) && e->type->is_volatile &&
          volatile_operand(e);
 }
+bool transfer_byte(Ty type) {
+  // [basic.indet] char8_t and unrelated enums can have the same CFIR
+  // representation without the language's byte transfer permissions.
+  return type->k == K::UChar ||
+         (type->k == K::Char && type->elem->k == K::UChar) ||
+         (type->k == K::Enum && type->plain->name == "std::byte" &&
+          type->ir_type() == ir::U8);
+}
 void Lower::discard(Expr e) {
   if ((e->lvalue || e->xvalue) && !discarded_read(e))
     place(e);
@@ -69,6 +77,7 @@ int Lower::load(int p, Ty t, Variable *bits) {
     return p;
   int id = b.emit(ir::Load, t->ir_type(), {p});
   out.code.back().vol = t->is_volatile;
+  out.code.back().byte_transfer = checked && transfer_byte(t);
   return id;
 }
 void Lower::store(int p, int v, Ty t, Variable *bits) {
@@ -460,7 +469,11 @@ int Lower::select(Expr e, bool address, int destination) {
     temps.push_back({destination, e->type, e});
   if (destination)
     return destination;
+  if (result && eval && !address && transfer_byte(e->type))
+    return external("__cf_constexpr_byte", t, {result});
   int id = result ? b.emit(ir::Load, t, {result}) : 0;
+  if (id && checked && !address && transfer_byte(e->type))
+    out.code.back().byte_transfer = true;
   if (fields.slot && !fields.choices.empty())
     selected_bits.emplace(id, std::move(fields));
   return id;
@@ -532,7 +545,7 @@ int Lower::external(const string &symbol, ir::Type t, vector<int> args) {
   return b.emit(ir::Call, t, std::move(args), 0, 0, symbol);
 }
 void Lower::call_arguments(Expr e, Ty signature, size_t first,
-                           vector<int> &args) {
+                           vector<int> &args, bool indirect) {
   for (size_t i = first; i < e->children.size(); ++i) {
     auto arg = e->arg(i);
     auto formal = i - first < signature->params.size()
@@ -542,8 +555,11 @@ void Lower::call_arguments(Expr e, Ty signature, size_t first,
       formal = arg->type;
     if (formal && formal->indirect_value()) {
       int copy = allocate(formal);
-      if (checked && e->fn && i - first < e->fn->params.size() &&
-          e->fn->params[i - first]->indeterminate)
+      if (checked && indirect && ctx.opt.dialect.year >= 26)
+        external("__cf_indeterminate", ir::Void,
+                 {copy, args.front(), b.literal(args.size() - 1)});
+      else if (checked && e->fn && i - first < e->fn->params.size() &&
+               e->fn->params[i - first]->indeterminate)
         external("__cf_indeterminate", ir::Void, {copy});
       init(copy, formal, arg);
       args.push_back(copy);
@@ -603,7 +619,7 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     args.insert(args.end(), inherited_call->arguments.begin(),
                 inherited_call->arguments.end());
   else
-    call_arguments(e, signature, first, args);
+    call_arguments(e, signature, first, args, indirect);
   // A matching placement delete must reuse the converted arguments if
   // initialization fails, without evaluating the placement list again.
   if (arguments)
@@ -685,8 +701,23 @@ int Lower::value(Expr e) {
     return b.emit(ir::FenvSet, ir::Void, {image});
   }
   case N::BitCast:
+    if (eval && transfer_byte(e->type))
+      return external("__cf_constexpr_byte", t,
+                      {place(e->bits ? e : e->arg())});
     if (e->bits)
       return load(place(e), e->type);
+    if (checked && transfer_byte(e->type)) {
+      // [bit.cast] The destination can preserve an unknown representation
+      // even when an ordinary read of the source type would be invalid.
+      if (e->arg()->lvalue || e->arg()->xvalue) {
+        int address = place(e->arg());
+        int id = load(address, e->type, e->arg()->bit_field());
+        out.code.back().vol = e->arg()->type->is_volatile;
+        return id;
+      }
+      if (transfer_byte(e->arg()->type))
+        return value(e->arg());
+    }
     return b.emit(ir::BitCast, t, {value(e->arg())});
   case N::ExceptionOp:
     return exception_operation(e);
@@ -740,6 +771,9 @@ int Lower::value(Expr e) {
       return member_present(v);
     if (e->text == "base")
       return adjust_pointer(v, int64_t(e->bits), e->arg()->type->elem->record);
+    if (checked && t == ir::U8 && !transfer_byte(e->type) &&
+        transfer_byte(e->arg()->type))
+      return b.emit(ir::Cast, t, {v});
     return cast(v, e->arg()->type->ir_type(), t);
   }
   case N::Binary:

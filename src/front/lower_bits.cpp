@@ -68,7 +68,11 @@ int Lower::access_bits(int p, Ty t, const BitChoice &choice,
       b.mark(next);
   }
   b.mark(end);
-  return write ? 0 : b.emit(ir::Load, kind, {result});
+  if (write)
+    return 0;
+  int id = b.emit(ir::Load, kind, {result});
+  out.code.back().byte_transfer = checked && transfer_byte(t);
+  return id;
 }
 
 int Lower::load_bits(int p, Ty type, Variable *field) {
@@ -87,6 +91,7 @@ int Lower::load_bits(int p, Ty type, Variable *field) {
   if (checked) {
     auto id = b.emit(LoadBits, representation, {p}, width, shift);
     out.code.back().vol = type->is_volatile;
+    out.code.back().byte_transfer = transfer_byte(type);
     return cast(id, representation, result);
   }
   auto unit = unit_type(type);

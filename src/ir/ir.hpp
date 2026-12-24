@@ -127,6 +127,9 @@ struct Inst {
   // The IR representation alone cannot distinguish long from long long
   // on LP64 or identify a pointee type for a checked va_arg.
   vector<string> variadic_types;
+  // Only checked unsigned ordinary character and std::byte loads may
+  // carry an uninitialized value through the operations in [basic.indet].
+  bool byte_transfer = false;
 };
 struct Function {
   string name;
@@ -139,6 +142,9 @@ struct Function {
   bool constant = false;
   int startup = 0;      // +1 for initialization, -1 for termination.
   bool library = false; // Attribute preconditions to the enclosing user call.
+  // Indirect calls must select the initial storage category before the
+  // caller constructs a by-value class parameter in its argument slot.
+  vector<int> indeterminate_params;
   int max_id() const;
   vector<Type> types() const;
   std::unordered_map<int, int> labels() const;

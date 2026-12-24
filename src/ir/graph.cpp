@@ -211,6 +211,13 @@ void Module::verify() const {
     if (f.params.size() > 4096 ||
         std::ranges::find(f.params, Void) != f.params.end())
       reject("invalid parameter list in '" + f.name + "'");
+    int previous = -1;
+    for (int i : f.indeterminate_params) {
+      if (target.arch != Target::VM || dialect.year < 26 || i <= previous ||
+          size_t(i) >= f.params.size() || f.params[i] != Ptr)
+        reject("invalid indeterminate parameter in '" + f.name + "'");
+      previous = i;
+    }
   }
   for (auto &f : functions) {
     int n = int(f.code.size());
@@ -261,6 +268,9 @@ void Module::verify() const {
       if (x.vol && x.op != Load && x.op != Store && x.op != LoadBits &&
           x.op != StoreBits)
         bad("volatile requires a load or store");
+      if (x.byte_transfer && (target.arch != Target::VM || x.type != U8 ||
+                              (x.op != Load && x.op != LoadBits)))
+        bad("byte transfer requires a checked unsigned byte load");
     }
     if (frame + 8ull * max_id > INT_MAX / 2)
       reject("frame too large in '" + f.name + "'");

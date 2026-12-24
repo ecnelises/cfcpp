@@ -48,8 +48,12 @@ void persist(Lower &lower, FrameLayout &layout) {
     b.loc = x.loc;
     int dst = x.dst;
     for (int &src : x.args)
-      if (saved[src] && reload(src, i))
+      if (saved[src] && reload(src, i)) {
         src = b.emit(ir::Load, types[src], {lower.offset(frame, saved[src])});
+        // An internal spill restores the register including its byte state.
+        if (lower.checked && fn.code.back().type == ir::U8)
+          fn.code.back().byte_transfer = true;
+      }
     if (x.op == ir::Alloc && !lower.coroutine.transient.contains(dst)) {
       if (lower.checked) {
         // Give each execution of a declaration a fresh guest identity.
@@ -223,6 +227,8 @@ void Lower::outline_coroutine(Function &f) {
   }
   for (auto param : f.params) {
     auto type = param->type;
+    if (checked && type->indirect_value() && param->indeterminate)
+      entry.indeterminate_params.push_back(int(entry.params.size()));
     int incoming = arg(type->ir_type());
     if (type->ref() || type->indirect_value())
       wrapper.locals[param] = incoming;
@@ -287,11 +293,15 @@ void Lower::outline_coroutine(Function &f) {
     if (!type->ref() && !type->indirect_value())
       incoming = wrapper.load(incoming, type);
     auto value = pass(type->ir_type(), incoming);
+    if (checked && transfer_byte(type))
+      out.code.back().byte_transfer = true;
     if (type->ref()) {
       locals[param] = value;
       continue;
     }
     auto dst = locals[param] = allocate(type);
+    if (checked && param->indeterminate)
+      external("__cf_indeterminate", ir::Void, {dst});
     if (type->object())
       transfer(dst, value, type, false, true, type->is_const);
     else

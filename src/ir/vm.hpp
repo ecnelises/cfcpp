@@ -31,14 +31,6 @@ class VM {
     uint8_t terminator = 0;
     bool operator==(const Provenance &) const = default;
   };
-  struct Value {
-    uint64_t bits = 0;
-    Provenance origin;
-    Type type = Void;
-    Value() = default;
-    Value(uint64_t n) : bits(n) {}
-    Value(uint64_t n, Provenance p) : bits(n), origin(p) {}
-  };
   enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew, Allocator };
   // The byte mask separates lack of a value from lack of a live object.
   // InactiveMember is storage for an inactive field of a *live*
@@ -58,6 +50,15 @@ class VM {
   };
   static constexpr char inactive_bytes[]{Inactive, InactiveMember, Retained, 0};
   static constexpr char inactive_elements[]{Inactive, Retained, 0};
+  struct Value {
+    uint64_t bits = 0;
+    Provenance origin;
+    Type type = Void;
+    ByteState state = Initialized;
+    Value() = default;
+    Value(uint64_t n) : bits(n) {}
+    Value(uint64_t n, Provenance p) : bits(n), origin(p) {}
+  };
   struct Region {
     string bytes, initialized;
     bool writable;
@@ -76,11 +77,13 @@ class VM {
     std::map<size_t, vector<NewObject>> new_objects;
     std::map<size_t, NewObject> allocator_blocks;
     std::map<size_t, Provenance> pointers;
-    // Keep ordinary bytes compact. Only partially written bytes need
-    // an additional bit mask, which follows representation copies.
-    std::map<size_t, uint8_t> partial;
-    uint8_t known_bits(size_t at) const;
-    void initialize_bits(size_t at, uint8_t mask);
+    // Store masks only for mixed bytes. Bits in neither mask are erroneous.
+    struct BitState {
+      uint8_t known, indeterminate;
+    };
+    std::map<size_t, BitState> partial;
+    BitState bit_state(size_t at) const;
+    void write_bits(size_t at, uint8_t mask, ByteState state);
     void forget(size_t at, size_t size);
     struct Placement {
       size_t size;
@@ -194,8 +197,8 @@ class VM {
   void forget_members(Region &r, Value p, size_t size);
   void copy_members(Region &dst, Value a, const Region &src, Value b, size_t n);
   [[noreturn]] void uninitialized(char state);
-  uint64_t bit_access(Value p, Type type, int shift, int width,
-                      std::optional<uint64_t> write, bool vol = false);
+  Value bit_access(Value p, Type type, int shift, int width,
+                   std::optional<Value> write, bool vol, bool transfer = false);
   string read_bytes(Value p, size_t n);
   void check_terminator(Value p, string_view bytes) const;
   void put(Value p, string_view bytes, Provenance origin, bool vol = false);

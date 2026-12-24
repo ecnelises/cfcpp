@@ -811,6 +811,8 @@ void Lower::function(Function &f, bool as_base) {
   }
   for (auto v : f.params) {
     auto t = v->type;
+    if (checked && t->indirect_value() && v->indeterminate)
+      out.indeterminate_params.push_back(int(out.params.size()));
     int param = argument(t->ir_type());
     if (t->ref() || t->indirect_value())
       locals[v] = param;
@@ -819,10 +821,6 @@ void Lower::function(Function &f, bool as_base) {
       store(dst, param, t);
       live.push_back({dst, t});
     }
-    // An indirect call does not carry parameter attributes in its
-    // signature. Class parameters can still contain uninitialized bytes.
-    if (checked && t->indirect_value() && v->indeterminate)
-      external("__cf_indeterminate", ir::Void, {param});
     bind_reflection(v);
   }
   parameters_end = live.size();

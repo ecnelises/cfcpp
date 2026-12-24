@@ -149,20 +149,33 @@ Module load_image(const Json &j, string &entry) {
     fail("native IR in VM image");
   return m;
 }
-uint8_t VM::Region::known_bits(size_t at) const {
-  if (initialized[at] == Initialized)
-    return 0xff;
-  auto it = partial.find(at);
-  return it == partial.end() ? 0 : it->second;
+VM::Region::BitState VM::Region::bit_state(size_t at) const {
+  switch (initialized[at]) {
+  case Initialized:
+    return {0xff, 0};
+  case Uninitialized:
+  case Erroneous:
+    if (auto it = partial.find(at); it != partial.end())
+      return it->second;
+    return {0, uint8_t(initialized[at] == Erroneous ? 0 : 0xff)};
+  default:
+    return {0, 0xff};
+  }
 }
-void VM::Region::initialize_bits(size_t at, uint8_t mask) {
-  if (!mask || initialized[at] == Initialized)
+void VM::Region::write_bits(size_t at, uint8_t mask, ByteState state) {
+  if (!mask || (initialized[at] == Initialized && state == Initialized))
     return;
-  uint8_t bits = known_bits(at) | mask;
-  if (bits == 0xff) {
-    initialized[at] = Initialized;
+  auto bits = bit_state(at);
+  bits.known = (bits.known & ~mask) | (state == Initialized ? mask : 0);
+  bits.indeterminate =
+      (bits.indeterminate & ~mask) | (state == Uninitialized ? mask : 0);
+  initialized[at] = bits.known == 0xff   ? Initialized
+                    : bits.indeterminate ? Uninitialized
+                                         : Erroneous;
+  if (bits.known == 0xff || bits.indeterminate == 0xff ||
+      (!bits.known && !bits.indeterminate))
     partial.erase(at);
-  } else
+  else
     partial[at] = bits;
 }
 void VM::Region::forget(size_t at, size_t size) {
@@ -246,9 +259,8 @@ VM::Value VM::alloc(size_t n, Storage storage, bool init, bool writable) {
   uint64_t p = next;
   next += align_up(n, 16) + 16;
   used += n;
-  auto initial = mod.dialect.year >= 26 && storage == Automatic && !strict
-                     ? Erroneous
-                     : Uninitialized;
+  auto initial = mod.dialect.year >= 26 && storage == Automatic ? Erroneous
+                                                                : Uninitialized;
   memory.emplace(p, Region{string(n, '\0'),
                            string(n, init ? Initialized : initial), writable,
                            storage, initial});
@@ -338,8 +350,8 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
           "E.vm.erroneous.uninitialized");
   ub("uninitialized", "read of an uninitialized object");
 }
-uint64_t VM::bit_access(Value p, Type type, int shift, int width,
-                        std::optional<uint64_t> write, bool vol) {
+VM::Value VM::bit_access(Value p, Type type, int shift, int width,
+                         std::optional<Value> write, bool vol, bool transfer) {
   auto n = size(type);
   auto [r, o] =
       resolve(p, n, write.has_value(), n, false, shift + width, shift);
@@ -354,7 +366,7 @@ uint64_t VM::bit_access(Value p, Type type, int shift, int width,
   }
   uint64_t mask = UINT64_MAX >> (64 - width);
   uint64_t result = 0;
-  bool erroneous = false;
+  ByteState state = Initialized;
   for (int i = 0; i < n; ++i) {
     uint8_t part = uint8_t((mask << shift) >> (8 * i));
     if (!part)
@@ -362,24 +374,26 @@ uint64_t VM::bit_access(Value p, Type type, int shift, int width,
     auto at = o + i;
     auto old = uint8_t(r->bytes[at]);
     if (write) {
-      auto bits = uint8_t((*write << shift) >> (8 * i));
+      auto bits = uint8_t((write->bits << shift) >> (8 * i));
       r->bytes[at] = char((old & ~part) | (bits & part));
-      r->initialize_bits(at, part);
+      r->write_bits(at, part, write->state);
     } else {
-      if ((r->known_bits(at) & part) != part) {
-        if (r->initialized[at] != Erroneous)
-          uninitialized(Uninitialized);
-        erroneous = true;
-      }
+      auto bits = r->bit_state(at);
+      if (bits.indeterminate & part)
+        state = Uninitialized;
+      else if ((bits.known & part) != part && state == Initialized)
+        state = Erroneous;
       result |= uint64_t(old & part) << (8 * i);
     }
   }
-  if (erroneous)
-    uninitialized(Erroneous);
+  if (state != Initialized && (!transfer || (strict && state == Uninitialized)))
+    uninitialized(state);
   result >>= shift;
   if (sign(type) && (result & (uint64_t{1} << (width - 1))))
     result |= ~mask;
-  return result;
+  Value field{result};
+  field.state = state;
+  return field;
 }
 string VM::read_bytes(Value p, size_t n) {
   auto [r, o] = resolve(p, n);
@@ -534,6 +548,8 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
       if (f.startup == 1)
         invoke(f.name, {});
   auto result = invoke(name, params);
+  if (result.state != Initialized)
+    uninitialized(result.state);
   if (!strict && fns.contains("__cf_tls_fini"))
     invoke("__cf_tls_fini", {Value{0}});
   if (!strict)
@@ -593,7 +609,7 @@ string VM::export_object(Value out, Data &dest) {
   // distinguish two template parameter objects with the same value.
   string mask(dest.bytes.size(), '\0');
   for (size_t i = 0; i < dest.bytes.size(); ++i) {
-    mask[i] = char(r.known_bits(i));
+    mask[i] = char(r.bit_state(i).known);
     dest.bytes[i] &= mask[i];
   }
   dest.inactive.clear();
@@ -678,7 +694,14 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     p.origin.terminator = uint8_t(width);
     return p;
   }
-  if (name == "__cf_indeterminate" && args.size() == 1) {
+  if (name == "__cf_indeterminate" && (args.size() == 1 || args.size() == 3)) {
+    if (args.size() == 3) {
+      auto it = indirect.find(args[1].bits);
+      if (it == indirect.end() ||
+          !std::ranges::binary_search(it->second->indeterminate_params,
+                                      int(args[2].bits)))
+        return 0;
+    }
     auto [region, offset] = resolve(args.front(), 0);
     if (offset || region->storage != Automatic)
       error("invalid indeterminate storage");
@@ -686,8 +709,18 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       region->initial = Uninitialized;
       std::ranges::replace(region->initialized, char(Erroneous),
                            char(Uninitialized));
+      for (auto &[at, bits] : region->partial)
+        bits.indeterminate = uint8_t(~bits.known);
     }
     return 0;
+  }
+  if (strict && name == "__cf_constexpr_byte" && args.size() == 1) {
+    // A representation copy or a compiler spill has no source-level
+    // lvalue-to-rvalue conversion, even when the value is indeterminate.
+    auto [r, at] = resolve(args.front(), 1);
+    Value value{uint8_t(r->bytes[at])};
+    value.state = ByteState(r->initialized[at]);
+    return value;
   }
   if (strict && name == "__cf_unknown_binding" && args.size() == 1) {
     auto [region, at] = resolve(args.front(), 0);
@@ -1359,6 +1392,24 @@ void VM::execute_frame() {
     int r = x.args.empty() ? 0 : x.args[0],
         s = x.args.size() < 2 ? 0 : x.args[1];
     Value a = values[r], b = values[s], v;
+    // A friendly byte can travel through parameter initialization, a
+    // result object and a simple assignment. Its numeric bits cannot be
+    // observed by arithmetic, promotions, control flow or a host builtin.
+    if (x.op != Call && x.op != Indirect && x.op != Ret && x.op != Store &&
+        x.op != StoreBits &&
+        (a.state != Initialized || b.state != Initialized ||
+         x.args.size() > 2)) {
+      ByteState state = Initialized;
+      for (int id : x.args) {
+        auto current_state = values[id].state;
+        if (current_state == Uninitialized)
+          uninitialized(Uninitialized);
+        if (current_state == Erroneous)
+          state = Erroneous;
+      }
+      if (state != Initialized)
+        uninitialized(state);
+    }
     switch (x.op) {
     case Nop:
     case Label:
@@ -1471,10 +1522,11 @@ void VM::execute_frame() {
         ub("representation", "invalid bool representation");
       break;
     case LoadBits:
-      v = bit_access(a, x.type, x.extra, int(x.imm), std::nullopt);
+      v = bit_access(a, x.type, x.extra, int(x.imm), std::nullopt, x.vol,
+                     x.byte_transfer);
       break;
     case StoreBits:
-      bit_access(a, types[s], x.extra, int(x.imm), b.bits, x.vol);
+      bit_access(a, types[s], x.extra, int(x.imm), b, x.vol);
       continue;
     case SaveContext:
       save_context(a, x.dst);
@@ -1543,6 +1595,16 @@ void VM::execute_frame() {
     case Load: {
       int n = size(x.type);
       auto [m, o] = resolve(a, n, false, n);
+      if (x.byte_transfer) {
+        v.bits = uint8_t(m->bytes[o]);
+        v.state = ByteState(m->initialized[o]);
+        // [expr.const.core] excludes the lvalue-to-rvalue conversion
+        // of an indeterminate object even when [basic.indet] permits
+        // propagation. Erroneous bytes can be overwritten before use.
+        if (strict && v.state == Uninitialized)
+          uninitialized(v.state);
+        break;
+      }
       auto bytes = read_bytes(a, n);
       for (int i = n - 1; i >= 0; --i)
         v.bits = (v.bits << 8) | uint8_t(bytes[i]);
@@ -1561,8 +1623,10 @@ void VM::execute_frame() {
     case AtomicStore:
     case Store: {
       int n = size(types[s]);
-      resolve(a, n, true, n);
+      auto [region, at] = resolve(a, n, true, n);
       put(a, pack(b.bits, n), b.origin, x.vol);
+      if (b.state != Initialized)
+        region->initialized[at] = b.state;
       continue;
     }
     case Copy:
@@ -1598,6 +1662,9 @@ void VM::execute_frame() {
               &x.variadic_types);
         return;
       }
+      for (auto &param : params)
+        if (param.state != Initialized)
+          uninitialized(param.state);
       if (current->calls.size() >= size_t(depth_limit))
         error("evaluation call depth exceeded", "E.vm.limit");
       if (!strict && ((callee == "raise" && params.size() == 1) ||

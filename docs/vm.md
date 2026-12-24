@@ -193,9 +193,15 @@ For a function parameter, the first declaration determines this property.
 It survives [template argument deduction](../tests/conformance/cases/language/indeterminate-template.cpp)
 and [a change of parameter names](../tests/conformance/cases/vm/indeterminate-template-forward.cpp).
 A [later declaration](../tests/conformance/cases/diagnostics/parameter-attribute-late.cpp)
-cannot add it. The VM marks storage before constructing a known class
-parameter. For indirect calls it applies the callee's attribute on entry,
-so a read during argument construction may still use the default category.
+cannot add it. The VM marks storage before constructing a class
+parameter. For an [indirect call](../tests/conformance/cases/vm/indeterminate-ctor-indirect.cpp)
+it looks up the function at the selected address. This includes the
+[final overrider](../tests/conformance/cases/vm/indeterminate-ctor-virtual.cpp)
+for virtual dispatch. The optional CFIR function field
+`indeterminate_params` lists zero-based pointer argument indices for
+these parameters in strictly increasing order. Indexing includes hidden
+result and object pointers. The verifier accepts this field for C++26
+VM code.
 
 | Operation in C++26 | VM result |
 | --- | --- |
@@ -203,14 +209,34 @@ so a read during argument construction may still use the default category.
 | Read an [uninitialized field of an annotated parameter](../tests/conformance/cases/vm/indeterminate-parameter-first.cpp) | `E.vm.ub.uninitialized` |
 | Copy [erroneous bytes to the heap](../tests/conformance/cases/vm/indeterminate-copy-local-heap.cpp) and then read the integer | `E.vm.erroneous.uninitialized` |
 | Read an integer with [both kinds of bytes](../tests/conformance/cases/vm/indeterminate-copy-mixed.cpp) | `E.vm.ub.uninitialized` |
+| Copy an [erroneous byte through a function](../tests/conformance/cases/language/byte-transfer-return.cpp) and overwrite it before use | Success |
+| [Promote a copied byte](../tests/conformance/cases/vm/byte-transfer-copy.cpp) to `int` | `E.vm.erroneous.uninitialized` at the promotion |
+| Read an [indeterminate field surrounded by erroneous bits](../tests/conformance/cases/vm/byte-transfer-annotated-field.cpp) | `E.vm.ub.uninitialized` |
 
 Representation copies preserve the source byte states, including partial
 bit-field initialization. Indeterminate bits take precedence over
 erroneous bits when evaluating a value under
 [basic.indet](https://timsong-cpp.github.io/cppwp/n5050/basic.indet).
-The checks for copying uninitialized-friendly types through expressions
-remain incomplete. The VM does not choose a usable numeric value for an
-erroneous read.
+For an unsigned ordinary character or `std::byte`, the frontend marks
+checked `u8` loads and bit-field loads with `byte_transfer`. These can
+pass the category through initialization, assignment, compatible casts,
+conditional expressions, parameter passing and return. A scalar transfer
+assigns one category to the destination value. A representation copy
+retains separate categories even for neighboring fields in one byte.
+Observation by arithmetic, a branch, a conversion to another type or a
+host builtin stops execution at the point of use. The VM does not choose
+a usable numeric value for an erroneous read.
+
+During [constant evaluation](https://timsong-cpp.github.io/cppwp/n5050/expr.const.core),
+an lvalue-to-rvalue conversion of an indeterminate object is forbidden.
+This includes [explicitly annotated bytes](../tests/conformance/cases/diagnostics/byte-transfer-constexpr-indeterminate.cpp).
+A [representation copy](../tests/conformance/cases/language/byte-transfer-constexpr-bit-cast-indeterminate.cpp)
+can still preserve the bits. A C++26
+[erroneous byte](../tests/conformance/cases/language/byte-transfer-constexpr-local.cpp)
+can be replaced before any numeric use. The final constant object must
+have valid constituent values. Padding, inactive subobjects and
+arbitrary combinations of nested types in `bit_cast` still have
+incomplete coverage.
 
 ## Coroutines
 
