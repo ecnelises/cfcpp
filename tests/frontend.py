@@ -223,13 +223,13 @@ int main() { example::Site::record(); }
                 error = json.loads(tool("check", "--json", src, ok=False))
                 self.assertEqual(error["code"], "E.builtin.signature")
 
-        def check_native_model(self, name, year, expected):
+        def check_native_model(self, name, year, expected, *flags):
             src = ROOT / f"tests/programs/{name}.cpp"
             with tempfile.TemporaryDirectory() as tmp:
                 exe = Path(tmp) / name
                 for opt in ("-O0", "-O2"):
                     with self.subTest(opt=opt):
-                        tool("", f"-std=c++{year}", opt, src, "-o", exe)
+                        tool("", f"-std=c++{year}", opt, *flags, src, "-o", exe)
                         result = subprocess.run([exe], cwd=tmp, timeout=30, capture_output=True, text=True)
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual((result.stdout, result.stderr), (expected, ""))
@@ -293,8 +293,9 @@ int main() { example::Site::record(); }
 
         def test_bit_counts(self):
             for year in (20, 26):
-                with self.subTest(year=year):
-                    self.check_native_model("bit_counts", year, "196864 bit count inputs\n")
+                for flags in ((), ("-D__CFCPP_PORTABLE_BIT_COUNTS=1",)):
+                    with self.subTest(year=year, flags=flags):
+                        self.check_native_model("bit_counts", year, "196864 bit count inputs\n", *flags)
 
         def test_packed_bits(self):
             self.check_native_model("packed_bits", 20, "16384 transitions\n")

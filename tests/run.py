@@ -284,6 +284,24 @@ int main() { auto p = pick; C x, y; return p(x, 1, y); }"""
                 reject(indices=[0])
                 reject(op="load", kind="u8")
 
+    def test_bit_count_library_paths(self):
+        source = """#include <bit>
+static_assert(std::countl_zero(0u) == 32 && std::countr_zero(0ull) == 64);
+static_assert(std::popcount(255u) == 8 && std::popcount(0u) == 0);
+int counts(unsigned n) {
+  return std::popcount(n) + std::countl_zero(n) + std::countr_zero(n);
+}
+int main() { return counts(42u); }"""
+        ops = {"clz", "ctz", "popcount"}
+        for flags in ((), ("-D__CFCPP_PORTABLE_BIT_COUNTS=1",)):
+            with self.subTest(flags=flags):
+                raw = tool("fe", "--target=vm", *flags, "-", input=source)
+                emitted = {i["op"] for f in json.loads(raw)["functions"] for i in f["code"]}
+                self.assertEqual(emitted & ops, set() if flags else ops)
+                for level in ("-O0", "-O2"):
+                    ir = tool("opt", level, "-", input=raw)
+                    self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 30)
+
     def test_bit_count_ir(self):
         for op, x in (("clz", 1 << 21), ("ctz", 1 << 42), ("popcount", (1 << 42) - 1)):
             with self.subTest(op=op):

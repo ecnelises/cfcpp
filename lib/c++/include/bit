@@ -39,7 +39,16 @@ concept __bit_unsigned =
 template <class T>
   requires __bit_unsigned<T>
 constexpr int countl_zero(T x) noexcept {
+#ifdef __CFCPP_PORTABLE_BIT_COUNTS
+  int n = sizeof(T) * 8;
+  while (x) {
+    x >>= 1;
+    --n;
+  }
+  return n;
+#else
   return __builtin_cfcpp_clz(x);
+#endif
 }
 template <class T>
   requires __bit_unsigned<T>
@@ -49,7 +58,18 @@ constexpr int countl_one(T x) noexcept {
 template <class T>
   requires __bit_unsigned<T>
 constexpr int countr_zero(T x) noexcept {
+#ifdef __CFCPP_PORTABLE_BIT_COUNTS
+  if (!x)
+    return sizeof(T) * 8;
+  int n = 0;
+  while (!(x & 1)) {
+    x >>= 1;
+    ++n;
+  }
+  return n;
+#else
   return __builtin_cfcpp_ctz(x);
+#endif
 }
 template <class T>
   requires __bit_unsigned<T>
@@ -59,7 +79,16 @@ constexpr int countr_one(T x) noexcept {
 template <class T>
   requires __bit_unsigned<T>
 constexpr int popcount(T x) noexcept {
+#ifdef __CFCPP_PORTABLE_BIT_COUNTS
+  int n = 0;
+  while (x) {
+    x &= x - 1;
+    ++n;
+  }
+  return n;
+#else
   return __builtin_cfcpp_popcount(x);
+#endif
 }
 
 template <class T>
