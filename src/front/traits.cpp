@@ -167,6 +167,37 @@ Ty Parser::transform() {
     return choose ? a : b;
   }
   Ty t = type_id(true);
+  if (op == "binding_element") {
+    need(",");
+    auto index = constant(ctx, expression(2));
+    auto minimum = take(",") ? constant(ctx, expression(2)) : 0;
+    need(")");
+    // Probe auto&& [...elements] = declval<T>() in an unrelated scope.
+    // A type requirement can test the binding without instantiating the
+    // body of a function with a deduced return type.
+    auto object = t->ref() ? t->elem : t;
+    if (!object->object() && !object->array())
+      diagnostic(loc, "expected a class or array type", "E.trait");
+    auto source = ctx.make(N::Unresolved, loc, object);
+    source->lvalue = t->k == K::Ref;
+    source->xvalue = !source->lvalue;
+    Parser probe(ctx, {});
+    probe.template_depth = template_depth;
+    probe.unevaluated = 1;
+    probe.unrelated_access = true;
+    Vars elements;
+    try {
+      probe.decompose({{Kind::Id, "...elements", loc}},
+                      ty.ref(ty[K::Auto], true), {}, source, false, &elements);
+    } catch (const Error &e) {
+      if (!e.notes.empty() || e.code == "E.static_assert")
+        throw;
+      diagnostic(loc, e.what(), "E.trait");
+    }
+    if (elements.size() < minimum || index >= elements.size())
+      diagnostic(loc, "too few structured bindings", "E.trait");
+    return elements[index]->type;
+  }
   need(")");
   if (op == "remove_reference")
     return t->ref() ? t->elem : t;

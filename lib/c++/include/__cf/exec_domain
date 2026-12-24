@@ -2,19 +2,18 @@
 #include <__cf/exec_signatures>
 
 namespace std::execution {
+// [exec.snd.expos] The binding must have room for both tag and data.
+// Probe its validity in the immediate context of the alias.
 namespace __detail {
-template <class S> auto sender_tag_of(S &&s) {
-  auto &&[tag, data, ... children] = static_cast<S &&>(s);
-  return type_identity<decay_t<decltype(tag)>>{};
-}
 template <class S>
-concept Tagged = requires(S &s) { s.__tag; } || requires(S &s) { s.tag; } ||
-                 requires { typename tuple_size<remove_cvref_t<S>>::type; };
-} // namespace __detail
+using BoundTag = __builtin_cfcpp_type(binding_element, S, 0, 2);
+}
 template <sender S>
-using tag_of_t = typename decltype(__detail::sender_tag_of(declval<S>()))::type;
+using tag_of_t = decltype(auto(declval<__detail::BoundTag<S> &>()));
 
 namespace __detail {
+template <class S>
+concept Tagged = requires { typename tag_of_t<S>; };
 template <class Tag, class S, class E>
 concept TagTransform = Tagged<S> && requires(S &&s, const E &e) {
   tag_of_t<S>().transform_sender(Tag(), static_cast<S &&>(s), e);

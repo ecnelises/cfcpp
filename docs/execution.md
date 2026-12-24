@@ -34,6 +34,14 @@ its value completion domain and then in its start domain before computing
 signatures or connecting it. A custom domain can also implement
 `apply_sender` for an eager consumer.
 
+[`tag_of_t<S>`](https://timsong-cpp.github.io/cppwp/n5050/exec.snd.expos)
+tests a structured binding of the sender in an unrelated context. A tag
+needs a second binding for data. The [front end](../src/front/traits.cpp)
+uses the ordinary decomposition rules for access, base classes, tuple
+protocol customization and the value category of the sender. An invalid
+binding or an invalid copy of the first element can discard a candidate
+during substitution.
+
 `connect` constructs an operation state. The caller keeps the state at a
 stable address until a completion operation begins. The [unary adaptors](../lib/c++/include/__cf/exec_adapt)
 store the receiver and bound arguments alongside a directly constructed
@@ -190,8 +198,7 @@ checks nested operations on two workers, frame lifetime, cancellation and
 exception delivery. The [clause tests](../tests/conformance/cases/library)
 use the `exec-` prefix.
 
-Automatic tag dispatch currently recognizes tuple-like senders and senders
-with a `tag` or `__tag` field. Some combinations of completion scheduler
+Some combinations of completion scheduler
 queries, custom domains, throwing stop callbacks and allocator-aware
 adaptors still need coverage. Bulk work outside a customized domain runs sequentially.
 Long chains of synchronous sender completions can exhaust the thread stack

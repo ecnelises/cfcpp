@@ -91,7 +91,11 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     if (size->object() && !size->incomplete() &&
         member_owner(size->record, "value", loc)) {
       tuple = true;
+      // The binding count is a constant expression even in a type
+      // requirement where calls to get<I> are unevaluated.
+      auto saved = std::exchange(unevaluated, 0);
       auto value = named("::" + size->name + "::value", loc);
+      unevaluated = saved;
       if (!value->type || !value->type->integral())
         diagnostic(loc, "tuple_size::value must be an integral constant",
                    "E.binding.size");
@@ -166,6 +170,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     // precedence over ADL. There is no ordinary unqualified lookup.
     Parser accessor(ctx, {});
     accessor.template_depth = template_depth;
+    accessor.unevaluated = unevaluated;
     Expr target = nullptr;
     if (auto r = member_owner(t->record, "get", where)) {
       auto name = r->name + "::get";
