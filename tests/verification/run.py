@@ -140,6 +140,37 @@ class Suite:
                 if row["name"].startswith("bits.") and "complement" not in row["name"]:
                     require(row["target_ops"] == {"const": 1, "ret": 1}, row)
 
+    def byte_states(self, target, year):
+        # The oracle replaces only the public predicates, leaving the
+        # signatures and compiled helper definitions identical. A defined,
+        # true result must be refined by each implementation for every input.
+        laws = ("deposit", "update", "disjoint", "compression", "recover",
+                "observe", "merge", "read_after_write", "neighbors",
+                "last_write", "commute")
+        mutants = ("overwrite", "omit_indeterminate", "whole_byte", "first_error")
+        expected = {"byte_" + name: "PROVED" for name in laws}
+        expected.update({"mutant_" + name: "COUNTEREXAMPLE" for name in mutants})
+        flags = [arg for name in expected for arg in ("--function", name)]
+        cmd = [self.bin / "cfcpp-fe", "--target=" + target, f"-std=c++{year}",
+               HERE / "byte_laws.cpp"]
+        original = subprocess.run(cmd, capture_output=True, check=True, timeout=30).stdout
+        oracle = json.loads(original)
+        public = {f["name"] for f in oracle["functions"] if not f.get("local")}
+        require(public == expected.keys(), public)
+        for function in oracle["functions"]:
+            if function["name"] in public:
+                require(function["return"] == "bool", function["name"])
+                function["code"] = [dict(op="const", type="bool", id=1, imm=1),
+                                    dict(op="ret", args=[1])]
+        data = json.dumps(oracle, sort_keys=True).encode()
+        candidate = self.work / "bytes.cfir"
+        for level in ("-O0", "-O2"):
+            optimized = subprocess.run([self.bin / "cfcpp-opt", level, "-"], input=original,
+                                       capture_output=True, check=True, timeout=30).stdout
+            candidate.write_bytes(optimized)
+            group = f"storage.c++{year}.{target}.{level[1:]}"
+            self.check(group, data, "--against", candidate, *flags, expected=expected)
+
     def source(self, target, year):
         path = HERE / "scalars.cpp"
         cmd = [self.bin / "cfcpp-fe", "--target=" + target, f"-std=c++{year}", path]
@@ -197,6 +228,7 @@ def main():
         for year in args.year or (20, 23, 26):
             for target in args.target or TARGETS:
                 suite.source(target, year)
+                suite.byte_states(target, year)
         result = suite.result()
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")

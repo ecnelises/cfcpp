@@ -1,4 +1,5 @@
 #pragma once
+#include "ir/byte_state.hpp"
 #include "ir/ir.hpp"
 #include <deque>
 #include <functional>
@@ -32,22 +33,8 @@ class VM {
     bool operator==(const Provenance &) const = default;
   };
   enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew, Allocator };
-  // The byte mask separates lack of a value from lack of a live object.
-  // InactiveMember is storage for an inactive field of a *live*
-  // class. Unlike an inactive array element, an ordinary class field
-  // is still a constituent of that class for [basic.memobj].
-  enum ByteState : char {
-    Uninitialized = 0,
-    Initialized = 1,
-    // [basic.indet] Representation copies preserve the category of
-    // each byte, even when the destination has different storage.
-    Erroneous = 2,
-    Inactive = 3,
-    InactiveMember = 4,
-    // A destructor ends the lifetime without clearing the storage.
-    // [obj.lifetime] may later determine a new value from those bytes.
-    Retained = 5
-  };
+  using ByteState = byte_state::State;
+  using enum byte_state::State;
   static constexpr char inactive_bytes[]{Inactive, InactiveMember, Retained, 0};
   static constexpr char inactive_elements[]{Inactive, Retained, 0};
   struct Value {

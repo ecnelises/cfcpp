@@ -178,6 +178,39 @@ solver-independent export.
 
 ## Checked storage model
 
+### Symbolic checks
+
+The interpreter and [the predicates](../tests/verification/byte_laws.cpp)
+include the same [mask operations](../src/ir/byte_state.hpp). A live byte
+has a known mask `k` and an indeterminate mask `i`. They are disjoint,
+and all remaining bits are erroneous. The predicate inputs use
+`k & ~i` for the known mask. Every disjoint pair is its own preimage,
+so this construction reaches every valid pair. The same argument holds
+for reducing a bit index to its low three bits and for mapping a byte
+to the three live categories.
+
+`make verify-ir` checks eleven predicates for each draft and native
+target at `-O0` and `-O2`. The reference returns true for every input.
+The candidate must therefore be defined and true on that entire domain.
+
+| Predicates | Property |
+| --- | --- |
+| `deposit`, `update` | An arbitrary bit takes its data and category from the selected input. |
+| `disjoint` | A valid pair of masks remains disjoint after every write. |
+| `compression`, `recover` | A single tag suffices exactly for uniform bytes and reconstructs both masks. |
+| `observe`, `merge` | Reading a mask agrees with a scan of all eight positions, and two observations combine as a union. |
+| `read_after_write`, `neighbors` | Reading back a nonempty selection gives the stored category. Disjoint observations are unchanged. |
+| `last_write`, `commute` | A later write supersedes an earlier one on the same selection. Disjoint writes commute. |
+
+The initial masks are disjoint, so the preservation check supplies the
+inductive step for repeated updates. Four incorrect predicates exercise
+counterexample generation and VM replay. The proof covers the compiled
+CFIR of the scalar helpers under the integer model. It assumes the
+frontend lowering, solver and encoder are correct. Sparse map management,
+pointer access, and lifetime checks are outside the symbolic model.
+
+### Execution checks
+
 The [storage checks](../tests/verification/storage.py) compare
 [`cfcpp-vm --batch`](vm.md#batch-execution) with a finite reference
 model for C++26. Each byte is an eight-character string, low bit first.

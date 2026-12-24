@@ -174,7 +174,7 @@ install: all
 
 # Test fixtures are inputs to the lexer and diagnostics. Their spelling,
 # line breaks and columns are part of the test.
-STYLE_FILES := $(SOURCES) tests/unicode.cpp tests/abi/varargs.cpp tests/verification/scalars.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
+STYLE_FILES := $(SOURCES) tests/unicode.cpp tests/abi/varargs.cpp tests/verification/scalars.cpp tests/verification/byte_laws.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
 STYLE_FILES := $(filter-out lib/c++/include/__cf,$(STYLE_FILES))
 TIDY_CHECKS := $(addprefix tidy-,$(SOURCES))
 

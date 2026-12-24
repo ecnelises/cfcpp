@@ -166,17 +166,14 @@ void VM::Region::write_bits(size_t at, uint8_t mask, ByteState state) {
   if (!mask || (initialized[at] == Initialized && state == Initialized))
     return;
   auto bits = bit_state(at);
-  bits.known = (bits.known & ~mask) | (state == Initialized ? mask : 0);
+  bits.known = byte_state::update(bits.known, mask, state, Initialized);
   bits.indeterminate =
-      (bits.indeterminate & ~mask) | (state == Uninitialized ? mask : 0);
-  initialized[at] = bits.known == 0xff   ? Initialized
-                    : bits.indeterminate ? Uninitialized
-                                         : Erroneous;
-  if (bits.known == 0xff || bits.indeterminate == 0xff ||
-      (!bits.known && !bits.indeterminate))
-    partial.erase(at);
-  else
+      byte_state::update(bits.indeterminate, mask, state, Uninitialized);
+  initialized[at] = byte_state::observe(bits.known, bits.indeterminate, 0xff);
+  if (byte_state::mixed(bits.known, bits.indeterminate))
     partial[at] = bits;
+  else
+    partial.erase(at);
 }
 void VM::Region::forget(size_t at, size_t size) {
   if (!size)
@@ -375,14 +372,11 @@ VM::Value VM::bit_access(Value p, Type type, int shift, int width,
     auto old = uint8_t(r->bytes[at]);
     if (write) {
       auto bits = uint8_t((write->bits << shift) >> (8 * i));
-      r->bytes[at] = char((old & ~part) | (bits & part));
+      r->bytes[at] = char(byte_state::deposit(old, bits, part));
       r->write_bits(at, part, write->state);
     } else {
       auto bits = r->bit_state(at);
-      if (bits.indeterminate & part)
-        state = Uninitialized;
-      else if ((bits.known & part) != part && state == Initialized)
-        state = Erroneous;
+      state = byte_state::observe(bits.known, bits.indeterminate, part, state);
       result |= uint64_t(old & part) << (8 * i);
     }
   }
