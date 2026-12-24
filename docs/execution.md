@@ -58,8 +58,34 @@ parks on a sequence number when the queue is empty. `finish()` wakes it
 and pending work drains before `run()` returns. An `inline_scheduler`
 completes on the calling thread.
 
+The [completion queries](https://timsong-cpp.github.io/cppwp/n5050/exec.snd.general)
+describe the resource that can deliver a given completion. For
+`then`, `upon_error`, `upon_stopped`, `bulk` and `into_variant`,
+the [attribute implementation](../lib/c++/include/__cf/exec_channels)
+uses the same transformation of child signatures as the adaptor.
+It collects the input tags that can produce the requested output tag.
+Other forwarding queries still go to the child.
+
+| Example | Completion resource |
+| --- | --- |
+| [Recover the only error](../tests/conformance/cases/library/exec-upon-error-source.cpp) | The resulting value uses the child's error scheduler. |
+| [Throw in a continuation](../tests/conformance/cases/library/exec-then-throw-source.cpp) | If the child can only send values, an exception uses its value scheduler. |
+| [Forward errors and catch exceptions](../tests/conformance/cases/library/exec-then-mixed-source.cpp) | The error domain combines both input domains. No single scheduler is reported. |
+| [Transfer an error to a loop](../tests/conformance/cases/library/exec-delivery-real-loop.cpp) | Successful scheduling delivers the saved error on that loop. |
+
+An output with no contributing tag has no completion attributes.
+Several signatures from one input tag share its scheduler. Distinct
+tags may refer to different scheduler instances of the same type.
+In that case cfcpp conservatively omits the scheduler query. Domain
+queries use a common type when available and otherwise an
+`indeterminate_domain` with duplicate types removed.
+
 `starts_on` selects where to initiate work. `continues_on` retains the
-completion and schedules its delivery. `on` can return to the original
+completion and schedules its delivery. Its
+[delivery attributes](../lib/c++/include/__cf/exec_transfer) distinguish a
+saved result delivered by successful scheduling from an error or stop
+produced by the scheduling operation itself. A child with no possible
+completions never starts delivery. `on` can return to the original
 scheduler. [`sync_wait`](../lib/c++/include/__cf/exec_wait) runs a private
 loop on the waiting thread, makes that scheduler available to the sender,
 and returns a tuple in an optional. A stopped completion returns an empty
@@ -172,10 +198,14 @@ A scope that has acquired an association requires a join before destruction.
 
 [`spawn`](../lib/c++/include/__cf/exec_spawn) starts work with a void or
 stopped completion. [`spawn_future`](../lib/c++/include/__cf/exec_spawn_future)
-returns a move-only sender for the result. An explicit allocator in the
-environment takes precedence over one from the wrapped sender. Both
-algorithms keep an association until the allocated state has been destroyed
-and deallocated, so joining also synchronizes with allocator cleanup.
+returns a move-only sender for the result. It exposes the
+[saved value, error and stopped signatures](../tests/conformance/cases/library/exec-future-signatures.cpp)
+directly, since no separate scheduling step delivers the result.
+
+An explicit allocator in the environment takes precedence over one from
+the wrapped sender. Both algorithms keep an association until the allocated
+state has been destroyed and deallocated, so joining also synchronizes
+with allocator cleanup.
 
 There is a lifetime issue in the exposition of
 [`spawn_future`](https://timsong-cpp.github.io/cppwp/n5050/exec.spawn.future).
@@ -195,8 +225,14 @@ at a barrier. The [pool test](../tests/programs/parallel_scheduler.cpp)
 checks disjoint index coverage with concurrent submissions, cancellation
 and throwing callbacks. The [task test](../tests/programs/execution_tasks.cpp)
 checks nested operations on two workers, frame lifetime, cancellation and
-exception delivery. The [clause tests](../tests/conformance/cases/library)
-use the `exec-` prefix.
+exception delivery. To run the [clause tests](../tests/conformance/README.md)
+on the VM and the build host, use the `exec-` prefix from the project root.
+
+~~~sh
+python3 tests/conformance/run.py --bin build/bin --strict -j2 \
+  --filter '^(library|diagnostics)/exec-' \
+  --json build/execution.json --junit build/execution.xml
+~~~
 
 Some combinations of completion scheduler
 queries, custom domains, throwing stop callbacks and allocator-aware

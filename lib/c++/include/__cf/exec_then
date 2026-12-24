@@ -1,5 +1,5 @@
 #pragma once
-#include <__cf/exec_adapt>
+#include <__cf/exec_channels>
 
 namespace std::execution {
 namespace __detail {
@@ -14,7 +14,7 @@ invoke_value(R &r, F &&f, A &&...a) noexcept(is_nothrow_invocable_v<F, A...>) {
               std::invoke(static_cast<F &&>(f), static_cast<A &&>(a)...));
 }
 
-template <class Signal> struct Then : Pass {
+template <class Signal> struct Then : Mapping<Then<Signal>> {
   template <class F, class... A> static consteval auto result(List<A...>) {
     if constexpr (is_invocable_v<F, A...>)
       return Concat<List<Value<invoke_result_t<F, A...>>>,

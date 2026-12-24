@@ -26,8 +26,7 @@ template <class A, class S, class T, class E> struct FutureState {
       __detail::stop_when(declval<S>(), inplace_stop_token{}), declval<E>()));
   using Input = completion_signatures_of_t<Sender, env<>>;
   using CS = Merge<AsList<Input>, List<set_stopped_t()>>;
-  using Output =
-      decltype(__detail::transfer_signatures(CS{}, completion_signatures<>{}));
+  using Output = decltype(__detail::saved_signatures(CS{}));
   using Next = ProducerReceiver<FutureState>;
   using Waiter = Consumer<FutureState>;
 

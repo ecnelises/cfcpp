@@ -1,0 +1,110 @@
+#pragma once
+#include <__cf/exec_adapt>
+
+namespace std::execution::__detail {
+template <class Q> inline constexpr bool completion_query = false;
+template <class T>
+inline constexpr bool completion_query<get_completion_domain_t<T>> = true;
+template <class T>
+inline constexpr bool completion_query<get_completion_scheduler_t<T>> = true;
+
+// [exec.snd.general] Track which input completion operations can deliver
+// an output. Several signatures can use the same scheduler, but identical
+// scheduler types for distinct input tags need not denote the same resource.
+template <class Out, class In, class... Sig>
+consteval auto contributes(List<Sig...>) {
+  if constexpr ((is_same_v<Out, typename Signature<Sig>::tag> || ...))
+    return List<typename Signature<In>::tag>{};
+  else
+    return List<>{};
+}
+
+template <class Tag, class Impl, class D, class CS> struct Sources;
+template <class Tag, class Impl, class D, class... Sig>
+struct Sources<Tag, Impl, D, completion_signatures<Sig...>> {
+  using Data =
+      typename Impl::template MapData<D, completion_signatures<Sig...>>;
+  using type = Unique<Concat<decltype(__detail::contributes<Tag, Sig>(
+      Impl::template map<Data, Sig>()))...>>;
+};
+
+template <class Tag, class A, class... E>
+concept KnownDomain = requires(const A &a, const E &...e) {
+  get_completion_domain<Tag>(a, e...);
+};
+template <class Tag, class A, class... E>
+constexpr auto channel_domain(const A &a, const E &...e) noexcept {
+  if constexpr (KnownDomain<Tag, A, E...>)
+    return get_completion_domain<Tag>(a, e...);
+  else
+    return indeterminate_domain<>{};
+}
+
+template <class... D> constexpr auto common_domain(D...) noexcept {
+  if constexpr (requires { typename common_type_t<D...>; })
+    return common_type_t<D...>{};
+  else
+    return Apply<Unique<List<D...>>, indeterminate_domain>{};
+}
+
+template <class... Tags, class A, class... E>
+  requires(sizeof...(Tags) > 0 &&
+           (sizeof...(E) > 0 || (KnownDomain<Tags, A, E...> && ...)))
+constexpr auto mapped_domain(List<Tags...>, const A &a,
+                             const E &...e) noexcept {
+  return __detail::common_domain(__detail::channel_domain<Tags>(a, e...)...);
+}
+
+template <class Tag, class A, class... E>
+  requires requires(const A &a, const E &...e) {
+    get_completion_scheduler<Tag>(a, e...);
+  }
+constexpr decltype(auto) mapped_scheduler(List<Tag>, const A &a,
+                                          const E &...e) noexcept {
+  return get_completion_scheduler<Tag>(a, e...);
+}
+
+template <class Impl, class S, class D> struct MappedAttrs {
+  using Attr = env_of_t<S>;
+  Attr source;
+
+  template <class Tag, class... E> static consteval auto channels() {
+    if constexpr (CompletionTag<Tag> && sender_in<S, Forward<E>...>) {
+      using CS = completion_signatures_of_t<S, Forward<E>...>;
+      return typename Sources<Tag, Impl, D, CS>::type{};
+    } else
+      return List<>{};
+  }
+  template <class Tag, class... E>
+    requires requires(const Attr &a, const E &...e) {
+      __detail::mapped_scheduler(channels<Tag, E...>(), a, e...);
+    }
+  constexpr decltype(auto) query(get_completion_scheduler_t<Tag>,
+                                 const E &...e) const noexcept {
+    return __detail::mapped_scheduler(channels<Tag, E...>(), source, e...);
+  }
+  template <class Tag, class... E>
+    requires requires(const Attr &a, const E &...e) {
+      __detail::mapped_domain(channels<Tag, E...>(), a, e...);
+    }
+  constexpr auto query(get_completion_domain_t<Tag>,
+                       const E &...e) const noexcept {
+    return __detail::mapped_domain(channels<Tag, E...>(), source, e...);
+  }
+  template <class Q, class... A>
+    requires(!completion_query<Q> && forwarding_query(Q{}) &&
+             HasQuery<Attr, Q, A...>)
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(source.query(q, static_cast<A &&>(a)...))) {
+    return source.query(q, static_cast<A &&>(a)...);
+  }
+};
+
+template <class Impl> struct Mapping : Pass {
+  template <class D, class CS> using MapData = D;
+  template <class S, class D>
+  static constexpr auto attributes(const S &s, const D &) noexcept {
+    return MappedAttrs<Impl, S, D>{execution::get_env(s)};
+  }
+};
+} // namespace std::execution::__detail

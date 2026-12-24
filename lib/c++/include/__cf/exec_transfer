@@ -24,12 +24,29 @@ template <class Tag, class... A> struct Saved<Tag(A...)> {
 template <class Sig>
 using Other = conditional_t<same_as<typename Signature<Sig>::tag, set_value_t>,
                             List<>, List<Sig>>;
+template <class Tag, class CS>
+inline constexpr bool has_completion =
+    !is_same_v<Gather<Tag, CS, List, List>, List<>>;
+
+// Saving a completion can throw independently of how it is delivered.
+// A future exposes the saved signatures directly, without scheduling.
+template <class... Sig>
+consteval auto saved_signatures(completion_signatures<Sig...> cs) {
+  __detail::check_datums(cs);
+  return Merge<List<typename Saved<Sig>::signature...>,
+               Failure<!(Saved<Sig>::safe && ...)>>{};
+}
+
 template <class... Sig, class... Sch>
 consteval auto transfer_signatures(completion_signatures<Sig...> cs,
                                    completion_signatures<Sch...>) {
-  __detail::check_datums(cs);
-  return Merge<List<typename Saved<Sig>::signature...>,
-               Failure<!(Saved<Sig>::safe && ...)>, Other<Sch>...>{};
+  auto saved = __detail::saved_signatures(cs);
+  if constexpr (sizeof...(Sig) == 0)
+    return completion_signatures<>{};
+  else if constexpr (has_completion<set_value_t, completion_signatures<Sch...>>)
+    return Merge<AsList<decltype(saved)>, Other<Sch>...>{};
+  else
+    return Merge<Other<Sch>...>{};
 }
 
 // Store the tag with its decayed datums. The destination scheduler
@@ -115,34 +132,71 @@ template <class S, class Sch, class R> struct TransferState {
   // a body that calls complete on this state.
   connect_result_t<S, Proxy> source;
 };
-template <class Q> inline constexpr bool completion_query = false;
-template <class T>
-inline constexpr bool completion_query<get_completion_domain_t<T>> = true;
-template <class T>
-inline constexpr bool completion_query<get_completion_scheduler_t<T>> = true;
-
-template <class Sch, class Attr> struct TransferAttrs {
-  Sch target;
-  Attr source;
+// A saved completion is delivered on a value completion of schedule.
+// Scheduling itself can also fail or be stopped on another resource.
+template <class Sch> struct DeliveryAttrs {
+  const Sch &target;
   template <class Tag, class... E>
-  constexpr auto query(get_completion_scheduler_t<Tag>,
+    requires(is_same_v<Tag, set_value_t> ||
+             CanQuery<Sch, get_completion_scheduler_t<Tag>, E...>)
+  constexpr auto query(get_completion_scheduler_t<Tag> q,
                        const E &...e) const noexcept {
-    if constexpr (requires {
-                    get_completion_scheduler<set_value_t>(target, e...);
-                  })
-      return get_completion_scheduler<set_value_t>(target, e...);
+    if constexpr (requires { q(target, e...); })
+      return q(target, e...);
     else
       return target;
   }
   template <class Tag, class... E>
-  constexpr auto query(get_completion_domain_t<Tag>,
+    requires(is_same_v<Tag, set_value_t> ||
+             CanQuery<Sch, get_completion_domain_t<Tag>, E...>)
+  constexpr auto query(get_completion_domain_t<Tag> q,
                        const E &...e) const noexcept {
-    if constexpr (requires {
-                    get_completion_domain<set_value_t>(target, e...);
-                  })
-      return get_completion_domain<set_value_t>(target, e...);
+    if constexpr (requires { q(target, e...); })
+      return q(target, e...);
     else
       return default_domain{};
+  }
+};
+
+template <class Sch, class S> struct TransferAttrs {
+  using Attr = env_of_t<S>;
+  using Schedule = schedule_result_t<Sch>;
+  Sch target;
+  Attr source;
+  template <class Tag, class... E> static consteval auto channels() {
+    if constexpr (CompletionTag<Tag> && sender_in<S, Forward<E>...> &&
+                  sender_in<Schedule, Forward<E>...>) {
+      using Child = completion_signatures_of_t<S, Forward<E>...>;
+      using Delivery = completion_signatures_of_t<Schedule, Forward<E>...>;
+      using Saved = decltype(__detail::saved_signatures(Child{}));
+      using Via = conditional_t<has_completion<set_value_t, Delivery> &&
+                                    has_completion<Tag, Saved>,
+                                List<set_value_t>, List<>>;
+      using Direct = conditional_t<!same_as<Tag, set_value_t> &&
+                                       has_completion<Tag, Delivery> &&
+                                       !same_as<Child, completion_signatures<>>,
+                                   List<Tag>, List<>>;
+      return Concat<Via, Direct>{};
+    } else
+      return List<>{};
+  }
+  template <class Tag, class... E>
+    requires requires(const DeliveryAttrs<Sch> &a, const E &...e) {
+      __detail::mapped_scheduler(channels<Tag, E...>(), a, e...);
+    }
+  constexpr auto query(get_completion_scheduler_t<Tag>,
+                       const E &...e) const noexcept {
+    return __detail::mapped_scheduler(channels<Tag, E...>(),
+                                      DeliveryAttrs<Sch>{target}, e...);
+  }
+  template <class Tag, class... E>
+    requires requires(const DeliveryAttrs<Sch> &a, const E &...e) {
+      __detail::mapped_domain(channels<Tag, E...>(), a, e...);
+    }
+  constexpr auto query(get_completion_domain_t<Tag>,
+                       const E &...e) const noexcept {
+    return __detail::mapped_domain(channels<Tag, E...>(),
+                                   DeliveryAttrs<Sch>{target}, e...);
   }
   template <class Q, class... A>
     requires(!completion_query<Q> && forwarding_query(Q{}) &&
@@ -159,7 +213,7 @@ template <class Tag, class Sch, class S> struct Transfer {
   [[no_unique_address]] Sch __data;
   S __child;
   constexpr auto get_env() const noexcept {
-    return TransferAttrs<Sch, env_of_t<S>>{__data, execution::get_env(__child)};
+    return TransferAttrs<Sch, S>{__data, execution::get_env(__child)};
   }
   template <class Self, class... E>
   static consteval auto get_completion_signatures() {

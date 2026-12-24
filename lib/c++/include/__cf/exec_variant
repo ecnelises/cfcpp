@@ -1,5 +1,5 @@
 #pragma once
-#include <__cf/exec_adapt>
+#include <__cf/exec_channels>
 #include <__cf/exec_wait>
 
 namespace std::execution {
@@ -18,7 +18,9 @@ template <class V, class... A> constexpr bool variant_safe(List<A...>) {
   return is_nothrow_constructible_v<DecayedTuple<A...>, A...> &&
          is_nothrow_constructible_v<V, DecayedTuple<A...>>;
 }
-struct IntoVariant : Pass {
+struct IntoVariant : Mapping<IntoVariant> {
+  template <class D, class CS>
+  using MapData = Gather<set_value_t, CS, DecayedTuple, Variant>;
   template <class V, class Sig> static consteval auto map() {
     if constexpr (is_same_v<typename Signature<Sig>::tag, set_value_t>)
       return Concat<List<set_value_t(V)>,
@@ -30,7 +32,7 @@ struct IntoVariant : Pass {
   template <class... Sig>
   static consteval auto transform(completion_signatures<Sig...> cs) {
     __detail::check_datums(cs);
-    using V = Gather<set_value_t, decltype(cs), DecayedTuple, Variant>;
+    using V = MapData<void, decltype(cs)>;
     return __detail::combine(map<V, Sig>()...);
   }
   template <class S, class D, class... E> static consteval auto signatures() {

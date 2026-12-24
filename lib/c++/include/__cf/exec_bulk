@@ -1,5 +1,5 @@
 #pragma once
-#include <__cf/exec_adapt>
+#include <__cf/exec_channels>
 #include <__cf/execution_policy>
 
 namespace std::execution {
@@ -11,7 +11,7 @@ template <class P, class I, class F> struct BulkArgs {
   I shape;
   [[no_unique_address]] F function;
 };
-template <bool Chunked> struct Bulk : Pass {
+template <bool Chunked> struct Bulk : Mapping<Bulk<Chunked>> {
   template <class D, class... A> static consteval bool valid(List<A...>) {
     using I = typename D::index_type;
     using F = typename D::function_type;
