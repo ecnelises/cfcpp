@@ -225,6 +225,16 @@ The frontend handles the [class template name and definition](../src/front/deduc
 
 [Out-of-class member definitions](../src/front/member_definition.cpp)store the mapping between the owning class template and the parameter names at the point of definition, matching either the primary template or a partial specialization. Both completed class specializations and specializations completed later can see the definition. The frontend parses them only when a function body or static data member definition is required. For example, [taking the size of a static member](../tests/conformance/cases/language/template-member-static-sizeof.cpp)does not require instantiating the initialization expression of that member. For [empty expression packs](../tests/conformance/cases/language/pack-init-scalar.cpp), the frontend preserves the original purpose of the parentheses to avoid misinterpreting objects as function declarations during instantiation.
 
+A member function's [default argument](../tests/conformance/cases/language/class-default-self.cpp)
+is a [complete-class context](https://timsong-cpp.github.io/cppwp/n4950/class.mem.general).
+The [parser](../src/front/record.cpp) records the parameter scope, then
+completes each surrounding class scope as the closing braces are reached.
+This permits references to a [later alias](../tests/conformance/cases/language/class-default-alias.cpp)
+or the [enclosing class layout](../tests/conformance/cases/language/class-default-nested.cpp).
+An unused default on an ordinary declaration still undergoes checking.
+A [dependent default](../tests/conformance/cases/templates/class-default-specialization.cpp)
+is instantiated when a call omits the argument.
+
 Within a class template, the definition of `inline static` members can also be deferred. The frontend numbers member declarations and uses the declaration point to qualify the lookup scope for in-class static initializers. Out-of-class definitions may refer to previously declared nested types, static members, and member function templates. The [default initializer](../tests/conformance/cases/language/template-definition-default-initializer.cpp) of non-static data members is a complete-class context and can use later declarations. See also [in-class integer constants](../tests/conformance/cases/language/template-definition-integral-definition.cpp) and [conversion function templates](../tests/conformance/cases/language/template-definition-conversion-two-heads.cpp).
 
 Out-of-class definitions remain to be refined, encompassing all early diagnostics for uninstantiated templates, complex constraint equivalence, explicit instantiation, and definition reachability across translation units.

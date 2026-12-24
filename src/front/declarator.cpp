@@ -305,9 +305,11 @@ Vars Parser::parameters(bool &variadic) {
     v->object_parameter = object;
     declare(v);
     if (take("=")) {
-      // [temp.inst] An unused default argument is not instantiated
-      // with the signature of the function specialization.
-      if (!specialization.empty())
+      // [class.mem.general] A default argument is a complete-class
+      // context. [temp.inst] An unused default is not instantiated
+      // with the signature of a function specialization.
+      auto record = owner ? owner : friend_class;
+      if (!specialization.empty() || (record && !record->complete))
         save_default(v, true);
       else
         parameter_default(v, v->loc);

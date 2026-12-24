@@ -59,6 +59,7 @@ class Parser {
   void coroutine_allocation(Coroutine &info, const Args &parameters, Loc loc);
   void complete_coroutine(Function *f);
   vector<std::pair<Function *, Tokens>> deferred;
+  Vars class_defaults;
   std::unordered_map<Expr, vector<Tokens>> explicit_template_args;
   std::unordered_set<Expr> unqualified_calls;
   std::unordered_map<Expr, Overloads> block_calls;

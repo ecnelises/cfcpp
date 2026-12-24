@@ -71,9 +71,12 @@ void Parser::save_default(Variable *field, bool equal) {
   bool parameter = field->storage == Storage::Parameter;
   auto code = capture_initializer(field->loc, parameter, equal);
   field->pending_default = true;
+  auto record = owner ? owner : friend_class;
+  if (record && !record->complete)
+    class_defaults.push_back(field);
   ctx.default_initializers.emplace(
       field, DelayedBody{std::move(code), parameter ? scopes : vector<Scope>{},
-                         ns, owner, template_depth});
+                         ns, record, template_depth});
 }
 
 Expr Parser::parameter_default(Variable *v, const Loc &use) {

@@ -178,6 +178,7 @@ void Parser::record_body(Record *r) {
   auto previous_access = member_access;
   member_access = r->is_class ? Access::Private : Access::Public;
   auto pending_start = deferred.size();
+  auto defaults_start = class_defaults.size();
   owner = r;
   need("{");
   push();
@@ -251,6 +252,18 @@ void Parser::record_body(Record *r) {
   place_empty_bases(*r);
   r->size = int(align_up(std::max(1, r->size), r->align));
   r->complete = true;
+  // Complete the class layer of each saved lookup environment. Keep the
+  // parameter scope and any intervening nested classes above this layer.
+  for (size_t i = defaults_start; i < class_defaults.size(); ++i) {
+    auto v = class_defaults[i];
+    if (!v->pending_default)
+      continue;
+    auto &saved = ctx.default_initializers.at(v);
+    if (saved.scopes.empty())
+      saved.scopes = scopes;
+    else
+      saved.scopes.at(scopes.size() - 1) = scopes.back();
+  }
   // Install all signatures and definition contexts before parsing any
   // body. A class specialization does not instantiate every member.
   for (size_t i = pending_start; i < deferred.size(); ++i) {
@@ -276,14 +289,19 @@ void Parser::record_body(Record *r) {
   for (auto method : r->methods)
     if (method->body_requested && method->defaulted && transfer_member(*method))
       require_body(method, method->loc);
-  // A default member initializer is a complete-class context. A template
-  // specialization needs the definition only when the initializer is used.
-  for (auto field : r->fields) {
-    if (!field->pending_default)
-      continue;
-    ctx.default_initializers.at(field).scopes = scopes;
-    if (specialization.empty())
-      member_default(field);
+  // Both defaults can depend on the layout of an enclosing class.
+  // Check ordinary declarations even if no caller uses the default.
+  if (!previous || previous->complete) {
+    if (specialization.empty()) {
+      for (size_t i = defaults_start; i < class_defaults.size(); ++i) {
+        auto v = class_defaults[i];
+        if (v->storage == Storage::Parameter)
+          parameter_default(v, v->loc);
+        else
+          member_default(v);
+      }
+    }
+    class_defaults.resize(defaults_start);
   }
   define_comparisons(*r);
   if (r->virtual_destructor && !r->abstract) {
