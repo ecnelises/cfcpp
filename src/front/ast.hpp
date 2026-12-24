@@ -190,6 +190,7 @@ enum class N {
   Throw,
   ExceptionOp,
   Atomic,
+  Fenv,
   VarArgs,
   BitCast,
   StringData,

@@ -583,7 +583,8 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
                "E.type.conversion");
   if (from == to && !explicit_cast)
     return e;
-  if (e->kind == N::Literal) {
+  if (e->kind == N::Literal &&
+      !ir::floating_effect(ir::Cast, from->ir_type(), to->ir_type())) {
     auto n = ir::evaluate(ir::Cast, from->ir_type(), to->ir_type(), e->bits);
     if (n)
       return ctx.literal(loc, to->plain, *n);

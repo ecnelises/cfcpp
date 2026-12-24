@@ -564,6 +564,17 @@ struct X64 : Encoder {
       case AtomicCompare:
         atomic_write(x);
         break;
+      case FenvGet:
+        // stmxcsr stores just the low four bytes of a CFIR image.
+        literal(0);
+        save(x.dst);
+        bytes({0x0f, 0xae});
+        memory(3, sp, frame.value[x.dst]);
+        break;
+      case FenvSet:
+        bytes({0x0f, 0xae});
+        memory(2, sp, frame.value[x.args[0]]); // ldmxcsr
+        break;
       case AtomicFence:
         bytes({0x0f, 0xae, 0xf0});
         break;

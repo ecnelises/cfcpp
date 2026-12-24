@@ -54,6 +54,7 @@ string_view node_name(N n) {
                                           "throw",
                                           "exception_operation",
                                           "atomic",
+                                          "floating_environment",
                                           "varargs",
                                           "bit_cast",
                                           "string_data",

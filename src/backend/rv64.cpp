@@ -248,7 +248,7 @@ struct RV64 : Encoder {
       floating_stack(true, x.args[0]);
       if (floating(to)) {
         if (from != to)
-          r(0, 0, from == F64, 0, 0x20 + (to == F64), 0x53);
+          r(0, 0, from == F64, to == F32 ? 7 : 0, 0x20 + (to == F64), 0x53);
       } else if (to == Bool) {
         r(1, zero, 0, 0, 0x78 + (from == F64), 0x53); // fmv.d.x ft1,zero
         r(a, 0, 1, 2, 0x50 + (from == F64), 0x53);    // feq
@@ -261,7 +261,7 @@ struct RV64 : Encoder {
     } else {
       get(x.args[0]);
       if (floating(to))
-        r(0, a, sign(from) ? 2 : 3, 0, 0x68 + (to == F64), 0x53);
+        r(0, a, sign(from) ? 2 : 3, 7, 0x68 + (to == F64), 0x53);
       else
         extend(to);
     }
@@ -329,7 +329,7 @@ struct RV64 : Encoder {
         else if (x.op == Sqrt)
           r(0, 0, 0, 7, 0x2c + fmt, 0x53);
         else
-          r(0, 0, 1, 0, 4 * (x.op - Add) + fmt, 0x53);
+          r(0, 0, 1, 7, 4 * (x.op - Add) + fmt, 0x53);
         floating_stack(false, x.dst);
       }
       return;
@@ -468,6 +468,14 @@ struct RV64 : Encoder {
       case AtomicExchange:
       case AtomicCompare:
         atomic_memory(x);
+        break;
+      case FenvGet:
+        i(a, zero, 3, 2, 0x73); // frcsr t0
+        save(x.dst);
+        break;
+      case FenvSet:
+        get(x.args[0]);
+        i(zero, a, 3, 1, 0x73); // fscsr t0
         break;
       case AtomicFence:
         fence();

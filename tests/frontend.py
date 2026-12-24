@@ -205,6 +205,18 @@ int main() { example::Site::record(); }
                 with self.subTest(year=year):
                     self.check_native_model("raw_storage", year, "1290 construction trials\n")
 
+        def test_fenv_effects(self):
+            src = ROOT / "tests/programs/fenv_effects.cpp"
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "fenv"
+                for opt in ("-O0", "-O2"):
+                    with self.subTest(opt=opt):
+                        result = json.loads(tool("", opt, "--run", "--json", src))
+                        self.assertEqual(result["result"], 42)
+                        tool("", opt, src, "-o", exe)
+                        run = subprocess.run([exe], cwd=tmp, timeout=30, capture_output=True)
+                        self.assertEqual(run.returncode, 42, run.stderr)
+
         def test_filesystem_tree(self):
             self.check_native_model("filesystem_tree", 20,
                                     "1024 binary copies and 128 directory levels\n")
@@ -961,6 +973,7 @@ int main() {
                     self.assertEqual("text_encoding" in accepted, year >= 26)
                     self.assertIn("regex", accepted)
                     self.assertIn("filesystem", accepted)
+                    self.assertTrue({"cfenv", "fenv.h"} <= accepted)
                     self.assertEqual("hazard_pointer" in accepted, year >= 26)
                     self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)

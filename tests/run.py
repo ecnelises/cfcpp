@@ -164,6 +164,27 @@ class IR(unittest.TestCase):
                      input="int f() { return __builtin_cfcpp_sqrt(9); }")
         self.assertIn("E.sqrt.type", error)
 
+    def test_fenv_ir(self):
+        source = """int main() {
+  auto saved = __builtin_cfcpp_fenv_get();
+  __builtin_cfcpp_fenv_set(saved);
+  return __builtin_cfcpp_fenv_get() == saved ? 42 : 0;
+}"""
+        original = json.loads(tool("fe", "--target=x86_64-linux", "-", input=source))
+        code = original["functions"][0]["code"]
+        for level in ("-O0", "-O1", "-O2"):
+            ir = tool("opt", level, "-", input=json.dumps(original))
+            self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+            ops = [i["op"] for i in json.loads(ir)["functions"][0]["code"]]
+            self.assertEqual(ops.count("fenv_get"), 2)
+            self.assertEqual(ops.count("fenv_set"), 1)
+        for op, patch in (("fenv_get", {"type": "f64"}), ("fenv_set", {"args": []})):
+            bad = copy.deepcopy(original)
+            pos = next(i for i, node in enumerate(code) if node["op"] == op)
+            bad["functions"][0]["code"][pos].update(patch)
+            error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+
     def test_variadic_ir(self):
         source = ROOT / "tests/conformance/cases/library/varargs-mixed.cpp"
         original = json.loads(tool("fe", "--target=vm", source))

@@ -482,6 +482,17 @@ Expr Parser::primary() {
     return variable_arguments(t.loc);
   if (take("__builtin_cfcpp_atomic"))
     return atomic_expression(t.loc);
+  if (take("__builtin_cfcpp_fenv_get")) {
+    need("(");
+    need(")");
+    return ctx.make(N::Fenv, t.loc, ty[K::ULLong]);
+  }
+  if (take("__builtin_cfcpp_fenv_set")) {
+    need("(");
+    auto image = convert(expression(2), ty[K::ULLong]);
+    need(")");
+    return ctx.make(N::Fenv, t.loc, ty[K::Void], {image});
+  }
   if (take("__builtin_cfcpp_clz") || take("__builtin_cfcpp_ctz") ||
       take("__builtin_cfcpp_popcount")) {
     need("(");

@@ -14,6 +14,7 @@ namespace std {
 namespace __cf {
 template <class F, class... Args> struct ThreadJob {
   atomic<bool> ready{false};
+  unsigned long long environment;
   decay_t<F> function;
   tuple<decay_t<Args>...> arguments;
 
@@ -25,6 +26,7 @@ template <class F, class... Args> struct ThreadJob {
     auto *job = static_cast<ThreadJob *>(p);
     while (!job->ready.load(memory_order_acquire))
       yield_thread();
+    __builtin_cfcpp_fenv_set(job->environment);
     std::apply(std::move(job->function), std::move(job->arguments));
     delete job;
     return {};
@@ -45,6 +47,7 @@ class thread {
     static_assert(is_invocable_v<decay_t<F>, decay_t<Args>...>);
     using Job = __cf::ThreadJob<F, Args...>;
     auto *job = new Job(static_cast<F &&>(f), static_cast<Args &&>(args)...);
+    job->environment = __builtin_cfcpp_fenv_get();
     if (!__state.start(&Job::run, job)) {
       delete job;
       __cf::thread_error(errc::resource_unavailable_try_again);

@@ -108,7 +108,10 @@ template <class T> constexpr T root(T x) {
 }
 template <class T> constexpr T scale(T x, long exponent, T residual = T()) {
   T result = Binary<T>::scale(x, exponent, residual);
-  if (x != 0 && std::isfinite(x) && (std::isinf(result) || result == 0))
+  if (x != 0 && std::isfinite(x) &&
+      (std::isinf(result) || result == 0 ||
+       (Binary<T>::magnitude(result) == Binary<T>::infinity - 1 &&
+        exponent > Binary<T>::bias - Binary<T>(x).exponent)))
     report(ERANGE);
   return result;
 }

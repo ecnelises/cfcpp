@@ -96,6 +96,7 @@ class VM {
   };
   const Module &mod;
   bool strict, checked;
+  bool observes_environment = false;
   Loc loc;
   // All guest threads share the address space and instruction budget. A
   // call can yield without retaining a recursive invocation on the host.
@@ -117,6 +118,7 @@ class VM {
   };
   struct Thread {
     uint64_t id = 1;
+    uint64_t environment = 0;
     std::deque<CallFrame> calls;
     vector<std::pair<Loc, string>> trace;
     std::unordered_map<string, uint64_t> locals;
@@ -134,6 +136,8 @@ class VM {
   void enter(Thread &thread, const Function &function, vector<Value> args,
              int destination = 0, const vector<string> *types = nullptr);
   void execute_frame();
+  std::optional<uint64_t> floating_operation(Op op, Type from, Type to,
+                                             uint64_t a, uint64_t b);
   void schedule();
   void finish_thread();
   void join_result(Thread &thread, Value value);

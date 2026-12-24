@@ -629,6 +629,13 @@ int Lower::value(Expr e) {
     return 0;
   case N::Atomic:
     return atomic_expression(e);
+  case N::Fenv: {
+    if (e->children.empty())
+      return b.emit(ir::FenvGet, ir::U64);
+    int image = value(e->arg());
+    b.loc = e->loc;
+    return b.emit(ir::FenvSet, ir::Void, {image});
+  }
   case N::BitCast:
     if (e->bits)
       return load(place(e), e->type);

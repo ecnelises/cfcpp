@@ -1,0 +1,75 @@
+#pragma once
+#include <__cf/fenv>
+
+#define FE_INVALID __CF_FE_INVALID
+#define FE_DIVBYZERO __CF_FE_DIVBYZERO
+#define FE_OVERFLOW __CF_FE_OVERFLOW
+#define FE_UNDERFLOW __CF_FE_UNDERFLOW
+#define FE_INEXACT __CF_FE_INEXACT
+#define FE_TONEAREST __CF_FE_TONEAREST
+#define FE_UPWARD __CF_FE_UPWARD
+#define FE_DOWNWARD __CF_FE_DOWNWARD
+#define FE_TOWARDZERO __CF_FE_TOWARDZERO
+#define FE_ALL_EXCEPT                                                          \
+  (FE_INVALID | FE_DIVBYZERO | FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT)
+#define FE_DFL_ENV (&::std::__cf_fp::default_env)
+
+namespace std {
+struct fenv_t {
+  __cf_fp::Image __image;
+};
+using fexcept_t = unsigned;
+namespace __cf_fp {
+inline constexpr fenv_t default_env{initial};
+} // namespace __cf_fp
+
+inline int feclearexcept(int mask) noexcept {
+  __cf_fp::set(__cf_fp::get() & ~__cf_fp::Image(mask & FE_ALL_EXCEPT));
+  return 0;
+}
+inline int fetestexcept(int mask) noexcept {
+  return int(__cf_fp::get() & (mask & FE_ALL_EXCEPT));
+}
+inline int fegetexceptflag(fexcept_t *flags, int mask) noexcept {
+  *flags = fetestexcept(mask);
+  return 0;
+}
+inline int feraiseexcept(int mask) noexcept {
+  __cf_fp::raise(mask);
+  return 0;
+}
+inline int fesetexceptflag(const fexcept_t *flags, int mask) noexcept {
+  auto bits = __cf_fp::Image(mask & FE_ALL_EXCEPT);
+  __cf_fp::set((__cf_fp::get() & ~bits) | (*flags & bits));
+  return 0;
+}
+inline int fegetround() noexcept { return __cf_fp::rounding(); }
+inline int fesetround(int mode) noexcept {
+  if (mode != FE_TONEAREST && mode != FE_TOWARDZERO && mode != FE_DOWNWARD &&
+      mode != FE_UPWARD)
+    return 1;
+  __cf_fp::set((__cf_fp::get() & ~__cf_fp::round_mask) |
+               (__cf_fp::Image(mode) << __cf_fp::shift));
+  return 0;
+}
+inline int fegetenv(fenv_t *env) noexcept {
+  env->__image = __cf_fp::get();
+  return 0;
+}
+inline int feholdexcept(fenv_t *env) noexcept {
+  fegetenv(env);
+  auto image = env->__image & ~__cf_fp::Image(FE_ALL_EXCEPT);
+  __cf_fp::set((image & ~__cf_fp::hold_mask) |
+               (__cf_fp::initial & __cf_fp::hold_mask));
+  return 0;
+}
+inline int fesetenv(const fenv_t *env) noexcept {
+  __cf_fp::set(env->__image);
+  return 0;
+}
+inline int feupdateenv(const fenv_t *env) noexcept {
+  auto raised = fetestexcept(FE_ALL_EXCEPT);
+  __cf_fp::set(env->__image | raised);
+  return 0;
+}
+} // namespace std

@@ -78,6 +78,8 @@ enum Op {
   AtomicExchange,
   AtomicCompare,
   AtomicFence,
+  FenvGet,
+  FenvSet,
   VaStart,
   VaArg,
   VaCopy,
@@ -102,6 +104,13 @@ inline bool terminal(Op op) { return op >= Jump; }
 inline bool atomic(Op op) { return op >= AtomicLoad && op <= AtomicFence; }
 inline bool binary(Op op) { return op >= Add && op <= Ge; }
 inline bool comparison(Op op) { return op >= Eq && op <= Ge; }
+// These instructions read the dynamic rounding mode or can set sticky
+// exception flags, even when the computed value itself is unused.
+inline bool floating_effect(Op op, Type from, Type to) {
+  if (op == Cast)
+    return from != to && (floating(from) || floating(to));
+  return floating(from) && (op == Sqrt || binary(op));
+}
 struct Inst {
   Op op = Nop;
   Type type = Void;

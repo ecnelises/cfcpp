@@ -414,9 +414,15 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
       checked(strict || m.target.arch == Target::VM),
       memory_limit(memory_bytes) {
   current = &threads[1];
+  if (m.target.arch == Target::X64 || m.target.arch == Target::VM)
+    current->environment = 0x1f80;
   for (auto &f : m.functions) {
     fns[f.name] = &f;
     bind_function(f);
+    if (!strict && !observes_environment)
+      observes_environment = std::ranges::any_of(f.code, [](const Inst &x) {
+        return x.op == FenvGet || x.op == FenvSet;
+      });
   }
   for (auto &d : m.data)
     addresses[d.name] = template_data(d);
@@ -1337,6 +1343,16 @@ void VM::execute_frame() {
       active_lists.erase(a.bits);
       put(a, pack(0, 8), {});
       continue;
+    case FenvGet:
+    case FenvSet:
+      if (strict)
+        error("floating-point environment access in a constant expression");
+      if (x.op == FenvSet) {
+        current->environment = a.bits;
+        continue;
+      }
+      v = current->environment;
+      break;
     case AtomicFence:
       continue;
     case AtomicCompare:
@@ -1468,8 +1484,10 @@ void VM::execute_frame() {
           (b.bits == 0 ||
            (floating(from) && b.bits == (uint64_t(1) << (8 * size(from) - 1)))))
         ub("division", "division by zero");
-      auto result = evaluate(x.op, from, x.type, a.bits, b.bits,
-                             strict || (checked && !floating(from)));
+      auto result = observes_environment && floating_effect(x.op, from, x.type)
+                        ? floating_operation(x.op, from, x.type, a.bits, b.bits)
+                        : evaluate(x.op, from, x.type, a.bits, b.bits,
+                                   strict || (checked && !floating(from)));
       if (!result) {
         if (x.op == Sqrt)
           ub("domain", "square root of a negative number");

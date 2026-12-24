@@ -87,9 +87,32 @@ template <class T> constexpr T nearest_even(T x) {
     return integer;
   return integer + B::with_sign(T(1), x);
 }
+template <class T> inline T round_current(T x, bool raise) {
+  if (!std::isfinite(x))
+    return x;
+  T result;
+  switch (__cf_fp::rounding()) {
+  case __cf_fp::down:
+    result = std::floor(x);
+    break;
+  case __cf_fp::up:
+    result = std::ceil(x);
+    break;
+  case __cf_fp::zero:
+    result = std::trunc(x);
+    break;
+  default:
+    result = nearest_even(x);
+    break;
+  }
+  if (raise && result != x)
+    __cf_fp::raise(__cf_fp::inexact);
+  return result;
+}
 template <class R, class T> constexpr R to_integer(T value) {
   T limit = static_cast<T>(uint64_t(1) << numeric_limits<R>::digits);
   if (!(value >= -limit && value < limit)) {
+    __cf_fp::raise(__cf_fp::invalid);
     report(EDOM);
     return numeric_limits<R>::min();
   }
@@ -97,16 +120,16 @@ template <class R, class T> constexpr R to_integer(T value) {
 }
 } // namespace __cf_math
 
-#define __CF_ROUNDING(name)                                                    \
+#define __CF_ROUNDING(name, raise)                                             \
   template <class T>                                                           \
     requires is_arithmetic_v<T>                                                \
   inline __cf_math::Promote<T> name(T x) {                                     \
-    return __cf_math::nearest_even<__cf_math::Promote<T>>(x);                  \
+    return __cf_math::round_current<__cf_math::Promote<T>>(x, raise);          \
   }                                                                            \
   inline float name##f(float x) { return std::name(x); }                       \
   inline long double name##l(long double x) { return std::name(x); }
-__CF_ROUNDING(nearbyint)
-__CF_ROUNDING(rint)
+__CF_ROUNDING(nearbyint, false)
+__CF_ROUNDING(rint, true)
 #undef __CF_ROUNDING
 
 #define __CF_LROUND(cx, name, R, function)                                     \

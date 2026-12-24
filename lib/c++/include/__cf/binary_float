@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/fenv>
 #include <cstdint>
 #include <limits>
 
@@ -54,26 +55,52 @@ template <class T> struct Binary {
       }
     }
   }
+  static constexpr Word overflow(bool negative, int mode) {
+    __cf_fp::raise(__cf_fp::overflow | __cf_fp::inexact);
+    return mode == __cf_fp::nearest || __cf_fp::outward(mode, negative)
+               ? infinity
+               : infinity - 1;
+  }
+  static constexpr bool signaling(T x) {
+    return magnitude(x) > infinity && !(bits(x) & (unit >> 1));
+  }
   constexpr T scaled(long shift, T source, T residual = T()) const {
+    bool negative = bits(source) & sign;
     if (shift > bias - exponent)
-      return with_sign(value(infinity), source);
-    if (shift < -bias - fraction - exponent)
-      return with_sign(T(0), source);
+      return with_sign(value(overflow(negative, __cf_fp::mode())), source);
+    if (shift < -bias - fraction - exponent) {
+      __cf_fp::raise(__cf_fp::underflow | __cf_fp::inexact);
+      bool out = __cf_fp::outward(__cf_fp::mode(), negative);
+      return with_sign(value(Word(out)), source);
+    }
     int field = exponent + int(shift) + bias;
     Word result;
     if (field > 0)
       result = (Word(field) << fraction) | (significand & (unit - 1));
     else {
-      // Only the subnormal case loses bits. Round once, to nearest even.
+      // Only the subnormal case loses bits. A nonzero residual from
+      // a split argument can disambiguate exact midpoints.
       int lost = 1 - field;
       Word half = Word(1) << (lost - 1);
       Word tail = significand & ((half << 1) - 1);
       result = significand >> lost;
-      // At a midpoint the low word of a split value determines the
-      // rounding direction. An exact tie keeps the even endpoint.
-      bool above = residual ? (residual < 0) == (source < 0) : (result & 1);
-      if (tail > half || (tail == half && above))
-        ++result;
+      if (tail || residual) {
+        int mode = __cf_fp::mode();
+        bool same_sign = bool(bits(residual) & sign) == negative;
+        if (mode == __cf_fp::nearest) {
+          bool above = residual ? same_sign : (result & 1);
+          if (tail > half || (tail == half && above))
+            ++result;
+        } else if (__cf_fp::outward(mode, negative)) {
+          if (tail || same_sign)
+            ++result;
+        } else if (!tail && !same_sign)
+          --result;
+        // A power-of-two scale preserves the original precision. Its
+        // exact result is tiny even if rounding on the subnormal grid
+        // carries into the smallest normal number.
+        __cf_fp::raise(__cf_fp::inexact | __cf_fp::underflow);
+      }
     }
     return with_sign(value(result), source);
   }

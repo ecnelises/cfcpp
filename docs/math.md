@@ -26,7 +26,7 @@ Variable operands lower directly to the following instructions.
 | AArch64 | FSQRT S | FSQRT D |
 | RV64 | FSQRT.S | FSQRT.D |
 
-The implementation uses the target's default rounding mode. The library
+At runtime the root follows the active rounding mode. The library
 checks negative arguments before computing the root. The C++26 overloads
 permit constant evaluation. A negative finite argument is a domain error.
 The two- and three-argument norms divide by the largest magnitude before
@@ -37,7 +37,7 @@ squaring to avoid intermediate overflow.
 [Binary decomposition](../lib/c++/include/__cf/binary_float) extracts
 the integer significand and exponent without division. Subnormal inputs
 are normalized before scaling. A result below the minimum normal value
-is rounded once, with halfway cases going to the even significand.
+is rounded once. In the default mode, halfway cases go to the even significand.
 Classification, sign transfer and stepping to an adjacent value work on
 the representation, including the two encodings of zero.
 
@@ -65,10 +65,57 @@ rounds ties away from zero. Integer conversions check the rounded value
 against the destination range before converting. Out-of-range inputs
 report a domain error and return the lowest integer of that type.
 
+## Floating-point environment
+
+[`<cfenv>`](../lib/c++/include/cfenv) and [`<fenv.h>`](../lib/runtime/include/fenv.h)
+provide the [environment functions](https://timsong-cpp.github.io/cppwp/n5050/cfenv.syn).
+Each thread inherits its creator's flags and control state, then modifies
+its own environment independently. See [thread inheritance](https://timsong-cpp.github.io/cppwp/n5050/cfenv.thread).
+
+CFIR `fenv_get` takes no operands and returns a `u64` image. `fenv_set`
+takes one such image and returns void. The register layout depends on
+the target. Only images produced by the same target are meaningful.
+
+| Target | Environment | Rounding field |
+| --- | --- | --- |
+| x86-64 and VM | MXCSR in the low word | Bits 13 and 14 |
+| AArch64 | FPCR above FPSR | Bits 54 and 55 |
+| RV64 | FCSR in the low word | Bits 5 through 7 |
+
+The [VM](../src/ir/vm_float.cpp) translates the requested rounding
+direction, runs one operation in an isolated host environment and
+accumulates the raised flags in the guest thread. Checked VM rules for
+division by zero and out-of-range casts still apply. Constant evaluation
+uses the default rounding direction and rejects access to the dynamic
+environment.
+
+The optimizer preserves operations with observable flags even if the
+result is discarded. It folds constants when downward and upward
+evaluation give identical bits and neither evaluation raises exceptions.
+This includes the sign of zero. The policy applies throughout the
+translation unit. The compiler does not switch it off in response to
+`#pragma STDC FENV_ACCESS OFF`.
+
+`FLT_ROUNDS` reads the dynamic mode at runtime. `nearbyint` preserves
+the inexact flag, while `rint` sets it when a finite input requires
+rounding. Binary scaling and fused multiply-add select the directed
+endpoint for inexact results, including subnormal values and overflow.
+Exception masks remain in non-stop mode through the standard interface.
+Explicit raises accumulate status flags. The x87 environment and the
+behavior of externally enabled traps are outside the current model.
+
+The [rounding probe](../tests/fenv-oracle.cpp) compares result bits and
+exception flags with the host library in all four directions. The
+[effects test](../tests/programs/fenv_effects.cpp) also observes discarded
+and repeated operations. Unicorn's x86 SSE emulation can omit implicit
+updates to MXCSR status flags. Use the native Linux and VM tests for
+those observations.
+
 ## Verification and limits
 
 ~~~sh
-python3 tests/run.py build/bin IR.test_sqrt_ir
+python3 tests/run.py build/bin IR.test_sqrt_ir IR.test_fenv_ir Source.test_fenv_effects
+make fenv-diff
 make conformance TEST_FLAGS='--strict --filter "/cmath-"'
 make math-diff MATH_FLAGS='--count 4096'
 ~~~
@@ -80,8 +127,8 @@ zero, normalized and subnormal boundaries, the low three quotient bits,
 split exponents, the fused sum and the residual left after subtracting
 the rounded product. The clause tests cover exceptional inputs separately.
 
-The current implementation has partial math coverage. Dynamic changes
-to rounding modes, floating-point exception flags, NaN payload strings,
+The current implementation has partial math coverage. Directed rounding and
+exception flags for transcendental functions, NaN payload strings,
 extended floating-point types and the full set of error conditions
 remain open. The library uses the target errno interface
 for the domain and range errors it reports.

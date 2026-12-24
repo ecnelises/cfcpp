@@ -183,6 +183,7 @@ std::optional<VM::Value> VM::thread_call(const string &name,
     auto id = next_thread++;
     auto &child = threads[id];
     child.id = id;
+    child.environment = current->environment;
     for (auto &d : mod.data)
       if (d.thread_storage) {
         auto base = template_data(d);

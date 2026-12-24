@@ -27,6 +27,7 @@ $(BIN)/cfcpp: $(OBJECTS)
 $(BIN)/cfcpp-%: $(BIN)/cfcpp
 	ln -sfn cfcpp $@
 
+$(BUILD)/obj/ir/eval.o: CXXFLAGS += -frounding-math
 $(BUILD)/obj/%.o: src/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -49,6 +50,10 @@ $(BUILD)/unicode-test: tests/unicode.cpp $(BUILD)/obj/front/unicode.o
 .PHONY: abi
 abi: all
 	python3 tests/abi.py --compiler $(BIN)/cfcpp --reference $(ABI_REFERENCE) --json $(BUILD)/abi.json $(ABI_FLAGS)
+
+.PHONY: fenv-diff
+fenv-diff: all
+	python3 tests/fenv_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) $(FENV_FLAGS)
 
 .PHONY: path-diff
 path-diff: all

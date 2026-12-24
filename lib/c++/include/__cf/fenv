@@ -1,0 +1,84 @@
+#pragma once
+
+#if defined(__aarch64__)
+#define __CF_FE_INVALID 1
+#define __CF_FE_DIVBYZERO 2
+#define __CF_FE_OVERFLOW 4
+#define __CF_FE_UNDERFLOW 8
+#define __CF_FE_INEXACT 16
+#define __CF_FE_UPWARD 0x400000
+#define __CF_FE_DOWNWARD 0x800000
+#define __CF_FE_TOWARDZERO 0xc00000
+#elif defined(__riscv)
+#define __CF_FE_INVALID 16
+#define __CF_FE_DIVBYZERO 8
+#define __CF_FE_OVERFLOW 4
+#define __CF_FE_UNDERFLOW 2
+#define __CF_FE_INEXACT 1
+#define __CF_FE_UPWARD 3
+#define __CF_FE_DOWNWARD 2
+#define __CF_FE_TOWARDZERO 1
+#else
+#define __CF_FE_INVALID 1
+#define __CF_FE_DIVBYZERO 4
+#define __CF_FE_OVERFLOW 8
+#define __CF_FE_UNDERFLOW 16
+#define __CF_FE_INEXACT 32
+#define __CF_FE_UPWARD 0x800
+#define __CF_FE_DOWNWARD 0x400
+#define __CF_FE_TOWARDZERO 0xc00
+#endif
+#define __CF_FE_TONEAREST 0
+
+namespace std::__cf_fp {
+using Image = unsigned long long;
+#if defined(__aarch64__)
+// FPSR in the low word, FPCR in the high word.
+inline constexpr unsigned shift = 32;
+inline constexpr Image round_mask = Image(0xc00000) << shift;
+inline constexpr Image initial = 0;
+inline constexpr Image hold_mask = Image(0x9f00) << 32;
+#elif defined(__riscv)
+inline constexpr unsigned shift = 5;
+inline constexpr Image round_mask = 0xe0;
+inline constexpr Image initial = 0, hold_mask = 0;
+#else
+// The x86-64 and VM images use MXCSR. Public constants for rounding
+// have the bit positions traditionally used by fenv.h on x86-64.
+inline constexpr unsigned shift = 3;
+inline constexpr Image round_mask = 0x6000;
+inline constexpr Image initial = 0x1f80, hold_mask = initial;
+#endif
+inline constexpr int invalid = __CF_FE_INVALID, division = __CF_FE_DIVBYZERO,
+                     overflow = __CF_FE_OVERFLOW, underflow = __CF_FE_UNDERFLOW,
+                     inexact = __CF_FE_INEXACT;
+inline constexpr int nearest = __CF_FE_TONEAREST, up = __CF_FE_UPWARD,
+                     down = __CF_FE_DOWNWARD, zero = __CF_FE_TOWARDZERO;
+inline constexpr int all = invalid | division | overflow | underflow | inexact;
+
+inline Image get() noexcept { return __builtin_cfcpp_fenv_get(); }
+inline void set(Image image) noexcept { __builtin_cfcpp_fenv_set(image); }
+inline int rounding() noexcept { return int((get() & round_mask) >> shift); }
+constexpr void raise(int flags) noexcept {
+  if (!__builtin_is_constant_evaluated())
+    set(get() | Image(flags & all));
+}
+constexpr int mode() noexcept {
+  if (__builtin_is_constant_evaluated())
+    return nearest;
+  return rounding();
+}
+constexpr bool outward(int direction, bool negative) noexcept {
+  return direction == (negative ? down : up);
+}
+constexpr int float_rounds() noexcept {
+  if (__builtin_is_constant_evaluated())
+    return 1;
+  int mode = rounding();
+  return mode == zero      ? 0
+         : mode == nearest ? 1
+         : mode == up      ? 2
+         : mode == down    ? 3
+                           : -1;
+}
+} // namespace std::__cf_fp

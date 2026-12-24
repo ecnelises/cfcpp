@@ -1,6 +1,7 @@
 #pragma once
+#include <__cf/fenv>
 #define FLT_RADIX 2
-#define FLT_ROUNDS 1
+#define FLT_ROUNDS (::std::__cf_fp::float_rounds())
 #define FLT_EVAL_METHOD 0
 #define FLT_MANT_DIG 24
 #define DBL_MANT_DIG 53

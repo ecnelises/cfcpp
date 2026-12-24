@@ -387,6 +387,12 @@ void Module::verify() const {
         arity(0);
         check(!t, "atomic fence must not produce a value");
         break;
+      case FenvGet:
+      case FenvSet:
+        arity(x.op == FenvGet ? 0 : 1);
+        check(x.op == FenvGet ? t == U64 : (!t && arg(0) == U64),
+              "floating-point environment requires a u64 image");
+        break;
       case AtomicExchange:
       case AtomicCompare:
         arity(x.op == AtomicCompare ? 3 : 2);

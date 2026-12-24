@@ -1,15 +1,38 @@
 #include "ir/ir.hpp"
 #include <algorithm>
+#include <cfenv>
 #include <map>
 
 namespace cf::ir {
 namespace {
-bool pure(const Inst &x) {
+// Directed rounding brackets the exact result. Matching bit patterns
+// also rule out a mode-dependent zero sign after exact cancellation.
+std::optional<uint64_t> exact_result(Op op, Type from, Type to, uint64_t a,
+                                     uint64_t b) {
+  std::fenv_t saved;
+  if (std::feholdexcept(&saved))
+    return {};
+  std::optional<uint64_t> result;
+  if (!std::fesetround(FE_DOWNWARD)) {
+    auto down = evaluate(op, from, to, a, b);
+    if (down && !std::fetestexcept(FE_ALL_EXCEPT) &&
+        !std::fesetround(FE_UPWARD)) {
+      auto up = evaluate(op, from, to, a, b);
+      if (down == up && !std::fetestexcept(FE_ALL_EXCEPT))
+        result = down;
+    }
+  }
+  std::fesetenv(&saved);
+  return result;
+}
+bool pure(const Inst &x, const vector<Type> &types) {
   return x.dst && x.op != Call && x.op != Indirect && x.op != VaArg &&
-         !atomic(x.op) && !x.vol;
+         !atomic(x.op) && !x.vol &&
+         (x.args.empty() || !floating_effect(x.op, types[x.args[0]], x.type));
 }
 void prune(Function &f) {
   Graph graph(f);
+  auto types = f.types();
   vector<int> def(f.max_id() + 1, -1);
   vector<bool> keep(f.code.size());
   vector<int> work;
@@ -19,7 +42,7 @@ void prune(Function &f) {
       continue;
     if (x.dst)
       def[x.dst] = i;
-    if (!pure(x) && x.op != Nop)
+    if (!pure(x, types) && x.op != Nop)
       work.push_back(i);
   }
   while (!work.empty()) {
@@ -115,8 +138,12 @@ void simplify(Function &f, int level) {
     }
     if (x.op == Cast && types[r] == x.type)
       alias[x.dst] = r;
+    bool effect = floating_effect(x.op, types[r], x.type);
     if (x.op >= Cast && x.op <= Ge && known[r] && (!s || known[s])) {
-      auto v = evaluate(x.op, types[r], x.type, *known[r], s ? *known[s] : 0);
+      auto v = effect ? exact_result(x.op, types[r], x.type, *known[r],
+                                     s ? *known[s] : 0)
+                      : evaluate(x.op, types[r], x.type, *known[r],
+                                 s ? *known[s] : 0);
       if (v) {
         x.op = Const;
         x.imm = int64_t(*v);
@@ -126,6 +153,8 @@ void simplify(Function &f, int level) {
     }
     if (x.op == Const)
       known[x.dst] = normalize(x.imm, x.type);
+    else if (effect)
+      continue;
     if (level >= 2 && binary(x.op) && known[s] && !floating(x.type) &&
         x.type == types[r]) {
       if ((*known[s] == 0 && (x.op == Add || x.op == Sub || x.op == BitOr ||

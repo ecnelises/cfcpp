@@ -422,6 +422,18 @@ struct Arm64 : Encoder {
       case AtomicCompare:
         atomic_memory(x);
         break;
+      case FenvGet:
+        word(0xd53b4429); // mrs x9,fpsr
+        word(0xd53b440a); // mrs x10,fpcr
+        word(0xaa0a8129); // orr x9,x9,x10,lsl #32
+        save(x.dst);
+        break;
+      case FenvSet:
+        get(x.args[0]);
+        word(0xd360fd2a); // lsr x10,x9,#32
+        word(0xd51b440a); // msr fpcr,x10
+        word(0xd51b4429); // msr fpsr,x9
+        break;
       case AtomicFence:
         word(0xd5033bbf); // dmb ish
         break;
