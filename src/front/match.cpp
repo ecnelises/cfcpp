@@ -311,18 +311,23 @@ bool TemplateMatch::check_arguments(const Scope &binding) const {
     value.ns = def.scope;
     value.owner = def.friend_class ? def.friend_class : def.owner;
     value.template_depth = parser.template_depth;
-    for (auto &token : value.tokens)
-      if (auto it = binding.packs.find(token.text); it != binding.packs.end()) {
-        if (check.index >= it->second.names.size())
-          return false;
-        token.text = it->second.names[check.index];
-      }
     try {
+      // First expand packs inside the argument (e.g. Seq<I...>), then
+      // select the current element of an enclosing expansion.
+      if (!binding.packs.empty()) {
+        value.expand_packs();
+        for (auto &token : value.tokens)
+          if (auto names = value.pack(token.text)) {
+            if (check.index >= names->size())
+              return false;
+            token.text = (*names)[check.index];
+          }
+      }
       if (check.actual.value) {
         auto evaluated = value.expression();
         if (!equivalent_values(parser.ctx, evaluated, check.actual.value))
           return false;
-      } else if (value.type_id() != check.actual.type)
+      } else if (value.type_id(true) != check.actual.type)
         return false;
       if (!value.done())
         return false;
@@ -368,7 +373,13 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     return p && capture(*p, arg);
   }
 
-  auto declared = expand_alias(form);
+  // [temp.alias] Deduce against the expanded type, then substitute into
+  // the written alias as well. Even an unused argument of void_t must
+  // form a valid type in the immediate context of a specialization.
+  Tokens original;
+  auto declared = expand_alias(form, def.partial ? &original : nullptr);
+  if (!original.empty())
+    pending_arguments.push_back({std::move(original), arg, pack_position});
   if (!any(form))
     return check_fixed();
   if (auto matched = function_pattern(form, arg.type, call))
@@ -475,6 +486,9 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     if (right == form.size())
       return false;
     if (right != left + 1) {
+      // An array of unknown bound supplies no value to deduce or compare.
+      if (!actual->count)
+        return false;
       auto width =
           parser.ctx.literal(form[left].loc, ty.size_type(), actual->count);
       if (!argument(Tokens(form.begin() + left + 1, form.begin() + right),

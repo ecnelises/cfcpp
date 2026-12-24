@@ -73,7 +73,8 @@ std::optional<Tokens> substitute_alias(const Context &ctx,
 }
 } // namespace
 
-const Template *TemplateMatch::expand_alias(Tokens &form) const {
+const Template *TemplateMatch::expand_alias(Tokens &form,
+                                            Tokens *original) const {
   const Template *context = &def;
   for (unsigned depth = 0; depth < 96; ++depth) {
     size_t start = 0;
@@ -132,6 +133,8 @@ const Template *TemplateMatch::expand_alias(Tokens &form) const {
     // Preserve the original cv-qualifiers, references and declarator.
     type->insert(type->begin(), form.begin(), form.begin() + start);
     type->insert(type->end(), p.tokens.begin() + p.pos, p.tokens.end());
+    if (original && !depth)
+      *original = std::move(form);
     form = std::move(*type);
     context = alias;
   }

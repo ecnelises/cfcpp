@@ -241,6 +241,13 @@ Ty Parser::pointer_ops(Ty t) {
       need("::");
     }
     auto op = pop();
+    // [dcl.fct] A cv/ref-qualified function can be the target of a
+    // pointer to member, but cannot form an ordinary pointer or reference.
+    if (!member_of && t->k == K::Fn &&
+        (t->function_const || t->function_volatile ||
+         t->function_ref != K::Void))
+      diagnostic(op.loc, "pointer or reference to a qualified function type",
+                 "E.type.function");
     if (op.is("*")) {
       if (t->ref())
         diagnostic(op.loc, "pointer to reference", "E.type.reference");
