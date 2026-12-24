@@ -1,0 +1,159 @@
+# C++ standards review
+
+The compiler and target library were tested together at `001080c8` on
+Apple Silicon. Start with **name lookup** for the next frontend pass.
+Small programs still expose disagreements even in areas with many
+existing tests. The [implementation guide](status.md) covers individual
+features and limits.
+
+## What was measured
+
+All 22,859 observations passed in the strict VM run, with no skips or
+expected failures. The suite contains 9,361 source files. Each applicable
+file counts once per edition and can specify a different outcome in each.
+The runner used `-O0` for execution and no optimization level for
+translation checks. Of the total, 17,220 were ordinary run cases.
+
+| Mode | Working draft | VM passes | Library cases | Expected frontend diagnostics | Labels referenced / indexed | Headers accepted / listed |
+|---|---|---:|---:|---:|---:|---:|
+| C++20 | [N4861](https://timsong-cpp.github.io/cppwp/n4861/) | 6,300 | 2,835 | 898 | 1,488 / 2,464 | 124 / 124 |
+| C++23 | [N4950](https://timsong-cpp.github.io/cppwp/n4950/) | 7,298 | 3,416 | 1,058 | 1,664 / 3,003 | 134 / 134 |
+| C++26 | [N5050](https://timsong-cpp.github.io/cppwp/n5050/) | 9,261 | 4,608 | 1,374 | 2,000 / 3,460 | 144 / 144 |
+
+* Library cases belong to the `library/` directory. Diagnostic cases
+  can come from any directory, including the library. The columns overlap.
+* Each label counts once if any fixture names it directly. The index
+  includes broad headings. One test can cite several labels and exercise
+  just one rule in each. These ratios cannot estimate conformance.
+* Each header was included twice in isolation and lowered for the VM.
+  This checks parsing and IR verification. Templates can still fail on
+  instantiation and overloads may be missing.
+
+Run [the inventory commands](../tests/conformance/README.md#standards-inventory)
+to regenerate the table inputs and inspect each test mode in
+`build/inventory.json`. Use `vm_O0_by_suite` to inspect outcomes by
+directory and `modes` to count diagnostic, execution and VM-specific cases.
+
+## Behavior across editions
+
+The [integration programs](../tests/programs/standards) exercise common
+library combinations at `-O2`. Each runs under every applicable edition.
+All 18 combinations returned 42 on both the checked VM and native arm64
+Darwin. Apple Clang 21 with the installed SDK and libc++ reproduced 16.
+That installation lacked `<hive>` and `<inplace_vector>`.
+
+| First mode | Examples |
+|---|---|
+| C++20 | [String keys and hashing](../tests/programs/standards/20-count.cpp), [hex formatting](../tests/programs/standards/20-format.cpp), [sorting and filtering](../tests/programs/standards/20-ranges.cpp) |
+| C++23 | [Parsing through expected](../tests/programs/standards/23-parse.cpp), [materializing a view](../tests/programs/standards/23-ranges.cpp), [explicit object parameter](../tests/programs/standards/23-this.cpp) |
+| C++26 | [Retaining a hive iterator](../tests/programs/standards/26-hive.cpp), [sorting an inplace_vector](../tests/programs/standards/26-inplace.cpp), [pack indexing](../tests/programs/standards/26-pack.cpp) |
+
+Run `python3 tests/run.py build/bin Source.test_standard_workflows`
+to repeat the cfcpp checks. These programs are separate from the
+clause-suite counts.
+
+## Fixes from this review
+
+A separate pass over 270 sources checked the affected features, adjacent
+attribute rules and standard module imports. All 773 VM and 667 arm64
+Darwin observations passed, including both `-O0` and `-O2` for programs
+that run. Translation checks run once per target. The selection overlaps
+the full VM suite.
+
+~~~sh
+python3 tests/conformance/run.py --bin build/bin --targets vm,host --levels 0,2 --strict \
+  --filter 'expected|move-eligible-throw|^(modules/(std|contract-standard)|diagnostics/assume-|language/assume-)|/fallthrough-|/likelihood-|attribute|annotation|indeterminate-'
+~~~
+
+* The frontend checks name lookup, conditional-expression syntax and
+  conversion to bool in [assumptions](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.assume).
+  The [side-effect test](../tests/conformance/cases/language/assume-condition.cpp)
+  checks that no operand code runs. There is no additional optimization
+  or runtime detection of a false assumption.
+* A [fallthrough](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.fallthrough)
+  must lead to a case or default label in the same switch. The
+  [nested counterexample](../tests/conformance/cases/diagnostics/fallthrough-nested.cpp)
+  was accepted by the local Clang 24 development build. cfcpp diagnoses
+  the transition from the inner switch to the outer default.
+* [N4861 likelihood attributes](https://timsong-cpp.github.io/cppwp/n4861/dcl.attr.likelihood)
+  restrict repetitions in a single list. [N4950](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.likelihood)
+  permits repeated identical hints. Mixing likely and unlikely in one
+  sequence is diagnosed in all modes. The hints do not change code layout.
+* The original library sweep failed on the [move-only error](../tests/conformance/cases/library/expected-void-move.cpp).
+  With the project's [C++23 wording](https://timsong-cpp.github.io/cppwp/n4950/expected.void.obs),
+  copies of the exception share the moved error using dynamic storage.
+  Copyable errors retain value semantics. The C++26 mode enforces the
+  explicit copyability requirement from [LWG 3940](https://cplusplus.github.io/LWG/issue3940).
+
+Across the 26 new attribute fixtures, Clang 24 and cfcpp agreed on
+acceptance or rejection for 59 of 64 edition cases. Clang accepted
+the nested fallthrough in all three modes and repeated likelihood and
+[fallthrough](https://timsong-cpp.github.io/cppwp/n4861/dcl.attr.fallthrough)
+attributes in C++20. The tests retain the selected drafts' rules.
+
+## Reproducible gaps
+
+The following five independent translation units were accepted by
+`cfcpp-check --target=vm --matrix` and rejected by Clang 24.0.0git
+(`19e4816d`, arm64 Darwin, `-fsyntax-only`) in all three editions.
+They are outside the clause suite. Save each example separately as
+`probe.cpp` to compare the diagnostics.
+
+~~~sh
+build/bin/cfcpp-check --target=vm --matrix probe.cpp
+for year in 20 23 26; do clang++ -std=c++$year -fsyntax-only probe.cpp; done
+~~~
+
+### Unqualified names
+
+The C++23 suite cites `basic.lookup.unqual` in 55 cases. It still misses
+distinct variables and types reached through [using-directives](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.unqual).
+The next change should diagnose [ambiguity](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.general)
+while preserving overload sets and repeated paths to the same entity.
+
+~~~cpp
+namespace A { int x = 2; }
+namespace B { int x = 1; }
+using namespace A;
+using namespace B;
+int main() { return x; }
+~~~
+
+~~~cpp
+namespace A { struct X {}; }
+namespace B { struct X {}; }
+using namespace A;
+using namespace B;
+X x;
+int main() {}
+~~~
+
+### Dependent calls
+
+Separate ordinary lookup at template definition from [argument-dependent
+lookup](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.argdep)
+at instantiation. An integer has no associated namespace. Preserve the
+working control case where a later function in namespace N takes an
+`N::X` argument. See [dependent calls](https://timsong-cpp.github.io/cppwp/n4950/temp.dep.candidate).
+
+~~~cpp
+template<class T> int f(T x) { return twice(x); }
+int twice(int x) { return 2 * x; }
+int main() { return f(21); }
+~~~
+
+### Declaration attributes
+
+Check [no_unique_address placement](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.nouniqueaddr)
+and [noreturn on the first declaration](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.noreturn).
+
+~~~cpp
+[[no_unique_address]] int n;
+int main() { return n; }
+~~~
+
+~~~cpp
+void f();
+[[noreturn]] void f() { for (;;) {} }
+int main() {}
+~~~

@@ -31,6 +31,28 @@ On each run, the compiler, tools, target standard library, simulation loader, an
 
 Under the same source code, standard version, target, and frontend options, the tester first generates and independently validates an unoptimized IR, then feeds the identical bytes to each optimization level. Each level independently runs the optimizer, code generation, linking, and execution using a separate working directory. The `front_ir_sha256` recorded for each item can be used to verify that the inputs for each level are identical. Failed translations are not reused. Specifying `--repeat-front` allows each optimization level to translate independently from the source code. Since the IR contains paths from the snapshot directory, cross-round comparisons should use the digests of the test case, compiler, and libraries.
 
+### Standards inventory
+
+`make inventory` writes `build/inventory.json` with a per-edition breakdown
+of the test plan and a fresh VM header audit. A zero in `clause_counts`
+means no fixture names that label directly. Counts include negative tests.
+The default VM outcome is `UNMEASURED`. To include actual observations,
+run both commands on the same build and checkout.
+
+~~~sh
+make conformance-strict TEST_FLAGS='--targets vm --levels 0 --progress 500'
+make inventory INVENTORY_FLAGS='--report build/strict.json'
+~~~
+
+The inventory accepts multiple `--report` inputs for disjoint selections.
+It checks the compiler, library, fixture tree (including shared headers
+and binary resources), models, clause index and gap table against the
+current snapshot. It rejects repeated observations and experimental
+profiles. It counts only cfcpp VM results at `-O0` plus translation
+checks that have no optimization level. Other levels, host results and
+reference compilers remain in the original reports. See the
+[standards review](../../docs/standards.md) for an example.
+
 ### Live progress and resources
 
 Use `--progress 100` for long runs. The runner emits one JSON object

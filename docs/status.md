@@ -2,7 +2,7 @@
 
 This project is based on the publicly available working drafts [N4861](https://timsong-cpp.github.io/cppwp/n4861/), [N4950](https://timsong-cpp.github.io/cppwp/n4950/), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/). Each version has its own language configuration, feature conditions, header file list, and clause numbering. Discrepancies may exist between the working drafts and the official published text or subsequent defect reports.
 
-The [engine checkpoint](engine.md#roadmap-checkpoint) tracks embedding, compiler inputs, lifetime observations and native Apple Silicon tests.
+The [standards review](standards.md) records results by edition and small examples of missed diagnostics. The [engine checkpoint](engine.md#roadmap-checkpoint) tracks embedding, compiler inputs, lifetime observations and native Apple Silicon tests.
 
 ## How to assess coverage
 

@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
+from inventory import edition, observations
 from runner.execute import Invocation, Translation, Verdict, compare, diagnostic, outcome, run_one
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
 from run import (bounded_map, counts, junit, progress, schedule, sweeps, runtime_roots,
@@ -95,6 +96,35 @@ class TestHarness(unittest.TestCase):
             second.mkdir()
             with self.assertRaises(ValueError):
                 snapshot(source, [case], second, base)
+
+    def test_inventory_counts_only_matched_vm_results(self):
+        cases = [self.case, replace(self.case, id="other/missing", mode="run")]
+        hashes = {"tools": {"cfcpp": "version"}, "library": "headers", "cases": "tree"}
+        index = {"dcl.pre": "1", "dcl.attr": "2"}
+        row = report_row(Invocation(self.case, "vm", None), Verdict("FAIL", "check"), {20: index})
+        with TemporaryDirectory() as work:
+            report = Path(work) / "sample.json"
+            def save(*rows, snapshot=hashes):
+                report.write_text(json.dumps({"format": "cfcpp.tests/1", "snapshot_sha256": snapshot,
+                                              "results": rows}))
+            save(row, dict(row, target="aarch64-darwin"), dict(row, role="reference"),
+                 dict(row, optimization=2))
+            results = observations([report], cases, hashes)
+            info = edition(20, index, cases, {}, results)
+            self.assertEqual(info["clause_counts"], {"dcl.pre": 2, "dcl.attr": 0})
+            self.assertEqual(info["vm_O0"], {"FAIL": 1, "UNMEASURED": 1})
+            self.assertEqual(info["vm_O0_by_suite"]["other"], {"UNMEASURED": 1})
+            with self.assertRaisesRegex(ValueError, "repeated"):
+                observations([report, report], cases, hashes)
+            for key in hashes:
+                save(row, snapshot={**hashes, key: "stale"})
+                with self.assertRaisesRegex(ValueError, "different"):
+                    observations([report], cases, hashes)
+            for change in ({"source_sha256": "changed"}, {"unit_sha256": {"a.cc": "changed"}},
+                           {"standard": "c++26"}, {"mode": "run"}, {"status": "UNKNOWN"}):
+                save(dict(row, **change))
+                with self.assertRaises(ValueError):
+                    observations([report], cases, hashes)
 
     def test_run_streams(self):
         with TemporaryDirectory() as work:

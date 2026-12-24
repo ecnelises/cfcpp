@@ -216,6 +216,10 @@ future: all
 	python3 tests/run.py $(BIN) Future
 	$(TESTS) --future --strict --json $(BUILD)/future.json --junit $(BUILD)/future.xml $(TEST_FLAGS)
 
+.PHONY: inventory
+inventory: all
+	python3 tests/conformance/inventory.py --bin $(BIN) --json $(BUILD)/inventory.json $(INVENTORY_FLAGS)
+
 conformance: all
 	python3 tests/conformance/test_runner.py
 	$(TESTS) --json $(BUILD)/conformance.json --junit $(BUILD)/conformance.xml $(TEST_FLAGS)
@@ -254,7 +258,7 @@ $(TIDY_CHECKS):
 
 clean:
 	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(WEB) $(BUILD)/worker-report.json $(CORE) $(BUILD)/embedding $(BUILD)/providers $(BUILD)/wire $(BUILD)/unicode-test
-	$(RM) $(BUILD)/random-exact.json $(BUILD)/abi-darwin.json $(BUILD)/roadmap.json
+	$(RM) $(BUILD)/random-exact.json $(BUILD)/abi-darwin.json $(BUILD)/roadmap.json $(BUILD)/inventory.json
 	$(RM) $(foreach report,conformance matrix strict future,$(BUILD)/$(report).json $(BUILD)/$(report).xml)
 
 include browser/worker.mk
