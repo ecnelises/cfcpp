@@ -36,6 +36,7 @@ The [streams and locales](docs/streams.md) example sums the transactions on each
 | `cfcpp` | Preprocesses, checks semantics, emits the frontend tree, optimizes, generates object files, links, or runs in the VM |
 | `cfcpp-fe` | Converts C++ source to CFIR with types, source locations, and target information |
 | `cfcpp-opt` | Reads CFIR to verify structure and types, analyze control flow, or optimize it |
+| `cfcpp-verify` | [Checks integer CFIR refinements](docs/verification.md) and exports SMT-LIB queries and JSON counterexamples |
 | `cfcpp-codegen` | Converts CFIR to native object files, machine-code listings, or VM images |
 | `cfcpp-vm` | Executes CFIR or VM images and reports detected runtime errors |
 | `cfcpp-scan-deps` | Emits P1689 rules or a `--format=full` report with file and include paths |
@@ -91,6 +92,7 @@ make numeric
 make string-edits STRING_FLAGS='--native'
 make bitset BITSET_FLAGS='--native'
 make abi ABI_REFERENCE=clang++-19
+make verify-ir
 make unicode
 make -j4 style
 ~~~

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end tests. Execute from the source root with make test."""
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -116,6 +117,52 @@ class IR(unittest.TestCase):
                 r = tool("vm", "--entry=sum", f"--arg={n}", input=module)
                 self.assertEqual(json.loads(r)["result"], n * (n + 1) // 2 if n > 0 else 0)
             self.assertEqual(json.loads(tool("vm", input=module))["result"], 45)
+
+    def test_refinement_inputs(self):
+        # Export does not require a solver. Check the files consumed by
+        # independent proof tools even on hosts without a Z3 installation.
+        source = ROOT / "tests/verification/scalars.cpp"
+        data = tool("fe", "--target=x86_64-linux", source)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            options = ("--function", "twice", "--emit", root, "--emit-only")
+            exported = json.loads(tool("verify", "-", *options, input=data))
+            self.assertEqual(exported["format"], "cfcpp.refinement/1")
+            self.assertEqual(exported["scope"], "selected")
+            self.assertEqual(exported["counts"], {"EMITTED": 1})
+            row, = exported["functions"]
+            self.assertEqual(row["name"], "twice")
+            self.assertNotIn("solver", exported)
+            for item, keys, suffix in ((exported, ("source", "target"), ".cfir"),
+                                       (row, ("domain", "violation"), ".smt2")):
+                for key in keys:
+                    digest = item[key + "_sha256"]
+                    content = (root / (digest + suffix)).read_bytes()
+                    self.assertEqual(hashlib.sha256(content).hexdigest(), digest)
+                    if suffix == ".smt2":
+                        self.assertIn(b"(set-logic QF_BV)", content)
+                        self.assertEqual(content.count(b"(check-sat)"), 1)
+                    else:
+                        self.assertTrue(json.loads(tool("opt", "--verify", "-", input=content.decode()))["valid"])
+            target = root / (exported["target_sha256"] + ".cfir")
+            explicit = json.loads(tool("verify", "--against", target, *options, "-", input=data))
+            self.assertEqual(explicit["functions"], exported["functions"])
+            changed = root / "different.cfir"
+            candidate = json.loads(data)
+            candidate["target"] = "aarch64-windows"
+            changed.write_text(json.dumps(candidate))
+            for payload, flags, reason in (
+                    (data, ("--against", changed), "interfaces"),
+                    (data, ("--function", "missing"), "unknown function"),
+                    (data, ("--against", root / "absent.cfir"), "absent.cfir"),
+                    (tool("fe", "--target=vm", source), (), "native CFIR"),
+                    ("{}", (), "cfcpp-opt")):
+                proc = subprocess.run([BIN / "cfcpp-verify", "-", *options, *flags],
+                                      input=payload, capture_output=True, text=True, timeout=TOOL_TIMEOUT)
+                self.assertEqual(proc.returncode, 2)
+                report = json.loads(proc.stdout)
+                self.assertEqual(report["status"], "ERROR")
+                self.assertIn(reason, report["reason"])
 
     def test_bit_count_ir(self):
         for op, x in (("clz", 1 << 21), ("ctz", 1 << 42), ("popcount", (1 << 42) - 1)):

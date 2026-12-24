@@ -13,7 +13,11 @@ TOOLS := cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check
 BIN := $(BUILD)/bin
 
 .PHONY: all clean test check install regression conformance conformance-all conformance-strict numeric future
-all: $(BIN)/cfcpp $(TOOLS:%=$(BIN)/%) $(BIN)/cfcpp-sysroot
+all: $(BIN)/cfcpp $(TOOLS:%=$(BIN)/%) $(BIN)/cfcpp-sysroot $(BIN)/cfcpp-verify
+
+$(BIN)/cfcpp-verify: scripts/verify.py
+	@mkdir -p $(@D)
+	install -m 755 $< $@
 
 $(BIN)/cfcpp-sysroot: scripts/sysroot.py
 	@mkdir -p $(@D)
@@ -136,6 +140,10 @@ numeric: all ratio arithmetic
 regression: all
 	python3 tests/run.py $(BIN)
 
+.PHONY: verify-ir
+verify-ir: all
+	python3 tests/verification/run.py --bin $(BIN) --json $(BUILD)/verification.json --artifacts $(BUILD)/obligations $(VERIFY_FLAGS)
+
 TESTS := python3 tests/conformance/run.py --bin $(BIN)
 future: all
 	python3 tests/run.py $(BIN) Future
@@ -154,7 +162,7 @@ conformance-strict: all
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/cfcpp
-	install -m 755 $(BIN)/cfcpp $(BIN)/cfcpp-sysroot $(DESTDIR)$(PREFIX)/bin/
+	install -m 755 $(BIN)/cfcpp $(BIN)/cfcpp-sysroot $(BIN)/cfcpp-verify $(DESTDIR)$(PREFIX)/bin/
 	for name in $(TOOLS); do ln -sf cfcpp $(DESTDIR)$(PREFIX)/bin/$$name; done
 	cp -R lib/c++ lib/runtime lib/drafts.json $(DESTDIR)$(PREFIX)/lib/cfcpp/
 	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/cfcpp/LICENSE
@@ -162,7 +170,7 @@ install: all
 
 # Test fixtures are inputs to the lexer and diagnostics. Their spelling,
 # line breaks and columns are part of the test.
-STYLE_FILES := $(SOURCES) tests/unicode.cpp tests/abi/varargs.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
+STYLE_FILES := $(SOURCES) tests/unicode.cpp tests/abi/varargs.cpp tests/verification/scalars.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
 STYLE_FILES := $(filter-out lib/c++/include/__cf,$(STYLE_FILES))
 TIDY_CHECKS := $(addprefix tidy-,$(SOURCES))
 

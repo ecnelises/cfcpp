@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Exercise the checker, replay counterexamples and validate real optimizer output."""
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from cases import functions
+
+
+HERE = Path(__file__).resolve().parent
+TARGETS = ("x86_64-linux", "aarch64-linux", "riscv64-linux",
+           "aarch64-darwin", "x86_64-windows", "aarch64-windows")
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def module(functions):
+    return json.dumps({"format": "cfcpp.ir/1", "target": TARGETS[0],
+                       "functions": functions}, sort_keys=True).encode()
+
+
+def replay(vm, path, row, side):
+    witness = row["counterexample"]
+    outcome = witness[side]
+
+    def signed(n):
+        return n - (1 << 64) if n >= 1 << 63 else n
+
+    args = [vm, "--json", "--entry=" + row["name"]]
+    args.extend(f"--arg={signed(n)}" for n in witness["args"])
+    p = subprocess.run([*args, path], capture_output=True, timeout=20)
+    if p.returncode == 0:
+        result = json.loads(p.stdout)
+        observed = {"outcome": "return"}
+        if row["return"] != "void":
+            x = result["result"]
+            observed["value"] = x % (1 << 64) if row["return"] == "u64" else x
+    else:
+        error = json.loads(p.stderr)
+        if error["code"] == "E.vm.trap":
+            observed = {"outcome": "trap"}
+        else:
+            require(error["code"].startswith("E.vm.ub."), error)
+            observed = {"outcome": "undefined"}
+    require(outcome == observed, (row["name"], side, witness, observed))
+
+
+class Suite:
+    def __init__(self, options, work):
+        self.bin = options.bin
+        self.output = options.artifacts
+        self.work = work
+        self.groups = []
+        self.replayed = 0
+        self.checked = set()
+
+    def artifact(self, key, extension):
+        path = self.output / (key + extension)
+        if path not in self.checked:
+            data = path.read_bytes()
+            require(sha256(data).hexdigest() == key, path)
+            if extension == ".smt2":
+                require(data.startswith(b"(set-logic QF_BV)") and
+                        data.count(b"(check-sat)") == 1, path)
+            self.checked.add(path)
+        return path
+
+    def check(self, group, data, *flags, expected=None):
+        cmd = [self.bin / "cfcpp-verify", "-", "--emit", self.output, "--timeout", "20000", *flags]
+        p = subprocess.run(cmd, input=data, capture_output=True, timeout=600)
+        require(p.returncode in (0, 1), (cmd, p.returncode, p.stderr[:500], p.stdout[:500]))
+        report = json.loads(p.stdout)
+        require(report["format"] == "cfcpp.refinement/1", report)
+        inputs = {key: self.artifact(report[key + "_sha256"], ".cfir")
+                  for key in ("source", "target")}
+        rows = report["functions"]
+        if expected is None:
+            expected = {f["name"]: "PROVED" for f in json.loads(data)["functions"]}
+        require(rows and len(rows) == len(expected) and
+                {r["name"] for r in rows} == expected.keys(), group)
+        require(Counter(r["status"] for r in rows) == report["counts"], group)
+        require((p.returncode == 0) == (set(expected.values()) == {"PROVED"}), group)
+        for row in rows:
+            name = row["name"]
+            row["expected"] = expected[name]
+            require(row["status"] == row["expected"], (group, row))
+            if row["status"] == "UNSUPPORTED":
+                require(row["reason"] and "domain" not in row, row)
+                continue
+            for query in ("domain", "violation"):
+                self.artifact(row[query + "_sha256"], ".smt2")
+            if "lemmas_sha256" in row:
+                self.artifact(row["lemmas_sha256"], ".smt2")
+                require(row["lemmas"] == "unsat", row)
+            answers = {"PROVED": ("sat", "unsat"), "COUNTEREXAMPLE": ("sat", "sat"),
+                       "VACUOUS": ("unsat", "unsat")}
+            require((row["domain"], row["violation"]) == answers[row["expected"]], row)
+            if row["expected"] == "COUNTEREXAMPLE":
+                for side, path in inputs.items():
+                    replay(self.bin / "cfcpp-vm", path, row, side)
+                self.replayed += 1
+        report["id"] = group
+        self.groups.append(report)
+        print(group, report["counts"], flush=True)
+        return {r["name"]: r for r in rows}
+
+    def relations(self):
+        expected, original, mutated = zip(*functions())
+        controls = self.work / "controls.cfir"
+        controls.write_bytes(module(mutated))
+        expected = {f["name"]: e for f, e in zip(original, expected)}
+        self.check("relations", module(original), "--against", controls, expected=expected)
+        cases = [f for f in original if expected[f["name"]] == "PROVED"]
+        for opt in ("-O1", "-O2"):
+            rows = self.check(f"optimizer.{opt[1:]}", module(cases), opt)
+            for row in rows.values():
+                if row["name"].startswith("identity.") and opt == "-O2":
+                    op = row["name"].split(".")[1]
+                    if op != "and":
+                        require(op in row["source_ops"] and op not in row["target_ops"], row)
+                if row["name"].startswith("bits.") and "complement" not in row["name"]:
+                    require(row["target_ops"] == {"const": 1, "ret": 1}, row)
+
+    def source(self, target, year):
+        path = HERE / "scalars.cpp"
+        cmd = [self.bin / "cfcpp-fe", "--target=" + target, f"-std=c++{year}", path]
+        module = subprocess.run(cmd, capture_output=True, check=True, timeout=30).stdout
+        for opt in ("-O1", "-O2"):
+            group = f"frontend.c++{year}.{target}.{opt[1:]}"
+            rows = self.check(group, module, opt)
+            require(len(rows) == 15, group)
+            require(rows["top"]["params"] == ["i32" if "windows" in target else "i64"], group)
+            require("store" not in rows["replaced"]["target_ops"], group)
+            require(rows["twice"]["source_ops"]["trap"] == 3, group)
+            require(rows["folded"]["target_ops"] == {"const": 1, "ret": 1}, group)
+
+    def limits(self):
+        loop = (HERE.parent / "ir" / "loop.json").read_bytes()
+        self.check("unsupported.cycle", loop, expected={"sum": "UNSUPPORTED", "main": "UNSUPPORTED"})
+        source = b"""
+        extern "C" {
+          int by_address(int *x) { return *x; }
+          double product(double x) { return x*x; }
+          unsigned outside(unsigned);
+          unsigned external(unsigned n) { return outside(n); }
+          int loads(int n) { volatile int x=n; return x; }
+          int recursive(int n) { return n>0 ? recursive(n-1) : 0; }
+          int global;
+          int statics() { return global; }
+        }"""
+        cmd = [self.bin / "cfcpp-fe", "--target=" + TARGETS[0], "-"]
+        data = subprocess.run(cmd, input=source, capture_output=True, check=True, timeout=30).stdout
+        self.check("unsupported.effects", data,
+                   expected={name: "UNSUPPORTED" for name in
+                             ("by_address", "product", "external", "loads", "recursive", "statics")})
+
+    def result(self):
+        summary = Counter()
+        for group in self.groups:
+            summary.update(group["counts"])
+        return {"format": "cfcpp.verification/1", "groups": self.groups,
+                "counts": dict(summary), "counterexamples_replayed": self.replayed,
+                "artifacts": len(self.checked)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, default=Path("build/bin"))
+    parser.add_argument("--json", type=Path, default=Path("build/verification.json"))
+    parser.add_argument("--artifacts", type=Path, default=Path("build/obligations"))
+    parser.add_argument("--target", choices=TARGETS, action="append")
+    parser.add_argument("--year", type=int, choices=(20, 23, 26), action="append")
+    args = parser.parse_args()
+    with TemporaryDirectory() as temp:
+        suite = Suite(args, Path(temp))
+        suite.relations()
+        suite.limits()
+        for year in args.year or (20, 23, 26):
+            for target in args.target or TARGETS:
+                suite.source(target, year)
+        result = suite.result()
+    args.json.parent.mkdir(parents=True, exist_ok=True)
+    args.json.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
+    print(result["counts"], "replayed", result["counterexamples_replayed"])
+
+
+if __name__ == "__main__":
+    main()

@@ -9,6 +9,11 @@ This project is based on the publicly available working drafts [N4861](https://t
 3. Use the rules in the [test guide](../tests/conformance/README.md) to interpret each clause test. The machine-readable report records the configured compiler, runtime library, and test source snapshot. It distinguishes native execution, Linux user-mode emulation, CPU emulation, C interface models, and the checked VM. Retain each result when the same input runs at multiple optimization levels.
 4. Reference differences are evaluated independently according to the specification. The absence of registered expected failures only indicates that there are no corresponding failures currently being tracked in the current test case. Clauses for which tests have not yet been written are not automatically included in the denominator.
 
+5. Use [translation validation](verification.md) to compare two CFIR
+   functions over all inputs in the supported integer model. Read the
+   domain query alongside the violation query. An empty input domain,
+   unsupported instruction or solver timeout leaves the check incomplete.
+
 ## Current implementation
 
 | Hierarchy | Current support | Remaining implementation and verification |
