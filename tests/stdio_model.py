@@ -5,6 +5,7 @@ format is passed to libc. Model only the conversions checked in the tests.
 """
 import re
 import struct
+import time
 
 MAX = 1 << 20
 PRINT = re.compile(rb"%([-+0 #]*)(\d+|\*)?(?:\.(\d*|\*))?(hh|ll|[hljztL])?([diuoxXscfFeEgGn])")
@@ -28,7 +29,8 @@ def limited(n):
 
 
 class File:
-    def __init__(self, data, append=False):
+    def __init__(self, data, append=False, node=None):
+        self.node = node
         self.data = data
         self.position = 0
         self.append = append
@@ -48,6 +50,8 @@ class File:
             self.data.extend(bytes(end - len(self.data)))
         self.data[self.position:end] = data
         self.position = end
+        if self.node is not None and data:
+            self.node.modified = time.time_ns()
 
     def unread(self):
         if self.pushed is None:
@@ -82,7 +86,6 @@ class Stdio:
         self.symbols = {}
         self.handles = []
         self.files = {}
-        self.paths = {}
         self.descriptors = {}
         for i, data in enumerate((bytearray(), runtime.stdout, runtime.stderr)):
             handle, slot = base + 96 + 8*i, base + 128 + 8*i
@@ -298,25 +301,15 @@ class Stdio:
             mode = read(b) if path else b"wb+"
             if name == "freopen":
                 self.files.pop(c)
-            if path is None:
-                data = bytearray()
-            else:
-                if (path in self.paths and b"x" in mode or
-                        path not in self.paths and mode.startswith(b"r")):
+            node = None
+            if path is not None:
+                node = self.rt.fs.open(path, mode)
+                if node is None:
                     return 0
-                data = self.paths.setdefault(path, bytearray())
-                if mode.startswith(b"w"):
-                    data.clear()
             handle = c if name == "freopen" else self.rt.allocate(8)
-            self.files[handle] = File(data, mode.startswith(b"a"))
+            data = bytearray() if node is None else node.data
+            self.files[handle] = File(data, mode.startswith(b"a"), node)
             return handle
-        if name == "remove":
-            return -1 if self.paths.pop(self.string(a), None) is None else 0
-        if name == "rename":
-            if self.string(a) not in self.paths:
-                return -1
-            self.paths[self.string(b)] = self.paths.pop(self.string(a))
-            return 0
         if name == "fclose":
             self.files.pop(a)
             return 0

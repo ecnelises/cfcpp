@@ -6,6 +6,7 @@ SDK. Only calls through import tables parsed from the executable get here.
 import os
 import struct
 import time
+from filesystem_model import Filesystem
 from stdio_model import Stdio
 from thread_model import Threads
 from unicorn import UC_HOOK_CODE
@@ -58,6 +59,7 @@ class Runtime:
         machine.mem_write(GLOBALS+32, struct.pack("<QQ", GLOBALS+48, 0))
         machine.mem_write(GLOBALS+48, b"test\0")
         self.stdio = Stdio(self, GLOBALS, windows, read_string)
+        self.fs = Filesystem(self)
         machine.hook_add(UC_HOOK_CODE, self.dispatch, begin=STUBS, end=STUBS + 0xffff)
 
     @property
@@ -145,6 +147,9 @@ class Runtime:
 
     def call(self, name, a, b, c, d):
         m = self.machine
+        fs_result = self.fs.call(name, a, b, c, d)
+        if fs_result is not None:
+            return fs_result
         thread_result = self.threads.call(name, a, b, c, d)
         if thread_result is not None:
             return thread_result
@@ -173,12 +178,6 @@ class Runtime:
         if name == "getenv":
             # Exercise platform discovery with an empty guest environment.
             return 0
-        if name == "readlink" and not self.windows:
-            if read_string(m, a) != b"/etc/localtime":
-                return -1
-            path = b"/var/db/timezone/zoneinfo/America/Los_Angeles"[:c]
-            m.mem_write(b, path)
-            return len(path)
         if self.windows:
             if name == "GetDynamicTimeZoneInformation":
                 key = "Pacific Standard Time".encode("utf-16-le")

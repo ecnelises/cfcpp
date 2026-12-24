@@ -69,7 +69,18 @@ checks the byte following the array and the count of appended characters.
 
 ## Files and native handles
 
-`basic_filebuf` Uses the buffering mechanism of C streams. Calling `pubsetbuf(nullptr, 0)` disables buffering before I/O begins, while other custom buffer requests do not alter the C buffering strategy. `sync` Attempts to seek back to a recorded file position when unconsumed input is present. Positioning may fail if a position located inside a UTF-16 surrogate pair after multibyte conversion cannot be represented as an independent file offset. `close` Closes the file regardless of whether the final conversion or flush throws an exception.
+`basic_filebuf` uses C stream buffering. Calling `pubsetbuf(nullptr, 0)`
+before I/O disables buffering. Other custom buffer requests leave the
+C buffering strategy unchanged. Binary `char` streams use `fread` and
+`fwrite` for [block transfers](../tests/conformance/cases/library/fstream-bulk.cpp)
+when the conversion facet guarantees identity. Reads first consume
+any lookahead and retain the last byte for putback. Text streams keep
+the position returned by the C runtime for each decoded character.
+
+When unread input remains, `sync` tries to seek back to the saved
+position. A position inside a decoded UTF-16 surrogate pair can lack
+a corresponding external file offset. In that case positioning can fail.
+The file is closed even if the final conversion or flush throws.
 
 | C++26 `native_handle_type` | Source |
 |---|---|

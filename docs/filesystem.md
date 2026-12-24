@@ -35,3 +35,74 @@ modifications. It compares the native result of each mutation and
 reparses that result before comparing generic output. This avoids
 depending on a library's cached boundaries for repeated leading slashes.
 Set `PATH_FLAGS='--count 20000'` to increase the random sample.
+
+## Directories and operations
+
+A [directory entry](../lib/c++/include/__cf/directory_entry) stores a
+path. Attribute observers query the file on each call. Constructing or
+refreshing an entry checks the link itself. Iteration obtains filenames
+directly from the directory stream, which can include dangling links.
+Copies of an input iterator share the stream. Postincrement saves the
+previous entry, so `*it++` still refers to the previous filename.
+
+[Recursive iteration](../lib/c++/include/__cf/recursive_directory_iterator)
+maintains a stack of parent iterators. A successful descent opens one
+handle for the new directory. `pop` closes a level and resumes at the
+parent's next sibling. The default walk treats symbolic links as leaves.
+Following directory links can revisit a directory. Callers can use
+`disable_recursion_pending` to prune a subtree before advancing.
+
+[Queries](../lib/c++/include/__cf/fs_queries) distinguish a missing path
+from a failed status lookup. For example, `status(p, ec)` reports
+`not_found` and sets the error code for a missing file. The free function
+`exists(p, ec)` returns false and clears the code in this case. Throwing
+overloads keep their path arguments in the exception. Weak canonicalization
+resolves the existing prefix before normalizing the remaining components.
+
+[Copying](../lib/c++/include/__cf/fs_copy) compares file identities before
+truncating a destination. It transfers bytes in 8 KiB blocks and applies
+the basic permission bits. New files use exclusive creation. Directory
+copies check for cycles among active ancestors. They visit just one level
+by default. [Recursive removal](../lib/c++/include/__cf/fs_modify) uses
+an explicit postorder stack with one open search handle at a time.
+These are path-based operations. Concurrent changes to the directory
+structure between inspecting a name and using it can invalidate the
+result. The implementation provides no transactional guarantees.
+
+## Platform details
+
+* The [VM](cstdio.md#the-file-model-of-the-vm) shares file identities
+  between C streams, C++ file buffers and filesystem operations. Its
+  paths and environment are isolated from the host.
+* [Linux and Darwin](../lib/c++/include/__cf/fs_posix) use libc. The
+  `stat` and directory entry declarations account for differences between
+  glibc x86-64, glibc AArch64 and RISC-V, and Darwin arm64. Times use
+  seconds and a nonnegative nanosecond remainder. Permission requests
+  when creating directories are subject to the process creation mask.
+* [Windows](../lib/c++/include/__cf/fs_windows) uses wide system calls
+  and the [volume serial number and file index](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information)
+  for identity. Timestamps use 100 ns units since 1601. The read-only
+  attribute controls all three write permission bits. The implementation
+  does not translate access control lists. Symbolic links and junctions
+  are read from [reparse records](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_reparse_data_buffer).
+  Creation can require developer mode or a specific privilege. Extended
+  device paths, unusual reparse tags, remote shares, long path policies
+  and file identity on ReFS have limited coverage.
+
+File time values use signed 64-bit nanoseconds relative to the Unix epoch.
+An out-of-range last write time reports an overflow error. The target
+file system can round timestamps to its own resolution. The library omits
+extended attributes, ownership, sparse extent preservation and alternate
+data streams when copying files.
+
+## Checks
+
+`python3 tests/run.py build/bin Source.test_filesystem_tree` exercises
+[1,024 binary copies and 128 directory levels](../tests/programs/filesystem_tree.cpp)
+in an isolated working directory at both optimization levels.
+`python3 tests/conformance/run.py --bin build/bin --filter /filesystem-`
+also checks negative results, directory ranges and timestamps.
+The [test model](../tests/filesystem_model.py) decodes file system calls
+from Mach-O and PE binaries in Unicorn. These tests check ABI argument
+passing, record offsets and the library's interpretation of simulated OS
+responses. Testing on native Darwin and Windows remains necessary.

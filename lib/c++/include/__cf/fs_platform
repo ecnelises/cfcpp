@@ -1,0 +1,60 @@
+#pragma once
+#include <__cf/file_status>
+#include <__cf/path>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+
+namespace std::filesystem::__fs {
+struct Metadata {
+  file_status status;
+  uintmax_t device = 0;
+  uintmax_t inode = 0;
+  uintmax_t size = 0;
+  uintmax_t links = 0;
+  file_time_type modified{};
+  bool valid_time = false;
+
+  void set_time(long long seconds, long nanos) noexcept {
+    if (seconds < -9223372037LL || seconds > 9223372036LL ||
+        (seconds == -9223372037LL && nanos < 145224192) ||
+        (seconds == 9223372036LL && nanos > 854775807))
+      return;
+    auto ns = static_cast<long long>(
+        static_cast<unsigned long long>(seconds) * 1000000000 + nanos);
+    modified = file_time_type(chrono::nanoseconds(ns));
+    valid_time = true;
+  }
+};
+inline bool same(const Metadata &a, const Metadata &b) noexcept {
+  return a.device == b.device && a.inode == b.inode;
+}
+inline timespec to_timespec(file_time_type time) noexcept {
+  auto ns = time.time_since_epoch().count();
+  auto seconds = ns / 1000000000;
+  auto fraction = ns % 1000000000;
+  if (fraction < 0) {
+    --seconds;
+    fraction += 1000000000;
+  }
+  return {static_cast<time_t>(seconds), static_cast<long>(fraction)};
+}
+inline bool absent(int error) noexcept {
+  return error == ENOENT || error == ENOTDIR;
+}
+inline bool report(error_code &ec, int error) noexcept {
+  if (error)
+    ec.assign(error, generic_category());
+  else
+    ec.clear();
+  return error != 0;
+}
+template <class T> inline bool has(T options, T flag) noexcept {
+  return (options & flag) != T{};
+}
+} // namespace std::filesystem::__fs
+#if defined(_WIN32)
+#include <__cf/fs_windows>
+#else
+#include <__cf/fs_posix>
+#endif

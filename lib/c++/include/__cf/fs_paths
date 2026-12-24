@@ -1,0 +1,161 @@
+#pragma once
+#include <__cf/fs_queries>
+
+namespace std::filesystem {
+inline path current_path(error_code &ec) {
+  path result;
+  __fs::report(ec, __fs::current(result));
+  return result;
+}
+inline path current_path() {
+  error_code ec;
+  auto result = current_path(ec);
+  __fs::check("current_path", ec);
+  return result;
+}
+inline void current_path(const path &p, error_code &ec) noexcept {
+  __fs::report(ec, __fs::change(p));
+}
+inline void current_path(const path &p) {
+  error_code ec;
+  current_path(p, ec);
+  __fs::check("current_path", ec, p);
+}
+inline path temp_directory_path(error_code &ec) {
+  path result;
+  if (__fs::report(ec, __fs::temporary(result)))
+    return {};
+  if (!is_directory(result, ec)) {
+    if (!ec)
+      __fs::report(ec, ENOTDIR);
+    return {};
+  }
+  return result;
+}
+inline path temp_directory_path() {
+  error_code ec;
+  auto result = temp_directory_path(ec);
+  __fs::check("temp_directory_path", ec);
+  return result;
+}
+inline path absolute(const path &p, error_code &ec) {
+  ec.clear();
+  if (p.empty()) {
+    __fs::report(ec, EINVAL);
+    return {};
+  }
+  if (p.is_absolute())
+    return p;
+#if defined(_WIN32)
+  path result;
+  __fs::report(ec, __fs::absolute_name(p, result));
+  return result;
+#else
+  auto result = current_path(ec);
+  if (!ec)
+    result /= p;
+  return result;
+#endif
+}
+inline path absolute(const path &p) {
+  error_code ec;
+  auto result = absolute(p, ec);
+  __fs::check("absolute", ec, p);
+  return result;
+}
+inline path canonical(const path &p, error_code &ec) {
+  path result;
+  __fs::report(ec, __fs::full_path(p, result));
+  return result;
+}
+inline path canonical(const path &p) {
+  error_code ec;
+  auto result = canonical(p, ec);
+  __fs::check("canonical", ec, p);
+  return result;
+}
+inline path read_symlink(const path &p, error_code &ec) {
+  path result;
+  __fs::report(ec, __fs::read_link(p, result));
+  return result;
+}
+inline path read_symlink(const path &p) {
+  error_code ec;
+  auto result = read_symlink(p, ec);
+  __fs::check("read_symlink", ec, p);
+  return result;
+}
+inline path weakly_canonical(const path &p, error_code &ec) {
+  // Resolve the existing prefix before folding any dots in the suffix.
+  // A link followed by ".." is relative to the target's parent.
+  ec.clear();
+  auto existing = p.root_path();
+  auto suffix = p.relative_path();
+  auto i = suffix.begin(), last = suffix.end();
+  for (; i != last; ++i) {
+    auto candidate = existing / *i;
+    if (!exists(candidate, ec)) {
+      if (ec)
+        return {};
+      break;
+    }
+    existing = std::move(candidate);
+  }
+  if (!existing.empty()) {
+    existing = canonical(existing, ec);
+    if (ec)
+      return {};
+  }
+  for (; i != last; ++i)
+    existing /= *i;
+  return existing.lexically_normal();
+}
+inline path weakly_canonical(const path &p) {
+  error_code ec;
+  auto result = weakly_canonical(p, ec);
+  __fs::check("weakly_canonical", ec, p);
+  return result;
+}
+inline path relative(const path &p, const path &base, error_code &ec) {
+  auto target = weakly_canonical(p, ec);
+  if (ec)
+    return {};
+  auto origin = weakly_canonical(base, ec);
+  if (ec)
+    return {};
+  return target.lexically_relative(origin);
+}
+inline path relative(const path &p, error_code &ec) {
+  auto base = current_path(ec);
+  if (ec)
+    return {};
+  return relative(p, base, ec);
+}
+inline path relative(const path &p, const path &base = current_path()) {
+  error_code ec;
+  auto result = relative(p, base, ec);
+  __fs::check("relative", ec, p, base);
+  return result;
+}
+inline path proximate(const path &p, const path &base, error_code &ec) {
+  auto target = weakly_canonical(p, ec);
+  if (ec)
+    return {};
+  auto origin = weakly_canonical(base, ec);
+  if (ec)
+    return {};
+  return target.lexically_proximate(origin);
+}
+inline path proximate(const path &p, error_code &ec) {
+  auto base = current_path(ec);
+  if (ec)
+    return {};
+  return proximate(p, base, ec);
+}
+inline path proximate(const path &p, const path &base = current_path()) {
+  error_code ec;
+  auto result = proximate(p, base, ec);
+  __fs::check("proximate", ec, p, base);
+  return result;
+}
+} // namespace std::filesystem

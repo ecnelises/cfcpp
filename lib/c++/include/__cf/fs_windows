@@ -1,0 +1,258 @@
+#pragma once
+#include <__cf/fs_winapi>
+
+namespace std::filesystem::__fs {
+inline int query(const path &p, bool follow, Metadata &result) noexcept {
+  Handle file(p, follow);
+  if (!file)
+    return last_error();
+  Information info;
+  if (!GetFileInformationByHandle(file.value, &info))
+    return last_error();
+  auto bits = info.attributes;
+  auto kind =
+      (bits & directory_bit) ? file_type::directory : file_type::regular;
+  if (!follow && (bits & reparse_bit)) {
+    Attributes attr;
+    if (!GetFileInformationByHandleEx(file.value, 9, &attr, sizeof(attr)))
+      return last_error();
+    if (attr.tag == symlink_tag || attr.tag == mount_tag)
+      kind = file_type::symlink;
+  }
+  auto perm = (bits & read_only) ? 0555u : 0777u;
+  result.status = file_status(kind, perms(perm));
+  result.device = info.volume;
+  result.inode = wide(info.index_high, info.index_low);
+  result.size = wide(info.size_high, info.size_low);
+  result.links = info.links;
+  uint64_t ticks = wide(info.modified.high, info.modified.low);
+  result.set_time(static_cast<long long>(ticks / 10000000) - 11644473600LL,
+                  long(ticks % 10000000) * 100);
+  return 0;
+}
+inline int volume(const path &p, space_info &info) noexcept {
+  try {
+    Metadata data;
+    if (auto error = query(p, true, data))
+      return error;
+    path directory = is_directory(data.status) ? p : p.parent_path();
+    if (directory.empty())
+      directory = L".";
+    directory /= path();
+    uint64_t available, total, free;
+    if (!GetDiskFreeSpaceExW(directory.c_str(), &available, &total, &free))
+      return last_error();
+    info = {total, free, available};
+    return 0;
+  } catch (const bad_alloc &) {
+    return ENOMEM;
+  }
+}
+
+template <class F> inline int read_path(path &result, F read) {
+  wstring text(260, L'\0');
+  for (;;) {
+    unsigned n = read(text.data(), unsigned(text.size()));
+    if (!n)
+      return last_error();
+    if (n < text.size()) {
+      text.resize(n);
+      result = std::move(text);
+      return 0;
+    }
+    text.resize(size_t(n) + 1);
+  }
+}
+inline int current(path &result) {
+  return read_path(result, [](wchar_t *s, unsigned n) {
+    return GetCurrentDirectoryW(n, s);
+  });
+}
+inline int change(const path &p) noexcept {
+  return SetCurrentDirectoryW(p.c_str()) ? 0 : last_error();
+}
+inline int temporary(path &result) {
+  return read_path(result,
+                   [](wchar_t *s, unsigned n) { return GetTempPathW(n, s); });
+}
+inline int absolute_name(const path &p, path &result) {
+  return read_path(result, [&](wchar_t *s, unsigned n) {
+    return GetFullPathNameW(p.c_str(), n, s, nullptr);
+  });
+}
+inline path dos_name(wstring_view text) {
+  if (text.starts_with(L"\\\\?\\UNC\\") || text.starts_with(L"\\??\\UNC\\"))
+    return path(wstring(L"\\\\").append(text.data() + 8, text.size() - 8));
+  if ((text.starts_with(L"\\\\?\\") || text.starts_with(L"\\??\\")) &&
+      __path::drive(text.substr(4)))
+    return path(text.substr(4));
+  return path(text);
+}
+inline int full_path(const path &p, path &result) {
+  Handle file(p, true);
+  if (!file)
+    return last_error();
+  path raw;
+  int error = read_path(raw, [&](wchar_t *s, unsigned n) {
+    return GetFinalPathNameByHandleW(file.value, s, n, 0);
+  });
+  if (!error)
+    result = dos_name(raw.native());
+  return error;
+}
+inline bool directory_link(const path &p) noexcept {
+  auto attributes = GetFileAttributesW(p.c_str());
+  return attributes != 0xffffffffu && (attributes & directory_bit);
+}
+inline int read_link(const path &p, path &result) {
+  Handle file(p, false);
+  if (!file)
+    return last_error();
+  // FSCTL_GET_REPARSE_POINT returns byte offsets relative to PathBuffer.
+  // Mount points omit the four-byte flags field used by symbolic links.
+  struct Record {
+    unsigned tag;
+    unsigned short length, reserved, sub_offset, sub_length, print_offset,
+        print_length;
+    wchar_t data[8184];
+  };
+  static_assert(sizeof(Record) == 16384);
+  auto record = make_unique<Record>();
+  unsigned bytes = 0;
+  if (!DeviceIoControl(file.value, 0x900a8, nullptr, 0, record.get(),
+                       sizeof(Record), &bytes, nullptr))
+    return last_error();
+  if (bytes < 16 || bytes > sizeof(Record) || record->length + 8u > bytes)
+    return EIO;
+  if (record->tag != symlink_tag && record->tag != mount_tag)
+    return EINVAL;
+  unsigned extra = record->tag == symlink_tag ? 4 : 0;
+  bool use_print = record->print_length != 0;
+  unsigned offset =
+      extra + (use_print ? record->print_offset : record->sub_offset);
+  unsigned length = use_print ? record->print_length : record->sub_length;
+  if ((offset | length) & 1 || 16 + offset + length > record->length + 8u)
+    return EIO;
+  wstring_view text(record->data + offset / 2, length / 2);
+  result = use_print ? path(text) : dos_name(text);
+  return 0;
+}
+inline int make_directory(const path &p, perms) noexcept {
+  return CreateDirectoryW(p.c_str(), nullptr) ? 0 : last_error();
+}
+inline int hard_link(const path &from, const path &to) noexcept {
+  return CreateHardLinkW(to.c_str(), from.c_str(), nullptr) ? 0 : last_error();
+}
+inline int sym_link(const path &from, const path &to, bool directory) noexcept {
+  // Permit unprivileged creation on systems configured for developer mode.
+  unsigned flags = directory ? 1 : 0;
+  if (CreateSymbolicLinkW(to.c_str(), from.c_str(), flags | 2))
+    return 0;
+  auto code = GetLastError();
+  if (code != 87)
+    return win_error(code);
+  return CreateSymbolicLinkW(to.c_str(), from.c_str(), flags) ? 0
+                                                              : last_error();
+}
+inline int erase(const path &p) noexcept {
+  auto attrs = GetFileAttributesW(p.c_str());
+  if (attrs == 0xffffffffu)
+    return last_error();
+  if (attrs & directory_bit)
+    return RemoveDirectoryW(p.c_str()) ? 0 : last_error();
+  return DeleteFileW(p.c_str()) ? 0 : last_error();
+}
+inline int move_name(const path &from, const path &to) noexcept {
+  return MoveFileExW(from.c_str(), to.c_str(), 1) ? 0 : last_error();
+}
+inline int resize(const path &p, uintmax_t size) noexcept {
+  if (size > 0x7fffffffffffffffULL)
+    return EFBIG;
+  Handle file(p, true, 0x40000000u);
+  if (!file)
+    return last_error();
+  if (!SetFilePointerEx(file.value, static_cast<long long>(size), nullptr, 0) ||
+      !SetEndOfFile(file.value))
+    return last_error();
+  return 0;
+}
+inline int mode(const path &p, perms perm, bool follow) noexcept {
+  Handle file(p, follow, write_attributes);
+  if (!file)
+    return last_error();
+  Information info;
+  if (!GetFileInformationByHandle(file.value, &info))
+    return last_error();
+  bool writable = (perm & (perms::owner_write | perms::group_write |
+                           perms::others_write)) != perms::none;
+  unsigned attrs =
+      writable ? (info.attributes & ~read_only) : (info.attributes | read_only);
+  if (attrs == info.attributes)
+    return 0;
+  BasicInfo change{};
+  change.attributes = attrs ? attrs : 0x80;
+  return SetFileInformationByHandle(file.value, 0, &change, sizeof(change))
+             ? 0
+             : last_error();
+}
+inline int set_time(const path &p, file_time_type time) noexcept {
+  auto t = to_timespec(time);
+  uint64_t ticks =
+      windows_epoch + uint64_t(t.tv_sec) * 10000000 + t.tv_nsec / 100;
+  FileTime modified{unsigned(ticks), unsigned(ticks >> 32)};
+  Handle file(p, true, write_attributes);
+  if (!file)
+    return last_error();
+  return SetFileTime(file.value, nullptr, nullptr, &modified) ? 0
+                                                              : last_error();
+}
+class Directory {
+  void *handle = nullptr;
+  FindData data;
+  bool first = false;
+
+public:
+  Directory() = default;
+  Directory(const Directory &) = delete;
+  Directory &operator=(const Directory &) = delete;
+  ~Directory() {
+    if (handle)
+      FindClose(handle);
+  }
+  int open(const path &p) {
+    if (p.empty())
+      return ENOENT;
+    path pattern = p / L"*";
+    handle = FindFirstFileW(pattern.c_str(), &data);
+    if (invalid(handle)) {
+      handle = nullptr;
+      auto code = GetLastError();
+      if (code != 2)
+        return win_error(code);
+      Metadata info;
+      if (auto error = query(p, true, info))
+        return error;
+      return is_directory(info.status) ? 0 : ENOTDIR;
+    }
+    first = true;
+    return 0;
+  }
+  int next(path &name) {
+    name.clear();
+    while (handle) {
+      if (first)
+        first = false;
+      else if (!FindNextFileW(handle, &data)) {
+        auto error = GetLastError();
+        return error == 18 ? 0 : win_error(error);
+      }
+      wstring_view item(data.name);
+      if (item != L"." && item != L"..") {
+        name = item;
+        break;
+      }
+    }
+    return 0;
+  }
+};
+} // namespace std::filesystem::__fs

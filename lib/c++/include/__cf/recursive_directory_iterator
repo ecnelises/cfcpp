@@ -1,0 +1,145 @@
+#pragma once
+#include <__cf/directory_iterator>
+#include <vector>
+
+namespace std::filesystem {
+class recursive_directory_iterator {
+  struct State {
+    vector<directory_iterator> stack;
+    directory_options options;
+    bool pending = true;
+  };
+  shared_ptr<State> __state;
+  State &__current() const {
+    __builtin_cfcpp_precondition(__state.get() != nullptr);
+    return *__state;
+  }
+  void __open(const path &p, directory_options options, error_code &ec) {
+    directory_iterator first(p, options, ec);
+    if (first != directory_iterator()) {
+      __state = make_shared<State>();
+      __state->options = options;
+      __state->stack.push_back(std::move(first));
+    }
+  }
+  // Resume each parent at the sibling following the finished subtree.
+  void __resume(error_code &ec) {
+    auto &stack = __state->stack;
+    while (!stack.empty()) {
+      auto &it = stack.back();
+      it.increment(ec);
+      if (ec)
+        break;
+      if (it != directory_iterator())
+        return;
+      stack.pop_back();
+    }
+    __state.reset();
+  }
+  bool __descend(error_code &ec) {
+    const auto &entry = **this;
+    auto state = entry.symlink_status(ec);
+    if (is_symlink(state) &&
+        __fs::has(options(), directory_options::follow_directory_symlink))
+      state = entry.status(ec);
+    if (state.type() == file_type::not_found ||
+        __fs::skip_permission(ec.value(), options())) {
+      ec.clear();
+      return false;
+    }
+    if (!is_directory(state))
+      return false;
+    directory_iterator first(entry.path(), options(), ec);
+    if (first == directory_iterator())
+      return false;
+    __state->stack.push_back(std::move(first));
+    return true;
+  }
+
+public:
+  using iterator_category = input_iterator_tag;
+  using value_type = directory_entry;
+  using difference_type = ptrdiff_t;
+  using pointer = const directory_entry *;
+  using reference = const directory_entry &;
+
+  recursive_directory_iterator() noexcept = default;
+  explicit recursive_directory_iterator(const path &p)
+      : recursive_directory_iterator(p, directory_options::none) {}
+  recursive_directory_iterator(const path &p, directory_options options) {
+    error_code ec;
+    __open(p, options, ec);
+    __fs::check("recursive_directory_iterator", ec, p);
+  }
+  recursive_directory_iterator(const path &p, error_code &ec)
+      : recursive_directory_iterator(p, directory_options::none, ec) {}
+  recursive_directory_iterator(const path &p, directory_options options,
+                               error_code &ec) {
+    __open(p, options, ec);
+  }
+  directory_options options() const { return __current().options; }
+  int depth() const { return int(__current().stack.size()) - 1; }
+  bool recursion_pending() const { return __current().pending; }
+  void disable_recursion_pending() { __current().pending = false; }
+  reference operator*() const { return *__current().stack.back(); }
+  pointer operator->() const { return &**this; }
+
+  recursive_directory_iterator &increment(error_code &ec) {
+    ec.clear();
+    bool pending = exchange(__current().pending, true);
+    if (pending && __descend(ec))
+      return *this;
+    if (ec)
+      __state.reset();
+    else
+      __resume(ec);
+    return *this;
+  }
+  recursive_directory_iterator &operator++() {
+    error_code ec;
+    path p = (**this).path();
+    increment(ec);
+    __fs::check("recursive_directory_iterator::increment", ec, p);
+    return *this;
+  }
+  __fs::Postincrement operator++(int) {
+    __fs::Postincrement saved{**this};
+    ++*this;
+    return saved;
+  }
+  void pop(error_code &ec) {
+    ec.clear();
+    __current().stack.pop_back();
+    __current().pending = true;
+    __resume(ec);
+  }
+  void pop() {
+    error_code ec;
+    auto p = (**this).path();
+    pop(ec);
+    __fs::check("recursive_directory_iterator::pop", ec, p);
+  }
+  bool operator==(const recursive_directory_iterator &rhs) const noexcept {
+    return __state.get() == rhs.__state.get();
+  }
+#if __cplusplus >= 202302L
+  bool operator==(default_sentinel_t) const noexcept { return !__state; }
+#endif
+};
+inline recursive_directory_iterator
+begin(recursive_directory_iterator it) noexcept {
+  return it;
+}
+inline recursive_directory_iterator end(recursive_directory_iterator) noexcept {
+  return {};
+}
+} // namespace std::filesystem
+
+namespace std::ranges {
+template <>
+inline constexpr bool enable_view<filesystem::recursive_directory_iterator> =
+    true;
+template <>
+inline constexpr bool
+    enable_borrowed_range<filesystem::recursive_directory_iterator> = true;
+} // namespace std::ranges

@@ -1,0 +1,140 @@
+#pragma once
+
+namespace std::filesystem::__fs {
+struct FileTime {
+  unsigned low, high;
+};
+struct Information {
+  unsigned attributes;
+  FileTime created, accessed, modified;
+  unsigned volume, size_high, size_low, links, index_high, index_low;
+};
+struct Attributes {
+  unsigned attributes, tag;
+};
+struct BasicInfo {
+  long long created, accessed, modified, changed;
+  unsigned attributes;
+};
+struct FindData {
+  unsigned attributes;
+  FileTime created, accessed, modified;
+  unsigned size_high, size_low, tag, reserved;
+  wchar_t name[260], alternate[14];
+};
+static_assert(sizeof(Information) == 52 && sizeof(FindData) == 592);
+static_assert(sizeof(BasicInfo) == 40 && offsetof(FindData, name) == 44);
+extern "C" {
+unsigned GetLastError();
+int CloseHandle(void *);
+void *CreateFileW(const wchar_t *, unsigned, unsigned, void *, unsigned,
+                  unsigned, void *);
+int GetFileInformationByHandle(void *, Information *);
+int GetFileInformationByHandleEx(void *, int, void *, unsigned);
+int SetFileInformationByHandle(void *, int, void *, unsigned);
+unsigned GetFileAttributesW(const wchar_t *);
+int SetFileTime(void *, const FileTime *, const FileTime *, const FileTime *);
+int SetFilePointerEx(void *, long long, long long *, unsigned);
+int SetEndOfFile(void *);
+int GetDiskFreeSpaceExW(const wchar_t *, uint64_t *, uint64_t *, uint64_t *);
+unsigned GetCurrentDirectoryW(unsigned, wchar_t *);
+int SetCurrentDirectoryW(const wchar_t *);
+unsigned GetTempPathW(unsigned, wchar_t *);
+unsigned GetFullPathNameW(const wchar_t *, unsigned, wchar_t *, wchar_t **);
+unsigned GetFinalPathNameByHandleW(void *, wchar_t *, unsigned, unsigned);
+int CreateDirectoryW(const wchar_t *, void *);
+int CreateHardLinkW(const wchar_t *, const wchar_t *, void *);
+unsigned char CreateSymbolicLinkW(const wchar_t *, const wchar_t *, unsigned);
+int DeviceIoControl(void *, unsigned, void *, unsigned, void *, unsigned,
+                    unsigned *, void *);
+int DeleteFileW(const wchar_t *);
+int RemoveDirectoryW(const wchar_t *);
+int MoveFileExW(const wchar_t *, const wchar_t *, unsigned);
+void *FindFirstFileW(const wchar_t *, FindData *);
+int FindNextFileW(void *, FindData *);
+int FindClose(void *);
+}
+inline constexpr unsigned read_only = 1, directory_bit = 0x10,
+                          reparse_bit = 0x400;
+inline constexpr unsigned symlink_tag = 0xa000000c, mount_tag = 0xa0000003;
+inline constexpr unsigned write_attributes = 0x100;
+inline constexpr uint64_t windows_epoch = 116444736000000000ULL;
+inline uint64_t wide(unsigned high, unsigned low) noexcept {
+  return (uint64_t(high) << 32) | low;
+}
+inline int win_error(unsigned code) noexcept {
+  switch (code) {
+  case 2:
+  case 3:
+  case 15:
+  case 53:
+  case 67:
+  case 123:
+  case 161:
+    return ENOENT;
+  case 4:
+    return EMFILE;
+  case 5:
+  case 32:
+  case 33:
+  case 65:
+    return EACCES;
+  case 6:
+    return EBADF;
+  case 8:
+  case 14:
+    return ENOMEM;
+  case 17:
+    return EXDEV;
+  case 19:
+    return EROFS;
+  case 39:
+  case 112:
+    return ENOSPC;
+  case 50:
+    return ENOTSUP;
+  case 80:
+  case 183:
+    return EEXIST;
+  case 87:
+  case 4390:
+    return EINVAL;
+  case 145:
+    return ENOTEMPTY;
+  case 206:
+    return ENAMETOOLONG;
+  case 267:
+    return ENOTDIR;
+  case 681:
+  case 1921:
+    return ELOOP;
+  case 1142:
+    return EMLINK;
+  case 1314:
+    return EPERM;
+  default:
+    return EIO;
+  }
+}
+inline int last_error() noexcept { return win_error(GetLastError()); }
+inline bool invalid(void *handle) noexcept {
+  return reinterpret_cast<uintptr_t>(handle) == uintptr_t(-1);
+}
+class Handle {
+public:
+  void *value;
+  // Share reads, writes and deletion. BACKUP_SEMANTICS also admits
+  // directory handles. OPEN_REPARSE_POINT inspects the link itself.
+  Handle(const path &p, bool follow, unsigned access = 0) noexcept
+      : value(CreateFileW(p.c_str(), access, 7, nullptr, 3,
+                          0x02000000u | (follow ? 0u : 0x00200000u), nullptr)) {
+  }
+  Handle(const Handle &) = delete;
+  Handle &operator=(const Handle &) = delete;
+  ~Handle() {
+    if (!invalid(value))
+      CloseHandle(value);
+  }
+  explicit operator bool() const noexcept { return !invalid(value); }
+};
+} // namespace std::filesystem::__fs

@@ -1,0 +1,246 @@
+#pragma once
+#include <__cf/directory_iterator>
+#include <__cf/file_support>
+#include <__cf/fs_modify>
+
+namespace std::filesystem {
+namespace __fs {
+inline bool one(copy_options mask) noexcept {
+  auto bits = static_cast<unsigned>(mask);
+  return (bits & (bits - 1)) == 0;
+}
+inline void validate(copy_options options) noexcept {
+  using O = copy_options;
+  __builtin_cfcpp_precondition(
+      one(options &
+          (O::skip_existing | O::overwrite_existing | O::update_existing)) &&
+      one(options & (O::copy_symlinks | O::skip_symlinks)) &&
+      one(options &
+          (O::directories_only | O::create_symlinks | O::create_hard_links)));
+}
+inline FILE *open_stream(const path &p, const char *mode) {
+#ifdef _WIN32
+  return __cf::wide_open(p.c_str(), mode);
+#else
+  return std::fopen(p.c_str(), mode);
+#endif
+}
+inline int stream_error() noexcept { return errno ? errno : EIO; }
+inline int transfer(const path &from, const path &to, bool replace) {
+  FILE *in = open_stream(from, "rb");
+  if (!in)
+    return stream_error();
+  FILE *out = open_stream(to, replace ? "wb" : "wbx");
+  int error = 0;
+  if (!out)
+    error = stream_error();
+  else {
+    unsigned char buffer[8192];
+    for (;;) {
+      auto bytes = std::fread(buffer, 1, sizeof(buffer), in);
+      if (bytes && std::fwrite(buffer, 1, bytes, out) != bytes) {
+        error = stream_error();
+        break;
+      }
+      if (bytes < sizeof(buffer)) {
+        if (std::ferror(in))
+          error = stream_error();
+        break;
+      }
+    }
+    if (std::fclose(out) && !error)
+      error = stream_error();
+  }
+  if (std::fclose(in) && !error)
+    error = stream_error();
+  return error;
+}
+inline bool regular(const Metadata &m, error_code &ec) {
+  if (is_regular_file(m.status))
+    return true;
+  report(ec, is_directory(m.status) ? EISDIR : EINVAL);
+  return false;
+}
+} // namespace __fs
+
+inline bool copy_file(const path &from, const path &to, copy_options options,
+                      error_code &ec) {
+  __fs::validate(options);
+  __fs::Metadata source, dest;
+  if (__fs::report(ec, __fs::query(from, true, source)) ||
+      !__fs::regular(source, ec))
+    return false;
+  auto error = __fs::query(to, true, dest);
+  if (error) {
+    if (!__fs::absent(error)) {
+      __fs::report(ec, error);
+      return false;
+    }
+  } else {
+    if (!__fs::regular(dest, ec))
+      return false;
+    if (__fs::same(source, dest)) {
+      __fs::report(ec, EEXIST);
+      return false;
+    }
+    if (__fs::has(options, copy_options::skip_existing))
+      return false;
+    if (__fs::has(options, copy_options::update_existing)) {
+      if (!source.valid_time || !dest.valid_time) {
+        __fs::report(ec, EOVERFLOW);
+        return false;
+      }
+      if (source.modified <= dest.modified)
+        return false;
+    } else if (!__fs::has(options, copy_options::overwrite_existing)) {
+      __fs::report(ec, EEXIST);
+      return false;
+    }
+  }
+  if (__fs::report(ec, __fs::transfer(from, to, !error)))
+    return false;
+  return !__fs::report(
+      ec, __fs::mode(to, source.status.permissions() & perms::all, true));
+}
+inline bool copy_file(const path &from, const path &to, copy_options options) {
+  error_code ec;
+  auto copied = copy_file(from, to, options, ec);
+  __fs::check("copy_file", ec, from, to);
+  return copied;
+}
+inline bool copy_file(const path &from, const path &to, error_code &ec) {
+  return copy_file(from, to, copy_options::none, ec);
+}
+inline bool copy_file(const path &from, const path &to) {
+  return copy_file(from, to, copy_options::none);
+}
+inline void copy_symlink(const path &from, const path &to,
+                         error_code &ec) noexcept {
+  try {
+    auto target = read_symlink(from, ec);
+    if (ec)
+      return;
+    bool directory = false;
+#ifdef _WIN32
+    directory = __fs::directory_link(from);
+#endif
+    __fs::report(ec, __fs::sym_link(target, to, directory));
+  } catch (...) {
+    __fs::report(ec, ENOMEM);
+  }
+}
+inline void copy_symlink(const path &from, const path &to) {
+  error_code ec;
+  copy_symlink(from, to, ec);
+  __fs::check("copy_symlink", ec, from, to);
+}
+
+namespace __fs {
+struct CopyFrame {
+  Metadata source, dest;
+  path base;
+  directory_iterator it;
+};
+inline void copy_entry(const path &from, const path &to, copy_options options,
+                       vector<CopyFrame> &stack, error_code &ec) {
+  using O = copy_options;
+  bool links = has(options, O::create_symlinks | O::skip_symlinks);
+  Metadata source, dest;
+  if (report(ec,
+             query(from, !links && !has(options, O::copy_symlinks), source)))
+    return;
+  int error = query(to, !links, dest);
+  if (error && !absent(error)) {
+    report(ec, error);
+    return;
+  }
+  auto f = source.status, t = dest.status;
+  if (!error && same(source, dest)) {
+    report(ec, EEXIST);
+    return;
+  }
+  if (is_other(f) || is_other(t)) {
+    report(ec, EINVAL);
+    return;
+  }
+  if (is_symlink(f)) {
+    if (has(options, O::skip_symlinks))
+      return;
+    if (error && has(options, O::copy_symlinks))
+      copy_symlink(from, to, ec);
+    else
+      report(ec, error ? EINVAL : EEXIST);
+    return;
+  }
+  if (is_regular_file(f)) {
+    if (has(options, O::directories_only))
+      return;
+    if (has(options, O::create_symlinks)) {
+      auto target = absolute(from, ec);
+      if (!ec)
+        create_symlink(target, to, ec);
+    } else if (has(options, O::create_hard_links))
+      create_hard_link(from, to, ec);
+    else if (is_directory(t))
+      copy_file(from, to / from.filename(), options, ec);
+    else
+      copy_file(from, to, options, ec);
+    return;
+  }
+  if (is_regular_file(t)) {
+    report(ec, ENOTDIR);
+    return;
+  }
+  if (has(options, O::create_symlinks)) {
+    report(ec, EISDIR);
+    return;
+  }
+  if (!has(options, O::recursive) && (options != O::none || !stack.empty()))
+    return;
+  // Refuse to recurse back into a source ancestor or into our own output.
+  for (const auto &frame : stack) {
+    if (same(source, frame.source) || same(source, frame.dest)) {
+      report(ec, ELOOP);
+      return;
+    }
+  }
+  if (error) {
+    create_directory(to, from, ec);
+    if (ec || report(ec, query(to, true, dest)))
+      return;
+  }
+  directory_iterator it(from, ec);
+  if (it != directory_iterator())
+    stack.push_back({source, dest, to, std::move(it)});
+}
+} // namespace __fs
+inline void copy(const path &from, const path &to, copy_options options,
+                 error_code &ec) {
+  __fs::validate(options);
+  vector<__fs::CopyFrame> stack;
+  __fs::copy_entry(from, to, options, stack, ec);
+  while (!ec && !stack.empty()) {
+    auto &frame = stack.back();
+    if (frame.it == directory_iterator()) {
+      stack.pop_back();
+      continue;
+    }
+    auto child = frame.it->path();
+    auto target = frame.base / child.filename();
+    frame.it.increment(ec);
+    if (!ec)
+      __fs::copy_entry(child, target, options, stack, ec);
+  }
+}
+inline void copy(const path &from, const path &to, copy_options options) {
+  error_code ec;
+  copy(from, to, options, ec);
+  __fs::check("copy", ec, from, to);
+}
+inline void copy(const path &from, const path &to, error_code &ec) {
+  copy(from, to, copy_options::none, ec);
+}
+inline void copy(const path &from, const path &to) {
+  copy(from, to, copy_options::none);
+}
+} // namespace std::filesystem

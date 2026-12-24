@@ -20,6 +20,7 @@ class Thread:
     wake: int = 0
     address: int = 0
     resume: int = 0
+    last_error: int = 0
 
 
 class Threads:

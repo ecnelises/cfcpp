@@ -1,0 +1,207 @@
+#pragma once
+#include <__cf/fs_paths>
+
+namespace std::filesystem {
+namespace __fs {
+inline bool make(const path &p, perms mode, error_code &ec) noexcept {
+  auto error = make_directory(p, mode);
+  if (error == EEXIST && is_directory(p, ec)) {
+    ec.clear();
+    return false;
+  }
+  return !report(ec, error);
+}
+} // namespace __fs
+inline bool create_directory(const path &p, error_code &ec) noexcept {
+  return __fs::make(p, perms::all, ec);
+}
+inline bool create_directory(const path &p) {
+  error_code ec;
+  bool created = create_directory(p, ec);
+  __fs::check("create_directory", ec, p);
+  return created;
+}
+inline bool create_directory(const path &p, const path &attributes,
+                             error_code &ec) noexcept {
+  auto source = status(attributes, ec);
+  if (ec)
+    return false;
+  if (!is_directory(source)) {
+    __fs::report(ec, ENOTDIR);
+    return false;
+  }
+  return __fs::make(p, source.permissions(), ec);
+}
+inline bool create_directory(const path &p, const path &attributes) {
+  error_code ec;
+  bool created = create_directory(p, attributes, ec);
+  __fs::check("create_directory", ec, p, attributes);
+  return created;
+}
+inline bool create_directories(const path &p, error_code &ec) {
+  if (p.empty()) {
+    __fs::report(ec, EINVAL);
+    return false;
+  }
+  path current = p.root_path();
+  auto rest = p.relative_path();
+  if (rest.empty()) {
+    if (!is_directory(p, ec) && !ec)
+      __fs::report(ec, ENOTDIR);
+    return false;
+  }
+  bool created = false;
+  for (const auto &name : rest) {
+    if (name.empty())
+      continue;
+    current /= name;
+    created = create_directory(current, ec);
+    if (ec)
+      return false;
+  }
+  return created;
+}
+inline bool create_directories(const path &p) {
+  error_code ec;
+  bool created = create_directories(p, ec);
+  __fs::check("create_directories", ec, p);
+  return created;
+}
+inline void create_hard_link(const path &to, const path &name,
+                             error_code &ec) noexcept {
+  __fs::report(ec, __fs::hard_link(to, name));
+}
+inline void create_hard_link(const path &to, const path &name) {
+  error_code ec;
+  create_hard_link(to, name, ec);
+  __fs::check("create_hard_link", ec, to, name);
+}
+inline void create_symlink(const path &to, const path &name,
+                           error_code &ec) noexcept {
+  __fs::report(ec, __fs::sym_link(to, name, false));
+}
+inline void create_symlink(const path &to, const path &name) {
+  error_code ec;
+  create_symlink(to, name, ec);
+  __fs::check("create_symlink", ec, to, name);
+}
+inline void create_directory_symlink(const path &to, const path &name,
+                                     error_code &ec) noexcept {
+  __fs::report(ec, __fs::sym_link(to, name, true));
+}
+inline void create_directory_symlink(const path &to, const path &name) {
+  error_code ec;
+  create_directory_symlink(to, name, ec);
+  __fs::check("create_directory_symlink", ec, to, name);
+}
+inline void permissions(const path &p, perms perm, perm_options opts,
+                        error_code &ec) {
+  auto action = opts & ~perm_options::nofollow;
+  __builtin_cfcpp_precondition(action == perm_options::replace ||
+                               action == perm_options::add ||
+                               action == perm_options::remove);
+  bool follow = !__fs::has(opts, perm_options::nofollow);
+  if (action != perm_options::replace) {
+    auto old = __fs::inspect(p, follow, ec);
+    if (ec)
+      return;
+    if (action == perm_options::add)
+      perm |= old.permissions();
+    else
+      perm = old.permissions() & ~perm;
+  }
+  __fs::report(ec, __fs::mode(p, perm, follow));
+}
+inline void permissions(const path &p, perms perm, error_code &ec) noexcept {
+  permissions(p, perm, perm_options::replace, ec);
+}
+inline void permissions(const path &p, perms perm,
+                        perm_options opts = perm_options::replace) {
+  error_code ec;
+  permissions(p, perm, opts, ec);
+  __fs::check("permissions", ec, p);
+}
+inline void rename(const path &from, const path &to, error_code &ec) noexcept {
+  __fs::report(ec, __fs::move_name(from, to));
+}
+inline void rename(const path &from, const path &to) {
+  error_code ec;
+  rename(from, to, ec);
+  __fs::check("rename", ec, from, to);
+}
+inline void resize_file(const path &p, uintmax_t size,
+                        error_code &ec) noexcept {
+  __fs::report(ec, __fs::resize(p, size));
+}
+inline void resize_file(const path &p, uintmax_t size) {
+  error_code ec;
+  resize_file(p, size, ec);
+  __fs::check("resize_file", ec, p);
+}
+inline bool remove(const path &p, error_code &ec) noexcept {
+  auto error = __fs::erase(p);
+  __fs::report(ec, __fs::absent(error) ? 0 : error);
+  return !error;
+}
+inline bool remove(const path &p) {
+  error_code ec;
+  bool removed = remove(p, ec);
+  __fs::check("remove", ec, p);
+  return removed;
+}
+
+namespace __fs {
+struct Removal {
+  path name;
+  bool visited;
+};
+} // namespace __fs
+inline uintmax_t remove_all(const path &p, error_code &ec) {
+  // Postorder traversal uses one open directory handle at a time.
+  // A link, including one naming a directory, is always a leaf.
+  vector<__fs::Removal> pending;
+  pending.push_back(
+      {p.has_relative_path() && !p.has_filename() ? p.parent_path() : p,
+       false});
+  uintmax_t count = 0;
+  while (!pending.empty()) {
+    auto item = std::move(pending.back());
+    pending.pop_back();
+    if (!item.visited) {
+      auto state = symlink_status(item.name, ec);
+      if (state.type() == file_type::not_found) {
+        ec.clear();
+        continue;
+      }
+      if (ec)
+        return uintmax_t(-1);
+      if (is_directory(state)) {
+        __fs::Directory dir;
+        if (__fs::report(ec, dir.open(item.name)))
+          return uintmax_t(-1);
+        pending.push_back({item.name, true});
+        path child;
+        for (;;) {
+          if (__fs::report(ec, dir.next(child)))
+            return uintmax_t(-1);
+          if (child.empty())
+            break;
+          pending.push_back({item.name / child, false});
+        }
+        continue;
+      }
+    }
+    if (remove(item.name, ec))
+      ++count;
+    if (ec)
+      return uintmax_t(-1);
+  }
+  return count;
+}
+inline uintmax_t remove_all(const path &p) {
+  error_code ec;
+  auto count = remove_all(p, ec);
+  __fs::check("remove_all", ec, p);
+  return count;
+}
+} // namespace std::filesystem

@@ -1,0 +1,171 @@
+#pragma once
+#include <__cf/fs_platform>
+
+namespace std::filesystem {
+namespace __fs {
+inline void check(const char *operation, error_code ec) {
+  if (ec)
+    throw filesystem_error(operation, ec);
+}
+inline void check(const char *operation, error_code ec, const path &p) {
+  if (ec)
+    throw filesystem_error(operation, p, ec);
+}
+inline void check(const char *operation, error_code ec, const path &a,
+                  const path &b) {
+  if (ec)
+    throw filesystem_error(operation, a, b, ec);
+}
+inline file_status inspect(const path &p, bool follow,
+                           error_code &ec) noexcept {
+  Metadata info;
+  auto error = query(p, follow, info);
+  if (report(ec, error))
+    return file_status(absent(error) ? file_type::not_found : file_type::none);
+  return info.status;
+}
+} // namespace __fs
+inline file_status status(const path &p, error_code &ec) noexcept {
+  return __fs::inspect(p, true, ec);
+}
+inline file_status symlink_status(const path &p, error_code &ec) noexcept {
+  return __fs::inspect(p, false, ec);
+}
+inline file_status status(const path &p) {
+  error_code ec;
+  auto result = status(p, ec);
+  if (!status_known(result))
+    __fs::check("status", ec, p);
+  return result;
+}
+inline file_status symlink_status(const path &p) {
+  error_code ec;
+  auto result = symlink_status(p, ec);
+  if (!status_known(result))
+    __fs::check("symlink_status", ec, p);
+  return result;
+}
+inline bool exists(const path &p) { return exists(status(p)); }
+inline bool exists(const path &p, error_code &ec) noexcept {
+  auto result = status(p, ec);
+  if (status_known(result))
+    ec.clear();
+  return exists(result);
+}
+#define __CF_FS_QUERY(test, inspect)                                           \
+  inline bool test(const path &p) { return test(inspect(p)); }                 \
+  inline bool test(const path &p, error_code &ec) noexcept {                   \
+    return test(inspect(p, ec));                                               \
+  }
+__CF_FS_QUERY(is_block_file, status)
+__CF_FS_QUERY(is_character_file, status)
+__CF_FS_QUERY(is_directory, status)
+__CF_FS_QUERY(is_fifo, status)
+__CF_FS_QUERY(is_other, status)
+__CF_FS_QUERY(is_regular_file, status)
+__CF_FS_QUERY(is_socket, status)
+__CF_FS_QUERY(is_symlink, symlink_status)
+#undef __CF_FS_QUERY
+
+inline bool equivalent(const path &a, const path &b, error_code &ec) noexcept {
+  __fs::Metadata left, right;
+  if (__fs::report(ec, __fs::query(a, true, left)) ||
+      __fs::report(ec, __fs::query(b, true, right)))
+    return false;
+  return __fs::same(left, right);
+}
+inline bool equivalent(const path &a, const path &b) {
+  error_code ec;
+  auto result = equivalent(a, b, ec);
+  __fs::check("equivalent", ec, a, b);
+  return result;
+}
+inline uintmax_t file_size(const path &p, error_code &ec) noexcept {
+  __fs::Metadata data;
+  if (__fs::report(ec, __fs::query(p, true, data)))
+    return uintmax_t(-1);
+  if (!is_regular_file(data.status)) {
+    __fs::report(ec, is_directory(data.status) ? EISDIR : EINVAL);
+    return uintmax_t(-1);
+  }
+  return data.size;
+}
+inline uintmax_t file_size(const path &p) {
+  error_code ec;
+  auto result = file_size(p, ec);
+  __fs::check("file_size", ec, p);
+  return result;
+}
+inline uintmax_t hard_link_count(const path &p, error_code &ec) noexcept {
+  __fs::Metadata data;
+  if (__fs::report(ec, __fs::query(p, true, data)))
+    return uintmax_t(-1);
+  return data.links;
+}
+inline uintmax_t hard_link_count(const path &p) {
+  error_code ec;
+  auto result = hard_link_count(p, ec);
+  __fs::check("hard_link_count", ec, p);
+  return result;
+}
+inline file_time_type last_write_time(const path &p, error_code &ec) noexcept {
+  __fs::Metadata data;
+  if (__fs::report(ec, __fs::query(p, true, data)))
+    return file_time_type::min();
+  if (!data.valid_time) {
+    __fs::report(ec, EOVERFLOW);
+    return file_time_type::min();
+  }
+  return data.modified;
+}
+inline file_time_type last_write_time(const path &p) {
+  error_code ec;
+  auto result = last_write_time(p, ec);
+  __fs::check("last_write_time", ec, p);
+  return result;
+}
+inline void last_write_time(const path &p, file_time_type time,
+                            error_code &ec) noexcept {
+  __fs::report(ec, __fs::set_time(p, time));
+}
+inline void last_write_time(const path &p, file_time_type time) {
+  error_code ec;
+  last_write_time(p, time, ec);
+  __fs::check("last_write_time", ec, p);
+}
+inline space_info space(const path &p, error_code &ec) noexcept {
+  space_info info;
+  if (__fs::report(ec, __fs::volume(p, info)))
+    return {uintmax_t(-1), uintmax_t(-1), uintmax_t(-1)};
+  return info;
+}
+inline space_info space(const path &p) {
+  error_code ec;
+  auto result = space(p, ec);
+  __fs::check("space", ec, p);
+  return result;
+}
+inline bool is_empty(const path &p, error_code &ec) {
+  __fs::Metadata data;
+  if (__fs::report(ec, __fs::query(p, true, data)))
+    return false;
+  if (is_directory(data.status)) {
+    __fs::Directory dir;
+    if (__fs::report(ec, dir.open(p)))
+      return false;
+    path name;
+    return !__fs::report(ec, dir.next(name)) && name.empty();
+  }
+  if (!is_regular_file(data.status)) {
+    __fs::report(ec, EINVAL);
+    return false;
+  }
+  return data.size == 0;
+}
+inline bool is_empty(const path &p) {
+  error_code ec;
+  auto result = is_empty(p, ec);
+  __fs::check("is_empty", ec, p);
+  return result;
+}
+} // namespace std::filesystem

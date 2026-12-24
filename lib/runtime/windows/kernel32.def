@@ -1,11 +1,36 @@
 LIBRARY kernel32.dll
 EXPORTS
     CloseHandle
+    CreateDirectoryW
+    CreateFileW
+    CreateHardLinkW
+    CreateSymbolicLinkW
+    DeleteFileW
+    DeviceIoControl
+    FindClose
+    FindFirstFileW
+    FindNextFileW
     GetActiveProcessorCount
+    GetCurrentDirectoryW
     GetCurrentThreadId
+    GetDiskFreeSpaceExW
     GetDynamicTimeZoneInformation
+    GetFileAttributesW
+    GetFileInformationByHandle
+    GetFileInformationByHandleEx
+    GetFinalPathNameByHandleW
+    GetFullPathNameW
+    GetLastError
     GetSystemTimePreciseAsFileTime
+    GetTempPathW
+    MoveFileExW
     QueryPerformanceCounter
     QueryPerformanceFrequency
+    RemoveDirectoryW
+    SetCurrentDirectoryW
+    SetEndOfFile
+    SetFileInformationByHandle
+    SetFilePointerEx
+    SetFileTime
     Sleep
     WaitForSingleObject

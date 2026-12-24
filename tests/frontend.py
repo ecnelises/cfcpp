@@ -131,7 +131,7 @@ int main() { example::Site::record(); }
                 for opt in ("-O0", "-O2"):
                     with self.subTest(opt=opt):
                         tool("", f"-std=c++{year}", opt, src, "-o", exe)
-                        result = subprocess.run([exe], timeout=30, capture_output=True, text=True)
+                        result = subprocess.run([exe], cwd=tmp, timeout=30, capture_output=True, text=True)
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual((result.stdout, result.stderr), (expected, ""))
 
@@ -204,6 +204,10 @@ int main() { example::Site::record(); }
             for year in (20, 26):
                 with self.subTest(year=year):
                     self.check_native_model("raw_storage", year, "1290 construction trials\n")
+
+        def test_filesystem_tree(self):
+            self.check_native_model("filesystem_tree", 20,
+                                    "1024 binary copies and 128 directory levels\n")
 
         def test_regex_limits(self):
             self.check_native_model("regex_limits", 20, "1048577 characters and two resource limits\n")
@@ -956,6 +960,7 @@ int main() {
                     self.assertEqual("hive" in accepted, year >= 26)
                     self.assertEqual("text_encoding" in accepted, year >= 26)
                     self.assertIn("regex", accepted)
+                    self.assertIn("filesystem", accepted)
                     self.assertEqual("hazard_pointer" in accepted, year >= 26)
                     self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)

@@ -1,0 +1,103 @@
+#pragma once
+#include <__cf/directory_entry>
+#include <__cf/range_enable>
+#include <__cf/shared_ptr>
+#include <iterator>
+
+namespace std::filesystem {
+namespace __fs {
+struct Postincrement {
+  directory_entry value;
+  const directory_entry &operator*() const noexcept { return value; }
+  const directory_entry *operator->() const noexcept { return &value; }
+};
+inline bool skip_permission(int error, directory_options options) noexcept {
+  return (error == EACCES || error == EPERM) &&
+         has(options, directory_options::skip_permission_denied);
+}
+} // namespace __fs
+class directory_iterator {
+  struct State {
+    __fs::Directory directory;
+    path root;
+    directory_entry entry;
+  };
+  shared_ptr<State> __state;
+  State &__current() const {
+    __builtin_cfcpp_precondition(__state.get() != nullptr);
+    return *__state;
+  }
+
+  void __open(const path &p, directory_options options, error_code &ec) {
+    auto data = make_shared<State>();
+    int error = data->directory.open(p);
+    if (error) {
+      __fs::report(ec, __fs::skip_permission(error, options) ? 0 : error);
+      return;
+    }
+    data->root = p;
+    __state = std::move(data);
+    increment(ec);
+  }
+
+public:
+  using iterator_category = input_iterator_tag;
+  using value_type = directory_entry;
+  using difference_type = ptrdiff_t;
+  using pointer = const directory_entry *;
+  using reference = const directory_entry &;
+
+  directory_iterator() noexcept = default;
+  explicit directory_iterator(const path &p)
+      : directory_iterator(p, directory_options::none) {}
+  directory_iterator(const path &p, directory_options options) {
+    error_code ec;
+    __open(p, options, ec);
+    __fs::check("directory_iterator", ec, p);
+  }
+  directory_iterator(const path &p, error_code &ec)
+      : directory_iterator(p, directory_options::none, ec) {}
+  directory_iterator(const path &p, directory_options options, error_code &ec) {
+    __open(p, options, ec);
+  }
+
+  reference operator*() const { return __current().entry; }
+  pointer operator->() const { return &**this; }
+  directory_iterator &increment(error_code &ec) {
+    path name;
+    if (__fs::report(ec, __current().directory.next(name)) || name.empty())
+      __state.reset();
+    else
+      __current().entry.__name = __current().root / name;
+    return *this;
+  }
+  directory_iterator &operator++() {
+    error_code ec;
+    auto data = __state;
+    increment(ec);
+    __fs::check("directory_iterator::increment", ec, data->root);
+    return *this;
+  }
+  __fs::Postincrement operator++(int) {
+    __fs::Postincrement saved{**this};
+    ++*this;
+    return saved;
+  }
+  bool operator==(const directory_iterator &rhs) const noexcept {
+    return __state.get() == rhs.__state.get();
+  }
+#if __cplusplus >= 202302L
+  bool operator==(default_sentinel_t) const noexcept { return !__state; }
+#endif
+};
+inline directory_iterator begin(directory_iterator it) noexcept { return it; }
+inline directory_iterator end(directory_iterator) noexcept { return {}; }
+} // namespace std::filesystem
+
+namespace std::ranges {
+template <>
+inline constexpr bool enable_view<filesystem::directory_iterator> = true;
+template <>
+inline constexpr bool enable_borrowed_range<filesystem::directory_iterator> =
+    true;
+} // namespace std::ranges

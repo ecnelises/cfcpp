@@ -1,5 +1,6 @@
 #pragma once
-#include <__cf/file_status>
+#include <__cf/fs_copy>
 #include <__cf/path>
 #include <__cf/path_format>
+#include <__cf/recursive_directory_iterator>
 #include <__cf/version_filesystem>

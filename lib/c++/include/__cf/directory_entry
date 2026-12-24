@@ -1,0 +1,82 @@
+#pragma once
+#include <__cf/fs_queries>
+
+namespace std::filesystem {
+class directory_entry {
+  friend class directory_iterator;
+  filesystem::path __name;
+
+public:
+  directory_entry() noexcept = default;
+  explicit directory_entry(const filesystem::path &p) : __name(p) { refresh(); }
+  directory_entry(const filesystem::path &p, error_code &ec) : __name(p) {
+    refresh(ec);
+    if (ec)
+      __name.clear();
+  }
+
+  void assign(const filesystem::path &p) {
+    __name = p;
+    refresh();
+  }
+  void assign(const filesystem::path &p, error_code &ec) {
+    __name = p;
+    refresh(ec);
+  }
+  void replace_filename(const filesystem::path &p) {
+    __name.replace_filename(p);
+    refresh();
+  }
+  void replace_filename(const filesystem::path &p, error_code &ec) {
+    __name.replace_filename(p);
+    refresh(ec);
+  }
+  void refresh() { symlink_status(); }
+  void refresh(error_code &ec) noexcept { symlink_status(ec); }
+
+  const filesystem::path &path() const noexcept { return __name; }
+  operator const filesystem::path &() const noexcept { return __name; }
+#define __CF_FS_ENTRY_QUERY(test, inspect)                                     \
+  bool test() const { return filesystem::test(inspect()); }                    \
+  bool test(error_code &ec) const noexcept {                                   \
+    return filesystem::test(inspect(ec));                                      \
+  }
+  __CF_FS_ENTRY_QUERY(exists, status)
+  __CF_FS_ENTRY_QUERY(is_block_file, status)
+  __CF_FS_ENTRY_QUERY(is_character_file, status)
+  __CF_FS_ENTRY_QUERY(is_directory, status)
+  __CF_FS_ENTRY_QUERY(is_fifo, status)
+  __CF_FS_ENTRY_QUERY(is_other, status)
+  __CF_FS_ENTRY_QUERY(is_regular_file, status)
+  __CF_FS_ENTRY_QUERY(is_socket, status)
+  __CF_FS_ENTRY_QUERY(is_symlink, symlink_status)
+#undef __CF_FS_ENTRY_QUERY
+
+#define __CF_FS_ENTRY_ATTR(type, name)                                         \
+  type name() const { return filesystem::name(__name); }                       \
+  type name(error_code &ec) const noexcept {                                   \
+    return filesystem::name(__name, ec);                                       \
+  }
+  __CF_FS_ENTRY_ATTR(uintmax_t, file_size)
+  __CF_FS_ENTRY_ATTR(uintmax_t, hard_link_count)
+  __CF_FS_ENTRY_ATTR(file_time_type, last_write_time)
+  __CF_FS_ENTRY_ATTR(file_status, status)
+  __CF_FS_ENTRY_ATTR(file_status, symlink_status)
+#undef __CF_FS_ENTRY_ATTR
+
+  bool operator==(const directory_entry &rhs) const noexcept {
+    return __name == rhs.__name;
+  }
+  strong_ordering operator<=>(const directory_entry &rhs) const noexcept {
+    return __name <=> rhs.__name;
+  }
+
+#if __cplusplus >= 202302L
+  template <class C, class T>
+  friend basic_ostream<C, T> &operator<<(basic_ostream<C, T> &os,
+                                         const directory_entry &d) {
+    return os << d.path();
+  }
+#endif
+};
+} // namespace std::filesystem

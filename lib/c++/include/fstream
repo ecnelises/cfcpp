@@ -317,6 +317,47 @@ protected:
   streamsize showmanyc() override {
     return is_open() && (__data.mode & ios_base::in) ? 0 : -1;
   }
+  streamsize xsgetn(C *s, streamsize n) override {
+    if constexpr (is_same_v<C, char>) {
+      if (n > 1 && is_open() && (__data.mode & ios_base::binary) &&
+          (__data.mode & ios_base::in) && __encoding().always_noconv()) {
+        if (!__finish())
+          return 0;
+        streamsize prefix = 0;
+        if (this->gptr() != this->egptr()) {
+          Traits::assign(*s, *this->gptr());
+          this->gbump(1);
+          prefix = 1;
+        }
+        __data.started = __data.reading = true;
+        auto read = std::fread(s + prefix, 1, size_t(n - prefix), __data.file);
+        if (read) {
+          // Preserve one byte for unget and record its external position.
+          // Text streams can have non-arithmetic position cookies.
+          auto end = __cf::file_tell(__data.file);
+          __data.start = end > 0 ? end - 1 : -1;
+          __data.saved = __data.conversion;
+          __data.chars[0] = s[prefix + read - 1];
+          __area(1, 1);
+        }
+        return prefix + streamsize(read);
+      }
+    }
+    return Base::xsgetn(s, n);
+  }
+  streamsize xsputn(const C *s, streamsize n) override {
+    if constexpr (is_same_v<C, char>) {
+      if (n > 1 && is_open() && (__data.mode & ios_base::binary) &&
+          (__data.mode & (ios_base::out | ios_base::app)) &&
+          __encoding().always_noconv()) {
+        if (!__rewind_input())
+          return 0;
+        __data.started = __data.writing = true;
+        return streamsize(std::fwrite(s, 1, size_t(n), __data.file));
+      }
+    }
+    return Base::xsputn(s, n);
+  }
   int_type underflow() override {
     if (!is_open() || !(__data.mode & ios_base::in))
       return Traits::eof();

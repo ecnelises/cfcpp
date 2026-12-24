@@ -1,0 +1,234 @@
+#pragma once
+#include <cstddef>
+
+namespace std::filesystem::__fs {
+// The ABI records here are consumed by libc, independently of the
+// representation used for metadata by the library and the virtual machine.
+#if defined(__APPLE__)
+using Mode = unsigned short;
+inline constexpr int current_dir = -2, no_follow = 0x20;
+inline constexpr long omit_time = -2;
+struct Stat {
+  int device;
+  Mode mode, links;
+  uint64_t inode;
+  unsigned user, group;
+  int special;
+  timespec accessed, modified, changed, created;
+  long length, blocks;
+  unsigned block_size, flags, generation;
+  int spare;
+  long reserved[2];
+};
+static_assert(sizeof(Stat) == 144 && offsetof(Stat, modified) == 48 &&
+              offsetof(Stat, length) == 96);
+struct Dirent {
+  uint64_t inode, offset;
+  unsigned short size, length;
+  unsigned char type;
+  char name[1024];
+};
+static_assert(offsetof(Dirent, name) == 21);
+#else
+using Mode = unsigned;
+inline constexpr int current_dir = -100, no_follow = 0x100;
+inline constexpr long omit_time = 1073741822;
+struct Stat {
+  uint64_t device, inode;
+#if defined(__x86_64__) || defined(__CFCPP_VM__)
+  uint64_t links;
+  unsigned mode, user, group, pad;
+  uint64_t special;
+#else
+  unsigned mode, links, user, group;
+  uint64_t special, pad;
+#endif
+  long length, block_size, blocks;
+  timespec accessed, modified, changed;
+#if defined(__x86_64__) || defined(__CFCPP_VM__)
+  long reserved[3];
+#else
+  long reserved;
+#endif
+};
+static_assert(offsetof(Stat, modified) == 88 && offsetof(Stat, length) == 48);
+struct Dirent {
+  uint64_t inode, offset;
+  unsigned short size;
+  unsigned char type;
+  char name[256];
+};
+static_assert(offsetof(Dirent, name) == 19);
+#endif
+struct Volume {
+  unsigned long block, unit;
+  uint64_t blocks, free, available;
+  unsigned long rest[9];
+};
+extern "C" {
+int stat(const char *, Stat *);
+int lstat(const char *, Stat *);
+int statvfs(const char *, Volume *);
+int mkdir(const char *, Mode);
+int link(const char *, const char *);
+int symlink(const char *, const char *);
+long readlink(const char *, char *, size_t);
+char *realpath(const char *, char *);
+char *getcwd(char *, size_t);
+int chdir(const char *);
+int truncate(const char *, long);
+int chmod(const char *, Mode);
+int fchmodat(int, const char *, Mode, int);
+int utimensat(int, const char *, const timespec *, int);
+void *opendir(const char *);
+Dirent *readdir(void *);
+int closedir(void *);
+}
+
+inline file_type kind(Mode mode) noexcept {
+  switch (mode & 0170000) {
+  case 0010000:
+    return file_type::fifo;
+  case 0020000:
+    return file_type::character;
+  case 0040000:
+    return file_type::directory;
+  case 0060000:
+    return file_type::block;
+  case 0100000:
+    return file_type::regular;
+  case 0120000:
+    return file_type::symlink;
+  case 0140000:
+    return file_type::socket;
+  default:
+    return file_type::unknown;
+  }
+}
+inline int query(const path &p, bool follow, Metadata &result) noexcept {
+  Stat data;
+  int rc = follow ? stat(p.c_str(), &data) : lstat(p.c_str(), &data);
+  if (rc)
+    return errno;
+  result.status = file_status(kind(data.mode), perms(data.mode) & perms::mask);
+  result.device = data.device;
+  result.inode = data.inode;
+  result.size = data.length;
+  result.links = data.links;
+  result.set_time(data.modified.tv_sec, data.modified.tv_nsec);
+  return 0;
+}
+inline int volume(const path &p, space_info &info) noexcept {
+  Volume data;
+  if (statvfs(p.c_str(), &data))
+    return errno;
+  auto scale = data.unit ? data.unit : data.block;
+  info = {scale * data.blocks, scale * data.free, scale * data.available};
+  return 0;
+}
+
+inline int current(path &result) {
+  string text(256, '\0');
+  while (!getcwd(text.data(), text.size())) {
+    if (errno != ERANGE)
+      return errno;
+    text.resize(text.size() * 2);
+  }
+  text.resize(char_traits<char>::length(text.c_str()));
+  result = std::move(text);
+  return 0;
+}
+inline int change(const path &p) noexcept {
+  return chdir(p.c_str()) ? errno : 0;
+}
+inline int full_path(const path &p, path &result) {
+  char text[4096];
+  if (!realpath(p.c_str(), text))
+    return errno;
+  result = text;
+  return 0;
+}
+inline int temporary(path &result) {
+  for (auto key : {"TMPDIR", "TMP", "TEMP", "TEMPDIR"})
+    if (auto env = std::getenv(key)) {
+      result = env;
+      return 0;
+    }
+  result = "/tmp";
+  return 0;
+}
+inline int read_link(const path &p, path &result) {
+  string text(256, '\0');
+  for (;;) {
+    auto n = readlink(p.c_str(), text.data(), text.size());
+    if (n < 0)
+      return errno;
+    if (static_cast<size_t>(n) < text.size()) {
+      text.resize(n);
+      result = std::move(text);
+      return 0;
+    }
+    text.resize(text.size() * 2);
+  }
+}
+inline int make_directory(const path &p, perms mode) {
+  return mkdir(p.c_str(), static_cast<Mode>(mode)) ? errno : 0;
+}
+inline int hard_link(const path &from, const path &to) noexcept {
+  return link(from.c_str(), to.c_str()) ? errno : 0;
+}
+inline int sym_link(const path &from, const path &to, bool) noexcept {
+  return symlink(from.c_str(), to.c_str()) ? errno : 0;
+}
+inline int erase(const path &p) noexcept {
+  return std::remove(p.c_str()) ? errno : 0;
+}
+inline int move_name(const path &from, const path &to) noexcept {
+  return std::rename(from.c_str(), to.c_str()) ? errno : 0;
+}
+inline int resize(const path &p, uintmax_t size) noexcept {
+  if (size > 0x7fffffffffffffffULL)
+    return EFBIG;
+  return truncate(p.c_str(), static_cast<long>(size)) ? errno : 0;
+}
+inline int mode(const path &p, perms perm, bool follow) noexcept {
+  auto bits = static_cast<Mode>(perm & perms::mask);
+  if (follow)
+    return chmod(p.c_str(), bits) ? errno : 0;
+  return fchmodat(current_dir, p.c_str(), bits, no_follow) ? errno : 0;
+}
+inline int set_time(const path &p, file_time_type time) noexcept {
+  timespec times[2] = {{0, omit_time}, to_timespec(time)};
+  return utimensat(current_dir, p.c_str(), times, 0) ? errno : 0;
+}
+class Directory {
+  void *handle = nullptr;
+
+public:
+  Directory() = default;
+  Directory(const Directory &) = delete;
+  Directory &operator=(const Directory &) = delete;
+  ~Directory() {
+    if (handle)
+      closedir(handle);
+  }
+  int open(const path &p) {
+    handle = opendir(p.c_str());
+    return handle ? 0 : errno;
+  }
+  int next(path &name) {
+    name.clear();
+    for (;;) {
+      errno = 0;
+      auto record = readdir(handle);
+      if (!record)
+        return errno;
+      string_view item(record->name);
+      if (item != "." && item != "..") {
+        name = item;
+        return 0;
+      }
+    }
+  }
+};
+} // namespace std::filesystem::__fs
