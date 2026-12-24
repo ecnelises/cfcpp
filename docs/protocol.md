@@ -12,6 +12,20 @@ build/bin/cfcpp --replay build/result.json
 
 The [example](../examples/requests/range-23.json) returns `"0"`. Change the edition to `c++20` and the draft to `n4861` to see `"1"`. Inspect `lifetime.events` for the cleanup selected for `G{}`, then compare the order of `lifetime.end` and `return.read`. The events describe a single execution. Tracing is optional.
 
+## Pack a local project
+
+The [request builder](../scripts/request.py) takes translation units in compilation order. It preserves original bytes, including CRLF and binary data. Run it from the project root.
+
+```sh
+python3 scripts/request.py --stdlib examples/records.cpp >build/records-job.json
+build/bin/cfcpp --request build/records-job.json >build/records-result.json
+build/bin/cfcpp --replay build/records-result.json >build/records-replay.json
+python3 scripts/request.py --std c++20 --trace-lifetime examples/range-lifetime.cpp |
+  build/bin/cfcpp --request
+```
+
+Add each header, module image or embedded file with `--file path`. The `-I` and `--module-path` options set search order only. Paths are relative to the working directory. The builder rejects absolute names, parent components, duplicate files and symlinks outside the project. With `--stdlib` it additionally includes the target C++ and runtime headers and `drafts.json` from this checkout. No host SDK files are inferred. Use `--check` to skip execution.
+
 ## Operations
 
 * `capabilities` lists operations, profiles, observations, version and size limits.
@@ -30,6 +44,7 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `job` | `completed`, `cancelled`, `limit` or `failed`. Invalid requests fail. Cancellation includes the stage. |
 | `translation.status` | `accepted` or `rejected`. A rejected source can be a completed job. |
 | `execution.status` | `returned` or `trapped`. A VM limit is also visible in `job` and diagnostics. |
+| `execution.behavior` | `undefined` or `erroneous` for a VM diagnostic in that category. An absent field makes no claim that all behavior is defined. |
 | `execution.return` | CFIR type and a decimal integer string or exact floating-point bits in hexadecimal. Void has only a type. |
 | `execution.steps` | Decimal string. Each output stream uses a UTF-8 string when valid and hex otherwise, preserving NULs. |
 | `diagnostics` | Codes, severity, message, locations and any related notes. See [source spans](engine.md#source-locations-and-cancellation). |
@@ -80,3 +95,5 @@ build/client <examples/requests/range-23.json
 | `CF_INTERNAL_ERROR` | Unexpected exception at the C boundary |
 
 `make protocol` checks CLI, ordinary checked execution, replay and the C client, including cross-thread cancellation. It also checks the schemas when Python's `jsonschema` package is available.
+
+`make provider-parity` runs the same projects through C++ disk and memory providers, JSON, C and replay. It compares values, streams, VM steps, diagnostics and lifetime logs. Cases include standard library imports and partitions, the change in fold constraint ordering, erroneous reads, and a union inspection that succeeds at runtime but is rejected in constant evaluation.

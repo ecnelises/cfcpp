@@ -74,8 +74,8 @@ embedding: $(BUILD)/embedding
 $(BUILD)/providers: tests/providers.cpp $(BUILD)/obj/tools/files.o $(CORE)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-provider-parity: all $(BUILD)/providers
-	python3 tests/providers.py --bin $(BIN) --consumer $(BUILD)/providers
+provider-parity: all $(BUILD)/providers $(BUILD)/wire
+	python3 tests/providers.py --bin $(BIN) --consumer $(BUILD)/providers --wire $(BUILD)/wire
 
 darwin: all
 	python3 tests/darwin.py --compiler $(BIN)/cfcpp $(DARWIN_FLAGS)

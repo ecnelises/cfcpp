@@ -75,10 +75,17 @@ int main() {
       {{"examples/range-lifetime.cpp"}, 20, 1},
       {{"examples/range-lifetime.cpp"}, 23, 0},
       {{"examples/range-lifetime.cpp"}, 26, 0},
+      {{"old.cpp"}, 20, 42},
+      {{"order.cpp"}, 23, 42},
+      {{"order.cpp"}, 26, 42},
+      {{"fold.cpp"}, 20, 0, "", "E.overload.ambiguous"},
       {{"fold.cpp"}, 23, 0, "", "E.overload.ambiguous"},
       {{"fold.cpp"}, 26, 42},
       {{"auto.cpp"}, 23, 0, "", "E.vm.ub.uninitialized"},
       {{"auto.cpp"}, 26, 0, "", "E.vm.erroneous.uninitialized"},
+      {{"common.cpp"}, 23, 42},
+      {{"constant.cpp"}, 23, 0, "", "E.constexpr"},
+      {{"union.cpp"}, 23, 0, "", "E.vm.ub.uninitialized"},
       {{"union.cpp"}, 26, 0, "", "E.vm.ub.lifetime"},
   };
   for (auto &test : fixtures) {
@@ -86,6 +93,9 @@ int main() {
     auto actual = observe(memory, test);
     if (expected.dump() != actual.dump())
       fail("provider mismatch for " + test.inputs.front());
-    std::cout << actual.dump() << '\n';
+    Json row{{"roots", Json::Array(test.inputs.begin(), test.inputs.end())},
+             {"standard", "c++" + to_string(test.year)},
+             {"expected", std::move(actual)}};
+    std::cout << row.dump() << '\n';
   }
 }

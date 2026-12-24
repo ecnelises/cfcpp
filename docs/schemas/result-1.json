@@ -25,6 +25,7 @@
       "type": "object", "required": ["status", "steps"],
       "properties": {
         "status": {"enum": ["trapped", "returned"]},
+        "behavior": {"enum": ["undefined", "erroneous"]},
         "steps": {"type": "string", "pattern": "^[0-9]+$"},
         "return": {
           "type": "object", "required": ["type"],
@@ -38,7 +39,7 @@
       "allOf": [
         {"oneOf": [{"required": ["stdout_utf8"]}, {"required": ["stdout_hex"]}]},
         {"oneOf": [{"required": ["stderr_utf8"]}, {"required": ["stderr_hex"]}]},
-        {"if": {"properties": {"status": {"const": "returned"}}}, "then": {"required": ["return"]}, "else": {"properties": {"return": false}}}
+        {"if": {"properties": {"status": {"const": "returned"}}}, "then": {"required": ["return"], "properties": {"behavior": false}}, "else": {"properties": {"return": false}}}
       ]
     },
     "lifetime": {"type": "object", "required": ["format", "standard", "draft", "truncated", "events"]},

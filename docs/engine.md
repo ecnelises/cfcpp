@@ -87,7 +87,7 @@ The starting revision was `e2b6f114`. On Apple Silicon, Apple Clang 21 with `-st
 |---|---|---|
 | Baseline | `make roadmap` captures 27 CLI observations, streams, status, timings and artifact hashes in `build/roadmap.json` | Compare another build with `ROADMAP_FLAGS='--compare saved.json'`. Timing is excluded from equality. |
 | M0 build and lifetime | `make embedding` links only the archive, checks valid → invalid → limit → valid, retains earlier results and switches runtime services | The C++ API is experimental. Each job has its own state. |
-| M0 inputs | `make provider-parity` compares 19 disk and memory outcomes including diagnostics, embeds and incompatible interfaces. It also compares all three lifetime logs with the CLI | No content-addressed resource pack or disk change tracking |
+| M0 inputs | `make provider-parity` compares 26 disk, memory, JSON, C and replay outcomes including diagnostics, embeds and incompatible interfaces. It also compares all three lifetime logs with the CLI | No content-addressed resource pack or disk change tracking |
 | M1 observations | `python3 tests/run.py build/bin Driver.test_lifetime_observations` checks three editions with tracing on and off | Limited macro provenance and lifetime events |
 | M1 transport | `make protocol` compares C11, JSON and ordinary CLI execution, tests cancellation, and replays results | Inline snapshots, checked VM only, no historical DR selection or browser provider |
 | WebAssembly output | `make wasm` executes [Memory64 modules](wasm.md) in Node | Experimental freestanding target, separate from the browser provider |

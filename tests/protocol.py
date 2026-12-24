@@ -143,9 +143,11 @@ def tests():
     replay(limited)
     assert limited["execution"]["stdout_utf8"] == "\0"
     assert submit(job("int main(){for(;;){}}", limits={"vm_steps": 11}), "limit")["diagnostics"][0]["code"] == "E.vm.limit"
-    trap = submit(job("int main(){int x; return x;}"))
-    replay(trap)
-    assert trap["execution"]["status"] == "trapped" and trap["diagnostics"][0]["code"].startswith("E.vm.ub.")
+    for edition, behavior, code in (("23", "undefined", "ub"), ("26", "erroneous", "erroneous")):
+        trap = submit(job("int main(){int x; return x;}", profile={"edition": edition}))
+        replay(trap)
+        assert trap["execution"]["status"] == "trapped" and trap["execution"]["behavior"] == behavior
+        assert trap["diagnostics"][0]["code"] == f"E.vm.{code}.uninitialized"
     for request in (b"{", b'{"schema":false,"schema":false}', b"\xff", b"{}\x00", {},
                     dict(sample, schema="cfcpp.request/9"), dict(sample, extra=True),
                     dict(sample, profile={"target": "wasm64"}), dict(sample, profile={"draft": "n4861"}),

@@ -186,8 +186,13 @@ void render(Json &report, RunReport &outcome, const SourceMap &sites,
                 {"status", execution.trap ? "trapped" : "returned"}};
     if (execution.trap) {
       diagnostics.push_back(execution.trap->json());
-      if (execution.trap->code == "E.vm.limit")
+      const auto &code = execution.trap->code;
+      if (code == "E.vm.limit")
         report["job"] = "limit";
+      else if (code.starts_with("E.vm.ub."))
+        result["behavior"] = "undefined";
+      else if (code.starts_with("E.vm.erroneous."))
+        result["behavior"] = "erroneous";
     } else
       result["return"] = value(execution);
     stream(result, "stdout", std::move(execution.output));
