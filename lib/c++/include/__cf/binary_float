@@ -108,4 +108,26 @@ template <class T> struct Binary {
                : whole + with_sign(T(1), x);
   }
 };
+
+// Shared by the C mathematical functions and floating atomic extrema.
+// Preserve the sign of a zero tie and classify NaNs before comparing.
+template <class T> constexpr T extreme(T x, T y, bool maximum, bool propagate) {
+  using B = Binary<T>;
+  bool xn = B::magnitude(x) > B::infinity;
+  bool yn = B::magnitude(y) > B::infinity;
+  if (xn || yn) {
+    if (propagate)
+      return numeric_limits<T>::quiet_NaN();
+    return yn ? x : y;
+  }
+  if (x == y)
+    return bool(B::bits(x) & B::sign) == maximum ? y : x;
+  return (x > y) == maximum ? x : y;
+}
+template <class T> constexpr T lesser(T x, T y) {
+  return extreme(x, y, false, false);
+}
+template <class T> constexpr T greater(T x, T y) {
+  return extreme(x, y, true, false);
+}
 } // namespace std::__cf_math

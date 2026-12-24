@@ -1,2 +1,15 @@
 #pragma once
+#define __cpp_lib_atomic_flag_test 201907L
+#define __cpp_lib_atomic_float 201711L
+#define __cpp_lib_atomic_is_always_lock_free 201603L
+#define __cpp_lib_atomic_lock_free_type_aliases 201907L
+#define __cpp_lib_atomic_value_initialization 201911L
 #define __cpp_lib_atomic_wait 201907L
+#if __cplusplus >= 202603L
+#define __cpp_lib_atomic_ref 202603L
+#define __cpp_lib_atomic_min_max 202506L
+#define __cpp_lib_atomic_reductions 202506L
+#define __cpp_lib_constexpr_atomic 202411L
+#else
+#define __cpp_lib_atomic_ref 201806L
+#endif

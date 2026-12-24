@@ -32,13 +32,22 @@ with individual bit tests for every 8-bit and 16-bit input and 65,536
 samples each at 32 and 64 bits. The cross-target cases cover every
 single-bit position, its complement and zero.
 
+The [C++26 bit utility header](../lib/runtime/include/stdbit.h) exposes
+the [C23 bit operations](https://timsong-cpp.github.io/cppwp/n5050/stdbit.h.syn).
+Each suffixed function converts its argument to the named unsigned
+type. The generic templates require unsigned integer types. The four
+`stdc_first_*` functions return one-based positions, with zero for
+an absent bit. The result type of a count is `unsigned int`. The three
+native instruction sets use little-endian byte order. The VM rejects
+an unrepresentable bit ceiling at the call site.
+
 ## Re-test
 
 ~~~sh
 python3 tests/run.py build/bin IR.test_bit_count_ir Source.test_bit_counts
 make arithmetic ARITHMETIC_FLAGS="--seed 5050 --count 16384"
 python3 tests/run.py build/bin Source.test_saturation Source.test_library_mandate_notes
-make conformance TEST_FLAGS='--filter "/numeric-|/accumulate|/gcd-lcm" --strict'
+make conformance TEST_FLAGS='--filter "/numeric-|/accumulate|/gcd-lcm|/stdbit-|/bit-" --strict'
 ~~~
 
 [Byte Model](../tests/programs/saturation.cpp) Iterates over 65,536 input pairs for both signed and unsigned bytes. It uses `int` to compute expected values and explicitly takes the modulo 256, checking saturation arithmetic, integer midpoints, and mixed-sign check operations. Division by zero is separately verified using VM and compile-time counterexamples.

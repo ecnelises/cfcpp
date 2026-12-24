@@ -1,0 +1,36 @@
+// Volatile and ordinary operations share the same flag storage.
+__CF_ATOMIC_CX bool
+test(memory_order order = memory_order_seq_cst) const __CF_ATOMIC_VOL noexcept {
+  __builtin_cfcpp_precondition(order != memory_order_release &&
+                               order != memory_order_acq_rel);
+  return __builtin_cfcpp_atomic(load, &__bit);
+}
+__CF_ATOMIC_CX bool test_and_set(memory_order order = memory_order_seq_cst)
+    __CF_ATOMIC_VOL noexcept {
+  return __builtin_cfcpp_atomic(exchange, &__bit, true);
+}
+__CF_ATOMIC_CX void
+clear(memory_order order = memory_order_seq_cst) __CF_ATOMIC_VOL noexcept {
+  __builtin_cfcpp_precondition(order == memory_order_relaxed ||
+                               order == memory_order_release ||
+                               order == memory_order_seq_cst);
+  __builtin_cfcpp_atomic(store, &__bit, false);
+}
+__CF_ATOMIC_CX void
+wait(bool old,
+     memory_order order = memory_order_seq_cst) const __CF_ATOMIC_VOL noexcept {
+  while (test(order) == old) {
+    __cf::Waiter waiter(&__bit);
+    if (test(order) != old)
+      return;
+    waiter.wait();
+  }
+}
+__CF_ATOMIC_CX void notify_one() __CF_ATOMIC_VOL noexcept {
+  if (!std::is_constant_evaluated())
+    __cf::notify_waiters(&__bit, false);
+}
+__CF_ATOMIC_CX void notify_all() __CF_ATOMIC_VOL noexcept {
+  if (!std::is_constant_evaluated())
+    __cf::notify_waiters(&__bit, true);
+}

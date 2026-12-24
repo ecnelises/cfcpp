@@ -1,0 +1,132 @@
+// [atomics.nonmembers] Use non-deduced value and difference types.
+// The atomic object determines T even when the operand needs conversion.
+inline __CF_ATOMIC_CX bool
+atomic_flag_test(const __CF_ATOMIC_VOL atomic_flag *flag) noexcept {
+  return flag->test();
+}
+inline __CF_ATOMIC_CX bool
+atomic_flag_test_explicit(const __CF_ATOMIC_VOL atomic_flag *flag,
+                          memory_order order) noexcept {
+  return flag->test(order);
+}
+inline __CF_ATOMIC_CX void
+atomic_flag_clear(__CF_ATOMIC_VOL atomic_flag *flag) noexcept {
+  flag->clear();
+}
+inline __CF_ATOMIC_CX void
+atomic_flag_clear_explicit(__CF_ATOMIC_VOL atomic_flag *flag,
+                           memory_order order) noexcept {
+  flag->clear(order);
+}
+inline __CF_ATOMIC_CX bool
+atomic_flag_test_and_set(__CF_ATOMIC_VOL atomic_flag *flag) noexcept {
+  return flag->test_and_set();
+}
+inline __CF_ATOMIC_CX bool
+atomic_flag_test_and_set_explicit(__CF_ATOMIC_VOL atomic_flag *flag,
+                                  memory_order order) noexcept {
+  return flag->test_and_set(order);
+}
+inline __CF_ATOMIC_CX void
+atomic_flag_wait(const __CF_ATOMIC_VOL atomic_flag *flag, bool old) noexcept {
+  flag->wait(old);
+}
+inline __CF_ATOMIC_CX void
+atomic_flag_wait_explicit(const __CF_ATOMIC_VOL atomic_flag *flag, bool old,
+                          memory_order order) noexcept {
+  flag->wait(old, order);
+}
+inline __CF_ATOMIC_CX void
+atomic_flag_notify_one(__CF_ATOMIC_VOL atomic_flag *flag) noexcept {
+  flag->notify_one();
+}
+inline __CF_ATOMIC_CX void
+atomic_flag_notify_all(__CF_ATOMIC_VOL atomic_flag *flag) noexcept {
+  flag->notify_all();
+}
+
+template <class T>
+bool atomic_is_lock_free(const __CF_ATOMIC_VOL atomic<T> *p) noexcept {
+  return p->is_lock_free();
+}
+template <class T>
+void atomic_init(__CF_ATOMIC_VOL atomic<T> *p,
+                 typename atomic<T>::value_type v) noexcept {
+  p->store(v, memory_order_relaxed);
+}
+template <class T>
+__CF_ATOMIC_CX T atomic_load(const __CF_ATOMIC_VOL atomic<T> *p) noexcept {
+  return p->load();
+}
+template <class T>
+__CF_ATOMIC_CX T atomic_load_explicit(const __CF_ATOMIC_VOL atomic<T> *p,
+                                      memory_order order) noexcept {
+  return p->load(order);
+}
+template <class T>
+__CF_ATOMIC_CX void atomic_wait(const __CF_ATOMIC_VOL atomic<T> *p,
+                                typename atomic<T>::value_type old) noexcept {
+  p->wait(old);
+}
+template <class T>
+__CF_ATOMIC_CX void atomic_wait_explicit(const __CF_ATOMIC_VOL atomic<T> *p,
+                                         typename atomic<T>::value_type old,
+                                         memory_order order) noexcept {
+  p->wait(old, order);
+}
+template <class T>
+__CF_ATOMIC_CX void atomic_notify_one(__CF_ATOMIC_VOL atomic<T> *p) noexcept {
+  p->notify_one();
+}
+template <class T>
+__CF_ATOMIC_CX void atomic_notify_all(__CF_ATOMIC_VOL atomic<T> *p) noexcept {
+  p->notify_all();
+}
+#define __CF_CAS(kind)                                                         \
+  template <class T>                                                           \
+  __CF_ATOMIC_CX bool atomic_compare_exchange_##kind(                          \
+      __CF_ATOMIC_VOL atomic<T> *p, typename atomic<T>::value_type *expected,  \
+      typename atomic<T>::value_type desired) noexcept {                       \
+    return p->compare_exchange_##kind(*expected, desired);                     \
+  }                                                                            \
+  template <class T>                                                           \
+  __CF_ATOMIC_CX bool atomic_compare_exchange_##kind##_explicit(               \
+      __CF_ATOMIC_VOL atomic<T> *p, typename atomic<T>::value_type *expected,  \
+      typename atomic<T>::value_type desired, memory_order success,            \
+      memory_order failure) noexcept {                                         \
+    return p->compare_exchange_##kind(*expected, desired, success, failure);   \
+  }
+__CF_CAS(strong)
+__CF_CAS(weak)
+#undef __CF_CAS
+#define __CF_RMW(R, op, Arg)                                                   \
+  template <class T>                                                           \
+  __CF_ATOMIC_CX R atomic_##op(__CF_ATOMIC_VOL atomic<T> *p,                   \
+                               typename atomic<T>::Arg value) noexcept {       \
+    return p->op(value);                                                       \
+  }                                                                            \
+  template <class T>                                                           \
+  __CF_ATOMIC_CX R atomic_##op##_explicit(__CF_ATOMIC_VOL atomic<T> *p,        \
+                                          typename atomic<T>::Arg value,       \
+                                          memory_order order) noexcept {       \
+    return p->op(value, order);                                                \
+  }
+__CF_RMW(void, store, value_type)
+__CF_RMW(T, exchange, value_type)
+__CF_RMW(T, fetch_add, difference_type)
+__CF_RMW(T, fetch_sub, difference_type)
+__CF_RMW(T, fetch_and, value_type)
+__CF_RMW(T, fetch_or, value_type)
+__CF_RMW(T, fetch_xor, value_type)
+#if __cplusplus >= 202603L
+__CF_RMW(T, fetch_min, value_type)
+__CF_RMW(T, fetch_max, value_type)
+__CF_RMW(void, store_add, difference_type)
+__CF_RMW(void, store_sub, difference_type)
+__CF_RMW(void, store_and, value_type)
+__CF_RMW(void, store_or, value_type)
+__CF_RMW(void, store_xor, value_type)
+__CF_RMW(void, store_min, value_type)
+__CF_RMW(void, store_max, value_type)
+#endif
+#undef __CF_RMW

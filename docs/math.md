@@ -6,6 +6,11 @@ in the additional math overloads with the rank of double. The existing
 target model computes long double expressions in binary64, including
 where object storage occupies 16 bytes.
 
+The [type-generic math header](../lib/runtime/include/tgmath.h) includes
+`<cmath>` and `<complex>`. Real and complex arguments select overloads
+in `std` as specified by
+[tgmath.h.syn](https://timsong-cpp.github.io/cppwp/n5050/tgmath.h.syn).
+
 ## Square root in CFIR
 
 The unary instruction `{"op":"sqrt","type":"f64","id":2,"args":[1]}`

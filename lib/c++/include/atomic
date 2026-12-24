@@ -1,4 +1,7 @@
 #pragma once
+#if __cplusplus >= 202603L
+#include <__cf/binary_float>
+#endif
 #include <__cf/park>
 #include <__cf/version_atomic>
 #include <cstddef>
@@ -37,16 +40,23 @@ inline constexpr memory_order memory_order_release = memory_order::release;
 inline constexpr memory_order memory_order_acq_rel = memory_order::acq_rel;
 inline constexpr memory_order memory_order_seq_cst = memory_order::seq_cst;
 
-inline void atomic_thread_fence(memory_order order) noexcept {
+#if __cplusplus >= 202603L
+#define __CF_ATOMIC_CONSTEXPR constexpr
+#else
+#define __CF_ATOMIC_CONSTEXPR
+#endif
+inline __CF_ATOMIC_CONSTEXPR void
+atomic_thread_fence(memory_order order) noexcept {
   if (order != memory_order_relaxed)
     __builtin_cfcpp_atomic(fence);
 }
-inline void atomic_signal_fence(memory_order order) noexcept {
+inline __CF_ATOMIC_CONSTEXPR void
+atomic_signal_fence(memory_order order) noexcept {
   if (order != memory_order_relaxed)
     __builtin_cfcpp_atomic(fence);
 }
 template <class T> T kill_dependency(T value) noexcept { return value; }
-inline memory_order __failure_order(memory_order order) noexcept {
+constexpr memory_order __failure_order(memory_order order) noexcept {
   if (order == memory_order_release)
     return memory_order_relaxed;
   if (order == memory_order_acq_rel)
@@ -56,30 +66,84 @@ inline memory_order __failure_order(memory_order order) noexcept {
 
 template <class T> struct atomic {
 private:
+  static_assert(is_trivially_copyable_v<T> && is_copy_constructible_v<T> &&
+                is_move_constructible_v<T> && is_copy_assignable_v<T> &&
+                is_move_assignable_v<T> && is_same_v<remove_cv_t<T>, T>);
   T __data;
+  static constexpr bool __writable = true;
 
 public:
-  constexpr atomic() noexcept : __data{} {}
+  using value_type = T;
+  using difference_type = conditional_t<is_pointer_v<T>, ptrdiff_t, T>;
+  static constexpr bool is_always_lock_free = true;
+  constexpr atomic() noexcept(is_nothrow_default_constructible_v<T>)
+      : __data{} {}
   constexpr atomic(T value) noexcept : __data(value) {}
   atomic(const atomic &) = delete;
   atomic &operator=(const atomic &) = delete;
-#define __CF_ATOMIC_MUT
+  atomic &operator=(const atomic &) volatile = delete;
+
+// Volatile overloads stay available at runtime. Only unqualified
+// operations participate in C++26 constant evaluation.
+#define __CF_ATOMIC_CX __CF_ATOMIC_CONSTEXPR
+#define __CF_ATOMIC_VOL
+#define __CF_ATOMIC_MUT __CF_ATOMIC_VOL
+#include <__cf/atomic_ops>
+#undef __CF_ATOMIC_VOL
+#undef __CF_ATOMIC_CX
+#define __CF_ATOMIC_CX
+#define __CF_ATOMIC_VOL volatile
 #include <__cf/atomic_ops>
 #undef __CF_ATOMIC_MUT
+#undef __CF_ATOMIC_VOL
+#undef __CF_ATOMIC_CX
 };
-template <class T> struct atomic_ref {
+
+template <class Object> struct atomic_ref {
 private:
-  T &__data;
+  static_assert(is_trivially_copyable_v<Object>);
+  template <class> friend struct atomic_ref;
+  using T = remove_cv_t<Object>;
+  Object &__data;
+  static constexpr bool __writable = !is_const_v<Object>;
 
 public:
+  using value_type = T;
+  using difference_type = conditional_t<is_pointer_v<T>, ptrdiff_t, T>;
   static constexpr size_t required_alignment = alignof(T);
-  explicit atomic_ref(T &value) noexcept : __data(value) {}
-  atomic_ref(const atomic_ref &other) noexcept : __data(other.__data) {}
+  static constexpr bool is_always_lock_free = true;
+  __CF_ATOMIC_CONSTEXPR explicit atomic_ref(Object &value) noexcept
+      : __data(value) {}
+  __CF_ATOMIC_CONSTEXPR atomic_ref(const atomic_ref &other) noexcept
+      : __data(other.__data) {}
+#if __cplusplus >= 202603L
+  explicit atomic_ref(Object &&) = delete;
+  template <class U>
+    requires(is_same_v<remove_cv_t<U>, T> && is_convertible_v<U *, Object *>)
+  constexpr atomic_ref(const atomic_ref<U> &other) noexcept
+      : __data(other.__data) {}
+
+private:
+  using Address = conditional_t<
+      is_volatile_v<Object>,
+      conditional_t<is_const_v<Object>, const volatile void *, volatile void *>,
+      conditional_t<is_const_v<Object>, const void *, void *>>;
+
+public:
+  constexpr Address address() const noexcept {
+    return __builtin_addressof(__data);
+  }
+#endif
   atomic_ref &operator=(const atomic_ref &) = delete;
+#define __CF_ATOMIC_CX __CF_ATOMIC_CONSTEXPR
 #define __CF_ATOMIC_MUT const
+#define __CF_ATOMIC_VOL
 #include <__cf/atomic_ops>
 #undef __CF_ATOMIC_MUT
+#undef __CF_ATOMIC_VOL
+#undef __CF_ATOMIC_CX
 };
+
 struct atomic_flag {
 private:
   bool __bit;
@@ -88,125 +152,27 @@ public:
   constexpr atomic_flag() noexcept : __bit(false) {}
   atomic_flag(const atomic_flag &) = delete;
   atomic_flag &operator=(const atomic_flag &) = delete;
-  bool test(memory_order order = memory_order_seq_cst) const noexcept {
-    __builtin_cfcpp_precondition(order != memory_order_release &&
-                                 order != memory_order_acq_rel);
-    return __builtin_cfcpp_atomic(load, &__bit);
-  }
-  bool test_and_set(memory_order order = memory_order_seq_cst) noexcept {
-    return __builtin_cfcpp_atomic(exchange, &__bit, true);
-  }
-  void clear(memory_order order = memory_order_seq_cst) noexcept {
-    __builtin_cfcpp_precondition(order == memory_order_relaxed ||
-                                 order == memory_order_release ||
-                                 order == memory_order_seq_cst);
-    __builtin_cfcpp_atomic(store, &__bit, false);
-  }
-  void wait(bool old,
-            memory_order order = memory_order_seq_cst) const noexcept {
-    while (test(order) == old) {
-      __cf::Waiter waiter(&__bit);
-      if (test(order) != old)
-        return;
-      waiter.wait();
-    }
-  }
-  void notify_one() noexcept { __cf::notify_waiters(&__bit, false); }
-  void notify_all() noexcept { __cf::notify_waiters(&__bit, true); }
+  atomic_flag &operator=(const atomic_flag &) volatile = delete;
+#define __CF_ATOMIC_CX __CF_ATOMIC_CONSTEXPR
+#define __CF_ATOMIC_VOL
+#include <__cf/atomic_flag_ops>
+#undef __CF_ATOMIC_VOL
+#undef __CF_ATOMIC_CX
+#define __CF_ATOMIC_CX
+#define __CF_ATOMIC_VOL volatile
+#include <__cf/atomic_flag_ops>
 };
-inline bool atomic_flag_test(const atomic_flag *flag) noexcept {
-  return flag->test();
-}
-inline bool atomic_flag_test_explicit(const atomic_flag *flag,
-                                      memory_order order) noexcept {
-  return flag->test(order);
-}
-inline void atomic_flag_clear(atomic_flag *flag) noexcept { flag->clear(); }
-inline void atomic_flag_clear_explicit(atomic_flag *flag,
-                                       memory_order order) noexcept {
-  flag->clear(order);
-}
-inline bool atomic_flag_test_and_set(atomic_flag *flag) noexcept {
-  return flag->test_and_set();
-}
-inline bool atomic_flag_test_and_set_explicit(atomic_flag *flag,
-                                              memory_order order) noexcept {
-  return flag->test_and_set(order);
-}
-inline void atomic_flag_wait(const atomic_flag *flag, bool old) noexcept {
-  flag->wait(old);
-}
-inline void atomic_flag_wait_explicit(const atomic_flag *flag, bool old,
-                                      memory_order order) noexcept {
-  flag->wait(old, order);
-}
-inline void atomic_flag_notify_one(atomic_flag *flag) noexcept {
-  flag->notify_one();
-}
-inline void atomic_flag_notify_all(atomic_flag *flag) noexcept {
-  flag->notify_all();
-}
 
-template <class A> bool atomic_is_lock_free(const A *p) noexcept {
-  return p->is_lock_free();
-}
-template <class A, class V> void atomic_init(A *p, V v) noexcept {
-  p->store(v, memory_order_relaxed);
-}
-template <class A> auto atomic_load(const A *p) noexcept { return p->load(); }
-template <class A>
-auto atomic_load_explicit(const A *p, memory_order order) noexcept {
-  return p->load(order);
-}
-template <class A, class V> void atomic_store(A *p, V v) noexcept {
-  p->store(v);
-}
-template <class A, class V>
-void atomic_store_explicit(A *p, V v, memory_order order) noexcept {
-  p->store(v, order);
-}
-template <class A, class V> void atomic_wait(const A *p, V old) noexcept {
-  p->wait(old);
-}
-template <class A, class V>
-void atomic_wait_explicit(const A *p, V old, memory_order order) noexcept {
-  p->wait(old, order);
-}
-template <class A> void atomic_notify_one(A *p) noexcept { p->notify_one(); }
-template <class A> void atomic_notify_all(A *p) noexcept { p->notify_all(); }
-#define __CF_CAS(kind)                                                         \
-  template <class A, class V>                                                  \
-  bool atomic_compare_exchange_##kind(A *p, V *expected, V desired) noexcept { \
-    return p->compare_exchange_##kind(*expected, desired);                     \
-  }                                                                            \
-  template <class A, class V>                                                  \
-  bool atomic_compare_exchange_##kind##_explicit(                              \
-      A *p, V *expected, V desired, memory_order success,                      \
-      memory_order failure) noexcept {                                         \
-    return p->compare_exchange_##kind(*expected, desired, success, failure);   \
-  }
-__CF_CAS(strong)
-__CF_CAS(weak)
-#undef __CF_CAS
-#define __CF_RMW(op)                                                           \
-  template <class A, class V> auto atomic_##op(A *p, V value) noexcept {       \
-    return p->op(value);                                                       \
-  }                                                                            \
-  template <class A, class V>                                                  \
-  auto atomic_##op##_explicit(A *p, V value, memory_order order) noexcept {    \
-    return p->op(value, order);                                                \
-  }
-__CF_RMW(exchange)
-__CF_RMW(fetch_add)
-__CF_RMW(fetch_sub)
-__CF_RMW(fetch_and)
-__CF_RMW(fetch_or)
-__CF_RMW(fetch_xor)
-#if __cplusplus >= 202603L
-__CF_RMW(fetch_min)
-__CF_RMW(fetch_max)
-#endif
-#undef __CF_RMW
+#include <__cf/atomic_free>
+#undef __CF_ATOMIC_VOL
+#undef __CF_ATOMIC_CX
+#define __CF_ATOMIC_CX __CF_ATOMIC_CONSTEXPR
+#define __CF_ATOMIC_VOL
+#include <__cf/atomic_free>
+#undef __CF_ATOMIC_VOL
+#undef __CF_ATOMIC_CX
+#undef __CF_ATOMIC_CONSTEXPR
+
 using atomic_bool = atomic<bool>;
 using atomic_char = atomic<char>;
 using atomic_schar = atomic<signed char>;

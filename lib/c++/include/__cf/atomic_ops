@@ -1,64 +1,79 @@
-// Included inside atomic<T> and atomic_ref<T>.
-using value_type = T;
-using difference_type = __builtin_cfcpp_type(
-    conditional, __builtin_cfcpp_trait(is_pointer, T), ptrdiff_t, T);
-static constexpr bool is_always_lock_free = true;
-bool is_lock_free() const noexcept { return true; }
-T load(memory_order order = memory_order_seq_cst) const noexcept {
+// Operations shared by atomic<T>, volatile atomic<T> and atomic_ref<T>.
+bool is_lock_free() const __CF_ATOMIC_VOL noexcept {
+  return is_always_lock_free;
+}
+__CF_ATOMIC_CX T
+load(memory_order order = memory_order_seq_cst) const __CF_ATOMIC_VOL noexcept {
   __builtin_cfcpp_precondition(order != memory_order_release &&
                                order != memory_order_acq_rel);
   return __builtin_cfcpp_atomic(load, &__data);
 }
-void store(T desired,
-           memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept {
+__CF_ATOMIC_CX void store(T desired, memory_order order = memory_order_seq_cst)
+    __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
   __builtin_cfcpp_precondition(order == memory_order_relaxed ||
                                order == memory_order_release ||
                                order == memory_order_seq_cst);
   __builtin_cfcpp_atomic(store, &__data, desired);
 }
-operator T() const noexcept { return load(); }
-T operator=(T value) __CF_ATOMIC_MUT noexcept {
+__CF_ATOMIC_CX operator T() const __CF_ATOMIC_VOL noexcept { return load(); }
+__CF_ATOMIC_CX T operator=(T value) __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
   store(value);
   return value;
 }
-T exchange(T desired,
-           memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept {
+__CF_ATOMIC_CX T exchange(T desired, memory_order order = memory_order_seq_cst)
+    __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
   return __builtin_cfcpp_atomic(exchange, &__data, desired);
 }
-bool compare_exchange_strong(T &expected, T desired, memory_order success,
-                             memory_order failure) __CF_ATOMIC_MUT noexcept {
+__CF_ATOMIC_CX bool
+compare_exchange_strong(T &expected, T desired, memory_order success,
+                        memory_order failure) __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
   __builtin_cfcpp_precondition(failure != memory_order_release &&
                                failure != memory_order_acq_rel);
   return __builtin_cfcpp_atomic(compare, &__data, &expected, desired);
 }
-bool compare_exchange_strong(T &expected, T desired,
-                             memory_order order = memory_order_seq_cst)
-    __CF_ATOMIC_MUT noexcept {
+__CF_ATOMIC_CX bool compare_exchange_strong(
+    T &expected, T desired,
+    memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
   return compare_exchange_strong(expected, desired, order,
                                  __failure_order(order));
 }
-bool compare_exchange_weak(T &expected, T desired, memory_order success,
-                           memory_order failure) __CF_ATOMIC_MUT noexcept {
+__CF_ATOMIC_CX bool
+compare_exchange_weak(T &expected, T desired, memory_order success,
+                      memory_order failure) __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
   return compare_exchange_strong(expected, desired, success, failure);
 }
-bool compare_exchange_weak(T &expected, T desired,
-                           memory_order order = memory_order_seq_cst)
-    __CF_ATOMIC_MUT noexcept {
+__CF_ATOMIC_CX bool compare_exchange_weak(
+    T &expected, T desired,
+    memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
   return compare_exchange_strong(expected, desired, order);
 }
 
 #define __CF_INT                                                               \
-  (__builtin_cfcpp_trait(is_integral, T) &&                                    \
+  (__writable && __builtin_cfcpp_trait(is_integral, T) &&                      \
    !__builtin_cfcpp_trait(is_same, T, bool))
 #define __CF_PTR                                                               \
-  (__builtin_cfcpp_trait(is_pointer, T) &&                                     \
+  (__writable && __builtin_cfcpp_trait(is_pointer, T) &&                       \
    __builtin_cfcpp_trait(is_object, __builtin_cfcpp_type(remove_pointer, T)))
-#define __CF_ARITH                                                             \
-  (__CF_INT || __CF_PTR || __builtin_cfcpp_trait(is_floating_point, T))
+#define __CF_REAL (__writable && __builtin_cfcpp_trait(is_floating_point, T))
+#define __CF_ARITH (__CF_INT || __CF_PTR || __CF_REAL)
 
 private:
-T __update(difference_type arg, memory_order order, int op,
-           bool after) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T __update(difference_type arg, memory_order order, int op,
+                          bool after) __CF_ATOMIC_MUT noexcept
   requires(__CF_ARITH)
 {
   T observed = load(memory_order_relaxed);
@@ -76,12 +91,8 @@ T __update(difference_type arg, memory_order order, int op,
         desired = static_cast<T>(a & b);
       else if (op == 3)
         desired = static_cast<T>(a | b);
-      else if (op == 4)
-        desired = static_cast<T>(a ^ b);
-      else if (op == 5)
-        desired = observed < arg ? observed : arg;
       else
-        desired = observed > arg ? observed : arg;
+        desired = static_cast<T>(a ^ b);
     } else {
       desired = op == 0 ? observed + arg : observed - arg;
     }
@@ -91,50 +102,52 @@ T __update(difference_type arg, memory_order order, int op,
 }
 
 public:
-T fetch_add(difference_type arg,
-            memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T fetch_add(difference_type arg,
+                           memory_order order = memory_order_seq_cst)
+    __CF_ATOMIC_MUT noexcept
   requires(__CF_ARITH)
 {
   return __update(arg, order, 0, false);
 }
-T fetch_sub(difference_type arg,
-            memory_order order = memory_order_seq_cst) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T fetch_sub(difference_type arg,
+                           memory_order order = memory_order_seq_cst)
+    __CF_ATOMIC_MUT noexcept
   requires(__CF_ARITH)
 {
   return __update(arg, order, 1, false);
 }
-T operator+=(difference_type arg) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator+=(difference_type arg) __CF_ATOMIC_MUT noexcept
   requires(__CF_ARITH)
 {
   return __update(arg, memory_order_seq_cst, 0, true);
 }
-T operator-=(difference_type arg) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator-=(difference_type arg) __CF_ATOMIC_MUT noexcept
   requires(__CF_ARITH)
 {
   return __update(arg, memory_order_seq_cst, 1, true);
 }
-T operator++() __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator++() __CF_ATOMIC_MUT noexcept
   requires(__CF_INT || __CF_PTR)
 {
   return __update(1, memory_order_seq_cst, 0, true);
 }
-T operator++(int) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator++(int) __CF_ATOMIC_MUT noexcept
   requires(__CF_INT || __CF_PTR)
 {
   return fetch_add(1);
 }
-T operator--() __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator--() __CF_ATOMIC_MUT noexcept
   requires(__CF_INT || __CF_PTR)
 {
   return __update(1, memory_order_seq_cst, 1, true);
 }
-T operator--(int) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator--(int) __CF_ATOMIC_MUT noexcept
   requires(__CF_INT || __CF_PTR)
 {
   return fetch_sub(1);
 }
 #define __CF_FETCH(name, id)                                                   \
-  T name(T arg, memory_order order = memory_order_seq_cst)                     \
+  __CF_ATOMIC_CX T name(T arg, memory_order order = memory_order_seq_cst)      \
       __CF_ATOMIC_MUT noexcept                                                 \
     requires(__CF_INT)                                                         \
   {                                                                            \
@@ -143,32 +156,91 @@ T operator--(int) __CF_ATOMIC_MUT noexcept
 __CF_FETCH(fetch_and, 2)
 __CF_FETCH(fetch_or, 3)
 __CF_FETCH(fetch_xor, 4)
-#if __cplusplus >= 202603L
-__CF_FETCH(fetch_min, 5)
-__CF_FETCH(fetch_max, 6)
-#endif
 #undef __CF_FETCH
-T operator&=(T arg) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator&=(T arg) __CF_ATOMIC_MUT noexcept
   requires(__CF_INT)
 {
   return __update(arg, memory_order_seq_cst, 2, true);
 }
-T operator|=(T arg) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator|=(T arg) __CF_ATOMIC_MUT noexcept
   requires(__CF_INT)
 {
   return __update(arg, memory_order_seq_cst, 3, true);
 }
-T operator^=(T arg) __CF_ATOMIC_MUT noexcept
+__CF_ATOMIC_CX T operator^=(T arg) __CF_ATOMIC_MUT noexcept
   requires(__CF_INT)
 {
   return __update(arg, memory_order_seq_cst, 4, true);
 }
+#if __cplusplus >= 202603L
+private:
+__CF_ATOMIC_CX T __extreme(T arg, memory_order order, bool maximum,
+                           bool propagate) __CF_ATOMIC_MUT noexcept
+  requires(__CF_ARITH)
+{
+  T observed = load(memory_order_relaxed);
+  for (;;) {
+    T desired;
+    if constexpr (__CF_REAL) {
+      desired = __cf_math::extreme(observed, arg, maximum, propagate);
+    } else
+      desired = (maximum ? observed < arg : arg < observed) ? arg : observed;
+    if (compare_exchange_weak(observed, desired, order, memory_order_relaxed))
+      return observed;
+  }
+}
+
+public:
+#define __CF_EXTREME(name, max, nan, condition)                                \
+  __CF_ATOMIC_CX T fetch_##name(T arg,                                         \
+                                memory_order order = memory_order_seq_cst)     \
+      __CF_ATOMIC_MUT noexcept                                                 \
+    requires(condition)                                                        \
+  {                                                                            \
+    return __extreme(arg, order, max, nan);                                    \
+  }
+__CF_EXTREME(min, false, false, __CF_ARITH)
+__CF_EXTREME(max, true, false, __CF_ARITH)
+__CF_EXTREME(fminimum, false, true, __CF_REAL)
+__CF_EXTREME(fmaximum, true, true, __CF_REAL)
+__CF_EXTREME(fminimum_num, false, false, __CF_REAL)
+__CF_EXTREME(fmaximum_num, true, false, __CF_REAL)
+#undef __CF_EXTREME
+
+// [atomics.types.memop] A non-value-returning reduction permits the
+// store orders. A full read-modify-write supplies at least that ordering.
+#define __CF_REDUCE(name, Arg, condition)                                      \
+  __CF_ATOMIC_CX void store_##name(Arg arg,                                    \
+                                   memory_order order = memory_order_seq_cst)  \
+      __CF_ATOMIC_MUT noexcept                                                 \
+    requires(condition)                                                        \
+  {                                                                            \
+    __builtin_cfcpp_precondition(order == memory_order_relaxed ||              \
+                                 order == memory_order_release ||              \
+                                 order == memory_order_seq_cst);               \
+    fetch_##name(arg, order);                                                  \
+  }
+__CF_REDUCE(add, difference_type, __CF_ARITH)
+__CF_REDUCE(sub, difference_type, __CF_ARITH)
+__CF_REDUCE(and, T, __CF_INT)
+__CF_REDUCE(or, T, __CF_INT)
+__CF_REDUCE(xor, T, __CF_INT)
+__CF_REDUCE(min, T, __CF_ARITH)
+__CF_REDUCE(max, T, __CF_ARITH)
+__CF_REDUCE(fminimum, T, __CF_REAL)
+__CF_REDUCE(fmaximum, T, __CF_REAL)
+__CF_REDUCE(fminimum_num, T, __CF_REAL)
+__CF_REDUCE(fmaximum_num, T, __CF_REAL)
+#undef __CF_REDUCE
+#endif
+#undef __CF_REAL
 #undef __CF_ARITH
 #undef __CF_INT
 #undef __CF_PTR
 
 private:
-bool __same(T old, memory_order order) const noexcept {
+__CF_ATOMIC_CX bool __same(T old,
+                           memory_order order) const __CF_ATOMIC_VOL noexcept {
   T now = load(order);
   if constexpr (__builtin_cfcpp_trait(is_floating_point, T)) {
     using U =
@@ -179,7 +251,9 @@ bool __same(T old, memory_order order) const noexcept {
 }
 
 public:
-void wait(T old, memory_order order = memory_order_seq_cst) const noexcept {
+__CF_ATOMIC_CX void
+wait(T old,
+     memory_order order = memory_order_seq_cst) const __CF_ATOMIC_VOL noexcept {
   while (__same(old, order)) {
     __cf::Waiter waiter(&__data);
     if (!__same(old, order))
@@ -187,9 +261,15 @@ void wait(T old, memory_order order = memory_order_seq_cst) const noexcept {
     waiter.wait();
   }
 }
-void notify_one() __CF_ATOMIC_MUT noexcept {
-  __cf::notify_waiters(&__data, false);
+__CF_ATOMIC_CX void notify_one() __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
+  if (!std::is_constant_evaluated())
+    __cf::notify_waiters(&__data, false);
 }
-void notify_all() __CF_ATOMIC_MUT noexcept {
-  __cf::notify_waiters(&__data, true);
+__CF_ATOMIC_CX void notify_all() __CF_ATOMIC_MUT noexcept
+  requires(__writable)
+{
+  if (!std::is_constant_evaluated())
+    __cf::notify_waiters(&__data, true);
 }

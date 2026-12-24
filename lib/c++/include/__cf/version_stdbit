@@ -1,0 +1,4 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_stdbit_h 202603L
+#endif

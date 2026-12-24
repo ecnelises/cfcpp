@@ -58,6 +58,8 @@
 #include <__cf/version_spanstream>
 #include <__cf/version_sstream>
 #include <__cf/version_stack>
+#include <__cf/version_stdatomic>
+#include <__cf/version_stdbit>
 #include <__cf/version_stdckdint>
 #include <__cf/version_string>
 #include <__cf/version_syncstream>

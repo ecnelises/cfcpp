@@ -1,5 +1,31 @@
 # Waiting and synchronization
 
+## Atomic operations
+
+The [atomic interface](../lib/c++/include/atomic) provides ordinary
+and volatile operations on scalar values. The non-member functions
+deduce the value type from the atomic argument before converting the
+other operands. [The C++23 compatibility header](../lib/runtime/include/stdatomic.h)
+introduces the global aliases and functions listed in
+[stdatomic.h.syn](https://timsong-cpp.github.io/cppwp/n4950/stdatomic.h.syn).
+The function-like macro `_Atomic(T)` names `std::atomic<T>`.
+
+In C++26, non-volatile operations can run in constant evaluation.
+Notifications then have no observers. A wait can complete if its value
+has already changed. `atomic_ref::address()` preserves the qualifiers
+of the referenced object. A reference to a const object allows reads
+and waits and excludes mutations and notifications.
+
+The [reduction operations](https://timsong-cpp.github.io/cppwp/n5050/atomics.types.memop)
+use a compare-exchange loop. The `store_*` operations accept relaxed,
+release and sequentially consistent ordering. The current backends
+use sequentially consistent machine operations for all three.
+Floating extrema share [the mathematical implementation](../lib/c++/include/__cf/binary_float).
+For mixed zeros the minimum is negative and the maximum is positive.
+`fetch_fminimum` and `fetch_fmaximum` propagate a NaN. The `_num`
+variants and the implementation's `fetch_min` and `fetch_max` select
+the numeric operand when exactly one value is a NaN.
+
 ## Address-based waits
 
 [`atomic<T>` and `atomic_ref<T>`](../lib/c++/include/__cf/atomic_ops)
@@ -123,7 +149,7 @@ through the notification, even when a waiter wakes spuriously.
 ## Verification
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/(atomic-wait-|latch-|barrier-|semaphore-|mutex-|condition-)"'
+make conformance TEST_FLAGS='--strict --filter "/(atomic-|stdatomic-|latch-|barrier-|semaphore-|mutex-|condition-)"'
 python3 tests/run.py build/bin Source.test_blocking_synchronization \
   Checked.test_wait_without_notifier
 ~~~

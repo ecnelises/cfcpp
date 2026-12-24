@@ -1,5 +1,8 @@
 #include <bit>
 #include <cstdio>
+#if __cplusplus >= 202603L
+#include <stdbit.h>
+#endif
 
 namespace {
 template <class T> bool check(T x) {
@@ -15,6 +18,28 @@ template <class T> bool check(T x) {
       ++ones;
     }
   T y = static_cast<T>(~x);
+#if __cplusplus >= 202603L
+  unsigned leading = ones ? high + 1 : 0;
+  unsigned trailing = ones ? low + 1 : 0;
+  if (stdc_leading_zeros(x) != high || stdc_trailing_zeros(x) != low ||
+      stdc_leading_ones(y) != high || stdc_trailing_ones(y) != low ||
+      stdc_count_ones(x) != ones || stdc_count_zeros(y) != ones ||
+      stdc_first_leading_one(x) != leading ||
+      stdc_first_leading_zero(y) != leading ||
+      stdc_first_trailing_one(x) != trailing ||
+      stdc_first_trailing_zero(y) != trailing ||
+      stdc_has_single_bit(x) != (ones == 1) ||
+      stdc_bit_width(x) != width - high)
+    return false;
+  T floor = ones ? static_cast<T>(1ull << (width - high - 1)) : 0;
+  if (stdc_bit_floor(x) != floor)
+    return false;
+  if (ones < 2 || high) {
+    T ceil = ones == 0 ? 1 : ones == 1 ? floor : static_cast<T>(floor << 1);
+    if (stdc_bit_ceil(x) != ceil)
+      return false;
+  }
+#endif
   return std::countr_zero(x) == low && std::countl_zero(x) == high &&
          std::popcount(x) == ones && std::countr_one(y) == low &&
          std::countl_one(y) == high && std::popcount(y) == width - ones;

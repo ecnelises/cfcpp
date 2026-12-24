@@ -193,7 +193,9 @@ int main() { example::Site::record(); }
                 self.assertEqual(diag["code"], "E.vm.ub.bounds")
 
         def test_bit_counts(self):
-            self.check_native_model("bit_counts", 20, "196864 bit count inputs\n")
+            for year in (20, 26):
+                with self.subTest(year=year):
+                    self.check_native_model("bit_counts", year, "196864 bit count inputs\n")
 
         def test_packed_bits(self):
             self.check_native_model("packed_bits", 20, "16384 transitions\n")
@@ -923,6 +925,9 @@ int main() {
                     self.assertEqual("text_encoding" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)
                     self.assertEqual("strstream" in accepted, year < 26)
+                    self.assertEqual("stdatomic.h" in accepted, year >= 23)
+                    self.assertEqual("stdbit.h" in accepted, year >= 26)
+                    self.assertIn("tgmath.h", accepted)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",
                                      "valarray", "execution", "map", "set",
