@@ -607,6 +607,12 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     region->unknown_binding = true;
     return 0;
   }
+  if (strict && name == "__cf_local_binding" && args.size() == 1) {
+    auto region = resolve(args.front(), 0).first;
+    if (region->storage != Automatic || region->unknown_binding)
+      error("not a constexpr-referenceable automatic object");
+    return 0;
+  }
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
   if (strict && name == "__cf_reinterpret_cast")

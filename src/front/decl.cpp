@@ -896,9 +896,13 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     }
     if (v->init && type->scalar() && !type->member_function() &&
         (spec.constant || spec.init || type->is_const)) {
-      auto c = try_constant(ctx, v->init, spec.constant || spec.init);
+      bool pointer = type->ptr() && spec.constant && storage == Storage::Local;
+      auto c =
+          try_constant(ctx, v->init, !pointer && (spec.constant || spec.init));
       if (c && c->address.empty())
         v->folded = ctx.literal(d.loc, type->plain, c->bits);
+      else if (pointer)
+        static_initialize(ctx, *v, true);
     }
     if (spec.init && storage != Storage::Global)
       diagnostic(d.loc, "constinit requires static or thread storage duration",

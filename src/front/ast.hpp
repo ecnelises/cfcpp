@@ -602,6 +602,6 @@ struct Constant {
 void static_initialize(Context &ctx, Variable &var, bool required);
 std::optional<Constant> try_constant(Context &ctx, Expr expr,
                                      bool required = false);
-uint64_t constant(Context &ctx, Expr expr);
+uint64_t constant(Context &ctx, Expr expr, std::span<const Expr> setup = {});
 ir::Module lower(Context &ctx);
 } // namespace cf::front

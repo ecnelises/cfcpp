@@ -14,7 +14,7 @@ This project is based on the publicly available working drafts [N4861](https://t
 | Hierarchy | Current support | Remaining implementation and verification |
 |---|---|---|
 | Lexical and Preprocessing | [UTF-8, identifiers, NFC and named characters](unicode.md), macro expansion, conditional inclusion, dependency tracking, user-defined literals, and partial C++23/26 preprocessing capabilities | Extreme cases of stringization and concatenation, other source file encodings, boundary diagnostics, and system header compatibility across platforms |
-| Syntax and Semantics | Scopes, template deduction and specialization, constraints, [class layout and bit-fields](layout.md), multiple inheritance, virtual base classes, virtual calls, explicit object parameters, RTTI, exceptions, [coroutines](coroutines.md), [C++26 contracts](contracts.md), lambdas, structured bindings, [named reference casts](#named-reference-casts), constant evaluation, and defaulted comparisons | Two-phase lookup for templates, complete access and overload resolution rules, special members, various declarators, and new C++26 language features |
+| Syntax and Semantics | Scopes, template deduction and specialization, constraints, [class layout and bit-fields](layout.md), multiple inheritance, virtual base classes, virtual calls, explicit object parameters, RTTI, exceptions, [coroutines](coroutines.md), [C++26 contracts](contracts.md), lambdas, structured bindings, [expansion statements](#expansion-statements), [named reference casts](#named-reference-casts), constant evaluation, and defaulted comparisons | Two-phase lookup for templates, complete access and overload resolution rules, special members, various declarators, and new C++26 language features |
 | Modules | [Named modules, partitions, header units, standard modules, and standalone compilation](modules.md) | Cross-unit ODR, full declaration reachability, entity attachment, and template semantics |
 | Frontend and middle end | [frontend tree](../src/front/ast.hpp), [CFIR](../src/ir/ir.hpp), validation, control flow graph, dominance relations, constant propagation, partial store forwarding, and dead code elimination | Whole object semantics, interprocedural analysis, alias analysis, vectorization, and more systematic optimization verification |
 | Native backends | [Three instruction encoders and three target file writers](../src/backend), scalar integers, pointers, binary32 and binary64, [variadic arguments](varargs.md), [thread storage duration](threads.md), partial atomic operations | Full platform ABI coverage, vector and aggregate argument passing, long double precision, cross-compiler class object passing, shared-library TLS, exception interoperability, and debugging and unwinding information |
@@ -200,6 +200,34 @@ The former still gives `201907L` for `__cpp_deduction_guides` and the latter
 gives `202207L`. Projection of nontrivial pack expansions, lookup through
 dependent nested types and partial ordering of transformed constraints
 remain incomplete.
+
+## Expansion statements
+
+In C++26, [`template for`](https://timsong-cpp.github.io/cppwp/n5050/stmt.expand)
+instantiates the declaration and body in a fresh scope for each element.
+The [frontend](../src/front/expansion.cpp) emits ordinary blocks so that
+each iteration can have its own deduced types, local statics and cleanup
+paths. A jump can leave the expansion. A [local label](../tests/conformance/cases/language/expand-label.cpp)
+belongs to one instantiation, and a `continue` can target an enclosing loop.
+
+* A [braced list](../tests/conformance/cases/language/expand-lifetime.cpp)
+  evaluates each initializer immediately before its body. A return can
+  therefore skip the remaining initializers.
+* For a range, constant evaluation walks a copy of the iterator to the
+  [sentinel](../tests/conformance/cases/language/expand-sentinel.cpp).
+  An array wrapper can supply a fixed distance even when a
+  [runtime factory](../tests/conformance/cases/language/expand-array-call.cpp)
+  supplies the values. Each instantiation uses an offset from the original
+  begin iterator. The current limit is 65,536 iterations and the evaluator
+  also enforces its step and memory limits.
+* Other objects use the [structured binding implementation](../src/front/binding.cpp),
+  including built-in arrays, tuple accessors and record members.
+  A [temporary](../tests/conformance/cases/language/expand-temporary.cpp)
+  lives until the expansion finishes.
+
+The implementation instantiates bodies on demand. It can miss errors in
+an empty expansion. Some constant references into enclosing functions and
+objects with self-referential initializers still need work.
 
 ## Named reference casts
 

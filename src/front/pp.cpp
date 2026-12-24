@@ -62,6 +62,7 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   if (opt.dialect.year >= 26) {
     add("__cpp_deleted_function", "202403L");
     add("__cpp_contracts", "202502L");
+    add("__cpp_expansion_statements", "202506L");
   }
   if (opt.dialect.year >= 23) {
     add("__STDCPP_FLOAT32_T__");

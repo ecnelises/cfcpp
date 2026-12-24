@@ -122,8 +122,12 @@ int Lower::variable(Variable *v) {
   }
   if (eval && v->init && (v->constant || v->folded)) {
     if (v->type->ref()) {
+      auto start = temps.size();
       int p = place(v->init);
       locals[v] = p;
+      // Reconstructing an enclosing constant reference must preserve
+      // its lifetime-extended temporary across later full-expressions.
+      extend(v->init, start);
       return p;
     }
     int p = allocate(v->type);

@@ -322,6 +322,26 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
   }
   m.verify();
 }
+// [expr.const.init] A pointer or reference declared at block scope may
+// designate an automatic object in this function, including a temporary
+// whose lifetime the reference extends. Check the binding while the
+// evaluation frame is live, without exporting a transient VM address.
+void local_identity(Context &ctx, Variable &var) {
+  auto m = evaluation_context(ctx);
+  Lower evaluator(ctx, m, true);
+  evaluator.out.name = ".Lcf.binding";
+  evaluator.out.constant = true;
+  evaluator.declare(&var);
+  evaluator.finish_temps();
+  int p = evaluator.locals.at(&var);
+  if (var.type->ptr())
+    p = evaluator.b.emit(ir::Load, ir::Ptr, {p});
+  evaluator.external("__cf_local_binding", ir::Void, {p});
+  evaluator.cleanup(0);
+  evaluator.b.emit(ir::Ret);
+  complete_evaluation(ctx, m);
+  ir::VM(m, true).run(".Lcf.binding");
+}
 } // namespace
 void static_initialize(Context &ctx, Variable &var, bool required) {
   auto init = var.folded ? var.folded : var.init;
@@ -349,15 +369,27 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
     }
     var.image = std::move(d);
   } catch (const Error &ex) {
+    if (required && ctx.opt.dialect.year >= 26 && var.constant &&
+        var.storage == Storage::Local && (var.type->ref() || var.type->ptr())) {
+      try {
+        local_identity(ctx, var);
+        return;
+      } catch (const Error &) {
+        // Report the original failure with the initializer's location.
+      }
+    }
     if (required)
       constant_failure(ex, var.loc,
                        "constant initialization of '" + var.name +
                            "' failed: ");
   }
 }
-std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
-  if (auto c = quick(e))
-    return c;
+namespace {
+std::optional<Constant> evaluate(Context &ctx, Expr e, bool required,
+                                 std::span<const Expr> setup) {
+  if (setup.empty())
+    if (auto c = quick(e))
+      return c;
   if (!e || !e->type || (!e->type->scalar() && e->type->k != K::Void)) {
     if (required)
       fail(e ? e->loc : Loc{}, "expected a scalar constant expression",
@@ -370,7 +402,10 @@ std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
     evaluator.out.name = ".Lcf.evaluate";
     evaluator.out.constant = true;
     evaluator.out.result = e->type->ir_type();
+    for (auto statement : setup)
+      evaluator.statement(statement);
     auto id = evaluator.full_expression(e);
+    evaluator.cleanup(0);
     evaluator.b.emit(ir::Ret, ir::Void, id ? vector<int>{id} : vector<int>{});
     complete_evaluation(ctx, m);
     ir::VM vm(m, true);
@@ -394,8 +429,12 @@ std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
     return {};
   }
 }
-uint64_t constant(Context &ctx, Expr expr) {
-  auto c = try_constant(ctx, expr, true);
+} // namespace
+std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
+  return evaluate(ctx, e, required, {});
+}
+uint64_t constant(Context &ctx, Expr expr, std::span<const Expr> setup) {
+  auto c = evaluate(ctx, expr, true, setup);
   if (!c->address.empty())
     fail(expr->loc, "expected an integral constant expression", "E.constexpr");
   return c->bits;
@@ -554,7 +593,9 @@ ir::Module lower_unit(Context &ctx) {
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding || v.imported)
       continue;
-    if (needs_destruction(v.type)) {
+    // An image with no declaration initializer backs a prvalue. Only
+    // the destination object participates in destruction.
+    if (needs_destruction(v.type) && (!v.image || v.init)) {
       v.finalizer = ".Lcf.destroy." + to_string(end.size() + thread_end.size());
       (v.thread_storage ? thread_end : end).push_back(&v);
     }

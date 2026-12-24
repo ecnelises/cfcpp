@@ -51,6 +51,18 @@ bool escalating_initializers(Context &ctx, Expr e,
   return false;
 }
 
+// The backing data supplies an initial value. It never creates an
+// additional object whose destructor must be run at program exit.
+Expr publish(Context &ctx, Variable value) {
+  const auto loc = value.loc;
+  check_immediate_result(ctx, value);
+  value.image->readonly = true;
+  value.init = nullptr;
+  auto result = ctx.use(&ctx.variables.emplace_back(std::move(value)), loc);
+  result->lvalue = false;
+  return result;
+}
+
 Expr evaluate(Context &ctx, Expr e) {
   auto type = e->type;
   const auto &loc = e->loc;
@@ -63,12 +75,7 @@ Expr evaluate(Context &ctx, Expr e) {
     value.constant = value.is_static = true;
     value.init = e;
     static_initialize(ctx, value, true);
-    check_immediate_result(ctx, value);
-    value.image->readonly = true;
-    value.init = nullptr;
-    auto result = ctx.use(&ctx.variables.emplace_back(std::move(value)), loc);
-    result->lvalue = false;
-    return result;
+    return publish(ctx, std::move(value));
   }
 
   // A glvalue is materialized as the identity of its referent. Evaluating
@@ -124,10 +131,39 @@ void resolve_immediate(Context &ctx, Expr root, Function *owner) {
     if (e->kind == N::Decl && e->var) {
       if (e->var->storage == Storage::Global)
         continue;
-      if (e->var->folded && e->var->type->integral() &&
+      if (e->var->folded && (e->var->constant || e->var->type->integral()) &&
           !e->var->type->is_volatile) {
         e->var->init = e->var->folded;
         e->children = {e->var->init};
+        continue;
+      }
+      auto v = e->var;
+      if (v->constant && v->type->ref() && v->init &&
+          v->init->kind == N::Construct && v->init->text == "temporary") {
+        auto init = v->init->arg();
+        if (!init->lvalue && !init->xvalue) {
+          v->init->children[0] = evaluate(ctx, init);
+          continue;
+        }
+      }
+      if (v->constant && v->image && (v->type->ptr() || v->type->ref())) {
+        v->init = evaluate(ctx, v->init);
+        e->children = {v->init};
+        continue;
+      }
+      if (v->constant && v->image &&
+          (v->type->aggregate() || v->type->member_function())) {
+        // A constexpr initializer may choose a different branch from
+        // a runtime call. Copy its representation into each fresh local.
+        Variable value{"<immediate>", v->type, v->loc, Storage::Global};
+        value.symbol = ".Lcf.constant." + to_string(ctx.unique++);
+        value.constant = value.is_static = true;
+        value.image = std::move(*v->image);
+        value.image->name = value.symbol;
+        value.image->local = true;
+        v->image.reset();
+        v->init = publish(ctx, std::move(value));
+        e->children = {v->init};
         continue;
       }
     }

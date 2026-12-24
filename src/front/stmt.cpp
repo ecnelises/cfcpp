@@ -224,6 +224,11 @@ Expr Parser::statement() {
     setup.push_back(if_node);
     return ctx.make(N::Block, loc, nullptr, std::move(setup));
   }
+  if (is("template") && is("for", 1)) {
+    since(26, loc, "expansion statement");
+    pos += 2;
+    return for_loop(loc, true);
+  }
   if (take("for"))
     return for_loop(loc);
   if (take("while")) {
@@ -317,7 +322,7 @@ Expr Parser::statement() {
     diagnostic(loc, "unresolved expression");
   return e;
 }
-Expr Parser::for_loop(Loc loc) {
+Expr Parser::for_loop(Loc loc, bool expansion) {
   need("(");
   push();
   Expr init = nullptr, cond = nullptr, step = nullptr, binding = nullptr;
@@ -359,6 +364,9 @@ Expr Parser::for_loop(Loc loc) {
     }
     range = range_declaration();
   }
+  if (expansion && !range)
+    diagnostic(loc, "expansion statement requires a range declaration",
+               "E.expansion.declaration");
   if (range) {
     Spec spec;
     auto base = specifiers(spec);
@@ -373,6 +381,11 @@ Expr Parser::for_loop(Loc loc) {
       d = declarator(base);
     }
     need(":");
+    if (expansion) {
+      auto statement = expansion_statement(loc, init, spec, d, names);
+      leave();
+      return statement;
+    }
     auto source = is("{") ? braced() : expression();
     if (source->kind == N::Init && !source->type) {
       auto list = deduce(ty[K::Auto], source, source->loc);

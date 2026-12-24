@@ -204,7 +204,7 @@ class Parser {
   Expr declaration(bool global, bool field = false, bool decision = false);
   Tokens binding_names();
   Expr decompose(const Tokens &names, Ty pattern, const Spec &spec, Expr init,
-                 bool global);
+                 bool global, Vars *expanded = nullptr);
   Function *function(const Declarator &d, const Spec &spec, bool ctor = false,
                      bool dtor = false, bool block = false);
   void function_body(Function *f);
@@ -219,7 +219,9 @@ class Parser {
   Expr default_promotion(Expr argument);
   Expr parse_bit_cast(Loc loc);
   Expr compound(bool scope = true);
-  Expr for_loop(Loc loc);
+  Expr for_loop(Loc loc, bool expansion = false);
+  Expr expansion_statement(Loc loc, Expr init, const Spec &spec,
+                           const Declarator &d, const Tokens &names);
   Expr condition(Expr &trial, bool integral = false);
   Expr selection(Args &setup, bool integral = false);
   Expr initializer(Ty type, bool direct = false);

@@ -26,7 +26,7 @@ Tokens Parser::binding_names() {
   return names;
 }
 Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
-                       Expr init, bool global) {
+                       Expr init, bool global, Vars *expansion) {
   auto loc = names.front().loc;
   if (!spec.type_constraint.empty())
     diagnostic(loc, "structured binding cannot have a type-constraint",
@@ -57,7 +57,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     holder->is_static = true;
     holder->symbol = internal;
   }
-  if (storage == Storage::Global || spec.constant)
+  if (storage == Storage::Global || (spec.constant && !expansion))
     static_initialize(ctx, *holder, spec.constant);
   auto object = ctx.use(holder, loc);
   auto t = object->type;
@@ -238,8 +238,10 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     v->thread_storage = spec.thread_storage;
     v->constant = spec.constant;
     declare(v);
+    if (expansion)
+      expansion->push_back(v);
   }
-  if (has_pack)
+  if (has_pack && !expansion)
     expand_packs();
   if (global)
     return empty(loc);

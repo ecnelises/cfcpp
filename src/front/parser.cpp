@@ -137,6 +137,8 @@ void Parser::skip_statement() {
       skip_statement();
     return;
   }
+  if (is("template") && is("for", 1))
+    pop();
   if (take("for") || take("while") || take("switch")) {
     group("(", ")");
     skip_statement();
