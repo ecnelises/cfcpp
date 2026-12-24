@@ -188,30 +188,6 @@ Ty Parser::transform() {
     return elements[index]->type;
   }
   need(")");
-  if (op == "remove_const")
-    return ty.qualify(t->plain, false, t->is_volatile);
-  if (op == "remove_volatile")
-    return ty.qualify(t->plain, t->is_const);
-  if (op == "remove_cv")
-    return t->plain;
-  if (op == "add_const")
-    return ty.qualify(t, true);
-  if (op == "add_volatile")
-    return ty.qualify(t, false, true);
-  if (op == "add_cv")
-    return ty.qualify(t, true, true);
-  if (op == "remove_pointer")
-    return t->ptr() ? t->elem : t;
-  if (op == "add_pointer")
-    return ty.ptr(t->ref() ? t->elem : t);
-  if (op == "add_lvalue_reference" || op == "add_rvalue_reference")
-    return t->k == K::Void ? t : ty.ref(t, op == "add_rvalue_reference");
-  if (op == "remove_extent")
-    return t->array() ? t->elem : t;
-  if (op == "remove_all_extents")
-    return scalar_base(t);
-  if (op == "decay")
-    return ty.decay(t);
   if (op == "underlying_type" && t->k == K::Enum)
     return t->elem;
   if (op == "make_signed" || op == "make_unsigned") {
@@ -241,25 +217,6 @@ Expr Parser::trait() {
   auto op = identifier().text;
   need(",");
   Ty t = type_id(true);
-  if (op == "extent" || op == "rank") {
-    uint64_t result = 0;
-    if (op == "extent") {
-      auto depth = take(",") ? constant(ctx, expression(2)) : 0;
-      while (t->array() && depth) {
-        t = t->elem;
-        --depth;
-      }
-      if (t->array())
-        result = t->count;
-    } else {
-      while (t->array()) {
-        t = t->elem;
-        ++result;
-      }
-    }
-    need(")");
-    return ctx.literal(loc, ty.size_type(), result);
-  }
   Types rest;
   while (take(","))
     rest.push_back(type_id(true));
@@ -305,10 +262,6 @@ Expr Parser::trait() {
       p.owner = binding.pattern->owner;
       return !p.select_specialization(instance->second, type->name, loc);
     }
-    if (op == "is_void")
-      return t->k == K::Void;
-    if (op == "is_null_pointer")
-      return t->k == K::Null;
     if (op == "is_reflection")
       return t->k == K::Info;
     if (op == "__cf_consteval_only")
@@ -317,8 +270,6 @@ Expr Parser::trait() {
       return t->integral();
     if (op == "is_floating_point")
       return t->real();
-    if (op == "is_array")
-      return t->array();
     if (op == "is_enum")
       return t->k == K::Enum;
     if (op == "is_scoped_enum")
@@ -327,46 +278,20 @@ Expr Parser::trait() {
       return t->object() && t->record->is_union;
     if (op == "is_class")
       return t->object() && !t->record->is_union;
-    if (op == "is_function")
-      return t->k == K::Fn;
-    if (op == "is_pointer")
-      return t->ptr();
-    if (op == "is_member_pointer")
-      return t->member();
-    if (op == "is_member_function_pointer")
-      return t->member_function();
-    if (op == "is_member_object_pointer")
-      return t->member() && !t->member_function();
-    if (op == "is_lvalue_reference")
-      return t->k == K::Ref;
-    if (op == "is_rvalue_reference")
-      return t->k == K::RRef;
-    if (op == "is_reference")
-      return t->ref();
     if (op == "is_arithmetic")
       return t->integral() || t->real();
     if (op == "is_fundamental")
       return t->integral() || t->real() || t->k == K::Void || t->k == K::Null ||
              t->k == K::Info;
-    if (op == "is_object")
-      return !t->ref() && t->k != K::Void && t->k != K::Fn;
     if (op == "is_scalar")
       return t->scalar();
     if (op == "is_compound")
       return !(t->integral() || t->real() || t->k == K::Void ||
                t->k == K::Null || t->k == K::Info);
-    if (op == "is_const")
-      return scalar_base(t)->is_const;
-    if (op == "is_volatile")
-      return scalar_base(t)->is_volatile;
     if (op == "is_signed")
       return t->real() || (t->integral() && ir::sign(t->ir_type()));
     if (op == "is_unsigned")
       return t->integral() && !ir::sign(t->ir_type());
-    if (op == "is_bounded_array")
-      return t->array() && t->count != 0;
-    if (op == "is_unbounded_array")
-      return t->array() && t->count == 0;
     if (op == "is_virtual_base_of") {
       auto derived = other();
       if (!t->object() || !derived->object() || t->record->is_union ||

@@ -1,0 +1,74 @@
+// Included inside namespace std by <type_traits>.
+template <class T>
+struct is_null_pointer : is_same<remove_cv_t<T>, decltype(nullptr)> {};
+template <class T>
+inline constexpr bool is_null_pointer_v = is_null_pointer<T>::value;
+
+namespace __cf {
+template <class T> struct Pointer : false_type {};
+template <class T> struct Pointer<T *> : true_type {
+  using Pointee = T;
+};
+
+template <class T, class = void> struct AddPointer {
+  using type = T;
+};
+template <class T> struct AddPointer<T, void_t<T *>> {
+  using type = T *;
+};
+
+template <class T> struct MemberPointer : false_type {
+  static constexpr bool function = false;
+};
+template <class M, class C> struct MemberPointer<M C::*> : true_type {
+  static constexpr bool function = is_function_v<M>;
+};
+} // namespace __cf
+template <class T> struct is_pointer : __cf::Pointer<remove_cv_t<T>> {};
+template <class T> inline constexpr bool is_pointer_v = is_pointer<T>::value;
+
+template <class T> struct add_pointer {
+  using type = typename __cf::AddPointer<remove_reference_t<T>>::type;
+};
+template <class T> using add_pointer_t = typename add_pointer<T>::type;
+
+template <class T> struct remove_pointer {
+  using type = T;
+};
+template <class T>
+  requires is_pointer_v<T>
+struct remove_pointer<T> {
+  using type = typename __cf::Pointer<remove_cv_t<T>>::Pointee;
+};
+template <class T> using remove_pointer_t = typename remove_pointer<T>::type;
+
+template <class T>
+struct is_member_pointer : __cf::MemberPointer<remove_cv_t<T>> {};
+template <class T>
+inline constexpr bool is_member_pointer_v = is_member_pointer<T>::value;
+
+template <class T>
+struct is_member_function_pointer
+    : bool_constant<__cf::MemberPointer<remove_cv_t<T>>::function> {};
+template <class T>
+inline constexpr bool is_member_function_pointer_v =
+    is_member_function_pointer<T>::value;
+
+template <class T>
+struct is_member_object_pointer
+    : bool_constant<is_member_pointer_v<T> &&
+                    !is_member_function_pointer_v<T>> {};
+template <class T>
+inline constexpr bool is_member_object_pointer_v =
+    is_member_object_pointer<T>::value;
+
+template <class T> struct decay {
+private:
+  using U = remove_reference_t<T>;
+
+public:
+  using type = typename conditional_t<
+      is_array_v<U>, add_pointer<remove_extent_t<U>>,
+      conditional_t<is_function_v<U>, add_pointer<U>, remove_cv<U>>>::type;
+};
+template <class T> using decay_t = typename decay<T>::type;

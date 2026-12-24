@@ -8,18 +8,18 @@ number of expanded uses per edition. It fails on new unclassified entries,
 duplicate classifications, missing dispatch or entries with no observed
 header use in any edition.
 
-## Boundary after the first migration
+## Current boundary
 
 | Role | C++20 | C++23 | C++26 | Distinct across editions |
 |---|---:|---:|---:|---:|
 | Semantic | 44 | 48 | 56 | 56 |
 | Optimization | 4 | 4 | 4 | 4 |
-| Convenience | 49 | 50 | 50 | 50 |
-| Total | 97 | 102 | 110 | 110 |
+| Convenience | 18 | 19 | 19 | 19 |
+| Total | 66 | 71 | 79 | 79 |
 
 There are 31 builtin spellings. Two of them dispatch on a name. Counting
-each selector of `__builtin_cfcpp_type` (17) and `__builtin_cfcpp_trait`
-(64) separately gives 29 + 17 + 64 operations. Atomic, exception and
+each selector of `__builtin_cfcpp_type` (4) and `__builtin_cfcpp_trait`
+(46) separately gives 29 + 4 + 46 operations. Atomic, exception and
 variadic operations each count as one interface.
 
 * **Semantic** operations currently need compiler or runtime information,
@@ -32,11 +32,9 @@ variadic operations each count as one interface.
   Square root still needs an independent rounding and floating environment
   check before a replacement can become the default.
 * **Convenience** operations are candidates for ordinary C++ templates.
-  Start with cv transformations, reference categories, array bounds and
-  pointer transformations. Test substitution failures, incomplete types
-  and qualified functions before moving on to construction, conversion
-  and assignment queries. Expression validity alone can miss access,
-  deleted overloads or exception specifications.
+  The remaining 19 include numeric classifications, sign transforms,
+  construction, conversion and assignment queries. Expression validity
+  alone can miss access, deleted overloads or exception specifications.
 
 The audit scans frontend string literals and the selector comparisons in
 [traits.cpp](../src/front/traits.cpp). For each draft it preprocesses one
@@ -56,8 +54,8 @@ The [target header](../lib/c++/include/type_traits) now defines
 [remove_reference](https://timsong-cpp.github.io/cppwp/n4950/meta.trans.ref)
 and [is_same](https://timsong-cpp.github.io/cppwp/n4950/meta.rel) as class
 templates. `remove_cvref` composes `remove_cv_t` and `remove_reference_t`.
-The former still uses a compiler query. Array deduction and atomic
-constraints now use the library traits. The frontend dropped these four
+Array deduction and atomic constraints now use the library traits.
+The frontend dropped these four
 private selectors and three unused shortcuts for `conditional`,
 `enable_if` and `alignment_of`.
 
@@ -93,6 +91,50 @@ common jobs and the explicit floating environment refusal.
 python3 tests/conformance/run.py --bin build/bin --targets vm,host --levels 0,2 --strict \
   --filter 'lookup|local-class|redefin|type-identity|remove-reference|trait-substitution|/atomic-(arithmetic|bool|pointer)|/array-(deduc|ctad)|^modules/std|is-same'
 ~~~
+
+## Type transformations and classification
+
+Three private headers now implement 31 more operations in ordinary
+C++. Their dispatch branches were removed from the frontend. The total
+fell from 110 to 79, including 19 remaining convenience operations.
+
+* [cv and references](../lib/c++/include/__cf/type_cvref) uses partial
+  specializations to strip a qualifier at a time. Adding top-level const
+  distinguishes functions from objects once references are excluded.
+  The reference transformations probe `void_t<T&>` and let reference
+  collapsing handle existing references.
+* [Arrays](../lib/c++/include/__cf/type_array) distinguishes known and
+  unknown bounds. Both contribute to rank. An unknown outer bound
+  yields zero for that dimension while preserving the inner dimensions.
+* [Pointers and decay](../lib/c++/include/__cf/type_pointer) separates
+  top-level cv from the pointee. A member pointer deduces the member
+  type and owner. [Qualified functions](https://timsong-cpp.github.io/cppwp/n4950/dcl.fct)
+  can be pointed to through a class. For those types,
+  [add_pointer](https://timsong-cpp.github.io/cppwp/n4950/meta.trans.ptr)
+  and the reference transformations keep the input type.
+
+These templates exposed three frontend bugs. Deduction treated an
+[unknown bound](../tests/conformance/cases/templates/unknown-array-bound.cpp)
+as a value of zero. The declarator accepted [invalid pointers and
+references](../tests/conformance/cases/templates/qualified-function-substitution.cpp).
+Expanding a dependent alias erased [unused arguments](../tests/conformance/cases/templates/alias-unused-argument.cpp)
+before substitution. The matcher now checks the written alias after
+deduction, including pack expansions. The [trait deduction test](../tests/conformance/cases/library/trait-class-deduction.cpp)
+also checks that separate class specializations survive even when
+their values are identical.
+
+The dimension parameter in the [standard synopsis](https://timsong-cpp.github.io/cppwp/n4950/meta.type.synop)
+is `unsigned`. On the test Mac, the SDK libc++ implementation using
+`__array_extent` declares `extent` with `size_t`. With those headers
+Clang deduced a different parameter type, discarded the overload and
+returned 40. Clang returned 42 with the three headers above and the
+ordinary C++ prerequisites from `type_traits` in isolation. Keep the
+explicit parameter type in the test to expose that difference.
+
+Pointer interconvertibility, member correspondence and temporary binding
+still depend on layout or initialization semantics. They remain in the
+semantic group. Ordinary language operations such as array-to-pointer
+conversion in the frontend and reflection queries have separate callers.
 
 ## Bit operations
 
