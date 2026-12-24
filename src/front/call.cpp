@@ -73,6 +73,11 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc,
   return result;
 }
 Expr Parser::named(string name, Loc loc) {
+  if (is("<") && ctx.opt.dialect.year >= 26 && !name.contains("::")) {
+    if (auto t = lookup_type(name, true);
+        t && t->deduction && t->deduction->variable)
+      return template_variable(*t->deduction, loc, name);
+  }
   if (auto v = lookup(name, &loc)) {
     if (v->storage == Storage::Field) {
       if (owner && owner->lambda && !owner->field(name) &&

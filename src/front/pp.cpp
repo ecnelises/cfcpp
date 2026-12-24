@@ -67,6 +67,7 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
     add("__cpp_impl_reflection", "202603L");
     add("__cpp_placeholder_variables", "202306L");
     add("__cpp_variadic_friend", "202403L");
+    add("__cpp_template_parameters", "202502L");
   }
   if (opt.dialect.year >= 23) {
     add("__STDCPP_FLOAT32_T__");

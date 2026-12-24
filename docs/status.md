@@ -344,6 +344,29 @@ Starting with C++23, as specified in [N4950 expr.const paragraph 8](https://tims
 * [Reading runtime values](../tests/conformance/cases/diagnostics/unknown-reference-pass.cpp), [virtual calls dependent on unknown dynamic types](../tests/conformance/cases/diagnostics/unknown-reference-virtual.cpp), and [allowing unknown references to escape](../tests/conformance/cases/diagnostics/unknown-reference-escape.cpp) must be diagnosed.
 * [Unprovable address comparison](../tests/conformance/cases/diagnostics/unknown-reference-compare.cpp) Cross-checks instructions in the callee against the call site. Coverage is still required for unknown-boundary arrays, overlapping subobjects, and partial `this` usage.
 
+## Template template parameters
+
+C++26 accepts a variable template with `template<class> auto V` and a
+concept with `template<class> concept C`. The
+[matcher](../src/front/match.cpp) checks the kind recursively and compares
+constraints on the two template heads as specified in
+[temp.arg.template](https://timsong-cpp.github.io/cppwp/n5050/temp.arg.template).
+Ordinary specialization selection then applies to each use. A
+[reflection of the parameter](../tests/conformance/cases/templates/template-param-reflect-arguments.cpp)
+identifies the supplied template.
+
+When forming a template-id through a parameter, the frontend binds its
+arguments against the parameter's own head first. This checks constraints
+and resolves [inner defaults](https://timsong-cpp.github.io/cppwp/n5050/temp.param)
+at the declaration that is in scope, including in
+[out-of-class definitions](../tests/conformance/cases/templates/template-param-default-member.cpp).
+For a constant parameter such as `template<long long> class P` supplied
+with a `template<auto>` argument, cfcpp passes the
+[converted value](../tests/conformance/cases/templates/template-param-constant-deduce-class.cpp)
+to placeholder deduction. GCC 14 and Clang 19 differ on this example.
+Matching dependent constant parameter types still needs a more general
+equivalence check.
+
 ## Class template instantiation
 
 A [constant template argument](../tests/conformance/cases/language/template-constant-requirement.cpp)

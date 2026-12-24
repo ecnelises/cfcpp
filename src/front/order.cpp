@@ -86,12 +86,13 @@ struct Subsumption {
 };
 } // namespace
 
-bool Parser::more_constrained(const Template &a, const Template &b) const {
+bool Parser::more_constrained(const Template &a, const Template &b,
+                              bool strict) const {
   auto unconstrained = [](const Template &t) {
     return t.constraint.empty() && t.trailing.empty();
   };
   if (unconstrained(a) || unconstrained(b))
-    return !unconstrained(a);
+    return unconstrained(b) && (!strict || !unconstrained(a));
   size_t count = 0;
   auto normalize = [&](auto &&visit, const Template &def,
                        const ConstraintForm &form, const Mapping &arguments,
@@ -182,6 +183,7 @@ bool Parser::more_constrained(const Template &a, const Template &b) const {
   };
   auto left = normalized(a), right = normalized(b);
   Subsumption test{.loc = a.loc};
-  return test.implies({&left}, {&right}) && !test.implies({&right}, {&left});
+  return test.implies({&left}, {&right}) &&
+         (!strict || !test.implies({&right}, {&left}));
 }
 } // namespace cf::front

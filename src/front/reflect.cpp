@@ -29,8 +29,15 @@ Expr Parser::reflect_expression(Loc loc) {
   auto name = qualified_id(true);
   auto end = pos;
   auto paths_found = paths(name, is("<"));
-  auto type = lookup_type(name);
-  auto var = lookup(name, &loc);
+  auto type = lookup_type(name, true);
+  auto bound = type ? type->deduction : nullptr;
+  if (bound) {
+    if (!is("<"))
+      return result(store.pattern(bound));
+    paths_found = {bound->name};
+    type = nullptr;
+  }
+  auto var = bound ? nullptr : lookup(name, &loc);
   if (!var && !is("<") && !type)
     if (auto target = namespace_target(name)) {
       for (auto &p : paths_found)
@@ -77,8 +84,11 @@ Expr Parser::reflect_expression(Loc loc) {
           auto last = pos;
           pos = end;
           auto args = template_args();
-          if (pos == last)
-            return result(store.application(*this, *pattern, args, loc, 0, t));
+          if (pos == last) {
+            auto use = bound ? parameter_arguments(name, args, loc) : nullptr;
+            return result(store.application(use ? *use : *this, *pattern, args,
+                                            loc, 0, t));
+          }
           pos = last;
         }
         return result(store.type(t));
@@ -93,7 +103,8 @@ Expr Parser::reflect_expression(Loc loc) {
                      "E.reflect.name");
         pos = end;
         auto args = template_args();
-        return result(store.application(*this, *pattern, args, loc,
+        auto use = bound ? parameter_arguments(name, args, loc) : nullptr;
+        return result(store.application(use ? *use : *this, *pattern, args, loc,
                                         store.variable(v->var)));
       }
       break;

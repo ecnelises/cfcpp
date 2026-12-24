@@ -17,6 +17,7 @@ struct ContractSet;
 struct Variable;
 struct Node;
 struct Template;
+struct TemplateParam;
 using Ty = Type *;
 using Expr = Node *;
 using Args = vector<Expr>;
@@ -436,6 +437,10 @@ struct Scope {
   bool ambiguous_placeholder = false;
   bool substatement = false;
   Map<Ty> names;
+  // A bound template keeps the argument's identity but uses the
+  // parameter's template-head (including its own default arguments).
+  Map<std::shared_ptr<const TemplateParam>> template_heads;
+  void bind_type(const TemplateParam &param, const string &id, Ty type);
   // A simple reflection-name can denote an alias declaration, while
   // ordinary lookup continues to use its canonical target.
   Map<uint64_t> alias_reflections;
@@ -494,11 +499,16 @@ struct TemplateInstance {
   vector<TemplateArgument> args;
   bool from_primary = true;
 };
+enum class TemplateKind { Type, Variable, Concept, Function };
 struct TemplateParam {
   string name;
   bool type = true, pack = false, class_parameter = false;
   Tokens fallback, declared;
   std::optional<vector<TemplateParam>> template_params;
+  TemplateKind template_kind = TemplateKind::Type;
+  Tokens template_constraint;
+  string template_scope;
+  Record *template_owner = nullptr;
   bool accepts(Ty type) const;
 };
 struct Template {
@@ -514,6 +524,12 @@ struct Template {
   bool explicit_object = false;
   bool exported = false;
   bool record = false, alias = false, variable = false;
+  TemplateKind kind() const {
+    return record || alias ? TemplateKind::Type
+           : is_concept    ? TemplateKind::Concept
+           : variable      ? TemplateKind::Variable
+                           : TemplateKind::Function;
+  }
   Record *owner = nullptr;
   Record *friend_class = nullptr;
   Access access = Access::Public;
@@ -533,6 +549,7 @@ struct MemberDefinition {
   size_t qualifier, member;
   bool templated, variable = false;
   size_t nested = 0;
+  vector<TemplateParam> template_heads;
 };
 struct StaticDefinition {
   DelayedBody declaration;

@@ -11,7 +11,7 @@ bool accepts_parameters(const vector<TemplateParam> &expected,
       if (index == provided.size())
         return param.pack;
       auto &arg = provided[index];
-      if (arg.type != param.type ||
+      if (arg.type != param.type || arg.template_kind != param.template_kind ||
           bool(arg.template_params) != bool(param.template_params))
         return false;
       if (arg.template_params &&
@@ -38,7 +38,33 @@ bool TemplateParam::accepts(Ty argument) const {
   if (!template_params)
     return argument->k != K::Deduced;
   return argument->k == K::Deduced && argument->deduction &&
+         template_kind == argument->deduction->kind() &&
          accepts_parameters(*template_params, argument->deduction->params);
+}
+
+bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
+                              Ty argument) const {
+  if (!param.accepts(argument))
+    return false;
+  // [temp.arg.template] Ignore constraints on the argument if the
+  // corresponding template template parameter is unconstrained.
+  if (param.template_constraint.empty() ||
+      argument->deduction->constraint.empty())
+    return true;
+  Template head;
+  head.params = *param.template_params;
+  head.constraint = param.template_constraint;
+  head.loc = def.loc;
+  head.scope = def.scope;
+  head.owner = def.owner;
+  head.environment = def.environment;
+  return more_constrained(head, *argument->deduction, false);
+}
+
+void Scope::bind_type(const TemplateParam &param, const string &id, Ty type) {
+  names[id] = type;
+  if (param.template_params)
+    template_heads[id] = std::make_shared<TemplateParam>(param);
 }
 
 TemplateInstance template_instance(const Template &def, const Scope &binding) {
@@ -90,7 +116,8 @@ bool TemplateMatch::expansion(const Tokens &form, size_t size) {
   return true;
 }
 bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
-  if (param.type == bool(arg.value) || (param.type && !param.accepts(arg.type)))
+  if (param.type == bool(arg.value) ||
+      (param.type && !parser.accepts_argument(def, param, arg.type)))
     return false;
   if (param.pack) {
     auto &elements = packs[param.name].elements;
@@ -227,7 +254,7 @@ bool TemplateMatch::default_arguments(const Template &primary,
         ++order;
     }
     if (param.type)
-      bound.names[param.name] = arg.type;
+      bound.bind_type(param, param.name, arg.type);
     else {
       auto var = parser.ctx.variable(param.name, arg.type, primary.loc,
                                      Storage::Enumerator);
@@ -257,14 +284,14 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
         auto name = "__cf_pack_" + p.name + "_" + to_string(i);
         keys.push_back(name);
         if (p.type)
-          binding.names[name] = elements[i].type;
+          binding.bind_type(p, name, elements[i].type);
         else
           put(name, elements[i].value);
       }
     } else if (p.type) {
       if (!types.contains(p.name))
         return false;
-      binding.names[p.name] = types.at(p.name);
+      binding.bind_type(p, p.name, types.at(p.name));
     } else {
       if (!values.contains(p.name))
         return false;

@@ -38,11 +38,13 @@ bool Parser::concept_name(const string &spelling) const {
   // [basic.lookup.unqual] A closer declaration can hide an outer concept.
   // Respect the same stopping points when parsing a type-constraint as
   // when deciding whether the token starts a type-id.
-  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
-    if (it->names.contains(name) || it->vars.contains(name) ||
-        it->block_functions.contains(name) ||
+  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+    if (auto t = it->names.find(name); t != it->names.end())
+      return t->second->deduction && t->second->deduction->is_concept;
+    if (it->vars.contains(name) || it->block_functions.contains(name) ||
         it->using_functions.contains(name))
       return false;
+  }
   if (implicit_field(name, is("<")))
     return false;
   for (auto &path : paths(name, is("<"))) {

@@ -71,13 +71,16 @@ bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
     auto &x = a[i];
     auto &y = b[i];
     if (x.pack != y.pack || x.type != y.type ||
+        x.template_kind != y.template_kind ||
         bool(x.template_params) != bool(y.template_params) ||
         key(x.declared, left) != key(y.declared, right))
       return false;
     if (x.template_params) {
       auto nested_left = left, nested_right = right;
       if (!equivalent(*x.template_params, *y.template_params, nested_left,
-                      nested_right))
+                      nested_right) ||
+          key(x.template_constraint, nested_left) !=
+              key(y.template_constraint, nested_right))
         return false;
     }
     left[x.name] = right[y.name] = "$T" + to_string(i);

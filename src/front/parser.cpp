@@ -396,8 +396,12 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion) {
 }
 Ty Parser::lookup_type(const string &name, bool as_template) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-    if (auto t = it->names.find(name); t != it->names.end())
+    if (auto t = it->names.find(name); t != it->names.end()) {
+      if (!as_template && t->second->deduction &&
+          t->second->deduction->variable)
+        return nullptr;
       return t->second;
+    }
     if (it->vars.contains(name) || it->block_functions.contains(name) ||
         it->using_functions.contains(name))
       return nullptr;
@@ -580,12 +584,29 @@ bool Parser::type_start() const {
     name += "::" + peek(i + 1).text;
     i += 2;
   }
+  auto introduces_type = [&](const Template &def) {
+    if (!def.is_concept)
+      return def.record || def.alias;
+    // [dcl.spec.auto] A concept-id introduces a type only when
+    // constraining a placeholder.
+    if (is("<", i)) {
+      int nesting = 0;
+      do {
+        if (is("<", i))
+          ++nesting;
+        if (is(">", i) || is(">>", i))
+          nesting -= is(">>", i) ? 2 : 1;
+        ++i;
+      } while (nesting > 0 && pos + i < tokens.size());
+    }
+    return is("auto", i) || is("decltype", i);
+  };
   // [basic.lookup.unqual] Classify the final name in one lookup. A
   // nearer function or object hides both an outer type and a class
   // template. Nested-name-specifiers above still use type-only lookup.
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-    if (it->names.contains(name))
-      return true;
+    if (auto t = it->names.find(name); t != it->names.end())
+      return !t->second->deduction || introduces_type(*t->second->deduction);
     if (it->vars.contains(name) || it->block_functions.contains(name) ||
         it->using_functions.contains(name))
       return false;
@@ -615,21 +636,7 @@ bool Parser::type_start() const {
     for (auto def : entries->second) {
       if (def->friend_class || def->guide || def->constructor)
         continue;
-      if (!def->is_concept)
-        return def->record || def->alias;
-      // [dcl.spec.auto] A concept-id introduces a type only when
-      // constraining a placeholder.
-      if (is("<", i)) {
-        int nesting = 0;
-        do {
-          if (is("<", i))
-            ++nesting;
-          if (is(">", i) || is(">>", i))
-            nesting -= is(">>", i) ? 2 : 1;
-          ++i;
-        } while (nesting > 0 && pos + i < tokens.size());
-      }
-      return is("auto", i) || is("decltype", i);
+      return introduces_type(*def);
     }
   }
   return false;

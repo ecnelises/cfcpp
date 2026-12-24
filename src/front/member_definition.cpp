@@ -17,6 +17,16 @@ void rename_parameters(Tokens &tokens, const Renames &names) {
     selector = t.is("::") || t.is(".") || t.is("->");
   }
 }
+void rename_head(TemplateParam &param, Renames names) {
+  rename_parameters(param.declared, names);
+  rename_parameters(param.fallback, names);
+  if (param.template_params)
+    for (auto &inner : *param.template_params) {
+      names.erase(inner.name);
+      rename_head(inner, names);
+    }
+  rename_parameters(param.template_constraint, names);
+}
 
 std::optional<Renames> match_class_head(const Template &record,
                                         const Template &head,
@@ -181,6 +191,14 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
           MemberDefinition{body, start, member, body.front().is("template"),
                            head.variable, (member - 1 - last) / 2});
       rename_parameters(def.tokens, *names);
+      // [temp.param] The nested defaults in this definition apply only
+      // here, independently of the class declaration's defaults.
+      for (auto &param : head.params)
+        if (param.template_params) {
+          auto &local = def.template_heads.emplace_back(param);
+          local.name = names->at(param.name);
+          rename_head(local, *names);
+        }
       // A specialization may already exist when its definition is read.
       // New specializations see this definition via register_class_members.
       auto count = members.specializations.size();
@@ -204,7 +222,15 @@ void Parser::register_class_members(const Template &def, Ty type) {
     define_member(item, type, entry.second);
 }
 void Parser::define_member(const MemberDefinition &def, Ty type,
-                           const Scope &binding) {
+                           Scope binding) {
+  for (auto &param : def.template_heads) {
+    auto local = std::make_shared<TemplateParam>(param);
+    if (param.pack) {
+      for (auto &id : binding.packs.at(param.name).names)
+        binding.template_heads[id] = local;
+    } else
+      binding.template_heads[param.name] = local;
+  }
   auto outer = type;
   Scope current;
   for (auto i = def.member - 2 * def.nested; i < def.member; i += 2) {
@@ -256,7 +282,7 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
       p.ns = scope_of(type->name);
       p.external_member = true;
       p.template_depth = template_depth;
-      p.scopes = {binding, std::move(current)};
+      p.scopes = {std::move(binding), std::move(current)};
       p.specialization = outer->name;
       p.item();
       return;
@@ -265,11 +291,12 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
       diagnostic(id.loc, "redefinition of '" + qualified + "'",
                  "E.decl.redefinition");
     ctx.static_definitions.emplace(
-        data, StaticDefinition{DelayedBody{std::move(source),
-                                           {binding, std::move(current)},
-                                           scope_of(type->name),
-                                           type->record,
-                                           template_depth}});
+        data,
+        StaticDefinition{DelayedBody{std::move(source),
+                                     {std::move(binding), std::move(current)},
+                                     scope_of(type->name),
+                                     type->record,
+                                     template_depth}});
     if (data->definition_requested)
       require_static(data, id.loc);
     return;
@@ -278,14 +305,15 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
   p.ns = scope_of(type->name);
   p.external_member = true;
   p.template_depth = template_depth;
-  p.scopes.push_back(binding);
+  bool expand = !binding.packs.empty();
+  p.scopes.push_back(std::move(binding));
   p.scopes.push_back(std::move(current));
   if (def.templated) {
     p.owner = type->record;
     p.template_decl();
   } else {
     p.specialization = outer->name;
-    if (!binding.packs.empty())
+    if (expand)
       p.expand_packs();
     p.item();
   }

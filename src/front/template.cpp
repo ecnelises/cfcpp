@@ -100,21 +100,99 @@ Ty Template::placeholder(TypeSystem &types) {
 Ty Parser::template_argument(const TemplateParam &param) {
   if (!param.template_params)
     return type_id(true);
-  if (!peek().id() && !is("::"))
+  if ((!peek().id() || keyword(peek().text)) && !is("::") && !is("decltype"))
     return nullptr;
+  auto loc = peek().loc;
   auto name = qualified_id();
-  if (auto type = lookup_type(name, true); type && type->k == K::Deduced)
-    return type;
+  if (auto type = lookup_type(name, true)) {
+    if (type->k == K::Deduced)
+      return type;
+    // [temp.local] In this position an injected-class-name denotes
+    // the primary template, including inside its own specialization.
+    auto it = ctx.instances.find(type->plain);
+    if (it == ctx.instances.end() ||
+        unqualified(it->second.name) != unqualified(name))
+      return nullptr;
+    name = "::" + it->second.name;
+  }
   for (auto &path : paths(name, true)) {
     auto found = ctx.generic.find(path);
     if (found == ctx.generic.end())
       continue;
     for (auto candidate : found->second)
-      if (candidate->alias || (candidate->record && !candidate->partial))
+      if (!candidate->partial && candidate->kind() == param.template_kind &&
+          !later_member(candidate)) {
+        require_access(candidate->owner, candidate->access, candidate->name,
+                       loc);
         return candidate->placeholder(ty);
+      }
+    break;
   }
   return nullptr;
 }
+
+// [temp.param, temp.names] Bind the arguments against the parameter
+// before applying the supplied template. Its own scope determines the
+// defaults, conversions and constraints. Pass the resulting bindings to
+// the second application by name so no expression is pasted or re-evaluated.
+std::unique_ptr<Parser> Parser::parameter_arguments(const string &name,
+                                                    vector<Tokens> &args,
+                                                    const Loc &loc) const {
+  for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
+    auto found = scope->template_heads.find(name);
+    if (found == scope->template_heads.end()) {
+      if (scope->names.contains(name))
+        break;
+      continue;
+    }
+    auto &param = *found->second;
+    const auto &params = *param.template_params;
+    if (args.size() > params.size() && (params.empty() || !params.back().pack))
+      diagnostic(loc,
+                 "too many arguments for template parameter '" + name + "'",
+                 "E.template");
+    // A head made up of plain type parameters can pass all its
+    // supplied arguments straight through.
+    if (param.template_constraint.empty() &&
+        (args.size() >= params.size() ||
+         (args.size() + 1 == params.size() && params.back().pack)) &&
+        std::ranges::all_of(
+            params, [](auto &p) { return p.type && !p.template_params; }))
+      break;
+    Template head;
+    head.name = name;
+    head.loc = loc;
+    head.record = true;
+    head.params = params;
+    head.constraint = param.template_constraint;
+    head.scope = param.template_scope;
+    head.owner = param.template_owner;
+    head.environment.assign(scopes.begin(), scope.base());
+    auto use = std::make_unique<Parser>(ctx, Tokens{});
+    use->template_depth = template_depth + 1;
+    use->ns = head.scope;
+    use->owner = head.owner;
+    if (use->bind(head, args, {}, loc, *this).empty())
+      diagnostic(loc, "invalid arguments for template parameter '" + name + "'",
+                 "E.template");
+    args.clear();
+    auto add = [&](const string &id) { args.push_back({{Kind::Id, id, loc}}); };
+    for (auto &p : params)
+      if (p.pack) {
+        for (auto &id : use->scopes.back().packs.at(p.name).names)
+          add(id);
+      } else
+        add(p.name);
+    return use;
+  }
+  return {};
+}
+namespace {
+bool concept_parameter(const Template &def, const string &name) {
+  auto p = std::ranges::find(def.params, name, &TemplateParam::name);
+  return p != def.params.end() && p->template_kind == TemplateKind::Concept;
+}
+} // namespace
 
 void Parser::template_parameters(Template &def) {
   auto loc = def.loc;
@@ -132,20 +210,41 @@ void Parser::template_parameters(Template &def) {
       Template signature;
       signature.loc = loc;
       nested.template_parameters(signature);
-      if (!nested.is("class") && !nested.is("typename"))
-        nested.error(
-            "expected class or typename after template parameter list");
+      if (nested.is("requires"))
+        nested.add_constraint(signature, nested.requires_clause());
+      if (nested.is("auto") || nested.is("concept")) {
+        since(26, nested.peek().loc, "variable or concept template parameter");
+        param.template_kind =
+            nested.is("auto") ? TemplateKind::Variable : TemplateKind::Concept;
+        if (nested.is("concept") && !signature.constraint.empty())
+          diagnostic(nested.peek().loc,
+                     "a concept template parameter cannot be constrained",
+                     "E.template.parameter");
+      } else if (!nested.is("class") && !nested.is("typename"))
+        nested.error("expected a template parameter kind");
+      param.template_constraint = std::move(signature.constraint);
+      param.template_scope = scope_name();
+      param.template_owner = owner;
+      for (auto &token : param.template_constraint)
+        if (concept_parameter(def, token.text))
+          diagnostic(
+              token.loc,
+              "concept-dependent constraint on a template template parameter",
+              "E.template.parameter");
       param.template_params = std::move(signature.params);
       part.assign(nested.tokens.begin() + nested.pos, nested.tokens.end());
     }
-    param.type = part[0].is("class") || part[0].is("typename");
+    // All three kinds bind template identities, never folded values.
+    param.type =
+        param.template_params || part[0].is("class") || part[0].is("typename");
     size_t end = 0;
     while (end < part.size() && !part[end].is("="))
       ++end;
     if (end == 0)
       diagnostic(loc, "invalid template parameter");
     size_t name_index = end;
-    if (end > 1 && part[end - 1].id())
+    if (end > 1 && part[end - 1].id() && !keyword(part[end - 1].text) &&
+        !part[end - 2].is("::"))
       name_index = end - 1;
     if (!param.type) {
       // The identifier in a pointer or reference to a function appears
@@ -164,33 +263,40 @@ void Parser::template_parameters(Template &def) {
     }
     if (name_index != end)
       param.name = part[name_index].text;
-    param.pack = std::any_of(part.begin(), part.begin() + end,
-                             [](auto &t) { return t.is("..."); });
-    if (!param.type && end >= 2 && name_index == end - 1) {
-      size_t stop = end - 1;
-      if (part[stop - 1].is("..."))
-        --stop;
+    else
+      param.name = "__cf_unnamed_" + to_string(def.params.size());
+    param.pack = name_index && part[name_index - 1].is("...");
+    if (!param.type && (name_index == end || name_index == end - 1)) {
+      size_t stop = name_index - size_t(param.pack);
       string name;
       for (size_t k = 0; k < stop && !part[k].is("<"); ++k)
         name += part[k].text;
-      if (std::ranges::find(def.params, name, &TemplateParam::name) ==
-              def.params.end() &&
-          concept_name(name)) {
+      if (!name.empty() &&
+          (concept_parameter(def, name) ||
+           (std::ranges::find(def.params, name, &TemplateParam::name) ==
+                def.params.end() &&
+            concept_name(name)))) {
         param.type = true;
         add_constraint(
             def, applied_constraint(Tokens(part.begin(), part.begin() + stop),
-                                    part[end - 1], param.pack));
+                                    {Kind::Id, param.name, part[end - 1].loc},
+                                    param.pack));
       }
     }
-    if (!param.type && !param.name.empty()) {
+    if (!param.type) {
       param.declared = Tokens(part.begin(), part.begin() + end);
-      param.declared.erase(param.declared.begin() + name_index);
-      std::erase_if(param.declared, [](auto &t) { return t.is("..."); });
+      if (name_index != end)
+        param.declared.erase(param.declared.begin() + name_index);
+      if (param.pack)
+        param.declared.erase(param.declared.begin() + name_index - 1);
     }
-    if (param.name.empty())
-      param.name = "__cf_unnamed_" + to_string(def.params.size());
-    if (end < part.size())
+    if (end < part.size()) {
+      if (param.pack)
+        diagnostic(part[end].loc,
+                   "a template parameter pack cannot have a default",
+                   "E.template.parameter");
       param.fallback = Tokens(part.begin() + end + 1, part.end());
+    }
     def.params.push_back(std::move(param));
   }
 }
@@ -310,7 +416,7 @@ void Parser::invent_parameters(Template &def) {
           string prefix;
           for (size_t j = start; j < last; ++j)
             prefix += tokens[j].text;
-          if (concept_name(prefix)) {
+          if (concept_parameter(def, prefix) || concept_name(prefix)) {
             add_constraint(def,
                            applied_constraint(Tokens(tokens.begin() + start,
                                                      tokens.begin() + i),
@@ -930,9 +1036,9 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         if (param.type) {
           auto type = !input.done() ? input.template_argument(param)
                                     : elements.at(j).type;
-          if (!param.accepts(type))
+          if (!accepts_argument(def, param, type))
             return {};
-          scopes.back().names[name] = type;
+          scopes.back().bind_type(param, name, type);
           key += type->name;
         } else {
           auto expr = input.done() ? elements.at(j).value : input.expression();
@@ -987,9 +1093,10 @@ string Parser::bind(const Template &def, vector<Tokens> args,
                     ? deduced.at(param.name)
                 : !value.done() ? value.template_argument(param)
                                 : nullptr;
-      if (!param.accepts(type) || (i < explicit_count && !value.done()))
+      if (!accepts_argument(def, param, type) ||
+          ((i < explicit_count || param.template_params) && !value.done()))
         return {};
-      scopes.back().names[param.name] = type;
+      scopes.back().bind_type(param, param.name, type);
       key += type->name;
     } else {
       Expr expression = nullptr;
@@ -1017,16 +1124,17 @@ string Parser::bind(const Template &def, vector<Tokens> args,
   }
   return key;
 }
-Expr Parser::template_variable(Template &def, Loc loc) {
+Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   auto args = template_args();
+  auto use = bound.empty() ? nullptr : parameter_arguments(bound, args, loc);
   Parser p(ctx, def.body);
   p.scopes = scopes;
   p.ns = scope_name();
   p.template_depth = template_depth + 1;
   p.push();
-  auto key = p.bind(def, args, {}, loc, *this);
+  auto key = p.bind(def, args, {}, loc, use ? *use : *this);
   if (key.empty())
     diagnostic(loc, "no matching variable template '" + def.name + "'",
                "E.template");
@@ -1085,8 +1193,13 @@ Ty Parser::template_type(string name, Loc loc, bool name_only) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   auto args = template_args();
-  if (auto type = lookup_type(name, true); type && type->k == K::Deduced)
+  std::unique_ptr<Parser> use;
+  if (auto type = lookup_type(name, true); type && type->k == K::Deduced) {
+    if (type->deduction && type->deduction->variable)
+      diagnostic(loc, "expected a type template", "E.template");
+    use = parameter_arguments(name, args, loc);
     name = "::" + type->name;
+  }
   for (auto &path : paths(name, true))
     if (ctx.generic.contains(path)) {
       auto patterns = ctx.generic.at(path);
@@ -1098,7 +1211,7 @@ Ty Parser::template_type(string name, Loc loc, bool name_only) {
           p.scopes = scopes;
           p.ns = scope_name();
           p.push();
-          auto key = p.bind(*def, args, {}, loc, *this);
+          auto key = p.bind(*def, args, {}, loc, use ? *use : *this);
           if (key.empty())
             continue;
           auto type = def->record ? p.name_class(*def, key, loc)

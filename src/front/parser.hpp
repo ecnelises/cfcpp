@@ -274,6 +274,11 @@ class Parser {
   Expr lambda_pointer(Expr e, Ty dest);
   void template_parameters(Template &def);
   Ty template_argument(const TemplateParam &param);
+  bool accepts_argument(const Template &def, const TemplateParam &param,
+                        Ty argument) const;
+  std::unique_ptr<Parser> parameter_arguments(const string &name,
+                                              vector<Tokens> &args,
+                                              const Loc &loc) const;
   void invent_parameters(Template &def);
   const vector<string> *pack(const string &name) const;
   void expand_packs();
@@ -354,7 +359,7 @@ class Parser {
   void register_class_members(const Template &def, Ty type);
   Variable *require_static(Variable *data, const Loc &use);
   void define_member(const MemberDefinition &definition, Ty type,
-                     const Scope &binding);
+                     Scope binding);
   bool merge_redeclaration(Template &def,
                            const vector<Template *> &declarations);
   void expand_signature(const Template &def);
@@ -369,7 +374,8 @@ class Parser {
   bool satisfies(const Template &def, string_view key);
   bool check_constraint(const Template *pattern, string_view key);
   bool constraint_expression(const Tokens &source);
-  bool more_constrained(const Template &a, const Template &b) const;
+  bool more_constrained(const Template &a, const Template &b,
+                        bool strict = true) const;
   Expr requires_expression();
   bool requirements();
   bool can_throw(Expr e) const;
@@ -384,7 +390,7 @@ class Parser {
   Ty instantiate_class(const Template &def, const string &key, Loc loc);
   Ty deduce_class(Ty placeholder, Expr init, Loc loc, bool copy = false);
   bool deduction_guide();
-  Expr template_variable(Template &def, Loc loc);
+  Expr template_variable(Template &def, Loc loc, const string &bound = {});
   Ty decltype_specifier();
   bool followed_by_scope() const;
   Ty transform();
