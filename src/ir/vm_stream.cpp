@@ -33,16 +33,16 @@ string &VM::contents(Stream &s) {
   case 2:
     return errors;
   default:
-    return *s.file;
+    return s.file->data;
   }
 }
 void VM::file_error(int number) {
   if (addresses.contains("__cf_errno"))
     put(pointer(address("__cf_errno")), pack(number, 4), {});
 }
-void VM::drop_file(const std::shared_ptr<string> &file) {
+void VM::drop_file(const FilePtr &file) {
   if (file && file.use_count() == 1)
-    file_bytes -= file->size();
+    file_bytes -= file->data.size();
 }
 bool VM::stream_write(Stream &s, string_view bytes) {
   s.touched = true;
@@ -72,6 +72,8 @@ bool VM::stream_write(Stream &s, string_view bytes) {
     storage.resize(end);
   }
   storage.replace(s.position, bytes.size(), bytes);
+  if (s.file)
+    s.file->modified = file_time();
   s.position = end;
   return true;
 }
@@ -178,7 +180,9 @@ std::optional<VM::Value> VM::stream_call(const string &name,
       if (temporary_counter >= 238328)
         return Value(0);
       path = ".cf-tmp-" + to_string(temporary_counter++);
-    } while (files.contains(path));
+    } while (files.contains(working_directory == "/"
+                                ? "/" + path
+                                : working_directory + "/" + path));
     auto dst = args[0];
     if (!dst.bits) {
       if (!temporary_name.bits)
@@ -187,35 +191,6 @@ std::optional<VM::Value> VM::stream_call(const string &name,
     }
     put(dst, path + '\0', {});
     return dst;
-  }
-  if ((name == "remove" && count == 1) || (name == "rename" && count == 2)) {
-    auto path = cstring(args[0]);
-    auto it = files.find(path);
-    if (it == files.end()) {
-      file_error(2);
-      return Value(-1);
-    }
-    if (count == 2) {
-      auto target = cstring(args[1]);
-      if (target == path)
-        return Value(0);
-      if (target.size() > memory_limit - used - file_bytes + path.size())
-        error("file name limit exceeded", "E.vm.limit");
-      if (auto old = files.find(target); old != files.end()) {
-        drop_file(old->second);
-        file_bytes -= target.size();
-        files.erase(old);
-      }
-      auto node = files.extract(it);
-      node.key() = target;
-      files.insert(std::move(node));
-      file_bytes += target.size();
-    } else {
-      drop_file(it->second);
-      files.erase(it);
-    }
-    file_bytes -= path.size();
-    return Value(0);
   }
   if ((name == "tmpfile" && !count) || (name == "fopen" && count == 2) ||
       (name == "freopen" && count == 3)) {
@@ -252,34 +227,23 @@ std::optional<VM::Value> VM::stream_call(const string &name,
     fresh.writable = mode[0] != 'r' || flags.contains('+');
     fresh.append = mode[0] == 'a';
     if (!count)
-      fresh.file = std::make_shared<string>();
+      fresh.file = std::make_shared<File>();
     else if (args[0].bits) {
-      auto path = cstring(args[0]);
-      if (path.empty())
-        return failure(2);
-      auto it = files.find(path);
-      if (it != files.end()) {
-        if (exclusive)
-          return failure(17);
-        fresh.file = it->second;
-      } else {
-        if (mode[0] == 'r')
-          return failure(2);
-        if (files.size() >= 65536 ||
-            path.size() > memory_limit - used - file_bytes)
-          error("virtual directory limit exceeded", "E.vm.limit");
-        file_bytes += path.size();
-        fresh.file = std::make_shared<string>();
-        files.emplace(std::move(path), fresh.file);
+      try {
+        fresh.file = open_file(cstring(args[0]), mode[0] != 'r', exclusive,
+                               fresh.readable, fresh.writable);
+      } catch (const FileError &e) {
+        return failure(e.number);
       }
     } else if (count != 3 || !fresh.file)
       return failure(22);
     if (mode[0] == 'w') {
-      file_bytes -= fresh.file->size();
-      fresh.file->clear();
+      file_bytes -= fresh.file->data.size();
+      string().swap(fresh.file->data);
+      fresh.file->modified = file_time();
     }
     if (fresh.append && !fresh.readable)
-      fresh.position = fresh.file->size();
+      fresh.position = fresh.file->data.size();
     if (!handle.bits)
       handle = alloc(8, Static, true, false);
     streams.emplace(handle.bits, std::move(fresh));

@@ -365,8 +365,11 @@ int main(int argc, char* argv[]) {
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+extern "C" int mkdir(const char *, unsigned);
 int main(int argc, char **argv) {
-  if (argc != 2 || std::fopen(argv[1], "rb") || errno != ENOENT)
+  if (argc != 3 || std::fopen(argv[1], "wb") || errno != ENOENT)
+    return 7;
+  if (mkdir(argv[2], 0700) || std::fopen(argv[1], "rb") || errno != ENOENT)
     return 1;
   std::perror("open");
   auto f = std::fopen(argv[1], "w+b");
@@ -392,14 +395,14 @@ int main(int argc, char **argv) {
   return x;
 }
 """
-            with tempfile.TemporaryDirectory() as tmp:
+            with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
                 root = Path(tmp)
                 src = root / "stream.cpp"
                 path = root / "input.bin"
                 path.write_bytes(b"host content")
                 src.write_text(source)
                 for opt in ("-O0", "-O2"):
-                    args = ["--input=42:rest", "--", path]
+                    args = ["--input=42:rest", "--", path, root]
                     result = json.loads(tool("", "--run", "--json", opt, src, *args))
                     self.assertEqual(result["result"], 42)
                     self.assertEqual(result["stdout"], "")
@@ -408,6 +411,16 @@ int main(int argc, char **argv) {
                     tool("", "--target=vm", opt, src, "-o", root / "stream.vm")
                     self.assertEqual(json.loads(tool("vm", root / "stream.vm", *args)), result)
                     self.assertEqual(path.read_bytes(), b"host content")
+
+        def test_vm_directories(self):
+            src = ROOT / "tests/programs/vm_directories.cpp"
+            for opt in ("-O0", "-O2"):
+                result = json.loads(tool("", "--run", "--json", "--memory=131072", opt, src))
+                self.assertEqual(result["result"], 42)
+                result = json.loads(tool("", "--run", "--json", "--memory=65536", opt,
+                                         src, ok=False))
+                self.assertEqual(result["code"], "E.vm.limit")
+                self.assertIn("filesystem storage", result["message"])
 
         def test_vm_stream_limits(self):
             source = r"""

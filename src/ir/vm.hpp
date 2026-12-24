@@ -199,9 +199,23 @@ class VM {
   Value invoke(const string &name, vector<Value> args);
   void copy(Value dest, Value source, size_t n, bool aggregate = false);
   string cstring(Value p, size_t max = SIZE_MAX);
+  struct File {
+    enum Kind : unsigned {
+      Directory = 0040000,
+      Regular = 0100000,
+      Link = 0120000
+    };
+    string data;
+    uint64_t inode = 0;
+    int64_t modified = 0;
+    unsigned mode = Regular | 0644;
+    unsigned links = 0;
+    Kind kind() const { return Kind(mode & 0170000); }
+  };
+  using FilePtr = std::shared_ptr<File>;
   struct Stream {
     int standard = -1;
-    std::shared_ptr<string> file;
+    FilePtr file;
     uint64_t position = 0;
     int pushed = -1;
     // Keep the next backing byte separate from a pending pushed byte.
@@ -216,10 +230,32 @@ class VM {
   size_t file_bytes = 0;
   unsigned temporary_counter = 0;
   std::unordered_map<uint64_t, Stream> streams;
-  std::unordered_map<string, std::shared_ptr<string>> files;
+  struct FileError {
+    int number;
+  };
+  struct Directory {
+    string path, previous;
+    uint64_t inode;
+    Value entry;
+  };
+  uint64_t next_inode = 1;
+  string working_directory = "/";
+  std::map<string, FilePtr> files;
+  std::unordered_map<uint64_t, Directory> directories;
+  int64_t file_time() const;
+  void file_space(size_t increase) const;
+  void init_files();
+  File &writable_parent(const string &path);
+  string file_path(string path, bool follow = true, bool missing = false);
+  FilePtr create_file(const string &path, unsigned mode, string data = {});
+  FilePtr open_file(string path, bool create, bool exclusive, bool read,
+                    bool write);
+  void remove_file(const string &path);
+  void rename_file(const string &from, const string &to);
+  std::optional<Value> file_call(const string &name, const vector<Value> &args);
   Value standard_stream(int id);
   void file_error(int number);
-  void drop_file(const std::shared_ptr<string> &file);
+  void drop_file(const FilePtr &file);
   void stream_read(Stream &file);
   Stream &stream(Value handle);
   string &contents(Stream &file);

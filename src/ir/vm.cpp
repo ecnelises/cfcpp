@@ -25,6 +25,7 @@ const Function *runtime_function(const string &name) {
       {"strcoll", I32, {Ptr, Ptr}},
       {"strxfrm", U64, {Ptr, Ptr, U64}},
       {"strerror", Ptr, {I32}},
+      {"getenv", Ptr, {Ptr}},
       {"abort", Void},
       {"_Exit", Void, {I32}},
       {"malloc", Ptr, {U64}},
@@ -42,6 +43,23 @@ const Function *runtime_function(const string &name) {
       {"perror", Void, {Ptr}},
       {"remove", I32, {Ptr}},
       {"rename", I32, {Ptr, Ptr}},
+      {"stat", I32, {Ptr, Ptr}},
+      {"lstat", I32, {Ptr, Ptr}},
+      {"statvfs", I32, {Ptr, Ptr}},
+      {"mkdir", I32, {Ptr, U32}},
+      {"link", I32, {Ptr, Ptr}},
+      {"symlink", I32, {Ptr, Ptr}},
+      {"readlink", I64, {Ptr, Ptr, U64}},
+      {"realpath", Ptr, {Ptr, Ptr}},
+      {"getcwd", Ptr, {Ptr, U64}},
+      {"chdir", I32, {Ptr}},
+      {"opendir", Ptr, {Ptr}},
+      {"readdir", Ptr, {Ptr}},
+      {"closedir", I32, {Ptr}},
+      {"chmod", I32, {Ptr, U32}},
+      {"fchmodat", I32, {I32, Ptr, U32, I32}},
+      {"utimensat", I32, {I32, Ptr, Ptr, I32}},
+      {"truncate", I32, {Ptr, I64}},
       {"setbuf", Void, {Ptr, Ptr}},
       {"setvbuf", I32, {Ptr, Ptr, I32, U64}},
       {"fclose", I32, {Ptr}},
@@ -928,6 +946,12 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       return *result;
     if (auto result = time_call(name, args))
       return *result;
+    if (name == "getenv" && args.size() == 1) {
+      // The guest has an empty environment. Validate the name without
+      // forwarding it to the process hosting the virtual machine.
+      cstring(args[0]);
+      return 0;
+    }
     if (name == "getentropy" && args.size() == 2) {
       auto size = args[1].bits;
       if (size > 256)
@@ -946,6 +970,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       rand_state = rand_state * 1103515245u + 12345u;
       return rand_state >> 1;
     }
+    if (auto result = file_call(name, args))
+      return *result;
     if (auto result = stream_call(name, args, {types}))
       return *result;
     if (args.size() == 1 && name == "strlen")

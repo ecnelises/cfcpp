@@ -49,7 +49,21 @@ characters are outside the current model.
 
 ## The file model of the VM
 
-* Each execution has an independent directory. The path is a byte string of the guest, not using the host file system. A file can be associated with multiple streams, each having independent offsets, unget bytes, end-of-file and error flags. After deleting the name, the opened streams can still access the original data. The data budget is reclaimed when the last reference disappears.
+The [guest namespace](../src/ir/vm_files.cpp) maps resolved names to
+shared file objects. A path can contain up to 4,095 bytes and a component
+up to 255 bytes. Resolution follows at most 40 symbolic links and
+interprets `..` relative to the resolved directory. Renaming a subtree
+also moves the current directory and live directory streams beneath it.
+An open directory retains its identity if a new directory replaces its
+name. Owner permission bits control access. The guest models one user
+with a fixed creation mask of `0022`. It omits devices, ACLs and mounts.
+
+The [directory interface](../src/ir/vm_directory.cpp) encodes LP64
+Linux records directly. A read through a stale or closed directory
+handle triggers `E.vm.ub.directory`. The VM can retain up to 65,536
+names, including the two initial directories.
+
+* Each execution starts in its own root directory with an empty `/tmp` and an empty environment. All names resolve within the guest. A file can be associated with multiple streams, each having independent offsets, unget bytes, end-of-file and error flags. After deleting the name, the opened streams can still access the original data. The data budget is reclaimed when the last reference disappears.
 * Standard input is taken from the input provided on the command line, while the output and error streams are written to `stdout` and `stderr` in the result, respectively. Data in the streams is immediately visible. `setbuf` and `setvbuf` check some parameters and the calling order, and the VM does not borrow the caller's buffers.
 * The object, the content of the written file, the path, and the output are counted toward `--memory`. Resource exhaustion is reported as `E.vm.limit`. This budget does not include all host overhead. By default, one byte of backtracking is allowed; to change an update stream from write to read, it must first be flushed or seeked, and to change it from read to write, it must first be seeked or encounter end-of-file during input.
 * Streaming input and string input share the same scanning logic. The VM uses the C locale and handles common integer, floating-point, and character conversions according to field width, assignment suppression, scan sets, and length modifiers. Formatting functions read object parameters directly. When variable argument metadata is preserved, it also checks for differences such as `long` and `long long`, as well as the types pointed to by pointers. The byte formatting functions in the VM limit wide character conversion to basic ASCII, and gaps remain in floating-point representation, special values, precision limits, and unspecified behavior.
@@ -73,7 +87,7 @@ printf '%s\n' '#include <cstdio>' \
 
 ~~~sh
 python3 tests/conformance/run.py --strict --filter 'cstdio-|print-'
-python3 tests/run.py build/bin Source.test_vm_files Source.test_vm_stream_limits Source.test_vm_c23_formats
+python3 tests/run.py build/bin Source.test_vm_files Source.test_vm_directories Source.test_vm_stream_limits Source.test_vm_c23_formats
 ~~~
 
 Normal test cases are executed in a temporary working directory, verifying return values, standard output, and error output. Negative cases involving undefined behavior are only sent to the VM, checking diagnostic codes and source code locations. Tests on Windows and Darwin use [independent Python import models](../tests/stdio_model.py). The model reads parameters from registers and the stack, verifying that machine code passes arguments according to the convention. It covers the interfaces and conversions used in the tests but cannot verify the libc behavior of the system itself.

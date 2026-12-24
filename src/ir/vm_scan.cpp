@@ -31,7 +31,8 @@ VM::Value VM::scan(const string &name, const vector<Value> &args,
   Stream local;
   if (name == "sscanf") {
     local.readable = true;
-    local.file = std::make_shared<string>(cstring(next()));
+    local.file = std::make_shared<File>();
+    local.file->data = cstring(next());
   }
   Stream &file = local.file
                      ? local
