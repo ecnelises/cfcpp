@@ -23,6 +23,21 @@ This project is based on the publicly available working drafts [N4861](https://t
 
 The native [exception implementation](threads.md#exceptions) keeps propagation state per thread and shares retained records across threads. A freestanding pool has up to 16 slots per throwing unit. Hosted builds can allocate additional records from the heap. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+## Binary resources
+
+C++26 [resource inclusion](https://timsong-cpp.github.io/cppwp/n5050/cpp.embed)
+uses the header search paths for regular files. A quoted name first searches
+the directory of the including file. The resource width is eight bits per
+byte. Both `#embed` and `__has_embed` apply `limit` before checking the
+implementation limit of 1,000,000 selected bytes. A zero count selects
+`if_empty` and suppresses both `prefix` and `suffix`.
+
+The [query](https://timsong-cpp.github.io/cppwp/n5050/cpp.cond) returns
+`__STDC_EMBED_NOT_FOUND__` for missing resources or unsupported parameters.
+An empty selection returns `__STDC_EMBED_EMPTY__`. Only an actual directive
+adds an `embedded` edge to the full dependency report, including when it
+selects an empty sequence.
+
 ## Rewritten comparisons
 
 [Comparison lookup](../src/front/comparison.cpp) collects direct, rewritten,

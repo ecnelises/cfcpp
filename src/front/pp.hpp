@@ -53,6 +53,7 @@ class Preprocessor {
   vector<fs::path> files, search;
   Preprocessed result;
   size_t expansions = 0;
+  bool in_condition = false, in_embed_query = false;
   int counter = 0;
   string date, time;
   void file(const fs::path &path, string_view source);
@@ -68,6 +69,7 @@ class Preprocessor {
   };
   Header header(const Tokens &line, const Loc &loc);
   fs::path find(const Header &h);
+  int resource(Tokens tokens, const Loc &loc, bool query, int depth);
   void include(Tokens tokens, const Loc &loc, bool embed);
   void warning(const Loc &loc, string message);
   bool defined(string_view name) const;
@@ -77,8 +79,8 @@ public:
   Preprocessed run(const fs::path &path);
   Preprocessed run(const fs::path &path, string_view source);
 };
-int64_t pp_expression(const Tokens &tokens, const Options &options,
-                      const Loc &loc);
+uint64_t pp_expression(const Tokens &tokens, const Options &options,
+                       const Loc &loc, bool limit = false);
 Json scan(const Options &opt);
 Result<int> preprocess_command(const Options &opt);
 } // namespace cf::front

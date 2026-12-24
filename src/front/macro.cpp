@@ -221,6 +221,9 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
           break;
         }
     auto it = macros.find(t.text);
+    if (in_embed_query && it != macros.end() &&
+        (t.is("prefix") || t.is("suffix") || t.is("limit") || t.is("if_empty")))
+      bad(t.loc, "macro '" + t.text + "' in __has_embed");
     bool builtin =
         special(t.text) || (t.is("__has_embed") && opt.dialect.year >= 26);
     if (!t.id() || blocked || (it == macros.end() && !builtin)) {
@@ -243,6 +246,8 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
       out.push_back(std::move(t));
       continue;
     }
+    if (builtin && (!in_condition || in_embed_query))
+      bad(t.loc, "'" + t.text + "' outside a conditional inclusion expression");
     vector<Tokens> args;
     if (builtin || it->second.function) {
       auto open = std::find_if(todo.begin(), todo.end(), [](auto &item) {
@@ -268,7 +273,7 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
         }
         a.space |= newline;
         newline = false;
-        if (n == 0 && (a.is(",") || a.is(")"))) {
+        if (n == 0 && ((!builtin && a.is(",")) || a.is(")"))) {
           if (a.is(",") || !args.empty() || !current.empty() || builtin ||
               !it->second.params.empty())
             args.push_back(std::move(current));
@@ -291,9 +296,11 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
     if (builtin) {
       if (args.size() != 1)
         bad(t.loc, "expected one argument to '" + t.text + "'");
-      auto tokens = expand(args[0], depth + 1);
       int value = 0;
-      if (t.is("__has_cpp_attribute")) {
+      if (t.is("__has_embed"))
+        value = resource(std::move(args[0]), t.loc, true, depth + 1);
+      else if (t.is("__has_cpp_attribute")) {
+        auto tokens = expand(args[0], depth + 1);
         static const std::unordered_map<string, int> versions = {
             {"deprecated", 201309},
             {"maybe_unused", 201603},
@@ -312,13 +319,14 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
             tokens[2].is("literal_max"))
           value = 1;
       } else {
+        auto tokens = std::move(args[0]);
+        if (!tokens.empty() && !tokens[0].is("<") &&
+            tokens[0].kind != Kind::String)
+          tokens = expand(tokens, depth + 1);
         auto h = header(tokens, t.loc);
-        auto path = find(h);
-        if (!path.empty()) {
-          value = 1;
-          if (t.is("__has_embed") && fs::file_size(path) == 0)
-            value = 2;
-        }
+        if (h.count != tokens.size())
+          bad(t.loc, "trailing tokens in __has_include");
+        value = !find(h).empty();
       }
       t.kind = Kind::Number;
       t.text = to_string(value);
@@ -343,8 +351,13 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
 }
 bool Preprocessor::condition(Tokens line, const Loc &loc) {
   Tokens prepared;
+  int embed = 0;
   for (size_t i = 0; i < line.size(); ++i) {
-    if (!line[i].is("defined")) {
+    if (line[i].is("(") && (embed || (i && line[i - 1].is("__has_embed"))))
+      ++embed;
+    else if (embed && line[i].is(")"))
+      --embed;
+    if (embed || !line[i].is("defined")) {
       prepared.push_back(line[i]);
       continue;
     }
@@ -358,6 +371,9 @@ bool Preprocessor::condition(Tokens line, const Loc &loc) {
     if (paren && (++i == line.size() || !line[i].is(")")))
       bad(loc, "expected ')' after defined");
   }
-  return pp_expression(expand(prepared), opt, loc) != 0;
+  in_condition = true;
+  auto expanded = expand(prepared);
+  in_condition = false;
+  return pp_expression(expanded, opt, loc) != 0;
 }
 } // namespace cf::front

@@ -125,12 +125,14 @@ struct Expression {
   }
 };
 } // namespace
-int64_t pp_expression(const Tokens &tokens, const Options &options,
-                      const Loc &loc) {
+uint64_t pp_expression(const Tokens &tokens, const Options &options,
+                       const Loc &loc, bool limit) {
   Expression expr{tokens, options, loc};
   auto v = expr.parse(1, true);
   if (expr.p != tokens.size())
     expr.error("trailing tokens in preprocessor expression");
-  return int64_t(v.bits);
+  if (limit && !v.u && int64_t(v.bits) < 0)
+    expr.error("negative #embed limit");
+  return v.bits;
 }
 } // namespace cf::front

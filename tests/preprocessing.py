@@ -48,6 +48,38 @@ PLUS()
                                      f"{macro}L")
                 self.assertIn("requires C++26", tool("", "-E", "-", input='#embed "data"', ok=False))
 
+        def test_resource_selection(self):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                (root / "DATA").write_bytes(bytes([0, 255, 41]))
+                (root / "other").touch()
+                (root / "query").touch()
+                with (root / "sparse").open("wb") as out:
+                    out.write(bytes([1, 2, 3]))
+                    out.truncate(64 << 20)
+                (root / "test.cpp").write_text('''#define DATA other
+#define EMPTY
+#if __has_embed(<DATA>) == __STDC_EMBED_FOUND__
+#embed <DATA>
+#endif
+#if __has_embed(EMPTY <DATA>) == __STDC_EMBED_EMPTY__
+#embed EMPTY <DATA> if_empty(empty)
+#endif
+#if __has_embed("sparse" limit(2)) == __STDC_EMBED_FOUND__
+#embed "sparse" limit(2)
+#endif
+#if __has_embed("query")
+#endif
+''')
+                args = ("-std=c++26", "-I", d, "test.cpp")
+                self.assertEqual(tool("", "-E", *args, cwd=d).splitlines(),
+                                 ["0 , 255 , 41", "empty", "1 , 2"])
+                rule = json.loads(tool("scan-deps", "--format=full", *args, cwd=d))["rules"][0]
+                self.assertEqual(rule["files"], ["test.cpp", str(root / "DATA"),
+                                                 str(root / "other"), "sparse"])
+                self.assertEqual([e["system"] for e in rule["includes"]], [True, True, False])
+                self.assertTrue(all(e["embedded"] for e in rule["includes"]))
+
         def test_dependencies(self):
             with tempfile.TemporaryDirectory() as d:
                 f = Path(d)

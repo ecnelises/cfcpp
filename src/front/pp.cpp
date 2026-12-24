@@ -193,77 +193,23 @@ fs::path Preprocessor::find(const Header &h) {
   return {};
 }
 void Preprocessor::include(Tokens tokens, const Loc &loc, bool embed) {
-  if (embed && opt.dialect.year < 26)
-    bad(loc, "#embed requires C++26");
+  if (embed) {
+    resource(std::move(tokens), loc, false, 0);
+    return;
+  }
   if (tokens.empty() ||
-      (!tokens.front().is("<") && tokens.front().kind != Kind::String) || embed)
+      (!tokens.front().is("<") && tokens.front().kind != Kind::String))
     tokens = expand(tokens);
   auto h = header(tokens, loc);
+  if (h.count != tokens.size())
+    bad(loc, "trailing tokens in #include");
   auto path = find(h);
   if (path.empty())
     bad(loc, "cannot find '" + h.name + "'");
   result.includes.push_back(
-      {files.back().string(), path.string(), loc, h.system, embed});
-  if (!embed) {
-    if (h.count != tokens.size())
-      bad(loc, "trailing tokens in #include");
-    if (!once.contains(fs::weakly_canonical(path).string()))
-      file(path, require_input(read_file(path)));
-    return;
-  }
-  std::unordered_map<string, Tokens> params;
-  size_t index = h.count;
-  while (index < tokens.size()) {
-    string key = tokens[index++].text;
-    if (key != "prefix" && key != "suffix" && key != "if_empty" &&
-        key != "limit")
-      bad(loc, "unknown #embed parameter '" + key + "'");
-    if (params.contains(key) || index == tokens.size() ||
-        !tokens[index++].is("("))
-      bad(loc, "malformed #embed parameter");
-    int level = 1;
-    auto &arg = params[key];
-    for (; index < tokens.size(); ++index) {
-      if (tokens[index].is("("))
-        ++level;
-      if (tokens[index].is(")") && !--level) {
-        ++index;
-        break;
-      }
-      arg.push_back(tokens[index]);
-    }
-    if (level)
-      bad(loc, "unterminated #embed parameter");
-  }
-  size_t n = fs::file_size(path);
-  if (params.contains("limit")) {
-    auto limit = pp_expression(params.at("limit"), opt, loc);
-    if (limit < 0)
-      bad(loc, "negative #embed limit");
-    n = std::min(n, size_t(limit));
-  }
-  if (n > 1000000)
-    bad(loc, "#embed exceeds implementation limit of 1000000 bytes");
-  auto &out = result.tokens;
-  auto append = [&](const string &k) {
-    for (auto &t : params[k])
-      out.push_back(t);
-  };
-  if (!n)
-    append("if_empty");
-  else {
-    auto bytes = require_input(read_file(path));
-    if (bytes.size() < n)
-      bad(loc, "embedded resource changed during translation");
-    append("prefix");
-    for (size_t i = 0; i < n; ++i) {
-      if (i)
-        out.push_back({Kind::Punct, ",", loc});
-      out.push_back({Kind::Number, to_string(uint8_t(bytes[i])), loc});
-    }
-    append("suffix");
-  }
-  out.push_back({Kind::Newline, "\n", loc});
+      {files.back().string(), path.string(), loc, h.system, false});
+  if (!once.contains(fs::weakly_canonical(path).string()))
+    file(path, require_input(read_file(path)));
 }
 void Preprocessor::file(const fs::path &path, string_view source) {
   if (files.size() >= 200)
