@@ -175,10 +175,42 @@ Observe `code=E.vm.ub.lifetime` and `location`. The native version of the same p
 * The frontend retains information about object boundaries, pointer provenance, scope termination, exception cleanup, and unsorted accesses. The target checks are inserted before optimization. The VM represents static objects, automatic objects, dynamic allocations, and exception objects as independent regions and virtual addresses.
 * Checks for null pointers, provenance, storage liveness, location, and alignment are performed during read and write operations. Pointers retain their provenance region and the allowed interval. Certain tail pointers may be formed, but access width checks are still required upon dereferencing. Pointer differences require compatible provenance.
 * For complete objects declared as `const`, storage is protected after initialization. The `freeze` of CFIR may include a bit mask of the same length as the object. Statically initialized constant data uses the `mutable_bits` field. Set bits correspond to modifiable `mutable` members. Bit fields sharing the same storage unit are checked based on the bits actually accessed, and object write permissions are restored via the `imm=1` of `freeze` at the start of destruction. Coverage includes automatic and static class objects, nested arrays, and virtual base classes. Protection is not yet complete for independent const members in non-const containers, dynamic allocation, overlapping members of various unions, and explicit destruction of individual subobjects.
-* Byte states distinguish between uninitialized, initialized, and no active object. An allocator can first obtain raw storage, `construct_at` begin the lifetime of an element, and `destroy_at` end the lifetime. The deallocation of the raw block and the destruction of the objects within it are checked separately.
+* A byte can be initialized, indeterminate, erroneous, or outside the lifetime of an object. An allocator can first obtain raw storage, `construct_at` can begin the lifetime of an element, and `destroy_at` can end that lifetime. The VM checks deallocation separately.
 * Integer operation checks detect signed overflow, division by zero, unrepresentable quotients, and illegal shift amounts, while the VM also checks for out-of-range floating-point to integer conversions, illegal `bool` representations, indirect calls, and double frees.
 * Constant evaluation employs stricter access and external call constraints. When a static assertion or `constexpr` initialization fails, the frontend returns the evaluation error to the source program for diagnostics. In C++26, certain uninitialized reads in automatic storage are individually classified as `E.vm.erroneous.uninitialized`; see [for the expected differences among dialects](../tests/conformance/cases/vm/auto-indeterminate.cpp).
 * `cfcpp.vm/1` is a replayable JSON image containing CFIR. The interpreter validates the input, and the runtime only models a limited C interface. Unimplemented symbols, explicit traps, exceptional termination, and resource limits have distinct error types.
+
+### Uninitialized storage
+
+In C++26, bytes of ordinary automatic storage start out erroneous.
+Dynamic storage and automatic variables declared
+[`[[indeterminate]]`](https://timsong-cpp.github.io/cppwp/n5050/dcl.attr.indet)
+start with indeterminate bytes. In earlier modes both kinds of storage
+start with indeterminate bytes. Successful stores establish values in the
+affected bytes or bit fields.
+
+For a function parameter, the first declaration determines this property.
+It survives [template argument deduction](../tests/conformance/cases/language/indeterminate-template.cpp)
+and [a change of parameter names](../tests/conformance/cases/vm/indeterminate-template-forward.cpp).
+A [later declaration](../tests/conformance/cases/diagnostics/parameter-attribute-late.cpp)
+cannot add it. The VM marks storage before constructing a known class
+parameter. For indirect calls it applies the callee's attribute on entry,
+so a read during argument construction may still use the default category.
+
+| Operation in C++26 | VM result |
+| --- | --- |
+| Read an [uninitialized local](../tests/conformance/cases/vm/auto-indeterminate.cpp) | `E.vm.erroneous.uninitialized` |
+| Read an [uninitialized field of an annotated parameter](../tests/conformance/cases/vm/indeterminate-parameter-first.cpp) | `E.vm.ub.uninitialized` |
+| Copy [erroneous bytes to the heap](../tests/conformance/cases/vm/indeterminate-copy-local-heap.cpp) and then read the integer | `E.vm.erroneous.uninitialized` |
+| Read an integer with [both kinds of bytes](../tests/conformance/cases/vm/indeterminate-copy-mixed.cpp) | `E.vm.ub.uninitialized` |
+
+Representation copies preserve the source byte states, including partial
+bit-field initialization. Indeterminate bits take precedence over
+erroneous bits when evaluating a value under
+[basic.indet](https://timsong-cpp.github.io/cppwp/n5050/basic.indet).
+The checks for copying uninitialized-friendly types through expressions
+remain incomplete. The VM does not choose a usable numeric value for an
+erroneous read.
 
 ## Coroutines
 

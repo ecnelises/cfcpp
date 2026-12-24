@@ -137,7 +137,7 @@ void VM::activate(Value p, size_t count, bool explicit_init) {
       // a partial assignment must not reveal a prior member's equal bytes.
       r.forget(path.at, path.extent);
       r.initialized.replace(path.at, path.extent, path.extent,
-                            array_assignment ? Inactive : Uninitialized);
+                            array_assignment ? Inactive : r.initial);
     }
     if (array_assignment) {
       // Only the selected union elemental subobject is needed for this
@@ -150,7 +150,7 @@ void VM::activate(Value p, size_t count, bool explicit_init) {
               .substr(start, field.element_size)
               .find_first_not_of(inactive_elements) == string_view::npos)
         r.initialized.replace(start, field.element_size, field.element_size,
-                              Uninitialized);
+                              r.initial);
     }
   }
 }

@@ -151,9 +151,16 @@ Expr Parser::selection(Args &setup, bool integral) {
     setup.push_back(trial);
   return result;
 }
-Expr Parser::statement() {
+Expr Parser::statement(bool scoped) {
   Depth guard(*this);
-  attributes();
+  Loc indeterminate;
+  attributes(nullptr, &indeterminate);
+  if (indeterminate) {
+    if (!decl_start())
+      diagnostic(indeterminate, "indeterminate requires a declaration",
+                 "E.attribute.indeterminate");
+    return declaration(false, false, false, indeterminate);
+  }
   auto loc = peek().loc;
   if (is("consteval") && is("{", 1)) {
     immediate_block();
@@ -162,7 +169,7 @@ Expr Parser::statement() {
   if (ctx.opt.dialect.year >= 26 && is("contract_assert"))
     return assertion_statement();
   if (is("{"))
-    return compound();
+    return compound(!scoped);
   if (is("namespace")) {
     namespace_decl(false);
     return empty(loc);
@@ -216,8 +223,7 @@ Expr Parser::statement() {
   }
   auto substatement = [&](bool header = true) {
     push(header);
-    attributes();
-    auto s = is("{") ? compound(false) : statement();
+    auto s = statement(true);
     leave();
     return s->kind == N::Block ? s : ctx.make(N::Block, s->loc, nullptr, {s});
   };
@@ -333,7 +339,6 @@ Expr Parser::statement() {
       diagnostic(loc, "case outside a switch");
     uint64_t value = fallback ? 0 : constant(ctx, expression(2));
     need(":");
-    attributes();
     auto child = is("}") ? empty(loc) : statement();
     auto n =
         ctx.make(N::Case, loc, nullptr, {child}, fallback ? "default" : "case");
@@ -426,6 +431,7 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
                "E.expansion.declaration");
   if (range) {
     Spec spec;
+    attributes(nullptr, &spec.indeterminate);
     auto base = specifiers(spec);
     auto begin_decl = pos;
     Declarator d;
@@ -489,6 +495,7 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
       Ty deduced = deduce(d.type, element, loc);
       constrain_deduction(spec.type_constraint, d.type, deduced, d.loc);
       binding = declare_temp(d.name, deduced, initialize(deduced, element));
+      binding->var->indeterminate = spec.indeterminate || d.indeterminate;
       declare(binding->var);
     }
   }
@@ -505,8 +512,7 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
   // [basic.scope.block] The outermost loop body cannot redeclare a
   // name from the header unless the declaration is name-independent.
   push(true);
-  attributes();
-  auto body = is("{") ? compound(false) : statement();
+  auto body = statement(true);
   leave();
   --loops;
   if (binding)

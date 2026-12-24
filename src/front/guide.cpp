@@ -290,8 +290,7 @@ void DeductionGuide::gather(Parser &use, const Template &target,
                   split_arguments(Tokens(params.begin() + 1, params.end() - 1));
               for (auto &form : forms) {
                 auto next = offset + form.size() + 1;
-                form.erase(std::ranges::find(form, "=", &Token::text),
-                           form.end());
+                form.erase(parameter_default(form), form.end());
                 auto id = parameter_id(form);
                 if (id != form.size())
                   guides.back().parameter_names.push_back(offset + id);

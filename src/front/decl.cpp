@@ -471,13 +471,22 @@ void check_default_order(const Vars &params) {
 }
 } // namespace
 
-Expr Parser::declaration(bool global, bool field, bool decision) {
+Expr Parser::declaration(bool global, bool field, bool decision,
+                         Loc indeterminate) {
   auto loc = peek().loc;
   size_t declaration_start = pos;
   auto prefix_annotations = std::exchange(annotations, {});
   bool typedef_decl = take("typedef");
   Spec spec;
+  spec.indeterminate = std::move(indeterminate);
+  attributes(nullptr, &spec.indeterminate);
   auto base = specifiers(spec, true, true);
+  if (spec.indeterminate &&
+      (global || field || spec.is_static || spec.external ||
+       spec.thread_storage || typedef_decl || is(";")))
+    diagnostic(spec.indeterminate,
+               "indeterminate requires an automatic block variable",
+               "E.attribute.indeterminate");
   if (spec.friend_decl) {
     if (!global || !friend_class)
       diagnostic(loc, "friend declaration outside a class", "E.friend.type");
@@ -555,6 +564,12 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                  ? Declarator{base, ".union." + to_string(ctx.unique++), loc}
              : field && is(":") ? Declarator{base, {}, peek().loc}
                                 : declarator(base);
+    if ((spec.indeterminate || d.indeterminate) &&
+        (global || field || spec.is_static || spec.external ||
+         spec.thread_storage || typedef_decl || d.function))
+      diagnostic(d.indeterminate ? d.indeterminate : spec.indeterminate,
+                 "indeterminate requires an automatic block variable",
+                 "E.attribute.indeterminate");
     auto values = prefix_annotations;
     values.insert(values.end(), annotations.begin(), annotations.end());
     annotations.clear();
@@ -683,6 +698,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       }
     }
     auto v = ctx.variable(name, d.type, d.loc, storage);
+    v->indeterminate = spec.indeterminate || d.indeterminate;
     if (owner && (field || member_template)) {
       v->owner = owner;
       v->access = member_access;
@@ -1106,8 +1122,11 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   // Keep the defaults on the block's parameters, even in that case.
   if (block)
     for (auto &v : current.params)
-      if (v->has_initializer())
-        v = ctx.variable(v->name, v->type, v->loc, Storage::Parameter);
+      if (v->has_initializer()) {
+        auto value = ctx.variable(v->name, v->type, v->loc, Storage::Parameter);
+        value->indeterminate = v->indeterminate;
+        v = value;
+      }
   current.loc = d.loc;
   current.result = d.type;
   current.return_constraint = spec.type_constraint;
@@ -1443,6 +1462,15 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (prev->result != current.result || prev->constant != current.constant ||
         prev->immediate != current.immediate)
       diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");
+    for (size_t i = 0; i < current.params.size(); ++i) {
+      auto parameter = current.params[i];
+      if (parameter->indeterminate && !prev->params[i]->indeterminate)
+        diagnostic(
+            parameter->loc,
+            "indeterminate must appear on the first declaration of a parameter",
+            "E.attribute.indeterminate");
+      parameter->indeterminate = prev->params[i]->indeterminate;
+    }
     if (prev->literal_max && current.literal_max &&
         prev->literal_max != current.literal_max)
       diagnostic(d.loc, "conflicting literal_max attributes",

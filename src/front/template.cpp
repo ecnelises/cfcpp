@@ -324,6 +324,9 @@ void Parser::invent_parameters(Template &def) {
         diagnostic(tokens[i].loc, "unclosed function parameter list");
       auto forms = split_arguments(
           Tokens(tokens.begin() + i + 2, tokens.begin() + end - 1));
+      for (auto &form : forms)
+        if (auto attr = strip_parameter_attributes(form))
+          since(26, attr, "[[indeterminate]]");
       if (name == "operator new" || name == "operator new[]" ||
           name == "operator delete" || name == "operator delete[]") {
         auto dependent = [&](const Token &t) {
@@ -858,6 +861,8 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     auto name_position = pattern.pos;
     pattern.pos += 1 + def.conversion_type.size();
     auto forms = split_arguments(pattern.group("(", ")"));
+    for (auto &form : forms)
+      strip_parameter_attributes(form);
     // [temp.deduct.funcaddr] Match the whole function type. Ordinary
     // calls do not deduce from a return type. A placeholder result is
     // determined later, when the selected specialization is instantiated.

@@ -542,6 +542,9 @@ void Lower::call_arguments(Expr e, Ty signature, size_t first,
       formal = arg->type;
     if (formal && formal->indirect_value()) {
       int copy = allocate(formal);
+      if (checked && e->fn && i - first < e->fn->params.size() &&
+          e->fn->params[i - first]->indeterminate)
+        external("__cf_indeterminate", ir::Void, {copy});
       init(copy, formal, arg);
       args.push_back(copy);
       temps.push_back({copy, formal});

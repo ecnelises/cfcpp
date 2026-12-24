@@ -47,11 +47,14 @@ class VM {
   enum ByteState : char {
     Uninitialized = 0,
     Initialized = 1,
-    Inactive = 2,
-    InactiveMember = 3,
+    // [basic.indet] Representation copies preserve the category of
+    // each byte, even when the destination has different storage.
+    Erroneous = 2,
+    Inactive = 3,
+    InactiveMember = 4,
     // A destructor ends the lifetime without clearing the storage.
     // [obj.lifetime] may later determine a new value from those bytes.
-    Retained = 4
+    Retained = 5
   };
   static constexpr char inactive_bytes[]{Inactive, InactiveMember, Retained, 0};
   static constexpr char inactive_elements[]{Inactive, Retained, 0};
@@ -59,6 +62,7 @@ class VM {
     string bytes, initialized;
     bool writable;
     Storage storage;
+    ByteState initial = Uninitialized;
     uint64_t last_write = 0;
     string mutable_bits;
     size_t new_alignment = 0;
@@ -189,7 +193,7 @@ class VM {
                      int bit_end = 0) const;
   void forget_members(Region &r, Value p, size_t size);
   void copy_members(Region &dst, Value a, const Region &src, Value b, size_t n);
-  [[noreturn]] void uninitialized(const Region &r);
+  [[noreturn]] void uninitialized(char state);
   uint64_t bit_access(Value p, Type type, int shift, int width,
                       std::optional<uint64_t> write, bool vol = false);
   string read_bytes(Value p, size_t n);

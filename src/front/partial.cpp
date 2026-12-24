@@ -248,7 +248,10 @@ std::optional<vector<Tokens>> parameter_forms(const Template &def) {
   }
   if (last == end)
     return {};
-  return split_arguments(Tokens(begin, last));
+  auto forms = split_arguments(Tokens(begin, last));
+  for (auto &form : forms)
+    strip_parameter_attributes(form);
+  return forms;
 }
 
 std::optional<Signature> signature(Parser &parser, const Template &def,
@@ -431,8 +434,7 @@ bool constraint_parameters(Parser &parser, const Template &first,
       if (reorder)
         return false;
       auto spelling = [](Tokens tokens, const Template &t) {
-        tokens.erase(std::ranges::find(tokens, "=", &Token::text),
-                     tokens.end());
+        tokens.erase(parameter_default(tokens), tokens.end());
         auto id = parameter_id(tokens);
         if (id < tokens.size())
           tokens.erase(tokens.begin() + id);

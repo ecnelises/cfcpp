@@ -399,6 +399,8 @@ void Lower::declare(Variable *v) {
   }
   int p = allocate(v->type);
   locals[v] = p;
+  if (checked && v->indeterminate)
+    external("__cf_indeterminate", ir::Void, {p});
   if (v->init) {
     init(p, v->type, v->init);
     if (v->init->kind == N::Init)
@@ -817,6 +819,10 @@ void Lower::function(Function &f, bool as_base) {
       store(dst, param, t);
       live.push_back({dst, t});
     }
+    // An indirect call does not carry parameter attributes in its
+    // signature. Class parameters can still contain uninitialized bytes.
+    if (checked && t->indirect_value() && v->indeterminate)
+      external("__cf_indeterminate", ir::Void, {param});
     bind_reflection(v);
   }
   parameters_end = live.size();

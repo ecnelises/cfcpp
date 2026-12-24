@@ -11,6 +11,7 @@ struct Spec {
   int align = 0;
   bool thread_storage = false;
   Tokens type_constraint;
+  Loc indeterminate;
 };
 struct Declarator {
   Ty type = nullptr;
@@ -18,6 +19,7 @@ struct Declarator {
   Loc loc;
   Vars params;
   bool function = false, variadic = false;
+  Loc indeterminate;
 };
 struct ModuleScope;
 class Parser {
@@ -101,7 +103,7 @@ class Parser {
   [[noreturn]] void diagnostic(const Loc &loc, string message,
                                string code = "E.sema") const;
   void since(int year, Loc loc, string feature) const;
-  void attributes(Function *target = nullptr);
+  void attributes(Function *target = nullptr, Loc *indeterminate = nullptr);
   Tokens group(string_view open, string_view close, bool edges = false);
   void skip_statement();
   string qualify(string_view name) const;
@@ -216,7 +218,8 @@ class Parser {
   void namespace_decl(bool inlined);
   void using_decl();
   void parse_static_assert();
-  Expr declaration(bool global, bool field = false, bool decision = false);
+  Expr declaration(bool global, bool field = false, bool decision = false,
+                   Loc indeterminate = {});
   Tokens binding_names();
   Expr decompose(const Tokens &names, Ty pattern, const Spec &spec, Expr init,
                  bool global, Vars *expanded = nullptr);
@@ -226,7 +229,7 @@ class Parser {
   void require_body(Function *f, const Loc &use);
   void require_transfer_parts(Ty type, bool assignment, const Transfer &plan,
                               const Loc &loc);
-  Expr statement();
+  Expr statement(bool scoped = false);
   Expr try_block();
   Expr throw_expression(Loc loc);
   Expr atomic_expression(Loc loc);

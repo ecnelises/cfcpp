@@ -61,7 +61,7 @@ Tokens Parser::group(string_view open, string_view close, bool edges) {
   }
   return Tokens(tokens.begin() + start + !edges, tokens.begin() + pos - !edges);
 }
-void Parser::attributes(Function *target) {
+void Parser::attributes(Function *target, Loc *indeterminate) {
   while (is("[") && is("[", 1)) {
     pos += 2;
     string scope;
@@ -90,6 +90,19 @@ void Parser::attributes(Function *target) {
       }
       if (prefix.empty() && attr.is("assume"))
         since(23, attr.loc, "[[assume]]");
+      if (prefix.empty() && attr.is("indeterminate")) {
+        since(26, attr.loc, "[[indeterminate]]");
+        if (!indeterminate)
+          diagnostic(attr.loc,
+                     "indeterminate requires an automatic variable or a "
+                     "function parameter",
+                     "E.attribute.indeterminate");
+        if (is("(") || is("..."))
+          diagnostic(attr.loc,
+                     "indeterminate accepts no arguments or pack expansion",
+                     "E.attribute.indeterminate");
+        *indeterminate = attr.loc;
+      }
       if (prefix == "cfcpp" && attr.is("literal_max")) {
         if (!target || target->owner || target->variadic ||
             !unqualified(target->name).starts_with("operator\"\"") ||
@@ -642,6 +655,8 @@ bool Parser::type_start() const {
   return false;
 }
 bool Parser::decl_start() const {
+  if (is("[") && is("[", 1))
+    return true;
   // A class-key cannot start a functional conversion. The opening brace
   // of a local unnamed union belongs to its class definition.
   if (is("union") || is("struct") || is("class") || is("enum") ||

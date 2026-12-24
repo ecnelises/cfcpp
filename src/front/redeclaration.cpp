@@ -22,6 +22,51 @@ size_t specifier_end(std::span<const Token> body, size_t start) {
   return i;
 }
 
+Tokens::iterator parameter_default(Tokens &form) {
+  int depth = 0;
+  for (auto it = form.begin(); it != form.end(); ++it) {
+    if (!depth && it->is("="))
+      return it;
+    if (it->is("(") || it->is("[") || it->is("{") || it->is("[:"))
+      ++depth;
+    if (it->is(")") || it->is("]") || it->is("}") || it->is(":]"))
+      --depth;
+  }
+  return form.end();
+}
+
+// Deduce and compare parameter types without attribute tokens. Keep the
+// original declaration for instantiation, including any annotations.
+Loc strip_parameter_attributes(Tokens &form) {
+  Loc indeterminate;
+  int depth = 0;
+  for (size_t i = 0; i + 1 < form.size();) {
+    if (form[i].is("[") && form[i + 1].is("[")) {
+      auto end = specifier_end(form, i);
+      if (!depth && end > i + 4 && !form[i + 2].is("using")) {
+        int nesting = 0;
+        for (size_t j = i + 2; j + 2 < end; ++j) {
+          auto &t = form[j];
+          if (!nesting && (j == i + 2 || form[j - 1].is(",")) &&
+              t.is("indeterminate") && !form[j + 1].is("::"))
+            indeterminate = t.loc;
+          if (t.is("(") || t.is("[") || t.is("{"))
+            ++nesting;
+          if (t.is(")") || t.is("]") || t.is("}"))
+            --nesting;
+        }
+      }
+      form.erase(form.begin() + i, form.begin() + end);
+      continue;
+    }
+    auto &t = form[i++];
+    if (!depth && t.is("="))
+      break;
+    depth += int(t.is("(") || t.is("[")) - int(t.is(")") || t.is("]"));
+  }
+  return indeterminate;
+}
+
 // An identifier following a complete type names a parameter. Do not strip
 // the last component of a qualified type, or the sole name in "const T".
 size_t parameter_id(const Tokens &form) {
@@ -91,6 +136,8 @@ bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
 struct Signature {
   string value, constant, exception;
   Tokens member_specifiers;
+  vector<size_t> starts;
+  vector<Loc> indeterminate;
   vector<size_t> ends;
   vector<Tokens> defaults;
   Names names;
@@ -201,11 +248,13 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   auto params = split_arguments(
       Tokens(def.body.begin() + offset, def.body.begin() + end));
   for (auto &param : params) {
-    auto eq = std::ranges::find(param, "=", &Token::text);
+    auto eq = parameter_default(param);
+    result.starts.push_back(offset);
     result.ends.push_back(offset + (eq - param.begin()));
     offset += param.size() + 1;
     result.defaults.emplace_back(eq, param.end());
     param.erase(eq, param.end());
+    result.indeterminate.push_back(strip_parameter_attributes(param));
     size_t id = parameter_id(param);
     if (id != param.size()) {
       names[param[id].text] = "$A" + to_string(result.ends.size());
@@ -387,11 +436,21 @@ bool merge_function_template(Template &previous, Template &def) {
     auto &args = right->defaults[i];
     if (auto it = unnamed.find("$A" + to_string(i + 1)); it != unnamed.end())
       args.insert(args.begin(), it->second);
-    if (args.empty())
-      continue;
-    rename(args);
-    kept.body.insert(kept.body.begin() + left->ends[i], args.begin(),
-                     args.end());
+    if (!args.empty()) {
+      rename(args);
+      kept.body.insert(kept.body.begin() + left->ends[i], args.begin(),
+                       args.end());
+    }
+    if (next.indeterminate[i] && !first.indeterminate[i])
+      fail(next.indeterminate[i],
+           "indeterminate must appear on the first declaration of a parameter",
+           "E.attribute.indeterminate");
+    if (auto &at = right->indeterminate[i]; at && !left->indeterminate[i]) {
+      Token open{Kind::Punct, "[", at}, close{Kind::Punct, "]", at};
+      kept.body.insert(
+          kept.body.begin() + left->starts[i],
+          {open, open, Token{Kind::Id, "indeterminate", at}, close, close});
+    }
   }
   if (def.owner && !def.forward) {
     // An out-of-class definition omits static and explicit. Restore

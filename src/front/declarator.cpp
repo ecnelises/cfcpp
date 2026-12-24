@@ -288,6 +288,8 @@ Vars Parser::parameters(bool &variadic) {
       break;
     }
     auto start = peek().loc;
+    Spec spec;
+    attributes(nullptr, &spec.indeterminate);
     bool object = take("this");
     if (object) {
       since(23, start, "explicit object parameter");
@@ -295,7 +297,6 @@ Vars Parser::parameters(bool &variadic) {
         diagnostic(start, "an explicit object parameter must be first",
                    "E.object.position");
     }
-    Spec spec;
     Ty base = specifiers(spec, false, true);
     auto d = declarator(base, true);
     if (spec.mutable_field)
@@ -310,6 +311,7 @@ Vars Parser::parameters(bool &variadic) {
     if (d.type->array() || d.type->k == K::Fn)
       d.type = ty.decay(d.type);
     auto v = ctx.variable(d.name, d.type, d.loc, Storage::Parameter);
+    v->indeterminate = spec.indeterminate || d.indeterminate;
     if (!annotations.empty())
       reflections(ctx).parameter_annotations[v] =
           std::exchange(annotations, {});
@@ -379,7 +381,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
     d.name = qualified_id(true);
   } else if (!abstract && !parameter)
     error("expected a declarator");
-  attributes();
+  attributes(nullptr, d.name.empty() ? nullptr : &d.indeterminate);
   vector<int> bounds;
   while (take("[")) {
     if (take("]"))

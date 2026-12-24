@@ -59,6 +59,7 @@ Expr Parser::try_block() {
     bool any = take("...");
     if (!any) {
       Spec spec;
+      attributes(nullptr, &spec.indeterminate);
       auto base = specifiers(spec);
       auto decl = declarator(base, true);
       auto t = decl.type;
@@ -73,6 +74,7 @@ Expr Parser::try_block() {
                    "E.catch.type");
       require_destructor(t, at);
       auto v = ctx.variable(decl.name, t, at, Storage::Local);
+      v->indeterminate = spec.indeterminate || decl.indeterminate;
       if (!decl.name.empty())
         declare(v);
       handler->var = v;

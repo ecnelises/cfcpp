@@ -258,6 +258,7 @@ struct Variable {
   bool definition_requested = false;
   size_t declared_at = 0;
   bool object_parameter = false, requirement_parameter = false;
+  bool indeterminate = false;
   bool imported = false;
   bool is_base = false, is_virtual_base = false;
   int link_offset = 0;

@@ -555,6 +555,8 @@ void Lower::try_block(Expr e) {
       else {
         auto dest = allocate(var->type);
         locals[var] = dest;
+        if (checked && var->indeterminate)
+          external("__cf_indeterminate", ir::Void, {dest});
         if (var->type->object()) {
           Node expression{N::Unresolved, var->loc, var->type};
           expression.lvalue = true;

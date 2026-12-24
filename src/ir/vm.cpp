@@ -246,8 +246,12 @@ VM::Value VM::alloc(size_t n, Storage storage, bool init, bool writable) {
   uint64_t p = next;
   next += align_up(n, 16) + 16;
   used += n;
-  memory.emplace(
-      p, Region{string(n, '\0'), string(n, char(init)), writable, storage});
+  auto initial = mod.dialect.year >= 26 && storage == Automatic && !strict
+                     ? Erroneous
+                     : Uninitialized;
+  memory.emplace(p, Region{string(n, '\0'),
+                           string(n, init ? Initialized : initial), writable,
+                           storage, initial});
   return {p, {p, p, p + n}};
 }
 void VM::release(uint64_t p) {
@@ -328,8 +332,8 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
     error("access to mutable static storage in constant evaluation");
   return {&r, off};
 }
-[[noreturn]] void VM::uninitialized(const Region &r) {
-  if (mod.dialect.year >= 26 && r.storage == Automatic && !strict)
+[[noreturn]] void VM::uninitialized(char state) {
+  if (state == Erroneous)
     error("read of erroneous bytes from uninitialized automatic storage",
           "E.vm.erroneous.uninitialized");
   ub("uninitialized", "read of an uninitialized object");
@@ -350,6 +354,7 @@ uint64_t VM::bit_access(Value p, Type type, int shift, int width,
   }
   uint64_t mask = UINT64_MAX >> (64 - width);
   uint64_t result = 0;
+  bool erroneous = false;
   for (int i = 0; i < n; ++i) {
     uint8_t part = uint8_t((mask << shift) >> (8 * i));
     if (!part)
@@ -361,11 +366,16 @@ uint64_t VM::bit_access(Value p, Type type, int shift, int width,
       r->bytes[at] = char((old & ~part) | (bits & part));
       r->initialize_bits(at, part);
     } else {
-      if ((r->known_bits(at) & part) != part)
-        uninitialized(*r);
+      if ((r->known_bits(at) & part) != part) {
+        if (r->initialized[at] != Erroneous)
+          uninitialized(Uninitialized);
+        erroneous = true;
+      }
       result |= uint64_t(old & part) << (8 * i);
     }
   }
+  if (erroneous)
+    uninitialized(Erroneous);
   result >>= shift;
   if (sign(type) && (result & (uint64_t{1} << (width - 1))))
     result |= ~mask;
@@ -373,8 +383,11 @@ uint64_t VM::bit_access(Value p, Type type, int shift, int width,
 }
 string VM::read_bytes(Value p, size_t n) {
   auto [r, o] = resolve(p, n);
-  if (string_view(r->initialized).substr(o, n).contains('\0'))
-    uninitialized(*r);
+  auto state = string_view(r->initialized).substr(o, n);
+  if (state.contains(Uninitialized))
+    uninitialized(Uninitialized);
+  if (state.contains(Erroneous))
+    uninitialized(Erroneous);
   return r->bytes.substr(o, n);
 }
 void VM::check_terminator(Value p, string_view bytes) const {
@@ -665,6 +678,17 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     p.origin.terminator = uint8_t(width);
     return p;
   }
+  if (name == "__cf_indeterminate" && args.size() == 1) {
+    auto [region, offset] = resolve(args.front(), 0);
+    if (offset || region->storage != Automatic)
+      error("invalid indeterminate storage");
+    if (region->initial == Erroneous) {
+      region->initial = Uninitialized;
+      std::ranges::replace(region->initialized, char(Erroneous),
+                           char(Uninitialized));
+    }
+    return 0;
+  }
   if (strict && name == "__cf_unknown_binding" && args.size() == 1) {
     auto [region, at] = resolve(args.front(), 0);
     if (at || region->storage != Automatic || region->writable)
@@ -827,7 +851,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       else if (state == Retained)
         state = Initialized;
       else if (state >= Inactive)
-        state = Uninitialized;
+        state = r->initial;
       if (args[5].bits && state == Initialized && uint8_t(r->bytes[i]) > 1)
         ub("representation", "invalid bool representation at lifetime start");
     }
@@ -979,7 +1003,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     forget_members(*r, p, n);
     r->begin_object(off, n, object_type);
     r->forget(off, n);
-    r->initialized.replace(off, n, n, Uninitialized);
+    r->initialized.replace(off, n, n, r->initial);
     return p;
   }
   if (operation == "__cf_object_begin" && args.size() == 2) {
