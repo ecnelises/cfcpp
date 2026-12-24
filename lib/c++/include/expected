@@ -4,6 +4,9 @@
 #include <__cf/allocator>
 #include <__cf/exception_base>
 #include <__cf/invoke>
+#if __cplusplus < 202603L
+#include <__cf/shared_ptr>
+#endif
 #include <__cf/value_traits>
 #include <initializer_list>
 
@@ -133,6 +136,30 @@ public:
     return static_cast<const E &&>(__error);
   }
 };
+#if __cplusplus < 202603L
+// N4950 [expected.void.obs] moves the error out of an rvalue even when E
+// cannot be copied. The exception itself must still satisfy [except.throw].
+// Share only that payload. Ordinary errors keep their value semantics.
+template <class E>
+  requires(!is_copy_constructible_v<E> && is_move_constructible_v<E>)
+class bad_expected_access<E> : public bad_expected_access<void> {
+  shared_ptr<E> __error;
+
+public:
+  explicit bad_expected_access(E value)
+      : __error(std::make_shared<E>(static_cast<E &&>(value))) {}
+  bad_expected_access(const bad_expected_access &) noexcept = default;
+  bad_expected_access &
+  operator=(const bad_expected_access &) noexcept = default;
+  const char *what() const noexcept override { return "bad expected access"; }
+  E &error() & noexcept { return *__error; }
+  const E &error() const & noexcept { return *__error; }
+  E &&error() && noexcept { return static_cast<E &&>(*__error); }
+  const E &&error() const && noexcept {
+    return static_cast<const E &&>(*__error);
+  }
+};
+#endif
 #include <__cf/expected_storage>
 
 template <class T, class E> class expected {
