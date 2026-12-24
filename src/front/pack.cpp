@@ -197,8 +197,9 @@ void Parser::expand_packs() {
     int nested = 0;
     while (start) {
       auto &t = tokens[start - 1];
-      if (!nested && (opening(t) || t.is("<") || t.is(",") || t.is(";") ||
-                      t.is("=") || t.is(":") || t.is("using")))
+      if (!nested &&
+          (opening(t) || t.is("<") || t.is(",") || t.is(";") || t.is("=") ||
+           t.is(":") || t.is("using") || t.is("friend")))
         break;
       if (closing(t) || t.is(">"))
         ++nested;
@@ -212,6 +213,12 @@ void Parser::expand_packs() {
     int n = arity(pattern);
     if (n < 0)
       continue;
+    // [temp.variadic] A friend expansion repeats its type specifier.
+    // Preserve the introducer once for the entire comma-separated list.
+    bool friends = start && tokens[start - 1].is("friend") &&
+                   (after.is(";") || after.is(","));
+    if (friends)
+      since(26, dots.loc, "friend type pack expansion");
     if (after.id()) {
       auto &names = scopes.back().packs[after.text].names;
       names.clear();
@@ -249,9 +256,10 @@ void Parser::expand_packs() {
         --start;
       else if (end < tokens.size() && tokens[end].is(","))
         ++end;
-      // No base-clause or using-declarator remains after an empty pack.
-      else if (start && ((tokens[start - 1].is(":") && after.is("{")) ||
-                         (tokens[start - 1].is("using") && after.is(";"))))
+      // Remove the introducer when the only element expands to nothing.
+      else if (friends ||
+               (start && ((tokens[start - 1].is(":") && after.is("{")) ||
+                          (tokens[start - 1].is("using") && after.is(";")))))
         --start;
     }
     replace(start, end, result);

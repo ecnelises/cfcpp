@@ -478,6 +478,13 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
   bool typedef_decl = take("typedef");
   Spec spec;
   auto base = specifiers(spec, true, true);
+  if (spec.friend_decl) {
+    if (!global || !friend_class)
+      diagnostic(loc, "friend declaration outside a class", "E.friend.type");
+    if (spec.is_static || spec.external || spec.is_virtual || typedef_decl ||
+        is(";"))
+      diagnostic(loc, "invalid friend declaration", "E.friend.type");
+  }
   if (spec.thread_storage) {
     if (typedef_decl || spec.friend_decl || spec.mutable_field ||
         (field && (!spec.is_static || spec.external)) || is(";"))
@@ -614,6 +621,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       }
       return empty(loc);
     }
+    if (spec.friend_decl)
+      diagnostic(d.loc, "only a type or function can be a friend",
+                 "E.friend.type");
     if (d.type->k == K::Void)
       diagnostic(d.loc, "object cannot have type void");
     if (spec.is_virtual)

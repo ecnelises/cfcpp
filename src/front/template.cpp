@@ -323,6 +323,34 @@ void Parser::invent_parameters(Template &def) {
       break;
     }
 }
+namespace {
+// Check the syntax before expansion. Even an empty pack needs the
+// C++26 grammar. A friend function's parameters and template arguments
+// can contain commas and ellipses in all language modes.
+const Token *friend_list(const Tokens &ts, size_t start) {
+  int depth = 0, angles = 0;
+  for (auto i = start + 1; i < ts.size(); ++i) {
+    auto &t = ts[i];
+    if (t.is("(") || t.is("[") || t.is("[:"))
+      ++depth;
+    else if (t.is(")") || t.is("]") || t.is(":]"))
+      --depth;
+    else if (!depth) {
+      if (t.is(";") || t.is("{") || t.is("operator") || t.is("requires"))
+        break;
+      if (t.is("<"))
+        ++angles;
+      else if (angles && (t.is(">") || t.is(">>")))
+        angles -= t.is(">>") && angles > 1 ? 2 : 1;
+      else if (!angles &&
+               (t.is(",") || (t.is("...") && i + 1 < ts.size() &&
+                              (ts[i + 1].is(";") || ts[i + 1].is(",")))))
+        return &t;
+    }
+  }
+  return nullptr;
+}
+} // namespace
 void Parser::template_decl() {
   auto prefix = pos;
   auto loc = need("template").loc;
@@ -336,6 +364,10 @@ void Parser::template_decl() {
   if (owner)
     def.environment = scopes;
   template_parameters(def);
+  if (owner && is("friend"))
+    if (auto separator = friend_list(tokens, pos))
+      diagnostic(separator->loc, "a template can declare only one friend type",
+                 "E.friend.type");
   if (owner && is("friend") && friend_type(*owner, true)) {
     ctx.templates.pop_back();
     return;
@@ -563,6 +595,11 @@ void Parser::template_decl() {
       need(";");
   }
   def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
+  if (def.record && ctx.opt.dialect.year < 26)
+    for (size_t i = 0; i < def.body.size(); ++i)
+      if (def.body[i].is("friend"))
+        if (auto separator = friend_list(def.body, i))
+          since(26, separator->loc, "friend type list");
   if (omitted)
     def.body.erase(def.body.begin() + omit, def.body.begin() + omit + omitted);
   if (qualifier_size)

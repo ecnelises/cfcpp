@@ -242,9 +242,12 @@ void Parser::record_body(Record *r) {
       template_decl();
       continue;
     }
+    auto saved = pos;
+    auto spec = member_specifiers();
     if (is("friend")) {
-      if (friend_type(*r, false))
+      if (saved == pos && friend_type(*r, false))
         continue;
+      pos = saved;
       auto saved_friend = friend_class;
       friend_class = r;
       owner = nullptr;
@@ -253,8 +256,6 @@ void Parser::record_body(Record *r) {
       friend_class = saved_friend;
       continue;
     }
-    auto saved = pos;
-    auto spec = member_specifiers();
     bool destructor = take("~");
     auto name = unqualified(r->name);
     auto simple = name.substr(0, name.find('<'));

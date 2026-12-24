@@ -188,46 +188,84 @@ void Parser::require_type_access(const string &name, const Loc &loc) const {
   }
 }
 
-// A friend type declaration grants access without declaring a data member.
-// An elaborated unqualified friend name may introduce a namespace class.
+// [class.friend] Process each type separately. An elaborated name can
+// introduce a new namespace class. A specialization only needs an
+// identity here and may even derive from the class being defined.
 bool Parser::friend_type(Record &record, bool pattern) {
-  size_t start = pos;
-  auto loc = need("friend").loc;
-  auto key = peek();
-  bool elaborated = take("class") || take("struct") || take("union");
-  if (!elaborated && (pattern || !type_start())) {
-    pos = start;
-    return false;
+  auto start = pos;
+  need("friend");
+  bool first = true;
+  for (;;) {
+    auto key = peek();
+    auto loc = key.loc;
+    bool elaborated = take("class") || take("struct") || take("union");
+    string name;
+    Ty type = nullptr;
+    if (elaborated) {
+      name = qualified_id();
+      type = is("<") ? template_type(name, loc, true) : lookup_type(name);
+    } else {
+      if (key.id() && pack(key.text) && (is(";", 1) || is(",", 1)))
+        diagnostic(loc, "unexpanded friend type pack", "E.template.pack");
+      if (first && (pattern || (!type_start() && !is("[:")))) {
+        pos = start;
+        return false;
+      }
+      if (!first && !type_start() && !is("[:"))
+        diagnostic(loc, "expected a friend type", "E.friend.type");
+      Spec spec;
+      type = specifiers(spec, false, true);
+    }
+    if (is("..."))
+      diagnostic(peek().loc, "friend expansion requires a parameter pack",
+                 "E.template.pack");
+    if (!is(";") && !is(",")) {
+      if (!first)
+        diagnostic(loc, "expected a friend type", "E.friend.type");
+      // A function declaration can start with the same type specifier.
+      pos = start;
+      return false;
+    }
+    if (is(",")) {
+      since(26, peek().loc, "friend type list");
+      if (pattern)
+        diagnostic(peek().loc, "a template can declare only one friend type",
+                   "E.friend.type");
+    }
+    string full = (ns.empty() || name.contains("::")) ? name : ns + "::" + name;
+    if (pattern) {
+      record.friend_templates.insert(full);
+      need(";");
+      return true;
+    }
+    if (!type && elaborated && !name.contains("::")) {
+      auto &r = ctx.records.emplace_back(full, loc);
+      r.is_class = key.is("class");
+      r.is_union = key.is("union");
+      type = r.type = ty.add({K::Record, full});
+      type->record = &r;
+      ctx.names[full] = type;
+    }
+    if (!type)
+      diagnostic(loc, "unknown friend type '" + name + "'", "E.lookup.type");
+    if (elaborated) {
+      if (!type->object() || type->record->is_union != key.is("union"))
+        diagnostic(loc, "friend class key does not match its type",
+                   "E.friend.type");
+      auto id = unqualified(type->plain->name);
+      if (id.substr(0, id.find('<')) != unqualified(name))
+        diagnostic(loc, "elaborated friend requires a class name",
+                   "E.friend.type");
+      require_type_access(name, loc);
+    } else if (key.is("enum") || key.is("const") || key.is("volatile") ||
+               type->placeholder() || type->k == K::Deduced)
+      diagnostic(loc, "invalid friend type specifier", "E.friend.type");
+    if (type->object())
+      record.friend_classes.insert(type->record);
+    if (take(";"))
+      return true;
+    need(",");
+    first = false;
   }
-  if (!elaborated && !is(";", 1) && !is("::", 1) && !is("<", 1)) {
-    pos = start;
-    return false;
-  }
-  auto name = qualified_id();
-  // Naming a specialization as a friend needs its identity only.
-  // It may even derive from the granting class, still being defined.
-  Ty type = is("<") ? template_type(name, loc, true) : lookup_type(name);
-  if (!take(";")) {
-    pos = start;
-    return false;
-  }
-  string full = (ns.empty() || name.contains("::")) ? name : ns + "::" + name;
-  if (pattern) {
-    record.friend_templates.insert(full);
-    return true;
-  }
-  if (!type && elaborated && !name.contains("::")) {
-    auto &r = ctx.records.emplace_back(full, loc);
-    r.is_class = key.is("class");
-    r.is_union = key.is("union");
-    type = r.type = ty.add({K::Record, full});
-    type->record = &r;
-    ctx.names[full] = type;
-  }
-  if (!type)
-    diagnostic(loc, "unknown friend type '" + name + "'", "E.lookup.type");
-  if (type->object())
-    record.friend_classes.insert(type->record);
-  return true;
 }
 } // namespace cf::front

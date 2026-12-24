@@ -53,6 +53,20 @@ placeholder can therefore hide a parameter or loop variable. An exception
 declaration and the body of its handler share a scope. This distinction
 affects lookup when the handler declares a second placeholder.
 
+## Friend type lists
+
+C++26 [friend type declarations](https://timsong-cpp.github.io/cppwp/n5050/class.friend)
+accept comma-separated type specifiers and pack expansions. A specialization
+such as `friend Reader<T>...;` grants access to each resulting class.
+The compiler needs the identity of each specialization before it needs
+the definition. This allows a reader to derive from the granting class.
+An empty pack grants no access. Non-class types in the list are ignored.
+
+A [template declaration](https://timsong-cpp.github.io/cppwp/n5050/temp.pre)
+that declares a friend type still requires a single specifier. A parameter
+pack **inside** a template-id, as in `friend class Reader<T...>;`, names
+one specialization in all three modes.
+
 ## Rewritten comparisons
 
 [Comparison lookup](../src/front/comparison.cpp) collects direct, rewritten,
