@@ -110,7 +110,7 @@ bool local_use(Context &ctx, Variable *v, Use use) {
   return !(type->is_const && (type->integral() || type->k == K::Enum) &&
            v->folded);
 }
-void check_default(Context &ctx, Expr e, Use use) {
+void check_default(Context &ctx, Expr e, Use use, bool allocation = false) {
   if (!e)
     return;
   if (use == Use::Discard && discarded_read(e))
@@ -169,6 +169,13 @@ void check_default(Context &ctx, Expr e, Use use) {
       }
     }
     break;
+  case N::New:
+    // The first argument of the selected allocation function is a
+    // compiler-generated size. Visit the bound, the placement arguments
+    // and the initializer with their ordinary odr-use rules.
+    for (size_t i = 0; i < e->children.size(); ++i)
+      check_default(ctx, e->arg(i), Use::Value, i == 2 && e->var);
+    return;
   case N::Construct:
   case N::Call:
   case N::Indirect: {
@@ -185,7 +192,7 @@ void check_default(Context &ctx, Expr e, Use use) {
     Ty signature = indirect ? e->arg()->type : e->fn->type(ctx.types);
     if (signature->ptr())
       signature = signature->elem;
-    for (size_t i = first; i < e->children.size(); ++i) {
+    for (size_t i = first + allocation; i < e->children.size(); ++i) {
       auto arg = i - first;
       check_default(ctx, e->arg(i),
                     arg < signature->params.size()
