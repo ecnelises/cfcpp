@@ -220,6 +220,14 @@ implements UTC conversion, normalization and formatting in target code.
 
 ## Lifetime of union members
 
+The checked frontend records the beginning of an enclosing class object's
+lifetime separately from the state of its union members. For example,
+resetting an [optional inside a variant](../tests/conformance/cases/library/variant-ended-child.cpp)
+ends the lifetime of the contained value. The variant can still destroy
+that alternative. The interpreter rejects both a read through a pointer
+to the old value and a [second destruction of the enclosing object](../tests/conformance/cases/vm/union-destroy-wrapper-twice.cpp)
+without reconstruction.
+
 The VM records the currently active member within each storage block by offset and union type. Even when multiple members share the same address, pointers still carry the member path from the outermost to the innermost level. Taking the address of a member does not read the member. When accessing an object through a pointer, reference, or member pointer, the VM verifies this path level by level and reports `E.vm.ub.union` if an inactive member is accessed.
 
 * [Direct assignment](../tests/conformance/cases/language/active-union-change.cpp) first evaluates the two operands, then starts the lifetime of the qualifying member according to [class.union.general](https://timsong-cpp.github.io/cppwp/n5050/class.union.general#5). The unassigned parts of the new member remain in an uninitialized state. Writing indirectly through a pointer alone does not trigger this rule.

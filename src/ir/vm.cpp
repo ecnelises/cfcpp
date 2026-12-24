@@ -982,6 +982,12 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     r->initialized.replace(off, n, n, Uninitialized);
     return p;
   }
+  if (operation == "__cf_object_begin" && args.size() == 2) {
+    auto n = args[1].bits;
+    auto [r, off] = resolve(args[0], n, false, 1, true);
+    r->begin_object(off, n, object_type);
+    return 0;
+  }
   if (operation == "__cf_object_end" && args.size() == 2) {
     auto n = args[1].bits;
     auto [r, off] = resolve(args[0], n, false, 1, true);

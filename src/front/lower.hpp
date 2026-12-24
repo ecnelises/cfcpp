@@ -31,6 +31,9 @@ struct Lower {
   void violation(Expr e, bool exception);
   std::unordered_map<Variable *, int> initializer_objects;
   std::unordered_map<Variable *, int> locals;
+  std::unordered_map<Record *, bool> union_storage;
+  bool contains_union(Ty type);
+  void track_object(int address, Ty type);
   void bind_reflection(Variable *v);
   std::unordered_map<Expr, int> bound;
   // A glvalue conditional may select between different fields or

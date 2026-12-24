@@ -33,7 +33,32 @@ void Lower::init_field(int base, int dest, Variable *field, Expr e) {
     initializer_objects.erase(self);
 }
 
+bool Lower::contains_union(Ty type) {
+  while (type->array())
+    type = type->elem;
+  if (!type->object())
+    return false;
+  auto record = type->record;
+  if (record->is_union)
+    return true;
+  if (auto it = union_storage.find(record); it != union_storage.end())
+    return it->second;
+  bool found = std::ranges::any_of(
+      record->fields, [&](auto v) { return contains_union(v->type); });
+  union_storage.emplace(record, found);
+  return found;
+}
+void Lower::track_object(int address, Ty type) {
+  // A union member may end its lifetime independently of its enclosing
+  // objects. Preserve their identities even if all their bytes become
+  // inactive, including during the execution of a destructor.
+  if (checked && type->object() && contains_union(type))
+    external("__cf_object_begin$" + hex_bytes(type->plain->name), ir::Void,
+             {address, b.literal(type->size(), ir::U64)});
+}
 void Lower::init(int p, Ty type, Expr e, bool as_base) {
+  if (!as_base)
+    track_object(p, type);
   if (eval && ctx.opt.dialect.year < 26 && type->object() &&
       !type->record->virtual_bases.empty() && e->kind == N::Init) {
     // Before C++26 the implicit default constructor is not constexpr.
@@ -357,7 +382,8 @@ void Lower::declare(Variable *v) {
     init(p, v->type, v->init);
     if (v->init->kind == N::Init)
       extend(v->init, start);
-  }
+  } else
+    track_object(p, v->type);
   if (checked && const_object(v->type))
     protect(p, v->type);
   bind_reflection(v);
