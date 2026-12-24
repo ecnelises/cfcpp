@@ -121,10 +121,16 @@ class Suite:
         for opt in ("-O1", "-O2"):
             rows = self.check(f"optimizer.{opt[1:]}", module(cases), opt)
             for row in rows.values():
-                if row["name"].startswith("identity.") and opt == "-O2":
-                    op = row["name"].split(".")[1]
-                    if op != "and":
-                        require(op in row["source_ops"] and op not in row["target_ops"], row)
+                family, law, kind = row["name"].split(".")
+                if opt == "-O2":
+                    if family in ("identity", "commuted", "roundtrip", "inverse", "representation"):
+                        require(row["target_ops"] == {"arg": 1, "ret": 1}, row)
+                    if family in ("absorbing", "self", "partial", "reuse"):
+                        result = "arg" if family == "self" and law in ("and", "or") else "const"
+                        require(row["target_ops"] == {result: 1, "ret": 1}, row)
+                    if family == "power":
+                        op = "and" if law.startswith("mod") else "shr" if law.startswith("div") else "shl"
+                        require(row["target_ops"] == {"arg": 1, "const": 1, op: 1, "ret": 1}, row)
                 if row["name"].startswith("bits.") and "complement" not in row["name"]:
                     require(row["target_ops"] == {"const": 1, "ret": 1}, row)
 

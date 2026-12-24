@@ -164,6 +164,50 @@ class IR(unittest.TestCase):
                 self.assertEqual(report["status"], "ERROR")
                 self.assertIn(reason, report["reason"])
 
+    def test_integer_reductions(self):
+        source = """extern "C" {
+          int side();
+          int effects(int n) {
+            volatile int v = n;
+            int first = v;
+            int second = side();
+            return (first & 0) | (second * 0);
+          }
+          int equal(int n) { return n / n; }
+          unsigned shared(unsigned x, unsigned y) { return 8 + x / 8 + y % 8 + x * 8; }
+          int signed_ops(int x, int y) { return x / 8 + y % 8; }
+          double floating(double x) { return x * 0.0 + x / x; }
+          bool compare(double x) { return x == x; }
+          int narrow(int x) { return int((signed char)x); }
+          int check(int x) { return 0 * (1 / x); }
+        }"""
+        def optimized(target):
+            module = tool("fe", "--target=" + target, "-", input=source)
+            return tool("opt", "-O2", "-", input=module)
+
+        native = optimized("x86_64-linux")
+        functions = {f["name"]: f["code"] for f in json.loads(native)["functions"]}
+        effects = functions["effects"]
+        self.assertEqual([i["op"] for i in effects if i.get("volatile")], ["store", "load"])
+        self.assertEqual([i["symbol"] for i in effects if i["op"] == "call"], ["side"])
+        operations = {name: [x["op"] for x in code] for name, code in functions.items()}
+        self.assertFalse({"and", "or", "mul"}.intersection(operations["effects"]))
+        self.assertEqual(operations["equal"], ["const", "ret"])
+        self.assertEqual(functions["equal"][0]["imm"], 1)
+        self.assertEqual(operations["check"], ["const", "ret"])
+        self.assertEqual(operations["narrow"].count("cast"), 2)
+        self.assertIn("eq", operations["compare"])
+        self.assertTrue({"div", "mul"}.issubset(operations["floating"]))
+        self.assertTrue({"div", "mod"}.issubset(operations["signed_ops"]))
+        self.assertTrue({"shl", "shr", "and"}.issubset(operations["shared"]))
+        self.assertFalse({"mul", "div", "mod"}.intersection(operations["shared"]))
+        result = tool("vm", "--entry=shared", "--arg=8", "--arg=9", "-", input=native)
+        self.assertEqual(json.loads(result)["result"], 74)
+        checked = optimized("vm")
+        for name in ("check", "equal"):
+            error = tool("vm", "--json", "--entry=" + name, "--arg=0", "-", input=checked, ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.vm.ub.division")
+
     def test_bit_count_ir(self):
         for op, x in (("clz", 1 << 21), ("ctz", 1 << 42), ("popcount", (1 << 42) - 1)):
             with self.subTest(op=op):

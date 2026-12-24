@@ -64,6 +64,12 @@ def laws():
                            ("eq", True), ("ne", False), ("lt", False), ("le", True),
                            ("gt", False), ("ge", True)):
             yield Case("self", op, kind, (op, "x", "x"), result)
+        yield Case("inverse", "swapped_sub", kind, ("sub", ("add", "y", "x"), "y"), "x")
+        yield Case("inverse", "add", kind, ("add", ("sub", "x", "y"), "y"), "x")
+        yield Case("inverse", "swapped_add", kind, ("add", "y", ("sub", "x", "y")), "x")
+        for i, expr in enumerate((("x", "y"), ("y", "x"))):
+            yield Case("inverse", f"xor{i}", kind, ("xor", ("xor", *expr), "y"), "x")
+            yield Case("inverse", f"swap_xor{i}", kind, ("xor", "y", ("xor", *expr)), "x")
         yield Case("inverse", "neg", kind, ("neg", ("neg", "x")), "x")
         yield Case("inverse", "not", kind, ("not", ("not", "x")), "x")
         yield Case("inverse", "sub", kind, ("sub", ("add", "x", "y"), "y"), "x")
@@ -78,6 +84,7 @@ def laws():
             if k == 63:
                 scale = -scale
             yield Case("power", f"mul{k}", kind, ("mul", "x", scale), ("shl", "x", k))
+            yield Case("power", f"scale{k}", kind, ("mul", scale, "x"), ("shl", "x", k))
             if kind.startswith("u"):
                 yield Case("power", f"div{k}", kind, ("div", "x", scale), ("shr", "x", k))
                 yield Case("power", f"mod{k}", kind, ("mod", "x", scale), ("and", "x", (1 << k) - 1))
@@ -130,7 +137,11 @@ def controls():
 
 
 def functions():
-    for case in [*laws(), *controls()]:
+    relations = list(laws())
+    simple = ("identity", "commuted", "absorbing", "self")
+    booleans = [Case(c.family, c.name, "bool", c.source, c.target)
+                for c in relations if c.kind == "u8" and c.family in simple]
+    for case in [*relations, *booleans, *controls()]:
         yield case.expected, expression(case, case.source), expression(case, case.target)
     yield from control_flow()
 

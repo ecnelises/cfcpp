@@ -1,5 +1,6 @@
 #include "ir/ir.hpp"
 #include <algorithm>
+#include <bit>
 #include <cfenv>
 #include <map>
 
@@ -71,6 +72,95 @@ void prune(Function &f) {
   f.code = std::move(code);
 }
 
+// On native integer CFIR the result need only agree on defined inputs.
+// Dropping a use still leaves the producer subject to the effect check in
+// prune. In particular, evaluating a call or a volatile load remains visible.
+void reduce_integer(Inst &x, Type from, std::optional<uint64_t> left,
+                    std::optional<uint64_t> right, int &alias) {
+  if (left && right)
+    return;
+  auto constant = [&](int64_t value) {
+    x.op = Const;
+    x.imm = value;
+    x.args.clear();
+  };
+  if (x.args[0] == x.args[1]) {
+    if (comparison(x.op))
+      constant(x.op == Eq || x.op == Le || x.op == Ge);
+    else if (x.op == Sub || x.op == BitXor || x.op == Mod)
+      constant(0);
+    else if (x.op == Div)
+      constant(1);
+    else if (x.op == BitAnd || x.op == BitOr)
+      alias = x.args[0];
+    return;
+  }
+  if (left && (x.op == Add || x.op == Mul || x.op == BitAnd || x.op == BitOr ||
+               x.op == BitXor)) {
+    std::swap(x.args[0], x.args[1]);
+    right = left;
+  }
+  if (!right)
+    return;
+  auto ones = normalize(UINT64_MAX, from);
+  if ((!*right && (x.op == Add || x.op == Sub || x.op == BitOr ||
+                   x.op == BitXor || x.op == Shl || x.op == Shr)) ||
+      (*right == 1 && (x.op == Mul || x.op == Div)) ||
+      (*right == ones && x.op == BitAnd))
+    alias = x.args[0];
+  else if ((!*right && (x.op == BitAnd || x.op == Mul)) ||
+           (*right == ones && x.op == BitOr))
+    alias = x.args[1];
+  else if (*right == 1 && x.op == Mod)
+    constant(0);
+}
+
+// Shift counts and masks need their own definitions. The same multiplier
+// can also reach a return, an ordinary store or a different reduction.
+std::optional<uint64_t> reduce_power(Inst &x, uint64_t operand) {
+  if (x.op != Mul && x.op != Div && x.op != Mod)
+    return {};
+  if (x.op != Mul && !unsigned_integer(x.type))
+    return {};
+  // Only the low bits of a product are observed, including when the
+  // sign bit is the multiplier's only set bit.
+  operand &= UINT64_MAX >> (64 - 8 * size(x.type));
+  if (operand <= 1 || !std::has_single_bit(operand))
+    return {};
+  if (x.op == Mod) {
+    x.op = BitAnd;
+    return operand - 1;
+  }
+  x.op = x.op == Mul ? Shl : Shr;
+  return std::countr_zero(operand);
+}
+
+// The producer and consumer operate at the same machine width. A round
+// trip through a wider integer recovers the original low bits even when
+// the intermediate signedness differs.
+int cancel_integer(const Inst &x, const Inst &producer, int other,
+                   const vector<Type> &types) {
+  if (!sign(x.type) && !unsigned_integer(x.type))
+    return 0;
+  if (x.op == Cast || x.op == BitCast) {
+    if (producer.op == x.op &&
+        (sign(producer.type) || unsigned_integer(producer.type)) &&
+        size(producer.type) >= size(x.type) &&
+        types[producer.args[0]] == x.type)
+      return producer.args[0];
+  } else if ((x.op == Neg || x.op == Not) && producer.op == x.op) {
+    return producer.args[0];
+  } else if ((x.op == Sub && producer.op == Add) ||
+             (x.op == BitXor && producer.op == BitXor)) {
+    if (producer.args[0] == other)
+      return producer.args[1];
+    if (producer.args[1] == other)
+      return producer.args[0];
+  } else if (x.op == Add && producer.op == Sub && producer.args[1] == other)
+    return producer.args[0];
+  return 0;
+}
+
 // Only direct non-volatile loads/stores of a uniform type can participate in
 // stack forwarding. Any address escape, including offset arithmetic, opts out.
 void simplify(Function &f, int level) {
@@ -99,9 +189,27 @@ void simplify(Function &f, int level) {
     }
   std::unordered_map<int, int> slot, last_store;
   vector<int> alias(types.size());
+  vector<int> definition(types.size(), -1);
   vector<std::optional<uint64_t>> known(types.size());
   using Key = std::tuple<Op, Type, int64_t, int, int, string>;
   std::map<Key, int> cse;
+  vector<std::pair<size_t, Inst>> literals;
+  auto literal = [&](size_t at, Type type, uint64_t value) {
+    Key key{Const, type, int64_t(value), 0, 0, {}};
+    int id = int(types.size());
+    auto [it, fresh] = cse.emplace(std::move(key), id);
+    if (!fresh)
+      return it->second;
+    types.push_back(type);
+    local.push_back(false);
+    alias.push_back(0);
+    definition.push_back(-1);
+    known.push_back(value);
+    Inst n{Const, type, id, {}, int64_t(value)};
+    n.loc = f.code[at].loc;
+    literals.emplace_back(at, std::move(n));
+    return id;
+  };
   auto root = [&](int r) {
     while (alias[r])
       r = alias[r];
@@ -109,6 +217,8 @@ void simplify(Function &f, int level) {
   };
   for (size_t i = 0; i < f.code.size(); ++i) {
     auto &x = f.code[i];
+    if (x.dst)
+      definition[x.dst] = int(i);
     for (int &a : x.args)
       a = root(a);
     int r = x.args.empty() ? 0 : x.args[0];
@@ -140,6 +250,15 @@ void simplify(Function &f, int level) {
     }
     if (x.op == Cast && types[r] == x.type)
       alias[x.dst] = r;
+    if (level >= 2 && x.dst && !alias[x.dst]) {
+      if (definition[r] >= 0)
+        alias[x.dst] = cancel_integer(x, f.code[definition[r]], s, types);
+      if (!alias[x.dst] && (x.op == Add || x.op == BitXor) &&
+          definition[s] >= 0)
+        alias[x.dst] = cancel_integer(x, f.code[definition[s]], r, types);
+      if (alias[x.dst])
+        continue;
+    }
     bool effect = floating_effect(x.op, types[r], x.type);
     if (x.op >= Cast && x.op <= Ge && known[r] && (!s || known[s])) {
       auto v = effect ? exact_result(x.op, types[r], x.type, *known[r],
@@ -153,17 +272,21 @@ void simplify(Function &f, int level) {
         r = s = 0;
       }
     }
+    if (level >= 2 && binary(x.op)) {
+      if (sign(types[r]) || unsigned_integer(types[r]) || types[r] == Bool) {
+        reduce_integer(x, types[r], known[r], known[s], alias[x.dst]);
+        r = x.args.empty() ? 0 : x.args[0];
+        s = x.args.empty() ? 0 : x.args[1];
+        if (known[s] && !known[r] && !alias[x.dst])
+          if (auto value = reduce_power(x, *known[s]))
+            x.args[1] = s = literal(i, x.type, *value);
+      } else if (types[r] == Ptr && x.op == Add && known[s] == 0)
+        alias[x.dst] = r;
+    }
     if (x.op == Const)
       known[x.dst] = normalize(x.imm, x.type);
     else if (effect)
       continue;
-    if (level >= 2 && binary(x.op) && known[s] && !floating(x.type) &&
-        x.type == types[r]) {
-      if ((*known[s] == 0 && (x.op == Add || x.op == Sub || x.op == BitOr ||
-                              x.op == BitXor || x.op == Shl || x.op == Shr)) ||
-          (*known[s] == 1 && (x.op == Mul || x.op == Div)))
-        alias[x.dst] = r;
-    }
     if (level >= 2 &&
         (x.op == Addr || x.op == ThreadAddr || x.op == Const || x.op == Arg ||
          (x.op >= Cast && x.op <= Ge)) &&
@@ -184,6 +307,19 @@ void simplify(Function &f, int level) {
   for (auto &x : f.code)
     if (x.op == Store && local[x.args[0]] && !read[x.args[0]])
       x = Inst{};
+  // Delay insertion until stack forwarding no longer needs the original
+  // instruction indices. At most one new literal precedes an instruction.
+  if (!literals.empty()) {
+    vector<Inst> code;
+    code.reserve(f.code.size() + literals.size());
+    auto it = literals.begin();
+    for (size_t i = 0; i < f.code.size(); ++i) {
+      if (it != literals.end() && it->first == i)
+        code.push_back(std::move((it++)->second));
+      code.push_back(std::move(f.code[i]));
+    }
+    f.code = std::move(code);
+  }
 }
 } // namespace
 void optimize(Module &m, int level) {

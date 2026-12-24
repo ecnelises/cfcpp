@@ -115,6 +115,27 @@ The CFIR parser, model translation, solver and their execution environment
 are part of the trusted base. A successful result applies to this
 function pair under these assumptions.
 
+## Optimizer rules
+
+At `-O2` the [integer simplifier](../src/ir/opt.cpp) folds identities,
+absorbing constants, self comparisons and inverse operations. It
+eliminates integer round trips through a type at least as wide as the
+original. A conversion through bool or a narrower type can discard bits
+and remains in the code.
+
+Multiplication by a power of two can use a left shift. Unsigned division
+and remainder by the same constant can use a logical right shift and a
+low-bit mask. A [shared literal](../tests/conformance/cases/language/integer-reduce-mix.cpp)
+keeps its original value for other uses.
+[Signed division](../tests/conformance/cases/language/integer-reduce-signed.cpp)
+rounds toward zero, so shifting a negative dividend could change the
+quotient.
+
+The [IR tests](../tests/run.py) check that a discarded arithmetic result
+still leaves calls and volatile accesses observable. The VM preserves
+the original checked operations, including a division whose result is
+multiplied by zero.
+
 ## Reproduction and tests
 
 A `cfcpp.refinement/1` report records the normalized source and target
