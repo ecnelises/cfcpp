@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include "front/precedence.hpp"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -416,23 +417,52 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         pos = saved;
         return possible;
       };
+      // A binary or postfix operation on a functional conversion
+      // excludes a declaration. A single '=' can instead introduce a
+      // default argument, and '&' or '&&' can end a function declarator.
+      auto operation = [&](size_t at) {
+        const auto &op = peek(at);
+        if (op.is("&") || op.is("&&")) {
+          const auto &next = peek(at + 1);
+          if (next.is(",") || next.is(")") || next.is("noexcept") ||
+              next.is("[") || next.is("=") || next.is("->"))
+            return false;
+        }
+        return (!op.is("=") && precedence(op.text) >= 2) || op.is(".") ||
+               op.is("++") || op.is("--");
+      };
+      bool conversion = false, placeholder = false;
       int angles = 0, brackets = 0, nested = 0;
       for (size_t i = 0; pos + i < tokens.size(); ++i) {
         const auto &t = peek(i);
+        if (!nested && !angles && !brackets && t.is("auto"))
+          placeholder = true;
         if (t.is("(")) {
-          if (!nested && !angles && !brackets && i &&
-              !peek(i - 1).is("decltype") &&
-              !peek(i - 1).is("__builtin_cfcpp_type")) {
+          if (!nested)
+            conversion = !angles && !brackets && i &&
+                         !peek(i - 1).is("decltype") &&
+                         !peek(i - 1).is("noexcept") &&
+                         !peek(i - 1).is("__builtin_cfcpp_type");
+          if (!nested && conversion) {
             const auto &next = peek(i + 1);
             // T(a,b) can declare a parameter of function type only
             // when a itself starts a parameter declaration. T(a)
             // remains ambiguous and must keep its declaration reading.
-            if (next.id() && peek(i + 2).is(",") && !parameter_start(i + 1))
+            size_t name = i + 1;
+            while (peek(name).is("*") || peek(name).is("&"))
+              ++name;
+            if (peek(name).id() &&
+                (peek(name + 1).is(",") || operation(name + 1) ||
+                 peek(name + 1).is("->")) &&
+                !parameter_start(name))
               return false;
             if (next.kind == Kind::Number || next.kind == Kind::String ||
                 next.kind == Kind::Character || next.is("true") ||
                 next.is("false") || next.is("nullptr") || next.is("{") ||
-                next.is("-") || next.is("+"))
+                next.is("-") || next.is("+") || next.is("!") || next.is("~") ||
+                next.is("sizeof") || next.is("alignof") || next.is("this") ||
+                next.is("static_cast") || next.is("reinterpret_cast") ||
+                next.is("const_cast") || next.is("dynamic_cast"))
               return false;
           }
           ++nested;
@@ -440,6 +470,9 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
           if (!nested)
             break;
           --nested;
+          if (!nested && conversion &&
+              (operation(i + 1) || (!placeholder && peek(i + 1).is("->"))))
+            return false;
         } else if (!nested) {
           if (t.is("["))
             ++brackets;
@@ -454,9 +487,11 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
               return false;
             // The entire clause must be a possible declaration. In
             // T x(U(a), n) a value n disambiguates U(a) as a conversion.
-            else if (!angles && t.is(",") && !parameter_start(i + 1))
-              return false;
-            else if (!angles && (t.is("=") || t.is(";")))
+            else if (!angles && t.is(",")) {
+              if (!parameter_start(i + 1))
+                return false;
+              placeholder = false;
+            } else if (!angles && (t.is("=") || t.is(";")))
               break;
           }
         }
