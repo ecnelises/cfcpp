@@ -439,20 +439,42 @@ Variable *Parser::implicit_field(const string &name, bool as_template) const {
   // A layout slot for a base subobject is not a data member.
   return field && !field->is_base && !later_member(field) ? field : nullptr;
 }
-Variable *Parser::lookup(const string &name) const {
+Variable *Parser::lookup_field(Record *record, const string &name,
+                               const Loc &loc) const {
+  auto field = record->field(name);
+  if (field && name == "_" && ctx.opt.dialect.year >= 26) {
+    auto qualified = record->name + "::_";
+    if (ctx.globals.contains(qualified) || ctx.overloads.contains(qualified) ||
+        std::ranges::any_of(record->fields, [&](auto member) {
+          return member != field && member->name == name;
+        }))
+      diagnostic(loc, "ambiguous member '_'", "E.class.ambiguous");
+  }
+  return field;
+}
+Variable *Parser::lookup(const string &name, const Loc *use) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-    if (auto v = it->vars.find(name); v != it->vars.end())
+    if (auto v = it->vars.find(name); v != it->vars.end()) {
+      if (use && it->ambiguous_placeholder && name == "_")
+        diagnostic(*use, "ambiguous reference to '_'", "E.lookup.ambiguous");
       return v->second;
+    }
     if (it->block_functions.contains(name) ||
         it->using_functions.contains(name))
       return nullptr;
   }
-  if (auto field = implicit_field(name))
+  if (auto field = implicit_field(name)) {
+    if (use && name == "_" && field->owner)
+      lookup_field(field->owner, name, *use);
     return field;
+  }
   for (auto &p : paths(name)) {
     if (auto v = ctx.globals.find(p);
-        v != ctx.globals.end() && !later_member(v->second))
+        v != ctx.globals.end() && !later_member(v->second)) {
+      if (use && v->second->owner && p.ends_with("::_"))
+        lookup_field(v->second->owner, "_", *use);
       return v->second;
+    }
     // [basic.lookup.unqual] A nearer function declaration stops the
     // search even if a variable in an enclosing scope is callable.
     if (visible_template(p) ||
@@ -469,13 +491,32 @@ Overloads Parser::candidates(const string &name) const {
         result.push_back(f);
   return result;
 }
-void Parser::declare(Variable *v) {
+void Parser::check_redeclaration(const string &name, const Loc &loc) const {
+  if (scopes.back().substatement &&
+      scopes[scopes.size() - 2].vars.contains(name))
+    diagnostic(loc, "redefinition of '" + name + "'", "E.decl.redefinition");
+}
+void Parser::declare(Variable *v, bool injected) {
   if (v->name.empty())
     return;
   auto &table =
       v->storage == Storage::Global ? ctx.globals : scopes.back().vars;
   auto it = table.find(v->name);
   auto previous = it == table.end() ? nullptr : it->second;
+  // [basic.scope.scope] Only the later declaration must be
+  // name-independent. A function parameter inhabits the parent scope
+  // even though we keep it in the outermost body table.
+  if (v->storage == Storage::Local && !v->block_static && !v->thread_storage &&
+      !injected && v->name == "_" && ctx.opt.dialect.year >= 26) {
+    if ((previous && previous->storage != Storage::Parameter) ||
+        scopes.back().block_functions.contains("_") ||
+        scopes.back().using_functions.contains("_"))
+      scopes.back().ambiguous_placeholder = true;
+    table[v->name] = v;
+    return;
+  }
+  if (v->storage == Storage::Local)
+    check_redeclaration(v->name, v->loc);
   if (!previous && v->storage == Storage::Global &&
       ctx.block_externals.contains(v->name))
     previous = ctx.block_externals.at(v->name);

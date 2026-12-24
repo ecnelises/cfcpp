@@ -431,6 +431,10 @@ struct BlockFunctions {
 };
 struct Scope {
   Map<Variable *> vars;
+  // A second name-independent declaration makes lookup ambiguous only
+  // from that point and only in this scope.
+  bool ambiguous_placeholder = false;
+  bool substatement = false;
   Map<Ty> names;
   // A simple reflection-name can denote an alias declaration, while
   // ordinary lookup continues to use its canonical target.

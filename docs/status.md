@@ -38,6 +38,21 @@ An empty selection returns `__STDC_EMBED_EMPTY__`. Only an actual directive
 adds an `embedded` edge to the full dependency report, including when it
 selects an empty sequence.
 
+## Name-independent declarations
+
+In C++26 a [name-independent declaration](https://timsong-cpp.github.io/cppwp/n5050/basic.scope.scope)
+can introduce another `_` in the same scope. Each object retains its
+initialization, storage and lifetime. An earlier use of a unique declaration
+remains valid. Once lookup finds two declarations in the same scope,
+referring to `_` by name is ambiguous, including in an unevaluated operand.
+Structured bindings can still select repeated data members by position.
+
+The [block scope rules](https://timsong-cpp.github.io/cppwp/n5050/basic.scope.block)
+give a function body and a loop body their own scope. A single local
+placeholder can therefore hide a parameter or loop variable. An exception
+declaration and the body of its handler share a scope. This distinction
+affects lookup when the handler declares a second placeholder.
+
 ## Rewritten comparisons
 
 [Comparison lookup](../src/front/comparison.cpp) collects direct, rewritten,

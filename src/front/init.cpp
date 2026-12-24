@@ -230,6 +230,9 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         diagnostic(loc, "designated initialization requires an aggregate class",
                    "E.init.designator");
       auto &r = *type->record;
+      for (auto item : args)
+        if (item->text == "_")
+          lookup_field(&r, item->text, item->loc);
       // [dcl.init.aggr] Potential invocation is checked at the use site.
       for (auto field : r.fields)
         if (!field->anonymous_union)

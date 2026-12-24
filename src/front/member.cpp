@@ -100,7 +100,7 @@ Expr Parser::parse_offsetof(Loc loc) {
                  "E.offsetof.type");
     auto record = type->record;
     auto parent = member_owner(record, id.text, id.loc);
-    auto field = parent ? parent->field(id.text) : nullptr;
+    auto field = parent ? lookup_field(parent, id.text, id.loc) : nullptr;
     if (!field || field->is_static || field->type->ref())
       diagnostic(id.loc, "offsetof requires a non-static data member",
                  "E.offsetof.field");
@@ -151,7 +151,7 @@ Expr Parser::member_address(Loc loc) {
       if (member_offset(type->record, parent, id) < 0)
         diagnostic(loc, "ambiguous or inaccessible base member",
                    "E.class.conversion");
-      if (auto field = parent->field(id)) {
+      if (auto field = lookup_field(parent, id, loc)) {
         require_access(*field, loc, type->record);
         if (field->is_bit_field())
           diagnostic(loc, "cannot form a pointer to a bit-field",

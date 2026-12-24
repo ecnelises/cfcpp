@@ -30,7 +30,7 @@ Expr Parser::reflect_expression(Loc loc) {
   auto end = pos;
   auto paths_found = paths(name, is("<"));
   auto type = lookup_type(name);
-  auto var = lookup(name);
+  auto var = lookup(name, &loc);
   if (!var && !is("<") && !type)
     if (auto target = namespace_target(name)) {
       for (auto &p : paths_found)
@@ -130,7 +130,7 @@ Expr Parser::reflect_expression(Loc loc) {
         if (enclosing->record->introduced(declaring, id))
           diagnostic(loc, "reflection names a using-declaration",
                      "E.reflect.using");
-        var = declaring->field(id);
+        var = lookup_field(declaring, id, loc);
       }
     }
   }

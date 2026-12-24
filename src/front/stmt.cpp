@@ -162,9 +162,10 @@ Expr Parser::statement() {
     }
     return ctx.make(N::Return, loc, nullptr, e ? Args{e} : Args{});
   }
-  auto substatement = [&] {
-    push();
-    auto s = statement();
+  auto substatement = [&](bool header = true) {
+    push(header);
+    attributes();
+    auto s = is("{") ? compound(false) : statement();
     leave();
     return s->kind == N::Block ? s : ctx.make(N::Block, s->loc, nullptr, {s});
   };
@@ -249,7 +250,7 @@ Expr Parser::statement() {
   }
   if (take("do")) {
     ++loops;
-    auto body = substatement();
+    auto body = substatement(false);
     --loops;
     need("while");
     need("(");
@@ -450,9 +451,11 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
   need(")");
   ++loops;
   // [basic.scope.block] The outermost loop body cannot redeclare a
-  // name introduced in the for header. Nested blocks may shadow it.
+  // name from the header unless the declaration is name-independent.
+  push(true);
   attributes();
   auto body = is("{") ? compound(false) : statement();
+  leave();
   --loops;
   if (binding)
     body = ctx.make(N::Block, body->loc, nullptr, {binding, body});

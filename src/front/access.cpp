@@ -127,7 +127,7 @@ bool Parser::import_member(const string &name, const Loc &loc) {
   auto key = source->name + "::" + id;
   // Access is checked when the name is introduced. The using-declaration
   // then governs how the member can be named through this derived class.
-  if (auto field = source->field(id))
+  if (auto field = lookup_field(source, id, loc))
     require_access(*field, loc, owner);
   else if (auto item = ctx.globals.find(key); item != ctx.globals.end())
     require_access(*item->second, loc, owner);

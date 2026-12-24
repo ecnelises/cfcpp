@@ -102,8 +102,7 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
       p.declare(v);
     }
     instance.push_back(binding);
-    // [basic.scope.block] A declaration in the outermost body cannot
-    // redeclare the iteration variable or a name from the init-statement.
+    p.push(true);
     auto statement = p.compound(false);
     local_labels(ctx, statement);
     instance.push_back(statement);

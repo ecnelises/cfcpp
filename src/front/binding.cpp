@@ -231,7 +231,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
       element = ctx.use(hidden, id.loc);
     } else {
       auto field = t->array() ? nullptr : fields[i];
-      element = field ? member(object, field->name, id.loc, false)
+      element = field ? project(object, field, id.loc, t->record)
                       : deref(binary("+", object, literal(id.loc, i), id.loc),
                               id.loc);
       declared = field && field->type->ref() ? field->type : element->type;

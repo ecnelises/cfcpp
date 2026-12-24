@@ -621,6 +621,8 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     if (spec.immediate)
       diagnostic(d.loc, "consteval requires a function");
     bool member = field && !spec.is_static;
+    if (field && spec.is_static && owner->field(d.name))
+      diagnostic(d.loc, "duplicate member '" + d.name + "'", "E.sema");
     bool block_extern = !global && spec.external;
     if (!global && spec.inline_decl)
       diagnostic(d.loc, "a block variable cannot be inline", "E.decl.block");
@@ -797,6 +799,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       v->type = ty.qualify(v->type, true);
     if (!member) {
       if (!global && (spec.is_static || block_extern)) {
+        check_redeclaration(d.name, d.loc);
         auto &bindings = scopes.back().vars;
         auto prior = bindings.find(d.name);
         if (prior != bindings.end() &&
@@ -860,7 +863,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                          part->loc, global ? Storage::Global : Storage::Local);
         alias->binding =
             this->member(ctx.use(v, part->loc), part->name, part->loc, false);
-        declare(alias);
+        declare(alias, true);
         if (global)
           publish(alias->name, nullptr, alias);
       }
@@ -954,7 +957,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       attach_annotations(values, v);
     }
     if (member) {
-      if (owner->field(name))
+      if (owner->field(name) &&
+          !(name == "_" && ctx.opt.dialect.year >= 26 &&
+            !owner->anonymous_union && !owner->anonymous_holder(name)))
         diagnostic(d.loc, "duplicate member '" + name + "'",
                    owner->anonymous_holder(name) ? "E.union.conflict"
                                                  : "E.sema");
@@ -1764,7 +1769,7 @@ void Parser::function_body(Function *f) {
       do {
         auto id = peek();
         auto name = qualified_id();
-        auto field = f->owner->field(name);
+        auto field = lookup_field(f->owner, name, id.loc);
         if (is("<") || !field) {
           Ty selected =
               is("<") ? template_type(name, id.loc) : lookup_type(name);

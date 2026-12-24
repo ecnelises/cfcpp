@@ -73,7 +73,7 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc,
   return result;
 }
 Expr Parser::named(string name, Loc loc) {
-  if (auto v = lookup(name)) {
+  if (auto v = lookup(name, &loc)) {
     if (v->storage == Storage::Field) {
       if (owner && owner->lambda && !owner->field(name) &&
           owner->field("__cf_host")) {
@@ -112,7 +112,7 @@ Expr Parser::named(string name, Loc loc) {
     auto scope = lookup_type(scope_of(name));
     if (scope && scope->object())
       if (auto base = member_owner(scope->record, id, loc))
-        if (auto field = base->field(id)) {
+        if (auto field = lookup_field(base, id, loc)) {
           require_access(*field, loc, scope->record);
           if (self && owner && owner->offset_to(scope->record, false) >= 0) {
             auto object = id_expression(self, loc);
@@ -275,6 +275,41 @@ Expr Parser::arrow_pointer(Expr object, Loc loc) {
   }
   return object;
 }
+// A structured binding selects a subobject by position, even if no
+// id-expression could unambiguously designate that member.
+Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through) {
+  auto record = object->type->record;
+  if (field->owner && record != field->owner) {
+    auto delta = member_offset(record, field->owner, field->name);
+    if (delta < 0)
+      diagnostic(loc, "ambiguous or inaccessible base member",
+                 "E.class.conversion");
+    record = field->owner;
+    object = base_cast(object,
+                       ty.qualify(record->type, object->type->is_const,
+                                  object->type->is_volatile),
+                       delta);
+    object->access_through = through;
+  }
+  require_access(*field, loc, through);
+  auto type = field->type;
+  if (type->ref())
+    type = type->elem;
+  else
+    type = ty.qualify(type, object->type->is_const && !field->mutable_field,
+                      object->type->is_volatile);
+  if (in_contract && record->lambda && owner == record) {
+    if (field->name == "__cf_host" && type->ptr())
+      type = ty.ptr(ty.qualify(type->elem, true, false));
+    else
+      type = ty.qualify(type, true, false);
+  }
+  auto result = ctx.make(N::Field, loc, type, {object}, field->name);
+  result->var = field;
+  result->lvalue = object->lvalue || field->type->ref();
+  result->xvalue = !result->lvalue;
+  return result;
+}
 Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
                     bool read_arguments, Ty conversion) {
   if (arrow)
@@ -334,31 +369,14 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   }
   if (qualified_call && name.starts_with('~'))
     return explicit_destructor(object, false, loc, &tokens[pos - 1]);
-  if (auto field = record->field(name)) {
+  if (auto field = lookup_field(record, name, loc)) {
     if (field->owner != record)
       if (auto holder = record->anonymous_holder(name)) {
         require_access(holder->owner, holder->access, name, loc, through);
         auto inner = member(object, holder->name, loc, false);
         return member(inner, name, loc, false);
       }
-    require_access(*field, loc, through);
-    auto type = field->type;
-    if (type->ref())
-      type = type->elem;
-    else
-      type = ty.qualify(type, object->type->is_const && !field->mutable_field,
-                        object->type->is_volatile);
-    if (in_contract && record->lambda && owner == record) {
-      if (name == "__cf_host" && type->ptr())
-        type = ty.ptr(ty.qualify(type->elem, true, false));
-      else
-        type = ty.qualify(type, true, false);
-    }
-    auto result = ctx.make(N::Field, loc, type, {object}, name);
-    result->var = field;
-    result->lvalue = object->lvalue || field->type->ref();
-    result->xvalue = !result->lvalue;
-    return result;
+    return project(object, field, loc, through);
   }
   string qualified = record->name + "::" + name;
   if (ctx.globals.contains(qualified)) {

@@ -132,7 +132,9 @@ class Parser {
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false) const;
   Variable *implicit_field(const string &name, bool as_template = false) const;
-  Variable *lookup(const string &name) const;
+  Variable *lookup(const string &name, const Loc *use = nullptr) const;
+  Variable *lookup_field(Record *record, const string &name,
+                         const Loc &loc) const;
   vector<string> function_paths(const string &name,
                                 bool nonmember = false) const;
   Overloads candidates(const string &name) const;
@@ -147,10 +149,13 @@ class Parser {
                             const vector<Tokens> *explicit_list = nullptr,
                             Overloads initial = {});
   Overloads free_operators(const string &name, const Args &args, Loc loc);
-  void declare(Variable *v);
+  void check_redeclaration(const string &name, const Loc &loc) const;
+  void declare(Variable *v, bool injected = false);
   void alias(string name, Ty t, Loc loc);
   void declare_alias(const string &name, Ty t, Loc loc, const Args &values);
-  void push() { scopes.emplace_back(); }
+  void push(bool substatement = false) {
+    scopes.emplace_back().substatement = substatement;
+  }
   void leave() { scopes.pop_back(); }
   Expr literal(Loc loc, uint64_t n, K k = K::Int) {
     auto result = ctx.literal(loc, ty[k], n);
@@ -281,6 +286,7 @@ class Parser {
   Expr numeric_literal(const Token &token, size_t suffix, bool floating);
   Expr member(Expr object, string name, Loc loc, bool arrow,
               bool read_arguments = true, Ty conversion = nullptr);
+  Expr project(Expr object, Variable *field, Loc loc, Record *through);
   Expr overload_operator(const string &op, Expr a, Expr b, Loc loc);
   void declare_comparison(Function *comparison);
   void define_comparisons(Record &record);
