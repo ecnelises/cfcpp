@@ -14,6 +14,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def suite(tool):
     class Source(unittest.TestCase):
+        def test_builtin_symbols(self):
+            source = """#include <stdfloat>
+void tag(float) {}
+void tag(double) {}
+void tag(long double) {}
+void tag(std::float32_t) {}
+void tag(std::float64_t) {}
+void tag(decltype(nullptr)) {}
+"""
+            expected = {"_Z3tag" + code for code in ("f", "d", "e", "DF32_", "DF64_", "Dn")}
+            for year in (23, 26):
+                tree = json.loads(tool("", f"-std=c++{year}", "--emit-ast", "-", input=source))
+                self.assertEqual({f["symbol"] for f in tree["functions"] if f["name"] == "tag"},
+                                 expected)
+
         def test_contract_modes(self):
             source = """#include <contracts>
 using namespace std::contracts;

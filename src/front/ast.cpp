@@ -250,8 +250,9 @@ string type_code(Ty t) {
     return string(t->is_volatile ? "V" : "") + (t->is_const ? "K" : "") +
            type_code(t->plain);
   static constexpr string_view builtin[] = {
-      "v", "b", "c", "a", "h", "Du", "Ds", "Di", "w", "s",  "t",
-      "i", "j", "l", "m", "x", "y",  "f",  "d",  "e", "Dn", "Da"};
+      "v", "b", "c", "a", "h", "Du", "Ds", "Di", "w",     "s",     "t",  "i",
+      "j", "l", "m", "x", "y", "f",  "d",  "e",  "DF32_", "DF64_", "Dn", "Da"};
+  static_assert(std::size(builtin) == int(K::Auto) + 1);
   if (t->k <= K::Auto)
     return string(builtin[int(t->k)]);
   if (t->ptr())
