@@ -99,8 +99,21 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
         result = functions(source->name + "::" + name, rest, loc, nullptr,
                            nullptr, left);
     }
+    // [over.match.oper] Without a class operand, a non-member
+    // candidate must match an enum operand at its actual position.
+    bool has_class = std::ranges::any_of(
+        operands, [](Expr e) { return e->type && e->type->object(); });
+    auto matches_enum = [&](Function *f) {
+      for (size_t i = 0; i < operands.size() && i < f->params.size(); ++i) {
+        auto t = operands[i]->type;
+        auto p = f->params[i]->type;
+        if (t && t->k == K::Enum && t->plain == (p->ref() ? p->elem : p)->plain)
+          return true;
+      }
+      return false;
+    };
     for (auto f : free_operators(name, operands, loc))
-      if (!f->owner)
+      if (!f->owner && (has_class || matches_enum(f)))
         result.push_back(f);
     return result;
   };
@@ -124,6 +137,27 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
   bool rewritten = !rewrites.forward.empty() || !rewrites.reverse.empty();
   if (set.empty() && !rewritten)
     return nullptr;
+  // [over.built] The exact (E, E) comparison competes with
+  // conversions to a class and with generic operators. A non-template
+  // declaration with the same parameter list suppresses this candidate.
+  Function builtin;
+  Variable lhs{}, rhs{};
+  if ((equality || ordering) && first->type && first->type->k == K::Enum &&
+      second && second->type && first->type->plain == second->type->plain) {
+    auto type = first->type->plain;
+    auto replaces = [type](Function *f) {
+      return !f->owner && !f->function_template && f->params.size() == 2 &&
+             f->params[0]->type->plain == type &&
+             f->params[1]->type->plain == type;
+    };
+    if (!std::ranges::any_of(set, replaces) &&
+        !std::ranges::any_of(rewrites.forward, replaces) &&
+        !std::ranges::any_of(rewrites.reverse, replaces)) {
+      lhs.type = rhs.type = type;
+      builtin.params = {&lhs, &rhs};
+      set.push_back(&builtin);
+    }
+  }
   Args rest;
   if (second)
     rest.push_back(second);
@@ -139,6 +173,8 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
     diagnostic(loc, failure.deleted->deleted_diagnostic(name),
                "E.overload.deleted");
   }
+  if (*selected == &builtin)
+    return nullptr;
   if (rewrites.reversed)
     std::swap(first, second);
   auto f = *selected;
