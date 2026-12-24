@@ -68,6 +68,7 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   if (opt.dialect.year >= 23) {
     add("__STDCPP_FLOAT32_T__");
     add("__STDCPP_FLOAT64_T__");
+    add("__cpp_auto_cast", "202110L");
     add("__cpp_if_consteval", "202106L");
     add("__cpp_named_character_escapes", "202207L");
     add("__cpp_explicit_this_parameter", "202110L");

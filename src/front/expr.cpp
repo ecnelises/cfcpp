@@ -609,6 +609,37 @@ Expr Parser::primary() {
   if (type_start()) {
     Spec spec;
     auto type = specifiers(spec);
+    if (type->k == K::Auto) {
+      // [dcl.type.auto.deduct] Both forms deduce from one expression.
+      // Braces affect constructor selection after deduction.
+      since(23, t.loc, "auto in a functional cast");
+      if (!t.is("auto") || type != ty[K::Auto])
+        diagnostic(t.loc, "expected plain auto in a functional cast",
+                   "E.type.auto");
+      Expr braces = nullptr;
+      Args args;
+      if (is("{")) {
+        braces = braced();
+        args = braces->children;
+      } else {
+        need("(");
+        args = list(")");
+      }
+      if (args.size() != 1 || !args[0]->type || args[0]->type->k == K::Void)
+        diagnostic(t.loc, "auto conversion requires one typed expression",
+                   "E.type.auto");
+      type = deduce(type, args[0], t.loc);
+      require_destructor(type, t.loc);
+      if (!type->object())
+        return convert(args[0], type, true);
+      if (braces) {
+        auto init = direct_list(type, braces);
+        if (!init->lvalue && !init->xvalue)
+          return init;
+        args[0] = init;
+      }
+      return construct(type, std::move(args), t.loc);
+    }
     if (type->k == K::Deduced) {
       bool list_init = is("{");
       Expr init;

@@ -10,9 +10,10 @@ Ty Parser::decltype_specifier() {
   need("decltype");
   Ty t = nullptr;
   need("(");
-  if (take("auto"))
+  if (is("auto") && is(")", 1)) {
+    pop();
     t = ty.decltype_auto;
-  else {
+  } else {
     ++unevaluated;
     Expr e = expression();
     --unevaluated;
