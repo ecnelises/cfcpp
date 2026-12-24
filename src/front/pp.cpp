@@ -1,4 +1,5 @@
 #include "front/pp.hpp"
+#include "front/predefined.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
@@ -16,6 +17,58 @@ Tokens line_tokens(string_view text, Dialect d) {
   return tokens;
 }
 } // namespace
+void check_macro_name(const Token &origin, int year, bool object_like) {
+  // [cpp.replace.general] likely and unlikely admit function-like
+  // macros. Neither can be replaced by an object-like macro.
+  auto &name = origin.text;
+  if (!object_like && (name == "likely" || name == "unlikely"))
+    return;
+  auto reserved = [&] {
+    if (keyword(name) || alternative(name) != name ||
+        attribute_version(name, year))
+      return true;
+    constexpr string_view names[] = {"final",
+                                     "import",
+                                     "module",
+                                     "override",
+                                     "defined",
+                                     "__has_include",
+                                     "__has_cpp_attribute",
+                                     "__cplusplus",
+                                     "__DATE__",
+                                     "__TIME__",
+                                     "__FILE__",
+                                     "__LINE__",
+                                     "__STDC__",
+                                     "__STDC_HOSTED__",
+                                     "__STDC_ISO_10646__",
+                                     "__STDC_MB_MIGHT_NEQ_WC__",
+                                     "__STDC_VERSION__",
+                                     "__STDCPP_DEFAULT_NEW_ALIGNMENT__",
+                                     "__STDCPP_THREADS__"};
+    if (std::ranges::find(names, name) != std::end(names))
+      return true;
+    if (year == 20 && name == "__STDCPP_STRICT_POINTER_SAFETY__")
+      return true;
+    if (year >= 23 &&
+        (name == "__STDCPP_FLOAT16_T__" || name == "__STDCPP_FLOAT32_T__" ||
+         name == "__STDCPP_FLOAT64_T__" || name == "__STDCPP_FLOAT128_T__" ||
+         name == "__STDCPP_BFLOAT16_T__"))
+      return true;
+    if (year >= 26 &&
+        (name == "pre" || name == "post" || name == "contract_assert" ||
+         name == "__has_embed" || name == "__STDC_EMBED_NOT_FOUND__" ||
+         name == "__STDC_EMBED_FOUND__" || name == "__STDC_EMBED_EMPTY__"))
+      return true;
+    if (name.starts_with("__cpp_") && !name.starts_with("__cpp_lib_"))
+      for (auto &feature : language_features)
+        if (name == feature.name && feature.value(year))
+          return true;
+    return false;
+  };
+  if (reserved())
+    fail(origin.loc, "invalid macro name '" + name + "'", "E.cpp.macro");
+}
 Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
     : opt(opts), headers(cache ? *cache : local_cache), search(opt.include) {
   if (!opt.nostdinc && !opt.resources.empty()) {
@@ -51,38 +104,13 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   };
   auto t = opt.target;
   add("__CFCPP__");
-  add("__cpp_modules", "201907L");
-  add("__cpp_inheriting_constructors", "201511L");
-  add("__cpp_deduction_guides", opt.dialect.year >= 26 ? "202207L" : "201907L");
-  add("__cpp_consteval", opt.dialect.year >= 23 ? "202211L" : "201811L");
-  add("__cpp_char8_t", opt.dialect.year >= 23 ? "202207L" : "201811L");
-  add("__cpp_static_assert", opt.dialect.year >= 26 ? "202306L" : "201411L");
-  add("__cpp_raw_strings", "200710L");
-  add("__cpp_unicode_characters", "200704L");
-  add("__cpp_unicode_literals", "200710L");
-  if (opt.dialect.year >= 26) {
-    add("__cpp_deleted_function", "202403L");
-    add("__cpp_contracts", "202502L");
-    add("__cpp_expansion_statements", "202506L");
-    add("__cpp_impl_reflection", "202603L");
-    add("__cpp_placeholder_variables", "202306L");
-    add("__cpp_variadic_friend", "202403L");
-    add("__cpp_template_parameters", "202502L");
-  }
+  for (auto &feature : language_features)
+    if (auto version = feature.value(opt.dialect.year))
+      add(feature.name, to_string(version) + "L");
   if (opt.dialect.year >= 23) {
     add("__STDCPP_FLOAT32_T__");
     add("__STDCPP_FLOAT64_T__");
-    add("__cpp_auto_cast", "202110L");
-    add("__cpp_if_consteval", "202106L");
-    add("__cpp_named_character_escapes", "202207L");
-    add("__cpp_explicit_this_parameter", "202110L");
-    add("__cpp_static_call_operator", "202207L");
-    add("__cpp_multidimensional_subscript", "202211L");
   }
-  add("__cpp_impl_coroutine", "201902L");
-  add("__cpp_impl_destroying_delete", "201806L");
-  add("__cpp_sized_deallocation", "201309L");
-  add("__cpp_aligned_new", "201606L");
   add("__cplusplus", to_string(opt.dialect.macro()) + "L");
   if (opt.dialect.future) {
     add("__CFCPP_FUTURE__");
@@ -90,7 +118,10 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
       add("__CFCPP_PROPOSAL_" + paper + "__");
   }
   add("__STDC_HOSTED__", opt.freestanding ? "0" : "1");
-  add("__STDCPP_DEFAULT_NEW_ALIGNMENT__", "16UL");
+  if (!opt.freestanding)
+    add("__STDCPP_THREADS__");
+  add("__STDCPP_DEFAULT_NEW_ALIGNMENT__",
+      t.long_size() == 8 ? "16UL" : "16ULL");
   add("__SIZEOF_LONG__", to_string(t.long_size()));
   add("__SIZEOF_POINTER__", "8");
   add("__CHAR_BIT__", "8");
@@ -330,9 +361,11 @@ void Preprocessor::file(const fs::path &path, string_view source) {
           if (t.is("%:") || t.is("%:%:"))
             t.text = alternative(t.text);
         define(line);
-      } else if (op == "undef")
-        undefine(single());
-      else if (op == "include" || op == "embed")
+      } else if (op == "undef") {
+        auto name = single();
+        check_macro_name(line.front(), opt.dialect.year, false);
+        undefine(name);
+      } else if (op == "include" || op == "embed")
         include(std::move(line), loc, op == "embed");
       else if (op == "error")
         bad(loc, "#error " + render(line, true));

@@ -1,4 +1,5 @@
 #include "front/pp.hpp"
+#include "front/predefined.hpp"
 #include <algorithm>
 #include <array>
 #include <deque>
@@ -32,13 +33,14 @@ void Preprocessor::define(const Tokens &line) {
     bad(line.empty() ? Loc{} : line.front().loc, "expected a macro name");
   auto &origin = line.front();
   auto &name = origin.text;
-  if (name == "defined" || alternative(name) != name || special(name))
-    bad(origin.loc, "invalid macro name '" + name + "'");
   Macro def;
   size_t p = 1;
   auto has = [&](string_view s) { return p < line.size() && line[p].is(s); };
-  if (has("(") && !line[p].space) {
-    def.function = true;
+  def.function = has("(") && !line[p].space;
+  check_macro_name(origin, opt.dialect.year, !def.function);
+  if (special(name))
+    bad(origin.loc, "invalid macro name '" + name + "'");
+  if (def.function) {
     ++p;
     if (!has(")")) {
       for (;;) {
@@ -254,6 +256,8 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
         return item.token.kind != Kind::Newline;
       });
       if (open == todo.end() || !open->token.is("(")) {
+        if (builtin)
+          bad(t.loc, "expected '(' after '" + t.text + "'");
         out.push_back(std::move(t));
         continue;
       }
@@ -301,22 +305,12 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
         value = resource(std::move(args[0]), t.loc, true, depth + 1);
       else if (t.is("__has_cpp_attribute")) {
         auto tokens = expand(args[0], depth + 1);
-        static const std::unordered_map<string, int> versions = {
-            {"deprecated", 201309},
-            {"maybe_unused", 201603},
-            {"fallthrough", 201603},
-            {"nodiscard", 201907},
-            {"likely", 201803},
-            {"unlikely", 201803},
-            {"no_unique_address", 201803},
-            {"noreturn", 200809}};
-        auto key = render(tokens, true);
-        if (versions.contains(key))
-          value = versions.at(key);
-        if (key == "assume" && opt.dialect.year >= 23)
-          value = 202207;
-        if (tokens.size() == 3 && tokens[0].is("cfcpp") && tokens[1].is("::") &&
-            tokens[2].is("literal_max"))
+        if (tokens.size() == 1 && tokens[0].id())
+          value = attribute_version(tokens[0].text, opt.dialect.year);
+        else if (tokens.size() != 3 || !tokens[0].id() || !tokens[1].is("::") ||
+                 !tokens[2].id())
+          bad(t.loc, "expected an attribute token in __has_cpp_attribute");
+        else if (tokens[0].is("cfcpp") && tokens[2].is("literal_max"))
           value = 1;
       } else {
         auto tokens = std::move(args[0]);
@@ -329,7 +323,8 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
         value = !find(h).empty();
       }
       t.kind = Kind::Number;
-      t.text = to_string(value);
+      bool date = t.is("__has_cpp_attribute") && value > 1;
+      t.text = to_string(value) + (date ? "L" : "");
       out.push_back(std::move(t));
       continue;
     }

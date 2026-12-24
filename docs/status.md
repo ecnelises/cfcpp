@@ -23,6 +23,29 @@ This project is based on the publicly available working drafts [N4861](https://t
 
 The native [exception implementation](threads.md#exceptions) keeps propagation state per thread and shares retained records across threads. A freestanding pool has up to 16 slots per throwing unit. Hosted builds can allocate additional records from the heap. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+## Predefined language macros
+
+The [feature table](../src/front/predefined.hpp) records a separate
+date for each draft. A zero entry leaves a name undefined. The
+[C++20](../tests/conformance/cases/preprocessor/features-20.cpp),
+[C++23](../tests/conformance/cases/preprocessor/features-23.cpp) and
+[C++26](../tests/conformance/cases/preprocessor/features-26.cpp)
+checks compare the values and literal types with
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/cpp.predefined),
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/cpp.predefined) and
+[N5050](https://timsong-cpp.github.io/cppwp/n5050/cpp.predefined).
+These dates select language revisions. Individual features still have
+the implementation limits described on this page.
+
+Hosted targets define `__STDCPP_THREADS__`. The default allocation
+alignment is 16 with the target's `std::size_t` type, including on
+[Windows](../tests/conformance/cases/preprocessor/predefined-allocation.cpp).
+The preprocessor diagnoses attempts to change standard predefined names
+in all three modes. The
+[attribute query](https://timsong-cpp.github.io/cppwp/n5050/cpp.cond)
+expands macros before checking the attribute token. An unknown vendor
+attribute yields zero. The extension `cfcpp::literal_max` yields one.
+
 ## Binary resources
 
 C++26 [resource inclusion](https://timsong-cpp.github.io/cppwp/n5050/cpp.embed)

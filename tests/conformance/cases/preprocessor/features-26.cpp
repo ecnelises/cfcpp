@@ -1,0 +1,86 @@
+/* cf-test
+purpose = "Check the values and long literal types of the C++26 language feature macros."
+clauses = ["cpp.predefined"]
+mode = "constexpr"
+years = [26]
+*/
+constexpr bool feature(long n, long expected) { return n == expected; }
+constexpr bool feature(int, long) { return false; }
+static_assert(feature(__cpp_aggregate_bases, 201603L));
+static_assert(feature(__cpp_aggregate_nsdmi, 201304L));
+static_assert(feature(__cpp_aggregate_paren_init, 201902L));
+static_assert(feature(__cpp_alias_templates, 200704L));
+static_assert(feature(__cpp_aligned_new, 201606L));
+static_assert(feature(__cpp_attributes, 200809L));
+static_assert(feature(__cpp_auto_cast, 202110L));
+static_assert(feature(__cpp_binary_literals, 201304L));
+static_assert(feature(__cpp_capture_star_this, 201603L));
+static_assert(feature(__cpp_char8_t, 202207L));
+static_assert(feature(__cpp_concepts, 202002L));
+static_assert(feature(__cpp_conditional_explicit, 201806L));
+static_assert(feature(__cpp_consteval, 202211L));
+static_assert(feature(__cpp_constexpr, 202406L));
+static_assert(feature(__cpp_constexpr_dynamic_alloc, 201907L));
+static_assert(feature(__cpp_constexpr_exceptions, 202411L));
+static_assert(feature(__cpp_constexpr_in_decltype, 201711L));
+static_assert(feature(__cpp_constexpr_virtual_inheritance, 202506L));
+static_assert(feature(__cpp_constinit, 201907L));
+static_assert(feature(__cpp_contracts, 202502L));
+static_assert(feature(__cpp_decltype, 200707L));
+static_assert(feature(__cpp_decltype_auto, 201304L));
+static_assert(feature(__cpp_deduction_guides, 202207L));
+static_assert(feature(__cpp_delegating_constructors, 200604L));
+static_assert(feature(__cpp_deleted_function, 202403L));
+static_assert(feature(__cpp_designated_initializers, 201707L));
+static_assert(feature(__cpp_enumerator_attributes, 201411L));
+static_assert(feature(__cpp_expansion_statements, 202506L));
+static_assert(feature(__cpp_explicit_this_parameter, 202110L));
+static_assert(feature(__cpp_fold_expressions, 201603L));
+static_assert(feature(__cpp_generic_lambdas, 201707L));
+static_assert(feature(__cpp_guaranteed_copy_elision, 201606L));
+static_assert(feature(__cpp_hex_float, 201603L));
+static_assert(feature(__cpp_if_consteval, 202106L));
+static_assert(feature(__cpp_if_constexpr, 201606L));
+static_assert(feature(__cpp_impl_coroutine, 201902L));
+static_assert(feature(__cpp_impl_destroying_delete, 201806L));
+static_assert(feature(__cpp_impl_reflection, 202603L));
+static_assert(feature(__cpp_impl_three_way_comparison, 201907L));
+static_assert(feature(__cpp_implicit_move, 202207L));
+static_assert(feature(__cpp_inheriting_constructors, 201511L));
+static_assert(feature(__cpp_init_captures, 201803L));
+static_assert(feature(__cpp_initializer_lists, 200806L));
+static_assert(feature(__cpp_inline_variables, 201606L));
+static_assert(feature(__cpp_lambdas, 200907L));
+static_assert(feature(__cpp_modules, 201907L));
+static_assert(feature(__cpp_multidimensional_subscript, 202211L));
+static_assert(feature(__cpp_named_character_escapes, 202207L));
+static_assert(feature(__cpp_namespace_attributes, 201411L));
+static_assert(feature(__cpp_noexcept_function_type, 201510L));
+static_assert(feature(__cpp_nontype_template_args, 201911L));
+static_assert(feature(__cpp_nontype_template_parameter_auto, 201606L));
+static_assert(feature(__cpp_nsdmi, 200809L));
+static_assert(feature(__cpp_pack_indexing, 202311L));
+static_assert(feature(__cpp_placeholder_variables, 202306L));
+static_assert(feature(__cpp_pp_embed, 202502L));
+static_assert(feature(__cpp_range_based_for, 202211L));
+static_assert(feature(__cpp_raw_strings, 200710L));
+static_assert(feature(__cpp_ref_qualifiers, 200710L));
+static_assert(feature(__cpp_return_type_deduction, 201304L));
+static_assert(feature(__cpp_rvalue_references, 200610L));
+static_assert(feature(__cpp_size_t_suffix, 202011L));
+static_assert(feature(__cpp_sized_deallocation, 201309L));
+static_assert(feature(__cpp_static_assert, 202306L));
+static_assert(feature(__cpp_static_call_operator, 202207L));
+static_assert(feature(__cpp_structured_bindings, 202411L));
+static_assert(feature(__cpp_template_parameters, 202502L));
+static_assert(feature(__cpp_template_template_args, 201611L));
+static_assert(feature(__cpp_threadsafe_static_init, 200806L));
+static_assert(feature(__cpp_trivial_union, 202603L));
+static_assert(feature(__cpp_unicode_characters, 200704L));
+static_assert(feature(__cpp_unicode_literals, 200710L));
+static_assert(feature(__cpp_user_defined_literals, 200809L));
+static_assert(feature(__cpp_using_enum, 201907L));
+static_assert(feature(__cpp_variable_templates, 201304L));
+static_assert(feature(__cpp_variadic_friend, 202403L));
+static_assert(feature(__cpp_variadic_templates, 200704L));
+static_assert(feature(__cpp_variadic_using, 201611L));
