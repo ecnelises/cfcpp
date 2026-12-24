@@ -44,18 +44,29 @@ try {
 
 ## Desktop measurements
 
-The first Apple Silicon run used Chrome 159.0.8154.113 with intercepted local assets. The native C client, isolated native CLI, Node and browser agreed on 22 projects after comparing provider identity separately. A 23rd case exercised the explicit floating environment restriction. The tests compare diagnostics, values, streams, step counts, traces and project inputs. The same run checked cancellation, deadline recovery and refusal of a corrupted pack.
+The Apple Silicon run used engine `18ebf61a` and Chrome 159.0.8154.113 with intercepted local assets. The native C client, isolated native CLI, Node and browser agreed on 36 projects after comparing provider identity separately. The [corpus](../tests/worker.py) checks diagnostics, values, streams, step counts, traces and project inputs. Only the checked VM can run locally under this profile.
+
+| Checked jobs | Count | Native C and isolated CLI | Node and Chrome |
+|---|---:|---|---|
+| Translation, layout, constant evaluation and three range lifetimes | 7 | Match | Match |
+| Unicode and constraint diagnostics, byte streams, numeric values and clock | 8 | Match | Match |
+| Allocation and step limits, trace truncation and erroneous reads | 4 | Match | Match |
+| Records, ranges and modules | 3 | Match | Match |
+| [Integration programs](standards.md#behavior-across-editions) at their first supported edition | 9 | Match | Match |
+| Two expected observers, assumption, likelihood conflict and nested fallthrough | 5 | Match | Match |
+| Floating environment query | 1 | Returns 1 | Explicit `E.worker.fenv` refusal |
 
 | Measurement | Result |
 |---|---:|
-| Engine Wasm bytes, raw / gzip | 4,376,937 / 1,397,946 |
-| 679 resource files as JSON, raw / gzip | 3,061,445 / 610,414 |
-| Cold small check including Worker startup | 111 ms |
+| Engine Wasm bytes, raw / gzip | 4,383,203 / 1,400,560 |
+| 679 resource files as JSON, raw / gzip | 3,062,581 / 610,650 |
+| Cold small check including Worker startup | 121 ms |
 | Warm small check / run p95, 100 each | 0.2 / 0.2 ms |
-| Records with first pack load | 375 ms |
-| Ranges / module project, cached pack | 111 / 815 ms |
+| Records with first pack load | 412 ms |
+| Ranges / module project, cached pack | 119 / 888 ms |
+| Cancellation request to client result | 0.2 ms |
 | Wasm linear memory, initial / after module project | 64 / 374 MiB |
 
-These figures measure local delivery. The client timer includes copying and serialization, without network latency. Linear memory stayed at 392,036,352 bytes over the subsequent 200 jobs. Live allocations and process RSS were not measured. A physical mobile browser, constrained networks, long-running template workloads and offline persistent caching remain unqualified.
+These figures measure local delivery. The client timer includes copying and serialization, without network latency. Linear memory stayed at 392,036,352 bytes over the subsequent 200 warm jobs. The same run checked deadline recovery and refusal of a corrupted pack. Live allocations, process RSS and time to reclaim a terminated Worker were not measured. A physical mobile browser, constrained networks, long-running template workloads and offline persistent caching remain unqualified.
 
 The [macOS runner](../scripts/checked_job.py) accepts only a length-bounded request on stdin and invokes the built driver with fixed flags in an ephemeral directory. It uses the system dyld bootstrap profile, default-deny sandbox rules, reduced environment, process CPU and file limits and an external deadline. It fails closed if the sandbox cannot be applied. This is a local measurement tool for trusted fixtures. It has no enforced total memory ceiling, depends on private macOS sandbox rules and is unsuitable as a public compilation service.

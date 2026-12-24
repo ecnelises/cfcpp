@@ -14,6 +14,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import checked_job
 
 
+STANDARDS = {p.stem: p for p in sorted((ROOT / "tests/programs/standards").glob("*.cpp"))}
+LIBRARY = {"records", "ranges", "modules", "expected-23", "expected-26"} | {
+    name for name, path in STANDARDS.items() if "#include" in path.read_text()}
+REJECTIONS = {"fold": "E.overload.ambiguous", "unicode": "E.parse",
+              "fallthrough": "E.attribute.fallthrough", "likelihood": "E.attribute.likelihood",
+              "expected-26": "E.static_assert"}
+
+
 def job(name, source, edition=23, **opts):
     project = {"roots": ["main.cpp"], "files": [{"path": "main.cpp", "utf8": source}]}
     return dict({"schema": "cfcpp.request/1", "operation": "run", "project": project,
@@ -54,16 +62,22 @@ int main(){int a[3]={0,0,42}; int *p=a+2; return p-a==2 ? *p : 0;}""")
     roots = ["examples/modules/" + f for f in ("main.cpp", "area.cpp", "geometry.cppm", "point.cppm")]
     yield job("modules", "", project={"roots": roots, "files": [
         {"path": path, "utf8": (ROOT / path).read_text()} for path in roots]})
+    for name, path in STANDARDS.items():
+        yield job(name, path.read_text(), int(name.split("-", 1)[0]))
+    fixtures = ROOT / "tests/conformance/cases"
+    source = (fixtures / "library/expected-void-move.cpp").read_text()
+    for year in (23, 26):
+        yield job(f"expected-{year}", source, year)
+    yield job("assume", (fixtures / "language/assume-condition.cpp").read_text())
+    yield job("likelihood", (fixtures / "diagnostics/likelihood-conflict.cpp").read_text(), 20)
+    yield job("fallthrough", (fixtures / "diagnostics/fallthrough-nested.cpp").read_text())
     yield job("fenv", "int main(){return __builtin_cfcpp_fenv_get()!=0;}")
 
 
-LIBRARY = {"records", "ranges", "modules"}
-
-
 def validate(name, result):
-    if name in ("unicode", "fold"):
+    if name in REJECTIONS:
         assert result["translation"]["status"] == "rejected"
-        assert result["diagnostics"][-1]["code"] == {"fold": "E.overload.ambiguous", "unicode": "E.parse"}[name]
+        assert result["diagnostics"][-1]["code"] == REJECTIONS[name]
     elif name == "check":
         assert result["translation"]["status"] == "accepted"
     elif name in ("steps", "large", "erroneous"):
@@ -76,6 +90,7 @@ def validate(name, result):
             assert execution["return"]["bits"] == {"nan": "0x7ff8000000000042", "zero": "0x8000000000000000"}[name]
         else:
             expected = {"tiny": 42, "range-20": 1, "layout": 42, "constexpr": 45, "binary": 255,
+                        "assume": 42, "expected-23": 42, **dict.fromkeys(STANDARDS, 42),
                         "u64": 2**64 - 1, "i64": -2**63, "clock": 96, "trace": 1500, "ranges": 45, "fenv": 1}
             assert execution["return"]["decimal"] == str(expected.get(name, 0)), (name, execution)
         if name == "binary":
