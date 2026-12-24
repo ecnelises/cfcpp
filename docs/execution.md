@@ -1,4 +1,4 @@
-# Senders, schedulers and scopes
+# Senders, schedulers, scopes and tasks
 
 `-std=c++26` enables the sender and receiver interfaces in
 [`<execution>`](../lib/c++/include/execution). The earlier
@@ -101,6 +101,58 @@ value, including across wrappers with different allocators. Its backend
 uses the supplied allocator for ownership and for operations too large
 to fit in the proxy storage.
 
+## Coroutines and tasks
+
+A coroutine can [await a sender](https://timsong-cpp.github.io/cppwp/n5050/exec.as.awaitable)
+by deriving its promise from `with_awaitable_senders<Promise>` or using
+`as_awaitable` directly. A value completion resumes it with no value, one
+decayed value or a tuple. An error resumes it with an exception. A stopped
+operation transfers control through the promise's `unhandled_stopped()`.
+The reverse path in [`connect`](../lib/c++/include/__cf/exec_await)
+turns an awaitable into an operation. Its coroutine suspends before calling
+the receiver, which can destroy the operation during the call.
+
+```cpp
+#include <execution>
+#include <tuple>
+
+using namespace std::execution;
+
+task<int> product() {
+  auto args = co_await when_all(just(6), just(7));
+  co_return std::get<0>(args) * std::get<1>(args);
+}
+
+int main() {
+  auto result = std::this_thread::sync_wait(product());
+  return std::get<0>(*result);
+}
+```
+
+A [`task<T, Environment>`](../lib/c++/include/__cf/exec_task) owns a
+suspended frame. Connecting an rvalue transfers ownership to the
+[operation](../lib/c++/include/__cf/exec_task_state). Starting the operation
+associates its receiver, start scheduler and environment with the promise.
+The default scheduler type is `task_scheduler`. Awaited work can run on
+another scheduler. [`affine`](../lib/c++/include/__cf/exec_affine) routes
+completion back to the start scheduler when it is infallible. Choosing
+`inline_scheduler` as the environment's `start_scheduler_type` allows the
+task to resume directly on a worker.
+
+The first stop token query sets up cancellation. If the receiver supplies
+the expected token type by value, the task uses it directly. Otherwise a
+callback connects the receiver's token to the task's stop source. For an
+unstoppable receiver the built-in token types use a disconnected token.
+
+The [promise](https://timsong-cpp.github.io/cppwp/n5050/task.promise)
+stores results outside the frame. It destroys the frame before publishing
+a value, a stop or an error. A task can use `co_yield with_error{e}` when
+exactly one declared error type accepts the argument. The promise converts
+the error after destroying the frame. An unhandled exception terminates
+if the error set omits `set_error_t(std::exception_ptr)`.
+Tasks and generators share the [frame allocator](../lib/c++/include/__cf/coroutine_allocator)
+and the [16-byte alignment limit](coroutines.md).
+
 ## Structured lifetime
 
 A [counting scope](../lib/c++/include/__cf/exec_scope) admits up to
@@ -133,11 +185,14 @@ against cancellation, checks allocator balance at each join, queues work
 from three producers and synchronizes two throwing or successful children
 at a barrier. The [pool test](../tests/programs/parallel_scheduler.cpp)
 checks disjoint index coverage with concurrent submissions, cancellation
-and throwing callbacks. The [clause tests](../tests/conformance/cases/library) use
-the `exec-` prefix.
+and throwing callbacks. The [task test](../tests/programs/execution_tasks.cpp)
+checks nested operations on two workers, frame lifetime, cancellation and
+exception delivery. The [clause tests](../tests/conformance/cases/library)
+use the `exec-` prefix.
 
 Automatic tag dispatch currently recognizes tuple-like senders and senders
 with a `tag` or `__tag` field. Some combinations of completion scheduler
 queries, custom domains, throwing stop callbacks and allocator-aware
 adaptors still need coverage. Bulk work outside a customized domain runs sequentially.
-Coroutine integration and tasks are incomplete.
+Long chains of synchronous sender completions can exhaust the thread stack
+or the VM call depth.

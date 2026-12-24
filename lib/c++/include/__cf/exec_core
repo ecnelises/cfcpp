@@ -96,22 +96,57 @@ template <class P> struct IsHandle<coroutine_handle<P>> : true_type {};
 template <class T>
 concept SuspendResult =
     is_void_v<T> || is_same_v<T, bool> || IsHandle<T>::value;
-template <class T>
-concept HasAwaiter = requires(T &t, coroutine_handle<> c) {
-  { t.await_ready() } -> convertible_to<bool>;
+template <class T, class... P>
+concept HasAwaiter = requires(T &t, coroutine_handle<P...> c) {
+  t.await_ready() ? 1 : 0;
   { t.await_suspend(c) } -> SuspendResult;
   t.await_resume();
 };
-template <class T>
-concept Awaitable = HasAwaiter<T> || requires(T &&t) {
-  { static_cast<T &&>(t).operator co_await() } -> HasAwaiter;
+template <class T, class... P>
+concept Awaitable = HasAwaiter<T, P...> || requires(T &&t) {
+  { static_cast<T &&>(t).operator co_await() } -> HasAwaiter<P...>;
 } || requires(T &&t) {
-  { operator co_await(static_cast<T &&>(t)) } -> HasAwaiter;
+  { operator co_await(static_cast<T &&>(t)) } -> HasAwaiter<P...>;
 };
+
+template <class T, class P>
+concept CustomAwait = requires(T &&t, P &p) {
+  { static_cast<T &&>(t).as_awaitable(p) } -> Awaitable<P>;
+};
+template <class P> struct AwaitTransform {
+  template <class T>
+    requires(!CustomAwait<T, P>)
+  T &&await_transform(T &&t) noexcept {
+    return static_cast<T &&>(t);
+  }
+  template <class T>
+    requires CustomAwait<T, P>
+  auto await_transform(T &&t) noexcept(
+      noexcept(static_cast<T &&>(t).as_awaitable(declval<P &>())))
+      -> decltype(static_cast<T &&>(t).as_awaitable(declval<P &>())) {
+    return static_cast<T &&>(t).as_awaitable(static_cast<P &>(*this));
+  }
+};
+template <class E> struct EnvPromise : AwaitTransform<EnvPromise<E>> {
+  const E &get_env() const noexcept;
+  coroutine_handle<> unhandled_stopped() noexcept;
+  void unhandled_exception() noexcept;
+  void return_void() noexcept;
+};
+template <class T, class... P> struct TransformAwait {
+  using type = T;
+};
+template <class T, class P> struct TransformAwait<T, P> {
+  using type = decltype(declval<P &>().await_transform(declval<T>()));
+};
+template <class T, class... P>
+using AwaitOperand = typename TransformAwait<T, P...>::type;
+template <class T, class... P>
+concept AwaitIn = Awaitable<AwaitOperand<T, P...>, P...>;
 } // namespace __detail
 template <class T>
 inline constexpr bool enable_sender =
-    __detail::SenderTag<T> || __detail::Awaitable<T>;
+    __detail::SenderTag<T> || __detail::AwaitIn<T, __detail::EnvPromise<env<>>>;
 template <class S>
 concept sender = enable_sender<remove_cvref_t<S>> &&
                  requires(const remove_cvref_t<S> &s) {

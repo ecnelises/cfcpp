@@ -792,7 +792,7 @@ static_assert(Y<int>::a == 42);
 
         def test_execution_threads(self):
             with tempfile.TemporaryDirectory() as tmp:
-                for name in ("execution_threads", "parallel_scheduler"):
+                for name in ("execution_threads", "parallel_scheduler", "execution_tasks"):
                     src = ROOT / f"tests/programs/{name}.cpp"
                     exe = Path(tmp) / name
                     for opt in ("-O0", "-O2"):

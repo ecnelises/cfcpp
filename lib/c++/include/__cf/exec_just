@@ -38,6 +38,9 @@ template <class Tag, class Signal, class... T> struct Just {
   [[no_unique_address]] Tag __tag;
   tuple<T...> __data;
 
+  template <class Self> constexpr auto affine(this Self &&self) {
+    return static_cast<Self &&>(self);
+  }
   constexpr auto get_env() const noexcept { return InlineAttrs<Signal>{}; }
   template <class Self> static consteval auto get_completion_signatures() {
     return completion_signatures<Signal(T...)>{};
@@ -108,6 +111,9 @@ template <class Tag, class Q> struct Read {
   [[no_unique_address]] Tag __tag;
   Q __data;
 
+  template <class Self> constexpr auto affine(this Self &&self) {
+    return static_cast<Self &&>(self);
+  }
   constexpr auto get_env() const noexcept {
     return InlineAttrs<set_value_t, set_error_t>{};
   }

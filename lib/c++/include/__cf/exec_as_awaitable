@@ -1,0 +1,140 @@
+#pragma once
+#include <__cf/exec_stopped>
+
+namespace std::execution {
+namespace __detail {
+template <class S, class E>
+concept SingleSender = sender_in<S, E> && requires {
+  typename SingleValue<completion_signatures_of_t<S, E>>;
+};
+template <class P> struct AwaitEnv {
+  coroutine_handle<P> continuation;
+  template <class Q, class... A>
+    requires(forwarding_query(Q{}) &&
+             requires(Q q, const env_of_t<P> &e, A &&...a) {
+               q(e, static_cast<A &&>(a)...);
+             })
+  decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(q(declval<env_of_t<P>>(), static_cast<A &&>(a)...))) {
+    return q(execution::get_env(continuation.promise()),
+             static_cast<A &&>(a)...);
+  }
+};
+template <class P, class Result> struct AwaitReceiver {
+  using receiver_concept = receiver_tag;
+  Result *result;
+  coroutine_handle<P> continuation;
+  AwaitEnv<P> get_env() const noexcept { return {continuation}; }
+  template <class... A> void set_value(A &&...a) && noexcept {
+    try {
+      result->template emplace<1>(static_cast<A &&>(a)...);
+    } catch (...) {
+      result->template emplace<2>(std::current_exception());
+    }
+    continuation.resume();
+  }
+  template <class E> void set_error(E &&e) && noexcept {
+    result->template emplace<2>(__detail::error_pointer(static_cast<E &&>(e)));
+    continuation.resume();
+  }
+  void set_stopped() && noexcept {
+    auto h = static_cast<coroutine_handle<>>(
+        continuation.promise().unhandled_stopped());
+    h.resume();
+  }
+};
+
+template <class S, class P> class SenderAwaitable {
+  using Value = SingleValue<completion_signatures_of_t<S, env_of_t<P>>>;
+  using Result =
+      variant<monostate, conditional_t<is_void_v<Value>, Empty, Value>,
+              exception_ptr>;
+  using Receiver = AwaitReceiver<P, Result>;
+  Result result;
+  connect_result_t<S, Receiver> state;
+
+public:
+  SenderAwaitable(S &&s, P &promise)
+      : state(execution::connect(
+            static_cast<S &&>(s),
+            Receiver{&result, coroutine_handle<P>::from_promise(promise)})) {}
+  SenderAwaitable(SenderAwaitable &&) = delete;
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(coroutine_handle<P>) noexcept { execution::start(state); }
+  Value await_resume() {
+    if (result.index() == 2)
+      std::rethrow_exception(std::get<2>(result));
+    if constexpr (!is_void_v<Value>)
+      return std::get<1>(std::move(result));
+  }
+};
+template <class S> constexpr decltype(auto) adapt_completion(S &&s) {
+  if constexpr (requires {
+                  get_await_completion_adaptor(get_env(s))(
+                      static_cast<S &&>(s));
+                })
+    return get_await_completion_adaptor(get_env(s))(static_cast<S &&>(s));
+  else
+    return static_cast<S &&>(s);
+}
+template <class S, class P>
+using Adapted = decltype(__detail::adapt_completion(
+    execution::transform_sender(declval<S>(), declval<env_of_t<P>>())));
+} // namespace __detail
+
+struct as_awaitable_t {
+  template <class T, class P>
+  constexpr decltype(auto) operator()(T &&t, P &p) const {
+    if constexpr (requires { static_cast<T &&>(t).as_awaitable(p); }) {
+      static_assert(__detail::CustomAwait<T, P>);
+      return static_cast<T &&>(t).as_awaitable(p);
+    } else if constexpr (__detail::SingleSender<T, env_of_t<P>>) {
+      using S = __detail::Adapted<T, P>;
+      if constexpr (requires { declval<S>().as_awaitable(p); })
+        return __detail::adapt_completion(execution::transform_sender(
+                                              static_cast<T &&>(t), get_env(p)))
+            .as_awaitable(p);
+      else if constexpr (__detail::Awaitable<T, P>)
+        return static_cast<T &&>(t);
+      else
+        return __detail::SenderAwaitable<S, P>(
+            __detail::adapt_completion(
+                execution::transform_sender(static_cast<T &&>(t), get_env(p))),
+            p);
+    } else
+      return static_cast<T &&>(t);
+  }
+};
+inline constexpr as_awaitable_t as_awaitable{};
+
+template <class P>
+  requires is_class_v<P>
+struct with_awaitable_senders {
+  template <class Other>
+    requires(!same_as<Other, void>)
+  void set_continuation(coroutine_handle<Other> h) noexcept {
+    __continuation = h;
+    if constexpr (requires(Other &other) { other.unhandled_stopped(); })
+      __stopped = &__forward<Other>;
+    else
+      __stopped = &__unhandled;
+  }
+  coroutine_handle<> continuation() const noexcept { return __continuation; }
+  coroutine_handle<> unhandled_stopped() noexcept {
+    return __stopped(__continuation.address());
+  }
+  template <class T> decltype(auto) await_transform(T &&t) {
+    return as_awaitable(static_cast<T &&>(t), static_cast<P &>(*this));
+  }
+
+private:
+  static coroutine_handle<> __unhandled(void *) noexcept { std::terminate(); }
+  template <class Other> static coroutine_handle<> __forward(void *p) noexcept {
+    return coroutine_handle<Other>::from_address(p)
+        .promise()
+        .unhandled_stopped();
+  }
+  coroutine_handle<> __continuation{};
+  coroutine_handle<> (*__stopped)(void *) noexcept = &__unhandled;
+};
+} // namespace std::execution

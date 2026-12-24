@@ -1,6 +1,6 @@
 #pragma once
 #if __cplusplus >= 202302L
-#include <__cf/generator_allocator>
+#include <__cf/coroutine_allocator>
 #include <__cf/polymorphic_allocator>
 #include <__cf/range_elements_of>
 #include <__cf/version_generator>
@@ -112,7 +112,7 @@ class generator
   using Reference = conditional_t<is_void_v<Val>, Ref &&, Ref>;
   using RRef = conditional_t<is_reference_v<Reference>,
                              remove_reference_t<Reference> &&, Reference>;
-  static_assert(__cf::generator_allocator<Allocator>());
+  static_assert(__cf::coroutine_allocator<Allocator>());
   static_assert(is_object_v<Value> && same_as<Value, remove_cv_t<Value>>);
   static_assert(is_reference_v<Reference> ||
                 (is_object_v<Reference> &&
@@ -195,7 +195,7 @@ public:
       requires(same_as<Allocator, void> || default_initializable<Allocator>)
     {
       using A = conditional_t<is_void_v<Allocator>, allocator<byte>, Allocator>;
-      return __cf::GeneratorMemory<A>::allocate(size, A());
+      return __cf::CoroutineMemory<A>::allocate(size, A());
     }
     template <class A, class... Args>
 #if __cplusplus < 202603L
@@ -203,7 +203,7 @@ public:
 #endif
     void *operator new(size_t size, allocator_arg_t, const A &alloc,
                        const Args &...) {
-      return __cf::allocate_generator<Allocator>(size, alloc);
+      return __cf::allocate_coroutine<Allocator>(size, alloc);
     }
     template <class This, class A, class... Args>
 #if __cplusplus < 202603L
@@ -211,10 +211,10 @@ public:
 #endif
     void *operator new(size_t size, const This &, allocator_arg_t,
                        const A &alloc, const Args &...) {
-      return __cf::allocate_generator<Allocator>(size, alloc);
+      return __cf::allocate_coroutine<Allocator>(size, alloc);
     }
     void operator delete(void *p, size_t size) noexcept {
-      __cf::release_generator(p, size);
+      __cf::release_coroutine(p, size);
     }
     void await_transform() = delete;
     void return_void() const noexcept {}

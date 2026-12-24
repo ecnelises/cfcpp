@@ -1,0 +1,56 @@
+#pragma once
+#include <__cf/exec_on>
+#include <__cf/exec_task_scheduler>
+
+namespace std::execution {
+namespace __detail {
+template <class Sch> struct UnstoppableScheduler {
+  using scheduler_concept = scheduler_tag;
+  Sch scheduler;
+  auto schedule() const
+      noexcept(noexcept(unstoppable(execution::schedule(scheduler)))) {
+    return unstoppable(execution::schedule(scheduler));
+  }
+  template <class Q, class... A>
+    requires HasQuery<Sch, Q, A...>
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(scheduler.query(q, static_cast<A &&>(a)...))) {
+    return scheduler.query(q, static_cast<A &&>(a)...);
+  }
+  bool operator==(const UnstoppableScheduler &other) const noexcept {
+    return scheduler == other.scheduler;
+  }
+};
+template <class E>
+concept InfallibleStart = requires(const E &e) {
+  { get_start_scheduler(e) } -> Infallible<E>;
+};
+} // namespace __detail
+struct affine_t : sender_adaptor_closure<affine_t> {
+  template <sender S> constexpr auto operator()(S &&s) const {
+    return __detail::Adapt<affine_t, __detail::On, env<>, decay_t<S>>{
+        {}, {}, static_cast<S &&>(s)};
+  }
+  template <class S, class E>
+    requires __detail::SenderFor<S, affine_t>
+  static constexpr decltype(auto) transform_sender(S &&s, const E &e) {
+    if constexpr (!__detail::InfallibleStart<E>)
+      return static_cast<S>(static_cast<S &&>(s));
+    else if constexpr (requires { static_cast<S &&>(s).__child.affine(); })
+      return static_cast<S &&>(s).__child.affine();
+    else {
+      auto sch = get_start_scheduler(e);
+      return continues_on(
+          static_cast<S &&>(s).__child,
+          __detail::UnstoppableScheduler<decltype(sch)>{std::move(sch)});
+    }
+  }
+  template <class S, class E>
+    requires __detail::SenderFor<S, affine_t>
+  static constexpr decltype(auto) transform_sender(set_value_t, S &&s,
+                                                   const E &e) {
+    return transform_sender(static_cast<S &&>(s), e);
+  }
+};
+inline constexpr affine_t affine{};
+} // namespace std::execution

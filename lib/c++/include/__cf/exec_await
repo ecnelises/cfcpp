@@ -1,0 +1,83 @@
+#pragma once
+#include <__cf/exec_transform>
+
+namespace std::execution::__detail {
+template <class T> constexpr decltype(auto) awaiter(T &&t) {
+  if constexpr (requires { static_cast<T &&>(t).operator co_await(); })
+    return static_cast<T &&>(t).operator co_await();
+  else if constexpr (requires { operator co_await(static_cast<T &&>(t)); })
+    return operator co_await(static_cast<T &&>(t));
+  else
+    return static_cast<T &&>(t);
+}
+template <class T, class... P>
+using AwaitResult =
+    decltype(declval<remove_reference_t<decltype(__detail::awaiter(
+                 declval<AwaitOperand<T, P...>>()))> &>()
+                 .await_resume());
+
+template <class S, class R> struct ConnectTask {
+  using operation_state_concept = operation_state_tag;
+  struct promise_type : AwaitTransform<promise_type> {
+    R &receiver;
+    promise_type(S &, R &r) noexcept : receiver(r) {}
+    suspend_always initial_suspend() noexcept { return {}; }
+    suspend_always final_suspend() noexcept { std::terminate(); }
+    void unhandled_exception() noexcept { std::terminate(); }
+    void return_void() noexcept { std::terminate(); }
+    coroutine_handle<> unhandled_stopped() noexcept {
+      execution::set_stopped(std::move(receiver));
+      return std::noop_coroutine();
+    }
+    ConnectTask get_return_object() noexcept {
+      return ConnectTask(coroutine_handle<promise_type>::from_promise(*this));
+    }
+    decltype(auto) get_env() const noexcept {
+      return execution::get_env(receiver);
+    }
+  };
+  coroutine_handle<> handle;
+  explicit ConnectTask(coroutine_handle<> h) noexcept : handle(h) {}
+  ConnectTask(ConnectTask &&) = delete;
+  ~ConnectTask() { handle.destroy(); }
+  void start() noexcept { handle.resume(); }
+};
+
+// The completion function may destroy the operation, including the
+// coroutine frame. Suspend before invoking the receiver and never resume
+// this suspension point.
+template <class Tag, class R, class V = void> struct SuspendComplete {
+  R &receiver;
+  remove_reference_t<V> &value;
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(coroutine_handle<>) noexcept {
+    Tag{}(std::move(receiver), static_cast<V &&>(value));
+  }
+  void await_resume() noexcept { std::terminate(); }
+};
+template <class Tag, class R> struct SuspendComplete<Tag, R, void> {
+  R &receiver;
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(coroutine_handle<>) noexcept {
+    Tag{}(std::move(receiver));
+  }
+  void await_resume() noexcept { std::terminate(); }
+};
+
+template <class S, class R> ConnectTask<S, R> connect_awaitable(S s, R r) {
+  using V = AwaitResult<S, typename ConnectTask<S, R>::promise_type>;
+  exception_ptr error;
+  try {
+    if constexpr (is_void_v<V>) {
+      co_await std::move(s);
+      co_await SuspendComplete<set_value_t, R>{r};
+    } else {
+      decltype(auto) value = co_await std::move(s);
+      co_await SuspendComplete<set_value_t, R, V>{r, value};
+    }
+  } catch (...) {
+    error = std::current_exception();
+  }
+  co_await SuspendComplete<set_error_t, R, exception_ptr>{r, error};
+}
+} // namespace std::execution::__detail

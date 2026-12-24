@@ -98,7 +98,6 @@ template <class S, class Sch, class R> struct TransferState {
   R receiver;
   Result saved;
   connect_result_t<schedule_result_t<Sch>, Next> delivery;
-  connect_result_t<S, Proxy> source;
 
   template <class U>
   constexpr TransferState(S &&s, Sch sch, U &&r)
@@ -112,6 +111,9 @@ template <class S, class Sch, class R> struct TransferState {
     saved.save(t, static_cast<A &&>(a)...);
     execution::start(delivery);
   }
+  // Computing the child operation type can deduce a return type from
+  // a body that calls complete on this state.
+  connect_result_t<S, Proxy> source;
 };
 template <class Q> inline constexpr bool completion_query = false;
 template <class T>

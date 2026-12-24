@@ -1,0 +1,302 @@
+#pragma once
+#include <__cf/exec_affine>
+#include <__cf/exec_as_awaitable>
+
+namespace std::execution {
+template <class E> struct with_error {
+  using type = remove_cvref_t<E>;
+  type error;
+};
+template <class E> with_error(E) -> with_error<E>;
+namespace __detail {
+template <class E> struct TaskAllocator {
+  using type = allocator<byte>;
+};
+template <class E>
+  requires requires { typename E::allocator_type; }
+struct TaskAllocator<E> {
+  using type = typename E::allocator_type;
+};
+template <class E> struct TaskScheduler {
+  using type = task_scheduler;
+};
+template <class E>
+  requires requires { typename E::start_scheduler_type; }
+struct TaskScheduler<E> {
+  using type = typename E::start_scheduler_type;
+};
+template <class E> struct TaskSource {
+  using type = inplace_stop_source;
+};
+template <class E>
+  requires requires { typename E::stop_source_type; }
+struct TaskSource<E> {
+  using type = typename E::stop_source_type;
+};
+template <class E> struct TaskErrors {
+  using type = completion_signatures<set_error_t(exception_ptr)>;
+};
+template <class E>
+  requires requires { typename E::error_types; }
+struct TaskErrors<E> {
+  using type = typename E::error_types;
+};
+template <class E, class Env> struct TaskOwn {
+  using type = env<>;
+};
+template <class E, class Env>
+  requires requires { typename E::template env_type<Env>; }
+struct TaskOwn<E, Env> {
+  using type = typename E::template env_type<Env>;
+};
+
+template <class E> struct TaskOptions {
+  using Allocator = typename TaskAllocator<E>::type;
+  using Scheduler = typename TaskScheduler<E>::type;
+  using Source = typename TaskSource<E>::type;
+  using Token = decltype(declval<Source>().get_token());
+  using Errors = typename TaskErrors<E>::type;
+};
+
+template <class T> struct TaskResult {
+  optional<T> value;
+  template <class V> void store(V &&v) { value.emplace(static_cast<V &&>(v)); }
+  template <class R> void deliver(R &receiver) noexcept {
+    set_value(std::move(receiver), *std::move(value));
+  }
+};
+template <class T>
+  requires is_reference_v<T>
+struct TaskResult<T> {
+  remove_reference_t<T> *value = nullptr;
+  template <class V> void store(V &&v) {
+    T ref = static_cast<V &&>(v);
+    value = std::addressof(ref);
+  }
+  template <class R> void deliver(R &receiver) noexcept {
+    set_value(std::move(receiver), static_cast<T>(*value));
+  }
+};
+template <> struct TaskResult<void> {
+  template <class R> void deliver(R &receiver) noexcept {
+    set_value(std::move(receiver));
+  }
+};
+
+template <class E> struct TaskError {
+  decay_t<E> value;
+  template <class V> explicit TaskError(V &&v) : value(static_cast<V &&>(v)) {}
+};
+template <class R> struct TaskFailure {
+  R *receiver;
+  void operator()(monostate &) const noexcept { std::terminate(); }
+  template <class E> void operator()(TaskError<E> &e) const noexcept {
+    set_error(std::move(*receiver), static_cast<E &&>(e.value));
+  }
+};
+template <class L> struct TaskFailures;
+template <class... E> struct TaskFailures<List<E...>> {
+  static constexpr bool exceptions = (is_same_v<E, exception_ptr> || ...);
+  Apply<Unique<List<monostate, TaskError<E>...>>, variant> data;
+  template <class V>
+  static constexpr bool accepts = (0 + ... + int(is_convertible_v<V, E>)) == 1;
+  template <class V> void save(V &&v) {
+    using Matches =
+        Concat<conditional_t<is_convertible_v<V, E>, List<E>, List<>>...>;
+    using Selected = typename Sole<Matches>::type;
+    data.template emplace<TaskError<Selected>>(static_cast<V &&>(v));
+  }
+  void unhandled() noexcept {
+    if constexpr (exceptions)
+      data.template emplace<TaskError<exception_ptr>>(std::current_exception());
+    else
+      std::terminate();
+  }
+  template <class R> void deliver(R &receiver) noexcept {
+    std::visit(TaskFailure<R>{&receiver}, data);
+  }
+};
+template <class CS> struct ValidErrors : false_type {};
+template <class... Sig>
+struct ValidErrors<completion_signatures<Sig...>>
+    : bool_constant<(is_same_v<typename Signature<Sig>::tag, set_error_t> &&
+                     ...)> {};
+
+// Results live outside the coroutine frame. A completion can release the
+// frame and all its parameters before calling the user's receiver.
+template <class T, class E> struct TaskContext {
+  using Options = TaskOptions<E>;
+  using Allocator = typename Options::Allocator;
+  using Token = typename Options::Token;
+  using Scheduler = typename Options::Scheduler;
+  using Errors = typename Options::Errors;
+  void *operation;
+  void (*destroy)(void *) noexcept;
+  void (*complete)(void *, bool) noexcept;
+  void finish(bool stopped) noexcept {
+    destroy(operation);
+    complete(operation, stopped);
+  }
+  Token (*stop)(void *) noexcept;
+  Allocator (*allocator)(void *) noexcept;
+  const E *environment;
+  optional<Scheduler> scheduler;
+  TaskResult<T> result;
+  using Failures =
+      TaskFailures<Gather<set_error_t, Errors, type_identity_t, List>>;
+  Failures error;
+};
+
+template <class Context> struct TaskEnv {
+  Context *context;
+  auto query(get_start_scheduler_t) const noexcept {
+    return *context->scheduler;
+  }
+  auto query(get_stop_token_t) const noexcept {
+    return context->stop(context->operation);
+  }
+  auto query(get_allocator_t) const noexcept {
+    return context->allocator(context->operation);
+  }
+  template <class Q, class... A>
+    requires(!same_as<Q, get_start_scheduler_t> &&
+             !same_as<Q, get_stop_token_t> && !same_as<Q, get_allocator_t> &&
+             forwarding_query(Q{}) &&
+             requires(const Context &c, Q q, A &&...a) {
+               c.environment->query(q, static_cast<A &&>(a)...);
+             })
+  decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(context->environment->query(q,
+                                                    static_cast<A &&>(a)...))) {
+    return context->environment->query(q, static_cast<A &&>(a)...);
+  }
+};
+template <class P> struct FrameOwner {
+  coroutine_handle<P> handle;
+  explicit FrameOwner(coroutine_handle<P> h) noexcept : handle(h) {}
+  FrameOwner(FrameOwner &&other) noexcept
+      : handle(std::exchange(other.handle, {})) {}
+  ~FrameOwner() {
+    if (handle)
+      handle.destroy();
+  }
+  void destroy() noexcept { std::exchange(handle, {}).destroy(); }
+};
+
+template <class S> struct TaskStop {
+  S *source;
+  void operator()() const noexcept { source->request_stop(); }
+};
+template <class T, class E, class P, class R> struct TaskState {
+  using operation_state_concept = operation_state_tag;
+  using Env = env_of_t<R>;
+  using Own = typename TaskOwn<E, Env>::type;
+  using Options = TaskOptions<E>;
+  using Source = typename Options::Source;
+  using Token = typename Options::Token;
+  using Allocator = typename Options::Allocator;
+  using Scheduler = typename Options::Scheduler;
+  using Callback = stop_callback_for_t<stop_token_of_t<Env>, TaskStop<Source>>;
+
+  R receiver;
+  optional<Source> source;
+  optional<Callback> callback;
+  atomic<unsigned> stop_state{0};
+  [[no_unique_address]] Own own;
+  [[no_unique_address]] E environment;
+  TaskContext<T, E> context;
+  FrameOwner<P> frame;
+
+  static Own own_env(R &r) {
+    if constexpr (is_constructible_v<Own, Env>)
+      return Own(execution::get_env(r));
+    else
+      return Own();
+  }
+  static E make_env(Own &e, R &r) {
+    if constexpr (is_constructible_v<E, Own &>)
+      return E(e);
+    else if constexpr (is_constructible_v<E, Env>)
+      return E(execution::get_env(r));
+    else
+      return E();
+  }
+  static Allocator allocator(void *p) noexcept {
+    auto &r = static_cast<TaskState *>(p)->receiver;
+    if constexpr (requires {
+                    Allocator(std::get_allocator(execution::get_env(r)));
+                  })
+      return Allocator(std::get_allocator(execution::get_env(r)));
+    else
+      return Allocator();
+  }
+  void prepare_stop() noexcept {
+    // Several child operations can query the task's environment. Only the
+    // first query connects the two stop states and publishes the callback.
+    unsigned expected = 0;
+    if (stop_state.compare_exchange_strong(expected, 1, memory_order_acq_rel)) {
+      auto t = std::get_stop_token(execution::get_env(receiver));
+      if (!default_initializable<Token> || t.stop_possible()) {
+        source.emplace();
+        callback.emplace(std::move(t),
+                         TaskStop<Source>{std::addressof(*source)});
+      }
+      stop_state.store(2, memory_order_release);
+    } else {
+      while (stop_state.load(memory_order_acquire) != 2)
+        __cf::spin_wait();
+    }
+  }
+  static Token stop(void *p) noexcept {
+    auto self = static_cast<TaskState *>(p);
+    if constexpr (same_as<Token, decltype(std::get_stop_token(declval<Env>()))>)
+      return std::get_stop_token(execution::get_env(self->receiver));
+    else {
+      self->prepare_stop();
+      if constexpr (default_initializable<Token>)
+        if (!self->source)
+          return Token{};
+      return self->source->get_token();
+    }
+  }
+  static void destroy(void *p) noexcept {
+    static_cast<TaskState *>(p)->frame.destroy();
+  }
+  static void complete(void *p, bool stopped) noexcept {
+    auto self = static_cast<TaskState *>(p);
+    if (stopped)
+      execution::set_stopped(std::move(self->receiver));
+    else if (self->context.error.data.index() != 0)
+      self->context.error.deliver(self->receiver);
+    else
+      self->context.result.deliver(self->receiver);
+  }
+  template <class U>
+  TaskState(FrameOwner<P> h, U &&r)
+      : receiver(static_cast<U &&>(r)), own(own_env(receiver)),
+        environment(make_env(own, receiver)), context{this,
+                                                      &TaskState::destroy,
+                                                      &TaskState::complete,
+                                                      &TaskState::stop,
+                                                      &TaskState::allocator,
+                                                      &environment,
+                                                      {},
+                                                      {},
+                                                      {}},
+        frame(std::move(h)) {}
+  TaskState(TaskState &&) = delete;
+  void start() & noexcept {
+    frame.handle.promise().__context = &context;
+    if constexpr (requires {
+                    Scheduler(
+                        get_start_scheduler(execution::get_env(receiver)));
+                  })
+      context.scheduler.emplace(
+          get_start_scheduler(execution::get_env(receiver)));
+    else
+      context.scheduler.emplace();
+    frame.handle.resume();
+  }
+};
+} // namespace __detail
+} // namespace std::execution

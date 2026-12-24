@@ -1,22 +1,8 @@
 #pragma once
-#include <__cf/exec_transform>
+#include <__cf/exec_await>
 
 namespace std::execution {
 namespace __detail {
-template <class T> constexpr decltype(auto) awaiter(T &&t) {
-  if constexpr (requires { static_cast<T &&>(t).operator co_await(); })
-    return static_cast<T &&>(t).operator co_await();
-  else if constexpr (requires { operator co_await(static_cast<T &&>(t)); })
-    return operator co_await(static_cast<T &&>(t));
-  else
-    return static_cast<T &&>(t);
-}
-template <class T>
-using AwaitResult =
-    decltype(declval<remove_reference_t<decltype(__detail::awaiter(
-                 declval<T>()))> &>()
-                 .await_resume());
-
 template <class CS> consteval auto checked(CS cs) {
   if constexpr (ValidSignatures<CS>)
     return cs;
@@ -39,8 +25,8 @@ template <class S, class... E> consteval auto signatures() {
     return __detail::checked(U::template get_completion_signatures<S, E...>());
   else if constexpr (requires { U::template get_completion_signatures<S>(); })
     return __detail::checked(U::template get_completion_signatures<S>());
-  else if constexpr (Awaitable<S>)
-    return completion_signatures<Value<AwaitResult<S>>,
+  else if constexpr (AwaitIn<S, EnvPromise<E>...>)
+    return completion_signatures<Value<AwaitResult<S, EnvPromise<E>...>>,
                                  set_error_t(exception_ptr), set_stopped_t()>{};
   else {
     if constexpr (sizeof...(E) == 0)
@@ -122,11 +108,23 @@ concept Connects = requires(S &&s, R &&r) {
 } // namespace __detail
 struct connect_t {
   template <sender S, receiver R>
+    requires(__detail::Compatible<S, R> && !__detail::Connects<S, R> &&
+             __detail::AwaitIn<
+                 decay_t<typename __detail::NewSender<S, env_of_t<R>>::type>,
+                 __detail::EnvPromise<env_of_t<R>>>)
+  auto operator()(S &&s, R &&r) const -> __detail::ConnectTask<
+      decay_t<typename __detail::NewSender<S, env_of_t<R>>::type>, decay_t<R>> {
+    return __detail::connect_awaitable(
+        execution::transform_sender(static_cast<S &&>(s), get_env(r)),
+        static_cast<R &&>(r));
+  }
+  template <sender S, receiver R>
     requires(__detail::Compatible<S, R> && __detail::Connects<S, R>)
-  constexpr decltype(auto) operator()(S &&s, R &&r) const
-      noexcept(noexcept(execution::transform_sender(static_cast<S &&>(s),
-                                                    get_env(r))
-                            .connect(static_cast<R &&>(r)))) {
+  constexpr auto operator()(S &&s, R &&r) const noexcept(
+      noexcept(execution::transform_sender(static_cast<S &&>(s), get_env(r))
+                   .connect(static_cast<R &&>(r))))
+      -> decltype(execution::transform_sender(static_cast<S &&>(s), get_env(r))
+                      .connect(static_cast<R &&>(r))) {
     return execution::transform_sender(static_cast<S &&>(s), get_env(r))
         .connect(static_cast<R &&>(r));
   }

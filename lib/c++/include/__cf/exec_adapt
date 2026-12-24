@@ -83,6 +83,7 @@ template <class Tag, class Impl, class D, class S> struct Adapt {
   }
   template <class Self, class R>
   constexpr auto connect(this Self &&self, R &&r)
+      -> ChildState<Impl, decay_t<R>, D, decltype((declval<Self>().__child))>
     requires constructible_from<D,
                                 decltype((static_cast<Self &&>(self).__data))>
   {

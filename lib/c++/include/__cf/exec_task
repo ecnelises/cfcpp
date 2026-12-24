@@ -1,0 +1,128 @@
+#pragma once
+#include <__cf/coroutine_allocator>
+#include <__cf/exec_task_state>
+
+namespace std::execution {
+namespace __detail {
+template <class T, class E> struct TaskReturn {
+  TaskContext<T, E> *__context = nullptr;
+  template <class V = T> void return_value(V &&v) {
+    __context->result.store(static_cast<V &&>(v));
+  }
+};
+template <class E> struct TaskReturn<void, E> {
+  TaskContext<void, E> *__context = nullptr;
+  void return_void() noexcept {}
+};
+template <class Context> struct TaskFinal {
+  Context *context;
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(coroutine_handle<>) const noexcept {
+    context->finish(false);
+  }
+  void await_resume() const noexcept { std::terminate(); }
+};
+template <class Context, class Error> struct TaskYield {
+  Context *context;
+  Error error;
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(coroutine_handle<>) noexcept {
+    // Keep the source alive across frame destruction. Conversion to the
+    // selected error type can observe destruction of coroutine parameters.
+    auto state = context;
+    auto local = std::move(error);
+    state->destroy(state->operation);
+    state->error.save(std::move(local));
+    state->complete(state->operation, false);
+  }
+  void await_resume() const noexcept { std::terminate(); }
+};
+} // namespace __detail
+
+template <class T = void, class Environment = env<>> class task {
+  static_assert(is_void_v<T> || is_reference_v<T> ||
+                (is_object_v<T> && same_as<T, remove_cv_t<T>> &&
+                 !is_array_v<T>));
+  static_assert(is_class_v<Environment>);
+  using Options = __detail::TaskOptions<Environment>;
+  using Context = __detail::TaskContext<T, Environment>;
+
+public:
+  using sender_concept = sender_tag;
+  using allocator_type = typename Options::Allocator;
+  using start_scheduler_type = typename Options::Scheduler;
+  using stop_source_type = typename Options::Source;
+  using stop_token_type = typename Options::Token;
+  using error_types = typename Options::Errors;
+  static_assert(__detail::ValidErrors<error_types>::value);
+  static_assert(scheduler<start_scheduler_type>);
+
+  class promise_type : public __detail::TaskReturn<T, Environment> {
+  public:
+    task get_return_object() noexcept {
+      return task(coroutine_handle<promise_type>::from_promise(*this));
+    }
+    static constexpr suspend_always initial_suspend() noexcept { return {}; }
+    auto final_suspend() noexcept {
+      return __detail::TaskFinal<Context>{this->__context};
+    }
+    void unhandled_exception() { this->__context->error.unhandled(); }
+    coroutine_handle<> unhandled_stopped() noexcept {
+      auto c = this->__context;
+      c->finish(true);
+      return std::noop_coroutine();
+    }
+    template <class E> auto yield_value(with_error<E> error) {
+      using Error = typename with_error<E>::type;
+      static_assert(Context::Failures::template accepts<Error>);
+      return __detail::TaskYield<Context, Error>{this->__context,
+                                                 std::move(error.error)};
+    }
+    template <sender S> decltype(auto) await_transform(S &&s) {
+      if constexpr (same_as<start_scheduler_type, inline_scheduler>)
+        return as_awaitable(static_cast<S &&>(s), *this);
+      else
+        return as_awaitable(affine(static_cast<S &&>(s)), *this);
+    }
+    auto get_env() const noexcept {
+      return __detail::TaskEnv<Context>{this->__context};
+    }
+
+    void *operator new(size_t size) {
+      return __cf::CoroutineMemory<allocator_type>::allocate(size,
+                                                             allocator_type());
+    }
+    template <class A, class... Args>
+    void *operator new(size_t size, allocator_arg_t, A a, Args &&...) {
+      return __cf::CoroutineMemory<A>::allocate(size, a);
+    }
+    template <class This, class A, class... Args>
+    void *operator new(size_t size, const This &, allocator_arg_t, A a,
+                       Args &&...) {
+      return __cf::CoroutineMemory<A>::allocate(size, a);
+    }
+    void operator delete(void *p, size_t size) noexcept {
+      __cf::release_coroutine(p, size);
+    }
+  };
+  task(task &&) noexcept = default;
+  ~task() = default;
+  template <class Self, class... Env>
+  static consteval auto get_completion_signatures() {
+    return __detail::Merge<__detail::List<__detail::Value<T>>,
+                           __detail::AsList<error_types>,
+                           __detail::List<set_stopped_t()>>{};
+  }
+  template <receiver R>
+  auto connect(R &&r) && -> __detail::TaskState<T, Environment, promise_type,
+                                                remove_cvref_t<R>> {
+    __builtin_cfcpp_precondition(bool(__frame.handle));
+    return __detail::TaskState<T, Environment, promise_type, remove_cvref_t<R>>(
+        std::move(__frame), static_cast<R &&>(r));
+  }
+
+private:
+  explicit task(coroutine_handle<promise_type> h) noexcept : __frame(h) {}
+  __detail::FrameOwner<promise_type> __frame;
+};
+} // namespace std::execution
