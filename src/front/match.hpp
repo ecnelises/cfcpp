@@ -3,6 +3,7 @@
 
 namespace cf::front {
 size_t parameter_id(const Tokens &form);
+size_t specifier_end(std::span<const Token> body, size_t start);
 bool corresponding_templates(const Template &a, const Template &b);
 bool equivalent_parameters(const vector<TemplateParam> &a,
                            const vector<TemplateParam> &b);

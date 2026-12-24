@@ -3,6 +3,25 @@
 #include <ranges>
 
 namespace cf::front {
+// A saved declaration already has balanced groups. Include the entire
+// explicit-specifier or attribute group when scanning its leading tokens.
+size_t specifier_end(std::span<const Token> body, size_t start) {
+  size_t i = start;
+  if (body[i].is("explicit")) {
+    if (++i == body.size() || !body[i].is("("))
+      return i;
+  } else if (!body[i].is("[") || i + 1 == body.size() || !body[i + 1].is("["))
+    return i + 1;
+  auto open = body[i].text;
+  auto close = open == "(" ? ")" : "]";
+  int depth = 0;
+  do {
+    auto &t = body[i++];
+    depth += int(t.is(open)) - int(t.is(close));
+  } while (i < body.size() && depth);
+  return i;
+}
+
 // An identifier following a complete type names a parameter. Do not strip
 // the last component of a qualified type, or the sole name in "const T".
 size_t parameter_id(const Tokens &form) {
@@ -68,6 +87,7 @@ bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
 
 struct Signature {
   string value, constant, exception;
+  Tokens member_specifiers;
   vector<size_t> ends;
   vector<Tokens> defaults;
   Names names;
@@ -142,24 +162,29 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   auto name = unqualified(def.name);
   auto body = std::span(def.body);
   auto width = 1 + def.conversion_type.size();
-  size_t open = width;
-  while (open < body.size() &&
-         !(body[open - width].is(name) && body[open].is("(")))
-    ++open;
-  if (open >= body.size())
-    return {};
   Signature result;
   result.names = std::move(mapping);
   auto &names = result.names;
   result.value = key(def.constraint, names) + "|";
-  for (auto &t : body.first(open))
+  size_t i = 0;
+  while (i + width < body.size() &&
+         !(body[i].is(name) && body[i + width].is("("))) {
+    auto &t = body[i];
+    auto next = specifier_end(body, i);
     if (t.is("constexpr") || t.is("consteval"))
       result.constant = t.text;
-    else if (&t == &body[open - width])
-      result.value += "$F ";
+    else if (def.owner && (t.is("static") || t.is("explicit")))
+      result.member_specifiers.insert(result.member_specifiers.end(),
+                                      body.begin() + i, body.begin() + next);
     else if (!t.is("inline") && !t.is("extern") && !t.is("friend") &&
-             !(def.owner && (t.is("static") || t.is("explicit"))))
-      result.value += key({&t, 1}, names);
+             !(next > i + 1 && t.is("[")))
+      result.value += key(body.subspan(i, next - i), names);
+    i = next;
+  }
+  auto open = i + width;
+  if (open >= body.size())
+    return {};
+  result.value += "$F " + key(body.subspan(i + 1, width - 1), names);
   int depth = 1;
   auto end = open;
   while (++end < body.size()) {
@@ -339,6 +364,15 @@ bool merge_function_template(Template &previous, Template &def) {
     }
   }
   merge_template_defaults(kept, other, loc);
+  auto rename = [&](Tokens &tokens) {
+    for (auto &t : tokens)
+      if (auto it = right->names.find(t.text); it != right->names.end())
+        for (auto &[id, canonical] : left->names)
+          if (canonical == it->second) {
+            t.text = id;
+            break;
+          }
+  };
   // Insert from right to left so saved indices remain valid.
   for (size_t i = left->ends.size(); i--;) {
     const auto &later = def.forward ? right : left;
@@ -352,15 +386,20 @@ bool merge_function_template(Template &previous, Template &def) {
       args.insert(args.begin(), it->second);
     if (args.empty())
       continue;
-    for (auto &t : args)
-      if (auto it = right->names.find(t.text); it != right->names.end())
-        for (auto &[id, canonical] : left->names)
-          if (canonical == it->second) {
-            t.text = id;
-            break;
-          }
+    rename(args);
     kept.body.insert(kept.body.begin() + left->ends[i], args.begin(),
                      args.end());
+  }
+  if (def.owner && !def.forward) {
+    // An out-of-class definition omits static and explicit. Restore
+    // the original condition using the definition's template names.
+    auto &specs = right->member_specifiers;
+    rename(specs);
+    size_t first = 0;
+    while (first + 1 < kept.body.size() && kept.body[first].is("[") &&
+           kept.body[first + 1].is("["))
+      first = specifier_end(kept.body, first);
+    kept.body.insert(kept.body.begin() + first, specs.begin(), specs.end());
   }
   return true;
 }
@@ -421,15 +460,8 @@ bool Parser::merge_redeclaration(Template &def,
         // A specialization can be used between its declaration and the
         // definition. Keep its identity, even if parameter names change.
         auto old_params = previous->params;
-        if (def.owner) {
+        if (def.owner)
           def.access = previous->access;
-          // These specifiers belong to the declaration inside the class.
-          auto last = std::ranges::find(
-              previous->body, unqualified(previous->name), &Token::text);
-          for (auto it = previous->body.begin(); it != last; ++it)
-            if (it->is("static") || it->is("explicit"))
-              def.body.insert(def.body.begin(), *it);
-        }
         def.loc = previous->loc;
         def.declared_at = previous->declared_at;
         def.exported = previous->exported;
@@ -461,12 +493,11 @@ bool Parser::merge_redeclaration(Template &def,
           p.template_depth = saved.depth;
           p.template_order = f->template_order;
           p.specialization = id;
-          p.instantiating_function = true;
           p.constrained = f->constrained;
           if (std::ranges::any_of(def.params, &TemplateParam::pack))
             p.expand_signature(def);
           bool requested = f->body_requested;
-          p.translation_unit();
+          p.instantiate_function(def);
           f->pattern = previous;
           if (requested)
             require_body(f, f->loc);

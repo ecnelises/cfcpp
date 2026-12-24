@@ -32,10 +32,14 @@ bool Parser::inherit_constructors(const string &name, const Loc &loc) {
 }
 
 void Parser::inherited_candidates(Overloads &result, Record &record,
-                                  const Args &args, const Loc &loc) {
+                                  const Args &args, const Loc &loc,
+                                  bool implicit) {
   for (auto edge : record.inherited_bases) {
     auto &name = edge->type->record->name;
-    for (auto ctor : functions(name + "::" + unqualified(name), args, loc)) {
+    auto path = name + "::" + unqualified(name);
+    auto candidates = implicit ? converting_constructors(path, args, loc)
+                               : functions(path, args, loc);
+    for (auto ctor : candidates) {
       if (!ctor->ctor)
         continue;
       // [over.match.funcs] Exclude a one-argument reference along

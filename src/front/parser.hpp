@@ -115,7 +115,9 @@ class Parser {
   void require_type_access(const string &name, const Loc &loc) const;
   bool inherit_constructors(const string &name, const Loc &loc);
   void inherited_candidates(Overloads &result, Record &record, const Args &args,
-                            const Loc &loc);
+                            const Loc &loc, bool implicit);
+  Overloads converting_constructors(const string &name, const Args &args,
+                                    const Loc &loc);
   Expr invoke_constructor(Record &target, Function *ctor, Args args, Loc loc);
   bool inherited_viable(Record &target, Function *ctor, const Args &args,
                         const Loc &loc, bool nonthrowing);
@@ -139,7 +141,8 @@ class Parser {
   Overloads functions(const string &name, const Args &args, Loc loc,
                       const vector<Tokens> *explicit_list = nullptr,
                       const AssociatedClasses *associated = nullptr,
-                      Expr object = nullptr, Ty address_target = nullptr);
+                      Expr object = nullptr, Ty address_target = nullptr,
+                      bool implicit = false);
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list = nullptr,
                             Overloads initial = {});
@@ -381,10 +384,13 @@ class Parser {
   Ty transform();
   Expr trait();
   vector<Tokens> template_args();
+  bool fixed_explicit(const Template &def) const;
+  void instantiate_function(const Template &def);
   Overloads specialize(const string &name, const vector<Tokens> &explicit_args,
                        const Args &args, Loc loc,
                        const AssociatedClasses *associated = nullptr,
-                       Expr object = nullptr, Ty address_target = nullptr);
+                       Expr object = nullptr, Ty address_target = nullptr,
+                       bool implicit = false);
 
 public:
   Parser(Context &c, Tokens tokens);

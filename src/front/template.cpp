@@ -1073,11 +1073,67 @@ Ty Parser::template_type(string name, Loc loc, bool name_only) {
     }
   diagnostic(loc, "no matching class template '" + name + "'", "E.template");
 }
+// [over.match.funcs] An unconditionally explicit constructor or conversion
+// template is absent from an implicit conversion's candidate set. Even
+// checking its constraints here can make satisfaction depend on itself.
+// Keep a condition mentioning a template parameter for substitution.
+bool Parser::fixed_explicit(const Template &def) const {
+  if (!def.constructor && def.conversion_type.empty())
+    return false;
+  auto &body = def.body;
+  size_t i = 0;
+  while (i < body.size()) {
+    auto &t = body[i];
+    if (!t.is("inline") && !t.is("constexpr") && !t.is("consteval") &&
+        !t.is("virtual") && !t.is("["))
+      break;
+    i = specifier_end(body, i);
+  }
+  if (i == body.size() || !body[i].is("explicit"))
+    return false;
+  auto end = specifier_end(body, i);
+  if (end == i + 1)
+    return true;
+  Tokens condition(body.begin() + i + 2, body.begin() + end - 1);
+  for (auto &token : condition)
+    if (token.id() &&
+        std::ranges::find(def.params, token.text, &TemplateParam::name) !=
+            def.params.end())
+      return false;
+  Parser p(ctx, std::move(condition));
+  p.ns = def.scope;
+  p.owner = def.owner;
+  p.scopes = def.environment;
+  p.template_depth = template_depth + 1;
+  return constant(ctx, p.boolean(p.expression()));
+}
+
+// An out-of-class definition supplied after first use must follow the
+// same declaration path as a specialization formed from the definition.
+void Parser::instantiate_function(const Template &def) {
+  instantiating_function = true;
+  if (!def.conversion_type.empty()) {
+    attributes();
+    auto start = pos;
+    auto spec = member_specifiers();
+    conversion_declaration(spec, start);
+  } else if (def.constructor) {
+    attributes();
+    auto spec = member_specifiers();
+    auto id = identifier();
+    need("(");
+    Declarator ctor{ty[K::Void], id.text, id.loc};
+    ctor.params = parameters(ctor.variadic);
+    function(ctor, spec, true);
+  } else
+    translation_unit();
+}
+
 Overloads Parser::specialize(const string &name,
                              const vector<Tokens> &explicit_args,
                              const Args &args, Loc loc,
                              const AssociatedClasses *associated, Expr object,
-                             Ty address_target) {
+                             Ty address_target, bool implicit) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
@@ -1094,6 +1150,8 @@ Overloads Parser::specialize(const string &name,
         (!associated || !associated->contains(def->friend_class)))
       continue;
     if (!def->record && !def->alias && !def->variable && !def->guide) {
+      if (implicit && fixed_explicit(*def))
+        continue;
       Parser p(ctx, def->body);
       p.template_depth = template_depth + 1;
       p.scopes = scopes;
@@ -1135,22 +1193,7 @@ Overloads Parser::specialize(const string &name,
           p.scopes = def->environment;
           p.scopes.push_back(std::move(bindings));
           p.specialization = key;
-          p.instantiating_function = true;
-          if (!def->conversion_type.empty()) {
-            p.attributes();
-            auto start = p.pos;
-            auto spec = p.member_specifiers();
-            p.conversion_declaration(spec, start);
-          } else if (def->constructor) {
-            p.attributes();
-            auto spec = p.member_specifiers();
-            auto id = p.identifier();
-            p.need("(");
-            Declarator ctor{ty[K::Void], id.text, id.loc};
-            ctor.params = p.parameters(ctor.variadic);
-            p.function(ctor, spec, true);
-          } else
-            p.translation_unit();
+          p.instantiate_function(*def);
         }
         if (ctx.instantiated.contains(key)) {
           auto f = ctx.instantiated.at(key);
@@ -1159,7 +1202,8 @@ Overloads Parser::specialize(const string &name,
             ctx.delayed.emplace(
                 f, DelayedBody{
                        {}, p.scopes, def->scope, def->owner, p.template_depth});
-          result.push_back(f);
+          if (!implicit || !f->explicit_ctor)
+            result.push_back(f);
         }
       } catch (Error &e) {
         if (invalid_signature(e))

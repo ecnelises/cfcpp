@@ -1033,13 +1033,11 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
     if (args.empty())
       return default_initialize(t, loc, true);
     string name = t->record->name + "::" + unqualified(t->record->name);
-    auto set = functions(name, args, loc);
-    if (implicit) {
-      std::erase_if(set, [](auto f) { return f->explicit_ctor; });
-      if (set.empty())
-        diagnostic(loc, "no converting constructor for '" + t->name + "'",
-                   "E.type.conversion");
-    }
+    auto set = implicit ? converting_constructors(name, args, loc)
+                        : functions(name, args, loc);
+    if (implicit && set.empty())
+      diagnostic(loc, "no converting constructor for '" + t->name + "'",
+                 "E.type.conversion");
     if (args.size() == 1 && args.front()->type &&
         args.front()->type->plain == t->plain) {
       auto arg = args.front();

@@ -461,8 +461,8 @@ Expr Parser::trait() {
         return available(f) && (op == "is_convertible" || is_noexcept(f));
       if (dest->object() && rank(expr, dest, false) >= 99) {
         const auto &name = dest->record->name;
-        auto set = functions(name + "::" + unqualified(name), {expr}, loc);
-        std::erase_if(set, [](auto method) { return method->explicit_ctor; });
+        auto set = converting_constructors(name + "::" + unqualified(name),
+                                           {expr}, loc);
         auto match = best_overload(set, {expr}, nullptr, false);
         return match && available(*match) &&
                available(destruction_of(dest).method) &&
@@ -617,9 +617,8 @@ Expr Parser::trait() {
             return false;
           if (nonthrowing) {
             auto &name = dest->record->name;
-            auto ctors =
-                functions(name + "::" + unqualified(name), {source}, loc);
-            std::erase_if(ctors, [](auto f) { return f->explicit_ctor; });
+            auto ctors = converting_constructors(
+                name + "::" + unqualified(name), {source}, loc);
             auto ctor = best_overload(ctors, {source}, nullptr, false);
             if (!ctor || !available(*ctor) || !is_noexcept(*ctor))
               return false;

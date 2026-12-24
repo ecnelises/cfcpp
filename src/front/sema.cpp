@@ -183,8 +183,8 @@ Function *Parser::conversion_function(Expr object, Ty target,
     auto conversions = r->name + "::operator";
     if (target && ctx.generic.contains(conversions)) {
       auto pattern = ctx.make(N::Unresolved, object->loc, target);
-      for (auto method :
-           specialize(conversions, {}, {pattern}, object->loc, nullptr, object))
+      for (auto method : specialize(conversions, {}, {pattern}, object->loc,
+                                    nullptr, object, nullptr, !explicit_cast))
         if (std::ranges::find(hidden, method->result) == hidden.end())
           methods.push_back(method);
     }
@@ -445,8 +445,8 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   complete_class(to, e->loc);
   if (to->object() && !to->incomplete()) {
     const auto &record = to->record->name;
-    auto set = functions(record + "::" + unqualified(record), {e}, e->loc);
-    std::erase_if(set, [](auto f) { return f->explicit_ctor; });
+    auto set = converting_constructors(record + "::" + unqualified(record), {e},
+                                       e->loc);
     if (best_overload(set, {e}, nullptr, false))
       return 4;
   }

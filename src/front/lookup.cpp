@@ -126,10 +126,15 @@ vector<string> Parser::function_paths(const string &name,
   }
 }
 
+Overloads Parser::converting_constructors(const string &name, const Args &args,
+                                          const Loc &loc) {
+  return functions(name, args, loc, nullptr, nullptr, nullptr, nullptr, true);
+}
+
 Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list,
                             const AssociatedClasses *associated, Expr object,
-                            Ty address_target) {
+                            Ty address_target, bool implicit) {
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
@@ -139,7 +144,7 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   if (auto it = ctx.overloads.find(name); it != ctx.overloads.end()) {
     for (auto f : it->second) {
       if (later_member(f) || f->block_only || explicit_list ||
-          (generic && f->function_template))
+          (implicit && f->explicit_ctor) || (generic && f->function_template))
         continue;
       if ((f->hidden_in.empty() && (!foreign || f->exported)) ||
           (associated && std::ranges::any_of(f->hidden_in, [&](auto r) {
@@ -151,12 +156,12 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   if (generic) {
     auto selected =
         specialize(name, explicit_list ? *explicit_list : vector<Tokens>{},
-                   args, loc, associated, object, address_target);
+                   args, loc, associated, object, address_target, implicit);
     result.insert(result.end(), selected.begin(), selected.end());
   }
   if (!args.empty() && !ctx.inheriting.empty()) {
     if (auto it = ctx.inheriting.find(name); it != ctx.inheriting.end())
-      inherited_candidates(result, *it->second, args, loc);
+      inherited_candidates(result, *it->second, args, loc, implicit);
   }
   return result;
 }
