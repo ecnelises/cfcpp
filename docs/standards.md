@@ -1,24 +1,27 @@
 # C++ standards review
 
-The compiler and target library were tested together at `001080c8` on
-Apple Silicon. Start with **name lookup** for the next frontend pass.
+The full VM run used `feb2490e` on Apple Silicon after the first
+[builtin migration](builtins.md). The subsequent local class fix at
+`fb90a2e4` passed the non-library suites and a targeted VM and Darwin
+comparison. The full library suite was not repeated after that fix.
+Start with **name lookup** for the next frontend pass.
 Small programs still expose disagreements even in areas with many
 existing tests. The [implementation guide](status.md) covers individual
 features and limits.
 
 ## What was measured
 
-All 22,859 observations passed in the strict VM run, with no skips or
-expected failures. The suite contains 9,361 source files. Each applicable
+All 22,868 observations passed in the strict VM run, with no skips or
+expected failures. The suite contains 9,364 source files. Each applicable
 file counts once per edition and can specify a different outcome in each.
 The runner used `-O0` for execution and no optimization level for
-translation checks. Of the total, 17,220 were ordinary run cases.
+translation checks. Of the total, 17,226 were ordinary run cases.
 
 | Mode | Working draft | VM passes | Library cases | Expected frontend diagnostics | Labels referenced / indexed | Headers accepted / listed |
 |---|---|---:|---:|---:|---:|---:|
-| C++20 | [N4861](https://timsong-cpp.github.io/cppwp/n4861/) | 6,300 | 2,835 | 898 | 1,488 / 2,464 | 124 / 124 |
-| C++23 | [N4950](https://timsong-cpp.github.io/cppwp/n4950/) | 7,298 | 3,416 | 1,058 | 1,664 / 3,003 | 134 / 134 |
-| C++26 | [N5050](https://timsong-cpp.github.io/cppwp/n5050/) | 9,261 | 4,608 | 1,374 | 2,000 / 3,460 | 144 / 144 |
+| C++20 | [N4861](https://timsong-cpp.github.io/cppwp/n4861/) | 6,303 | 2,837 | 898 | 1,488 / 2,464 | 124 / 124 |
+| C++23 | [N4950](https://timsong-cpp.github.io/cppwp/n4950/) | 7,301 | 3,418 | 1,058 | 1,664 / 3,003 | 134 / 134 |
+| C++26 | [N5050](https://timsong-cpp.github.io/cppwp/n5050/) | 9,264 | 4,610 | 1,374 | 2,000 / 3,460 | 144 / 144 |
 
 * Library cases belong to the `library/` directory. Diagnostic cases
   can come from any directory, including the library. The columns overlap.
@@ -54,7 +57,7 @@ clause-suite counts.
 
 ## Fixes from this review
 
-A separate pass over 270 sources checked the affected features, adjacent
+A separate pass at `001080c8` over 270 sources checked the affected features, adjacent
 attribute rules and standard module imports. All 773 VM and 667 arm64
 Darwin observations passed, including both `-O0` and `-O2` for programs
 that run. Translation checks run once per target. The selection overlaps
