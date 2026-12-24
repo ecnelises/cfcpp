@@ -6,7 +6,12 @@ __CF_ATOMIC_CX T
 load(memory_order order = memory_order_seq_cst) const __CF_ATOMIC_VOL noexcept {
   __builtin_cfcpp_precondition(order != memory_order_release &&
                                order != memory_order_acq_rel);
-  return __builtin_cfcpp_atomic(load, &__data);
+  if constexpr (is_always_lock_free)
+    return __builtin_cfcpp_atomic(load, __builtin_addressof(__data));
+  else {
+    __cf::AtomicLock guard(__builtin_addressof(__data));
+    return __read();
+  }
 }
 __CF_ATOMIC_CX void store(T desired, memory_order order = memory_order_seq_cst)
     __CF_ATOMIC_MUT noexcept
@@ -15,7 +20,13 @@ __CF_ATOMIC_CX void store(T desired, memory_order order = memory_order_seq_cst)
   __builtin_cfcpp_precondition(order == memory_order_relaxed ||
                                order == memory_order_release ||
                                order == memory_order_seq_cst);
-  __builtin_cfcpp_atomic(store, &__data, desired);
+  if constexpr (is_always_lock_free)
+    __builtin_cfcpp_atomic(store, __builtin_addressof(__data), desired);
+  else {
+    __cf::AtomicLock guard(__builtin_addressof(__data));
+    __builtin_cfcpp_atomic(copy, __builtin_addressof(__data),
+                           __builtin_addressof(desired));
+  }
 }
 __CF_ATOMIC_CX operator T() const __CF_ATOMIC_VOL noexcept { return load(); }
 __CF_ATOMIC_CX T operator=(T value) __CF_ATOMIC_MUT noexcept
@@ -28,7 +39,16 @@ __CF_ATOMIC_CX T exchange(T desired, memory_order order = memory_order_seq_cst)
     __CF_ATOMIC_MUT noexcept
   requires(__writable)
 {
-  return __builtin_cfcpp_atomic(exchange, &__data, desired);
+  if constexpr (is_always_lock_free)
+    return __builtin_cfcpp_atomic(exchange, __builtin_addressof(__data),
+                                  desired);
+  else {
+    __cf::AtomicLock guard(__builtin_addressof(__data));
+    T old = __read();
+    __builtin_cfcpp_atomic(copy, __builtin_addressof(__data),
+                           __builtin_addressof(desired));
+    return old;
+  }
 }
 __CF_ATOMIC_CX bool
 compare_exchange_strong(T &expected, T desired, memory_order success,
@@ -37,7 +57,19 @@ compare_exchange_strong(T &expected, T desired, memory_order success,
 {
   __builtin_cfcpp_precondition(failure != memory_order_release &&
                                failure != memory_order_acq_rel);
-  return __builtin_cfcpp_atomic(compare, &__data, &expected, desired);
+  auto storage = __builtin_addressof(__data);
+  auto match = __builtin_addressof(expected);
+  if constexpr (is_always_lock_free)
+    return __builtin_cfcpp_atomic(compare, storage, match, desired);
+  else {
+    __cf::AtomicLock guard(storage);
+    if (__builtin_cfcpp_atomic(equal, storage, match)) {
+      __builtin_cfcpp_atomic(copy, storage, __builtin_addressof(desired));
+      return true;
+    }
+    __builtin_cfcpp_atomic(copy, match, storage);
+    return false;
+  }
 }
 __CF_ATOMIC_CX bool compare_exchange_strong(
     T &expected, T desired,
@@ -239,15 +271,17 @@ __CF_REDUCE(fmaximum_num, T, __CF_REAL)
 #undef __CF_PTR
 
 private:
+__CF_ATOMIC_CX T __read() const __CF_ATOMIC_VOL noexcept {
+  if constexpr (is_copy_constructible_v<T>)
+    return const_cast<const T &>(__data);
+  else
+    return __builtin_cfcpp_bit_cast(T, __data);
+}
 __CF_ATOMIC_CX bool __same(T old,
                            memory_order order) const __CF_ATOMIC_VOL noexcept {
   T now = load(order);
-  if constexpr (__builtin_cfcpp_trait(is_floating_point, T)) {
-    using U =
-        __builtin_cfcpp_type(conditional, sizeof(T) == 8, uint64_t, uint32_t);
-    return __builtin_cfcpp_bit_cast(U, old) == __builtin_cfcpp_bit_cast(U, now);
-  } else
-    return old == now;
+  return __builtin_cfcpp_atomic(equal, __builtin_addressof(old),
+                                __builtin_addressof(now));
 }
 
 public:
@@ -255,7 +289,7 @@ __CF_ATOMIC_CX void
 wait(T old,
      memory_order order = memory_order_seq_cst) const __CF_ATOMIC_VOL noexcept {
   while (__same(old, order)) {
-    __cf::Waiter waiter(&__data);
+    __cf::Waiter waiter(__builtin_addressof(__data));
     if (!__same(old, order))
       return;
     waiter.wait();
@@ -265,11 +299,11 @@ __CF_ATOMIC_CX void notify_one() __CF_ATOMIC_MUT noexcept
   requires(__writable)
 {
   if (!std::is_constant_evaluated())
-    __cf::notify_waiters(&__data, false);
+    __cf::notify_waiters(__builtin_addressof(__data), false);
 }
 __CF_ATOMIC_CX void notify_all() __CF_ATOMIC_MUT noexcept
   requires(__writable)
 {
   if (!std::is_constant_evaluated())
-    __cf::notify_waiters(&__data, true);
+    __cf::notify_waiters(__builtin_addressof(__data), true);
 }

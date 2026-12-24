@@ -615,7 +615,7 @@ static_assert(Y<int>::a == 42);
 
         def test_blocking_synchronization(self):
             with tempfile.TemporaryDirectory() as tmp:
-                for name in ("atomic_waiters", "barrier_threads", "mutex_threads",
+                for name in ("atomic_waiters", "atomic_records", "barrier_threads", "mutex_threads",
                              "condition_threads", "future_threads"):
                     src = ROOT / f"tests/programs/{name}.cpp"
                     exe = Path(tmp) / name

@@ -52,7 +52,8 @@ Expr Parser::atomic_expression(Loc loc) {
     need(")");
     return ctx.make(N::Atomic, loc, ty[K::Void], {}, op);
   }
-  if (op != "load" && op != "store" && op != "exchange" && op != "compare")
+  if (op != "load" && op != "store" && op != "exchange" && op != "compare" &&
+      op != "equal" && op != "copy")
     diagnostic(loc, "unsupported atomic operation", "E.atomic");
   need(",");
   auto pointer = decay(expression(2));
@@ -60,6 +61,20 @@ Expr Parser::atomic_expression(Loc loc) {
     diagnostic(loc, "atomic operation requires an address", "E.atomic");
   auto value = pointer->type->elem;
   auto raw = value->plain;
+  if (op == "equal" || op == "copy") {
+    need(",");
+    auto other = decay(expression(2));
+    need(")");
+    complete_class(raw, loc);
+    if (!other->type->ptr() || other->type->elem->plain != raw ||
+        raw->incomplete())
+      diagnostic(loc, "expected pointers to the same complete object type",
+                 "E.atomic");
+    if (op == "copy" && value->is_const)
+      diagnostic(loc, "cannot store into a const atomic object", "E.atomic");
+    return ctx.make(N::Atomic, loc, ty[op == "copy" ? K::Void : K::Bool],
+                    {pointer, other}, op);
+  }
   if (!raw->scalar() || raw->size() != ir::size(raw->ir_type()) ||
       (value->is_const && op != "load"))
     diagnostic(loc, "invalid atomic object type '" + value->name + "'",
@@ -80,12 +95,93 @@ Expr Parser::atomic_expression(Loc loc) {
                                     : raw,
                   std::move(args), op);
 }
+
+namespace {
+// [atomics.types.operations] The caller holds the lock for the object.
+// Compare the bits that can participate in a value, skipping unnamed
+// bit-fields, alignment gaps and tail padding. For unions this visits the
+// union of the value bits of all alternatives.
+struct Representation {
+  Lower &lower;
+  ir::Builder &b;
+  int mismatch;
+
+  void compare(int lhs, int rhs) {
+    int next = b.label();
+    b.branch(b.emit(ir::Eq, ir::Bool, {lhs, rhs}), next, mismatch);
+    b.mark(next);
+  }
+
+  void array(int lhs, int rhs, Ty type) {
+    // Keep the generated code independent of the array bound.
+    int cursor = b.alloc(8, 8);
+    b.emit(ir::Store, ir::Void, {cursor, b.literal(0, ir::I64)});
+    int top = b.label(), done = b.label();
+    b.mark(top);
+    int i = b.emit(ir::Load, ir::I64, {cursor});
+    int x = b.emit(ir::Add, ir::Ptr, {lhs, i});
+    int y = b.emit(ir::Add, ir::Ptr, {rhs, i});
+    visit(x, y, type->elem);
+    int step = b.literal(type->elem->size(), ir::I64);
+    int next = b.emit(ir::Add, ir::I64, {i, step});
+    b.emit(ir::Store, ir::Void, {cursor, next});
+    int size = b.literal(type->size(), ir::I64);
+    b.branch(b.emit(ir::Lt, ir::Bool, {next, size}), top, done);
+    b.mark(done);
+  }
+
+  void visit(int lhs, int rhs, Ty type) {
+    if (type->array())
+      return array(lhs, rhs, type);
+    if (type->object()) {
+      for (auto field : type->record->fields) {
+        int x = lower.offset(lhs, field->offset);
+        int y = lower.offset(rhs, field->offset);
+        if (field->is_bit_field())
+          compare(lower.load_bits(x, field->type, field),
+                  lower.load_bits(y, field->type, field));
+        else
+          visit(x, y, field->type);
+      }
+      return;
+    }
+    // Integer loads preserve NaN payloads and distinguish signed zeros.
+    auto t = type->ir_type();
+    if (t == ir::Bool)
+      t = ir::U8;
+    else if (ir::floating(t))
+      t = t == ir::F32 ? ir::U32 : ir::U64;
+    compare(b.emit(ir::Load, t, {lhs}), b.emit(ir::Load, t, {rhs}));
+    if (type->member_function())
+      compare(b.emit(ir::Load, ir::U64, {lower.offset(lhs, 8)}),
+              b.emit(ir::Load, ir::U64, {lower.offset(rhs, 8)}));
+  }
+};
+} // namespace
+
 int Lower::atomic_expression(Expr e) {
   if (e->text == "fence")
     return b.emit(ir::AtomicFence);
   Ty type = e->arg()->type->elem->plain;
   auto t = type->ir_type();
   int pointer = value(e->arg());
+  if (e->text == "copy") {
+    int from = value(e->arg(1));
+    store(pointer, load(from, type), type);
+    return 0;
+  }
+  if (e->text == "equal") {
+    int other = value(e->arg(1));
+    int result = b.alloc(1, 1);
+    int mismatch = b.label(), done = b.label();
+    Representation{*this, b, mismatch}.visit(pointer, other, type);
+    b.emit(ir::Store, ir::Void, {result, b.literal(1, ir::Bool)});
+    b.jump(done);
+    b.mark(mismatch);
+    b.emit(ir::Store, ir::Void, {result, b.literal(0, ir::Bool)});
+    b.mark(done);
+    return b.emit(ir::Load, ir::Bool, {result});
+  }
   if (e->text == "load")
     return b.emit(ir::AtomicLoad, t, {pointer});
   if (e->text == "store")

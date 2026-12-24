@@ -3,7 +3,7 @@
 ## Atomic operations
 
 The [atomic interface](../lib/c++/include/atomic) provides ordinary
-and volatile operations on scalar values. The non-member functions
+and volatile operations on trivially copyable values. The non-member functions
 deduce the value type from the atomic argument before converting the
 other operands. [The C++23 compatibility header](../lib/runtime/include/stdatomic.h)
 introduces the global aliases and functions listed in
@@ -25,6 +25,30 @@ For mixed zeros the minimum is negative and the maximum is positive.
 `fetch_fminimum` and `fetch_fmaximum` propagate a NaN. The `_num`
 variants and the implementation's `fetch_min` and `fetch_max` select
 the numeric operand when exactly one value is a NaN.
+
+## Atomic records
+
+Scalars up to eight bytes use native atomic instructions. Larger
+objects and class types use [address-based locks](../lib/c++/include/__cf/atomic_lock)
+shared by all translation units. These locks protect the value only.
+Waiting and notification use separate queues. Constant evaluation needs
+no shared lock. A volatile `atomic_ref` requires lock-free operations.
+
+[The front end](../src/front/atomic.cpp) lowers a value representation
+comparison into integer comparisons, bit-field extractions and counted
+loops over array elements. It ignores padding that never participates
+in a value, including unnamed bit-fields. It does not invoke overloaded
+address or comparison operators. The compiler treats the value bits of
+all union alternatives as significant. Indeterminate bits shared with
+an inactive alternative can prevent a successful comparison. A target
+with 16-byte `long double` storage still uses the compiler's binary64
+value representation.
+
+[Four concurrent writers](../tests/programs/atomic_records.cpp) update
+one ledger through separate references and exchange snapshots through
+an owning atomic. The test verifies the sum, checksum and all four
+individual counters. A [two-file test](../tests/conformance/cases/library/atomic-record-units.cpp)
+exercises concurrent updates and a subsequent wake across object files.
 
 ## Address-based waits
 
@@ -59,8 +83,7 @@ Native freestanding builds poll the value. The Darwin interface is a
 private system ABI. The PE and Mach-O tests model these calls in the
 [instruction emulator](../tests/thread_model.py). Real-system testing
 and validation of other OS versions remain open. The implementation
-covers the scalar atomic types accepted by the compiler. It has no
-lock-free guarantee for the wait queues themselves.
+has no lock-free guarantee for the wait queues themselves.
 
 ## Counting and phases
 

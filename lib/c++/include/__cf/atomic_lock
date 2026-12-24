@@ -1,0 +1,38 @@
+#pragma once
+#include <__cf/park>
+#include <type_traits>
+
+namespace std::__cf {
+template <class T>
+inline constexpr bool atomic_word = is_scalar_v<T> && sizeof(T) <= 8;
+
+// [atomics.ref.generic] References in different translation units must
+// serialize through the same lock. Never hold a value lock across a wait,
+// a wake, or a user callback. The wait queues use independent locks.
+class AtomicLock {
+  unsigned *__slot = nullptr;
+
+  static unsigned *slot(const volatile void *p) noexcept {
+    static unsigned locks[127]{};
+    return locks + reinterpret_cast<size_t>(p) % 127;
+  }
+
+public:
+  explicit constexpr AtomicLock(const volatile void *p) noexcept {
+    if (!std::is_constant_evaluated()) {
+      __slot = slot(p);
+      while (__builtin_cfcpp_atomic(exchange, __slot, 1u)) {
+#if __STDC_HOSTED__ || defined(__CFCPP_VM__)
+        yield_thread();
+#endif
+      }
+    }
+  }
+  AtomicLock(const AtomicLock &) = delete;
+  AtomicLock &operator=(const AtomicLock &) = delete;
+  constexpr ~AtomicLock() {
+    if (__slot)
+      __builtin_cfcpp_atomic(store, __slot, 0u);
+  }
+};
+} // namespace std::__cf

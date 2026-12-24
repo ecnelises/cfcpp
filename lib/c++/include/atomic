@@ -2,7 +2,7 @@
 #if __cplusplus >= 202603L
 #include <__cf/binary_float>
 #endif
-#include <__cf/park>
+#include <__cf/atomic_lock>
 #include <__cf/version_atomic>
 #include <cstddef>
 #include <cstdint>
@@ -75,7 +75,7 @@ private:
 public:
   using value_type = T;
   using difference_type = conditional_t<is_pointer_v<T>, ptrdiff_t, T>;
-  static constexpr bool is_always_lock_free = true;
+  static constexpr bool is_always_lock_free = __cf::atomic_word<T>;
   constexpr atomic() noexcept(is_nothrow_default_constructible_v<T>)
       : __data{} {}
   constexpr atomic(T value) noexcept : __data(value) {}
@@ -111,7 +111,8 @@ public:
   using value_type = T;
   using difference_type = conditional_t<is_pointer_v<T>, ptrdiff_t, T>;
   static constexpr size_t required_alignment = alignof(T);
-  static constexpr bool is_always_lock_free = true;
+  static constexpr bool is_always_lock_free = __cf::atomic_word<T>;
+  static_assert(is_always_lock_free || !is_volatile_v<Object>);
   __CF_ATOMIC_CONSTEXPR explicit atomic_ref(Object &value) noexcept
       : __data(value) {}
   __CF_ATOMIC_CONSTEXPR atomic_ref(const atomic_ref &other) noexcept
