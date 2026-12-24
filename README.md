@@ -106,3 +106,11 @@ git -C cfcpp fsck --full
 ~~~
 
 A bundle contains commits and refs. When cloning from a local bundle, Git sets the bundle path as the new repository's `origin`. The original project remote is [ecnelises/cfcpp](https://github.com/ecnelises/cfcpp.git).
+
+## License
+
+cfcpp is licensed under the [Apache License, Version 2.0](LICENSE).
+Third-party data retains its own terms. The Unicode character tables
+and CLDR time zone mappings use the [Unicode License v3](licenses/Unicode.txt).
+See the [time zone](docs/chrono.md) and
+[character encoding](docs/multibyte.md) documentation for IANA data sources.

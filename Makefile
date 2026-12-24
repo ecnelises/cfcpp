@@ -157,6 +157,7 @@ install: all
 	install -m 755 $(BIN)/cfcpp $(BIN)/cfcpp-sysroot $(DESTDIR)$(PREFIX)/bin/
 	for name in $(TOOLS); do ln -sf cfcpp $(DESTDIR)$(PREFIX)/bin/$$name; done
 	cp -R lib/c++ lib/runtime lib/drafts.json $(DESTDIR)$(PREFIX)/lib/cfcpp/
+	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/cfcpp/LICENSE
 	install -Dm644 licenses/Unicode.txt $(DESTDIR)$(PREFIX)/share/licenses/cfcpp/Unicode.txt
 
 # Test fixtures are inputs to the lexer and diagnostics. Their spelling,
