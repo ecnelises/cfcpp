@@ -42,6 +42,48 @@ public:
 
 // Observations of the actual selection pass, including tentative queries.
 // A nested match can append events between a candidate and its decision.
+class OverloadTrace {
+public:
+  explicit OverloadTrace(unsigned limit = 1000) : limit(limit) {}
+  string name;
+  void reset() {
+    events.clear();
+    overflow = false;
+  }
+  bool full() {
+    if (events.size() < limit)
+      return false;
+    overflow = true;
+    return true;
+  }
+  unsigned record(Json event) {
+    if (full())
+      return 0;
+    auto id = unsigned(events.size() + 1);
+    event["id"] = id;
+    events.push_back(std::move(event));
+    return id;
+  }
+  void definition(unsigned id, unsigned begin, unsigned end) {
+    auto &row = events.at(id - 1);
+    row["defined"] = true;
+    row["start"] = Json{{"site_id", begin}};
+    row["end"] = Json{{"site_id", end}};
+  }
+  bool truncated() const { return overflow; }
+  Json json(const Dialect &dialect) const {
+    return dialect.describe({{"format", "cfcpp.overloads/1"},
+                             {"draft", dialect.draft()},
+                             {"truncated", overflow},
+                             {"events", events}});
+  }
+
+private:
+  unsigned limit;
+  bool overflow = false;
+  Json::Array events;
+};
+
 class SpecializationTrace {
 public:
   explicit SpecializationTrace(unsigned limit = 1000) : limit(limit) {}

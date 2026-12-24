@@ -211,7 +211,8 @@ Overloads Parser::converting_constructors(const string &name, const Args &args,
 Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list,
                             const AssociatedClasses *associated, Expr object,
-                            Ty address_target, bool implicit, unsigned limit) {
+                            Ty address_target, bool implicit, unsigned limit,
+                            OverloadProbe *probe) {
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
@@ -234,7 +235,7 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   if (generic) {
     auto selected = specialize(
         name, explicit_list ? *explicit_list : vector<Tokens>{}, args, loc,
-        associated, object, address_target, implicit, limit);
+        associated, object, address_target, implicit, limit, probe);
     result.insert(result.end(), selected.begin(), selected.end());
   }
   if (!args.empty() && !ctx.inheriting.empty()) {
@@ -400,16 +401,19 @@ struct Associations {
 
 Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
                                   const vector<Tokens> *explicit_list,
-                                  Overloads initial) {
+                                  Overloads initial, OverloadProbe *probe) {
   Associations associated{ctx, [&](Ty t) { complete_class(t, loc); }};
   for (auto e : args)
     associated.argument(e);
   for (auto &scope : associated.namespaces) {
     string path = scope.empty() ? name : scope + "::" + name;
-    for (auto f :
-         functions(path, args, loc, explicit_list, &associated.classes))
-      if (std::ranges::find(initial, f) == initial.end())
+    for (auto f : functions(path, args, loc, explicit_list, &associated.classes,
+                            nullptr, nullptr, false, 0, probe))
+      if (std::ranges::find(initial, f) == initial.end()) {
+        if (probe && !probe->log.full())
+          probe->added_by_adl.insert(f);
         initial.push_back(f);
+      }
   }
   return initial;
 }

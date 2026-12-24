@@ -66,16 +66,19 @@
         "trace_events": {"type": "integer", "minimum": 0, "maximum": 10000}
       }
     },
-    "observe": {"type": "array", "items": {"enum": ["diagnostics", "lifetime", "result", "specializations"]}}
+    "overload_name": {"type": "string"},
+    "observe": {"type": "array", "items": {"enum": ["diagnostics", "lifetime", "result", "specializations", "overloads"]}}
   },
   "$defs": {"hex": {"type": "string", "pattern": "^([0-9a-fA-F]{2})*$"}},
   "allOf": [
+    {"if": {"required": ["overload_name"]},
+     "then": {"required": ["observe"], "properties": {"observe": {"contains": {"const": "overloads"}}}}},
     {"if": {"properties": {"operation": {"enum": ["check", "run"]}}},
      "then": {"required": ["project"]},
      "else": {"properties": {"project": false, "limits": false, "observe": false}}},
     {"if": {"properties": {"operation": {"const": "capabilities"}}},
      "then": {"properties": {"profile": false}}},
     {"if": {"properties": {"operation": {"const": "run"}}},
-     "else": {"properties": {"run": false, "observe": {"items": {"enum": ["diagnostics", "result", "specializations"]}}}}}
+     "else": {"properties": {"run": false, "observe": {"items": {"enum": ["diagnostics", "result", "specializations", "overloads"]}}}}}
   ]
 }

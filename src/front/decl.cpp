@@ -640,7 +640,19 @@ Expr Parser::declaration(bool global, bool field, bool decision,
           if (auto scope = lookup_type(scope_of(d.name));
               scope && scope->object())
             owner = scope->record;
-        function(d, spec);
+        auto f = function(d, spec);
+        if (ctx.opt.overloads && f && f->loc.site &&
+            f->loc.site == d.loc.site) {
+          f->source_begin = tokens[declaration_start].loc.site;
+          f->source_end = tokens[pos - 1].loc.site;
+          if (f->defined && f->source_begin && f->source_end) {
+            auto links = ctx.observed_declarations.extract(f);
+            if (links)
+              for (auto id : links.mapped())
+                ctx.opt.overloads->definition(id, f->source_begin,
+                                              f->source_end);
+          }
+        }
         owner = previous;
       }
       return empty(loc);

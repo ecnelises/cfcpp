@@ -31,6 +31,8 @@ def job(name, source, edition=23, **opts):
 def corpus():
     yield job("check", "static_assert(sizeof(void*)==8);", operation="check")
     yield job("tiny", "int main(){return 42;}")
+    yield job("overloads", (ROOT / "examples/overloads.cpp").read_text(),
+              observe=["overloads"], overload_name="pick")
     yield job("specializations", (ROOT / "examples/specializations.cpp").read_text(),
               "future", observe=["specializations"])
     sample = json.loads((ROOT / "examples/requests/range-23.json").read_bytes())
@@ -91,7 +93,7 @@ def validate(name, result):
         if name in ("nan", "zero"):
             assert execution["return"]["bits"] == {"nan": "0x7ff8000000000042", "zero": "0x8000000000000000"}[name]
         else:
-            expected = {"tiny": 42, "specializations": 42, "range-20": 1, "layout": 42, "constexpr": 45, "binary": 255,
+            expected = {"tiny": 42, "overloads": 42, "specializations": 42, "range-20": 1, "layout": 42, "constexpr": 45, "binary": 255,
                         "assume": 42, "expected-23": 42, **dict.fromkeys(STANDARDS, 42),
                         "u64": 2**64 - 1, "i64": -2**63, "clock": 96, "trace": 1500, "ranges": 45, "fenv": 1}
             assert execution["return"]["decimal"] == str(expected.get(name, 0)), (name, execution)
@@ -99,6 +101,10 @@ def validate(name, result):
             assert execution["stdout_hex"] == "00ff"
         if name == "trace":
             assert result["evidence"]["trace_truncated"]
+        if name == "overloads":
+            events = result["overloads"]["events"]
+            assert events[1]["reason"] == "constraints"
+            assert events[events[-1]["selected"] - 1]["parameters"] == ["int"]
         if name == "specializations":
             assert result["specializations"]["events"][1]["reason"]["code"] == "E.type.reference"
 

@@ -43,6 +43,26 @@
       ]
     },
     "lifetime": {"type": "object", "required": ["format", "standard", "draft", "truncated", "events"]},
+    "overloads": {
+      "type": "object", "required": ["format", "standard", "draft", "truncated", "events"],
+      "properties": {
+        "format": {"const": "cfcpp.overloads/1"},
+        "truncated": {"type": "boolean"},
+        "events": {"type": "array", "items": {
+          "type": "object", "required": ["kind", "id"],
+          "properties": {
+            "id": {"type": "integer", "minimum": 1},
+            "attempt": {"type": "integer", "minimum": 1},
+            "kind": {"enum": ["overload.begin", "overload.candidate", "overload.end"]}
+          },
+          "oneOf": [
+            {"properties": {"kind": {"const": "overload.begin"}}, "required": ["location", "name", "arguments", "object"]},
+            {"properties": {"kind": {"const": "overload.candidate"}}, "required": ["location", "attempt", "outcome"]},
+            {"properties": {"kind": {"const": "overload.end"}}, "required": ["attempt", "outcome"]}
+          ]
+        }}
+      }
+    },
     "specializations": {
       "type": "object", "required": ["format", "standard", "draft", "truncated", "events"],
       "properties": {

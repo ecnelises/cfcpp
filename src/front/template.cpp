@@ -829,7 +829,7 @@ void Parser::expand_signature(const Template &def) {
 }
 string Parser::bind(const Template &def, vector<Tokens> args,
                     const Args &arguments, Loc loc, const Parser &use,
-                    Ty address_target) {
+                    Ty address_target, bool *unsatisfied) {
   auto call_args = std::span(arguments);
   // Preserve name lookup and the implicit object of the enclosing
   // function. A constant template argument needs its own evaluation
@@ -1140,8 +1140,11 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     expand_signature(def);
   key += ">";
   if (!def.constraint.empty()) {
-    if (!satisfies(def, key))
+    if (!satisfies(def, key)) {
+      if (unsatisfied)
+        *unsatisfied = true;
       return {};
+    }
     constrained = true;
   }
   return key;
@@ -1305,7 +1308,8 @@ Overloads Parser::specialize(const string &name,
                              const vector<Tokens> &explicit_args,
                              const Args &args, Loc loc,
                              const AssociatedClasses *associated, Expr object,
-                             Ty address_target, bool implicit, unsigned limit) {
+                             Ty address_target, bool implicit, unsigned limit,
+                             OverloadProbe *probe) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
@@ -1338,11 +1342,15 @@ Overloads Parser::specialize(const string &name,
           augmented.push_back(object);
           augmented.insert(augmented.end(), args.begin(), args.end());
         }
+        bool unsatisfied = false;
         auto key =
             p.bind(*def, explicit_args, augmented.empty() ? args : augmented,
-                   loc, *this, address_target);
-        if (key.empty())
+                   loc, *this, address_target, &unsatisfied);
+        if (key.empty()) {
+          if (probe)
+            probe->reject(*def, unsatisfied ? "constraints" : "deduction");
           continue;
+        }
         key +=
             "@" + to_string(def->loc.line) + "." + to_string(def->loc.column);
         // A single macro invocation can introduce several overloads with
@@ -1377,10 +1385,16 @@ Overloads Parser::specialize(const string &name,
                        {}, p.scopes, def->scope, def->owner, p.template_depth});
           if (!implicit || !f->explicit_ctor)
             result.push_back(f);
+        } else if (probe) {
+          // A failed trailing requires-clause skips registration.
+          probe->reject(*def, "constraints");
         }
       } catch (Error &e) {
-        if (invalid_signature(e))
+        if (invalid_signature(e)) {
+          if (probe)
+            probe->reject(*def, "substitution", &e);
           continue;
+        }
         // A constraint can instantiate a nested body to deduce its
         // return type. Preserve the requesting call for failed mandates.
         if (e.code == "E.static_assert")

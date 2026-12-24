@@ -27,5 +27,6 @@ struct CompileRequest {
   LifetimeTrace *lifetime = nullptr;
   std::function<void(const Json &)> warning;
   SpecializationTrace *specializations = nullptr;
+  OverloadTrace *overloads = nullptr;
 };
 } // namespace cf

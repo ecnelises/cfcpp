@@ -42,6 +42,26 @@ try {
 * Use the provider string `wasm64-emscripten/1` when comparing results. To repeat on a native engine, submit `manifest.request` explicitly. Native strict replay requires the same provider. No remote fallback is configured.
 * Wasm lacks directed rounding and sticky floating-point exception flags. The build disables folding that requires those features. A run containing floating environment operations fails with `E.worker.fenv`. Constant evaluation keeps the existing ban on environment access. Tests cover signed zero and a bit-preserved NaN payload. Other floating-point results still require individual comparison.
 
+## Inspecting an overload set
+
+Use the existing client with the source from [overloads.cpp](../examples/overloads.cpp)
+or an editor buffer. The browser can index [candidate events](protocol.md#overload-observations)
+by call site and display the definition, arguments and decision even for
+a rejected translation.
+
+```js
+const {result} = await client.submit({
+  schema: 'cfcpp.request/1', operation: 'check',
+  observe: ['overloads'], overload_name: 'pick',
+  project: {roots: ['main.cpp'], files: [{path: 'main.cpp', utf8: source}]}
+})
+console.log(result.overloads, result.diagnostics)
+```
+
+Run `node examples/overloads.mjs` after `make worker` for a complete
+[example](../examples/overloads.mjs) using the Wasm module under Node.
+It prints the grouped candidates without a server or a page.
+
 ## Desktop measurements
 
 The Apple Silicon run used engine `18ebf61a` and Chrome 159.0.8154.113 with intercepted local assets. The native C client, isolated native CLI, Node and browser agreed on 36 projects after comparing provider identity separately. The [corpus](../tests/worker.py) checks diagnostics, values, streams, step counts, traces and project inputs. Only the checked VM can run locally under this profile.

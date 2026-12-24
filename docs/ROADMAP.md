@@ -54,11 +54,14 @@ acceptance tests for these steps.
 
 ## P1 · Explain and replay
 
-The [specialization trace](future.md#comparing-specialization-decisions)
-and [range lifetime trace](engine.md#range-for-lifetime-observation) give
-two starting points. Extend location, cause, budget and replay checks to
-lookup, overload resolution, conversions, constraint atoms, constant
-evaluation, layout and unwinding. Keep traces opt-in. Test identical
+The [Worker overload example](worker.md#inspecting-an-overload-set)
+exposes named call decisions through the same request as the
+[specialization trace](future.md#comparing-specialization-decisions)
+and [range lifetime trace](engine.md#range-for-lifetime-observation).
+Next, record names excluded by lookup separately from rejected candidates.
+Add conversion steps, constraint atoms, constant evaluation, layout
+and unwinding. Compare proposal profiles by source range and declaration
+identity. Event IDs belong to a single run. Keep traces opt-in. Test identical
 diagnostics and execution with observations enabled and disabled.
 
 Develop the [analysis VM](ANALYSIS-VM.md) from individual reproducible

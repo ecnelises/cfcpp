@@ -6,6 +6,8 @@
 namespace cf {
 Result<Compilation> Engine::compile(CompileRequest request, Product product,
                                     bool emit_interface) const {
+  if (request.overloads)
+    request.overloads->reset();
   if (request.sites)
     *request.sites = {};
   if (request.specializations)
@@ -148,6 +150,8 @@ Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
 Result<RunReport> Engine::run(CompileRequest request,
                               RunOptions options) const {
   if (request.target != Target{Target::VM, Target::Virtual}) {
+    if (request.overloads)
+      request.overloads->reset();
     if (request.specializations)
       request.specializations->reset();
     if (request.lifetime)

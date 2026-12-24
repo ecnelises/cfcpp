@@ -117,10 +117,66 @@ def specialization_tests():
         assert why in result["diagnostics"][0]["message"]
 
 
+def overload_tests():
+    source = (ROOT / "examples/overloads.cpp").read_text()
+    request = job(source, observe=["overloads"], overload_name="pick")
+    result = submit(request)
+    replay(result)
+    assert result["execution"]["return"]["decimal"] == "42"
+    log = result["overloads"]
+    assert log["format"] == "cfcpp.overloads/1" and not log["truncated"]
+    events = log["events"]
+    begin, *rows, end = events
+    assert begin["arguments"] == ["int"] and begin["location"]["span"]["file"] == "m.cpp"
+    assert all(r["attempt"] == begin["id"] for r in [*rows, end])
+    assert len(rows) == 6
+    assert {r.get("reason") for r in rows} == {
+        "constraints", "deduction", "too-few-arguments", "argument-conversion", "conversion-sequence", None}
+    assert end["outcome"] == "selected"
+    winner = events[end["selected"] - 1]
+    assert winner["outcome"] == "selected" and winner["ranks"] == [0]
+    assert source.encode()[winner["start"]["span"]["begin"]:winner["end"]["span"]["end"]] == b"int pick(int) { return 42; }"
+    assert submit(dict(request, operation="check"))["overloads"] == log
+    assert submit(dict(request, overload_name="absent"))["overloads"]["events"] == []
+    assert "overloads" not in submit(job(source))
+    for limit in (0, 2, len(events)):
+        limited = submit(dict(request, limits={"trace_events": limit}))
+        assert limited["overloads"]["events"] == events[:limit]
+        assert limited["evidence"]["trace_truncated"] == (limit < len(events))
+    later = ("namespace N { struct X {}; int f(X); }\n"
+             "int f(long); int main(){return f(N::X{});}\n"
+             "namespace N { int f(X){return 42;} }")
+    trace = submit(job(later, observe=["overloads"], overload_name="f"))["overloads"]["events"]
+    selected = trace[trace[-1]["selected"] - 1]
+    assert selected["added_by_adl"] and selected["defined"]
+    assert selected["location"]["line"] == 1
+    assert later.encode()[selected["start"]["span"]["begin"]:selected["end"]["span"]["end"]] == b"int f(X){return 42;}"
+    assert not trace[1]["added_by_adl"] and not trace[1]["defined"]
+    sfinae = ("template<class T> typename T::type f(T); "
+              "int f(...){return 42;} int main(){return f(7);}")
+    substitution = submit(job(sfinae, observe=["overloads"]))["overloads"]["events"][1]
+    assert substitution["reason"] == "substitution"
+    assert substitution["diagnostic"]["code"] == "E.lookup.type"
+    assert substitution["diagnostic"]["location"]["span"]["file"] == "m.cpp"
+    for decl, outcome in [
+            ("int f(long); int f(unsigned);", "ambiguous"),
+            ("int f(int) = delete;", "deleted"),
+            ("template<class T> int f(T) requires(false);", "no-match")]:
+        rejected = submit(job(decl + " int main(){return f(1);}", operation="check", observe=["overloads"]))
+        assert rejected["translation"]["status"] == "rejected"
+        trace = rejected["overloads"]["events"]
+        assert trace[-1]["outcome"] == outcome
+        if outcome == "no-match":
+            assert trace[1]["reason"] == "constraints"
+        replay(rejected)
+
+
 def tests():
     caps = submit(dict(BASE, operation="capabilities"))["capabilities"]
     assert len(caps["profiles"]) == 4 and caps["revision"]
     assert "specializations" in caps["observations"]
+    assert "overloads" in caps["observations"]
+    overload_tests()
     specialization_tests()
     assert submit(dict(BASE, operation="profile.resolve", profile={"edition": "c++2c"}))["profile"]["draft"] == "n5050"
     sample = json.loads(SAMPLE.read_text())

@@ -21,6 +21,20 @@ struct Declarator {
   bool function = false, variadic = false;
   Loc indeterminate;
 };
+// One named call. Nested instantiations have independent attempts.
+struct OverloadProbe {
+  Context &ctx;
+  OverloadTrace &log;
+  unsigned attempt;
+  std::unordered_set<const Function *> added_by_adl;
+  std::unordered_set<const Template *> rejected;
+  void reject(const Template &def, string_view reason,
+              const Error *error = nullptr);
+  unsigned candidate(const Function &fn, string_view outcome,
+                     string_view reason = {}, int argument = -1,
+                     const vector<int> *ranks = nullptr);
+  void finish(string_view outcome, unsigned selected = 0);
+};
 struct ModuleScope;
 class Parser {
   friend class ModuleGraph;
@@ -160,10 +174,12 @@ class Parser {
                       const vector<Tokens> *explicit_list = nullptr,
                       const AssociatedClasses *associated = nullptr,
                       Expr object = nullptr, Ty address_target = nullptr,
-                      bool implicit = false, unsigned limit = 0);
+                      bool implicit = false, unsigned limit = 0,
+                      OverloadProbe *probe = nullptr);
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list = nullptr,
-                            Overloads initial = {});
+                            Overloads initial = {},
+                            OverloadProbe *probe = nullptr);
   Overloads free_operators(const string &name, const Args &args, Loc loc);
   void check_redeclaration(const string &name, const Loc &loc) const;
   void declare(Variable *v, bool injected = false);
@@ -357,12 +373,13 @@ class Parser {
                           bool user_conversion = true,
                           Rewrites *rewrites = nullptr,
                           Ty conversion_target = nullptr,
-                          const BlockFunctions *block = nullptr);
+                          const BlockFunctions *block = nullptr,
+                          OverloadProbe *probe = nullptr);
   bool rewrite_target(Function *function, Expr object, const Loc &loc);
   void modifiable(Expr value, Loc loc);
   Function *resolve(const Overloads &set, const Args &args, Expr object,
-                    Loc loc, string name,
-                    const BlockFunctions *block = nullptr);
+                    Loc loc, string name, const BlockFunctions *block = nullptr,
+                    OverloadProbe *probe = nullptr);
   void template_decl();
   bool external_member = false;
   // A static data initializer is not a complete-class context. Retain
@@ -416,7 +433,8 @@ class Parser {
   bool requirements();
   bool can_throw(Expr e) const;
   string bind(const Template &def, vector<Tokens> args, const Args &call_args,
-              Loc loc, const Parser &use, Ty address_target = nullptr);
+              Loc loc, const Parser &use, Ty address_target = nullptr,
+              bool *unsatisfied = nullptr);
   Ty template_type(string name, Loc loc, bool name_only = false);
   Ty name_class(const Template &def, const string &key, Loc loc);
   void complete_class(Ty type, const Loc &loc) const;
@@ -439,7 +457,8 @@ class Parser {
                        const Args &args, Loc loc,
                        const AssociatedClasses *associated = nullptr,
                        Expr object = nullptr, Ty address_target = nullptr,
-                       bool implicit = false, unsigned limit = 0);
+                       bool implicit = false, unsigned limit = 0,
+                       OverloadProbe *probe = nullptr);
 
 public:
   Parser(Context &c, Tokens tokens);

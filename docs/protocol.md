@@ -48,12 +48,58 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `execution.return` | CFIR type and a decimal integer string or exact floating-point bits in hexadecimal. Void has only a type. |
 | `execution.steps` | Decimal string. Each output stream uses a UTF-8 string when valid and hex otherwise, preserving NULs. |
 | `diagnostics` | Codes, severity, message, locations and any related notes. See [source spans](engine.md#source-locations-and-cancellation). |
+| `overloads` | Optional [named call observations](#overload-observations) with candidate source ranges and rejection reasons. |
 | `specializations` | Optional [template selection log](future.md#comparing-specialization-decisions) on accepted and rejected translations. |
 | `evidence` | One observed path and the trace truncation flag. No exhaustive claim. |
 
 The manifest embeds the **entire request, including sources and stdin**. Treat a saved result as private project data. It records the resolved profile, provider, Git revision at build time, resource path, limits, fixed UTC clock, zero epoch, unavailable entropy, entry and seed. The Git revision falls back to `unknown` outside a checkout and does not identify local edits or host libraries.
 
 `--replay` takes a saved result containing a check or run manifest. It checks format, provider and revision, runs the recorded input again and compares the complete JSON values, ignoring key order and whitespace. A match prints the regenerated result. Missing manifests, version differences or changed observations exit nonzero. Only replay trusted inputs. To try a different revision or edit the profile, submit `manifest.request` as a new job.
+
+## Overload observations
+
+Use the same `check` or `run` request with `"observe": ["overloads"]`.
+Optionally set `"overload_name": "pick"` to filter by the resolved
+call name or its unqualified spelling before consuming the event budget.
+Omitting the filter records all observed named calls. A request can
+also observe specializations. The [Wasm example](../examples/overloads.mjs)
+groups the events and extracts the original source from the request.
+
+`result.overloads` has format `cfcpp.overloads/1`. Event IDs start at 1
+and are local to this log. Group by `attempt`, since nested and tentative
+queries may interleave. Keep the request and log together when comparing
+editions. Repeated calls to the same overload can have different outcomes.
+
+| Kind | Fields for a viewer |
+|---|---|
+| `overload.begin` | `id`, call `location`, `name`, argument type names in `arguments`, and an `object` flag |
+| `overload.candidate` | `attempt` links to the begin event. `location` identifies the declaration. `start` and `end` locate its source when available. Formed functions include parameter types, `variadic`, `deleted`, `defined` and `added_by_adl`. |
+| `overload.end` | `attempt` and `outcome`. For `selected` or `deleted`, `selected` identifies the winning candidate event. Other outcomes are `no-match`, `ambiguous` and `not-found`. |
+
+Read candidate source from the half-open byte range
+`[start.span.begin, end.span.end)` when both spans identify the same
+physical file. For a forward declaration the compiler can later fill
+in the definition range while retaining the original `location`.
+Check `defined` before presenting an ordinary declaration as a body.
+Use the individual locations for macro expansions or unavailable ranges.
+
+* `rejected` records the first failed check, including `deduction`,
+  `substitution`, `constraints`, arity, object binding or
+  `argument-conversion` with a zero-based `argument`. Failed substitution
+  may carry a `diagnostic`. A rejected template can lack a formed signature.
+* `worse` records the comparison that favored the winner, such as
+  `conversion-sequence`, `non-template-preferred`, `template-order` or
+  `constraint-order`. Integer `ranks` are implementation details.
+  The implicit object, when present, occupies the first slot.
+* `viable` on an ambiguous call means the candidate passed viability.
+  `selected` can still lead to a deleted-function or access diagnostic.
+
+These observations cover named calls reaching the frontend call resolver.
+They do not enumerate unused functions, names excluded by lookup, implicit
+constructors, operator rewrites or address selection. Input diagnostics
+or `limits.trace_events` can interrupt an attempt. Check `truncated` before
+interpreting missing rows. C++ clients attach an `OverloadTrace` through
+`CompileRequest::overloads`. No frontend pointer escapes the request.
 
 ## Template specialization observations
 

@@ -430,17 +430,90 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     explicit_template_args[result] = template_args();
   return result;
 }
+void OverloadProbe::reject(const Template &def, string_view reason,
+                           const Error *error) {
+  if (log.full() || !rejected.insert(&def).second)
+    return;
+  Json row{{"kind", "overload.candidate"},
+           {"attempt", attempt},
+           {"name", def.name},
+           {"location", def.loc.json()},
+           {"template", true},
+           {"outcome", "rejected"},
+           {"reason", reason}};
+  row["start"] = def.loc.json();
+  if (!def.body.empty())
+    row["end"] = def.body.back().loc.json();
+  if (error)
+    row["diagnostic"] = Json{{"code", error->code},
+                             {"location", error->loc.json()},
+                             {"message", error->what()}};
+  log.record(std::move(row));
+}
+
+unsigned OverloadProbe::candidate(const Function &fn, string_view outcome,
+                                  string_view reason, int argument,
+                                  const vector<int> *ranks) {
+  if (log.full())
+    return 0;
+  Json::Array params;
+  for (auto param : fn.params)
+    params.emplace_back(param->type ? param->type->name : "?");
+  Json row{{"kind", "overload.candidate"},
+           {"attempt", attempt},
+           {"name", fn.name},
+           {"location", fn.loc.json()},
+           {"defined", fn.defined},
+           {"template", fn.function_template},
+           {"parameters", std::move(params)},
+           {"variadic", fn.variadic},
+           {"deleted", fn.is_deleted},
+           {"outcome", outcome}};
+  if (fn.result)
+    row["result"] = fn.result->name;
+  if (fn.source_begin && fn.source_end) {
+    row["start"] = Json{{"site_id", fn.source_begin}};
+    row["end"] = Json{{"site_id", fn.source_end}};
+  }
+  if (fn.pattern) {
+    row["start"] = fn.pattern->loc.json();
+    if (!fn.pattern->body.empty())
+      row["end"] = fn.pattern->body.back().loc.json();
+  }
+  if (!reason.empty())
+    row["reason"] = reason;
+  if (argument >= 0)
+    row["argument"] = argument;
+  if (ranks)
+    row["ranks"] = Json::Array(ranks->begin(), ranks->end());
+  row["added_by_adl"] = added_by_adl.contains(&fn);
+  auto id = log.record(std::move(row));
+  if (id && !fn.defined)
+    ctx.observed_declarations[&fn].push_back(id);
+  return id;
+}
+
+void OverloadProbe::finish(string_view outcome, unsigned selected) {
+  Json event{
+      {"kind", "overload.end"}, {"attempt", attempt}, {"outcome", outcome}};
+  if (selected)
+    event["selected"] = selected;
+  log.record(std::move(event));
+}
+
 Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
                                         Expr object, bool user_conversion,
                                         Rewrites *rewrites,
                                         Ty conversion_target,
-                                        const BlockFunctions *block) {
+                                        const BlockFunctions *block,
+                                        OverloadProbe *probe) {
   struct Match {
     Function *fn;
     vector<int> score;
     Ty receiver;
     bool rewritten, reversed;
     int result_rank;
+    string_view loss;
   };
   vector<Match> viable;
   // [over.ics.rank] Direct binding with added top-level cv is still
@@ -459,25 +532,41 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
   auto collect = [&](const Overloads &candidates, Expr object, const Args &args,
                      bool rewritten, bool reversed) {
     for (auto f : candidates) {
-      if (f->method() && !object && !f->ctor)
+      auto reject = [&](string_view reason, int argument = -1) {
+        if (probe)
+          probe->candidate(*f, "rejected", reason, argument);
+      };
+      if (f->method() && !object && !f->ctor) {
+        reject("missing-object");
         continue;
-      if (object && !f->accepts_implicit_object(object))
+      }
+      if (object && !f->accepts_implicit_object(object)) {
+        reject("object-qualifiers");
         continue;
-      if (free_operator(f) && f->params.empty())
+      }
+      if (free_operator(f) && f->params.empty()) {
+        reject("missing-operand");
         continue;
+      }
       auto params = parameters(f);
-      if (args.size() > params.size() && !f->variadic)
+      if (args.size() > params.size() && !f->variadic) {
+        reject("too-many-arguments");
         continue;
+      }
       if (args.size() < params.size()) {
         auto defaults =
             block && block->parameters.contains(f)
                 ? std::span<Variable *const>(block->parameters.at(f))
                 : params;
-        if (!defaults[args.size()]->has_initializer())
+        if (!defaults[args.size()]->has_initializer()) {
+          reject("too-few-arguments");
           continue;
+        }
       }
-      if (!eligible(f))
+      if (!eligible(f)) {
+        reject("constraints");
         continue;
+      }
       vector<int> score;
       Ty receiver = nullptr;
       if (object) {
@@ -485,8 +574,10 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         if (f->explicit_object() || free_operator(f)) {
           receiver = f->params.front()->type;
           r = conversion_rank(object, receiver);
-          if (r >= 99)
+          if (r >= 99) {
+            reject("object-conversion");
             continue;
+          }
         } else if (f->implicit_object() && !f->ctor) {
           // [over.match.funcs] Conversion members and members introduced
           // by a using-declaration use the implied object's class.
@@ -507,6 +598,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         int r =
             i < params.size() ? conversion_rank(args[i], params[i]->type) : 8;
         if (r >= 99) {
+          reject("argument-conversion", int(i));
           ok = false;
           break;
         }
@@ -517,8 +609,10 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         Node value{N::Unresolved, object->loc, nullptr};
         call_result(value, f->result);
         result_rank = conversion_rank(&value, conversion_target);
-        if (result_rank >= 99)
+        if (result_rank >= 99) {
+          reject("result-conversion");
           continue;
+        }
       }
       if (ok) {
         // Keep scores in source operand order even when the implicit
@@ -535,8 +629,11 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     collect(rewrites->forward, object, args, true, false);
     collect(rewrites->reverse, args.front(), {object}, true, true);
   }
-  if (viable.empty())
+  if (viable.empty()) {
+    if (probe)
+      probe->finish("no-match");
     return std::unexpected(Rejection{OverloadFailure::NoMatch});
+  }
   auto parameter = [&](const Match &m, size_t i) -> Ty {
     if (m.reversed)
       i = 1 - i;
@@ -546,7 +643,10 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     auto params = parameters(m.fn);
     return i < params.size() ? params[i]->type : nullptr;
   };
-  auto better = [&](const Match &a, const Match &b) {
+  // Only the winning pass compares successfully against every other
+  // candidate. Its comparisons overwrite all tentative loss reasons.
+  auto better = [&](const Match &a, Match &b) {
+    b.loss = "conversion-sequence";
     bool less = false;
     for (size_t i = 0; i < a.score.size(); ++i) {
       // [over.ics.rank] prefers list-initialization of an initializer_list.
@@ -679,10 +779,12 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       if (better_real_conversion(conversion_target, b.fn->result, a.fn->result))
         return false;
     }
+    b.loss = "non-template-preferred";
     if (a.fn->function_template != b.fn->function_template)
       return !a.fn->function_template;
     // A derived constructor wins the tie for matching parameter types
     // at each supplied argument. Defaulted trailing parameters may differ.
+    b.loss = "derived-constructor";
     if (a.fn->ctor && b.fn->ctor && a.fn->owner != b.fn->owner) {
       auto same = [&](size_t i) {
         auto at = [i](Function *f) {
@@ -698,6 +800,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       if (corresponding && b.fn->owner->offset_to(a.fn->owner, false) != -1)
         return false;
     }
+    b.loss = "constraint-order";
     if (!a.fn->function_template) {
       // [over.match.best] Constraints only order corresponding ordinary
       // declarations. Reversal does not change their declared signatures.
@@ -726,6 +829,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         }
       }
     } else {
+      b.loss = "template-order";
       bool comparable = true;
       if (a.fn->pattern && b.fn->pattern) {
         auto order = order_call_templates(
@@ -739,6 +843,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         } else if (a.fn->template_order != b.fn->template_order)
           return a.fn->template_order > b.fn->template_order;
       }
+      b.loss = "constraint-order";
       vector<size_t> reorder;
       if (comparable && (a.fn->constrained || b.fn->constrained) &&
           a.fn->pattern && b.fn->pattern)
@@ -785,6 +890,23 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       break;
     }
   }
+  if (probe) {
+    unsigned winner = 0;
+    for (auto &m : viable) {
+      auto id = probe->candidate(*m.fn,
+                                 !best          ? "viable"
+                                 : m.fn == best ? "selected"
+                                                : "worse",
+                                 best && m.fn != best ? m.loss : string_view{},
+                                 -1, &m.score);
+      if (m.fn == best)
+        winner = id;
+    }
+    probe->finish(!best              ? "ambiguous"
+                  : best->is_deleted ? "deleted"
+                                     : "selected",
+                  winner);
+  }
   if (!best)
     return std::unexpected(Rejection{OverloadFailure::Ambiguous});
   if (best->is_deleted)
@@ -793,9 +915,10 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
 }
 
 Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
-                          Loc loc, string name, const BlockFunctions *block) {
+                          Loc loc, string name, const BlockFunctions *block,
+                          OverloadProbe *probe) {
   auto selected =
-      best_overload(set, args, object, true, nullptr, nullptr, block);
+      best_overload(set, args, object, true, nullptr, nullptr, block, probe);
   if (selected)
     return *selected;
   if (selected.error().kind == OverloadFailure::NoMatch) {
@@ -914,11 +1037,27 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto block =
         block_calls.contains(callee) ? &block_calls.at(callee) : nullptr;
     bool spliced = callee->bits == 2 && callee->fn;
+    std::optional<OverloadProbe> observation;
+    if (auto log = ctx.opt.overloads; log &&
+                                      (log->name.empty() || log->name == name ||
+                                       log->name == unqualified(name)) &&
+                                      !log->full()) {
+      Json::Array arguments;
+      for (auto arg : args)
+        arguments.emplace_back(arg->type ? arg->type->name : "{...}");
+      auto id = log->record({{"kind", "overload.begin"},
+                             {"location", callee->loc.json()},
+                             {"name", name},
+                             {"arguments", std::move(arguments)},
+                             {"object", object != nullptr}});
+      observation.emplace(OverloadProbe{ctx, *log, id});
+    }
+    auto probe = observation ? &*observation : nullptr;
     bool ordinary = unqualified_calls.contains(callee);
     auto limit = definition_epoch();
     auto candidates = [&](const string &path) {
       return functions(path, args, loc, explicit_list, nullptr, object, nullptr,
-                       false, limit);
+                       false, limit, probe);
     };
     auto set = spliced ? Overloads{callee->fn}
                : block ? block->functions
@@ -932,14 +1071,17 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     }
     if (ordinary && !callee->parenthesized) {
       set = argument_lookup(unqualified(name), args, loc, explicit_list,
-                            std::move(set));
+                            std::move(set), probe);
       if (set.empty() && (block_calls.contains(callee) ||
                           (!visible_template(name, limit) &&
-                           visible_functions(name, limit).empty())))
+                           visible_functions(name, limit).empty()))) {
+        if (probe)
+          probe->finish("not-found");
         diagnostic(callee->loc, "use of undeclared identifier '" + name + "'",
                    "E.lookup.name");
+      }
     }
-    auto chosen = resolve(set, args, object, loc, name, block);
+    auto chosen = resolve(set, args, object, loc, name, block, probe);
     spliced_access = spliced;
     auto result = invoke(chosen, std::move(args), object, loc, block);
     if (chosen->is_virtual && result->kind == N::Call)

@@ -282,6 +282,7 @@ struct Coroutine {
 struct Function {
   string name, symbol;
   unsigned first_declaration = 0;
+  unsigned source_begin = 0, source_end = 0;
   string deletion_message;
   string deleted_diagnostic(string_view display) const;
   Loc loc;
@@ -594,6 +595,8 @@ struct Context {
   Map<std::pair<Record *, Access>> type_access;
   std::unordered_map<Ty, Vars> enumerators;
   Map<Overloads> overloads;
+  // Keep forward-declaration links local to this translation unit.
+  std::unordered_map<const Function *, vector<unsigned>> observed_declarations;
   Map<Record *> inheriting;
   Map<vector<Template *>> generic;
   Map<Function *> instantiated;
