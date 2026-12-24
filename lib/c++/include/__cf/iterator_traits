@@ -217,9 +217,7 @@ struct LegacyTraits<I> {
 };
 } // namespace __cf
 
-template <class I> struct iterator_traits : __cf::LegacyTraits<I> {
-  using __cf_primary = I;
-};
+template <class I> struct iterator_traits : __cf::LegacyTraits<I> {};
 template <class T>
   requires(is_object_v<T>)
 struct iterator_traits<T *> {
@@ -232,9 +230,8 @@ struct iterator_traits<T *> {
 };
 namespace __cf {
 template <class I>
-concept PrimaryTraits = requires {
-  typename iterator_traits<I>::__cf_primary;
-} && same_as<typename iterator_traits<I>::__cf_primary, I>;
+concept PrimaryTraits =
+    __builtin_cfcpp_trait(is_from_primary, iterator_traits<I>);
 template <class I>
 using DifferenceSource =
     conditional_t<PrimaryTraits<I>, incrementable_traits<I>,

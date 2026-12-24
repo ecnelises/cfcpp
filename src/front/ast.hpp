@@ -446,6 +446,7 @@ struct TemplateArgument {
 struct TemplateInstance {
   string name;
   vector<TemplateArgument> args;
+  bool from_primary = true;
 };
 struct TemplateParam {
   string name;
@@ -499,6 +500,10 @@ struct ClassBinding {
   const Template *pattern;
   Scope scope;
 };
+struct ActiveConstraint {
+  std::pair<const Template *, string_view> identity;
+  Loc loc;
+};
 struct Context {
   const Options &opt;
   std::optional<ModuleVisibility> modules;
@@ -521,7 +526,7 @@ struct Context {
   Map<vector<Template *>> generic;
   Map<Function *> instantiated;
   Map<bool> concept_values;
-  vector<std::pair<const Template *, string_view>> active_constraints;
+  vector<ActiveConstraint> active_constraints;
   std::unordered_map<Function *, DelayedBody> delayed;
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;

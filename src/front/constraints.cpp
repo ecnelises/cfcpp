@@ -208,15 +208,24 @@ void Parser::add_constraint(Template &def, Tokens predicate) {
 bool Parser::check_constraint(const Template *pattern, string_view key) {
   auto &stack = ctx.active_constraints;
   auto item = std::pair{pattern, key};
-  if (std::ranges::find(stack, item) != stack.end()) {
-    // add_constraint groups each part with synthetic parentheses.
-    size_t first = 0;
-    while (is("(", first))
-      ++first;
-    diagnostic(peek(first).loc, "satisfaction of constraint depends on itself",
-               "E.constraint.recursive");
+  // add_constraint groups each part with synthetic parentheses.
+  size_t first = 0;
+  while (is("(", first))
+    ++first;
+  if (auto cycle = std::ranges::find(stack, item, &ActiveConstraint::identity);
+      cycle != stack.end()) {
+    Error e{peek(first).loc, "satisfaction of constraint depends on itself",
+            "E.constraint.recursive"};
+    for (auto it = cycle; it != stack.end(); ++it) {
+      auto [decl, name] = it->identity;
+      if (!decl)
+        name = name.substr(0, name.find('@'));
+      e.notes.emplace_back(it->loc, "while checking constraints of '" +
+                                        string(name) + "'");
+    }
+    throw e;
   }
-  stack.push_back(item);
+  stack.push_back({item, peek(first).loc});
   struct Leave {
     Context &ctx;
     ~Leave() { ctx.active_constraints.pop_back(); }

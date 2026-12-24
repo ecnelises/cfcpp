@@ -182,6 +182,26 @@ Expr Parser::trait() {
   auto test = [&]() -> bool {
     if (op == "is_same")
       return t == other();
+    if (op == "is_from_primary") {
+      // [iterator.assoc.types] Selecting an iterator_traits specialization
+      // must not instantiate its definition. Its base classes can test the
+      // very concepts that are asking for iter_difference_t or iter_value_t.
+      auto type = t->plain;
+      auto instance = ctx.instances.find(type);
+      if (instance == ctx.instances.end())
+        return false;
+      auto pending = ctx.pending_classes.find(type);
+      if (pending == ctx.pending_classes.end())
+        return instance->second.from_primary;
+      auto &binding = pending->second;
+      Parser p(ctx, {});
+      p.scopes = binding.pattern->environment;
+      p.scopes.push_back(binding.scope);
+      p.template_depth = template_depth + 1;
+      p.ns = binding.pattern->scope;
+      p.owner = binding.pattern->owner;
+      return !p.select_specialization(instance->second, type->name, loc);
+    }
     if (op == "is_void")
       return t->k == K::Void;
     if (op == "is_null_pointer")

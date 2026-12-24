@@ -60,6 +60,38 @@ int main() { W w; return w.f(); }
                     diag = json.loads(tool("check", f"-std=c++{year}", "--json", src, ok=False))
                     self.assertEqual(diag["code"], "E.constraint.recursive")
                     self.assertEqual(diag["location"]["line"], 2)
+            for case, names in (("concept", ["inspect<X>", "Available<X>"]),
+                                ("head", ["f<X>"]), ("trailing", ["f<X>"])):
+                src = ROOT / f"tests/conformance/cases/diagnostics/constraint-recursive-{case}.cpp"
+                diag = json.loads(tool("check", "--json", src, ok=False))
+                self.assertEqual([n["message"] for n in diag["notes"]],
+                                 [f"while checking constraints of '{n}'" for n in names])
+
+        def test_primary_template_query(self):
+            source = """template<class T> struct A {
+  using member = typename T::member;
+};
+template<class T> struct A<T*> { int value; };
+template<> struct A<long> {};
+template<class T> requires (sizeof(T) == 2) struct A<T> {};
+struct X { using member = int; };
+using Y = A<X>;
+static_assert(__builtin_cfcpp_trait(is_from_primary, A<int>));
+static_assert(__builtin_cfcpp_trait(is_from_primary, const Y));
+static_assert(!__builtin_cfcpp_trait(is_from_primary, A<long>));
+static_assert(!__builtin_cfcpp_trait(is_from_primary, A<int*>));
+static_assert(!__builtin_cfcpp_trait(is_from_primary, A<short>));
+static_assert(!__builtin_cfcpp_trait(is_from_primary, X));
+static_assert(sizeof(Y) && sizeof(A<int*>) && sizeof(A<long>));
+static_assert(__builtin_cfcpp_trait(is_from_primary, Y));
+static_assert(!__builtin_cfcpp_trait(is_from_primary, A<int*>));
+static_assert(!__builtin_cfcpp_trait(is_from_primary, A<long>));
+int main() { return 42; }
+"""
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "primary.cpp"
+                src.write_text(source)
+                self.assertEqual(json.loads(tool("", "--run", "--json", src))["result"], 42)
 
         def test_source_location_policy(self):
             source = r"""#include <source_location>

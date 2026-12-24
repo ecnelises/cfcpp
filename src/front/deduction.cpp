@@ -138,6 +138,7 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
     ctx.pending_classes.insert(std::move(entry));
     return;
   }
+  ctx.instances.at(type).from_primary = !choice;
   if (choice) {
     def = choice->first;
     p.scopes = def->environment;

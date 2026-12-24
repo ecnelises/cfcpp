@@ -947,12 +947,13 @@ string Parser::bind(const Template &def, vector<Tokens> args,
   // used when completing the class, including other members' packs.
   if (variadic && !def.record)
     expand_signature(def);
+  key += ">";
   if (!def.constraint.empty()) {
     if (!satisfies(def, key))
       return {};
     constrained = true;
   }
-  return key + ">";
+  return key;
 }
 Expr Parser::template_variable(Template &def, Loc loc) {
   if (template_depth > 96)
