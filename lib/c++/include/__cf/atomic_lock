@@ -21,11 +21,8 @@ public:
   explicit constexpr AtomicLock(const volatile void *p) noexcept {
     if (!std::is_constant_evaluated()) {
       __slot = slot(p);
-      while (__builtin_cfcpp_atomic(exchange, __slot, 1u)) {
-#if __STDC_HOSTED__ || defined(__CFCPP_VM__)
-        yield_thread();
-#endif
-      }
+      while (__builtin_cfcpp_atomic(exchange, __slot, 1u))
+        spin_wait();
     }
   }
   AtomicLock(const AtomicLock &) = delete;

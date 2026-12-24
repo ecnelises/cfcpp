@@ -5,6 +5,14 @@
 #endif
 
 namespace std::__cf {
+// Standalone executables can use the same atomic protocol without a
+// system scheduler. In the VM, yielding lets another guest make progress.
+inline void spin_wait() noexcept {
+#if __STDC_HOSTED__ || defined(__CFCPP_VM__)
+  yield_thread();
+#endif
+}
+
 // A negative timeout means no deadline. All callers must recheck their
 // predicates after a wakeup, interruption, timeout or failed comparison.
 #if defined(__CFCPP_VM__)

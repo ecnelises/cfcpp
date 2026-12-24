@@ -1,5 +1,5 @@
 #pragma once
-#include <__cf/thread_native>
+#include <__cf/park>
 #include <atomic>
 #include <concepts>
 #include <utility>
@@ -25,9 +25,19 @@ struct StopState {
 
   bool requested() const noexcept { return status.load() & 1; }
 
+  static size_t thread_id() noexcept {
+#if __STDC_HOSTED__ || defined(__CFCPP_VM__)
+    return current_thread_id();
+#else
+    // A self-removing callback needs identity even without a thread API.
+    static thread_local unsigned char identity;
+    return reinterpret_cast<size_t>(&identity);
+#endif
+  }
+
   void lock() noexcept {
     while (guard.test_and_set(memory_order_acquire))
-      yield_thread();
+      spin_wait();
   }
   void unlock() noexcept { guard.clear(memory_order_release); }
 
@@ -60,12 +70,12 @@ struct StopState {
     if (node.linked)
       unlink(node);
     while (running == &node) {
-      if (requester == current_thread_id()) {
+      if (requester == thread_id()) {
         running = nullptr;
         break;
       }
       unlock();
-      yield_thread();
+      spin_wait();
       lock();
     }
     unlock();
@@ -77,7 +87,7 @@ struct StopState {
       unlock();
       return false;
     }
-    requester = current_thread_id();
+    requester = thread_id();
     while (head) {
       auto *node = head;
       unlink(*node);
