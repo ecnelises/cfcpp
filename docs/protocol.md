@@ -48,11 +48,34 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `execution.return` | CFIR type and a decimal integer string or exact floating-point bits in hexadecimal. Void has only a type. |
 | `execution.steps` | Decimal string. Each output stream uses a UTF-8 string when valid and hex otherwise, preserving NULs. |
 | `diagnostics` | Codes, severity, message, locations and any related notes. See [source spans](engine.md#source-locations-and-cancellation). |
+| `specializations` | Optional [template selection log](future.md#comparing-specialization-decisions) on accepted and rejected translations. |
 | `evidence` | One observed path and the trace truncation flag. No exhaustive claim. |
 
 The manifest embeds the **entire request, including sources and stdin**. Treat a saved result as private project data. It records the resolved profile, provider, Git revision at build time, resource path, limits, fixed UTC clock, zero epoch, unavailable entropy, entry and seed. The Git revision falls back to `unknown` outside a checkout and does not identify local edits or host libraries.
 
 `--replay` takes a saved result containing a check or run manifest. It checks format, provider and revision, runs the recorded input again and compares the complete JSON values, ignoring key order and whitespace. A match prints the regenerated result. Missing manifests, version differences or changed observations exit nonzero. Only replay trusted inputs. To try a different revision or edit the profile, submit `manifest.request` as a new job.
+
+## Template specialization observations
+
+Include `"specializations"` in `observe` for a check or run. C++ clients
+can attach a `cf::SpecializationTrace` to `CompileRequest::specializations`.
+Each compilation resets its log. The `cfcpp.specializations/1` result
+carries the standard, draft, experimental profile when applicable,
+`truncated` flag and ordered events. An event's `id` starts at one.
+The request adapter annotates available source sites with byte and editor spans.
+
+| Kind | Evidence |
+|---|---|
+| `specialization.begin` | A class or variable template with specialization candidates, its displayed instance and the query location |
+| `specialization.candidate` | The candidate declaration, its `attempt` pointing to the begin event, and `pattern-mismatch`, `binding-failed`, `substitution-failed`, `constraints-unsatisfied` or `viable` |
+| `specialization.end` | The same `attempt` and the selected declaration for `primary`, `partial` or `explicit`. An `ambiguous` decision has no winner. |
+
+A failed deferred substitution can carry a `reason` with its original
+diagnostic code, message and location. The frontend records what it
+actually checked, including tentative queries. It does not force cached
+instances to run again. An error or a trace limit can interrupt a
+decision. The display name is compiler-specific. This trace omits
+function overloads and the individual steps of constraint evaluation.
 
 ## Budgets
 
@@ -67,7 +90,7 @@ The request transport accepts up to 8 MiB. Replay accepts a saved result up to 1
 | `result_bytes` | 16 MiB | 1 KiB–16 MiB encoded JSON |
 | `trace_events` | 1,000 | 0–10,000 |
 
-Trace overflow preserves the guest result and marks the trace truncated. An oversized result is replaced by a small `E.result.limit` envelope. These limits do not bound total compiler memory, serialization work or wall time. Use external isolation for untrusted input.
+The event limit applies independently to each requested log. Trace overflow preserves the guest result and marks the trace truncated. An oversized result is replaced by a small `E.result.limit` envelope. These limits do not bound total compiler memory, serialization work or wall time. Use external isolation for untrusted input.
 
 ## C ABI 1.0
 

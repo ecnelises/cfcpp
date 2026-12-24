@@ -50,6 +50,48 @@ def make_future(tool):
             scan = json.loads(tool("scan-deps", "--format=full", MODE, "-", input=SOURCE))
             self.meta(scan["rules"][0])
 
+        def test_specializations(self):
+            source = """template<class T> struct Choice {};
+template<class T> struct Choice<T*> {};
+#if __cplusplus >= 202302L
+template<> struct Choice<int*> {};
+#endif
+Choice<int*> selected;
+Choice<int> fallback;
+"""
+            ambiguous = """template<class T, class U> struct X {};
+template<class T, class U> struct X<T*, U> {};
+template<class T, class U> struct X<T, U*> {};
+X<int*, int*> object;
+"""
+            with TemporaryDirectory() as tmp:
+                bad = Path(tmp) / "ambiguous.cpp"
+                bad.write_text(ambiguous)
+                args = ("--matrix", MODE, bad, "-")
+                plain = json.loads(tool("check", *args, input=source))
+                output = json.loads(tool("check", "--trace-specializations", *args, input=source))
+            for row in output["sources"][0]["modes"]:
+                self.assertEqual(row["diagnostic"]["code"], "E.template.ambiguous")
+                trace = row.pop("specializations")
+                self.assertEqual(trace["events"][-1]["outcome"], "ambiguous")
+            for row in output["sources"][1]["modes"]:
+                trace = row.pop("specializations")
+                if row["standard"] == "future":
+                    self.meta(trace)
+                self.assertEqual(trace["standard"], row["standard"])
+                self.assertEqual(trace["draft"], row["draft"])
+                self.assertFalse(trace["truncated"])
+                events = trace["events"]
+                self.assertEqual(events[0]["id"], 1)
+                self.assertEqual(events[0]["instance"], "Choice<int*>")
+                selection = "partial" if row["standard"] == "c++20" else "explicit"
+                self.assertEqual([e["outcome"] for e in events if e["kind"] == "specialization.end"],
+                                 [selection, "primary"])
+                self.assertEqual(events[-2]["outcome"], "pattern-mismatch")
+            self.assertEqual(plain, output)
+            err = tool("check", "--trace-specializations", "-", input="", ok=False)
+            self.assertIn("requires --matrix", err)
+
         def test_roundtrip(self):
             ir = tool("fe", MODE, "--target=vm", "-", input=SOURCE)
             self.meta(json.loads(ir))

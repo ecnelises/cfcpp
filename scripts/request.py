@@ -56,9 +56,14 @@ def snapshot(options):
         for name in stdlib_paths():
             add(ROOT, name)
     project["files"] = [files[key] for key in sorted(files)]
+    observations = ["lifetime"] if options.trace_lifetime else []
+    if options.trace_specializations:
+        observations.append("specializations")
+    profile = {"edition": options.std}
+    if options.proposal:
+        profile["proposals"] = options.proposal
     return {"schema": "cfcpp.request/1", "operation": "check" if options.check else "run",
-            "project": project, "profile": {"edition": options.std},
-            "observe": ["lifetime"] if options.trace_lifetime else []}
+            "project": project, "profile": profile, "observe": observations}
 
 
 def main():
@@ -69,6 +74,8 @@ def main():
     parser.add_argument("--module-path", action="append", default=[], help="module image search path")
     parser.add_argument("--stdlib", action="store_true", help="include cfcpp target headers and drafts")
     parser.add_argument("--std", choices=["c++20", "c++23", "c++26", "future"], default="c++23")
+    parser.add_argument("--proposal", action="append", help="explicit paper revision for the future dialect")
+    parser.add_argument("--trace-specializations", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--trace-lifetime", action="store_true")

@@ -265,7 +265,8 @@ bool TemplateMatch::default_arguments(const Template &primary,
   }
   return true;
 }
-bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
+bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc,
+                                 std::optional<Error> *reason) const {
   auto put = [&](const string &name, Expr value) {
     auto var = parser.ctx.variable(name, value->type, loc, Storage::Enumerator);
     var->constant = true;
@@ -298,9 +299,10 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc) const {
       put(p.name, values.at(p.name));
     }
   }
-  return check_arguments(binding);
+  return check_arguments(binding, reason);
 }
-bool TemplateMatch::check_arguments(const Scope &binding) const {
+bool TemplateMatch::check_arguments(const Scope &binding,
+                                    std::optional<Error> *reason) const {
   // [temp.deduct.type] Check non-deduced contexts only after all
   // parameters have been determined, including parameters appearing
   // later in the specialization argument list.
@@ -335,6 +337,8 @@ bool TemplateMatch::check_arguments(const Scope &binding) const {
       if (error.code == "E.static_assert" ||
           (!error.notes.empty() && error.code != "E.constexpr"))
         throw;
+      if (reason)
+        *reason = error;
       return false;
     }
   }

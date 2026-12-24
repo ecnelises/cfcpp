@@ -8,6 +8,8 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
                                     bool emit_interface) const {
   if (request.sites)
     *request.sites = {};
+  if (request.specializations)
+    request.specializations->reset();
   if (request.lifetime) {
     request.lifetime->reset();
     if (request.target.arch != Target::VM || product != Product::IR)
@@ -146,6 +148,8 @@ Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
 Result<RunReport> Engine::run(CompileRequest request,
                               RunOptions options) const {
   if (request.target != Target{Target::VM, Target::Virtual}) {
+    if (request.specializations)
+      request.specializations->reset();
     if (request.lifetime)
       request.lifetime->reset();
     return failure("checked runs require the vm target");

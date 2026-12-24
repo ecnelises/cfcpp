@@ -43,6 +43,26 @@
       ]
     },
     "lifetime": {"type": "object", "required": ["format", "standard", "draft", "truncated", "events"]},
+    "specializations": {
+      "type": "object", "required": ["format", "standard", "draft", "truncated", "events"],
+      "properties": {
+        "format": {"const": "cfcpp.specializations/1"},
+        "truncated": {"type": "boolean"},
+        "events": {"type": "array", "items": {
+          "type": "object", "required": ["kind", "id"],
+          "properties": {
+            "id": {"type": "integer", "minimum": 1},
+            "attempt": {"type": "integer", "minimum": 1},
+            "kind": {"enum": ["specialization.begin", "specialization.candidate", "specialization.end"]}
+          },
+          "oneOf": [
+            {"properties": {"kind": {"const": "specialization.begin"}}, "required": ["location", "entity", "instance"]},
+            {"properties": {"kind": {"const": "specialization.candidate"}}, "required": ["location", "attempt", "outcome"]},
+            {"properties": {"kind": {"const": "specialization.end"}}, "required": ["attempt", "outcome"]}
+          ]
+        }}
+      }
+    },
     "evidence": {"type": "object", "required": ["kind", "paths", "exhaustive", "trace_truncated"]}
   },
   "$defs": {

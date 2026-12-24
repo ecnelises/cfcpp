@@ -396,7 +396,8 @@ class Parser {
   Ty name_class(const Template &def, const string &key, Loc loc);
   void complete_class(Ty type, const Loc &loc) const;
   std::optional<std::pair<const Template *, Scope>>
-  select_specialization(const TemplateInstance &instance, const string &key,
+  select_specialization(const Template &primary,
+                        const TemplateInstance &instance, const string &key,
                         Loc loc);
   Ty instantiate_class(const Template &def, const string &key, Loc loc);
   Ty deduce_class(Ty placeholder, Expr init, Loc loc, bool copy = false);

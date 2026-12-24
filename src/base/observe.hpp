@@ -39,4 +39,24 @@ public:
   unsigned expansion(unsigned call, unsigned spelling);
   void annotate(Json &report) const;
 };
+
+// Observations of the actual selection pass, including tentative queries.
+// A nested match can append events between a candidate and its decision.
+class SpecializationTrace {
+public:
+  explicit SpecializationTrace(unsigned limit = 1000) : limit(limit) {}
+  void reset();
+  unsigned begin(const Loc &use, string_view instance, bool variable);
+  void candidate(unsigned attempt, const Loc &where, string_view outcome,
+                 const Error *reason = nullptr);
+  void finish(unsigned attempt, string_view outcome, const Loc &where = {});
+  Json json(const Dialect &dialect) const;
+  bool truncated() const { return overflow; }
+
+private:
+  unsigned limit;
+  bool overflow = false;
+  Json::Array events;
+  bool full();
+};
 } // namespace cf

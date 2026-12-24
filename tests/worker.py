@@ -31,6 +31,8 @@ def job(name, source, edition=23, **opts):
 def corpus():
     yield job("check", "static_assert(sizeof(void*)==8);", operation="check")
     yield job("tiny", "int main(){return 42;}")
+    yield job("specializations", (ROOT / "examples/specializations.cpp").read_text(),
+              "future", observe=["specializations"])
     sample = json.loads((ROOT / "examples/requests/range-23.json").read_bytes())
     for year in (20, 23, 26):
         yield job("range-" + str(year), sample["project"]["files"][0]["utf8"], year, observe=["lifetime"])
@@ -89,7 +91,7 @@ def validate(name, result):
         if name in ("nan", "zero"):
             assert execution["return"]["bits"] == {"nan": "0x7ff8000000000042", "zero": "0x8000000000000000"}[name]
         else:
-            expected = {"tiny": 42, "range-20": 1, "layout": 42, "constexpr": 45, "binary": 255,
+            expected = {"tiny": 42, "specializations": 42, "range-20": 1, "layout": 42, "constexpr": 45, "binary": 255,
                         "assume": 42, "expected-23": 42, **dict.fromkeys(STANDARDS, 42),
                         "u64": 2**64 - 1, "i64": -2**63, "clock": 96, "trace": 1500, "ranges": 45, "fenv": 1}
             assert execution["return"]["decimal"] == str(expected.get(name, 0)), (name, execution)
@@ -97,6 +99,8 @@ def validate(name, result):
             assert execution["stdout_hex"] == "00ff"
         if name == "trace":
             assert result["evidence"]["trace_truncated"]
+        if name == "specializations":
+            assert result["specializations"]["events"][1]["reason"]["code"] == "E.type.reference"
 
 
 def compare(name, actual, native):

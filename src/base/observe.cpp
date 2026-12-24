@@ -73,4 +73,59 @@ void SourceMap::annotate(Json &report) const {
       report["macro_spellings"] = std::move(expansions);
   }
 }
+void SpecializationTrace::reset() {
+  events.clear();
+  overflow = false;
+}
+bool SpecializationTrace::full() {
+  if (events.size() < limit)
+    return false;
+  overflow = true;
+  return true;
+}
+unsigned SpecializationTrace::begin(const Loc &use, string_view instance,
+                                    bool variable) {
+  if (full())
+    return 0;
+  auto id = unsigned(events.size() + 1);
+  events.push_back({{"kind", "specialization.begin"},
+                    {"id", id},
+                    {"location", use.json()},
+                    {"entity", variable ? "variable" : "class"},
+                    {"instance", instance}});
+  return id;
+}
+void SpecializationTrace::candidate(unsigned attempt, const Loc &where,
+                                    string_view outcome, const Error *reason) {
+  if (!attempt || full())
+    return;
+  Json event{{"kind", "specialization.candidate"},
+             {"id", unsigned(events.size() + 1)},
+             {"attempt", attempt},
+             {"location", where.json()},
+             {"outcome", outcome}};
+  if (reason)
+    event["reason"] = Json{{"code", reason->code},
+                           {"location", reason->loc.json()},
+                           {"message", reason->what()}};
+  events.push_back(std::move(event));
+}
+void SpecializationTrace::finish(unsigned attempt, string_view outcome,
+                                 const Loc &where) {
+  if (!attempt || full())
+    return;
+  Json event{{"kind", "specialization.end"},
+             {"id", unsigned(events.size() + 1)},
+             {"attempt", attempt},
+             {"outcome", outcome}};
+  if (where)
+    event["location"] = where.json();
+  events.push_back(std::move(event));
+}
+Json SpecializationTrace::json(const Dialect &dialect) const {
+  return dialect.describe({{"format", "cfcpp.specializations/1"},
+                           {"draft", dialect.draft()},
+                           {"truncated", overflow},
+                           {"events", events}});
+}
 } // namespace cf

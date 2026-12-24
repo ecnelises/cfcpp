@@ -57,8 +57,10 @@ struct TemplateMatch {
   bool capture(const TemplateParam &param, TemplateArgument arg);
   bool default_arguments(const Template &primary,
                          const vector<TemplateArgument> &args, size_t count);
-  bool bind_partial(Scope &binding, const Loc &loc) const;
-  bool check_arguments(const Scope &binding) const;
+  bool bind_partial(Scope &binding, const Loc &loc,
+                    std::optional<Error> *reason = nullptr) const;
+  bool check_arguments(const Scope &binding,
+                       std::optional<Error> *reason = nullptr) const;
   bool fixed(Tokens form, TemplateArgument arg);
 };
 vector<Tokens> split_arguments(const Tokens &tokens);

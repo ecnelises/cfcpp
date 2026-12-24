@@ -36,3 +36,36 @@ The IR reader validates the baseline, proposal list, and their normative order, 
 1. Register the specific implemented paper numbers and titles in `src/base/future.cpp`. Semantic branches invoke `Dialect::enabled`, and library headers are controlled by the corresponding experimental macros. The registration itself does not alter semantics.
 2. Add regression tests in `tests/future.py` for enabled, disabled, error revision, cross-tool round-trip, and standard mode isolation. Provide separate cases and rationale for experimental behavior.
 3. Run `make future` and `make test TEST_FLAGS=--strict`. The former replays the C++26 baseline test cases with an empty proposal set, producing independent results in `build/future.json` and `build/future.xml`. It is not counted toward the coverage of the three standard modes. Passing the baseline tests does not prove full conformance to the entire draft.
+
+## Comparing specialization decisions
+
+A source can be accepted in every edition while selecting different
+definitions. Trace the [example](../examples/specializations.cpp) in all
+four profiles or save one replayable check.
+
+~~~sh
+build/bin/cfcpp-check --target=vm --matrix --trace-specializations -std=future --pretty examples/specializations.cpp
+python3 scripts/request.py --check --std future --trace-specializations examples/specializations.cpp |
+  build/bin/cfcpp --request >build/selection.json
+build/bin/cfcpp --replay build/selection.json
+~~~
+
+The example has three decisions. Substitution of `void&` fails in the
+partial specialization of `Check<void>`, so it uses the primary. For
+`Check<int>` the same candidate wins. The constrained variable
+specialization for `pick<int *>` fails its size check. Running the example
+returns 42. A discarded substitution failure appears only in the trace.
+
+The matrix gives each source and mode its own `specializations` log,
+including rejected rows. Compare the instance, source locations and
+outcomes within each profile. Event numbers are local to one log.
+For the four-profile test in [future.py](../tests/future.py), C++20
+chooses a partial specialization. A conditional declaration supplies
+an explicit specialization from C++23 onward. This exercises comparison
+without assigning an experimental paper number to a preprocessor test.
+
+The request builder accepts repeated `--proposal=PnnnnRn` arguments.
+The CLI and job adapter validate them against the same registry.
+A formatted ID alone grants no support. Use one request per profile and
+retain the resolved manifest with each result. Replay checks the saved
+configuration exactly. To compare another revision, submit a new request.

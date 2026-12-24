@@ -7,27 +7,46 @@
 
 namespace cf::front {
 std::optional<std::pair<const Template *, Scope>>
-Parser::select_specialization(const TemplateInstance &instance,
+Parser::select_specialization(const Template &primary,
+                              const TemplateInstance &instance,
                               const string &key, Loc loc) {
   vector<std::pair<const Template *, Scope>> finalists;
   int rank = -1;
   auto choices = ctx.generic.at(instance.name);
+  auto trace = ctx.opt.specializations;
+  unsigned attempt = 0;
   for (auto candidate : choices) {
     if (!candidate->partial)
       continue;
+    if (trace && !attempt)
+      attempt = trace->begin(loc, key, primary.variable);
     TemplateMatch match{*this, *candidate};
-    if (!match.template_id(candidate->pattern, instance))
+    if (!match.template_id(candidate->pattern, instance)) {
+      if (attempt)
+        trace->candidate(attempt, candidate->loc, "pattern-mismatch");
       continue;
+    }
     Scope binding;
-    if (!match.bind_partial(binding, loc))
+    std::optional<Error> reason;
+    if (!match.bind_partial(binding, loc, attempt ? &reason : nullptr)) {
+      if (attempt)
+        trace->candidate(attempt, candidate->loc,
+                         reason ? "substitution-failed" : "binding-failed",
+                         reason ? &*reason : nullptr);
       continue;
+    }
     if (!candidate->constraint.empty()) {
       scopes.push_back(binding);
       bool accepts = satisfies(*candidate, key);
       leave();
-      if (!accepts)
+      if (!accepts) {
+        if (attempt)
+          trace->candidate(attempt, candidate->loc, "constraints-unsatisfied");
         continue;
+      }
     }
+    if (attempt)
+      trace->candidate(attempt, candidate->loc, "viable");
     int quality = candidate->params.empty()
                       ? INT_MAX
                       : 2 * match.order + !candidate->constraint.empty();
@@ -38,14 +57,24 @@ Parser::select_specialization(const TemplateInstance &instance,
     if (quality == rank)
       finalists.emplace_back(candidate, std::move(binding));
   }
-  if (finalists.empty())
+  if (finalists.empty()) {
+    if (attempt)
+      trace->finish(attempt, "primary", primary.loc);
     return std::nullopt;
+  }
   for (auto &winner : finalists)
     if (std::ranges::all_of(finalists, [&](auto &other) {
           return winner.first == other.first ||
                  more_constrained(*winner.first, *other.first);
-        }))
+        })) {
+      if (attempt)
+        trace->finish(attempt,
+                      winner.first->params.empty() ? "explicit" : "partial",
+                      winner.first->loc);
       return std::move(winner);
+    }
+  if (attempt)
+    trace->finish(attempt, "ambiguous");
   diagnostic(loc, "ambiguous partial specialization of '" + key + "'",
              "E.template.ambiguous");
 }
@@ -129,7 +158,7 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   p.ns = def->scope;
   p.owner = def->owner;
   auto choice =
-      p.select_specialization(ctx.instances.at(type), type->name, loc);
+      p.select_specialization(*def, ctx.instances.at(type), type->name, loc);
   if (choice ? choice->first->forward : def->forward) {
     // A completeness query (for example inside a requires expression)
     // can precede the definition. Keep the primary arguments available.

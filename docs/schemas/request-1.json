@@ -16,7 +16,7 @@
         "draft": {"enum": ["n4861", "n4950", "n5050"]},
         "target": {"const": "vm"},
         "execution": {"const": "checked"},
-        "proposals": {"const": []},
+        "proposals": {"type": "array", "items": {"type": "string", "pattern": "^[Pp][0-9]+[Rr][0-9]+$"}},
         "defect_policy": {"enum": ["as-written", "implementation"]}
       }
     },
@@ -66,7 +66,7 @@
         "trace_events": {"type": "integer", "minimum": 0, "maximum": 10000}
       }
     },
-    "observe": {"type": "array", "items": {"enum": ["diagnostics", "lifetime", "result"]}}
+    "observe": {"type": "array", "items": {"enum": ["diagnostics", "lifetime", "result", "specializations"]}}
   },
   "$defs": {"hex": {"type": "string", "pattern": "^([0-9a-fA-F]{2})*$"}},
   "allOf": [
@@ -76,6 +76,6 @@
     {"if": {"properties": {"operation": {"const": "capabilities"}}},
      "then": {"properties": {"profile": false}}},
     {"if": {"properties": {"operation": {"const": "run"}}},
-     "else": {"properties": {"run": false, "observe": {"items": {"enum": ["diagnostics", "result"]}}}}}
+     "else": {"properties": {"run": false, "observe": {"items": {"enum": ["diagnostics", "result", "specializations"]}}}}}
   ]
 }

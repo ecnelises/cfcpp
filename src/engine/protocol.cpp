@@ -72,11 +72,19 @@ void stream(Json &report, string name, string data) {
 }
 
 Json profile(const Dialect &d) {
-  return {{"schema", "cfcpp.profile/1"}, {"edition", d.name()},
-          {"draft", d.draft()},          {"defect_policy", "implementation"},
-          {"proposals", Array{}},        {"target", "vm"},
-          {"execution", "checked"},      {"abi", "lp64-le-checked"},
-          {"contracts", "enforce"},      {"coverage", "partial"}};
+  Array proposals;
+  for (auto &paper : d.proposals)
+    proposals.emplace_back(paper);
+  return {{"schema", "cfcpp.profile/1"},
+          {"edition", d.name()},
+          {"draft", d.draft()},
+          {"defect_policy", "implementation"},
+          {"proposals", std::move(proposals)},
+          {"target", "vm"},
+          {"execution", "checked"},
+          {"abi", "lp64-le-checked"},
+          {"contracts", "enforce"},
+          {"coverage", "partial"}};
 }
 Json resolve(const Json &input, Dialect &d) {
   keys(input, {"edition", "draft", "defect_policy", "proposals", "target",
@@ -90,8 +98,10 @@ Json resolve(const Json &input, Dialect &d) {
   if (text(input, "target", "vm") != "vm" ||
       text(input, "execution", "checked") != "checked")
     invalid("only checked VM execution is available");
-  if (has(input, "proposals") && !input.at("proposals").array().empty())
-    invalid("no proposal revisions are available in this build");
+  if (has(input, "proposals"))
+    for (auto &paper : input.at("proposals").array())
+      if (auto status = d.enable(paper.str()); !status)
+        invalid(status.error().what());
   auto p = profile(d);
   auto policy = text(input, "defect_policy", "implementation");
   if (policy == "as-written") {
@@ -289,12 +299,14 @@ struct Job {
                  "run", "observe"});
     if (op == "check" && has(input, "run"))
       invalid("run options require a run job");
-    bool trace = false;
+    bool trace = false, selections = false;
     if (has(input, "observe"))
       for (auto &item : input.at("observe").array()) {
         auto &kind = item.str();
         if (kind == "lifetime" && op == "run")
           trace = true;
+        else if (kind == "specializations")
+          selections = true;
         else if (kind != "diagnostics" && kind != "result")
           invalid("unsupported observation '" + kind + "'");
       }
@@ -310,11 +322,14 @@ struct Job {
     auto request = configure(memory, project);
     SourceMap sites;
     LifetimeTrace log(events);
+    SpecializationTrace specializations(events);
     request.dialect = dialect;
     request.sites = &sites;
     request.cancel = cancel;
     if (trace)
       request.lifetime = &log;
+    if (selections)
+      request.specializations = &specializations;
     report["manifest"] =
         manifest(input, std::move(resolved), request, run, events);
     RunReport outcome;
@@ -325,6 +340,13 @@ struct Job {
     } else
       outcome = require_input(engine.run(request, std::move(run)));
     render(report, outcome, sites, dialect, trace ? &log : nullptr);
+    if (selections) {
+      auto decisions = specializations.json(dialect);
+      sites.annotate(decisions);
+      report["specializations"] = std::move(decisions);
+      if (outcome.execution && specializations.truncated())
+        report["evidence"]["trace_truncated"] = true;
+    }
     return report;
   }
 };
@@ -347,7 +369,8 @@ Json capabilities() {
       {"result", "cfcpp.result/1"},
       {"operations", Array{"capabilities", "profile.resolve", "check", "run"}},
       {"profiles", std::move(profiles)},
-      {"observations", Array{"diagnostics", "result", "lifetime"}},
+      {"observations",
+       Array{"diagnostics", "result", "lifetime", "specializations"}},
       {"request_bytes", int(request_bytes)},
       {"result_bytes", int(result_bytes)},
       {"resources", "project-only"}};

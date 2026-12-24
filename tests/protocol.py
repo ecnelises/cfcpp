@@ -75,9 +75,53 @@ def compare_driver(request, response):
     assert execution["stderr_utf8"] == native["stderr"]
 
 
+def specialization_tests():
+    source = (ROOT / "examples/specializations.cpp").read_text()
+    packed = subprocess.check_output(["python3", "scripts/request.py", "--std", "future",
+                                      "--trace-specializations", "examples/specializations.cpp"], cwd=ROOT)
+    request = json.loads(packed)
+    assert request["observe"] == ["specializations"]
+    run = submit(request)
+    replay(run)
+    assert run["execution"]["return"]["decimal"] == "42"
+    assert not run["diagnostics"] and not run["evidence"]["trace_truncated"]
+    report = run["specializations"]
+    assert report["format"] == "cfcpp.specializations/1"
+    assert report["standard"] == "future" and report["proposals"] == []
+    events = report["events"]
+    assert [e["id"] for e in events] == list(range(1, 10))
+    assert [e["attempt"] for e in events if "attempt" in e] == [1, 1, 4, 4, 7, 7]
+    assert [e["outcome"] for e in events if "outcome" in e] == [
+        "substitution-failed", "primary", "viable", "partial", "constraints-unsatisfied", "primary"]
+    assert events[6]["entity"] == "variable"
+    reason = events[1]["reason"]
+    assert reason["code"] == "E.type.reference"
+    assert reason["location"]["span"]["begin"] == source.index("&")
+    check = submit(dict(request, operation="check"))
+    assert check["specializations"] == report and "execution" not in check
+    plain = submit(dict(request, observe=[]))
+    assert plain["execution"] == run["execution"] and "specializations" not in plain
+    for limit in (0, 1, len(events)):
+        limited = submit(dict(request, limits={"trace_events": limit}, observe=["specializations", "lifetime"]))
+        assert limited["specializations"]["events"] == events[:limit]
+        assert limited["evidence"]["trace_truncated"] == (limit < len(events))
+        assert limited["specializations"]["truncated"] == (limit < len(events))
+        assert limited["execution"] == plain["execution"]
+    rejected = submit(job(source + "static_assert(false);", operation="check", observe=["specializations"]))
+    assert rejected["translation"]["status"] == "rejected"
+    assert rejected["specializations"]["events"][1]["outcome"] == "substitution-failed"
+    replay(rejected)
+    for edition, why in [("c++26", "require"), ("future", "unavailable")]:
+        result = submit(dict(BASE, operation="profile.resolve",
+                             profile={"edition": edition, "proposals": ["p9999r0"]}), "failed")
+        assert why in result["diagnostics"][0]["message"]
+
+
 def tests():
     caps = submit(dict(BASE, operation="capabilities"))["capabilities"]
     assert len(caps["profiles"]) == 4 and caps["revision"]
+    assert "specializations" in caps["observations"]
+    specialization_tests()
     assert submit(dict(BASE, operation="profile.resolve", profile={"edition": "c++2c"}))["profile"]["draft"] == "n5050"
     sample = json.loads(SAMPLE.read_text())
     original = submit(sample, cancel=True)

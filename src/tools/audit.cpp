@@ -110,9 +110,16 @@ Result<int> audit(const Options &opt) {
   for (auto &dialect : versions) {
     Options opts = opt;
     opts.dialect = dialect;
+    SpecializationTrace trace;
+    if (opt.trace_specializations)
+      opts.specializations = &trace;
     front::ModuleGraph graph(opts);
     vector<front::ModuleUnit *> units(inputs.size());
     auto record = [&](size_t index, Json info) {
+      if (opts.specializations) {
+        info["specializations"] = trace.json(dialect);
+        trace.reset();
+      }
       info["draft"] = dialect.draft();
       results[index].push_back(dialect.describe(std::move(info)));
     };

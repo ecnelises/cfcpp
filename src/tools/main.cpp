@@ -30,7 +30,7 @@ string usage() {
   --trace-lifetime  observe range temporaries with --run --json
   cfcpp-scan-deps [--format=p1689|full] source...
   cfcpp-check [-std=c++23] source...
-  cfcpp-check --matrix source...
+  cfcpp-check --matrix [--trace-specializations] source...
   cfcpp-check --headers [-std=c++23]
   --eager-library  check unused inline definitions in target C++ headers
   -fstacktrace     record call sites even in units without <stacktrace>
@@ -120,6 +120,8 @@ Result<void> Options::parse(int argc, char **argv) {
       json = true;
     else if (a == "--trace-lifetime")
       trace_lifetime = true;
+    else if (a == "--trace-specializations")
+      trace_specializations = true;
     else if (a == "--pretty")
       pretty = true;
     else if (a == "-v" || a == "--verbose")
@@ -279,6 +281,8 @@ Result<void> Options::parse(int argc, char **argv) {
       (inputs.empty() || std::ranges::find(inputs, "-") != inputs.end()))
     return failure(
         "standard input cannot supply both VM input and source or IR");
+  if (trace_specializations && action != Action::Matrix)
+    return failure("--trace-specializations requires --matrix");
   if (trace_lifetime && (tool != "cfcpp" || action != Action::Vm || !json ||
                          vm_batch || target.arch != Target::VM ||
                          std::ranges::any_of(inputs, [](const auto &p) {

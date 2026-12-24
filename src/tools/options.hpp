@@ -42,6 +42,7 @@ struct Options : CompileRequest {
   vector<string> program_arguments;
   std::optional<string> vm_input, vm_input_file, program_name;
   bool vm_batch = false, trace_lifetime = false;
+  bool trace_specializations = false;
   uint64_t vm_steps = 1000000, vm_memory = 64ull << 20;
   int vm_depth = 512;
   string module_output;

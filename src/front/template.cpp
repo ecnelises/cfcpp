@@ -1158,7 +1158,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   }
   if (!ctx.globals.contains(key)) {
     auto instance = template_instance(def, p.scopes.back());
-    auto choice = p.select_specialization(instance, key, loc);
+    auto choice = p.select_specialization(def, instance, key, loc);
     auto &selected = choice ? *choice->first : def;
     auto binding =
         choice ? std::move(choice->second) : std::move(p.scopes.back());

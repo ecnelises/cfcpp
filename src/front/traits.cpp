@@ -260,7 +260,8 @@ Expr Parser::trait() {
       p.template_depth = template_depth + 1;
       p.ns = binding.pattern->scope;
       p.owner = binding.pattern->owner;
-      return !p.select_specialization(instance->second, type->name, loc);
+      return !p.select_specialization(*binding.pattern, instance->second,
+                                      type->name, loc);
     }
     if (op == "is_reflection")
       return t->k == K::Info;

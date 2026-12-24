@@ -26,5 +26,6 @@ struct CompileRequest {
   const CancelCheck *cancel = nullptr;
   LifetimeTrace *lifetime = nullptr;
   std::function<void(const Json &)> warning;
+  SpecializationTrace *specializations = nullptr;
 };
 } // namespace cf
