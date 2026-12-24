@@ -29,25 +29,28 @@ constexpr T &&target(T &&object) noexcept {
 }
 template <class C, class T>
   requires(!direct_target<C, T> && is_wrapper<remove_cvref_t<T>>)
-constexpr decltype(auto) target(T &&object) noexcept {
+constexpr auto target(T &&object) noexcept -> decltype(object.get()) {
   return object.get();
 }
 template <class C, class T>
   requires(!direct_target<C, T> && !is_wrapper<remove_cvref_t<T>> &&
            requires(T &&obj) { *static_cast<T &&>(obj); })
-constexpr decltype(auto)
-target(T &&object) noexcept(noexcept(*static_cast<T &&>(object))) {
+constexpr auto target(T &&object) noexcept(noexcept(*static_cast<T &&>(object)))
+    -> decltype(*static_cast<T &&>(object)) {
   return *static_cast<T &&>(object);
 }
 
 // Use the same expressions for viability, exception specifications and
 // invocation, including the category of the object on the left of .*.
+// Trailing return types keep trait queries in an unevaluated context
+// even when the callable or the dereference operator has a deferred body.
 template <class F, class... Args>
   requires requires(F &&f, Args &&...args) {
     static_cast<F &&>(f)(static_cast<Args &&>(args)...);
   }
-constexpr decltype(auto) dispatch(F &&f, Args &&...args) noexcept(
-    noexcept(static_cast<F &&>(f)(static_cast<Args &&>(args)...))) {
+constexpr auto dispatch(F &&f, Args &&...args) noexcept(
+    noexcept(static_cast<F &&>(f)(static_cast<Args &&>(args)...)))
+    -> decltype(static_cast<F &&>(f)(static_cast<Args &&>(args)...)) {
   return static_cast<F &&>(f)(static_cast<Args &&>(args)...);
 }
 
@@ -56,8 +59,9 @@ template <class M, class C, class T>
            requires(M C::*p, T &&obj) {
              std::__cf::target<C>(static_cast<T &&>(obj)).*p;
            })
-constexpr decltype(auto) dispatch(M C::*p, T &&object) noexcept(
-    noexcept(std::__cf::target<C>(static_cast<T &&>(object)).*p)) {
+constexpr auto dispatch(M C::*p, T &&object) noexcept(
+    noexcept(std::__cf::target<C>(static_cast<T &&>(object)).*p))
+    -> decltype((std::__cf::target<C>(static_cast<T &&>(object)).*p)) {
   return std::__cf::target<C>(static_cast<T &&>(object)).*p;
 }
 
@@ -67,9 +71,11 @@ template <class M, class C, class T, class... Args>
              (std::__cf::target<C>(static_cast<T &&>(obj)).*
               p)(static_cast<Args &&>(args)...);
            })
-constexpr decltype(auto) dispatch(M C::*p, T &&object, Args &&...args) noexcept(
+constexpr auto dispatch(M C::*p, T &&object, Args &&...args) noexcept(
     noexcept((std::__cf::target<C>(static_cast<T &&>(object)).*
-              p)(static_cast<Args &&>(args)...))) {
+              p)(static_cast<Args &&>(args)...)))
+    -> decltype((std::__cf::target<C>(static_cast<T &&>(object)).*
+                 p)(static_cast<Args &&>(args)...)) {
   return (std::__cf::target<C>(static_cast<T &&>(object)).*
           p)(static_cast<Args &&>(args)...);
 }
