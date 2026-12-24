@@ -104,6 +104,7 @@ struct Lower {
   void release_storage(Function *function, int storage, Ty type, int bytes,
                        bool array);
   int initializing_guard = 0;
+  void publish_guard(bool complete);
   int exception_state();
   int exception_operation(Expr e);
   int atomic_expression(Expr e);

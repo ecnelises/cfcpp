@@ -283,27 +283,48 @@ void Lower::finalize_all() {
   b.mark(done);
   b.emit(ir::Ret);
 }
+void Lower::publish_guard(bool complete) {
+  auto type = checked ? ir::U32 : ir::U8;
+  b.emit(ir::AtomicStore, ir::Void,
+         {initializing_guard, b.literal(complete ? 2 : 0, type)});
+  if (checked)
+    external("__cf_wake_word", ir::Void, {initializing_guard});
+}
 void Lower::global(Variable &v) {
   b.loc = v.loc;
   int state = 0, done = 0;
   if (v.block_static || v.inline_storage) {
-    // State 0 is uninitialized, 1 is owned by the initializing thread,
-    // 2 publishes the completed object. An exception restores state 0.
+    // [stmt.dcl] State 0 is uninitialized, 2 publishes the completed
+    // object. Check completion with a load on the hot path. Only a
+    // thread that observed 0 attempts a write.
     state = b.emit(v.thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {}, 0,
                    0, v.symbol + ".guard");
-    int retry = b.label(), body = b.label(), wait = b.label();
+    int retry = b.label(), slow = b.label(), claim = b.label();
+    int body = b.label(), wait = b.label();
     done = b.label();
-    auto zero = b.literal(0, ir::U8), locked = b.literal(1, ir::U8),
-         complete = b.literal(2, ir::U8);
+    auto type = checked ? ir::U32 : ir::U8;
+    int zero = b.literal(0, type), complete = b.literal(2, type);
     b.jump(retry);
     b.mark(retry);
-    int seen = b.emit(ir::AtomicCompare, ir::U8, {state, zero, locked});
-    b.branch(b.emit(ir::Eq, ir::Bool, {seen, zero}), body, wait);
+    int seen = b.emit(ir::AtomicLoad, type, {state});
+    b.branch(b.emit(ir::Eq, ir::Bool, {seen, complete}), done, slow);
+    b.mark(slow);
+    int locked =
+        checked ? external("__cf_guard_owner", type, {}) : b.literal(1, type);
+    b.branch(b.emit(ir::Eq, ir::Bool, {seen, zero}), claim, wait);
     b.mark(wait);
-    if (checked)
+    if (checked) {
+      // A peer can finish between the load and suspension. The wait
+      // operation checks the observed owner again before parking.
       b.emit(ir::Guard, ir::Void, {b.emit(ir::Ne, ir::Bool, {seen, locked})},
              4);
-    b.branch(b.emit(ir::Eq, ir::Bool, {seen, complete}), done, retry);
+      external("__cf_wait_word", ir::Void,
+               {state, seen, b.literal(UINT64_MAX, ir::I64)});
+    }
+    b.jump(retry);
+    b.mark(claim);
+    int prior = b.emit(ir::AtomicCompare, type, {state, zero, locked});
+    b.branch(b.emit(ir::Eq, ir::Bool, {prior, zero}), body, retry);
     b.mark(body);
     initializing_guard = state;
   }
@@ -335,7 +356,7 @@ void Lower::global(Variable &v) {
            {slot, b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.finalizer)});
   }
   if (state) {
-    b.emit(ir::AtomicStore, ir::Void, {state, b.literal(2, ir::U8)});
+    publish_guard(true);
     initializing_guard = 0;
   }
   if (done)

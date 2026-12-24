@@ -1,0 +1,41 @@
+/* cf-test
+purpose = "Block another thread at an in-progress local static."
+clauses = ["stmt.dcl"]
+mode = "run"
+result = 42
+hosted = true
+*/
+#include <atomic>
+#include <thread>
+std::atomic<bool> building{false};
+std::atomic<bool> competing{false};
+std::atomic<int> attempts{0};
+void rendezvous() {
+  building = true;
+  while (!competing.load())
+    std::this_thread::yield();
+  for (int i = 0; i < 5; ++i)
+    std::this_thread::yield();
+}
+void enter() {
+  while (!building.load())
+    std::this_thread::yield();
+  competing = true;
+}
+int make() {
+  ++attempts;
+  rendezvous();
+  return 42;
+}
+int get() {
+  static int n = make();
+  return n;
+}
+int main() {
+  int a = 0;
+  std::thread thread([&] { a = get(); });
+  enter();
+  int b = get();
+  thread.join();
+  return a == b && attempts == 1 ? b : 1;
+}

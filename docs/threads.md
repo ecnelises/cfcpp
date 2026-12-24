@@ -116,6 +116,25 @@ only in its block.
 
 ## Initialization and termination
 
+When several threads first reach the same
+[block static](https://timsong-cpp.github.io/cppwp/n5050/stmt.dcl),
+one initializes the object. The others wait until it finishes. A successful
+initializer registers destruction before publishing the completed object.
+If it throws, a waiting caller can
+[retry](../tests/conformance/cases/language/static-guard-retry-throw.cpp).
+After publication, callers only need an atomic load of the guard.
+
+Native code polls a byte during contention. The checked VM records the
+initializing guest thread in a word and parks other guests on that word.
+Both completion and exceptional cleanup wake all waiters. Re-entering
+the declaration on the initializing thread triggers
+[`E.vm.ub.recursive-init`](../tests/conformance/cases/vm/static-guard-worker.cpp).
+If the initializer waits for a worker that needs the same object,
+the VM can instead report
+[`E.vm.deadlock`](../tests/conformance/cases/vm/static-guard-join.cpp).
+The [native test](../tests/programs/static_guards.cpp) checks 64 guards
+with six callers, including visibility of subobjects after a retry.
+
 * Constant initialization and zero initialization supply the target's
   initial image. The constant evaluator can compare two addresses of
   the same thread object. A pointer into that object cannot become a

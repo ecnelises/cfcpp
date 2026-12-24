@@ -121,6 +121,12 @@ std::optional<VM::Value> VM::thread_call(const string &name,
                                          const vector<Value> &args) {
   if (name == "pthread_self" && args.empty())
     return current->id;
+  if (name == "__cf_guard_owner" && args.empty()) {
+    // The 32-bit guard reserves 0 and 2 for the empty and ready states.
+    if (current->id > UINT32_MAX - 2)
+      error("static initializer thread limit exceeded", "E.vm.limit");
+    return current->id + 2;
+  }
   if (name == "get_nprocs" && args.empty())
     return 1;
   if (name == "sched_yield" && args.empty()) {

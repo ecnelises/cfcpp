@@ -783,12 +783,13 @@ static_assert(Y<int>::a == 42);
 
         def test_worker_threads(self):
             with tempfile.TemporaryDirectory() as tmp:
-                src = ROOT / "tests/programs/worker_threads.cpp"
-                exe = Path(tmp) / "workers"
-                for opt in ("-O0", "-O2"):
-                    with self.subTest(opt=opt):
-                        tool("", opt, src, "-o", exe)
-                        self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
+                for name in ("worker_threads", "static_guards"):
+                    src = ROOT / f"tests/programs/{name}.cpp"
+                    exe = Path(tmp) / name
+                    for opt in ("-O0", "-O2"):
+                        with self.subTest(program=name, opt=opt):
+                            tool("", opt, src, "-o", exe)
+                            self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
 
         def test_execution_threads(self):
             with tempfile.TemporaryDirectory() as tmp:

@@ -653,9 +653,11 @@ ir::Module lower_unit(Context &ctx) {
     }
     if ((v.init && !v.image) || !v.finalizer.empty()) {
       if (v.block_static || v.inline_storage) {
+        // VM guards also hold the initializing guest thread's identity.
+        int width = module.target.arch == Target::VM ? 4 : 1;
         module.data.push_back({v.symbol + ".guard",
-                               string(1, 0),
-                               1,
+                               string(width, 0),
+                               width,
                                !v.inline_storage,
                                false,
                                {},

@@ -360,8 +360,7 @@ void Lower::propagate(int frame) {
   for (int partial : partial_exceptions)
     release_exception(partial);
   if (initializing_guard)
-    b.emit(ir::AtomicStore, ir::Void,
-           {initializing_guard, b.literal(0, ir::U8)});
+    publish_guard(false);
   cleanup(handlers.empty() ? 0 : handlers.back().keep);
   if (handlers.empty()) {
     for (auto i = constructing.rbegin(); i != constructing.rend(); ++i) {
