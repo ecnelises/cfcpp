@@ -74,13 +74,18 @@ Expr Parser::variable_arguments(Loc loc) {
   } else if (op == "__copy") {
     need(",");
     args.push_back(list(true));
-  } else if (op == "__arg") {
+  } else if (op == "__arg" || op == "__string") {
     need(",");
     type = type_id();
     if (type->incomplete() || type->array() || type->ref() ||
         type->k == K::Void || type->k == K::Fn)
       diagnostic(loc, "va_arg requires a complete object type", "E.va.type");
     type = type->plain;
+    if (op == "__string" &&
+        (!type->ptr() || !type->elem->is_const || type->elem->is_volatile ||
+         (type->elem->k != K::Char && type->elem->k != K::WChar)))
+      diagnostic(loc, "expected a pointer to const char or const wchar_t",
+                 "E.va.type");
   } else if (op != "__end")
     diagnostic(loc, "unknown va_list operation", "E.va.operation");
   need(")");
@@ -100,7 +105,8 @@ int Lower::variable_arguments(Expr e) {
   if (e->text == "__copy")
     return b.emit(ir::VaCopy, ir::Void, {list, source});
   auto t = e->type;
-  int argument = b.emit(ir::VaArg, t->ir_type(), {list}, 0, 0, t->name);
+  int argument = b.emit(ir::VaArg, t->ir_type(), {list}, e->text == "__string",
+                        0, t->name);
   if (!t->indirect_value())
     return argument;
   // A prvalue result cannot alias an argument later read through va_copy.

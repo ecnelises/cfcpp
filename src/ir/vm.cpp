@@ -984,7 +984,8 @@ VM::Value VM::cursor(Value list) {
   return position;
 }
 
-VM::Value VM::next_argument(Value list, Type requested, string_view spelling) {
+VM::Value VM::next_argument(Value list, Type requested, string_view spelling,
+                            bool string_input) {
   auto position = cursor(list);
   const auto &sequence = sequences.at(position.origin.owner);
   size_t index = (position.bits - position.origin.owner) / 8;
@@ -1018,7 +1019,12 @@ VM::Value VM::next_argument(Value list, Type requested, string_view spelling) {
     bool pointers = actual == Ptr && requested == Ptr &&
                     ((source == "void*" && character(spelling)) ||
                      (spelling == "void*" && character(source)));
-    if (!same && !paired && !pointers)
+    // A library string conversion accepts a read-only view of either
+    // a mutable array or a literal. Keep ordinary va_arg checks exact.
+    bool text = string_input && actual == Ptr &&
+                ((source == "char*" && spelling == "char const*") ||
+                 (source == "wchar_t*" && spelling == "wchar_t const*"));
+    if (!same && !paired && !pointers && !text)
       ub("va-type", "va_arg requested '" +
                         string(named ? spelling : ir::name(requested)) +
                         "' for an argument of type '" +
@@ -1199,7 +1205,7 @@ void VM::execute_frame() {
     case VaArg:
       if (strict)
         error("va_arg in a constant expression");
-      v = next_argument(a, x.type, x.symbol);
+      v = next_argument(a, x.type, x.symbol, x.imm);
       break;
     case VaEnd:
       if (strict)

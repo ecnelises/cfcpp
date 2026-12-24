@@ -31,6 +31,11 @@ When the `extra` of `call` and `indirect` is zero, the call is made with fixed a
 | `va_arg` | List address | Reads a value and advances, `symbol` records the requested C++ type. Must be executed even when the result is discarded |
 | `va_end` | List address | End the current traversal |
 
+The library uses `va_arg` with `imm=1` to read string inputs to formatted
+output. This form requires a pointer result and a `symbol` of `char const*`
+or `wchar_t const*`. It also accepts a mutable array of the corresponding
+character type after decay. Ordinary `va_arg` retains the usual type checks.
+
 ## Target layout
 
 | Objective | `sizeof(std::va_list)` | Read parameter path |

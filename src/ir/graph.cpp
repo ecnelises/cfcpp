@@ -376,7 +376,11 @@ void Module::verify() const {
         check((x.op == VaArg) == (t != Void), "invalid variadic result");
         check(x.op != VaStart || f.variadic,
               "va_start in a fixed-arity function");
-        check(!x.extra && (!x.imm || (x.op == VaStart && x.imm == 1)),
+        check(!x.extra && (!x.imm ||
+                           (x.imm == 1 && (x.op == VaStart ||
+                                           (x.op == VaArg && t == Ptr &&
+                                            (x.symbol == "char const*" ||
+                                             x.symbol == "wchar_t const*"))))),
               "invalid variadic operand");
         break;
       case AtomicFence:

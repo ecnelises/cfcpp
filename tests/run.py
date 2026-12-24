@@ -186,11 +186,48 @@ class IR(unittest.TestCase):
         err = tool("opt", "--json", "-", input=json.dumps(original), ok=False)
         self.assertEqual(json.loads(err)["code"], "E.ir.verify")
 
+    def test_variadic_string_inputs(self):
+        source = """
+#include <cstdarg>
+int first(int n, ...) {
+    std::va_list args;
+    va_start(args, n);
+    auto text = __builtin_cfcpp_varargs(__string, args, const wchar_t*);
+    auto suffix = __builtin_cfcpp_varargs(__string, args, const char*);
+    va_end(args);
+    return text[0] + suffix[0];
+}
+int main() {
+    wchar_t text[]{20, 0};
+    char suffix[]{22, 0};
+    return first(2, text, suffix);
+}
+"""
+        module = json.loads(tool("fe", "--target=vm", "-", input=source))
+        function = next(f for f in module["functions"] if f.get("variadic"))
+        read = next(i for i in function["code"] if i["op"] == "va_arg")
+        self.assertEqual((read["imm"], read["symbol"]), (1, "wchar_t const*"))
+        for level in ("-O0", "-O2"):
+            ir = tool("opt", level, "-", input=json.dumps(module))
+            self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+        saved = read.copy()
+        for change in ({"imm": 2}, {"symbol": "int const*"}, {"symbol": "wchar_t*"}):
+            read.update(change)
+            err = tool("opt", "--json", "--verify", "-", input=json.dumps(module), ok=False)
+            self.assertEqual(json.loads(err)["code"], "E.ir.verify")
+            read.update(saved)
+        for change in ({"imm": 0}, {"symbol": "char const*"}):
+            read.update(change)
+            err = tool("vm", "--json", "-", input=json.dumps(module), ok=False)
+            self.assertEqual(json.loads(err)["code"], "E.vm.ub.va-type")
+            read.update(saved)
+
     def test_variadic_diagnostics(self):
         for source, code in [
             ("int f(int n){std::va_list a;va_start(a,n);return n;}", "E.va.context"),
             ("int main(){int a;va_end(a);}", "E.va.list"),
             ("int main(){std::va_list a;va_arg(a,int&);}", "E.va.type"),
+            ("int main(){std::va_list a;__builtin_cfcpp_varargs(__string,a,int*);}", "E.va.type"),
             ("struct S;int main(){std::va_list a;va_arg(a,S);}", "E.va.type"),
             ("struct S{~S(){}};int f(...);int main(){return f(S{});}", "E.unsupported.va.class"),
         ]:

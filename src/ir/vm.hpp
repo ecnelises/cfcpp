@@ -193,7 +193,8 @@ class VM {
   Value memory_resource(string_view name, const vector<Value> &args);
   void check_allocation(uint64_t allocation) const;
   Value cursor(Value list);
-  Value next_argument(Value list, Type type, string_view spelling);
+  Value next_argument(Value list, Type type, string_view spelling,
+                      bool string_input);
   Value invoke(const string &name, vector<Value> args);
   void copy(Value dest, Value source, size_t n, bool aggregate = false);
   string cstring(Value p, size_t max = SIZE_MAX);
