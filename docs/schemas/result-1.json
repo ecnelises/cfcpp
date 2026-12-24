@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cfcpp.result/1",
+  "type": "object",
+  "required": ["schema", "job", "id", "diagnostics"],
+  "properties": {
+    "schema": {"const": "cfcpp.result/1"},
+    "id": {"type": ["string", "null"]},
+    "job": {"enum": ["completed", "limit", "cancelled", "failed"]},
+    "diagnostics": {"type": "array", "items": {"type": "object", "required": ["code", "severity", "message", "location"]}},
+    "capabilities": {"type": "object", "required": ["operations", "profiles", "revision", "request", "result"]},
+    "profile": {"$ref": "#/$defs/profile"},
+    "manifest": {
+      "type": "object",
+      "required": ["schema", "profile", "request", "provider", "revision", "limits"],
+      "properties": {
+        "schema": {"const": "cfcpp.manifest/1"},
+        "profile": {"$ref": "#/$defs/profile"},
+        "request": {"type": "object", "required": ["schema", "project", "operation"]},
+        "revision": {"type": "string"}
+      }
+    },
+    "translation": {"type": "object", "required": ["status"], "properties": {"status": {"enum": ["accepted", "rejected"]}}},
+    "execution": {
+      "type": "object", "required": ["status", "steps"],
+      "properties": {
+        "status": {"enum": ["trapped", "returned"]},
+        "steps": {"type": "string", "pattern": "^[0-9]+$"},
+        "return": {
+          "type": "object", "required": ["type"],
+          "properties": {
+            "type": {"type": "string"},
+            "decimal": {"type": "string", "pattern": "^-?[0-9]+$"},
+            "bits": {"type": "string", "pattern": "^0x([0-9a-f]{8}|[0-9a-f]{16})$"}
+          }
+        }
+      },
+      "allOf": [
+        {"oneOf": [{"required": ["stdout_utf8"]}, {"required": ["stdout_hex"]}]},
+        {"oneOf": [{"required": ["stderr_utf8"]}, {"required": ["stderr_hex"]}]},
+        {"if": {"properties": {"status": {"const": "returned"}}}, "then": {"required": ["return"]}, "else": {"properties": {"return": false}}}
+      ]
+    },
+    "lifetime": {"type": "object", "required": ["format", "standard", "draft", "truncated", "events"]},
+    "evidence": {"type": "object", "required": ["kind", "paths", "exhaustive", "trace_truncated"]}
+  },
+  "$defs": {
+    "profile": {
+      "type": "object", "required": ["schema", "edition", "draft", "defect_policy", "target", "execution", "coverage"],
+      "properties": {"schema": {"const": "cfcpp.profile/1"}, "target": {"const": "vm"}, "execution": {"const": "checked"}}
+    }
+  }
+}

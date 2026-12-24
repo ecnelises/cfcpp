@@ -114,6 +114,7 @@ Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
     vm.lifetime = lifetime;
     vm.cancel = options.cancel;
     vm.limit = options.steps;
+    vm.seed(options.seed);
     vm.depth_limit = options.depth;
     vm.output_limit = options.output_limit;
     vm.input = std::move(options.input);

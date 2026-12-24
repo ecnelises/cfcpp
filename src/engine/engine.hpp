@@ -21,6 +21,7 @@ struct RunOptions {
   std::optional<string> program_name;
   uint64_t steps = 1000000, memory = 64ull << 20;
   int depth = 512;
+  uint32_t seed = 1;
   uint64_t output_limit = UINT64_MAX;
   const CancelCheck *cancel = nullptr;
   std::reference_wrapper<const GuestServices> services = GuestServices::fixed();

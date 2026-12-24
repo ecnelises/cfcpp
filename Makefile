@@ -44,6 +44,17 @@ $(BIN)/cfcpp: $(NATIVE_OBJECTS) $(CORE)
 $(BIN)/cfcpp-%: $(BIN)/cfcpp
 	ln -sfn cfcpp $@
 
+# Refresh the revision marker on a new checkout without rebuilding the core
+# when only the marker's timestamp would change.
+.PHONY: revision-check
+$(BUILD)/obj/engine/revision.hpp: revision-check
+	@mkdir -p $(@D)
+	@printf '#define CFCPP_REVISION "%s"\n' "$$(git rev-parse --verify HEAD 2>/dev/null || echo unknown)" > $@.tmp
+	@if cmp -s $@.tmp $@; then $(RM) $@.tmp; else mv -f $@.tmp $@; fi
+
+$(BUILD)/obj/engine/protocol.o: $(BUILD)/obj/engine/revision.hpp
+$(BUILD)/obj/engine/protocol.o: override CPPFLAGS += -include $(BUILD)/obj/engine/revision.hpp
+
 $(BUILD)/obj/ir/eval.o: CXXFLAGS += -frounding-math
 $(BUILD)/obj/%.o: src/%.cpp
 	@mkdir -p $(@D)
@@ -51,7 +62,7 @@ $(BUILD)/obj/%.o: src/%.cpp
 
 -include $(CORE_OBJECTS:.o=.d) $(NATIVE_OBJECTS:.o=.d)
 
-test check: regression embedding provider-parity conformance
+test check: regression embedding provider-parity protocol conformance
 
 .PHONY: embedding provider-parity darwin
 $(BUILD)/embedding: tests/embedding.cpp $(CORE)
@@ -70,12 +81,23 @@ darwin: all
 	python3 tests/darwin.py --compiler $(BIN)/cfcpp $(DARWIN_FLAGS)
 	python3 tests/abi.py --compiler $(BIN)/cfcpp --reference $(ABI_REFERENCE) --targets aarch64-darwin --json $(BUILD)/abi-darwin.json --ld=ld $(DARWIN_FLAGS)
 
+.PHONY: protocol
+$(BUILD)/obj/tests/wire.o: tests/wire.c src/engine/cfcpp.h
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -UNDEBUG -pthread -c $< -o $@
+
+$(BUILD)/wire: $(BUILD)/obj/tests/wire.o $(CORE)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -pthread -o $@
+
+protocol: all $(BUILD)/wire
+	python3 tests/protocol.py --bin $(BIN) --consumer $(BUILD)/wire
+
 .PHONY: wasm
 wasm: all
 	node tests/wasm.mjs $(BIN)
 
 .PHONY: roadmap
-roadmap: all embedding provider-parity
+roadmap: all embedding provider-parity protocol
 	CFCPP_REVISION="$(shell git rev-parse HEAD 2>/dev/null)" \
 	  CFCPP_HOST_COMPILER="$(shell $(CXX) --version | head -1)" \
 	  CFCPP_BUILD_FLAGS="$(CPPFLAGS) $(CXXFLAGS)" \
@@ -216,7 +238,7 @@ install: all
 
 # Test fixtures are inputs to the lexer and diagnostics. Their spelling,
 # line breaks and columns are part of the test.
-STYLE_FILES := $(SOURCES) tests/embedding.cpp tests/providers.cpp tests/programs/clock_ids.cpp tests/unicode.cpp tests/abi/varargs.cpp tests/verification/scalars.cpp tests/verification/byte_laws.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
+STYLE_FILES := $(SOURCES) tests/wire.c src/engine/cfcpp.h tests/embedding.cpp tests/providers.cpp tests/programs/clock_ids.cpp tests/unicode.cpp tests/abi/varargs.cpp tests/verification/scalars.cpp tests/verification/byte_laws.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
 STYLE_FILES := $(filter-out lib/c++/include/__cf,$(STYLE_FILES))
 TIDY_CHECKS := $(addprefix tidy-,$(SOURCES))
 
@@ -231,6 +253,6 @@ $(TIDY_CHECKS):
 	$(CLANG_TIDY) --quiet $(@:tidy-%=%) -- $(CPPFLAGS) -std=c++23
 
 clean:
-	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(CORE) $(BUILD)/embedding $(BUILD)/providers $(BUILD)/unicode-test
+	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(CORE) $(BUILD)/embedding $(BUILD)/providers $(BUILD)/wire $(BUILD)/unicode-test
 	$(RM) $(BUILD)/random-exact.json $(BUILD)/abi-darwin.json $(BUILD)/roadmap.json
 	$(RM) $(foreach report,conformance matrix strict future,$(BUILD)/$(report).json $(BUILD)/$(report).xml)

@@ -1,0 +1,82 @@
+# Checked jobs and replay
+
+Send one [request](schemas/request-1.json) as UTF-8 JSON. The driver reads a file or standard input and writes one [result](schemas/result-1.json) to standard output. The C binding uses the same adapter over the [C++ engine](engine.md).
+
+```sh
+make -j4 protocol
+printf '%s\n' '{"schema":"cfcpp.request/1","operation":"capabilities"}' |
+  build/bin/cfcpp --request
+build/bin/cfcpp --request examples/requests/range-23.json >build/result.json
+build/bin/cfcpp --replay build/result.json
+```
+
+The [example](../examples/requests/range-23.json) returns `"0"`. Change the edition to `c++20` and the draft to `n4861` to see `"1"`. Inspect `lifetime.events` for the cleanup selected for `G{}`, then compare the order of `lifetime.end` and `return.read`. The events describe a single execution. Tracing is optional.
+
+## Operations
+
+* `capabilities` lists operations, profiles, observations, version and size limits.
+* `profile.resolve` expands aliases and checks draft, target, execution and proposal selections. Defaults are C++23, the LP64 checked VM and the implementation's defect resolutions. `as-written` adds an explicit unresolved deviation. Historical defect reports cannot be switched individually. Coverage is partial.
+* `check` takes a project with ordered roots and up to 4,096 files. Each relative path has either `utf8` or `hex` content. Include search paths, module paths, standard headers and library resources all refer to this snapshot. See [project layout](engine.md#inputs). The guest starts with its own filesystem.
+* `run` also accepts an entry (default `main`), raw integer arguments as decimal strings, a 32-bit decimal seed for `rand` (default `"1"`) and either `stdin_utf8` or `stdin_hex`. Request `"lifetime"` in `observe` to collect the range-for log. Diagnostics and the outcome are always included.
+
+Each supplied ID is a string of at most 128 UTF-8 bytes. Unknown fields, invalid limits and unsupported observations fail the job. The schema describes the JSON structure. The engine also checks byte lengths, normalized paths, numeric ranges and consistency between fields.
+
+## Interpreting a result
+
+A successful `--request` invocation means a result was delivered. Inspect the fields independently.
+
+| Field | Meaning |
+|---|---|
+| `job` | `completed`, `cancelled`, `limit` or `failed`. Invalid requests fail. Cancellation includes the stage. |
+| `translation.status` | `accepted` or `rejected`. A rejected source can be a completed job. |
+| `execution.status` | `returned` or `trapped`. A VM limit is also visible in `job` and diagnostics. |
+| `execution.return` | CFIR type and a decimal integer string or exact floating-point bits in hexadecimal. Void has only a type. |
+| `execution.steps` | Decimal string. Each output stream uses a UTF-8 string when valid and hex otherwise, preserving NULs. |
+| `diagnostics` | Codes, severity, message, locations and any related notes. See [source spans](engine.md#source-locations-and-cancellation). |
+| `evidence` | One observed path and the trace truncation flag. No exhaustive claim. |
+
+The manifest embeds the **entire request, including sources and stdin**. Treat a saved result as private project data. It records the resolved profile, provider, Git revision at build time, resource path, limits, fixed UTC clock, zero epoch, unavailable entropy, entry and seed. The Git revision falls back to `unknown` outside a checkout and does not identify local edits or host libraries.
+
+`--replay` takes a saved result containing a check or run manifest. It checks format, provider and revision, runs the recorded input again and compares the complete JSON values, ignoring key order and whitespace. A match prints the regenerated result. Missing manifests, version differences or changed observations exit nonzero. Only replay trusted inputs. To try a different revision or edit the profile, submit `manifest.request` as a new job.
+
+## Budgets
+
+The request transport accepts up to 8 MiB. Replay accepts a saved result up to 16 MiB plus the CLI newline. The limits below apply to one job.
+
+| Key | Default | Range |
+|---|---:|---:|
+| `vm_steps` | 1,000,000 | 1–100,000,000 |
+| `vm_memory` | 64 MiB | 1 byte–256 MiB |
+| `vm_depth` | 512 | 1–1,024 |
+| `output_bytes` | 1 MiB | 0–4 MiB combined stdout and stderr |
+| `result_bytes` | 16 MiB | 1 KiB–16 MiB encoded JSON |
+| `trace_events` | 1,000 | 0–10,000 |
+
+Trace overflow preserves the guest result and marks the trace truncated. An oversized result is replaced by a small `E.result.limit` envelope. These limits do not bound total compiler memory, serialization work or wall time. Use external isolation for untrusted input.
+
+## C ABI 1.0
+
+See [cfcpp.h](../src/engine/cfcpp.h) and the [C11 consumer](../tests/wire.c). Link the archive with a C++ linker.
+
+```sh
+cc -std=c11 -Isrc -pthread -c tests/wire.c -o build/client.o
+c++ build/client.o build/lib/libcfcpp.a -pthread -o build/client
+build/client <examples/requests/range-23.json
+```
+
+`cf_abi_version()` packs the major in the upper 16 bits and minor in the lower 16. Use `cf_engine_create(NULL, 0, &engine)` or pass the empty JSON object. The configuration limit is 4,096 bytes. Both create and submit need a writable output handle, cleared on failure.
+
+`cf_submit` borrows a non-null byte buffer until the synchronous call returns. There is one in-flight request per engine and no thread affinity across calls. A second thread may use `cf_cancel` until submission finishes. Cancellation is cooperative and may arrive after the last poll. Wait for calls to finish before releasing the engine.
+
+`cf_result_bytes(result, &size)` borrows immutable bytes until `cf_result_release`. Copy exactly that length. There is no required terminator. A null result gives null and size zero. A null size pointer gives null. Results can outlive the engine. Release each owned handle once via its matching library function. Both release functions accept null.
+
+| Status | Meaning |
+|---|---|
+| `CF_OK` | Success. A submitted result carries its own job status. |
+| `CF_INVALID_ARGUMENT` | Invalid pointer or configuration |
+| `CF_BUSY` | A submission is already active |
+| `CF_IDLE` | No active job to cancel |
+| `CF_OUT_OF_MEMORY` | Allocation failed |
+| `CF_INTERNAL_ERROR` | Unexpected exception at the C boundary |
+
+`make protocol` checks CLI, ordinary checked execution, replay and the C client, including cross-thread cancellation. It also checks the schemas when Python's `jsonschema` package is available.

@@ -6,6 +6,8 @@
 namespace cf {
 enum class Action {
   Link,
+  Request,
+  Replay,
   Object,
   Assembly,
   Tokens,

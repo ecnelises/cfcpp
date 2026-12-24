@@ -43,7 +43,7 @@ The [streams and locales](docs/streams.md) example sums the transactions on each
 | `cfcpp-check` | Checks source in the selected language mode or audits standard headers against a draft |
 | `cfcpp-sysroot` | Lists, downloads, and verifies glibc development environments for supported Linux targets |
 
-For an in-process check or checked run, build the [C++23 engine](docs/engine.md) with `make core`. The command line remains the standalone integration interface. Several tools share the same implementation, so callers can use the compiler as a separate process. Tools can read the source analysis output in `cfcpp.front/1` format. Replayable compilation stages exchange data in `cfcpp.ir/1` format. See [loop.json](tests/ir/loop.json) for an example.
+For an in-process check or checked run, build the [C++23 engine](docs/engine.md) with `make core`. The [one-shot JSON protocol and C ABI](docs/protocol.md) accept a self-contained project, report source spans and support replay. Try `cfcpp --request examples/requests/range-23.json | cfcpp --replay`. Tools can read the source analysis output in `cfcpp.front/1` format. Replayable compilation stages exchange data in `cfcpp.ir/1` format. See [loop.json](tests/ir/loop.json) for an example.
 
 ~~~sh
 cfcpp --emit-ast examples/sum.cpp > build/sum.front.json
@@ -102,6 +102,8 @@ The [EDG comparison guide](docs/edg.md) covers frontend-only checks and native L
 
 ~~~sh
 make -j4 roadmap
+make protocol
+make wasm
 make -j4 test TEST_FLAGS=--strict
 make future
 make numeric

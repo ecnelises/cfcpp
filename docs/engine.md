@@ -1,6 +1,6 @@
 # In-process compilation and checked execution
 
-Build with `make -j4 core`. The C++23 [API](../src/engine/engine.hpp) is experimental. Compile a consumer with the same host toolchain and standard library as the archive.
+Build with `make -j4 core`. For C callers and JSON clients see [checked jobs and replay](protocol.md). The C++23 [API](../src/engine/engine.hpp) is experimental. Compile a consumer with the same host toolchain and standard library as the archive.
 
 ```sh
 c++ -std=c++23 -Isrc tests/embedding.cpp build/lib/libcfcpp.a -o build/consumer
@@ -86,9 +86,11 @@ The starting revision was `e2b6f114`. On Apple Silicon, Apple Clang 21 with `-st
 | Work | Evidence | Remaining boundary |
 |---|---|---|
 | Baseline | `make roadmap` captures 27 CLI observations, streams, status, timings and artifact hashes in `build/roadmap.json` | Compare another build with `ROADMAP_FLAGS='--compare saved.json'`. Timing is excluded from equality. |
-| M0 build and lifetime | `make embedding` links only the archive, checks valid → invalid → limit → valid, retains earlier results and switches runtime services | No stable binary ABI or shared mutable session |
+| M0 build and lifetime | `make embedding` links only the archive, checks valid → invalid → limit → valid, retains earlier results and switches runtime services | The C++ API is experimental. Each job has its own state. |
 | M0 inputs | `make provider-parity` compares 19 disk and memory outcomes including diagnostics, embeds and incompatible interfaces. It also compares all three lifetime logs with the CLI | No content-addressed resource pack or disk change tracking |
-| M1 first observation | `python3 tests/run.py build/bin Driver.test_lifetime_observations` checks three editions with tracing on and off | Complete manifests, full macro provenance and the one-shot wire protocol remain open |
+| M1 observations | `python3 tests/run.py build/bin Driver.test_lifetime_observations` checks three editions with tracing on and off | Limited macro provenance and lifetime events |
+| M1 transport | `make protocol` compares C11, JSON and ordinary CLI execution, tests cancellation, and replays results | Inline snapshots, checked VM only, no historical DR selection or browser provider |
+| WebAssembly output | `make wasm` executes [Memory64 modules](wasm.md) in Node | Experimental freestanding target, separate from the browser provider |
 | Native Darwin | `make darwin` runs native startup, TLS, assembly, and Apple Clang mixed-object tests | Full C++ ABI, cross-unit teardown interleaving and other macOS SDK versions remain unverified |
 
 ### Apple Silicon validation

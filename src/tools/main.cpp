@@ -1,3 +1,4 @@
+#include "engine/protocol.hpp"
 #include "front/pp.hpp"
 #include "ir/ir.hpp"
 #include "ir/vm.hpp"
@@ -7,6 +8,7 @@
 #include <charconv>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <iostream>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -17,6 +19,8 @@ namespace {
 string usage() {
   return R"(cfcpp 0.1 (experimental)
   cfcpp [options] source.cpp... [-o file]
+  cfcpp --request [job.json|-]  read one cfcpp.request/1, write cfcpp.result/1
+  cfcpp --replay [result.json|-]  rerun and compare a saved check or run
   cfcpp-fe [-std=c++20|c++23|c++26|future] [--target=arch-os] source.cpp...
   cfcpp-opt [-O0|-O1|-O2|--verify|--analyze] [module.json|-]
   cfcpp-codegen [-c|-S] [module.json|-] -o file
@@ -45,6 +49,14 @@ string usage() {
 Result<void> Options::parse(int argc, char **argv) {
   vector<string> requested;
   tool = fs::path(argv[0]).filename();
+  string_view first = argc >= 2 ? argv[1] : "";
+  if (tool == "cfcpp" && (first == "--request" || first == "--replay")) {
+    if (argc > 3)
+      return failure("expected one JSON file or standard input");
+    action = first == "--replay" ? Action::Replay : Action::Request;
+    inputs.push_back(argc == 3 ? argv[2] : "-");
+    return {};
+  }
   if (tool == "cfcpp-opt") {
     action = Action::Optimize;
     level = 2;
@@ -345,6 +357,33 @@ Result<int> preprocess_command(const Options &opt) {
 } // namespace
 Result<int> run(const Options &opt) {
   using enum Action;
+  if (opt.action == Request || opt.action == Replay) {
+    size_t maximum =
+        opt.action == Replay ? wire::result_bytes + 1 : wire::request_bytes;
+    auto &path = opt.inputs.front();
+    std::ifstream file;
+    if (path != "-") {
+      file.open(path, std::ios::binary);
+      if (!file)
+        return failure("cannot open input '" + path + "'");
+    }
+    std::istream &in = path == "-" ? std::cin : file;
+    string bytes;
+    char chunk[16384];
+    while (bytes.size() <= maximum && in.read(chunk, sizeof(chunk)))
+      bytes.append(chunk, sizeof(chunk));
+    if (in.bad())
+      return failure("cannot read input");
+    if (bytes.size() <= maximum)
+      bytes.append(chunk, in.gcount());
+    if (opt.action == Replay) {
+      auto replayed = wire::replay(Engine{}, bytes);
+      if (!replayed)
+        return std::unexpected(std::move(replayed).error());
+      return opt.send(*replayed + "\n");
+    }
+    return opt.send(wire::submit(Engine{}, bytes) + "\n");
+  }
   if (opt.action == Help) {
     return opt.send(usage());
   }

@@ -330,6 +330,7 @@ public:
   LifetimeTrace *lifetime = nullptr;
   string output, input, errors;
   vector<string> program_arguments;
+  void seed(uint32_t value) { rand_state = value; }
   uint64_t run(const string &name, const vector<uint64_t> &args = {});
   string materialize(const string &initializer, Data &dest);
   // Only the compiler's constant evaluator installs this service. No

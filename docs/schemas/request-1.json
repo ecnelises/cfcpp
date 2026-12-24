@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cfcpp.request/1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "operation"],
+  "properties": {
+    "schema": {"const": "cfcpp.request/1"},
+    "id": {"type": "string", "maxLength": 128},
+    "operation": {"enum": ["capabilities", "profile.resolve", "check", "run"]},
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "edition": {"enum": ["20", "23", "26", "c++20", "c++23", "c++26", "c++2c", "future", "c++future"]},
+        "draft": {"enum": ["n4861", "n4950", "n5050"]},
+        "target": {"const": "vm"},
+        "execution": {"const": "checked"},
+        "proposals": {"const": []},
+        "defect_policy": {"enum": ["as-written", "implementation"]}
+      }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["roots", "files"],
+      "properties": {
+        "roots": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "include": {"type": "array", "items": {"type": "string"}},
+        "module_paths": {"type": "array", "items": {"type": "string"}},
+        "resources": {"type": "string"},
+        "files": {
+          "type": "array", "minItems": 1, "maxItems": 4096,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["path"],
+            "oneOf": [{"required": ["utf8"]}, {"required": ["hex"]}],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "utf8": {"type": "string"},
+              "hex": {"$ref": "#/$defs/hex"}
+            }
+          }
+        }
+      }
+    },
+    "run": {
+      "type": "object", "additionalProperties": false,
+      "not": {"required": ["stdin_hex", "stdin_utf8"]},
+      "properties": {
+        "entry": {"type": "string", "minLength": 1},
+        "args": {"type": "array", "items": {"type": "string", "pattern": "^-?[0-9]+$"}},
+        "seed": {"type": "string", "pattern": "^[0-9]+$"},
+        "stdin_utf8": {"type": "string"},
+        "stdin_hex": {"$ref": "#/$defs/hex"}
+      }
+    },
+    "limits": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "vm_steps": {"type": "integer", "minimum": 1, "maximum": 100000000},
+        "vm_memory": {"type": "integer", "minimum": 1, "maximum": 268435456},
+        "vm_depth": {"type": "integer", "minimum": 1, "maximum": 1024},
+        "output_bytes": {"type": "integer", "minimum": 0, "maximum": 4194304},
+        "result_bytes": {"type": "integer", "minimum": 1024, "maximum": 16777216},
+        "trace_events": {"type": "integer", "minimum": 0, "maximum": 10000}
+      }
+    },
+    "observe": {"type": "array", "items": {"enum": ["diagnostics", "lifetime", "result"]}}
+  },
+  "$defs": {"hex": {"type": "string", "pattern": "^([0-9a-fA-F]{2})*$"}},
+  "allOf": [
+    {"if": {"properties": {"operation": {"enum": ["check", "run"]}}},
+     "then": {"required": ["project"]},
+     "else": {"properties": {"project": false, "limits": false, "observe": false}}},
+    {"if": {"properties": {"operation": {"const": "capabilities"}}},
+     "then": {"properties": {"profile": false}}},
+    {"if": {"properties": {"operation": {"const": "run"}}},
+     "else": {"properties": {"run": false, "observe": {"items": {"enum": ["diagnostics", "result"]}}}}}
+  ]
+}

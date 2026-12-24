@@ -1,0 +1,25 @@
+{
+  "schema": "cfcpp.request/1",
+  "id": "range-23",
+  "operation": "run",
+  "project": {
+    "roots": ["main.cpp"],
+    "files": [
+      {
+        "path": "main.cpp",
+        "utf8": "int d=0; struct G { ~G(){ ++d; } }; int main(){ int a[]{42}; for(auto x : (G{},a)) return d; return 2; }"
+      }
+    ]
+  },
+  "profile": {
+    "edition": "c++23",
+    "draft": "n4950",
+    "defect_policy": "as-written",
+    "proposals": [],
+    "target": "vm",
+    "execution": "checked"
+  },
+  "run": {"entry": "main", "stdin_utf8": "", "seed": "0"},
+  "limits": {"vm_steps": 1000000, "trace_events": 1000},
+  "observe": ["diagnostics", "lifetime", "result"]
+}
