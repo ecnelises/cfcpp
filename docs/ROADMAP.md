@@ -34,9 +34,12 @@ library requirement with a reproducible example.
 ## P0 · Improve frontend analysis
 
 1. Share name search and track declaration identity. Ordinary object and
-   type uses now share namespace traversal with overload lookup. Next,
-   isolate definition-time lookup in dependent calls and preserve ADL at
-   instantiation. See the [remaining examples](standards.md#reproducible-gaps).
+   type uses now share namespace traversal with overload lookup.
+   [Unqualified dependent calls](standards.md#dependent-calls) preserve
+   definition-time candidates and allow ADL at instantiation. Next,
+   distinguish dependent qualifiers from fixed namespaces. Check the
+   declaration order of `std::get` and `std::get_if` in the library
+   before extending the lookup rule to qualified calls.
 2. Replace token replay in small steps, starting with the dependent
    type arguments of alias templates. Retain both the written form and
    its deduced type. Compare the selected specialization and failure site

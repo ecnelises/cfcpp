@@ -28,13 +28,20 @@ variable and type identities at ordinary uses. In the [regression](../tests/fron
 produce `E.lookup.ambiguous`. Two paths to the same object work, and
 functions remain available for overload resolution.
 
-Next, move the remaining direct table reads behind a lookup service.
-Pass an explicit semantic context with the lookup point, enclosing
-scopes, import set, access context and evaluation mode. Start with
-dependent calls in [the standards review](standards.md#dependent-calls).
-A later declaration taking an integer must stay out of the ordinary
-candidate set. A later associated function taking a user-defined type
-can enter through ADL. Test both with and without an imported module.
+For [unqualified dependent calls](standards.md#dependent-calls),
+the saved template tokens carry a declaration sequence number. Nested
+replay keeps the original number. Ordinary lookup checks it both when
+selecting a scope and when forming the overload set. Redeclarations and
+cached specializations keep the first declaration's number. Namespace
+using declarations and directives record when a path became visible.
+ADL searches the associated namespaces at instantiation, including
+when the template was imported.
+
+Move the remaining direct table reads behind a lookup service. As
+dependent expressions acquire a semantic representation, store the
+lookup point alongside the enclosing scopes, import set, access context
+and evaluation mode. A trace should distinguish candidates excluded
+by declaration order from candidates rejected during overload resolution.
 
 ## Substitute a dependent type
 

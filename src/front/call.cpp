@@ -201,12 +201,13 @@ Expr Parser::named(string name, Loc loc) {
     return ctx.string_node({Kind::String, "", loc}, q);
   }
   bool unqualified_id = !name.contains("::");
+  auto limit = unqualified_id ? definition_epoch() : 0;
   Overloads set;
   bool generic = false;
   auto paths_found = function_paths(name);
   for (auto &path : paths_found) {
-    generic = visible_template(path);
-    set = visible_functions(path);
+    generic = visible_template(path, limit);
+    set = visible_functions(path, limit);
     if (generic && is("<"))
       for (auto def : ctx.generic.at(path))
         if (def->variable && !later_member(def)) {
@@ -229,7 +230,7 @@ Expr Parser::named(string name, Loc loc) {
     if (paths_found.size() > 1) {
       additional_sets[e].assign(paths_found.begin() + 1, paths_found.end());
       generic |= std::ranges::any_of(additional_sets[e], [&](const auto &p) {
-        return visible_template(p);
+        return visible_template(p, limit);
       });
     }
     if ((generic || unqualified_id) && is("<"))
@@ -913,23 +914,28 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto block =
         block_calls.contains(callee) ? &block_calls.at(callee) : nullptr;
     bool spliced = callee->bits == 2 && callee->fn;
+    bool ordinary = unqualified_calls.contains(callee);
+    auto limit = ordinary ? definition_epoch() : 0;
+    auto candidates = [&](const string &path) {
+      return functions(path, args, loc, explicit_list, nullptr, object, nullptr,
+                       false, limit);
+    };
     auto set = spliced ? Overloads{callee->fn}
-               : block
-                   ? block->functions
-                   : functions(name, args, loc, explicit_list, nullptr, object);
+               : block ? block->functions
+                       : candidates(name);
     if (auto extra = additional_sets.find(callee);
         extra != additional_sets.end()) {
       for (auto &path : extra->second) {
-        auto more = functions(path, args, loc, explicit_list, nullptr, object);
+        auto more = candidates(path);
         set.insert(set.end(), more.begin(), more.end());
       }
     }
-    if (unqualified_calls.contains(callee) && !callee->parenthesized) {
+    if (ordinary && !callee->parenthesized) {
       set = argument_lookup(unqualified(name), args, loc, explicit_list,
                             std::move(set));
-      if (set.empty() &&
-          (block_calls.contains(callee) ||
-           (!visible_template(name) && visible_functions(name).empty())))
+      if (set.empty() && (block_calls.contains(callee) ||
+                          (!visible_template(name, limit) &&
+                           visible_functions(name, limit).empty())))
         diagnostic(callee->loc, "use of undeclared identifier '" + name + "'",
                    "E.lookup.name");
     }

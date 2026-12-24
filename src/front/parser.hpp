@@ -138,7 +138,8 @@ class Parser {
   vector<string> paths(const string &name, bool as_template = false) const;
   vector<string>
   namespace_paths(const string &start, const string &id, bool qualified,
-                  const std::function<bool(const string &)> &visible) const;
+                  const std::function<bool(const string &)> &visible,
+                  unsigned limit) const;
   vector<string> ordinary_paths(const string &name, const Loc *use,
                                 bool as_template = false) const;
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
@@ -153,13 +154,13 @@ class Parser {
   vector<string> function_paths(const string &name,
                                 bool nonmember = false) const;
   Overloads candidates(const string &name) const;
-  bool visible_template(const string &path) const;
-  Overloads visible_functions(const string &path) const;
+  bool visible_template(const string &path, unsigned limit = 0) const;
+  Overloads visible_functions(const string &path, unsigned limit = 0) const;
   Overloads functions(const string &name, const Args &args, Loc loc,
                       const vector<Tokens> *explicit_list = nullptr,
                       const AssociatedClasses *associated = nullptr,
                       Expr object = nullptr, Ty address_target = nullptr,
-                      bool implicit = false);
+                      bool implicit = false, unsigned limit = 0);
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list = nullptr,
                             Overloads initial = {});
@@ -367,6 +368,24 @@ class Parser {
   // A static data initializer is not a complete-class context. Retain
   // its declaration point even when we parse it after completing the class.
   const Variable *static_initializer = nullptr;
+  // [temp.dep.candidate] Only ordinary namespace lookup is limited to
+  // the definition context. ADL also searches at instantiation.
+  unsigned definition_epoch() const {
+    return tokens.empty() ? 0 : tokens.front().lookup_epoch;
+  }
+  bool later_function(const string &path, const auto *item,
+                      unsigned limit) const {
+    if (!limit || item->owner)
+      return false;
+    auto first = item->first_declaration;
+    if (first > limit)
+      return true;
+    auto bindings = ctx.using_epochs.find(path);
+    if (bindings == ctx.using_epochs.end())
+      return false;
+    auto binding = bindings->second.find(first);
+    return binding != bindings->second.end() && binding->second > limit;
+  }
   bool later_member(const auto *item) const {
     return static_initializer && item &&
            item->owner == static_initializer->owner &&
@@ -420,7 +439,7 @@ class Parser {
                        const Args &args, Loc loc,
                        const AssociatedClasses *associated = nullptr,
                        Expr object = nullptr, Ty address_target = nullptr,
-                       bool implicit = false);
+                       bool implicit = false, unsigned limit = 0);
 
 public:
   Parser(Context &c, Tokens tokens);

@@ -123,7 +123,27 @@ repeated paths to one declaration. The [frontend regression](../tests/frontend.p
 `test_namespace_lookup_identity` exercises both unqualified names and
 namespace qualification.
 
-The three remaining independent translation units below were accepted
+### Dependent calls
+
+For [unqualified dependent calls](https://timsong-cpp.github.io/cppwp/n4950/temp.dep.candidate),
+ordinary namespace function lookup now uses the template definition
+point. The frontend diagnoses [the original integer example](../tests/conformance/cases/templates/lookup-late-scalar.cpp)
+with `E.lookup.name` because an integer has no associated namespace.
+A later function in the namespace of an argument can still participate
+through [ADL](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.argdep).
+The [import test](../tests/conformance/cases/modules/lookup-import.cpp)
+exercises both paths in the same template. The reviewed scope in
+[requirements.toml](../tests/conformance/requirements.toml) excludes
+qualified calls and the timing of diagnostics in uninstantiated bodies.
+
+~~~sh
+python3 tests/conformance/run.py --bin build/bin --targets vm,host \
+  --levels 0 --strict --filter '^(templates|modules)/lookup-'
+~~~
+
+### Declaration attributes
+
+The two remaining independent translation units below were accepted
 by `cfcpp-check --target=vm --matrix` and rejected by Clang 24.0.0git
 (`19e4816d`, arm64 Darwin, `-fsyntax-only`) in all three language modes.
 They are outside the clause suite. Save each example separately as
@@ -133,22 +153,6 @@ They are outside the clause suite. Save each example separately as
 build/bin/cfcpp-check --target=vm --matrix probe.cpp
 for year in 20 23 26; do clang++ -std=c++$year -fsyntax-only probe.cpp; done
 ~~~
-
-### Dependent calls
-
-Separate ordinary lookup at template definition from [argument-dependent
-lookup](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.argdep)
-at instantiation. An integer has no associated namespace. Preserve the
-working control case where a later function in namespace N takes an
-`N::X` argument. See [dependent calls](https://timsong-cpp.github.io/cppwp/n4950/temp.dep.candidate).
-
-~~~cpp
-template<class T> int f(T x) { return twice(x); }
-int twice(int x) { return 2 * x; }
-int main() { return f(21); }
-~~~
-
-### Declaration attributes
 
 Check [no_unique_address placement](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.nouniqueaddr)
 and [noreturn on the first declaration](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.noreturn).

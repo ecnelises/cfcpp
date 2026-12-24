@@ -460,11 +460,27 @@ const Token *friend_list(const Tokens &ts, size_t start) {
   return nullptr;
 }
 } // namespace
+void Template::capture_lookup(unsigned epoch) {
+  // Nested patterns retain the lookup point of their enclosing template.
+  auto stamp = [epoch](Tokens &part) {
+    for (auto &token : part)
+      if (!token.lookup_epoch)
+        token.lookup_epoch = epoch;
+  };
+  stamp(body);
+  stamp(constraint);
+  stamp(trailing);
+  stamp(conversion_type);
+  for (auto &param : params)
+    stamp(param.fallback);
+}
+
 void Parser::template_decl() {
   auto prefix = pos;
   auto loc = need("template").loc;
   auto &def = ctx.templates.emplace_back();
   def.scope = scope_name();
+  def.first_declaration = ++ctx.declaration_epoch;
   def.loc = loc;
   def.owner = owner;
   def.access = member_access;
@@ -704,6 +720,7 @@ void Parser::template_decl() {
       need(";");
   }
   def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
+  def.capture_lookup(ctx.declaration_epoch);
   if (def.record && ctx.opt.dialect.year < 26)
     for (size_t i = 0; i < def.body.size(); ++i)
       if (def.body[i].is("friend"))
@@ -1288,7 +1305,7 @@ Overloads Parser::specialize(const string &name,
                              const vector<Tokens> &explicit_args,
                              const Args &args, Loc loc,
                              const AssociatedClasses *associated, Expr object,
-                             Ty address_target, bool implicit) {
+                             Ty address_target, bool implicit, unsigned limit) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
@@ -1297,7 +1314,7 @@ Overloads Parser::specialize(const string &name,
   auto patterns = ctx.generic.at(name);
   for (size_t i = 0; i < patterns.size(); ++i) {
     auto def = patterns[i];
-    if (later_member(def))
+    if (later_member(def) || later_function(name, def, limit))
       continue;
     if (foreign && !def->exported && !def->friend_class)
       continue;
@@ -1353,6 +1370,7 @@ Overloads Parser::specialize(const string &name,
         if (ctx.instantiated.contains(key)) {
           auto f = ctx.instantiated.at(key);
           f->pattern = def;
+          f->first_declaration = def->first_declaration;
           if (def->forward && !f->defined && !ctx.delayed.contains(f))
             ctx.delayed.emplace(
                 f, DelayedBody{

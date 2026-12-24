@@ -526,6 +526,7 @@ bool Parser::merge_redeclaration(Template &def,
           def.access = previous->access;
         def.loc = previous->loc;
         def.declared_at = previous->declared_at;
+        def.first_declaration = previous->first_declaration;
         def.exported = previous->exported;
         *previous = def;
         vector<std::pair<string, Function *>> pending;
@@ -561,6 +562,7 @@ bool Parser::merge_redeclaration(Template &def,
           bool requested = f->body_requested;
           p.instantiate_function(def);
           f->pattern = previous;
+          f->first_declaration = previous->first_declaration;
           if (requested)
             require_body(f, f->loc);
         }

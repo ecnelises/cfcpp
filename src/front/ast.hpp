@@ -281,6 +281,7 @@ struct Coroutine {
 };
 struct Function {
   string name, symbol;
+  unsigned first_declaration = 0;
   string deletion_message;
   string deleted_diagnostic(string_view display) const;
   Loc loc;
@@ -514,9 +515,11 @@ struct TemplateParam {
 };
 struct Template {
   string name, scope;
+  unsigned first_declaration = 0;
   Loc loc;
   vector<TemplateParam> params;
   Tokens body, constraint, trailing, conversion_type;
+  void capture_lookup(unsigned epoch);
   vector<Tokens> pattern;
   Ty template_name = nullptr;
   Ty placeholder(TypeSystem &types);
@@ -577,6 +580,7 @@ struct Context {
   TypeSystem types;
   std::deque<Node> nodes;
   std::deque<Variable> variables;
+  unsigned declaration_epoch = 1;
   std::deque<Function> functions;
   std::deque<ContractSet> contracts;
   std::deque<Record> records;
@@ -609,6 +613,10 @@ struct Context {
   std::unordered_set<string> namespaces;
   Map<vector<string>> inline_namespaces;
   Map<vector<string>> namespace_uses;
+  // A using declaration or directive can expose an earlier declaration
+  // through a new path after the template definition.
+  Map<Map<unsigned>> directive_epochs;
+  Map<std::unordered_map<unsigned, unsigned>> using_epochs;
   std::shared_ptr<ReflectionStore> reflections;
   vector<ir::Data> strings;
   Map<string> literals;

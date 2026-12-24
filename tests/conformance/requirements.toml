@@ -67,3 +67,11 @@ clause = "temp.constr.order"
 claim = "Corresponding logical folds over the same pack can participate in constraint subsumption from C++26."
 support = "implemented"
 difference = ["templates/constraint-fold"]
+
+[dependent-call-lookup]
+clause = "temp.dep.candidate"
+claim = "For unqualified dependent calls, limit ordinary namespace function candidates to the template definition and admit later candidates through ADL."
+support = "implemented"
+positive = ["templates/lookup-late-adl", "templates/lookup-declaration-order"]
+negative = ["templates/lookup-late-scalar"]
+boundary = ["templates/lookup-abbreviated", "templates/lookup-requires", "templates/lookup-using-order", "modules/lookup-import"]

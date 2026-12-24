@@ -558,7 +558,8 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
 Overloads Parser::candidates(const string &name) const {
   Overloads result;
   for (auto &path : function_paths(name))
-    for (auto f : visible_functions(path))
+    for (auto f :
+         visible_functions(path, name.contains("::") ? 0 : definition_epoch()))
       if (std::ranges::find(result, f) == result.end())
         result.push_back(f);
   return result;

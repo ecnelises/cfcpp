@@ -3,20 +3,22 @@
 #include <functional>
 
 namespace cf::front {
-bool Parser::visible_template(const string &path) const {
+bool Parser::visible_template(const string &path, unsigned limit) const {
   auto it = ctx.generic.find(path);
   return it != ctx.generic.end() &&
          std::ranges::any_of(it->second, [&](auto def) {
-           return !def->friend_class && !later_member(def);
+           return !def->friend_class && !later_member(def) &&
+                  (def->kind() != TemplateKind::Function ||
+                   !later_function(path, def, limit));
          });
 }
 
-Overloads Parser::visible_functions(const string &path) const {
+Overloads Parser::visible_functions(const string &path, unsigned limit) const {
   Overloads result;
   if (auto it = ctx.overloads.find(path); it != ctx.overloads.end())
     for (auto function : it->second)
-      if (!later_member(function) && !function->block_only &&
-          function->hidden_in.empty())
+      if (!later_member(function) && !later_function(path, function, limit) &&
+          !function->block_only && function->hidden_in.empty())
         result.push_back(function);
   return result;
 }
@@ -26,6 +28,7 @@ Overloads Parser::visible_functions(const string &path) const {
 vector<string> Parser::function_paths(const string &name,
                                       bool nonmember) const {
   bool qualified = name.contains("::");
+  auto limit = qualified ? 0 : definition_epoch();
   bool local_directives = false;
   if (!qualified)
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
@@ -35,8 +38,9 @@ vector<string> Parser::function_paths(const string &name,
       local_directives |= !it->using_ns.empty();
     }
   auto visible = [&](const string &path) {
-    return visible_template(path) ||
-           (ctx.overloads.contains(path) && !visible_functions(path).empty());
+    return visible_template(path, limit) ||
+           (ctx.overloads.contains(path) &&
+            !visible_functions(path, limit).empty());
   };
   // Reuse class lookup, including inherited names and module prefixes,
   // until reaching the first namespace in the scope chain.
@@ -59,12 +63,13 @@ vector<string> Parser::function_paths(const string &name,
   }
   if (!expand || (qualified && start.empty() && !scope_of(name).empty()))
     return {};
-  return namespace_paths(start, unqualified(name), qualified, visible);
+  return namespace_paths(start, unqualified(name), qualified, visible, limit);
 }
 
-vector<string> Parser::namespace_paths(
-    const string &start, const string &id, bool qualified,
-    const std::function<bool(const string &)> &visible) const {
+vector<string>
+Parser::namespace_paths(const string &start, const string &id, bool qualified,
+                        const std::function<bool(const string &)> &visible,
+                        unsigned limit) const {
   vector<string> result;
   auto collect = [&](const string &scope) {
     string path = scope.empty() ? id : scope + "::" + id;
@@ -112,13 +117,27 @@ vector<string> Parser::namespace_paths(
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
     for (auto &target : it->using_ns)
       include(active, target);
+  auto nominate = [&](const string &scope) {
+    auto uses = ctx.namespace_uses.find(scope);
+    if (uses == ctx.namespace_uses.end())
+      return;
+    auto points = ctx.directive_epochs.find(scope);
+    for (auto &target : uses->second) {
+      if (limit && points != ctx.directive_epochs.end()) {
+        auto point = points->second.find(target);
+        if (point != points->second.end() && point->second > limit)
+          continue;
+      }
+      include(active, target);
+    }
+  };
   size_t expanded = 0;
   for (auto scope = start;; scope = scope_of(scope)) {
-    extend(active, ctx.namespace_uses, scope);
+    nominate(scope);
     extend(active, ctx.inline_namespaces, scope);
     while (expanded < active.size()) {
       auto target = active[expanded++];
-      extend(active, ctx.namespace_uses, target);
+      nominate(target);
       extend(active, ctx.inline_namespaces, target);
     }
     collect(scope);
@@ -137,6 +156,7 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
                                       bool as_template) const {
   auto chain = paths(name, as_template);
   bool qualified = name.contains("::");
+  auto limit = qualified ? 0 : definition_epoch();
   if (ctx.namespace_uses.empty() && ctx.inline_namespaces.empty() &&
       (qualified || std::ranges::none_of(scopes, [](const Scope &s) {
          return !s.using_ns.empty();
@@ -144,8 +164,9 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
     return chain;
   auto visible = [&](const string &path) {
     return ctx.names.contains(path) || ctx.globals.contains(path) ||
-           visible_template(path) ||
-           (ctx.overloads.contains(path) && !visible_functions(path).empty());
+           visible_template(path, limit) ||
+           (ctx.overloads.contains(path) &&
+            !visible_functions(path, limit).empty());
   };
   for (auto &path : chain) {
     auto scope = scope_of(path);
@@ -155,7 +176,7 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
       continue;
     }
     auto id = unqualified(name);
-    auto group = namespace_paths(scope, id, qualified, visible);
+    auto group = namespace_paths(scope, id, qualified, visible, limit);
     if (!use || group.size() < 2)
       return group;
     auto identity = [&](const string &key) {
@@ -190,7 +211,7 @@ Overloads Parser::converting_constructors(const string &name, const Args &args,
 Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list,
                             const AssociatedClasses *associated, Expr object,
-                            Ty address_target, bool implicit) {
+                            Ty address_target, bool implicit, unsigned limit) {
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
@@ -199,8 +220,9 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   Overloads result;
   if (auto it = ctx.overloads.find(name); it != ctx.overloads.end()) {
     for (auto f : it->second) {
-      if (later_member(f) || f->block_only || explicit_list ||
-          (implicit && f->explicit_ctor) || (generic && f->function_template))
+      if (later_member(f) || later_function(name, f, limit) || f->block_only ||
+          explicit_list || (implicit && f->explicit_ctor) ||
+          (generic && f->function_template))
         continue;
       if ((f->hidden_in.empty() && (!foreign || f->exported)) ||
           (associated && std::ranges::any_of(f->hidden_in, [&](auto r) {
@@ -210,9 +232,9 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
     }
   }
   if (generic) {
-    auto selected =
-        specialize(name, explicit_list ? *explicit_list : vector<Tokens>{},
-                   args, loc, associated, object, address_target, implicit);
+    auto selected = specialize(
+        name, explicit_list ? *explicit_list : vector<Tokens>{}, args, loc,
+        associated, object, address_target, implicit, limit);
     result.insert(result.end(), selected.begin(), selected.end());
   }
   if (!args.empty() && !ctx.inheriting.empty()) {
@@ -394,7 +416,8 @@ Overloads Parser::free_operators(const string &name, const Args &args,
                                  Loc loc) {
   Overloads ordinary;
   for (auto &path : function_paths(name, true))
-    for (auto f : functions(path, args, loc))
+    for (auto f : functions(path, args, loc, nullptr, nullptr, nullptr, nullptr,
+                            false, definition_epoch()))
       if (std::ranges::find(ordinary, f) == ordinary.end())
         ordinary.push_back(f);
   return argument_lookup(name, args, loc, nullptr, std::move(ordinary));

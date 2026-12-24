@@ -164,8 +164,11 @@ void Parser::using_decl() {
     if (!target)
       diagnostic(loc, "unknown namespace '" + name + "'", "E.namespace.target");
     auto &used = fn ? scopes.back().using_ns : ctx.namespace_uses[ns];
-    if (std::ranges::find(used, *target) == used.end())
+    if (std::ranges::find(used, *target) == used.end()) {
       used.push_back(*target);
+      if (!fn)
+        ctx.directive_epochs[ns][*target] = ++ctx.declaration_epoch;
+    }
   } else {
     bool first = true;
     do {
@@ -210,10 +213,13 @@ void Parser::using_decl() {
           if (fn) {
             scopes.back().using_functions[id].push_back(path);
           } else {
-            auto add = [](auto &sequence, auto items) {
+            auto add = [&](auto &sequence, auto items) {
               for (auto item : items)
-                if (std::ranges::find(sequence, item) == sequence.end())
+                if (std::ranges::find(sequence, item) == sequence.end()) {
                   sequence.push_back(item);
+                  ctx.using_epochs[qualify(id)].try_emplace(
+                      item->first_declaration, ++ctx.declaration_epoch);
+                }
             };
             if (!set.empty()) {
               add(ctx.overloads[qualify(id)], set);
@@ -421,6 +427,7 @@ bool Parser::abbreviated_declaration(const Declarator &d,
     return false;
 
   auto &def = ctx.templates.emplace_back();
+  def.first_declaration = ++ctx.declaration_epoch;
   def.name = qualify(conversion.empty() ? d.name : "operator");
   def.conversion_type = std::move(conversion);
   def.scope = scope_name();
@@ -449,6 +456,7 @@ bool Parser::abbreviated_declaration(const Declarator &d,
     }
   }
   invent_parameters(def);
+  def.capture_lookup(ctx.declaration_epoch);
   if (def.params.empty())
     diagnostic(d.loc, "unsupported abbreviated template", "E.template");
   ctx.generic[def.name].push_back(&def);
@@ -1565,6 +1573,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.exported = prev->exported;
     current.body_requested = prev->body_requested;
     current.declared_at = prev->declared_at;
+    current.first_declaration = prev->first_declaration;
     if (defined)
       *f = std::move(current);
     break;
@@ -1584,6 +1593,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc, "function cannot be overloaded");
     if (current.owner && !current.owner->complete)
       current.declared_at = ++current.owner->declaration_count;
+    if (!current.owner && !current.instantiated)
+      current.first_declaration = ++ctx.declaration_epoch;
     f = &ctx.functions.emplace_back(std::move(current));
     set.push_back(f);
     if (f->owner)
