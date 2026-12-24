@@ -477,6 +477,11 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes,
         return x.op == FenvGet || x.op == FenvSet;
       });
   }
+#ifdef __EMSCRIPTEN__
+  if (observes_environment)
+    fail({}, "floating-point environment requires a native provider",
+         "E.worker.fenv");
+#endif
   for (auto &d : m.data)
     addresses[d.name] = template_data(d);
   for (auto &d : m.data)

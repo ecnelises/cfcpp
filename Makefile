@@ -253,6 +253,8 @@ $(TIDY_CHECKS):
 	$(CLANG_TIDY) --quiet $(@:tidy-%=%) -- $(CPPFLAGS) -std=c++23
 
 clean:
-	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(CORE) $(BUILD)/embedding $(BUILD)/providers $(BUILD)/wire $(BUILD)/unicode-test
+	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(WEB) $(BUILD)/worker-report.json $(CORE) $(BUILD)/embedding $(BUILD)/providers $(BUILD)/wire $(BUILD)/unicode-test
 	$(RM) $(BUILD)/random-exact.json $(BUILD)/abi-darwin.json $(BUILD)/roadmap.json
 	$(RM) $(foreach report,conformance matrix strict future,$(BUILD)/$(report).json $(BUILD)/$(report).xml)
+
+include browser/worker.mk

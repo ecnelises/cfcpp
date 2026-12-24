@@ -96,6 +96,8 @@ build/bin/cfcpp --ld=/path/to/llvm/bin/ld64.lld examples/records.cpp -o build/re
 
 The driver selects the Darwin flavor when given the generic `lld` binary. Native freestanding executables still load libSystem through dyld. The restricted stub exposes only the thread-local bootstrap. `-nostdlib` omits that dependency, so the caller must supply any libraries the linker requires.
 
+The optional [browser Worker experiment](docs/worker.md) compiles the frontend and checked interpreter themselves with Emscripten. It supports local checks and runs using the same JSON requests as the C API.
+
 ## Development and verification
 
 The [EDG comparison guide](docs/edg.md) covers frontend-only checks and native Linux execution. EDG results can be recorded separately from GCC and Clang results.

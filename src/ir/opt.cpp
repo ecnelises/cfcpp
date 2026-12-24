@@ -10,6 +10,10 @@ namespace {
 // also rule out a mode-dependent zero sign after exact cancellation.
 std::optional<uint64_t> exact_result(Op op, Type from, Type to, uint64_t a,
                                      uint64_t b) {
+#ifdef __EMSCRIPTEN__
+  // The host cannot bracket floating-point operations by directed rounding.
+  return {};
+#else
   std::fenv_t saved;
   if (std::feholdexcept(&saved))
     return {};
@@ -25,6 +29,7 @@ std::optional<uint64_t> exact_result(Op op, Type from, Type to, uint64_t a,
   }
   std::fesetenv(&saved);
   return result;
+#endif
 }
 bool pure(const Inst &x, const vector<Type> &types) {
   return x.dst && x.op != Call && x.op != Indirect && x.op != VaArg &&

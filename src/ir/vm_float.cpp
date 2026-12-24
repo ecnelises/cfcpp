@@ -2,6 +2,13 @@
 #include <cfenv>
 
 namespace cf::ir {
+#ifdef __EMSCRIPTEN__
+std::optional<uint64_t> VM::floating_operation(Op, Type, Type, uint64_t,
+                                               uint64_t) {
+  error("floating-point environment requires a native provider",
+        "E.worker.fenv");
+}
+#else
 namespace {
 // Guest images use the target register layout. The VM ABI uses MXCSR
 // fields even when the compiler itself runs on a different architecture.
@@ -57,4 +64,5 @@ std::optional<uint64_t> VM::floating_operation(Op op, Type from, Type to,
     bits |= image.inexact;
   return result;
 }
+#endif
 } // namespace cf::ir

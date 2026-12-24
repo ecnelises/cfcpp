@@ -17,6 +17,14 @@ def relative(name):
     return path.as_posix()
 
 
+def stdlib_paths():
+    yield "lib/drafts.json"
+    for directory in ("lib/c++/include", "lib/runtime/include"):
+        for path in sorted((ROOT / directory).rglob("*")):
+            if path.is_file():
+                yield path.relative_to(ROOT).as_posix()
+
+
 def snapshot(options):
     files = {}
     total = 0
@@ -45,11 +53,8 @@ def snapshot(options):
                "module_paths": [relative(s) for s in options.module_path]}
     if options.stdlib:
         project["resources"] = "lib"
-        add(ROOT, "lib/drafts.json")
-        for directory in ("lib/c++/include", "lib/runtime/include"):
-            for path in (ROOT / directory).rglob("*"):
-                if path.is_file():
-                    add(ROOT, path.relative_to(ROOT).as_posix())
+        for name in stdlib_paths():
+            add(ROOT, name)
     project["files"] = [files[key] for key in sorted(files)]
     return {"schema": "cfcpp.request/1", "operation": "check" if options.check else "run",
             "project": project, "profile": {"edition": options.std},

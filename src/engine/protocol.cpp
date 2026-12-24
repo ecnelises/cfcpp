@@ -10,6 +10,12 @@
 namespace cf::wire {
 namespace {
 using Array = Json::Array;
+#ifdef __EMSCRIPTEN__
+static_assert(sizeof(size_t) == 8 && sizeof(void *) == 8);
+constexpr string_view provider = "wasm64-emscripten/1";
+#else
+constexpr string_view provider = "in-process/1";
+#endif
 
 [[noreturn]] void invalid(string reason) {
   fail({}, std::move(reason), "E.request");
@@ -235,7 +241,7 @@ struct Job {
     return Json{{"schema", "cfcpp.manifest/1"},
                 {"revision", CFCPP_REVISION},
                 {"profile", std::move(resolved)},
-                {"provider", "in-process/1"},
+                {"provider", provider},
                 {"request", input},
                 {"resources", request.resources.generic_string()},
                 {"epoch", "0"},
@@ -330,6 +336,12 @@ Json capabilities() {
     profiles.push_back(profile(*Dialect::parse(name)));
   return {
       {"schema", "cfcpp.capabilities/1"},
+      {"provider", provider},
+#ifdef __EMSCRIPTEN__
+      {"floating_environment", false},
+#else
+      {"floating_environment", true},
+#endif
       {"revision", CFCPP_REVISION},
       {"request", "cfcpp.request/1"},
       {"result", "cfcpp.result/1"},
@@ -384,7 +396,7 @@ Result<string> replay(const Engine &engine, string_view bytes) {
     const auto &manifest = saved.at("manifest");
     if (saved.at("schema").str() != "cfcpp.result/1" ||
         manifest.at("schema").str() != "cfcpp.manifest/1" ||
-        manifest.at("provider").str() != "in-process/1" ||
+        manifest.at("provider").str() != provider ||
         manifest.at("revision").str() != CFCPP_REVISION)
       return failure("incompatible result, provider or engine revision",
                      "E.replay.version");
