@@ -192,8 +192,10 @@ Expr Parser::named(string name, Loc loc) {
     set = visible_functions(path);
     if (generic && is("<"))
       for (auto def : ctx.generic.at(path))
-        if (def->variable && !later_member(def))
+        if (def->variable && !later_member(def)) {
+          require_access(def->owner, def->access, def->name, loc);
           return template_variable(*def, loc);
+        }
     if (generic || !set.empty()) {
       name = path;
       break;

@@ -991,6 +991,8 @@ Expr Parser::template_variable(Template &def, Loc loc) {
     p.scopes = selected.environment;
     p.scopes.push_back(std::move(binding));
     p.ns = selected.scope;
+    p.owner = selected.owner;
+    p.member_access = selected.access;
     p.specialization = key;
     if (choice) {
       p.tokens = selected.body;

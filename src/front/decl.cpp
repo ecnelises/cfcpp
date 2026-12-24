@@ -563,13 +563,17 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                    : global || spec.is_static || block_extern ? Storage::Global
                                                               : Storage::Local;
     string name = global && !member ? qualify(d.name) : d.name;
+    // A substituted variable template name can contain qualified type
+    // arguments. Only a scope operator outside those arguments qualifies
+    // the declarator itself.
+    bool qualified = global && !scope_of(d.name).empty();
+    bool member_template = global && owner && specialization == name;
     if (block_extern && !ns.empty())
       name = ns + "::" + name;
     // [class.static.data] An in-class integral constant keeps its
     // initializer when a definition supplies storage. The deprecated
     // constexpr redeclaration similarly introduces no new object.
-    if (global && !field && !spec.is_static && d.name.contains("::") &&
-        is(";")) {
+    if (qualified && !field && !spec.is_static && is(";")) {
       if (auto it = ctx.globals.find(name); it != ctx.globals.end()) {
         auto prev = it->second;
         if (prev->owner && ((prev->constant && spec.constant) ||
@@ -598,11 +602,12 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       }
     }
     auto v = ctx.variable(name, d.type, d.loc, storage);
-    if (field && owner) {
+    if (owner && (field || member_template)) {
       v->owner = owner;
       v->access = member_access;
-      v->declared_at = ++owner->declaration_count;
-    } else if (global && d.name.contains("::")) {
+      if (field)
+        v->declared_at = ++owner->declaration_count;
+    } else if (qualified) {
       if (auto previous = ctx.globals.find(name);
           previous != ctx.globals.end()) {
         v->owner = previous->second->owner;
@@ -639,10 +644,12 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
       v->is_static = spec.is_static;
     }
     if (storage == Storage::Global) {
-      v->inline_storage =
-          (global && (spec.inline_decl || (field && spec.constant)) &&
-           (!spec.is_static || field) && !ns.contains("__anonymous")) ||
-          (v->block_static && fn && fn->weak);
+      v->inline_storage = (global &&
+                           (spec.inline_decl ||
+                            ((field || member_template) && spec.constant)) &&
+                           (!spec.is_static || field || member_template) &&
+                           !ns.contains("__anonymous")) ||
+                          (v->block_static && fn && fn->weak);
       if (global && !field && v->owner && external_member)
         v->inline_storage = true;
       if (v->inline_storage)
