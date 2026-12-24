@@ -69,24 +69,26 @@ Tokens Parser::applied_constraint(Tokens prefix, const Token &param,
   return prefix;
 }
 
+// The replacement for auto excludes the explicit declarator. Only an
+// unqualified forwarding reference can deduce an lvalue reference here.
+Ty Parser::placeholder_argument(Ty pattern, Ty type) {
+  if (!pattern->placeholder() || pattern == ty.decltype_auto ||
+      (pattern->k == K::RRef && pattern->elem == ty[K::Auto] &&
+       type->k == K::Ref))
+    return type;
+  while (pattern->k != K::Auto) {
+    pattern = pattern->elem;
+    type = type->elem;
+  }
+  return ty.qualify(type->plain, type->is_const && !pattern->is_const,
+                    type->is_volatile && !pattern->is_volatile);
+}
+
 void Parser::constrain_deduction(const Tokens &prefix, Ty pattern, Ty type,
                                  Loc loc) {
   if (prefix.empty())
     return;
-  // [dcl.spec.auto] Test the replacement of the placeholder itself.
-  // Explicit cv-qualifiers and pointer declarators are not part of it.
-  if (pattern != ty.decltype_auto) {
-    bool forwarding = pattern->k == K::RRef && pattern->elem == ty[K::Auto] &&
-                      type->k == K::Ref;
-    if (!forwarding) {
-      if (pattern->ref() || pattern->ptr()) {
-        pattern = pattern->elem;
-        type = type->elem;
-      }
-      type = ty.qualify(type->plain, type->is_const && !pattern->is_const,
-                        type->is_volatile && !pattern->is_volatile);
-    }
-  }
+  type = placeholder_argument(pattern, type);
   Token param{Kind::Id, "__cf_placeholder_" + to_string(ctx.unique++), loc};
   auto predicate = applied_constraint(prefix, param, false);
   push();

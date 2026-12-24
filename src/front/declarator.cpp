@@ -506,9 +506,12 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
 Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
   if (pattern->k == K::Deduced)
     return deduce_class(pattern, init, loc);
-  if (pattern->placeholder() && pattern != ty.decltype_auto &&
-      ((pattern->k == K::Auto ? pattern : pattern->elem)->plain ==
-       ty.decltype_auto))
+  if (!pattern->placeholder())
+    return pattern;
+  auto base = pattern;
+  while (base->k != K::Auto)
+    base = base->elem;
+  if (pattern != ty.decltype_auto && base->plain == ty.decltype_auto)
     diagnostic(loc, "decltype(auto) must be the entire declared type",
                "E.deduction.decltype");
   if (pattern == ty.decltype_auto) {
@@ -523,10 +526,11 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
     return init->lvalue || init->xvalue ? ty.ref(init->type, init->xvalue)
                                         : init->type;
   }
-  if (pattern->placeholder() && init && init->kind == N::Init && !init->type) {
+  if (init && init->kind == N::Init && !init->type) {
     // [dcl.spec.auto] Copy-list deduction replaces auto with
     // initializer_list<U>. Each element must deduce the same U.
-    if (pattern->ptr() || init->children.empty())
+    if ((pattern->ref() ? pattern->elem : pattern) != base ||
+        init->children.empty())
       diagnostic(loc, "cannot deduce auto from this braced list",
                  "E.deduction.list");
     Ty element = nullptr;
@@ -550,31 +554,49 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
     inst.template_depth = template_depth;
     inst.scopes.back().names["__cf_list_element"] = element;
     auto list = inst.template_type("::std::initializer_list", loc);
-    auto base = pattern->ref() ? pattern->elem : pattern;
     list = ty.qualify(list, base->is_const, base->is_volatile);
     return pattern->ref() ? ty.ref(list, pattern->k == K::RRef) : list;
   }
-  if (pattern->k == K::Auto) {
-    if (!init || !init->type || init->type->k == K::Void)
-      diagnostic(loc, "cannot deduce auto without a typed initializer");
-    return ty.qualify(ty.decay(init->type), pattern->is_const,
-                      pattern->is_volatile);
+  if (!init || !init->type || init->type->k == K::Void)
+    diagnostic(loc, "cannot deduce auto without a typed initializer");
+
+  // [dcl.type.auto.deduct] Apply decay only at the outermost level.
+  // Rebuild the declarator around the matched type, retaining explicit
+  // qualifiers and rejecting incompatible intermediate pointer levels.
+  auto match = [&](auto &&self, Ty p, Ty a) -> Ty {
+    if (p->k == K::Auto)
+      return ty.qualify(a, p->is_const, p->is_volatile);
+    if (p->k != a->k || (p->member() && p->record != a->record) ||
+        (p->array() && p->count != a->count) ||
+        (!p->array() && ((a->is_const && !p->is_const) ||
+                         (a->is_volatile && !p->is_volatile))))
+      diagnostic(loc, "incompatible initializer for '" + pattern->name + "'",
+                 "E.deduction.pattern");
+    auto element = self(self, p->elem, a->elem);
+    if (p->array())
+      return ty.array(element, p->count, loc);
+    if (p->k == K::Fn) {
+      if (p->params != a->params || p->variadic != a->variadic ||
+          p->function_const != a->function_const ||
+          p->function_volatile != a->function_volatile ||
+          p->function_ref != a->function_ref || (p->no_throw && !a->no_throw))
+        diagnostic(loc,
+                   "incompatible function type for '" + pattern->name + "'",
+                   "E.deduction.pattern");
+      return ty.signature(ty.function(element, p->params, p->variadic),
+                          p->function_const, p->function_volatile,
+                          p->function_ref, p->no_throw);
+    }
+    if (p->ref())
+      return ty.ref(element, p->k == K::RRef);
+    Ty t = p->member() ? ty.member(p->record, element) : ty.ptr(element);
+    return ty.qualify(t, p->is_const, p->is_volatile);
+  };
+  if (pattern->ref()) {
+    bool forwarding = pattern->elem == ty[K::Auto] && init->lvalue;
+    return ty.ref(match(match, pattern->elem, init->type),
+                  pattern->k == K::RRef && !forwarding);
   }
-  if (pattern->ref() && pattern->elem->k == K::Auto) {
-    if (!init || !init->type)
-      diagnostic(loc, "cannot deduce reference type");
-    auto t = ty.qualify(init->type, pattern->elem->is_const,
-                        pattern->elem->is_volatile);
-    return ty.ref(t, pattern->k == K::RRef && !init->lvalue);
-  }
-  if (pattern->ptr() && pattern->elem->k == K::Auto) {
-    if (!init || !init->type || !ty.decay(init->type)->ptr())
-      diagnostic(loc, "pointer required to deduce auto*");
-    auto t = ty.decay(init->type)->elem;
-    return ty.qualify(ty.ptr(ty.qualify(t, pattern->elem->is_const,
-                                        pattern->elem->is_volatile)),
-                      pattern->is_const, pattern->is_volatile);
-  }
-  return pattern;
+  return match(match, pattern, ty.decay(init->type));
 }
 } // namespace cf::front

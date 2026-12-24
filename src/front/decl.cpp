@@ -460,6 +460,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     pos = save;
   }
   Args declarations;
+  Ty replacement = nullptr;
   auto first_declarator = pos;
   do {
     auto declarator_start = pos;
@@ -771,7 +772,7 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     else if (direct && is("(")) {
       auto where = pop().loc;
       auto args = list(")");
-      if (type->k == K::Auto || (type->ref() && type->elem->k == K::Auto)) {
+      if (type->placeholder()) {
         if (args.size() != 1)
           diagnostic(where, "auto requires exactly one initializer");
         init = args.front();
@@ -792,6 +793,13 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     }
     type = type->k == K::Deduced ? deduce_class(type, init, d.loc, equal)
                                  : deduce(type, init, d.loc);
+    if (d.type->placeholder()) {
+      auto argument = placeholder_argument(d.type, type);
+      if (replacement && replacement != argument)
+        diagnostic(d.loc, "inconsistent placeholder deduction in declaration",
+                   "E.deduction.declaration");
+      replacement = argument;
+    }
     constrain_deduction(spec.type_constraint, d.type, type, d.loc);
     if (spec.constant && !type->ref())
       type = ty.qualify(type, true);

@@ -208,7 +208,10 @@ Ty TypeSystem::array(Ty t, int n, Loc loc) {
   // same array type. Preserve that identity through aliases and deduction.
   if (t->is_const || t->is_volatile)
     return qualify(array(t->plain, n, loc), t->is_const, t->is_volatile);
-  if (t->ref() || t->incomplete())
+  // An array bound can be part of a pointer or reference declarator
+  // containing auto. Its size becomes known when the element is deduced.
+  if (t->ref() || (t->incomplete() && t->k != K::Auto &&
+                   !(t->array() && t->count && t->placeholder())))
     fail(loc, "invalid array element type '" + t->name + "'", "E.type.array");
   if (n < 0 || int64_t(n) * t->size() > INT_MAX / 2)
     fail(loc, "invalid array bound", "E.type.array");

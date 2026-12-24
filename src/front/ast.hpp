@@ -93,7 +93,10 @@ struct Type {
     return number() || ptr() || member() || k == K::Null || k == K::Enum;
   }
   bool placeholder() const {
-    return k == K::Auto || ((ref() || ptr()) && elem->k == K::Auto);
+    auto t = this;
+    while (t->ref() || t->ptr() || t->member() || t->array() || t->k == K::Fn)
+      t = t->elem;
+    return t->k == K::Auto;
   }
   bool incomplete() const;
   int size() const;

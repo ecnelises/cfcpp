@@ -322,6 +322,7 @@ class Parser {
   Tokens requires_clause();
   bool concept_name(const string &name) const;
   Tokens applied_constraint(Tokens prefix, const Token &param, bool pack);
+  Ty placeholder_argument(Ty pattern, Ty type);
   void constrain_deduction(const Tokens &prefix, Ty pattern, Ty type, Loc loc);
   void add_constraint(Template &def, Tokens predicate);
   bool satisfies(const Template &def, string_view key);
