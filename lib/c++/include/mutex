@@ -1,0 +1,45 @@
+#pragma once
+#include <__cf/invoke>
+#include <__cf/lock_algorithm>
+#include <__cf/version_mutex>
+
+namespace std {
+struct once_flag {
+private:
+  // The active caller publishes either completion or a new opportunity
+  // to run after an exception.
+  atomic<unsigned> __state{0};
+
+public:
+  constexpr once_flag() noexcept = default;
+  once_flag(const once_flag &) = delete;
+  once_flag &operator=(const once_flag &) = delete;
+  bool __begin() noexcept {
+    for (;;) {
+      unsigned value = __state.load(memory_order_acquire);
+      if (value == 2)
+        return false;
+      if (!value &&
+          __state.compare_exchange_strong(value, 1, memory_order_acquire))
+        return true;
+      __state.wait(1, memory_order_acquire);
+    }
+  }
+  void __finish(bool success) noexcept {
+    __state.store(success ? 2u : 0u, memory_order_release);
+    __state.notify_all();
+  }
+};
+template <class Callable, class... Args>
+void call_once(once_flag &flag, Callable &&f, Args &&...args) {
+  if (!flag.__begin())
+    return;
+  try {
+    std::invoke(static_cast<Callable &&>(f), static_cast<Args &&>(args)...);
+  } catch (...) {
+    flag.__finish(false);
+    throw;
+  }
+  flag.__finish(true);
+}
+} // namespace std

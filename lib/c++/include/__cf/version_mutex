@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_scoped_lock 201703L

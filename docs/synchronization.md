@@ -59,10 +59,41 @@ the next phase, publishes the new phase and wakes the waiters.
 in all later phases. An arrival token records the barrier and phase.
 The VM checks for wrong-owner tokens, stale tokens and invalid counts.
 
+## Mutexes and lock ownership
+
+An [exclusive mutex](../lib/c++/include/__cf/mutex) stores the ID of
+its owner. The transition from zero to the current thread ID acquires
+ownership. Recursive variants also count acquisitions by the owner.
+Only the final release clears the ID and wakes waiters. The recursive
+limit is `UINT_MAX`.
+
+A [shared mutex](../lib/c++/include/shared_mutex) has one exclusive state,
+one unlocked state and a positive count for up to `PTRDIFF_MAX` readers.
+A waiting writer inhibits new readers. Readers resume when the last
+writer leaves or abandons its attempt, including when a user clock throws.
+Neither implementation guarantees fair scheduling. The VM checks
+exclusive ownership on unlock and detects an empty reader count. It
+does not track the identity of each reader.
+
+[`unique_lock` and `shared_lock`](../lib/c++/include/__cf/lock_ops) keep
+the mutex address separate from the ownership bit. A move transfers
+both. `release()` transfers responsibility for unlocking to the caller.
+The [multi-lock algorithms](../lib/c++/include/__cf/lock_algorithm) store
+type-erased operations on the stack. Only the first lock in a round
+can block. The remaining acquisitions use `try_lock`. A failed attempt
+releases the acquired prefix in reverse order. `std::try_lock` returns
+the failing index and `std::lock` starts a new round at that index.
+An exception releases the same prefix before propagating.
+
+[`call_once`](../lib/c++/include/mutex) elects one active call at a
+time. When the callable returns, an acquire load of the completed state
+publishes its writes to passive callers. An exception resets the flag
+and wakes contenders to retry.
+
 ## Verification
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/(atomic-wait-|latch-|barrier-|semaphore-)"'
+make conformance TEST_FLAGS='--strict --filter "/(atomic-wait-|latch-|barrier-|semaphore-|mutex-)"'
 python3 tests/run.py build/bin Source.test_blocking_synchronization \
   Checked.test_wait_without_notifier
 ~~~
@@ -73,4 +104,7 @@ targeted wakeups on four simultaneous byte handoffs. The
 checks queue identity across translation units. The
 [phase and pipeline test](../tests/programs/barrier_threads.cpp) checks
 512 completion steps and 8,192 values sent through a 17-slot ring.
+The [mutex test](../tests/programs/mutex_threads.cpp) uses four threads
+to retry initialization after three exceptions, acquire three different
+mutex types in opposite orders and check snapshots under a shared lock.
 The tests cannot exhaust all schedules or prove the absence of races.

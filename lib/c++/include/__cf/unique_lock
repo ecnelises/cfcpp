@@ -1,0 +1,28 @@
+#pragma once
+#include <__cf/mutex>
+#include <__cf/pointer_traits>
+
+namespace std {
+template <class Mutex> class unique_lock {
+  static constexpr bool __shared = false;
+#define __CF_LOCK unique_lock
+#include <__cf/lock_ops>
+#undef __CF_LOCK
+};
+template <class Mutex>
+void swap(unique_lock<Mutex> &a, unique_lock<Mutex> &b) noexcept {
+  a.swap(b);
+}
+
+template <class Mutex> class lock_guard {
+  Mutex &__lock;
+
+public:
+  using mutex_type = Mutex;
+  explicit lock_guard(Mutex &m) : __lock(m) { m.lock(); }
+  lock_guard(Mutex &m, adopt_lock_t) : __lock(m) {}
+  ~lock_guard() { __lock.unlock(); }
+  lock_guard(const lock_guard &) = delete;
+  lock_guard &operator=(const lock_guard &) = delete;
+};
+} // namespace std

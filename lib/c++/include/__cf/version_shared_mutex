@@ -1,0 +1,3 @@
+#pragma once
+#define __cpp_lib_shared_mutex 201505L
+#define __cpp_lib_shared_timed_mutex 201402L

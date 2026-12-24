@@ -1,0 +1,97 @@
+#pragma once
+#include <__cf/unique_lock>
+#include <tuple>
+
+namespace std::__cf {
+template <class M> struct LockAccess {
+  static void lock(void *p) { static_cast<M *>(p)->lock(); }
+  static bool attempt(void *p) { return static_cast<M *>(p)->try_lock(); }
+  static void unlock(void *p) { static_cast<M *>(p)->unlock(); }
+};
+struct LockHandle {
+  void *object;
+  void (*lock)(void *);
+  bool (*attempt)(void *);
+  void (*unlock)(void *);
+};
+template <class M> LockHandle handle_for(M &m) noexcept {
+  return {const_cast<remove_cv_t<M> *>(std::addressof(m)), &LockAccess<M>::lock,
+          &LockAccess<M>::attempt, &LockAccess<M>::unlock};
+}
+
+// Only the first operation can block. On failure, unlock in reverse
+// acquisition order and start the next round at the contended mutex.
+inline int lock_round(LockHandle *locks, int count, int first, bool block) {
+  int held = 0;
+  auto release = [&] {
+    while (held) {
+      auto &entry = locks[(first + --held) % count];
+      entry.unlock(entry.object);
+    }
+  };
+  try {
+    if (block) {
+      locks[first].lock(locks[first].object);
+      ++held;
+    }
+    while (held < count) {
+      int index = (first + held) % count;
+      auto &entry = locks[index];
+      if (!entry.attempt(entry.object)) {
+        release();
+        return index;
+      }
+      ++held;
+    }
+    return -1;
+  } catch (...) {
+    release();
+    throw;
+  }
+}
+template <class... M> struct ScopedTypes {};
+template <class M> struct ScopedTypes<M> {
+  using mutex_type = M;
+};
+} // namespace std::__cf
+
+namespace std {
+template <class L1, class L2, class... L3>
+int try_lock(L1 &a, L2 &b, L3 &...rest) {
+  __cf::LockHandle locks[] = {__cf::handle_for(a), __cf::handle_for(b),
+                              __cf::handle_for(rest)...};
+  return __cf::lock_round(locks, 2 + sizeof...(L3), 0, false);
+}
+template <class L1, class L2, class... L3>
+void lock(L1 &a, L2 &b, L3 &...rest) {
+  __cf::LockHandle locks[] = {__cf::handle_for(a), __cf::handle_for(b),
+                              __cf::handle_for(rest)...};
+  int first = 0;
+  for (;;) {
+    first = __cf::lock_round(locks, 2 + sizeof...(L3), first, true);
+    if (first < 0)
+      return;
+    __cf::yield_thread();
+  }
+}
+
+template <class... MutexTypes>
+class scoped_lock : public __cf::ScopedTypes<MutexTypes...> {
+  tuple<MutexTypes &...> __members;
+  template <size_t... I> void __unlock(index_sequence<I...>) {
+    (static_cast<void>(std::get<I>(__members).unlock()), ...);
+  }
+
+public:
+  explicit scoped_lock(MutexTypes &...m) : __members(m...) {
+    if constexpr (sizeof...(MutexTypes) == 1)
+      std::get<0>(__members).lock();
+    else if constexpr (sizeof...(MutexTypes) > 1)
+      std::lock(m...);
+  }
+  explicit scoped_lock(adopt_lock_t, MutexTypes &...m) : __members(m...) {}
+  ~scoped_lock() { __unlock(index_sequence_for<MutexTypes...>{}); }
+  scoped_lock(const scoped_lock &) = delete;
+  scoped_lock &operator=(const scoped_lock &) = delete;
+};
+} // namespace std

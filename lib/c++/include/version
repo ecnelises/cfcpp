@@ -40,6 +40,7 @@
 #include <__cf/version_mdspan>
 #include <__cf/version_memory>
 #include <__cf/version_memory_resource>
+#include <__cf/version_mutex>
 #include <__cf/version_new>
 #include <__cf/version_numbers>
 #include <__cf/version_numeric>
@@ -50,6 +51,7 @@
 #include <__cf/version_ratio>
 #include <__cf/version_semaphore>
 #include <__cf/version_set>
+#include <__cf/version_shared_mutex>
 #include <__cf/version_source_location>
 #include <__cf/version_span>
 #include <__cf/version_spanstream>

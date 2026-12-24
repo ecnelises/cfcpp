@@ -1,0 +1,96 @@
+// Included inside unique_lock and shared_lock.
+Mutex *__ptr = nullptr;
+bool __owns = false;
+
+void __check() const {
+  if (!__ptr)
+    __cf::lock_error(errc::operation_not_permitted);
+  if (__owns)
+    __cf::lock_error(errc::resource_deadlock_would_occur);
+}
+
+public:
+using mutex_type = Mutex;
+__CF_LOCK() noexcept = default;
+explicit __CF_LOCK(Mutex &m) : __ptr(std::addressof(m)) { lock(); }
+__CF_LOCK(Mutex &m, defer_lock_t) noexcept : __ptr(std::addressof(m)) {}
+__CF_LOCK(Mutex &m, try_to_lock_t) : __ptr(std::addressof(m)) { try_lock(); }
+__CF_LOCK(Mutex &m, adopt_lock_t) : __ptr(std::addressof(m)), __owns(true) {}
+template <class Clock, class Duration>
+__CF_LOCK(Mutex &m, const chrono::time_point<Clock, Duration> &end)
+    : __ptr(std::addressof(m)) {
+  try_lock_until(end);
+}
+template <class Rep, class Period>
+__CF_LOCK(Mutex &m, const chrono::duration<Rep, Period> &delay)
+    : __ptr(std::addressof(m)) {
+  try_lock_for(delay);
+}
+__CF_LOCK(const __CF_LOCK &) = delete;
+__CF_LOCK &operator=(const __CF_LOCK &) = delete;
+__CF_LOCK(__CF_LOCK &&other) noexcept { swap(other); }
+__CF_LOCK &operator=(__CF_LOCK &&other) noexcept {
+  __CF_LOCK(std::move(other)).swap(*this);
+  return *this;
+}
+~__CF_LOCK() {
+  if (__owns)
+    unlock();
+}
+
+void lock() {
+  __check();
+  if constexpr (__shared)
+    __ptr->lock_shared();
+  else
+    __ptr->lock();
+  __owns = true;
+}
+bool try_lock() {
+  __check();
+  if constexpr (__shared)
+    __owns = __ptr->try_lock_shared();
+  else
+    __owns = __ptr->try_lock();
+  return __owns;
+}
+template <class Rep, class Period>
+bool try_lock_for(const chrono::duration<Rep, Period> &delay) {
+  __check();
+  if constexpr (__shared)
+    __owns = __ptr->try_lock_shared_for(delay);
+  else
+    __owns = __ptr->try_lock_for(delay);
+  return __owns;
+}
+template <class Clock, class Duration>
+bool try_lock_until(const chrono::time_point<Clock, Duration> &end) {
+  __check();
+  if constexpr (__shared)
+    __owns = __ptr->try_lock_shared_until(end);
+  else
+    __owns = __ptr->try_lock_until(end);
+  return __owns;
+}
+void unlock() {
+  if (!__owns)
+    __cf::lock_error(errc::operation_not_permitted);
+  if constexpr (__shared)
+    __ptr->unlock_shared();
+  else
+    __ptr->unlock();
+  __owns = false;
+}
+void swap(__CF_LOCK &other) noexcept {
+  std::swap(__ptr, other.__ptr);
+  std::swap(__owns, other.__owns);
+}
+Mutex *release() noexcept {
+  __owns = false;
+  auto *p = __ptr;
+  __ptr = nullptr;
+  return p;
+}
+bool owns_lock() const noexcept { return __owns; }
+explicit operator bool() const noexcept { return __owns; }
+Mutex *mutex() const noexcept { return __ptr; }

@@ -1,0 +1,88 @@
+#pragma once
+#include <__cf/thread_native>
+#include <__cf/timeout>
+#include <atomic>
+#include <system_error>
+
+namespace std::__cf {
+[[noreturn]] inline void lock_error(errc condition) {
+  throw system_error(make_error_code(condition));
+}
+
+template <bool Recursive> class ExclusiveMutex {
+  atomic<size_t> __owner{0};
+  unsigned __depth = 0;
+
+public:
+  constexpr ExclusiveMutex() noexcept = default;
+  ExclusiveMutex(const ExclusiveMutex &) = delete;
+  ExclusiveMutex &operator=(const ExclusiveMutex &) = delete;
+  bool try_lock() noexcept {
+    auto me = current_thread_id();
+    size_t owner = 0;
+    if (__owner.compare_exchange_strong(owner, me, memory_order_acquire,
+                                        memory_order_relaxed)) {
+      if constexpr (Recursive)
+        __depth = 1;
+      return true;
+    }
+    if (owner == me) {
+      if constexpr (Recursive) {
+        if (__depth == numeric_limits<unsigned>::max())
+          return false;
+        ++__depth;
+        return true;
+      } else
+        __builtin_cfcpp_precondition(false);
+    }
+    return false;
+  }
+  void lock() {
+    if constexpr (Recursive)
+      if (__owner.load() == current_thread_id() &&
+          __depth == numeric_limits<unsigned>::max())
+        lock_error(errc::resource_unavailable_try_again);
+    wait_for_success(this, [this] { return try_lock(); });
+  }
+  void unlock() noexcept {
+    __builtin_cfcpp_precondition(__owner.load() == current_thread_id());
+    if constexpr (Recursive)
+      if (--__depth)
+        return;
+    __owner.store(0, memory_order_release);
+    notify_waiters(this, true);
+  }
+};
+
+template <bool Recursive> class TimedMutex : public ExclusiveMutex<Recursive> {
+public:
+  template <class Rep, class Period>
+  bool try_lock_for(const chrono::duration<Rep, Period> &delay) {
+    return try_lock_until(deadline(delay));
+  }
+  template <class Clock, class Duration>
+  bool try_lock_until(const chrono::time_point<Clock, Duration> &time) {
+    return wait_for_success(this, [this] { return this->try_lock(); }, time);
+  }
+};
+} // namespace std::__cf
+
+namespace std {
+class mutex : public __cf::ExclusiveMutex<false> {};
+class recursive_mutex : public __cf::ExclusiveMutex<true> {};
+class timed_mutex : public __cf::TimedMutex<false> {};
+class recursive_timed_mutex : public __cf::TimedMutex<true> {};
+
+struct defer_lock_t {
+  explicit defer_lock_t() = default;
+};
+struct try_to_lock_t {
+  explicit try_to_lock_t() = default;
+};
+struct adopt_lock_t {
+  explicit adopt_lock_t() = default;
+};
+inline constexpr defer_lock_t defer_lock{};
+inline constexpr try_to_lock_t try_to_lock{};
+inline constexpr adopt_lock_t adopt_lock{};
+} // namespace std

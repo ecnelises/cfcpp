@@ -595,7 +595,7 @@ static_assert(Y<int>::a == 42);
 
         def test_blocking_synchronization(self):
             with tempfile.TemporaryDirectory() as tmp:
-                for name in ("atomic_waiters", "barrier_threads"):
+                for name in ("atomic_waiters", "barrier_threads", "mutex_threads"):
                     src = ROOT / f"tests/programs/{name}.cpp"
                     exe = Path(tmp) / name
                     for opt in ("-O0", "-O2"):
@@ -892,6 +892,7 @@ int main() {
                     accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
                     self.assertIn("chrono", accepted)
                     self.assertTrue({"thread", "stop_token", "barrier", "latch", "semaphore"} <= accepted)
+                    self.assertTrue({"mutex", "shared_mutex"} <= accepted)
                     self.assertTrue({"ctime", "time.h"} <= accepted)
                     self.assertEqual("mdspan" in accepted, year >= 23)
                     self.assertEqual("flat_map" in accepted, year >= 23)

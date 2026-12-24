@@ -1,0 +1,112 @@
+#pragma once
+#include <__cf/mutex>
+#include <__cf/pointer_traits>
+#include <__cf/version_shared_mutex>
+
+namespace std {
+namespace __cf {
+class SharedMutex {
+  // Negative one denotes exclusive ownership. Positive values count
+  // readers. A pending writer closes admission to new readers.
+  atomic<ptrdiff_t> __owners{0};
+  atomic<size_t> __writer{0};
+  atomic<size_t> __waiting{0};
+
+protected:
+  struct Pending {
+    SharedMutex *self;
+    explicit Pending(SharedMutex *m) : self(m) { ++self->__waiting; }
+    ~Pending() {
+      // A timeout or an exception from the clock can reopen admission.
+      if (!--self->__waiting && self->__owners.load() >= 0)
+        notify_waiters(self, true);
+    }
+  };
+
+public:
+  SharedMutex() = default;
+  SharedMutex(const SharedMutex &) = delete;
+  SharedMutex &operator=(const SharedMutex &) = delete;
+  bool try_lock() noexcept {
+    ptrdiff_t old = 0;
+    if (!__owners.compare_exchange_strong(old, -1, memory_order_acquire)) {
+      __builtin_cfcpp_precondition(old >= 0 ||
+                                   __writer.load() != current_thread_id());
+      return false;
+    }
+    __writer.store(current_thread_id());
+    return true;
+  }
+  void lock() {
+    if (!try_lock()) {
+      Pending waiting(this);
+      wait_for_success(this, [this] { return try_lock(); });
+    }
+  }
+  void unlock() noexcept {
+    __builtin_cfcpp_precondition(__writer.load() == current_thread_id());
+    __writer.store(0);
+    __owners.store(0, memory_order_release);
+    notify_waiters(this, true);
+  }
+  bool try_lock_shared() noexcept {
+    if (__waiting.load())
+      return false;
+    auto old = __owners.load(memory_order_relaxed);
+    while (old >= 0 && old < numeric_limits<ptrdiff_t>::max()) {
+      if (__owners.compare_exchange_weak(old, old + 1, memory_order_acquire,
+                                         memory_order_relaxed))
+        return true;
+    }
+    __builtin_cfcpp_precondition(old >= 0 ||
+                                 __writer.load() != current_thread_id());
+    return false;
+  }
+  void lock_shared() {
+    wait_for_success(this, [this] { return try_lock_shared(); });
+  }
+  void unlock_shared() noexcept {
+    auto old = __owners.fetch_sub(1, memory_order_release);
+    __builtin_cfcpp_precondition(old > 0);
+    if (old == 1)
+      notify_waiters(this, true);
+  }
+};
+} // namespace __cf
+
+class shared_mutex : public __cf::SharedMutex {};
+class shared_timed_mutex : public __cf::SharedMutex {
+public:
+  template <class Rep, class Period>
+  bool try_lock_for(const chrono::duration<Rep, Period> &delay) {
+    return try_lock_until(__cf::deadline(delay));
+  }
+  template <class Clock, class Duration>
+  bool try_lock_until(const chrono::time_point<Clock, Duration> &time) {
+    if (try_lock())
+      return true;
+    Pending waiting(this);
+    return __cf::wait_for_success(this, [this] { return try_lock(); }, time);
+  }
+  template <class Rep, class Period>
+  bool try_lock_shared_for(const chrono::duration<Rep, Period> &delay) {
+    return try_lock_shared_until(__cf::deadline(delay));
+  }
+  template <class Clock, class Duration>
+  bool try_lock_shared_until(const chrono::time_point<Clock, Duration> &time) {
+    return __cf::wait_for_success(
+        this, [this] { return try_lock_shared(); }, time);
+  }
+};
+
+template <class Mutex> class shared_lock {
+  static constexpr bool __shared = true;
+#define __CF_LOCK shared_lock
+#include <__cf/lock_ops>
+#undef __CF_LOCK
+};
+template <class Mutex>
+void swap(shared_lock<Mutex> &a, shared_lock<Mutex> &b) noexcept {
+  a.swap(b);
+}
+} // namespace std
