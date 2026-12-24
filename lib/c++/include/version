@@ -20,6 +20,7 @@
 #include <__cf/version_cstddef>
 #include <__cf/version_cstdlib>
 #include <__cf/version_deque>
+#include <__cf/version_encoding>
 #include <__cf/version_exception>
 #include <__cf/version_execution>
 #include <__cf/version_expected>

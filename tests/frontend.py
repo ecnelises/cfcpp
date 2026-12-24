@@ -141,6 +141,18 @@ int main() { example::Site::record(); }
         def test_wide_numbers(self):
             self.check_native_model("wide_numbers", 20, "8192 wide number conversions\n")
 
+        def test_text_encoding(self):
+            self.check_native_model("text_encoding", 26, "256 registered encodings and 882 names\n")
+            for all_, ctype, lang, name in [
+                ("C", "C.UTF-8", "C.UTF-8", "US-ASCII"),
+                ("", "de_DE.utf8", "C", "UTF-8"),
+                ("", "", "en_US.UTF-8@variant", "UTF-8"),
+                ("", "", "C", "US-ASCII"),
+            ]:
+                with self.subTest(all=all_, ctype=ctype, lang=lang), \
+                        patch.dict(os.environ, LC_ALL=all_, LC_CTYPE=ctype, LANG=lang):
+                    self.check_native_model("encoding_environment", 26, name + "\n")
+
         def test_searchers(self):
             self.check_native_model("searchers", 20, "64897 pairs\n")
 
@@ -908,6 +920,7 @@ int main() {
                     self.assertEqual("flat_set" in accepted, year >= 23)
                     self.assertEqual("linalg" in accepted, year >= 26)
                     self.assertEqual("hive" in accepted, year >= 26)
+                    self.assertEqual("text_encoding" in accepted, year >= 26)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",
                                      "valarray", "execution", "map", "set",

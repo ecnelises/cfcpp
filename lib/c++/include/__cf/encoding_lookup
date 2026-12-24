@@ -1,0 +1,70 @@
+#pragma once
+#include <__cf/encoding_data>
+#include <__cf/string_view>
+
+namespace std::__cf_encoding {
+// [text.encoding.members] Compare alphanumeric runs in a single pass.
+// Punctuation does not interrupt a run of digits.
+struct Key {
+  const char *p;
+  bool number = false;
+  constexpr char next() {
+    while (*p) {
+      char c = *p++;
+      if (c >= '0' && c <= '9') {
+        if (c == '0' && !number)
+          continue;
+        number = true;
+        return c;
+      }
+      if (c >= 'A' && c <= 'Z')
+        c = static_cast<char>(c - 'A' + 'a');
+      if (c >= 'a' && c <= 'z') {
+        number = false;
+        return c;
+      }
+    }
+    return 0;
+  }
+};
+constexpr int compare(const char *lhs, const char *rhs) {
+  Key a{lhs}, b{rhs};
+  for (;;) {
+    char x = a.next();
+    char y = b.next();
+    if (x != y || !x)
+      return x - y;
+  }
+}
+
+// Keys are ordered by their normalized spelling. Each entry packs the
+// MIBenum number and the byte offset of an original registry spelling.
+constexpr int lookup(const char *name) {
+  int lo = 0, hi = key_count;
+  while (lo < hi) {
+    int mid = lo + (hi - lo) / 2;
+    auto entry = keys()[mid];
+    int order = compare(name, names() + (entry & 65535));
+    if (!order)
+      return static_cast<int>(entry >> 16);
+    if (order < 0)
+      hi = mid;
+    else
+      lo = mid + 1;
+  }
+  return 1;
+}
+constexpr int index_of(int mib) {
+  int lo = 0, hi = registry_size;
+  while (lo < hi) {
+    int mid = lo + (hi - lo) / 2;
+    if (mibs()[mid] < mib)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  __builtin_cfcpp_precondition(lo < registry_size && mibs()[lo] == mib);
+  return lo;
+}
+constexpr const char *alias(int i) { return names() + offsets()[i]; }
+} // namespace std::__cf_encoding

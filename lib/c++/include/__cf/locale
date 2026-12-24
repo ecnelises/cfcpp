@@ -5,6 +5,9 @@
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
+#if __cplusplus >= 202603L
+#include <text_encoding>
+#endif
 
 namespace std {
 class locale;
@@ -183,6 +186,11 @@ public:
     return locale(*this, &use_facet<F>(other));
   }
   string name() const { return __table ? "*" : __cf::locale_name(__names); }
+#if __cplusplus >= 202603L
+  text_encoding encoding() const {
+    return __names & 2 ? text_encoding::UTF8 : text_encoding::ASCII;
+  }
+#endif
   bool operator==(const locale &other) const {
     return __table == other.__table && __names == other.__names;
   }

@@ -1,0 +1,153 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/c_locale>
+#include <__cf/encoding_lookup>
+#include <__cf/version_encoding>
+#include <__cf/view_interface>
+#include <cstdint>
+#include <string_view>
+
+namespace std {
+struct text_encoding {
+  static constexpr size_t max_name_length = 63;
+#include <__cf/encoding_ids>
+  using enum id;
+
+private:
+  id __mib = id::unknown;
+  char __name[max_name_length + 1]{};
+
+  class Iterator {
+    int __pos = 0;
+
+  public:
+    using value_type = const char *;
+    using reference = const char *;
+    using difference_type = ptrdiff_t;
+    using iterator_concept = random_access_iterator_tag;
+    using iterator_category = input_iterator_tag;
+    using pointer = void;
+    constexpr Iterator() = default;
+    explicit constexpr Iterator(int i) : __pos(i) {}
+    constexpr reference operator*() const {
+      return __cf_encoding::alias(__pos);
+    }
+    constexpr reference operator[](difference_type n) const {
+      return __cf_encoding::alias(__pos + static_cast<int>(n));
+    }
+    constexpr Iterator &operator++() {
+      ++__pos;
+      return *this;
+    }
+    constexpr Iterator operator++(int) {
+      auto i = *this;
+      ++*this;
+      return i;
+    }
+    constexpr Iterator &operator--() {
+      --__pos;
+      return *this;
+    }
+    constexpr Iterator operator--(int) {
+      auto i = *this;
+      --*this;
+      return i;
+    }
+    constexpr Iterator &operator+=(difference_type n) {
+      __pos += static_cast<int>(n);
+      return *this;
+    }
+    constexpr Iterator &operator-=(difference_type n) {
+      __pos -= static_cast<int>(n);
+      return *this;
+    }
+    friend constexpr Iterator operator+(Iterator i, difference_type n) {
+      return i += n;
+    }
+    friend constexpr Iterator operator+(difference_type n, Iterator i) {
+      return i += n;
+    }
+    friend constexpr Iterator operator-(Iterator i, difference_type n) {
+      return i -= n;
+    }
+    constexpr difference_type operator-(Iterator other) const {
+      return __pos - other.__pos;
+    }
+    constexpr bool operator==(const Iterator &) const = default;
+    constexpr auto operator<=>(const Iterator &) const = default;
+  };
+
+public:
+  struct aliases_view : ranges::view_interface<aliases_view> {
+  private:
+    friend struct text_encoding;
+    int __first = 0, __last = 0;
+    explicit constexpr aliases_view(id i) {
+      if (i != id::other && i != id::unknown) {
+        int row = __cf_encoding::index_of(static_cast<int>(i));
+        __first = __cf_encoding::starts()[row];
+        __last = __cf_encoding::starts()[row + 1];
+      }
+    }
+
+  public:
+    constexpr Iterator begin() const { return Iterator(__first); }
+    constexpr Iterator end() const { return Iterator(__last); }
+  };
+
+  constexpr text_encoding() = default;
+  constexpr explicit text_encoding(string_view enc) noexcept {
+    __builtin_cfcpp_precondition(enc.size() <= max_name_length);
+    for (size_t n = 0; n < enc.size(); ++n) {
+      char c = enc[n];
+      __builtin_cfcpp_precondition((c >= 32 && c <= 126) ||
+                                   (c >= 9 && c <= 13));
+      __name[n] = c;
+    }
+    __mib = static_cast<id>(__cf_encoding::lookup(__name));
+  }
+  constexpr text_encoding(id i) noexcept : __mib(i) {
+    if (i == id::unknown || i == id::other)
+      return;
+    int row = __cf_encoding::index_of(static_cast<int>(i));
+    auto p = __cf_encoding::alias(__cf_encoding::starts()[row]);
+    for (size_t j = 0; p[j]; ++j)
+      __name[j] = p[j];
+  }
+  constexpr id mib() const noexcept { return __mib; }
+  constexpr const char *name() const noexcept { return __name; }
+  constexpr aliases_view aliases() const noexcept {
+    return aliases_view(__mib);
+  }
+  friend constexpr bool operator==(const text_encoding &a,
+                                   const text_encoding &b) noexcept {
+    return a.__mib == b.__mib && (a.__mib != id::other ||
+                                  !__cf_encoding::compare(a.__name, b.__name));
+  }
+  friend constexpr bool operator==(const text_encoding &a, id i) noexcept {
+    return a.__mib == i;
+  }
+  static consteval text_encoding literal() noexcept { return id::UTF8; }
+  static text_encoding environment() {
+    return __cf::environment_locale() & 2 ? id::UTF8 : id::ASCII;
+  }
+  template <id i> static bool environment_is() { return environment() == i; }
+};
+
+namespace ranges {
+template <>
+inline constexpr bool enable_borrowed_range<text_encoding::aliases_view> = true;
+}
+template <> struct hash<text_encoding> {
+  size_t operator()(const text_encoding &encoding) const noexcept {
+    if (encoding.mib() != text_encoding::other)
+      return static_cast<size_t>(encoding.mib());
+    __cf_encoding::Key key{encoding.name()};
+    size_t value = 1;
+    while (char c = key.next())
+      value = 31 * value + c;
+    return value;
+  }
+};
+} // namespace std
+#endif

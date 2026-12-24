@@ -55,6 +55,32 @@ it reports an encoding error for supplementary characters. Use
 `mbrtoc16` and `c16rtomb` to process a pair of UTF-16 code units.
 [The C++ wide stream buffers](streams.md#locale) can also transfer pairs.
 
+## Identifying encodings
+
+The [C++26 text encoding interface](https://timsong-cpp.github.io/cppwp/n5050/text.encoding)
+identifies the ordinary literal encoding as UTF-8. `environment()` uses
+the same cached selection as the empty locale name, regardless of later
+`setlocale` calls. `locale::encoding()` follows the locale's character
+classification category. The classic locale reports US-ASCII.
+
+[The generated index](../lib/c++/include/__cf/encoding_data) covers 256
+encodings and 882 spellings from the
+[IANA registry](https://www.iana.org/assignments/character-sets/character-sets.xhtml),
+including the additional alias `ASCII` and excluding MIBenum 33 and 34.
+The first name in each alias range is the primary name. Objects constructed
+from a string keep the supplied spelling. Lookup, hashing and comparison
+of unregistered names ignore case, punctuation and leading zeros in
+numeric runs. Recognizing an encoding does not install a transcoder for it.
+
+[The generator](../scripts/encoding_data.py) checks the registry digest
+and rejects collisions between normalized names from different entries.
+To verify the checked-in files from a local registry snapshot, run
+
+~~~sh
+python3 scripts/encoding_data.py --check --source character-sets-1.csv
+python3 tests/run.py build/bin Source.test_text_encoding
+~~~
+
 ## Numeric conversions
 
 [The integer and real parsers](../lib/c++/include/__cf/number_parse)
