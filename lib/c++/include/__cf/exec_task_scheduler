@@ -1,0 +1,188 @@
+#pragma once
+#include <__cf/exec_parallel>
+#include <__cf/exec_spawn>
+
+namespace std::execution {
+namespace __detail {
+template <class Sch, class E>
+concept Infallible =
+    scheduler<Sch> && sender_in<schedule_result_t<Sch>, E> &&
+    (same_as<completion_signatures_of_t<schedule_result_t<Sch>, E>,
+             completion_signatures<set_value_t()>> ||
+     (!unstoppable_token<stop_token_of_t<E>> &&
+      (same_as<completion_signatures_of_t<schedule_result_t<Sch>, E>,
+               completion_signatures<set_value_t(), set_stopped_t()>> ||
+       same_as<completion_signatures_of_t<schedule_result_t<Sch>, E>,
+               completion_signatures<set_stopped_t(), set_value_t()>>)));
+
+struct TaskBackend : Backend {
+  virtual forward_progress_guarantee progress() const noexcept = 0;
+  virtual bool equals(const TaskBackend &) const noexcept = 0;
+  virtual const void *target(const type_info &) const noexcept = 0;
+  template <class Sch> bool matches(const Sch &other) const noexcept {
+    auto p = static_cast<const Sch *>(target(typeid(Sch)));
+    return p && *p == other;
+  }
+};
+
+template <class A> struct WrappedReceiver {
+  using receiver_concept = receiver_tag;
+  Proxy *proxy;
+  const A *allocator;
+  void *state;
+  void (*dispose)(void *) noexcept;
+  auto get_env() const noexcept {
+    return env{prop{std::get_stop_token,
+                    *proxy->try_query<inplace_stop_token>(std::get_stop_token)},
+               prop{std::get_allocator, *allocator}};
+  }
+  Proxy *release() const noexcept {
+    auto p = proxy;
+    dispose(state);
+    return p;
+  }
+  void set_value() && noexcept { release()->set_value(); }
+  template <class E> void set_error(E &&e) && noexcept {
+    auto error = __detail::error_pointer(static_cast<E &&>(e));
+    release()->set_error(std::move(error));
+  }
+  void set_stopped() && noexcept { release()->set_stopped(); }
+};
+
+template <class A, class S> struct WrappedOperation {
+  using Receiver = WrappedReceiver<A>;
+  [[no_unique_address]] A allocator;
+  bool allocated;
+  connect_result_t<S, Receiver> operation;
+  static void dispose(void *p) noexcept {
+    auto self = static_cast<WrappedOperation *>(p);
+    if (self->allocated)
+      __detail::release_state(self, self->allocator);
+    else
+      std::destroy_at(self);
+  }
+  WrappedOperation(const A &a, bool owned, Proxy &r, S &&s)
+      : allocator(a), allocated(owned),
+        operation(execution::connect(
+            static_cast<S &&>(s),
+            Receiver{&r, &allocator, this, &WrappedOperation::dispose})) {}
+  WrappedOperation(WrappedOperation &&) = delete;
+};
+
+// A bulk request arrives on the wrapped scheduler. Expose its attributes
+// to the bulk algorithm without scheduling the initiating work again.
+template <class Sch> struct LocalSchedule {
+  using sender_concept = sender_tag;
+  Sch scheduler;
+  struct Attributes {
+    Sch scheduler;
+    Sch query(get_completion_scheduler_t<set_value_t>) const noexcept {
+      return scheduler;
+    }
+  };
+  Attributes get_env() const noexcept { return {scheduler}; }
+  template <class Self> static consteval auto get_completion_signatures() {
+    return completion_signatures<set_value_t()>{};
+  }
+  template <class R>
+  auto connect(R &&r) const
+      noexcept(noexcept(just().connect(static_cast<R &&>(r)))) {
+    return just().connect(static_cast<R &&>(r));
+  }
+};
+struct ExecuteItem {
+  BulkProxy *proxy;
+  void operator()(size_t i) const noexcept { proxy->execute(i, i + 1); }
+};
+
+template <class Sch, class A> struct TaskModel : TaskBackend {
+  Sch scheduler;
+  [[no_unique_address]] A allocator;
+  TaskModel(Sch s, const A &a) : scheduler(std::move(s)), allocator(a) {}
+  forward_progress_guarantee progress() const noexcept override {
+    return get_forward_progress_guarantee(scheduler);
+  }
+  bool equals(const TaskBackend &other) const noexcept override {
+    return other.matches(scheduler);
+  }
+  const void *target(const type_info &type) const noexcept override {
+    if (type == typeid(Sch))
+      return std::addressof(scheduler);
+    return nullptr;
+  }
+  template <class S> void run(S &&s, Proxy &r, span<byte> storage) {
+    using State = WrappedOperation<A, S>;
+    State *state;
+    if (storage.size() >= sizeof(State) &&
+        reinterpret_cast<size_t>(storage.data()) % alignof(State) == 0)
+      state = ::new (static_cast<void *>(storage.data()))
+          State(allocator, false, r, static_cast<S &&>(s));
+    else
+      state = __detail::allocate_state<State>(allocator, true, r,
+                                              static_cast<S &&>(s));
+    execution::start(state->operation);
+  }
+  void schedule(Proxy &r, span<byte> storage) noexcept override {
+    try {
+      run(execution::schedule(scheduler), r, storage);
+    } catch (...) {
+      r.set_error(std::current_exception());
+    }
+  }
+  void schedule_bulk_chunked(size_t n, BulkProxy &r,
+                             span<byte> storage) noexcept override {
+    schedule_bulk_unchunked(n, r, storage);
+  }
+  void schedule_bulk_unchunked(size_t n, BulkProxy &r,
+                               span<byte> storage) noexcept override {
+    try {
+      run(bulk(LocalSchedule<Sch>{scheduler}, par, n, ExecuteItem{&r}), r,
+          storage);
+    } catch (...) {
+      r.set_error(std::current_exception());
+    }
+  }
+};
+} // namespace __detail
+
+class task_scheduler {
+  shared_ptr<__detail::TaskBackend> __owner;
+
+public:
+  using scheduler_concept = scheduler_tag;
+  template <class Sch, class A = allocator<void>>
+    requires(!same_as<task_scheduler, remove_cvref_t<Sch>> && scheduler<Sch>)
+  explicit task_scheduler(Sch &&sch, A alloc = {})
+      : __owner(std::allocate_shared<__detail::TaskModel<decay_t<Sch>, A>>(
+            alloc, static_cast<Sch &&>(sch), alloc)) {
+    static_assert(__detail::Infallible<Sch, env<>>);
+  }
+  task_scheduler(const task_scheduler &) = default;
+  task_scheduler &operator=(const task_scheduler &) = default;
+  auto schedule() const noexcept {
+    return __detail::BackendSender<task_scheduler, false>{*this};
+  }
+  auto query(get_forward_progress_guarantee_t) const noexcept {
+    return __owner->progress();
+  }
+  __detail::BackendDomain<task_scheduler>
+  query(get_completion_domain_t<set_value_t>) const noexcept {
+    return {};
+  }
+  shared_ptr<__detail::Backend> __backend() const noexcept { return __owner; }
+  template <class L>
+    requires same_as<L, task_scheduler>
+  friend bool operator==(const L &a, const L &b) noexcept {
+    return a.__owner->equals(*b.__owner);
+  }
+  // A wrapper with task_scheduler as a template argument also finds
+  // this friend by ADL. Check the left operand before asking whether
+  // the right one is equality comparable.
+  template <class L, class Sch>
+    requires(same_as<L, task_scheduler> && !same_as<task_scheduler, Sch> &&
+             scheduler<Sch>)
+  friend bool operator==(const L &a, const Sch &b) noexcept {
+    return a.__owner->matches(b);
+  }
+};
+} // namespace std::execution

@@ -1,0 +1,187 @@
+#pragma once
+#include <__cf/exec_pool>
+#include <__cf/exec_transfer>
+
+namespace std::execution::__detail {
+template <class Sig> struct BulkOutput {
+  using type = Sig;
+};
+template <class... A> struct BulkOutput<set_value_t(A...)> {
+  using type = set_value_t(decay_t<A>...);
+};
+
+template <bool Chunked, class D, class... Sig>
+consteval auto bulk_signatures(completion_signatures<Sig...> cs) {
+  __detail::check_datums(cs);
+  Bulk<Chunked>::template transform<D>(cs);
+  return Merge<List<typename BulkOutput<Sig>::type...>,
+               List<set_error_t(exception_ptr), set_stopped_t()>>{};
+}
+
+template <class State, class R> struct BulkReceiver {
+  using receiver_concept = receiver_tag;
+  State *state;
+  R *receiver;
+  auto get_env() const noexcept {
+    return Forward<env_of_t<R>>{execution::get_env(*receiver)};
+  }
+  template <class... A> void set_value(A &&...a) && noexcept {
+    state->launch(static_cast<A &&>(a)...);
+  }
+  template <class E> void set_error(E &&e) && noexcept {
+    execution::set_error(std::move(*receiver), static_cast<E &&>(e));
+  }
+  void set_stopped() && noexcept {
+    execution::set_stopped(std::move(*receiver));
+  }
+};
+
+// A child can pass temporary values to set_value. Materialize them
+// before returning to the child and retain them until the backend has
+// finished all calls to execute, even if one of the calls throws.
+template <class R, class D, class S, bool Chunked>
+struct BulkState : BulkProxy {
+  using operation_state_concept = operation_state_tag;
+  using Token = stop_token_of_t<env_of_t<R>>;
+  using Inputs = value_types_of_t<S, Forward<env_of_t<R>>, DecayedTuple, List>;
+  using Tuples = Apply<Unique<Concat<List<monostate>, Inputs>>, variant>;
+  using Next = BulkReceiver<BulkState, R>;
+  using Policy = remove_cvref_t<decltype(declval<D>().policy)>;
+  using I = typename D::index_type;
+  static constexpr bool parallel =
+      is_same_v<Policy, parallel_policy> ||
+      is_same_v<Policy, parallel_unsequenced_policy>;
+
+  shared_ptr<Backend> backend;
+  R receiver;
+  D data;
+  [[no_unique_address]] ProxyStop<Token> stop;
+  BackendStorage storage;
+  atomic_flag failed;
+  exception_ptr error;
+  Tuples values;
+  void (*invoke)(BulkState *, size_t, size_t);
+  void (*deliver)(BulkState *);
+
+  template <class U, class V>
+  BulkState(shared_ptr<Backend> b, U &&r, V &&d, S &&s)
+      : backend(std::move(b)), receiver(static_cast<U &&>(r)),
+        data(static_cast<V &&>(d)),
+        stop(std::get_stop_token(execution::get_env(receiver))),
+        child(execution::connect(static_cast<S &&>(s), Next{this, &receiver})) {
+  }
+  BulkState(BulkState &&) = delete;
+  void start() noexcept { execution::start(child); }
+  inplace_stop_token __stop_token() const noexcept override {
+    return stop.token();
+  }
+  void set_error(exception_ptr e) noexcept override {
+    execution::set_error(std::move(receiver), std::move(e));
+  }
+  void set_stopped() noexcept override {
+    execution::set_stopped(std::move(receiver));
+  }
+  void set_value() noexcept override {
+    if (error)
+      set_error(std::move(error));
+    else
+      deliver(this);
+  }
+  void execute(size_t begin, size_t end) noexcept override {
+    if (failed.test())
+      return;
+    try {
+      invoke(this, begin, end);
+    } catch (...) {
+      // Only the first failing worker writes error. The backend joins
+      // every invocation before calling a completion operation.
+      if (!failed.test_and_set())
+        error = std::current_exception();
+    }
+  }
+  template <class Tuple, size_t... J>
+  static void run(BulkState *self, size_t begin, size_t end,
+                  index_sequence<J...>) {
+    auto &tuple = std::get<Tuple>(self->values);
+    auto &d = self->data;
+    if constexpr (!parallel)
+      Bulk<Chunked>::run(d, std::get<J>(tuple)...);
+    else if constexpr (Chunked)
+      d.function(I(begin), I(end), std::get<J>(tuple)...);
+    else
+      d.function(I(begin), std::get<J>(tuple)...);
+  }
+  template <class Tuple, size_t... J>
+  static void finish(BulkState *self, index_sequence<J...>) noexcept {
+    auto &tuple = std::get<Tuple>(self->values);
+    execution::set_value(std::move(self->receiver),
+                         std::get<J>(std::move(tuple))...);
+  }
+  template <class Tuple>
+  static void call(BulkState *self, size_t begin, size_t end) {
+    run<Tuple>(self, begin, end, make_index_sequence<tuple_size_v<Tuple>>{});
+  }
+  template <class Tuple> static void done(BulkState *self) {
+    finish<Tuple>(self, make_index_sequence<tuple_size_v<Tuple>>{});
+  }
+  template <class... A> void launch(A &&...a) noexcept {
+    using Tuple = DecayedTuple<A...>;
+    try {
+      values.template emplace<Tuple>(static_cast<A &&>(a)...);
+    } catch (...) {
+      set_error(std::current_exception());
+      return;
+    }
+    invoke = &BulkState::template call<Tuple>;
+    deliver = &BulkState::template done<Tuple>;
+    size_t count = parallel ? (data.shape > I(0) ? size_t(data.shape) : 0) : 1;
+    if constexpr (Chunked)
+      backend->schedule_bulk_chunked(count, *this, storage.storage());
+    else
+      backend->schedule_bulk_unchunked(count, *this, storage.storage());
+  }
+  connect_result_t<S, Next> child;
+};
+template <class Sch, bool Chunked, class D, class S> struct ScheduledBulk {
+  using sender_concept = sender_tag;
+  Sch scheduler;
+  D data;
+  S child;
+  auto get_env() const noexcept {
+    return Forward<env_of_t<S>>{execution::get_env(child)};
+  }
+  template <class Self, class... E>
+  static consteval auto get_completion_signatures() {
+    using Child = decltype((declval<Self>().child));
+    return __detail::bulk_signatures<Chunked, D>(
+        execution::get_completion_signatures<Child, Forward<E>...>());
+  }
+  template <class Self, class R> auto connect(this Self &&self, R &&r) {
+    using Child = decltype((static_cast<Self &&>(self).child));
+    return BulkState<decay_t<R>, D, Child, Chunked>(
+        self.scheduler.__backend(), static_cast<R &&>(r),
+        static_cast<Self &&>(self).data, static_cast<Self &&>(self).child);
+  }
+};
+
+template <class Sch> struct BackendBulk {
+  template <class S, class E> static constexpr auto make(S &&s, const E &e) {
+    auto &&[tag, data, child] = static_cast<S &&>(s);
+    using Env = Forward<const E &>;
+    if constexpr (requires {
+                    {
+                      get_completion_scheduler<set_value_t>(get_env(child),
+                                                            Env{e})
+                    } -> same_as<Sch>;
+                  }) {
+      auto sch = get_completion_scheduler<set_value_t>(get_env(child), Env{e});
+      constexpr bool chunked = same_as<decay_t<decltype(tag)>, bulk_chunked_t>;
+      using Result = ScheduledBulk<Sch, chunked, decay_t<decltype(data)>,
+                                   decay_t<decltype(child)>>;
+      return Result{std::move(sch), std::forward_like<S>(data),
+                    std::forward_like<S>(child)};
+    } else
+      return static_cast<S &&>(s);
+  }
+};
+} // namespace std::execution::__detail

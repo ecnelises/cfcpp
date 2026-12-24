@@ -3,4 +3,5 @@
 #if __cplusplus >= 202603L
 #define __cpp_lib_counting_scope 202506L
 #define __cpp_lib_freestanding_execution 202502L
+#define __cpp_lib_parallel_scheduler 202506L
 #endif

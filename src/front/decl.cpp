@@ -1440,7 +1440,13 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       // A user definition takes precedence in either order.
       bool debugger = current.name == "std::is_debugger_present" &&
                       current.params.empty() && current.result == ty[K::Bool];
-      const char *header = debugger ? "debugging" : "new";
+      bool backend = current.name ==
+                         "std::execution::parallel_scheduler_replacement::"
+                         "query_parallel_scheduler_backend" &&
+                     current.params.empty() && ctx.opt.dialect.year >= 26;
+      const char *header = backend    ? "__cf/exec_pool"
+                           : debugger ? "debugging"
+                                      : "new";
       auto fallback = [&](const Function &op) {
         return !ctx.opt.resources.empty() &&
                op.loc.file == (ctx.opt.resources / "c++/include" / header)
@@ -1449,7 +1455,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       };
       bool placement = current.params.size() == 2 &&
                        current.params.back()->type == ty.ptr(ty[K::Void]);
-      if ((!storage_operator && !debugger) || owner || placement ||
+      if ((!storage_operator && !debugger && !backend) || owner || placement ||
           fallback(*prev) == fallback(current))
         diagnostic(d.loc, "redefinition of function '" + current.name + "'");
       if (fallback(current)) {

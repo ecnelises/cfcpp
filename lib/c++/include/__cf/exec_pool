@@ -1,0 +1,171 @@
+#pragma once
+#include <__cf/exec_backend>
+#include <__cf/exec_loop>
+#include <__cf/thread>
+
+namespace std::execution {
+namespace __detail {
+// Each operation lends the backend its queue links. Divide a range into
+// contiguous pieces so the space used by one launch is independent of n.
+template <size_t Limit> class Pool : public Backend {
+  struct Work;
+  struct Piece {
+    LoopNode node;
+    Work *work;
+    size_t first, last;
+  };
+  struct Work {
+    Piece pieces[Limit];
+    Proxy *receiver;
+    BulkProxy *bulk;
+    inplace_stop_token stop;
+    atomic<size_t> remaining;
+    atomic<bool> cancelled{false};
+    bool chunked, allocated;
+  };
+  LoopQueue queues[Limit];
+  thread workers[Limit];
+  size_t width = 0;
+  atomic<unsigned> ticket{0};
+
+  static void process(void *p) noexcept {
+    auto piece = static_cast<Piece *>(p);
+    auto w = piece->work;
+    if (w->stop.stop_requested())
+      w->cancelled.store(true);
+    else if (w->bulk && piece->first < piece->last) {
+      if (w->chunked)
+        w->bulk->execute(piece->first, piece->last);
+      else
+        for (size_t i = piece->first; i < piece->last; ++i)
+          w->bulk->execute(i, i + 1);
+    }
+    if (w->remaining.fetch_sub(1) != 1)
+      return;
+    auto r = w->receiver;
+    bool stopped = w->cancelled.load();
+    if (w->allocated)
+      delete w;
+    else
+      std::destroy_at(w);
+    if (stopped)
+      r->set_stopped();
+    else
+      r->set_value();
+  }
+
+  void enqueue(Proxy &r, span<byte> storage, size_t n, BulkProxy *bulk,
+               bool chunked) noexcept {
+    static_assert(sizeof(Work) <= sizeof(BackendStorage));
+    bool allocate =
+        storage.size() < sizeof(Work) ||
+        reinterpret_cast<size_t>(storage.data()) % alignof(Work) != 0;
+    Work *w;
+    if (allocate) {
+      try {
+        w = new Work;
+      } catch (...) {
+        r.set_error(std::current_exception());
+        return;
+      }
+    } else
+      w = ::new (static_cast<void *>(storage.data())) Work;
+    w->allocated = allocate;
+    w->bulk = bulk;
+    w->receiver = &r;
+    w->chunked = chunked;
+    w->stop = *r.try_query<inplace_stop_token>(std::get_stop_token);
+    size_t count = n == 0 ? 1 : n < width ? n : width;
+    w->remaining.store(count);
+    auto begin = ticket.fetch_add(static_cast<unsigned>(count));
+    size_t next = 0;
+    for (size_t i = 0; i < count; ++i) {
+      auto &part = w->pieces[i];
+      part.work = w;
+      part.first = next;
+      next += n / count + (i < n % count);
+      part.last = next;
+      part.node.state = &part;
+      part.node.execute = &Pool::process;
+      queues[(begin + i) % width].push(&part.node);
+    }
+  }
+  void stop() noexcept {
+    for (size_t i = 0; i < width; ++i)
+      queues[i].finish();
+    for (size_t i = 0; i < width; ++i)
+      workers[i].join();
+  }
+
+public:
+  Pool() {
+    size_t count = thread::hardware_concurrency();
+    if (count < 2)
+      count = 2;
+    if (count > Limit)
+      count = Limit;
+    try {
+      for (; width < count; ++width)
+        workers[width] = thread([](LoopQueue *q) { q->run(); }, &queues[width]);
+    } catch (...) {
+      stop();
+      throw;
+    }
+  }
+  ~Pool() override { stop(); }
+  void schedule(Proxy &r, span<byte> s) noexcept override {
+    enqueue(r, s, 0, nullptr, false);
+  }
+  void schedule_bulk_chunked(size_t n, BulkProxy &r,
+                             span<byte> s) noexcept override {
+    enqueue(r, s, n, &r, true);
+  }
+  void schedule_bulk_unchunked(size_t n, BulkProxy &r,
+                               span<byte> s) noexcept override {
+    enqueue(r, s, n, &r, false);
+  }
+};
+} // namespace __detail
+namespace parallel_scheduler_replacement {
+inline shared_ptr<parallel_scheduler_backend>
+query_parallel_scheduler_backend() {
+  static shared_ptr<parallel_scheduler_backend> backend =
+      std::make_shared<__detail::Pool<4>>();
+  return backend;
+}
+} // namespace parallel_scheduler_replacement
+
+class parallel_scheduler {
+  shared_ptr<__detail::Backend> __owner;
+  explicit parallel_scheduler(shared_ptr<__detail::Backend> b) noexcept
+      : __owner(std::move(b)) {}
+  friend parallel_scheduler get_parallel_scheduler();
+
+public:
+  using scheduler_concept = scheduler_tag;
+  auto schedule() const noexcept {
+    return __detail::BackendSender<parallel_scheduler, true>{*this};
+  }
+  auto query(get_forward_progress_guarantee_t) const noexcept {
+    return forward_progress_guarantee::parallel;
+  }
+  __detail::BackendDomain<parallel_scheduler>
+  query(get_domain_t) const noexcept {
+    return {};
+  }
+  __detail::BackendDomain<parallel_scheduler>
+  query(get_completion_domain_t<set_value_t>) const noexcept {
+    return {};
+  }
+  bool operator==(const parallel_scheduler &other) const noexcept {
+    return __owner.get() == other.__owner.get();
+  }
+  shared_ptr<__detail::Backend> __backend() const noexcept { return __owner; }
+};
+inline parallel_scheduler get_parallel_scheduler() {
+  auto b = parallel_scheduler_replacement::query_parallel_scheduler_backend();
+  if (!b)
+    std::terminate();
+  return parallel_scheduler(std::move(b));
+}
+} // namespace std::execution

@@ -1,0 +1,153 @@
+#pragma once
+#include <__cf/exec_bulk>
+#include <__cf/shared_ptr>
+#include <span>
+
+namespace std::execution {
+namespace parallel_scheduler_replacement {
+struct receiver_proxy {
+protected:
+  virtual inplace_stop_token __stop_token() const noexcept = 0;
+
+public:
+  virtual void set_value() noexcept = 0;
+  virtual void set_error(exception_ptr) noexcept = 0;
+  virtual void set_stopped() noexcept = 0;
+  template <class P, class Query>
+    requires is_class_v<Query>
+  optional<P> try_query(Query) const noexcept {
+    static_assert(is_same_v<P, remove_cv_t<P>> && is_object_v<P> &&
+                  !is_array_v<P>);
+    if constexpr (same_as<Query, get_stop_token_t> &&
+                  same_as<P, inplace_stop_token>)
+      return __stop_token();
+    else
+      return nullopt;
+  }
+};
+struct bulk_item_receiver_proxy : receiver_proxy {
+  virtual void execute(size_t, size_t) noexcept = 0;
+};
+struct parallel_scheduler_backend {
+  virtual ~parallel_scheduler_backend() = default;
+  virtual void schedule(receiver_proxy &, span<byte>) noexcept = 0;
+  virtual void schedule_bulk_chunked(size_t, bulk_item_receiver_proxy &,
+                                     span<byte>) noexcept = 0;
+  virtual void schedule_bulk_unchunked(size_t, bulk_item_receiver_proxy &,
+                                       span<byte>) noexcept = 0;
+};
+shared_ptr<parallel_scheduler_backend> query_parallel_scheduler_backend();
+} // namespace parallel_scheduler_replacement
+namespace __detail {
+using Backend = parallel_scheduler_replacement::parallel_scheduler_backend;
+using Proxy = parallel_scheduler_replacement::receiver_proxy;
+using BulkProxy = parallel_scheduler_replacement::bulk_item_receiver_proxy;
+struct BackendStorage {
+  alignas(max_align_t) byte bytes[256];
+  span<byte> storage() noexcept { return span<byte>(bytes); }
+};
+
+struct RelayStop {
+  inplace_stop_source *source;
+  void operator()() const noexcept { source->request_stop(); }
+};
+// Every query of one proxy observes the same token. A callback connects
+// other stoppable token types to an embedded source for this operation.
+template <class T> struct ProxyStop {
+  inplace_stop_source source;
+  stop_callback_for_t<T, RelayStop> relay;
+  explicit ProxyStop(T token) noexcept(
+      is_nothrow_constructible_v<decltype(relay), T, RelayStop>)
+      : relay(std::move(token), RelayStop{&source}) {}
+  inplace_stop_token token() const noexcept { return source.get_token(); }
+};
+template <> struct ProxyStop<inplace_stop_token> {
+  inplace_stop_token original;
+  explicit ProxyStop(inplace_stop_token t) noexcept : original(t) {}
+  inplace_stop_token token() const noexcept { return original; }
+};
+template <class T>
+  requires unstoppable_token<T>
+struct ProxyStop<T> {
+  explicit ProxyStop(T) noexcept {}
+  inplace_stop_token token() const noexcept { return {}; }
+};
+
+template <class R, bool Fallible> struct BackendOperation : Proxy {
+  using operation_state_concept = operation_state_tag;
+  using Token = stop_token_of_t<env_of_t<R>>;
+  shared_ptr<Backend> backend;
+  R receiver;
+  [[no_unique_address]] ProxyStop<Token> stop;
+  BackendStorage buffer;
+  template <class U>
+  explicit BackendOperation(shared_ptr<Backend> b, U &&r) noexcept(
+      is_nothrow_constructible_v<R, U> &&
+      is_nothrow_constructible_v<ProxyStop<Token>, Token>)
+      : backend(std::move(b)), receiver(static_cast<U &&>(r)),
+        stop(std::get_stop_token(execution::get_env(receiver))) {}
+  BackendOperation(BackendOperation &&) = delete;
+  inplace_stop_token __stop_token() const noexcept override {
+    return stop.token();
+  }
+  void set_value() noexcept override {
+    execution::set_value(std::move(receiver));
+  }
+  void set_error(exception_ptr e) noexcept override {
+    if constexpr (Fallible)
+      execution::set_error(std::move(receiver), std::move(e));
+    else
+      std::terminate();
+  }
+  void set_stopped() noexcept override {
+    if constexpr (Fallible || !unstoppable_token<Token>)
+      execution::set_stopped(std::move(receiver));
+    else
+      std::terminate();
+  }
+  void start() noexcept { backend->schedule(*this, buffer.storage()); }
+};
+
+template <class Sch> struct BackendBulk;
+template <class Sch> struct BackendDomain {
+  template <class S, class E>
+    requires(SenderFor<S, bulk_chunked_t> || SenderFor<S, bulk_unchunked_t>)
+  static constexpr auto transform_sender(set_value_t, S &&s, const E &e) {
+    return BackendBulk<Sch>::make(static_cast<S &&>(s), e);
+  }
+};
+template <class Sch, bool Fallible> struct BackendSender {
+  using sender_concept = sender_tag;
+  Sch scheduler;
+  struct Attributes {
+    Sch scheduler;
+    Sch query(get_completion_scheduler_t<set_value_t>) const noexcept {
+      return scheduler;
+    }
+    BackendDomain<Sch>
+    query(get_completion_domain_t<set_value_t>) const noexcept {
+      return {};
+    }
+  };
+  Attributes get_env() const noexcept { return {scheduler}; }
+  template <class Self, class... E>
+  static consteval auto get_completion_signatures() {
+    if constexpr (Fallible)
+      return completion_signatures<set_value_t(), set_error_t(exception_ptr),
+                                   set_stopped_t()>{};
+    else if constexpr (sizeof...(E) == 1 &&
+                       (unstoppable_token<stop_token_of_t<E>> && ...))
+      return completion_signatures<set_value_t()>{};
+    else
+      return completion_signatures<set_value_t(), set_stopped_t()>{};
+  }
+  template <class R>
+  auto connect(R &&r) const
+      noexcept(noexcept(BackendOperation<decay_t<R>, Fallible>(
+          scheduler.__backend(), static_cast<R &&>(r)))) {
+    return BackendOperation<decay_t<R>, Fallible>(scheduler.__backend(),
+                                                  static_cast<R &&>(r));
+  }
+};
+} // namespace __detail
+} // namespace std::execution

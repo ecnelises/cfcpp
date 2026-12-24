@@ -8,6 +8,7 @@ The examples below use [N5050](https://timsong-cpp.github.io/cppwp/n5050/executi
 ```cpp
 #include <execution>
 #include <tuple>
+#include <utility>
 
 int main() {
   using namespace std::execution;
@@ -65,6 +66,41 @@ completion. An error takes precedence over cancellation. A stop callback
 counts itself as another pending arrival while it requests cancellation,
 since a child can complete synchronously during that call.
 
+## Parallel execution
+
+[`get_parallel_scheduler()`](../lib/c++/include/__cf/exec_pool) shares a
+process-wide pool. The pool starts lazily with two to four workers based
+on the hardware concurrency hint. Each worker consumes one queue. A
+rotating counter chooses the first queue for each submission. The pool
+divides a range into contiguous pieces with sizes differing by at most
+one. It submits at most one piece per worker, including for
+`bulk_unchunked`, where the worker invokes the proxy once per index.
+A zero extent still schedules the completion.
+
+[Bulk transformation](../lib/c++/include/__cf/exec_parallel) sends
+`par` and `par_unseq` work to the backend with the original shape.
+`seq` and `unseq` use one backend item for the whole range. The operation
+stores the child values until all callbacks have finished. Workers
+share the function and arguments. The caller must synchronize conflicting
+accesses. An exception from one worker is retained until all pieces
+finish and reaches the receiver as an `exception_ptr`.
+
+A program can replace
+[`query_parallel_scheduler_backend`](https://timsong-cpp.github.io/cppwp/n5050/exec.parschedrepl.query).
+Each scheduler keeps shared ownership of the selected backend. The
+[receiver proxy](../lib/c++/include/__cf/exec_backend) provides 256 bytes of
+aligned temporary storage. A backend can use this storage up to the
+first completion call. The proxy supports `try_query<inplace_stop_token>`
+with `get_stop_token`. It preserves an existing in-place token, returns a
+disconnected token for an unstoppable source and bridges other token types
+through a callback. Other queries or result types return `nullopt`.
+
+[`task_scheduler`](../lib/c++/include/__cf/exec_task_scheduler) erases
+an infallible scheduler. Comparisons use the original scheduler type and
+value, including across wrappers with different allocators. Its backend
+uses the supplied allocator for ownership and for operations too large
+to fit in the proxy storage.
+
 ## Structured lifetime
 
 A [counting scope](../lib/c++/include/__cf/exec_scope) admits up to
@@ -95,11 +131,13 @@ The consumer queries its stop token through the receiver environment.
 [The thread test](../tests/programs/execution_threads.cpp) races publication
 against cancellation, checks allocator balance at each join, queues work
 from three producers and synchronizes two throwing or successful children
-at a barrier. The [clause tests](../tests/conformance/cases/library) use
+at a barrier. The [pool test](../tests/programs/parallel_scheduler.cpp)
+checks disjoint index coverage with concurrent submissions, cancellation
+and throwing callbacks. The [clause tests](../tests/conformance/cases/library) use
 the `exec-` prefix.
 
 Automatic tag dispatch currently recognizes tuple-like senders and senders
 with a `tag` or `__tag` field. Some combinations of completion scheduler
 queries, custom domains, throwing stop callbacks and allocator-aware
-adaptors still need coverage. The default bulk path runs sequentially.
-Coroutine integration, tasks and the parallel scheduler are incomplete.
+adaptors still need coverage. Bulk work outside a customized domain runs sequentially.
+Coroutine integration and tasks are incomplete.
