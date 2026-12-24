@@ -91,6 +91,30 @@ This model covers selected pthread calls and one execution order.
 It does not enumerate schedules, reproduce hardware memory reordering
 or check every pair of conflicting accesses.
 
+## Signal handlers
+
+[`<csignal>`](../lib/c++/include/csignal) and [`<signal.h>`](../lib/runtime/include/signal.h)
+declare the six standard signal numbers and use the target C runtime on
+native builds. The Windows value of `SIGABRT` is 22. The other targets
+use 6. As with [other C++ signal handlers](https://timsong-cpp.github.io/cppwp/n5050/support.signal),
+user code must restrict itself to signal-safe operations.
+
+The VM maintains a disposition for each signal in the guest process.
+`raise` delivers a caught signal synchronously on the calling guest
+thread. The VM checks that the handler has a compatible function
+signature. It blocks a repeated delivery of the same signal until the
+handler returns and retains one pending instance. The default disposition
+ends guest execution with status 128 plus the signal number. An ignored
+signal has no effect. A returning `SIGABRT` handler invoked by `abort`
+leads to the usual `E.vm.abort` diagnostic.
+
+Guest signals never reach the host operating system. The VM does not
+inject asynchronous hardware signals or check every signal-safety rule.
+The [PE and Mach-O test model](../tests/runtime_model.py) calls the
+generated machine code using the guest's stack. It models the
+[Windows reset on delivery](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/signal?view=msvc-170)
+for the signals exercised by the tests.
+
 ## A Reproducible Trap
 
 [vector-pop.cpp](../tests/conformance/cases/vm/vector-pop.cpp) saves a pointer to an element before `pop_back` and then reads the value through it. The allocation still exists, but the element's lifetime has ended.

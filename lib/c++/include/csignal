@@ -1,0 +1,24 @@
+#pragma once
+
+namespace std {
+using sig_atomic_t = int;
+using __cf_signal_handler = void (*)(int);
+extern "C" {
+__cf_signal_handler signal(int, __cf_signal_handler) noexcept;
+int raise(int) noexcept;
+}
+} // namespace std
+
+#define SIG_DFL (static_cast<::std::__cf_signal_handler>(nullptr))
+#define SIG_IGN (reinterpret_cast<::std::__cf_signal_handler>(1))
+#define SIG_ERR (reinterpret_cast<::std::__cf_signal_handler>(-1))
+#define SIGINT 2
+#define SIGILL 4
+#ifdef _WIN32
+#define SIGABRT 22
+#else
+#define SIGABRT 6
+#endif
+#define SIGFPE 8
+#define SIGSEGV 11
+#define SIGTERM 15

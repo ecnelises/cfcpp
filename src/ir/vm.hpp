@@ -115,6 +115,8 @@ class VM {
     uint64_t serial;
     size_t pc = 0;
     bool started_list = false;
+    int signal = 0;
+    bool pending = false, aborting = false;
   };
   struct Thread {
     uint64_t id = 1;
@@ -127,6 +129,11 @@ class VM {
     bool detached = false, finished = false, finalizing = false;
   };
   std::map<uint64_t, Thread> threads;
+  std::map<int, Value> handlers;
+  int abort_signal() const;
+  bool valid_signal(int number) const;
+  Value install_handler(int number, Value handler);
+  int deliver_signal(int number, bool aborting);
   Thread *current = nullptr;
   std::unordered_map<const Function *, Plan> plans;
   uint64_t next_thread = 2, next_serial = 1, slice = UINT64_MAX;

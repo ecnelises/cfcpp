@@ -10,11 +10,12 @@ from filesystem_model import Filesystem
 from stdio_model import Stdio
 from thread_model import Threads
 from unicorn import UC_HOOK_CODE
-from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_SP
+from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_PC
 from unicorn.x86_const import (UC_X86_REG_RAX, UC_X86_REG_RCX, UC_X86_REG_RDX,
-                               UC_X86_REG_R8, UC_X86_REG_R9, UC_X86_REG_RSP)
+                               UC_X86_REG_R8, UC_X86_REG_R9, UC_X86_REG_RSP, UC_X86_REG_RIP)
 
 STUBS = 0xb000000
+SIGNAL_RETURN = STUBS + 0xfff0
 GLOBALS = 0xb010000
 HEAP = 0x10000000
 
@@ -39,6 +40,7 @@ class Runtime:
         self.x64 = x64
         self.windows = windows
         self.rand_state = 1
+        self.handlers = dict.fromkeys((2, 4, 8, 11, 15, 22 if windows else 6), 0)
         self.threads = Threads(self, GLOBALS)
         self.thread_callback = 0
         self.thread_template = b""
@@ -53,6 +55,7 @@ class Runtime:
         self.next = HEAP
         self.end = HEAP
         machine.mem_map(STUBS, 0x10000)
+        machine.mem_write(SIGNAL_RETURN, b"\xc3" if x64 else b"\xc0\x03\x5f\xd6")
         machine.mem_map(GLOBALS, 0x1000)
         machine.mem_write(GLOBALS+8, struct.pack("<I", 1))
         machine.mem_write(GLOBALS+16, struct.pack("<Q", GLOBALS+32))
@@ -89,6 +92,9 @@ class Runtime:
     def dispatch(self, machine, address, size, data):
         # emu_stop suspends before the stub's return instruction.
         current = self.threads.current
+        if address == SIGNAL_RETURN:
+            self.return_from_signal(current)
+            return
         if current.resume == address:
             current.resume = 0
             return
@@ -101,13 +107,67 @@ class Runtime:
                 raise ValueError("misaligned ARM64 call")
             regs = [UC_ARM64_REG_X0 + i for i in range(4)]
         args = [machine.reg_read(r) for r in regs]
-        result = self.call(self.functions[address], *args)
+        name = self.functions[address]
+        if name in ("raise", "abort"):
+            number = (22 if self.windows else 6) if name == "abort" else args[0] & 0xffffffff
+            if self.deliver_signal(current, number, name == "abort"):
+                return
+            result = int(number not in self.handlers)
+        else:
+            result = self.call(name, *args)
         machine.reg_write(UC_X86_REG_RAX if self.x64 else UC_ARM64_REG_X0, result & ((1 << 64) - 1))
 
         if self.threads.pause:
             self.threads.pause = False
             current.resume = address
             machine.emu_stop()
+
+    def deliver_signal(self, thread, number, aborting):
+        # Redirect the guest call in place. Reuse the caller's shadow
+        # space on Windows and keep the return address per guest thread.
+        m = self.machine
+        handler = self.handlers.get(number, 1)
+        if handler == 1 and not aborting:
+            return False
+        if handler <= 1:
+            self.status = 3 if self.windows else 128 + number
+            m.emu_stop()
+            return True
+        if self.windows:
+            self.handlers[number] = 0
+        elif not aborting:
+            for active in thread.signals:
+                if active["number"] == number:
+                    active["pending"] = True
+                    return False
+        if self.x64:
+            sp = m.reg_read(UC_X86_REG_RSP)
+            resume, = struct.unpack("<Q", m.mem_read(sp, 8))
+            m.mem_write(sp, struct.pack("<Q", SIGNAL_RETURN))
+            m.reg_write(UC_X86_REG_RCX, number)
+            m.reg_write(UC_X86_REG_RIP, handler)
+        else:
+            resume = m.reg_read(UC_ARM64_REG_LR)
+            m.reg_write(UC_ARM64_REG_LR, SIGNAL_RETURN)
+            m.reg_write(UC_ARM64_REG_X0, number)
+            m.reg_write(UC_ARM64_REG_PC, handler)
+        thread.signals.append(dict(number=number, resume=resume, pending=False, aborting=aborting))
+        return True
+
+    def return_from_signal(self, thread):
+        m = self.machine
+        frame = thread.signals.pop()
+        if frame["aborting"]:
+            self.status = 3 if self.windows else 134
+            m.emu_stop()
+            return
+        if not self.x64:
+            m.reg_write(UC_ARM64_REG_LR, frame["resume"])
+        # A masked Darwin signal becomes deliverable at this point.
+        if frame["pending"] and self.deliver_signal(thread, frame["number"], False):
+            return
+        m.reg_write(UC_X86_REG_RAX if self.x64 else UC_ARM64_REG_X0, 0)
+        m.reg_write(UC_X86_REG_RIP if self.x64 else UC_ARM64_REG_PC, frame["resume"])
 
     def argument(self, i):
         if self.x64:
@@ -147,6 +207,13 @@ class Runtime:
 
     def call(self, name, a, b, c, d):
         m = self.machine
+        if name == "signal":
+            number = a & 0xffffffff
+            if number not in self.handlers:
+                return -1
+            previous = self.handlers[number]
+            self.handlers[number] = b
+            return previous
         fs_result = self.fs.call(name, a, b, c, d)
         if fs_result is not None:
             return fs_result

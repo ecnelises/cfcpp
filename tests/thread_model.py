@@ -13,6 +13,7 @@ class Thread:
     context: object = None
     block: int = 0
     finalizers: list = field(default_factory=list)
+    signals: list = field(default_factory=list)
     exiting: bool = False
     finished: bool = False
     closed: bool = False

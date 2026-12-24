@@ -18,6 +18,8 @@ EXPORTS
     _errno
     _Exit
     abort
+    raise
+    signal
     exit
     quick_exit
     malloc

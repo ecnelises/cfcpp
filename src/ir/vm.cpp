@@ -27,6 +27,8 @@ const Function *runtime_function(const string &name) {
       {"strerror", Ptr, {I32}},
       {"getenv", Ptr, {Ptr}},
       {"abort", Void},
+      {"signal", Ptr, {I32, Ptr}},
+      {"raise", I32, {I32}},
       {"_Exit", Void, {I32}},
       {"malloc", Ptr, {U64}},
       {"calloc", Ptr, {U64, U64}},
@@ -946,8 +948,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   if (!strict) {
     if (name == "_Exit" && args.size() == 1)
       throw ImmediateExit{uint32_t(args.front().bits)};
-    if (name == "abort")
-      error("abort called", "E.vm.abort");
+    if (name == "signal" && args.size() == 2)
+      return install_handler(int(args[0].bits), args[1]);
     if (auto result = thread_call(name, args))
       return *result;
     if (auto result = time_call(name, args))
@@ -1160,6 +1162,66 @@ VM::Value VM::next_argument(Value list, Type requested, string_view spelling,
   return result;
 }
 
+int VM::abort_signal() const {
+  return mod.target.os == Target::Windows ? 22 : 6;
+}
+bool VM::valid_signal(int number) const {
+  return number == 2 || number == 4 || number == abort_signal() ||
+         number == 8 || number == 11 || number == 15;
+}
+VM::Value VM::install_handler(int number, Value handler) {
+  if (!valid_signal(number))
+    return UINT64_MAX;
+  if (handler.bits > 1) {
+    auto it = indirect.find(handler.bits);
+    if (it == indirect.end() ||
+        (checked && handler.origin.owner != handler.bits))
+      ub("function-pointer", "invalid signal handler address");
+    auto &fn = *it->second;
+    if (fn.result != Void || fn.variadic || fn.params.size() != 1 ||
+        fn.params.front() != I32)
+      ub("call-type", "incompatible signal handler");
+  }
+  auto previous = handlers[number];
+  handlers[number] = handler;
+  return previous;
+}
+int VM::deliver_signal(int number, bool aborting) {
+  if (!valid_signal(number))
+    return 1;
+  auto handler = handlers[number];
+  if (handler.bits == 1 && !aborting)
+    return 0;
+  if (handler.bits <= 1) {
+    if (aborting)
+      error("abort called", "E.vm.abort");
+    throw ImmediateExit{uint32_t(128 + number)};
+  }
+  // Dispositions are shared, while a running handler blocks its own
+  // signal on the receiving thread. Coalesce repeated pending raises.
+  if (mod.target.os != Target::Windows) {
+    for (auto &frame : current->calls)
+      if (frame.signal == number) {
+        if (aborting)
+          error("abort called from its handler", "E.vm.abort");
+        frame.pending = true;
+        return 0;
+      }
+  } else
+    handlers[number] = {};
+  auto &function = *indirect.at(handler.bits);
+  if (function.code.empty()) {
+    builtin(function.name, {Value(number)});
+    if (aborting)
+      error("abort handler returned", "E.vm.abort");
+    return 0;
+  }
+  enter(*current, function, {Value(number)});
+  auto &frame = current->calls.back();
+  frame.signal = number;
+  frame.aborting = aborting;
+  return 0;
+}
 void VM::execute_frame() {
   auto &frame = current->calls.back();
   auto &f = *frame.function;
@@ -1418,6 +1480,16 @@ void VM::execute_frame() {
       }
       if (current->calls.size() >= size_t(depth_limit))
         error("evaluation call depth exceeded", "E.vm.limit");
+      if (!strict && ((callee == "raise" && params.size() == 1) ||
+                      (callee == "abort" && params.empty()))) {
+        bool aborting = callee == "abort";
+        int number = aborting ? abort_signal() : int(params[0].bits);
+        if (int result = deliver_signal(number, aborting); x.dst) {
+          values[x.dst] = result;
+          values[x.dst].type = I32;
+        }
+        return;
+      }
       v = builtin(callee, params, x.variadic_types);
       break;
     }
@@ -1450,7 +1522,14 @@ void VM::execute_frame() {
       registers -= values.size();
       {
         int destination = frame.destination;
+        int pending = frame.pending ? frame.signal : 0;
+        if (frame.aborting)
+          error("abort handler returned", "E.vm.abort");
         current->calls.pop_back();
+        if (pending) {
+          deliver_signal(pending, false);
+          return;
+        }
         if (current->calls.empty()) {
           if (!current->finalizing)
             current->result = a;
