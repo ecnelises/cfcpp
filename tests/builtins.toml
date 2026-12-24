@@ -1,0 +1,43 @@
+# Each entry names an actual frontend spelling. For the two open-ended
+# dispatchers the unit of review is the operation, not the entry point.
+[semantic]
+__builtin = """
+addressof is_constant_evaluated trap unreachable
+cfcpp_allocate cfcpp_atomic cfcpp_bit_cast cfcpp_breakpoint
+cfcpp_constexpr_error cfcpp_construct_at cfcpp_corresponding
+cfcpp_deallocate cfcpp_exception cfcpp_fenv_get cfcpp_fenv_set
+cfcpp_interconvertible cfcpp_longjmp cfcpp_offsetof cfcpp_precondition
+cfcpp_setjmp cfcpp_source_location cfcpp_start_lifetime
+cfcpp_start_lifetime_as cfcpp_string_data cfcpp_varargs
+"""
+type = "binding_element underlying_type"
+trait = """
+__cf_consteval_only can_default_initialize has_unique_object_representations
+has_virtual_destructor is_abstract is_aggregate is_base_of is_class
+is_empty is_enum is_final is_from_primary is_implicit_lifetime
+is_layout_compatible is_pointer_interconvertible_base_of is_polymorphic
+is_reflection is_standard_layout is_structural is_trivial
+is_trivially_assignable is_trivially_constructible is_trivially_copyable
+is_trivially_destructible is_union is_virtual_base_of
+reference_constructs_from_temporary reference_converts_from_temporary type_order
+"""
+
+[optimization]
+__builtin = "cfcpp_clz cfcpp_ctz cfcpp_popcount cfcpp_sqrt"
+
+[convenience]
+type = """
+add_const add_cv add_lvalue_reference add_pointer add_rvalue_reference
+add_volatile decay make_signed make_unsigned remove_all_extents
+remove_const remove_cv remove_extent remove_pointer remove_volatile
+"""
+trait = """
+extent is_arithmetic is_array is_assignable is_bounded_array is_compound
+is_const is_constructible is_convertible is_destructible is_floating_point
+is_function is_fundamental is_integral is_lvalue_reference
+is_member_function_pointer is_member_object_pointer is_member_pointer
+is_nothrow_assignable is_nothrow_constructible is_nothrow_convertible
+is_nothrow_destructible is_null_pointer is_object is_pointer
+is_reference is_rvalue_reference is_scalar is_scoped_enum is_signed
+is_unbounded_array is_unsigned is_void is_volatile rank
+"""

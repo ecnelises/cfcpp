@@ -4,6 +4,8 @@ This project is based on the publicly available working drafts [N4861](https://t
 
 The [standards review](standards.md) records results by edition and small examples of missed diagnostics. The [engine checkpoint](engine.md#roadmap-checkpoint) tracks embedding, compiler inputs, lifetime observations and native Apple Silicon tests.
 
+The [builtin audit](builtins.md) separates semantic dependencies, optimized operations and candidates for implementation with ordinary C++ templates.
+
 ## How to assess coverage
 
 1. Perform `cfcpp-check --matrix file.cpp` on a specific program to verify whether each version can be translated. The compiler may still miss diagnoses or generate incorrect code even when it accepts a program.

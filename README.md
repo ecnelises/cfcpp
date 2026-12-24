@@ -102,11 +102,14 @@ The optional [browser Worker experiment](docs/worker.md) compiles the frontend a
 
 The [EDG comparison guide](docs/edg.md) covers frontend-only checks and native Linux execution. EDG results can be recorded separately from GCC and Clang results.
 
+The [builtin audit](docs/builtins.md) tracks compiler dependencies of the target library and how to compare portable bit counts against the intrinsic path.
+
 ~~~sh
 make -j4 roadmap
 make protocol
 make wasm
 make inventory
+make builtin-audit
 make -j4 test TEST_FLAGS=--strict
 make future
 make numeric

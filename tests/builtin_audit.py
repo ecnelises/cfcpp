@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Check the private C++ builtin boundary against frontend and library sources."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import subprocess
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+FAMILIES = {"__builtin_cfcpp_type": "type", "__builtin_cfcpp_trait": "trait"}
+NAME = r"__builtin_\w+"
+USE = re.compile(rf"\b{NAME}\b")
+SELECTOR = re.compile(r"\s*\(\s*(\w+)")
+
+
+def catalog():
+    groups = tomllib.loads((ROOT / "tests/builtins.toml").read_text())
+    result = {}
+    for category, families in groups.items():
+        if category not in ("semantic", "optimization", "convenience"):
+            raise ValueError(f"unknown builtin category {category}")
+        for family, names in families.items():
+            if family not in ("__builtin", "type", "trait"):
+                raise ValueError(f"unknown builtin family {family}")
+            for name in names.split():
+                key = "__builtin_" + name if family == "__builtin" else f"{family}.{name}"
+                if key in result:
+                    raise ValueError(f"duplicate classification for {key}")
+                result[key] = category
+    return result
+
+
+def frontend():
+    # Count selectors separately, even if they have no remaining callers.
+    front = ROOT / "src/front"
+    locations = {}
+    for path in sorted(front.glob("*.*")):
+        if path.suffix not in {".cpp", ".hpp"}:
+            continue
+        family = None
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            site = f"{path.relative_to(ROOT)}:{number}"
+            for name in re.findall(rf'"({NAME})"', line):
+                locations.setdefault(name, site)
+            if path.name == "traits.cpp":
+                if "Ty Parser::transform()" in line:
+                    family = "type"
+                elif "Expr Parser::trait()" in line:
+                    family = "trait"
+                if family:
+                    for op in re.findall(r'\bop\s*==\s*"(\w+)"', line):
+                        locations.setdefault(f"{family}.{op}", site)
+    if not FAMILIES.keys() <= locations.keys():
+        raise ValueError("type and trait dispatchers changed")
+    for dispatcher in FAMILIES:
+        del locations[dispatcher]
+    locations.pop("__builtin_cfcpp_", None)  # prefix used to form IR op names
+    return locations
+
+
+def operations(expanded):
+    # source_location is a declaration suffix. A builtin can also be
+    # another builtin's first operand, so never consume past its name.
+    for match in USE.finditer(expanded):
+        name = match.group()
+        if name in FAMILIES:
+            selector = SELECTOR.match(expanded, match.end())
+            if not selector:
+                raise ValueError(f"missing selector for {name}")
+            yield f"{FAMILIES[name]}.{selector[1]}"
+        else:
+            yield name
+
+
+def library(compiler, standard, headers, portable=False):
+    # Expand the library's own macro wrappers with the target preprocessor.
+    # Exercise macro-only interfaces that including their headers won't emit.
+    source = "".join(f"#include <{h}>\n" for group in ("cpp", "cxx_wrappers", "c_interop")
+                     for h in headers[group])
+    source += "assert(true); setjmp(env); va_start(ap, last); va_end(ap);\n"
+    flags = ["-D__CFCPP_PORTABLE_BIT_COUNTS=1"] if portable else []
+    expanded = subprocess.check_output([compiler, "--target=vm", f"-std={standard}",
+                                        f"--resource-dir={ROOT / 'lib'}", *flags, "-E", "-"],
+                                       input=source, text=True, timeout=60)
+    return Counter(operations(expanded))
+
+
+def check(compiler):
+    kinds = catalog()
+    locations = frontend()
+    names = locations.keys()
+    if names != kinds.keys():
+        raise ValueError(f"unclassified {sorted(names - kinds.keys())}, stale {sorted(kinds.keys() - names)}")
+    counts = {}
+    bits = {"__builtin_cfcpp_" + op for op in ("popcount", "clz", "ctz")}
+    for standard, headers in json.loads((ROOT / "lib/drafts.json").read_text()).items():
+        default = library(compiler, standard, headers)
+        portable = library(compiler, standard, headers, portable=True)
+        if not bits <= default.keys() or portable != {k: v for k, v in default.items() if k not in bits}:
+            raise ValueError(f"unexpected portable bit-count boundary in {standard}")
+        counts[standard] = default
+    callers = set().union(*counts.values())
+    if names != callers:
+        raise ValueError(f"missing dispatch {sorted(callers - names)}, no header use {sorted(names - callers)}")
+    rows = {key: {"category": kinds[key], "frontend": locations[key],
+                  "expanded_uses": {s: c[key] for s, c in counts.items()}}
+            for key in sorted(names)}
+    by_standard = {s: Counter(kinds[name] for name in uses) for s, uses in counts.items()}
+    return {"format": "cfcpp.builtins/1", "target": "vm", "counts": Counter(kinds.values()),
+            "by_standard": by_standard, "operations": rows}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, default=ROOT / "build/bin/cfcpp")
+    parser.add_argument("--json", type=Path, required=True)
+    args = parser.parse_args()
+    report = check(args.compiler)
+    args.json.parent.mkdir(parents=True, exist_ok=True)
+    args.json.write_text(json.dumps(report, indent=2) + "\n")
+    print(f"{len(report['operations'])} builtin operations", dict(report["counts"]))

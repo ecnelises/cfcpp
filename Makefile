@@ -200,7 +200,11 @@ numeric: all ratio arithmetic
 	python3 tests/float_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) --count 8192
 	python3 tests/float_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) --extended --count 8192
 
-regression: all
+.PHONY: builtin-audit
+builtin-audit: all
+	python3 tests/builtin_audit.py --compiler $(BIN)/cfcpp --json $(BUILD)/builtins.json
+
+regression: builtin-audit
 	python3 tests/run.py $(BIN)
 
 .PHONY: verify-ir
@@ -259,6 +263,7 @@ $(TIDY_CHECKS):
 clean:
 	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(WEB) $(BUILD)/worker-report.json $(CORE) $(BUILD)/embedding $(BUILD)/providers $(BUILD)/wire $(BUILD)/unicode-test
 	$(RM) $(BUILD)/random-exact.json $(BUILD)/abi-darwin.json $(BUILD)/roadmap.json $(BUILD)/inventory.json
+	$(RM) $(BUILD)/builtins.json
 	$(RM) $(foreach report,conformance matrix strict future,$(BUILD)/$(report).json $(BUILD)/$(report).xml)
 
 include browser/worker.mk
