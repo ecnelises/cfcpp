@@ -9,6 +9,9 @@ using ir::Inst;
 using ir::Module;
 using ir::Type;
 
+// Keep Mach-O objects, textual assembly and ld's platform version in sync.
+inline constexpr uint32_t macos_major = 11;
+
 // Object writers and encoders always operate in target byte order. No host
 // executable-format structs, host ABI bit fields or unaligned word accesses.
 struct Bytes {

@@ -1,0 +1,27 @@
+#pragma once
+#include "base/lifetime.hpp"
+#include "base/project.hpp"
+#include <functional>
+
+namespace cf {
+enum class ContractMode { Ignore = 1, Observe, Enforce, QuickEnforce };
+struct CompileRequest {
+  const Project &project;
+  vector<string> inputs;
+  Target target{Target::VM, Target::Virtual};
+  Dialect dialect;
+  vector<fs::path> include, module_paths;
+  vector<string> module_files;
+  vector<std::pair<char, string>> defines;
+  fs::path resources, sysroot;
+  bool freestanding = false, nostdinc = false, nostdlib = false;
+  bool eager_library = false, stacktrace = false, scanning = false;
+  bool cross_linux = false;
+  int level = 0;
+  ContractMode contracts = ContractMode::Enforce;
+  string entry;
+  std::optional<int64_t> epoch = 0;
+  LifetimeTrace *lifetime = nullptr;
+  std::function<void(const Json &)> warning;
+};
+} // namespace cf

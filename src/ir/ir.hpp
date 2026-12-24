@@ -130,6 +130,9 @@ struct Inst {
   // Only checked unsigned ordinary character and std::byte loads may
   // carry an uninitialized value through the operations in [basic.indet].
   bool byte_transfer = false;
+  // Optional observations on a live checked module. Not serialized in CFIR.
+  bool return_read = false;
+  uint32_t range_site = 0;
 };
 struct Function {
   string name;
@@ -201,7 +204,7 @@ struct Data {
   bool thread_storage = false;
 };
 struct Module {
-  Target target = Target::host();
+  Target target{Target::VM, Target::Virtual};
   Dialect dialect;
   vector<Function> functions;
   vector<Data> data;

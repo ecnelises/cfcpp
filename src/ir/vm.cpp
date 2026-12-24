@@ -3,7 +3,6 @@
 #include <bit>
 #include <ranges>
 #include <sstream>
-#include <unistd.h>
 
 namespace cf::ir {
 namespace {
@@ -462,8 +461,9 @@ uint64_t VM::publish(const Data &d) {
   relocate(image, base);
   return base;
 }
-VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
-    : mod(m), strict(constexpr_mode),
+VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes,
+       const GuestServices &services)
+    : mod(m), services(services), strict(constexpr_mode),
       checked(strict || m.target.arch == Target::VM),
       memory_limit(memory_bytes) {
   current = &threads[1];
@@ -1105,7 +1105,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       if (size > 256)
         return uint32_t(-1);
       string bytes(size, 0);
-      if (::getentropy(bytes.data(), size))
+      if (!services.entropy(bytes))
         return uint32_t(-1);
       put(args[0], bytes, {});
       return 0;
@@ -1201,8 +1201,9 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
         if (n) {
           text.push_back(0);
           if (a.origin.owner == b.origin.owner &&
-              (a.bits >= b.bits ? a.bits - b.bits < text.size()
-                                : b.bits - a.bits < std::min(n, text.size())))
+              (a.bits >= b.bits
+                   ? a.bits - b.bits < text.size()
+                   : b.bits - a.bits < std::min<uint64_t>(n, text.size())))
             ub("overlap", "overlapping strxfrm ranges");
           put(a, string_view(text).substr(0, n), {});
         }
@@ -1425,6 +1426,8 @@ void VM::execute_frame() {
           memory.at(a.bits).storage != Automatic)
         ub("lifetime", "invalid end of object lifetime");
       release(a.bits);
+      if (lifetime && x.range_site)
+        lifetime->ended(x.range_site, steps);
       continue;
     case Freeze: {
       auto [m, o] = resolve(a, 0);
@@ -1751,6 +1754,8 @@ void VM::execute_frame() {
       v.bits = normalize(v.bits, x.type);
       v.type = x.type;
       values[x.dst] = v;
+      if (lifetime && x.return_read && v.state == Initialized)
+        lifetime->return_read(x.loc, steps, int32_t(v.bits));
     }
   }
   error("execution reached the end of '" + name + "'");

@@ -10,7 +10,7 @@ struct Number {
 };
 struct Expression {
   const Tokens &ts;
-  const Options &options;
+  const CompileRequest &options;
   const Loc &where;
   size_t p = 0;
   int depth = 0;
@@ -125,7 +125,7 @@ struct Expression {
   }
 };
 } // namespace
-uint64_t pp_expression(const Tokens &tokens, const Options &options,
+uint64_t pp_expression(const Tokens &tokens, const CompileRequest &options,
                        const Loc &loc, bool limit) {
   Expression expr{tokens, options, loc};
   auto v = expr.parse(1, true);

@@ -1,41 +1,31 @@
-#include "ir/vm.hpp"
 #include "base/utf8.hpp"
+#include "engine/engine.hpp"
 #include "tools/link.hpp"
+#include "tools/services.hpp"
 #include <algorithm>
 #include <iostream>
 #include <limits>
 
 namespace cf {
 namespace {
-struct Invocation {
-  string entry;
-  vector<uint64_t> args;
-  vector<string> argv;
-  string input;
-};
-
-Result<uint64_t> run_guest(const Options &opt, ir::VM &vm, Invocation request) {
-  vm.limit = opt.vm_steps;
-  vm.depth_limit = opt.vm_depth;
-  if (request.input.size() > vm.memory_limit)
-    return failure("VM input exceeds memory limit", "E.vm.limit");
-  vm.input = std::move(request.input);
-  if (request.entry.empty())
-    request.entry = "main";
-  if (!request.argv.empty() &&
-      (!request.args.empty() || request.entry != "main"))
-    return failure("main arguments cannot be combined with raw --arg or "
-                   "alternate entry points");
-  vm.program_arguments.push_back(opt.program_name.value_or(
-      opt.inputs.empty() ? "cfcpp-vm" : opt.inputs.front()));
-  for (auto &arg : request.argv)
-    vm.program_arguments.push_back(std::move(arg));
-  return vm.run(request.entry, request.args);
+Result<Execution> run_guest(const Options &opt, const ir::Module &module,
+                            RunOptions request) {
+  SystemServices services;
+  request.services = services;
+  request.steps = opt.vm_steps;
+  request.depth = opt.vm_depth;
+  request.memory = opt.vm_memory;
+  request.program_name = opt.program_name.value_or(
+      opt.inputs.empty() ? "cfcpp-vm" : opt.inputs.front());
+  auto run = Engine{}.execute(module, std::move(request), opt.lifetime);
+  if (run && run->trap)
+    return std::unexpected(std::move(*run->trap));
+  return run;
 }
 
-Json result_json(const ir::Module &m, ir::VM &vm, uint64_t result) {
+Json result_json(const ir::Module &m, Execution &vm) {
   auto report = m.dialect.describe(
-      {{"result", int64_t(result)}, {"steps", int64_t(vm.steps)}});
+      {{"result", int64_t(*vm.value)}, {"steps", int64_t(vm.steps)}});
   // Guest streams are byte strings. Keep even non-UTF-8 output lossless
   // without placing an invalid string in the JSON response.
   auto stream = [&](string key, string &data) {
@@ -49,8 +39,8 @@ Json result_json(const ir::Module &m, ir::VM &vm, uint64_t result) {
   return report;
 }
 
-Invocation parse_request(const Json &row, const string &entry) {
-  Invocation request{entry};
+RunOptions parse_request(const Json &row, const string &entry) {
+  RunOptions request{entry};
   for (auto &[key, value] : row.object()) {
     if (key == "entry") {
       request.entry = value.str();
@@ -103,11 +93,10 @@ Json respond(const Options &opt, const ir::Module &m, const string &entry,
                   "E.vm.unresolved");
     // Only the verified module is shared. A failed run can leave arbitrary
     // guest state including suspended threads and incomplete initializers.
-    ir::VM vm(m, false, opt.vm_memory);
-    auto result = run_guest(opt, vm, std::move(request));
+    auto result = run_guest(opt, m, std::move(request));
     if (!result)
       throw std::move(result).error();
-    report = result_json(m, vm, *result);
+    report = result_json(m, *result);
     report["status"] = "ok";
   } catch (const Error &e) {
     report["error"] = e.json();
@@ -155,8 +144,7 @@ Result<int> execute_vm(const Options &opt, const ir::Module &m, string entry,
                        bool json) {
   if (opt.vm_batch)
     return batch(opt, m, entry);
-  ir::VM vm(m, false, opt.vm_memory);
-  Invocation request{std::move(entry), opt.arguments, opt.program_arguments};
+  RunOptions request{std::move(entry), opt.arguments, opt.program_arguments};
   if (opt.vm_input)
     request.input = *opt.vm_input;
   if (opt.vm_input_file) {
@@ -165,13 +153,17 @@ Result<int> execute_vm(const Options &opt, const ir::Module &m, string entry,
       return std::unexpected(std::move(input).error());
     request.input = std::move(*input);
   }
-  auto result = run_guest(opt, vm, std::move(request));
+  auto result = run_guest(opt, m, std::move(request));
   if (!result)
     return std::unexpected(std::move(result).error());
-  if (json)
-    return opt.send_json(result_json(m, vm, *result));
-  std::cout << vm.output;
-  std::cerr << vm.errors;
-  return *result & 255;
+  if (json) {
+    auto report = result_json(m, *result);
+    if (opt.lifetime)
+      report["lifetime"] = opt.lifetime->json(m.dialect);
+    return opt.send_json(report);
+  }
+  std::cout << result->output;
+  std::cerr << result->errors;
+  return *result->value & 255;
 }
 } // namespace cf

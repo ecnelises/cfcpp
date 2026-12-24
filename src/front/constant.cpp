@@ -706,7 +706,10 @@ ir::Module lower(Context &ctx) {
     // The implicit declarations do not make any standard-library name
     // visible. Compile the needed weak defaults in an isolated context,
     // independent of user macros and header search paths.
-    Options opts;
+    CompileRequest opts{ctx.opt.project};
+    opts.epoch = ctx.opt.epoch;
+    opts.warning = ctx.opt.warning;
+    opts.cross_linux = ctx.opt.cross_linux;
     opts.target = ctx.opt.target;
     opts.dialect = ctx.opt.dialect;
     opts.resources = ctx.opt.resources;

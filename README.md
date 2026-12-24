@@ -6,7 +6,7 @@ cfcpp is an experimental C++ compiler that translates source code to machine cod
 
 ## Quick start
 
-The commands below were verified on x86-64 Linux. Building requires a host compiler and standard library with C++23 and `std::expected` support, GNU Make, and POSIX tools. Development uses GCC 14. Native linking on Linux requires GNU ld and the glibc development files. The test suite and sysroot tools require Python 3.11 or later. cfcpp translates target programs independently of GCC, Clang, and the LLVM frontend, optimizer, code generator, and assembler.
+The quick start runs on x86-64 Linux and Apple Silicon macOS. Building requires a host compiler and standard library with C++23 and `std::expected` support, GNU Make, and POSIX tools. Development uses GCC 14 or Apple Clang 21. Native linking on Linux requires GNU ld and the glibc development files. The test suite and sysroot tools require Python 3.11 or later. cfcpp translates target programs independently of GCC, Clang, and the LLVM frontend, optimizer, code generator, and assembler.
 
 ~~~sh
 make -j4
@@ -43,7 +43,7 @@ The [streams and locales](docs/streams.md) example sums the transactions on each
 | `cfcpp-check` | Checks source in the selected language mode or audits standard headers against a draft |
 | `cfcpp-sysroot` | Lists, downloads, and verifies glibc development environments for supported Linux targets |
 
-The command line is the integration interface. Several tools share the same implementation, so callers can use the compiler as a separate process. Tools can read the source analysis output in `cfcpp.front/1` format. Replayable compilation stages exchange data in `cfcpp.ir/1` format. See [loop.json](tests/ir/loop.json) for an example.
+For an in-process check or checked run, build the [C++23 engine](docs/engine.md) with `make core`. The command line remains the standalone integration interface. Several tools share the same implementation, so callers can use the compiler as a separate process. Tools can read the source analysis output in `cfcpp.front/1` format. Replayable compilation stages exchange data in `cfcpp.ir/1` format. See [loop.json](tests/ir/loop.json) for an example.
 
 ~~~sh
 cfcpp --emit-ast examples/sum.cpp > build/sum.front.json
@@ -75,17 +75,32 @@ Run `cfcpp --run -std=c++23 examples/generator.cpp` for an [in-order binary tree
 |---|---|---|
 | `x86_64-linux` | ELF64 | Native GNU ld and glibc |
 | `aarch64-linux`, `riscv64-linux` | ELF64 | ld.lld, QEMU user mode, and target glibc |
-| `aarch64-darwin` | Mach-O | ld64.lld, Unicorn instruction emulation, and a partial libSystem interface model |
+| `aarch64-darwin` | Mach-O | Native Apple ld and libSystem on Apple Silicon. Cross-host tests use ld64.lld and Unicorn. |
 | `x86_64-windows`, `aarch64-windows` | COFF and PE32+ | lld-link, MinGW-w64/UCRT-oriented imports, Unicorn, and a partial C interface model |
 | `vm` | Verified VM image | cfcpp-vm. See [VM semantics and limitations](docs/vm.md) |
 
-Use `-c` to generate cross-target object files. Linux cross-linking requires a matching runtime environment. Programs that only perform computation can use `-ffreestanding`. Windows and Darwin currently have minimal import declarations. Real operating systems, full startup runtimes, and third-party C++ ABI interoperability still need separate verification. See the [cross-target execution guide](tests/conformance/README.md).
+Use `-c` to generate cross-target object files. Linux cross-linking requires a matching runtime environment. Programs that only perform computation can use `-ffreestanding`. Windows and cross-host Darwin builds have minimal import declarations. Full startup runtimes and third-party C++ ABI interoperability still need separate verification. See the [cross-target execution guide](tests/conformance/README.md).
+
+### Apple Silicon macOS
+
+With Xcode or the Command Line Tools selected, `make -j4` builds the host compiler. The driver accepts `arm64-darwin` and `arm64-apple-darwin` and reports `aarch64-darwin`. It uses system `ld` by default. Both Mach-O objects and assembly target macOS 11.0. Hosted links use `--sysroot`, an existing absolute `SDKROOT` directory, or the macOS SDK found by `xcrun`. Automatic SDK discovery applies only to linking. If no SDK is found, the bundled libSystem text stub provides a limited fallback.
+
+~~~sh
+make darwin
+make darwin DARWIN_FLAGS='--ld=/path/to/llvm/bin/lld'
+build/bin/cfcpp --ld=/path/to/llvm/bin/ld64.lld examples/records.cpp -o build/records
+~~~
+
+`make darwin` checks startup, thread-local storage, clocks and assembly, then exercises mixed objects from Apple Clang and cfcpp. Each `--ld` in `DARWIN_FLAGS` adds a linker to both sets of tests. The ABI report is written to `build/abi-darwin.json`.
+
+The driver selects the Darwin flavor when given the generic `lld` binary. Native freestanding executables still load libSystem through dyld. The restricted stub exposes only the thread-local bootstrap. `-nostdlib` omits that dependency, so the caller must supply any libraries the linker requires.
 
 ## Development and verification
 
 The [EDG comparison guide](docs/edg.md) covers frontend-only checks and native Linux execution. EDG results can be recorded separately from GCC and Clang results.
 
 ~~~sh
+make -j4 roadmap
 make -j4 test TEST_FLAGS=--strict
 make future
 make numeric

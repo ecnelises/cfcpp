@@ -314,9 +314,11 @@ Consecutive non-zero-width bit-fields share a single memory location under [intr
 
 ## Time queries
 
-The [time adapter](../src/ir/vm_time.cpp) reads the host wall and
-monotonic clocks during runtime execution. Local time uses the host time
-zone. Raw clock queries accept only the two modeled guest clock IDs.
+The CLI uses [system services](../src/tools/services.cpp) for realtime,
+monotonic time and local time. The [embedding API](engine.md#clocks-and-entropy)
+uses fixed UTC defaults. The [time adapter](../src/ir/vm_time.cpp)
+decodes clock IDs according to the interpreted target. Realtime uses
+`0` and monotonic time uses `6` on Darwin or `1` on the checked VM and Linux.
 The adapter converts between individual `tm` fields, skips input fields
 ignored by `mktime`, and copies each zone abbreviation to read-only
 storage with guest pointer provenance. The [time header](chrono.md)

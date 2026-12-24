@@ -1,4 +1,4 @@
-#include "front/modules.hpp"
+#include "engine/engine.hpp"
 #include "ir/vm.hpp"
 #include "tools/link.hpp"
 
@@ -15,10 +15,10 @@ Result<int> compile(const Options &opt) {
        opt.module_output == opt.output))
     return failure("use distinct object and module outputs with one source");
   vector<ir::Module> units;
-  front::ModuleGraph graph(opt);
+  CompileRequest request = opt;
+  request.inputs.clear();
   string entry_name = opt.entry;
   vector<string> objects;
-  Json::Array checked;
   for (auto &path : opt.inputs) {
     if (path.ends_with(".o") || path.ends_with(".obj") ||
         path.ends_with(".a") || path.ends_with(".lib")) {
@@ -29,7 +29,7 @@ Result<int> compile(const Options &opt) {
     }
     if (path.ends_with(".cfvm") || path.ends_with(".cfir")) {
       string entry;
-      auto image = read_json(path);
+      auto image = opt.project.json(path);
       if (!image)
         return std::unexpected(std::move(image).error());
       auto m = ir::load_image(*image, entry);
@@ -43,50 +43,39 @@ Result<int> compile(const Options &opt) {
       units.push_back(std::move(m));
       continue;
     }
-    graph.add(path);
+    request.inputs.push_back(path);
   }
-  auto &order = graph.plan();
-  if (order.empty() && (opt.action == EmitBMI || !opt.module_output.empty()))
-    return failure("module output requires a C++ source file");
-  for (auto source : order) {
-    front::Context ctx(opt);
-    auto exported = graph.translate(ctx, *source);
+  if (!request.inputs.empty()) {
+    Product product = opt.action == Check     ? Product::Check
+                      : opt.action == EmitAST ? Product::Tree
+                      : opt.action == EmitBMI ? Product::Interface
+                                              : Product::IR;
+    auto compiled = Engine{}.compile(std::move(request), product,
+                                     !opt.module_output.empty());
+    if (!compiled)
+      return std::unexpected(std::move(compiled).error());
+    if (compiled->rejection)
+      return std::unexpected(std::move(*compiled->rejection));
     if (opt.action == EmitBMI)
-      return opt.send_json(graph.image(*source, exported));
+      return opt.send_json(compiled->interface_image);
     if (!opt.module_output.empty()) {
-      auto data = graph.image(*source, exported).dump(opt.pretty);
-      if (auto result = write_file(opt.module_output, data + "\n"); !result)
-        return std::unexpected(std::move(result).error());
+      auto data = compiled->interface_image.dump(opt.pretty);
+      if (auto status = write_file(opt.module_output, data + "\n"); !status)
+        return std::unexpected(std::move(status).error());
     }
-    if (opt.action == EmitAST) {
-      auto info = ctx.json();
-      if (!source->directives.empty())
-        info["module"] = source->summary();
-      return opt.send_json(info);
-    }
-    if (opt.action == Check) {
-      Json info{{"source", source->path},
-                {"status", "accepted"},
-                {"functions", int(ctx.functions.size())},
-                {"records", int(ctx.records.size())},
-                {"warnings", int(source->warnings.size())}};
-      if (!source->directives.empty())
-        info["module"] = source->summary();
-      checked.push_back(std::move(info));
-      continue;
-    }
-    auto module = front::lower(ctx);
-    ir::optimize(module, opt.level);
-    units.push_back(std::move(module));
-  }
-  if (opt.action == Check) {
-    if (opt.json)
-      return opt.send_json(
-          opt.dialect.describe({{"format", "cfcpp.check/1"},
-                                {"draft", opt.dialect.draft()},
-                                {"target", opt.target.name()},
-                                {"sources", std::move(checked)}}));
-    return 0;
+    if (opt.action == EmitAST || opt.action == Check)
+      return opt.action == Check && !opt.json ? Result<int>(0)
+                                              : opt.send_json(compiled->report);
+    units.push_back(std::move(*compiled->module));
+  } else if (opt.action == EmitBMI || !opt.module_output.empty()) {
+    return failure("module output requires a C++ source file");
+  } else if (opt.action == Check) {
+    if (!opt.json)
+      return 0;
+    return opt.send_json(opt.dialect.describe({{"format", "cfcpp.check/1"},
+                                               {"draft", opt.dialect.draft()},
+                                               {"target", opt.target.name()},
+                                               {"sources", Json::Array{}}}));
   }
   if (units.size() > 1) {
     auto merged = ir::merge(std::move(units));
@@ -105,11 +94,6 @@ Result<int> compile(const Options &opt) {
       return failure("execution needs one module");
     return execute_vm(opt, units.front(), entry_name, opt.json);
   }
-  if (opt.action == Link && !units.empty() && opt.entry.empty() &&
-      (opt.sysroot.empty() || opt.freestanding || opt.nostdlib) &&
-      (units.front().target.os == Target::Darwin ||
-       units.front().target.os == Target::Windows))
-    ir::wrap_main(units.front());
-  return emit_native(opt, units, objects);
+  return emit_native(opt, std::move(units), objects);
 }
 } // namespace cf

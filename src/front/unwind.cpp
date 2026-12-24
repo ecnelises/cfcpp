@@ -129,9 +129,7 @@ void native_state(Context &ctx, ir::Module &module, int stride) {
          {pool.offset(p, deallocator), b.literal(0, ir::Ptr)});
   b.emit(ir::Ret, ir::Void, {p});
   b.mark(full);
-  if (ctx.opt.freestanding || ctx.opt.nostdlib ||
-      (module.target.os == Target::Linux && module.target != Target::host() &&
-       ctx.opt.sysroot.empty())) {
+  if (ctx.opt.freestanding || ctx.opt.nostdlib || ctx.opt.cross_linux) {
     b.emit(ir::Trap);
     return;
   }

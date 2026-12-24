@@ -1,12 +1,12 @@
 #include "ir/vm.hpp"
-#include <cerrno>
-#include <chrono>
 
 namespace cf::ir {
 int64_t VM::file_time() const {
-  using namespace std::chrono;
-  auto now = duration_cast<nanoseconds>(system_clock::now().time_since_epoch());
-  return int64_t(uint64_t(now.count()) + time_offset);
+  auto now = services.clock(GuestServices::Clock::Realtime, false);
+  if (!now)
+    error("cannot get virtual file time", "E.vm.clock");
+  return int64_t(uint64_t(now->seconds) * 1000000000 + now->nanoseconds +
+                 time_offset);
 }
 void VM::file_space(size_t increase) const {
   if (used + file_bytes > memory_limit ||
@@ -23,7 +23,7 @@ VM::File &VM::writable_parent(const string &path) {
   auto parent = path.substr(0, std::max<size_t>(1, path.rfind('/')));
   auto &node = *files.at(parent);
   if (!(node.mode & 0200))
-    throw FileError{EACCES};
+    throw FileError{FileError::Denied};
   return node;
 }
 
@@ -32,9 +32,9 @@ VM::File &VM::writable_parent(const string &path) {
 string VM::file_path(string path, bool follow, bool missing) {
   init_files();
   if (path.empty())
-    throw FileError{ENOENT};
+    throw FileError{FileError::Missing};
   if (path.size() >= 4096)
-    throw FileError{ENAMETOOLONG};
+    throw FileError{FileError::NameTooLong};
   string result = path.front() == '/' ? "/" : working_directory;
   unsigned links = 0;
   size_t pos = 0;
@@ -45,17 +45,17 @@ string VM::file_path(string path, bool follow, bool missing) {
       break;
     auto parent = files.find(result);
     if (parent == files.end())
-      throw FileError{ENOENT};
+      throw FileError{FileError::Missing};
     if (parent->second->kind() != File::Directory)
-      throw FileError{ENOTDIR};
+      throw FileError{FileError::NotDirectory};
     if (!(parent->second->mode & 0100))
-      throw FileError{EACCES};
+      throw FileError{FileError::Denied};
     auto start = pos;
     while (pos < path.size() && path[pos] != '/')
       ++pos;
     auto name = string_view(path).substr(start, pos - start);
     if (name.size() > 255)
-      throw FileError{ENAMETOOLONG};
+      throw FileError{FileError::NameTooLong};
     if (name == ".")
       continue;
     if (name == "..") {
@@ -67,32 +67,32 @@ string VM::file_path(string path, bool follow, bool missing) {
       result += '/';
     result += name;
     if (result.size() >= 4096)
-      throw FileError{ENAMETOOLONG};
+      throw FileError{FileError::NameTooLong};
     auto it = files.find(result);
     if (it == files.end()) {
       if (missing && path.find_first_not_of('/', pos) == string::npos)
         return result;
-      throw FileError{ENOENT};
+      throw FileError{FileError::Missing};
     }
     const auto &node = *it->second;
     if (node.kind() == File::Link && (follow || pos < path.size())) {
       if (++links > 40)
-        throw FileError{ELOOP};
+        throw FileError{FileError::Loop};
       if (node.data.empty())
-        throw FileError{ENOENT};
+        throw FileError{FileError::Missing};
       if (node.data.size() + path.size() - pos >= 4096)
-        throw FileError{ENAMETOOLONG};
+        throw FileError{FileError::NameTooLong};
       result.resize(node.data.front() == '/' ? 1 : base);
       path = node.data + path.substr(pos);
       pos = 0;
     } else if (pos < path.size() && node.kind() != File::Directory)
-      throw FileError{ENOTDIR};
+      throw FileError{FileError::NotDirectory};
   }
   return result;
 }
 VM::FilePtr VM::create_file(const string &path, unsigned mode, string data) {
   if (files.contains(path))
-    throw FileError{EEXIST};
+    throw FileError{FileError::Exists};
   if (files.size() >= 65536)
     error("virtual directory limit exceeded", "E.vm.limit");
   file_space(path.size() + data.size());
@@ -118,32 +118,32 @@ VM::FilePtr VM::open_file(string path, bool create, bool exclusive, bool read,
   auto it = files.find(full);
   if (it == files.end()) {
     if (!create)
-      throw FileError{ENOENT};
+      throw FileError{FileError::Missing};
     if (path.back() == '/')
-      throw FileError{EISDIR};
+      throw FileError{FileError::IsDirectory};
     return create_file(full, File::Regular | 0644);
   }
   if (exclusive)
-    throw FileError{EEXIST};
+    throw FileError{FileError::Exists};
   auto &file = *it->second;
   if (file.kind() == File::Directory)
-    throw FileError{EISDIR};
+    throw FileError{FileError::IsDirectory};
   if ((read && !(file.mode & 0400)) || (write && !(file.mode & 0200)))
-    throw FileError{EACCES};
+    throw FileError{FileError::Denied};
   return it->second;
 }
 void VM::remove_file(const string &path) {
   if (path == "/" || path == working_directory)
-    throw FileError{EBUSY};
+    throw FileError{FileError::Busy};
   auto it = files.find(path);
   if (it == files.end())
-    throw FileError{ENOENT};
+    throw FileError{FileError::Missing};
   auto &parent = writable_parent(path);
   if (it->second->kind() == File::Directory) {
     auto prefix = path + '/';
     auto child = files.lower_bound(prefix);
     if (child != files.end() && child->first.starts_with(prefix))
-      throw FileError{ENOTEMPTY};
+      throw FileError{FileError::NotEmpty};
     --parent.links;
   }
   parent.modified = file_time();
@@ -156,13 +156,13 @@ void VM::rename_file(const string &from, const string &to) {
   if (from == to)
     return;
   if (from == "/" || to == "/")
-    throw FileError{EBUSY};
+    throw FileError{FileError::Busy};
   auto prefix = from + "/";
   if (to.starts_with(prefix))
-    throw FileError{EINVAL};
+    throw FileError{FileError::Invalid};
   auto it = files.find(from);
   if (it == files.end())
-    throw FileError{ENOENT};
+    throw FileError{FileError::Missing};
   auto &source = writable_parent(from);
   auto &destination = writable_parent(to);
   if (auto other = files.find(to); other != files.end()) {
@@ -170,9 +170,9 @@ void VM::rename_file(const string &from, const string &to) {
       return;
     if (it->second->kind() == File::Directory) {
       if (other->second->kind() != File::Directory)
-        throw FileError{ENOTDIR};
+        throw FileError{FileError::NotDirectory};
     } else if (other->second->kind() == File::Directory)
-      throw FileError{EISDIR};
+      throw FileError{FileError::IsDirectory};
     remove_file(to);
   }
   // Move all keys together. A lexicographically adjacent directory can

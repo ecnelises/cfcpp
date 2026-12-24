@@ -115,27 +115,16 @@ vector<ModuleDirective> module_directives(const Tokens &ts, bool strict) {
   return result;
 }
 
-fs::path header_path(const Options &opt, const ModuleDirective &d) {
+fs::path header_path(const CompileRequest &opt, const ModuleDirective &d) {
   if (d.name.size() < 3 || d.name.contains('\0'))
     return {};
   auto name = d.name.substr(1, d.name.size() - 2);
-  vector<fs::path> paths = opt.include;
+  auto paths = header_search(opt);
   if (d.lookup == "include-quote")
     paths.insert(paths.begin(), fs::path(d.loc.file).parent_path());
-  if (!opt.nostdinc) {
-    paths.push_back(opt.resources / "c++/include");
-    paths.push_back(opt.resources / "runtime/include");
-    if (!opt.sysroot.empty()) {
-      auto triple = opt.target.name() + "-gnu";
-      paths.push_back(opt.sysroot / "usr/include" / triple);
-      paths.push_back(opt.sysroot / "usr" / triple / "include");
-      paths.push_back(opt.sysroot / "usr/include");
-      paths.push_back(opt.sysroot / "include");
-    }
-  }
   for (auto &directory : paths) {
     auto path = directory / name;
-    if (fs::is_regular_file(path))
+    if (opt.project.contains(path))
       return path.lexically_normal();
   }
   return {};
@@ -279,7 +268,7 @@ ModuleUnit &ModuleGraph::resolve(ModuleDirective &d) {
     auto path = header_path(opt, d);
     if (path.empty())
       fail(d.loc, "header unit not found: " + d.name, "E.module.header");
-    string name = "@" + fs::weakly_canonical(path).string();
+    string name = "@" + opt.project.identity(path);
     if (auto it = providers.find(name); it != providers.end())
       return *it->second;
     auto found = headers.sources.find(name.substr(1));
@@ -296,7 +285,7 @@ ModuleUnit &ModuleGraph::resolve(ModuleDirective &d) {
            "E.module.standard");
     if (opt.nostdinc || opt.resources.empty())
       fail(d.loc, "no standard library module available", "E.module.missing");
-    auto index = require_input(read_json(opt.resources / "drafts.json"));
+    auto index = require_input(opt.project.json(opt.resources / "drafts.json"));
     const auto &edition = index.at(opt.dialect.base());
     string text;
     for (auto group : {"cpp", "cxx_wrappers", "c_interop"}) {
@@ -304,12 +293,12 @@ ModuleUnit &ModuleGraph::resolve(ModuleDirective &d) {
         continue;
       for (auto &entry : edition.at(group).array()) {
         auto header = entry.str();
-        if (fs::is_regular_file(opt.resources / "c++/include" / header) ||
-            fs::is_regular_file(opt.resources / "runtime/include" / header))
+        if (opt.project.contains(opt.resources / "c++/include" / header) ||
+            opt.project.contains(opt.resources / "runtime/include" / header))
           text += "#include <" + header + ">\n";
       }
     }
-    Options options = opt;
+    CompileRequest options = opt;
     options.include.clear();
     options.defines.clear();
     string label = "<module " + d.name + ">";
@@ -319,7 +308,7 @@ ModuleUnit &ModuleGraph::resolve(ModuleDirective &d) {
   auto file = d.name + ".cfmi";
   std::ranges::replace(file, ':', '-');
   for (auto &dir : opt.module_paths)
-    if (auto path = dir / file; fs::is_regular_file(path))
+    if (auto path = dir / file; opt.project.contains(path))
       return read_interface(path, d.name);
   fail(d.loc, "no provider for imported module '" + d.name + "'",
        "E.module.missing");

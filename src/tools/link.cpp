@@ -1,8 +1,11 @@
 #include "tools/link.hpp"
 #include "backend/backend.hpp"
 #include "ir/vm.hpp"
+#include "tools/process.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 
 namespace cf {
 namespace {
@@ -73,12 +76,56 @@ string ucrt_entry(Target t, bool arguments) {
   module.verify();
   return backend::generate(module).object();
 }
+// Keep SDK discovery on the linker side. The frontend searches cfcpp's
+// own target headers unless the caller explicitly selects a sysroot.
+fs::path macos_sdk() {
+  if (auto root = std::getenv("SDKROOT")) {
+    std::error_code ec;
+    fs::path path = root;
+    if (path.is_absolute() && path != path.root_path() &&
+        fs::is_directory(path, ec))
+      return path;
+  }
+  auto pipe = popen("/usr/bin/xcrun --sdk macosx --show-sdk-path", "r");
+  if (!pipe)
+    return {};
+  char buf[1024];
+  string path;
+  while (std::fgets(buf, sizeof(buf), pipe))
+    path += buf;
+  if (pclose(pipe) || path.empty() || path.front() != '/')
+    return {};
+  if (path.back() == '\n')
+    path.pop_back();
+  return path;
+}
+// Mach-O's __mod_term_func is ignored by modern dyld. Register the
+// translation unit's cleanup with libSystem before running initializers.
+// This also works when the caller links the object without our driver.
+void darwin_termination(ir::Module &module) {
+  ir::Function init;
+  init.name = ".Lcf.register_fini";
+  init.local = true;
+  init.startup = 1;
+  ir::Builder b{init};
+  for (auto &f : module.functions) {
+    if (f.startup != -1)
+      continue;
+    f.startup = 0;
+    int fn = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, f.name);
+    b.emit(ir::Call, ir::I32, {fn}, 0, 0, "atexit");
+  }
+  if (!init.code.empty()) {
+    b.emit(ir::Ret);
+    module.functions.insert(module.functions.begin(), std::move(init));
+  }
+}
 string triple(Target t) {
   auto arch = t.name().substr(0, t.name().find('-'));
   return arch + "-linux-gnu";
 }
 } // namespace
-Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
+Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
                         const vector<string> &objects) {
   Target t = modules.empty() ? opt.target : modules.front().target;
   auto path = default_output(opt, t);
@@ -92,6 +139,16 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
                                     .dump(opt.pretty) +
                                 "\n")
         .transform([] { return 0; });
+  }
+  bool hosted = !opt.freestanding && !opt.nostdlib;
+  for (auto &module : modules) {
+    // Cross-target emulation enters main directly, bypassing dyld.
+    bool wrap = !hosted || (opt.sysroot.empty() && t != Target::host());
+    if (opt.action == Action::Link && opt.entry.empty() && wrap &&
+        (t.os == Target::Darwin || t.os == Target::Windows))
+      ir::wrap_main(module);
+    if (t.os == Target::Darwin && hosted)
+      darwin_termination(module);
   }
   if (opt.action != Action::Link) {
     if (!objects.empty() || modules.size() != 1)
@@ -126,7 +183,6 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
       !objects.empty() || std::ranges::any_of(modules, [](const auto &m) {
         return std::ranges::any_of(m.data, &ir::Data::thread_storage);
       });
-  bool hosted = !opt.freestanding && !opt.nostdlib;
   if (t.os == Target::Linux) {
     bool cross = t != Target::host();
     args = {linker(cross ? "ld.lld" : "ld"),
@@ -206,19 +262,26 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
         return std::unexpected(std::move(status).error());
     }
   } else if (t.os == Target::Darwin) {
-    args = {linker("ld64.lld"),
+    bool native = t == Target::host();
+    auto version = to_string(backend::macos_major) + ".0";
+    args = {linker(native ? "ld" : "ld64.lld"),
             "-arch",
             "arm64",
             "-platform_version",
             "macos",
-            "11.0",
-            "11.0",
+            version,
+            version,
             "-e",
             entry("_main"),
             "-o",
             path};
-    if (!opt.sysroot.empty()) {
-      args.insert(args.end(), {"-syslibroot", opt.sysroot.string()});
+    if (fs::path(args.front()).filename() == "lld")
+      args.insert(args.begin() + 1, {"-flavor", "darwin"});
+    auto sdk = opt.sysroot;
+    if (native && hosted && sdk.empty())
+      sdk = macos_sdk();
+    if (!sdk.empty()) {
+      args.insert(args.end(), {"-syslibroot", sdk.string()});
       if (hosted)
         tail.push_back("-lSystem");
     } else if (hosted) {
@@ -226,10 +289,11 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
       // system's actual libSystem at load time.
       tail.push_back((opt.resources / "runtime/darwin/libSystem.tbd").string());
     }
-    if (!hosted && !opt.nostdlib && tls) {
-      // Even freestanding Mach-O programs use dyld to resolve TLVs.
-      // Expose only the bootstrap symbol required by the descriptor.
-      args.push_back("-dead_strip_dylibs");
+    if (!hosted && !opt.nostdlib && (native || tls)) {
+      // Apple ld requires a libSystem dependency even for a freestanding
+      // dynamic executable. Only expose the TLV bootstrap to guest code.
+      if (!native)
+        args.push_back("-dead_strip_dylibs");
       tail.push_back((opt.resources / "runtime/darwin/tlv.tbd").string());
     }
   } else {
@@ -289,6 +353,8 @@ Result<int> emit_native(const Options &opt, const vector<ir::Module> &modules,
       args.push_back(flag);
   }
   args.insert(args.end(), tail.begin(), tail.end());
-  return spawn(args, opt.verbose);
+  // Apple's /usr/bin/ld shim consults SDKROOT before it can read
+  // -syslibroot. Pass the selected SDK once, even with a stale environment.
+  return spawn(args, opt.verbose, t.os == Target::Darwin ? "SDKROOT" : "");
 }
 } // namespace cf

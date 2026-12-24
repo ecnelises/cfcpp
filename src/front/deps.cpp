@@ -5,7 +5,7 @@
 namespace cf::front {
 namespace {
 struct Scan {
-  const Options &opt;
+  const CompileRequest &opt;
   bool full;
   Json::Array rules;
   void unit(string path, string object) {
@@ -70,10 +70,10 @@ struct Scan {
   }
 };
 } // namespace
-Json scan(const Options &opt) {
-  if (opt.scan_format != "p1689" && opt.scan_format != "full")
+Json scan(const CompileRequest &opt, string_view format) {
+  if (format != "p1689" && format != "full")
     fail("dependency format must be p1689 or full");
-  Scan context{opt, opt.scan_format == "full"};
+  Scan context{opt, format == "full"};
   if (opt.inputs.empty())
     fail("dependency scan needs at least one source");
   for (auto &path : opt.inputs) {

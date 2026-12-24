@@ -29,6 +29,9 @@ def run(*command, expected=0):
 
 
 def execute(program, target):
+    if target == "aarch64-darwin" and platform.system() == "Darwin" and platform.machine() == "arm64":
+        run(program, expected=42)
+        return "native"
     if target.endswith("-linux"):
         arch = target.split("-")[0]
         if platform.system() == "Linux" and arch == platform.machine():
@@ -54,10 +57,12 @@ def compare(args):
                 if level == "-O0":
                     run(args.reference, "--target=" + TRIPLES[target], *flags, ref_level,
                         "-fno-exceptions", "-fno-stack-protector", "-c", source, "-o", ref)
-                run(args.compiler, "--target=" + target, *flags, level, source, ref, "-o", program)
-                engine = execute(program, target)
-                records.append({"target": target, "reference": ref_level, "level": level,
-                                "engine": engine, "result": 42})
+                for ld in args.ld or [None]:
+                    linker = ["--ld=" + ld] if ld else []
+                    run(args.compiler, "--target=" + target, *flags, *linker, level, source, ref, "-o", program)
+                    engine = execute(program, target)
+                    records.append({"target": target, "reference": ref_level, "level": level,
+                                    "linker": ld or "default", "engine": engine, "result": 42})
     return {"compiler": run(args.compiler, "--version").splitlines()[0],
             "reference": run(args.reference, "--version").splitlines()[0],
             "case": "variadic-calls", "checks": records}
@@ -68,6 +73,7 @@ if __name__ == "__main__":
     parser.add_argument("--compiler", default="build/bin/cfcpp")
     parser.add_argument("--reference", default="clang++")
     parser.add_argument("--targets", nargs="+", choices=TRIPLES, default=list(TRIPLES))
+    parser.add_argument("--ld", action="append", help="linker to test, repeat for multiple linkers")
     parser.add_argument("--json", type=Path)
     options = parser.parse_args()
     result = compare(options)

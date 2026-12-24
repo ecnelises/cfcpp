@@ -8,7 +8,11 @@ CPPFLAGS += -Isrc
 CXXFLAGS ?= -O2 -g0
 CXXFLAGS += -std=c++23 -Wall -Wextra -Wpedantic -Wno-missing-field-initializers
 SOURCES := $(sort $(wildcard src/*/*.cpp))
-OBJECTS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(SOURCES))
+CORE_SOURCES := $(filter src/base/% src/front/% src/ir/% src/engine/%,$(SOURCES))
+NATIVE_SOURCES := $(filter src/backend/% src/tools/%,$(SOURCES))
+CORE_OBJECTS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(CORE_SOURCES))
+NATIVE_OBJECTS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(NATIVE_SOURCES))
+CORE := $(BUILD)/lib/libcfcpp.a
 TOOLS := cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check
 BIN := $(BUILD)/bin
 
@@ -23,7 +27,16 @@ $(BIN)/cfcpp-sysroot: scripts/sysroot.py
 	@mkdir -p $(@D)
 	install -m 755 $< $@
 
-$(BIN)/cfcpp: $(OBJECTS)
+.PHONY: core
+core: $(CORE)
+
+$(CORE): $(CORE_OBJECTS)
+	@mkdir -p $(@D)
+	$(RM) $@.tmp
+	$(AR) rcs $@.tmp $^
+	mv -f $@.tmp $@
+
+$(BIN)/cfcpp: $(NATIVE_OBJECTS) $(CORE)
 	@mkdir -p $(@D)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@.tmp
 	mv -f $@.tmp $@
@@ -36,9 +49,33 @@ $(BUILD)/obj/%.o: src/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
--include $(OBJECTS:.o=.d)
+-include $(CORE_OBJECTS:.o=.d) $(NATIVE_OBJECTS:.o=.d)
 
-test check: regression conformance
+test check: regression embedding provider-parity conformance
+
+.PHONY: embedding provider-parity darwin
+$(BUILD)/embedding: tests/embedding.cpp $(CORE)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+embedding: $(BUILD)/embedding
+	$(BUILD)/embedding
+
+$(BUILD)/providers: tests/providers.cpp $(BUILD)/obj/tools/files.o $(CORE)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+provider-parity: all $(BUILD)/providers
+	python3 tests/providers.py --bin $(BIN) --consumer $(BUILD)/providers
+
+darwin: all
+	python3 tests/darwin.py --compiler $(BIN)/cfcpp $(DARWIN_FLAGS)
+	python3 tests/abi.py --compiler $(BIN)/cfcpp --reference $(ABI_REFERENCE) --targets aarch64-darwin --json $(BUILD)/abi-darwin.json --ld=ld $(DARWIN_FLAGS)
+
+.PHONY: roadmap
+roadmap: all embedding provider-parity
+	CFCPP_REVISION="$(shell git rev-parse HEAD 2>/dev/null)" \
+	  CFCPP_HOST_COMPILER="$(shell $(CXX) --version | head -1)" \
+	  CFCPP_BUILD_FLAGS="$(CPPFLAGS) $(CXXFLAGS)" \
+	  python3 tests/roadmap.py --bin $(BIN) --json $(BUILD)/roadmap.json $(ROADMAP_FLAGS)
 
 UCD_FLAGS = $(if $(UCD_ARCHIVE),--archive "$(UCD_ARCHIVE)")
 .PHONY: unicode format-unicode
@@ -169,12 +206,13 @@ install: all
 	install -m 755 $(BIN)/cfcpp $(BIN)/cfcpp-sysroot $(BIN)/cfcpp-verify $(DESTDIR)$(PREFIX)/bin/
 	for name in $(TOOLS); do ln -sf cfcpp $(DESTDIR)$(PREFIX)/bin/$$name; done
 	cp -R lib/c++ lib/runtime lib/drafts.json $(DESTDIR)$(PREFIX)/lib/cfcpp/
-	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/cfcpp/LICENSE
-	install -Dm644 licenses/Unicode.txt $(DESTDIR)$(PREFIX)/share/licenses/cfcpp/Unicode.txt
+	install -d $(DESTDIR)$(PREFIX)/share/licenses/cfcpp
+	install -m 644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/cfcpp/LICENSE
+	install -m 644 licenses/Unicode.txt $(DESTDIR)$(PREFIX)/share/licenses/cfcpp/Unicode.txt
 
 # Test fixtures are inputs to the lexer and diagnostics. Their spelling,
 # line breaks and columns are part of the test.
-STYLE_FILES := $(SOURCES) tests/unicode.cpp tests/abi/varargs.cpp tests/verification/scalars.cpp tests/verification/byte_laws.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
+STYLE_FILES := $(SOURCES) tests/embedding.cpp tests/providers.cpp tests/programs/clock_ids.cpp tests/unicode.cpp tests/abi/varargs.cpp tests/verification/scalars.cpp tests/verification/byte_laws.cpp $(wildcard src/*/*.hpp examples/*.cpp examples/modules/*.cpp examples/modules/*.cppm lib/c++/include/* lib/c++/include/__cf/*)
 STYLE_FILES := $(filter-out lib/c++/include/__cf,$(STYLE_FILES))
 TIDY_CHECKS := $(addprefix tidy-,$(SOURCES))
 
@@ -189,6 +227,6 @@ $(TIDY_CHECKS):
 	$(CLANG_TIDY) --quiet $(@:tidy-%=%) -- $(CPPFLAGS) -std=c++23
 
 clean:
-	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(BUILD)/unicode-test
-	$(RM) $(BUILD)/random-exact.json
+	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(CORE) $(BUILD)/embedding $(BUILD)/providers $(BUILD)/unicode-test
+	$(RM) $(BUILD)/random-exact.json $(BUILD)/abi-darwin.json $(BUILD)/roadmap.json
 	$(RM) $(foreach report,conformance matrix strict future,$(BUILD)/$(report).json $(BUILD)/$(report).xml)

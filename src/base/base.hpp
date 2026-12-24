@@ -54,11 +54,6 @@ template <class T> T require_input(Result<T> result) {
 [[noreturn]] inline void fail(string message) {
   fail({}, std::move(message), "E.driver");
 }
-[[nodiscard]] Result<string> read_file(const fs::path &path);
-[[nodiscard]] Result<Json> read_json(const fs::path &path);
-[[nodiscard]] Result<void> write_file(const fs::path &path, string_view data);
-[[nodiscard]] Result<int> spawn(const vector<string> &args,
-                                bool verbose = false);
 string hex_bytes(string_view bytes);
 string unhex(string_view text);
 uint64_t align_up(uint64_t value, uint64_t align);

@@ -1,0 +1,158 @@
+// Standalone consumer. No CLI objects, host provider or target library.
+#include "engine/engine.hpp"
+#include <stdexcept>
+
+namespace {
+using namespace cf;
+void expect(bool ok, const char *message) {
+  if (!ok)
+    throw std::runtime_error(message);
+}
+
+struct FixtureServices final : GuestServices {
+  std::optional<Time> clock(Clock kind, bool resolution) const override {
+    if (resolution)
+      return Time{0, 100};
+    return Time{kind == Clock::Realtime ? 40 : 30, 0};
+  }
+  bool entropy(std::span<char> bytes) const override {
+    if (bytes.size() != 1)
+      return false;
+    bytes[0] = 2;
+    return true;
+  }
+};
+
+void guest_services(const Engine &engine) {
+  MemoryProject project({{"services.cpp", R"(
+struct Time { long sec, ns; };
+struct Date { int sec, min, hour, day, month, year, weekday, yday, dst;
+              long offset; const char *zone; };
+extern "C" int clock_gettime(int, Time *);
+extern "C" int clock_getres(int, Time *);
+extern "C" int getentropy(void *, unsigned long);
+extern "C" Date *localtime_r(const long *, Date *);
+extern "C" long mktime(Date *);
+int main() {
+  Time a{}, b{}, r{};
+  if (clock_gettime(0,&a) || clock_gettime(1,&b) || clock_getres(1,&r)) return 1;
+  if (clock_gettime(6,&r) != -1 || clock_getres(-1,&r) != -1) return 2;
+  Date d{};
+  long n = -1;
+  if (!localtime_r(&n,&d) || d.year != 69 || d.hour != 23 || d.offset != 0 ||
+      d.zone[0] != 'U' || mktime(&d) != -1) return 3;
+  d.sec += 2;
+  if (mktime(&d) != 1 || d.year != 70 || d.sec != 1) return 4;
+  char c = 7;
+  if (getentropy(&c,1) == -1)
+    return a.sec || a.ns || b.sec || b.ns || r.ns != 1 || c != 7 ? 5 : 0;
+  return b.sec == 30 && r.ns == 100 ? int(a.sec) + c : 6;
+}
+)"}});
+  auto compiled =
+      require_input(engine.compile({project, {"services.cpp"}}, Product::IR));
+  expect(compiled.module.has_value(), "service test compilation failed");
+  FixtureServices fixture;
+  for (bool custom : {false, true, false}) {
+    RunOptions options;
+    if (custom)
+      options.services = fixture;
+    auto run = require_input(engine.execute(*compiled.module, options));
+    expect(run.value == (custom ? 42 : 0), "guest service state leaked");
+  }
+}
+
+RunReport valid(const Engine &engine) {
+  MemoryProject project(
+      {{"src/main.cpp", R"(
+#include "value.h"
+#include "./value.h"
+#if __has_include("stale.h") || defined(STALE) || __has_include("/etc/hosts")
+#error unexpected input
+#endif
+extern "C" int putchar(int);
+extern "C" int getchar();
+int count;
+static_assert(__DATE__[0] == 'J' && __TIME__[0] == '0');
+int main(){ putchar(getchar()); return value + ++count; }
+)"},
+       {"src/value.h", "#pragma once\nconstexpr int value = 41;"}});
+  CompileRequest request{project, {"src/main.cpp"}};
+  auto checked = require_input(engine.check(request));
+  expect(!checked.rejection && checked.warnings.empty(), "check failed");
+  RunOptions opts;
+  opts.input = string(1, '\0');
+  return require_input(engine.run(request, opts));
+}
+} // namespace
+
+int main() {
+  using namespace cf;
+  Engine engine;
+  guest_services(engine);
+  auto first = valid(engine);
+  MemoryProject invalid(
+      {{"src/main.cpp", "#include \"stale.h\"\n"},
+       {"src/stale.h", "#warning hi\n#define STALE 1\nint x = ;"}});
+  CompileRequest broken{invalid, {"src/main.cpp"}};
+  auto bad = require_input(engine.run(broken));
+  expect(!bad.execution && bad.rejection &&
+             bad.rejection->loc.file == "src/stale.h" &&
+             bad.rejection->loc.line == 3 && bad.warnings.size() == 1,
+         "source diagnostic or warning lost");
+  MemoryProject infinite({{"main.cpp", "int main(){for (;;){} }"}});
+  RunOptions limit;
+  limit.steps = 32;
+  auto stopped = require_input(engine.run({infinite, {"main.cpp"}}, limit));
+  expect(stopped.execution && stopped.execution->trap &&
+             stopped.execution->trap->code == "E.vm.limit" &&
+             !stopped.execution->value,
+         "lost VM trap");
+  auto last = valid(engine);
+  for (auto run : {&first, &last}) {
+    expect(!run->rejection && run->warnings.empty() && run->execution &&
+               run->execution->value == 42 &&
+               run->execution->output == string(1, '\0') &&
+               run->execution->errors.empty(),
+           "request data leaked");
+  }
+  expect(first.execution->steps == last.execution->steps,
+         "unexpected VM state");
+
+  for (const char *path :
+       {"../leak", "root/../../leak", "/main.cpp", "./main.cpp"}) {
+    try {
+      MemoryProject invalid_path(
+          {{"main.cpp", ""}, {path, "duplicate or invalid"}});
+      expect(false, "bad project path accepted");
+    } catch (const Error &e) {
+      expect(e.code == "E.project.path", "wrong project path diagnostic");
+    }
+  }
+  MemoryProject isolated({{"main.cpp", "#include \"README.md\"\n"}});
+  auto missing = require_input(engine.check({isolated, {"main.cpp"}}));
+  expect(missing.rejection && missing.rejection->code == "E.cpp",
+         "ambient file lookup");
+  expect(!isolated.contains("/main.cpp") && !isolated.contains("../main.cpp") &&
+             !isolated.read("main.cpp", 1000),
+         "invalid project read");
+  MemoryProject range({{"test.cpp", R"(
+int d=0; struct G { ~G(){ ++d; } };
+int main(){ int a[]{42}; for(auto x : (G{},a)) return d; return 2; }
+)"}});
+  LifetimeTrace trace(2);
+  CompileRequest traced{range, {"test.cpp"}};
+  traced.lifetime = &trace;
+  for (int year : {20, 23}) {
+    traced.dialect.year = year;
+    auto run = require_input(engine.run(traced));
+    using enum LifetimeTrace::Kind;
+    expect(run.execution && run.execution->value == (year == 20 ? 1 : 0) &&
+               trace.truncated() && trace.events().size() == 2 &&
+               trace.events()[1].kind == (year == 20 ? End : ReturnRead),
+           "trace overflow changed result or leaked events");
+  }
+  auto foreign = CompileRequest{isolated, {"main.cpp"}};
+  foreign.target = {Target::ARM64, Target::Darwin};
+  expect(!engine.run(foreign), "native target accepted as checked VM");
+}

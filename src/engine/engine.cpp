@@ -1,0 +1,153 @@
+#include "engine/engine.hpp"
+#include "front/modules.hpp"
+#include "ir/vm.hpp"
+#include <algorithm>
+
+namespace cf {
+Result<Compilation> Engine::compile(CompileRequest request, Product product,
+                                    bool emit_interface) const {
+  if (request.lifetime) {
+    request.lifetime->reset();
+    if (request.target.arch != Target::VM || product != Product::IR)
+      return failure("lifetime observations require checked VM lowering");
+  }
+  if (request.inputs.empty())
+    return failure("expected a C++ source file");
+  if (request.inputs.size() > 1 &&
+      (product == Product::Tree || product == Product::Interface ||
+       emit_interface))
+    return failure("expected one source for this output mode");
+  if (request.level < 0 || request.level > 3 ||
+      std::ranges::find(targets, request.target) == std::end(targets))
+    return failure("unsupported compilation configuration");
+  auto dialect = Dialect::parse(request.dialect.name());
+  if (!dialect)
+    return std::unexpected(std::move(dialect).error());
+  for (const auto &paper : request.dialect.proposals)
+    if (auto status = dialect->enable(paper); !status)
+      return std::unexpected(std::move(status).error());
+  if (*dialect != request.dialect)
+    return failure("invalid language profile");
+  Compilation result;
+  request.eager_library |= product == Product::Tree;
+  request.warning = [&,
+                     sink = std::move(request.warning)](const Json &warning) {
+    result.warnings.push_back(warning);
+    if (sink)
+      sink(warning);
+  };
+  try {
+    front::ModuleGraph graph(request);
+    for (auto &path : request.inputs)
+      graph.add(path);
+    vector<ir::Module> units;
+    Json::Array checked;
+    for (auto source : graph.plan()) {
+      front::Context ctx(request);
+      auto exported = graph.translate(ctx, *source);
+      if (product == Product::Interface || emit_interface)
+        result.interface_image = graph.image(*source, exported);
+      if (product == Product::Interface)
+        continue;
+      if (product == Product::IR) {
+        auto module = front::lower(ctx);
+        ir::optimize(module, request.level);
+        units.push_back(std::move(module));
+        continue;
+      }
+      Json info = product == Product::Tree
+                      ? ctx.json()
+                      : Json{{"source", source->path},
+                             {"status", "accepted"},
+                             {"functions", int(ctx.functions.size())},
+                             {"records", int(ctx.records.size())},
+                             {"warnings", int(source->warnings.size())}};
+      if (!source->directives.empty())
+        info["module"] = source->summary();
+      if (product == Product::Tree)
+        result.report = std::move(info);
+      else
+        checked.push_back(std::move(info));
+    }
+    if (product == Product::Check)
+      result.report =
+          request.dialect.describe({{"format", "cfcpp.check/1"},
+                                    {"draft", request.dialect.draft()},
+                                    {"target", request.target.name()},
+                                    {"sources", std::move(checked)}});
+    if (product == Product::IR)
+      result.module = ir::merge(std::move(units));
+  } catch (const Error &e) {
+    if (e.code == "E.driver" || e.code == "E.input" ||
+        e.code == "E.project.path")
+      return std::unexpected(e);
+    result.rejection = e;
+    result.interface_image = {};
+  }
+  return result;
+}
+
+Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
+                                  LifetimeTrace *lifetime) const {
+  if (options.entry.empty())
+    options.entry = "main";
+  if (!options.argv.empty() &&
+      (!options.args.empty() || options.entry != "main"))
+    return failure("main arguments cannot be combined with raw --arg or "
+                   "alternate entry points");
+  if (!options.memory || !options.steps || options.depth <= 0 ||
+      options.depth > 1024)
+    return failure("invalid VM limits", "E.vm.limit");
+  if (options.input.size() > options.memory)
+    return failure("VM input exceeds memory limit", "E.vm.limit");
+  try {
+    ir::VM vm(module, false, options.memory, options.services);
+    vm.lifetime = lifetime;
+    vm.limit = options.steps;
+    vm.depth_limit = options.depth;
+    vm.input = std::move(options.input);
+    vm.program_arguments.push_back(options.program_name.value_or("cfcpp-vm"));
+    for (auto &arg : options.argv)
+      vm.program_arguments.push_back(std::move(arg));
+    Execution result;
+    try {
+      result.value = vm.run(options.entry, options.args);
+    } catch (const Error &e) {
+      result.trap = e;
+    }
+    result.steps = vm.steps;
+    result.output = std::move(vm.output);
+    result.errors = std::move(vm.errors);
+    return result;
+  } catch (const Error &e) {
+    return std::unexpected(e);
+  }
+}
+
+Result<RunReport> Engine::run(CompileRequest request,
+                              RunOptions options) const {
+  if (request.target != Target{Target::VM, Target::Virtual}) {
+    if (request.lifetime)
+      request.lifetime->reset();
+    return failure("checked runs require the vm target");
+  }
+  if (!options.program_name && !request.inputs.empty())
+    options.program_name = request.inputs.front();
+  if (options.entry.empty())
+    options.entry = request.entry;
+  request.entry = options.entry;
+  auto lifetime = request.lifetime;
+  auto compiled = compile(std::move(request), Product::IR);
+  if (!compiled)
+    return std::unexpected(std::move(compiled).error());
+  RunReport report{std::move(compiled->warnings),
+                   std::move(compiled->rejection)};
+  if (!report.rejection) {
+    auto executed = execute(*compiled->module, std::move(options), lifetime);
+    if (!executed)
+      return std::unexpected(std::move(executed).error());
+    report.execution = std::move(*executed);
+  }
+  return report;
+}
+} // namespace cf

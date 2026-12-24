@@ -12,6 +12,11 @@ string Image::assembly() const {
   bool darwin = target.os == Target::Darwin, win = target.os == Target::Windows;
   string comment = target.arch == Target::ARM64 ? " // " : " # ";
   string text;
+  if (darwin) {
+    auto version = to_string(macos_major) + ", 0";
+    text +=
+        ".build_version macos, " + version + " sdk_version " + version + "\n";
+  }
   auto sym = [&](const string &name) {
     auto s = target.symbol(name);
     if (std::ranges::any_of(s, [](unsigned char c) {
@@ -46,7 +51,8 @@ string Image::assembly() const {
     } else
       text += i == 0   ? ".text\n"
               : i == 2 ? ".data\n"
-              : darwin ? ".section __TEXT,__const\n"
+              : darwin ? (s.refs.empty() ? ".section __TEXT,__const\n"
+                                         : ".section __DATA,__const\n")
               : win    ? ".section .rdata,\"dr\"\n"
                        : ".section .rodata\n";
     text += i == InitArray || i == FiniArray || i == ThreadVars

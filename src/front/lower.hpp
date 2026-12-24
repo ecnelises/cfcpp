@@ -53,6 +53,7 @@ struct Lower {
     Expr origin = nullptr;
     bool conditional = false;
     int previous_handler = 0;
+    uint32_t range_site = 0;
   };
   vector<Lifetime> live, temps;
   // A cleanup can itself exit by throwing. On that edge, only the prefix

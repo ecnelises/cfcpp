@@ -70,11 +70,11 @@ bool Preprocessor::import_header(const Tokens &tokens, size_t begin,
   auto path = find(h);
   // A dependency scan may precede generation of an imported header.
   if (path.empty()) {
-    if (opt.action == Action::Scan)
+    if (opt.scanning)
       return true;
     fail(loc, "header unit not found: " + h.name, "E.module.header");
   }
-  auto key = fs::weakly_canonical(path).string();
+  auto key = opt.project.identity(path);
   if (headers.active.size() >= 128)
     fail(loc, "header import depth exceeded", "E.module.depth");
   if (!headers.active.insert(key).second)

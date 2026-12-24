@@ -1,7 +1,7 @@
 #pragma once
+#include "engine/options.hpp"
 #include "front/token.hpp"
 #include "ir/ir.hpp"
-#include "tools/options.hpp"
 #include <deque>
 #include <memory>
 #include <optional>
@@ -572,7 +572,7 @@ struct ReflectionStore;
 bool structural(Ty type);
 bool consteval_only(Ty type);
 struct Context {
-  const Options &opt;
+  const CompileRequest &opt;
   std::optional<ModuleVisibility> modules;
   TypeSystem types;
   std::deque<Node> nodes;
@@ -614,7 +614,7 @@ struct Context {
   Map<string> literals;
   bool exceptions = false;
   int unique = 0;
-  explicit Context(const Options &options)
+  explicit Context(const CompileRequest &options)
       : opt(options), types(opt.target), names(types.builtins) {}
   Expr make(N k, Loc loc, Ty t = nullptr, Args children = {}, string text = {});
   Expr literal(Loc loc, Ty type, uint64_t n);

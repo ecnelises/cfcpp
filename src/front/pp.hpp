@@ -1,6 +1,6 @@
 #pragma once
+#include "engine/options.hpp"
 #include "front/token.hpp"
-#include "tools/options.hpp"
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -41,7 +41,7 @@ struct HeaderCache {
   std::unordered_set<string> active;
 };
 class Preprocessor {
-  const Options &opt;
+  const CompileRequest &opt;
   std::unordered_map<string, Macro> macros;
   std::unordered_set<string> once, conflicts;
   MacroTable definitions;
@@ -75,12 +75,13 @@ class Preprocessor {
   bool defined(string_view name) const;
 
 public:
-  explicit Preprocessor(const Options &opts, HeaderCache *cache = nullptr);
+  explicit Preprocessor(const CompileRequest &opts,
+                        HeaderCache *cache = nullptr);
   Preprocessed run(const fs::path &path);
   Preprocessed run(const fs::path &path, string_view source);
 };
-uint64_t pp_expression(const Tokens &tokens, const Options &options,
+uint64_t pp_expression(const Tokens &tokens, const CompileRequest &options,
                        const Loc &loc, bool limit = false);
-Json scan(const Options &opt);
-Result<int> preprocess_command(const Options &opt);
+Json scan(const CompileRequest &opt, string_view format);
+vector<fs::path> header_search(const CompileRequest &opt);
 } // namespace cf::front

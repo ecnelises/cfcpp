@@ -5,8 +5,12 @@
 #include "tools/options.hpp"
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
+#include <ctime>
 #include <iostream>
-#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 namespace cf {
 namespace {
@@ -19,6 +23,7 @@ string usage() {
   cfcpp-vm [--entry=name] [--arg=integer ...] [module.json|-] [-- program-args...]
   cfcpp-vm --batch module.json  read one JSON request per line from stdin
   --stdin=file|-  --input=text  --argv0=name  --steps=n  --memory=bytes  --depth=n
+  --trace-lifetime  observe range temporaries with --run --json
   cfcpp-scan-deps [--format=p1689|full] source...
   cfcpp-check [-std=c++23] source...
   cfcpp-check --matrix source...
@@ -100,6 +105,8 @@ Result<void> Options::parse(int argc, char **argv) {
       action = Action::Targets;
     else if (a == "--json" || a == "-fdiagnostics-format=json")
       json = true;
+    else if (a == "--trace-lifetime")
+      trace_lifetime = true;
     else if (a == "--pretty")
       pretty = true;
     else if (a == "-v" || a == "--verbose")
@@ -259,10 +266,47 @@ Result<void> Options::parse(int argc, char **argv) {
       (inputs.empty() || std::ranges::find(inputs, "-") != inputs.end()))
     return failure(
         "standard input cannot supply both VM input and source or IR");
+  if (trace_lifetime && (tool != "cfcpp" || action != Action::Vm || !json ||
+                         vm_batch || target.arch != Target::VM ||
+                         std::ranges::any_of(inputs, [](const auto &p) {
+                           return p.ends_with(".cfir") || p.ends_with(".cfvm");
+                         })))
+    return failure(
+        "--trace-lifetime requires cfcpp --run --json on VM source input");
+  scanning = action == Action::Scan;
+  eager_library |= action == Action::EmitAST || action == Action::Headers;
+  cross_linux =
+      target.os == Target::Linux && target != Target::host() && sysroot.empty();
+  warning = [as_json = json](const Json &j) {
+    if (as_json)
+      std::cerr << j.dump() << '\n';
+    else {
+      const auto &at = j.at("location");
+      Loc loc{at.at("file").str(), at.at("line").integer(),
+              at.at("column").integer()};
+      std::cerr << loc.str() << ": warning: " << j.at("message").str() << '\n';
+    }
+  };
+  epoch = std::time(nullptr);
+  if (auto env = std::getenv("SOURCE_DATE_EPOCH")) {
+    string_view text = env;
+    auto r = std::from_chars(text.data(), text.data() + text.size(), *epoch);
+    if (r.ec != std::errc{} || r.ptr != text.data() + text.size())
+      epoch.reset(); // Diagnose only if a source is preprocessed.
+  }
   if (resources.empty()) {
     std::error_code ec;
-    fs::path exe = fs::read_symlink("/proc/self/exe", ec);
-    if (ec)
+    fs::path exe;
+#ifdef __APPLE__
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    vector<char> buffer(size);
+    if (_NSGetExecutablePath(buffer.data(), &size) == 0)
+      exe = fs::canonical(buffer.data(), ec);
+#else
+    exe = fs::read_symlink("/proc/self/exe", ec);
+#endif
+    if (ec || exe.empty())
       exe = fs::absolute(argv[0]);
     auto prefix = exe.parent_path().parent_path();
     for (auto &base : {prefix / "lib/cfcpp", prefix.parent_path() / "lib",
@@ -282,6 +326,20 @@ Result<int> Options::send(string_view data) const {
 Result<int> Options::send_json(const Json &v) const {
   return send(v.dump(pretty) + "\n");
 }
+namespace {
+Result<int> preprocess_command(const Options &opt) {
+  if (opt.inputs.size() != 1)
+    return failure("expected one source file");
+  auto unit = front::Preprocessor(opt).run(opt.inputs.front());
+  if (opt.action == Action::Tokens) {
+    Json::Array list;
+    for (auto &t : unit.parser_tokens())
+      list.push_back(t.json());
+    return opt.send_json({{"format", "cfcpp.tokens/1"}, {"tokens", list}});
+  } else
+    return opt.send(unit.text());
+}
+} // namespace
 Result<int> run(const Options &opt) {
   using enum Action;
   if (opt.action == Help) {
@@ -323,7 +381,8 @@ Result<int> run(const Options &opt) {
     if (opt.inputs.size() > 1)
       return failure("expected one IR module");
     string entry = opt.entry;
-    auto image = read_json(opt.inputs.empty() ? "-" : opt.inputs.front());
+    auto image =
+        opt.project.json(opt.inputs.empty() ? "-" : opt.inputs.front());
     if (!image)
       return std::unexpected(std::move(image).error());
     auto m = ir::load_image(*image, entry);
@@ -344,26 +403,25 @@ Result<int> run(const Options &opt) {
     if (opt.action == Vm)
       return execute_vm(opt, m, entry, true);
     if (opt.action == Link || opt.action == Codegen || opt.action == Assembly) {
-      if (opt.action == Link && opt.entry.empty() &&
-          (opt.sysroot.empty() || opt.freestanding || opt.nostdlib) &&
-          (m.target.os == Target::Darwin || m.target.os == Target::Windows))
-        ir::wrap_main(m);
-      return emit_native(opt, {m});
+      vector<ir::Module> units;
+      units.push_back(std::move(m));
+      return emit_native(opt, std::move(units));
     }
     return failure("invalid IR action");
   }
   if (opt.action == Matrix || opt.action == Headers)
     return audit(opt);
   if (opt.action == Preprocess || opt.action == Tokens)
-    return front::preprocess_command(opt);
+    return preprocess_command(opt);
   if (opt.action == Scan) {
-    return opt.send_json(front::scan(opt));
+    return opt.send_json(front::scan(opt, opt.scan_format));
   }
   return compile(opt);
 }
 } // namespace cf
 int main(int argc, char **argv) {
-  cf::Options opt;
+  cf::DiskProject project;
+  cf::Options opt(project);
   auto diagnose = [&](const cf::Error &e) {
     if (opt.json)
       std::cerr << e.json().dump() << '\n';
@@ -377,7 +435,12 @@ int main(int argc, char **argv) {
     return 1;
   };
   try {
-    auto result = opt.parse(argc, argv).and_then([&] { return cf::run(opt); });
+    cf::LifetimeTrace lifetime;
+    auto result = opt.parse(argc, argv).and_then([&] {
+      if (opt.trace_lifetime)
+        opt.lifetime = &lifetime;
+      return cf::run(opt);
+    });
     return result ? *result : diagnose(result.error());
   } catch (const cf::Error &e) {
     return diagnose(e);

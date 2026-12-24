@@ -82,7 +82,7 @@ Result<int> audit(const Options &opt) {
       return failure("--headers takes no input files");
     if (opt.resources.empty())
       return failure("cannot locate drafts.json, use --resource-dir");
-    auto index = read_json(opt.resources / "drafts.json");
+    auto index = opt.project.json(opt.resources / "drafts.json");
     if (!index)
       return std::unexpected(std::move(index).error());
     return opt.send_json(
@@ -101,7 +101,7 @@ Result<int> audit(const Options &opt) {
       inputs.emplace_back();
       continue;
     }
-    auto text = read_file(path);
+    auto text = opt.project.read(path);
     if (!text)
       return std::unexpected(std::move(text).error());
     inputs.emplace_back(std::move(*text));

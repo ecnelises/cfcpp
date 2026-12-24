@@ -233,8 +233,7 @@ void Lower::thread_exit(Variable &v) {
   b.emit(ir::Store, ir::Void, {top, node});
   auto t = module.target;
   if (checked || t.os == Target::Windows || ctx.opt.freestanding ||
-      ctx.opt.nostdlib ||
-      (t.os == Target::Linux && t != Target::host() && ctx.opt.sysroot.empty()))
+      ctx.opt.nostdlib || ctx.opt.cross_linux)
     return;
   int done = b.label(), first = b.label();
   b.branch(cast(previous, ir::Ptr, ir::Bool), done, first);
@@ -385,6 +384,7 @@ void Lower::declare(Variable *v) {
   if (v->type->ref()) {
     locals[v] = place(v->init);
     bind_reflection(v);
+    auto live_start = live.size();
     if (v->name == ".range" && ctx.opt.dialect.year >= 23) {
       // [class.temporary] Preserve temporaries of the for-range-initializer
       // in construction order. By-value parameter copies have no origin.
@@ -395,6 +395,19 @@ void Lower::declare(Variable *v) {
       temps.erase(keep, temps.end());
     } else
       extend(v->init, start);
+    // Record the actual cleanup lists after reference binding. Ordinary
+    // reference extension can keep a temporary alive in either edition.
+    if (checked && !eval && ctx.opt.lifetime && v->name == ".range") {
+      auto record = [&](Lifetime &life, bool extended) {
+        if (life.origin && needs_destruction(life.type))
+          life.range_site = ctx.opt.lifetime->schedule(
+              life.origin->loc, life.type->name, extended);
+      };
+      for (size_t i = live_start; i < live.size(); ++i)
+        record(live[i], true);
+      for (size_t i = start; i < temps.size(); ++i)
+        record(temps[i], false);
+    }
     return;
   }
   int p = allocate(v->type);
@@ -531,8 +544,10 @@ void Lower::end_lifetime(Lifetime life) {
   if (checked && const_object(life.type) && needs_destruction(life.type))
     b.emit(ir::Freeze, ir::Void, {p}, 1);
   destroy(p, life.type);
-  if (checked && p != coroutine.promise)
+  if (checked && p != coroutine.promise) {
     b.emit(ir::End, ir::Void, {p});
+    out.code.back().range_site = life.range_site;
+  }
   if (ctx.exceptions && !unwinding && !destruction_of(life.type).no_throw)
     check_exception();
   if (done)
@@ -702,6 +717,12 @@ void Lower::statement(Expr e) {
         v = place(e->arg());
       else
         v = value(e->arg());
+    }
+    // A direct integer load snapshots the return operand before cleanup.
+    if (checked && !eval && ctx.opt.lifetime && v && !out.code.empty()) {
+      auto &last = out.code.back();
+      if (last.dst == v && last.op == ir::Load && last.type == ir::I32)
+        last.return_read = true;
     }
     auto start = rollback.size();
     if (result_address)

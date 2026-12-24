@@ -34,7 +34,7 @@ string macho(const Image &im) {
   Bytes out, symbols, strings;
   int count = im.section_count();
   uint32_t segment = 72 + count * 80, commands = segment + 24 + 24 + 80;
-  uint32_t fileoff = 32 + commands;
+  uint32_t fileoff = align_up(32 + commands, 16);
   out.u32(0xfeedfacf);
   out.u32(0x0100000c);
   out.u32(0);
@@ -43,7 +43,7 @@ string macho(const Image &im) {
   out.u32(commands);
   out.u32(0x2000);
   out.u32(0);
-  out.pad(commands);
+  out.pad(fileoff - 32);
   uint32_t start[Undefined], reloc[Undefined] = {};
   for (int i = 0; i < count; ++i) {
     out.align(16);
@@ -98,7 +98,10 @@ string macho(const Image &im) {
         "__text",          "__const",       "__data",       "__mod_init_func",
         "__mod_term_func", "__thread_data", "__thread_vars"};
     c.fixed(sections[i], 16);
-    c.fixed(i >= 2 ? "__DATA" : "__TEXT", 16);
+    // dyld cannot rebase pointers in executable pages. The linker moves
+    // __DATA,__const into its read-only segment after applying fixups.
+    bool data = i >= Writable || (i == RoData && !im.seg[i].refs.empty());
+    c.fixed(data ? "__DATA" : "__TEXT", 16);
     c.u64(start[i] - fileoff);
     c.u64(im.seg[i].pos());
     c.u32(start[i]);
@@ -116,8 +119,8 @@ string macho(const Image &im) {
   c.u32(0x32);
   c.u32(24);
   c.u32(1);
-  c.u32(11 << 16);
-  c.u32(11 << 16);
+  c.u32(macos_major << 16);
+  c.u32(macos_major << 16);
   c.u32(0);
   c.u32(2);
   c.u32(24);

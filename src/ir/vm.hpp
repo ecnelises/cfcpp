@@ -1,4 +1,6 @@
 #pragma once
+#include "base/lifetime.hpp"
+#include "base/services.hpp"
 #include "ir/byte_state.hpp"
 #include "ir/ir.hpp"
 #include <deque>
@@ -91,6 +93,7 @@ class VM {
     bool end_object(size_t at, size_t size, string_view type);
   };
   const Module &mod;
+  const GuestServices &services;
   bool strict, checked;
   bool observes_environment = false;
   Loc loc;
@@ -251,8 +254,25 @@ class VM {
   size_t file_bytes = 0;
   unsigned temporary_counter = 0;
   std::unordered_map<uint64_t, Stream> streams;
+  // These are guest errno values from the VM branch of <cerrno>. Host
+  // macros (in particular ELOOP and ENOTEMPTY on Darwin) can differ.
   struct FileError {
-    int number;
+    enum Code {
+      NotPermitted = 1,
+      Missing = 2,
+      BadDescriptor = 9,
+      Denied = 13,
+      Busy = 16,
+      Exists = 17,
+      NotDirectory = 20,
+      IsDirectory = 21,
+      Invalid = 22,
+      Range = 34,
+      NameTooLong = 36,
+      NotEmpty = 39,
+      Loop = 40,
+      Unsupported = 95
+    } number;
   };
   struct Directory {
     string path, previous;
@@ -300,9 +320,11 @@ class VM {
 
 public:
   explicit VM(const Module &m, bool constexpr_mode = false,
-              uint64_t memory_bytes = 64ull << 20);
+              uint64_t memory_bytes = 64ull << 20,
+              const GuestServices &services = GuestServices::fixed());
   uint64_t steps = 0, limit = 1000000, memory_limit = 64ull << 20;
   int depth_limit = 512;
+  LifetimeTrace *lifetime = nullptr;
   string output, input, errors;
   vector<string> program_arguments;
   uint64_t run(const string &name, const vector<uint64_t> &args = {});

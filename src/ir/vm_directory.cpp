@@ -1,6 +1,5 @@
 #include "ir/vm.hpp"
 #include <algorithm>
-#include <cerrno>
 
 namespace cf::ir {
 // The LP64 guest uses the Linux x86-64 layout for stat, statvfs and
@@ -22,15 +21,15 @@ std::optional<VM::Value> VM::file_call(const string &name,
     raw.resize(last + 1);
     auto leaf = string_view(raw).substr(raw.rfind('/') + 1);
     if (leaf == "." || leaf == "..")
-      throw FileError{EINVAL};
+      throw FileError{FileError::Invalid};
     auto full = file_path(raw, false, missing);
     if (trailing) {
       auto it = files.find(full);
       if (it == files.end()) {
         if (name != "rename")
-          throw FileError{ENOENT};
+          throw FileError{FileError::Missing};
       } else if (it->second->kind() != File::Directory)
-        throw FileError{ENOTDIR};
+        throw FileError{FileError::NotDirectory};
     }
     return full;
   };
@@ -50,7 +49,7 @@ std::optional<VM::Value> VM::file_call(const string &name,
       auto to = entry(1, true);
       if (files.at(from)->kind() != File::Directory &&
           cstring(args[1]).ends_with('/'))
-        throw FileError{ENOTDIR};
+        throw FileError{FileError::NotDirectory};
       rename_file(from, to);
       return 0;
     }
@@ -65,10 +64,10 @@ std::optional<VM::Value> VM::file_call(const string &name,
     if (count == 2 && name == "link") {
       auto source = files.at(path(0, false));
       if (source->kind() == File::Directory)
-        throw FileError{EPERM};
+        throw FileError{FileError::NotPermitted};
       auto dest = entry(1, true);
       if (files.contains(dest))
-        throw FileError{EEXIST};
+        throw FileError{FileError::Exists};
       if (files.size() >= 65536)
         error("virtual directory limit exceeded", "E.vm.limit");
       file_space(dest.size());
@@ -81,16 +80,16 @@ std::optional<VM::Value> VM::file_call(const string &name,
     if (count == 2 && name == "symlink") {
       auto link = cstring(args[0]);
       if (link.empty())
-        throw FileError{ENOENT};
+        throw FileError{FileError::Missing};
       if (link.size() >= 4096)
-        throw FileError{ENAMETOOLONG};
+        throw FileError{FileError::NameTooLong};
       create_file(entry(1, true), File::Link | 0777, std::move(link));
       return 0;
     }
     if (count == 3 && name == "readlink") {
       auto &link = *files.at(path(0, false));
       if (link.kind() != File::Link || !args[2].bits)
-        throw FileError{EINVAL};
+        throw FileError{FileError::Invalid};
       auto bytes = string_view(link.data).substr(0, args[2].bits);
       put(args[1], bytes, {});
       return bytes.size();
@@ -100,16 +99,16 @@ std::optional<VM::Value> VM::file_call(const string &name,
     if (count == 2 && name == "getcwd") {
       if (args[1].bits <= working_directory.size() &&
           (args[0].bits || args[1].bits))
-        throw FileError{ERANGE};
+        throw FileError{FileError::Range};
       return store_text(args[0], working_directory);
     }
     if (count == 1 && (name == "chdir" || name == "opendir")) {
       auto dir = path();
       auto &node = *files.at(dir);
       if (node.kind() != File::Directory)
-        throw FileError{ENOTDIR};
+        throw FileError{FileError::NotDirectory};
       if (!(node.mode & (name == "chdir" ? 0100 : 0400)))
-        throw FileError{EACCES};
+        throw FileError{FileError::Denied};
       if (name == "chdir") {
         working_directory = dir;
         return 0;
@@ -191,12 +190,12 @@ std::optional<VM::Value> VM::file_call(const string &name,
     if (count == 2 && name == "truncate") {
       auto &file = *files.at(path());
       if (file.kind() == File::Directory)
-        throw FileError{EISDIR};
+        throw FileError{FileError::IsDirectory};
       if (!(file.mode & 0200))
-        throw FileError{EACCES};
+        throw FileError{FileError::Denied};
       size_t bytes = args[1].bits;
       if (int64_t(bytes) < 0)
-        throw FileError{EINVAL};
+        throw FileError{FileError::Invalid};
       auto old = file.data.size();
       if (bytes > old)
         file_space(bytes - old);
@@ -215,13 +214,13 @@ std::optional<VM::Value> VM::file_call(const string &name,
     if (count == 4 && (name == "fchmodat" || name == "utimensat")) {
       auto flags = uint32_t(args[3].bits);
       if (flags & ~0x100u)
-        throw FileError{EINVAL};
+        throw FileError{FileError::Invalid};
       if (int32_t(args[0].bits) != -100)
-        throw FileError{EBADF};
+        throw FileError{FileError::BadDescriptor};
       auto &file = *files.at(path(1, !flags));
       if (name == "fchmodat") {
         if (file.kind() == File::Link)
-          throw FileError{ENOTSUP};
+          throw FileError{FileError::Unsupported};
         file.mode = file.kind() | (args[2].bits & 07777);
       } else if (!args[2].bits)
         file.modified = file_time();
@@ -235,7 +234,7 @@ std::optional<VM::Value> VM::file_call(const string &name,
           file.modified = file_time();
         else if (nanos != 1073741822) {
           if (nanos >= 1000000000)
-            throw FileError{EINVAL};
+            throw FileError{FileError::Invalid};
           file.modified = int64_t(seconds * 1000000000 + nanos);
         }
       }

@@ -103,7 +103,7 @@ Json ModuleGraph::image(const ModuleUnit &root,
 ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
                                         string_view expected) {
   Loc loc{path.string(), 1, 1};
-  auto data = read_json(path);
+  auto data = opt.project.json(path);
   if (!data)
     fail(loc, data.error().what(), "E.module.image");
   try {

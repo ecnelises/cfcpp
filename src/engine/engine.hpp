@@ -1,0 +1,54 @@
+#pragma once
+#include "base/services.hpp"
+#include "engine/options.hpp"
+#include "ir/ir.hpp"
+
+namespace cf {
+enum class Product { Check, Tree, Interface, IR };
+
+struct Compilation {
+  vector<Json> warnings;
+  std::optional<Error> rejection;
+  Json report, interface_image;
+  std::optional<ir::Module> module;
+};
+
+struct RunOptions {
+  string entry;
+  vector<uint64_t> args;
+  vector<string> argv;
+  string input;
+  std::optional<string> program_name;
+  uint64_t steps = 1000000, memory = 64ull << 20;
+  int depth = 512;
+  std::reference_wrapper<const GuestServices> services = GuestServices::fixed();
+};
+
+struct Execution {
+  std::optional<Error> trap;
+  std::optional<uint64_t> value;
+  uint64_t steps = 0;
+  string output, errors;
+};
+
+struct RunReport {
+  vector<Json> warnings;
+  std::optional<Error> rejection;
+  std::optional<Execution> execution;
+};
+
+// Synchronous calls borrow the input project. Nothing in a returned report
+// refers to it, the frontend contexts or the VM.
+class Engine {
+public:
+  Result<Compilation> compile(CompileRequest request, Product product,
+                              bool emit_interface = false) const;
+  Result<Compilation> check(CompileRequest request) const {
+    return compile(std::move(request), Product::Check);
+  }
+  Result<RunReport> run(CompileRequest request, RunOptions options = {}) const;
+  // Like cfcpp-vm, this lower-level operation can also interpret native CFIR.
+  Result<Execution> execute(const ir::Module &module, RunOptions options,
+                            LifetimeTrace *lifetime = nullptr) const;
+};
+} // namespace cf

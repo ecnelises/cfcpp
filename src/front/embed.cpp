@@ -1,6 +1,5 @@
 #include "front/pp.hpp"
 #include <algorithm>
-#include <fstream>
 
 namespace cf::front {
 namespace {
@@ -101,12 +100,10 @@ int Preprocessor::resource(Tokens tokens, const Loc &loc, bool query,
       return 0;
     invalid(loc, "cannot find resource '" + h.name + "'");
   }
-  std::error_code error;
-  auto size = fs::file_size(path, error);
-  std::ifstream input(path, std::ios::binary);
-  if (error || !input)
+  auto size = opt.project.size(path);
+  if (!size)
     invalid(loc, "cannot open resource '" + h.name + "'");
-  auto n = std::min<uint64_t>(size, limit);
+  auto n = std::min(*size, limit);
   if (n > 1000000)
     invalid(loc, "#embed exceeds implementation limit of 1000000 bytes");
   if (query)
@@ -122,14 +119,14 @@ int Preprocessor::resource(Tokens tokens, const Loc &loc, bool query,
     append("if_empty");
   else {
     // Read only the requested prefix, including for sparse resources.
-    string bytes(n, 0);
-    if (!input.read(bytes.data(), n))
+    auto bytes = opt.project.read(path, n);
+    if (!bytes || bytes->size() != n)
       invalid(loc, "embedded resource changed during translation");
     append("prefix");
     for (size_t i = 0; i < n; ++i) {
       if (i)
         out.push_back({Kind::Punct, ",", loc});
-      out.push_back({Kind::Number, to_string(uint8_t(bytes[i])), loc});
+      out.push_back({Kind::Number, to_string(uint8_t((*bytes)[i])), loc});
     }
     append("suffix");
   }

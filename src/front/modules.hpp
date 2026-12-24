@@ -18,7 +18,8 @@ struct ModuleDirective {
 
 // Shared between P1689 scanning and actual compilation.
 vector<ModuleDirective> module_directives(const Tokens &tokens, bool strict);
-fs::path header_path(const Options &opt, const ModuleDirective &directive);
+fs::path header_path(const CompileRequest &opt,
+                     const ModuleDirective &directive);
 
 struct ModuleUnit {
   string path, name;
@@ -57,7 +58,7 @@ struct ModuleScope {
 // A graph owns the preprocessed sources for one driver invocation.
 // Semantic types, template bindings and IR always belong to one Context.
 class ModuleGraph {
-  const Options &opt;
+  const CompileRequest &opt;
   HeaderCache headers;
   std::deque<ModuleUnit> units;
   Map<ModuleUnit *> providers;
@@ -69,7 +70,7 @@ class ModuleGraph {
   void visit(ModuleUnit &unit, const Loc &use);
 
 public:
-  explicit ModuleGraph(const Options &opts) : opt(opts) {}
+  explicit ModuleGraph(const CompileRequest &opts) : opt(opts) {}
   ModuleUnit &add(string path, std::optional<string_view> source = {});
   const vector<ModuleUnit *> &plan(ModuleUnit *only = nullptr);
   PublicNames translate(Context &ctx, const ModuleUnit &root);

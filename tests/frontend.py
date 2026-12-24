@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from backend import TARGETS
+from backend import TARGETS, host_target, linker_for
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -624,6 +624,7 @@ int main() {
                             self.assertEqual((p.returncode, p.stdout), (rc, stdout))
 
         def test_source_cross(self):
+            host = host_target(tool)
             with tempfile.TemporaryDirectory() as tmp:
                 for target in TARGETS:
                     with self.subTest(target=target):
@@ -631,37 +632,36 @@ int main() {
                         exe = Path(tmp) / "program"
                         options = ["-O2", "--target=" + target, "-ffreestanding"]
                         tool("", *options, "-c", src, "-o", exe)
-                        linker = "ld" if target == "x86_64-linux" else "ld.lld" if target.endswith("linux") else \
-                                 "ld64.lld" if target.endswith("darwin") else "lld-link"
+                        linker = linker_for(target, host)
                         if not shutil.which(linker):
                             self.skipTest(linker)
                         tool("", *options, src, "-o", exe)
-                        if target.endswith("linux"):
+                        if target == host or target.endswith("linux"):
                             emu = "qemu-" + target.split("-")[0]
-                            if target != "x86_64-linux" and not shutil.which(emu):
+                            if target != host and not shutil.which(emu):
                                 self.skipTest(emu)
-                            cmd = [exe] if target == "x86_64-linux" else [emu, exe]
+                            cmd = [exe] if target == host else [emu, exe]
                             self.assertEqual(subprocess.run(cmd, timeout=3).returncode, 37)
                         elif __import__("importlib.util").util.find_spec("unicorn"):
                             from emulate import execute
                             self.assertEqual(execute(exe, target), 37)
 
         def test_cross_startup(self):
+            host = host_target(tool)
             with tempfile.TemporaryDirectory() as tmp:
                 for target in TARGETS:
                     with self.subTest(target=target):
-                        linker = ("ld" if target == "x86_64-linux" else "ld.lld" if target.endswith("linux")
-                                  else "ld64.lld" if target.endswith("darwin") else "lld-link")
+                        linker = linker_for(target, host)
                         if not shutil.which(linker):
                             continue
                         exe = Path(tmp) / "startup"
                         tool("", "-ffreestanding", "-O2", "--target=" + target,
                              ROOT / "tests/programs/startup.cpp", "-o", exe)
-                        if target.endswith("linux"):
+                        if target == host or target.endswith("linux"):
                             emu = "qemu-" + target.split("-")[0]
-                            if target != "x86_64-linux" and not shutil.which(emu):
+                            if target != host and not shutil.which(emu):
                                 continue
-                            cmd = [exe] if target == "x86_64-linux" else [emu, exe]
+                            cmd = [exe] if target == host else [emu, exe]
                             self.assertEqual(subprocess.run(cmd, timeout=3).returncode, 42)
                         elif __import__("importlib.util").util.find_spec("unicorn"):
                             from emulate import execute
@@ -732,7 +732,7 @@ static_assert(Y<int>::a == 42);
                                 'int f();int main(){return f()+add(x)+v.size();}')
                 result = json.loads(tool("", "--run", "--json", first, last))
                 self.assertEqual(result["result"], 42)
-                for target in ("vm", "x86_64-linux"):
+                for target in ("vm", host_target(tool)):
                     tool("", "-O2", "--target=" + target, first, last, "-o", exe)
                     if target == "vm":
                         self.assertEqual(json.loads(tool("vm", exe))["result"], 42)

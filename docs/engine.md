@@ -1,0 +1,107 @@
+# In-process compilation and checked execution
+
+Build with `make -j4 core`. The C++23 [API](../src/engine/engine.hpp) is experimental. Compile a consumer with the same host toolchain and standard library as the archive.
+
+```sh
+c++ -std=c++23 -Isrc tests/embedding.cpp build/lib/libcfcpp.a -o build/consumer
+./build/consumer
+```
+
+The consumer supplies its own `main`. A check or checked run takes no temporary project directory, linker, child process, change of directory or redirection of standard streams. The CLI links the same archive with the object encoders and host adapters. The normal installation still installs the tools and their target resources.
+
+```cpp
+#include "engine/engine.hpp"
+
+int main() {
+  cf::MemoryProject project({
+      {"src/main.cpp", "#include \"n.h\"\nint main(){return n;}"},
+      {"src/n.h", "constexpr int n=42;"}});
+  cf::CompileRequest request{project, {"src/main.cpp"}};
+  cf::Engine engine;
+  auto check = engine.check(request);
+  if (!check || check->rejection)
+    return 1;
+  auto run = engine.run(request);
+  if (!run || run->rejection || run->execution->trap)
+    return 2;
+  return run->execution->value == 42 ? 0 : 3;
+}
+```
+
+## Ownership and results
+
+Keep the project and any optional observers alive until the synchronous call returns. The engine copies the settings, creates a module graph for the request and a semantic context per unit, then returns owned data. A new VM starts for each execution. Its guest files are separate from the compiler input tree. Pass bytes including NULs through `RunOptions::input`. Set `steps`, `memory` and `depth` to change VM limits.
+
+* An outer `Result` failure reports a request, input or setup problem.
+* A source rejection carries an `Error` with code, location and notes. Warnings remain available even after a rejection.
+* A completed run has either a guest value or a trap. Inspect `output`, `errors` and `steps` on the execution. A value such as 45 is a successful guest return.
+* Use `compile` for the tree, interface image or typed CFIR. `run` requires the checked VM target. The lower-level `execute` also accepts verified native CFIR under the existing interpreter rules.
+
+## Inputs
+
+Memory projects own a case-sensitive map of relative paths to binary strings. Logical aliases such as `inc/./a.h` use one identity. Absolute paths, root escapes, embedded NULs and duplicate normalized names are invalid. Construction throws `cf::Error` for invalid entries. There is no fallback to host files. A new map represents an edit.
+
+To use the target standard library, include the repository's resource files in the map under `lib/` and set `request.resources = "lib"`. Preserve `c++/include/`, `runtime/include/` and `drafts.json`. Set `include` for ordered user search directories and `module_paths` or `module_files` for precompiled interfaces. The [provider test](../tests/providers.cpp) exercises this with `import std`, a partition and a re-export.
+
+The disk adapter caches probes and reads for a driver invocation. It follows host symlinks and uses canonical paths for header identities. It reads only the requested prefix for a bounded embed. Concurrent edits on disk do not have atomic snapshot semantics. Use an immutable memory project to freeze all inputs before checking.
+
+## Clocks and entropy
+
+The API defaults to C++23, the VM and a UTC preprocessing timestamp of zero. Set `CompileRequest::epoch` to change the date and time macros. The CLI resolves `SOURCE_DATE_EPOCH` or the current time once.
+
+For execution, [GuestServices](../src/base/services.hpp) defaults to fixed realtime, monotonic and CPU clocks starting at zero. Local time is UTC. Virtual sleeps advance the VM offset and guest file timestamps use the realtime clock. Nonempty `getentropy` requests fail when there is no entropy source. A guest that polls a fixed clock without sleeping can exhaust its step limit.
+
+Override just the services you need and assign the provider to `RunOptions::services`. Keep it alive through the synchronous call. [The embedding test](../tests/embedding.cpp) runs the same module with fixed, overridden and fixed services in succession. The CLI supplies [system clocks, local time and entropy](../src/tools/services.cpp). These inputs can vary between runs.
+
+The engine still uses host floating-point facilities and UTC calendar conversion. VM limits do not bound all frontend work. Run untrusted jobs in an isolated environment.
+
+## Range-for lifetime observation
+
+Run the [same source](../examples/range-lifetime.cpp) under two editions.
+
+```sh
+build/bin/cfcpp --run --json --trace-lifetime -std=c++20 examples/range-lifetime.cpp
+build/bin/cfcpp --run --json --trace-lifetime -std=c++23 examples/range-lifetime.cpp
+```
+
+| Edition | Cleanup chosen for `Guard{}` | VM order | Return |
+|---|---|---|---|
+| C++20 / N4861 | End of the full-expression | Lifetime ends, then the return reads `destroyed` | 1 |
+| C++23 / N4950 | Exit from the range scope | Return reads `destroyed`, then the lifetime ends | 0 |
+
+This illustrates P2718R0. Lowering records the actual cleanup list for destructible range initializer temporaries. In `cfcpp.lifetime/1`, a VM `lifetime.end` references the decision through `cause`. A `return.read` reports a direct signed 32-bit load used for a return. Only VM events have step numbers. The log describes one execution. It omits other forms of return expressions and does not provide a general destructor trace.
+
+In C++, attach a `cf::LifetimeTrace` to `request.lifetime` before calling `run`. Compilation resets the log. The default capacity is 1,000 events. Overflow sets `truncated` and preserves execution. The annotations live only on the in-process checked module. Existing CFIR, VM images and untraced CLI results keep their formats.
+
+## Roadmap checkpoint
+
+The starting revision was `e2b6f114`. On Apple Silicon, Apple Clang 21 with `-std=c++23 -O2 -g0` initially failed on declarations for `environ`, `mkdtemp`, `getentropy` and mismatched integer types in `strxfrm`. The first runnable baseline includes just those build fixes and separation of the spawn helper. Two of 33 driver, preprocessor, module and checked-VM tests then failed because the linker default was `ld64.lld` outside PATH.
+
+| Work | Evidence | Remaining boundary |
+|---|---|---|
+| Baseline | `make roadmap` captures 27 CLI observations, streams, status, timings and artifact hashes in `build/roadmap.json` | Compare another build with `ROADMAP_FLAGS='--compare saved.json'`. Timing is excluded from equality. |
+| M0 build and lifetime | `make embedding` links only the archive, checks valid → invalid → limit → valid, retains earlier results and switches runtime services | No stable binary ABI or shared mutable session |
+| M0 inputs | `make provider-parity` compares 19 disk and memory outcomes including diagnostics, embeds and incompatible interfaces. It also compares all three lifetime logs with the CLI | No content-addressed resource pack or disk change tracking |
+| M1 first observation | `python3 tests/run.py build/bin Driver.test_lifetime_observations` checks three editions with tracing on and off | Original byte spans, complete manifests, cancellation and the one-shot wire protocol remain open |
+| Native Darwin | `make darwin` runs native startup, TLS, assembly, and Apple Clang mixed-object tests | Full C++ ABI, cross-unit teardown interleaving and other macOS SDK versions remain unverified |
+
+### Apple Silicon validation
+
+The host ran macOS 27.2 with Apple Clang 21, Apple ld 27106.1 and LLD 24 (`c7dd5f6`). The default and separate build directories produced identical compiler binaries. The stage install ran from outside the repository. The original 27 CLI observations matched, including the three artifact hashes. The in-process and provider tests also passed with AddressSanitizer. The regression runner reported 149 tests with zero failures and 13 skips for unavailable QEMU and Unicorn checks. The LLVM bin directory was on PATH for cross-linking.
+
+```sh
+make -j4 roadmap
+make darwin DARWIN_FLAGS='--ld=/path/to/llvm/bin/lld'
+make regression
+make -j4 BUILD=build-asan CXXFLAGS='-std=c++23 -O0 -g0 -fno-omit-frame-pointer -fsanitize=address' LDFLAGS=-fsanitize=address embedding provider-parity
+```
+
+The focused suite exercises the VM and native Apple Silicon at `-O0` and `-O2` where execution applies. The standard modes passed 3,712 observations for 389 sources before the final assembly metadata and SDK selection adjustments. After those adjustments, the Darwin tests and all 1,336 future-mode observations for 388 sources passed. These counts cover just the following filter.
+
+```sh
+cases='range-for-lifetime|auto-indeterminate|constraint-fold|active-union-subbad|thread-local|/varargs|/va-|/inline-|^modules/|/fenv|/startup|/static-destr|/global-destr|/alignas|/vaarg|/filesystem|/global-|/static-initial|/static-local|/atexit|/alignment|/darwin|/argc|/argv|/errno|/embed|/has-include|/ctime|/time-|/chrono|/zone-|/clock|/random-device|/localtime|/entropy|/current-zone'
+make conformance TEST_FLAGS="--strict -j5 --timeout 60 --filter='$cases'"
+make future TEST_FLAGS="-j5 --timeout 60 --filter='$cases'"
+```
+
+The offline verifier exported 15 obligations for `tests/verification/scalars.cpp` at `-O2` for `aarch64-darwin`. All 32 exported files matched their digest names. Solver results require a separate Z3 run.

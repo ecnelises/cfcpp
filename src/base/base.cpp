@@ -1,11 +1,4 @@
 #include "base/base.hpp"
-#include <cerrno>
-#include <cstring>
-#include <fstream>
-#include <iostream>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 namespace cf {
 Json Loc::json() const {
@@ -27,74 +20,6 @@ Json Error::json() const {
     result["notes"] = std::move(items);
   }
   return result;
-}
-Result<string> read_file(const fs::path &path) {
-  std::ifstream f;
-  if (path != "-") {
-    f.open(path, std::ios::binary);
-    if (!f)
-      return failure("cannot open '" + path.string() +
-                     "': " + std::strerror(errno));
-  }
-  std::istream &in = path == "-" ? std::cin : f;
-  string bytes;
-  char buf[65536];
-  while (in.read(buf, sizeof(buf)) || in.gcount())
-    bytes.append(buf, in.gcount());
-  if (in.bad())
-    return failure("cannot read '" + path.string() + "'");
-  return bytes;
-}
-Result<Json> read_json(const fs::path &path) {
-  return read_file(path).and_then([&](string contents) -> Result<Json> {
-    try {
-      return Json::parse(contents);
-    } catch (const std::runtime_error &e) {
-      return failure(path.string() + ": " + e.what(), "E.input");
-    }
-  });
-}
-Result<void> write_file(const fs::path &path, string_view bytes) {
-  if (path == "-") {
-    std::cout.write(bytes.data(), bytes.size()).flush();
-    if (!std::cout)
-      return failure("cannot write standard output");
-    return {};
-  }
-  std::ofstream f(path, std::ios::binary);
-  if (!f)
-    return failure("cannot write '" + path.string() +
-                   "': " + std::strerror(errno));
-  f.write(bytes.data(), bytes.size());
-  f.close();
-  if (!f)
-    return failure("error writing '" + path.string() + "'");
-  return {};
-}
-Result<int> spawn(const vector<string> &args, bool verbose) {
-  if (args.empty())
-    return failure("empty command");
-  vector<char *> argv;
-  for (auto &arg : args) {
-    if (arg.contains('\0'))
-      return failure("NUL byte in command argument");
-    argv.push_back(const_cast<char *>(arg.c_str()));
-    if (verbose)
-      std::cerr << quote(arg) << ' ';
-  }
-  if (verbose)
-    std::cerr << '\n';
-  argv.push_back(nullptr);
-  pid_t child;
-  int rc =
-      posix_spawnp(&child, argv[0], nullptr, nullptr, argv.data(), environ);
-  if (rc)
-    return failure("cannot run '" + args[0] + "': " + std::strerror(rc));
-  int status;
-  while (waitpid(child, &status, 0) < 0)
-    if (errno != EINTR)
-      return failure("cannot wait for '" + args[0] + "'");
-  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 string hex_bytes(string_view bytes) {
   constexpr auto digits = "0123456789abcdef";
@@ -169,17 +94,6 @@ Result<Target> Target::parse(string name) {
       return target;
   }
   return failure("unsupported target '" + name + "'");
-}
-Target Target::host() {
-#if defined(__aarch64__) && defined(__APPLE__)
-  return {ARM64, Darwin};
-#elif defined(__aarch64__)
-  return {ARM64, Linux};
-#elif defined(__riscv)
-  return {RV64, Linux};
-#else
-  return {X64, Linux};
-#endif
 }
 Result<Dialect> Dialect::parse(string_view s) {
   if (s == "future" || s == "c++future")

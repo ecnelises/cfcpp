@@ -2,9 +2,7 @@
 #include "front/predefined.hpp"
 #include <algorithm>
 #include <charconv>
-#include <cstdlib>
 #include <ctime>
-#include <iostream>
 
 namespace cf::front {
 namespace {
@@ -69,8 +67,8 @@ void check_macro_name(const Token &origin, int year, bool object_like) {
   if (reserved())
     fail(origin.loc, "invalid macro name '" + name + "'", "E.cpp.macro");
 }
-Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
-    : opt(opts), headers(cache ? *cache : local_cache), search(opt.include) {
+vector<fs::path> header_search(const CompileRequest &opt) {
+  auto search = opt.include;
   if (!opt.nostdinc && !opt.resources.empty()) {
     search.push_back(opt.resources / "c++/include");
     search.push_back(opt.resources / "runtime/include");
@@ -84,19 +82,22 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
     search.push_back(opt.sysroot / "usr/include");
     search.push_back(opt.sysroot / "include");
   }
-  auto stamp = std::time(nullptr);
-  if (auto env = std::getenv("SOURCE_DATE_EPOCH")) {
-    string_view text = env;
-    auto r = std::from_chars(text.data(), text.data() + text.size(), stamp);
-    if (r.ec != std::errc{} || r.ptr != text.data() + text.size())
-      fail("invalid SOURCE_DATE_EPOCH");
-  }
+  return search;
+}
+Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
+    : opt(opts), headers(cache ? *cache : local_cache),
+      search(header_search(opt)) {
+  if (!opt.epoch)
+    fail("invalid SOURCE_DATE_EPOCH");
+  std::time_t stamp = *opt.epoch;
   std::tm tm{};
   if (!gmtime_r(&stamp, &tm))
     fail("time outside supported range");
   char buf[64];
-  std::strftime(buf, sizeof(buf), "%b %e %Y", &tm);
-  date = buf;
+  constexpr string_view months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  std::strftime(buf, sizeof(buf), " %e %Y", &tm);
+  date = string(months[tm.tm_mon]) + buf;
   std::strftime(buf, sizeof(buf), "%T", &tm);
   time = buf;
   auto add = [&](string id, string value = "1") {
@@ -150,6 +151,11 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   if (t.os == Target::Darwin) {
     add("__APPLE__");
     add("__MACH__");
+    add("__arm64");
+    add("__arm64__");
+    add("_LP64");
+    add("__LITTLE_ENDIAN__");
+    add("__SIZEOF_LONG_DOUBLE__", "8");
   }
   if (t.arch == Target::X64)
     add("__x86_64__");
@@ -183,10 +189,8 @@ void Preprocessor::warning(const Loc &loc, string message) {
          {"code", "W.cpp"},
          {"message", message}};
   result.warnings.push_back(j);
-  if (opt.json)
-    std::cerr << j.dump() << '\n';
-  else
-    std::cerr << loc.str() << ": warning: " << message << '\n';
+  if (opt.warning)
+    opt.warning(j);
 }
 Preprocessor::Header Preprocessor::header(const Tokens &line, const Loc &loc) {
   if (!line.empty() && line[0].kind == Kind::String) {
@@ -213,15 +217,14 @@ Preprocessor::Header Preprocessor::header(const Tokens &line, const Loc &loc) {
 fs::path Preprocessor::find(const Header &h) {
   if (h.name.contains('\0'))
     return {};
-  std::error_code ec;
   if (!h.system && !files.empty()) {
     auto path = files.back().parent_path() / h.name;
-    if (fs::is_regular_file(path, ec))
+    if (opt.project.contains(path))
       return path.lexically_normal();
   }
   for (auto &dir : search) {
     auto path = dir / h.name;
-    if (fs::is_regular_file(path, ec))
+    if (opt.project.contains(path))
       return path.lexically_normal();
   }
   return {};
@@ -242,8 +245,8 @@ void Preprocessor::include(Tokens tokens, const Loc &loc, bool embed) {
     bad(loc, "cannot find '" + h.name + "'");
   result.includes.push_back(
       {files.back().string(), path.string(), loc, h.system, false});
-  if (!once.contains(fs::weakly_canonical(path).string()))
-    file(path, require_input(read_file(path)));
+  if (!once.contains(opt.project.identity(path)))
+    file(path, require_input(opt.project.read(path)));
 }
 void Preprocessor::file(const fs::path &path, string_view source) {
   if (files.size() >= 200)
@@ -253,8 +256,7 @@ void Preprocessor::file(const fs::path &path, string_view source) {
   // The physical include, not the presumed #line name or the header
   // containing a macro definition, controls deferred library parsing.
   bool library_body =
-      files.size() > 1 && !opt.eager_library && opt.action != Action::Headers &&
-      opt.action != Action::EmitAST && !opt.resources.empty() &&
+      files.size() > 1 && !opt.eager_library && !opt.resources.empty() &&
       path.lexically_normal().string().starts_with(
           (opt.resources / "c++/include").lexically_normal().string() + "/");
   struct Group {
@@ -375,7 +377,7 @@ void Preprocessor::file(const fs::path &path, string_view source) {
         warning(loc, render(line, true));
       } else if (op == "pragma") {
         if (!line.empty() && line[0].is("once"))
-          once.insert(fs::weakly_canonical(path).string());
+          once.insert(opt.project.identity(path));
       } else if (op == "line") {
         line = expand(line);
         if (line.empty() || line.size() > 2 || line[0].kind != Kind::Number)
@@ -407,7 +409,7 @@ Preprocessed Preprocessor::run(const fs::path &path, string_view source) {
   return std::move(result);
 }
 Preprocessed Preprocessor::run(const fs::path &path) {
-  return run(path, require_input(read_file(path)));
+  return run(path, require_input(opt.project.read(path)));
 }
 Tokens Preprocessed::parser_tokens() const {
   Tokens out;
@@ -423,17 +425,5 @@ Tokens Preprocessed::parser_tokens() const {
       out.push_back(std::move(t));
     }
   return out;
-}
-Result<int> preprocess_command(const Options &opt) {
-  if (opt.inputs.size() != 1)
-    return failure("expected one source file");
-  auto unit = Preprocessor(opt).run(opt.inputs.front());
-  if (opt.action == Action::Tokens) {
-    Json::Array list;
-    for (auto &t : unit.parser_tokens())
-      list.push_back(t.json());
-    return opt.send_json({{"format", "cfcpp.tokens/1"}, {"tokens", list}});
-  } else
-    return opt.send(unit.text());
 }
 } // namespace cf::front

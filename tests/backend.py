@@ -12,6 +12,18 @@ TARGETS = {"x86_64-linux": 62, "aarch64-linux": 183, "riscv64-linux": 243,
            "x86_64-windows": 0x8664, "aarch64-windows": 0xaa64, "aarch64-darwin": 0x100000c}
 
 
+def host_target(tool):
+    return json.loads(tool("", "--version", "--json"))["host"]
+
+
+def linker_for(target, host):
+    if target == host:
+        return "ld"
+    if target.endswith("linux"):
+        return "ld.lld"
+    return "lld-link" if target.endswith("windows") else "ld64.lld"
+
+
 def exercise():
     """Calls, stack arguments, mixed floating arithmetic, memory and relocations."""
     i, code = 0, []
@@ -148,11 +160,10 @@ extern "C" int worker() { return ++status.counter; }
                                    cases / "thread-local-link.cpp", both_orders=True)
 
         def check_objects(self, root, first, last, both_orders=False):
+            host = host_target(tool)
             for target in TARGETS:
                 with self.subTest(target=target):
-                    linker = ("ld" if target == "x86_64-linux" else
-                              "ld.lld" if target.endswith("linux") else
-                              "lld-link" if target.endswith("windows") else "ld64.lld")
+                    linker = linker_for(target, host)
                     if not shutil.which(linker):
                         self.skipTest(f"{linker} unavailable")
                     objects = []
@@ -163,9 +174,9 @@ extern "C" int worker() { return ++status.counter; }
                     exe = root / ("joined-" + target)
                     for order in ([objects, objects[::-1]] if both_orders else [objects]):
                         tool("", "--target=" + target, "-ffreestanding", *order, "-o", exe)
-                        if target.endswith("linux"):
+                        if target == host or target.endswith("linux"):
                             command = [exe]
-                            if target != "x86_64-linux":
+                            if target != host:
                                 emulator = "qemu-" + target.split("-")[0]
                                 if not shutil.which(emulator):
                                     self.skipTest(f"{emulator} unavailable")
@@ -176,11 +187,10 @@ extern "C" int worker() { return ++status.counter; }
                             self.assertEqual(execute(exe, target), 42)
 
         def test_link(self):
+            host = host_target(tool)
             with tempfile.TemporaryDirectory() as tmp:
                 for name in TARGETS:
-                    linker = ("ld" if name == "x86_64-linux" else
-                              "ld.lld" if name.endswith("linux") else
-                              "lld-link" if name.endswith("windows") else "ld64.lld")
+                    linker = linker_for(name, host)
                     with self.subTest(target=name):
                         if not shutil.which(linker):
                             self.skipTest(f"{linker} unavailable")
@@ -192,13 +202,13 @@ extern "C" int worker() { return ++status.counter; }
                                 exe = Path(tmp) / "out"
                                 tool("codegen", "--link", "-ffreestanding", opt, "-o", exe, input=text)
                                 self.assertTrue(exe.stat().st_size)
-                                if not name.endswith("linux"):
+                                if name != host and not name.endswith("linux"):
                                     if importlib.util.find_spec("unicorn"):
                                         from emulate import execute
                                         self.assertEqual(execute(exe, name), json.loads(tool("vm", input=text))["result"] & 0xffffffff)
                                     continue
                                 prefix = []
-                                if name != "x86_64-linux":
+                                if name != host:
                                     emulator = "qemu-" + name.split("-")[0]
                                     if not shutil.which(emulator):
                                         self.skipTest(f"{emulator} unavailable")

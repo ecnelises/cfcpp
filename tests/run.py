@@ -41,6 +41,35 @@ class Driver(unittest.TestCase):
         result = json.loads(tool("vm", "--json", "-", input=optimized))
         self.assertEqual((result["result"], result["stdout"], result["stderr"]), (0, expected, ""))
 
+    def test_lifetime_observations(self):
+        src = ROOT / "examples/range-lifetime.cpp"
+        for year, draft, result in [(20, "n4861", 1), (23, "n4950", 0), (26, "n5050", 0)]:
+            flags = ("--run", "--json", f"-std=c++{year}", "-O2", src)
+            plain = json.loads(tool("", *flags))
+            observed = json.loads(tool("", "--trace-lifetime", *flags))
+            log = observed.pop("lifetime")
+            self.assertEqual(plain, observed)
+            self.assertEqual(plain["result"], result)
+            self.assertEqual((log["format"], log["draft"], log["truncated"]),
+                             ("cfcpp.lifetime/1", draft, False))
+            events = log["events"]
+            self.assertEqual([e["id"] for e in events], [1, 2, 3])
+            decision, first, second = events
+            self.assertEqual(decision["cleanup"], "full-expression" if result else "range-scope")
+            self.assertEqual(decision["type"], "Guard")
+            self.assertLess(int(first["step"]), int(second["step"]))
+            end, read = (first, second) if result else (second, first)
+            self.assertEqual((end["kind"], end["cause"]), ("lifetime.end", decision["id"]))
+            self.assertEqual((read["kind"], read["decimal"]), ("return.read", str(result)))
+        self.assertIn("--trace-lifetime requires", tool("", "--trace-lifetime", src, ok=False))
+
+    def test_guest_clock_ids(self):
+        source = ROOT / "tests/programs/clock_ids.cpp"
+        for target in ("vm", "aarch64-darwin", "x86_64-linux"):
+            with self.subTest(target=target):
+                cf = tool("fe", "--target=" + target, "-std=c++26", source)
+                self.assertEqual(json.loads(tool("vm", "-", input=cf))["result"], 42)
+
     def test_checked_function(self):
         code = 'extern "C" int twice(int x) { return 2*x; }'
         result = json.loads(tool("", "--run", "--entry=twice", "--arg=21", "--json", "-", input=code))
