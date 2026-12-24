@@ -28,7 +28,7 @@ Overloads Parser::visible_functions(const string &path, unsigned limit) const {
 vector<string> Parser::function_paths(const string &name,
                                       bool nonmember) const {
   bool qualified = name.contains("::");
-  auto limit = qualified ? 0 : definition_epoch();
+  auto limit = definition_epoch();
   bool local_directives = false;
   if (!qualified)
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
@@ -87,6 +87,20 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
       for (auto &child : i->second)
         include(list, child);
   };
+  auto nominate = [&](vector<string> &list, const string &scope) {
+    auto uses = ctx.namespace_uses.find(scope);
+    if (uses == ctx.namespace_uses.end())
+      return;
+    auto points = ctx.directive_epochs.find(scope);
+    for (auto &target : uses->second) {
+      if (limit && points != ctx.directive_epochs.end()) {
+        auto point = points->second.find(target);
+        if (point != points->second.end() && point->second > limit)
+          continue;
+      }
+      include(list, target);
+    }
+  };
   if (qualified) {
     // [namespace.qual] Search a namespace and its inline set first.
     // Only an empty direct result follows using-directives, independently
@@ -105,7 +119,7 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
       }
       if (!found)
         for (auto &scope : direct)
-          extend(pending, ctx.namespace_uses, scope);
+          nominate(pending, scope);
     }
     return result;
   }
@@ -117,27 +131,13 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
     for (auto &target : it->using_ns)
       include(active, target);
-  auto nominate = [&](const string &scope) {
-    auto uses = ctx.namespace_uses.find(scope);
-    if (uses == ctx.namespace_uses.end())
-      return;
-    auto points = ctx.directive_epochs.find(scope);
-    for (auto &target : uses->second) {
-      if (limit && points != ctx.directive_epochs.end()) {
-        auto point = points->second.find(target);
-        if (point != points->second.end() && point->second > limit)
-          continue;
-      }
-      include(active, target);
-    }
-  };
   size_t expanded = 0;
   for (auto scope = start;; scope = scope_of(scope)) {
-    nominate(scope);
+    nominate(active, scope);
     extend(active, ctx.inline_namespaces, scope);
     while (expanded < active.size()) {
       auto target = active[expanded++];
-      nominate(target);
+      nominate(active, target);
       extend(active, ctx.inline_namespaces, target);
     }
     collect(scope);
@@ -156,7 +156,7 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
                                       bool as_template) const {
   auto chain = paths(name, as_template);
   bool qualified = name.contains("::");
-  auto limit = qualified ? 0 : definition_epoch();
+  auto limit = definition_epoch();
   if (ctx.namespace_uses.empty() && ctx.inline_namespaces.empty() &&
       (qualified || std::ranges::none_of(scopes, [](const Scope &s) {
          return !s.using_ns.empty();
@@ -273,12 +273,14 @@ Function *Parser::select_address(Expr e, Ty target) {
   }
   auto list = explicit_template_args.contains(e) ? &explicit_template_args.at(e)
                                                  : nullptr;
-  auto set = block_calls.contains(e) ? block_calls.at(e).functions
-                                     : functions(e->text, args, e->loc, list,
-                                                 nullptr, nullptr, target);
+  auto set = block_calls.contains(e)
+                 ? block_calls.at(e).functions
+                 : functions(e->text, args, e->loc, list, nullptr, nullptr,
+                             target, false, definition_epoch());
   if (auto extra = additional_sets.find(e); extra != additional_sets.end())
     for (auto &path : extra->second) {
-      auto more = functions(path, args, e->loc, list, nullptr, nullptr, target);
+      auto more = functions(path, args, e->loc, list, nullptr, nullptr, target,
+                            false, definition_epoch());
       set.insert(set.end(), more.begin(), more.end());
     }
   Function *chosen = nullptr;

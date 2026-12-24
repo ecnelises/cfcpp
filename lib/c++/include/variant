@@ -49,9 +49,11 @@ template <class H, class... T> struct variant_alternative<0, variant<H, T...>> {
   using type = H;
 };
 
+// Declare variant_position before the type-based accessors.
+#include <__cf/variant_storage>
+
 #include <__cf/variant_get>
 #include <__cf/variant_select>
-#include <__cf/variant_storage>
 #include <__cf/variant_visit>
 
 template <class... T> class variant {

@@ -132,13 +132,26 @@ with `E.lookup.name` because an integer has no associated namespace.
 A later function in the namespace of an argument can still participate
 through [ADL](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.argdep).
 The [import test](../tests/conformance/cases/modules/lookup-import.cpp)
-exercises both paths in the same template. The reviewed scope in
-[requirements.toml](../tests/conformance/requirements.toml) excludes
-qualified calls and the timing of diagnostics in uninstantiated bodies.
+exercises both paths in the same template.
+
+For [qualified calls](../tests/conformance/cases/templates/lookup-qualified.cpp),
+`N::pick` uses the overloads visible in namespace `N` at definition.
+`T::pick` can find members of the substituted class. The namespace
+limit also applies to [function addresses](../tests/conformance/cases/templates/lookup-qualified-address.cpp)
+and [using-directives](../tests/conformance/cases/templates/lookup-qualified-using.cpp).
+The [reviewed claims](../tests/conformance/requirements.toml) cover
+instantiated bodies. The frontend can still defer diagnostics for
+non-dependent names in unused templates.
+
+The library declares the index overloads of `std::get` before the
+templates that use them. The constrained `ranges::subrange` supplies
+its accessors through a specialization, so [apply](../tests/conformance/cases/library/tuple-apply-subrange.cpp)
+also works when `<tuple>` precedes `<ranges>`. The variant accessors
+see `variant_position` before they form a qualified template-id.
 
 ~~~sh
 python3 tests/conformance/run.py --bin build/bin --targets vm,host \
-  --levels 0 --strict --filter '^(templates|modules)/lookup-'
+  --levels 0 --strict --filter '^(templates|modules)/lookup-|^library/tuple-apply-subrange'
 ~~~
 
 ### Declaration attributes

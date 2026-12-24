@@ -28,14 +28,17 @@ variable and type identities at ordinary uses. In the [regression](../tests/fron
 produce `E.lookup.ambiguous`. Two paths to the same object work, and
 functions remain available for overload resolution.
 
-For [unqualified dependent calls](standards.md#dependent-calls),
+For [dependent calls](standards.md#dependent-calls),
 the saved template tokens carry a declaration sequence number. Nested
 replay keeps the original number. Ordinary lookup checks it both when
 selecting a scope and when forming the overload set. Redeclarations and
 cached specializations keep the first declaration's number. Namespace
 using declarations and directives record when a path became visible.
-ADL searches the associated namespaces at instantiation, including
-when the template was imported.
+Qualified namespace calls and address selection apply the same limit,
+including when lookup follows a using-directive. Class members have
+their own declaration order. A substituted class qualifier can therefore
+select members of a class defined after the template. Only unqualified
+calls add candidates through ADL, including in imported templates.
 
 Move the remaining direct table reads behind a lookup service. As
 dependent expressions acquire a semantic representation, store the

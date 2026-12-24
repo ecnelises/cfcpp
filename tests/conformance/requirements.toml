@@ -75,3 +75,11 @@ support = "implemented"
 positive = ["templates/lookup-late-adl", "templates/lookup-declaration-order"]
 negative = ["templates/lookup-late-scalar"]
 boundary = ["templates/lookup-abbreviated", "templates/lookup-requires", "templates/lookup-using-order", "modules/lookup-import"]
+
+[qualified-function-lookup]
+clause = "temp.res"
+claim = "Use the definition-time namespace overload set for qualified calls and function addresses, while allowing substituted class members."
+support = "implemented"
+positive = ["templates/lookup-qualified"]
+negative = ["templates/lookup-qualified-late"]
+boundary = ["templates/lookup-qualified-using", "templates/lookup-qualified-address"]

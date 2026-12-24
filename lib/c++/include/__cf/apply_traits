@@ -1,18 +1,85 @@
-// Included inside namespace std. The tuple-like headers register their
-// specializations and supply tuple_size and get when a type becomes complete.
+// Included inside namespace std. Qualified lookup in ApplyElements and
+// the tuple constructors needs the index overloads before their definitions.
 template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+template <size_t I, class T>
+using tuple_element_t = typename tuple_element<I, T>::type;
+
+template <class T, size_t N> struct array;
+template <size_t I, class T, size_t N>
+constexpr tuple_element_t<I, array<T, N>> &get(array<T, N> &) noexcept;
+template <size_t I, class T, size_t N>
+constexpr tuple_element_t<I, const array<T, N>> &
+get(const array<T, N> &) noexcept;
+template <size_t I, class T, size_t N>
+constexpr tuple_element_t<I, array<T, N>> &&get(array<T, N> &&) noexcept;
+template <size_t I, class T, size_t N>
+constexpr tuple_element_t<I, const array<T, N>> &&
+get(const array<T, N> &&) noexcept;
+
+template <class A, class B> struct pair;
+template <size_t I, class A, class B>
+constexpr tuple_element_t<I, pair<A, B>> &get(pair<A, B> &) noexcept;
+template <size_t I, class A, class B>
+constexpr tuple_element_t<I, const pair<A, B>> &
+get(const pair<A, B> &) noexcept;
+template <size_t I, class A, class B>
+constexpr tuple_element_t<I, pair<A, B>> &&get(pair<A, B> &&) noexcept;
+template <size_t I, class A, class B>
+constexpr tuple_element_t<I, const pair<A, B>> &&
+get(const pair<A, B> &&) noexcept;
+
+template <class... T> struct tuple;
+template <size_t I, class... T>
+constexpr tuple_element_t<I, tuple<T...>> &get(tuple<T...> &) noexcept;
+template <size_t I, class... T>
+constexpr tuple_element_t<I, const tuple<T...>> &
+get(const tuple<T...> &) noexcept;
+template <size_t I, class... T>
+constexpr tuple_element_t<I, tuple<T...>> &&get(tuple<T...> &&) noexcept;
+template <size_t I, class... T>
+constexpr tuple_element_t<I, const tuple<T...>> &&
+get(const tuple<T...> &&) noexcept;
+#if __cplusplus >= 202603L
+
+template <class T> class complex;
+template <size_t I, class T> constexpr T &get(complex<T> &) noexcept;
+template <size_t I, class T>
+constexpr const T &get(const complex<T> &) noexcept;
+template <size_t I, class T> constexpr T &&get(complex<T> &&) noexcept;
+template <size_t I, class T>
+constexpr const T &&get(const complex<T> &&) noexcept;
+#endif
+
 namespace __cf {
 template <class T> inline constexpr bool tuple_like = false;
 
+// The constrained ranges::subrange is declared after <type_traits>.
+// Its specialization supplies the ranges overloads without opening ADL.
+template <class T> struct TupleAccess {
+  template <size_t I, class P>
+  static constexpr decltype(auto) at(P &&p) noexcept {
+    return std::get<I>(static_cast<P &&>(p));
+  }
+};
+template <size_t I, class P>
+constexpr decltype(auto) tuple_get(P &&p) noexcept(noexcept(
+    TupleAccess<remove_cvref_t<P>>::template at<I>(static_cast<P &&>(p)))) {
+  return TupleAccess<remove_cvref_t<P>>::template at<I>(static_cast<P &&>(p));
+}
+
 template <class F, class P, size_t N, class... Args>
 struct ApplyElements
-    : ApplyElements<F, P, N - 1, decltype(std::get<N - 1>(std::declval<P>())),
+    : ApplyElements<F, P, N - 1,
+                    decltype(std::__cf::tuple_get<N - 1>(std::declval<P>())),
                     Args...> {
   using Rest =
-      ApplyElements<F, P, N - 1, decltype(std::get<N - 1>(std::declval<P>())),
+      ApplyElements<F, P, N - 1,
+                    decltype(std::__cf::tuple_get<N - 1>(std::declval<P>())),
                     Args...>;
   static constexpr bool no_throw =
-      Rest::no_throw && noexcept(std::get<N - 1>(std::declval<P>()));
+      Rest::no_throw &&
+      noexcept(std::__cf::tuple_get<N - 1>(std::declval<P>()));
 };
 template <class F, class P, class... Args>
 struct ApplyElements<F, P, 0, Args...> : invoke_result<F, Args...> {

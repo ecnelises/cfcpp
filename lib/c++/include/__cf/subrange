@@ -194,6 +194,14 @@ constexpr auto get(subrange<I, S, K> &&r) {
 }
 } // namespace ranges
 using ranges::get;
+namespace __cf {
+template <class It, class S, ranges::subrange_kind K>
+struct TupleAccess<ranges::subrange<It, S, K>> {
+  template <size_t I, class P> static constexpr auto at(P &&p) {
+    return std::ranges::get<I>(static_cast<P &&>(p));
+  }
+};
+} // namespace __cf
 template <class I, class S, ranges::subrange_kind K>
 struct tuple_size<ranges::subrange<I, S, K>> : integral_constant<size_t, 2> {};
 template <class I, class S, ranges::subrange_kind K>

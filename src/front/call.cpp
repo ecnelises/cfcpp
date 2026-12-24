@@ -201,7 +201,7 @@ Expr Parser::named(string name, Loc loc) {
     return ctx.string_node({Kind::String, "", loc}, q);
   }
   bool unqualified_id = !name.contains("::");
-  auto limit = unqualified_id ? definition_epoch() : 0;
+  auto limit = definition_epoch();
   Overloads set;
   bool generic = false;
   auto paths_found = function_paths(name);
@@ -915,7 +915,7 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
         block_calls.contains(callee) ? &block_calls.at(callee) : nullptr;
     bool spliced = callee->bits == 2 && callee->fn;
     bool ordinary = unqualified_calls.contains(callee);
-    auto limit = ordinary ? definition_epoch() : 0;
+    auto limit = definition_epoch();
     auto candidates = [&](const string &path) {
       return functions(path, args, loc, explicit_list, nullptr, object, nullptr,
                        false, limit);

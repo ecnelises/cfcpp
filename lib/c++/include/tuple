@@ -286,7 +286,7 @@ template <class F, class T, size_t... I>
 constexpr decltype(auto) __apply(F &&f, T &&args,
                                  integer_sequence<size_t, I...>) {
   return std::invoke(static_cast<F &&>(f),
-                     std::get<I>(static_cast<T &&>(args))...);
+                     std::__cf::tuple_get<I>(static_cast<T &&>(args))...);
 }
 template <class F, class T>
 #if __cplusplus >= 202603L
@@ -306,7 +306,7 @@ constexpr decltype(auto) apply(F &&f, T &&args) {
 }
 template <class R, class T, size_t... I>
 constexpr R __from_tuple(T &&args, integer_sequence<size_t, I...>) {
-  return R(std::get<I>(static_cast<T &&>(args))...);
+  return R(std::__cf::tuple_get<I>(static_cast<T &&>(args))...);
 }
 template <class R, class T>
 #if __cplusplus >= 202302L
@@ -316,7 +316,7 @@ constexpr R make_from_tuple(T &&args) {
 #if __cplusplus >= 202302L
   if constexpr (tuple_size_v<remove_cvref_t<T>> == 1)
     static_assert(!reference_constructs_from_temporary_v<
-                  R, decltype(std::get<0>(std::declval<T>()))>);
+                  R, decltype(std::__cf::tuple_get<0>(std::declval<T>()))>);
 #endif
   return std::__from_tuple<R>(
       static_cast<T &&>(args),
@@ -337,9 +337,10 @@ using __cat_element_t =
 template <size_t I, class A, class B>
 constexpr decltype(auto) __cat_pick(A &&a, B &&b) {
   if constexpr (I < tuple_size_v<remove_cvref_t<A>>)
-    return std::get<I>(static_cast<A &&>(a));
+    return std::__cf::tuple_get<I>(static_cast<A &&>(a));
   else
-    return std::get<I - tuple_size_v<remove_cvref_t<A>>>(static_cast<B &&>(b));
+    return std::__cf::tuple_get<I - tuple_size_v<remove_cvref_t<A>>>(
+        static_cast<B &&>(b));
 }
 template <class A, class B, size_t... I>
 constexpr auto __cat_pair(A &&a, B &&b, integer_sequence<size_t, I...>) {
