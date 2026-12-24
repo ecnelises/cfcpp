@@ -1,0 +1,117 @@
+#pragma once
+#include <concepts>
+#include <stop_token>
+#include <utility>
+
+namespace std::execution {
+namespace __detail {
+template <class E, class Query, class... Args>
+concept HasQuery = requires(const E &e, Query q, Args &&...args) {
+  e.query(q, static_cast<Args &&>(args)...);
+};
+
+// Permit an environment to own move-only values while keeping assignment
+// out of its interface.
+struct Fixed {
+  Fixed() = default;
+  Fixed(const Fixed &) = default;
+  Fixed(Fixed &&) = default;
+  Fixed &operator=(const Fixed &) = delete;
+  Fixed &operator=(Fixed &&) = delete;
+};
+} // namespace __detail
+
+template <class QueryTag, class ValueType> struct prop {
+  QueryTag __tag;
+  ValueType __value;
+  [[no_unique_address]] __detail::Fixed __fixed{};
+  template <class... Args>
+  constexpr const ValueType &query(QueryTag, Args &&...) const noexcept {
+    return __value;
+  }
+};
+template <class Q, class V> prop(Q, V) -> prop<Q, unwrap_reference_t<V>>;
+
+template <class... Envs> struct env;
+template <> struct env<> {
+  [[no_unique_address]] __detail::Fixed __fixed{};
+};
+
+template <class Head, class... Tail> struct env<Head, Tail...> {
+  [[no_unique_address]] Head __first;
+  [[no_unique_address]] env<Tail...> __rest;
+  constexpr env(Head head,
+                Tail... tail) noexcept(is_nothrow_move_constructible_v<Head> &&
+                                       (is_nothrow_move_constructible_v<Tail> &&
+                                        ...))
+      : __first(static_cast<Head &&>(head)),
+        __rest(static_cast<Tail &&>(tail)...) {}
+
+  template <class Q, class... A>
+    requires __detail::HasQuery<Head, Q, A...>
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(__first.query(q, static_cast<A &&>(a)...))) {
+    return __first.query(q, static_cast<A &&>(a)...);
+  }
+
+  template <class Q, class... A>
+    requires(!__detail::HasQuery<Head, Q, A...> &&
+             __detail::HasQuery<env<Tail...>, Q, A...>)
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(__rest.query(q, static_cast<A &&>(a)...))) {
+    return __rest.query(q, static_cast<A &&>(a)...);
+  }
+};
+template <class... E> env(E...) -> env<unwrap_reference_t<E>...>;
+
+struct get_env_t {
+  template <class T>
+  constexpr decltype(auto) operator()(const T &obj) const noexcept {
+    if constexpr (requires { obj.get_env(); }) {
+      static_assert(noexcept(obj.get_env()));
+      return obj.get_env();
+    } else
+      return env<>{};
+  }
+};
+inline constexpr get_env_t get_env{};
+template <class T> using env_of_t = decltype(get_env(declval<T>()));
+} // namespace std::execution
+
+namespace std {
+struct forwarding_query_t {
+  template <class Q> constexpr bool operator()(const Q &q) const noexcept {
+    if constexpr (requires { q.query(*this); }) {
+      static_assert(noexcept(q.query(*this)) &&
+                    is_same_v<decltype(q.query(*this)), bool>);
+      return q.query(*this);
+    } else
+      return derived_from<Q, forwarding_query_t>;
+  }
+};
+inline constexpr forwarding_query_t forwarding_query{};
+
+struct get_allocator_t : forwarding_query_t {
+  template <class E>
+    requires execution::__detail::HasQuery<E, get_allocator_t>
+  constexpr decltype(auto) operator()(const E &e) const noexcept {
+    static_assert(noexcept(e.query(*this)));
+    return e.query(*this);
+  }
+};
+inline constexpr get_allocator_t get_allocator{};
+
+struct get_stop_token_t : forwarding_query_t {
+  template <class E>
+  constexpr decltype(auto) operator()(const E &e) const noexcept {
+    if constexpr (execution::__detail::HasQuery<E, get_stop_token_t>) {
+      static_assert(noexcept(e.query(*this)));
+      return e.query(*this);
+    } else
+      return never_stop_token{};
+  }
+};
+inline constexpr get_stop_token_t get_stop_token{};
+template <class T>
+using stop_token_of_t = remove_cvref_t<decltype(get_stop_token(declval<T>()))>;
+} // namespace std

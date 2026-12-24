@@ -1,0 +1,259 @@
+#pragma once
+#include <__cf/exec_adapt>
+
+namespace std::execution {
+namespace __detail {
+// Initialize immovable operation states directly in their final storage.
+template <class S, class R> struct Link {
+  S &&source;
+  R receiver;
+  using Op = connect_result_t<S, R>;
+  constexpr operator Op() && noexcept(noexcept(
+      execution::connect(static_cast<S &&>(source), std::move(receiver)))) {
+    return execution::connect(static_cast<S &&>(source), std::move(receiver));
+  }
+};
+
+template <class Sch> struct StartEnv {
+  Sch scheduler;
+  constexpr Sch query(get_start_scheduler_t) const noexcept {
+    return scheduler;
+  }
+  constexpr decltype(auto) query(get_domain_t q) const noexcept
+    requires HasQuery<Sch, get_domain_t>
+  {
+    return scheduler.query(q);
+  }
+};
+template <class Tag, class S, class E>
+constexpr auto let_env(const S &s, const E &e) noexcept {
+  if constexpr (requires { get_completion_scheduler<Tag>(get_env(s), e); }) {
+    auto sch = get_completion_scheduler<Tag>(get_env(s), e);
+    return StartEnv<decltype(sch)>{std::move(sch)};
+  } else if constexpr (requires { get_completion_domain<Tag>(get_env(s), e); })
+    return prop{get_domain, get_completion_domain<Tag>(get_env(s), e)};
+  else
+    return env<>{};
+}
+template <class Tag, class S, class E>
+using LetEnv =
+    decltype(__detail::let_env<Tag>(declval<S>(), declval<Forward<E>>()));
+template <class Tag, class S, class E>
+using InnerEnv = Joined<const LetEnv<Tag, S, E> &, Forward<E>>;
+
+template <class R, class Head> struct InnerReceiver {
+  using receiver_concept = receiver_tag;
+  R *receiver;
+  const Head *head;
+  constexpr auto get_env() const noexcept {
+    return Joined<const Head &, Forward<env_of_t<R>>>{
+        *head, {execution::get_env(*receiver)}};
+  }
+  template <class... A> constexpr void set_value(A &&...a) && noexcept {
+    execution::set_value(std::move(*receiver), static_cast<A &&>(a)...);
+  }
+  template <class E> constexpr void set_error(E &&e) && noexcept {
+    execution::set_error(std::move(*receiver), static_cast<E &&>(e));
+  }
+  constexpr void set_stopped() && noexcept {
+    execution::set_stopped(std::move(*receiver));
+  }
+};
+
+template <class E> struct Probe {
+  using receiver_concept = receiver_tag;
+  E get_env() const noexcept;
+  template <class... A> void set_value(A &&...) && noexcept {}
+  template <class Err> void set_error(Err &&) && noexcept {}
+  void set_stopped() && noexcept {}
+};
+template <class S, class E> consteval bool safe_connection() {
+  if constexpr (requires {
+                  execution::connect(declval<S>(), declval<Probe<E>>());
+                })
+    return noexcept(execution::connect(declval<S>(), declval<Probe<E>>()));
+  else
+    return false;
+}
+
+template <class Signal, class S, class F, class... E> struct LetSignatures {
+  template <class... A> static consteval auto next(List<A...>) {
+    if constexpr ((constructible_from<decay_t<A>, A> && ...) &&
+                  is_invocable_v<F, decay_t<A> &...>) {
+      using Child = invoke_result_t<F, decay_t<A> &...>;
+      if constexpr (sender<Child>) {
+        auto cs =
+            execution::get_completion_signatures<Child,
+                                                 InnerEnv<Signal, S, E>...>();
+        using Env = tuple_element_t<0, tuple<InnerEnv<Signal, S, E>..., env<>>>;
+        constexpr bool safe =
+            is_nothrow_constructible_v<DecayedTuple<A...>, A...> &&
+            is_nothrow_invocable_v<F, decay_t<A> &...> &&
+            __detail::safe_connection<Child, Env>();
+        return Concat<AsList<decltype(cs)>, Failure<!safe>>{};
+      } else {
+        throw exception{};
+        return List<>{};
+      }
+    } else {
+      throw exception{};
+      return List<>{};
+    }
+  }
+  template <class Sig> static consteval auto map() {
+    if constexpr (is_same_v<typename Signature<Sig>::tag, Signal>)
+      return next(typename Signature<Sig>::args{});
+    else
+      return List<Sig>{};
+  }
+  template <class... Sig>
+  static consteval auto transform(completion_signatures<Sig...>) {
+    return __detail::combine(map<Sig>()...);
+  }
+};
+
+template <class State, class E> struct LetReceiver {
+  using receiver_concept = receiver_tag;
+  State *state;
+  constexpr Forward<E> get_env() const noexcept {
+    return {execution::get_env(state->receiver)};
+  }
+  template <class... A> constexpr void set_value(A &&...a) && noexcept {
+    state->complete(execution::set_value, static_cast<A &&>(a)...);
+  }
+  template <class Err> constexpr void set_error(Err &&e) && noexcept {
+    state->complete(execution::set_error, static_cast<Err &&>(e));
+  }
+  constexpr void set_stopped() && noexcept {
+    state->complete(execution::set_stopped);
+  }
+};
+template <class Signal, class F, class Next, class Sig,
+          bool Match = is_same_v<Signal, typename Signature<Sig>::tag>>
+struct LetBranch {
+  using args = List<>;
+  using ops = List<>;
+};
+template <class Signal, class F, class Next, class Tag, class... A>
+struct LetBranch<Signal, F, Next, Tag(A...), true> {
+  using args = List<DecayedTuple<A...>>;
+  using ops = List<connect_result_t<invoke_result_t<F, decay_t<A> &...>, Next>>;
+};
+template <class Signal, class F, class Next, class First, class CS>
+struct LetStorage;
+template <class Signal, class F, class Next, class First, class... Sig>
+struct LetStorage<Signal, F, Next, First, completion_signatures<Sig...>> {
+  using Args =
+      Unique<Concat<List<monostate>,
+                    typename LetBranch<Signal, F, Next, Sig>::args...>>;
+  using Ops = Unique<Concat<List<monostate, First>,
+                            typename LetBranch<Signal, F, Next, Sig>::ops...>>;
+  Apply<Args, variant> values;
+  Apply<Ops, variant> states;
+};
+
+template <class Signal, class S, class F, class R> struct LetState {
+  using operation_state_concept = operation_state_tag;
+  using E = env_of_t<R>;
+  using Head = LetEnv<Signal, S, E>;
+  using Next = InnerReceiver<R, Head>;
+  R receiver;
+  F function;
+  Head head;
+  using Proxy = LetReceiver<LetState, E>;
+  using First = connect_result_t<S, Proxy>;
+  using CS = completion_signatures_of_t<S, Forward<E>>;
+
+  LetStorage<Signal, F, Next, First, CS> storage;
+
+  template <class U, class V>
+  constexpr LetState(S &&s, U &&r, V &&f)
+      : receiver(static_cast<U &&>(r)), function(static_cast<V &&>(f)),
+        head(__detail::let_env<Signal>(
+            s, Forward<E>{execution::get_env(receiver)})) {
+    storage.states.template emplace<First>(
+        Link<S, Proxy>{static_cast<S &&>(s), Proxy{this}});
+  }
+  LetState(LetState &&) = delete;
+  constexpr void start() noexcept {
+    execution::start(std::get<First>(storage.states));
+  }
+
+  template <class... A> constexpr void launch(A &&...a) {
+    using Args = DecayedTuple<A...>;
+    using Child = invoke_result_t<F, decay_t<A> &...>;
+    using Op = connect_result_t<Child, Next>;
+    auto &saved =
+        storage.values.template emplace<Args>(static_cast<A &&>(a)...);
+    // The first operation can own the input values. Preserve them before
+    // releasing its resources and running the continuation.
+    storage.states.template emplace<monostate>();
+    auto &&child = std::apply(std::move(function), saved);
+    auto &op = storage.states.template emplace<Op>(Link<Child, Next>{
+        static_cast<Child &&>(child), Next{&receiver, &head}});
+    execution::start(op);
+  }
+  template <class Tag, class... A>
+  constexpr void complete(Tag t, A &&...a) noexcept {
+    if constexpr (!is_same_v<Tag, Signal>)
+      t(std::move(receiver), static_cast<A &&>(a)...);
+    else {
+      using Child = invoke_result_t<F, decay_t<A> &...>;
+      constexpr bool safe =
+          is_nothrow_constructible_v<DecayedTuple<A...>, A...> &&
+          is_nothrow_invocable_v<F, decay_t<A> &...> &&
+          noexcept(execution::connect(declval<Child>(), declval<Next>()));
+      if constexpr (safe)
+        launch(static_cast<A &&>(a)...);
+      else {
+        try {
+          launch(static_cast<A &&>(a)...);
+        } catch (...) {
+          execution::set_error(std::move(receiver), std::current_exception());
+        }
+      }
+    }
+  }
+};
+
+template <class Tag, class Signal, class F, class S> struct LetSender {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] Tag __tag;
+  [[no_unique_address]] F __data;
+  S __child;
+  constexpr auto get_env() const noexcept {
+    return Pass::attributes(__child, __data);
+  }
+  template <class Self, class... E>
+  static consteval auto get_completion_signatures() {
+    using Child = decltype((declval<Self>().__child));
+    return LetSignatures<Signal, Child, F, E...>::transform(
+        execution::get_completion_signatures<Child, Forward<E>...>());
+  }
+  template <class Self, class R>
+  constexpr auto connect(this Self &&self, R &&r) {
+    using Child = decltype((static_cast<Self &&>(self).__child));
+    return LetState<Signal, Child, F, decay_t<R>>(
+        static_cast<Self &&>(self).__child, static_cast<R &&>(r),
+        static_cast<Self &&>(self).__data);
+  }
+};
+template <class Tag, class Signal> struct Let {
+  template <sender S, MovableValue F>
+    requires(!same_as<Signal, set_stopped_t> || invocable<decay_t<F>>)
+  constexpr auto operator()(S &&s, F &&f) const {
+    return LetSender<Tag, Signal, decay_t<F>, decay_t<S>>{
+        {}, static_cast<F &&>(f), static_cast<S &&>(s)};
+  }
+  template <MovableValue F> constexpr auto operator()(F &&f) const {
+    return __detail::bind<Tag>(static_cast<F &&>(f));
+  }
+};
+} // namespace __detail
+struct let_value_t : __detail::Let<let_value_t, set_value_t> {};
+struct let_error_t : __detail::Let<let_error_t, set_error_t> {};
+struct let_stopped_t : __detail::Let<let_stopped_t, set_stopped_t> {};
+inline constexpr let_value_t let_value{};
+inline constexpr let_error_t let_error{};
+inline constexpr let_stopped_t let_stopped{};
+} // namespace std::execution

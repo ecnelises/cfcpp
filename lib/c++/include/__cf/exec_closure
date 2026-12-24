@@ -1,0 +1,111 @@
+#pragma once
+#include <__cf/exec_just>
+#include <__cf/invoke>
+
+namespace std::execution {
+template <class D>
+  requires is_class_v<D>
+struct sender_adaptor_closure {};
+
+namespace __detail {
+template <class C>
+concept Closure = is_class_v<remove_cvref_t<C>> &&
+                  derived_from<remove_cvref_t<C>,
+                               sender_adaptor_closure<remove_cvref_t<C>>> &&
+                  !sender<C>;
+
+template <class C, class D> struct Chain : sender_adaptor_closure<Chain<C, D>> {
+  [[no_unique_address]] C first;
+  [[no_unique_address]] D last;
+  template <class Self, sender S>
+  constexpr decltype(auto) operator()(this Self &&self, S &&s) noexcept(
+      noexcept(static_cast<Self &&>(self).last(
+          static_cast<Self &&>(self).first(static_cast<S &&>(s)))))
+    requires requires {
+      static_cast<Self &&>(self).last(
+          static_cast<Self &&>(self).first(static_cast<S &&>(s)));
+    }
+  {
+    return static_cast<Self &&>(self).last(
+        static_cast<Self &&>(self).first(static_cast<S &&>(s)));
+  }
+};
+
+template <class Tag, class... A>
+struct Bound : sender_adaptor_closure<Bound<Tag, A...>> {
+  tuple<A...> args;
+  template <class Self, sender S, size_t... I>
+  static constexpr auto call(Self &&self, S &&s, index_sequence<I...>) noexcept(
+      noexcept(Tag{}(static_cast<S &&>(s),
+                     std::get<I>(static_cast<Self &&>(self).args)...)))
+      -> decltype(Tag{}(static_cast<S &&>(s),
+                        std::get<I>(static_cast<Self &&>(self).args)...)) {
+    return Tag{}(static_cast<S &&>(s),
+                 std::get<I>(static_cast<Self &&>(self).args)...);
+  }
+  template <class Self, sender S>
+  constexpr decltype(auto) operator()(this Self &&self, S &&s) noexcept(
+      noexcept(call(static_cast<Self &&>(self), static_cast<S &&>(s),
+                    index_sequence_for<A...>{})))
+    requires requires {
+      call(static_cast<Self &&>(self), static_cast<S &&>(s),
+           index_sequence_for<A...>{});
+    }
+  {
+    return call(static_cast<Self &&>(self), static_cast<S &&>(s),
+                index_sequence_for<A...>{});
+  }
+};
+template <class Tag, class... A>
+constexpr auto
+bind(A &&...a) noexcept((is_nothrow_constructible_v<decay_t<A>, A> && ...)) {
+  return Bound<Tag, decay_t<A>...>{
+      {}, tuple<decay_t<A>...>(static_cast<A &&>(a)...)};
+}
+
+template <class E> struct Forward {
+  E source;
+  template <class Q, class... A>
+    requires(forwarding_query(Q{}) && HasQuery<E, Q, A...>)
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(source.query(q, static_cast<A &&>(a)...))) {
+    return source.query(q, static_cast<A &&>(a)...);
+  }
+};
+
+template <class Head, class Tail> struct Joined {
+  Head head;
+  Tail tail;
+  template <class Q, class... A>
+    requires HasQuery<Head, Q, A...>
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(head.query(q, static_cast<A &&>(a)...))) {
+    return head.query(q, static_cast<A &&>(a)...);
+  }
+  template <class Q, class... A>
+    requires(!HasQuery<Head, Q, A...> && HasQuery<Tail, Q, A...>)
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(tail.query(q, static_cast<A &&>(a)...))) {
+    return tail.query(q, static_cast<A &&>(a)...);
+  }
+};
+} // namespace __detail
+
+template <sender S, __detail::Closure C>
+  requires requires(S &&s, C &&c) {
+    static_cast<C &&>(c)(static_cast<S &&>(s));
+  }
+constexpr decltype(auto) operator|(S &&s, C &&c) noexcept(
+    noexcept(static_cast<C &&>(c)(static_cast<S &&>(s)))) {
+  return static_cast<C &&>(c)(static_cast<S &&>(s));
+}
+template <__detail::Closure C, __detail::Closure D>
+  requires(constructible_from<decay_t<C>, C> &&
+           constructible_from<decay_t<D>, D>)
+constexpr auto
+operator|(C &&c, D &&d) noexcept(is_nothrow_constructible_v<decay_t<C>, C> &&
+                                 is_nothrow_constructible_v<decay_t<D>, D>) {
+  return __detail::Chain<decay_t<C>, decay_t<D>>{
+      {}, static_cast<C &&>(c), static_cast<D &&>(d)};
+}
+} // namespace std::execution

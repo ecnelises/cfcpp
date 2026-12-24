@@ -1,0 +1,303 @@
+#pragma once
+#include <__cf/exec_transfer>
+
+namespace std::execution {
+struct when_all_with_variant_t;
+namespace __detail {
+template <class E> struct AllEnv {
+  inplace_stop_token token;
+  Forward<E> outer;
+  constexpr inplace_stop_token query(get_stop_token_t) const noexcept {
+    return token;
+  }
+  template <class Q, class... A>
+    requires(!same_as<Q, get_stop_token_t> && HasQuery<Forward<E>, Q, A...>)
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(outer.query(q, static_cast<A &&>(a)...))) {
+    return outer.query(q, static_cast<A &&>(a)...);
+  }
+};
+template <class L> struct AllValues {
+  static constexpr bool valid = same_as<L, List<>>;
+  static constexpr bool present = false;
+  using store = Empty;
+  using types = List<>;
+};
+template <class... A> struct AllValues<List<List<A...>>> {
+  static constexpr bool valid = true;
+  static constexpr bool present = true;
+  using store = optional<DecayedTuple<A...>>;
+  using types = List<decay_t<A>...>;
+};
+template <class CS> struct AllInfo;
+template <class... Sig> struct AllInfo<completion_signatures<Sig...>> {
+  using CS = completion_signatures<Sig...>;
+  using values = AllValues<Gather<set_value_t, CS, List, List>>;
+  using errors = Gather<set_error_t, CS, decay_t, List>;
+  static constexpr bool safe = (Saved<Sig>::safe && ...);
+  static constexpr bool stops = (same_as<Sig, set_stopped_t()> || ...);
+};
+template <class... A> using ValuePack = set_value_t(A...);
+template <class E> using ErrorSignature = set_error_t(E);
+template <class L> struct ErrorList;
+template <class... E> struct ErrorList<List<E...>> {
+  using type = List<ErrorSignature<E>...>;
+};
+struct NoError {};
+template <class... CS> struct AllResults {
+  static constexpr bool valid = (AllInfo<CS>::values::valid && ...);
+  static constexpr bool present = (AllInfo<CS>::values::present && ...);
+  static constexpr bool safe = (AllInfo<CS>::safe && ...);
+  static constexpr bool stops = (AllInfo<CS>::stops || ...);
+  using Values = tuple<typename AllInfo<CS>::values::store...>;
+  using Errors =
+      Unique<Concat<typename AllInfo<CS>::errors...,
+                    conditional_t<safe, List<>, List<exception_ptr>>>>;
+  using Error = Apply<Concat<List<NoError>, Errors>, variant>;
+  using Result =
+      Apply<Concat<typename AllInfo<CS>::values::types...>, ValuePack>;
+  using Signatures = Merge<conditional_t<present, List<Result>, List<>>,
+                           typename ErrorList<Errors>::type,
+                           conditional_t<stops, List<set_stopped_t()>, List<>>>;
+};
+template <class... CS> consteval auto all_signatures(CS... cs) {
+  (__detail::check_datums(cs), ...);
+  using Results = AllResults<CS...>;
+  if constexpr (!Results::valid)
+    throw exception{};
+  return typename Results::Signatures{};
+}
+template <class S, class... E> consteval auto all_child() {
+  return execution::get_completion_signatures<S, AllEnv<E>...>();
+}
+
+template <class State, size_t I, class E> struct AllReceiver {
+  using receiver_concept = receiver_tag;
+  State *state;
+  AllEnv<E> get_env() const noexcept {
+    return {state->stop.get_token(), {execution::get_env(state->receiver)}};
+  }
+  template <class... A> void set_value(A &&...a) && noexcept {
+    state->template value<I>(static_cast<A &&>(a)...);
+    state->arrive();
+  }
+  template <class Err> void set_error(Err &&e) && noexcept {
+    state->error(static_cast<Err &&>(e));
+    state->arrive();
+  }
+  void set_stopped() && noexcept {
+    state->stopped();
+    state->arrive();
+  }
+};
+template <class R> struct SendError {
+  R *receiver;
+  void operator()(NoError &) const noexcept { std::terminate(); }
+  template <class E> void operator()(E &e) const noexcept {
+    set_error(std::move(*receiver), std::move(e));
+  }
+};
+enum class Disposition { started, error, stopped };
+template <class State> struct RequestStop {
+  State *state;
+  void operator()() const noexcept {
+    // A synchronous callback may complete the last child. Keep one
+    // arrival pending until request_stop has stopped using the source.
+    auto n = state->remaining.load();
+    while (n != 0) {
+      if (state->remaining.compare_exchange_weak(n, n + 1)) {
+        state->stop.request_stop();
+        state->arrive();
+        return;
+      }
+    }
+  }
+};
+
+template <class R, class Indices, class... S> struct AllState;
+template <class R, size_t... I, class... S>
+struct AllState<R, index_sequence<I...>, S...> {
+  using operation_state_concept = operation_state_tag;
+  using E = env_of_t<R>;
+  using State = AllState;
+  using Results = AllResults<completion_signatures_of_t<S, AllEnv<E>>...>;
+  using Callback = stop_callback_for_t<stop_token_of_t<E>, RequestStop<State>>;
+  R receiver;
+  atomic<size_t> remaining{sizeof...(S)};
+  inplace_stop_source stop;
+  atomic<Disposition> disposition{Disposition::started};
+  typename Results::Values values;
+  typename Results::Error errors;
+  optional<Callback> callback;
+  tuple<connect_result_t<S, AllReceiver<State, I, E>>...> operations;
+
+  template <class U>
+  AllState(U &&r, S &&...s)
+      : receiver(static_cast<U &&>(r)),
+        operations(Link<S, AllReceiver<State, I, E>>{
+            static_cast<S &&>(s), AllReceiver<State, I, E>{this}}...) {}
+  AllState(AllState &&) = delete;
+  void start() noexcept {
+    callback.emplace(std::get_stop_token(execution::get_env(receiver)),
+                     RequestStop<State>{this});
+    (execution::start(std::get<I>(operations)), ...);
+  }
+
+  template <class Err> void error(Err &&e) noexcept {
+    if (disposition.exchange(Disposition::error) == Disposition::error)
+      return;
+    stop.request_stop();
+    if constexpr (is_nothrow_constructible_v<decay_t<Err>, Err>)
+      errors.template emplace<decay_t<Err>>(static_cast<Err &&>(e));
+    else {
+      try {
+        errors.template emplace<decay_t<Err>>(static_cast<Err &&>(e));
+      } catch (...) {
+        errors.template emplace<exception_ptr>(std::current_exception());
+      }
+    }
+  }
+  void stopped() noexcept {
+    auto expected = Disposition::started;
+    if (disposition.compare_exchange_strong(expected, Disposition::stopped))
+      stop.request_stop();
+  }
+  template <size_t Index, class... A> void value(A &&...a) noexcept {
+    if constexpr (Results::present) {
+      if (disposition.load() != Disposition::started)
+        return;
+      auto &slot = std::get<Index>(values);
+      if constexpr ((is_nothrow_constructible_v<decay_t<A>, A> && ...))
+        slot.emplace(static_cast<A &&>(a)...);
+      else {
+        try {
+          slot.emplace(static_cast<A &&>(a)...);
+        } catch (...) {
+          error(std::current_exception());
+        }
+      }
+    }
+  }
+  template <size_t Index, class T, size_t... J, class... A>
+  void append(T &item, index_sequence<J...>, A &...a) noexcept {
+    deliver<Index + 1>(a..., std::get<J>(item)...);
+  }
+  template <size_t Index, class... A> void deliver(A &...a) noexcept {
+    if constexpr (Index == sizeof...(S))
+      execution::set_value(std::move(receiver), std::move(a)...);
+    else {
+      auto &item = *std::get<Index>(values);
+      append<Index>(item,
+                    make_index_sequence<
+                        tuple_size_v<remove_reference_t<decltype(item)>>>{},
+                    a...);
+    }
+  }
+  void arrive() noexcept {
+    if (remaining.fetch_sub(1) != 1)
+      return;
+    callback.reset();
+    auto result = disposition.load();
+    if (result == Disposition::error)
+      std::visit(SendError<R>{&receiver}, errors);
+    else if (result == Disposition::stopped) {
+      if constexpr (Results::stops)
+        execution::set_stopped(std::move(receiver));
+    } else if constexpr (Results::present)
+      deliver<0>();
+  }
+};
+
+template <class Self, size_t... I>
+constexpr auto variant_all(Self &&self, index_sequence<I...>);
+
+template <class Tag, class... S> struct AllSender {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] Tag __tag;
+  [[no_unique_address]] Empty __data;
+  tuple<S...> __children;
+  using Indices = index_sequence_for<S...>;
+  template <size_t I, class Self>
+  constexpr decltype(auto) get(this Self &&self) noexcept {
+    if constexpr (I == 0)
+      return (static_cast<Self &&>(self).__tag);
+    else if constexpr (I == 1)
+      return (static_cast<Self &&>(self).__data);
+    else
+      return std::get<I - 2>(static_cast<Self &&>(self).__children);
+  }
+
+  template <class Self, class... E, size_t... I>
+  static consteval auto signatures(index_sequence<I...>) {
+    return __detail::all_signatures(
+        __detail::all_child<decltype(std::get<I>(declval<Self>().__children)),
+                            E...>()...);
+  }
+  template <class Self, class... E>
+  static consteval auto get_completion_signatures() {
+    if constexpr (same_as<Tag, when_all_with_variant_t>) {
+      using Result =
+          decltype(__detail::variant_all(declval<Self>(), Indices{}));
+      return execution::get_completion_signatures<Result, E...>();
+    } else
+      return signatures<Self, E...>(Indices{});
+  }
+  template <class Self, class R, size_t... I>
+  static auto build(Self &&self, R &&r, index_sequence<I...>) {
+    return AllState<decay_t<R>, Indices,
+                    decltype(std::get<I>(
+                        static_cast<Self &&>(self).__children))...>(
+        static_cast<R &&>(r),
+        std::get<I>(static_cast<Self &&>(self).__children)...);
+  }
+  template <class Self, class R> auto connect(this Self &&self, R &&r) {
+    return build(static_cast<Self &&>(self), static_cast<R &&>(r), Indices{});
+  }
+};
+} // namespace __detail
+
+struct when_all_t {
+  template <sender... S>
+    requires(sizeof...(S) > 0)
+  constexpr auto operator()(S &&...s) const {
+    using Children = tuple<decay_t<S>...>;
+    return __detail::AllSender<when_all_t, decay_t<S>...>{
+        {}, {}, Children(static_cast<S &&>(s)...)};
+  }
+};
+inline constexpr when_all_t when_all{};
+
+namespace __detail {
+template <class Self, size_t... I>
+constexpr auto variant_all(Self &&self, index_sequence<I...>) {
+  return when_all(
+      into_variant(std::get<I>(static_cast<Self &&>(self).__children))...);
+}
+} // namespace __detail
+
+struct when_all_with_variant_t {
+  template <sender... S>
+    requires(sizeof...(S) > 0)
+  constexpr auto operator()(S &&...s) const {
+    using Children = tuple<decay_t<S>...>;
+    return __detail::AllSender<when_all_with_variant_t, decay_t<S>...>{
+        {}, {}, Children(static_cast<S &&>(s)...)};
+  }
+  template <class S, class E>
+    requires __detail::SenderFor<S, when_all_with_variant_t>
+  static constexpr auto transform_sender(set_value_t, S &&s, const E &) {
+    using Indices = typename decay_t<S>::Indices;
+    return __detail::variant_all(static_cast<S &&>(s), Indices{});
+  }
+};
+inline constexpr when_all_with_variant_t when_all_with_variant{};
+} // namespace std::execution
+
+namespace std {
+template <class Tag, class... S>
+struct tuple_size<execution::__detail::AllSender<Tag, S...>>
+    : integral_constant<size_t, 2 + sizeof...(S)> {};
+template <size_t I, class Tag, class... S>
+struct tuple_element<I, execution::__detail::AllSender<Tag, S...>>
+    : tuple_element<I, tuple<Tag, execution::__detail::Empty, S...>> {};
+} // namespace std

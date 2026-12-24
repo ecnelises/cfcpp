@@ -1,0 +1,206 @@
+#pragma once
+#include <__cf/exec_signatures>
+
+namespace std::execution {
+namespace __detail {
+template <class S> auto sender_tag_of(S &&s) {
+  auto &&[tag, data, ... children] = static_cast<S &&>(s);
+  return type_identity<decay_t<decltype(tag)>>{};
+}
+template <class S>
+concept Tagged = requires(S &s) { s.__tag; } || requires(S &s) { s.tag; } ||
+                 requires { typename tuple_size<remove_cvref_t<S>>::type; };
+} // namespace __detail
+template <sender S>
+using tag_of_t = typename decltype(__detail::sender_tag_of(declval<S>()))::type;
+
+namespace __detail {
+template <class Tag, class S, class E>
+concept TagTransform = Tagged<S> && requires(S &&s, const E &e) {
+  tag_of_t<S>().transform_sender(Tag(), static_cast<S &&>(s), e);
+};
+} // namespace __detail
+
+struct default_domain {
+  template <class Tag, sender S, class E>
+    requires __detail::TagTransform<Tag, S, E>
+  static constexpr decltype(auto)
+  transform_sender(Tag t, S &&s, const E &e) noexcept(
+      noexcept(tag_of_t<S>().transform_sender(t, static_cast<S &&>(s), e))) {
+    return tag_of_t<S>().transform_sender(t, static_cast<S &&>(s), e);
+  }
+  template <class Tag, sender S, class E>
+    requires(!__detail::TagTransform<Tag, S, E>)
+  static constexpr S
+  transform_sender(Tag, S &&s,
+                   const E &) noexcept(is_nothrow_constructible_v<S, S>) {
+    return static_cast<S &&>(s);
+  }
+  template <class Tag, sender S, class... A>
+    requires requires(Tag t, S &&s, A &&...a) {
+      t.apply_sender(static_cast<S &&>(s), static_cast<A &&>(a)...);
+    }
+  static constexpr decltype(auto) apply_sender(Tag t, S &&s, A &&...a) noexcept(
+      noexcept(t.apply_sender(static_cast<S &&>(s), static_cast<A &&>(a)...))) {
+    return t.apply_sender(static_cast<S &&>(s), static_cast<A &&>(a)...);
+  }
+};
+
+template <class... Domains> struct indeterminate_domain {
+  indeterminate_domain() = default;
+  template <class T> constexpr indeterminate_domain(T &&) noexcept {}
+  template <class Tag, sender S, class E>
+  static constexpr decltype(auto)
+  transform_sender(Tag t, S &&s, const E &e) noexcept(
+      noexcept(default_domain::transform_sender(t, static_cast<S &&>(s), e))) {
+    return default_domain::transform_sender(t, static_cast<S &&>(s), e);
+  }
+};
+
+struct get_scheduler_t;
+struct get_domain_t;
+template <class Tag> struct get_completion_scheduler_t;
+template <class Tag = void> struct get_completion_domain_t;
+
+namespace __detail {
+template <class E> struct HideScheduler {
+  const E &source;
+  template <class Q, class... A>
+    requires(!same_as<Q, get_scheduler_t> && !same_as<Q, get_domain_t> &&
+             HasQuery<E, Q, A...>)
+  constexpr decltype(auto) query(Q q, A &&...a) const
+      noexcept(noexcept(source.query(q, static_cast<A &&>(a)...))) {
+    return source.query(q, static_cast<A &&>(a)...);
+  }
+};
+template <class T, class Q, class... E>
+concept CanQuery = HasQuery<T, Q, const E &...> || HasQuery<T, Q>;
+
+template <class T, class Q, class... E>
+  requires CanQuery<T, Q, E...>
+constexpr decltype(auto) try_query(const T &obj, Q tag,
+                                   const E &...envs) noexcept {
+  if constexpr (HasQuery<T, Q, const E &...>) {
+    static_assert(noexcept(obj.query(tag, envs...)));
+    return obj.query(tag, envs...);
+  } else {
+    static_assert(noexcept(obj.query(tag)));
+    return obj.query(tag);
+  }
+}
+
+template <class S, class... E>
+constexpr decltype(auto) resolve(S &&sch, const E &...envs) noexcept {
+  using Q = get_completion_scheduler_t<set_value_t>;
+  if constexpr (CanQuery<S, Q, E...>) {
+    using Next = decltype(__detail::try_query(sch, Q{}, envs...));
+    if constexpr (same_as<decay_t<S>, decay_t<Next>>) {
+      auto result = static_cast<S &&>(sch);
+      for (;;) {
+        auto next = __detail::try_query(result, Q{}, envs...);
+        if (result == next)
+          return result;
+        result = std::move(next);
+      }
+    } else
+      return __detail::resolve(__detail::try_query(sch, Q{}, envs...), envs...);
+  } else
+    return static_cast<S>(static_cast<S &&>(sch));
+}
+} // namespace __detail
+
+template <class Tag> struct get_completion_scheduler_t : forwarding_query_t {
+  template <class Q, class... E>
+    requires(__detail::CompletionTag<Tag> &&
+             (__detail::CanQuery<Q, get_completion_scheduler_t, E...> ||
+              (sizeof...(E) > 0 && scheduler<Q>)))
+  constexpr decltype(auto) operator()(const Q &q,
+                                      const E &...e) const noexcept {
+    if constexpr (__detail::CanQuery<Q, get_completion_scheduler_t, E...>)
+      return __detail::resolve(__detail::try_query(q, *this, e...), e...);
+    else
+      return Q(q);
+  }
+};
+template <class Tag>
+inline constexpr get_completion_scheduler_t<Tag> get_completion_scheduler{};
+
+struct get_scheduler_t : forwarding_query_t {
+  template <class E>
+    requires __detail::HasQuery<E, get_scheduler_t>
+  constexpr decltype(auto) operator()(const E &e) const noexcept {
+    static_assert(noexcept(e.query(*this)));
+    return get_completion_scheduler<set_value_t>(e.query(*this),
+                                                 __detail::HideScheduler<E>{e});
+  }
+};
+inline constexpr get_scheduler_t get_scheduler{};
+
+#define __CF_EXEC_QUERY(Name)                                                  \
+  struct Name##_t : forwarding_query_t {                                       \
+    template <class E>                                                         \
+      requires __detail::HasQuery<E, Name##_t>                                 \
+    constexpr decltype(auto) operator()(const E &e) const noexcept {           \
+      static_assert(noexcept(e.query(*this)));                                 \
+      return e.query(*this);                                                   \
+    }                                                                          \
+  };                                                                           \
+  inline constexpr Name##_t Name{};
+__CF_EXEC_QUERY(get_start_scheduler)
+__CF_EXEC_QUERY(get_delegation_scheduler)
+__CF_EXEC_QUERY(get_await_completion_adaptor)
+#undef __CF_EXEC_QUERY
+
+namespace __detail {
+template <class Tag>
+using Channel = conditional_t<is_void_v<Tag>, set_value_t, Tag>;
+template <class Tag, class T, class... E>
+concept SchedulerDomain = requires(const T &obj, const E &...e) {
+  __detail::try_query(get_completion_scheduler<Channel<Tag>>(obj, e...),
+                      get_completion_domain_t<set_value_t>{}, e...);
+};
+template <class Tag, class T, class... E>
+concept HasDomain =
+    CanQuery<T, get_completion_domain_t<Tag>, E...> ||
+    CanQuery<T, get_completion_domain_t<Channel<Tag>>, E...> ||
+    SchedulerDomain<Tag, T, E...> || (sizeof...(E) > 0 && scheduler<T>);
+} // namespace __detail
+
+template <class Tag> struct get_completion_domain_t : forwarding_query_t {
+  template <class T, class... E>
+    requires((is_void_v<Tag> || __detail::CompletionTag<Tag>) &&
+             __detail::HasDomain<Tag, T, E...>)
+  constexpr auto operator()(const T &obj, const E &...e) const noexcept {
+    using Actual = __detail::Channel<Tag>;
+    using Q = get_completion_domain_t<Actual>;
+    if constexpr (__detail::CanQuery<T, get_completion_domain_t, E...>)
+      return decay_t<decltype(__detail::try_query(obj, *this, e...))>{};
+    else if constexpr (__detail::CanQuery<T, Q, E...>)
+      return decay_t<decltype(__detail::try_query(obj, Q{}, e...))>{};
+    else if constexpr (__detail::SchedulerDomain<Tag, T, E...>)
+      return decay_t<decltype(__detail::try_query(
+          get_completion_scheduler<Actual>(obj, e...),
+          get_completion_domain_t<set_value_t>{}, e...))>{};
+    else
+      return default_domain{};
+  }
+};
+template <class Tag = void>
+inline constexpr get_completion_domain_t<Tag> get_completion_domain{};
+
+struct get_domain_t : forwarding_query_t {
+  template <class E> constexpr auto operator()(const E &e) const noexcept {
+    if constexpr (__detail::HasQuery<E, get_domain_t>)
+      return decay_t<decltype(e.query(*this))>{};
+    else if constexpr (requires {
+                         get_completion_domain<set_value_t>(
+                             get_scheduler(e), __detail::HideScheduler<E>{e});
+                       })
+      return decltype(get_completion_domain<set_value_t>(
+          get_scheduler(e), __detail::HideScheduler<E>{e})){};
+    else
+      return default_domain{};
+  }
+};
+inline constexpr get_domain_t get_domain{};
+} // namespace std::execution

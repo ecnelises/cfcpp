@@ -1,0 +1,78 @@
+#pragma once
+#include <__cf/exec_adapt>
+
+namespace std::execution::__detail {
+template <class A, class B> struct CombinedToken;
+
+template <class A, class B, class F> class CombinedCallback {
+  [[no_unique_address]] F function;
+  atomic_flag fired;
+  struct Fire {
+    CombinedCallback *owner;
+    void operator()() const noexcept {
+      if (!owner->fired.test_and_set())
+        std::invoke(std::move(owner->function));
+    }
+  };
+  // Unregistration synchronizes with a callback on another thread.
+  // Keep the function and its arbitration flag alive until both return.
+  stop_callback_for_t<A, Fire> first;
+  stop_callback_for_t<B, Fire> second;
+
+public:
+  template <class G>
+    requires constructible_from<F, G>
+  explicit CombinedCallback(const CombinedToken<A, B> &token,
+                            G &&g) noexcept(is_nothrow_constructible_v<F, G>)
+      : function(static_cast<G &&>(g)), first(token.first, Fire{this}),
+        second(token.second, Fire{this}) {}
+  CombinedCallback(CombinedCallback &&) = delete;
+};
+
+template <class A, class B> struct CombinedToken {
+  A first;
+  B second;
+  template <class F> using callback_type = CombinedCallback<A, B, F>;
+  bool stop_possible() const noexcept {
+    return first.stop_possible() || second.stop_possible();
+  }
+  bool stop_requested() const noexcept {
+    return first.stop_requested() || second.stop_requested();
+  }
+  bool operator==(const CombinedToken &) const noexcept = default;
+};
+template <class T, class E>
+constexpr auto stop_env(const T &token, E &&outer) noexcept {
+  using Other = stop_token_of_t<E>;
+  if constexpr (unstoppable_token<Other>)
+    return Joined<prop<get_stop_token_t, T>, Forward<E>>{
+        {get_stop_token, token}, {static_cast<E &&>(outer)}};
+  else {
+    using Both = CombinedToken<T, Other>;
+    return Joined<prop<get_stop_token_t, Both>, Forward<E>>{
+        {get_stop_token, Both{token, std::get_stop_token(outer)}},
+        {static_cast<E &&>(outer)}};
+  }
+}
+template <class T, class E>
+using StopEnv =
+    decltype(__detail::stop_env(declval<const T &>(), declval<E>()));
+struct StopWhen : Pass {
+  template <class T, class R>
+  static constexpr auto environment(const T &token, const R &r) noexcept {
+    return __detail::stop_env(token, execution::get_env(r));
+  }
+  template <class S, class T, class... E> static consteval auto signatures() {
+    return execution::get_completion_signatures<S, StopEnv<T, E>...>();
+  }
+};
+template <sender S, stoppable_token T>
+constexpr auto
+stop_when(S &&s, T token) noexcept(is_nothrow_constructible_v<decay_t<S>, S>) {
+  if constexpr (unstoppable_token<T>)
+    return static_cast<S &&>(s);
+  else
+    return Adapt<StopWhen, StopWhen, T, decay_t<S>>{
+        {}, std::move(token), static_cast<S &&>(s)};
+}
+} // namespace std::execution::__detail

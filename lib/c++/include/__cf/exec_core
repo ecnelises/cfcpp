@@ -1,0 +1,158 @@
+#pragma once
+#include <__cf/exec_env>
+#include <coroutine>
+#include <exception>
+
+namespace std::execution {
+struct receiver_tag {};
+struct sender_tag {};
+struct scheduler_tag {};
+struct operation_state_tag {};
+
+template <class R>
+concept receiver =
+    derived_from<typename remove_cvref_t<R>::receiver_concept, receiver_tag> &&
+    requires(const remove_cvref_t<R> &r) {
+      { get_env(r) } -> destructible;
+    } && move_constructible<remove_cvref_t<R>> &&
+    constructible_from<remove_cvref_t<R>, R> &&
+    is_nothrow_move_constructible_v<remove_cvref_t<R>>;
+
+template <class R, class Child>
+concept inlinable_receiver = receiver<R> && requires(Child *child) {
+  {
+    remove_cvref_t<R>::make_receiver_for(child)
+  } noexcept -> same_as<remove_cvref_t<R>>;
+};
+
+namespace __detail {
+template <class T>
+concept Consumable = !is_lvalue_reference_v<T> && !is_const_v<T>;
+}
+
+struct set_value_t {
+  template <__detail::Consumable R, class... A>
+    requires requires(R &&r, A &&...a) {
+      {
+        static_cast<R &&>(r).set_value(static_cast<A &&>(a)...)
+      } noexcept -> same_as<void>;
+    }
+  constexpr void operator()(R &&r, A &&...a) const noexcept {
+    static_cast<R &&>(r).set_value(static_cast<A &&>(a)...);
+  }
+};
+struct set_error_t {
+  template <__detail::Consumable R, class E>
+    requires requires(R &&r, E &&e) {
+      {
+        static_cast<R &&>(r).set_error(static_cast<E &&>(e))
+      } noexcept -> same_as<void>;
+    }
+  constexpr void operator()(R &&r, E &&e) const noexcept {
+    static_cast<R &&>(r).set_error(static_cast<E &&>(e));
+  }
+};
+struct set_stopped_t {
+  template <__detail::Consumable R>
+    requires requires(R &&r) {
+      { static_cast<R &&>(r).set_stopped() } noexcept -> same_as<void>;
+    }
+  constexpr void operator()(R &&r) const noexcept {
+    static_cast<R &&>(r).set_stopped();
+  }
+};
+inline constexpr set_value_t set_value{};
+inline constexpr set_error_t set_error{};
+inline constexpr set_stopped_t set_stopped{};
+
+struct start_t {
+  template <class Op>
+    requires requires(Op &op) {
+      { op.start() } noexcept -> same_as<void>;
+    }
+  constexpr void operator()(Op &op) const noexcept {
+    op.start();
+  }
+};
+inline constexpr start_t start{};
+
+template <class O>
+concept operation_state =
+    is_object_v<O> &&
+    derived_from<typename O::operation_state_concept, operation_state_tag> &&
+    requires(O &op) { start(op); };
+
+namespace __detail {
+template <class T>
+concept CompletionTag = same_as<T, set_value_t> || same_as<T, set_error_t> ||
+                        same_as<T, set_stopped_t>;
+
+template <class T>
+concept SenderTag = requires { typename T::sender_concept; } &&
+                    derived_from<typename T::sender_concept, sender_tag>;
+
+template <class T> struct IsHandle : false_type {};
+template <class P> struct IsHandle<coroutine_handle<P>> : true_type {};
+template <class T>
+concept SuspendResult =
+    is_void_v<T> || is_same_v<T, bool> || IsHandle<T>::value;
+template <class T>
+concept HasAwaiter = requires(T &t, coroutine_handle<> c) {
+  { t.await_ready() } -> convertible_to<bool>;
+  { t.await_suspend(c) } -> SuspendResult;
+  t.await_resume();
+};
+template <class T>
+concept Awaitable = HasAwaiter<T> || requires(T &&t) {
+  { static_cast<T &&>(t).operator co_await() } -> HasAwaiter;
+} || requires(T &&t) {
+  { operator co_await(static_cast<T &&>(t)) } -> HasAwaiter;
+};
+} // namespace __detail
+template <class T>
+inline constexpr bool enable_sender =
+    __detail::SenderTag<T> || __detail::Awaitable<T>;
+template <class S>
+concept sender = enable_sender<remove_cvref_t<S>> &&
+                 requires(const remove_cvref_t<S> &s) {
+                   { get_env(s) } -> destructible;
+                 } && move_constructible<remove_cvref_t<S>> &&
+                 constructible_from<remove_cvref_t<S>, S>;
+
+struct schedule_t {
+  template <class S>
+    requires requires(S &&s) {
+      { static_cast<S &&>(s).schedule() } -> sender;
+    }
+  constexpr decltype(auto) operator()(S &&s) const
+      noexcept(noexcept(static_cast<S &&>(s).schedule())) {
+    return static_cast<S &&>(s).schedule();
+  }
+};
+inline constexpr schedule_t schedule{};
+
+enum class forward_progress_guarantee { concurrent, parallel, weakly_parallel };
+struct get_forward_progress_guarantee_t {
+  template <class S>
+    requires __detail::HasQuery<S, get_forward_progress_guarantee_t>
+  constexpr forward_progress_guarantee operator()(const S &s) const noexcept {
+    static_assert(noexcept(s.query(*this)));
+    return s.query(*this);
+  }
+};
+inline constexpr get_forward_progress_guarantee_t
+    get_forward_progress_guarantee{};
+
+template <class S>
+concept scheduler =
+    derived_from<typename remove_cvref_t<S>::scheduler_concept,
+                 scheduler_tag> &&
+    destructible<S> && requires(S &&s) {
+      { schedule(static_cast<S &&>(s)) } -> sender;
+      {
+        get_forward_progress_guarantee(s)
+      } -> same_as<forward_progress_guarantee>;
+    } && equality_comparable<remove_cvref_t<S>> && copyable<remove_cvref_t<S>>;
+template <scheduler S>
+using schedule_result_t = decltype(schedule(declval<S>()));
+} // namespace std::execution

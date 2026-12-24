@@ -1,0 +1,238 @@
+#pragma once
+#include <__cf/exec_stop>
+
+namespace std::execution {
+template <class A>
+concept scope_association = movable<A> && is_nothrow_move_constructible_v<A> &&
+                            is_nothrow_move_assignable_v<A> &&
+                            default_initializable<A> && requires(const A a) {
+                              { static_cast<bool>(a) } noexcept;
+                              { a.try_associate() } -> same_as<A>;
+                            };
+template <class T>
+concept scope_token = copyable<T> && requires(const T token) {
+  { token.try_associate() } -> scope_association;
+  { token.wrap(just()) } -> sender_in<env<>>;
+};
+
+namespace __detail {
+struct ScopeWaiter {
+  ScopeWaiter *next;
+  void *state;
+  void (*ready)(void *) noexcept;
+};
+class ScopeCore {
+  // The low bits distinguish an unused scope from one whose final
+  // association has gone away without a join. A nonempty wait list
+  // distinguishes joining from open or closed.
+  static constexpr size_t closed = 1, used = 2, joined = 4, unit = 8;
+  atomic_flag guard;
+  size_t status = 0;
+  ScopeWaiter *waiting = nullptr;
+  void lock() noexcept {
+    while (guard.test_and_set(memory_order_acquire))
+      __cf::spin_wait();
+  }
+  void unlock() noexcept { guard.clear(memory_order_release); }
+
+public:
+  static constexpr size_t limit = size_t(-1) / unit;
+  ScopeCore() noexcept = default;
+  ScopeCore(ScopeCore &&) = delete;
+  ~ScopeCore() {
+    if (status & used)
+      std::terminate();
+  }
+  bool acquire() noexcept {
+    lock();
+    bool ok = !(status & (closed | joined)) && status / unit < limit;
+    if (ok)
+      status = (status | used) + unit;
+    unlock();
+    return ok;
+  }
+  void close() noexcept {
+    lock();
+    status |= closed;
+    unlock();
+  }
+  bool join(ScopeWaiter *waiter) noexcept {
+    lock();
+    bool done = status < unit;
+    if (done)
+      status = joined;
+    else {
+      waiter->next = waiting;
+      waiting = waiter;
+    }
+    unlock();
+    return done;
+  }
+  void release() noexcept {
+    ScopeWaiter *list = nullptr;
+    lock();
+    __builtin_cfcpp_precondition(status >= unit);
+    status -= unit;
+    if (status < unit && waiting) {
+      status = joined;
+      list = std::exchange(waiting, nullptr);
+    }
+    unlock();
+    // Completing a waiter may destroy it and the scope. Detach the
+    // entire list and save each successor before running user code.
+    while (list) {
+      auto current = list;
+      list = current->next;
+      current->ready(current->state);
+    }
+  }
+};
+
+template <class Scope> class Association {
+  ScopeCore *scope = nullptr;
+
+public:
+  Association() noexcept = default;
+  explicit Association(ScopeCore *s) noexcept
+      : scope(s && s->acquire() ? s : nullptr) {}
+  Association(Association &&other) noexcept
+      : scope(std::exchange(other.scope, nullptr)) {}
+  Association &operator=(Association &&other) noexcept {
+    if (this != &other) {
+      auto previous = scope;
+      scope = std::exchange(other.scope, nullptr);
+      if (previous)
+        previous->release();
+    }
+    return *this;
+  }
+  ~Association() {
+    if (scope)
+      scope->release();
+  }
+  explicit operator bool() const noexcept { return scope != nullptr; }
+  Association try_associate() const noexcept { return Association(scope); }
+};
+
+template <class E>
+using JoinSchedule = decltype(schedule(get_start_scheduler(declval<E>())));
+template <class R> struct JoinReceiver {
+  using receiver_concept = receiver_tag;
+  R *receiver;
+  decltype(auto) get_env() const noexcept {
+    return execution::get_env(*receiver);
+  }
+  void set_value() && noexcept { execution::set_value(std::move(*receiver)); }
+  template <class Err> void set_error(Err &&e) && noexcept {
+    execution::set_error(std::move(*receiver), static_cast<Err &&>(e));
+  }
+  void set_stopped() && noexcept {
+    execution::set_stopped(std::move(*receiver));
+  }
+};
+template <class R> struct JoinState {
+  using operation_state_concept = operation_state_tag;
+  using Next = JoinReceiver<R>;
+  using Child = JoinSchedule<env_of_t<R>>;
+  ScopeCore *scope;
+  R receiver;
+  ScopeWaiter node;
+  connect_result_t<Child, Next> operation;
+  static void complete(void *p) noexcept {
+    auto self = static_cast<JoinState *>(p);
+    execution::start(self->operation);
+  }
+  template <class U>
+  JoinState(ScopeCore *s,
+            U &&r) noexcept(is_nothrow_constructible_v<R, U> &&
+                            is_nothrow_invocable_v<connect_t, Child, Next>)
+      : scope(s), receiver(static_cast<U &&>(r)),
+        node{nullptr, this, &JoinState::complete},
+        operation(execution::connect(
+            schedule(get_start_scheduler(execution::get_env(receiver))),
+            Next{&receiver})) {}
+  JoinState(JoinState &&) = delete;
+  void start() noexcept {
+    if (scope->join(&node))
+      execution::set_value(std::move(receiver));
+  }
+};
+struct JoinTag {};
+struct JoinSender {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] JoinTag __tag;
+  ScopeCore *__data;
+  template <class Self, class E>
+  static consteval auto get_completion_signatures() {
+    if constexpr (requires { typename JoinSchedule<E>; }) {
+      auto cs = execution::get_completion_signatures<JoinSchedule<E>, E>();
+      return Merge<List<set_value_t()>, AsList<decltype(cs)>>{};
+    } else {
+      throw exception{};
+      return completion_signatures<>{};
+    }
+  }
+  template <class R>
+  auto connect(R &&r) const
+      noexcept(noexcept(JoinState<decay_t<R>>(__data, static_cast<R &&>(r)))) {
+    return JoinState<decay_t<R>>(__data, static_cast<R &&>(r));
+  }
+};
+} // namespace __detail
+
+class simple_counting_scope {
+  __detail::ScopeCore __core;
+
+public:
+  struct token {
+    template <sender S> constexpr S &&wrap(S &&s) const noexcept {
+      return static_cast<S &&>(s);
+    }
+    auto try_associate() const noexcept {
+      return __detail::Association<simple_counting_scope>(__scope);
+    }
+
+  private:
+    friend class simple_counting_scope;
+    __detail::ScopeCore *__scope;
+    explicit token(__detail::ScopeCore *scope) noexcept : __scope(scope) {}
+  };
+  static constexpr size_t max_associations = __detail::ScopeCore::limit;
+  simple_counting_scope() noexcept = default;
+  simple_counting_scope(simple_counting_scope &&) = delete;
+  ~simple_counting_scope() = default;
+  token get_token() noexcept { return token(&__core); }
+  void close() noexcept { __core.close(); }
+  auto join() noexcept { return __detail::JoinSender{{}, &__core}; }
+};
+
+class counting_scope {
+  __detail::ScopeCore __core;
+  inplace_stop_source __stop;
+
+public:
+  struct token {
+    template <sender S>
+    auto wrap(S &&s) const noexcept(is_nothrow_constructible_v<decay_t<S>, S>) {
+      return __detail::stop_when(static_cast<S &&>(s),
+                                 __scope->__stop.get_token());
+    }
+    auto try_associate() const noexcept {
+      return __detail::Association<counting_scope>(&__scope->__core);
+    }
+
+  private:
+    friend class counting_scope;
+    counting_scope *__scope;
+    explicit token(counting_scope *scope) noexcept : __scope(scope) {}
+  };
+  static constexpr size_t max_associations = __detail::ScopeCore::limit;
+  counting_scope() noexcept = default;
+  counting_scope(counting_scope &&) = delete;
+  ~counting_scope() = default;
+  token get_token() noexcept { return token(this); }
+  void close() noexcept { __core.close(); }
+  auto join() noexcept { return __detail::JoinSender{{}, &__core}; }
+  void request_stop() noexcept { __stop.request_stop(); }
+};
+} // namespace std::execution

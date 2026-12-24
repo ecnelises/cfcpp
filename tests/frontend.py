@@ -790,6 +790,16 @@ static_assert(Y<int>::a == 42);
                         tool("", opt, src, "-o", exe)
                         self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
 
+        def test_execution_threads(self):
+            src = ROOT / "tests/programs/execution_threads.cpp"
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "execution"
+                for opt in ("-O0", "-O2"):
+                    tool("", "-std=c++26", opt, src, "-o", exe)
+                    for run in range(3):
+                        with self.subTest(opt=opt, run=run):
+                            self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
+
         def test_safe_reclamation(self):
             src = ROOT / "tests/programs/reclamation.cpp"
             with tempfile.TemporaryDirectory() as tmp:

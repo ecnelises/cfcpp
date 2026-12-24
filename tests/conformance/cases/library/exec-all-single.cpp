@@ -1,0 +1,18 @@
+/* cf-test
+purpose = "Connect an lvalue join of one child"
+clauses = ["exec.when.all"]
+mode = "run"
+result = 42
+years = [26]
+*/
+#include <execution>
+#include <tuple>
+
+namespace ex = std::execution;
+using namespace ex;
+using std::this_thread::sync_wait;
+int main() {
+  auto s = when_all(just(42));
+  auto r = sync_wait(s);
+  return std::get<0>(*r);
+}

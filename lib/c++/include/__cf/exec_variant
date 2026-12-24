@@ -1,0 +1,115 @@
+#pragma once
+#include <__cf/exec_adapt>
+#include <__cf/exec_wait>
+
+namespace std::execution {
+namespace __detail {
+template <class... A> consteval bool decay_copyable(List<A...>) {
+  return (is_constructible_v<decay_t<A>, A> && ...);
+}
+template <class... Sig>
+consteval void check_datums(completion_signatures<Sig...>) {
+  if constexpr (!(__detail::decay_copyable(typename Signature<Sig>::args{}) &&
+                  ...))
+    throw exception{};
+}
+
+template <class V, class... A> constexpr bool variant_safe(List<A...>) {
+  return is_nothrow_constructible_v<DecayedTuple<A...>, A...> &&
+         is_nothrow_constructible_v<V, DecayedTuple<A...>>;
+}
+struct IntoVariant : Pass {
+  template <class V, class Sig> static consteval auto map() {
+    if constexpr (is_same_v<typename Signature<Sig>::tag, set_value_t>)
+      return Concat<List<set_value_t(V)>,
+                    Failure<!__detail::variant_safe<V>(
+                        typename Signature<Sig>::args{})>>{};
+    else
+      return List<Sig>{};
+  }
+  template <class... Sig>
+  static consteval auto transform(completion_signatures<Sig...> cs) {
+    __detail::check_datums(cs);
+    using V = Gather<set_value_t, decltype(cs), DecayedTuple, Variant>;
+    return __detail::combine(map<V, Sig>()...);
+  }
+  template <class S, class D, class... E> static consteval auto signatures() {
+    return transform(execution::get_completion_signatures<S, Forward<E>...>());
+  }
+  template <class Tag, class V, class R, class... A>
+  static constexpr void complete(Tag t, type_identity<V> &, R &r,
+                                 A &&...a) noexcept {
+    if constexpr (!is_same_v<Tag, set_value_t>)
+      t(std::move(r), static_cast<A &&>(a)...);
+    else if constexpr (__detail::variant_safe<V>(List<A...>{}))
+      set_value(std::move(r), V(DecayedTuple<A...>{static_cast<A &&>(a)...}));
+    else {
+      try {
+        set_value(std::move(r), V(DecayedTuple<A...>{static_cast<A &&>(a)...}));
+      } catch (...) {
+        set_error(std::move(r), std::current_exception());
+      }
+    }
+  }
+};
+
+struct Empty {};
+template <class Tag, class S> struct VariantSender {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] Tag __tag;
+  [[no_unique_address]] Empty __data;
+  S __child;
+  constexpr auto get_env() const noexcept {
+    return IntoVariant::attributes(__child, __data);
+  }
+  template <class Self, class... E>
+  static consteval auto get_completion_signatures() {
+    using Child = decltype((declval<Self>().__child));
+    return IntoVariant::signatures<Child, Empty, E...>();
+  }
+  template <class Self, class R>
+  constexpr auto connect(this Self &&self, R &&r) {
+    using Child = decltype((static_cast<Self &&>(self).__child));
+    using State = type_identity<value_types_of_t<Child, Forward<env_of_t<R>>>>;
+    return ChildState<IntoVariant, decay_t<R>, State, Child>(
+        static_cast<Self &&>(self).__child, static_cast<R &&>(r), State{});
+  }
+};
+} // namespace __detail
+struct into_variant_t : sender_adaptor_closure<into_variant_t> {
+  template <sender S>
+  constexpr auto operator()(S &&s) const
+      noexcept(is_nothrow_constructible_v<decay_t<S>, S>) {
+    return __detail::VariantSender<into_variant_t, decay_t<S>>{
+        {}, {}, static_cast<S &&>(s)};
+  }
+};
+inline constexpr into_variant_t into_variant{};
+} // namespace std::execution
+
+namespace std::this_thread {
+struct sync_wait_with_variant_t {
+  template <execution::sender S>
+    requires requires(S &&s) {
+      sync_wait(execution::into_variant(static_cast<S &&>(s)));
+    }
+  static auto apply_sender(S &&s) {
+    auto result = sync_wait(execution::into_variant(static_cast<S &&>(s)));
+    using T = decay_t<decltype(std::get<0>(*result))>;
+    if (result)
+      return optional<T>(std::move(std::get<0>(*result)));
+    return optional<T>(nullopt);
+  }
+  template <execution::sender S>
+    requires requires(S &&s) {
+      execution::apply_sender(execution::__detail::WaitDomain<S>(),
+                              declval<sync_wait_with_variant_t>(),
+                              static_cast<S &&>(s));
+    }
+  auto operator()(S &&s) const {
+    return execution::apply_sender(execution::__detail::WaitDomain<S>(), *this,
+                                   static_cast<S &&>(s));
+  }
+};
+inline constexpr sync_wait_with_variant_t sync_wait_with_variant{};
+} // namespace std::this_thread

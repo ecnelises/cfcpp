@@ -1,0 +1,102 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/exec_scope>
+
+namespace std::execution {
+namespace __detail {
+template <class State, class A, class... T>
+State *allocate_state(const A &source, T &&...t) {
+  using Traits = typename allocator_traits<A>::template rebind_traits<State>;
+  typename Traits::allocator_type alloc(source);
+  auto storage = Traits::allocate(alloc, 1);
+  auto p = std::to_address(storage);
+  try {
+    Traits::construct(alloc, p, source, static_cast<T &&>(t)...);
+    return p;
+  } catch (...) {
+    Traits::deallocate(alloc, storage, 1);
+    throw;
+  }
+}
+template <class State, class A>
+void release_state(State *p, const A &source) noexcept {
+  using Traits = typename allocator_traits<A>::template rebind_traits<State>;
+  typename Traits::allocator_type alloc(source);
+  auto storage = pointer_traits<typename Traits::pointer>::pointer_to(*p);
+  Traits::destroy(alloc, p);
+  Traits::deallocate(alloc, storage, 1);
+}
+
+// Both eager algorithms prefer an explicit allocator over an attribute
+// of the wrapped sender. Propagate an inherited allocator to the child.
+template <class Factory, class S, class T, class E>
+decltype(auto) start_with_env(S &&s, T &token, E &&e) {
+  if constexpr (requires { std::get_allocator(e); }) {
+    auto a = std::get_allocator(e);
+    return Factory::start(a, static_cast<S &&>(s), token, static_cast<E &&>(e));
+  } else if constexpr (requires { std::get_allocator(get_env(s)); }) {
+    auto a = std::get_allocator(get_env(s));
+    using Environment = Joined<prop<get_allocator_t, decltype(a)>, decay_t<E>>;
+    return Factory::start(
+        a, static_cast<S &&>(s), token,
+        Environment{{get_allocator, a}, static_cast<E &&>(e)});
+  } else
+    return Factory::start(allocator<void>{}, static_cast<S &&>(s), token,
+                          static_cast<E &&>(e));
+}
+
+struct SpawnReceiver {
+  using receiver_concept = receiver_tag;
+  void *state;
+  void (*complete)(void *) noexcept;
+  void set_value() && noexcept { complete(state); }
+  void set_stopped() && noexcept { complete(state); }
+};
+template <class A, class S, class Token> struct SpawnState {
+  using Assoc = decltype(declval<Token &>().try_associate());
+  [[no_unique_address]] A allocator;
+  connect_result_t<S, SpawnReceiver> operation;
+  Assoc association;
+
+  static void complete(void *p) noexcept {
+    auto state = static_cast<SpawnState *>(p);
+    // Join can destroy the allocator's owner. Hold the association
+    // through operation destruction and deallocation.
+    auto keep = std::move(state->association);
+    __detail::release_state(state, state->allocator);
+  }
+  SpawnState(const A &a, S &&s, Token &t)
+      : allocator(a),
+        operation(execution::connect(
+            std::move(s), SpawnReceiver{this, &SpawnState::complete})),
+        association(t.try_associate()) {}
+  void run() noexcept {
+    if (association)
+      execution::start(operation);
+    else
+      complete(this);
+  }
+};
+struct Spawn {
+  template <class A, class S, class T, class E>
+  static void start(const A &a, S &&s, T &token, E &&e) {
+    auto child = write_env(static_cast<S &&>(s), static_cast<E &&>(e));
+    using State = SpawnState<A, decltype(child), T>;
+    auto p = __detail::allocate_state<State>(a, std::move(child), token);
+    p->run();
+  }
+};
+} // namespace __detail
+
+struct spawn_t {
+  template <sender S, scope_token T, destructible E>
+  void operator()(S &&s, T token, E &&e) const {
+    __detail::start_with_env<__detail::Spawn>(token.wrap(static_cast<S &&>(s)),
+                                              token, static_cast<E &&>(e));
+  }
+  template <sender S, scope_token T> void operator()(S &&s, T token) const {
+    (*this)(static_cast<S &&>(s), token, env<>{});
+  }
+};
+inline constexpr spawn_t spawn{};
+} // namespace std::execution

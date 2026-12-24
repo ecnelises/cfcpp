@@ -1,0 +1,215 @@
+#pragma once
+#include <__cf/exec_spawn>
+#include <__cf/exec_transfer>
+
+namespace std::execution {
+namespace __detail {
+template <class State> struct ProducerReceiver {
+  using receiver_concept = receiver_tag;
+  State *state;
+  template <class... A> void set_value(A &&...a) && noexcept {
+    state->publish(execution::set_value, static_cast<A &&>(a)...);
+  }
+  template <class E> void set_error(E &&e) && noexcept {
+    state->publish(execution::set_error, static_cast<E &&>(e));
+  }
+  void set_stopped() && noexcept { state->publish(execution::set_stopped); }
+};
+
+template <class State> struct Consumer {
+  void *operation;
+  void (*finish)(void *, State *, bool) noexcept;
+};
+
+template <class A, class S, class T, class E> struct FutureState {
+  using Sender = decltype(write_env(
+      __detail::stop_when(declval<S>(), inplace_stop_token{}), declval<E>()));
+  using Input = completion_signatures_of_t<Sender, env<>>;
+  using CS = Merge<AsList<Input>, List<set_stopped_t()>>;
+  using Output =
+      decltype(__detail::transfer_signatures(CS{}, completion_signatures<>{}));
+  using Next = ProducerReceiver<FutureState>;
+  using Waiter = Consumer<FutureState>;
+
+  [[no_unique_address]] A allocator;
+  inplace_stop_source stop;
+  SavedResult<CS> result;
+  // One reference belongs to the launched operation and the other to
+  // the future. Cancellation can finish the consumer while the producer
+  // is still queued. Keep its operation state until it actually completes.
+  atomic<unsigned> references{2};
+  atomic_flag guard;
+  Waiter *waiting = nullptr;
+  bool ready = false;
+  bool cancelled = false;
+  connect_result_t<Sender, Next> operation;
+  decltype(declval<T &>().try_associate()) association;
+
+  FutureState(const A &a, S &&s, T &token, E e)
+      : allocator(a), operation(execution::connect(
+                          write_env(__detail::stop_when(static_cast<S &&>(s),
+                                                        stop.get_token()),
+                                    std::move(e)),
+                          Next{this})),
+        association(token.try_associate()) {}
+  void run() noexcept {
+    if (association)
+      execution::start(operation);
+    else
+      publish(execution::set_stopped);
+  }
+  void lock() noexcept {
+    while (guard.test_and_set(memory_order_acquire))
+      __cf::spin_wait();
+  }
+  void unlock() noexcept { guard.clear(memory_order_release); }
+  void release() noexcept {
+    if (references.fetch_sub(1) != 1)
+      return;
+    auto keep = std::move(association);
+    __detail::release_state(this, allocator);
+  }
+  void deliver(Waiter *w, bool value) noexcept {
+    w->finish(w->operation, this, value);
+    release();
+  }
+  template <class Tag, class... V> void publish(Tag t, V &&...v) noexcept {
+    result.save(t, static_cast<V &&>(v)...);
+    lock();
+    ready = true;
+    auto w = std::exchange(waiting, nullptr);
+    unlock();
+    if (w)
+      deliver(w, true);
+    release();
+  }
+  void consume(Waiter *w) noexcept {
+    lock();
+    bool available = ready;
+    bool done = available || cancelled;
+    if (!done)
+      waiting = w;
+    unlock();
+    if (done)
+      deliver(w, available);
+  }
+  void cancel() noexcept {
+    // The producer can complete synchronously in request_stop, including
+    // unregistering the very callback that brought us here.
+    references.fetch_add(1);
+    stop.request_stop();
+    lock();
+    cancelled = true;
+    auto w = std::exchange(waiting, nullptr);
+    unlock();
+    if (w)
+      deliver(w, false);
+    release();
+  }
+  void abandon() noexcept {
+    lock();
+    bool pending = !ready;
+    unlock();
+    if (pending)
+      stop.request_stop();
+    release();
+  }
+};
+template <class State> struct FutureOwner {
+  State *state;
+  explicit FutureOwner(State *s) noexcept : state(s) {}
+  FutureOwner(FutureOwner &&other) noexcept
+      : state(std::exchange(other.state, nullptr)) {}
+  ~FutureOwner() {
+    if (state)
+      state->abandon();
+  }
+};
+
+template <class State> struct CancelFuture {
+  State *state;
+  void operator()() const noexcept { state->cancel(); }
+};
+template <class State, class Token>
+inline constexpr bool safe_callback =
+    is_nothrow_constructible_v<stop_callback_for_t<Token, CancelFuture<State>>,
+                               Token, CancelFuture<State>>;
+
+template <class State, class R> struct FutureOp {
+  using operation_state_concept = operation_state_tag;
+  using Token = stop_token_of_t<env_of_t<R>>;
+  using Callback = stop_callback_for_t<Token, CancelFuture<State>>;
+  R receiver;
+  FutureOwner<State> owner;
+  Consumer<State> waiter;
+  optional<Callback> callback;
+  template <class U>
+  FutureOp(FutureOwner<State> &&state,
+           U &&r) noexcept(is_nothrow_constructible_v<R, U>)
+      : receiver(static_cast<U &&>(r)), owner(std::move(state)),
+        waiter{this, &FutureOp::finish} {}
+  FutureOp(FutureOp &&) = delete;
+  static void finish(void *p, State *state, bool ready) noexcept {
+    auto op = static_cast<FutureOp *>(p);
+    op->callback.reset();
+    if (ready)
+      state->result.deliver(op->receiver);
+    else
+      execution::set_stopped(std::move(op->receiver));
+  }
+  void start() noexcept {
+    __builtin_cfcpp_precondition(owner.state != nullptr);
+    if constexpr (safe_callback<State, Token>)
+      callback.emplace(std::get_stop_token(execution::get_env(receiver)),
+                       CancelFuture<State>{owner.state});
+    else {
+      try {
+        callback.emplace(std::get_stop_token(execution::get_env(receiver)),
+                         CancelFuture<State>{owner.state});
+      } catch (...) {
+        execution::set_error(std::move(receiver), std::current_exception());
+        return;
+      }
+    }
+    auto p = std::exchange(owner.state, nullptr);
+    p->consume(&waiter);
+  }
+};
+
+template <class Tag, class State> struct SpawnFutureSender {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] Tag __tag;
+  FutureOwner<State> __data;
+  template <class Self, class... E>
+  static consteval auto get_completion_signatures() {
+    return Merge<AsList<typename State::Output>,
+                 Failure<!(safe_callback<State, stop_token_of_t<E>> && ...)>>{};
+  }
+  template <class R>
+  auto connect(R &&r) && noexcept(is_nothrow_constructible_v<decay_t<R>, R>) {
+    return FutureOp<State, decay_t<R>>(std::move(__data), static_cast<R &&>(r));
+  }
+};
+template <class Tag> struct SpawnFuture {
+  template <class A, class S, class T, class E>
+  static auto start(const A &a, S &&s, T &token, E &&e) {
+    using State = FutureState<A, S, T, decay_t<E>>;
+    auto p = __detail::allocate_state<State>(a, static_cast<S &&>(s), token,
+                                             static_cast<E &&>(e));
+    p->run();
+    return SpawnFutureSender<Tag, State>{{}, FutureOwner<State>(p)};
+  }
+};
+} // namespace __detail
+struct spawn_future_t {
+  template <sender S, scope_token T, destructible E>
+  auto operator()(S &&s, T token, E &&e) const {
+    return __detail::start_with_env<__detail::SpawnFuture<spawn_future_t>>(
+        token.wrap(static_cast<S &&>(s)), token, static_cast<E &&>(e));
+  }
+  template <sender S, scope_token T> auto operator()(S &&s, T token) const {
+    return (*this)(static_cast<S &&>(s), token, env<>{});
+  }
+};
+inline constexpr spawn_future_t spawn_future{};
+} // namespace std::execution

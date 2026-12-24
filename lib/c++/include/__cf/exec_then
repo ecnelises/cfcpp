@@ -1,0 +1,66 @@
+#pragma once
+#include <__cf/exec_adapt>
+
+namespace std::execution {
+namespace __detail {
+template <class R, class F, class... A>
+constexpr void
+invoke_value(R &r, F &&f, A &&...a) noexcept(is_nothrow_invocable_v<F, A...>) {
+  if constexpr (is_void_v<invoke_result_t<F, A...>>) {
+    std::invoke(static_cast<F &&>(f), static_cast<A &&>(a)...);
+    set_value(std::move(r));
+  } else
+    set_value(std::move(r),
+              std::invoke(static_cast<F &&>(f), static_cast<A &&>(a)...));
+}
+
+template <class Signal> struct Then : Pass {
+  template <class F, class... A> static consteval auto result(List<A...>) {
+    if constexpr (is_invocable_v<F, A...>)
+      return Concat<List<Value<invoke_result_t<F, A...>>>,
+                    Failure<!is_nothrow_invocable_v<F, A...>>>{};
+    else {
+      throw exception{};
+      return List<>{};
+    }
+  }
+  template <class F, class Sig> static consteval auto map() {
+    if constexpr (is_same_v<typename Signature<Sig>::tag, Signal>)
+      return result<F>(typename Signature<Sig>::args{});
+    else
+      return List<Sig>{};
+  }
+  template <class F, class... Sig>
+  static consteval auto transform(completion_signatures<Sig...>) {
+    return __detail::combine(map<F, Sig>()...);
+  }
+  template <class S, class F, class... E> static consteval auto signatures() {
+    return transform<F>(
+        execution::get_completion_signatures<S, Forward<E>...>());
+  }
+  template <class Tag, class F, class R, class... A>
+  static constexpr void complete(Tag t, F &f, R &r, A &&...a) noexcept {
+    if constexpr (!is_same_v<Tag, Signal>)
+      t(std::move(r), static_cast<A &&>(a)...);
+    else if constexpr (is_nothrow_invocable_v<F, A...>)
+      __detail::invoke_value(r, std::move(f), static_cast<A &&>(a)...);
+    else {
+      try {
+        __detail::invoke_value(r, std::move(f), static_cast<A &&>(a)...);
+      } catch (...) {
+        set_error(std::move(r), std::current_exception());
+      }
+    }
+  }
+};
+} // namespace __detail
+
+struct then_t : __detail::Unary<then_t, __detail::Then<set_value_t>> {};
+struct upon_error_t
+    : __detail::Unary<upon_error_t, __detail::Then<set_error_t>> {};
+struct upon_stopped_t
+    : __detail::Unary<upon_stopped_t, __detail::Then<set_stopped_t>> {};
+inline constexpr then_t then{};
+inline constexpr upon_error_t upon_error{};
+inline constexpr upon_stopped_t upon_stopped{};
+} // namespace std::execution

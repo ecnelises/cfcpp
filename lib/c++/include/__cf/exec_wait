@@ -1,0 +1,102 @@
+#pragma once
+#include <__cf/exec_loop>
+#include <system_error>
+
+namespace std::execution::__detail {
+template <class E> exception_ptr error_pointer(E &&e) noexcept {
+  if constexpr (is_same_v<decay_t<E>, exception_ptr>) {
+    __builtin_cfcpp_precondition(bool(e));
+    return static_cast<E &&>(e);
+  } else {
+    try {
+      if constexpr (is_same_v<decay_t<E>, error_code>)
+        return std::make_exception_ptr(system_error(e));
+      else
+        return std::make_exception_ptr(static_cast<E &&>(e));
+    } catch (...) {
+      return std::current_exception();
+    }
+  }
+}
+
+struct WaitEnv {
+  run_loop *loop;
+  LoopScheduler query(get_scheduler_t) const noexcept {
+    return loop->get_scheduler();
+  }
+  LoopScheduler query(get_start_scheduler_t) const noexcept {
+    return loop->get_scheduler();
+  }
+  LoopScheduler query(get_delegation_scheduler_t) const noexcept {
+    return loop->get_scheduler();
+  }
+};
+
+template <class L> struct Sole {};
+template <class T> struct Sole<List<T>> {
+  using type = T;
+};
+template <class S, class E>
+using OneTuple =
+    typename Sole<value_types_of_t<S, E, DecayedTuple, List>>::type;
+template <class S, class E>
+concept OneValue = sender_in<S, E> && requires { typename OneTuple<S, E>; };
+template <class S>
+using WaitDomain = decltype(__detail::domain<set_value_t>(
+    declval<S>(), declval<const WaitEnv &>()));
+
+template <class T> struct WaitState {
+  run_loop loop;
+  exception_ptr error;
+  optional<T> result;
+};
+template <class T> struct WaitReceiver {
+  using receiver_concept = receiver_tag;
+  WaitState<T> *state;
+  WaitEnv get_env() const noexcept { return {&state->loop}; }
+  template <class... A> void set_value(A &&...a) && noexcept {
+    try {
+      state->result.emplace(static_cast<A &&>(a)...);
+    } catch (...) {
+      state->error = std::current_exception();
+    }
+    state->loop.finish();
+  }
+  template <class E> void set_error(E &&e) && noexcept {
+    state->error = __detail::error_pointer(static_cast<E &&>(e));
+    state->loop.finish();
+  }
+  void set_stopped() && noexcept { state->loop.finish(); }
+};
+template <class S>
+concept Waitable = OneValue<S, WaitEnv> &&
+                   requires(S &&s, WaitReceiver<OneTuple<S, WaitEnv>> r) {
+                     execution::connect(static_cast<S &&>(s), std::move(r));
+                   };
+} // namespace std::execution::__detail
+
+namespace std::this_thread {
+struct sync_wait_t {
+  template <execution::__detail::Waitable S> static auto apply_sender(S &&s) {
+    using T = execution::__detail::OneTuple<S, execution::__detail::WaitEnv>;
+    execution::__detail::WaitState<T> state;
+    auto op = execution::connect(static_cast<S &&>(s),
+                                 execution::__detail::WaitReceiver<T>{&state});
+    execution::start(op);
+    state.loop.run();
+    if (state.error)
+      std::rethrow_exception(std::move(state.error));
+    return std::move(state.result);
+  }
+  template <execution::sender S>
+    requires requires(S &&s) {
+      execution::apply_sender(execution::__detail::WaitDomain<S>(),
+                              declval<sync_wait_t>(), static_cast<S &&>(s));
+    }
+  auto operator()(S &&s) const {
+    return execution::apply_sender(execution::__detail::WaitDomain<S>(), *this,
+                                   static_cast<S &&>(s));
+  }
+};
+inline constexpr sync_wait_t sync_wait{};
+} // namespace std::this_thread

@@ -1,0 +1,118 @@
+#pragma once
+#include <__cf/exec_core>
+#include <tuple>
+#include <variant>
+
+namespace std::execution {
+namespace __detail {
+// Use the same list operations for the signature set of a composed sender
+// and for projections such as value_types_of_t.
+template <class... T> struct List {};
+template <class... L> struct Join;
+template <> struct Join<> {
+  using type = List<>;
+};
+template <class L> struct Join<L> {
+  using type = L;
+};
+template <class... A, class... B, class... Rest>
+struct Join<List<A...>, List<B...>, Rest...> : Join<List<A..., B...>, Rest...> {
+};
+template <class... L> using Concat = typename Join<L...>::type;
+
+template <class L, class... T> struct Append;
+template <class L> struct Append<L> {
+  using type = L;
+};
+template <class... A, class B, class... Rest>
+struct Append<List<A...>, B, Rest...>
+    : Append<conditional_t<(is_same_v<A, B> || ...), List<A...>, List<A..., B>>,
+             Rest...> {};
+template <class L> struct Distinct;
+template <class... T> struct Distinct<List<T...>> : Append<List<>, T...> {};
+template <class L> using Unique = typename Distinct<L>::type;
+template <class L, template <class...> class F> struct Expand;
+template <class... T, template <class...> class F>
+struct Expand<List<T...>, F> {
+  using type = F<T...>;
+};
+template <class L, template <class...> class F>
+using Apply = typename Expand<L, F>::type;
+
+template <class F> struct Signature {
+  static constexpr bool valid = false;
+};
+template <class Tag, class... A> struct Signature<Tag(A...)> {
+  using tag = Tag;
+  using args = List<A...>;
+  static constexpr bool valid =
+      is_same_v<Tag, set_value_t> ||
+      (is_same_v<Tag, set_error_t> && sizeof...(A) == 1) ||
+      (is_same_v<Tag, set_stopped_t> && sizeof...(A) == 0);
+  template <class R>
+  static constexpr bool accepts = is_invocable_v<Tag, R, A...>;
+};
+template <class F>
+concept ValidSignature = Signature<F>::valid;
+} // namespace __detail
+
+template <class... F>
+  requires(__detail::ValidSignature<F> && ...)
+struct completion_signatures {};
+struct dependent_sender_error : exception {};
+
+namespace __detail {
+template <class T> struct Signatures {
+  static constexpr bool valid = false;
+};
+template <class... F> struct Signatures<completion_signatures<F...>> {
+  static constexpr bool valid = true;
+  using types = List<F...>;
+  template <class R>
+  static constexpr bool accepts = (Signature<F>::template accepts<R> && ...);
+};
+template <class T>
+concept ValidSignatures = Signatures<T>::valid;
+template <class... T> using DecayedTuple = tuple<decay_t<T>...>;
+struct EmptyVariant {
+  EmptyVariant() = delete;
+};
+template <class L> struct ToVariant {
+  using type = Apply<L, variant>;
+};
+template <> struct ToVariant<List<>> {
+  using type = EmptyVariant;
+};
+template <class... T>
+using Variant = typename ToVariant<Unique<List<decay_t<T>...>>>::type;
+
+template <class Tag, class Fn, template <class...> class Tuple,
+          bool Match = is_same_v<Tag, typename Signature<Fn>::tag>>
+struct Pick {
+  using type = List<>;
+};
+template <class Tag, class Fn, template <class...> class Tuple>
+struct Pick<Tag, Fn, Tuple, true> {
+  using type = List<Apply<typename Signature<Fn>::args, Tuple>>;
+};
+template <class Tag, class CS, template <class...> class Tuple> struct Select;
+template <class Tag, class... Fn, template <class...> class Tuple>
+struct Select<Tag, completion_signatures<Fn...>, Tuple> {
+  using type = Concat<typename Pick<Tag, Fn, Tuple>::type...>;
+};
+template <class Tag, class CS, template <class...> class Tuple,
+          template <class...> class Variant>
+using Gather = Apply<typename Select<Tag, CS, Tuple>::type, Variant>;
+
+template <class... L>
+using Merge = Apply<Unique<Concat<L...>>, completion_signatures>;
+template <class CS> using AsList = typename Signatures<CS>::types;
+template <class R, bool = is_void_v<R>> struct ValueSignature {
+  using type = set_value_t(R);
+};
+template <class R> struct ValueSignature<R, true> {
+  using type = set_value_t();
+};
+template <class R> using Value = typename ValueSignature<R>::type;
+} // namespace __detail
+} // namespace std::execution

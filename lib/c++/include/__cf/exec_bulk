@@ -1,0 +1,125 @@
+#pragma once
+#include <__cf/exec_adapt>
+#include <__cf/execution_policy>
+
+namespace std::execution {
+namespace __detail {
+template <class P, class I, class F> struct BulkArgs {
+  using index_type = I;
+  using function_type = F;
+  [[no_unique_address]] P policy;
+  I shape;
+  [[no_unique_address]] F function;
+};
+template <bool Chunked> struct Bulk : Pass {
+  template <class D, class... A> static consteval bool valid(List<A...>) {
+    using I = typename D::index_type;
+    using F = typename D::function_type;
+    if constexpr (Chunked)
+      return is_invocable_v<F &, I, I, A &...>;
+    else
+      return is_invocable_v<F &, I, A &...>;
+  }
+  template <class D, class... A> static consteval bool safe(List<A...>) {
+    using I = typename D::index_type;
+    using F = typename D::function_type;
+    if constexpr (Chunked)
+      return is_nothrow_invocable_v<F &, I, I, A &...>;
+    else
+      return is_nothrow_invocable_v<F &, I, A &...>;
+  }
+  template <class D, class Sig> static consteval auto map() {
+    using Args = typename Signature<Sig>::args;
+    if constexpr (!is_same_v<typename Signature<Sig>::tag, set_value_t>)
+      return List<Sig>{};
+    else if constexpr (!valid<D>(Args{})) {
+      throw exception{};
+      return List<>{};
+    } else
+      return Concat<List<Sig>, Failure<!safe<D>(Args{})>>{};
+  }
+  template <class D, class... Sig>
+  static consteval auto transform(completion_signatures<Sig...>) {
+    return __detail::combine(map<D, Sig>()...);
+  }
+  template <class S, class D, class... E> static consteval auto signatures() {
+    return transform<D>(
+        execution::get_completion_signatures<S, Forward<E>...>());
+  }
+  template <class D, class... A> static constexpr void run(D &d, A &...a) {
+    using I = typename D::index_type;
+    if constexpr (Chunked) {
+      if (d.shape > I(0))
+        d.function(I(0), I(d.shape), a...);
+    } else {
+      for (I i = 0; i < d.shape; i = I(i + 1))
+        d.function(I(i), a...);
+    }
+  }
+  template <class Tag, class D, class R, class... A>
+  static constexpr void complete(Tag t, D &d, R &r, A &&...a) noexcept {
+    if constexpr (is_same_v<Tag, set_value_t>) {
+      if constexpr (safe<D>(List<A...>{}))
+        run(d, a...);
+      else {
+        try {
+          run(d, a...);
+        } catch (...) {
+          set_error(std::move(r), std::current_exception());
+          return;
+        }
+      }
+    }
+    t(std::move(r), static_cast<A &&>(a)...);
+  }
+};
+
+template <class Tag, bool Chunked> struct BulkAdaptor {
+  template <sender S, __cf::ExecutionPolicy P, integral I, class F>
+    requires copy_constructible<decay_t<F>>
+  constexpr auto operator()(S &&s, P &&policy, I shape, F &&f) const {
+    using Policy = conditional_t<copy_constructible<decay_t<P>>, decay_t<P>,
+                                 const decay_t<P> &>;
+    using Data = BulkArgs<Policy, I, decay_t<F>>;
+    return Adapt<Tag, Bulk<Chunked>, Data, decay_t<S>>{
+        {},
+        {static_cast<P &&>(policy), shape, static_cast<F &&>(f)},
+        static_cast<S &&>(s)};
+  }
+  template <__cf::ExecutionPolicy P, integral I, class F>
+    requires copy_constructible<decay_t<F>>
+  constexpr auto operator()(P &&policy, I shape, F &&f) const {
+    return __detail::bind<Tag>(static_cast<P &&>(policy), shape,
+                               static_cast<F &&>(f));
+  }
+};
+
+template <class F> struct Chunker {
+  F function;
+  template <class I, class... A>
+    requires is_invocable_v<F &, I, A &...>
+  constexpr void
+  operator()(I begin, I end,
+             A &...a) noexcept(is_nothrow_invocable_v<F &, I, A &...>) {
+    for (I i = begin; i < end; i = I(i + 1))
+      function(I(i), a...);
+  }
+};
+
+} // namespace __detail
+struct bulk_chunked_t : __detail::BulkAdaptor<bulk_chunked_t, true> {};
+struct bulk_unchunked_t : __detail::BulkAdaptor<bulk_unchunked_t, false> {};
+inline constexpr bulk_chunked_t bulk_chunked{};
+inline constexpr bulk_unchunked_t bulk_unchunked{};
+struct bulk_t : __detail::BulkAdaptor<bulk_t, false> {
+  template <class S, class E>
+    requires __detail::SenderFor<S, bulk_t>
+  static constexpr auto transform_sender(set_value_t, S &&s, const E &) {
+    auto data = static_cast<S &&>(s).__data;
+    using Fn = typename decltype(data)::function_type;
+    return bulk_chunked(static_cast<S &&>(s).__child, data.policy, data.shape,
+                        __detail::Chunker<Fn>{std::move(data.function)});
+  }
+};
+inline constexpr bulk_t bulk{};
+} // namespace std::execution

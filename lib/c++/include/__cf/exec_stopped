@@ -1,0 +1,104 @@
+#pragma once
+#include <__cf/exec_let>
+#include <__cf/exec_then>
+#include <__cf/exec_variant>
+
+namespace std::execution {
+namespace __detail {
+// [exec.snd] A single completion delivers no value, one decayed datum,
+// or a tuple of two or more decayed datums.
+template <class L> struct Single {};
+template <> struct Single<List<>> {
+  using type = void;
+};
+template <> struct Single<List<List<>>> {
+  using type = void;
+};
+template <class A> struct Single<List<List<A>>> {
+  using type = decay_t<A>;
+};
+template <class A, class B, class... T> struct Single<List<List<A, B, T...>>> {
+  using type = DecayedTuple<A, B, T...>;
+};
+template <class CS>
+using SingleValue = typename Single<Gather<set_value_t, CS, List, List>>::type;
+template <class CS>
+concept NonvoidValue =
+    requires { typename SingleValue<CS>; } && !is_void_v<SingleValue<CS>>;
+
+template <class V> struct Engaged {
+  template <class... A>
+  constexpr auto operator()(A &&...a) const
+      noexcept(is_nothrow_constructible_v<V, A...>) {
+    return optional<V>(in_place, static_cast<A &&>(a)...);
+  }
+};
+template <class V> struct Disengaged {
+  constexpr auto operator()() const noexcept { return just(optional<V>()); }
+};
+template <class V, class S> constexpr auto stopped_optional(S &&s) {
+  return let_stopped(then(static_cast<S &&>(s), Engaged<V>{}), Disengaged<V>{});
+}
+template <class E> struct StopError {
+  E error;
+  constexpr auto operator()() && noexcept(is_nothrow_move_constructible_v<E>) {
+    return just_error(std::move(error));
+  }
+};
+struct OptionalPolicy : Pass {
+  template <class S, class D, class... E> static consteval auto signatures() {
+    auto cs = execution::get_completion_signatures<S, Forward<E>...>();
+    if constexpr (NonvoidValue<decltype(cs)>) {
+      using V = SingleValue<decltype(cs)>;
+      using Result = decltype(__detail::stopped_optional<V>(declval<S>()));
+      return execution::get_completion_signatures<Result, E...>();
+    } else {
+      throw exception{};
+      return completion_signatures<>{};
+    }
+  }
+};
+struct ErrorPolicy : Pass {
+  template <class S, class D, class... E> static consteval auto signatures() {
+    using Result = decltype(let_stopped(declval<S>(), declval<StopError<D>>()));
+    return execution::get_completion_signatures<Result, E...>();
+  }
+};
+} // namespace __detail
+
+struct stopped_as_optional_t : sender_adaptor_closure<stopped_as_optional_t> {
+  template <sender S> constexpr auto operator()(S &&s) const {
+    return __detail::Adapt<stopped_as_optional_t, __detail::OptionalPolicy,
+                           __detail::Empty, decay_t<S>>{
+        {}, {}, static_cast<S &&>(s)};
+  }
+  template <class S, class E>
+    requires __detail::SenderFor<S, stopped_as_optional_t>
+  static constexpr decltype(auto) transform_sender(set_value_t, S &&s,
+                                                   const E &) {
+    using Child = decltype((static_cast<S &&>(s).__child));
+    using Env = __detail::Forward<E>;
+    if constexpr (sender_in<Child, Env>) {
+      using CS = completion_signatures_of_t<Child, Env>;
+      if constexpr (__detail::NonvoidValue<CS>)
+        return __detail::stopped_optional<__detail::SingleValue<CS>>(
+            static_cast<S &&>(s).__child);
+      else
+        return static_cast<S>(static_cast<S &&>(s));
+    } else
+      return static_cast<S>(static_cast<S &&>(s));
+  }
+};
+struct stopped_as_error_t
+    : __detail::Unary<stopped_as_error_t, __detail::ErrorPolicy> {
+  template <class S, class E>
+    requires __detail::SenderFor<S, stopped_as_error_t>
+  static constexpr auto transform_sender(set_value_t, S &&s, const E &) {
+    using Err = decay_t<decltype(s.__data)>;
+    return let_stopped(static_cast<S &&>(s).__child,
+                       __detail::StopError<Err>{static_cast<S &&>(s).__data});
+  }
+};
+inline constexpr stopped_as_optional_t stopped_as_optional{};
+inline constexpr stopped_as_error_t stopped_as_error{};
+} // namespace std::execution

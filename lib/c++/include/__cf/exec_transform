@@ -1,0 +1,106 @@
+#pragma once
+#include <__cf/exec_domain>
+
+namespace std {
+template <class... A, class... B>
+struct common_type<execution::indeterminate_domain<A...>,
+                   execution::indeterminate_domain<B...>> {
+  using type = execution::__detail::Apply<
+      execution::__detail::Unique<execution::__detail::List<A..., B...>>,
+      execution::indeterminate_domain>;
+};
+template <class... A, class B>
+struct common_type<execution::indeterminate_domain<A...>, B> {
+  using type =
+      conditional_t<sizeof...(A) == 0, B,
+                    common_type_t<execution::indeterminate_domain<A...>,
+                                  execution::indeterminate_domain<B>>>;
+};
+template <class B, class... A>
+struct common_type<B, execution::indeterminate_domain<A...>>
+    : common_type<execution::indeterminate_domain<A...>, B> {};
+} // namespace std
+
+namespace std::execution {
+namespace __detail {
+template <class Tag, class S, class E>
+constexpr auto domain(const S &s, const E &e) noexcept {
+  if constexpr (is_same_v<Tag, start_t>)
+    return get_domain(e);
+  else if constexpr (requires { get_completion_domain<>(get_env(s), e); })
+    return get_completion_domain<>(get_env(s), e);
+  else
+    return default_domain{};
+}
+
+template <class D, class Tag, class S, class E>
+concept Transforms = requires(D d, S &&s, const E &e) {
+  d.transform_sender(Tag(), static_cast<S &&>(s), e);
+};
+
+// Re-evaluate the completion domain when a transformation changes the
+// sender type. The start domain always comes from the receiver environment.
+template <class Tag, class S, class E> struct Transform {
+  using Domain =
+      decltype(__detail::domain<Tag>(declval<S>(), declval<const E &>()));
+  using D =
+      conditional_t<Transforms<Domain, Tag, S, E>, Domain, default_domain>;
+  using Result =
+      decltype(D().transform_sender(Tag(), declval<S>(), declval<const E &>()));
+  static constexpr bool done =
+      is_same_v<remove_cvref_t<Result>, remove_cvref_t<S>>;
+  static consteval bool safe() {
+    if constexpr (!noexcept(D().transform_sender(Tag(), declval<S>(),
+                                                 declval<const E &>())))
+      return false;
+    else if constexpr (done)
+      return true;
+    else
+      return Transform<Tag, Result, E>::safe();
+  }
+  static constexpr decltype(auto) run(S &&s, const E &e) noexcept(safe()) {
+    if constexpr (done)
+      return D().transform_sender(Tag(), static_cast<S &&>(s), e);
+    else
+      return Transform<Tag, Result, E>::run(
+          D().transform_sender(Tag(), static_cast<S &&>(s), e), e);
+  }
+};
+
+template <class Tag, class S, class E>
+constexpr decltype(auto)
+transform(S &&s, const E &e) noexcept(Transform<Tag, S, E>::safe()) {
+  return Transform<Tag, S, E>::run(static_cast<S &&>(s), e);
+}
+
+template <class D, class Tag, class S, class... A>
+concept Applies = requires(D d, S &&s, A &&...a) {
+  d.apply_sender(Tag{}, static_cast<S &&>(s), static_cast<A &&>(a)...);
+};
+} // namespace __detail
+
+template <sender S, destructible E>
+constexpr decltype(auto) transform_sender(S &&s, const E &e) noexcept(
+    noexcept(__detail::transform<start_t>(
+        __detail::transform<set_value_t>(static_cast<S &&>(s), e), e))) {
+  return __detail::transform<start_t>(
+      __detail::transform<set_value_t>(static_cast<S &&>(s), e), e);
+}
+
+template <class D, class Tag, sender S, class... A>
+  requires __detail::Applies<D, Tag, S, A...>
+constexpr decltype(auto) apply_sender(D d, Tag, S &&s, A &&...a) noexcept(
+    noexcept(d.apply_sender(Tag{}, static_cast<S &&>(s),
+                            static_cast<A &&>(a)...))) {
+  return d.apply_sender(Tag{}, static_cast<S &&>(s), static_cast<A &&>(a)...);
+}
+template <class D, class Tag, sender S, class... A>
+  requires(!__detail::Applies<D, Tag, S, A...> &&
+           __detail::Applies<default_domain, Tag, S, A...>)
+constexpr decltype(auto) apply_sender(D, Tag, S &&s, A &&...a) noexcept(
+    noexcept(default_domain::apply_sender(Tag{}, static_cast<S &&>(s),
+                                          static_cast<A &&>(a)...))) {
+  return default_domain::apply_sender(Tag{}, static_cast<S &&>(s),
+                                      static_cast<A &&>(a)...);
+}
+} // namespace std::execution

@@ -1,0 +1,155 @@
+#pragma once
+#include <__cf/exec_sender>
+
+namespace std::execution {
+namespace __detail {
+template <class T>
+concept MovableValue =
+    move_constructible<decay_t<T>> && constructible_from<decay_t<T>, T> &&
+    !is_array_v<remove_reference_t<T>>;
+
+template <class... Tags> struct InlineAttrs {
+  template <class Tag, class E>
+    requires((same_as<Tag, Tags> || ...) &&
+             requires(const E &e) { get_scheduler(e); })
+  constexpr decltype(auto) query(get_completion_scheduler_t<Tag>,
+                                 const E &e) const noexcept {
+    return get_scheduler(e);
+  }
+  template <class Tag, class E>
+    requires(same_as<Tag, Tags> || ...)
+  constexpr auto query(get_completion_domain_t<Tag>,
+                       const E &e) const noexcept {
+    return get_domain(e);
+  }
+};
+template <class Signal, class R, class... T> struct JustState {
+  using operation_state_concept = operation_state_tag;
+  R receiver;
+  tuple<T...> data;
+  template <size_t... I> constexpr void finish(index_sequence<I...>) noexcept {
+    Signal{}(std::move(receiver), std::get<I>(std::move(data))...);
+  }
+  constexpr void start() noexcept { finish(index_sequence_for<T...>{}); }
+};
+
+template <class Tag, class Signal, class... T> struct Just {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] Tag __tag;
+  tuple<T...> __data;
+
+  constexpr auto get_env() const noexcept { return InlineAttrs<Signal>{}; }
+  template <class Self> static consteval auto get_completion_signatures() {
+    return completion_signatures<Signal(T...)>{};
+  }
+  template <class R>
+  constexpr auto
+  connect(R &&r) && noexcept(is_nothrow_constructible_v<decay_t<R>, R> &&
+                             (is_nothrow_move_constructible_v<T> && ...)) {
+    return JustState<Signal, decay_t<R>, T...>{static_cast<R &&>(r),
+                                               std::move(__data)};
+  }
+  template <class R>
+  constexpr auto
+  connect(R &&r) const & noexcept(is_nothrow_constructible_v<decay_t<R>, R> &&
+                                  (is_nothrow_copy_constructible_v<T> && ...))
+    requires(copy_constructible<T> && ...)
+  {
+    return JustState<Signal, decay_t<R>, T...>{static_cast<R &&>(r), __data};
+  }
+};
+} // namespace __detail
+
+struct just_t {
+  template <__detail::MovableValue... A>
+  constexpr auto operator()(A &&...a) const
+      noexcept((is_nothrow_constructible_v<decay_t<A>, A> && ...)) {
+    return __detail::Just<just_t, set_value_t, decay_t<A>...>{
+        {}, tuple<decay_t<A>...>(static_cast<A &&>(a)...)};
+  }
+};
+struct just_error_t {
+  template <__detail::MovableValue E>
+  constexpr auto operator()(E &&e) const
+      noexcept(is_nothrow_constructible_v<decay_t<E>, E>) {
+    return __detail::Just<just_error_t, set_error_t, decay_t<E>>{
+        {}, tuple<decay_t<E>>(static_cast<E &&>(e))};
+  }
+};
+struct just_stopped_t {
+  constexpr auto operator()() const noexcept {
+    return __detail::Just<just_stopped_t, set_stopped_t>{{}, {}};
+  }
+};
+inline constexpr just_t just{};
+inline constexpr just_error_t just_error{};
+inline constexpr just_stopped_t just_stopped{};
+
+namespace __detail {
+template <class Q, class R> struct ReadState {
+  using operation_state_concept = operation_state_tag;
+  R receiver;
+  Q query;
+  constexpr void start() noexcept {
+    if constexpr (noexcept(query(execution::get_env(receiver))))
+      set_value(std::move(receiver), query(execution::get_env(receiver)));
+    else {
+      try {
+        set_value(std::move(receiver), query(execution::get_env(receiver)));
+      } catch (...) {
+        set_error(std::move(receiver), std::current_exception());
+      }
+    }
+  }
+};
+struct ReadEnv;
+template <class Tag, class Q> struct Read {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] Tag __tag;
+  Q __data;
+
+  constexpr auto get_env() const noexcept {
+    return InlineAttrs<set_value_t, set_error_t>{};
+  }
+  template <class Self, class E>
+  static consteval auto get_completion_signatures() {
+    if constexpr (requires(Q q, E &e) { q(e); }) {
+      using T = decltype(declval<Q &>()(declval<E &>()));
+      if constexpr (is_void_v<T>) {
+        throw exception{};
+        return completion_signatures<>{};
+      } else if constexpr (noexcept(declval<Q &>()(declval<E &>())))
+        return completion_signatures<set_value_t(T)>{};
+      else
+        return completion_signatures<set_value_t(T),
+                                     set_error_t(exception_ptr)>{};
+    } else {
+      throw exception{};
+      return completion_signatures<>{};
+    }
+  }
+  template <class R>
+  constexpr auto
+  connect(R &&r) && noexcept(is_nothrow_constructible_v<decay_t<R>, R> &&
+                             is_nothrow_move_constructible_v<Q>) {
+    return ReadState<Q, decay_t<R>>{static_cast<R &&>(r), std::move(__data)};
+  }
+  template <class R>
+  constexpr auto
+  connect(R &&r) const & noexcept(is_nothrow_constructible_v<decay_t<R>, R> &&
+                                  is_nothrow_copy_constructible_v<Q>)
+    requires copy_constructible<Q>
+  {
+    return ReadState<Q, decay_t<R>>{static_cast<R &&>(r), __data};
+  }
+};
+struct ReadEnv {
+  template <MovableValue Q>
+  constexpr auto operator()(Q &&q) const
+      noexcept(is_nothrow_constructible_v<decay_t<Q>, Q>) {
+    return Read<ReadEnv, decay_t<Q>>{{}, static_cast<Q &&>(q)};
+  }
+};
+} // namespace __detail
+inline constexpr __detail::ReadEnv read_env{};
+} // namespace std::execution

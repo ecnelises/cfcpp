@@ -1,0 +1,68 @@
+#pragma once
+#include <__cf/exec_transfer>
+
+namespace std::execution {
+namespace __detail {
+template <class Sch, class C> struct OnClosure {
+  Sch scheduler;
+  C closure;
+};
+struct On : Pass {
+  // The originating scheduler is known only once an environment
+  // is available. The transform replaces this sender before connection.
+  template <class S, class D, class... E> static consteval auto signatures() {
+    if constexpr (sizeof...(E) == 0)
+      throw dependent_sender_error{};
+    else
+      throw exception{};
+    return completion_signatures<>{};
+  }
+};
+} // namespace __detail
+
+struct on_t {
+  template <scheduler Sch, sender S>
+  constexpr auto operator()(Sch &&sch, S &&s) const {
+    return __detail::Adapt<on_t, __detail::On, decay_t<Sch>, decay_t<S>>{
+        {}, static_cast<Sch &&>(sch), static_cast<S &&>(s)};
+  }
+  template <sender S, scheduler Sch, __detail::Closure C>
+  constexpr auto operator()(S &&s, Sch &&sch, C &&c) const {
+    using Data = __detail::OnClosure<decay_t<Sch>, decay_t<C>>;
+    return __detail::Adapt<on_t, __detail::On, Data, decay_t<S>>{
+        {},
+        {static_cast<Sch &&>(sch), static_cast<C &&>(c)},
+        static_cast<S &&>(s)};
+  }
+  template <scheduler Sch, __detail::Closure C>
+  constexpr auto operator()(Sch &&sch, C &&c) const {
+    return __detail::bind<on_t>(static_cast<Sch &&>(sch), static_cast<C &&>(c));
+  }
+  template <class S, class E>
+    requires __detail::SenderFor<S, on_t>
+  static constexpr decltype(auto) transform_sender(set_value_t, S &&s,
+                                                   const E &e) {
+    if constexpr (scheduler<decltype(s.__data)>) {
+      if constexpr (requires { get_start_scheduler(e); }) {
+        auto origin = get_start_scheduler(e);
+        return continues_on(starts_on(static_cast<S &&>(s).__data,
+                                      static_cast<S &&>(s).__child),
+                            std::move(origin));
+      } else
+        return static_cast<S>(static_cast<S &&>(s));
+    } else if constexpr (requires {
+                           get_completion_scheduler<set_value_t>(
+                               get_env(s.__child), e);
+                         }) {
+      auto origin =
+          get_completion_scheduler<set_value_t>(get_env(s.__child), e);
+      return continues_on(
+          static_cast<S &&>(s).__data.closure(
+              continues_on(static_cast<S &&>(s).__child, s.__data.scheduler)),
+          std::move(origin));
+    } else
+      return static_cast<S>(static_cast<S &&>(s));
+  }
+};
+inline constexpr on_t on{};
+} // namespace std::execution

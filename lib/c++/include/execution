@@ -1,3 +1,12 @@
 #pragma once
 #include <__cf/execution_policy>
 #include <__cf/version_execution>
+
+#if __cplusplus >= 202603L
+#include <__cf/exec_all>
+#include <__cf/exec_associate>
+#include <__cf/exec_bulk>
+#include <__cf/exec_on>
+#include <__cf/exec_spawn_future>
+#include <__cf/exec_stopped>
+#endif

@@ -1,0 +1,132 @@
+#pragma once
+#include <__cf/exec_closure>
+
+namespace std::execution::__detail {
+template <class S, class Tag>
+concept SenderFor = sender<S> && Tagged<S> && same_as<tag_of_t<S>, Tag>;
+
+template <class... Lists> consteval auto combine(Lists...) {
+  return Merge<Lists...>{};
+}
+template <bool Possible>
+using Failure =
+    conditional_t<Possible, List<set_error_t(exception_ptr)>, List<>>;
+
+// Keep the receiver and the bound arguments at a stable address. A child
+// operation can retain references obtained from the environment, even
+// when its own state cannot be moved.
+template <class R, class D> struct Storage {
+  R receiver;
+  [[no_unique_address]] D data;
+};
+template <class Impl, class R, class D> struct Relay {
+  using receiver_concept = receiver_tag;
+  Storage<R, D> *state;
+  constexpr auto get_env() const noexcept {
+    return Impl::environment(state->data, state->receiver);
+  }
+  template <class... A> constexpr void set_value(A &&...a) && noexcept {
+    Impl::complete(execution::set_value, state->data, state->receiver,
+                   static_cast<A &&>(a)...);
+  }
+  template <class E> constexpr void set_error(E &&e) && noexcept {
+    Impl::complete(execution::set_error, state->data, state->receiver,
+                   static_cast<E &&>(e));
+  }
+  constexpr void set_stopped() && noexcept {
+    Impl::complete(execution::set_stopped, state->data, state->receiver);
+  }
+};
+template <class Impl, class R, class D, class S> struct ChildState {
+  using operation_state_concept = operation_state_tag;
+  Storage<R, D> state;
+  using Next = Relay<Impl, R, D>;
+  connect_result_t<S, Next> child;
+  template <class U, class V>
+  constexpr ChildState(S &&s, U &&r, V &&data)
+      : state{static_cast<U &&>(r), static_cast<V &&>(data)},
+        child(execution::connect(static_cast<S &&>(s), Next{&state})) {}
+  ChildState(ChildState &&) = delete;
+  constexpr void start() noexcept { execution::start(child); }
+};
+
+struct Pass {
+  template <class S, class D, class... E> static consteval auto signatures() {
+    return execution::get_completion_signatures<S, Forward<E>...>();
+  }
+  template <class S, class D>
+  static constexpr auto attributes(const S &s, const D &) noexcept {
+    return Forward<env_of_t<S>>{get_env(s)};
+  }
+  template <class D, class R>
+  static constexpr auto environment(const D &, const R &r) noexcept {
+    return Forward<env_of_t<R>>{get_env(r)};
+  }
+  template <class Tag, class D, class R, class... A>
+  static constexpr void complete(Tag t, D &, R &r, A &&...a) noexcept {
+    t(std::move(r), static_cast<A &&>(a)...);
+  }
+};
+
+template <class Tag, class Impl, class D, class S> struct Adapt {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] Tag __tag;
+  [[no_unique_address]] D __data;
+  S __child;
+  constexpr auto get_env() const noexcept {
+    return Impl::attributes(__child, __data);
+  }
+  template <class Self, class... E>
+  static consteval auto get_completion_signatures() {
+    using Child = decltype((declval<Self>().__child));
+    return Impl::template signatures<Child, D, E...>();
+  }
+  template <class Self, class R>
+  constexpr auto connect(this Self &&self, R &&r)
+    requires constructible_from<D,
+                                decltype((static_cast<Self &&>(self).__data))>
+  {
+    using Child = decltype((static_cast<Self &&>(self).__child));
+    return ChildState<Impl, decay_t<R>, D, Child>(
+        static_cast<Self &&>(self).__child, static_cast<R &&>(r),
+        static_cast<Self &&>(self).__data);
+  }
+};
+
+template <class Tag, class Impl> struct Unary {
+  template <sender S, MovableValue D>
+  constexpr auto operator()(S &&s, D &&d) const
+      noexcept(is_nothrow_constructible_v<decay_t<S>, S> &&
+               is_nothrow_constructible_v<decay_t<D>, D>) {
+    return Adapt<Tag, Impl, decay_t<D>, decay_t<S>>{
+        {}, static_cast<D &&>(d), static_cast<S &&>(s)};
+  }
+  template <MovableValue D>
+  constexpr auto operator()(D &&d) const
+      noexcept(is_nothrow_constructible_v<decay_t<D>, D>) {
+    return __detail::bind<Tag>(static_cast<D &&>(d));
+  }
+};
+
+struct WithEnv : Pass {
+  template <class D, class R>
+  static constexpr auto environment(const D &d, const R &r) noexcept {
+    return Joined<const D &, Forward<env_of_t<R>>>{d, {get_env(r)}};
+  }
+  template <class S, class D, class... E> static consteval auto signatures() {
+    return execution::get_completion_signatures<
+        S, Joined<const D &, Forward<E>>...>();
+  }
+};
+struct WriteEnv : Unary<WriteEnv, WithEnv> {};
+struct Unstoppable : sender_adaptor_closure<Unstoppable> {
+  template <sender S> constexpr auto operator()(S &&s) const {
+    return WriteEnv{}(static_cast<S &&>(s),
+                      prop{get_stop_token, never_stop_token{}});
+  }
+};
+} // namespace std::execution::__detail
+namespace std::execution {
+inline constexpr __detail::WriteEnv write_env{};
+inline constexpr __detail::Unstoppable unstoppable{};
+} // namespace std::execution

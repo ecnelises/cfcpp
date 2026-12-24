@@ -1,0 +1,96 @@
+#pragma once
+#include <__cf/exec_let>
+#include <__cf/exec_scope>
+#include <optional>
+
+namespace std::execution {
+namespace __detail {
+template <class Token, class S> struct AssociationData {
+  using Wrapped =
+      remove_cvref_t<decltype(declval<Token &>().wrap(declval<S>()))>;
+  using A = decltype(declval<Token &>().try_associate());
+  A association;
+  optional<Wrapped> value;
+
+  AssociationData(Token token, S &&s)
+      : value(in_place, token.wrap(static_cast<S &&>(s))) {
+    association = token.try_associate();
+    if (!association)
+      value.reset();
+  }
+  AssociationData(const AssociationData &other) noexcept(
+      is_nothrow_copy_constructible_v<Wrapped> &&
+      noexcept(other.association.try_associate()))
+    requires copy_constructible<Wrapped>
+      : association(other.association.try_associate()) {
+    if (association)
+      value.emplace(*other.value);
+  }
+  AssociationData(AssociationData &&other) noexcept(
+      is_nothrow_move_constructible_v<Wrapped>)
+      : association(std::move(other.association)),
+        value(std::move(other.value)) {
+    other.value.reset();
+  }
+};
+template <class Data, class R> struct AssociateState {
+  using operation_state_concept = operation_state_tag;
+  using Wrapped = typename Data::Wrapped;
+  typename Data::A association;
+  R receiver;
+  optional<connect_result_t<Wrapped, R>> operation;
+
+  template <class U>
+  AssociateState(Data data,
+                 U &&r) noexcept(is_nothrow_constructible_v<R, U> &&
+                                 is_nothrow_invocable_v<connect_t, Wrapped, R>)
+      : association(std::move(data.association)),
+        receiver(static_cast<U &&>(r)) {
+    if (association)
+      operation.emplace(
+          Link<Wrapped, R>{std::move(*data.value), std::move(receiver)});
+  }
+  AssociateState(AssociateState &&) = delete;
+  void start() noexcept {
+    if (association)
+      execution::start(*operation);
+    else
+      execution::set_stopped(std::move(receiver));
+  }
+};
+template <class Tag, class Data> struct Associated {
+  using sender_concept = sender_tag;
+  [[no_unique_address]] Tag __tag;
+  Data __data;
+  template <class Self, class... E>
+  static consteval auto get_completion_signatures() {
+    auto cs = execution::get_completion_signatures<typename Data::Wrapped,
+                                                   Forward<E>...>();
+    return Merge<AsList<decltype(cs)>, List<set_stopped_t()>>{};
+  }
+  template <class Self, class R>
+  auto connect(this Self &&self, R &&r) noexcept(noexcept(
+      AssociateState<Data, decay_t<R>>(static_cast<Self &&>(self).__data,
+                                       static_cast<R &&>(r)))) {
+    return AssociateState<Data, decay_t<R>>(static_cast<Self &&>(self).__data,
+                                            static_cast<R &&>(r));
+  }
+};
+} // namespace __detail
+
+struct associate_t {
+  template <sender S, class T>
+    requires scope_token<remove_cvref_t<T>>
+  auto operator()(S &&s, T &&t) const {
+    using Data = __detail::AssociationData<remove_cvref_t<T>, S>;
+    return __detail::Associated<associate_t, Data>{
+        {}, Data(static_cast<T &&>(t), static_cast<S &&>(s))};
+  }
+  template <class T>
+    requires scope_token<remove_cvref_t<T>>
+  constexpr auto operator()(T &&t) const {
+    return __detail::bind<associate_t>(static_cast<T &&>(t));
+  }
+};
+inline constexpr associate_t associate{};
+} // namespace std::execution

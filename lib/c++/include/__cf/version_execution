@@ -1,2 +1,6 @@
 #pragma once
 #define __cpp_lib_execution 201902L
+#if __cplusplus >= 202603L
+#define __cpp_lib_counting_scope 202506L
+#define __cpp_lib_freestanding_execution 202502L
+#endif
