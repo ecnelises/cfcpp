@@ -293,6 +293,8 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
       auto key = string_view(symbol);
       if (key.ends_with(".base"))
         key.remove_suffix(5);
+      if (key.ends_with(".post"))
+        key.remove_suffix(5);
       auto it = available.find(key);
       if (it != available.end()) {
         pending.push_back(it->second);
@@ -315,6 +317,8 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
     Lower(ctx, m, true).function(*fn);
     if (fn->ctor && !fn->owner->virtual_bases.empty())
       Lower(ctx, m, true).function(*fn, true);
+    if (fn->dtor && fn->constant && fn->body && fn->has_postconditions())
+      Lower(ctx, m, true).destructor_post(*fn);
   }
   m.verify();
 }
@@ -585,6 +589,8 @@ ir::Module lower_unit(Context &ctx) {
       Lower(ctx, module).function(f);
       if (f.ctor && !f.owner->virtual_bases.empty())
         Lower(ctx, module).function(f, true);
+      if (f.dtor && f.has_postconditions())
+        Lower(ctx, module).destructor_post(f);
     }
   if (trace || ctx.opt.stacktrace)
     attach_stacktrace(ctx, module);
@@ -599,7 +605,9 @@ ir::Module lower(Context &ctx) {
   bool storage = std::ranges::any_of(ctx.functions, [&](const Function &f) {
     return f.loc.file == "<implicit>" && used.contains(f.symbol);
   });
-  if (storage && !ctx.opt.resources.empty()) {
+  bool contracts = used.contains("__cf_contract_dispatch") ||
+                   used.contains("__cf_default_contract_handler");
+  if ((storage || contracts) && !ctx.opt.resources.empty()) {
     // The implicit declarations do not make any standard-library name
     // visible. Compile the needed weak defaults in an isolated context,
     // independent of user macros and header search paths.
@@ -607,9 +615,13 @@ ir::Module lower(Context &ctx) {
     opts.target = ctx.opt.target;
     opts.dialect = ctx.opt.dialect;
     opts.resources = ctx.opt.resources;
-    opts.freestanding = ctx.opt.freestanding;
+    opts.freestanding = ctx.opt.freestanding || ctx.opt.nostdlib;
     opts.nostdlib = ctx.opt.nostdlib;
-    auto header = Preprocessor(opts).run("<storage>", "#include <new>\n");
+    opts.eager_library = contracts;
+    string includes = storage ? "#include <new>\n" : "";
+    if (contracts)
+      includes += "#include <__cf/contract_handler>\n";
+    auto header = Preprocessor(opts).run("<implicit>", includes);
     Context runtime(opts);
     Parser(runtime, header.parser_tokens()).translation_unit();
     vector<ir::Module> units;

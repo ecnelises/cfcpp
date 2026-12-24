@@ -61,6 +61,7 @@ string_view node_name(N n) {
                                           "bit_cast",
                                           "string_data",
                                           "start_lifetime",
+                                          "contract",
                                           "trap"};
   static_assert(std::size(table) == int(N::Trap) + 1);
   return table[int(n)];
@@ -362,6 +363,10 @@ Json Node::json() const {
   }
   if (kind == N::Literal || kind == N::Case || kind == N::ConstantAddress)
     j["bits"] = int64_t(bits);
+  if (kind == N::Contract)
+    j["assertion"] = bits == int(ContractKind::Pre)    ? "pre"
+                     : bits == int(ContractKind::Post) ? "post"
+                                                       : "assert";
   if (!text.empty())
     j["text"] = text;
   if (var)
@@ -408,6 +413,12 @@ Json Function::json() const {
   }
   if (body)
     j["body"] = body->json();
+  if (contracts) {
+    Json::Array list;
+    for (auto &c : contracts->list)
+      list.push_back(c.assertion->json());
+    j["contracts"] = std::move(list);
+  }
   return j;
 }
 Json SpecialMember::json() const {

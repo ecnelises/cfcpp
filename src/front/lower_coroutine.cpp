@@ -231,6 +231,9 @@ void Lower::outline_coroutine(Function &f) {
       wrapper.store(slot, incoming, type);
     }
   }
+  // Check the original parameters before allocating the coroutine
+  // frame. Resumptions and cancellation do not re-enter this wrapper.
+  wrapper.preconditions();
   size_t patch = entry.code.size();
   int bytes = start.literal(0, ir::U64);
   int frame;
@@ -397,11 +400,20 @@ void Lower::outline_coroutine(Function &f) {
   start.emit(ir::Store, ir::Void, {next_slot, following});
   start.jump(test);
   start.mark(done);
-  if (entry.result == ir::Void)
+  if (ctx.exceptions && f.has_postconditions())
+    wrapper.check_exception();
+  int result = entry.result == ir::Void
+                   ? 0
+                   : start.emit(ir::Load, entry.result, {result_slot});
+  if (wrapper.result_address)
+    wrapper.completed_part(wrapper.result_address, f.result);
+  wrapper.postconditions(result);
+  if (!result)
     start.emit(ir::Ret);
   else
-    start.emit(ir::Ret, ir::Void,
-               {start.emit(ir::Load, entry.result, {result_slot})});
+    start.emit(ir::Ret, ir::Void, {result});
+  for (auto &data : separate.data)
+    module.data.push_back(std::move(data));
   // Appending may invalidate the current output reference.
   module.functions.push_back(std::move(entry));
 }

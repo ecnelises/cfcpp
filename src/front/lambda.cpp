@@ -2,6 +2,71 @@
 #include <algorithm>
 
 namespace cf::front {
+namespace {
+// [expr.prim.lambda] Scan the body before potential references in
+// assertions. This lets a later use justify an earlier implicit capture.
+struct CaptureScan {
+  Tokens references;
+  size_t predicate_start;
+
+  CaptureScan(const Tokens &body, const Tokens &qualifiers) {
+    Tokens predicates;
+    auto scan = [&](const Tokens &tokens, bool in_body) {
+      for (size_t i = 0; i < tokens.size(); ++i) {
+        auto &token = tokens[i];
+        if (in_body ? !token.is("contract_assert")
+                    : !token.is("pre") && !token.is("post")) {
+          if (token.is("(") && !in_body)
+            i = close(tokens, i);
+          else if (in_body)
+            references.push_back(token);
+          continue;
+        }
+        auto open = i + 1;
+        while (open < tokens.size() && tokens[open].is("["))
+          open = close(tokens, open) + 1;
+        if (open >= tokens.size() || !tokens[open].is("("))
+          continue;
+        i = close(tokens, open);
+        if (i == tokens.size())
+          break;
+        predicates.push_back(tokens[open]);
+        auto first = open + 1;
+        string_view result;
+        if (token.is("post") && first < i && tokens[first].id()) {
+          auto colon = first + 1;
+          while (colon < i && tokens[colon].is("["))
+            colon = close(tokens, colon) + 1;
+          if (colon < i && tokens[colon].is(":")) {
+            result = tokens[first].text;
+            first = colon + 1;
+          }
+        }
+        for (auto j = first; j <= i; ++j)
+          if (tokens[j].text != result)
+            predicates.push_back(tokens[j]);
+      }
+    };
+    scan(qualifiers, false);
+    scan(body, true);
+    predicate_start = references.size();
+    references.insert(references.end(), predicates.begin(), predicates.end());
+  }
+
+  static size_t close(const Tokens &tokens, size_t start) {
+    auto end = tokens[start].is("(") ? ")" : "]";
+    int depth = 1;
+    for (auto i = start + 1; i < tokens.size(); ++i) {
+      depth +=
+          int(tokens[i].text == tokens[start].text) - int(tokens[i].is(end));
+      if (!depth)
+        return i;
+    }
+    return tokens.size();
+  }
+};
+} // namespace
+
 Expr Parser::lambda() {
   Depth depth_guard(*this);
   auto start = need("[");
@@ -26,6 +91,7 @@ Expr Parser::lambda() {
   } while (ctx.names.contains(qualify(id)));
   auto &closure = ctx.records.emplace_back(qualify(id), start.loc);
   closure.lambda = true;
+  closure.contract_scope = in_contract || (owner && owner->contract_scope);
   closure.enclosing = owner;
   closure.enclosing_function = fn;
   closure.type = ty.add({K::Record, closure.name});
@@ -34,7 +100,12 @@ Expr Parser::lambda() {
   // the internal closure name before looking up operator().
   ctx.names[closure.name] = closure.type;
   Args values;
+  bool predicate_only = false;
   auto capture = [&](const Token &name, Ty t, Expr e) {
+    if (predicate_only)
+      diagnostic(name.loc,
+                 "implicit capture required only by a contract assertion",
+                 "E.contract.capture");
     if (t->object() && (e->lvalue || e->xvalue))
       prepare_transfer(t, false, e->xvalue, e->type->is_const, name.loc);
     if (closure.field(name.text))
@@ -52,7 +123,7 @@ Expr Parser::lambda() {
     if (!self)
       diagnostic(t.loc, "invalid capture of 'this'", "E.lambda.capture");
     t.text = "__cf_host";
-    Expr host = ctx.use(self, t.loc);
+    Expr host = id_expression(self, t.loc);
     if (owner && owner->lambda) {
       if (!owner->field(t.text))
         diagnostic(t.loc, "'this' is not captured by outer lambda");
@@ -73,7 +144,11 @@ Expr Parser::lambda() {
       diagnostic(t.loc, "'" + t.text + "' is not a capturable variable",
                  "E.lambda.capture");
     auto e = named(t.text, t.loc);
-    capture(t, ref ? ty.ref(e->type) : e->type, e);
+    // A copy introduces a distinct member. A reference still denotes
+    // the const view of the captured variable inside the predicate.
+    auto type =
+        in_contract ? (v->type->ref() ? v->type->elem : v->type) : e->type;
+    capture(t, ref ? ty.ref(e->type) : type, e);
   };
 
   bool has_capture = !is("]");
@@ -210,15 +285,24 @@ Expr Parser::lambda() {
                       !def->variable && !def->is_concept && !def->friend_class;
              });
     };
-    for (size_t i = 1; i < body.size(); ++i) {
-      auto &t = body[i];
-      if (!t.id() || closure.field(t.text) || body[i - 1].is(".") ||
-          body[i - 1].is("->"))
+    std::optional<CaptureScan> scan;
+    if (ctx.opt.dialect.year >= 26 &&
+        (std::ranges::any_of(
+             qualifiers, [](auto &t) { return t.is("pre") || t.is("post"); }) ||
+         std::ranges::find(body, "contract_assert", &Token::text) !=
+             body.end()))
+      scan.emplace(body, qualifiers);
+    auto &refs = scan ? scan->references : body;
+    for (size_t i = 1; i < refs.size(); ++i) {
+      predicate_only = scan && i >= scan->predicate_start;
+      auto &t = refs[i];
+      if (!t.id() || closure.field(t.text) || refs[i - 1].is(".") ||
+          refs[i - 1].is("->"))
         continue;
-      if (body[i - 1].is("::")) {
-        if (host && !closure.field("__cf_host") && i >= 2 && body[i - 2].id() &&
-            (i < 3 || !body[i - 3].is("&"))) {
-          auto base = lookup_type(body[i - 2].text);
+      if (refs[i - 1].is("::")) {
+        if (host && !closure.field("__cf_host") && i >= 2 && refs[i - 2].id() &&
+            (i < 3 || !refs[i - 3].is("&"))) {
+          auto base = lookup_type(refs[i - 2].text);
           if (base && base->object() &&
               host->offset_to(base->record, false) >= 0 &&
               needs_object(t, base->record))

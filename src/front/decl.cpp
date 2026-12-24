@@ -1177,6 +1177,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                            ? p.check_constraint(nullptr, specialization)
                            : p.constraint_expression(p.tokens);
       if (!satisfied) {
+        read_contracts(current);
         if (ctor)
           skip_ctor_initializers();
         if (is("{"))
@@ -1216,8 +1217,6 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (!condition.done())
       condition.error("trailing tokens in exception specification");
   }
-  self = enclosing_self;
-  leave();
   while (owner && (is("override") || is("final"))) {
     auto keyword = pop();
     auto &flag =
@@ -1227,6 +1226,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                  "E.virtual.member");
     flag = true;
   }
+  current.contracts = read_contracts(current);
+  self = enclosing_self;
+  leave();
   if (current.name == "main") {
     if (current.result != ty[K::Int] || current.constant || current.local ||
         current.weak)
@@ -1240,6 +1242,19 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (storage_operator)
     check_storage_operator(current);
   bool defined = is("{") || is(":") || is("=");
+  if (current.contracts) {
+    if (current.is_virtual || current.is_override || current.is_final ||
+        (is("=") && (is("delete", 1) || is("0", 1))))
+      diagnostic(d.loc, "virtual or deleted function with contract specifiers",
+                 "E.contract.function");
+    if (!defined && !current.instantiated && current.result->placeholder())
+      for (auto &c : current.contracts->list)
+        if (c.result.id())
+          diagnostic(c.result.loc,
+                     "result binding requires a definition "
+                     "when the return type is deduced",
+                     "E.contract.result");
+  }
   current.symbol = ctx.mangle(current);
   if (current.instantiated && (!friend_class || current.function_template))
     current.symbol += "$I" + hex_bytes(specialization);
@@ -1391,6 +1406,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     else if (friend_class && !prev->hidden_in.empty())
       prev->hidden_in.push_back(friend_class);
     current.hidden_in = prev->hidden_in;
+    merge_contracts(current, *prev);
     f = prev;
     current.exported = prev->exported;
     current.body_requested = prev->body_requested;
@@ -1400,6 +1416,11 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     break;
   }
   if (!f) {
+    if (current.contracts && is("=") && is("default", 1))
+      diagnostic(d.loc,
+                 "contract specifiers on a function defaulted on "
+                 "its first declaration",
+                 "E.contract.function");
     if (current.owner && current.owner->complete && d.name.contains("::") &&
         (!current.instantiated || external_member))
       diagnostic(d.loc, "no matching declaration for '" + d.name + "'",
@@ -1426,6 +1447,15 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     friend_class->friend_functions.insert(f);
   if (f->function_template)
     ctx.instantiated[specialization] = f;
+  if (f->contracts) {
+    // A friend can redeclare a namespace function. Only extend a
+    // predicate's class lookup environment in its original class.
+    if (declaring_class && !declaring_class->complete &&
+        f->contracts->scope.owner == declaring_class)
+      class_contracts.push_back(f);
+    else if (!f->instantiated)
+      check_contracts(*f);
+  }
   if (take(";"))
     return f;
   f->defined = true;
@@ -1510,6 +1540,7 @@ void Parser::require_body(Function *f, const Loc &use) {
   if (!f)
     return;
   is_noexcept(f);
+  check_contracts(*f);
   if (f->body)
     return;
   // A defaulted operation may be called directly (including a qualified
@@ -1719,6 +1750,7 @@ void Parser::function_body(Function *f) {
     constrain_deduction(f->return_constraint, f->return_pattern, f->result,
                         f->loc);
   }
+  check_contracts(*f);
   resolve_immediate(ctx, f->body, f);
   leave();
   ns = std::move(enclosing_ns);

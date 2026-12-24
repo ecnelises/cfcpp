@@ -3,6 +3,7 @@
 #include <optional>
 
 namespace cf {
+enum class ContractMode { Ignore = 1, Observe, Enforce, QuickEnforce };
 enum class Action {
   Link,
   Object,
@@ -35,6 +36,7 @@ struct Options {
        nostdinc = false, eager_library = false, stacktrace = false;
   bool target_set = false, std_set = false, nostdlib = false;
   int level = 0;
+  ContractMode contracts = ContractMode::Enforce;
   string entry;
   vector<uint64_t> arguments;
   vector<string> program_arguments;

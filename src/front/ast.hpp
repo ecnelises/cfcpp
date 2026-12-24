@@ -12,6 +12,7 @@ namespace cf::front {
 struct Type;
 struct Record;
 struct Function;
+struct ContractSet;
 struct Variable;
 struct Node;
 struct Template;
@@ -200,6 +201,7 @@ enum class N {
   BitCast,
   StringData,
   StartLifetime,
+  Contract,
   Trap
 };
 string_view node_name(N n);
@@ -304,6 +306,8 @@ struct Function {
   // in a class is otherwise found only through an associated class.
   vector<Record *> hidden_in;
   bool block_only = false, imported = false, exported = false;
+  ContractSet *contracts = nullptr;
+  bool has_postconditions() const;
   bool can_propagate = false;
   int vslot = -1;
   Function *conversion = nullptr;
@@ -352,7 +356,7 @@ struct Record {
   int size = 0, align = 1;
   bool complete = false, is_union = false, is_class = false;
   bool anonymous_union = false;
-  bool lambda = false, captureless = false;
+  bool lambda = false, captureless = false, contract_scope = false;
   // The presence of a constructor template affects aggregate status even
   // before any specialization has entered the method table.
   bool has_constructor_template = false;
@@ -442,6 +446,22 @@ struct DelayedBody {
   int depth;
   bool evaluating = false;
 };
+enum class ContractKind { Pre = 1, Post, Assert };
+struct Contract {
+  Expr assertion;
+  Tokens predicate;
+  Token result;
+  string identity;
+};
+struct ContractSet {
+  vector<Contract> list;
+  // A definition can rename the parameters or omit the entire sequence.
+  // Keep the bindings and lookup environment of the first declaration.
+  Vars parameters;
+  Variable *self = nullptr;
+  DelayedBody scope;
+  vector<bool> mutable_parameter;
+};
 struct MemberConstraint {
   DelayedBody clause;
   Variable *self;
@@ -526,6 +546,7 @@ struct Context {
   std::deque<Node> nodes;
   std::deque<Variable> variables;
   std::deque<Function> functions;
+  std::deque<ContractSet> contracts;
   std::deque<Record> records;
   std::deque<Template> templates;
   Map<Ty> names;

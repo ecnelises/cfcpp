@@ -1,0 +1,5 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_contracts 202502L
+#define __cpp_lib_replaceable_contract_violation_handler 202603L
+#endif

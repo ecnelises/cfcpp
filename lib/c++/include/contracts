@@ -1,0 +1,52 @@
+#pragma once
+#include <__cf/version_contracts>
+#if __cplusplus >= 202603L
+#include <source_location>
+
+namespace std::contracts {
+enum class assertion_kind { pre = 1, post = 2, assert = 3 };
+enum class evaluation_semantic {
+  ignore = 1,
+  observe = 2,
+  enforce = 3,
+  quick_enforce = 4
+};
+enum class detection_mode { predicate_false = 1, evaluation_exception = 2 };
+
+class contract_violation {
+  friend struct __cf::ContractAccess;
+  assertion_kind kind_;
+  evaluation_semantic semantic_;
+  contracts::detection_mode detection_;
+  const char *comment_;
+  source_location location_;
+  contract_violation(assertion_kind k, evaluation_semantic s,
+                     contracts::detection_mode d, const char *text,
+                     source_location location) noexcept
+      : kind_(k), semantic_(s), detection_(d), comment_(text),
+        location_(location) {}
+
+public:
+  contract_violation(const contract_violation &) = delete;
+  contract_violation &operator=(const contract_violation &) = delete;
+  ~contract_violation() = default;
+  const char *comment() const noexcept { return comment_; }
+  contracts::detection_mode detection_mode() const noexcept {
+    return detection_;
+  }
+  bool is_terminating() const noexcept {
+    return semantic_ == evaluation_semantic::enforce ||
+           semantic_ == evaluation_semantic::quick_enforce;
+  }
+  assertion_kind kind() const noexcept { return kind_; }
+  source_location location() const noexcept { return location_; }
+  evaluation_semantic semantic() const noexcept { return semantic_; }
+};
+
+extern "C" void __cf_default_contract_handler(const contract_violation &);
+inline void
+invoke_default_contract_violation_handler(const contract_violation &v) {
+  __cf_default_contract_handler(v);
+}
+} // namespace std::contracts
+#endif

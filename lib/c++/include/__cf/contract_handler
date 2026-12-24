@@ -1,0 +1,63 @@
+#pragma once
+// Compiled on demand in an isolated translation unit. The public header
+// must not declare ::handle_contract_violation.
+#include <contracts>
+#if __STDC_HOSTED__
+#include <cstdio>
+#endif
+
+namespace std::contracts {
+extern "C" inline void
+__cf_default_contract_handler(const contract_violation &v) {
+#if __STDC_HOSTED__
+  if (!v.is_terminating()) {
+    static thread_local unsigned reports;
+    if (reports == 16)
+      return;
+    ++reports;
+  }
+  auto loc = v.location();
+  const char *kind = v.kind() == assertion_kind::pre    ? "precondition"
+                     : v.kind() == assertion_kind::post ? "postcondition"
+                                                        : "assertion";
+  const char *cause = v.detection_mode() == detection_mode::predicate_false
+                          ? "failed"
+                          : "threw";
+  std::fprintf(stderr, "%s:%u:%u: %s %s in %s: %s\n", loc.file_name(),
+               loc.line(), loc.column(), kind, cause, loc.function_name(),
+               v.comment());
+#endif
+}
+} // namespace std::contracts
+
+inline void
+handle_contract_violation(const std::contracts::contract_violation &v) {
+  std::contracts::invoke_default_contract_violation_handler(v);
+}
+
+namespace std::__cf {
+struct ContractAccess {
+  static void dispatch(int kind, int mode, int detection, const char *text,
+                       const char *file, const char *function, unsigned line,
+                       unsigned column) {
+    source_location location;
+    location.__line = line;
+    location.__column = column;
+    location.__file = file;
+    location.__function = function;
+    const contracts::contract_violation violation(
+        static_cast<contracts::assertion_kind>(kind),
+        static_cast<contracts::evaluation_semantic>(mode),
+        static_cast<contracts::detection_mode>(detection), text, location);
+    ::handle_contract_violation(violation);
+  }
+};
+} // namespace std::__cf
+extern "C" inline void __cf_contract_dispatch(int kind, int mode, int detection,
+                                              const char *text,
+                                              const char *file,
+                                              const char *function,
+                                              unsigned line, unsigned column) {
+  std::__cf::ContractAccess::dispatch(kind, mode, detection, text, file,
+                                      function, line, column);
+}

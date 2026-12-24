@@ -653,6 +653,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     input.owner = use.friend_class ? use.friend_class : use.owner;
     input.self = use.self;
     input.fn = use.fn;
+    input.in_contract = use.in_contract;
   };
   auto pack_begin = std::ranges::find(def.params, true, &TemplateParam::pack);
   size_t pack_index = pack_begin - def.params.begin();

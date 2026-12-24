@@ -23,6 +23,12 @@ struct Lower {
   ir::Function &out;
   ir::Builder b;
   int result_address = 0, object = 0;
+  size_t parameters_end = 0;
+  void preconditions();
+  void postconditions(int result);
+  void destructor_post(Function &f);
+  void contract(Expr e);
+  void violation(Expr e, bool exception);
   std::unordered_map<Variable *, int> initializer_objects;
   std::unordered_map<Variable *, int> locals;
   std::unordered_map<Expr, int> bound;

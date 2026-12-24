@@ -438,7 +438,7 @@ Expr Parser::primary() {
     }
     if (!self)
       diagnostic(t.loc, "invalid use of 'this'", "E.object.this");
-    return ctx.use(self, t.loc);
+    return id_expression(self, t.loc);
   }
   if (take("(")) {
     auto e = expression();

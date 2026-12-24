@@ -360,7 +360,10 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
     auto &dtor = type->record->destructor;
     if (dtor.no_throw)
       pending = 0;
-    if (auto f = dtor.method; f && !f->defaulted) {
+    auto f = dtor.method;
+    bool post = f && f->has_postconditions();
+    int previous = post && pending ? b.emit(ir::Load, ir::Ptr, {pending}) : 0;
+    if (f && (!f->defaulted || f->contracts)) {
       external(f->symbol, ir::Void, {p});
       if (ctx.exceptions && !f->no_throw && f->can_propagate)
         defer_exception(pending);
@@ -378,6 +381,22 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
           destroy_parts(address, f->type, pending, f->is_base);
         }
       }
+    if (post) {
+      int done = b.label();
+      if (pending) {
+        // An earlier sibling can already have a deferred exception.
+        // Skip this sequence only if the current destruction failed.
+        int normal = b.label();
+        auto now = b.emit(ir::Load, ir::Ptr, {pending});
+        b.branch(b.emit(ir::Eq, ir::Bool, {previous, now}), normal, done);
+        b.mark(normal);
+      }
+      external(f->symbol + ".post", ir::Void, {p});
+      if (ctx.exceptions && !f->no_throw)
+        defer_exception(pending);
+      if (pending)
+        b.mark(done);
+    }
   } else if (type->array() && type->elem->aggregate()) {
     if (type->count > 16) {
       int cursor = b.alloc(8, 8);
@@ -581,6 +600,9 @@ void Lower::statement(Expr e) {
   case N::Try:
     try_block(e);
     break;
+  case N::Contract:
+    contract(e);
+    break;
   case N::Delegate:
     // [except.ctor] After the target constructor completes, unwinding
     // must destroy the entire object, including its destructor body.
@@ -621,7 +643,7 @@ void Lower::statement(Expr e) {
     if (result_address)
       completed_part(result_address, source->result);
     finish_temps();
-    cleanup(0);
+    postconditions(v);
     rollback.resize(start);
     b.loc = e->loc;
     b.emit(ir::Ret, ir::Void, v ? vector<int>{v} : vector<int>{});
@@ -734,6 +756,8 @@ void Lower::function(Function &f, bool as_base) {
       live.push_back({dst, t});
     }
   }
+  parameters_end = live.size();
+  preconditions();
   if (f.ctor && !as_base)
     link_bases(object, f.owner);
   if (f.defaulted && transfer_member(f)) {
@@ -742,15 +766,21 @@ void Lower::function(Function &f, bool as_base) {
       object = locals.at(f.params.front());
     transfer(object, locals.at(param), f.owner->type, !f.ctor,
              param->type->k == K::RRef, param->type->elem->is_const, as_base);
-    if (!f.ctor)
+    if (!f.ctor) {
+      postconditions(object);
       b.emit(ir::Ret, ir::Void, {object});
+    }
   } else
     statement(f.body);
   if (!b.ended()) {
-    cleanup(0);
+    int result = f.name == "main" ? b.literal(0) : 0;
+    if (result || f.result->k == K::Void)
+      postconditions(result);
+    else
+      cleanup(0);
     b.loc = f.loc;
-    if (f.name == "main")
-      b.emit(ir::Ret, ir::Void, {b.literal(0)});
+    if (result)
+      b.emit(ir::Ret, ir::Void, {result});
     else if (f.result->k == K::Void)
       b.emit(ir::Ret);
     else {

@@ -40,7 +40,8 @@ Token Parser::need(string_view s) {
   return pop();
 }
 Token Parser::identifier() {
-  if (!peek().id() || keyword(peek().text))
+  if (!peek().id() || keyword(peek().text) ||
+      (ctx.opt.dialect.year >= 26 && is("contract_assert")))
     error("expected an identifier");
   return pop();
 }

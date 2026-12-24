@@ -3,6 +3,11 @@
 #include <cstdint>
 
 namespace std {
+#if __cplusplus >= 202603L
+namespace __cf {
+struct ContractAccess;
+}
+#endif
 struct source_location {
   static consteval source_location
   current() noexcept = __builtin_cfcpp_source_location;
@@ -18,6 +23,9 @@ struct source_location {
   constexpr const char *function_name() const noexcept { return __function; }
 
 private:
+#if __cplusplus >= 202603L
+  friend struct __cf::ContractAccess;
+#endif
   uint_least32_t __line;
   uint_least32_t __column;
   const char *__file;

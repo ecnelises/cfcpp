@@ -6,6 +6,8 @@ namespace cf::front {
 // Parsing a nested lambda or a separately instantiated function sets fn to
 // that definition, so it cannot turn its enclosing function into a coroutine.
 Coroutine &Parser::start_coroutine(Loc loc) {
+  if (in_contract)
+    diagnostic(loc, "suspension in a contract predicate", "E.contract.suspend");
   if (!fn || unevaluated || fn->ctor || fn->dtor || fn->name == "main" ||
       fn->variadic || fn->constant || fn->immediate || fn->return_pattern)
     diagnostic(loc, "invalid coroutine context or function declaration",

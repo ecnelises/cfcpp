@@ -59,8 +59,10 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   add("__cpp_raw_strings", "200710L");
   add("__cpp_unicode_characters", "200704L");
   add("__cpp_unicode_literals", "200710L");
-  if (opt.dialect.year >= 26)
+  if (opt.dialect.year >= 26) {
     add("__cpp_deleted_function", "202403L");
+    add("__cpp_contracts", "202502L");
+  }
   if (opt.dialect.year >= 23) {
     add("__STDCPP_FLOAT32_T__");
     add("__STDCPP_FLOAT64_T__");

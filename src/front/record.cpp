@@ -179,6 +179,7 @@ void Parser::record_body(Record *r) {
   member_access = r->is_class ? Access::Private : Access::Public;
   auto pending_start = deferred.size();
   auto defaults_start = class_defaults.size();
+  auto contracts_start = class_contracts.size();
   owner = r;
   need("{");
   push();
@@ -264,6 +265,10 @@ void Parser::record_body(Record *r) {
     else
       saved.scopes.at(scopes.size() - 1) = scopes.back();
   }
+  for (size_t i = contracts_start; i < class_contracts.size(); ++i) {
+    auto &saved = class_contracts[i]->contracts->scope;
+    saved.scopes.at(scopes.size() - 1) = scopes.back();
+  }
   // Install all signatures and definition contexts before parsing any
   // body. A class specialization does not instantiate every member.
   for (size_t i = pending_start; i < deferred.size(); ++i) {
@@ -293,6 +298,8 @@ void Parser::record_body(Record *r) {
   // Check ordinary declarations even if no caller uses the default.
   if (!previous || previous->complete) {
     if (specialization.empty()) {
+      for (size_t i = contracts_start; i < class_contracts.size(); ++i)
+        check_contracts(*class_contracts[i]);
       for (size_t i = defaults_start; i < class_defaults.size(); ++i) {
         auto v = class_defaults[i];
         if (v->storage == Storage::Parameter)
@@ -302,6 +309,7 @@ void Parser::record_body(Record *r) {
       }
     }
     class_defaults.resize(defaults_start);
+    class_contracts.resize(contracts_start);
   }
   define_comparisons(*r);
   if (r->virtual_destructor && !r->abstract) {

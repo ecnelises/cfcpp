@@ -95,6 +95,8 @@ Expr Parser::statement() {
   Depth guard(*this);
   attributes();
   auto loc = peek().loc;
+  if (ctx.opt.dialect.year >= 26 && is("contract_assert"))
+    return assertion_statement();
   if (is("{"))
     return compound();
   if (is("namespace")) {

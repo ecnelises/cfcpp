@@ -281,6 +281,9 @@ void Record::layout_dispatch() {
           fail(f->loc, "incompatible override of '" + parent->name + "'",
                "E.virtual.signature");
         matched = true;
+        if (f->contracts)
+          fail(f->loc, "virtual override with contract specifiers",
+               "E.contract.function");
         f->is_virtual = true;
         if (!table.offset)
           f->vslot = int(i);

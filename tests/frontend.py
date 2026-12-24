@@ -14,6 +14,90 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def suite(tool):
     class Source(unittest.TestCase):
+        def test_contract_modes(self):
+            source = """#include <contracts>
+using namespace std::contracts;
+int visits;
+bool test() { ++visits; return false; }
+void handle_contract_violation(const contract_violation& v) {
+  if (v.is_terminating()) throw 1;
+  if (v.semantic() == evaluation_semantic::observe &&
+      v.kind() == assertion_kind::assert) {
+    invoke_default_contract_violation_handler(v);
+    ++visits;
+  }
+}
+#line 91 "site.cpp"
+int main() {
+  for (int i = 0; i != 21; ++i) contract_assert(test());
+  return visits;
+}"""
+            for opt in ("-O0", "-O2"):
+                flags = ["--run", "--json", "-std=c++26", opt]
+                with self.subTest(opt=opt):
+                    result = json.loads(tool("", *flags, "-fcontracts=observe", "-", input=source))
+                    self.assertEqual(result["result"], 42)
+                    messages = result["stderr"].splitlines()
+                    self.assertEqual(len(messages), 16)
+                    self.assertTrue(all("site.cpp:92:" in line and "assertion failed in main: test()"
+                                        in line for line in messages))
+                    ignored = json.loads(tool("", *flags, "-fcontracts=ignore", "-", input=source))
+                    self.assertEqual((ignored["result"], ignored["stderr"]), (0, ""))
+                    quick = json.loads(tool("", *flags, "-fcontracts=quick-enforce", "-",
+                                            input=source, ok=False))
+                    self.assertEqual((quick["code"], quick["location"]["line"]), ("E.vm.contract", 92))
+                    enforced = json.loads(tool("", *flags, "-fcontracts=enforce", "-",
+                                               input=source, ok=False))
+                    self.assertEqual(enforced["code"], "E.vm.terminate")
+            self.assertIn("unknown contract evaluation semantic",
+                          tool("", "-fcontracts=invalid", "-", input=source, ok=False))
+            bad = "void f(int i) { contract_assert(++i); }"
+            diag = json.loads(tool("check", "-std=c++26", "-fcontracts=ignore",
+                                   "--json", "-", input=bad, ok=False))
+            self.assertEqual(diag["code"], "E.type.modify")
+            test = "constexpr int f() pre(false) { return 42; } static_assert(f() == 42);"
+            tool("check", "-std=c++26", "-fcontracts=ignore", "-", input=test)
+            for mode in ("observe", "quick-enforce", "enforce"):
+                diag = json.loads(tool("check", "-std=c++26", f"-fcontracts={mode}",
+                                       "--json", "-", input=test, ok=False))
+                self.assertEqual(diag["code"], "E.constexpr")
+
+        def test_contract_ast(self):
+            code = "int f(int i) pre(i >= 0) post(r: r > 0) { contract_assert(i < 20); return i+1; }"
+            tree = json.loads(tool("", "-std=c++26", "--emit-ast", "-", input=code))
+            fn = next(f for f in tree["functions"] if f["name"] == "f")
+            self.assertEqual([c["assertion"] for c in fn["contracts"]], ["pre", "post"])
+            self.assertEqual(fn["contracts"][1]["variable"]["name"], "r")
+            self.assertEqual(fn["body"]["children"][0]["assertion"], "assert")
+            hidden = "#include <contracts>\nauto handler = &handle_contract_violation;"
+            diag = json.loads(tool("check", "-std=c++26", "--json", "-", input=hidden, ok=False))
+            self.assertEqual(diag["code"], "E.lookup.name")
+
+        def test_contract_replacement(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                site = root / "site.cpp"
+                handler = root / "handler.cpp"
+                site.write_text("""int f(int n) pre(n > 0) { return 0; }
+int main() { try { return f(-1); } catch(int n) { return n; } }""")
+                handler.write_text("""#include <contracts>
+void handle_contract_violation(const std::contracts::contract_violation& v) {
+  if (v.is_terminating() && v.kind() == std::contracts::assertion_kind::pre)
+    throw 42;
+  throw 1;
+}""")
+                for opt in ("-O0", "-O2"):
+                    flags = ["-std=c++26", opt]
+                    result = json.loads(tool("", *flags, "--run", "--json", site, handler))
+                    self.assertEqual(result["result"], 42)
+                    for src in (site, handler):
+                        tool("", *flags, "-c", src, "-o", src.with_suffix(".o"))
+                    exe = root / "app"
+                    for first, last in ((site, handler), (handler, site)):
+                        tool("", first.with_suffix(".o"), last.with_suffix(".o"), "-o", exe)
+                        result = subprocess.run([exe], cwd=tmp, timeout=5, capture_output=True)
+                        self.assertEqual((result.returncode, result.stderr), (42, b""))
+
         def test_literal_limits(self):
             source = r'''#if !__has_cpp_attribute(cfcpp :: literal_max)
 #error missing attribute
@@ -997,6 +1081,7 @@ int main() {
                     self.assertEqual("stacktrace" in accepted, year >= 23)
                     self.assertEqual("debugging" in accepted, year >= 26)
                     self.assertEqual("simd" in accepted, year >= 26)
+                    self.assertEqual("contracts" in accepted, year >= 26)
                     self.assertEqual("hazard_pointer" in accepted, year >= 26)
                     self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)

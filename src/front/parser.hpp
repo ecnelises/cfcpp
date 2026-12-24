@@ -60,6 +60,15 @@ class Parser {
   void complete_coroutine(Function *f);
   vector<std::pair<Function *, Tokens>> deferred;
   Vars class_defaults;
+  Overloads class_contracts;
+  bool in_contract = false;
+  Expr id_expression(Variable *v, const Loc &loc);
+  ContractSet *read_contracts(const Function &function);
+  void merge_contracts(Function &declaration, const Function &previous);
+  void check_contracts(Function &f);
+  void check_post_parameters(const Function &f);
+  void predicate(Expr assertion);
+  Expr assertion_statement();
   std::unordered_map<Expr, vector<Tokens>> explicit_template_args;
   std::unordered_set<Expr> unqualified_calls;
   std::unordered_map<Expr, BlockFunctions> block_calls;

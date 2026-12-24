@@ -331,6 +331,7 @@ bool Parser::constraint_expression(const Tokens &source) {
     p.ns = ns;
     p.owner = owner;
     p.self = self;
+    p.in_contract = in_contract;
     p.fn = fn;
     p.template_depth = template_depth;
     p.unrelated_access = unrelated_access;
@@ -456,6 +457,7 @@ Expr Parser::requires_expression() {
   p.ns = ns;
   p.fn = fn;
   p.self = self;
+  p.in_contract = in_contract;
   p.owner = friend_class ? friend_class : owner;
   p.template_depth = template_depth;
   try {

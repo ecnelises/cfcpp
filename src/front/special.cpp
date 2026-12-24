@@ -78,7 +78,8 @@ void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
   if (unevaluated)
     return;
   if (include_self)
-    if (auto method = r.destructor.method; method && !method->defaulted)
+    if (auto method = r.destructor.method;
+        method && (!method->defaulted || method->contracts))
       require_body(method, loc);
   if (r.is_union)
     return;

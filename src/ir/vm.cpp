@@ -209,7 +209,8 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   bool precondition = code == "E.vm.ub.precondition";
   bool checked = code.starts_with("E.vm.ub.") ||
                  code.starts_with("E.vm.erroneous.") ||
-                 code == "E.vm.terminate" || code == "E.vm.breakpoint";
+                 code == "E.vm.terminate" || code == "E.vm.breakpoint" ||
+                 code == "E.vm.contract";
   bool at_call = checked && frames && trace.back().first && library(frames - 1);
   if (at_call) {
     while (frames > 1 && library(frames - 1) && library(frames - 2) &&
@@ -711,6 +712,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   }
   if (name == "__cf_terminate")
     error("std::terminate called", "E.vm.terminate");
+  if (name == "__cf_contract_terminate")
+    error("contract violation", "E.vm.contract");
   if (name == "__cf_allocate" && args.size() == 1) {
     auto p = alloc(args.front().bits, Allocator);
     auto &mask = memory.at(p.bits).initialized;

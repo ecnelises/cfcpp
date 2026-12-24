@@ -1,5 +1,6 @@
 #include "front/match.hpp"
 #include <algorithm>
+#include <ranges>
 
 namespace cf::front {
 // An identifier following a complete type names a parameter. Do not strip
@@ -70,7 +71,72 @@ struct Signature {
   vector<size_t> ends;
   vector<Tokens> defaults;
   Names names;
+  size_t contract_at = 0;
+  Tokens contracts;
 };
+
+// A function template can acquire a definition before any specialization
+// is formed. Retain the predicates independently of correspondence and
+// translate the first declaration's parameter names into the definition.
+size_t contract_suffix(Signature &sig, std::span<const Token> body,
+                       size_t suffix, size_t stop) {
+  auto begin = stop;
+  auto group_start = [&](size_t &i, string_view open, string_view close) {
+    int nesting = 0;
+    do {
+      auto &t = body[--i];
+      nesting += int(t.is(close)) - int(t.is(open));
+    } while (i > suffix && nesting);
+  };
+  vector<Tokens> sequence;
+  while (begin > suffix && body[begin - 1].is(")")) {
+    auto i = begin;
+    group_start(i, "(", ")");
+    auto open = i;
+    while (i > suffix && body[i - 1].is("]"))
+      group_start(i, "[", "]");
+    if (i <= suffix || !(body[i - 1].is("pre") || body[i - 1].is("post")))
+      break;
+    --i;
+    auto &clause = sequence.emplace_back();
+    clause.push_back(body[i]);
+    clause.push_back(body[open]);
+    size_t first = open + 1;
+    string result;
+    if (body[i].is("post") && first < begin && body[first].id()) {
+      auto colon = first + 1;
+      while (colon < begin && body[colon].is("[")) {
+        int depth = 0;
+        do {
+          auto &t = body[colon++];
+          depth += int(t.is("[")) - int(t.is("]"));
+        } while (depth && colon < begin);
+      }
+      if (colon < begin && body[colon].is(":")) {
+        clause.push_back(body[first]);
+        result = body[first].text;
+        clause.back().text = "$R";
+        clause.push_back(body[colon]);
+        first = colon + 1;
+      }
+    }
+    for (auto j = first; j < begin; ++j) {
+      auto &t = clause.emplace_back(body[j]);
+      auto &before = body[j - 1];
+      if (!t.id() || before.is(".") || before.is("->") || before.is("::"))
+        continue;
+      if (t.text == result)
+        t.text = "$R";
+      else if (auto it = sig.names.find(t.text); it != sig.names.end())
+        t.text = it->second;
+    }
+    begin = i;
+  }
+  sig.contract_at = begin;
+  for (auto &clause : sequence | std::views::reverse)
+    sig.contracts.insert(sig.contracts.end(), clause.begin(), clause.end());
+  return begin;
+}
 
 std::optional<Signature> signature(const Template &def, Names mapping) {
   auto name = unqualified(def.name);
@@ -130,12 +196,16 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
     stop -= 2;
   // A constructor's mem-initializer-list is part of the definition,
   // outside the signature used for redeclaration matching.
-  if (def.constructor)
-    for (size_t i = end + 1; i < stop; ++i)
-      if (body[i].is(":")) {
+  if (def.constructor) {
+    int nesting = 0;
+    for (size_t i = end + 1; i < stop; ++i) {
+      nesting += int(body[i].is("(")) - int(body[i].is(")"));
+      if (!nesting && body[i].is(":")) {
         stop = i;
         break;
       }
+    }
+  }
   if (stop <= end)
     return {};
   size_t suffix = end + 1;
@@ -160,6 +230,7 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
         result.exception.clear();
     }
   }
+  stop = contract_suffix(result, body, suffix, stop);
   result.value += ")" + key(body.subspan(suffix, stop - suffix), names);
   return result;
 }
@@ -235,6 +306,38 @@ bool merge_function_template(Template &previous, Template &def) {
   if (!kept.forward && !other.forward)
     fail(loc, "redefinition of function template '" + kept.name + "'",
          "E.template.redecl");
+  auto &first = def.forward ? *left : *right;
+  auto &next = def.forward ? *right : *left;
+  if (!next.contracts.empty() &&
+      !std::ranges::equal(first.contracts, next.contracts, {}, &Token::text,
+                          &Token::text))
+    fail(loc,
+         "contract specifiers differ from the first declaration of '" +
+             def.name + "'",
+         "E.contract.redeclaration");
+  Map<Token> unnamed;
+  if (left->contracts.empty() && !right->contracts.empty()) {
+    Names inverse{{"$R", "__cf_contract_result"}};
+    for (auto &[name, index] : left->names)
+      inverse.emplace(index, name);
+    for (auto &token : right->contracts) {
+      if (auto it = inverse.find(token.text); it != inverse.end())
+        token.text = it->second;
+      else if (token.text.starts_with("$A"))
+        token.text = "__cf_contract_parameter" + token.text.substr(2);
+    }
+    kept.body.insert(kept.body.begin() + left->contract_at,
+                     right->contracts.begin(), right->contracts.end());
+    for (size_t i = left->ends.size(); i--;) {
+      auto key = "$A" + to_string(i + 1);
+      if (!inverse.contains(key)) {
+        auto name = "__cf_contract_parameter" + to_string(i + 1);
+        if (std::ranges::find(right->contracts, name, &Token::text) !=
+            right->contracts.end())
+          unnamed.emplace(key, Token{Kind::Id, name, loc});
+      }
+    }
+  }
   merge_template_defaults(kept, other, loc);
   // Insert from right to left so saved indices remain valid.
   for (size_t i = left->ends.size(); i--;) {
@@ -245,6 +348,8 @@ bool merge_function_template(Template &previous, Template &def) {
            "argument",
            "E.template.redecl");
     auto &args = right->defaults[i];
+    if (auto it = unnamed.find("$A" + to_string(i + 1)); it != unnamed.end())
+      args.insert(args.begin(), it->second);
     if (args.empty())
       continue;
     for (auto &t : args)

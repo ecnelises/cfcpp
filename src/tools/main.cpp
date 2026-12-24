@@ -24,6 +24,7 @@ string usage() {
   cfcpp-check --headers [-std=c++23]
   --eager-library  check unused inline definitions in target C++ headers
   -fstacktrace     record call sites even in units without <stacktrace>
+  -fcontracts=ignore|observe|enforce|quick-enforce  (default enforce)
   --precompile [-o name.cfmi]  --module-file=[name=]file.cfmi
   --module-path=dir  --module-output=name.cfmi
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
@@ -155,7 +156,19 @@ Result<void> Options::parse(int argc, char **argv) {
       eager_library = true;
     else if (a == "-fstacktrace")
       stacktrace = true;
-    else if (a == "--headers")
+    else if (a.starts_with("-fcontracts=")) {
+      auto mode = value();
+      if (mode == "ignore")
+        contracts = ContractMode::Ignore;
+      else if (mode == "observe")
+        contracts = ContractMode::Observe;
+      else if (mode == "enforce")
+        contracts = ContractMode::Enforce;
+      else if (mode == "quick-enforce")
+        contracts = ContractMode::QuickEnforce;
+      else
+        return failure("unknown contract evaluation semantic '" + mode + "'");
+    } else if (a == "--headers")
       action = Action::Headers;
     else if (a == "--scan-deps")
       action = Action::Scan;

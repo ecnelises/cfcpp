@@ -80,20 +80,20 @@ Expr Parser::named(string name, Loc loc) {
         return member(host, name, loc, host->type->ptr());
       }
       if (fn && fn->explicit_object() && owner && owner->lambda)
-        return member(ctx.use(fn->params.front(), loc), name, loc, false);
+        return member(id_expression(fn->params.front(), loc), name, loc, false);
       if (!self && unevaluated)
-        return ctx.use(v, loc);
+        return id_expression(v, loc);
       if (!self)
         diagnostic(loc, "non-static field '" + name + "' requires an object",
                    fn && fn->explicit_object() ? "E.object.field" : "E.sema");
-      return member(ctx.use(self, loc), name, loc, true);
+      return member(id_expression(self, loc), name, loc, true);
     }
     require_access(*v, loc);
     v = require_static(v, loc);
     if (v->binding && v->binding->kind == N::Field &&
         v->binding->arg()->kind == N::Name &&
         v->binding->arg()->var->anonymous_union) {
-      auto object = ctx.use(v->binding->arg()->var, loc);
+      auto object = id_expression(v->binding->arg()->var, loc);
       return member(object, v->binding->var->name, loc, false);
     }
     if (v->storage == Storage::Enumerator) {
@@ -102,7 +102,7 @@ Expr Parser::named(string name, Loc loc) {
         return ctx.literal(loc, v->type, v->folded->bits);
       return v->folded;
     }
-    return ctx.use(v, loc);
+    return id_expression(v, loc);
   }
   // [expr.prim.id] An unevaluated operand may name a non-static
   // member without an object. Preserve the declared type for decltype.
@@ -114,11 +114,11 @@ Expr Parser::named(string name, Loc loc) {
         if (auto field = base->field(id)) {
           require_access(*field, loc, scope->record);
           if (self && owner && owner->offset_to(scope->record, false) >= 0) {
-            auto object = ctx.use(self, loc);
+            auto object = id_expression(self, loc);
             return member(object, name, loc, true);
           }
           if (unevaluated)
-            return ctx.use(field, loc);
+            return id_expression(field, loc);
         }
   }
   const vector<string> *imports = nullptr;
@@ -144,7 +144,7 @@ Expr Parser::named(string name, Loc loc) {
   }
   if (!imports && self && owner && !owner->bases.empty() &&
       !name.contains("::") && member_owner(owner, name, loc))
-    return member(ctx.use(self, loc), name, loc, true);
+    return member(id_expression(self, loc), name, loc, true);
   // [basic.lookup.unqual] A block using-declaration hides members of
   // the enclosing class even in a closure that captures this.
   if (!imports && owner && owner->lambda && owner->field("__cf_host")) {
@@ -243,7 +243,7 @@ Expr Parser::named(string name, Loc loc) {
     if (unqualified_id && !base)
       unqualified_calls.insert(e);
     if (self && base) {
-      auto obj = deref(ctx.use(self, loc), loc);
+      auto obj = deref(id_expression(self, loc), loc);
       // The qualified call suppresses virtual dispatch. Deducing an
       // explicit object parameter still needs the original object type.
       if (base != owner && owner && owner->offset_to(base, false) >= 0)
@@ -345,6 +345,12 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     else
       type = ty.qualify(type, object->type->is_const && !field->mutable_field,
                         object->type->is_volatile);
+    if (in_contract && record->lambda && owner == record) {
+      if (name == "__cf_host" && type->ptr())
+        type = ty.ptr(ty.qualify(type->elem, true, false));
+      else
+        type = ty.qualify(type, true, false);
+    }
     auto result = ctx.make(N::Field, loc, type, {object}, name);
     result->var = field;
     result->lvalue = object->lvalue || field->type->ref();
@@ -355,7 +361,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   if (ctx.globals.contains(qualified)) {
     auto data = ctx.globals.at(qualified);
     require_access(*data, loc, through);
-    auto use = ctx.use(require_static(data, loc), loc);
+    auto use = id_expression(require_static(data, loc), loc);
     if (evaluate_object(object, self))
       use->children.push_back(object);
     return use;
@@ -952,6 +958,8 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
   auto materialize = [&](auto &&visit, Ty t, const Transfer &step) -> void {
     if (step.method)
       return require_body(step.method, loc);
+    if (step.selected && step.selected->contracts && !step.selected->body)
+      return require_body(step.selected, loc);
     for (auto field : t->record->fields) {
       if (!assignment && t->record->abstract && field->is_virtual_base)
         continue;

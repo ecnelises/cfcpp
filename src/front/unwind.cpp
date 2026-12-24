@@ -68,6 +68,7 @@ bool escapes(Expr e, Ty result) {
   if (implicit_operation_throws(e, result))
     return true;
   if (e->kind == N::Throw || e->kind == N::Indirect || e->kind == N::New ||
+      e->kind == N::Contract ||
       (e->kind == N::ExceptionOp && e->text == "rethrow") ||
       (e->kind == N::Cast && e->text == "dynamic" &&
        (e->lvalue || e->xvalue)) ||
@@ -193,7 +194,8 @@ void emit_exceptions(Context &ctx, ir::Module &module, bool eval) {
   module.data.push_back(
       {terminate_name, string(8, 0), 8, false, false, {}, true});
   for (auto &fn : ctx.functions)
-    fn.can_propagate = !fn.body && !fn.c_link && !fn.no_throw;
+    fn.can_propagate =
+        !fn.no_throw && ((!fn.body && !fn.c_link) || fn.contracts);
   bool changed;
   do {
     changed = false;
@@ -447,6 +449,42 @@ void Lower::throw_expression(Expr e) {
   adjust_references(*this, frame, 1);
   adjust_count(*this, offset(state, uncaught), 1);
   propagate(frame);
+}
+
+void Lower::contract(Expr e) {
+  if (ctx.opt.contracts == ContractMode::Ignore)
+    return;
+  auto start = live.size();
+  int dispatch = b.label(), done = b.label(), failed = b.label();
+  // A predicate exception reaches an implicit local handler. The result
+  // object and any completed constructor subobjects are still intact.
+  auto outer = std::move(rollback);
+  rollback.clear();
+  handlers.push_back({dispatch, start});
+  int ok = full_expression(e->arg());
+  handlers.pop_back();
+  rollback = std::move(outer);
+  b.branch(ok, done, failed);
+  b.mark(failed);
+  violation(e, false);
+  b.jump(done);
+
+  // [basic.contract.eval] Make the escaping exception available to
+  // current_exception and throw until the violation handler returns.
+  b.mark(dispatch);
+  int state = exception_state();
+  int frame = b.emit(ir::Load, ir::Ptr, {state});
+  b.emit(ir::Store, ir::Void, {state, b.literal(0, ir::Ptr)});
+  int link = offset(state, active);
+  int old = b.emit(ir::Load, ir::Ptr, {link});
+  b.emit(ir::Store, ir::Void, {link, frame});
+  adjust_count(*this, offset(state, uncaught), -1);
+  live.push_back({frame, nullptr, nullptr, false, old});
+  violation(e, true);
+  cleanup(start);
+  live.resize(start);
+  b.jump(done);
+  b.mark(done);
 }
 
 void Lower::try_block(Expr e) {

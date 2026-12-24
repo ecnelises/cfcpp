@@ -15,7 +15,8 @@ Ty Parser::decltype_specifier() {
     ++unevaluated;
     Expr e = expression();
     --unevaluated;
-    if (!e->parenthesized && (e->kind == N::Name || e->kind == N::Field))
+    if (!e->parenthesized &&
+        ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
       t = e->var->type;
     else if (!e->parenthesized && e->kind == N::Function && e->type)
       t = e->type;
@@ -557,7 +558,7 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
       diagnostic(loc, "decltype(auto) requires an expression",
                  "E.deduction.decltype");
     if (!init->parenthesized &&
-        (init->kind == N::Name || init->kind == N::Field))
+        ((init->kind == N::Name && init->lvalue) || init->kind == N::Field))
       return init->var->type;
     if (!init->parenthesized && init->kind == N::Function)
       return init->type;
