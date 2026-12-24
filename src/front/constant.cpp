@@ -1,3 +1,4 @@
+#include "front/immediate.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 #include "front/pp.hpp"
@@ -449,6 +450,44 @@ uint64_t constant(Context &ctx, Expr expr, std::span<const Expr> setup) {
   if (!c->address.empty())
     fail(expr->loc, "expected an integral constant expression", "E.constexpr");
   return c->bits;
+}
+
+// [dcl.pre] data() can point into a temporary, even into storage obtained
+// by a constexpr allocation. Read the code units before destroying that
+// temporary, then check all cleanup and allocation effects as usual.
+string constant_message(Context &ctx, Expr data, uint64_t size) {
+  if (size > 1000000)
+    fail(data->loc, "static assertion message exceeds 1000000 bytes",
+         "E.static_assert.size");
+  try {
+    auto m = evaluation_context(ctx);
+    Lower evaluator(ctx, m, true);
+    evaluator.out.name = ".Lcf.message";
+    evaluator.out.constant = true;
+    evaluator.out.params.push_back(ir::Ptr);
+    evaluator.b.loc = data->loc;
+    auto dest = evaluator.b.emit(ir::Arg, ir::Ptr);
+    auto source = evaluator.value(data);
+    evaluator.b.loc = data->loc;
+    if (size)
+      evaluator.b.emit(ir::Copy, ir::Void, {dest, source}, size);
+    evaluator.finish_temps();
+    evaluator.cleanup(0);
+    evaluator.b.emit(ir::Ret);
+    complete_evaluation(ctx, m);
+    ir::VM vm(m, true);
+    install_reflection(ctx, vm);
+    ir::Data result{".Lcf.message.text", string(size ? size : 1, 0)};
+    auto mask = vm.materialize(".Lcf.message", result);
+    if (string_view(mask).substr(0, size).find_first_not_of(char(0xff)) !=
+        string_view::npos)
+      fail(data->loc, "uninitialized character in static assertion message",
+           "E.constexpr");
+    result.bytes.resize(size);
+    return std::move(result.bytes);
+  } catch (const Error &e) {
+    constant_failure(e, data->loc, "invalid static assertion message: ");
+  }
 }
 namespace {
 // Preserve every externally defined function or object and static lifetime

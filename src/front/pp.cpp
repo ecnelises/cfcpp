@@ -56,6 +56,7 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   add("__cpp_deduction_guides", opt.dialect.year >= 26 ? "202207L" : "201907L");
   add("__cpp_consteval", opt.dialect.year >= 23 ? "202211L" : "201811L");
   add("__cpp_char8_t", opt.dialect.year >= 23 ? "202207L" : "201811L");
+  add("__cpp_static_assert", opt.dialect.year >= 26 ? "202306L" : "201411L");
   add("__cpp_raw_strings", "200710L");
   add("__cpp_unicode_characters", "200704L");
   add("__cpp_unicode_literals", "200710L");

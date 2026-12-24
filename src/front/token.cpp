@@ -1,4 +1,5 @@
 #include "front/token.hpp"
+#include "front/diagnostic.hpp"
 #include "front/unicode.hpp"
 #include <algorithm>
 #include <cctype>
@@ -435,6 +436,28 @@ string render(const Tokens &ts, bool keep_space) {
   }
   return result;
 }
+// Keep arbitrary diagnostic code units representable in a C string and
+// in JSON. Retain complete UTF-8 sequences and escape invalid bytes.
+string diagnostic_text(string_view bytes) {
+  string text;
+  for (size_t i = 0; i < bytes.size();) {
+    if (bytes[i] == '\0') {
+      text += "\\0";
+      ++i;
+      continue;
+    }
+    auto next = i;
+    try {
+      codepoint(bytes, next, {});
+      text.append(bytes.substr(i, next - i));
+      i = next;
+    } catch (const Error &) {
+      text += "\\x" + hex_bytes(bytes.substr(i++, 1));
+    }
+  }
+  return text;
+}
+
 string string_literal(string_view bytes) {
   string s = "\"";
   for (unsigned char c : bytes) {

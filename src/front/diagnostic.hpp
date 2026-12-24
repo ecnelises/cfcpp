@@ -2,6 +2,8 @@
 #include "tools/options.hpp"
 
 namespace cf::front {
+string diagnostic_text(string_view bytes);
+
 // Failure to form the immediate signature can remove an overload or
 // deduction guide. Errors in a nested instantiation retain their notes
 // and must propagate to the user.

@@ -260,15 +260,41 @@ void Parser::parse_static_assert() {
   auto start = need("static_assert");
   need("(");
   auto cond = boolean(expression(2));
+  bool passed = constant(ctx, cond);
   string reason;
-  if (take(","))
-    reason = unevaluated_string();
+  if (take(",")) {
+    size_t strings = 0;
+    while (peek(strings).kind == Kind::String &&
+           decode(peek(strings), ctx.opt.dialect).suffix.empty())
+      ++strings;
+    if (ctx.opt.dialect.year < 26 || (strings && is(")", strings)))
+      reason = unevaluated_string();
+    else {
+      // A successful assertion still checks both member calls and their
+      // implicit conversions. Its message is an unevaluated operand.
+      unevaluated += passed;
+      auto loc = peek().loc;
+      auto message = expression(2);
+      auto access = [&](string name) {
+        auto method = member(message, std::move(name), loc, false, false);
+        return call(method, {}, loc);
+      };
+      auto size = access("size");
+      auto count = passed ? convert(size, ty.size_type())
+                          : initialize(ty.size_type(), size, true);
+      auto data =
+          convert(access("data"), ty.ptr(ty.qualify(ty[K::Char], true)));
+      unevaluated -= passed;
+      if (!passed)
+        reason = constant_message(ctx, data, constant(ctx, count));
+    }
+  }
   need(")");
   need(";");
-  if (!constant(ctx, cond))
+  if (!passed)
     diagnostic(start.loc,
                "static assertion failed" +
-                   (reason.empty() ? "" : ": " + reason),
+                   (reason.empty() ? "" : ": " + diagnostic_text(reason)),
                "E.static_assert");
 }
 void Parser::item() {

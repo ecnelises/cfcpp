@@ -1173,6 +1173,24 @@ int main(){ int32_t n = -42; assert(++n); if(true and n < 0) printf("%d", abs(n)
                     if suffix == "cb":
                         self.assertEqual(notes[-1], source.name)
 
+        def test_assertion_messages(self):
+            cases = ROOT / "tests/conformance/cases/diagnostics"
+            for suffix, text in (
+                ("length", "abc"), ("empty", ""), ("zero", r"a\0bc"),
+                ("encoding", r"a\xff!"), ("unicode", "你好"), ("offset", "xyz"),
+                ("temporary", "abc"), ("array", "xyz"), ("view", "hello"),
+                ("suffix", "hello"), ("string", "a string message exceeding inline storage"),
+                ("concat", "abcxyz"), ("container", "Yes"), ("newline", "x\ny"),
+                ("static", "ABC"), ("rvalue", "RVAL"), ("conversions", "ok"),
+                ("instantiation", "missing"), ("local", "note"),
+            ):
+                with self.subTest(suffix=suffix):
+                    path = cases / f"assert-message-{suffix}.cpp"
+                    diag = json.loads(tool("check", "-std=c++26", "--json", path, ok=False))
+                    self.assertEqual(diag["code"], "E.static_assert")
+                    self.assertEqual(diag["message"],
+                                     "static assertion failed" + (": " + text if text else ""))
+
         def test_library_mandate_notes(self):
             cases = ROOT / "tests/conformance/cases/diagnostics"
             for suffix, header in [("checked-bool", "stdckdint.h"), ("gcd-bool", "numeric")]:

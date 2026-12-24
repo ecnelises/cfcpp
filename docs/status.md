@@ -277,6 +277,21 @@ to an automatic object can still require its identity. This check covers
 the expression tree retained after parsing and conversion. Full analysis
 of dependent uses inside nested lambdas remains incomplete.
 
+## Static assertion messages
+
+In C++26, [a static assertion](https://timsong-cpp.github.io/cppwp/n5050/dcl.pre)
+can use an object such as a string view as its message. A successful
+assertion checks the calls to `size()` and `data()` and their implicit
+conversions without evaluating them. On failure the constant evaluator
+copies exactly the requested number of code units while the temporary
+message and its allocations are still alive. It then runs the cleanups.
+
+The implementation limit for a generated message is 1,000,000 bytes.
+Diagnostics retain UTF-8 text, render an embedded null as `\0` and escape
+invalid bytes as `\xHH`. The [diagnostic tests](../tests/frontend.py)
+check the complete JSON message, including a substring without a trailing
+null and a message computed during template instantiation.
+
 ## Unknown references in constant evaluation
 
 Starting with C++23, as specified in [N4950 expr.const paragraph 8](https://timsong-cpp.github.io/cppwp/n4950/expr.const#8), a single object identity is reserved for external references during one evaluation. It is permissible to pass references, obtain known array bounds, and invoke non-virtual members that do not read object state. The interpreter does not construct values for these objects, nor does it conclude that two arguments do not alias based on the different addresses of two temporary storage locations. The C++20 mode retains the reference restrictions from [N4861 expr.const paragraph 5](https://timsong-cpp.github.io/cppwp/n4861/expr.const#5), while still allowing the passing of local arrays that do not read values.
