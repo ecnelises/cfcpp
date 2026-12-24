@@ -584,6 +584,27 @@ int main() {
             self.assertEqual(result["result"], 42)
             self.assertEqual(result["stdout"], "0b101010 0B101010 0x1.p+0")
 
+        def test_standard_workflows(self):
+            # The filename starts with the first applicable edition. Keep
+            # exercising older programs in every later language mode.
+            samples = sorted((ROOT / "tests/programs/standards").glob("*.cpp"))
+            self.assertTrue(samples)
+            with tempfile.TemporaryDirectory() as tmp:
+                program = Path(tmp) / "sample"
+                for src in samples:
+                    first = int(src.stem.split("-", 1)[0])
+                    self.assertIn(first, (20, 23, 26))
+                    for year in (20, 23, 26):
+                        if year < first:
+                            continue
+                        with self.subTest(source=src.name, standard=year):
+                            flags = (f"-std=c++{year}", "-O2", src)
+                            vm = json.loads(tool("", "--run", "--json", *flags))
+                            self.assertEqual((vm["result"], vm["stdout"], vm["stderr"]), (42, "", ""))
+                            tool("", *flags, "-o", program)
+                            native = subprocess.run([program], capture_output=True, text=True, timeout=10)
+                            self.assertEqual((native.returncode, native.stdout, native.stderr), (42, "", ""))
+
         def test_end_to_end(self):
             samples = {
                 "examples/sum.cpp": (45, ""), "examples/geometry.cpp": (42, "hello cfcpp\n"),
