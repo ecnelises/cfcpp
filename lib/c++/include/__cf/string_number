@@ -1,124 +1,32 @@
 #pragma once
-#include <__cf/float_parse>
 #include <__cf/float_text>
+#include <__cf/number_parse>
 #include <bit>
 #include <limits>
 #include <stdexcept>
 
 namespace std {
 namespace __cf {
-template <class C> inline size_t number_start(const basic_string<C> &s) {
-  size_t i = 0;
-  while (i < s.size() && (s[i] == ' ' || (s[i] >= '\t' && s[i] <= '\r')))
-    ++i;
-  return i;
+template <class T, class C>
+T string_number(const C *start, NumberResult<T, C> r, size_t *index,
+                const char *message) {
+  if (r.end == start)
+    throw invalid_argument(message);
+  if (r.range)
+    throw out_of_range(message);
+  if (index)
+    *index = static_cast<size_t>(r.end - start);
+  return r.value;
 }
-template <class C> inline int ascii_digit(C c) {
-  if (static_cast<unsigned>(c) > 127)
-    return 36;
-  return __fp::value_of(static_cast<char>(c));
-}
-
 template <class T, class C>
 inline T read_integer(const basic_string<C> &s, size_t *index, int base) {
-  __builtin_cfcpp_precondition(base == 0 || (base >= 2 && base <= 36));
-  size_t pos = number_start(s);
-  bool negative = s[pos] == '-';
-  if (negative || s[pos] == '+')
-    ++pos;
-  if (s[pos] == '0') {
-    if (pos + 2 < s.size() && (base == 0 || base == 16) &&
-        (s[pos + 1] == 'x' || s[pos + 1] == 'X') &&
-        ascii_digit(s[pos + 2]) < 16) {
-      base = 16;
-      pos += 2;
-    }
-#if __cplusplus >= 202603L
-    // ISO C 2024 added a binary prefix to the base-zero and base-two forms.
-    else if (pos + 2 < s.size() && (base == 0 || base == 2) &&
-             (s[pos + 1] == 'b' || s[pos + 1] == 'B') &&
-             ascii_digit(s[pos + 2]) < 2) {
-      base = 2;
-      pos += 2;
-    }
-#endif
-    if (!base)
-      base = 8;
-  } else if (!base) {
-    base = 10;
-  }
-  // Accumulate against the selected target's limit, including LLP64 long.
-  // A negative sign on an unsigned result is applied after range checking.
-  using U = make_unsigned_t<T>;
-  U limit = static_cast<U>(numeric_limits<T>::max());
-  if (negative && is_signed_v<T>)
-    ++limit;
-  U value = 0;
-  size_t first = pos;
-  U radix = static_cast<U>(base);
-  while (pos < s.size()) {
-    int d = ascii_digit(s[pos]);
-    if (d >= base)
-      break;
-    U digit = static_cast<U>(d);
-    if (value > (limit - digit) / radix)
-      throw out_of_range("integer conversion");
-    value = value * radix + digit;
-    ++pos;
-  }
-  if (first == pos)
-    throw invalid_argument("integer conversion");
-  if (index)
-    *index = pos;
-  return static_cast<T>(negative ? U(0) - value : value);
+  return string_number(s.c_str(), parse_integer<T>(s.c_str(), base), index,
+                       "integer conversion");
 }
-
 template <class T, class C>
 inline T read_real(const basic_string<C> &s, size_t *index) {
-  size_t pos = number_start(s);
-  bool negative = s[pos] == '-';
-  if (negative || s[pos] == '+')
-    ++pos;
-  if (pos == s.size() || s[pos] == '-' || s[pos] == '+')
-    throw invalid_argument("floating conversion");
-  bool hex = false;
-  if (pos + 2 < s.size() && s[pos] == '0' &&
-      (s[pos + 1] == 'x' || s[pos + 1] == 'X')) {
-    size_t first = pos + 2;
-    if (s[first] == '.')
-      ++first;
-    if (first < s.size() && ascii_digit(s[first]) < 16) {
-      hex = true;
-      pos += 2;
-    }
-  }
-  string narrow;
-  const char *start;
-  const char *end;
-  if constexpr (is_same_v<C, char>) {
-    start = s.data() + pos;
-    end = s.data() + s.size();
-  } else {
-    for (size_t i = pos;
-         i < s.size() && s[i] != 0 && static_cast<unsigned>(s[i]) < 128; ++i)
-      narrow.push_back(static_cast<char>(s[i]));
-    start = narrow.data();
-    end = narrow.data() + narrow.size();
-  }
-  constexpr bool single = is_same_v<T, float>;
-  auto parsed = __fp::read(start, end, hex ? 'a' : 'g', single);
-  if (parsed.end == start)
-    throw invalid_argument("floating conversion");
-  if (parsed.range)
-    throw out_of_range("floating conversion");
-  if (index)
-    *index = pos + static_cast<size_t>(parsed.end - start);
-  if (negative)
-    parsed.bits |= 1ull << (single ? 31 : 63);
-  if constexpr (single)
-    return std::bit_cast<float>(static_cast<unsigned>(parsed.bits));
-  else
-    return static_cast<T>(std::bit_cast<double>(parsed.bits));
+  return string_number(s.c_str(), parse_real<T>(s.c_str()), index,
+                       "floating conversion");
 }
 
 template <class C, class T> constexpr basic_string<C> integer_string(T value) {

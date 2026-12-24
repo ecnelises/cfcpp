@@ -1,8 +1,12 @@
 #pragma once
+#include <__cf/c_locale>
+#include <__cf/mb_legacy>
+#include <__cf/number_parse>
 #include <__cf/version_cstdlib>
 #include <cstddef>
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
+#define MB_CUR_MAX (::std::size_t(::std::__cf::multibyte_utf8() ? 4 : 1))
 #ifdef _WIN32
 #define RAND_MAX 32767
 #else
@@ -32,21 +36,45 @@ void *calloc(size_t, size_t) noexcept;
 void *aligned_alloc(size_t, size_t) noexcept;
 void *realloc(void *, size_t) noexcept;
 void free(void *) noexcept;
-double atof(const char *);
-int atoi(const char *);
-long atol(const char *);
-long long atoll(const char *);
-float strtof(const char *, char **);
-double strtod(const char *, char **);
-long strtol(const char *, char **, int);
-unsigned long strtoul(const char *, char **, int);
-long long strtoll(const char *, char **, int);
-unsigned long long strtoull(const char *, char **, int);
 char *getenv(const char *);
 int rand();
 void srand(unsigned);
 int system(const char *);
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
+}
+inline int atoi(const char *s) noexcept {
+  return __cf::parse_integer<int>(s, 10).value;
+}
+inline long atol(const char *s) noexcept {
+  return __cf::parse_integer<long>(s, 10).value;
+}
+inline long long atoll(const char *s) noexcept {
+  return __cf::parse_integer<long long>(s, 10).value;
+}
+inline double atof(const char *s) noexcept {
+  return __cf::parse_real<double>(s).value;
+}
+inline long strtol(const char *s, char **end, int base) noexcept {
+  return __cf::converted(__cf::parse_integer<long>(s, base), end);
+}
+inline unsigned long strtoul(const char *s, char **end, int base) noexcept {
+  return __cf::converted(__cf::parse_integer<unsigned long>(s, base), end);
+}
+inline long long strtoll(const char *s, char **end, int base) noexcept {
+  return __cf::converted(__cf::parse_integer<long long>(s, base), end);
+}
+inline unsigned long long strtoull(const char *s, char **end,
+                                   int base) noexcept {
+  return __cf::converted(__cf::parse_integer<unsigned long long>(s, base), end);
+}
+inline float strtof(const char *s, char **end) noexcept {
+  return __cf::converted(__cf::parse_real<float>(s), end);
+}
+inline double strtod(const char *s, char **end) noexcept {
+  return __cf::converted(__cf::parse_real<double>(s), end);
+}
+inline long double strtold(const char *s, char **end) noexcept {
+  return __cf::converted(__cf::parse_real<long double>(s), end);
 }
 constexpr int abs(int v) { return v < 0 ? -v : v; }
 constexpr long abs(long v) { return v < 0 ? -v : v; }

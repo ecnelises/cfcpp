@@ -1,0 +1,137 @@
+#pragma once
+#include <__cf/c_locale>
+#include <__cf/mbstate>
+#include <__cf/unicode_io>
+#include <cerrno>
+
+namespace std::__cf {
+inline constexpr size_t invalid_mb = size_t(-1);
+inline constexpr size_t partial_mb = size_t(-2);
+inline constexpr size_t pending_mb = size_t(-3);
+
+template <int I> mbstate_t &conversion_state(mbstate_t *p) noexcept {
+  if (p)
+    return *p;
+  static thread_local mbstate_t internal{};
+  return internal;
+}
+
+inline size_t mb_error(mbstate_t &state) noexcept {
+  state.__count = 0;
+  errno = EILSEQ;
+  return invalid_mb;
+}
+
+// The prefix length doubles as the initial-state indicator. Validate
+// every byte as it arrives, including the restricted second-byte ranges.
+inline int append_utf8(mbstate_t &state, unsigned char byte,
+                       unsigned &value) noexcept {
+  if (state.__count >= 4)
+    return -1;
+  state.__bytes[state.__count++] = byte;
+  auto width = decode_utf8(state.__bytes, state.__bytes + state.__count, value);
+  if (width)
+    state.__count = 0;
+  return width;
+}
+
+inline size_t decode_mb(mbstate_t &state, unsigned &value, const char *p,
+                        size_t n) noexcept {
+  if (!n)
+    return partial_mb;
+  if (!multibyte_utf8()) {
+    value = static_cast<unsigned char>(*p);
+    if (state.__count || value > 127)
+      return mb_error(state);
+    return value ? 1 : 0;
+  }
+  size_t consumed = 0;
+  while (consumed < n) {
+    int width =
+        append_utf8(state, static_cast<unsigned char>(p[consumed++]), value);
+    if (width < 0)
+      return mb_error(state);
+    if (width)
+      return value ? consumed : 0;
+  }
+  return partial_mb;
+}
+
+inline size_t encode_mb(mbstate_t &state, char *p, unsigned value) noexcept {
+  auto width = utf8_size(value);
+  if (state.__count || !width || (width > 1 && !multibyte_utf8()))
+    return mb_error(state);
+  encode_utf8(p, value, width);
+  return width;
+}
+
+inline size_t decode_wide(mbstate_t &state, wchar_t *out, const char *p,
+                          size_t n) noexcept {
+  unsigned value = 0;
+  auto result = decode_mb(state, value, p, n);
+  if (result == invalid_mb || result == partial_mb)
+    return result;
+  if constexpr (sizeof(wchar_t) == 2)
+    if (value > 0xffff)
+      return mb_error(state);
+  if (out)
+    *out = static_cast<wchar_t>(value);
+  return result;
+}
+
+inline size_t to_wide(wchar_t *out, const char **src, size_t n,
+                      mbstate_t &state) noexcept {
+  auto p = *src;
+  size_t written = 0;
+  while (!out || written < n) {
+    wchar_t unit;
+    auto count = decode_wide(state, &unit, p, 4);
+    if (count == invalid_mb || count == partial_mb) {
+      if (out)
+        *src = p;
+      return mb_error(state);
+    }
+    if (out)
+      out[written] = unit;
+    if (!count) {
+      if (out)
+        *src = nullptr;
+      return written;
+    }
+    p += count;
+    ++written;
+  }
+  *src = p;
+  return written;
+}
+
+inline size_t from_wide(char *out, const wchar_t **src, size_t n,
+                        mbstate_t &state) noexcept {
+  auto p = *src;
+  size_t written = 0;
+  while (!out || written < n) {
+    char bytes[4];
+    auto count = encode_mb(state, bytes, static_cast<unsigned>(*p));
+    if (count == invalid_mb) {
+      if (out)
+        *src = p;
+      return invalid_mb;
+    }
+    if (out) {
+      if (count > n - written)
+        break;
+      for (size_t i = 0; i < count; ++i)
+        out[written + i] = bytes[i];
+    }
+    if (!*p) {
+      if (out)
+        *src = nullptr;
+      return written;
+    }
+    ++p;
+    written += count;
+  }
+  *src = p;
+  return written;
+}
+} // namespace std::__cf

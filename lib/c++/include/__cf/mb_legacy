@@ -1,0 +1,31 @@
+#pragma once
+#include <__cf/multibyte>
+
+namespace std {
+inline int mbtowc(wchar_t *out, const char *s, size_t n) noexcept {
+  if (!s)
+    return 0;
+  mbstate_t state{};
+  auto count = __cf::decode_wide(state, out, s, n);
+  return count == __cf::invalid_mb || count == __cf::partial_mb
+             ? -1
+             : static_cast<int>(count);
+}
+inline int mblen(const char *s, size_t n) noexcept {
+  return std::mbtowc(nullptr, s, n);
+}
+inline int wctomb(char *s, wchar_t c) noexcept {
+  if (!s)
+    return 0;
+  mbstate_t state{};
+  return static_cast<int>(__cf::encode_mb(state, s, static_cast<unsigned>(c)));
+}
+inline size_t mbstowcs(wchar_t *out, const char *src, size_t n) noexcept {
+  mbstate_t state{};
+  return __cf::to_wide(out, &src, n, state);
+}
+inline size_t wcstombs(char *out, const wchar_t *src, size_t n) noexcept {
+  mbstate_t state{};
+  return __cf::from_wide(out, &src, n, state);
+}
+} // namespace std

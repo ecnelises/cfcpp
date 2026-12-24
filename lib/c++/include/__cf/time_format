@@ -32,11 +32,11 @@ extern "C" int _get_timezone(long *);
 extern "C" int _get_tzname(size_t *, char *, size_t, int);
 #endif
 
-struct TimeWriter {
-  char *out;
+template <class Char> struct CalendarWriter {
+  Char *out;
   size_t size;
   size_t used;
-  void put(char c) {
+  void put(Char c) {
     if (used < size)
       out[used++] = c;
   }
@@ -95,7 +95,7 @@ struct TimeWriter {
     number(offset / 3600);
     number(offset / 60 % 60);
   }
-  void format(const char *s, const tm &t) {
+  template <class C> void format(const C *s, const tm &t) {
     while (*s && used < size) {
       if (*s != '%') {
         put(*s++);
@@ -107,7 +107,7 @@ struct TimeWriter {
         ++s;
       if (!*s)
         return;
-      char spec = *s++;
+      auto spec = *s++;
       switch (spec) {
       case '%':
         put('%');
@@ -217,6 +217,7 @@ struct TimeWriter {
     }
   }
 };
+using TimeWriter = CalendarWriter<char>;
 } // namespace std::__cf
 
 namespace std {

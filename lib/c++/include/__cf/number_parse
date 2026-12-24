@@ -1,0 +1,114 @@
+#pragma once
+#include <__cf/float_parse>
+#include <bit>
+#include <cerrno>
+#include <limits>
+
+namespace std::__cf {
+template <class C> const C *number_start(const C *p) noexcept {
+  while (*p == ' ' || (*p >= '\t' && *p <= '\r'))
+    ++p;
+  return p;
+}
+template <class T, class C> struct NumberResult {
+  T value;
+  const C *end;
+  bool range;
+};
+
+template <class T, class C>
+NumberResult<T, C> parse_integer(const C *s, int base) noexcept {
+  __builtin_cfcpp_precondition(base == 0 || (base >= 2 && base <= 36));
+  auto p = number_start(s);
+  bool negative = *p == '-';
+  if (negative || *p == '+')
+    ++p;
+  if (*p == '0') {
+    if ((base == 0 || base == 16) && (p[1] == 'x' || p[1] == 'X') &&
+        __fp::value_of(p[2]) < 16) {
+      base = 16;
+      p += 2;
+    }
+#if __cplusplus >= 202603L
+    else if ((base == 0 || base == 2) && (p[1] == 'b' || p[1] == 'B') &&
+             __fp::value_of(p[2]) < 2) {
+      base = 2;
+      p += 2;
+    }
+#endif
+    if (!base)
+      base = 8;
+  } else if (!base)
+    base = 10;
+
+  using U = make_unsigned_t<T>;
+  U limit = static_cast<U>(numeric_limits<T>::max());
+  if (negative && is_signed_v<T>)
+    ++limit;
+  U value = 0;
+  U radix = static_cast<U>(base);
+  const U cutoff = limit / radix;
+  const U last_digit = limit % radix;
+  const auto first = p;
+  // Even an out-of-range result has an end pointer. Consume all valid
+  // digits and apply an unsigned negation only after the range check.
+  bool range = false;
+  for (;; ++p) {
+    int d = __fp::value_of(*p);
+    if (d >= base)
+      break;
+    U digit = static_cast<U>(d);
+    if (value > cutoff || (value == cutoff && digit > last_digit))
+      range = true;
+    else if (!range)
+      value = value * radix + digit;
+  }
+  if (first == p)
+    return {T(), s, false};
+  if (range)
+    return {negative && is_signed_v<T> ? numeric_limits<T>::min()
+                                       : numeric_limits<T>::max(),
+            p, true};
+  return {static_cast<T>(negative ? U(0) - value : value), p, false};
+}
+
+template <class T, class C> NumberResult<T, C> parse_real(const C *s) noexcept {
+  auto p = number_start(s);
+  bool negative = *p == '-';
+  if (negative || *p == '+')
+    ++p;
+  if (*p == '-' || *p == '+')
+    return {T(), s, false};
+  bool hex = false;
+  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+    auto first = p + 2;
+    if (*first == '.')
+      ++first;
+    if (__fp::value_of(*first) < 16) {
+      hex = true;
+      p += 2;
+    }
+  }
+  constexpr bool single = is_same_v<T, float>;
+  auto r =
+      __fp::read(p, static_cast<const C *>(nullptr), hex ? 'a' : 'g', single);
+  if (r.end == p)
+    return {T(), s, false};
+  if (negative)
+    r.bits |= 1ull << (single ? 31 : 63);
+  if constexpr (single)
+    return {std::bit_cast<float>(static_cast<unsigned>(r.bits)), r.end,
+            r.range};
+  else
+    return {static_cast<T>(std::bit_cast<double>(r.bits)), r.end, r.range};
+}
+
+template <class T, class C>
+T converted(NumberResult<T, C> r, C **end) noexcept {
+  if (end)
+    *end = const_cast<C *>(r.end);
+  if (r.range)
+    errno = ERANGE;
+  return r.value;
+}
+} // namespace std::__cf

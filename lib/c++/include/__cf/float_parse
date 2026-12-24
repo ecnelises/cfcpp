@@ -115,25 +115,31 @@ inline word rounded(natural &n, natural &d, int scale, int fraction, int bias,
   return (static_cast<word>(normal + bias - 1) << fraction) + mantissa;
 }
 
-inline bool prefix(const char *p, const char *last, const char *expected) {
+// A null bound selects the null-terminated forms used by strtod and
+// wcstod. Bounded from_chars input can include zeroes or have no sentinel.
+template <class C> inline bool available(const C *p, const C *last) {
+  return last ? p != last : *p != 0;
+}
+template <class C>
+inline bool prefix(const C *p, const C *last, const char *expected) {
   while (*expected) {
-    if (p == last)
+    if (!available(p, last))
       return false;
-    char c = *p++;
+    C c = *p++;
     if (c >= 'A' && c <= 'Z')
-      c = static_cast<char>(c - 'A' + 'a');
+      c = static_cast<C>(c - 'A' + 'a');
     if (c != *expected++)
       return false;
   }
   return true;
 }
-struct parsed {
-  const char *end;
+template <class C> struct parsed {
+  const C *end;
   word bits;
   bool range;
 };
 
-inline int value_of(char ch) {
+template <class C> constexpr int value_of(C ch) {
   if (ch >= '0' && ch <= '9')
     return ch - '0';
   if (ch >= 'a' && ch <= 'z')
@@ -143,13 +149,13 @@ inline int value_of(char ch) {
   return 36;
 }
 
-inline parsed read(const char *first, const char *last, char mode,
-                   bool single) {
+template <class C>
+inline parsed<C> read(const C *first, const C *last, char mode, bool single) {
   auto p = first;
   int fraction = single ? 23 : 52;
   int bias = single ? 127 : 1023;
   word sign = 0;
-  if (p != last && *p == '-') {
+  if (available(p, last) && *p == '-') {
     ++p;
     sign = 1ull << (single ? 31 : 63);
   }
@@ -162,11 +168,11 @@ inline parsed read(const char *first, const char *last, char mode,
   }
   if (prefix(p, last, "nan")) {
     p += 3;
-    if (p != last && *p == '(') {
+    if (available(p, last) && *p == '(') {
       auto q = p + 1;
-      while (q != last && (*q == '_' || value_of(*q) != 36))
+      while (available(q, last) && (*q == '_' || value_of(*q) != 36))
         ++q;
-      if (q != last && *q == ')')
+      if (available(q, last) && *q == ')')
         p = q + 1;
     }
     return {p, sign | infinity | (1ull << (fraction - 1)), false};
@@ -180,7 +186,7 @@ inline parsed read(const char *first, const char *last, char mode,
   natural n;
   n.set(0);
   unsigned group = 0, factor = 1;
-  while (p != last) {
+  while (available(p, last)) {
     if (*p == '.' && !dot) {
       ++p;
       dot = true;
@@ -216,13 +222,13 @@ inline parsed read(const char *first, const char *last, char mode,
     n.multiply(factor, group);
   bool have_exp = false;
   long long exponent = 0;
-  if (mode != 'f' && p != last &&
+  if (mode != 'f' && available(p, last) &&
       (hex ? (*p == 'p' || *p == 'P') : (*p == 'e' || *p == 'E'))) {
     auto q = p + 1;
-    bool negative = q != last && *q == '-';
-    if (negative || (q != last && *q == '+'))
+    bool negative = available(q, last) && *q == '-';
+    if (negative || (available(q, last) && *q == '+'))
       ++q;
-    while (q != last && *q >= '0' && *q <= '9') {
+    while (available(q, last) && *q >= '0' && *q <= '9') {
       have_exp = true;
       if (exponent < 100000000000000000ll)
         exponent = exponent * 10 + (*q - '0');

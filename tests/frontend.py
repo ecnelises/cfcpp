@@ -135,6 +135,12 @@ int main() { example::Site::record(); }
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual((result.stdout, result.stderr), (expected, ""))
 
+        def test_multibyte(self):
+            self.check_native_model("multibyte", 20, "1112064 Unicode scalars\n")
+
+        def test_wide_numbers(self):
+            self.check_native_model("wide_numbers", 20, "8192 wide number conversions\n")
+
         def test_searchers(self):
             self.check_native_model("searchers", 20, "64897 pairs\n")
 
@@ -894,7 +900,9 @@ int main() {
                     self.assertIn("chrono", accepted)
                     self.assertTrue({"thread", "stop_token", "barrier", "latch", "semaphore"} <= accepted)
                     self.assertTrue({"mutex", "shared_mutex", "condition_variable", "future"} <= accepted)
-                    self.assertTrue({"ctime", "time.h"} <= accepted)
+                    self.assertTrue({"ctime", "time.h", "clocale", "locale.h", "cinttypes",
+                                     "inttypes.h", "ctype.h", "cuchar", "uchar.h", "cwchar",
+                                     "wchar.h", "cwctype", "wctype.h"} <= accepted)
                     self.assertEqual("mdspan" in accepted, year >= 23)
                     self.assertEqual("flat_map" in accepted, year >= 23)
                     self.assertEqual("flat_set" in accepted, year >= 23)

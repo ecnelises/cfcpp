@@ -1,0 +1,96 @@
+#pragma once
+#include <__cf/classify>
+#include <__cf/wint>
+#include <cstring>
+
+namespace std {
+using wctype_t = unsigned long;
+using wctrans_t = unsigned long;
+
+inline int iswctype(wint_t c, wctype_t property) noexcept {
+  return __cf::classify(static_cast<int>(c)) & property;
+}
+inline int iswalnum(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::alnum);
+}
+inline int iswalpha(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::alpha);
+}
+inline int iswblank(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::blank);
+}
+inline int iswcntrl(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::cntrl);
+}
+inline int iswdigit(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::digit);
+}
+inline int iswgraph(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::graph);
+}
+inline int iswlower(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::lower);
+}
+inline int iswprint(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::print);
+}
+inline int iswpunct(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::punct);
+}
+inline int iswspace(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::space);
+}
+inline int iswupper(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::upper);
+}
+inline int iswxdigit(wint_t c) noexcept {
+  return std::iswctype(c, ctype_base::xdigit);
+}
+inline wctype_t wctype(const char *name) noexcept {
+  if (std::strcmp(name, "alnum") == 0)
+    return ctype_base::alnum;
+  if (std::strcmp(name, "alpha") == 0)
+    return ctype_base::alpha;
+  if (std::strcmp(name, "blank") == 0)
+    return ctype_base::blank;
+  if (std::strcmp(name, "cntrl") == 0)
+    return ctype_base::cntrl;
+  if (std::strcmp(name, "digit") == 0)
+    return ctype_base::digit;
+  if (std::strcmp(name, "graph") == 0)
+    return ctype_base::graph;
+  if (std::strcmp(name, "lower") == 0)
+    return ctype_base::lower;
+  if (std::strcmp(name, "print") == 0)
+    return ctype_base::print;
+  if (std::strcmp(name, "punct") == 0)
+    return ctype_base::punct;
+  if (std::strcmp(name, "space") == 0)
+    return ctype_base::space;
+  if (std::strcmp(name, "upper") == 0)
+    return ctype_base::upper;
+  if (std::strcmp(name, "xdigit") == 0)
+    return ctype_base::xdigit;
+  return 0;
+}
+inline wint_t towlower(wint_t c) noexcept {
+  return __cf::lower_ascii(static_cast<int>(c));
+}
+inline wint_t towupper(wint_t c) noexcept {
+  return __cf::upper_ascii(static_cast<int>(c));
+}
+inline wctrans_t wctrans(const char *name) noexcept {
+  if (std::strcmp(name, "tolower") == 0)
+    return 1;
+  if (std::strcmp(name, "toupper") == 0)
+    return 2;
+  return 0;
+}
+inline wint_t towctrans(wint_t c, wctrans_t mapping) noexcept {
+  if (mapping == 1)
+    return std::towlower(c);
+  if (mapping == 2)
+    return std::towupper(c);
+  return c;
+}
+} // namespace std

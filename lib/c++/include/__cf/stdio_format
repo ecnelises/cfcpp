@@ -1,0 +1,153 @@
+#pragma once
+#include <climits>
+#include <cstdarg>
+#include <cstdint>
+
+namespace std::__cf {
+inline int field_number(const wchar_t *&fmt) {
+  int value = 0;
+  while (*fmt >= L'0' && *fmt <= L'9') {
+    int digit = *fmt++ - L'0';
+    if (value > (INT_MAX - digit) / 10)
+      return -1;
+    value = 10 * value + digit;
+  }
+  return value;
+}
+
+enum class FieldLength {
+  Normal,
+  Byte,
+  Short,
+  Long,
+  LongLong,
+  Max,
+  Extended,
+  Bad
+};
+
+inline FieldLength field_length(const wchar_t *&fmt) {
+  if (*fmt == L'h') {
+    ++fmt;
+    if (*fmt != L'h')
+      return FieldLength::Short;
+    ++fmt;
+    return FieldLength::Byte;
+  }
+  if (*fmt == L'l') {
+    ++fmt;
+    if (*fmt != L'l')
+      return FieldLength::Long;
+    ++fmt;
+    return FieldLength::LongLong;
+  }
+  // intmax_t, ptrdiff_t and the signed counterpart of size_t are the
+  // same on each of our LP64 and LLP64 targets.
+  if (*fmt == L'j' || *fmt == L'z' || *fmt == L't') {
+    ++fmt;
+    return FieldLength::Max;
+  }
+  if (*fmt == L'L') {
+    ++fmt;
+    return FieldLength::Extended;
+  }
+#if __cplusplus >= 202603L
+  if (*fmt == L'w') {
+    ++fmt;
+    bool fast = *fmt == L'f';
+    if (fast)
+      ++fmt;
+    int bits = field_number(fmt);
+    if (bits == 8)
+      return FieldLength::Byte;
+    if (bits == 16)
+      return fast ? FieldLength::Normal : FieldLength::Short;
+    if (bits == 32)
+      return FieldLength::Normal;
+    if (bits == 64)
+      return FieldLength::Max;
+    return FieldLength::Bad;
+  }
+#endif
+  return FieldLength::Normal;
+}
+
+inline bool real_field(wchar_t c) {
+  return c == L'f' || c == L'F' || c == L'e' || c == L'E' || c == L'g' ||
+         c == L'G' || c == L'a' || c == L'A';
+}
+inline int field_base(wchar_t c) {
+  if (c == L'd' || c == L'i' || c == L'u')
+    return 10;
+  if (c == L'x' || c == L'X' || c == L'p')
+    return 16;
+  if (c == L'o')
+    return 8;
+#if __cplusplus >= 202603L
+  if (c == L'b' || c == L'B')
+    return 2;
+#endif
+  return 0;
+}
+
+// Keep a single cursor even on ABIs that pass va_list by value.
+struct FieldArguments {
+  va_list args;
+  template <class T> T next() { return va_arg(args, T); }
+
+  intmax_t read_signed(FieldLength length) {
+    if (length == FieldLength::Byte)
+      return static_cast<signed char>(next<int>());
+    if (length == FieldLength::Short)
+      return static_cast<short>(next<int>());
+    if (length == FieldLength::Long)
+      return next<long>();
+    if (length == FieldLength::LongLong)
+      return next<long long>();
+    if (length == FieldLength::Max)
+      return next<intmax_t>();
+    return next<int>();
+  }
+  uintmax_t read_unsigned(FieldLength length) {
+    if (length == FieldLength::Byte)
+      return static_cast<unsigned char>(next<int>());
+    if (length == FieldLength::Short)
+      return static_cast<unsigned short>(next<int>());
+    if (length == FieldLength::Long)
+      return next<unsigned long>();
+    if (length == FieldLength::LongLong)
+      return next<unsigned long long>();
+    if (length == FieldLength::Max)
+      return next<uintmax_t>();
+    return next<unsigned>();
+  }
+  void store_signed(FieldLength length, intmax_t value) {
+    if (length == FieldLength::Byte)
+      *next<signed char *>() = static_cast<signed char>(value);
+    else if (length == FieldLength::Short)
+      *next<short *>() = static_cast<short>(value);
+    else if (length == FieldLength::Long)
+      *next<long *>() = static_cast<long>(value);
+    else if (length == FieldLength::LongLong)
+      *next<long long *>() = value;
+    else if (length == FieldLength::Max)
+      *next<intmax_t *>() = value;
+    else
+      *next<int *>() = static_cast<int>(value);
+  }
+  void store_unsigned(FieldLength length, uintmax_t value) {
+    if (length == FieldLength::Byte)
+      *next<unsigned char *>() = static_cast<unsigned char>(value);
+    else if (length == FieldLength::Short)
+      *next<unsigned short *>() = static_cast<unsigned short>(value);
+    else if (length == FieldLength::Long)
+      *next<unsigned long *>() = static_cast<unsigned long>(value);
+    else if (length == FieldLength::LongLong)
+      *next<unsigned long long *>() = value;
+    else if (length == FieldLength::Max)
+      *next<uintmax_t *>() = value;
+    else
+      *next<unsigned *>() = static_cast<unsigned>(value);
+  }
+};
+} // namespace std::__cf

@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/c_locale>
 #include <__cf/classify>
 #include <__cf/flag_guard>
 #include <stdexcept>
@@ -86,6 +87,7 @@ private:
     }
   };
   Table *__table;
+  unsigned __names = 0;
   struct Classic {};
   explicit locale(Classic) noexcept : __table(nullptr) {}
   static locale &__global() noexcept {
@@ -134,13 +136,18 @@ public:
   locale() noexcept {
     __cf::FlagGuard guard(&__cf::locale_gate);
     __table = __global().__table;
+    __names = __global().__names;
     __acquire();
   }
-  locale(const locale &other) noexcept : __table(other.__table) { __acquire(); }
+  locale(const locale &other) noexcept
+      : __table(other.__table), __names(other.__names) {
+    __acquire();
+  }
   explicit locale(const char *name) : __table(nullptr) {
-    if (!name ||
-        (*name && string_view(name) != "C" && string_view(name) != "POSIX"))
+    int bits = __cf::parse_locale(name);
+    if (bits < 0)
       throw runtime_error("unavailable locale");
+    __names = bits;
   }
   explicit locale(const string &name) : locale(name.c_str()) {}
   locale(const locale &other, const char *name, category cats)
@@ -149,10 +156,13 @@ public:
       : locale(other, name.c_str(), cats) {}
   template <class F> locale(const locale &other, F *f) : __table(nullptr) {
     static_assert(is_base_of_v<facet, F> && !is_volatile_v<F>);
+    __names = other.__names;
     __install(other, &F::id, const_cast<remove_const_t<F> *>(f));
   }
   locale(const locale &other, const locale &one, category cats)
       : __table(nullptr) {
+    unsigned mask = (static_cast<unsigned>(cats) >> 4) & __cf::all_locales;
+    __names = (other.__names & ~mask) | (one.__names & mask);
     if (!other.__table && !one.__table)
       return;
     __table = new Table(other.__size() + one.__size());
@@ -164,6 +174,7 @@ public:
     other.__acquire();
     __release();
     __table = other.__table;
+    __names = other.__names;
     return *this;
   }
   template <class F> locale combine(const locale &other) const {
@@ -171,9 +182,9 @@ public:
       throw runtime_error("missing locale facet");
     return locale(*this, &use_facet<F>(other));
   }
-  string name() const { return __table ? "*" : "C"; }
+  string name() const { return __table ? "*" : __cf::locale_name(__names); }
   bool operator==(const locale &other) const {
-    return __table == other.__table;
+    return __table == other.__table && __names == other.__names;
   }
   template <class C, class T, class A>
   bool operator()(const basic_string<C, T, A> &lhs,
@@ -188,6 +199,8 @@ public:
     // facet can be destroyed inside this critical section.
     locale old = __global();
     __global() = other;
+    if (!other.__table)
+      __cf::set_c_locales(other.__names);
     return old;
   }
   static const locale &classic() {

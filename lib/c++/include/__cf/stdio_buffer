@@ -1,13 +1,12 @@
 #pragma once
-#include <__cf/unicode_io>
+#include <__cf/wide_stream>
 #include <cstdio>
 #include <streambuf>
 
 namespace std {
 namespace __cf {
-// For byte streams, leave lookahead in FILE so a subsequent stdio
-// extraction consumes exactly the same byte. For wide streams, keep one
-// decoded scalar in the get area, including a possible UTF-16 pair.
+// Leave lookahead in the associated C stream. Only a trailing UTF-16
+// code unit can remain in the get area after a wide extraction.
 template <class C> class StdioBuffer final : public basic_streambuf<C> {
   using Traits = char_traits<C>;
   using Int = typename Traits::int_type;
@@ -25,27 +24,29 @@ template <class C> class StdioBuffer final : public basic_streambuf<C> {
   static Int __decode(int c) {
     return c == EOF ? Traits::eof() : Traits::to_int_type(static_cast<C>(c));
   }
-  Int __read_wide() {
-    char bytes[4];
-    unsigned scalar = 0;
-    for (int n = 0; n < 4; ++n) {
-      int c = std::fgetc(__file());
-      if (c == EOF) {
-        if (n == 0)
-          return Traits::eof();
-        break;
-      }
-      bytes[n] = static_cast<char>(c);
-      int consumed = decode_utf8(bytes, bytes + n + 1, scalar);
-      if (consumed < 0)
-        break;
-      if (consumed) {
-        int size = encode_units(__units, scalar);
-        this->setg(__units, __units, __units + size);
-        return Traits::to_int_type(*__units);
-      }
+  Int __read_wide(bool consume) {
+    WideStream stream(__file(), true);
+    unsigned scalar;
+    if (!stream.read_scalar(scalar)) {
+      if (stream.malformed)
+        throw ios_base::failure("invalid encoding on wide standard input");
+      return Traits::eof();
     }
-    throw ios_base::failure("invalid UTF-8 on wide standard input");
+    if (!consume) {
+      stream.push_scalar(scalar);
+      C units[2];
+      encode_units(units, scalar);
+      return Traits::to_int_type(units[0]);
+    }
+    int size = encode_units(__units, scalar);
+    if (size == 2) {
+      this->setg(__units, __units + 1, __units + 2);
+      __last = EOF;
+    } else {
+      this->setg(nullptr, nullptr, nullptr);
+      __last = static_cast<int>(scalar);
+    }
+    return Traits::to_int_type(*__units);
   }
   Int __write_wide(Int c) {
     int n = __pending ? 2 : 1;
@@ -57,10 +58,8 @@ template <class C> class StdioBuffer final : public basic_streambuf<C> {
       return c;
     if (consumed != n)
       return Traits::eof();
-    char bytes[4];
-    unsigned len = utf8_size(scalar);
-    encode_utf8(bytes, scalar, len);
-    return std::fwrite(bytes, 1, len, __file()) == len ? c : Traits::eof();
+    WideStream stream(__file(), true);
+    return stream.write_scalar(scalar) ? c : Traits::eof();
   }
 
 public:
@@ -74,7 +73,7 @@ protected:
       int c = std::fgetc(__file());
       return __decode(std::ungetc(c, __file()));
     } else
-      return __read_wide();
+      return __read_wide(false);
   }
   Int uflow() override {
     if (__index != 0)
@@ -83,7 +82,7 @@ protected:
       __last = std::fgetc(__file());
       return __decode(__last);
     } else
-      return basic_streambuf<C>::uflow();
+      return __read_wide(true);
   }
   Int pbackfail(Int c = Traits::eof()) override {
     if (__index != 0)
@@ -94,8 +93,17 @@ protected:
       __last = EOF;
       return __decode(std::ungetc(ch, __file()));
     } else {
-      if (this->eback() == this->gptr())
-        return Traits::eof();
+      if (this->eback() == this->gptr()) {
+        int ch = Traits::eq_int_type(c, Traits::eof()) ? __last
+                                                       : static_cast<int>(c);
+        if (ch == EOF)
+          return Traits::eof();
+        WideStream stream(__file(), true);
+        if (!stream.push_scalar(static_cast<unsigned>(ch)))
+          return Traits::eof();
+        __last = EOF;
+        return __decode(ch);
+      }
       this->gbump(-1);
       if (!Traits::eq_int_type(c, Traits::eof()))
         *this->gptr() = Traits::to_char_type(c);

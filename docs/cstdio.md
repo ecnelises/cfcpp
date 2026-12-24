@@ -12,12 +12,47 @@
 
 Native behavior depends on the target libc version. For example, C23 binary integer conversion may not be available in older system libraries, UCRT's `%n` output is restricted by default, and text-mode newline translation is platform-dependent. `FILE` is used only as an opaque handle. The existing `fpos_t` layout is selected based on the target. Non-ASCII multibyte conversion, stream redirection, observable buffering timing, and platform-specific extensions have not yet been fully verified.
 
+## Wide streams
+
+The [wide interface](https://timsong-cpp.github.io/cppwp/n5050/cwchar.syn)
+uses the same opaque file handles on all targets. The library records
+the first orientation and keeps wide conversion state alongside the
+handle. A positive argument to `fwide` selects wide operations on an
+unoriented stream, a negative one selects byte operations and zero queries
+the current state. Reopening a stream clears its orientation. The table
+drops the handle on close.
+
+The first wide operation selects the external encoding for the stream.
+C functions use the current [C character locale](multibyte.md#locale-selection).
+C++ wide standard streams select UTF-8 when they establish the orientation.
+Changing the locale later leaves this choice intact. Wide lookahead and
+pushback are shared by the two interfaces. A successful seek or position
+restore discards pushed characters. A decoding error sets the error
+indicator and `EILSEQ`. Both `clearerr` and `rewind` clear the indicator.
+
+[Wide output](../lib/c++/include/__cf/wide_print) measures field widths
+and string precision in wide characters. A narrow string argument is
+decoded in the current locale, independently of the stream encoding.
+The destination capacity of `swprintf` includes the terminator. Exhausting
+the buffer returns a negative result. [Wide input](../lib/c++/include/__cf/wide_scan)
+retains one lookahead character and handles width, suppression, scansets
+and length modifiers. These paths implement C++26 binary conversions and
+the `wN` and `wfN` integer modifiers independently of target CRT support.
+
+One stream lock covers each wide operation, including all characters of a
+formatted field. Operations through a foreign CRT or a separate executable
+do not share the orientation table. The implementation supports stateless
+ASCII and UTF-8. Wide C input on a 16-bit target cannot represent a
+supplementary character in a single unit. Locale-specific numeric
+punctuation, stateful encodings and the exact positions of arbitrary pushed
+characters are outside the current model.
+
 ## The file model of the VM
 
 * Each execution has an independent directory. The path is a byte string of the guest, not using the host file system. A file can be associated with multiple streams, each having independent offsets, unget bytes, end-of-file and error flags. After deleting the name, the opened streams can still access the original data. The data budget is reclaimed when the last reference disappears.
 * Standard input is taken from the input provided on the command line, while the output and error streams are written to `stdout` and `stderr` in the result, respectively. Data in the streams is immediately visible. `setbuf` and `setvbuf` check some parameters and the calling order, and the VM does not borrow the caller's buffers.
 * The object, the content of the written file, the path, and the output are counted toward `--memory`. Resource exhaustion is reported as `E.vm.limit`. This budget does not include all host overhead. By default, one byte of backtracking is allowed; to change an update stream from write to read, it must first be flushed or seeked, and to change it from read to write, it must first be seeked or encounter end-of-file during input.
-* Streaming input and string input share the same scanning logic. The VM uses the C locale and handles common integer, floating-point, and character conversions according to field width, assignment suppression, scan sets, and length modifiers. Formatting functions read object parameters directly. When variable argument metadata is preserved, it also checks for differences such as `long` and `long long`, as well as the types pointed to by pointers. Wide character conversion is limited to basic ASCII, and gaps remain in floating-point representation, special values, precision limits, and unspecified behavior.
+* Streaming input and string input share the same scanning logic. The VM uses the C locale and handles common integer, floating-point, and character conversions according to field width, assignment suppression, scan sets, and length modifiers. Formatting functions read object parameters directly. When variable argument metadata is preserved, it also checks for differences such as `long` and `long long`, as well as the types pointed to by pointers. The byte formatting functions in the VM limit wide character conversion to basic ASCII, and gaps remain in floating-point representation, special values, precision limits, and unspecified behavior.
 
 ~~~sh
 printf '%s\n' '#include <cstdio>' \

@@ -1,0 +1,9 @@
+#pragma once
+#include <__cf/mbstate>
+#if defined(_WIN32)
+#define WEOF 65535
+#elif defined(__APPLE__)
+#define WEOF (-1)
+#else
+#define WEOF 4294967295U
+#endif

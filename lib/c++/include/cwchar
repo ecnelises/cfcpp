@@ -1,0 +1,10 @@
+#pragma once
+#include <__cf/wide_conversion>
+#include <__cf/wide_print>
+#include <__cf/wide_scan>
+#include <__cf/wide_stream>
+#include <__cf/wide_string>
+#include <cstdint>
+#if __cplusplus >= 202603L
+#define __STDC_VERSION_WCHAR_H__ 202311L
+#endif

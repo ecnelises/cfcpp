@@ -1,0 +1,124 @@
+#pragma once
+#include <__cf/multibyte>
+#if __cplusplus >= 202603L
+#define __STDC_VERSION_UCHAR_H__ 202311L
+#endif
+
+namespace std {
+inline size_t mbrtoc8(char8_t *out, const char *s, size_t n,
+                      mbstate_t *ps) noexcept {
+  auto &state = __cf::conversion_state<8>(ps);
+  if (!s) {
+    out = nullptr;
+    s = "";
+    n = 1;
+  }
+  // A count from five through seven identifies the next code unit
+  // of an already decoded character, right-aligned in four bytes.
+  if (state.__count >= 5 && state.__count < 8) {
+    if (out)
+      *out = static_cast<char8_t>(state.__bytes[state.__count - 4]);
+    if (++state.__count == 8)
+      state.__count = 0;
+    return __cf::pending_mb;
+  }
+  unsigned scalar = 0;
+  auto result = __cf::decode_mb(state, scalar, s, n);
+  if (result == __cf::partial_mb || result == __cf::invalid_mb)
+    return result;
+  auto width = __cf::utf8_size(scalar);
+  auto *begin = state.__bytes + (4 - width);
+  __cf::encode_utf8(begin, scalar, width);
+  if (out)
+    *out = static_cast<char8_t>(*begin);
+  if (width > 1)
+    state.__count = 9 - width;
+  return result;
+}
+inline size_t c8rtomb(char *s, char8_t unit, mbstate_t *ps) noexcept {
+  auto &state = __cf::conversion_state<9>(ps);
+  char bytes[4];
+  if (!s) {
+    s = bytes;
+    unit = 0;
+  }
+  unsigned scalar = 0;
+  int width =
+      __cf::append_utf8(state, static_cast<unsigned char>(unit), scalar);
+  if (width < 0)
+    return __cf::mb_error(state);
+  if (!width)
+    return 0;
+  return __cf::encode_mb(state, s, scalar);
+}
+inline size_t mbrtoc16(char16_t *out, const char *s, size_t n,
+                       mbstate_t *ps) noexcept {
+  auto &state = __cf::conversion_state<16>(ps);
+  if (!s) {
+    s = "";
+    n = 1;
+    out = nullptr;
+  }
+  if (state.__count >= 0xdc00 && state.__count <= 0xdfff) {
+    if (out)
+      *out = static_cast<char16_t>(state.__count);
+    state.__count = 0;
+    return __cf::pending_mb;
+  }
+  unsigned scalar = 0;
+  auto result = __cf::decode_mb(state, scalar, s, n);
+  if (result == __cf::partial_mb || result == __cf::invalid_mb)
+    return result;
+  if (scalar > 0xffff) {
+    scalar -= 0x10000;
+    state.__count = 0xdc00 + (scalar & 1023);
+    scalar = 0xd800 + (scalar >> 10);
+  }
+  if (out)
+    *out = static_cast<char16_t>(scalar);
+  return result;
+}
+inline size_t c16rtomb(char *s, char16_t unit, mbstate_t *ps) noexcept {
+  auto &state = __cf::conversion_state<17>(ps);
+  char bytes[4];
+  if (!s) {
+    s = bytes;
+    unit = 0;
+  }
+  unsigned scalar = unit;
+  if (state.__count) {
+    if (state.__count < 0xd800 || state.__count > 0xdbff || scalar < 0xdc00 ||
+        scalar > 0xdfff)
+      return __cf::mb_error(state);
+    scalar = 0x10000 + ((state.__count - 0xd800) << 10) + scalar - 0xdc00;
+    state.__count = 0;
+  } else if (scalar >= 0xd800 && scalar <= 0xdbff) {
+    state.__count = scalar;
+    return 0;
+  }
+  return __cf::encode_mb(state, s, scalar);
+}
+inline size_t mbrtoc32(char32_t *out, const char *s, size_t n,
+                       mbstate_t *ps) noexcept {
+  auto &state = __cf::conversion_state<32>(ps);
+  if (!s) {
+    s = "";
+    n = 1;
+    out = nullptr;
+  }
+  unsigned scalar = 0;
+  auto result = __cf::decode_mb(state, scalar, s, n);
+  if (out && result != __cf::partial_mb && result != __cf::invalid_mb)
+    *out = static_cast<char32_t>(scalar);
+  return result;
+}
+inline size_t c32rtomb(char *s, char32_t unit, mbstate_t *ps) noexcept {
+  auto &state = __cf::conversion_state<33>(ps);
+  char bytes[4];
+  if (!s) {
+    s = bytes;
+    unit = 0;
+  }
+  return __cf::encode_mb(state, s, static_cast<unsigned>(unit));
+}
+} // namespace std

@@ -1,0 +1,341 @@
+#pragma once
+#include <__cf/float_text>
+#include <__cf/stdio_format>
+#include <__cf/wide_conversion>
+#include <__cf/wide_stream>
+
+namespace std {
+namespace __cf {
+struct PrintField {
+  bool left = false;
+  bool zero = false;
+  bool alternate = false;
+  bool space = false;
+  bool plus = false;
+  int width = 0;
+  int precision = -1;
+  FieldLength length = FieldLength::Normal;
+  wchar_t kind = 0;
+  bool parse(const wchar_t *&fmt, FieldArguments &args) {
+    for (;;) {
+      if (*fmt == L'-')
+        left = true;
+      else if (*fmt == L'0')
+        zero = true;
+      else if (*fmt == L'#')
+        alternate = true;
+      else if (*fmt == L' ')
+        space = true;
+      else if (*fmt == L'+')
+        plus = true;
+      else
+        break;
+      ++fmt;
+    }
+    if (*fmt == L'*') {
+      ++fmt;
+      width = args.next<int>();
+      if (width == INT_MIN)
+        return false;
+      if (width < 0) {
+        left = true;
+        width = -width;
+      }
+    } else {
+      width = field_number(fmt);
+      if (width < 0)
+        return false;
+    }
+    if (*fmt == L'.') {
+      ++fmt;
+      if (*fmt == L'*') {
+        ++fmt;
+        precision = args.next<int>();
+      } else {
+        precision = field_number(fmt);
+        if (precision < 0)
+          return false;
+      }
+    }
+    length = field_length(fmt);
+    kind = *fmt++;
+    return kind && length != FieldLength::Bad;
+  }
+};
+
+struct WideOutput {
+  wchar_t *buffer;
+  size_t capacity;
+  WideStream *stream;
+  int count = 0;
+  bool put(wchar_t c) {
+    if (count == INT_MAX) {
+      errno = EOVERFLOW;
+      return false;
+    }
+    if (stream) {
+      if (stream->put(c) == WEOF)
+        return false;
+    } else {
+      if (static_cast<size_t>(count) >= capacity)
+        return false;
+      buffer[count] = c;
+    }
+    ++count;
+    return true;
+  }
+  bool fill(wchar_t c, int n) {
+    for (int i = 0; i < n; ++i)
+      if (!put(c))
+        return false;
+    return true;
+  }
+  bool text(const PrintField &field, FieldArguments &args) {
+    wchar_t single = 0;
+    const wchar_t *wide = nullptr;
+    const char *bytes = nullptr;
+    int n = 0;
+    if (field.kind == L'c') {
+      if (field.length == FieldLength::Long) {
+        using Promoted = decltype(+wint_t());
+        single = static_cast<wchar_t>(args.next<Promoted>());
+      } else {
+        auto c = std::btowc(args.next<int>());
+        if (c == WEOF) {
+          errno = EILSEQ;
+          return false;
+        }
+        single = static_cast<wchar_t>(c);
+      }
+      wide = &single;
+      n = 1;
+    } else {
+      int limit = field.precision < 0 ? INT_MAX : field.precision;
+      if (field.length == FieldLength::Long) {
+        wide = __builtin_cfcpp_varargs(__string, args.args, const wchar_t *);
+        while (n < limit && wide[n])
+          ++n;
+      } else {
+        bytes = __builtin_cfcpp_varargs(__string, args.args, const char *);
+        // The precision of %s in a wide format counts converted wide
+        // characters. Never inspect the bytes beyond that prefix.
+        auto p = bytes;
+        mbstate_t state{};
+        while (n < limit && *p) {
+          auto consumed = decode_wide(state, nullptr, p, 4);
+          if (consumed == invalid_mb || consumed == partial_mb)
+            return false;
+          p += consumed;
+          ++n;
+        }
+      }
+    }
+    if (!field.left && !fill(L' ', field.width - n))
+      return false;
+    mbstate_t state{};
+    for (int i = 0; i < n; ++i) {
+      wchar_t unit;
+      if (wide)
+        unit = wide[i];
+      else {
+        auto consumed = decode_wide(state, &unit, bytes, 4);
+        if (consumed == invalid_mb || consumed == partial_mb)
+          return false;
+        bytes += consumed;
+      }
+      if (!put(unit))
+        return false;
+    }
+    return !field.left || fill(L' ', field.width - n);
+  }
+
+  bool number(const PrintField &field, FieldArguments &args) {
+    auto kind = field.kind;
+    bool real = real_field(kind);
+    bool sign = real || kind == L'd' || kind == L'i';
+    bool negative = false;
+    bool zero = field.zero && !field.left;
+    wchar_t prefix = 0;
+    // At most 309 integer places and 1074 fractional places are
+    // significant for a fixed binary64. Keep any longer run of zeroes
+    // as a count, immediately before the exponent when there is one.
+    char buffer[1500];
+    int begin = 0, end = 0, split = 0, tail = 0, leading = 0;
+    if (real) {
+      auto x = field.length == FieldLength::Extended
+                   ? static_cast<double>(args.next<long double>())
+                   : args.next<double>();
+      auto value = __fp::decode(x, false);
+      negative = value.negative;
+      bool hex = kind == L'a' || kind == L'A';
+      int precision = field.precision < 0 ? (hex ? -1 : 6) : field.precision;
+      if (value.infinite || value.nan)
+        zero = false;
+      else {
+        if (hex)
+          prefix = kind == L'a' ? L'x' : L'X';
+        if (precision > 1100) {
+          if (field.alternate || (kind != L'g' && kind != L'G'))
+            tail = precision - 1100;
+          precision = 1100;
+        }
+      }
+      __fp::sink out{buffer, sizeof(buffer), 0};
+      __fp::write(out, value, static_cast<char>(kind), precision,
+                  field.alternate);
+      if (out.count > sizeof(buffer))
+        return false;
+      end = static_cast<int>(out.count);
+      split = end;
+      if (tail) {
+        for (int i = 0; i < end; ++i) {
+          char marker = buffer[i];
+          if (hex ? (marker == 'p' || marker == 'P')
+                  : (marker == 'e' || marker == 'E')) {
+            split = i;
+            break;
+          }
+        }
+      }
+    } else {
+      unsigned base = field_base(kind);
+      if (!base)
+        return false;
+      uintmax_t magnitude;
+      if (kind == L'p') {
+        magnitude = reinterpret_cast<uintptr_t>(args.next<void *>());
+        prefix = L'x';
+      } else if (sign) {
+        auto v = args.read_signed(field.length);
+        negative = v < 0;
+        magnitude = static_cast<uintmax_t>(v);
+        if (negative)
+          magnitude = 0 - magnitude;
+      } else {
+        magnitude = args.read_unsigned(field.length);
+        if (field.alternate && magnitude && (base == 16 || base == 2))
+          prefix = kind;
+      }
+      if (field.precision >= 0)
+        zero = false;
+      const char *digits =
+          kind == L'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+      begin = end = split = 64;
+      if (magnitude || field.precision != 0 || kind == L'p') {
+        do {
+          buffer[--begin] = digits[magnitude % base];
+          magnitude /= base;
+        } while (magnitude);
+      }
+      if (field.precision > end - begin)
+        leading = field.precision - (end - begin);
+      if (base == 8 && field.alternate && !leading &&
+          (begin == end || buffer[begin] != '0'))
+        leading = 1;
+    }
+    wchar_t mark = negative      ? L'-'
+                   : !sign       ? 0
+                   : field.plus  ? L'+'
+                   : field.space ? L' '
+                                 : 0;
+    long long size = static_cast<long long>(end - begin) + tail + leading +
+                     (mark ? 1 : 0) + (prefix ? 2 : 0);
+    if (size > INT_MAX - count) {
+      errno = EOVERFLOW;
+      return false;
+    }
+    int pad = field.width - static_cast<int>(size);
+    if (!field.left && !zero && !fill(L' ', pad))
+      return false;
+    if (mark && !put(mark))
+      return false;
+    if (prefix && (!put(L'0') || !put(prefix)))
+      return false;
+    if (zero && !fill(L'0', pad))
+      return false;
+    if (!fill(L'0', leading))
+      return false;
+    while (begin < split)
+      if (!put(buffer[begin++]))
+        return false;
+    if (!fill(L'0', tail))
+      return false;
+    while (begin < end)
+      if (!put(buffer[begin++]))
+        return false;
+    return !field.left || fill(L' ', pad);
+  }
+  int write(const wchar_t *fmt, FieldArguments &args) {
+    while (*fmt) {
+      if (*fmt != L'%') {
+        if (!put(*fmt++))
+          return -1;
+        continue;
+      }
+      ++fmt;
+      if (*fmt == L'%') {
+        ++fmt;
+        if (!put(L'%'))
+          return -1;
+        continue;
+      }
+      PrintField field;
+      if (!field.parse(fmt, args))
+        return -1;
+      if (field.kind == L'n')
+        args.store_signed(field.length, count);
+      else if (field.kind == L'c' || field.kind == L's') {
+        if (!text(field, args))
+          return -1;
+      } else if (!number(field, args))
+        return -1;
+    }
+    return count;
+  }
+  int format(const wchar_t *fmt, va_list source) {
+    FieldArguments cursor;
+    va_copy(cursor.args, source);
+    int result = write(fmt, cursor);
+    va_end(cursor.args);
+    return result;
+  }
+};
+} // namespace __cf
+inline int vswprintf(wchar_t *s, size_t n, const wchar_t *fmt, va_list args) {
+  if (!n)
+    return -1;
+  __cf::WideOutput output{s, n - 1, nullptr};
+  int result = output.format(fmt, args);
+  s[output.count] = 0;
+  return result;
+}
+inline int vfwprintf(FILE *file, const wchar_t *fmt, va_list args) {
+  __cf::WideStream stream(file);
+  __cf::WideOutput output{nullptr, 0, &stream};
+  return output.format(fmt, args);
+}
+inline int vwprintf(const wchar_t *fmt, va_list args) {
+  return std::vfwprintf(stdout, fmt, args);
+}
+inline int swprintf(wchar_t *s, size_t n, const wchar_t *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  int result = std::vswprintf(s, n, fmt, args);
+  va_end(args);
+  return result;
+}
+inline int fwprintf(FILE *file, const wchar_t *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  int result = std::vfwprintf(file, fmt, args);
+  va_end(args);
+  return result;
+}
+inline int wprintf(const wchar_t *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  int result = std::vwprintf(fmt, args);
+  va_end(args);
+  return result;
+}
+} // namespace std

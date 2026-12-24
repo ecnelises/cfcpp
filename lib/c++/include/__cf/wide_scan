@@ -1,0 +1,408 @@
+#pragma once
+#include <__cf/stdio_format>
+#include <__cf/wide_stream>
+#include <cwctype>
+
+namespace std {
+namespace __cf {
+// Only a single lookahead may be taken from a stream. Return it to the
+// stream before releasing the lock, even after a failed conversion.
+struct WideInput {
+  const wchar_t *text;
+  WideStream *stream;
+  wint_t cached = WEOF;
+  bool have = false;
+  int count = 0;
+
+  wint_t peek() {
+    if (!have) {
+      cached = stream  ? stream->get()
+               : *text ? static_cast<wint_t>(*text)
+                       : WEOF;
+      have = true;
+    }
+    return cached;
+  }
+  void advance() {
+    if (!stream)
+      ++text;
+    have = false;
+    ++count;
+  }
+  void spaces() {
+    while (std::iswspace(peek()))
+      advance();
+  }
+};
+
+struct ScanSet {
+  const wchar_t *first = nullptr;
+  const wchar_t *last = nullptr;
+  bool exclude = false;
+
+  bool parse(const wchar_t *&fmt) {
+    if (*fmt == L'^') {
+      ++fmt;
+      exclude = true;
+    }
+    first = fmt;
+    if (*fmt == L']')
+      ++fmt;
+    while (*fmt && *fmt != L']')
+      ++fmt;
+    if (!*fmt)
+      return false;
+    last = fmt++;
+    return true;
+  }
+  bool accepts(wchar_t c) const {
+    auto p = first;
+    while (p != last) {
+      wchar_t low = *p++;
+      if (last - p >= 2 && *p == L'-' && p[1] >= low) {
+        if (c >= low && c <= p[1])
+          return !exclude;
+        p += 2;
+      } else if (c == low)
+        return !exclude;
+    }
+    return exclude;
+  }
+};
+
+struct ScanBuffer {
+  char local[96];
+  char *data = local;
+  size_t capacity = sizeof(local);
+  size_t used = 0;
+
+  ~ScanBuffer() {
+    if (data != local)
+      std::free(data);
+  }
+  bool append(char c) {
+    if (used + 1 == capacity) {
+      auto *next = static_cast<char *>(std::malloc(capacity * 2));
+      if (!next)
+        return false;
+      for (size_t i = 0; i < used; ++i)
+        next[i] = data[i];
+      if (data != local)
+        std::free(data);
+      data = next;
+      capacity *= 2;
+    }
+    data[used++] = c;
+    data[used] = 0;
+    return true;
+  }
+};
+
+struct ScanField {
+  WideInput &in;
+  FieldArguments &args;
+  int remaining;
+  FieldLength length;
+  wchar_t kind;
+  bool suppress;
+  bool input_failure = false;
+
+  wint_t peek() { return remaining ? in.peek() : WEOF; }
+  void take() {
+    --remaining;
+    in.advance();
+  }
+
+  bool characters(const ScanSet &set) {
+    wchar_t *wide = nullptr;
+    char *bytes = nullptr;
+    if (!suppress) {
+      if (length == FieldLength::Long)
+        wide = args.next<wchar_t *>();
+      else
+        bytes = args.next<char *>();
+    }
+    mbstate_t state{};
+    int n = 0;
+    while (peek() != WEOF) {
+      auto c = static_cast<wchar_t>(peek());
+      if ((kind == L's' && std::iswspace(c)) ||
+          (kind == L'[' && !set.accepts(c)))
+        break;
+      take();
+      if (wide)
+        *wide++ = c;
+      if (bytes) {
+        size_t k = encode_mb(state, bytes, static_cast<unsigned>(c));
+        if (k == invalid_mb) {
+          input_failure = true;
+          return false;
+        }
+        bytes += k;
+      }
+      ++n;
+    }
+    if (kind == L'c' && remaining) {
+      input_failure = true;
+      return false;
+    }
+    if (!n)
+      return false;
+    if (kind != L'c') {
+      if (wide)
+        *wide = 0;
+      if (bytes)
+        *bytes = 0;
+    }
+    return true;
+  }
+
+  bool integer() {
+    bool negative = peek() == L'-';
+    if (negative || peek() == L'+')
+      take();
+    int base = kind == L'i' ? 0 : field_base(kind);
+    bool digits = false;
+    if (peek() == L'0') {
+      take();
+      if ((!base || base == 16) && (peek() == L'x' || peek() == L'X')) {
+        base = 16;
+        take();
+      }
+#if __cplusplus >= 202603L
+      else if ((!base || base == 2) && (peek() == L'b' || peek() == L'B')) {
+        base = 2;
+        take();
+      }
+#endif
+      else {
+        if (!base)
+          base = 8;
+        digits = true;
+      }
+    }
+    if (!base)
+      base = 10;
+    uintmax_t value = 0;
+    for (;;) {
+      int digit = __fp::value_of(peek());
+      if (digit >= base)
+        break;
+      value = value * base + digit;
+      digits = true;
+      take();
+    }
+    if (!digits)
+      return false;
+    if (!suppress) {
+      if (negative)
+        value = 0 - value;
+      if (kind == L'p')
+        *args.next<void **>() = reinterpret_cast<void *>(value);
+      else if (kind == L'd' || kind == L'i')
+        args.store_signed(length, static_cast<intmax_t>(value));
+      else
+        args.store_unsigned(length, value);
+    }
+    return true;
+  }
+
+  bool collect(ScanBuffer &buf) {
+    if (!buf.append(static_cast<char>(peek()))) {
+      input_failure = true;
+      return false;
+    }
+    take();
+    return true;
+  }
+  bool word(ScanBuffer &buf, const char *p) {
+    while (*p) {
+      if (std::towlower(peek()) != *p++ || !collect(buf))
+        return false;
+    }
+    return true;
+  }
+  bool real_token(ScanBuffer &buf) {
+    if (peek() == L'-' || peek() == L'+')
+      if (!collect(buf))
+        return false;
+    if (std::towlower(peek()) == L'i') {
+      if (!word(buf, "inf"))
+        return false;
+      return std::towlower(peek()) != L'i' || word(buf, "inity");
+    }
+    if (std::towlower(peek()) == L'n') {
+      if (!word(buf, "nan"))
+        return false;
+      if (peek() != L'(')
+        return true;
+      if (!collect(buf))
+        return false;
+      while (peek() == L'_' || std::iswalnum(peek()))
+        if (!collect(buf))
+          return false;
+      return peek() == L')' && collect(buf);
+    }
+    bool hex = false, digits = false, point = false;
+    if (peek() == L'0') {
+      if (!collect(buf))
+        return false;
+      if (peek() == L'x' || peek() == L'X') {
+        if (!collect(buf))
+          return false;
+        hex = true;
+      } else
+        digits = true;
+    }
+    for (;;) {
+      if (!point && peek() == L'.')
+        point = true;
+      else if (__fp::value_of(peek()) < (hex ? 16 : 10))
+        digits = true;
+      else
+        break;
+      if (!collect(buf))
+        return false;
+    }
+    if (!digits)
+      return false;
+    if (std::towlower(peek()) == (hex ? L'p' : L'e')) {
+      if (!collect(buf))
+        return false;
+      if (peek() == L'+' || peek() == L'-')
+        if (!collect(buf))
+          return false;
+      if (!std::iswdigit(peek()))
+        return false;
+      while (std::iswdigit(peek()))
+        if (!collect(buf))
+          return false;
+    }
+    return true;
+  }
+  bool real() {
+    ScanBuffer buf;
+    if (!real_token(buf))
+      return false;
+    if (!suppress) {
+      if (length == FieldLength::Long)
+        *args.next<double *>() = std::strtod(buf.data, nullptr);
+      else if (length == FieldLength::Extended)
+        *args.next<long double *>() = std::strtold(buf.data, nullptr);
+      else
+        *args.next<float *>() = std::strtof(buf.data, nullptr);
+    }
+    return true;
+  }
+};
+
+inline int scan_wide(WideInput &in, const wchar_t *fmt, FieldArguments &args) {
+  int assignments = 0;
+  bool converted = false;
+  while (*fmt) {
+    if (std::iswspace(*fmt)) {
+      ++fmt;
+      in.spaces();
+      continue;
+    }
+    if (*fmt != L'%' || fmt[1] == L'%') {
+      if (*fmt == L'%') {
+        ++fmt;
+        in.spaces();
+      }
+      auto c = in.peek();
+      if (c == WEOF)
+        return converted ? assignments : EOF;
+      if (c != static_cast<wint_t>(*fmt++))
+        break;
+      in.advance();
+      continue;
+    }
+    ++fmt;
+    bool suppress = *fmt == L'*';
+    if (suppress)
+      ++fmt;
+    int width = field_number(fmt);
+    auto length = field_length(fmt);
+    if (width < 0 || length == FieldLength::Bad || !*fmt)
+      break;
+    auto kind = *fmt++;
+    if (kind == L'n') {
+      if (!suppress)
+        args.store_signed(length, in.count);
+      converted = true;
+      continue;
+    }
+    if (kind != L'c' && kind != L'[')
+      in.spaces();
+    if (in.peek() == WEOF)
+      return converted ? assignments : EOF;
+    if (!width)
+      width = kind == L'c' ? 1 : INT_MAX;
+    ScanField field{in, args, width, length, kind, suppress};
+    bool ok = false;
+    if (kind == L'c' || kind == L's' || kind == L'[') {
+      ScanSet set;
+      if (kind == L'[' && !set.parse(fmt))
+        break;
+      ok = field.characters(set);
+    } else if (real_field(kind))
+      ok = field.real();
+    else if (field_base(kind))
+      ok = field.integer();
+    if (!ok) {
+      if (!converted && field.input_failure)
+        return EOF;
+      break;
+    }
+    converted = true;
+    if (!suppress)
+      ++assignments;
+  }
+  return assignments;
+}
+inline int wide_scan(WideInput &input, const wchar_t *fmt, va_list source) {
+  FieldArguments cursor;
+  va_copy(cursor.args, source);
+  int result = scan_wide(input, fmt, cursor);
+  va_end(cursor.args);
+  if (input.stream && input.have && input.cached != WEOF)
+    input.stream->push(input.cached);
+  return result;
+}
+} // namespace __cf
+
+inline int vswscanf(const wchar_t *s, const wchar_t *fmt, va_list args) {
+  __cf::WideInput input{s, nullptr};
+  return __cf::wide_scan(input, fmt, args);
+}
+inline int vfwscanf(FILE *file, const wchar_t *fmt, va_list args) {
+  __cf::WideStream stream(file);
+  __cf::WideInput input{nullptr, &stream};
+  return __cf::wide_scan(input, fmt, args);
+}
+inline int vwscanf(const wchar_t *fmt, va_list args) {
+  return std::vfwscanf(stdin, fmt, args);
+}
+inline int swscanf(const wchar_t *s, const wchar_t *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  int result = std::vswscanf(s, fmt, args);
+  va_end(args);
+  return result;
+}
+inline int fwscanf(FILE *file, const wchar_t *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  int result = std::vfwscanf(file, fmt, args);
+  va_end(args);
+  return result;
+}
+inline int wscanf(const wchar_t *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  int result = std::vwscanf(fmt, args);
+  va_end(args);
+  return result;
+}
+} // namespace std

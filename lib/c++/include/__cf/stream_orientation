@@ -1,0 +1,98 @@
+#pragma once
+#include <__cf/c_locale>
+#include <__cf/park>
+#include <cstdlib>
+
+namespace std::__cf {
+// FILE is opaque and belongs to the target CRT. Keep the selected encoding,
+// wide pushback and conversion errors alongside the stream until close.
+struct StreamMode {
+  FILE *file;
+  int direction;
+  bool utf8;
+  bool error;
+  unsigned pushed;
+  unsigned saved[2];
+  unsigned busy;
+  StreamMode *next;
+};
+
+struct StreamLock {
+  unsigned *word;
+  explicit StreamLock(unsigned *p) noexcept : word(p) {
+    unsigned expected = 0;
+    if (word && !__builtin_cfcpp_atomic(compare, word, &expected, 1u))
+      while (__builtin_cfcpp_atomic(exchange, word, 2u))
+        wait_word(word, 2, -1);
+  }
+  ~StreamLock() {
+    if (word && __builtin_cfcpp_atomic(exchange, word, 0u) == 2)
+      wake_word(word);
+  }
+};
+
+struct StreamTable {
+  unsigned busy;
+  StreamMode local[4];
+  StreamMode *extra;
+  StreamMode *find(FILE *file, int direction, bool utf8 = false) noexcept {
+    StreamLock lock(&busy);
+    StreamMode *open = nullptr;
+    for (auto &entry : local) {
+      if (entry.file == file)
+        return &entry;
+      if (!entry.file && !open)
+        open = &entry;
+    }
+    for (auto *p = extra; p; p = p->next)
+      if (p->file == file)
+        return p;
+    if (!direction)
+      return nullptr;
+    if (!open) {
+      open = static_cast<StreamMode *>(std::malloc(sizeof(StreamMode)));
+      if (!open)
+        return nullptr;
+      *open = {};
+      open->next = extra;
+      extra = open;
+    }
+    open->file = file;
+    open->direction = direction;
+    open->utf8 = utf8 || multibyte_utf8();
+    return open;
+  }
+  void remove(FILE *file) noexcept {
+    StreamLock lock(&busy);
+    for (auto &entry : local)
+      if (entry.file == file) {
+        entry = {};
+        return;
+      }
+    auto **link = &extra;
+    while (*link) {
+      auto *node = *link;
+      if (node->file == file) {
+        *link = node->next;
+        std::free(node);
+        return;
+      }
+      link = &node->next;
+    }
+  }
+};
+inline StreamTable stream_table{};
+inline void byte_stream(FILE *file) noexcept { stream_table.find(file, -1); }
+
+struct StreamAccess {
+  StreamMode *mode;
+  StreamLock lock;
+
+  explicit StreamAccess(FILE *f, int direction = 0, bool utf8 = false)
+      : mode(f ? stream_table.find(f, direction, utf8) : nullptr),
+        lock(mode && mode->direction > 0 ? &mode->busy : nullptr) {
+    if (mode && mode->direction < 0)
+      mode = nullptr;
+  }
+};
+} // namespace std::__cf

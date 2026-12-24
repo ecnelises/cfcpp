@@ -1,0 +1,97 @@
+#pragma once
+#include <cstddef>
+
+namespace std::__cf {
+// The five low bits follow the ordering of the C++ locale categories
+// collate, ctype, monetary, numeric and time. Only ctype changes encoding.
+inline constexpr unsigned all_locales = 31;
+inline unsigned active_locales = 0;
+inline unsigned c_locales() noexcept {
+  return __builtin_cfcpp_atomic(load, &active_locales);
+}
+inline void set_c_locales(unsigned bits) noexcept {
+  __builtin_cfcpp_atomic(store, &active_locales, bits);
+}
+inline bool multibyte_utf8() noexcept { return (c_locales() & 2) != 0; }
+
+inline bool locale_part(const char *&p, const char *name) noexcept {
+  auto scan = p;
+  while (*name)
+    if (*scan++ != *name++)
+      return false;
+  if (*scan && *scan != '/')
+    return false;
+  p = scan;
+  return true;
+}
+#if __STDC_HOSTED__ && !defined(__CFCPP_VM__)
+extern "C" char *getenv(const char *);
+#endif
+inline unsigned environment_categories() noexcept {
+#if __STDC_HOSTED__ && !defined(__CFCPP_VM__)
+  auto name = getenv("LC_ALL");
+  if (!name || !*name)
+    name = getenv("LC_CTYPE");
+  if (!name || !*name)
+    name = getenv("LANG");
+  if (name) {
+    const char *p = name;
+    while (*p && *p != '.')
+      ++p;
+    if (*p == '.') {
+      ++p;
+      // Preserve the encoding of UTF-8 locales even when localized
+      // category data for the language and region is unavailable.
+      const char *expected = "utf";
+      while (*expected && (*p == *expected || *p == *expected - 'a' + 'A')) {
+        ++p;
+        ++expected;
+      }
+      if (*p == '-')
+        ++p;
+      if (!*expected && *p == '8' && (!p[1] || p[1] == '@'))
+        return all_locales;
+    }
+  }
+#endif
+  return 0;
+}
+inline unsigned environment_locale() noexcept {
+  static const unsigned categories = environment_categories();
+  return categories;
+}
+inline int parse_locale(const char *p) noexcept {
+  if (!p)
+    return -1;
+  if (!*p)
+    return static_cast<int>(environment_locale());
+  int result = 0;
+  for (int i = 0; i < 5; ++i) {
+    if (locale_part(p, "C.UTF-8") || locale_part(p, "C.utf8"))
+      result |= 1 << i;
+    else if (!locale_part(p, "C") && !locale_part(p, "POSIX"))
+      return -1;
+    if (!*p)
+      return i == 0 ? (result ? all_locales : 0) : i == 4 ? result : -1;
+    ++p;
+  }
+  return -1;
+}
+inline const char *locale_name(unsigned bits) noexcept {
+  if (!bits)
+    return "C";
+  if (bits == all_locales)
+    return "C.UTF-8";
+  static thread_local char mixed[40];
+  char *out = mixed;
+  for (int i = 0; i < 5; ++i) {
+    if (i)
+      *out++ = '/';
+    const char *p = bits & (1u << i) ? "C.UTF-8" : "C";
+    while (*p)
+      *out++ = *p++;
+  }
+  *out = 0;
+  return mixed;
+}
+} // namespace std::__cf

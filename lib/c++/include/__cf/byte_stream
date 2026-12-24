@@ -1,0 +1,161 @@
+#pragma once
+#include <__cf/stream_orientation>
+#include <cstdarg>
+
+namespace std {
+namespace __cf::raw {
+extern "C" {
+int puts(const char *);
+int putchar(int);
+int getchar();
+FILE *freopen(const char *, const char *, FILE *);
+int fclose(FILE *);
+int fflush(FILE *);
+int feof(FILE *);
+int fgetpos(FILE *, fpos_t *);
+long ftell(FILE *);
+int fgetc(FILE *);
+int getc(FILE *);
+int ungetc(int, FILE *);
+int fputc(int, FILE *);
+int putc(int, FILE *);
+int fputs(const char *, FILE *);
+char *fgets(char *, int, FILE *);
+int ferror(FILE *);
+void clearerr(FILE *);
+size_t fread(void *, size_t, size_t, FILE *);
+size_t fwrite(const void *, size_t, size_t, FILE *);
+int fsetpos(FILE *, const fpos_t *);
+int fseek(FILE *, long, int);
+void rewind(FILE *);
+#ifndef _WIN32
+int vprintf(const char *, va_list);
+int vfprintf(FILE *, const char *, va_list);
+int vscanf(const char *, va_list);
+int vfscanf(FILE *, const char *, va_list);
+#endif
+}
+} // namespace __cf::raw
+inline FILE *freopen(const char *name, const char *mode, FILE *f) {
+  __cf::stream_table.remove(f);
+  return __cf::raw::freopen(name, mode, f);
+}
+inline int fclose(FILE *f) {
+  __cf::stream_table.remove(f);
+  return __cf::raw::fclose(f);
+}
+inline int fflush(FILE *f) {
+  __cf::StreamAccess stream(f);
+  return __cf::raw::fflush(f);
+}
+inline int feof(FILE *f) {
+  __cf::StreamAccess stream(f);
+  return __cf::raw::feof(f);
+}
+inline long ftell(FILE *f) {
+  __cf::StreamAccess stream(f);
+  return __cf::raw::ftell(f);
+}
+inline int fgetpos(FILE *f, fpos_t *pos) {
+  __cf::StreamAccess stream(f);
+  return __cf::raw::fgetpos(f, pos);
+}
+inline int fsetpos(FILE *f, const fpos_t *pos) {
+  __cf::StreamAccess stream(f);
+  int result = __cf::raw::fsetpos(f, pos);
+  if (!result && stream.mode)
+    stream.mode->pushed = 0;
+  return result;
+}
+inline int fseek(FILE *f, long offset, int origin) {
+  __cf::StreamAccess stream(f);
+  int result = __cf::raw::fseek(f, offset, origin);
+  if (!result && stream.mode)
+    stream.mode->pushed = 0;
+  return result;
+}
+inline void rewind(FILE *f) {
+  __cf::StreamAccess stream(f);
+  __cf::raw::rewind(f);
+  if (stream.mode) {
+    stream.mode->pushed = 0;
+    stream.mode->error = false;
+  }
+}
+inline int ferror(FILE *f) {
+  __cf::StreamAccess stream(f);
+  return stream.mode && stream.mode->error ? 1 : __cf::raw::ferror(f);
+}
+inline void clearerr(FILE *f) {
+  __cf::StreamAccess stream(f);
+  if (stream.mode)
+    stream.mode->error = false;
+  __cf::raw::clearerr(f);
+}
+inline int fgetc(FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::fgetc(f);
+}
+inline int getc(FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::getc(f);
+}
+inline int ungetc(int c, FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::ungetc(c, f);
+}
+inline int fputc(int c, FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::fputc(c, f);
+}
+inline int putc(int c, FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::putc(c, f);
+}
+inline int fputs(const char *s, FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::fputs(s, f);
+}
+inline char *fgets(char *s, int n, FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::fgets(s, n, f);
+}
+inline int puts(const char *s) {
+  __cf::byte_stream(stdout);
+  return __cf::raw::puts(s);
+}
+inline int putchar(int c) {
+  __cf::byte_stream(stdout);
+  return __cf::raw::putchar(c);
+}
+inline int getchar() {
+  __cf::byte_stream(stdin);
+  return __cf::raw::getchar();
+}
+inline size_t fread(void *dest, size_t size, size_t n, FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::fread(dest, size, n, f);
+}
+inline size_t fwrite(const void *src, size_t size, size_t n, FILE *f) {
+  __cf::byte_stream(f);
+  return __cf::raw::fwrite(src, size, n, f);
+}
+#ifndef _WIN32
+inline int vfprintf(FILE *f, const char *fmt, va_list args) {
+  __cf::byte_stream(f);
+  return __cf::raw::vfprintf(f, fmt, args);
+}
+inline int vfscanf(FILE *f, const char *fmt, va_list args) {
+  __cf::byte_stream(f);
+  return __cf::raw::vfscanf(f, fmt, args);
+}
+inline int vprintf(const char *fmt, va_list args) {
+  __cf::byte_stream(stdout);
+  return __cf::raw::vprintf(fmt, args);
+}
+inline int vscanf(const char *fmt, va_list args) {
+  __cf::byte_stream(stdin);
+  return __cf::raw::vscanf(fmt, args);
+}
+#endif
+} // namespace std

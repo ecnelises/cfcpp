@@ -1,0 +1,72 @@
+#pragma once
+#include <__cf/c_locale>
+#include <climits>
+
+#if defined(_WIN32) || defined(__APPLE__)
+#define LC_ALL 0
+#define LC_COLLATE 1
+#define LC_CTYPE 2
+#define LC_MONETARY 3
+#define LC_NUMERIC 4
+#define LC_TIME 5
+#else
+#define LC_CTYPE 0
+#define LC_NUMERIC 1
+#define LC_TIME 2
+#define LC_COLLATE 3
+#define LC_MONETARY 4
+#define LC_ALL 6
+#endif
+
+namespace std {
+struct lconv {
+  char *decimal_point;
+  char *thousands_sep;
+  char *grouping;
+  char *int_curr_symbol;
+  char *currency_symbol;
+  char *mon_decimal_point;
+  char *mon_thousands_sep;
+  char *mon_grouping;
+  char *positive_sign;
+  char *negative_sign;
+  char int_frac_digits, frac_digits;
+  char p_cs_precedes, p_sep_by_space, n_cs_precedes, n_sep_by_space;
+  char p_sign_posn, n_sign_posn;
+  char int_p_cs_precedes, int_p_sep_by_space, int_n_cs_precedes,
+      int_n_sep_by_space;
+  char int_p_sign_posn, int_n_sign_posn;
+};
+
+inline lconv *localeconv() noexcept {
+  static char point[] = ".";
+  static char empty[] = "";
+  static lconv data{point,    empty,    empty,    empty,    empty,    empty,
+                    empty,    empty,    empty,    empty,    CHAR_MAX, CHAR_MAX,
+                    CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX,
+                    CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX};
+  return &data;
+}
+inline char *setlocale(int category, const char *name) noexcept {
+  unsigned mask = category == LC_ALL        ? __cf::all_locales
+                  : category == LC_COLLATE  ? 1
+                  : category == LC_CTYPE    ? 2
+                  : category == LC_MONETARY ? 4
+                  : category == LC_NUMERIC  ? 8
+                  : category == LC_TIME     ? 16
+                                            : 0;
+  if (!mask)
+    return nullptr;
+  auto bits = __cf::c_locales();
+  if (name) {
+    int requested = __cf::parse_locale(name);
+    if (requested < 0)
+      return nullptr;
+    bits = (bits & ~mask) | (requested & mask);
+    __cf::set_c_locales(bits);
+  }
+  if (category != LC_ALL)
+    bits = (bits & mask) ? __cf::all_locales : 0;
+  return const_cast<char *>(__cf::locale_name(bits));
+}
+} // namespace std

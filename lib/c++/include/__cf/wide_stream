@@ -1,0 +1,141 @@
+#pragma once
+#include <__cf/multibyte>
+#include <__cf/wint>
+#include <cstdio>
+
+namespace std {
+namespace __cf {
+// Hold the lock over the whole public operation, including all the
+// bytes of a character. The stream keeps the encoding selected by its
+// first wide operation even if LC_CTYPE subsequently changes.
+struct WideStream : StreamAccess {
+  bool malformed = false;
+  explicit WideStream(FILE *file, bool utf8 = false)
+      : StreamAccess(file, 1, utf8) {}
+  bool invalid() {
+    malformed = true;
+    mode->error = true;
+    errno = EILSEQ;
+    return false;
+  }
+  bool read_scalar(unsigned &scalar) {
+    if (!mode)
+      return false;
+    if (mode->pushed) {
+      scalar = mode->saved[--mode->pushed];
+      return true;
+    }
+    mbstate_t state{};
+    for (;;) {
+      int c = raw::fgetc(mode->file);
+      if (c == EOF) {
+        if (state.__count && !raw::ferror(mode->file))
+          return invalid();
+        return false;
+      }
+      if (!mode->utf8) {
+        if (c >= 128)
+          return invalid();
+        scalar = static_cast<unsigned>(c);
+        return true;
+      }
+      int count = append_utf8(state, static_cast<unsigned char>(c), scalar);
+      if (count < 0)
+        return invalid();
+      if (count)
+        return true;
+    }
+  }
+  bool push_scalar(unsigned scalar) {
+    if (!mode || mode->pushed == 2)
+      return false;
+    mode->saved[mode->pushed++] = scalar;
+    if (raw::feof(mode->file)) {
+      if (raw::ferror(mode->file))
+        mode->error = true;
+      raw::clearerr(mode->file);
+    }
+    return true;
+  }
+  bool write_scalar(unsigned scalar) {
+    if (!mode)
+      return false;
+    auto count = utf8_size(scalar);
+    if (!count || (count > 1 && !mode->utf8))
+      return invalid();
+    unsigned char bytes[4];
+    encode_utf8(bytes, scalar, count);
+    for (unsigned i = 0; i < count; ++i)
+      if (raw::fputc(bytes[i], mode->file) == EOF)
+        return false;
+    return true;
+  }
+  wint_t get() {
+    unsigned scalar;
+    if (!read_scalar(scalar))
+      return WEOF;
+    if (sizeof(wchar_t) == 2 && scalar > 0xffff) {
+      invalid();
+      return WEOF;
+    }
+    return static_cast<wint_t>(scalar);
+  }
+  wint_t push(wint_t c) {
+    if (c == WEOF || !push_scalar(static_cast<unsigned>(c)))
+      return WEOF;
+    return c;
+  }
+  wint_t put(wchar_t c) {
+    return write_scalar(static_cast<unsigned>(c)) ? static_cast<wint_t>(c)
+                                                  : WEOF;
+  }
+};
+} // namespace __cf
+
+inline int fwide(FILE *file, int mode) {
+  auto *entry = __cf::stream_table.find(file, mode > 0 ? 1 : mode < 0 ? -1 : 0);
+  return entry ? entry->direction : 0;
+}
+inline wint_t fgetwc(FILE *file) {
+  __cf::WideStream stream(file);
+  return stream.get();
+}
+inline wint_t getwc(FILE *file) { return std::fgetwc(file); }
+inline wint_t getwchar() { return std::fgetwc(stdin); }
+inline wint_t ungetwc(wint_t c, FILE *file) {
+  __cf::WideStream stream(file);
+  return stream.push(c);
+}
+inline wint_t fputwc(wchar_t c, FILE *file) {
+  __cf::WideStream stream(file);
+  return stream.put(c);
+}
+inline wint_t putwc(wchar_t c, FILE *file) { return std::fputwc(c, file); }
+inline wint_t putwchar(wchar_t c) { return std::fputwc(c, stdout); }
+inline int fputws(const wchar_t *s, FILE *file) {
+  __cf::WideStream stream(file);
+  while (*s)
+    if (stream.put(*s++) == WEOF)
+      return EOF;
+  return 0;
+}
+inline wchar_t *fgetws(wchar_t *s, int n, FILE *file) {
+  __cf::WideStream stream(file);
+  if (n < 1 || !stream.mode)
+    return nullptr;
+  int i = 0;
+  while (i < n - 1) {
+    auto c = stream.get();
+    if (c == WEOF) {
+      if (!i || stream.mode->error || __cf::raw::ferror(file))
+        return nullptr;
+      break;
+    }
+    s[i++] = static_cast<wchar_t>(c);
+    if (c == L'\n')
+      break;
+  }
+  s[i] = 0;
+  return s;
+}
+} // namespace std
