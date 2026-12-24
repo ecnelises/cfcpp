@@ -149,15 +149,20 @@ Expr Parser::coroutine_return(Expr operand, Loc loc) {
   bool value = operand && (!operand->type || operand->type->k != K::Void);
   if (operand && !value)
     steps.push_back(operand);
-  if (value && operand->kind == N::Name && operand->var && operand->type &&
-      operand->var->type->k != K::Ref &&
-      (operand->var->storage == Storage::Local ||
-       operand->var->storage == Storage::Parameter)) {
-    operand->lvalue = false;
-    operand->xvalue = true;
-  }
-  auto result = value ? coroutine_call("return_value", {operand}, loc)
-                      : coroutine_call("return_void", {}, loc);
+  auto complete = [&] {
+    if (!value)
+      return coroutine_call("return_void", {}, loc);
+    auto moved = move_operand(operand);
+    try {
+      return coroutine_call("return_value", {moved}, loc);
+    } catch (const Error &e) {
+      if (ctx.opt.dialect.year >= 23 || moved == operand || !e.notes.empty() ||
+          (e.code != "E.overload.none" && e.code != "E.overload.ambiguous"))
+        throw;
+      return coroutine_call("return_value", {operand}, loc);
+    }
+  };
+  auto result = complete();
   if (result->type->k != K::Void)
     diagnostic(loc, "promise return operation must return void",
                "E.coroutine.protocol");

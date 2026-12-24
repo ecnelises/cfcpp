@@ -50,6 +50,9 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     if (!slot || param->elem->is_const == const_source)
       slot = method;
   }
+  if (rvalue && move &&
+      move->non_object_parameters().front()->type->elem->is_const)
+    result.move = true;
   if (!move && suppress_move)
     result.move = false;
   auto selected = result.move ? move : copy;

@@ -53,6 +53,9 @@ class Parser {
   int template_order = 0;
   int local_static_index = 0;
   int handler_depth = 0, static_init_depth = 0;
+  size_t try_scope = 0;
+  Expr move_operand(Expr operand, bool throwing = false) const;
+  Expr initialize_result(Ty type, Expr operand, bool throwing = false);
   Coroutine &start_coroutine(Loc loc);
   Expr coroutine_call(string name, Args args, Loc loc);
   Expr await_expression(Expr operand, Loc loc, string origin);

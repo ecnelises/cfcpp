@@ -273,6 +273,26 @@ The implementation instantiates bodies on demand. It can miss errors in
 an empty expansion. Some constant references into enclosing functions and
 objects with self-referential initializers still need work.
 
+## Implicit moves
+
+In [C++20](https://timsong-cpp.github.io/cppwp/n4861/class.copy.elision)
+the first overload resolution for an eligible operand treats it as an
+rvalue. A deleted winner still wins. From
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/expr.prim.id.unqual)
+the operand itself is an xvalue, including during return type deduction.
+For `decltype(auto)`, a
+[bare parameter](../tests/conformance/cases/language/move-eligible-plain-parameter.cpp)
+still names its declared type. Parenthesizing the name exposes the
+expression's value category.
+
+The same eligibility test applies to
+[`co_return`](../tests/conformance/cases/language/move-eligible-coro-class.cpp)
+and `throw`. An enclosing
+[try block](../tests/conformance/cases/language/move-eligible-throw-try-nested.cpp)
+limits which locals a throw can move from. The additional
+[C++26 copy check](https://timsong-cpp.github.io/cppwp/n5050/except.throw)
+uses a const lvalue in an unrelated access context.
+
 ## Named reference casts
 
 The [cast checker](../src/front/cast.cpp) handles

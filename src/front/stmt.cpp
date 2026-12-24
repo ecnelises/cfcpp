@@ -2,6 +2,66 @@
 #include <algorithm>
 
 namespace cf::front {
+// [expr.prim.id.unqual] Only the complete operand can be move-eligible.
+// Parentheses retain a name node. An access to a captured field or a
+// member of a local object does not name the variable itself.
+Expr Parser::move_operand(Expr e, bool throwing) const {
+  if (!e || !e->lvalue || e->kind != N::Name || !e->var || !e->type ||
+      e->type->is_volatile || e->type->k == K::Fn)
+    return e;
+  auto v = e->var;
+  if (v->binding || v->type->k == K::Ref ||
+      (v->storage != Storage::Local && v->storage != Storage::Parameter))
+    return e;
+  if (throwing && try_scope) {
+    // A handler can still observe variables from outside the try block.
+    bool local = false;
+    for (size_t i = try_scope; i < scopes.size(); ++i) {
+      auto it = scopes[i].vars.find(v->name);
+      if (it != scopes[i].vars.end() && it->second == v) {
+        local = true;
+        break;
+      }
+    }
+    if (!local)
+      return e;
+  }
+  auto moved = &ctx.nodes.emplace_back(*e);
+  moved->lvalue = false;
+  moved->xvalue = true;
+  return moved;
+}
+
+Expr Parser::initialize_result(Ty type, Expr operand, bool throwing) {
+  if (operand->kind == N::Init && !operand->type)
+    return convert(operand, type);
+  if (ctx.opt.dialect.year >= 23 || !type->object())
+    return initialize(type, operand);
+  // [class.copy.elision] In C++20 deduction sees an lvalue. Only
+  // constructor selection tries an rvalue first. A deleted or inaccessible
+  // winner is still a successful overload resolution.
+  auto moved = move_operand(operand, throwing);
+  if (moved == operand)
+    return initialize(type, operand);
+  if (operand->type->plain == type->plain) {
+    auto plan = implicit_transfer(type, true, operand->type->is_const);
+    if (plan.deleted && plan.selected) {
+      auto arg = plan.selected->non_object_parameters().front()->type;
+      if (arg->k == K::Ref && !arg->elem->is_const)
+        return initialize(type, operand);
+    }
+  }
+  try {
+    return initialize(type, moved);
+  } catch (const Error &e) {
+    if (!e.notes.empty() ||
+        (e.code != "E.overload.none" && e.code != "E.overload.ambiguous" &&
+         e.code != "E.type.conversion"))
+      throw;
+    return initialize(type, operand);
+  }
+}
+
 Expr Parser::compound(bool scope) {
   auto loc = need("{").loc;
   if (scope)
@@ -127,6 +187,8 @@ Expr Parser::statement() {
     if (!is(";"))
       e = is("{") ? braced() : expression();
     need(";");
+    if (ctx.opt.dialect.year >= 23)
+      e = move_operand(e);
     if (auto pattern = fn->return_pattern) {
       if (e && e->kind == N::Init && !e->type)
         diagnostic(loc, "cannot deduce a return type from a braced list",
@@ -148,17 +210,7 @@ Expr Parser::statement() {
     } else {
       if (!e)
         diagnostic(loc, "missing return value", "E.return");
-      // A move-eligible local or parameter initializes the result as an
-      // xvalue. References to caller-owned lvalues are excluded.
-      if (fn->result->object() && e->kind == N::Name && e->var && e->type &&
-          e->type->plain == fn->result->plain && e->var->type->k != K::Ref &&
-          (e->var->storage == Storage::Local ||
-           e->var->storage == Storage::Parameter)) {
-        e->lvalue = false;
-        e->xvalue = true;
-      }
-      e = e->kind == N::Init && !e->type ? convert(e, fn->result)
-                                         : initialize(fn->result, e);
+      e = initialize_result(fn->result, e);
     }
     return ctx.make(N::Return, loc, nullptr, e ? Args{e} : Args{});
   }

@@ -584,7 +584,8 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
       diagnostic(loc, "decltype(auto) requires an expression",
                  "E.deduction.decltype");
     if (!init->parenthesized &&
-        ((init->kind == N::Name && init->lvalue) || init->kind == N::Field))
+        ((init->kind == N::Name && (init->lvalue || init->xvalue)) ||
+         init->kind == N::Field))
       return init->var->type;
     if (!init->parenthesized && init->kind == N::Function)
       return init->type;

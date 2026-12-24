@@ -5,6 +5,17 @@
 
 namespace cf::front {
 namespace {
+// [expr.call, expr.type] Rank conversions from the same expression
+// type and value category that the selected call will produce.
+void call_result(Node &value, Ty result) {
+  value.lvalue =
+      result->k == K::Ref || (result->k == K::RRef && result->elem->k == K::Fn);
+  value.xvalue = result->k == K::RRef && !value.lvalue;
+  value.type = result->ref()                         ? result->elem
+               : result->object() || result->array() ? result
+                                                     : result->plain;
+}
+
 // [expr.ref] A static member still evaluates the object expression as
 // a discarded value. A plain name without a binding has no side effects.
 bool evaluate_object(Expr object, const Variable *self) {
@@ -502,11 +513,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       }
       int result_rank = 0;
       if (ok && conversion_target) {
-        auto result = f->result;
-        Node value{N::Unresolved, object->loc,
-                   result->ref() ? result->elem : result};
-        value.lvalue = result->k == K::Ref;
-        value.xvalue = result->k == K::RRef;
+        Node value{N::Unresolved, object->loc, nullptr};
+        call_result(value, f->result);
         result_rank = conversion_rank(&value, conversion_target);
         if (result_rank >= 99)
           continue;
@@ -629,9 +637,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
             continue;
           t = a->plain;
         }
-        converted.type = t->ref() ? t->elem : t;
-        converted.lvalue = t->k == K::Ref;
-        converted.xvalue = t->k == K::RRef;
+        call_result(converted, t);
         operand = &converted;
         auto final_rank = [&](Ty dest) {
           return standard_rank(rank(operand, dest, false), operand, dest);
@@ -891,15 +897,10 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
     }
     args.insert(args.begin(), object);
   }
-  auto t = f->result;
-  auto e = ctx.make(f->ctor ? N::Construct : N::Call, loc,
-                    f->ctor    ? f->owner->type
-                    : t->ref() ? t->elem
-                               : t,
+  auto e = ctx.make(f->ctor ? N::Construct : N::Call, loc, nullptr,
                     std::move(args), f->name);
   e->fn = f;
-  e->lvalue = t->k == K::Ref;
-  e->xvalue = t->k == K::RRef;
+  call_result(*e, f->ctor ? f->owner->type : f->result);
   return e;
 }
 Expr Parser::call(Expr callee, Args args, Loc loc) {
@@ -973,9 +974,8 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
       if (param->object())
         require_destructor(param, loc);
   }
-  auto e = ctx.make(N::Indirect, loc, t->ref() ? t->elem : t, std::move(args));
-  e->lvalue = t->k == K::Ref;
-  e->xvalue = t->k == K::RRef;
+  auto e = ctx.make(N::Indirect, loc, nullptr, std::move(args));
+  call_result(*e, t);
   return e;
 }
 void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
