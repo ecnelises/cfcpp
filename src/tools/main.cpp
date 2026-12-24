@@ -17,6 +17,7 @@ string usage() {
   cfcpp-opt [-O0|-O1|-O2|--verify|--analyze] [module.json|-]
   cfcpp-codegen [-c|-S] [module.json|-] -o file
   cfcpp-vm [--entry=name] [--arg=integer ...] [module.json|-] [-- program-args...]
+  cfcpp-vm --batch module.json  read one JSON request per line from stdin
   --stdin=file|-  --input=text  --argv0=name  --steps=n  --memory=bytes  --depth=n
   cfcpp-scan-deps [--format=p1689|full] source...
   cfcpp-check [-std=c++23] source...
@@ -54,7 +55,7 @@ Result<void> Options::parse(int argc, char **argv) {
     json = true;
   }
   for (int i = 1; i < argc && string_view(argv[i]) != "--"; ++i)
-    if (string_view(argv[i]) == "--json" ||
+    if (string_view(argv[i]) == "--json" || string_view(argv[i]) == "--batch" ||
         string_view(argv[i]) == "-fdiagnostics-format=json")
       json = true;
   for (int i = 1; i < argc; ++i) {
@@ -194,6 +195,8 @@ Result<void> Options::parse(int argc, char **argv) {
       scan_format = value();
     else if (a.starts_with("--entry="))
       entry = value();
+    else if (a == "--batch")
+      vm_batch = true;
     else if (a.starts_with("--input="))
       vm_input = value();
     else if (a.starts_with("--stdin="))
@@ -240,6 +243,18 @@ Result<void> Options::parse(int argc, char **argv) {
       return result;
   if (vm_input && vm_input_file)
     return failure("choose either --stdin or --input");
+  if (vm_batch && action != Action::Help && action != Action::Version) {
+    if (action != Action::Vm)
+      return failure("--batch requires cfcpp-vm or --run");
+    if (inputs.empty() || std::ranges::find(inputs, "-") != inputs.end())
+      return failure(
+          "--batch reads requests from stdin and requires a named input");
+    if (vm_input || vm_input_file || !arguments.empty() ||
+        !program_arguments.empty())
+      return failure("supply input and arguments in each --batch request");
+    if (pretty || (!output.empty() && output != "-"))
+      return failure("--batch writes compact JSON lines to stdout");
+  }
   if (vm_input_file == "-" &&
       (inputs.empty() || std::ranges::find(inputs, "-") != inputs.end()))
     return failure(

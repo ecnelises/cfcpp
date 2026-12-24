@@ -1,6 +1,7 @@
 import copy
 import json
 from pathlib import Path
+import tempfile
 import unittest
 
 
@@ -27,6 +28,110 @@ def make_checked(tool):
                 self.assertEqual(report["location"], loc)
             else:
                 self.assertEqual(report["result"], 0)
+
+        def test_batch_state(self):
+            source = """extern "C" int getchar();
+extern "C" int putchar(int);
+int count;
+extern "C" int next(int n) { return ++count + n; }
+extern "C" int divide(int n) { ++count; return 84 / n; }
+extern "C" int spin() { for (;;) {} }
+extern "C" int echo() {
+  int c, n = 0;
+  while ((c = getchar()) >= 0) { putchar(c); ++n; }
+  return n;
+}
+int main(int argc, char **argv) {
+  return argc == 3 && argv[0][0] == 'p' ? argv[1][0] + argv[2][0] : argc;
+}
+"""
+            requests = [
+                {"id": "start", "entry": "next", "args": [41]},
+                {"entry": "divide", "args": [0]},
+                {"entry": "next", "args": [-1]},
+                {"entry": "spin"},
+                {"entry": "divide", "args": [2]},
+                {"entry": "echo", "input": "a\n\0λ"},
+                {"entry": "echo", "input_hex": "00ff800a"},
+                {"entry": "echo"},
+                {"id": 0, "argv": [" ", "\n"]},
+                {"entry": "missing"},
+                {"id": "end", "entry": "next", "args": [41]}
+            ]
+            data = "\n".join(map(json.dumps, requests))
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path = root / "run.cpp"
+                image = root / "run.cfvm"
+                path.write_text(source)
+                tool("", "-std=c++26", "--target=vm", path, "-o", image)
+                flags = ("--batch", "--steps=1000", "--argv0=probe")
+                compiled = tool("", "-std=c++26", "--run", *flags, path, input=data)
+                replay = tool("vm", *flags, image, input=data)
+                self.assertEqual(compiled, replay)
+                rows = list(map(json.loads, replay.splitlines()))
+                self.assertEqual(len(rows), len(requests))
+                for i, (request, result) in enumerate(zip(requests, rows), 1):
+                    self.assertEqual(result["format"], "cfcpp.vm.result/1")
+                    self.assertEqual(result["line"], i)
+                    self.assertEqual(result.get("id"), request.get("id"))
+                    if i in (2, 4, 10):
+                        self.assertEqual(result["status"], "error")
+                        self.assertNotIn("result", result)
+                        continue
+                    self.assertEqual(result["status"], "ok")
+                    self.assertEqual(result["standard"], "c++26")
+                    self.assertNotIn("error", result)
+                    self.assertGreater(result["steps"], 0)
+                    self.assertLessEqual(result["steps"], 1000)
+                self.assertEqual([r["result"] for r in rows if "result" in r],
+                                 [42, 0, 42, 5, 4, 0, 42, 42])
+                self.assertEqual([r["error"]["code"] for r in rows if "error" in r],
+                                 ["E.vm.ub.division", "E.vm.limit", "E.vm.unresolved"])
+                self.assertEqual(rows[1]["error"]["location"]["line"], 5)
+                self.assertEqual(rows[5]["stdout"], "a\n\0λ")
+                self.assertEqual(rows[6]["stdout_hex"], "00ff800a")
+                self.assertNotIn("stdout", rows[6])
+                self.assertEqual(rows[7]["stdout"], "")
+                self.assertEqual(rows[0]["steps"], rows[-1]["steps"])
+                raw = root / "binary"
+                raw.write_bytes(bytes(range(256)))
+                single = tool("vm", "--entry=echo", "--stdin=" + str(raw), image)
+                self.assertEqual(json.loads(single)["stdout_hex"], raw.read_bytes().hex())
+
+        def test_batch_protocol(self):
+            loop = Path(__file__).parent / "ir/loop.json"
+            invalid = [
+                "", "[]", "{", '{"id":true}', '{"id":1,"id":1}', '{"args":null}',
+                '{"entry":""}', '{"entry":3}', '{"argv":[0]}', '{"args":["1"]}',
+                '{"args":[9223372036854775808]}', '{"input":42}', '{"input_hex":"1"}',
+                '{"input_hex":"00","input":""}', '{"argv":["a\\u0000b"]}',
+                '{"extra":1}', '{}\0', ' ' * (1 << 20) + '{}'
+            ]
+            good = '{"entry":"sum","args":[6]}'
+            data = "\n".join([*invalid, good, "{}", '{"args":[9]}'])
+            out = tool("vm", "--batch", "--entry=sum", loop, input=data)
+            rows = list(map(json.loads, out.splitlines()))
+            self.assertEqual(len(rows), len(invalid) + 3)
+            for i, row in enumerate(rows[:len(invalid)], 1):
+                self.assertEqual(row["line"], i)
+                self.assertEqual(row["status"], "error")
+                self.assertEqual(row["error"]["code"], "E.input")
+            self.assertEqual(rows[-3]["result"], 21)
+            self.assertEqual(rows[-2]["error"]["code"], "E.vm")
+            self.assertEqual(rows[-1]["result"], 45)
+            self.assertEqual(tool("vm", "--batch", loop, input=""), "")
+            boundary = good.ljust(1 << 20)
+            for end in ("\n", ""):
+                output = tool("vm", "--batch", loop, input=boundary + end)
+                self.assertEqual(json.loads(output)["result"], 21)
+            for args in ((), ("-",), ("--arg=1", loop), ("--stdin=-", loop),
+                         ("--input=x", loop), (loop, "--", "x"), ("--pretty", loop),
+                         ("-o", "out", loop)):
+                error = tool("vm", "--batch", *args, ok=False, input="")
+                self.assertEqual(json.loads(error)["code"], "E.driver")
+            error = tool("check", "--batch", "-", input="", ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.driver")
 
         def test_scheduled_threads(self):
             programs = Path(__file__).parent / "programs"

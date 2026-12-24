@@ -1,4 +1,5 @@
 #include "base/json.hpp"
+#include "base/utf8.hpp"
 #include <charconv>
 #include <climits>
 #include <stdexcept>
@@ -57,22 +58,10 @@ struct Reader {
           out += char(c);
           continue;
         }
-        int n = c >= 0xc2 && c <= 0xdf   ? 1
-                : c >= 0xe0 && c <= 0xef ? 2
-                : c >= 0xf0 && c <= 0xf4 ? 3
-                                         : 0;
-        if (!n || s.size() - p < size_t(n))
-          error("invalid UTF-8");
-        uint32_t cp = c & (0x3f >> n);
-        for (int i = 0; i < n; i++) {
-          unsigned char d = s[p++];
-          if ((d & 192) != 128)
-            error("invalid UTF-8 continuation");
-          cp = cp * 64 + (d & 63);
-        }
-        if ((n == 2 && cp < 2048) || (n == 3 && cp < 65536))
-          error("noncanonical UTF-8");
-        out += utf8(cp);
+        auto start = --p;
+        if (auto scalar = read_utf8(s, p); !scalar)
+          error(scalar.error());
+        out.append(s.substr(start, p - start));
         continue;
       }
       if (p == s.size())

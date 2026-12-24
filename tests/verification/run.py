@@ -26,30 +26,35 @@ def module(functions):
                        "functions": functions}, sort_keys=True).encode()
 
 
-def replay(vm, path, row, side):
-    witness = row["counterexample"]
-    outcome = witness[side]
-
+def replay(vm, path, rows, side):
     def signed(n):
         return n - (1 << 64) if n >= 1 << 63 else n
 
-    args = [vm, "--json", "--entry=" + row["name"]]
-    args.extend(f"--arg={signed(n)}" for n in witness["args"])
-    p = subprocess.run([*args, path], capture_output=True, timeout=20)
-    if p.returncode == 0:
-        result = json.loads(p.stdout)
-        observed = {"outcome": "return"}
-        if row["return"] != "void":
-            x = result["result"]
-            observed["value"] = x % (1 << 64) if row["return"] == "u64" else x
-    else:
-        error = json.loads(p.stderr)
-        if error["code"] == "E.vm.trap":
-            observed = {"outcome": "trap"}
+    requests = [dict(id=row["name"], entry=row["name"],
+                     args=list(map(signed, row["counterexample"]["args"]))) for row in rows]
+    data = "".join(json.dumps(request) + "\n" for request in requests)
+    p = subprocess.run([vm, "--batch", path], capture_output=True, input=data.encode(),
+                       timeout=60, check=True)
+    for index, (row, raw) in enumerate(zip(rows, p.stdout.splitlines(), strict=True), 1):
+        witness = row["counterexample"]
+        outcome = witness[side]
+        result = json.loads(raw)
+        require(result["format"] == "cfcpp.vm.result/1" and result["line"] == index and
+                result["id"] == row["name"], result)
+        if result["status"] == "ok":
+            observed = {"outcome": "return"}
+            if row["return"] != "void":
+                x = result["result"]
+                observed["value"] = x % (1 << 64) if row["return"] == "u64" else x
         else:
-            require(error["code"].startswith("E.vm.ub."), error)
-            observed = {"outcome": "undefined"}
-    require(outcome == observed, (row["name"], side, witness, observed))
+            require(result["status"] == "error", result)
+            error = result["error"]
+            if error["code"] == "E.vm.trap":
+                observed = {"outcome": "trap"}
+            else:
+                require(error["code"].startswith("E.vm.ub."), error)
+                observed = {"outcome": "undefined"}
+        require(outcome == observed, (row["name"], side, witness, observed))
 
 
 class Suite:
@@ -102,10 +107,11 @@ class Suite:
             answers = {"PROVED": ("sat", "unsat"), "COUNTEREXAMPLE": ("sat", "sat"),
                        "VACUOUS": ("unsat", "unsat")}
             require((row["domain"], row["violation"]) == answers[row["expected"]], row)
-            if row["expected"] == "COUNTEREXAMPLE":
-                for side, path in inputs.items():
-                    replay(self.bin / "cfcpp-vm", path, row, side)
-                self.replayed += 1
+        witnesses = [r for r in rows if r["expected"] == "COUNTEREXAMPLE"]
+        if witnesses:
+            for side, path in inputs.items():
+                replay(self.bin / "cfcpp-vm", path, witnesses, side)
+            self.replayed += len(witnesses)
         report["id"] = group
         self.groups.append(report)
         print(group, report["counts"], flush=True)

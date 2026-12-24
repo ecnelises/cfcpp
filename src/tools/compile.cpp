@@ -1,46 +1,8 @@
 #include "front/modules.hpp"
 #include "ir/vm.hpp"
 #include "tools/link.hpp"
-#include <iostream>
 
 namespace cf {
-Result<int> execute_vm(const Options &opt, const ir::Module &m, string entry,
-                       bool json) {
-  ir::VM vm(m, false, opt.vm_memory);
-  vm.limit = opt.vm_steps;
-  vm.depth_limit = opt.vm_depth;
-  if (opt.vm_input)
-    vm.input = *opt.vm_input;
-  if (opt.vm_input_file) {
-    auto input = read_file(*opt.vm_input_file);
-    if (!input)
-      return std::unexpected(std::move(input).error());
-    vm.input = std::move(*input);
-  }
-  if (vm.input.size() > vm.memory_limit)
-    return failure("VM input exceeds memory limit", "E.vm.limit");
-  if (entry.empty())
-    entry = "main";
-  if (!opt.program_arguments.empty() &&
-      (!opt.arguments.empty() || entry != "main"))
-    return failure(
-        "main arguments cannot be combined with raw --arg or alternate entry "
-        "points");
-  vm.program_arguments.push_back(opt.program_name.value_or(
-      opt.inputs.empty() ? "cfcpp-vm" : opt.inputs.front()));
-  for (auto &arg : opt.program_arguments)
-    vm.program_arguments.push_back(arg);
-  auto result = vm.run(entry, opt.arguments);
-  if (json) {
-    return opt.send_json(m.dialect.describe({{"result", int64_t(result)},
-                                             {"stdout", vm.output},
-                                             {"stderr", vm.errors},
-                                             {"steps", int64_t(vm.steps)}}));
-  }
-  std::cout << vm.output;
-  std::cerr << vm.errors;
-  return result & 255;
-}
 Result<int> compile(const Options &opt) {
   using enum Action;
   if (opt.inputs.empty())

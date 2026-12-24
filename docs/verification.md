@@ -175,3 +175,61 @@ optimizer output at both levels. It compiles the
 three editions and six native targets. The suite uses a 20-second
 limit per solver query. The regular regression target exercises
 solver-independent export.
+
+## Checked storage model
+
+The [storage checks](../tests/verification/storage.py) compare
+[`cfcpp-vm --batch`](vm.md#batch-execution) with a finite reference
+model for C++26. Each byte is an eight-character string, low bit first.
+The input alphabet `0EI1` encodes a known zero, an erroneous bit, an
+indeterminate bit and a known one. Each raw VM argument indexes that
+alphabet. The generated CFIR obtains the two unknown states from
+automatic storage with and without `[[indeterminate]]`.
+
+A field observation first selects a contiguous substring. Any `I` in
+the substring requires an undefined-behavior diagnostic. Otherwise
+any `E` requires an erroneous-behavior diagnostic. A fully known
+substring gives an unsigned integer. The suite checks the source
+location as well as the category, so an early failure during an
+allowed transfer fails the comparison.
+
+| Rule | Operation before observation |
+| --- | --- |
+| `field` | Read the field directly |
+| `copy` | Copy the representation over a partially initialized byte, then transfer the field through a scalar |
+| `scalar` | Transfer the whole value through a scalar, then select the field |
+| `assign` | Assign the field to the reflected position in a known byte and read the whole byte |
+| `overwrite` | Write a known value to the field and read the whole byte |
+
+A scalar transfer gives all transferred bits the scalar's category.
+A representation copy preserves each bit. An independent count checks
+the outcomes for each width and position. If a rule depends on `n`
+bits, any states outside them are unrestricted. With one known choice
+per bit, exactly `3^(8-n)` maps give a fully known result and
+`2^n * 3^(8-n)` maps exclude indeterminate bits.
+
+~~~sh
+make verify-storage STORAGE_FLAGS='--mode sample'
+make verify-storage
+make verify-storage STORAGE_FLAGS='--mode values'
+~~~
+
+| Mode | Input bytes per rule and field | Observations for all 36 fields |
+| --- | ---: | ---: |
+| `sample` | 10 | 1,800 |
+| `maps` (default) | 6,561 initialization maps and 255 additional fully known bytes | 1,226,880 |
+| `values` | All 65,536 combinations of the four symbols | 11,796,480 |
+
+The report in `build/storage.json` uses `cfcpp.storage/1` and records
+per-field outcomes and SHA-256 digests. Each module is retained in
+`build/storage/<digest>.cfir`. On a mismatch the suite writes the
+offending request to `build/storage/<digest>.jsonl` for replay.
+
+~~~sh
+cfcpp-vm --batch -O2 build/storage/$digest.cfir < build/storage/$digest.jsonl
+~~~
+
+These checks cover the indicated finite state space and instruction
+sequences. The model assumes live storage and single-threaded
+execution. It does not establish refinement for arbitrary memory
+operations, object lifetimes or the C++ frontend.

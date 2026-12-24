@@ -41,6 +41,7 @@ struct Options {
   vector<uint64_t> arguments;
   vector<string> program_arguments;
   std::optional<string> vm_input, vm_input_file, program_name;
+  bool vm_batch = false;
   uint64_t vm_steps = 1000000, vm_memory = 64ull << 20;
   int vm_depth = 512;
   vector<fs::path> include, module_paths;

@@ -1,4 +1,5 @@
 #include "front/token.hpp"
+#include "base/utf8.hpp"
 #include "front/diagnostic.hpp"
 #include "front/unicode.hpp"
 #include <algorithm>
@@ -104,26 +105,10 @@ bool digit(unsigned char c) { return c >= '0' && c <= '9'; }
 bool word(unsigned char c) { return alpha(c) || digit(c); }
 bool hex(char c) { return std::isxdigit(uint8_t(c)); }
 uint32_t codepoint(string_view s, size_t &p, const Loc &loc) {
-  auto c = uint8_t(s[p++]);
-  if (c < 128)
-    return c;
-  int count = c >= 0xc2 && c <= 0xdf   ? 1
-              : c >= 0xe0 && c <= 0xef ? 2
-              : c >= 0xf0 && c <= 0xf4 ? 3
-                                       : 0;
-  if (!count || s.size() - p < size_t(count))
-    bad(loc, "invalid UTF-8 sequence");
-  uint32_t cp = c & (0x3f >> count);
-  for (int i = 0; i < count; ++i) {
-    auto b = uint8_t(s[p++]);
-    if ((b & 192) != 128)
-      bad(loc, "invalid UTF-8 continuation");
-    cp = cp * 64 + (b & 63);
-  }
-  if ((count == 2 && cp < 2048) || (count == 3 && cp < 65536) ||
-      cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
-    bad(loc, "invalid unicode scalar");
-  return cp;
+  auto scalar = read_utf8(s, p);
+  if (!scalar)
+    bad(loc, scalar.error());
+  return *scalar;
 }
 uint32_t named_escape(string_view s, size_t &p, const Loc &loc, Dialect d) {
   if (d.year < 23)
@@ -447,11 +432,10 @@ string diagnostic_text(string_view bytes) {
       continue;
     }
     auto next = i;
-    try {
-      codepoint(bytes, next, {});
+    if (read_utf8(bytes, next)) {
       text.append(bytes.substr(i, next - i));
       i = next;
-    } catch (const Error &) {
+    } else {
       text += "\\x" + hex_bytes(bytes.substr(i++, 1));
     }
   }

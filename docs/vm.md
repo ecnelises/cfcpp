@@ -28,6 +28,52 @@ When an operation within the target standard library triggers undefined behavior
 
 These restrictions constrain the partial execution resources of the VM, while compile time, parsing memory, and host overhead should be constrained separately; executing untrusted compiler input still requires the use of an isolated environment.
 
+## Batch execution
+
+`--batch` verifies and loads a named module once. It reads a JSON object
+per line from standard input and flushes a response before accepting
+the next request. Each execution starts in a fresh VM. Globals, threads,
+file state, arguments, input and execution budgets are independent.
+
+~~~sh
+printf '%s\n' '{"id":"a","args":[6]}' '{"id":"b","args":[9]}' |
+  cfcpp-vm --batch --entry=sum tests/ir/loop.json
+printf '%s\n' '{}' '{}' | cfcpp --run --batch examples/sum.cpp
+~~~
+
+The first pair returns 21 and 45. The second command compiles the
+source once and runs its entry point twice.
+
+| Optional request field | Meaning |
+| --- | --- |
+| `id` | String or signed 64-bit integer to echo in the response |
+| `entry` | Defined link symbol, defaulting to `--entry`, the image entry point or `main` |
+| `args` | Raw signed 64-bit integer arguments, as with repeated `--arg` |
+| `argv` | Strings after `argv[0]` for `main`. Embedded nulls are rejected. |
+| `input` | Text for the guest's standard input |
+| `input_hex` | Hexadecimal bytes for the guest's standard input |
+
+Select one input representation. Program arguments require `main` and
+cannot be combined with raw arguments. Supply all inputs and arguments
+in each request. The invocation can set `--argv0`, `--steps`, `--depth`
+and `--memory`. The module or sources must come from files. Output is
+compact JSON Lines on standard output. A request can contain up to
+1 MiB excluding its line feed. A final line feed is optional.
+
+Each `cfcpp.vm.result/1` response records a one-based `line` and any
+valid request `id`. Status `ok` includes the single-run result, step
+count, language mode and output streams. In either JSON mode, a guest
+stream containing invalid UTF-8 is returned as `stdout_hex` or
+`stderr_hex` in place of the corresponding text field.
+Status `error` contains a diagnostic in `error`. Malformed requests,
+unknown fields, guest failures and exhausted budgets leave the next
+request runnable. A completed stream exits with status 0 even when
+individual requests failed. Startup, module and stream failures produce
+a nonzero exit status and a diagnostic on standard error.
+
+The [storage suite](verification.md#checked-storage-model) uses this
+interface to replay independent tests of byte and bit-field operations.
+
 ## Function addresses
 
 Guest definitions take precedence over [virtual C functions](../src/ir/vm.cpp).

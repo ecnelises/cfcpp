@@ -144,6 +144,10 @@ regression: all
 verify-ir: all
 	python3 tests/verification/run.py --bin $(BIN) --json $(BUILD)/verification.json --artifacts $(BUILD)/obligations $(VERIFY_FLAGS)
 
+.PHONY: verify-storage
+verify-storage: all
+	python3 tests/verification/storage.py --bin $(BIN) --json $(BUILD)/storage.json --artifacts $(BUILD)/storage $(STORAGE_FLAGS)
+
 TESTS := python3 tests/conformance/run.py --bin $(BIN)
 future: all
 	python3 tests/run.py $(BIN) Future
