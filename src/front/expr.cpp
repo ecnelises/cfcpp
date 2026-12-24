@@ -645,14 +645,14 @@ Expr Parser::postfix(Expr e) {
         continue;
       }
       take("template");
+      if (t.is("->"))
+        e = deref(arrow_pointer(e, t.loc), t.loc);
+      auto object = e->type && e->type->object() ? e->type->record : nullptr;
+      if (object)
+        complete_class(e->type, t.loc);
       Ty conversion = nullptr;
-      auto id = is("operator") ? operator_id(&conversion) : identifier().text;
-      while (take("::")) {
-        take("template");
-        id += "::" +
-              (is("operator") ? operator_id(&conversion) : identifier().text);
-      }
-      e = member(e, id, t.loc, t.is("->"), true, conversion);
+      auto id = qualified_id(true, object, &conversion);
+      e = member(e, id, t.loc, false, true, conversion);
     } else if (take("++") || take("--"))
       e = unary(t.text, e, t.loc, true);
     else

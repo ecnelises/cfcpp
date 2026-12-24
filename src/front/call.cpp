@@ -23,11 +23,16 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc,
                              bool as_template) const {
   // [temp.local] The injected name of a base specialization is
   // available through the derived class even without a nested alias.
-  if (r->name.ends_with('>') && unqualified(r->name).starts_with(name + "<"))
+  if (r->name == name || r->name.ends_with("::" + name) ||
+      (r->name.ends_with('>') && unqualified(r->name).starts_with(name + "<")))
     return r;
   auto q = r->name + "::" + name;
-  if (r->field(name) || ctx.names.contains(q) || ctx.globals.contains(q) ||
-      ctx.overloads.contains(q) || ctx.generic.contains(q))
+  // A base subobject occupies a layout field. Its injected class name
+  // participates in lookup in the base's scope alongside other bases.
+  auto field = r->field(name);
+  if ((field && !field->is_base) || ctx.names.contains(q) ||
+      ctx.globals.contains(q) || ctx.overloads.contains(q) ||
+      ctx.generic.contains(q))
     return r;
   // A using-declaration can select one of several inherited fields.
   if (auto it = r->imports.find(name);
@@ -278,31 +283,54 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   auto through = record;
   bool qualified_call = !scope_of(name).empty();
   Record *owner_type = nullptr;
+  auto adjust = [&](Record *base) {
+    auto delta = member_offset(record, base, name);
+    if (delta < 0)
+      diagnostic(loc, "ambiguous or inaccessible base member",
+                 "E.class.conversion");
+    return delta;
+  };
+  auto select_base = [&](Record *base, int delta) {
+    object = base_cast(object,
+                       ty.qualify(base->type, object->type->is_const,
+                                  object->type->is_volatile),
+                       delta);
+    object->access_through = through;
+  };
   if (qualified_call) {
     auto selected = lookup_type(scope_of(name));
     if (!selected || !selected->object())
       diagnostic(loc, "invalid member qualifier");
     owner_type = selected->record;
     name = unqualified(name);
+    if (!name.starts_with('~') && !owner_type->bases.empty()) {
+      auto declaring = member_owner(owner_type, name, loc);
+      if (declaring && declaring != owner_type) {
+        // An explicit qualifier can pick a unique path to a repeated
+        // base. Preserve that path for the implicit receiver adjustment.
+        if (owner_type != record) {
+          int delta = adjust(owner_type);
+          if (declaring->field(name) ||
+              member_offset(record, declaring, name) < 0)
+            select_base(owner_type, delta);
+          record = owner_type;
+        }
+        owner_type = declaring;
+      }
+    }
   } else if (!record->bases.empty())
     owner_type = member_owner(record, name, loc);
   if (owner_type && owner_type != record) {
-    int delta = member_offset(record, owner_type, name);
-    if (delta < 0)
-      diagnostic(loc, "ambiguous or inaccessible base member",
-                 "E.class.conversion");
+    int delta = adjust(owner_type);
     // Lookup can find a declaration in a base. Preserve the object's
     // original type for deduction of an explicit object parameter.
     // invoke() adjusts an implicit receiver after overload resolution.
-    if (owner_type->field(name)) {
-      object = base_cast(object,
-                         ty.qualify(owner_type->type, object->type->is_const,
-                                    object->type->is_volatile),
-                         delta);
-      object->access_through = through;
-    }
+    if (owner_type->field(name) || name.starts_with('~'))
+      select_base(owner_type, delta);
     record = owner_type;
   }
+  if (qualified_call && name.starts_with('~'))
+    return explicit_destructor(object, false, loc, &tokens[pos - 1]);
   if (auto field = record->field(name)) {
     if (field->owner != record)
       if (auto holder = record->anonymous_holder(name)) {

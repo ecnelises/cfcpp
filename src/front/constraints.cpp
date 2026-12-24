@@ -16,11 +16,14 @@ bool substitution_failure(const Error &e) {
   return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||
          e.code == "E.template.disabled" || e.code.starts_with("E.type.") ||
          e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
-         e.code == "E.init.aggregate" || e.code == "E.init.narrowing" ||
-         e.code == "E.init.explicit" || e.code == "E.ctor.deleted" ||
-         e.code == "E.copy.deleted" || e.code == "E.assign.deleted" ||
-         e.code.starts_with("E.dtor.") || e.code.starts_with("E.member.") ||
-         e.code == "E.compare.operands" || e.code == "E.compare.equality";
+         e.code == "E.class.ambiguous" || e.code == "E.class.conversion" ||
+         e.code == "E.class.abstract" || e.code == "E.new.type" ||
+         e.code == "E.new.bound" || e.code == "E.init.aggregate" ||
+         e.code == "E.init.narrowing" || e.code == "E.init.explicit" ||
+         e.code == "E.ctor.deleted" || e.code == "E.copy.deleted" ||
+         e.code == "E.assign.deleted" || e.code.starts_with("E.dtor.") ||
+         e.code.starts_with("E.member.") || e.code == "E.compare.operands" ||
+         e.code == "E.compare.equality";
 }
 } // namespace
 bool Parser::concept_name(const string &name) const {

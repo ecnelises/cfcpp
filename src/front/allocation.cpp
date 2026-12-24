@@ -158,13 +158,14 @@ Expr Parser::storage_operation(Loc loc, bool release) {
   return allocation;
 }
 
-Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc) {
+Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc,
+                                 const Token *qualified) {
   auto p = arrow ? decay(arrow_pointer(operand, loc)) : address(operand, loc);
   if (p->type && p->type->ptr())
     complete_class(p->type->elem, loc);
   if (!p->type || !p->type->ptr() || p->type->elem->incomplete())
     diagnostic(loc, "explicit destructor needs a complete type", "E.dtor.type");
-  auto id = identifier();
+  auto id = qualified ? *qualified : identifier();
   auto object = p->type->elem->plain;
   auto name = unqualified(object->name);
   auto t = lookup_type(id.text);
@@ -174,7 +175,8 @@ Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc) {
   need("(");
   need(")");
   require_destructor(object, id.loc);
-  return ctx.make(N::Delete, loc, ty[K::Void], {p}, "destroy");
+  return ctx.make(N::Delete, loc, ty[K::Void], {p},
+                  qualified ? "qualified-destroy" : "destroy");
 }
 
 namespace {
@@ -430,9 +432,11 @@ int Lower::delete_expression(Expr e) {
                     false);
     return 0;
   }
-  bool explicit_call = e->text == "destroy";
+  bool qualified_call = e->text == "qualified-destroy";
+  bool explicit_call = qualified_call || e->text == "destroy";
   bool array = e->bits;
-  bool dynamic = !array && type->object() && type->record->virtual_destructor;
+  bool dynamic = !array && !qualified_call && type->object() &&
+                 type->record->virtual_destructor;
   auto form = delete_form(e->fn, ctx.types);
   int end = b.label();
   if (!explicit_call) {

@@ -112,7 +112,8 @@ class Parser {
   bool accessible(Record *declaring, Access access,
                   Record *through = nullptr) const;
   vector<string> paths(const string &name, bool as_template = false) const;
-  string qualified_id(bool allow_operator = false);
+  string qualified_id(bool allow_operator = false, Record *object = nullptr,
+                      Ty *conversion = nullptr);
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false) const;
   Variable *implicit_field(const string &name, bool as_template = false) const;
@@ -232,7 +233,8 @@ class Parser {
   void check_storage_operator(const Function &method);
   Expr storage_operation(Loc loc, bool release);
   Expr arrow_pointer(Expr object, Loc loc);
-  Expr explicit_destructor(Expr operand, bool arrow, Loc loc);
+  Expr explicit_destructor(Expr operand, bool arrow, Loc loc,
+                           const Token *qualified = nullptr);
   Expr primary();
   Expr lambda();
   Expr lambda_pointer(Expr e, Ty dest);

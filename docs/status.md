@@ -70,6 +70,13 @@ with `E.constraint.recursive`. Calls involving another overload or
 [different arguments](../tests/conformance/cases/templates/constraint-recursive-levels.cpp)
 can still satisfy the requirement.
 
+An [ambiguous inherited name](../tests/conformance/cases/templates/requirement-lookup-type.cpp)
+or an inaccessible base conversion can make a dependent requirement
+false. This also applies to an invalid allocation expression, including
+[an abstract allocated type](../tests/conformance/cases/templates/requirement-lookup-abstract.cpp).
+The same lookup outside a dependent requirement still
+[reports the ambiguity](../tests/conformance/cases/diagnostics/requirement-lookup-immediate.cpp).
+
 [Function template ordering](../src/front/partial.cpp) compares the original
 parameter lists when deduction succeeds in both directions. A constraint
 can break the tie only when the declarations correspond. This check
@@ -103,6 +110,24 @@ Lookup selects the declaring subobject before checking access. This also
 applies when the object comes from [a lambda capture](../tests/conformance/cases/language/lookup-field-nested.cpp).
 A class using-declaration can [select a field](../tests/conformance/cases/language/lookup-field-using.cpp)
 from one of several bases.
+
+## Qualified member access
+
+After resolving any [proxy arrow](../tests/conformance/cases/language/member-qualifier-proxy.cpp),
+the [parser](../src/front/parser.cpp) searches the object's class
+for the first component of a nested-name-specifier. If the search
+finds no declaration, lookup continues in the surrounding scopes.
+Subsequent components can name namespaces, aliases and specializations.
+The terminal function name retains any explicit template arguments.
+
+Under [temp.local](https://timsong-cpp.github.io/cppwp/n5050/temp.local),
+injected names from [multiple specializations](../tests/conformance/cases/language/member-qualifier-distinct.cpp)
+can identify one primary class template. Naming a specialization
+selects a base. Using only the injected name as a type can still
+be ambiguous. For a [repeated base](../tests/conformance/cases/language/member-qualifier-path.cpp)
+the selected path determines both field offsets and implicit receiver
+adjustments. Explicit qualification suppresses virtual dispatch,
+including in an [explicit destructor call](../tests/conformance/cases/language/member-qualifier-destructor.cpp).
 
 ## Inherited constructors
 

@@ -161,6 +161,14 @@ string Parser::qualify(string_view name) const {
     return string(name);
   return s + "::" + string(name);
 }
+static string member_path(const Context &ctx, Record *r, const string &id,
+                          bool as_template) {
+  auto base = unqualified(r->name);
+  if (base != id && !base.starts_with(id + "<"))
+    return r->name + "::" + id;
+  auto it = ctx.instances.find(r->type);
+  return as_template && it != ctx.instances.end() ? it->second.name : r->name;
+}
 vector<string> Parser::paths(const string &name, bool as_template) const {
   vector<string> result;
   auto append = [&](string path) {
@@ -175,15 +183,8 @@ vector<string> Parser::paths(const string &name, bool as_template) const {
         if (!r->bases.empty()) {
           auto id = unqualified(path);
           if (auto found = member_owner(r, id, peek().loc, as_template);
-              found && found != r) {
-            auto base = unqualified(found->name);
-            if (base == id || base.starts_with(id + "<")) {
-              auto it = ctx.instances.find(found->type);
-              path = as_template && it != ctx.instances.end() ? it->second.name
-                                                              : found->name;
-            } else
-              path = found->name + "::" + id;
-          }
+              found && found != r)
+            path = member_path(ctx, found, id, as_template);
         }
       }
     }
@@ -322,7 +323,7 @@ void Parser::resolve_qualifier(string &name, const Loc &loc) const {
       name = "::" + *target;
   }
 }
-string Parser::qualified_id(bool ops) {
+string Parser::qualified_id(bool ops, Record *object, Ty *conversion) {
   string name = take("::") ? "::" : "";
   if (is("decltype")) {
     auto where = peek().loc;
@@ -337,12 +338,23 @@ string Parser::qualified_id(bool ops) {
   }
   for (;;) {
     if (ops && is("operator"))
-      return name + operator_id();
+      return name + operator_id(conversion);
     if (ops && take("~"))
       name += "~";
     auto part = identifier();
-    name += part.text;
-    if (pack(name) && is("...") && is("[", 1))
+    // [basic.lookup.qual] The first qualifier after . or -> is looked
+    // up in the object's class. Only a failed search falls back to the
+    // surrounding scopes. Leave the terminal member for member().
+    Record *found = nullptr;
+    if (object && name.empty() &&
+        (is("::") || (is("<") && followed_by_scope())))
+      found = member_owner(object, part.text, part.loc, is("<"));
+    if (found) {
+      name = "::" + member_path(ctx, found, part.text, is("<"));
+      require_type_access(name, part.loc);
+    } else
+      name += part.text;
+    if (is("...") && is("[", 1) && pack(name))
       name = pack_index(name, part.loc);
     if (is("<") && followed_by_scope()) {
       auto type = template_type(name, part.loc);
