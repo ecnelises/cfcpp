@@ -4,6 +4,8 @@ cfcpp is an experimental C++ compiler that translates source code to machine cod
 
 **Full C++20, C++23, and C++26 conformance is still pending.** The [standards review](docs/standards.md) separates tested behavior, draft references and header availability. [Implementation and verification status](docs/status.md) lists known limitations by feature.
 
+The [C++ semantics roadmap](docs/ROADMAP.md) links the requirement inventory, frontend design and analysis VM plan. To compare template choices, try the [specialization trace](docs/future.md#comparing-specialization-decisions).
+
 ## Quick start
 
 The quick start runs on x86-64 Linux and Apple Silicon macOS. Building requires a host compiler and standard library with C++23 and `std::expected` support, GNU Make, and POSIX tools. Development uses GCC 14 or Apple Clang 21. Native linking on Linux requires GNU ld and the glibc development files. The test suite and sysroot tools require Python 3.11 or later. cfcpp translates target programs independently of GCC, Clang, and the LLVM frontend, optimizer, code generator, and assembler.

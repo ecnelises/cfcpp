@@ -1,27 +1,26 @@
 # C++ standards review
 
-The full VM run used `feb2490e` on Apple Silicon after the first
-[builtin migration](builtins.md). The subsequent local class fix at
-`fb90a2e4` passed the non-library suites and a targeted VM and Darwin
-comparison. The full library suite was not repeated after that fix.
-Start with **name lookup** for the next frontend pass.
-Small programs still expose disagreements even in areas with many
-existing tests. The [implementation guide](status.md) covers individual
-features and limits.
+The full Apple Silicon VM run covers the compiler and library changes
+in `8d13da2f`, including the [second builtin migration](builtins.md#type-transformations-and-classification).
+The build preceded the commit and carries the revision stamp `c3a3b072`.
+The inventory matched the frozen compiler, headers, cases and runtime
+models by digest. The subsequent trace and namespace lookup changes had
+separate checks below. See the [roadmap](ROADMAP.md) for next steps
+and the [implementation guide](status.md) for feature limits.
 
 ## What was measured
 
-All 22,868 observations passed in the strict VM run, with no skips or
-expected failures. The suite contains 9,364 source files. Each applicable
+All 22,901 observations passed in the strict VM run, with no skips or
+expected failures. The suite contains 9,375 source files. Each applicable
 file counts once per edition and can specify a different outcome in each.
 The runner used `-O0` for execution and no optimization level for
-translation checks. Of the total, 17,226 were ordinary run cases.
+translation checks. Of the total, 17,229 were ordinary run cases.
 
 | Mode | Working draft | VM passes | Library cases | Expected frontend diagnostics | Labels referenced / indexed | Headers accepted / listed |
 |---|---|---:|---:|---:|---:|---:|
-| C++20 | [N4861](https://timsong-cpp.github.io/cppwp/n4861/) | 6,303 | 2,837 | 898 | 1,488 / 2,464 | 124 / 124 |
-| C++23 | [N4950](https://timsong-cpp.github.io/cppwp/n4950/) | 7,301 | 3,418 | 1,058 | 1,664 / 3,003 | 134 / 134 |
-| C++26 | [N5050](https://timsong-cpp.github.io/cppwp/n5050/) | 9,264 | 4,610 | 1,374 | 2,000 / 3,460 | 144 / 144 |
+| C++20 | [N4861](https://timsong-cpp.github.io/cppwp/n4861/) | 6,314 | 2,843 | 900 | 1,489 / 2,464 | 124 / 124 |
+| C++23 | [N4950](https://timsong-cpp.github.io/cppwp/n4950/) | 7,312 | 3,424 | 1,060 | 1,665 / 3,003 | 134 / 134 |
+| C++26 | [N5050](https://timsong-cpp.github.io/cppwp/n5050/) | 9,275 | 4,616 | 1,376 | 2,001 / 3,460 | 144 / 144 |
 
 * Library cases belong to the `library/` directory. Diagnostic cases
   can come from any directory, including the library. The columns overlap.
@@ -36,6 +35,26 @@ Run [the inventory commands](../tests/conformance/README.md#standards-inventory)
 to regenerate the table inputs and inspect each test mode in
 `build/inventory.json`. Use `vm_O0_by_suite` to inspect outcomes by
 directory and `modes` to count diagnostic, execution and VM-specific cases.
+
+The `requirements` field links [ten reviewed claims](../tests/conformance/requirements.toml)
+to their per-edition expectations and VM outcomes. All linked examples
+passed. The [fold example](../tests/conformance/cases/templates/constraint-fold.cpp)
+expects an ambiguous call in C++20 and C++23 and a return value of 42
+in C++26. Reusing a fixture in several reviews does not add observations
+to the table.
+
+After adding specialization tracing and namespace search, a selection
+covering templates, modules, lookup and library users passed 3,668 VM
+observations across 1,372 files. After refining the diagnostic location,
+the build at `24a6bc10` passed 379 VM and 379 arm64 Darwin observations
+on 72 files, plus 258 separate `future` observations. These selections
+overlap. The full suite was not repeated on that later build.
+
+~~~sh
+cases='qualified-function-|/unknown-array-bound|alias-unused-argument|library/trait-(class-deduction|cv-arrays|incomplete-specialization|pointer-layers|referenceable|unknown-array)|^language/(lookup-set|ns-scope)|^templates/(alias-|trait-substitution|constraint-fold)|^library/(meta-|member-pointer-traits|remove-reference-shapes|type-identity-)|^modules/std'
+python3 tests/conformance/run.py --bin build/bin --targets vm,host --levels 0,2 --strict --filter "$cases"
+python3 tests/conformance/run.py --bin build/bin --targets vm,host --levels 0,2 --strict --filter "$cases" --future
+~~~
 
 ## Behavior across editions
 
@@ -96,39 +115,23 @@ attributes in C++20. The tests retain the selected drafts' rules.
 
 ## Reproducible gaps
 
-The following five independent translation units were accepted by
-`cfcpp-check --target=vm --matrix` and rejected by Clang 24.0.0git
-(`19e4816d`, arm64 Darwin, `-fsyntax-only`) in all three editions.
+Rechecking five small programs at `24a6bc10` resolved the two
+[using-directive](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.unqual)
+examples. The frontend now diagnoses [ambiguity](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.general)
+between distinct variables or types while preserving overload sets and
+repeated paths to one declaration. The [frontend regression](../tests/frontend.py)
+`test_namespace_lookup_identity` exercises both unqualified names and
+namespace qualification.
+
+The three remaining independent translation units below were accepted
+by `cfcpp-check --target=vm --matrix` and rejected by Clang 24.0.0git
+(`19e4816d`, arm64 Darwin, `-fsyntax-only`) in all three language modes.
 They are outside the clause suite. Save each example separately as
 `probe.cpp` to compare the diagnostics.
 
 ~~~sh
 build/bin/cfcpp-check --target=vm --matrix probe.cpp
 for year in 20 23 26; do clang++ -std=c++$year -fsyntax-only probe.cpp; done
-~~~
-
-### Unqualified names
-
-The C++23 suite cites `basic.lookup.unqual` in 55 cases. It still misses
-distinct variables and types reached through [using-directives](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.unqual).
-The next change should diagnose [ambiguity](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.general)
-while preserving overload sets and repeated paths to the same entity.
-
-~~~cpp
-namespace A { int x = 2; }
-namespace B { int x = 1; }
-using namespace A;
-using namespace B;
-int main() { return x; }
-~~~
-
-~~~cpp
-namespace A { struct X {}; }
-namespace B { struct X {}; }
-using namespace A;
-using namespace B;
-X x;
-int main() {}
 ~~~
 
 ### Dependent calls
