@@ -1,0 +1,47 @@
+#pragma once
+#include <__cf/unique_ptr>
+#include <atomic>
+#include <new>
+
+namespace std::__cf {
+template <class T, class Base>
+concept Reclaimable =
+    is_same_v<typename Base::__target, T> && is_convertible_v<T *, Base *> &&
+    !is_virtual_base_of_v<Base, T>;
+
+// Retirement of an intrusive object cannot allocate. A detached batch
+// may outlive the critical section that assembled it. Remove each entry
+// before invoking the operation that can destroy it.
+template <class Node> struct ReclaimList {
+  Node *first = nullptr;
+  Node *last = nullptr;
+
+  void append(Node *p) noexcept {
+    p->next = nullptr;
+    if (last)
+      last->next = p;
+    else
+      first = p;
+    last = p;
+  }
+  void splice(ReclaimList &from) noexcept {
+    if (!from.first)
+      return;
+    if (last)
+      last->next = from.first;
+    else
+      first = from.first;
+    last = from.last;
+    from.first = from.last = nullptr;
+  }
+  Node *pop() noexcept {
+    auto p = first;
+    if (p) {
+      first = p->next;
+      if (!first)
+        last = nullptr;
+    }
+    return p;
+  }
+};
+} // namespace std::__cf

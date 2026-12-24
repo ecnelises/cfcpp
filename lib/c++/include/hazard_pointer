@@ -1,0 +1,88 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/hazard>
+#include <__cf/version_hazard_pointer>
+
+namespace std {
+template <class T, class D = default_delete<T>> class hazard_pointer_obj_base {
+  D __deleter;
+
+  static void __dispose(void *p) noexcept {
+    auto object = static_cast<T *>(p);
+    static_cast<hazard_pointer_obj_base *>(object)->__deleter(object);
+  }
+
+protected:
+  hazard_pointer_obj_base() = default;
+  hazard_pointer_obj_base(const hazard_pointer_obj_base &) = default;
+  hazard_pointer_obj_base(hazard_pointer_obj_base &&) = default;
+  hazard_pointer_obj_base &operator=(const hazard_pointer_obj_base &) = default;
+  hazard_pointer_obj_base &operator=(hazard_pointer_obj_base &&) = default;
+  ~hazard_pointer_obj_base() = default;
+
+public:
+  using __target = T;
+  using __hazard_base = hazard_pointer_obj_base;
+  void retire(D d = D()) noexcept {
+    static_assert(__cf::HazardProtectable<T>);
+    __deleter = std::move(d);
+    __cf::hazards().retire({static_cast<T *>(this), &__dispose});
+  }
+};
+
+class hazard_pointer {
+  __cf::HazardSlot *__slot = nullptr;
+  explicit hazard_pointer(__cf::HazardSlot *slot) noexcept : __slot(slot) {}
+  friend hazard_pointer make_hazard_pointer();
+
+public:
+  hazard_pointer() noexcept = default;
+  hazard_pointer(hazard_pointer &&other) noexcept : __slot(other.__slot) {
+    other.__slot = nullptr;
+  }
+  hazard_pointer &operator=(hazard_pointer &&other) noexcept {
+    if (this != &other)
+      hazard_pointer(std::move(other)).swap(*this);
+    return *this;
+  }
+  ~hazard_pointer() {
+    if (__slot)
+      __cf::hazards().remove(__slot);
+  }
+  bool empty() const noexcept { return __slot == nullptr; }
+
+  template <class T> T *protect(const atomic<T *> &src) noexcept {
+    T *p = src.load(memory_order_relaxed);
+    while (!try_protect(p, src)) {
+    }
+    return p;
+  }
+  template <class T> bool try_protect(T *&p, const atomic<T *> &src) noexcept {
+    T *old = p;
+    reset_protection(old);
+    p = src.load(memory_order_acquire);
+    if (p == old)
+      return true;
+    reset_protection();
+    return false;
+  }
+  template <class T> void reset_protection(const T *p) noexcept {
+    static_assert(__cf::HazardProtectable<T>);
+    __builtin_cfcpp_precondition(!empty());
+    __slot->address.store(p);
+  }
+  void reset_protection(nullptr_t = nullptr) noexcept {
+    __builtin_cfcpp_precondition(!empty());
+    __slot->address.store(nullptr);
+  }
+  void swap(hazard_pointer &other) noexcept { std::swap(__slot, other.__slot); }
+};
+
+inline hazard_pointer make_hazard_pointer() {
+  auto p = new __cf::HazardSlot;
+  __cf::hazards().add(p);
+  return hazard_pointer(p);
+}
+inline void swap(hazard_pointer &a, hazard_pointer &b) noexcept { a.swap(b); }
+} // namespace std
+#endif

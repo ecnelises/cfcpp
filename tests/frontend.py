@@ -639,6 +639,16 @@ static_assert(Y<int>::a == 42);
                         tool("", opt, src, "-o", exe)
                         self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
 
+        def test_safe_reclamation(self):
+            src = ROOT / "tests/programs/reclamation.cpp"
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "reclaim"
+                for opt in ("-O0", "-O2"):
+                    tool("", "-std=c++26", opt, src, "-o", exe)
+                    for run in range(3):
+                        with self.subTest(opt=opt, run=run):
+                            self.assertEqual(subprocess.run([exe], timeout=15).returncode, 0)
+
         def test_thread_exceptions(self):
             with tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / "tests/programs/exception_threads.cpp"
@@ -929,6 +939,8 @@ int main() {
                     self.assertEqual("linalg" in accepted, year >= 26)
                     self.assertEqual("hive" in accepted, year >= 26)
                     self.assertEqual("text_encoding" in accepted, year >= 26)
+                    self.assertEqual("hazard_pointer" in accepted, year >= 26)
+                    self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)
                     self.assertEqual("strstream" in accepted, year < 26)
                     self.assertEqual("stdatomic.h" in accepted, year >= 23)

@@ -1,0 +1,77 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/rcu_state>
+#include <__cf/version_rcu>
+
+namespace std {
+class rcu_domain {
+  __cf::RcuState __state;
+  constexpr rcu_domain() noexcept = default;
+  friend rcu_domain &rcu_default_domain() noexcept;
+  friend void rcu_synchronize(rcu_domain &) noexcept;
+  friend void rcu_barrier(rcu_domain &) noexcept;
+
+public:
+  rcu_domain(const rcu_domain &) = delete;
+  rcu_domain &operator=(const rcu_domain &) = delete;
+
+  void lock() noexcept { __state.lock(); }
+  bool try_lock() noexcept {
+    lock();
+    return true;
+  }
+  void unlock() noexcept { __state.unlock(); }
+  void __schedule(__cf::RcuTask *task) noexcept { __state.schedule(task); }
+};
+
+inline rcu_domain &rcu_default_domain() noexcept {
+  static rcu_domain domain;
+  return domain;
+}
+inline void rcu_synchronize(rcu_domain &dom = rcu_default_domain()) noexcept {
+  dom.__state.synchronize();
+}
+inline void rcu_barrier(rcu_domain &dom = rcu_default_domain()) noexcept {
+  dom.__state.barrier();
+}
+
+template <class T, class D = default_delete<T>> class rcu_obj_base {
+  D __deleter;
+  __cf::RcuTask __task;
+  static void __dispose(void *p) noexcept {
+    auto object = static_cast<T *>(p);
+    static_cast<rcu_obj_base *>(object)->__deleter(object);
+  }
+
+protected:
+  rcu_obj_base() = default;
+  rcu_obj_base(const rcu_obj_base &) = default;
+  rcu_obj_base(rcu_obj_base &&) = default;
+  rcu_obj_base &operator=(const rcu_obj_base &) = default;
+  rcu_obj_base &operator=(rcu_obj_base &&) = default;
+  ~rcu_obj_base() = default;
+
+public:
+  using __target = T;
+  using __rcu_base = rcu_obj_base;
+  void retire(D d = D(), rcu_domain &dom = rcu_default_domain()) noexcept {
+    static_assert(__cf::Reclaimable<T, typename T::__rcu_base>);
+    auto object = static_cast<T *>(this);
+    __builtin_cfcpp_precondition(__task.object != object);
+    __deleter = std::move(d);
+    // A trivial copy of an existing object has its own identity.
+    __task = {};
+    __task.object = object;
+    __task.invoke = &__dispose;
+    dom.__schedule(&__task);
+  }
+};
+
+template <class T, class D = default_delete<T>>
+void rcu_retire(T *p, D d = D(), rcu_domain &dom = rcu_default_domain()) {
+  static_assert(is_move_constructible_v<D> && requires { d(p); });
+  auto box = new __cf::RcuExternal<T, D>(p, std::move(d));
+  dom.__schedule(&box->task);
+}
+} // namespace std
+#endif

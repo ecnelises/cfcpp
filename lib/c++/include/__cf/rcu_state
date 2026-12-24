@@ -1,0 +1,162 @@
+#pragma once
+#include <__cf/reclaim>
+
+namespace std::__cf {
+struct RcuWait {
+  RcuWait *next = nullptr;
+  atomic<bool> done{false};
+};
+
+struct RcuPhase {
+  RcuPhase *previous = nullptr;
+  RcuPhase *next = nullptr;
+  ReclaimList<RcuWait> waits;
+};
+
+// A wait attaches to the newest open phase. When that phase closes
+// out of order, transfer the wait to its nearest open predecessor.
+// A later arrival can never extend an existing wait.
+struct RcuOrder {
+  RcuPhase *last = nullptr;
+
+  void enter(RcuPhase &p) noexcept {
+    p.previous = last;
+    p.next = nullptr;
+    if (last)
+      last->next = &p;
+    last = &p;
+  }
+
+  void relocate(RcuPhase &from, RcuPhase &to) noexcept {
+    to = from;
+    if (to.previous)
+      to.previous->next = &to;
+    if (to.next)
+      to.next->previous = &to;
+    else
+      last = &to;
+  }
+
+  void leave(RcuPhase &p) noexcept {
+    if (p.next)
+      p.next->previous = p.previous;
+    else
+      last = p.previous;
+    if (p.previous) {
+      p.previous->next = p.next;
+      p.previous->waits.splice(p.waits);
+    } else {
+      while (auto w = p.waits.pop()) {
+        w->done.store(true, memory_order_release);
+        w->done.notify_one();
+      }
+    }
+  }
+};
+
+struct RcuTask {
+  RcuTask *next = nullptr;
+  RcuPhase completion;
+  void *object = nullptr;
+  void (*invoke)(void *) noexcept = nullptr;
+};
+
+struct RcuReader : RcuPhase {
+  size_t depth = 0;
+  ReclaimList<RcuTask> pending;
+};
+
+class RcuState {
+  RcuOrder readers;
+  RcuOrder callbacks;
+
+  static RcuReader &reader() noexcept {
+    static thread_local RcuReader current;
+    return current;
+  }
+
+  void await(RcuOrder &order) noexcept {
+    RcuWait waiter;
+    {
+      AtomicLock lock(this);
+      if (!order.last)
+        return;
+      order.last->waits.append(&waiter);
+    }
+    waiter.done.wait(false, memory_order_acquire);
+    // The signaling thread must finish notify_one before the stack
+    // record ceases to exist, even when the wait observed true at once.
+    AtomicLock handoff(this);
+  }
+
+  void run(RcuTask *task) noexcept {
+    // The deleter can destroy its own task. Keep the completion in
+    // submission order until the whole callback has returned.
+    RcuPhase active;
+    {
+      AtomicLock lock(this);
+      callbacks.relocate(task->completion, active);
+    }
+    task->invoke(task->object);
+    AtomicLock lock(this);
+    callbacks.leave(active);
+  }
+
+public:
+  void lock() noexcept {
+    auto &r = reader();
+    if (r.depth++ == 0) {
+      AtomicLock guard(this);
+      readers.enter(r);
+    }
+  }
+  void unlock() noexcept {
+    auto &r = reader();
+    __builtin_cfcpp_precondition(r.depth != 0);
+    if (--r.depth)
+      return;
+    ReclaimList<RcuTask> ready;
+    {
+      AtomicLock guard(this);
+      if (r.previous)
+        static_cast<RcuReader *>(r.previous)->pending.splice(r.pending);
+      else
+        ready.splice(r.pending);
+      readers.leave(r);
+    }
+    while (auto task = ready.pop())
+      run(task);
+  }
+
+  void schedule(RcuTask *task) noexcept {
+    {
+      AtomicLock guard(this);
+      callbacks.enter(task->completion);
+      if (readers.last) {
+        static_cast<RcuReader *>(readers.last)->pending.append(task);
+        return;
+      }
+    }
+    run(task);
+  }
+
+  void synchronize() noexcept { await(readers); }
+  void barrier() noexcept { await(callbacks); }
+};
+
+template <class T, class D> struct RcuExternal {
+  RcuTask task;
+  T *pointer;
+  D deleter;
+
+  RcuExternal(T *p, D &&d) : pointer(p), deleter(std::move(d)) {
+    task.object = this;
+    task.invoke = &dispose;
+  }
+  static void dispose(void *p) noexcept {
+    auto box = static_cast<RcuExternal *>(p);
+    box->deleter(box->pointer);
+    delete box;
+  }
+};
+} // namespace std::__cf

@@ -30,6 +30,7 @@
 #include <__cf/version_fstream>
 #include <__cf/version_functional>
 #include <__cf/version_generator>
+#include <__cf/version_hazard_pointer>
 #include <__cf/version_hive>
 #include <__cf/version_inplace_vector>
 #include <__cf/version_ios>
@@ -50,6 +51,7 @@
 #include <__cf/version_random>
 #include <__cf/version_ranges>
 #include <__cf/version_ratio>
+#include <__cf/version_rcu>
 #include <__cf/version_semaphore>
 #include <__cf/version_set>
 #include <__cf/version_shared_mutex>

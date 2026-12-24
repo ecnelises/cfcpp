@@ -1,0 +1,119 @@
+#pragma once
+#include <__cf/reclaim>
+
+namespace std::__cf {
+struct HazardRetired {
+  void *object = nullptr;
+  void (*dispose)(void *) noexcept = nullptr;
+
+  void release() const noexcept {
+    if (object)
+      dispose(object);
+  }
+};
+
+struct HazardSlot {
+  atomic<const volatile void *> address;
+  const volatile void *snapshot = nullptr;
+  HazardSlot *previous = nullptr;
+  HazardSlot *next = nullptr;
+  HazardRetired retained;
+};
+
+class HazardRegistry {
+  HazardSlot *head = nullptr;
+
+  void snapshot() noexcept {
+    for (auto slot = head; slot; slot = slot->next)
+      slot->snapshot = slot->address.load();
+  }
+
+  HazardSlot *protector(const void *p) const noexcept {
+    for (auto slot = head; slot; slot = slot->next)
+      if (slot->snapshot == p)
+        return slot;
+    return nullptr;
+  }
+
+  // A snapshot can protect at most one retired address per slot.
+  // Place the record there, then find a home for any displaced record.
+  // Each placement fixes one more slot for this scan. The first object
+  // with no protector is safe to release after dropping the lock.
+  HazardRetired place(HazardRetired record) noexcept {
+    while (record.object) {
+      auto slot = protector(record.object);
+      if (!slot)
+        break;
+      std::swap(slot->retained, record);
+    }
+    return record;
+  }
+
+  HazardRetired collect() noexcept {
+    for (auto slot = head; slot; slot = slot->next) {
+      if (slot->retained.object && slot->retained.object != slot->snapshot) {
+        auto record = slot->retained;
+        slot->retained = {};
+        auto ready = place(record);
+        if (ready.object)
+          return ready;
+      }
+    }
+    return {};
+  }
+
+public:
+  void add(HazardSlot *slot) noexcept {
+    AtomicLock lock(this);
+    slot->next = head;
+    if (head)
+      head->previous = slot;
+    head = slot;
+  }
+
+  void remove(HazardSlot *slot) noexcept {
+    HazardRetired ready, extra;
+    {
+      AtomicLock lock(this);
+      if (slot->previous)
+        slot->previous->next = slot->next;
+      else
+        head = slot->next;
+      if (slot->next)
+        slot->next->previous = slot->previous;
+      snapshot();
+      ready = place(slot->retained);
+      extra = collect();
+    }
+    delete slot;
+    ready.release();
+    extra.release();
+  }
+
+  void retire(HazardRetired record) noexcept {
+    HazardRetired ready, extra;
+    {
+      AtomicLock lock(this);
+#ifdef __CFCPP_VM__
+      for (auto slot = head; slot; slot = slot->next)
+        __builtin_cfcpp_precondition(slot->retained.object != record.object);
+#endif
+      snapshot();
+      ready = place(record);
+      extra = collect();
+    }
+    ready.release();
+    extra.release();
+  }
+};
+
+inline HazardRegistry &hazards() noexcept {
+  static HazardRegistry registry;
+  return registry;
+}
+
+template <class T>
+concept HazardProtectable = requires {
+  typename remove_cv_t<T>::__hazard_base;
+} && Reclaimable<remove_cv_t<T>, typename remove_cv_t<T>::__hazard_base>;
+} // namespace std::__cf
