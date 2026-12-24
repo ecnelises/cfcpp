@@ -77,6 +77,14 @@ false. This also applies to an invalid allocation expression, including
 The same lookup outside a dependent requirement still
 [reports the ambiguity](../tests/conformance/cases/diagnostics/requirement-lookup-immediate.cpp).
 
+[Substitution into a function signature](https://timsong-cpp.github.io/cppwp/n4950/temp.deduct.general)
+can discard an overload when a dependent expression cannot be formed.
+This includes [argument-dependent lookup](../tests/conformance/cases/templates/signature-adl.cpp),
+missing members and calls to deleted functions. Errors originating in
+a nested [function body](../tests/conformance/cases/diagnostics/signature-body.cpp),
+class instantiation or [lambda](../tests/conformance/cases/diagnostics/signature-lambda.cpp)
+remain diagnostics with instantiation context.
+
 [Function template ordering](../src/front/partial.cpp) compares the original
 parameter lists when deduction succeeds in both directions. A constraint
 can break the tie only when the declarations correspond. This check

@@ -431,8 +431,17 @@ Expr Parser::prefix() {
 }
 Expr Parser::primary() {
   Token t = peek();
-  if (is("["))
-    return lambda();
+  if (is("[")) {
+    try {
+      return lambda();
+    } catch (Error &e) {
+      // [temp.deduct.general] Substitution inside a lambda appearing in
+      // a signature is outside that signature's immediate context.
+      if (template_depth && unevaluated && e.notes.empty())
+        e.notes.emplace_back(t.loc, "in the instantiation of this lambda");
+      throw;
+    }
+  }
   if (is("requires"))
     return requires_expression();
   if (t.kind == Kind::Number)

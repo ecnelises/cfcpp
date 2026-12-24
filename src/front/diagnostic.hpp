@@ -6,11 +6,19 @@ namespace cf::front {
 // deduction guide. Errors in a nested instantiation retain their notes
 // and must propagate to the user.
 inline bool invalid_signature(const Error &e) {
-  return e.notes.empty() &&
-         (e.code == "E.template.disabled" || e.code == "E.template" ||
-          e.code == "E.lookup.type" || e.code == "E.type.array" ||
-          e.code == "E.type.reference" || e.code == "E.type.conversion" ||
-          e.code == "E.member.access" || e.code == "E.trait");
+  if (!e.notes.empty())
+    return false;
+  return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||
+         e.code == "E.template.disabled" || e.code.starts_with("E.type.") ||
+         e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
+         e.code == "E.class.ambiguous" || e.code == "E.class.conversion" ||
+         e.code == "E.class.abstract" || e.code == "E.new.type" ||
+         e.code == "E.new.bound" || e.code == "E.init.aggregate" ||
+         e.code == "E.init.narrowing" || e.code == "E.init.explicit" ||
+         e.code == "E.ctor.deleted" || e.code == "E.copy.deleted" ||
+         e.code == "E.assign.deleted" || e.code.starts_with("E.dtor.") ||
+         e.code.starts_with("E.member.") || e.code == "E.compare.operands" ||
+         e.code == "E.compare.equality";
 }
 // Both resource trees can contain C++ function templates, including
 // the global checked arithmetic functions in <stdckdint.h>.
