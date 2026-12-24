@@ -1,5 +1,6 @@
 #include "tools/link.hpp"
 #include "backend/backend.hpp"
+#include "backend/wasm.hpp"
 #include "ir/vm.hpp"
 #include "tools/process.hpp"
 #include <algorithm>
@@ -129,6 +130,19 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
                         const vector<string> &objects) {
   Target t = modules.empty() ? opt.target : modules.front().target;
   auto path = default_output(opt, t);
+  if (t.arch == Target::Wasm64) {
+    if (modules.size() != 1 || !objects.empty() || !opt.link.empty() ||
+        !opt.linker.empty() || opt.action == Action::Assembly ||
+        opt.action == Action::Object)
+      return failure(
+          "wasm64 emits a complete module, without -c, -S or external linking",
+          "E.wasm.output");
+    if (opt.output.empty())
+      path = "a.wasm";
+    return write_file(path,
+                      backend::wasm(std::move(modules.front()), opt.entry))
+        .transform([] { return 0; });
+  }
   if (t.arch == Target::VM) {
     if (!objects.empty() || modules.size() != 1)
       return failure("expected one VM translation unit");

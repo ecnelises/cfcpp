@@ -58,8 +58,8 @@ string hex_bytes(string_view bytes);
 string unhex(string_view text);
 uint64_t align_up(uint64_t value, uint64_t align);
 struct Target {
-  enum Arch { X64, ARM64, RV64, VM } arch;
-  enum OS { Linux, Darwin, Windows, Virtual } os;
+  enum Arch { X64, ARM64, RV64, VM, Wasm64 } arch;
+  enum OS { Linux, Darwin, Windows, Virtual, Bare } os;
   string name() const;
   string symbol(string_view s) const;
   string format() const;
@@ -84,7 +84,7 @@ inline constexpr Target targets[] = {
     {Target::X64, Target::Linux},   {Target::ARM64, Target::Linux},
     {Target::RV64, Target::Linux},  {Target::ARM64, Target::Darwin},
     {Target::X64, Target::Windows}, {Target::ARM64, Target::Windows},
-    {Target::VM, Target::Virtual}};
+    {Target::VM, Target::Virtual},  {Target::Wasm64, Target::Bare}};
 struct Dialect {
   int year = 23;
   bool future = false;

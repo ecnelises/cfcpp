@@ -271,6 +271,8 @@ Image generate(const Module &m, bool listing) {
     code.align(16);
     auto start = code.pos();
     switch (m.target.arch) {
+    case Target::Wasm64:
+      fail("use the WebAssembly module writer");
     case Target::VM:
       fail("a VM image has no native instruction encoding");
     case Target::X64:

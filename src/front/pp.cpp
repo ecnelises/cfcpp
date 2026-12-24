@@ -157,6 +157,11 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
     add("__LITTLE_ENDIAN__");
     add("__SIZEOF_LONG_DOUBLE__", "8");
   }
+  if (t.arch == Target::Wasm64) {
+    add("__wasm__");
+    add("__wasm64__");
+    add("__wasm_memory64__");
+  }
   if (t.arch == Target::X64)
     add("__x86_64__");
   if (t.arch == Target::ARM64)

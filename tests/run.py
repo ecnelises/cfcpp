@@ -523,8 +523,8 @@ int main() {
 
     def test_target_list(self):
         listing = json.loads(tool("", "--list-targets", "--json"))
-        self.assertEqual(len(listing), 7)
-        self.assertEqual({x["format"] for x in listing}, {"elf", "coff", "mach-o", "cfcpp.vm/1"})
+        self.assertEqual(len(listing), 8)
+        self.assertEqual({x["format"] for x in listing}, {"elf", "coff", "mach-o", "wasm", "cfcpp.vm/1"})
 
 
 from backend import make_suite

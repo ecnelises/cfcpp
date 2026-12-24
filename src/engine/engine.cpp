@@ -28,6 +28,8 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
       return std::unexpected(std::move(status).error());
   if (*dialect != request.dialect)
     return failure("invalid language profile");
+  if (request.target.arch == Target::Wasm64)
+    request.freestanding = true;
   Compilation result;
   request.eager_library |= product == Product::Tree;
   request.warning = [&,

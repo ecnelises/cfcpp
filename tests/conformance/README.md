@@ -23,7 +23,7 @@ python3 tests/conformance/run.py --bin build/bin --targets vm \
 
 - `make regression` Run compiler, tool protocol, object file, and end-to-end regressions.
 - `make test` also runs the [embedding and provider checks](../../docs/engine.md), tests the detector itself and runs clause tests for the VM and build machine targets.
-- `make conformance-all` Select all seven targets. Optional tools include lld, QEMU user, and the Python Unicorn package. Cross-host Windows and Darwin execution uses CPU emulators with a limited runtime model. Darwin runs natively on Apple Silicon.
+- `make conformance-all` Select the seven matrix targets. The experimental freestanding [Wasm tests](../../docs/wasm.md) run separately with `make wasm`. Optional tools include lld, QEMU user, and the Python Unicorn package. Cross-host Windows and Darwin execution uses CPU emulators with a limited runtime model. Darwin runs natively on Apple Silicon.
 - `make conformance-strict` accepts only all PASS. Use `TEST_FLAGS='--targets all'` to extend to all targets. Normal mode allows precisely registered XFAIL and explicit SKIP, so that other regressions can be detected while unimplemented features remain.
 - `build/conformance.json` and `build/conformance.xml` are the machine report and the JUnit report, respectively. The full-target and strict-mode outputs are written to the `matrix` and `strict` files in the same directory. Each JSON record includes the draft, clause tag, number, original link, test case summary, target, optimization level, and observations. Different configurations reuse the same source code, so counts must distinguish between the number of unique test cases and the number of runs.
 

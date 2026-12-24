@@ -33,6 +33,7 @@ string usage() {
   -fcontracts=ignore|observe|enforce|quick-enforce  (default enforce)
   --precompile [-o name.cfmi]  --module-file=[name=]file.cfmi
   --module-path=dir  --module-output=name.cfmi
+  --target=wasm64  emit a freestanding WebAssembly Memory64 module
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
@@ -273,6 +274,8 @@ Result<void> Options::parse(int argc, char **argv) {
                          })))
     return failure(
         "--trace-lifetime requires cfcpp --run --json on VM source input");
+  if (target.arch == Target::Wasm64)
+    freestanding = true;
   scanning = action == Action::Scan;
   eager_library |= action == Action::EmitAST || action == Action::Headers;
   cross_linux =
@@ -365,7 +368,8 @@ Result<int> run(const Options &opt) {
       list.push_back({{"target", t.name()},
                       {"format", t.format()},
                       {"long_bytes", t.long_size()},
-                      {"abi", t.os == Target::Virtual   ? "checked-lp64"
+                      {"abi", t.arch == Target::Wasm64  ? "freestanding-lp64"
+                              : t.os == Target::Virtual ? "checked-lp64"
                               : t.os == Target::Windows ? "mingw-ucrt"
                               : t.os == Target::Darwin  ? "darwin"
                                                         : "sysv"}});

@@ -55,6 +55,8 @@ uint64_t align_up(uint64_t v, uint64_t a) {
   return (v + a - 1) & ~(a - 1);
 }
 string Target::name() const {
+  if (arch == Wasm64)
+    return "wasm64";
   if (arch == VM)
     return "vm";
   return string(arch == X64     ? "x86_64"
@@ -69,11 +71,15 @@ string Target::symbol(string_view s) const {
   return (os == Darwin ? "_" : "") + string(s);
 }
 string Target::format() const {
+  if (arch == Wasm64)
+    return "wasm";
   if (arch == VM)
     return "cfcpp.vm/1";
   return os == Linux ? "elf" : os == Darwin ? "mach-o" : "coff";
 }
 Result<Target> Target::parse(string name) {
+  if (name == "wasm64-unknown-unknown")
+    name = "wasm64";
   if (name == "cfcpp-vm" || name == "vm64")
     name = "vm";
   if (name.starts_with("arm64-"))

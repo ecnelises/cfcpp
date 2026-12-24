@@ -239,6 +239,8 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
     version = json.loads(subprocess.check_output([driver, "--version", "--json"]))
     host = version["host"]
     supported = subprocess.check_output([driver, "--list-targets"], text=True).splitlines()
+    # The freestanding Memory64 module has its own runner, no hosted ABI.
+    supported = [name for name in supported if name != "wasm64"]
     targets = supported if args.targets == "all" else [
         host if x == "host" else x for x in args.targets.split(",")]
     require(set(targets) <= set(supported) and len(targets) == len(set(targets)), "invalid targets")

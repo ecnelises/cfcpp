@@ -77,9 +77,10 @@ Run `cfcpp --run -std=c++23 examples/generator.cpp` for an [in-order binary tree
 | `aarch64-linux`, `riscv64-linux` | ELF64 | ld.lld, QEMU user mode, and target glibc |
 | `aarch64-darwin` | Mach-O | Native Apple ld and libSystem on Apple Silicon. Cross-host tests use ld64.lld and Unicorn. |
 | `x86_64-windows`, `aarch64-windows` | COFF and PE32+ | lld-link, MinGW-w64/UCRT-oriented imports, Unicorn, and a partial C interface model |
+| `wasm64` | WebAssembly Memory64 | [Experimental freestanding modules](docs/wasm.md), single-threaded |
 | `vm` | Verified VM image | cfcpp-vm. See [VM semantics and limitations](docs/vm.md) |
 
-Use `-c` to generate cross-target object files. Linux cross-linking requires a matching runtime environment. Programs that only perform computation can use `-ffreestanding`. Windows and cross-host Darwin builds have minimal import declarations. Full startup runtimes and third-party C++ ABI interoperability still need separate verification. See the [cross-target execution guide](tests/conformance/README.md).
+Use `-c` to generate native cross-target object files. For a WebAssembly module, run `build/bin/cfcpp --target=wasm64 examples/records.cpp -o build/records.wasm` and `node scripts/wasm.mjs build/records.wasm`. Linux cross-linking requires a matching runtime environment. Programs that only perform computation can use `-ffreestanding`. Windows and cross-host Darwin builds have minimal import declarations. Full startup runtimes and third-party C++ ABI interoperability still need separate verification. See the [cross-target execution guide](tests/conformance/README.md).
 
 ### Apple Silicon macOS
 

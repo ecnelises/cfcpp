@@ -70,6 +70,10 @@ darwin: all
 	python3 tests/darwin.py --compiler $(BIN)/cfcpp $(DARWIN_FLAGS)
 	python3 tests/abi.py --compiler $(BIN)/cfcpp --reference $(ABI_REFERENCE) --targets aarch64-darwin --json $(BUILD)/abi-darwin.json --ld=ld $(DARWIN_FLAGS)
 
+.PHONY: wasm
+wasm: all
+	node tests/wasm.mjs $(BIN)
+
 .PHONY: roadmap
 roadmap: all embedding provider-parity
 	CFCPP_REVISION="$(shell git rev-parse HEAD 2>/dev/null)" \

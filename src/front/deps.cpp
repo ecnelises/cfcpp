@@ -78,7 +78,8 @@ Json scan(const CompileRequest &opt, string_view format) {
     fail("dependency scan needs at least one source");
   for (auto &path : opt.inputs) {
     auto name = fs::path(path).filename();
-    name.replace_extension(opt.target.arch == Target::VM      ? ".cfvm"
+    name.replace_extension(opt.target.arch == Target::Wasm64  ? ".wasm"
+                           : opt.target.arch == Target::VM    ? ".cfvm"
                            : opt.target.os == Target::Windows ? ".obj"
                                                               : ".o");
     context.unit(path, name.string());
