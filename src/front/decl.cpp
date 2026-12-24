@@ -1614,7 +1614,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     skip_ctor_initializers();
     group("{", "}");
     Tokens body(tokens.begin() + start, tokens.begin() + pos);
-    if (declaring_class && !declaring_class->complete)
+    // A function template specialization has its own parser. Only the
+    // parser reading the class definition drains the local deferred list.
+    if (declaring_class && !declaring_class->complete &&
+        !instantiating_function)
       deferred.emplace_back(f, std::move(body));
     else
       ctx.delayed.emplace(f, DelayedBody{std::move(body), scopes, ns,
@@ -1647,6 +1650,11 @@ void Parser::require_body(Function *f, const Loc &use) {
   check_contracts(*f);
   if (f->body)
     return;
+  if (ctx.pending_bodies && f->instantiated && f->owner &&
+      !f->owner->complete && !f->result->placeholder() && f->defined) {
+    ctx.pending_bodies->push_back(f);
+    return;
+  }
   // A defaulted operation may be called directly (including a qualified
   // base call or a pointer to member) rather than as a transfer expression.
   // Arrange for its member operations to be emitted in either case.

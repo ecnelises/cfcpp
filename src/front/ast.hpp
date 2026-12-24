@@ -574,6 +574,7 @@ struct Context {
   Map<bool> concept_values;
   vector<ActiveConstraint> active_constraints;
   std::unordered_map<Function *, DelayedBody> delayed;
+  Overloads *pending_bodies = nullptr;
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;

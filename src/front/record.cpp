@@ -60,6 +60,16 @@ Ty Parser::record(bool define) {
     publish(full, t);
   if (take("final"))
     t->record->is_final = true;
+  // Instantiating a base or a member can build a vtable in a separate
+  // parser. Its overrides may depend on members of this class that have
+  // not been declared yet. Share the queue across those parsers and
+  // restore it if substitution abandons this definition.
+  struct Pending {
+    Overloads bodies;
+    Overloads *&active;
+    Overloads *parent = std::exchange(active, &bodies);
+    ~Pending() { active = parent; }
+  } pending{{}, ctx.pending_bodies};
   if (take(":"))
     base_clause(t->record);
   if (is("{") && define) {
@@ -83,6 +93,13 @@ Ty Parser::record(bool define) {
     record_body(t->record);
     if (alignment && t->record->align > alignment)
       diagnostic(key.loc, "alignas weakens natural alignment");
+  }
+  ctx.pending_bodies = pending.parent;
+  for (auto f : pending.bodies) {
+    if (pending.parent)
+      pending.parent->push_back(f);
+    else
+      require_body(f, f->loc);
   }
   return t;
 }
@@ -339,8 +356,10 @@ void Parser::record_body(Record *r) {
       bool library_body = saved != ctx.delayed.end() &&
                           !saved->second.tokens.empty() &&
                           saved->second.tokens.front().library_body;
-      if ((!f->instantiated && !library_body) || f->is_virtual ||
-          f->body_requested)
+      if (f->instantiated && f->is_virtual)
+        ctx.pending_bodies->push_back(f);
+      else if ((!f->instantiated && !library_body) || f->is_virtual ||
+               f->body_requested)
         require_body(f, f->loc);
     }
     deferred.resize(pending_start);
