@@ -49,6 +49,10 @@ template <class T> union OptionalStorage {
 #else
   constexpr OptionalStorage() noexcept : empty() {}
 #endif
+  constexpr OptionalStorage(const OptionalStorage &) = default;
+  constexpr OptionalStorage(OptionalStorage &&) = default;
+  constexpr OptionalStorage &operator=(const OptionalStorage &) = default;
+  constexpr OptionalStorage &operator=(OptionalStorage &&) = default;
   template <class... Args>
   constexpr OptionalStorage(in_place_t, Args &&...args)
       : item(static_cast<Args &&>(args)...) {}
