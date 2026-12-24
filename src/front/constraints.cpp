@@ -380,7 +380,7 @@ bool Parser::requirements() {
   if (take("(")) {
     bool variadic = false;
     for (auto v : parameters(variadic)) {
-      if (v->init)
+      if (v->has_initializer())
         diagnostic(v->loc,
                    "requirement parameter cannot have a default argument",
                    "E.constraint.param");

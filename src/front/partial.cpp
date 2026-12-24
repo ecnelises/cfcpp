@@ -39,8 +39,77 @@ struct Pattern {
   vector<Pattern> arguments;
   K reference = K::Void;
   bool expansion = false;
+  bool nondeduced = false;
   bool operator==(const Pattern &) const = default;
 };
+
+// [temp.deduct.type] A decltype operand or dependent qualifier does not
+// bind its parameters, but as a transformed argument it has a type of its
+// own. Retain the spelling and the parameters it uses for both directions
+// of the comparison. Leave cv and declarator layers to read_type.
+size_t dependent_type(const TemplateMatch &match, const Tokens &form,
+                      size_t start, size_t index, Pattern &type) {
+  auto at = [&](size_t i, string_view s) {
+    return i < form.size() && form[i].is(s);
+  };
+  size_t i = start;
+  if (at(i, "typename"))
+    ++i;
+  size_t prefix = start;
+  if (at(i, "decltype") || at(i, "__builtin_cfcpp_type")) {
+    if (!at(++i, "("))
+      return start;
+    int level = 1;
+    while (++i < form.size() && level)
+      level += int(at(i, "(")) - int(at(i, ")"));
+    if (level)
+      return start;
+    prefix = i;
+  } else {
+    if (at(i, "::"))
+      ++i;
+    if (i >= form.size() || !form[i].id())
+      return start;
+    ++i;
+  }
+  for (;;) {
+    if (at(i, "<")) {
+      int level = 1;
+      while (++i < form.size() && level > 0)
+        level += int(at(i, "<")) - int(at(i, ">")) - 2 * int(at(i, ">>"));
+      if (level)
+        return start;
+    }
+    if (!at(i, "::"))
+      break;
+    prefix = i;
+    if (at(++i, "template"))
+      ++i;
+    if (i >= form.size() || !form[i].id())
+      return start;
+    ++i;
+  }
+  if (prefix == start)
+    return start;
+  // The final template arguments in a qualified class template-id
+  // participate in deduction when the qualifier is non-dependent.
+  if (std::none_of(form.begin() + start, form.begin() + prefix,
+                   [&](auto &token) { return match.parameter(token); }))
+    return start;
+  for (size_t j = start; j < i; ++j) {
+    if (auto p = match.parameter(form[j])) {
+      auto &part = type.arguments.emplace_back();
+      part.parameter = true;
+      part.name = p->name;
+      if (p->pack)
+        part.name += "#" + to_string(index);
+      type.name += "$ ";
+    } else
+      type.name += form[j].text + " ";
+  }
+  type.nondeduced = true;
+  return i;
+}
 
 std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
                                  size_t index, bool outer, int depth = 0) {
@@ -50,6 +119,13 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
   Pattern type;
   for (size_t i = 0; i < form.size(); ++i) {
     auto &token = form[i];
+    if (type.name.empty() && !token.is("const") && !token.is("volatile")) {
+      auto end = dependent_type(match, form, i, index, type);
+      if (end != i) {
+        i = end - 1;
+        continue;
+      }
+    }
     if (token.is("const"))
       type.cv.back() |= 1;
     else if (token.is("volatile"))
@@ -233,6 +309,8 @@ bool deduce(const Pattern &parameter, Pattern argument,
     auto [it, inserted] = bindings.try_emplace(parameter.name, argument);
     return inserted || it->second == argument;
   }
+  if (parameter.nondeduced)
+    return true;
   if (argument.parameter || parameter.name != argument.name ||
       argument.cv.size() != 1 || argument.cv.front() != parameter.cv.front() ||
       argument.arguments.size() != parameter.arguments.size())
@@ -267,6 +345,19 @@ bool accepts(const Signature &parameters, const Signature &arguments) {
         return false;
     }
   }
+  // [temp.deduct.partial] Even a parameter used only in a non-deduced
+  // context is used. It must have obtained a binding elsewhere.
+  auto bound = [&](auto &&visit, const Pattern &p) -> bool {
+    if (p.parameter)
+      return bindings.contains(p.name);
+    for (auto &arg : p.arguments)
+      if (!visit(visit, arg))
+        return false;
+    return true;
+  };
+  for (auto &p : parameters.params)
+    if (!bound(bound, p))
+      return false;
   return true;
 }
 

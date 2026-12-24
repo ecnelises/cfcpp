@@ -234,6 +234,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     auto v = ctx.variable(global ? qualify(id.text) : id.text, declared, id.loc,
                           global ? Storage::Global : Storage::Local);
     v->binding = element;
+    v->block_static = holder->block_static;
     v->thread_storage = spec.thread_storage;
     v->constant = spec.constant;
     declare(v);

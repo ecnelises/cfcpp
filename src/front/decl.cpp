@@ -395,6 +395,21 @@ bool Parser::abbreviated_declaration(const Declarator &d,
 
   return true;
 }
+namespace {
+void check_default_order(const Vars &params) {
+  // [dcl.fct.default] A previous declaration in this scope may have
+  // supplied the trailing defaults. Check only after merging the lists.
+  bool defaults = false;
+  for (auto v : params) {
+    if (v->has_initializer())
+      defaults = true;
+    else if (defaults)
+      fail(v->loc, "missing default argument after parameter with default",
+           "E.param.default");
+  }
+}
+} // namespace
+
 Expr Parser::declaration(bool global, bool field, bool decision) {
   auto loc = peek().loc;
   size_t declaration_start = pos;
@@ -484,6 +499,10 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                    "E.decl.mutable");
     }
     if (typedef_decl) {
+      if (d.function &&
+          std::ranges::any_of(d.params, &Variable::has_initializer))
+        diagnostic(d.loc, "a typedef cannot specify default arguments",
+                   "E.param.default");
       alias(d.name, d.type, d.loc);
       continue;
     }
@@ -498,7 +517,21 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
           diagnostic(d.loc, "invalid block-scope function declaration",
                      "E.decl.block");
         auto f = function(d, spec, false, false, true);
-        scopes.back().block_functions[d.name].push_back(f);
+        auto &block = scopes.back().block_functions[d.name];
+        auto [it, first] = block.parameters.try_emplace(f, d.params);
+        auto &params = it->second;
+        if (first)
+          block.functions.push_back(f);
+        else
+          for (size_t i = 0; i < params.size(); ++i) {
+            if (!d.params[i]->has_initializer())
+              continue;
+            if (params[i]->has_initializer())
+              diagnostic(d.params[i]->loc, "duplicate default argument",
+                         "E.param.default");
+            params[i] = d.params[i];
+          }
+        check_default_order(params);
         return empty(loc);
       }
       if (!abbreviated_declaration(d, declaration_start)) {
@@ -962,6 +995,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.name =
       block ? (ns.empty() ? "" : ns + "::") + d.name : qualify(d.name);
   current.params = d.params;
+  // A block declaration can be the first declaration of this function.
+  // Keep the defaults on the block's parameters, even in that case.
+  if (block)
+    for (auto &v : current.params)
+      if (v->has_initializer())
+        v = ctx.variable(v->name, v->type, v->loc, Storage::Parameter);
   current.loc = d.loc;
   current.result = d.type;
   current.return_constraint = spec.type_constraint;
@@ -1325,7 +1364,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         return prev;
       }
     }
-    for (size_t i = 0; i < d.params.size(); ++i) {
+    for (size_t i = 0; !block && i < d.params.size(); ++i) {
       auto old = prev->params[i];
       auto now = d.params[i];
       if (old->has_initializer() && now->has_initializer()) {
@@ -1379,8 +1418,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     ctx.member_constraints.insert_or_assign(f, std::move(*pending));
   if (delayed_spec)
     ctx.exception_conditions.insert_or_assign(f, std::move(*delayed_spec));
-  if (!block)
+  if (!block) {
+    check_default_order(f->params);
     publish(f->name, nullptr, nullptr, f);
+  }
   if (friend_class && spec.friend_decl)
     friend_class->friend_functions.insert(f);
   if (f->function_template)

@@ -415,13 +415,19 @@ bool implicit_operation_throws(Expr e, Ty result = nullptr);
 Transfer implicit_transfer(Ty type, bool rvalue, bool const_source);
 bool transfer_member(const Function &f);
 Transfer transfer_for(Ty type, bool assignment, bool rvalue, bool const_source);
+// A declaration at block scope denotes the same function for linkage,
+// but supplies a separate set of default arguments ([dcl.fct.default]).
+struct BlockFunctions {
+  Overloads functions;
+  std::unordered_map<Function *, Vars> parameters;
+};
 struct Scope {
   Map<Variable *> vars;
   Map<Ty> names;
   vector<string> using_ns;
   Map<string> namespace_alias;
   Map<vector<string>> using_functions;
-  Map<Overloads> block_functions;
+  Map<BlockFunctions> block_functions;
   struct Pack {
     vector<string> names;
     bool type = false;

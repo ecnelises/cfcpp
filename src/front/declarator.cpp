@@ -273,7 +273,6 @@ Vars Parser::parameters(bool &variadic) {
   // and unevaluated default-argument operands. This scope is local to
   // the parameter-clause, including nested function declarators.
   push();
-  bool defaults = false;
   for (;;) {
     if (take("...")) {
       variadic = true;
@@ -314,10 +313,7 @@ Vars Parser::parameters(bool &variadic) {
         save_default(v, true);
       else
         parameter_default(v, v->loc);
-      defaults = true;
-    } else if (defaults)
-      diagnostic(d.loc,
-                 "missing default argument after parameter with default");
+    }
     params.push_back(v);
     if (take(")"))
       break;
@@ -508,8 +504,13 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
                      "explicit object parameter requires a member function",
                      "E.object.context");
         Types params;
-        for (auto v : d.params)
+        for (auto v : d.params) {
+          if (v->has_initializer())
+            diagnostic(v->loc,
+                       "a function type cannot specify default arguments",
+                       "E.param.default");
           params.push_back(v->type->plain);
+        }
         d.type = ty.function(d.type, params, d.variadic);
         bool c = false, v = false;
         while (is("const") || is("volatile")) {

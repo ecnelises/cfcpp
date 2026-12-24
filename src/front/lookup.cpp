@@ -190,7 +190,7 @@ Function *Parser::select_address(Expr e, Ty target) {
   }
   auto list = explicit_template_args.contains(e) ? &explicit_template_args.at(e)
                                                  : nullptr;
-  auto set = block_calls.contains(e) ? block_calls.at(e)
+  auto set = block_calls.contains(e) ? block_calls.at(e).functions
                                      : functions(e->text, args, e->loc, list,
                                                  nullptr, nullptr, target);
   if (auto extra = additional_sets.find(e); extra != additional_sets.end())

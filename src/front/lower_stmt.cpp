@@ -79,7 +79,7 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
   if (e->kind == N::Binary && e->text == "," && type->indirect_value()) {
     // The result object of a comma prvalue is the result object of its
     // right operand. Materializing a second temporary would destroy it twice.
-    value(e->arg());
+    discard(e->arg());
     return init(p, type, e->arg(1), as_base);
   }
   if (e->kind == N::Await && type->indirect_value() && !e->lvalue &&
@@ -514,8 +514,11 @@ void Lower::loop(Expr e) {
   statement(e->arg(is_for ? 3 : 1));
   b.jump(step);
   b.mark(step);
-  if (is_for && e->arg(2))
-    full_expression(e->arg(2));
+  if (is_for && e->arg(2)) {
+    auto keep = temps.size();
+    discard(e->arg(2));
+    finish_temps(keep);
+  }
   cleanup(iteration);
   b.jump(test);
   b.mark(end);
@@ -675,10 +678,7 @@ void Lower::statement(Expr e) {
     break;
   }
   default:
-    if (e->lvalue && !e->type->is_volatile)
-      place(e);
-    else
-      value(e);
+    discard(e);
     finish_temps();
   }
 }

@@ -11,7 +11,9 @@ ir::Op unary_operation(string_view op);
 ir::Op operation(const string &op);
 bool needs_destruction(Ty type);
 bool const_object(Ty type);
+bool has_mutable(Ty type);
 string mutable_mask(Ty type);
+bool discarded_read(Expr e);
 struct Lower {
   Context &ctx;
   ir::Module &module;
@@ -128,6 +130,7 @@ struct Lower {
   int await_expression(Expr e, bool address, int destination = 0);
   void free_coroutine();
   void statement(Expr e);
+  void discard(Expr e);
   int value(Expr e);
   int member_value(Expr e);
   int member_adjust(int value, Ty type, int64_t delta);

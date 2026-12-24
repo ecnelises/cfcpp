@@ -128,8 +128,8 @@ Expr Parser::named(string name, Loc loc) {
           found != it->block_functions.end()) {
         auto e = ctx.make(N::Function, loc, nullptr, {}, name);
         block_calls[e] = found->second;
-        if (found->second.size() == 1) {
-          e->fn = found->second.front();
+        if (found->second.functions.size() == 1) {
+          e->fn = found->second.functions.front();
           e->type = e->fn->type(ty);
           e->lvalue = true;
         }
@@ -373,7 +373,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     if (!set.empty()) {
       auto result = ctx.make(N::Function, loc, nullptr, {object}, qualified);
       result->bits = qualified_call;
-      block_calls.emplace(result, std::move(set));
+      block_calls[result].functions = std::move(set);
       return result;
     }
   }
@@ -389,7 +389,8 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
 Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
                                         Expr object, bool user_conversion,
                                         Rewrites *rewrites,
-                                        Ty conversion_target) {
+                                        Ty conversion_target,
+                                        const BlockFunctions *block) {
   struct Match {
     Function *fn;
     vector<int> score;
@@ -423,9 +424,14 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       auto params = parameters(f);
       if (args.size() > params.size() && !f->variadic)
         continue;
-      if (args.size() < params.size() &&
-          !params[args.size()]->has_initializer())
-        continue;
+      if (args.size() < params.size()) {
+        auto defaults =
+            block && block->parameters.contains(f)
+                ? std::span<Variable *const>(block->parameters.at(f))
+                : params;
+        if (!defaults[args.size()]->has_initializer())
+          continue;
+      }
       if (!eligible(f))
         continue;
       vector<int> score;
@@ -748,8 +754,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
 }
 
 Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
-                          Loc loc, string name) {
-  auto selected = best_overload(set, args, object);
+                          Loc loc, string name, const BlockFunctions *block) {
+  auto selected =
+      best_overload(set, args, object, true, nullptr, nullptr, block);
   if (selected)
     return *selected;
   if (selected.error().kind == OverloadFailure::NoMatch) {
@@ -768,7 +775,8 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
   diagnostic(loc, selected.error().deleted->deleted_diagnostic(name),
              "E.overload.deleted");
 }
-Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
+Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
+                    const BlockFunctions *block) {
   if (!unevaluated)
     complete_class(f->result, loc);
   for (auto v : f->params)
@@ -801,8 +809,11 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc) {
                  "E.object.missing");
     args.insert(args.begin(), object);
   }
+  const auto &defaults = block && block->parameters.contains(f)
+                             ? block->parameters.at(f)
+                             : f->params;
   while (args.size() < f->params.size()) {
-    auto init = parameter_default(f->params[args.size()], loc);
+    auto init = parameter_default(defaults[args.size()], loc);
     args.push_back(
         default_at(init, loc, fn ? string_view(fn->name) : string_view{}));
   }
@@ -848,8 +859,10 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto explicit_list = explicit_template_args.contains(callee)
                              ? &explicit_template_args.at(callee)
                              : nullptr;
-    auto set = block_calls.contains(callee)
-                   ? block_calls.at(callee)
+    auto block =
+        block_calls.contains(callee) ? &block_calls.at(callee) : nullptr;
+    auto set = block
+                   ? block->functions
                    : functions(name, args, loc, explicit_list, nullptr, object);
     if (auto extra = additional_sets.find(callee);
         extra != additional_sets.end()) {
@@ -867,8 +880,8 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
         diagnostic(callee->loc, "use of undeclared identifier '" + name + "'",
                    "E.lookup.name");
     }
-    auto chosen = resolve(set, args, object, loc, name);
-    auto result = invoke(chosen, std::move(args), object, loc);
+    auto chosen = resolve(set, args, object, loc, name, block);
+    auto result = invoke(chosen, std::move(args), object, loc, block);
     if (chosen->is_virtual && result->kind == N::Call)
       result->bits = callee->bits;
     if (chosen->is_static && evaluate_object(object, self)) {

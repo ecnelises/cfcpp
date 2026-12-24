@@ -63,6 +63,17 @@ same class name](../tests/conformance/cases/templates/deduce-primary-qualified.c
 in different namespaces and recognizes a primary reached through a chain
 of aliases.
 
+[Partial ordering](../src/front/partial.cpp) retains a dependent
+[`decltype` operand](../tests/conformance/cases/templates/partial-context-decltype.cpp)
+or [qualified member type](../tests/conformance/cases/templates/partial-context-member.cpp)
+when transforming a template into an argument. In the opposite direction
+these contexts supply no bindings. A parameter occurring only in such a
+context still needs a binding under
+[temp.deduct.partial](https://timsong-cpp.github.io/cppwp/n5050/temp.deduct.partial).
+In particular, candidates with parameters `(T, T)` and
+`(T, decltype(T{} + T{}))` can be ordered even when substitution gives
+the same type for both parameters of both specializations.
+
 During [constraint satisfaction](../src/front/constraints.cpp), the
 frontend tracks the template definition and its specialization arguments.
 It diagnoses [cyclic satisfaction](../tests/conformance/cases/diagnostics/constraint-recursive-concept.cpp)
@@ -208,6 +219,35 @@ The evaluator checks for a reinterpretation at the point of execution.
 can therefore occur in a constant expression. Runtime aliasing and
 lifetime rules still need broader diagnostics, especially for accesses
 through a reinterpreted pointer.
+
+## Discarded values and default arguments
+
+The [expression lowering pass](../src/front/lower_expr.cpp) preserves
+side effects and temporary lifetimes when discarding an expression.
+This includes conversions to `void`, the left operand of built-in comma,
+and a [loop iteration expression](../tests/conformance/cases/language/discard-step.cpp).
+The [volatile read rule](https://timsong-cpp.github.io/cppwp/n5050/expr.context)
+depends on the form of a glvalue. For example, a discarded subscript
+on an array reads a volatile element, whereas a call returning a volatile
+reference can discard that reference without loading its referent.
+
+[Default arguments](https://timsong-cpp.github.io/cppwp/n5050/dcl.fct.default)
+accumulate across declarations in a single scope. Each block keeps its
+own parameter list for [overload resolution](../tests/conformance/cases/language/block-default-overload.cpp)
+and evaluation of omitted arguments. The function retains its linkage
+and [address](../tests/conformance/cases/language/block-default-address.cpp).
+An unqualified call can therefore see different defaults from a qualified
+call in the same expression.
+
+After [CWG 2346](https://cplusplus.github.io/CWG/issues/2346.html),
+the restriction on enclosing variables concerns odr-use of
+[local entities](https://timsong-cpp.github.io/cppwp/n5050/basic.pre).
+This permits [static and thread storage](../tests/conformance/cases/language/local-default-static.cpp)
+and [reads of usable constant values](../tests/conformance/cases/language/local-default-constant.cpp).
+Binding a [reference](../tests/conformance/cases/diagnostics/local-default-bind.cpp)
+to an automatic object can still require its identity. This check covers
+the expression tree retained after parsing and conversion. Full analysis
+of dependent uses inside nested lambdas remains incomplete.
 
 ## Unknown references in constant evaluation
 

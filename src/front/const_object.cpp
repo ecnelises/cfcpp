@@ -7,7 +7,6 @@ bool const_object(Ty type) {
     type = type->elem;
   return type->is_const;
 }
-namespace {
 // Skip large arrays with no mutable elements. References are slots in
 // the object representation, not subobjects of the referred-to type.
 bool has_mutable(Ty t) {
@@ -20,6 +19,7 @@ bool has_mutable(Ty t) {
       return true;
   return false;
 }
+namespace {
 void mark_bits(string &mask, Ty type, size_t at, bool as_base = false) {
   if (type->array()) {
     if (!has_mutable(type->elem))

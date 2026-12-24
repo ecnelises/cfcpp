@@ -5,6 +5,35 @@
 #include <map>
 
 namespace cf::front {
+namespace {
+// [expr.context] Only these built-in operations cause a discarded
+// volatile glvalue to be read. Calls and assignments are excluded.
+bool volatile_operand(Expr e) {
+  switch (e->kind) {
+  case N::Name:
+  case N::Field:
+  case N::Deref:
+  case N::MemberAccess:
+    return true;
+  case N::Conditional:
+    return volatile_operand(e->arg(1)) && volatile_operand(e->arg(2));
+  case N::Binary:
+    return e->text == "," && volatile_operand(e->arg(1));
+  default:
+    return false;
+  }
+}
+} // namespace
+bool discarded_read(Expr e) {
+  return (e->lvalue || e->xvalue) && e->type->is_volatile &&
+         volatile_operand(e);
+}
+void Lower::discard(Expr e) {
+  if ((e->lvalue || e->xvalue) && !discarded_read(e))
+    place(e);
+  else
+    value(e);
+}
 ir::Op unary_operation(string_view op) {
   if (op == "-")
     return ir::Neg;
@@ -227,7 +256,7 @@ int Lower::place(Expr e) {
   switch (e->kind) {
   case N::Name:
     if (!e->children.empty())
-      value(e->arg());
+      discard(e->arg());
     return variable(e->var);
   case N::String:
     return b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->text);
@@ -351,7 +380,7 @@ int Lower::place(Expr e) {
   }
   case N::Binary:
     if (e->text == ",") {
-      value(e->arg());
+      discard(e->arg());
       return place(e->arg(1));
     }
     break;
@@ -438,7 +467,7 @@ int Lower::binary(Expr e) {
   if (op == "&&" || op == "||")
     return select(e, false);
   if (op == ",") {
-    value(a);
+    discard(a);
     return value(c);
   }
   if (op != "<<" && op != ">>")
@@ -602,7 +631,7 @@ int Lower::value(Expr e) {
       (eval || e->var->storage == Storage::Enumerator) &&
       !e->type->is_volatile) {
     if (!e->children.empty())
-      value(e->arg());
+      discard(e->arg());
     return value(e->var->folded);
   }
   if (e->lvalue || e->xvalue) {
@@ -688,6 +717,10 @@ int Lower::value(Expr e) {
     return b.emit(unary_operation(e->text), t, {x});
   }
   case N::Cast: {
+    if (e->type->k == K::Void) {
+      discard(e->arg());
+      return 0;
+    }
     if (eval && e->text == "reinterpret")
       external("__cf_reinterpret_cast", ir::Void, {});
     if (e->text == "dynamic")

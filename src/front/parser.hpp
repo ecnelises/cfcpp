@@ -62,7 +62,7 @@ class Parser {
   Vars class_defaults;
   std::unordered_map<Expr, vector<Tokens>> explicit_template_args;
   std::unordered_set<Expr> unqualified_calls;
-  std::unordered_map<Expr, Overloads> block_calls;
+  std::unordered_map<Expr, BlockFunctions> block_calls;
   std::unordered_map<Expr, vector<string>> additional_sets;
   using AssociatedClasses = std::unordered_set<Record *>;
   struct Depth {
@@ -258,7 +258,8 @@ class Parser {
   void define_comparisons(Record &record);
   void define_comparison(Record &record, Function &comparison);
   Expr call(Expr callee, Args args, Loc loc);
-  Expr invoke(Function *function, Args args, Expr object, Loc loc);
+  Expr invoke(Function *function, Args args, Expr object, Loc loc,
+              const BlockFunctions *block = nullptr);
   Expr construct(Ty type, Args args, Loc loc, bool implicit = false);
   Expr default_initialize(Ty type, const Loc &loc, bool zero = false);
   void prepare_transfer(Ty type, bool assignment, bool rvalue,
@@ -298,11 +299,13 @@ class Parser {
   Selection best_overload(const Overloads &set, const Args &args, Expr object,
                           bool user_conversion = true,
                           Rewrites *rewrites = nullptr,
-                          Ty conversion_target = nullptr);
+                          Ty conversion_target = nullptr,
+                          const BlockFunctions *block = nullptr);
   bool rewrite_target(Function *function, Expr object, const Loc &loc);
   void modifiable(Expr value, Loc loc);
   Function *resolve(const Overloads &set, const Args &args, Expr object,
-                    Loc loc, string name);
+                    Loc loc, string name,
+                    const BlockFunctions *block = nullptr);
   void template_decl();
   bool external_member = false;
   // A static data initializer is not a complete-class context. Retain

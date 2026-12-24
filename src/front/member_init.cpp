@@ -1,4 +1,5 @@
 #include "front/diagnostic.hpp"
+#include "front/lower.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -79,6 +80,139 @@ void Parser::save_default(Variable *field, bool equal) {
                          ns, record, template_depth});
 }
 
+namespace {
+// [basic.def.odr] Track potential results through the operations which
+// can designate a subobject. Binding a reference requires the identity
+// of an object even when its value is available at translation time.
+enum class Use { Value, Identity, Discard };
+Use parameter_use(Ty t) {
+  return t->ref() || t->object() ? Use::Identity : Use::Value;
+}
+bool local_use(Context &ctx, Variable *v, Use use) {
+  if (v->storage != Storage::Local || v->block_static)
+    return false;
+  auto type = v->type;
+  if (type->ref()) {
+    if (v->constant)
+      return false;
+    if (!v->init)
+      return true;
+    auto address =
+        ctx.make(N::Address, v->loc, ctx.types.ptr(type->elem), {v->init});
+    return !try_constant(ctx, address);
+  }
+  if (use == Use::Discard)
+    return false;
+  if (use == Use::Identity || type->is_volatile)
+    return true;
+  if (v->constant)
+    return has_mutable(type);
+  return !(type->is_const && (type->integral() || type->k == K::Enum) &&
+           v->folded);
+}
+void check_default(Context &ctx, Expr e, Use use) {
+  if (!e)
+    return;
+  if (use == Use::Discard && discarded_read(e))
+    use = Use::Value;
+  switch (e->kind) {
+  case N::Name:
+    if (e->var->storage == Storage::Parameter)
+      fail(e->loc,
+           "parameter '" + e->var->name + "' used in a default argument",
+           "E.param.default");
+    if (local_use(ctx, e->var, use))
+      fail(e->loc,
+           "local variable '" + e->var->name +
+               "' odr-used in a default argument",
+           "E.default.local");
+    if (!e->children.empty())
+      check_default(ctx, e->arg(), Use::Discard);
+    return;
+  case N::Address:
+  case N::Update:
+    return check_default(ctx, e->arg(), Use::Identity);
+  case N::Assign:
+    check_default(ctx, e->arg(), Use::Identity);
+    return check_default(ctx, e->arg(1), Use::Value);
+  case N::Cast:
+    if (e->type->k == K::Void)
+      return check_default(ctx, e->arg(), Use::Discard);
+    if (e->lvalue || e->xvalue)
+      return check_default(ctx, e->arg(),
+                           e->text == "base" ? use : Use::Identity);
+    break;
+  case N::Binary:
+    if (e->text == ",") {
+      check_default(ctx, e->arg(), Use::Discard);
+      return check_default(ctx, e->arg(1), use);
+    }
+    break;
+  case N::Conditional:
+    if (e->lvalue || e->xvalue) {
+      check_default(ctx, e->arg(), Use::Value);
+      check_default(ctx, e->arg(1), use);
+      return check_default(ctx, e->arg(2), use);
+    }
+    break;
+  case N::Field:
+    return check_default(ctx, e->arg(), use);
+  case N::MemberAccess:
+    check_default(ctx, e->arg(), use);
+    return check_default(ctx, e->arg(1), Use::Value);
+  case N::Deref:
+    if (e->text == "[]" && e->arg()->kind == N::Binary) {
+      auto base = e->arg()->arg();
+      if (base->kind == N::Address && base->text == "decay") {
+        check_default(ctx, base->arg(), use);
+        return check_default(ctx, e->arg()->arg(1), Use::Value);
+      }
+    }
+    break;
+  case N::Construct:
+  case N::Call:
+  case N::Indirect: {
+    if (!e->fn && e->kind != N::Indirect)
+      break;
+    const bool indirect = e->kind == N::Indirect;
+    const bool receiver = e->kind == N::Call && e->fn->implicit_object();
+    size_t first = indirect || receiver;
+    if (first)
+      check_default(ctx, e->arg(),
+                    receiver || e->arg()->kind == N::MemberAccess
+                        ? Use::Identity
+                        : Use::Value);
+    Ty signature = indirect ? e->arg()->type : e->fn->type(ctx.types);
+    if (signature->ptr())
+      signature = signature->elem;
+    for (size_t i = first; i < e->children.size(); ++i) {
+      auto arg = i - first;
+      check_default(ctx, e->arg(i),
+                    arg < signature->params.size()
+                        ? parameter_use(signature->params[arg])
+                        : Use::Value);
+    }
+    return;
+  }
+  case N::Init:
+    if (e->type && e->type->object()) {
+      auto &fields = e->type->record->fields;
+      for (size_t i = 0; i < e->children.size(); ++i) {
+        auto field = e->var ? e->var : i < fields.size() ? fields[i] : nullptr;
+        check_default(ctx, e->arg(i),
+                      field ? parameter_use(field->type) : Use::Value);
+      }
+      return;
+    }
+    break;
+  default:
+    break;
+  }
+  for (auto child : e->children)
+    check_default(ctx, child, Use::Value);
+}
+} // namespace
+
 Expr Parser::parameter_default(Variable *v, const Loc &use) {
   if (v->init)
     return v->init;
@@ -87,18 +221,7 @@ Expr Parser::parameter_default(Variable *v, const Loc &use) {
         v->type, parser.is("{") ? parser.braced() : parser.expression(2));
     // [dcl.fct.default] sizeof and decltype have already discarded
     // their operands. A remaining use of a parameter is evaluated.
-    auto check = [&](auto &&visit, Expr e) -> void {
-      if (!e)
-        return;
-      if (e->kind == N::Name && e->var && e->var->storage == Storage::Parameter)
-        diagnostic(e->loc,
-                   "parameter '" + e->var->name +
-                       "' used in a default argument",
-                   "E.param.default");
-      for (auto child : e->children)
-        visit(visit, child);
-    };
-    check(check, value);
+    check_default(ctx, value, parameter_use(v->type));
     return value;
   };
   if (!v->pending_default)
