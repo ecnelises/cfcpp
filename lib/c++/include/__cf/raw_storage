@@ -1,0 +1,102 @@
+#pragma once
+#include <__cf/allocator>
+#include <__cf/execution_policy>
+#include <__cf/in_out_result>
+#include <__cf/range_concepts>
+
+namespace std::__cf {
+// [special.mem.concepts] Non-throwing iterator operations are a semantic
+// requirement. The expressions need not be declared noexcept.
+template <class I>
+concept RawInput =
+    input_iterator<I> && is_lvalue_reference_v<iter_reference_t<I>> &&
+    same_as<remove_cvref_t<iter_reference_t<I>>, iter_value_t<I>>;
+template <class I>
+concept RawForward = RawInput<I> && forward_iterator<I>;
+template <class R>
+concept RawInputRange = ranges::range<R> && RawInput<ranges::iterator_t<R>>;
+template <class R>
+concept RawForwardRange = ranges::range<R> && RawForward<ranges::iterator_t<R>>;
+
+// Keep legacy input iterators usable without requiring counted_iterator.
+// An exhausted output leaves the next input element untouched.
+template <class S> struct RawLimit {
+  S last;
+  template <class I> constexpr bool more(I &it) { return it != last; }
+};
+template <class Size> struct RawCount {
+  Size remaining;
+  template <class I> constexpr bool more(I &) {
+    if (!(remaining > 0))
+      return false;
+    --remaining;
+    return true;
+  }
+};
+template <class Size> constexpr auto raw_count(Size n) {
+  return RawCount<decltype(+n)>{+n};
+}
+struct RawUnlimited {
+  template <class I> constexpr bool more(I &) const { return true; }
+};
+
+template <class I, class Bound> constexpr I raw_destroy(I first, Bound bound) {
+  for (; bound.more(first); ++first)
+    std::destroy_at(std::addressof(*first));
+  return first;
+}
+
+enum class RawInit { Default, Value, Fill };
+
+template <RawInit Kind, class T, class I, class Bound, class... Args>
+constexpr I raw_initialize(I first, Bound bound, const Args &...args) {
+  I next = first;
+  try {
+    for (; bound.more(next); ++next) {
+      void *p = std::addressof(*next);
+      if constexpr (Kind == RawInit::Default)
+        ::new (p) T;
+      else if constexpr (Kind == RawInit::Value)
+        ::new (p) T();
+      else
+        ::new (p) T(args...);
+    }
+    return next;
+  } catch (...) {
+    __cf::raw_destroy(first, RawLimit<I>{next});
+    throw;
+  }
+}
+
+template <bool Move, bool Ranges, class Result, class T, class I, class Input,
+          class O, class Output>
+constexpr Result raw_transfer(I &first, Input input, O out, Output output) {
+  O next = out;
+  try {
+    while (input.more(first) && output.more(next)) {
+      void *p = std::addressof(*next);
+      if constexpr (!Move)
+        ::new (p) T(*first);
+      else if constexpr (Ranges)
+        ::new (p) T(ranges::iter_move(first));
+#if __cplusplus >= 202603L
+      else if constexpr (!is_lvalue_reference_v<decltype(*first)>)
+        ::new (p) T(*first);
+#endif
+      else
+        ::new (p) T(std::move(*first));
+      // Advancing the input may throw. Include this object in the
+      // initialized prefix before performing any more input operations.
+      ++next;
+      ++first;
+    }
+    if constexpr (is_same_v<Result, O>)
+      return next;
+    else
+      return {std::move(first), next};
+  } catch (...) {
+    __cf::raw_destroy(out, RawLimit<O>{next});
+    throw;
+  }
+}
+} // namespace std::__cf

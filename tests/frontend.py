@@ -200,6 +200,11 @@ int main() { example::Site::record(); }
         def test_packed_bits(self):
             self.check_native_model("packed_bits", 20, "16384 transitions\n")
 
+        def test_raw_storage(self):
+            for year in (20, 26):
+                with self.subTest(year=year):
+                    self.check_native_model("raw_storage", year, "1290 construction trials\n")
+
         def test_range_sequences(self):
             self.check_native_model("range_sequences", 23, "43720 pairs\n")
 

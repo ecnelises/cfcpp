@@ -10,6 +10,11 @@
 #define __cpp_lib_shared_ptr_weak_type 201606L
 #define __cpp_lib_smart_ptr_for_overwrite 202002L
 #if __cplusplus >= 202603L
+#define __cpp_lib_raw_memory_algorithms 202411L
+#else
+#define __cpp_lib_raw_memory_algorithms 201606L
+#endif
+#if __cplusplus >= 202603L
 #define __cpp_lib_constexpr_memory 202506L
 #elif __cplusplus >= 202302L
 #define __cpp_lib_constexpr_memory 202202L

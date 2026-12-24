@@ -1,0 +1,20 @@
+#pragma once
+#include <concepts>
+#include <utility>
+
+namespace std::ranges {
+template <class I, class O> struct in_out_result {
+  [[no_unique_address]] I in;
+  [[no_unique_address]] O out;
+  template <class UI, class UO>
+    requires convertible_to<const I &, UI> && convertible_to<const O &, UO>
+  constexpr operator in_out_result<UI, UO>() const & {
+    return {in, out};
+  }
+  template <class UI, class UO>
+    requires convertible_to<I, UI> && convertible_to<O, UO>
+  constexpr operator in_out_result<UI, UO>() && {
+    return {std::move(in), std::move(out)};
+  }
+};
+} // namespace std::ranges

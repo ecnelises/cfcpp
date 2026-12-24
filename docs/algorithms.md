@@ -14,6 +14,36 @@
 | [Random operations](../lib/c++/include/__cf/algorithm_random) | Fisher–Yates shuffling, stable forward sampling, single-pass reservoir sampling and C++26 bulk generation |
 | [C++23 Folding](../lib/c++/include/__cf/algorithm_fold) | Overloads for left folding, right folding, taking the first or last element as the initial value, and those with input iterators for the result. Empty ranges, changes in initial value type, and C++26 list initialization each have independent tests. |
 
+## Uninitialized storage
+
+The [iterator algorithms](../lib/c++/include/__cf/raw_algorithms) and
+[range algorithms](../lib/c++/include/__cf/raw_ranges) share the
+[construction loops](../lib/c++/include/__cf/raw_storage). They support
+default and value initialization, filling, copying, moving and
+destruction. Default initialization of a scalar can leave its value
+indeterminate. Value initialization zeroes it.
+
+In a transfer the destination iterator marks the end of the initialized
+prefix. It advances before the source iterator. If reading or advancing
+the input throws, the handler destroys the entire prefix. The ranges
+overloads stop at either bound, use `ranges::iter_move` for moves and
+compute the borrowing of the input and output independently. A move
+that throws may already have modified some of the source elements.
+
+The [C++26 overloads](https://timsong-cpp.github.io/cppwp/n5050/memory.syn)
+support constant evaluation and list initialization of the fill value.
+Execution policies use an ordered traversal with no temporary storage.
+The ranges policy overloads require sized random-access inputs and
+destinations. An exception escaping an element operation under a
+standard policy invokes `terminate`.
+
+The [rollback test](../tests/programs/raw_storage.cpp) repeatedly uses
+one allocation of 128 elements. It injects a failure at every position
+for ten operations, then runs each to completion. It checks object
+identity, initialization, and exactly one destruction per constructed
+object. Run `python3 tests/run.py build/bin Source.test_raw_storage`
+for the C++20 and C++26 native checks at both optimization levels.
+
 ## How to retest
 
 Run these commands from the project root. The first runs bounded exhaustive checks and exercises failure paths in replaceable allocation functions. The second checks individual clauses, covering compile-time results, runtime values, return types, projections, dangling prevention, and language edition constraints.

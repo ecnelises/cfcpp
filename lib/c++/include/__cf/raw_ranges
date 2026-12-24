@@ -1,0 +1,278 @@
+#pragma once
+#include <__cf/raw_storage>
+
+#if __cplusplus >= 202603L
+#define __CF_RAW_CX constexpr
+#define __CF_RAW_VALUE(I) = iter_value_t<I>
+#define __CF_RAW_RANGE(R) = range_value_t<R>
+#else
+#define __CF_RAW_CX
+#define __CF_RAW_VALUE(I)
+#define __CF_RAW_RANGE(R)
+#endif
+
+namespace std::ranges {
+template <class I, class O>
+using uninitialized_copy_result = in_out_result<I, O>;
+template <class I, class O>
+using uninitialized_copy_n_result = in_out_result<I, O>;
+template <class I, class O>
+using uninitialized_move_result = in_out_result<I, O>;
+template <class I, class O>
+using uninitialized_move_n_result = in_out_result<I, O>;
+
+namespace __cf_algo {
+struct ConstructAt {
+  template <class T, class... Args>
+    requires __cf::CanConstructAt<T, Args...>
+  constexpr T *operator()(T *p, Args &&...args) const {
+    return std::construct_at(p, static_cast<Args &&>(args)...);
+  }
+};
+struct DestroyAt {
+  template <class T>
+    requires destructible<T>
+  constexpr void operator()(T *p) const noexcept {
+    std::destroy_at(p);
+  }
+};
+#if __cplusplus >= 202603L
+template <class R>
+concept SizedRandomRange = random_access_range<R> && sized_range<R>;
+#endif
+struct Destroy {
+  template <class I, class S>
+    requires __cf::RawInput<I> && sentinel_for<S, I> &&
+             destructible<iter_value_t<I>>
+  constexpr I operator()(I first, S last) const noexcept {
+    return __cf::raw_destroy(std::move(first), __cf::RawLimit<S>{last});
+  }
+  template <class R>
+    requires __cf::RawInputRange<R> && destructible<range_value_t<R>>
+  constexpr borrowed_iterator_t<R> operator()(R &&r) const noexcept {
+    return (*this)(ranges::begin(r), ranges::end(r));
+  }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy P, class I, class S>
+    requires random_access_iterator<I> && __cf::RawInput<I> &&
+             sized_sentinel_for<S, I> && destructible<iter_value_t<I>>
+  I operator()(P &&, I first, S last) const noexcept {
+    return (*this)(first, last);
+  }
+  template <__cf::ExecutionPolicy P, class R>
+    requires SizedRandomRange<R> && __cf::RawInputRange<R> &&
+             destructible<range_value_t<R>>
+  borrowed_iterator_t<R> operator()(P &&, R &&r) const noexcept {
+    return (*this)(static_cast<R &&>(r));
+  }
+#endif
+};
+struct DestroyN {
+  template <class I>
+    requires __cf::RawInput<I> && destructible<iter_value_t<I>>
+  constexpr I operator()(I first, iter_difference_t<I> n) const noexcept {
+    __builtin_cfcpp_precondition(n >= 0);
+    return __cf::raw_destroy(std::move(first),
+                             __cf::RawCount<iter_difference_t<I>>{n});
+  }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy P, class I>
+    requires random_access_iterator<I> && __cf::RawInput<I> &&
+             destructible<iter_value_t<I>>
+  I operator()(P &&, I first, iter_difference_t<I> n) const noexcept {
+    return (*this)(first, n);
+  }
+#endif
+};
+
+template <__cf::RawInit Kind> struct Initialize {
+  template <class I, class S>
+    requires __cf::RawForward<I> && sentinel_for<S, I> &&
+             default_initializable<iter_value_t<I>>
+  __CF_RAW_CX I operator()(I first, S last) const {
+    using T = remove_reference_t<iter_reference_t<I>>;
+    return __cf::raw_initialize<Kind, T>(first, __cf::RawLimit<S>{last});
+  }
+  template <class R>
+    requires __cf::RawForwardRange<R> && default_initializable<range_value_t<R>>
+  __CF_RAW_CX borrowed_iterator_t<R> operator()(R &&r) const {
+    return (*this)(ranges::begin(r), ranges::end(r));
+  }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy P, class I, class S>
+    requires random_access_iterator<I> && __cf::RawForward<I> &&
+             sized_sentinel_for<S, I> && default_initializable<iter_value_t<I>>
+  I operator()(P &&, I first, S last) const noexcept {
+    return (*this)(first, last);
+  }
+  template <__cf::ExecutionPolicy P, class R>
+    requires SizedRandomRange<R> && __cf::RawForwardRange<R> &&
+             default_initializable<range_value_t<R>>
+  borrowed_iterator_t<R> operator()(P &&, R &&r) const noexcept {
+    return (*this)(static_cast<R &&>(r));
+  }
+#endif
+};
+template <__cf::RawInit Kind> struct InitializeN {
+  template <class I>
+    requires __cf::RawForward<I> && default_initializable<iter_value_t<I>>
+  __CF_RAW_CX I operator()(I first, iter_difference_t<I> n) const {
+    using T = remove_reference_t<iter_reference_t<I>>;
+    __builtin_cfcpp_precondition(n >= 0);
+    return __cf::raw_initialize<Kind, T>(
+        first, __cf::RawCount<iter_difference_t<I>>{n});
+  }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy P, class I>
+    requires random_access_iterator<I> && __cf::RawForward<I> &&
+             default_initializable<iter_value_t<I>>
+  I operator()(P &&, I first, iter_difference_t<I> n) const noexcept {
+    return (*this)(first, n);
+  }
+#endif
+};
+struct RawFill {
+  template <class I, class S, class T __CF_RAW_VALUE(I)>
+    requires __cf::RawForward<I> && sentinel_for<S, I> &&
+             constructible_from<iter_value_t<I>, const T &>
+  __CF_RAW_CX I operator()(I first, S last, const T &value) const {
+    using U = remove_reference_t<iter_reference_t<I>>;
+    return __cf::raw_initialize<__cf::RawInit::Fill, U>(
+        first, __cf::RawLimit<S>{last}, value);
+  }
+  template <class R, class T __CF_RAW_RANGE(R)>
+    requires __cf::RawForwardRange<R> &&
+             constructible_from<range_value_t<R>, const T &>
+  __CF_RAW_CX borrowed_iterator_t<R> operator()(R &&r, const T &value) const {
+    return (*this)(ranges::begin(r), ranges::end(r), value);
+  }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy P, class I, class S,
+            class T __CF_RAW_VALUE(I)>
+    requires random_access_iterator<I> && __cf::RawForward<I> &&
+             sized_sentinel_for<S, I> &&
+             constructible_from<iter_value_t<I>, const T &>
+  I operator()(P &&, I first, S last, const T &value) const noexcept {
+    return (*this)(first, last, value);
+  }
+  template <__cf::ExecutionPolicy P, class R, class T __CF_RAW_RANGE(R)>
+    requires SizedRandomRange<R> && __cf::RawForwardRange<R> &&
+             constructible_from<range_value_t<R>, const T &>
+  borrowed_iterator_t<R> operator()(P &&, R &&r,
+                                    const T &value) const noexcept {
+    return (*this)(static_cast<R &&>(r), value);
+  }
+#endif
+};
+struct RawFillN {
+  template <class I, class T __CF_RAW_VALUE(I)>
+    requires __cf::RawForward<I> &&
+             constructible_from<iter_value_t<I>, const T &>
+  __CF_RAW_CX I operator()(I first, iter_difference_t<I> n,
+                           const T &value) const {
+    using U = remove_reference_t<iter_reference_t<I>>;
+    __builtin_cfcpp_precondition(n >= 0);
+    return __cf::raw_initialize<__cf::RawInit::Fill, U>(
+        first, __cf::RawCount<iter_difference_t<I>>{n}, value);
+  }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy P, class I, class T __CF_RAW_VALUE(I)>
+    requires random_access_iterator<I> && __cf::RawForward<I> &&
+             constructible_from<iter_value_t<I>, const T &>
+  I operator()(P &&, I first, iter_difference_t<I> n,
+               const T &value) const noexcept {
+    return (*this)(first, n, value);
+  }
+#endif
+};
+
+template <bool Moving, class I, class O>
+concept Transferable =
+    input_iterator<I> && __cf::RawForward<O> &&
+    ((Moving &&
+      constructible_from<iter_value_t<O>, iter_rvalue_reference_t<I>>) ||
+     (!Moving && constructible_from<iter_value_t<O>, iter_reference_t<I>>));
+
+template <bool Moving> struct RawTransfer {
+  template <class I, class S, class O, class E>
+    requires Transferable<Moving, I, O> && sentinel_for<S, I> &&
+             sentinel_for<E, O>
+  __CF_RAW_CX in_out_result<I, O> operator()(I first, S last, O out,
+                                             E end) const {
+    using T = remove_reference_t<iter_reference_t<O>>;
+    return __cf::raw_transfer<Moving, true, in_out_result<I, O>, T>(
+        first, __cf::RawLimit<S>{last}, out, __cf::RawLimit<E>{end});
+  }
+  template <class R, class U>
+    requires input_range<R> && __cf::RawForwardRange<U> &&
+             Transferable<Moving, iterator_t<R>, iterator_t<U>>
+  __CF_RAW_CX in_out_result<borrowed_iterator_t<R>, borrowed_iterator_t<U>>
+  operator()(R &&r, U &&u) const {
+    return (*this)(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                   ranges::end(u));
+  }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy P, class I, class S, class O, class E>
+    requires random_access_iterator<I> && random_access_iterator<O> &&
+             Transferable<Moving, I, O> && sized_sentinel_for<S, I> &&
+             sized_sentinel_for<E, O>
+  in_out_result<I, O> operator()(P &&, I first, S last, O out,
+                                 E end) const noexcept {
+    return (*this)(first, last, out, end);
+  }
+  template <__cf::ExecutionPolicy P, class R, class U>
+    requires SizedRandomRange<R> && SizedRandomRange<U> && input_range<R> &&
+             __cf::RawForwardRange<U> &&
+             Transferable<Moving, iterator_t<R>, iterator_t<U>>
+  in_out_result<borrowed_iterator_t<R>, borrowed_iterator_t<U>>
+  operator()(P &&, R &&r, U &&u) const noexcept {
+    return (*this)(static_cast<R &&>(r), static_cast<U &&>(u));
+  }
+#endif
+};
+template <bool Moving> struct RawTransferN {
+  template <class I, class O, class E>
+    requires Transferable<Moving, I, O> && sentinel_for<E, O>
+  __CF_RAW_CX in_out_result<I, O> operator()(I first, iter_difference_t<I> n,
+                                             O out, E end) const {
+    using T = remove_reference_t<iter_reference_t<O>>;
+    __builtin_cfcpp_precondition(n >= 0);
+    return __cf::raw_transfer<Moving, true, in_out_result<I, O>, T>(
+        first, __cf::RawCount<iter_difference_t<I>>{n}, out,
+        __cf::RawLimit<E>{end});
+  }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy P, class I, class O, class E>
+    requires random_access_iterator<I> && random_access_iterator<O> &&
+             Transferable<Moving, I, O> && sized_sentinel_for<E, O>
+  in_out_result<I, O> operator()(P &&, I first, iter_difference_t<I> n, O out,
+                                 E end) const noexcept {
+    return (*this)(first, n, out, end);
+  }
+#endif
+};
+} // namespace __cf_algo
+
+inline constexpr __cf_algo::ConstructAt construct_at{};
+inline constexpr __cf_algo::DestroyAt destroy_at{};
+inline constexpr __cf_algo::Destroy destroy{};
+inline constexpr __cf_algo::DestroyN destroy_n{};
+inline constexpr __cf_algo::Initialize<__cf::RawInit::Default>
+    uninitialized_default_construct{};
+inline constexpr __cf_algo::InitializeN<__cf::RawInit::Default>
+    uninitialized_default_construct_n{};
+inline constexpr __cf_algo::Initialize<__cf::RawInit::Value>
+    uninitialized_value_construct{};
+inline constexpr __cf_algo::InitializeN<__cf::RawInit::Value>
+    uninitialized_value_construct_n{};
+inline constexpr __cf_algo::RawFill uninitialized_fill{};
+inline constexpr __cf_algo::RawFillN uninitialized_fill_n{};
+inline constexpr __cf_algo::RawTransfer<false> uninitialized_copy{};
+inline constexpr __cf_algo::RawTransferN<false> uninitialized_copy_n{};
+inline constexpr __cf_algo::RawTransfer<true> uninitialized_move{};
+inline constexpr __cf_algo::RawTransferN<true> uninitialized_move_n{};
+} // namespace std::ranges
+
+#undef __CF_RAW_RANGE
+#undef __CF_RAW_VALUE
+#undef __CF_RAW_CX

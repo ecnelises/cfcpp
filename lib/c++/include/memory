@@ -4,23 +4,14 @@
 #include <__cf/allocator_construct_at>
 #include <__cf/atomic_smart>
 #include <__cf/hash>
+#include <__cf/raw_algorithms>
+#include <__cf/raw_ranges>
 #include <__cf/shared_ptr>
 #include <__cf/start_lifetime>
 #include <__cf/unique_ptr>
 #include <__cf/version_memory>
 
 namespace std {
-template <class Iter> constexpr void destroy(Iter first, Iter last) {
-  for (; first != last; ++first)
-    std::destroy_at(std::addressof(*first));
-}
-template <class Iter, class Size>
-constexpr Iter destroy_n(Iter first, Size count) {
-  for (; count > 0; --count, ++first)
-    std::destroy_at(std::addressof(*first));
-  return first;
-}
-
 template <class T, class D>
   requires __cf::EnabledHash<typename unique_ptr<T, D>::pointer>
 struct hash<unique_ptr<T, D>> {

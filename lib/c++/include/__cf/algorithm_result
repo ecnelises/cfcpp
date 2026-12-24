@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/in_out_result>
 #include <__cf/subrange>
 #include <functional>
 #include <iterator>
@@ -35,20 +36,6 @@ template <class I1, class I2> struct in_in_result {
 };
 template <class I1, class I2> using mismatch_result = in_in_result<I1, I2>;
 template <class I1, class I2> using swap_ranges_result = in_in_result<I1, I2>;
-template <class I, class O> struct in_out_result {
-  [[no_unique_address]] I in;
-  [[no_unique_address]] O out;
-  template <class UI, class UO>
-    requires convertible_to<const I &, UI> && convertible_to<const O &, UO>
-  constexpr operator in_out_result<UI, UO>() const & {
-    return {in, out};
-  }
-  template <class UI, class UO>
-    requires convertible_to<I, UI> && convertible_to<O, UO>
-  constexpr operator in_out_result<UI, UO>() && {
-    return {std::move(in), std::move(out)};
-  }
-};
 template <class I, class O> using copy_result = in_out_result<I, O>;
 template <class I, class O> using copy_n_result = in_out_result<I, O>;
 template <class I, class O> using copy_if_result = in_out_result<I, O>;

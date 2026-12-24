@@ -2,10 +2,23 @@
 #include <__cf/pointer_traits>
 #include <new>
 namespace std {
+namespace __cf {
 template <class T, class... Args>
+concept CanConstructAt =
+    !is_unbounded_array_v<T> && requires(void *p, Args &&...args) {
+      ::new (p) T(static_cast<Args &&>(args)...);
+    };
+} // namespace __cf
+
+template <class T, class... Args>
+  requires __cf::CanConstructAt<T, Args...>
 constexpr T *construct_at(T *location, Args &&...args) {
-  return __builtin_cfcpp_construct_at(location)
-      T(static_cast<Args &&>(args)...);
+  if constexpr (is_array_v<T>) {
+    static_assert(sizeof...(Args) == 0);
+    return __builtin_cfcpp_construct_at(location) T[1]();
+  } else
+    return __builtin_cfcpp_construct_at(location)
+        T(static_cast<Args &&>(args)...);
 }
 template <class T> constexpr void destroy_at(T *location) {
   if constexpr (is_array_v<T>) {

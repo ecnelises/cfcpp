@@ -1,0 +1,137 @@
+#pragma once
+#include <__cf/raw_storage>
+
+#if __cplusplus >= 202603L
+#define __CF_RAW_CX constexpr
+#define __CF_RAW_DEFAULT = typename iterator_traits<I>::value_type
+#else
+#define __CF_RAW_CX
+#define __CF_RAW_DEFAULT
+#endif
+
+namespace std {
+template <class I> constexpr void destroy(I first, I last) {
+  __cf::raw_destroy(first, __cf::RawLimit<I>{last});
+}
+template <class I, class Size> constexpr I destroy_n(I first, Size count) {
+  return __cf::raw_destroy(first, __cf::raw_count(count));
+}
+
+template <class I>
+__CF_RAW_CX void uninitialized_default_construct(I first, I last) {
+  using T = typename iterator_traits<I>::value_type;
+  __cf::raw_initialize<__cf::RawInit::Default, T>(first,
+                                                  __cf::RawLimit<I>{last});
+}
+template <class I, class Size>
+__CF_RAW_CX I uninitialized_default_construct_n(I first, Size count) {
+  using T = typename iterator_traits<I>::value_type;
+  return __cf::raw_initialize<__cf::RawInit::Default, T>(
+      first, __cf::raw_count(count));
+}
+template <class I>
+__CF_RAW_CX void uninitialized_value_construct(I first, I last) {
+  using T = typename iterator_traits<I>::value_type;
+  __cf::raw_initialize<__cf::RawInit::Value, T>(first, __cf::RawLimit<I>{last});
+}
+template <class I, class Size>
+__CF_RAW_CX I uninitialized_value_construct_n(I first, Size count) {
+  using T = typename iterator_traits<I>::value_type;
+  return __cf::raw_initialize<__cf::RawInit::Value, T>(first,
+                                                       __cf::raw_count(count));
+}
+
+template <class I, class T __CF_RAW_DEFAULT>
+__CF_RAW_CX void uninitialized_fill(I first, I last, const T &value) {
+  using U = typename iterator_traits<I>::value_type;
+  __cf::raw_initialize<__cf::RawInit::Fill, U>(first, __cf::RawLimit<I>{last},
+                                               value);
+}
+template <class I, class Size, class T __CF_RAW_DEFAULT>
+__CF_RAW_CX I uninitialized_fill_n(I first, Size count, const T &value) {
+  using U = typename iterator_traits<I>::value_type;
+  return __cf::raw_initialize<__cf::RawInit::Fill, U>(
+      first, __cf::raw_count(count), value);
+}
+
+template <class I, class O>
+__CF_RAW_CX O uninitialized_copy(I first, I last, O out) {
+  using T = typename iterator_traits<O>::value_type;
+  return __cf::raw_transfer<false, false, O, T>(first, __cf::RawLimit<I>{last},
+                                                out, __cf::RawUnlimited{});
+}
+template <class I, class Size, class O>
+__CF_RAW_CX O uninitialized_copy_n(I first, Size count, O out) {
+  using T = typename iterator_traits<O>::value_type;
+  return __cf::raw_transfer<false, false, O, T>(first, __cf::raw_count(count),
+                                                out, __cf::RawUnlimited{});
+}
+template <class I, class O>
+__CF_RAW_CX O uninitialized_move(I first, I last, O out) {
+  using T = typename iterator_traits<O>::value_type;
+  return __cf::raw_transfer<true, false, O, T>(first, __cf::RawLimit<I>{last},
+                                               out, __cf::RawUnlimited{});
+}
+template <class I, class Size, class O>
+__CF_RAW_CX pair<I, O> uninitialized_move_n(I first, Size count, O out) {
+  using T = typename iterator_traits<O>::value_type;
+  return __cf::raw_transfer<true, false, pair<I, O>, T>(
+      first, __cf::raw_count(count), out, __cf::RawUnlimited{});
+}
+
+// No execution policy needs temporary storage. This implementation runs
+// the element operations in order. An exception escaping an invocation
+// terminates the program as required by [algorithms.parallel.exceptions].
+template <__cf::ExecutionPolicy P, class I>
+void destroy(P &&, I first, I last) noexcept {
+  return std::destroy(first, last);
+}
+template <__cf::ExecutionPolicy P, class I, class Size>
+I destroy_n(P &&, I first, Size count) noexcept {
+  return std::destroy_n(first, count);
+}
+template <__cf::ExecutionPolicy P, class I>
+void uninitialized_default_construct(P &&, I first, I last) noexcept {
+  return std::uninitialized_default_construct(first, last);
+}
+template <__cf::ExecutionPolicy P, class I, class Size>
+I uninitialized_default_construct_n(P &&, I first, Size count) noexcept {
+  return std::uninitialized_default_construct_n(first, count);
+}
+template <__cf::ExecutionPolicy P, class I>
+void uninitialized_value_construct(P &&, I first, I last) noexcept {
+  return std::uninitialized_value_construct(first, last);
+}
+template <__cf::ExecutionPolicy P, class I, class Size>
+I uninitialized_value_construct_n(P &&, I first, Size count) noexcept {
+  return std::uninitialized_value_construct_n(first, count);
+}
+template <__cf::ExecutionPolicy P, class I, class T __CF_RAW_DEFAULT>
+void uninitialized_fill(P &&, I first, I last, const T &value) noexcept {
+  return std::uninitialized_fill(first, last, value);
+}
+template <__cf::ExecutionPolicy P, class I, class Size,
+          class T __CF_RAW_DEFAULT>
+I uninitialized_fill_n(P &&, I first, Size count, const T &value) noexcept {
+  return std::uninitialized_fill_n(first, count, value);
+}
+template <__cf::ExecutionPolicy P, class I, class O>
+O uninitialized_copy(P &&, I first, I last, O out) noexcept {
+  return std::uninitialized_copy(first, last, out);
+}
+template <__cf::ExecutionPolicy P, class I, class Size, class O>
+O uninitialized_copy_n(P &&, I first, Size count, O out) noexcept {
+  return std::uninitialized_copy_n(first, count, out);
+}
+template <__cf::ExecutionPolicy P, class I, class O>
+O uninitialized_move(P &&, I first, I last, O out) noexcept {
+  return std::uninitialized_move(first, last, out);
+}
+template <__cf::ExecutionPolicy P, class I, class Size, class O>
+pair<I, O> uninitialized_move_n(P &&, I first, Size count, O out) noexcept {
+  return std::uninitialized_move_n(first, count, out);
+}
+} // namespace std
+
+#undef __CF_RAW_DEFAULT
+#undef __CF_RAW_CX
