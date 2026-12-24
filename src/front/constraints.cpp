@@ -15,7 +15,26 @@ bool substitution_failure(const Error &e) {
   return invalid_signature(e);
 }
 } // namespace
-bool Parser::concept_name(const string &name) const {
+bool Parser::concept_name(const string &spelling) const {
+  // The template parameter scanner also passes type-constraints here
+  // before qualified_id has resolved their namespace qualifiers.
+  string resolved;
+  if ((fn || !ctx.namespace_alias.empty() || !ctx.namespace_uses.empty()) &&
+      spelling.contains("::") && !spelling.contains('<')) {
+    size_t start = spelling.starts_with("::") ? 2 : 0;
+    resolved = spelling.substr(0, start);
+    for (;;) {
+      auto end = spelling.find("::", start);
+      resolved.append(spelling, start, end - start);
+      if (end == string::npos)
+        break;
+      if (auto target = namespace_target(resolved))
+        resolved = "::" + *target;
+      resolved += "::";
+      start = end + 2;
+    }
+  }
+  const auto &name = resolved.empty() ? spelling : resolved;
   // [basic.lookup.unqual] A closer declaration can hide an outer concept.
   // Respect the same stopping points when parsing a type-constraint as
   // when deciding whether the token starts a type-id.
