@@ -1,0 +1,122 @@
+#pragma once
+#include <__cf/codecvt>
+#include <__cf/unique_ptr>
+#include <streambuf>
+
+namespace std {
+template <class Codecvt, class Elem = wchar_t, class Tr = char_traits<Elem>>
+class wbuffer_convert : public basic_streambuf<Elem, Tr> {
+public:
+  using state_type = typename Codecvt::state_type;
+
+private:
+  using Int = typename Tr::int_type;
+  using Bytes = char_traits<char>;
+  streambuf *__buffer;
+  unique_ptr<Codecvt> __facet;
+  state_type __state;
+  string __input;
+  Elem __units[8]{};
+  basic_string<Elem, Tr> __pending;
+  string __external;
+
+  bool __write() {
+    while (!__external.empty()) {
+      auto n = __buffer->sputn(__external.data(),
+                               static_cast<streamsize>(__external.size()));
+      if (n <= 0)
+        return false;
+      __external.erase(0, static_cast<size_t>(n));
+    }
+    return true;
+  }
+
+  bool __flush(bool final) {
+    if (!__buffer || !__write())
+      return false;
+    while (!__pending.empty()) {
+      auto length = __facet->max_length();
+      __external.resize(length > 64 ? static_cast<size_t>(length) : 64);
+      char *out = __external.data();
+      char *written = out;
+      const Elem *first = __pending.data();
+      const Elem *next = first;
+      auto status = __facet->out(__state, first, first + __pending.size(), next,
+                                 out, out + __external.size(), written);
+      auto made = static_cast<size_t>(written - out);
+      __external.resize(made);
+      if (status == codecvt_base::noconv) {
+        for (auto c : __pending)
+          __external.push_back(static_cast<char>(c));
+        __pending.clear();
+        return __write();
+      }
+      auto consumed = static_cast<size_t>(next - first);
+      __pending.erase(0, consumed);
+      if (!__write() || status == codecvt_base::error)
+        return false;
+      // A single UTF-16 lead surrogate is a valid prefix until sync.
+      if (!consumed && !made)
+        return !final && status == codecvt_base::partial;
+    }
+    return true;
+  }
+
+protected:
+  Int underflow() override {
+    if (!__buffer)
+      return Tr::eof();
+    if (this->gptr() != this->egptr())
+      return Tr::to_int_type(*this->gptr());
+    for (;;) {
+      auto byte = __buffer->sbumpc();
+      if (Bytes::eq_int_type(byte, Bytes::eof()))
+        return Tr::eof();
+      __input.push_back(Bytes::to_char_type(byte));
+      const char *first = __input.data();
+      const char *next = first;
+      Elem *written = __units;
+      auto status = __facet->in(__state, first, first + __input.size(), next,
+                                __units, __units + 8, written);
+      if (status == codecvt_base::error)
+        return Tr::eof();
+      if (status == codecvt_base::noconv) {
+        *written++ = static_cast<Elem>(*first);
+        next = first + 1;
+      }
+      __input.erase(0, static_cast<size_t>(next - first));
+      if (written != __units) {
+        this->setg(__units, __units, written);
+        return Tr::to_int_type(*__units);
+      }
+    }
+  }
+  Int overflow(Int c = Tr::eof()) override {
+    if (!__buffer)
+      return Tr::eof();
+    bool final = Tr::eq_int_type(c, Tr::eof());
+    if (!final)
+      __pending.push_back(Tr::to_char_type(c));
+    return __flush(final) ? Tr::not_eof(c) : Tr::eof();
+  }
+  int sync() override { return __flush(true) ? __buffer->pubsync() : -1; }
+
+public:
+  wbuffer_convert() : wbuffer_convert(nullptr) {}
+  explicit wbuffer_convert(streambuf *buf, Codecvt *facet = new Codecvt,
+                           state_type state = state_type())
+      : __buffer(buf), __facet(facet), __state(state) {
+    __builtin_cfcpp_precondition(facet != nullptr);
+  }
+  ~wbuffer_convert() override = default;
+  wbuffer_convert(const wbuffer_convert &) = delete;
+  wbuffer_convert &operator=(const wbuffer_convert &) = delete;
+  streambuf *rdbuf() const { return __buffer; }
+  streambuf *rdbuf(streambuf *buf) {
+    streambuf *old = __buffer;
+    __buffer = buf;
+    return old;
+  }
+  state_type state() const { return __state; }
+};
+} // namespace std

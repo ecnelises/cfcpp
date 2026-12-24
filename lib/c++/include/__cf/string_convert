@@ -1,0 +1,112 @@
+#pragma once
+#include <__cf/codecvt>
+#include <__cf/unique_ptr>
+#include <string>
+
+namespace std {
+template <class Codecvt, class Elem = wchar_t,
+          class WideAlloc = allocator<Elem>, class ByteAlloc = allocator<char>>
+class wstring_convert {
+public:
+  using byte_string = basic_string<char, char_traits<char>, ByteAlloc>;
+  using wide_string = basic_string<Elem, char_traits<Elem>, WideAlloc>;
+  using state_type = typename Codecvt::state_type;
+  using int_type = typename wide_string::traits_type::int_type;
+
+private:
+  unique_ptr<Codecvt> __facet;
+  state_type __state{};
+  byte_string __byte_error;
+  wide_string __wide_error;
+  size_t __count = 0;
+  bool __retain = false;
+  bool __fallback = false;
+
+  template <bool Input, class Source, class Result>
+  Result __convert(const Source *first, const Source *last,
+                   const Result &fallback) {
+    using Unit = typename Result::value_type;
+    if (!__retain)
+      __state = state_type();
+    __count = 0;
+    Result result;
+    auto max = __facet->max_length();
+    size_t chunk = max > 128 ? static_cast<size_t>(max) : 128;
+    while (first != last) {
+      size_t start = result.size();
+      if (chunk > result.max_size() - start)
+        throw length_error("converted string too long");
+      result.resize(start + chunk);
+      auto *out = result.data() + start;
+      Unit *written = out;
+      auto next = first;
+      codecvt_base::result status;
+      if constexpr (Input)
+        status =
+            __facet->in(__state, first, last, next, out, out + chunk, written);
+      else
+        status =
+            __facet->out(__state, first, last, next, out, out + chunk, written);
+      size_t made = static_cast<size_t>(written - out);
+      result.resize(start + made);
+      __count += static_cast<size_t>(next - first);
+      if (status == codecvt_base::noconv) {
+        for (; next != last; ++next) {
+          result.push_back(static_cast<Unit>(*next));
+          ++__count;
+        }
+        return result;
+      }
+      // A final unconsumed prefix needs more input than the caller
+      // supplied. Repeating the conversion cannot complete it.
+      if (status == codecvt_base::error || (next == first && !made)) {
+        if (__fallback)
+          return fallback;
+        throw range_error("invalid character sequence");
+      }
+      first = next;
+    }
+    return result;
+  }
+
+public:
+  wstring_convert() : wstring_convert(new Codecvt) {}
+  explicit wstring_convert(Codecvt *facet) : __facet(facet) {
+    __builtin_cfcpp_precondition(facet != nullptr);
+  }
+  wstring_convert(Codecvt *facet, state_type state)
+      : __facet(facet), __state(state), __retain(true) {
+    __builtin_cfcpp_precondition(facet != nullptr);
+  }
+  explicit wstring_convert(const byte_string &bytes,
+                           const wide_string &wide = wide_string())
+      : __facet(new Codecvt), __byte_error(bytes), __wide_error(wide),
+        __fallback(true) {}
+  ~wstring_convert() = default;
+  wstring_convert(const wstring_convert &) = delete;
+  wstring_convert &operator=(const wstring_convert &) = delete;
+
+  wide_string from_bytes(char c) { return from_bytes(&c, &c + 1); }
+  wide_string from_bytes(const char *s) {
+    return from_bytes(s, s + char_traits<char>::length(s));
+  }
+  wide_string from_bytes(const byte_string &s) {
+    return from_bytes(s.data(), s.data() + s.size());
+  }
+  wide_string from_bytes(const char *first, const char *last) {
+    return __convert<true>(first, last, __wide_error);
+  }
+  byte_string to_bytes(Elem c) { return to_bytes(&c, &c + 1); }
+  byte_string to_bytes(const Elem *s) {
+    return to_bytes(s, s + char_traits<Elem>::length(s));
+  }
+  byte_string to_bytes(const wide_string &s) {
+    return to_bytes(s.data(), s.data() + s.size());
+  }
+  byte_string to_bytes(const Elem *first, const Elem *last) {
+    return __convert<false>(first, last, __byte_error);
+  }
+  size_t converted() const noexcept { return __count; }
+  state_type state() const { return __state; }
+};
+} // namespace std

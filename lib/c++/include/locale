@@ -2,6 +2,10 @@
 #include <__cf/codecvt>
 #include <__cf/num_get>
 #include <__cf/num_put>
+#if __cplusplus < 202603L
+#include <__cf/buffer_convert>
+#include <__cf/string_convert>
+#endif
 namespace std {
 template <class C> bool isspace(C c, const locale &l) {
   return use_facet<ctype<C>>(l).is(ctype_base::space, c);

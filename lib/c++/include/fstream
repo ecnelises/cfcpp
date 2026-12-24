@@ -219,6 +219,13 @@ private:
         __data.conversion = state;
         return static_cast<int>(last - first);
       }
+      // A complete shift sequence or byte order mark can consume
+      // input without producing a character. Commit that state so
+      // EOF at the next boundary is a normal end of file.
+      if (result == codecvt_base::ok && next == bytes + n) {
+        __data.conversion = state;
+        n = 0;
+      }
     }
     throw ios_base::failure("file conversion limit");
   }

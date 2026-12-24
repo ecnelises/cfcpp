@@ -1,0 +1,244 @@
+#pragma once
+#if __cplusplus < 202603L
+#include <__cf/stream_position>
+#include <climits>
+#include <cstring>
+#include <istream>
+#include <new>
+
+namespace std {
+class strstreambuf : public streambuf {
+  using Mode = ios_base::openmode;
+  using Allocate = void *(*)(size_t);
+  using Release = void (*)(void *);
+  static constexpr Mode __both = ios_base::in | ios_base::out;
+  Allocate __allocate = nullptr;
+  Release __release = nullptr;
+  streamsize __minimum = 0;
+  bool __dynamic = true;
+  bool __frozen = false;
+  bool __constant = false;
+
+  void __free() {
+    if (!eback())
+      return;
+    if (__release)
+      __release(eback());
+    else
+      delete[] eback();
+  }
+
+  bool __grow() {
+    if (!__dynamic || __frozen)
+      return false;
+    streamsize used = pptr() ? pptr() - pbase() : 0;
+    if (used == INT_MAX || __minimum > INT_MAX)
+      return false;
+    streamsize next = used > INT_MAX / 2 ? INT_MAX : 2 * used;
+    if (next < 16)
+      next = 16;
+    if (next < __minimum)
+      next = __minimum;
+    char *p;
+    try {
+      p = __allocate ? static_cast<char *>(__allocate(next)) : new char[next];
+    } catch (const bad_alloc &) {
+      return false;
+    }
+    if (!p)
+      return false;
+    streamsize read = gptr() ? gptr() - eback() : 0;
+    if (used) {
+      std::memcpy(p, pbase(), used);
+      __free();
+    }
+    setg(p, p + read, p + used);
+    setp(p, p + next);
+    pbump(static_cast<int>(used));
+    return true;
+  }
+
+  // [depr.strstreambuf.cons] A direct buffer takes a length starting at
+  // the put area. The stream constructors receive the entire array size.
+  friend class strstream;
+  friend class ostrstream;
+  strstreambuf(Mode mode, char *s, int n) : __dynamic(false) {
+    char *put = (mode & ios_base::app) ? s + std::strlen(s) : s;
+    setg(s, s, put);
+    setp(put, s + n);
+  }
+
+public:
+  strstreambuf() : strstreambuf(0) {}
+  explicit strstreambuf(streamsize minimum) : __minimum(minimum) {}
+  strstreambuf(Allocate allocate, Release release)
+      : __allocate(allocate), __release(release) {}
+  strstreambuf(char *s, streamsize n, char *put = nullptr) : __dynamic(false) {
+    if (n < 0)
+      n = INT_MAX;
+    else if (!n)
+      n = std::strlen(s);
+    if (put) {
+      setg(s, s, put);
+      setp(put, put + n);
+    } else
+      setg(s, s, s + n);
+  }
+  strstreambuf(const char *s, streamsize n)
+      : strstreambuf(const_cast<char *>(s), n) {
+    __constant = true;
+  }
+  strstreambuf(signed char *s, streamsize n, signed char *put = nullptr)
+      : strstreambuf(reinterpret_cast<char *>(s), n,
+                     reinterpret_cast<char *>(put)) {}
+  strstreambuf(const signed char *s, streamsize n)
+      : strstreambuf(reinterpret_cast<const char *>(s), n) {}
+  strstreambuf(unsigned char *s, streamsize n, unsigned char *put = nullptr)
+      : strstreambuf(reinterpret_cast<char *>(s), n,
+                     reinterpret_cast<char *>(put)) {}
+  strstreambuf(const unsigned char *s, streamsize n)
+      : strstreambuf(reinterpret_cast<const char *>(s), n) {}
+  strstreambuf(const strstreambuf &) = delete;
+  strstreambuf &operator=(const strstreambuf &) = delete;
+  ~strstreambuf() override {
+    if (__dynamic && !__frozen)
+      __free();
+  }
+  void freeze(bool value = true) {
+    if (__dynamic)
+      __frozen = value;
+  }
+  char *str() {
+    freeze();
+    return eback();
+  }
+  int pcount() const { return pptr() ? static_cast<int>(pptr() - pbase()) : 0; }
+
+protected:
+  int_type overflow(int_type c = traits_type::eof()) override {
+    if (c == traits_type::eof())
+      return traits_type::not_eof(c);
+    if (pptr() == epptr() && !__grow())
+      return traits_type::eof();
+    *pptr() = traits_type::to_char_type(c);
+    pbump(1);
+    return static_cast<unsigned char>(c);
+  }
+
+  int_type pbackfail(int_type c = traits_type::eof()) override {
+    if (gptr() == eback())
+      return traits_type::eof();
+    if (c != traits_type::eof() && gptr()[-1] != traits_type::to_char_type(c)) {
+      if (__constant)
+        return traits_type::eof();
+      gptr()[-1] = traits_type::to_char_type(c);
+    }
+    gbump(-1);
+    return traits_type::not_eof(c);
+  }
+
+  int_type underflow() override {
+    if (gptr() == egptr()) {
+      if (!pptr() || pptr() <= egptr())
+        return traits_type::eof();
+      setg(eback(), gptr(), pptr());
+    }
+    return traits_type::to_int_type(*gptr());
+  }
+
+  pos_type seekoff(off_type off, ios_base::seekdir way,
+                   Mode which = __both) override {
+    bool input = which & ios_base::in;
+    bool output = which & ios_base::out;
+    if ((!input && !output) || !gptr() || (output && !pptr()) ||
+        (input && output && way == ios_base::cur))
+      return pos_type(-1);
+    char *last = epptr() ? epptr() : egptr();
+    streamoff size = last - eback();
+    streamoff get = gptr() - eback();
+    streamoff put = pptr() ? pptr() - eback() : 0;
+    streamoff prefix = pbase() ? pbase() - eback() : 0;
+    // Each sequence measures offsets from its own beginning. Check both
+    // proposed cursors before changing either of them.
+    if (input) {
+      get =
+          __cf::position(__both, ios_base::in, way, off, get, put, size, size);
+      if (get < 0)
+        return pos_type(-1);
+    }
+    if (output) {
+      if (way == ios_base::beg) {
+        if (off < -prefix || off > size - prefix)
+          return pos_type(-1);
+        put = prefix + off;
+      } else {
+        put = __cf::position(__both, ios_base::out, way, off, get, put, size,
+                             size);
+        if (put < 0)
+          return pos_type(-1);
+      }
+    }
+    char *end = egptr();
+    if (pptr() && pptr() > end)
+      end = pptr();
+    if (eback() + get > end)
+      end = eback() + get;
+    setg(eback(), eback() + get, end);
+    if (output) {
+      setp(pbase(), last);
+      pbump(static_cast<int>(put - prefix));
+    }
+    return pos_type(input ? get : put - prefix);
+  }
+  pos_type seekpos(pos_type pos, Mode which = __both) override {
+    if (off_type(pos) < 0)
+      return pos_type(-1);
+    auto result = seekoff(off_type(pos), ios_base::beg, which);
+    return result == pos_type(-1) ? result : pos;
+  }
+  streambuf *setbuf(char *, streamsize) override { return this; }
+};
+
+class istrstream : public istream {
+  strstreambuf __store;
+
+public:
+  explicit istrstream(char *s) : istrstream(s, 0) {}
+  explicit istrstream(const char *s) : istrstream(s, 0) {}
+  istrstream(char *s, streamsize n) : istream(&__store), __store(s, n) {}
+  istrstream(const char *s, streamsize n) : istream(&__store), __store(s, n) {}
+  ~istrstream() override = default;
+  strstreambuf *rdbuf() const { return const_cast<strstreambuf *>(&__store); }
+  char *str() { return __store.str(); }
+};
+
+class ostrstream : public ostream {
+  strstreambuf __store;
+
+public:
+  ostrstream() : ostream(&__store) {}
+  ostrstream(char *s, int n, ios_base::openmode mode = ios_base::out)
+      : ostream(&__store), __store(mode, s, n) {}
+  ~ostrstream() override = default;
+  strstreambuf *rdbuf() const { return const_cast<strstreambuf *>(&__store); }
+  void freeze(bool value = true) { __store.freeze(value); }
+  char *str() { return __store.str(); }
+  int pcount() const { return __store.pcount(); }
+};
+
+class strstream : public iostream {
+  strstreambuf __store;
+
+public:
+  strstream() : iostream(&__store) {}
+  strstream(char *s, int n,
+            ios_base::openmode mode = ios_base::in | ios_base::out)
+      : iostream(&__store), __store(mode, s, n) {}
+  ~strstream() override = default;
+  strstreambuf *rdbuf() const { return const_cast<strstreambuf *>(&__store); }
+  void freeze(bool value = true) { __store.freeze(value); }
+  int pcount() const { return __store.pcount(); }
+  char *str() { return __store.str(); }
+};
+} // namespace std
+#endif

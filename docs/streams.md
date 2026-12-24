@@ -33,6 +33,40 @@ printf '%s\n' '"North pier" 1200 42 -8' '"Seattle" -2200 7' |
 
 The C++ library selects UTF-8 as the default external encoding for wide streams. The wide standard streams share orientation and lookahead with the [C file interface](cstdio.md#wide-streams). A supplementary plane character on Windows corresponds to two 16-bit `wchar_t`, while other implemented targets correspond to one 32-bit unit. Conversion checks for illegal prefixes, overlong encodings, surrogates, code point upper bounds, and output range capacity. [Truncated input](../tests/conformance/cases/library/iostream-unicode-short.cpp) directly specifies raw bytes. [Test tools](../tests/conformance/README.md) explicitly mark test cases that depend on this encoding.
 
+## C++20 and C++23 compatibility
+
+The [Unicode conversion facets](../lib/c++/include/codecvt) support
+UTF-8, UTF-16 byte order, optional byte order marks and a maximum
+permitted code point. The conversion state tracks the selected byte order
+and whether each direction has processed its header. A file containing
+only a byte order mark is complete. A partial character at the end of a
+file is a conversion error. For a two-byte element type, `codecvt_utf8`
+uses UCS-2 and `codecvt_utf8_utf16` accepts surrogate pairs.
+
+[The string adaptor](../lib/c++/include/__cf/string_convert) owns its
+facet and counts converted source elements. Supplying an initial state
+retains changes across calls. With no explicit state, each call starts
+fresh. [The buffer adaptor](../lib/c++/include/__cf/buffer_convert)
+keeps incomplete input and pending external bytes across operations.
+These facilities implement the
+[deprecated conversions](https://timsong-cpp.github.io/cppwp/n4950/depr.conversions).
+
+[The character-array streams](../lib/c++/include/strstream) use caller
+storage or a growable buffer. Calling `str()` freezes a dynamic buffer.
+Use `std::ends` to append a null terminator when one is needed. Calling
+`freeze(false)` restores normal destruction and growth. A frozen array
+surviving the stream must be freed by the caller with the corresponding
+deallocator. `pubsetbuf` leaves the original storage in place.
+
+The [append constructor](https://timsong-cpp.github.io/cppwp/n4950/depr.ostrstream.cons)
+describes an array of `n` characters with an existing prefix, while the
+[buffer constructor](https://timsong-cpp.github.io/cppwp/n4950/depr.strstreambuf.cons)
+counts `n` writable characters *after* the prefix. Passing the full
+length through would extend the put area past the supplied array.
+Both stream wrappers limit writes to the remaining capacity. The
+[boundary test](../tests/conformance/cases/library/strstream-app.cpp)
+checks the byte following the array and the count of appended characters.
+
 ## Files and native handles
 
 `basic_filebuf` Uses the buffering mechanism of C streams. Calling `pubsetbuf(nullptr, 0)` disables buffering before I/O begins, while other custom buffer requests do not alter the C buffering strategy. `sync` Attempts to seek back to a recorded file position when unconsumed input is present. Positioning may fail if a position located inside a UTF-16 surrogate pair after multibyte conversion cannot be represented as an independent file offset. `close` Closes the file regardless of whether the final conversion or flush throws an exception.
@@ -55,7 +89,7 @@ Obtaining a handle for a closed file violates the preconditions of [filebuf.memb
 
 ~~~sh
 python3 tests/conformance/run.py --bin build/bin --targets vm,host --strict \
-  --filter '(^library/(ios-|iostream-|streambuf-|[io]stream-|stringbuf-|stringstream-|spanstream-|syncstream-|fstream-|locale-|num-(get|put)-|codecvt-)|^vm/fstream-)' \
+  --filter '(^library/(ios-|iostream-|streambuf-|[io]stream-|stringbuf-|stringstream-|strstream-|spanstream-|syncstream-|fstream-|locale-|num-(get|put)-|codecvt-)|^vm/fstream-)' \
   --json build/streams.json --junit build/streams.xml
 python3 tests/run.py build/bin Source.test_concurrent_streams_and_facets
 ~~~

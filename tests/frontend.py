@@ -921,6 +921,8 @@ int main() {
                     self.assertEqual("linalg" in accepted, year >= 26)
                     self.assertEqual("hive" in accepted, year >= 26)
                     self.assertEqual("text_encoding" in accepted, year >= 26)
+                    self.assertEqual("codecvt" in accepted, year < 26)
+                    self.assertEqual("strstream" in accepted, year < 26)
                     self.assertTrue({"array", "string", "vector", "iostream", "stdio.h",
                                      "random", "cmath", "math.h", "complex", "complex.h",
                                      "valarray", "execution", "map", "set",

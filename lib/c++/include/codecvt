@@ -1,0 +1,254 @@
+#pragma once
+#if __cplusplus < 202603L
+#include <__cf/codecvt>
+
+namespace std {
+enum codecvt_mode {
+  consume_header = 4,
+  generate_header = 2,
+  little_endian = 1
+};
+
+namespace __cf {
+// [depr.locale.stdcvt.req] UTF-16 in the external byte sequence and
+// UTF-16 in the internal sequence are independent choices. A two-byte
+// internal type otherwise denotes UCS-2 and cannot hold a surrogate pair.
+template <class Elem, unsigned long Maxcode, codecvt_mode Mode, bool External16,
+          bool Internal16>
+class UnicodeFacet : public codecvt<Elem, char, mbstate_t> {
+  using Result = codecvt_base::result;
+  static constexpr bool little = (Mode & little_endian) != 0;
+  static constexpr bool consume = (Mode & consume_header) != 0;
+  static constexpr bool generate = (Mode & generate_header) != 0;
+  static constexpr unsigned input_started = 1;
+  static constexpr unsigned input_little = 2;
+  static constexpr unsigned output_started = 4;
+  static constexpr int header_size = External16 ? 2 : 3;
+
+  static unsigned unit(const char *p, bool le) {
+    auto a = static_cast<unsigned char>(p[0]);
+    auto b = static_cast<unsigned char>(p[1]);
+    return le ? a + 256u * b : b + 256u * a;
+  }
+  static void emit(char *p, unsigned u) {
+    p[little ? 1 : 0] = static_cast<char>(u >> 8);
+    p[little ? 0 : 1] = static_cast<char>(u & 255);
+  }
+  static bool valid(unsigned u) {
+    return unicode_scalar(u) && u <= Maxcode &&
+           (Internal16 || sizeof(Elem) > 2 || u <= 0xffff);
+  }
+
+  static bool header(mbstate_t &state, const char *&p, const char *end,
+                     bool &le) {
+    le = little;
+    if (!consume || p == end)
+      return true;
+    if (state.__count & input_started) {
+      le = (state.__count & input_little) != 0;
+      return true;
+    }
+    if (External16) {
+      if (end - p < 2)
+        return false;
+      auto first = unit(p, false);
+      if (first == 0xfeff || first == 0xfffe) {
+        le = first == 0xfffe;
+        p += 2;
+      }
+    } else if (static_cast<unsigned char>(*p) == 0xef) {
+      if (end - p < 2)
+        return false;
+      if (static_cast<unsigned char>(p[1]) == 0xbb) {
+        if (end - p < 3)
+          return false;
+        if (static_cast<unsigned char>(p[2]) == 0xbf)
+          p += 3;
+      }
+    }
+    state.__count |= input_started | (le ? input_little : 0);
+    return true;
+  }
+  static int decode(const char *p, const char *end, bool le, unsigned &u) {
+    if (!External16)
+      return decode_utf8(p, end, u);
+    if (end - p < 2)
+      return 0;
+    u = unit(p, le);
+    if (u < 0xd800 || u > 0xdfff)
+      return 2;
+    if (u >= 0xdc00 || (!Internal16 && sizeof(Elem) == 2))
+      return -1;
+    if (end - p < 4)
+      return 0;
+    unsigned trail = unit(p + 2, le);
+    if (trail < 0xdc00 || trail > 0xdfff)
+      return -1;
+    u = 0x10000 + ((u - 0xd800) << 10) + trail - 0xdc00;
+    return 4;
+  }
+  static int internal(const Elem *p, const Elem *end, unsigned &u) {
+    u = static_cast<unsigned>(*p);
+    if (!Internal16)
+      return 1;
+    if (u > 0xffff)
+      return -1;
+    if (u < 0xd800 || u > 0xdfff)
+      return 1;
+    if (u >= 0xdc00)
+      return -1;
+    if (end - p < 2)
+      return 0;
+    unsigned trail = static_cast<unsigned>(p[1]);
+    if (trail < 0xdc00 || trail > 0xdfff)
+      return -1;
+    u = 0x10000 + ((u - 0xd800) << 10) + trail - 0xdc00;
+    return 2;
+  }
+
+protected:
+  explicit UnicodeFacet(size_t refs) : codecvt<Elem, char, mbstate_t>(refs) {}
+  Result do_in(mbstate_t &state, const char *from, const char *end,
+               const char *&next, Elem *to, Elem *limit,
+               Elem *&written) const override {
+    next = from;
+    written = to;
+    bool le;
+    if (!header(state, next, end, le))
+      return codecvt_base::partial;
+    while (next != end) {
+      if (written == limit)
+        return codecvt_base::partial;
+      unsigned scalar = 0;
+      int n = decode(next, end, le, scalar);
+      if (!n)
+        return codecvt_base::partial;
+      if (n < 0 || !valid(scalar))
+        return codecvt_base::error;
+      if (Internal16 && scalar > 0xffff) {
+        if (limit - written < 2)
+          return codecvt_base::partial;
+        scalar -= 0x10000;
+        *written++ = static_cast<Elem>(0xd800 + (scalar >> 10));
+        *written++ = static_cast<Elem>(0xdc00 + (scalar & 1023));
+      } else
+        *written++ = static_cast<Elem>(scalar);
+      next += n;
+    }
+    return codecvt_base::ok;
+  }
+
+  Result do_out(mbstate_t &state, const Elem *from, const Elem *end,
+                const Elem *&next, char *to, char *limit,
+                char *&written) const override {
+    next = from;
+    written = to;
+    if (generate && !(state.__count & output_started)) {
+      if (limit - written < header_size)
+        return codecvt_base::partial;
+      if (External16)
+        emit(written, 0xfeff);
+      else
+        encode_utf8(written, 0xfeff, 3);
+      written += header_size;
+      state.__count |= output_started;
+    }
+    while (next != end) {
+      if (written == limit)
+        return codecvt_base::partial;
+      unsigned scalar = 0;
+      int n = internal(next, end, scalar);
+      if (!n)
+        return codecvt_base::partial;
+      if (n < 0 || !valid(scalar))
+        return codecvt_base::error;
+      unsigned bytes =
+          External16 ? (scalar <= 0xffff ? 2u : 4u) : utf8_size(scalar);
+      if (static_cast<size_t>(limit - written) < bytes)
+        return codecvt_base::partial;
+      if (!External16)
+        encode_utf8(written, scalar, bytes);
+      else if (bytes == 2)
+        emit(written, scalar);
+      else {
+        scalar -= 0x10000;
+        emit(written, 0xd800 + (scalar >> 10));
+        emit(written + 2, 0xdc00 + (scalar & 1023));
+      }
+      written += bytes;
+      next += n;
+    }
+    return codecvt_base::ok;
+  }
+  Result do_unshift(mbstate_t &state, char *to, char *,
+                    char *&written) const override {
+    written = to;
+    state.__count = 0;
+    return codecvt_base::noconv;
+  }
+  int do_encoding() const noexcept override {
+    if (External16 && sizeof(Elem) == 2 && !consume && !generate)
+      return 2;
+    return 0;
+  }
+  bool do_always_noconv() const noexcept override { return false; }
+  int do_length(mbstate_t &state, const char *from, const char *end,
+                size_t max) const override {
+    const char *p = from;
+    bool le;
+    if (!header(state, p, end, le))
+      return 0;
+    while (p != end && max) {
+      unsigned scalar = 0;
+      int n = decode(p, end, le, scalar);
+      if (n <= 0 || !valid(scalar) || p - from > INT_MAX - n)
+        break;
+      size_t units = Internal16 && scalar > 0xffff ? 2 : 1;
+      if (units > max)
+        break;
+      p += n;
+      max -= units;
+    }
+    return static_cast<int>(p - from);
+  }
+  int do_max_length() const noexcept override {
+    int bytes = Internal16 || sizeof(Elem) > 2 ? 4 : External16 ? 2 : 3;
+    return bytes + (consume ? header_size : 0);
+  }
+};
+} // namespace __cf
+
+template <class Elem, unsigned long Maxcode = 0x10ffff,
+          codecvt_mode Mode = static_cast<codecvt_mode>(0)>
+class codecvt_utf8
+    : public __cf::UnicodeFacet<Elem, Maxcode, Mode, false, false> {
+  using Base = __cf::UnicodeFacet<Elem, Maxcode, Mode, false, false>;
+
+public:
+  explicit codecvt_utf8(size_t refs = 0) : Base(refs) {}
+  ~codecvt_utf8() override = default;
+};
+
+template <class Elem, unsigned long Maxcode = 0x10ffff,
+          codecvt_mode Mode = static_cast<codecvt_mode>(0)>
+class codecvt_utf16
+    : public __cf::UnicodeFacet<Elem, Maxcode, Mode, true, false> {
+  using Base = __cf::UnicodeFacet<Elem, Maxcode, Mode, true, false>;
+
+public:
+  explicit codecvt_utf16(size_t refs = 0) : Base(refs) {}
+  ~codecvt_utf16() override = default;
+};
+
+template <class Elem, unsigned long Maxcode = 0x10ffff,
+          codecvt_mode Mode = static_cast<codecvt_mode>(0)>
+class codecvt_utf8_utf16
+    : public __cf::UnicodeFacet<Elem, Maxcode, Mode, false, true> {
+  using Base = __cf::UnicodeFacet<Elem, Maxcode, Mode, false, true>;
+
+public:
+  explicit codecvt_utf8_utf16(size_t refs = 0) : Base(refs) {}
+  ~codecvt_utf8_utf16() override = default;
+};
+} // namespace std
+#endif
