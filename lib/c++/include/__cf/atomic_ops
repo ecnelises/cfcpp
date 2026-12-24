@@ -94,13 +94,10 @@ __CF_ATOMIC_CX bool compare_exchange_weak(
   return compare_exchange_strong(expected, desired, order);
 }
 
-#define __CF_INT                                                               \
-  (__writable && __builtin_cfcpp_trait(is_integral, T) &&                      \
-   !__builtin_cfcpp_trait(is_same, T, bool))
+#define __CF_INT (__writable && is_integral_v<T> && !is_same_v<T, bool>)
 #define __CF_PTR                                                               \
-  (__writable && __builtin_cfcpp_trait(is_pointer, T) &&                       \
-   __builtin_cfcpp_trait(is_object, __builtin_cfcpp_type(remove_pointer, T)))
-#define __CF_REAL (__writable && __builtin_cfcpp_trait(is_floating_point, T))
+  (__writable && is_pointer_v<T> && is_object_v<remove_pointer_t<T>>)
+#define __CF_REAL (__writable && is_floating_point_v<T>)
 #define __CF_ARITH (__CF_INT || __CF_PTR || __CF_REAL)
 
 private:
@@ -112,7 +109,7 @@ __CF_ATOMIC_CX T __update(difference_type arg, memory_order order, int op,
   for (;;) {
     T desired;
     if constexpr (__CF_INT) {
-      using U = __builtin_cfcpp_type(make_unsigned, T);
+      using U = make_unsigned_t<T>;
       U a = static_cast<U>(observed);
       U b = static_cast<U>(arg);
       if (op == 0)

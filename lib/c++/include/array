@@ -106,7 +106,7 @@ constexpr void swap(array<T, N> &a,
   a.swap(b);
 }
 template <class T, class... U>
-  requires(__builtin_cfcpp_trait(is_same, T, U) && ...)
+  requires(is_same_v<T, U> && ...)
 array(T, U...) -> array<T, 1 + sizeof...(U)>;
 template <class T, size_t N>
 struct tuple_size<array<T, N>> : integral_constant<size_t, N> {};

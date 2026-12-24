@@ -155,17 +155,6 @@ Ty Parser::transform() {
   need("(");
   auto op = identifier().text;
   need(",");
-  if (op == "conditional" || op == "enable_if") {
-    bool choose = constant(ctx, boolean(expression(2)));
-    need(",");
-    Ty a = type_id(true), b = nullptr;
-    if (take(","))
-      b = type_id(true);
-    need(")");
-    if (!(choose ? a : b))
-      diagnostic(loc, "disabled type in substitution", "E.template.disabled");
-    return choose ? a : b;
-  }
   Ty t = type_id(true);
   if (op == "binding_element") {
     need(",");
@@ -199,16 +188,12 @@ Ty Parser::transform() {
     return elements[index]->type;
   }
   need(")");
-  if (op == "remove_reference")
-    return t->ref() ? t->elem : t;
   if (op == "remove_const")
     return ty.qualify(t->plain, false, t->is_volatile);
   if (op == "remove_volatile")
     return ty.qualify(t->plain, t->is_const);
   if (op == "remove_cv")
     return t->plain;
-  if (op == "remove_cvref")
-    return (t->ref() ? t->elem : t)->plain;
   if (op == "add_const")
     return ty.qualify(t, true);
   if (op == "add_volatile")
@@ -229,8 +214,6 @@ Ty Parser::transform() {
     return ty.decay(t);
   if (op == "underlying_type" && t->k == K::Enum)
     return t->elem;
-  if (op == "type_identity")
-    return t;
   if (op == "make_signed" || op == "make_unsigned") {
     if (!(t->integral() || t->k == K::Enum) || t->k == K::Bool)
       diagnostic(loc,
@@ -258,7 +241,7 @@ Expr Parser::trait() {
   auto op = identifier().text;
   need(",");
   Ty t = type_id(true);
-  if (op == "extent" || op == "rank" || op == "alignment_of") {
+  if (op == "extent" || op == "rank") {
     uint64_t result = 0;
     if (op == "extent") {
       auto depth = take(",") ? constant(ctx, expression(2)) : 0;
@@ -268,14 +251,11 @@ Expr Parser::trait() {
       }
       if (t->array())
         result = t->count;
-    } else if (op == "rank") {
+    } else {
       while (t->array()) {
         t = t->elem;
         ++result;
       }
-    } else {
-      complete_class(t->ref() ? t->elem : t, loc);
-      result = t->align();
     }
     need(")");
     return ctx.literal(loc, ty.size_type(), result);
@@ -305,8 +285,6 @@ Expr Parser::trait() {
     return !method || (method->access == Access::Public && !method->is_deleted);
   };
   auto test = [&]() -> bool {
-    if (op == "is_same")
-      return t == other();
     if (op == "is_from_primary") {
       // [iterator.assoc.types] Selecting an iterator_traits specialization
       // must not instantiate its definition. Its base classes can test the
@@ -404,7 +382,7 @@ Expr Parser::trait() {
       return t->object() && !t->record->is_union && u->object() &&
              u->record->offset_to(t->record, false) != -1;
     }
-    // The primary type categories, cv queries and is_same only examine
+    // The primary type categories and cv queries only examine
     // the type itself. Later traits can inspect the class definition.
     complete_class(t, loc);
     for (auto type : rest)
