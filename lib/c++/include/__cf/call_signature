@@ -1,0 +1,32 @@
+#pragma once
+namespace std {
+namespace __cf {
+template <class T> struct CallSignature {};
+#define __CF_CALL_SIGNATURE(CVREF, EXCEPT)                                     \
+  template <class R, class C, class... A>                                      \
+  struct CallSignature<R (C::*)(A...) CVREF EXCEPT> {                          \
+    using type = R(A...);                                                      \
+  };
+#define __CF_CALL_QUALIFIERS(CV)                                               \
+  __CF_CALL_SIGNATURE(CV, )                                                    \
+  __CF_CALL_SIGNATURE(CV, noexcept)                                            \
+  __CF_CALL_SIGNATURE(CV &, )                                                  \
+  __CF_CALL_SIGNATURE(CV &, noexcept)
+__CF_CALL_QUALIFIERS()
+__CF_CALL_QUALIFIERS(const)
+__CF_CALL_QUALIFIERS(volatile)
+__CF_CALL_QUALIFIERS(const volatile)
+#undef __CF_CALL_QUALIFIERS
+#undef __CF_CALL_SIGNATURE
+#if __cplusplus >= 202302L
+template <class R, class... A> struct CallSignature<R (*)(A...)> {
+  using type = R(A...);
+};
+template <class R, class... A> struct CallSignature<R (*)(A...) noexcept> {
+  using type = R(A...);
+};
+#endif
+template <class F>
+using DeducedSignature = typename CallSignature<decltype(&F::operator())>::type;
+} // namespace __cf
+} // namespace std

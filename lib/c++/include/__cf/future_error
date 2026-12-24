@@ -1,0 +1,78 @@
+#pragma once
+#include <system_error>
+
+namespace std {
+enum class future_errc {
+  broken_promise = 1,
+  future_already_retrieved,
+  promise_already_satisfied,
+  no_state
+};
+enum class launch : unsigned { async = 1, deferred = 2 };
+enum class future_status { ready, timeout, deferred };
+
+constexpr launch operator|(launch a, launch b) noexcept {
+  return static_cast<launch>(static_cast<unsigned>(a) |
+                             static_cast<unsigned>(b));
+}
+constexpr launch operator&(launch a, launch b) noexcept {
+  return static_cast<launch>(static_cast<unsigned>(a) &
+                             static_cast<unsigned>(b));
+}
+constexpr launch operator^(launch a, launch b) noexcept {
+  return static_cast<launch>(static_cast<unsigned>(a) ^
+                             static_cast<unsigned>(b));
+}
+constexpr launch operator~(launch a) noexcept {
+  return static_cast<launch>(~static_cast<unsigned>(a));
+}
+constexpr launch &operator|=(launch &a, launch b) noexcept { return a = a | b; }
+constexpr launch &operator&=(launch &a, launch b) noexcept { return a = a & b; }
+constexpr launch &operator^=(launch &a, launch b) noexcept { return a = a ^ b; }
+
+template <> struct is_error_code_enum<future_errc> : true_type {};
+namespace __cf {
+class FutureCategory final : public error_category {
+public:
+  const char *name() const noexcept override { return "future"; }
+  string message(int n) const override {
+    switch (static_cast<future_errc>(n)) {
+    case future_errc::broken_promise:
+      return "Broken promise";
+    case future_errc::future_already_retrieved:
+      return "Future already retrieved";
+    case future_errc::promise_already_satisfied:
+      return "Promise already satisfied";
+    case future_errc::no_state:
+      return "No shared state";
+    }
+    return string("Unknown future error ") + to_string(n);
+  }
+};
+} // namespace __cf
+
+inline const error_category &future_category() noexcept {
+  static __cf::FutureCategory object;
+  return object;
+}
+inline error_code make_error_code(future_errc e) noexcept {
+  return error_code(static_cast<int>(e), future_category());
+}
+inline error_condition make_error_condition(future_errc e) noexcept {
+  return error_condition(static_cast<int>(e), future_category());
+}
+class future_error : public logic_error {
+  error_code __code;
+
+public:
+  explicit future_error(future_errc e)
+      : logic_error(make_error_code(e).message()), __code(make_error_code(e)) {}
+  const error_code &code() const noexcept { return __code; }
+  const char *what() const noexcept override { return logic_error::what(); }
+};
+namespace __cf {
+[[noreturn]] inline void future_failure(future_errc e) {
+  throw future_error(e);
+}
+} // namespace __cf
+} // namespace std

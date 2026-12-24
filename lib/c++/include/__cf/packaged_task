@@ -1,0 +1,104 @@
+#pragma once
+#include <__cf/call_signature>
+#include <__cf/promise>
+
+namespace std {
+namespace __cf {
+// The result, callable and allocator share one control block. The erased
+// reset operation allocates a fresh state before abandoning the old one.
+template <class R, class... Args> struct PackagedState : FutureState<R> {
+  void (*call)(PackagedState *, Args &&...) noexcept;
+  shared_ptr<FutureState<R>> (*restart)(PackagedState *);
+};
+template <class F, class Alloc, class R, class... Args>
+struct TaskModel final : PackagedState<R, Args...> {
+  using Base = PackagedState<R, Args...>;
+  Alloc alloc;
+  F function;
+
+  template <class G>
+  TaskModel(const Alloc &a, G &&f) : alloc(a), function(static_cast<G &&>(f)) {
+    this->call = &TaskModel::execute;
+    this->restart = &TaskModel::renew;
+  }
+  static void execute(Base *state, Args &&...args) noexcept {
+    auto *self = static_cast<TaskModel *>(state);
+    self->invoke(self->function, static_cast<Args &&>(args)...);
+  }
+  static shared_ptr<FutureState<R>> renew(Base *state) {
+    auto *self = static_cast<TaskModel *>(state);
+    if constexpr (is_move_constructible_v<F>)
+      return std::allocate_shared<TaskModel>(self->alloc, self->alloc,
+                                             std::move(self->function));
+    else
+      return std::allocate_shared<TaskModel>(self->alloc, self->alloc,
+                                             self->function);
+  }
+};
+} // namespace __cf
+
+template <class> class packaged_task;
+template <class R, class... Args>
+class packaged_task<R(Args...)> : public __cf::FutureProvider<R> {
+  using State = __cf::PackagedState<R, Args...>;
+  template <class Allocator, class F>
+  void __start(const Allocator &alloc, F &&f) {
+    static_assert(is_invocable_r_v<R, decay_t<F> &, Args...>);
+    using Model = __cf::TaskModel<decay_t<F>, Allocator, R, Args...>;
+    this->__state =
+        std::allocate_shared<Model>(alloc, alloc, static_cast<F &&>(f));
+  }
+  void __run(bool delayed, Args &&...args) {
+    this->__check();
+    auto *state = static_cast<State *>(this->__state.get());
+    state->check_empty();
+    state->stored = true;
+    state->call(state, static_cast<Args &&>(args)...);
+    state->finish(this->__state, delayed);
+  }
+
+public:
+  packaged_task() noexcept = default;
+  template <class F>
+    requires(!is_same_v<remove_cvref_t<F>, packaged_task>)
+  explicit packaged_task(F &&f) {
+    __start(allocator<int>(), static_cast<F &&>(f));
+  }
+#if __cplusplus >= 202603L
+  template <class F, class Allocator>
+    requires(!is_same_v<remove_cvref_t<F>, packaged_task>)
+  explicit packaged_task(allocator_arg_t, const Allocator &a, F &&f) {
+    __start(a, static_cast<F &&>(f));
+  }
+#endif
+  packaged_task(const packaged_task &) = delete;
+  packaged_task &operator=(const packaged_task &) = delete;
+  packaged_task(packaged_task &&) noexcept = default;
+  packaged_task &operator=(packaged_task &&) noexcept = default;
+  void swap(packaged_task &other) noexcept {
+    this->__state.swap(other.__state);
+  }
+  bool valid() const noexcept { return bool(this->__state); }
+  void operator()(Args... args) { __run(false, static_cast<Args &&>(args)...); }
+  void make_ready_at_thread_exit(Args... args) {
+    __run(true, static_cast<Args &&>(args)...);
+  }
+  void reset() {
+    this->__check();
+    auto *state = static_cast<State *>(this->__state.get());
+    auto next = state->restart(state);
+    state->abandon();
+    this->__state.swap(next);
+  }
+};
+template <class R, class... A>
+packaged_task(R (*)(A...)) -> packaged_task<R(A...)>;
+template <class F>
+  requires(is_class_v<F> && requires { typename __cf::DeducedSignature<F>; })
+packaged_task(F) -> packaged_task<__cf::DeducedSignature<F>>;
+
+template <class R, class... Args>
+void swap(packaged_task<R(Args...)> &a, packaged_task<R(Args...)> &b) noexcept {
+  a.swap(b);
+}
+} // namespace std

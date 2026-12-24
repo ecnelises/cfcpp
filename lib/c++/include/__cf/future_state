@@ -1,0 +1,142 @@
+#pragma once
+#include <__cf/exit_actions>
+#include <__cf/future_error>
+#include <__cf/invoke>
+#include <__cf/shared_ptr>
+#include <__cf/thread>
+#include <mutex>
+
+namespace std::__cf {
+template <class R> struct FutureResult {
+  union Storage {
+    char empty;
+    R value;
+    Storage() : empty() {}
+    ~Storage() {}
+  } data;
+  bool active = false;
+  ~FutureResult() {
+    if (active)
+      std::destroy_at(std::addressof(data.value));
+  }
+  void *address() noexcept {
+    return const_cast<remove_cv_t<R> *>(std::addressof(data.value));
+  }
+  template <class T> void set(T &&v) {
+    ::new (address()) R(static_cast<T &&>(v));
+    active = true;
+  }
+  template <class F, class... A> void evaluate(F &f, A &&...args) {
+    ::new (address()) R(std::invoke(f, static_cast<A &&>(args)...));
+    active = true;
+  }
+  R take() { return std::move(data.value); }
+  const R &read() const noexcept { return data.value; }
+};
+template <class R> struct FutureResult<R &> {
+  R *value = nullptr;
+  void set(R &v) noexcept { value = std::addressof(v); }
+  template <class F, class... A> void evaluate(F &f, A &&...args) {
+    set(std::invoke(f, static_cast<A &&>(args)...));
+  }
+  R &take() const noexcept { return *value; }
+  R &read() const noexcept { return *value; }
+};
+template <> struct FutureResult<void> {
+  void set() noexcept {}
+  template <class F, class... A> void evaluate(F &f, A &&...args) {
+    std::invoke(f, static_cast<A &&>(args)...);
+  }
+  void take() const noexcept {}
+  void read() const noexcept {}
+};
+
+// Only return objects own this handle. A running worker can retain the
+// result independently, so releasing the last return object still joins it.
+struct AsyncThread {
+  thread worker;
+  once_flag joined;
+  void join() {
+    std::call_once(joined, [this] { worker.join(); });
+  }
+  ~AsyncThread() {
+    if (worker.joinable())
+      worker.join();
+  }
+};
+
+template <class R> struct FutureState : ExitAction {
+  static constexpr unsigned pending = 0, deferred = 1, ready = 2;
+
+  mutex writing;
+  bool stored = false;
+  atomic<bool> retrieved{false};
+  atomic<unsigned> phase{pending};
+  FutureResult<R> result;
+  exception_ptr error;
+  shared_ptr<FutureState> until_exit;
+  void (*evaluate)(FutureState *) noexcept = nullptr;
+
+  void retrieve() {
+    if (retrieved.exchange(true))
+      future_failure(future_errc::future_already_retrieved);
+  }
+  void check_empty() const {
+    if (stored)
+      future_failure(future_errc::promise_already_satisfied);
+  }
+  void publish() noexcept {
+    phase.store(ready, memory_order_release);
+    notify_waiters(this, true);
+  }
+  static void publish_at_exit(ExitAction *action) noexcept {
+    auto *state = static_cast<FutureState *>(action);
+    auto hold = std::move(state->until_exit);
+    state->publish();
+  }
+  void finish(const shared_ptr<FutureState> &owner, bool delayed) noexcept {
+    stored = true;
+    if (delayed) {
+      until_exit = owner;
+      run = &FutureState::publish_at_exit;
+      schedule_exit(this);
+    } else
+      publish();
+  }
+  void abandon() noexcept {
+    if (!stored && retrieved.load()) {
+      try {
+        throw future_error(future_errc::broken_promise);
+      } catch (...) {
+        error = std::current_exception();
+      }
+      publish();
+    }
+  }
+  template <class F, class... A> void invoke(F &f, A &&...args) noexcept {
+    try {
+      result.evaluate(f, static_cast<A &&>(args)...);
+    } catch (...) {
+      error = std::current_exception();
+    }
+  }
+  bool is_ready() const noexcept {
+    return phase.load(memory_order_acquire) == ready;
+  }
+  void wait() {
+    unsigned expected = deferred;
+    if (phase.compare_exchange_strong(expected, pending))
+      evaluate(this);
+    wait_for_success(this, [this] { return is_ready(); });
+  }
+  template <class Clock, class D>
+  future_status wait_until(const chrono::time_point<Clock, D> &end) {
+    if (phase.load(memory_order_acquire) == deferred)
+      return future_status::deferred;
+    return wait_for_success(
+               this, [this] { return is_ready(); }, end)
+               ? future_status::ready
+               : future_status::timeout;
+  }
+};
+} // namespace std::__cf

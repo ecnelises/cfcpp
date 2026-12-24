@@ -1,0 +1,72 @@
+#pragma once
+#include <__cf/future_reader>
+
+namespace std {
+namespace __cf {
+template <class R, class F, class... Args> struct AsyncTask : FutureState<R> {
+  struct Call {
+    decay_t<F> function;
+    tuple<decay_t<Args>...> arguments;
+
+    Call(F &&f, Args &&...args)
+        : function(static_cast<F &&>(f)),
+          arguments(static_cast<Args &&>(args)...) {}
+    R operator()() {
+      return std::apply(std::move(function), std::move(arguments));
+    }
+  };
+  unique_ptr<Call> call;
+
+  AsyncTask(F &&f, Args &&...args)
+      : call(new Call(static_cast<F &&>(f), static_cast<Args &&>(args)...)) {}
+  static void execute(FutureState<R> *base) noexcept {
+    auto *self = static_cast<AsyncTask *>(base);
+    self->invoke(*self->call);
+    self->call.reset();
+  }
+  static void run_deferred(FutureState<R> *state) noexcept {
+    execute(state);
+    state->publish();
+  }
+  static void run_async(shared_ptr<FutureState<R>> state) noexcept {
+    execute(state.get());
+    state->finish(state, true);
+  }
+};
+} // namespace __cf
+
+template <class F, class... Args>
+future<invoke_result_t<decay_t<F>, decay_t<Args>...>>
+async(launch policy, F &&f, Args &&...args) {
+  __builtin_cfcpp_precondition(policy == launch::async ||
+                               policy == launch::deferred ||
+                               policy == (launch::async | launch::deferred));
+  using R = invoke_result_t<decay_t<F>, decay_t<Args>...>;
+  using Task = __cf::AsyncTask<R, F, Args...>;
+  // Materialize once, even if thread creation fails and deferred
+  // execution is one of the caller's permitted policies.
+  shared_ptr<__cf::FutureState<R>> state = std::make_shared<Task>(
+      static_cast<F &&>(f), static_cast<Args &&>(args)...);
+  if ((policy & launch::async) == launch::async) {
+    auto job = std::make_shared<__cf::AsyncThread>();
+    try {
+      job->worker = thread(&Task::run_async, state);
+      return future<R>(std::move(state), std::move(job));
+    } catch (const system_error &e) {
+      if (policy == launch::async ||
+          e.code() != errc::resource_unavailable_try_again)
+        throw;
+    }
+  }
+  state->evaluate = &Task::run_deferred;
+  state->phase.store(__cf::FutureState<R>::deferred);
+  return future<R>(std::move(state));
+}
+template <class F, class... Args>
+  requires(!is_same_v<remove_cvref_t<F>, launch>)
+future<invoke_result_t<decay_t<F>, decay_t<Args>...>> async(F &&f,
+                                                            Args &&...args) {
+  return std::async(launch::async | launch::deferred, static_cast<F &&>(f),
+                    static_cast<Args &&>(args)...);
+}
+} // namespace std

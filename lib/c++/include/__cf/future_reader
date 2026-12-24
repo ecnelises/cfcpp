@@ -1,0 +1,88 @@
+#pragma once
+#include <__cf/future_state>
+
+namespace std {
+template <class R> class future;
+template <class R> class shared_future;
+
+namespace __cf {
+template <class R> class FutureReader {
+protected:
+  shared_ptr<FutureState<R>> __state;
+  shared_ptr<AsyncThread> __thread;
+  FutureReader() noexcept = default;
+  FutureReader(shared_ptr<FutureState<R>> state,
+               shared_ptr<AsyncThread> worker) noexcept
+      : __state(std::move(state)), __thread(std::move(worker)) {}
+  void __check() const {
+    if (!__state)
+      future_failure(future_errc::no_state);
+  }
+  void __ready() const {
+    wait();
+    if (__state->error)
+      std::rethrow_exception(__state->error);
+  }
+
+public:
+  bool valid() const noexcept { return bool(__state); }
+  void wait() const {
+    __check();
+    __state->wait();
+    if (__thread)
+      __thread->join();
+  }
+  template <class Clock, class D>
+  future_status wait_until(const chrono::time_point<Clock, D> &end) const {
+    __check();
+    auto status = __state->wait_until(end);
+    if (status == future_status::ready && __thread)
+      __thread->join();
+    return status;
+  }
+  template <class Rep, class Period>
+  future_status wait_for(const chrono::duration<Rep, Period> &delay) const {
+    return wait_until(deadline(delay));
+  }
+};
+} // namespace __cf
+
+template <class R> class future : public __cf::FutureReader<R> {
+  using Base = __cf::FutureReader<R>;
+
+public:
+  future() noexcept = default;
+  future(const future &) = delete;
+  future(future &&) noexcept = default;
+  future &operator=(const future &) = delete;
+  future &operator=(future &&) noexcept = default;
+  explicit future(shared_ptr<__cf::FutureState<R>> state,
+                  shared_ptr<__cf::AsyncThread> worker = {}) noexcept
+      : Base(std::move(state), std::move(worker)) {}
+  shared_future<R> share() noexcept {
+    return shared_future<R>(std::move(*this));
+  }
+  R get() {
+    // Release the unique reference even when the stored exception or a
+    // throwing move prevents the result from reaching the caller.
+    future owner(std::move(*this));
+    owner.__ready();
+    return owner.__state->result.take();
+  }
+};
+template <class R> class shared_future : public __cf::FutureReader<R> {
+  using Base = __cf::FutureReader<R>;
+
+public:
+  shared_future() noexcept = default;
+  shared_future(const shared_future &) noexcept = default;
+  shared_future(shared_future &&) noexcept = default;
+  shared_future(future<R> &&other) noexcept : Base(std::move(other)) {}
+  shared_future &operator=(const shared_future &) noexcept = default;
+  shared_future &operator=(shared_future &&) noexcept = default;
+  add_lvalue_reference_t<add_const_t<R>> get() const {
+    this->__ready();
+    return this->__state->result.read();
+  }
+};
+} // namespace std

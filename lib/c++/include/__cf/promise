@@ -1,0 +1,97 @@
+#pragma once
+#include <__cf/future_reader>
+
+namespace std {
+namespace __cf {
+template <class R> class FutureProvider {
+protected:
+  shared_ptr<FutureState<R>> __state;
+  void __check() const {
+    if (!__state)
+      future_failure(future_errc::no_state);
+  }
+  FutureProvider() noexcept = default;
+  FutureProvider(FutureProvider &&) noexcept = default;
+  FutureProvider &operator=(FutureProvider &&other) noexcept {
+    FutureProvider(std::move(other)).__state.swap(__state);
+    return *this;
+  }
+  ~FutureProvider() {
+    if (__state)
+      __state->abandon();
+  }
+
+public:
+  future<R> get_future() {
+    __check();
+    __state->retrieve();
+    return future<R>(__state);
+  }
+};
+
+template <class R> class PromiseStore : public FutureProvider<R> {
+protected:
+  template <class... Args> void __set(bool delayed, Args &&...args) {
+    this->__check();
+    auto &state = *this->__state;
+    lock_guard guard(state.writing);
+    state.check_empty();
+    state.result.set(static_cast<Args &&>(args)...);
+    state.finish(this->__state, delayed);
+  }
+  void __exception(bool delayed, exception_ptr p) {
+    this->__check();
+    __builtin_cfcpp_precondition(bool(p));
+    auto &state = *this->__state;
+    lock_guard guard(state.writing);
+    state.check_empty();
+    state.error = std::move(p);
+    state.finish(this->__state, delayed);
+  }
+};
+
+template <class R> class PromiseValue : public PromiseStore<R> {
+public:
+  void set_value(const R &v) { this->__set(false, v); }
+  void set_value(R &&v) { this->__set(false, std::move(v)); }
+  void set_value_at_thread_exit(const R &v) { this->__set(true, v); }
+  void set_value_at_thread_exit(R &&v) { this->__set(true, std::move(v)); }
+};
+template <class R> class PromiseValue<R &> : public PromiseStore<R &> {
+public:
+  void set_value(R &v) { this->__set(false, v); }
+  void set_value_at_thread_exit(R &v) { this->__set(true, v); }
+};
+template <> class PromiseValue<void> : public PromiseStore<void> {
+public:
+  void set_value() { __set(false); }
+  void set_value_at_thread_exit() { __set(true); }
+};
+} // namespace __cf
+
+template <class R> class promise : public __cf::PromiseValue<R> {
+public:
+  promise() { this->__state = std::make_shared<__cf::FutureState<R>>(); }
+  template <class Allocator> promise(allocator_arg_t, const Allocator &a) {
+    this->__state = std::allocate_shared<__cf::FutureState<R>>(a);
+  }
+  promise(promise &&) noexcept = default;
+  promise(const promise &) = delete;
+  promise &operator=(promise &&) noexcept = default;
+  promise &operator=(const promise &) = delete;
+  void swap(promise &other) noexcept { this->__state.swap(other.__state); }
+  void set_exception(exception_ptr p) {
+    this->__exception(false, std::move(p));
+  }
+  void set_exception_at_thread_exit(exception_ptr p) {
+    this->__exception(true, std::move(p));
+  }
+};
+template <class R> void swap(promise<R> &a, promise<R> &b) noexcept {
+  a.swap(b);
+}
+#if __cplusplus < 202603L
+template <class R, class Alloc>
+struct uses_allocator<promise<R>, Alloc> : true_type {};
+#endif
+} // namespace std
