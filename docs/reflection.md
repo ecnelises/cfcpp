@@ -1,0 +1,116 @@
+# C++26 reflection
+
+Select `-std=c++26`. The [reflection operator](https://timsong-cpp.github.io/cppwp/n5050/expr.reflect)
+and [splices](https://timsong-cpp.github.io/cppwp/n5050/basic.splice) work
+without a header. [`<meta>`](../lib/c++/include/meta) provides the name
+`std::meta::info` for `decltype(^^::)`, queries, traits and facilities for
+generating declarations. The implementation tracks the N5050 draft.
+
+~~~cpp
+#include <meta>
+
+struct Pair { int first, second; };
+
+constexpr auto members = std::define_static_array(
+    std::meta::nonstatic_data_members_of(
+        ^^Pair, std::meta::access_context::current()));
+
+int sum(Pair p) {
+  int result = 0;
+  template for (constexpr auto member : members) {
+    result += p.[:member:];
+  }
+  return result;
+}
+
+int main() { return sum({19, 23}); }
+~~~
+
+`members` retains the two field declarations in order. Each iteration of
+the [expansion statement](status.md#expansion-statements) selects one
+declaration at translation time. The generated function reads the two
+integer fields of its argument at runtime.
+
+## Identity and storage
+
+The [frontend](../src/front/reflection.cpp) interns reflections within a
+translation. A handle fits in one VM word. Its numeric value is private to
+the evaluation machinery. Template specialization keys use the identity
+of the represented entity. For example, `^^T` for a type alias is distinct
+from `dealias(^^T)`. The latter represents the underlying type. A type-id
+such as `^^T*` uses the denoted type in forming the pointer.
+
+The checked VM resolves [queries](../src/front/reflection_query.cpp)
+against the declarations of the current translation. For automatic
+variables, each call frame can bind a declaration to a live object.
+[Recursive invocations](../tests/conformance/cases/library/reflect-automatic-recursive.cpp)
+can therefore read different values through the same reflection.
+`constant_of` captures a value. `object_of` identifies an object with static
+storage duration. `extract<T&>` binds a reference when permitted.
+
+* A reflected scalar has a type and a target value. Class values use the
+  same template parameter objects as ordinary constant template arguments.
+  [Separate units](../tests/conformance/cases/library/reflect-object-units.cpp)
+  can link to the same object.
+* `std::define_static_string` and `std::define_static_array` promote
+  data into read-only storage. A string literal contributes just one final
+  terminator. Other ranges contribute every element, including any
+  embedded nulls. Text returned by a [name query](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.names)
+  has a terminator too, but a pointer into that text cannot be a constant
+  template argument. Use `std::define_static_string` to promote a name.
+* During promotion the VM exports target bytes, active union members and
+  symbolic relocations. It rejects references to transient storage.
+  Reflection handles and other consteval-only objects stay in the
+  evaluator. A promoted array of integers or characters can be used by
+  native code.
+
+## Queries and generation
+
+Use `access_context::current()` for access checks in the caller's lexical
+scope, `unprivileged()` for the global namespace and `unchecked()` to
+enumerate private members as well. `via` selects a designating class.
+Class members are returned in declaration order, followed by synthesized
+special members. Namespace queries use source locations for a reproducible
+order. The [type trait queries](../src/front/reflection_traits.cpp) reuse
+the library's specializations with the actual reflected types.
+
+An [annotation](https://timsong-cpp.github.io/cppwp/n5050/dcl.attr.annotation)
+such as `[[=42]]` carries a structural constant. Equal constants in two
+occurrences produce distinct annotations. `annotations_of` accepts an
+optional type filter, and `extract<int>` can recover the value above.
+
+A `consteval` block can build a list of `data_member_spec` results and
+pass it to `define_aggregate`. The [example](../tests/conformance/cases/library/reflect-aggregate-clone.cpp)
+copies the names and types of two fields into a forward-declared class.
+The [definition](../src/front/reflection_aggregate.cpp) uses the target
+layout rules, checks member names and bit-field widths, and completes
+special members. The supported alignment limit is 16 bytes.
+`no_unique_address` is recorded in a member description. The layout
+currently assigns distinct storage to potentially overlapping members.
+
+A failed query can throw [`std::meta::exception`](../lib/c++/include/__cf/meta_exception)
+during constant evaluation. `from()` identifies the query and `where()`
+describes its call site. An escaping exception in a required constant
+expression causes a diagnostic. Evaluation limits and hard errors in a
+nested instantiation still stop translation.
+
+## Verification and limits
+
+~~~sh
+build/bin/cfcpp-check --headers -std=c++26
+python3 tests/conformance/run.py --bin build/bin --strict --filter '/(reflect-|type-order-)'
+python3 tests/run.py build/bin Source.test_reflection_traits
+~~~
+
+The [trait checks](../tests/programs/reflection_traits.cpp) compare library
+and reflection queries. Header acceptance checks translation and IR
+verification. Neither test establishes full clause coverage.
+
+The current model uses the declarations visible to the parser when the
+query runs. Evaluation contexts spanning module imports, default member
+initializers, template instantiation and repeated evaluations can require
+different visibility or injection timing. A successful aggregate definition
+becomes visible immediately. Delayed injection and rollback across nested
+evaluations are incomplete. Other gaps include overload sets in template
+splices, reachability of implicit special members, and some pointer
+qualification and closure conversions during extraction.

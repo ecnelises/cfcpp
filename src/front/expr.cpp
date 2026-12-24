@@ -200,6 +200,12 @@ Ty Parser::enclosed_type() {
 Expr Parser::prefix() {
   Depth guard(*this);
   auto t = peek();
+  if (take("^^"))
+    return reflect_expression(t.loc);
+  if (is("&") && is("[:", 1)) {
+    pop();
+    return splice_expression(nullptr, false, true);
+  }
   if (take("co_await") || take("co_yield")) {
     start_coroutine(t.loc);
     if (handler_depth || static_init_depth)
@@ -399,6 +405,8 @@ Expr Parser::prefix() {
 }
 Expr Parser::primary() {
   Token t = peek();
+  if (is("[:") || (is("template") && is("[:", 1)))
+    return splice_expression();
   if (is("[")) {
     try {
       return lambda();
@@ -658,6 +666,10 @@ Expr Parser::postfix(Expr e) {
         e->text = "[]";
       }
     } else if (take(".") || take("->")) {
+      if (is("[:") || (is("template") && is("[:", 1))) {
+        e = splice_expression(e, t.is("->"));
+        continue;
+      }
       if (take("~")) {
         e = explicit_destructor(e, t.is("->"), t.loc);
         continue;

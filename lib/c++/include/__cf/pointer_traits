@@ -45,7 +45,7 @@ struct Difference<P> {
 template <class T> constexpr T *addressof(T &object) noexcept {
   return __builtin_addressof(object);
 }
-template <class T> const T *addressof(const T &&) = delete;
+template <class T> constexpr const T *addressof(const T &&) = delete;
 
 template <class P> struct pointer_traits {};
 template <class P>

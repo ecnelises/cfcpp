@@ -345,6 +345,9 @@ int main() { example::Site::record(); }
         def test_simd_math(self):
             self.check_native_model("simd_math", 26, "116 SIMD math calls\n")
 
+        def test_reflection_traits(self):
+            self.check_native_model("reflection_traits", 26, "114 reflection traits\n")
+
         def test_linalg_products(self):
             self.check_native_model("linalg_products", 26, "9216 matrix systems\n")
 
@@ -1075,6 +1078,7 @@ int main() {
                     self.assertEqual([h for h in data["headers"] if h["status"] == "rejected"], [])
                     self.assertEqual(len({h["name"] for h in data["headers"]}), count)
                     accepted = {h["name"] for h in data["headers"] if h["status"] == "accepted"}
+                    self.assertEqual(len(accepted), count)
                     self.assertIn("chrono", accepted)
                     self.assertTrue({"thread", "stop_token", "barrier", "latch", "semaphore"} <= accepted)
                     self.assertTrue({"mutex", "shared_mutex", "condition_variable", "future"} <= accepted)
@@ -1097,6 +1101,7 @@ int main() {
                     self.assertEqual("debugging" in accepted, year >= 26)
                     self.assertEqual("simd" in accepted, year >= 26)
                     self.assertEqual("contracts" in accepted, year >= 26)
+                    self.assertEqual("meta" in accepted, year >= 26)
                     self.assertEqual("hazard_pointer" in accepted, year >= 26)
                     self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)

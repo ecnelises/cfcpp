@@ -1,7 +1,7 @@
 // Included by <concepts> within namespace std. Keep the deleted overload
 // local to the ADL probe, away from the public customization point object.
 namespace __cf_swap {
-template <class T> void swap(T &, T &) = delete;
+template <class T> constexpr void swap(T &, T &) = delete;
 template <class T>
 concept ClassOrEnum =
     is_class_v<remove_cvref_t<T>> || is_union_v<remove_cvref_t<T>> ||

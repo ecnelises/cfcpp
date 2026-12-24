@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -72,6 +73,16 @@ void Parser::attributes(Function *target) {
       auto attr = pop();
       if (attr.is(","))
         continue;
+      if (attr.is("=")) {
+        since(26, attr.loc, "annotation");
+        if (!scope.empty())
+          diagnostic(attr.loc, "annotation in a scoped attribute list",
+                     "E.annotation");
+        read_annotation();
+        if (!is(",") && !is("]"))
+          error("expected ',' or ']' after annotation");
+        continue;
+      }
       auto prefix = scope;
       if (take("::")) {
         prefix = attr.text;
@@ -292,9 +303,9 @@ string Parser::operator_id(Ty *conversion) {
 bool Parser::followed_by_scope() const {
   int depth = 0, parens = 0;
   for (size_t i = is("decltype") ? 1 : 0; pos + i < tokens.size(); ++i) {
-    if (is("(", i) || is("{", i) || is("[", i))
+    if (is("(", i) || is("{", i) || is("[", i) || is("[:", i))
       ++parens;
-    if (is(")", i) || is("}", i) || is("]", i))
+    if (is(")", i) || is("}", i) || is("]", i) || is(":]", i))
       --parens;
     if (parens < 0)
       return false;
@@ -328,6 +339,18 @@ void Parser::resolve_qualifier(string &name, const Loc &loc) const {
 }
 string Parser::qualified_id(bool ops, Record *object, Ty *conversion) {
   string name = take("::") ? "::" : "";
+  if (is("[:")) {
+    auto where = peek().loc;
+    auto id = splice();
+    auto &r = reflections(ctx).get(id, where);
+    if (r.represents_type())
+      complete_class(r.type, where);
+    else if (r.kind != Entity::Namespace)
+      diagnostic(where, "invalid splice qualifier", "E.splice.qualifier");
+    name = r.name + "::";
+    need("::");
+    take("template");
+  }
   if (is("decltype")) {
     auto where = peek().loc;
     auto type = decltype_specifier();
@@ -487,6 +510,8 @@ void Parser::alias(string name, Ty t, Loc loc) {
   if (table.contains(name) && table.at(name) != t)
     diagnostic(loc, "conflicting type alias '" + name + "'");
   table[name] = t;
+  if (ctx.opt.dialect.year >= 26 && !fn && (name != t->name || t->k == K::Info))
+    reflections(ctx).locations.try_emplace(name, loc);
   publish(name, t);
   if (owner && !fn) {
     ctx.type_access[name] = {owner, member_access};

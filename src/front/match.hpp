@@ -14,6 +14,7 @@ struct TemplateValue {
   string key;
 };
 TemplateValue template_value(Context &ctx, Expr expression);
+TemplateValue parameter_image(Context &ctx, Variable temp);
 bool equivalent_values(Context &ctx, Expr left, Expr right);
 
 // Ordinary call parameters permit implicit conversions. The arguments

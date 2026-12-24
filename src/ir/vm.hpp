@@ -1,6 +1,7 @@
 #pragma once
 #include "ir/ir.hpp"
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
@@ -119,6 +120,7 @@ class VM {
     bool saved_context = false;
     int signal = 0;
     bool pending = false, aborting = false;
+    vector<std::pair<uint64_t, Value>> bindings;
   };
   struct Thread {
     uint64_t id = 1;
@@ -151,6 +153,8 @@ class VM {
   uint64_t next_thread = 2, next_serial = 1, slice = UINT64_MAX;
   uint64_t time_offset = 0;
   uint64_t template_data(const Data &d);
+  std::deque<Data> published;
+  string export_object(Value object, Data &dest);
   void relocate(const Data &d, uint64_t address);
   void enter(Thread &thread, const Function &function, vector<Value> args,
              int destination = 0, const vector<string> *types = nullptr);
@@ -309,6 +313,15 @@ public:
   vector<string> program_arguments;
   uint64_t run(const string &name, const vector<uint64_t> &args = {});
   string materialize(const string &initializer, Data &dest);
+  // Only the compiler's constant evaluator installs this service. No
+  // frontend declaration or host address is represented in CFIR.
+  std::function<uint64_t(string_view, std::span<const uint64_t>, const Loc &)>
+      constant_call;
+  uint64_t publish(const Data &data);
+  std::pair<string, int64_t> symbol_at(uint64_t address) const;
+  std::optional<string> snapshot(uint64_t address, Data &dest);
+  uint64_t local_address(uint64_t id) const;
+  const auto &call_trace() const { return current->trace; }
   uint64_t address(const string &sym);
   const Function *function_at(uint64_t p) const;
   string read(uint64_t p, size_t n);

@@ -393,7 +393,11 @@ Tokens lex(string_view source, string path, Dialect d) {
         "||",   "*=",  "/=",  "%=",  "+=",  "-=",  "&=", "^=", "|=",
         "##",   "<:",  ":>",  "<%",  "%>",  "%:"};
     int n = 1;
-    if (!tail.starts_with("<::") || at(p + 3) == ':' || at(p + 3) == '>')
+    if (d.year >= 26 && (tail.starts_with("^^") || tail.starts_with(":]") ||
+                         (tail.starts_with("[:") && at(p + 2) != '>' &&
+                          (at(p + 2) != ':' || at(p + 3) == ':'))))
+      n = 2;
+    else if (!tail.starts_with("<::") || at(p + 3) == ':' || at(p + 3) == '>')
       for (auto m : multi)
         if (tail.starts_with(m)) {
           n = m.size();

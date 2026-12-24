@@ -3,6 +3,7 @@
 #include "ir/ir.hpp"
 #include "tools/options.hpp"
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -49,6 +50,7 @@ enum class K {
   Float64,
   Null,
   Auto,
+  Info,
   Deduced,
   Ptr,
   Member,
@@ -94,7 +96,8 @@ struct Type {
   bool object() const { return k == K::Record; }
   bool aggregate() const { return object() || array(); }
   bool scalar() const {
-    return number() || ptr() || member() || k == K::Null || k == K::Enum;
+    return number() || ptr() || member() || k == K::Null || k == K::Enum ||
+           k == K::Info;
   }
   bool placeholder() const {
     auto t = this;
@@ -253,7 +256,7 @@ struct Variable {
   string thread_init;
   bool definition_requested = false;
   size_t declared_at = 0;
-  bool object_parameter = false;
+  bool object_parameter = false, requirement_parameter = false;
   bool imported = false;
   bool is_base = false, is_virtual_base = false;
   int link_offset = 0;
@@ -360,6 +363,7 @@ struct Record {
   // The presence of a constructor template affects aggregate status even
   // before any specialization has entered the method table.
   bool has_constructor_template = false;
+  bool has_constexpr_constructor_template = false;
   bool is_final = false, abstract = false, virtual_destructor = false;
   Function *deallocation = nullptr;
   SpecialMember default_ctor, destructor;
@@ -428,6 +432,9 @@ struct BlockFunctions {
 struct Scope {
   Map<Variable *> vars;
   Map<Ty> names;
+  // A simple reflection-name can denote an alias declaration, while
+  // ordinary lookup continues to use its canonical target.
+  Map<uint64_t> alias_reflections;
   vector<string> using_ns;
   Map<string> namespace_alias;
   Map<vector<string>> using_functions;
@@ -539,6 +546,9 @@ struct ActiveConstraint {
   std::pair<const Template *, string_view> identity;
   Loc loc;
 };
+struct ReflectionStore;
+bool structural(Ty type);
+bool consteval_only(Ty type);
 struct Context {
   const Options &opt;
   std::optional<ModuleVisibility> modules;
@@ -576,6 +586,7 @@ struct Context {
   std::unordered_set<string> namespaces;
   Map<vector<string>> inline_namespaces;
   Map<vector<string>> namespace_uses;
+  std::shared_ptr<ReflectionStore> reflections;
   vector<ir::Data> strings;
   Map<string> literals;
   bool exceptions = false;

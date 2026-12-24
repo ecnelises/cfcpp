@@ -1,6 +1,7 @@
 #include "front/diagnostic.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 #include <functional>
 
@@ -315,7 +316,19 @@ void Lower::global(Variable &v) {
   if (done)
     b.mark(done);
 }
+// [meta.reflection.extract] Only the evaluation that began the lifetime
+// can access an automatic object. Bind the declaration in the current
+// invocation so recursion cannot overwrite a caller's address.
+void Lower::bind_reflection(Variable *v) {
+  if (!eval || !ctx.reflections || !ctx.reflections->locals.contains(v))
+    return;
+  auto id = ctx.reflections->variable(v);
+  external("__cf_meta_bind", ir::Void, {b.literal(id, ir::U64), locals.at(v)});
+}
 void Lower::declare(Variable *v) {
+  if (!eval && ctx.reflections && ctx.reflections->active && v->constant &&
+      consteval_only(v->type))
+    return;
   if (v->storage == Storage::Global) {
     if ((!v->image && v->init) || (!eval && !v->finalizer.empty()))
       global(*v);
@@ -325,6 +338,7 @@ void Lower::declare(Variable *v) {
   auto start = temps.size();
   if (v->type->ref()) {
     locals[v] = place(v->init);
+    bind_reflection(v);
     if (v->name == ".range" && ctx.opt.dialect.year >= 23) {
       // [class.temporary] Preserve temporaries of the for-range-initializer
       // in construction order. By-value parameter copies have no origin.
@@ -346,6 +360,7 @@ void Lower::declare(Variable *v) {
   }
   if (checked && const_object(v->type))
     protect(p, v->type);
+  bind_reflection(v);
   live.push_back({p, v->type});
 }
 void Lower::destroy(int p, Ty type, bool as_base) {
@@ -755,6 +770,7 @@ void Lower::function(Function &f, bool as_base) {
       store(dst, param, t);
       live.push_back({dst, t});
     }
+    bind_reflection(v);
   }
   parameters_end = live.size();
   preconditions();

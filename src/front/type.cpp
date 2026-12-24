@@ -76,6 +76,7 @@ ir::Type Type::ir_type() const {
   case LLong:
     return ir::I64;
   case ULLong:
+  case Info:
     return ir::U64;
   case Float:
   case Float32:
@@ -132,7 +133,37 @@ TypeSystem::TypeSystem(Target t) : target(t) {
   make(Float64, "__cf_float64", 8);
   make(Null, "decltype(nullptr)", 8);
   make(Auto, "auto", 0);
+  basic[int(Info)] = add({Info, "std::meta::info", 8, 8});
   decltype_auto = add({K::Auto, "decltype(auto)"});
+}
+bool consteval_only(Ty t) {
+  // Follow pointer, reference and member edges too. A class can point
+  // back to itself, even through its own function signatures.
+  std::unordered_set<Ty> visited;
+  auto visit = [&](auto &&walk, Ty type) -> bool {
+    if (!type)
+      return false;
+    type = type->plain;
+    if (type->k == K::Info)
+      return true;
+    if (type->array() || type->ref() || type->ptr())
+      return walk(walk, type->elem);
+    if (type->member())
+      return walk(walk, type->record->type) || walk(walk, type->elem);
+    if (type->k == K::Fn) {
+      if (walk(walk, type->elem))
+        return true;
+      for (auto p : type->params)
+        if (walk(walk, p))
+          return true;
+    } else if (type->object() && visited.insert(type).second) {
+      for (auto f : type->record->fields)
+        if (walk(walk, f->type))
+          return true;
+    }
+    return false;
+  };
+  return visit(visit, t);
 }
 Ty TypeSystem::intern(Type t) {
   string key = to_string(int(t.k)) + ":" + to_string(uintptr_t(t.elem)) + ":" +

@@ -1,0 +1,251 @@
+#pragma once
+#include <__cf/version_meta>
+#if __cplusplus >= 202603L
+#include <compare>
+#include <initializer_list>
+#include <source_location>
+#include <string_view>
+
+namespace std::__cf {
+struct ReflectionAccess {
+  static consteval source_location location(uint_least32_t line,
+                                            uint_least32_t column,
+                                            const char *file,
+                                            const char *function) {
+    source_location result;
+    result.__line = line;
+    result.__column = column;
+    result.__file = file;
+    result.__function = function;
+    return result;
+  }
+};
+} // namespace std::__cf
+
+namespace std::meta {
+using info = decltype(^^::);
+} // namespace std::meta
+
+#include <__cf/meta_exception>
+
+namespace std::meta {
+
+enum class operators {
+  op_new,
+  op_delete,
+  op_array_new,
+  op_array_delete,
+  op_co_await,
+  op_parentheses,
+  op_square_brackets,
+  op_arrow,
+  op_arrow_star,
+  op_tilde,
+  op_exclamation,
+  op_plus,
+  op_minus,
+  op_star,
+  op_slash,
+  op_percent,
+  op_caret,
+  op_ampersand,
+  op_equals,
+  op_pipe,
+  op_plus_equals,
+  op_minus_equals,
+  op_star_equals,
+  op_slash_equals,
+  op_percent_equals,
+  op_caret_equals,
+  op_ampersand_equals,
+  op_pipe_equals,
+  op_equals_equals,
+  op_exclamation_equals,
+  op_less,
+  op_greater,
+  op_less_equals,
+  op_greater_equals,
+  op_spaceship,
+  op_ampersand_ampersand,
+  op_pipe_pipe,
+  op_less_less,
+  op_greater_greater,
+  op_less_less_equals,
+  op_greater_greater_equals,
+  op_plus_plus,
+  op_minus_minus,
+  op_comma
+};
+using enum operators;
+
+#define __CF_META_QUERY(R, Name)                                               \
+  extern "C" consteval R __cf_meta_##Name(info);                               \
+  consteval R Name(info r) { return __detail::checked(__cf_meta_##Name(r)); }
+__CF_META_QUERY(operators, operator_of)
+__CF_META_QUERY(bool, has_identifier)
+__CF_META_QUERY(info, type_of)
+__CF_META_QUERY(info, object_of)
+__CF_META_QUERY(info, constant_of)
+__CF_META_QUERY(bool, is_public)
+__CF_META_QUERY(bool, is_protected)
+__CF_META_QUERY(bool, is_private)
+__CF_META_QUERY(bool, is_virtual)
+__CF_META_QUERY(bool, is_pure_virtual)
+__CF_META_QUERY(bool, is_override)
+__CF_META_QUERY(bool, is_final)
+__CF_META_QUERY(bool, is_deleted)
+__CF_META_QUERY(bool, is_defaulted)
+__CF_META_QUERY(bool, is_user_provided)
+__CF_META_QUERY(bool, is_user_declared)
+__CF_META_QUERY(bool, is_explicit)
+__CF_META_QUERY(bool, is_noexcept)
+__CF_META_QUERY(bool, is_bit_field)
+__CF_META_QUERY(bool, is_enumerator)
+__CF_META_QUERY(bool, is_annotation)
+__CF_META_QUERY(bool, is_const)
+__CF_META_QUERY(bool, is_volatile)
+__CF_META_QUERY(bool, is_mutable_member)
+__CF_META_QUERY(bool, is_lvalue_reference_qualified)
+__CF_META_QUERY(bool, is_rvalue_reference_qualified)
+__CF_META_QUERY(bool, has_static_storage_duration)
+__CF_META_QUERY(bool, has_thread_storage_duration)
+__CF_META_QUERY(bool, has_automatic_storage_duration)
+__CF_META_QUERY(bool, has_internal_linkage)
+__CF_META_QUERY(bool, has_module_linkage)
+__CF_META_QUERY(bool, has_external_linkage)
+__CF_META_QUERY(bool, has_c_language_linkage)
+__CF_META_QUERY(bool, has_linkage)
+__CF_META_QUERY(bool, is_complete_type)
+__CF_META_QUERY(bool, is_enumerable_type)
+__CF_META_QUERY(bool, is_variable)
+__CF_META_QUERY(bool, is_type)
+__CF_META_QUERY(bool, is_namespace)
+__CF_META_QUERY(bool, is_type_alias)
+__CF_META_QUERY(bool, is_namespace_alias)
+__CF_META_QUERY(bool, is_function)
+__CF_META_QUERY(bool, is_conversion_function)
+__CF_META_QUERY(bool, is_operator_function)
+__CF_META_QUERY(bool, is_literal_operator)
+__CF_META_QUERY(bool, is_special_member_function)
+__CF_META_QUERY(bool, is_constructor)
+__CF_META_QUERY(bool, is_default_constructor)
+__CF_META_QUERY(bool, is_copy_constructor)
+__CF_META_QUERY(bool, is_move_constructor)
+__CF_META_QUERY(bool, is_assignment)
+__CF_META_QUERY(bool, is_copy_assignment)
+__CF_META_QUERY(bool, is_move_assignment)
+__CF_META_QUERY(bool, is_destructor)
+__CF_META_QUERY(bool, is_function_parameter)
+__CF_META_QUERY(bool, is_explicit_object_parameter)
+__CF_META_QUERY(bool, has_default_argument)
+__CF_META_QUERY(bool, is_vararg_function)
+__CF_META_QUERY(bool, is_template)
+__CF_META_QUERY(bool, is_function_template)
+__CF_META_QUERY(bool, is_variable_template)
+__CF_META_QUERY(bool, is_class_template)
+__CF_META_QUERY(bool, is_alias_template)
+__CF_META_QUERY(bool, is_conversion_function_template)
+__CF_META_QUERY(bool, is_operator_function_template)
+__CF_META_QUERY(bool, is_literal_operator_template)
+__CF_META_QUERY(bool, is_constructor_template)
+__CF_META_QUERY(bool, is_concept)
+__CF_META_QUERY(bool, is_value)
+__CF_META_QUERY(bool, is_object)
+__CF_META_QUERY(bool, is_structured_binding)
+__CF_META_QUERY(bool, is_class_member)
+__CF_META_QUERY(bool, is_namespace_member)
+__CF_META_QUERY(bool, is_nonstatic_data_member)
+__CF_META_QUERY(bool, is_static_member)
+__CF_META_QUERY(bool, is_base)
+__CF_META_QUERY(bool, has_default_member_initializer)
+__CF_META_QUERY(bool, has_parent)
+__CF_META_QUERY(info, parent_of)
+__CF_META_QUERY(info, dealias)
+__CF_META_QUERY(bool, has_template_arguments)
+__CF_META_QUERY(info, template_of)
+__CF_META_QUERY(info, variable_of)
+__CF_META_QUERY(info, return_type_of)
+__CF_META_QUERY(bool, is_data_member_spec)
+__CF_META_QUERY(size_t, size_of)
+__CF_META_QUERY(size_t, bit_size_of)
+__CF_META_QUERY(size_t, alignment_of)
+#undef __CF_META_QUERY
+
+extern "C" {
+consteval const char *__cf_meta_ptr_identifier(info);
+consteval const char8_t *__cf_meta_ptr_u8identifier(info);
+consteval const char *__cf_meta_ptr_display(info);
+consteval const char8_t *__cf_meta_ptr_u8display(info);
+consteval const char *__cf_meta_ptr_symbol(operators);
+consteval const char8_t *__cf_meta_ptr_u8symbol(operators);
+consteval uint_least32_t __cf_meta_line(info);
+consteval uint_least32_t __cf_meta_column(info);
+consteval const char *__cf_meta_ptr_file(info);
+consteval const char *__cf_meta_ptr_function(info);
+consteval ptrdiff_t __cf_meta_offset(info);
+}
+consteval string_view identifier_of(info r) {
+  return __detail::checked(__cf_meta_ptr_identifier(r));
+}
+consteval u8string_view u8identifier_of(info r) {
+  return __detail::checked(__cf_meta_ptr_u8identifier(r));
+}
+consteval string_view display_string_of(info r) {
+  return __detail::checked(__cf_meta_ptr_display(r));
+}
+consteval u8string_view u8display_string_of(info r) {
+  return __detail::checked(__cf_meta_ptr_u8display(r));
+}
+consteval string_view symbol_of(operators op) {
+  return __detail::checked(__cf_meta_ptr_symbol(op));
+}
+consteval u8string_view u8symbol_of(operators op) {
+  return __detail::checked(__cf_meta_ptr_u8symbol(op));
+}
+consteval source_location source_location_of(info r) {
+  return __cf::ReflectionAccess::location(
+      __cf_meta_line(r), __cf_meta_column(r), __cf_meta_ptr_file(r),
+      __cf_meta_ptr_function(r));
+}
+consteval info current_class();
+consteval info current_function();
+consteval info current_namespace();
+extern "C" consteval info __cf_meta_designator(info);
+
+struct access_context {
+  info __scope;
+  info __designator;
+  access_context() = delete;
+  consteval access_context(info s, info d) noexcept
+      : __scope(s), __designator(d) {}
+  consteval info scope() const { return __scope; }
+  consteval info designating_class() const { return __designator; }
+  static consteval access_context current() noexcept;
+  static consteval access_context unprivileged() noexcept {
+    return {^^::,
+            {
+            }};
+  }
+  static consteval access_context unchecked() noexcept { return {{}, {}}; }
+  consteval access_context via(info cls) const {
+    return {__scope, __detail::checked(__cf_meta_designator(cls))};
+  }
+};
+
+struct member_offset {
+  ptrdiff_t bytes;
+  ptrdiff_t bits;
+  constexpr ptrdiff_t total_bits() const { return bytes * 8 + bits; }
+  auto operator<=>(const member_offset &) const = default;
+};
+consteval member_offset offset_of(info r) {
+  auto n = __detail::checked(__cf_meta_offset(r));
+  return {n / 8, n % 8};
+}
+} // namespace std::meta
+#include <__cf/meta_aggregate>
+#include <__cf/meta_members>
+#include <__cf/meta_result>
+#include <__cf/meta_substitute>
+#include <__cf/meta_traits>
+#endif

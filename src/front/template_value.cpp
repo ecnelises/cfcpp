@@ -1,10 +1,31 @@
 #include "front/match.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 
 namespace cf::front {
 namespace {
-// [temp.param] Structural class values may only contain public,
-// non-mutable structural subobjects (including array elements).
+bool constexpr_constructor(const Record &r) {
+  if (r.has_constexpr_constructor_template)
+    return true;
+  bool implicit = !r.has_constructor_template;
+  for (auto f : r.methods)
+    if (f->ctor) {
+      implicit = false;
+      if ((f->constant || f->defaulted) && !transfer_member(*f))
+        return true;
+    }
+  if (implicit && !r.default_ctor.deleted)
+    return true;
+  for (auto base : r.inherited_bases)
+    if (constexpr_constructor(*base->type->record))
+      return true;
+  return false;
+}
+} // namespace
+
+// [temp.param], [basic.types.general] Structural subobjects guarantee
+// literal types recursively. Only the variant members of a union can
+// have volatile types, and an aggregate union needs a non-volatile option.
 bool structural(Ty type) {
   if (type->array())
     return structural(type->elem);
@@ -13,17 +34,31 @@ bool structural(Ty type) {
   auto &record = *type->record;
   if (record.lambda)
     return record.captureless;
-  if (!record.complete || record.polymorphic() || record.destructor.deleted)
+  auto dtor = record.destructor.method;
+  if (!record.complete || record.destructor.deleted ||
+      (dtor && !dtor->defaulted && !dtor->constant))
     return false;
-  auto valid = [](Variable *field) {
-    return field->access == Access::Public && !field->mutable_field &&
-           structural(field->type);
-  };
-  return std::ranges::all_of(record.fields, valid) &&
-         std::ranges::all_of(record.bases, valid);
+  bool nonvolatile = record.fields.empty();
+  for (auto field : record.fields) {
+    if (field->access != Access::Public || field->mutable_field ||
+        !structural(field->type))
+      return false;
+    auto elem = field->type;
+    while (elem->array())
+      elem = elem->elem;
+    if (!elem->is_volatile)
+      nonvolatile = true;
+    else if (!record.is_union)
+      return false;
+  }
+  return record.aggregate() ? nonvolatile : constexpr_constructor(record);
 }
 
+namespace {
 void check_address(Context &ctx, const string &symbol, Loc loc) {
+  if (symbol.starts_with(".Lcf.meta.text."))
+    fail(loc, "a template argument cannot designate reflection query text",
+         "E.template.address");
   if (std::ranges::find(ctx.strings, symbol, &ir::Data::name) !=
       ctx.strings.end())
     fail(loc, "a template argument cannot designate a string literal",
@@ -63,6 +98,13 @@ TemplateValue parameter_object(Context &ctx, Expr value) {
   temp.inline_storage = true;
   temp.init = value;
   static_initialize(ctx, temp, true);
+  return parameter_image(ctx, std::move(temp));
+}
+} // namespace
+
+TemplateValue parameter_image(Context &ctx, Variable temp) {
+  auto type = temp.type->plain;
+  auto loc = temp.loc;
   auto &data = *temp.image;
   std::ranges::sort(data.active, {}, [](auto &member) {
     return std::pair{member.offset, string_view(member.type)};
@@ -99,8 +141,6 @@ TemplateValue parameter_object(Context &ctx, Expr value) {
   }
   return {use, std::move(key)};
 }
-} // namespace
-
 TemplateValue template_value(Context &ctx, Expr expr) {
   if (!expr->type)
     fail(expr->loc, "unresolved template argument", "E.template.argument");
@@ -108,6 +148,10 @@ TemplateValue template_value(Context &ctx, Expr expr) {
   if (type->object() || type->member_function() || type->ptr())
     return parameter_object(ctx, expr);
   auto number = constant(ctx, expr);
+  if (type->k == K::Info) {
+    auto &r = reflections(ctx).get(number, expr->loc);
+    return {ctx.literal(expr->loc, type, number), "reflect" + hex_bytes(r.key)};
+  }
   return {ctx.literal(expr->loc, type, number), to_string(number)};
 }
 

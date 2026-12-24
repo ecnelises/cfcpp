@@ -1,0 +1,63 @@
+#pragma once
+#include <vector>
+
+namespace std::meta {
+namespace __detail {
+consteval vector<info> sequence(const info *items, size_t count) {
+  vector<info> result;
+  result.reserve(count);
+  for (size_t i = 0; i < count; ++i)
+    result.push_back(items[i]);
+  return result;
+}
+} // namespace __detail
+#define __CF_META_ACCESS(Name)                                                 \
+  extern "C" consteval bool __cf_meta_##Name(info, info, info);                \
+  consteval bool Name(info r, access_context context) {                        \
+    return __detail::checked(                                                  \
+        __cf_meta_##Name(r, context.scope(), context.designating_class()));    \
+  }
+__CF_META_ACCESS(is_accessible)
+__CF_META_ACCESS(has_inaccessible_nonstatic_data_members)
+__CF_META_ACCESS(has_inaccessible_bases)
+__CF_META_ACCESS(has_inaccessible_subobjects)
+#undef __CF_META_ACCESS
+
+#define __CF_META_MEMBERS(Name)                                                \
+  extern "C" consteval const info *__cf_meta_ptr_list_##Name(info, info, info, \
+                                                             size_t *);        \
+  consteval vector<info> Name(info r, access_context context) {                \
+    size_t n = 0;                                                              \
+    auto items = __detail::checked(__cf_meta_ptr_list_##Name(                  \
+        r, context.scope(), context.designating_class(), &n));                 \
+    return __detail::sequence(items, n);                                       \
+  }
+__CF_META_MEMBERS(members_of)
+__CF_META_MEMBERS(bases_of)
+__CF_META_MEMBERS(static_data_members_of)
+__CF_META_MEMBERS(nonstatic_data_members_of)
+__CF_META_MEMBERS(subobjects_of)
+#undef __CF_META_MEMBERS
+
+#define __CF_META_SEQUENCE(Name)                                               \
+  extern "C" consteval const info *__cf_meta_ptr_list_##Name(info, info, info, \
+                                                             size_t *);        \
+  consteval vector<info> Name(info r) {                                        \
+    size_t n = 0;                                                              \
+    auto items = __detail::checked(__cf_meta_ptr_list_##Name(r, {}, {}, &n));  \
+    return __detail::sequence(items, n);                                       \
+  }
+__CF_META_SEQUENCE(enumerators_of)
+__CF_META_SEQUENCE(parameters_of)
+__CF_META_SEQUENCE(template_arguments_of)
+__CF_META_SEQUENCE(annotations_of)
+#undef __CF_META_SEQUENCE
+extern "C" consteval const info *
+__cf_meta_ptr_list_annotations_of_with_type(info, info, info, size_t *);
+consteval vector<info> annotations_of_with_type(info r, info type) {
+  size_t n = 0;
+  auto items = __detail::checked(
+      __cf_meta_ptr_list_annotations_of_with_type(r, type, {}, &n));
+  return __detail::sequence(items, n);
+}
+} // namespace std::meta

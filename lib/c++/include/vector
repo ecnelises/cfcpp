@@ -310,7 +310,16 @@ public:
       : __alloc(static_cast<Alloc &&>(other.__alloc)) {
     __take(other);
   }
-  constexpr ~vector() { __release(); }
+  constexpr ~vector() {
+#if __cplusplus >= 202603L
+    if constexpr (__builtin_cfcpp_trait(__cf_consteval_only, T)) {
+      if consteval {
+        __release();
+      }
+    } else
+#endif
+      __release();
+  }
   constexpr vector &operator=(const vector &other) {
     if (this != &other) {
       if constexpr (Traits::propagate_on_container_copy_assignment::value) {

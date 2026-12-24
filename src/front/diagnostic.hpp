@@ -10,6 +10,8 @@ inline bool invalid_signature(const Error &e) {
     return false;
   return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||
          e.code == "E.template.disabled" || e.code.starts_with("E.type.") ||
+         e.code == "E.reflect.name" || e.code == "E.reflect.overload" ||
+         e.code == "E.reflect.parameter" || e.code.starts_with("E.splice.") ||
          e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
          e.code == "E.class.ambiguous" || e.code == "E.class.conversion" ||
          e.code == "E.class.abstract" || e.code == "E.new.type" ||

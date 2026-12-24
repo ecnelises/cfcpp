@@ -1,5 +1,6 @@
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -164,7 +165,11 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
     }
     take("typename");
     auto where = peek().loc;
-    if (!peek().id() && !is("::"))
+    if (is("[:") && !followed_by_scope()) {
+      t = splice_type();
+      continue;
+    }
+    if (!peek().id() && !is("::") && !is("[:"))
       error("expected a type");
     size_t first = pos;
     string name = qualified_id();
@@ -273,6 +278,7 @@ Vars Parser::parameters(bool &variadic) {
   // [basic.scope.param] Names are visible in subsequent declarators
   // and unevaluated default-argument operands. This scope is local to
   // the parameter-clause, including nested function declarators.
+  auto outer = std::exchange(annotations, {});
   push();
   for (;;) {
     if (take("...")) {
@@ -303,6 +309,9 @@ Vars Parser::parameters(bool &variadic) {
     if (d.type->array() || d.type->k == K::Fn)
       d.type = ty.decay(d.type);
     auto v = ctx.variable(d.name, d.type, d.loc, Storage::Parameter);
+    if (!annotations.empty())
+      reflections(ctx).parameter_annotations[v] =
+          std::exchange(annotations, {});
     v->object_parameter = object;
     declare(v);
     if (take("=")) {
@@ -322,6 +331,7 @@ Vars Parser::parameters(bool &variadic) {
       need(",");
   }
   leave();
+  annotations = std::move(outer);
   return params;
 }
 Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
@@ -393,7 +403,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         owner = scope->record;
     ++pos;
     auto parameter_clause = [&] {
-      if (is("mutable") || is("thread_local"))
+      if (is("mutable") || is("thread_local") || (is("[") && is("[", 1)))
         return true;
       if (is("this")) {
         ++pos;
@@ -512,7 +522,6 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
                        "E.param.default");
           params.push_back(v->type->plain);
         }
-        d.type = ty.function(d.type, params, d.variadic);
         bool c = false, v = false;
         while (is("const") || is("volatile")) {
           if (pop().is("const"))
@@ -521,12 +530,28 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
             v = true;
         }
         auto ref = take("&") ? K::Ref : take("&&") ? K::RRef : K::Void;
+        // Parameter names in a function type are visible through the
+        // exception specification and trailing return type.
+        bool scoped = is("noexcept") || is("->");
+        if (scoped) {
+          push();
+          for (auto v : d.params)
+            declare(v);
+        }
         bool no_throw = take("noexcept");
         if (no_throw && take("(")) {
           no_throw = constant(ctx, expression());
           need(")");
         }
-        d.type = ty.signature(d.type, c, v, ref, no_throw);
+        if (take("->")) {
+          if (d.type != ty[K::Auto])
+            diagnostic(d.loc, "trailing return type requires auto");
+          d.type = type_id(true);
+        }
+        if (scoped)
+          leave();
+        d.type = ty.signature(ty.function(d.type, params, d.variadic), c, v,
+                              ref, no_throw);
         d.function = false;
       }
     } else

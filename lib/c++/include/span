@@ -117,7 +117,7 @@ public:
     return data()[idx];
   }
 #else
-  reference at(size_type) const = delete;
+  constexpr reference at(size_type) const = delete;
 #endif
 #endif
   constexpr reference front() const {

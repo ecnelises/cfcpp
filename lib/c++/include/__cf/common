@@ -21,7 +21,7 @@ using CopyCV =
 
 // Unlike declval<T>(), an expression of type T here must be a prvalue
 // when T is an object type. A declaration alone suffices under decltype.
-template <class T> T conditional_value() noexcept;
+template <class T> constexpr T conditional_value() noexcept;
 template <class X, class Y>
 using CondResult =
     decltype(false ? conditional_value<X>() : conditional_value<Y>());

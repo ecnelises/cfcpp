@@ -1,6 +1,7 @@
 #include "ir/vm.hpp"
 #include <algorithm>
 #include <bit>
+#include <ranges>
 #include <sstream>
 #include <unistd.h>
 
@@ -419,6 +420,27 @@ uint64_t VM::address(const string &sym) {
     return bind_function(*f);
   error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
 }
+std::pair<string, int64_t> VM::symbol_at(uint64_t addr) const {
+  auto owner = pointer(addr).origin.owner;
+  if (owner)
+    for (auto &[name, base] : addresses)
+      if (base == owner)
+        return {name, int64_t(addr - owner)};
+  return {};
+}
+uint64_t VM::publish(const Data &d) {
+  if (!strict || !d.readonly || d.thread_storage || d.name.empty())
+    error("invalid constant data definition");
+  if (auto it = addresses.find(d.name); it != addresses.end())
+    return it->second;
+  // Keep union names and path components stable as new data is
+  // produced during evaluation. The executing module stays immutable.
+  auto &image = published.emplace_back(d);
+  auto base = template_data(image);
+  addresses[image.name] = base;
+  relocate(image, base);
+  return base;
+}
 VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes)
     : mod(m), strict(constexpr_mode),
       checked(strict || m.target.arch == Target::VM),
@@ -526,6 +548,32 @@ string VM::materialize(const string &initializer, Data &dest) {
   for (auto &[p, r] : memory)
     if (r.storage >= Heap)
       error("allocation was not released in constant evaluation");
+  return export_object(out, dest);
+}
+uint64_t VM::local_address(uint64_t id) const {
+  for (auto &frame : current->calls | std::views::reverse)
+    for (auto &[key, p] : frame.bindings)
+      if (key == id)
+        return memory.contains(p.origin.owner) ? p.bits : 0;
+  return 0;
+}
+std::optional<string> VM::snapshot(uint64_t address, Data &dest) {
+  if (!strict)
+    error("constant evaluator required");
+  auto temp = alloc(dest.bytes.size(), Automatic);
+  copy(temp, pointer(address), dest.bytes.size(), true);
+  // Export can reject constituent pointers to temporary or thread storage.
+  // A failed read or allocation above still invalidates the evaluation.
+  try {
+    auto mask = export_object(temp, dest);
+    release(temp.bits);
+    return mask;
+  } catch (const Error &) {
+    release(temp.bits);
+    return {};
+  }
+}
+string VM::export_object(Value out, Data &dest) {
   auto &r = memory.at(out.bits);
   dest.bytes = r.bytes;
   // Inactive bytes (e.g. a union's previous larger member) cannot
@@ -588,6 +636,23 @@ string VM::materialize(const string &initializer, Data &dest) {
 }
 VM::Value VM::builtin(const string &name, const vector<Value> &args,
                       const vector<string> &types) {
+  if (strict && constant_call && name.starts_with("__cf_meta_")) {
+    if (name == "__cf_meta_bind" && args.size() == 2) {
+      auto &bindings = current->calls.back().bindings;
+      for (auto &[id, p] : bindings)
+        if (id == args.front().bits) {
+          p = args.back();
+          return 0;
+        }
+      bindings.emplace_back(args.front().bits, args.back());
+      return 0;
+    }
+    vector<uint64_t> bits;
+    for (auto &arg : args)
+      bits.push_back(arg.bits);
+    auto result = constant_call(name, bits, loc);
+    return name.starts_with("__cf_meta_ptr_") ? pointer(result) : Value(result);
+  }
   if (name == "__cf_string_data" && args.size() == 3) {
     auto p = args[0];
     auto count = args[1].bits, width = args[2].bits;
@@ -615,6 +680,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   }
   if (strict && name == "__cf_constexpr_error" && args.size() == 1)
     fail(loc, cstring(args.front(), 1024), "E.constexpr");
+  if (strict && name == "__cf_constexpr_uncaught" && args.size() == 1)
+    error("uncaught exception of type '" + cstring(args.front(), 1024) + "'");
   if (strict && name == "__cf_reinterpret_cast")
     fail(loc, "reinterpret_cast is not a constant expression", "E.constexpr");
   if (!strict && name == "__cf_operator_allocate" && args.size() == 2) {

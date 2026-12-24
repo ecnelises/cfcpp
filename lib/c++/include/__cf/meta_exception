@@ -1,0 +1,64 @@
+#pragma once
+#include <exception>
+#include <string>
+
+namespace std::meta {
+class exception : public std::exception {
+  string message;
+  u8string utf8;
+  info origin;
+  source_location location;
+
+public:
+  consteval exception(
+      string_view what, info from,
+      source_location where = source_location::current()) noexcept
+      : message(what), origin(from), location(where) {
+    for (char c : what)
+      utf8.push_back(static_cast<char8_t>(c));
+  }
+  consteval exception(
+      u8string_view what, info from,
+      source_location where = source_location::current()) noexcept
+      : utf8(what), origin(from), location(where) {
+    for (char8_t c : what)
+      message.push_back(static_cast<char>(c));
+  }
+  exception(const exception &) = default;
+  exception(exception &&) = default;
+  exception &operator=(const exception &) = default;
+  exception &operator=(exception &&) = default;
+  constexpr const char *what() const noexcept override {
+    if consteval {
+      return message.c_str();
+    }
+    return "std::meta::exception";
+  }
+  consteval u8string_view u8what() const noexcept { return utf8; }
+  consteval info from() const noexcept { return origin; }
+  consteval source_location where() const noexcept { return location; }
+};
+namespace __detail {
+extern "C" {
+consteval const char *__cf_meta_ptr_failure();
+consteval info __cf_meta_failure_from();
+consteval uint_least32_t __cf_meta_failure_line();
+consteval uint_least32_t __cf_meta_failure_column();
+consteval const char *__cf_meta_ptr_failure_file();
+consteval const char *__cf_meta_ptr_failure_function();
+}
+consteval void check() {
+  auto message = __cf_meta_ptr_failure();
+  if (message) {
+    auto site = __cf::ReflectionAccess::location(
+        __cf_meta_failure_line(), __cf_meta_failure_column(),
+        __cf_meta_ptr_failure_file(), __cf_meta_ptr_failure_function());
+    throw exception(string_view(message), __cf_meta_failure_from(), site);
+  }
+}
+template <class T> consteval T checked(T value) {
+  check();
+  return value;
+}
+} // namespace __detail
+} // namespace std::meta

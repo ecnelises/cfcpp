@@ -1,6 +1,7 @@
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 #include "front/pp.hpp"
+#include "front/reflection.hpp"
 #include "front/union.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
@@ -182,6 +183,9 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
     if (v.storage != Storage::Global || v.external || v.binding ||
         (complete && v.imported))
       continue;
+    if (complete && ctx.reflections && ctx.reflections->active &&
+        consteval_only(v.type))
+      continue;
     if (v.image) {
       auto &d = module.data.emplace_back(*v.image);
       // A relocation can carry the only remaining selection of a union
@@ -285,7 +289,8 @@ ir::Module evaluation_context(Context &ctx) {
 void complete_evaluation(Context &ctx, ir::Module &m) {
   std::unordered_map<string_view, Function *> available;
   for (auto &fn : ctx.functions)
-    available.emplace(fn.symbol, &fn);
+    if (fn.body || !fn.symbol.starts_with("__cf_meta_"))
+      available.emplace(fn.symbol, &fn);
   vector<Function *> pending;
   auto request = [&](const string &symbol) {
     if (!symbol.empty()) {
@@ -302,6 +307,12 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
       }
     }
   };
+  // An address extracted from a function reflection can reach a
+  // declaration without a call or relocation in the source expression.
+  if (ctx.reflections && ctx.reflections->active)
+    for (auto &entry : ctx.reflections->entries)
+      if (entry.kind == Entity::Function && entry.fn->body)
+        request(entry.fn->symbol);
   size_t next_function = 0, next_data = 0;
   for (;;) {
     while (next_data < m.data.size())
@@ -340,7 +351,9 @@ void local_identity(Context &ctx, Variable &var) {
   evaluator.cleanup(0);
   evaluator.b.emit(ir::Ret);
   complete_evaluation(ctx, m);
-  ir::VM(m, true).run(".Lcf.binding");
+  ir::VM vm(m, true);
+  install_reflection(ctx, vm);
+  vm.run(".Lcf.binding");
 }
 } // namespace
 void static_initialize(Context &ctx, Variable &var, bool required) {
@@ -362,6 +375,7 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       evaluator.b.emit(ir::Ret);
       complete_evaluation(ctx, m);
       ir::VM vm(m, true);
+      install_reflection(ctx, vm);
       auto mask = vm.materialize(".Lcf.initialize", d);
       if (required && !initialized(var.type, mask, d))
         fail(var.loc, "uninitialized subobject in constant initializer",
@@ -409,17 +423,14 @@ std::optional<Constant> evaluate(Context &ctx, Expr e, bool required,
     evaluator.b.emit(ir::Ret, ir::Void, id ? vector<int>{id} : vector<int>{});
     complete_evaluation(ctx, m);
     ir::VM vm(m, true);
+    install_reflection(ctx, vm);
     uint64_t value = vm.run(".Lcf.evaluate");
     if (e->type->ptr() && value) {
-      for (auto &d : m.data) {
-        if (d.thread_storage)
-          continue;
-        uint64_t addr = vm.address(d.name);
-        if (value >= addr && value - addr <= d.bytes.size())
-          return Constant{0, d.name, int64_t(value - addr)};
-      }
-      if (auto fn = vm.function_at(value))
-        return Constant{0, fn->name};
+      auto [name, offset] = vm.symbol_at(value);
+      if (!name.empty() && !std::ranges::any_of(m.data, [&](const auto &data) {
+            return data.thread_storage && data.name == name;
+          }))
+        return Constant{0, std::move(name), offset};
       fail(e->loc, "pointer is not a constant address", "E.constexpr");
     }
     return Constant{value};
@@ -592,6 +603,8 @@ ir::Module lower_unit(Context &ctx) {
   Vars begin, end, thread_begin, thread_end;
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding || v.imported)
+      continue;
+    if (ctx.reflections && ctx.reflections->active && consteval_only(v.type))
       continue;
     // An image with no declaration initializer backs a prvalue. Only
     // the destination object participates in destruction.

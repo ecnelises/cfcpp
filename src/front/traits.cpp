@@ -3,6 +3,7 @@
 #include "front/parser.hpp"
 #include "front/reference.hpp"
 #include <algorithm>
+#include <tuple>
 
 namespace cf::front {
 namespace {
@@ -56,6 +57,95 @@ bool trivially_copyable(Ty type) {
       }
     }
   return eligible;
+}
+// [meta.unary.prop] Every bit must contribute to the value, for every
+// active member of a union. The layout engine has already accounted for
+// alignment, anonymous bit-fields and tail padding in the total size.
+bool unique_representation(Ty type) {
+  auto t = scalar_base(type);
+  if (!t->object())
+    return t->integral() || t->k == K::Enum || t->ptr() ||
+           (t->member() && !t->member_function());
+  if (!trivially_copyable(t))
+    return false;
+  auto &r = *t->record;
+  int64_t occupied = 0, total = int64_t(r.size) * 8;
+  for (auto field : r.fields) {
+    if (field->is_base && empty_class(field->type))
+      continue;
+    if (!field->type->ref() && !unique_representation(field->type))
+      return false;
+    auto width =
+        field->is_bit_field()
+            ? field->value_bits()
+            : int64_t(field->type->ref() ? 8 : field->type->size()) * 8;
+    if (r.is_union) {
+      if (width != total)
+        return false;
+      occupied = width;
+    } else
+      occupied += width;
+  }
+  return occupied == total;
+}
+
+// [compare.type] Order structural components without completing either
+// operand. In particular a later definition cannot change an earlier
+// comparison of pointers to incomplete types.
+std::strong_ordering compare_types(Context &ctx, Ty a, Ty b) {
+  if (a == b)
+    return std::strong_ordering::equal;
+  auto properties = [](Ty t) {
+    return std::tuple(t->k, t->is_const, t->is_volatile, t->function_const,
+                      t->function_volatile, t->function_ref, t->no_throw,
+                      t->variadic, t->count);
+  };
+  if (auto order = properties(a) <=> properties(b); order != 0)
+    return order;
+  if (a->member()) {
+    auto order = compare_types(ctx, a->record->type, b->record->type);
+    if (order != 0)
+      return order;
+  }
+  if (a->k != K::Enum && a->elem && b->elem) {
+    if (auto order = compare_types(ctx, a->elem, b->elem); order != 0)
+      return order;
+    if (a->k == K::Fn)
+      return std::lexicographical_compare_three_way(
+          a->params.begin(), a->params.end(), b->params.begin(),
+          b->params.end(),
+          [&](Ty x, Ty y) { return compare_types(ctx, x, y); });
+  }
+  if (a->object()) {
+    auto x = ctx.instances.find(a->plain), y = ctx.instances.find(b->plain);
+    bool ix = x != ctx.instances.end(), iy = y != ctx.instances.end();
+    if (ix != iy)
+      return ix <=> iy;
+    if (ix) {
+      auto &p = x->second, &q = y->second;
+      if (auto order = p.name <=> q.name; order != 0)
+        return order;
+      auto arg = [&](const TemplateArgument &u, const TemplateArgument &v) {
+        if (!u.type || !v.type)
+          return bool(u.type) <=> bool(v.type);
+        return compare_types(ctx, u.type, v.type);
+      };
+      auto order = std::lexicographical_compare_three_way(
+          p.args.begin(), p.args.end(), q.args.begin(), q.args.end(), arg);
+      if (order != 0)
+        return order;
+    }
+  }
+  if (auto order = a->name <=> b->name; order != 0)
+    return order;
+  // Distinct local declarations can have the same diagnostic spelling.
+  for (auto &type : ctx.types.pool) {
+    if (&type == a)
+      return std::strong_ordering::less;
+    if (&type == b)
+      return std::strong_ordering::greater;
+  }
+  return std::strong_ordering::equal;
 }
 } // namespace
 // Type transformations and compiler queries used by the library. The public
@@ -168,6 +258,10 @@ Expr Parser::trait() {
       diagnostic(loc, "trait '" + op + "' requires two types", "E.trait");
     return rest.front();
   };
+  if (op == "type_order") {
+    auto order = compare_types(ctx, t, other());
+    return literal(loc, order < 0 ? -1 : order > 0 ? 1 : 0, K::Int);
+  }
   auto arg = [&](Ty u) {
     auto n = ctx.make(N::Unresolved, loc, u->ref() ? u->elem : u);
     n->lvalue = u->k == K::Ref;
@@ -206,6 +300,10 @@ Expr Parser::trait() {
       return t->k == K::Void;
     if (op == "is_null_pointer")
       return t->k == K::Null;
+    if (op == "is_reflection")
+      return t->k == K::Info;
+    if (op == "__cf_consteval_only")
+      return consteval_only(t);
     if (op == "is_integral")
       return t->integral();
     if (op == "is_floating_point")
@@ -239,14 +337,15 @@ Expr Parser::trait() {
     if (op == "is_arithmetic")
       return t->integral() || t->real();
     if (op == "is_fundamental")
-      return t->integral() || t->real() || t->k == K::Void || t->k == K::Null;
+      return t->integral() || t->real() || t->k == K::Void || t->k == K::Null ||
+             t->k == K::Info;
     if (op == "is_object")
       return !t->ref() && t->k != K::Void && t->k != K::Fn;
     if (op == "is_scalar")
       return t->scalar();
     if (op == "is_compound")
       return !(t->integral() || t->real() || t->k == K::Void ||
-               t->k == K::Null);
+               t->k == K::Null || t->k == K::Info);
     if (op == "is_const")
       return scalar_base(t)->is_const;
     if (op == "is_volatile")
@@ -279,6 +378,8 @@ Expr Parser::trait() {
     complete_class(t, loc);
     for (auto type : rest)
       complete_class(type, loc);
+    if (op == "is_structural")
+      return !t->array() && structural(t);
     if (op == "can_default_initialize")
       return !t->is_const ||
              const_default_constructible(t, ctx.opt.dialect.year);
@@ -288,6 +389,8 @@ Expr Parser::trait() {
     }
     if (op == "is_trivially_copyable")
       return trivially_copyable(t);
+    if (op == "has_unique_object_representations")
+      return unique_representation(t);
     if (op == "is_implicit_lifetime") {
       // [basic.types.general] Arrays qualify independently of the
       // element type. [class.prop] Accessibility is not eligibility.

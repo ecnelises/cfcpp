@@ -1,0 +1,20 @@
+#pragma once
+#include <__cf/meta_traits>
+namespace std::meta {
+extern "C" {
+consteval bool __cf_meta_pack_can_substitute(info, const info *, size_t);
+consteval info __cf_meta_pack_substitute(info, const info *, size_t);
+}
+template <reflection_range R = initializer_list<info>>
+consteval bool can_substitute(info templ, R &&arguments) {
+  auto v = __detail::collect(arguments);
+  return __detail::checked(
+      __cf_meta_pack_can_substitute(templ, v.data(), v.size()));
+}
+template <reflection_range R = initializer_list<info>>
+consteval info substitute(info templ, R &&arguments) {
+  auto v = __detail::collect(arguments);
+  return __detail::checked(
+      __cf_meta_pack_substitute(templ, v.data(), v.size()));
+}
+} // namespace std::meta

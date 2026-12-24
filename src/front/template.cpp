@@ -15,9 +15,9 @@ vector<Tokens> split_arguments(const Tokens &ts) {
       result.emplace_back();
       continue;
     }
-    if (t.is("(") || t.is("[") || t.is("{"))
+    if (t.is("(") || t.is("[") || t.is("{") || t.is("[:"))
       ++groups;
-    else if (t.is(")") || t.is("]") || t.is("}"))
+    else if (t.is(")") || t.is("]") || t.is("}") || t.is(":]"))
       --groups;
     else if (!groups) {
       if (t.is("<"))
@@ -71,10 +71,11 @@ vector<Tokens> Parser::template_args() {
       result.emplace_back();
       continue;
     }
-    if (is("(") || is("{") || is("[")) {
-      auto g = is("(")   ? group("(", ")", true)
-               : is("{") ? group("{", "}", true)
-                         : group("[", "]", true);
+    if (is("(") || is("{") || is("[") || is("[:")) {
+      auto g = is("(")    ? group("(", ")", true)
+               : is("{")  ? group("{", "}", true)
+               : is("[:") ? group("[:", ":]", true)
+                          : group("[", "]", true);
       result.back().insert(result.back().end(),
                            std::make_move_iterator(g.begin()),
                            std::make_move_iterator(g.end()));
@@ -371,11 +372,18 @@ void Parser::template_decl() {
     diagnostic(loc, "no primary template for '" + name + "'",
                "E.template.specialization");
   };
-  attributes();
+  // An annotation can depend on a template argument. Here only locate
+  // the declaration and keep the attribute tokens for instantiation.
+  auto skip_attributes = [&] {
+    while (is("[") && is("[", 1))
+      group("[", "]");
+  };
+  skip_attributes();
   def.record = is("struct") || is("class") || is("union");
   def.alias = is("using");
   if (def.record || def.alias) {
     pop();
+    skip_attributes();
     auto first = pos;
     auto name = qualified_id();
     def.name = qualify(name);
@@ -397,9 +405,16 @@ void Parser::template_decl() {
     need(";");
   } else {
     size_t match = pos;
+    size_t before_attributes = 0, after_attributes = 0;
     size_t last_open = 0, last_end = 0;
     vector<Tokens> last_args;
     while (!is(";") && !is("{") && !is("=")) {
+      if (is("[") && is("[", 1)) {
+        before_attributes = pos;
+        skip_attributes();
+        after_attributes = pos;
+        continue;
+      }
       if ((owner || (pos > start && tokens[pos - 1].is("::"))) &&
           is("operator") && (peek(1).id() || is("::", 1)) && !is("new", 1) &&
           !is("delete", 1) && !is("co_await", 1)) {
@@ -469,11 +484,12 @@ void Parser::template_decl() {
     if (!is("(") && !def.variable) {
       if (pos == start)
         error("expected template name");
-      match = pos - 1;
+      auto end = pos == after_attributes ? before_attributes : pos;
+      match = end - 1;
       def.variable = true;
       // A specialized variable has a template-id immediately before
       // its initializer. Keep the primary argument list for matching.
-      if (last_end == pos && last_open > start) {
+      if (last_end == end && last_open > start) {
         match = last_open - 1;
         def.partial = true;
         omit = last_open - start;
@@ -499,6 +515,10 @@ void Parser::template_decl() {
       if (tokens[match].is(class_name.substr(0, class_name.find('<')))) {
         def.constructor = true;
         owner->has_constructor_template = true;
+        owner->has_constexpr_constructor_template |= std::any_of(
+            tokens.begin() + start, tokens.begin() + match, [](const Token &t) {
+              return t.is("constexpr") || t.is("consteval");
+            });
         tokens[match].text = class_name;
       }
     }
@@ -569,6 +589,10 @@ void Parser::template_decl() {
     }
   }
   invent_parameters(def);
+  if (def.partial && def.name == "std::type_order" &&
+      ctx.opt.dialect.year >= 26)
+    diagnostic(loc, "specialization of std::type_order is not allowed",
+               "E.template.specialization");
   if (!def.partial &&
       (def.record || def.alias || (def.variable && !def.is_concept)))
     for (size_t i = 1; i < def.params.size(); ++i)

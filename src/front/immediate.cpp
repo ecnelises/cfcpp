@@ -1,4 +1,5 @@
 #include "front/immediate.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -127,6 +128,23 @@ void resolve_immediate(Context &ctx, Expr root, Function *owner) {
     if (e->kind == N::If && e->text == "consteval") {
       work.push_back(e->arg(e->bits ? 1 : 2));
       continue;
+    }
+    if (ctx.reflections && ctx.reflections->active) {
+      // A constexpr declaration and the initializers of its hidden
+      // bindings are already manifestly constant-evaluated.
+      if (e->kind == N::Decl && e->var && e->var->constant &&
+          consteval_only(e->var->type))
+        continue;
+      bool local = e->kind == N::Decl && e->var && !e->var->constant &&
+                   e->var->storage == Storage::Local &&
+                   consteval_only(e->var->type);
+      if (local || (e->type && consteval_only(e->type))) {
+        if (!may_escalate(ctx, owner))
+          fail(e->loc, "consteval-only type outside an immediate context",
+               "E.reflect.runtime");
+        owner->constant = owner->immediate = true;
+        return;
+      }
     }
     if (e->kind == N::Decl && e->var) {
       if (e->var->storage == Storage::Global)

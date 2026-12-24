@@ -5,6 +5,7 @@
 #include "front/layout.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 #include <climits>
 
@@ -75,6 +76,14 @@ void Parser::namespace_decl(bool inlined) {
       diagnostic(loc, "conflicting namespace alias '" + name + "'",
                  "E.namespace.conflict");
     aliases[qualified] = *target;
+    if (ctx.opt.dialect.year >= 26) {
+      auto &store = reflections(ctx);
+      if (fn)
+        scopes.back().alias_reflections.try_emplace(
+            name, store.local_alias(name, store.space(*target), loc, fn));
+      else
+        store.locations.try_emplace(qualified, loc);
+    }
     if (exporting && !fn && module_scope)
       module_scope->binding(qualified).namespace_alias = *target;
     return;
@@ -87,6 +96,8 @@ void Parser::namespace_decl(bool inlined) {
                "E.module.export");
   for (auto &[component, is_inline] : components) {
     auto qualified = qualify(component);
+    if (ctx.opt.dialect.year >= 26)
+      reflections(ctx).locations.try_emplace(qualified, loc);
     if (ctx.namespace_alias.contains(qualified))
       diagnostic(loc, "cannot reopen a namespace alias",
                  "E.namespace.conflict");
@@ -105,6 +116,10 @@ void Parser::namespace_decl(bool inlined) {
     ctx.namespaces.insert(ns);
     publish(ns);
   }
+  if (!annotations.empty()) {
+    auto &store = reflections(ctx);
+    store.annotate(store.space(ns), std::exchange(annotations, {}));
+  }
   need("{");
   push();
   while (!take("}"))
@@ -112,6 +127,19 @@ void Parser::namespace_decl(bool inlined) {
   leave();
   ns = prev;
   (void)loc;
+}
+void Parser::declare_alias(const string &name, Ty t, Loc loc,
+                           const Args &values) {
+  alias(name, t, loc);
+  if (ctx.opt.dialect.year < 26 || (!fn && values.empty()))
+    return;
+  auto &store = reflections(ctx);
+  auto id = fn ? store.local_alias(name, store.type(t), loc, fn)
+               : store.alias(qualify(name), t, loc);
+  if (fn)
+    id = scopes.back().alias_reflections.try_emplace(name, id).first->second;
+  if (!values.empty())
+    store.annotate(id, values);
 }
 void Parser::using_decl() {
   auto loc = need("using").loc;
@@ -143,8 +171,11 @@ void Parser::using_decl() {
     do {
       take("typename");
       auto name = qualified_id(true);
+      attributes();
       if (first && take("=")) {
-        alias(name, type_id(true), loc);
+        auto values = std::exchange(annotations, {});
+        auto t = type_id(true);
+        declare_alias(name, t, loc, values);
         break;
       }
       first = false;
@@ -243,6 +274,10 @@ void Parser::parse_static_assert() {
 void Parser::item() {
   Depth guard(*this);
   attributes();
+  if (is("consteval") && is("{", 1)) {
+    immediate_block();
+    return;
+  }
   if (take(";"))
     return;
   if (is("export")) {
@@ -413,6 +448,7 @@ void check_default_order(const Vars &params) {
 Expr Parser::declaration(bool global, bool field, bool decision) {
   auto loc = peek().loc;
   size_t declaration_start = pos;
+  auto prefix_annotations = std::exchange(annotations, {});
   bool typedef_decl = take("typedef");
   Spec spec;
   auto base = specifiers(spec, true, true);
@@ -443,6 +479,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
     diagnostic(loc, "invalid storage class for an anonymous union",
                "E.union.storage");
   if (!anonymous && take(";")) {
+    if (!prefix_annotations.empty())
+      diagnostic(loc, "annotation must follow the class or enum key",
+                 "E.annotation");
     if (field && owner->anonymous_union)
       diagnostic(loc, "an anonymous union declaration must define a member",
                  "E.union.anonymous");
@@ -483,6 +522,9 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                  ? Declarator{base, ".union." + to_string(ctx.unique++), loc}
              : field && is(":") ? Declarator{base, {}, peek().loc}
                                 : declarator(base);
+    auto values = prefix_annotations;
+    values.insert(values.end(), annotations.begin(), annotations.end());
+    annotations.clear();
     if (field && owner->anonymous_union &&
         (spec.is_static || d.function || member_access != Access::Public ||
          typedef_decl))
@@ -503,10 +545,11 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
           std::ranges::any_of(d.params, &Variable::has_initializer))
         diagnostic(d.loc, "a typedef cannot specify default arguments",
                    "E.param.default");
-      alias(d.name, d.type, d.loc);
+      declare_alias(d.name, d.type, d.loc, values);
       continue;
     }
     if (d.function) {
+      annotations = std::move(values);
       if (spec.thread_storage)
         diagnostic(d.loc, "a function cannot have thread storage duration",
                    "E.decl.thread");
@@ -878,6 +921,12 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
                    "E.init.const");
       v->init = default_initialize(type, d.loc);
     }
+    if (!values.empty()) {
+      if (name.empty() || block_extern || d.name.contains("::"))
+        diagnostic(d.loc, "annotation cannot apply to this declaration",
+                   "E.annotation");
+      attach_annotations(values, v);
+    }
     if (member) {
       if (owner->field(name))
         diagnostic(d.loc, "duplicate member '" + name + "'",
@@ -901,6 +950,12 @@ Expr Parser::declaration(bool global, bool field, bool decision) {
         owner->fields.push_back(v);
       continue;
     }
+    if (storage == Storage::Global && ctx.reflections &&
+        ctx.reflections->active && !v->constant && consteval_only(type))
+      diagnostic(
+          d.loc,
+          "static or thread storage of consteval-only type requires constexpr",
+          "E.reflect.storage");
     if (v->init && type->scalar() && !type->member_function() &&
         (spec.constant || spec.init || type->is_const)) {
       bool pointer = type->ptr() && spec.constant && storage == Storage::Local;
@@ -1150,6 +1205,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       !current.explicit_noexcept)
     current.no_throw = true;
   attributes(&current);
+  auto function_annotations = std::exchange(annotations, {});
   if (take("->")) {
     if (current.result != ty[K::Auto])
       diagnostic(d.loc, "trailing return type requires auto");
@@ -1265,6 +1321,17 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                      "result binding requires a definition "
                      "when the return type is deduced",
                      "E.contract.result");
+  }
+  if (!current.immediate && ctx.reflections && ctx.reflections->active &&
+      (consteval_only(current.result) ||
+       std::ranges::any_of(current.params,
+                           [](auto v) { return consteval_only(v->type); }))) {
+    if ((current.constant && current.instantiated && !dtor) ||
+        (owner && owner->lambda) || (is("=") && is("default", 1)))
+      current.immediate = current.constant = true;
+    else
+      diagnostic(d.loc, "a function of consteval-only type must be immediate",
+                 "E.reflect.function");
   }
   current.symbol = ctx.mangle(current);
   if (current.instantiated && (!friend_class || current.function_template))
@@ -1458,6 +1525,32 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     friend_class->friend_functions.insert(f);
   if (f->function_template)
     ctx.instantiated[specialization] = f;
+  if (!function_annotations.empty()) {
+    if ((spec.friend_decl && !defined) || block || d.name.contains("::"))
+      diagnostic(d.loc, "annotation cannot apply to this declaration",
+                 "E.annotation");
+    attach_annotations(function_annotations, nullptr, f);
+  }
+  if (ctx.reflections && !ctx.reflections->parameter_annotations.empty()) {
+    auto &store = *ctx.reflections;
+    for (size_t i = 0; i < d.params.size(); ++i) {
+      auto v = d.params[i];
+      auto saved = store.parameter_annotations.extract(v);
+      if (!saved)
+        continue;
+      if ((spec.friend_decl && !defined) || block || d.name.contains("::"))
+        diagnostic(v->loc, "annotation cannot apply to this parameter",
+                   "E.annotation");
+      auto id = store.parameter(store.function(f), i);
+      auto &items = store.annotations[id];
+      auto first = items.size();
+      store.annotate(id, saved.mapped());
+      if (defined) {
+        auto &vars = store.annotations[store.variable(v, f)];
+        vars.insert(vars.end(), items.begin() + first, items.end());
+      }
+    }
+  }
   if (f->contracts) {
     // A friend can redeclare a namespace function. Only extend a
     // predicate's class lookup environment in its original class.

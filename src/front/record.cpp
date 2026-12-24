@@ -1,6 +1,7 @@
 #include "front/allocation.hpp"
 #include "front/layout.hpp"
 #include "front/parser.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 #include <bit>
 
@@ -20,6 +21,7 @@ Ty Parser::record(bool define) {
     attributes();
   }
   bool unnamed = !peek().id();
+  auto values = std::exchange(annotations, {});
   string name = !unnamed ? qualified_id()
                          : "__anonymous_record_" + to_string(ctx.unique++);
   auto full = qualify(name);
@@ -29,7 +31,8 @@ Ty Parser::record(bool define) {
       !ctx.modules->exported_names.contains(full))
     diagnostic(key.loc, "export follows non-exported class declaration",
                "E.module.redeclaration");
-  if (!t || ((is("{") || is("final")) && t->name != full)) {
+  if (!t || (define && (is("{") || is("final") || is(":") || is(";")) &&
+             t->name != full && !name.contains("::"))) {
     if (!define && name.contains("::"))
       diagnostic(key.loc, "unknown class '" + name + "'");
     auto &r = ctx.records.emplace_back(full, key.loc);
@@ -51,6 +54,7 @@ Ty Parser::record(bool define) {
   }
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
+  attach_annotations(values, nullptr, nullptr, t);
   t->record->align = std::max(t->record->align, alignment);
   if (define)
     publish(full, t);
@@ -189,6 +193,10 @@ void Parser::record_body(Record *r) {
   scopes.back().names[injected.substr(0, injected.find('<'))] = r->type;
   while (!take("}")) {
     attributes();
+    if (is("consteval") && is("{", 1)) {
+      immediate_block();
+      continue;
+    }
     if (take(";"))
       continue;
     if (is("private") || is("protected") || is("public")) {
@@ -352,6 +360,7 @@ Ty Parser::enumeration(bool define) {
   auto loc = need("enum").loc;
   bool scoped = take("class") || take("struct");
   attributes();
+  auto values = std::exchange(annotations, {});
   bool named = peek().id();
   if (scoped && !named)
     diagnostic(loc, "scoped enumeration requires a name", "E.enum.name");
@@ -393,6 +402,9 @@ Ty Parser::enumeration(bool define) {
   }
   if (t->k != K::Enum)
     diagnostic(loc, "name is not an enumeration");
+  if (ctx.opt.dialect.year >= 26)
+    reflections(ctx).enum_locations.try_emplace(t, loc, fn);
+  attach_annotations(values, nullptr, nullptr, t);
   if ((body || scoped || explicit_base) &&
       (scoped != t->scoped || fixed != t->fixed_base ||
        (fixed && base != t->elem)))
@@ -409,6 +421,7 @@ Ty Parser::enumeration(bool define) {
   uint64_t previous = 0, largest = 0;
   int64_t smallest = 0;
   Ty pending = base;
+  std::unordered_map<Variable *, Args> enumerator_annotations;
   while (!take("}")) {
     auto item = identifier();
     attributes();
@@ -450,6 +463,8 @@ Ty Parser::enumeration(bool define) {
       largest = std::max(largest, bits);
     previous = bits;
     auto v = ctx.variable(item.text, pending, item.loc, Storage::Enumerator);
+    if (!annotations.empty())
+      enumerator_annotations[v] = std::exchange(annotations, {});
     v->constant = true;
     v->folded = ctx.literal(item.loc, pending, bits);
     if (!ctx.globals.emplace(t->name + "::" + item.text, v).second)
@@ -479,6 +494,9 @@ Ty Parser::enumeration(bool define) {
   for (auto v : members) {
     v->type = t;
     v->folded = ctx.literal(v->loc, t, v->folded->bits);
+    if (auto it = enumerator_annotations.find(v);
+        it != enumerator_annotations.end())
+      attach_annotations(it->second, v);
     if (!scoped) {
       if (fn)
         declare(v);

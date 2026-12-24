@@ -255,6 +255,8 @@ string type_code(Ty t) {
   static_assert(std::size(builtin) == int(K::Auto) + 1);
   if (t->k <= K::Auto)
     return string(builtin[int(t->k)]);
+  if (t->k == K::Info)
+    return "u9__cf_info";
   if (t->ptr())
     return "P" + type_code(t->elem);
   if (t->member())

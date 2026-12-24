@@ -7,7 +7,7 @@ namespace std {
 template <class... T> struct tuple;
 template <class A, class B> struct pair;
 namespace __cf {
-template <class T> void default_probe(const T &);
+template <class T> constexpr void default_probe(const T &);
 template <class T>
 concept ImplicitDefault = requires { std::__cf::default_probe<T>({}); };
 template <class A, class B, class X, class Y>

@@ -1,0 +1,59 @@
+#pragma once
+#include <__cf/meta_traits>
+#include <optional>
+#include <string>
+
+namespace std::meta {
+struct data_member_options {
+  class Name {
+    string text;
+    info marker{};
+
+  public:
+    template <class T>
+      requires(constructible_from<string, T> || constructible_from<u8string, T>)
+    consteval Name(T &&name) {
+      if constexpr (constructible_from<string, T>) {
+        text = string(static_cast<T &&>(name));
+      } else {
+        u8string s(static_cast<T &&>(name));
+        for (auto c : s)
+          text.push_back(static_cast<char>(c));
+      }
+    }
+    consteval const char *data() const { return text.data(); }
+    consteval size_t size() const { return text.size(); }
+  };
+  optional<Name> name;
+  optional<int> alignment;
+  optional<int> bit_width;
+  bool no_unique_address = false;
+  vector<info> annotations;
+};
+extern "C" {
+consteval info __cf_meta_pack_member_spec(info, bool, const char *, size_t,
+                                          unsigned long long,
+                                          unsigned long long, bool,
+                                          const info *, size_t);
+consteval info __cf_meta_pack_define_aggregate(info, const info *, size_t);
+}
+consteval info data_member_spec(info type, data_member_options options) {
+  for (auto &a : options.annotations)
+    a = constant_of(a);
+  constexpr auto absent = 1ULL << 40;
+  return __detail::checked(__cf_meta_pack_member_spec(
+      type, options.name.has_value(),
+      options.name ? options.name->data() : nullptr,
+      options.name ? options.name->size() : 0,
+      options.alignment ? static_cast<unsigned>(*options.alignment) : absent,
+      options.bit_width ? static_cast<unsigned>(*options.bit_width) : absent,
+      options.no_unique_address, options.annotations.data(),
+      options.annotations.size()));
+}
+template <reflection_range R = initializer_list<info>>
+consteval info define_aggregate(info type, R &&members) {
+  auto values = __detail::collect(members);
+  return __detail::checked(
+      __cf_meta_pack_define_aggregate(type, values.data(), values.size()));
+}
+} // namespace std::meta

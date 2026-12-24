@@ -31,6 +31,7 @@ class Parser {
                Function *function = nullptr, Template *definition = nullptr);
   friend struct TemplateMatch;
   friend struct DeductionGuide;
+  friend struct ReflectionStore;
   Context &ctx;
   TypeSystem &ty;
   Tokens tokens;
@@ -62,6 +63,8 @@ class Parser {
   Vars class_defaults;
   Overloads class_contracts;
   bool in_contract = false;
+  bool spliced_access = false;
+  Args annotations;
   Expr id_expression(Variable *v, const Loc &loc);
   ContractSet *read_contracts(const Function &function);
   void merge_contracts(Function &declaration, const Function &previous);
@@ -143,6 +146,7 @@ class Parser {
   Overloads free_operators(const string &name, const Args &args, Loc loc);
   void declare(Variable *v);
   void alias(string name, Ty t, Loc loc);
+  void declare_alias(const string &name, Ty t, Loc loc, const Args &values);
   void push() { scopes.emplace_back(); }
   void leave() { scopes.pop_back(); }
   Expr literal(Loc loc, uint64_t n, K k = K::Int) {
@@ -248,6 +252,16 @@ class Parser {
   Expr explicit_destructor(Expr operand, bool arrow, Loc loc,
                            const Token *qualified = nullptr);
   Expr primary();
+  Expr reflect_expression(Loc loc);
+  uint64_t splice();
+  Ty splice_type();
+  Expr splice_expression(Expr object = nullptr, bool arrow = false,
+                         bool address = false);
+  void immediate_block();
+  void read_annotation();
+  void attach_annotations(const Args &values, Variable *v = nullptr,
+                          Function *f = nullptr, Ty t = nullptr,
+                          const Template *pattern = nullptr);
   Expr lambda();
   Expr lambda_pointer(Expr e, Ty dest);
   void template_parameters(Template &def);

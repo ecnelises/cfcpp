@@ -6,7 +6,8 @@ namespace std {
 #if __cplusplus >= 202603L
 namespace __cf {
 struct ContractAccess;
-}
+struct ReflectionAccess;
+} // namespace __cf
 #endif
 struct source_location {
   static consteval source_location
@@ -25,6 +26,7 @@ struct source_location {
 private:
 #if __cplusplus >= 202603L
   friend struct __cf::ContractAccess;
+  friend struct __cf::ReflectionAccess;
 #endif
   uint_least32_t __line;
   uint_least32_t __column;

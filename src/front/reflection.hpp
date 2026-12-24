@@ -1,0 +1,107 @@
+#pragma once
+#include "front/ast.hpp"
+
+namespace cf::ir {
+class VM;
+}
+namespace cf::front {
+class Parser;
+// A handle has meaning only within this translation. Retain semantic
+// identities separately for template arguments and linkage names.
+enum class Entity {
+  Null,
+  Type,
+  Alias,
+  Namespace,
+  NamespaceAlias,
+  Variable,
+  Binding,
+  Field,
+  Base,
+  Enumerator,
+  Function,
+  Template,
+  Parameter,
+  Value,
+  Object,
+  Annotation,
+  MemberSpec
+};
+struct Reflection {
+  Entity kind = Entity::Null;
+  string name;
+  Ty type = nullptr;
+  Loc loc;
+  Variable *var = nullptr;
+  Function *fn = nullptr;
+  const Template *pattern = nullptr;
+  Record *owner = nullptr;
+  uint64_t target = 0;
+  size_t index = 0;
+  string key;
+  std::optional<ir::Data> image;
+  bool represents_type() const {
+    return kind == Entity::Type || kind == Entity::Alias;
+  }
+};
+using Handles = vector<uint64_t>;
+using Operands = std::span<const uint64_t>;
+struct ReflectionStore {
+  Context &ctx;
+  explicit ReflectionStore(Context &ctx) : ctx(ctx) {}
+  bool active = false;
+  std::deque<Reflection> entries{Reflection{}};
+  Map<uint64_t> indices;
+  Map<Loc> locations;
+  std::unordered_map<Ty, std::pair<Loc, Function *>> enum_locations;
+  std::unordered_map<Variable *, Function *> locals;
+  std::unordered_map<uint64_t, Handles> annotations;
+  std::unordered_map<Variable *, Args> parameter_annotations;
+  struct MemberOptions {
+    int alignment = 0, width = -1;
+    bool no_unique_address = false;
+    Handles values;
+  };
+  std::unordered_map<uint64_t, MemberOptions> descriptions;
+  std::unordered_map<uint64_t, TemplateInstance> arguments;
+  std::unordered_map<Record *, Handles> implicit;
+  std::deque<Function> implicit_functions;
+  Map<string> static_data;
+
+  const Reflection &get(uint64_t id, const Loc &loc) const;
+  uint64_t intern(Reflection r);
+  uint64_t type(Ty t);
+  uint64_t alias(string name, Ty t, Loc loc, const Template *pattern = nullptr);
+  uint64_t local_alias(string name, uint64_t target, Loc loc, Function *fn);
+  uint64_t space(string name);
+  uint64_t namespace_alias(string name, string target);
+  uint64_t function(Function *f);
+  uint64_t variable(Variable *v, Function *fn = nullptr);
+  uint64_t parameter(uint64_t parent, size_t index);
+  uint64_t pattern(const Template *t);
+  uint64_t parent(const Reflection &r);
+  uint64_t value(Ty t, ir::Data image, Loc loc);
+  uint64_t object(Ty t, string symbol, int64_t displacement, Loc loc);
+  uint64_t constant(Expr e);
+  uint64_t promote(ir::VM &vm, const ir::Data &image, Ty t, bool text = false);
+  bool accessible(const Reflection &r, uint64_t context, Loc loc,
+                  uint64_t via = 0);
+  Handles list(string_view name, uint64_t id, uint64_t context, Loc loc,
+               uint64_t via = 0);
+  const Handles &implicit_members(Record *record);
+  uint64_t trait(string_view name, Operands args, Loc loc);
+  uint64_t query(ir::VM &vm, string_view name, Operands args, Loc loc);
+  uint64_t operation(ir::VM &vm, string_view name, Operands args, Loc loc);
+  uint64_t application(Parser &source, const Template &def,
+                       const vector<Tokens> &args, Loc loc, uint64_t entity = 0,
+                       Ty alias_type = nullptr);
+  uint64_t substitute(uint64_t templ, Operands args, Loc loc);
+  uint64_t annotate(uint64_t target, uint64_t constant, Loc loc);
+  void annotate(uint64_t target, const Args &values);
+  uint64_t member_spec(ir::VM &vm, Operands args, Loc loc);
+  uint64_t define(uint64_t type, Operands members, Loc loc);
+  Expr expression(const Reflection &r, Loc loc);
+};
+ReflectionStore &reflections(Context &ctx);
+void install_reflection(Context &ctx, ir::VM &vm);
+} // namespace cf::front

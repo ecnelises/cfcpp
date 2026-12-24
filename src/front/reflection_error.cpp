@@ -1,0 +1,83 @@
+#include "front/diagnostic.hpp"
+#include "front/reflection.hpp"
+#include "ir/vm.hpp"
+#include <algorithm>
+
+namespace cf::front {
+namespace {
+// Only a library-specified exception is catchable by the evaluated program.
+// Invalid evaluations, resource limits and errors in a nested instantiation
+// remain compiler diagnostics.
+struct QueryFailure {
+  string message;
+  Loc where;
+  uint64_t from = 0;
+  string caller;
+
+  void capture(ReflectionStore &store, ir::VM &vm, const Error &e) {
+    message = e.what();
+    where = e.loc;
+    from = 0;
+    caller.clear();
+    auto &functions = store.ctx.functions;
+    auto &trace = vm.call_trace();
+    for (size_t i = trace.size(); i--;) {
+      auto &[site, symbol] = trace[i];
+      auto f = std::ranges::find(functions, symbol, &Function::symbol);
+      if (f == functions.end())
+        break;
+      if (!f->name.starts_with("std::meta::")) {
+        caller = unqualified(f->name);
+        break;
+      }
+      where = site;
+      from = store.function(&*f);
+    }
+    if (from)
+      if (auto end = message.find(": "); end != string::npos)
+        message.replace(0, end, unqualified(store.get(from, where).name));
+  }
+};
+} // namespace
+
+void install_reflection(Context &ctx, ir::VM &vm) {
+  if (!ctx.reflections || !ctx.reflections->active)
+    return;
+  auto &store = *ctx.reflections;
+  vm.constant_call = [&store, &vm, failure = QueryFailure{}](
+                         string_view name, Operands args,
+                         const Loc &loc) mutable -> uint64_t {
+    name.remove_prefix(string_view("__cf_meta_").size());
+    auto text = [&](string value) {
+      value.push_back(0);
+      auto &types = store.ctx.types;
+      auto elem = types.qualify(types[K::Char], true);
+      auto t = types.array(elem, int(value.size()), loc);
+      return store.promote(vm, ir::Data{"", std::move(value), 1, true, true},
+                           t);
+    };
+    if (name == "ptr_failure")
+      return failure.message.empty() ? 0
+                                     : text(std::exchange(failure.message, {}));
+    if (name == "failure_from")
+      return failure.from;
+    if (name == "failure_line")
+      return failure.where.line;
+    if (name == "failure_column")
+      return failure.where.column;
+    if (name == "ptr_failure_file")
+      return text(failure.where.file);
+    if (name == "ptr_failure_function")
+      return text(failure.caller);
+    try {
+      return store.query(vm, name, args, loc);
+    } catch (const Error &e) {
+      if (e.code != "E.reflect.exception" &&
+          !(name.contains("trait_") && invalid_signature(e)))
+        throw;
+      failure.capture(store, vm, e);
+      return 0;
+    }
+  };
+}
+} // namespace cf::front

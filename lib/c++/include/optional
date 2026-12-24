@@ -164,7 +164,14 @@ public:
   constexpr ~optional()
     requires(!is_trivially_destructible_v<T>)
   {
-    reset();
+#if __cplusplus >= 202603L
+    if constexpr (__builtin_cfcpp_trait(__cf_consteval_only, T)) {
+      if consteval {
+        reset();
+      }
+    } else
+#endif
+      reset();
   }
 
   constexpr optional &operator=(nullopt_t) noexcept {

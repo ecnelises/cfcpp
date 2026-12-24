@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 #include <climits>
 
@@ -8,6 +9,8 @@ void Parser::base_clause(Record *r) {
     diagnostic(r->loc, "invalid base clause", "E.class.base");
   do {
     auto loc = peek().loc;
+    attributes();
+    auto values = std::exchange(annotations, {});
     auto access = r->is_class ? Access::Private : Access::Public;
     bool is_virtual = false, explicit_access = false;
     while (is("virtual") || is("public") || is("protected") || is("private")) {
@@ -42,6 +45,7 @@ void Parser::base_clause(Record *r) {
     base->owner = r;
     base->access = access;
     base->is_virtual_base = is_virtual;
+    attach_annotations(values, base);
     r->align = std::max(r->align, t->align());
     r->bases.push_back(base);
     if (!is_virtual) {

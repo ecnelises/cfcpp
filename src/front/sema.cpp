@@ -116,7 +116,8 @@ Expr Parser::decay(Expr e) {
                  "use '&' and a qualified-id to form an explicit object "
                  "function pointer",
                  "E.object.address");
-    require_access(*e->fn, e->loc);
+    if (e->bits != 2)
+      require_access(*e->fn, e->loc);
     if (!unevaluated)
       require_body(e->fn, e->loc);
   }
@@ -131,7 +132,8 @@ Expr Parser::address(Expr e, Loc loc) {
     diagnostic(loc, "cannot take the address of a bit-field",
                "E.bitfield.address");
   if (e->kind == N::Function && e->fn) {
-    require_access(*e->fn, loc);
+    if (e->bits != 2)
+      require_access(*e->fn, loc);
     if (!unevaluated)
       require_body(e->fn, loc);
   }
@@ -576,7 +578,8 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
   if (from->member() || to->member())
     return convert_member(e, to, explicit_cast);
   if (rank(e, to) >= 99 &&
-      !(explicit_cast && from->scalar() && to->scalar() &&
+      !(explicit_cast && from->scalar() && to->scalar() && from->k != K::Info &&
+        to->k != K::Info &&
         !((from->real() && to->ptr()) || (from->ptr() && to->real()))))
     diagnostic(loc, "cannot convert '" + from->name + "' to '" + to->name + "'",
                "E.type.conversion");
@@ -683,6 +686,8 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
   if (op == "+" && b->type->ptr() && a->type->integral())
     std::swap(a, b);
   Ty x = a->type, y = b->type;
+  if ((op == "==" || op == "!=") && x->k == K::Info && y->k == K::Info)
+    return ctx.make(N::Binary, loc, ty[K::Bool], {a, b}, op);
   if (op == "<=>") {
     if (x->k == K::Enum && x->plain == y->plain)
       return binary(op, convert(a, x->elem, true), convert(b, y->elem, true),

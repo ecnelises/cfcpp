@@ -31,8 +31,12 @@ bool fold_operator(const Token &t) {
       ">>=", "==", "!=", "<=", ">=", "&&", "||", ",",  ".*", "->*"};
   return ops.contains(t.text);
 }
-bool opening(const Token &t) { return t.is("(") || t.is("[") || t.is("{"); }
-bool closing(const Token &t) { return t.is(")") || t.is("]") || t.is("}"); }
+bool opening(const Token &t) {
+  return t.is("(") || t.is("[") || t.is("{") || t.is("[:");
+}
+bool closing(const Token &t) {
+  return t.is(")") || t.is("]") || t.is("}") || t.is(":]");
+}
 } // namespace
 
 // Specializations have a distinct type/variable binding for each element.

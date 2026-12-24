@@ -99,6 +99,18 @@ struct strong_ordering {
 };
 __CF_ORDER_VALUES(strong_ordering)
 inline constexpr strong_ordering strong_ordering::equal{__cf::Order{0}};
+
+#if __cplusplus >= 202603L
+template <class T, class U> struct type_order {
+  using value_type = strong_ordering;
+  static constexpr strong_ordering value{
+      __cf::Order{__builtin_cfcpp_trait(type_order, T, U)}};
+  constexpr operator value_type() const noexcept { return value; }
+  constexpr value_type operator()() const noexcept { return value; }
+};
+template <class T, class U>
+inline constexpr strong_ordering type_order_v = type_order<T, U>::value;
+#endif
 #undef __CF_ORDER_BODY
 #undef __CF_ORDER_VALUES
 

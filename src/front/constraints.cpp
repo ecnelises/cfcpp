@@ -404,6 +404,7 @@ bool Parser::requirements() {
         diagnostic(v->loc,
                    "requirement parameter cannot have a default argument",
                    "E.constraint.param");
+      v->requirement_parameter = true;
       declare(v);
     }
     if (variadic)

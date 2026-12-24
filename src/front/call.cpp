@@ -1,5 +1,6 @@
 #include "front/parser.hpp"
 #include "front/partial.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -794,8 +795,26 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
   Record *through = object && object->type ? object->type->record : nullptr;
   if (object && object->access_through)
     through = object->access_through;
-  require_access(*f, loc, through);
+  if (!spliced_access)
+    require_access(*f, loc, through);
+  spliced_access = false;
   is_noexcept(f);
+  if (f->immediate && f->name.starts_with("std::meta::") && args.empty()) {
+    auto &store = reflections(ctx);
+    auto info = [&](uint64_t id) { return ctx.literal(loc, ty[K::Info], id); };
+    if (f->name == "std::meta::current_function")
+      return info(store.function(fn));
+    if (f->name == "std::meta::current_class")
+      return info(owner ? store.type(owner->type) : 0);
+    if (f->name == "std::meta::current_namespace")
+      return info(store.space(ns));
+    if (f->name == "std::meta::access_context::current") {
+      auto id = fn      ? store.function(fn)
+                : owner ? store.type(owner->type)
+                        : store.space(ns);
+      return ctx.make(N::Init, loc, f->result, {info(id), info(0)});
+    }
+  }
   if (f->source_location)
     return source_location(f->result, loc, fn ? unqualified(fn->name) : "");
   if (!unevaluated || f->result->placeholder())
@@ -869,7 +888,9 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
                              : nullptr;
     auto block =
         block_calls.contains(callee) ? &block_calls.at(callee) : nullptr;
-    auto set = block
+    bool spliced = callee->bits == 2 && callee->fn;
+    auto set = spliced ? Overloads{callee->fn}
+               : block
                    ? block->functions
                    : functions(name, args, loc, explicit_list, nullptr, object);
     if (auto extra = additional_sets.find(callee);
@@ -889,9 +910,10 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
                    "E.lookup.name");
     }
     auto chosen = resolve(set, args, object, loc, name, block);
+    spliced_access = spliced;
     auto result = invoke(chosen, std::move(args), object, loc, block);
     if (chosen->is_virtual && result->kind == N::Call)
-      result->bits = callee->bits;
+      result->bits = callee->bits == 1;
     if (chosen->is_static && evaluate_object(object, self)) {
       auto sequenced =
           ctx.make(N::Binary, loc, result->type, {object, result}, ",");

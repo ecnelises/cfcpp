@@ -260,6 +260,37 @@ void Lower::end_handler(int frame, int old) {
   release_exception(frame);
 }
 void Lower::terminate_exception(int frame) {
+  if (eval) {
+    // A constant evaluation cannot consult the process termination
+    // handler. Report the uncaught type, or the query diagnostic stored
+    // in the standard reflection exception itself.
+    auto descriptor = b.emit(ir::Load, ir::Ptr, {frame});
+    if (auto it = ctx.names.find("std::meta::exception");
+        it != ctx.names.end() && it->second->object() &&
+        it->second->record->complete && it->second->record->polymorphic()) {
+      auto type = it->second;
+      for (auto method : type->record->methods) {
+        if (!method->body || !method->constant ||
+            method->name != "std::meta::exception::what" ||
+            !method->params.empty() || !method->result->ptr())
+          continue;
+        auto target = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, info_symbol(type));
+        int match = b.label(), other = b.label();
+        b.branch(b.emit(ir::Eq, ir::Bool, {descriptor, target}), match, other);
+        b.mark(match);
+        auto message =
+            external(method->symbol, ir::Ptr, {offset(frame, payload)});
+        external("__cf_constexpr_error", ir::Void, {message});
+        b.emit(ir::Trap);
+        b.mark(other);
+        break;
+      }
+    }
+    auto name = b.emit(ir::Load, ir::Ptr, {offset(descriptor, 8)});
+    external("__cf_constexpr_uncaught", ir::Void, {name});
+    b.emit(ir::Trap);
+    return;
+  }
   // [except.terminate] The abandoned exception is considered handled
   // when the selected termination function is entered.
   int state = exception_state();

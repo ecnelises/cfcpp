@@ -1,0 +1,124 @@
+#pragma once
+#include <__cf/meta_members>
+#include <span>
+
+namespace std {
+namespace meta {
+extern "C" {
+consteval size_t __cf_meta_extent(info, unsigned);
+consteval bool __cf_meta_literal(const void *);
+consteval info __cf_meta_reflect(info, const void *);
+consteval info __cf_meta_reflect_object(info, const void *);
+consteval info __cf_meta_reflect_function(info, const void *);
+consteval info __cf_meta_array(info, const void *, size_t, info);
+consteval void *__cf_meta_ptr_extract(info, info);
+}
+template <class T> consteval T extract(info r) {
+  using U = remove_reference_t<T>;
+  return static_cast<T>(
+      *static_cast<U *>(__detail::checked(__cf_meta_ptr_extract(r, ^^T))));
+}
+
+template <class T> consteval info reflect_constant(T value) {
+  static_assert(is_structural_v<T> && !is_reference_v<T> &&
+                is_copy_constructible_v<T> && is_same_v<T, remove_cv_t<T>>);
+  return __detail::checked(__cf_meta_reflect(^^T, std::addressof(value)));
+}
+template <class T> consteval info reflect_object(T &obj) {
+  static_assert(is_object_v<T>);
+  return __detail::checked(__cf_meta_reflect_object(^^T, std::addressof(obj)));
+}
+template <class T> consteval info reflect_function(T &fn) {
+  static_assert(is_function_v<T>);
+  return __detail::checked(__cf_meta_reflect_function(
+      ^^T, static_cast<const void *>(std::addressof(fn))));
+}
+} // namespace meta
+
+#define __CF_META_LITERAL(T)                                                   \
+  consteval bool is_string_literal(const T *p) {                               \
+    return meta::__cf_meta_literal(p);                                         \
+  }
+__CF_META_LITERAL(char)
+__CF_META_LITERAL(wchar_t)
+__CF_META_LITERAL(char8_t)
+__CF_META_LITERAL(char16_t)
+__CF_META_LITERAL(char32_t)
+#undef __CF_META_LITERAL
+
+namespace meta {
+namespace __detail {
+template <class T> consteval info array_image(const T *p, size_t count) {
+  if (count == 0) {
+    using Empty = array<T, 0>;
+    static_assert(sizeof(Empty) > 0);
+    return __detail::checked(__cf_meta_array(^^T, nullptr, 0, ^^Empty));
+  }
+  return __detail::checked(__cf_meta_array(^^T, p, count,
+                                           info{
+                                           }));
+}
+} // namespace __detail
+template <ranges::input_range R> consteval info reflect_constant_array(R &&r) {
+  using T = ranges::range_value_t<R>;
+  static_assert(is_structural_v<remove_all_extents_t<T>>);
+  if constexpr (ranges::contiguous_range<R> && ranges::sized_range<R>) {
+    return __detail::array_image<T>(ranges::data(r), ranges::size(r));
+  } else {
+    vector<T> items;
+    for (auto &&e : r)
+      items.emplace_back(static_cast<decltype(e)>(e));
+    return __detail::array_image<T>(items.data(), items.size());
+  }
+}
+template <ranges::input_range R> consteval info reflect_constant_string(R &&r) {
+  using T = ranges::range_value_t<R>;
+  static_assert(is_same_v<T, char> || is_same_v<T, char8_t> ||
+                is_same_v<T, char16_t> || is_same_v<T, char32_t> ||
+                is_same_v<T, wchar_t> || is_same_v<T, signed char> ||
+                is_same_v<T, unsigned char>);
+  vector<T> chars;
+  for (auto e : r)
+    chars.push_back(e);
+  if constexpr (is_array_v<remove_reference_t<R>> &&
+                !is_same_v<T, signed char> && !is_same_v<T, unsigned char>) {
+    if (std::is_string_literal(r))
+      chars.pop_back();
+  }
+  chars.push_back(T());
+  return __detail::array_image<T>(chars.data(), chars.size());
+}
+} // namespace meta
+
+template <ranges::input_range R>
+consteval const ranges::range_value_t<R> *define_static_string(R &&r) {
+  using T = ranges::range_value_t<R>;
+  return meta::extract<const T *>(meta::reflect_constant_string(r));
+}
+template <ranges::input_range R> consteval auto define_static_array(R &&r) {
+  using T = ranges::range_value_t<R>;
+  auto data = meta::reflect_constant_array(r);
+  auto type = meta::type_of(data);
+  size_t n = meta::__cf_meta_extent(type, 0);
+  const T *p = n ? meta::extract<const T *>(data) : nullptr;
+  if constexpr (requires {
+                  typename integral_constant<size_t, ranges::size(r)>;
+                })
+    return span<const T, ranges::size(r)>(p, n);
+  else
+    return span<const T>(p, n);
+}
+template <class T>
+consteval const remove_cvref_t<T> *define_static_object(T &&obj) {
+  using U = remove_cvref_t<T>;
+  if constexpr (is_array_v<U>)
+    return std::addressof(
+        meta::extract<const U &>(meta::reflect_constant_array(obj)));
+  else if constexpr (is_class_v<U> || is_union_v<U>)
+    return std::addressof(meta::extract<const U &>(
+        meta::reflect_constant(static_cast<T &&>(obj))));
+  else
+    return std::define_static_array(span<const U, 1>(std::addressof(obj), 1))
+        .data();
+}
+} // namespace std

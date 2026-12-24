@@ -48,6 +48,10 @@ __CF_TRANSFORM(underlying_type)
 
 __CF_TRAIT(is_void)
 __CF_TRAIT(is_null_pointer)
+#if __cplusplus >= 202603L
+__CF_TRAIT(is_reflection)
+__CF_TRAIT(is_structural)
+#endif
 __CF_TRAIT(is_integral)
 __CF_TRAIT(is_floating_point)
 __CF_TRAIT(is_array)
@@ -85,6 +89,7 @@ __CF_TRAIT(is_polymorphic)
 __CF_TRAIT(is_abstract)
 __CF_TRAIT(is_final)
 __CF_TRAIT(has_virtual_destructor)
+__CF_TRAIT(has_unique_object_representations)
 __CF_TRAIT(is_signed)
 __CF_TRAIT(is_unsigned)
 __CF_TRAIT(is_bounded_array)
@@ -268,7 +273,7 @@ template <class T>
 using is_nothrow_move_assignable =
     bool_constant<is_nothrow_move_assignable_v<T>>;
 
-template <class T> add_rvalue_reference_t<T> declval() noexcept;
+template <class T> constexpr add_rvalue_reference_t<T> declval() noexcept;
 #include <__cf/apply_traits>
 #include <__cf/common>
 #include <__cf/invoke_traits>

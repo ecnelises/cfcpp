@@ -1,0 +1,209 @@
+#include "front/parser.hpp"
+#include "front/reflection.hpp"
+#include <algorithm>
+
+namespace cf::front {
+Expr Parser::reflect_expression(Loc loc) {
+  auto &store = reflections(ctx);
+  store.active = true;
+  auto result = [&](uint64_t id) { return ctx.literal(loc, ty[K::Info], id); };
+  if (is("::") && !peek(1).id()) {
+    pop();
+    return result(store.space(""));
+  }
+  auto start = pos;
+  auto reflect_type = [&] {
+    pos = start;
+    auto t = type_id(true);
+    if (t->placeholder() || t->k == K::Deduced)
+      diagnostic(loc, "a reflection cannot designate a placeholder type",
+                 "E.reflect.placeholder");
+    return t;
+  };
+  if (is("const") || is("volatile") || is("signed") || is("unsigned") ||
+      is("short") || is("long") || is("typename") || is("decltype") ||
+      is("struct") || is("class") || is("enum") || is("union") ||
+      ty.builtins.contains(peek().text))
+    return result(store.type(reflect_type()));
+
+  auto name = qualified_id(true);
+  auto end = pos;
+  auto paths_found = paths(name, is("<"));
+  auto type = lookup_type(name);
+  auto var = lookup(name);
+  if (!var && !is("<") && !type)
+    if (auto target = namespace_target(name)) {
+      for (auto &p : paths_found)
+        if (ctx.namespace_alias.contains(p))
+          return result(store.namespace_alias(p, *target));
+      if (!name.contains("::"))
+        for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+          if (it->namespace_alias.contains(name)) {
+            auto alias = it->alias_reflections.find(name);
+            if (alias != it->alias_reflections.end())
+              return result(alias->second);
+            return result(store.namespace_alias(name, *target));
+          }
+      return result(store.space(*target));
+    }
+
+  if (!var && (!type || is("<"))) {
+    for (auto &path : paths_found) {
+      auto it = ctx.generic.find(path);
+      if (it == ctx.generic.end())
+        continue;
+      const Template *pattern = nullptr;
+      for (auto t : it->second) {
+        if (t->partial || t->guide || t->friend_class || later_member(t))
+          continue;
+        if (pattern && !is("<"))
+          diagnostic(loc, "ambiguous template reflection",
+                     "E.reflect.overload");
+        pattern = t;
+      }
+      if (!pattern)
+        continue;
+      if (!is("<")) {
+        auto set = visible_functions(path);
+        if (std::ranges::any_of(set,
+                                [](auto f) { return !f->function_template; }))
+          diagnostic(loc, "ambiguous template reflection",
+                     "E.reflect.overload");
+        return result(store.pattern(pattern));
+      }
+      if (pattern->record || pattern->alias) {
+        auto t = reflect_type();
+        if (pattern->alias && pos > start && tokens[pos - 1].is(">")) {
+          auto last = pos;
+          pos = end;
+          auto args = template_args();
+          if (pos == last)
+            return result(store.application(*this, *pattern, args, loc, 0, t));
+          pos = last;
+        }
+        return result(store.type(t));
+      }
+      if (pattern->is_concept)
+        diagnostic(loc, "a concept-id is not a reflection-name",
+                   "E.reflect.name");
+      if (pattern->variable) {
+        auto v = named(name, loc);
+        if (!v->var)
+          diagnostic(loc, "expected a variable specialization",
+                     "E.reflect.name");
+        pos = end;
+        auto args = template_args();
+        return result(store.application(*this, *pattern, args, loc,
+                                        store.variable(v->var)));
+      }
+      break;
+    }
+  }
+  if (!var && type) {
+    auto t = reflect_type();
+    // The simple spelling of a type alias represents the declaration.
+    // In a larger type-id only its denoted type participates.
+    if (pos == end && t == type) {
+      for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+        if (it->names.contains(name)) {
+          if (auto alias = it->alias_reflections.find(name);
+              alias != it->alias_reflections.end())
+            return result(alias->second);
+          return result(store.type(t));
+        }
+      for (auto &p : paths_found)
+        if (ctx.names.contains(p) && ctx.names.at(p) == t) {
+          if (auto where = store.locations.find(p);
+              where != store.locations.end())
+            return result(store.alias(p, t, where->second));
+          break;
+        }
+    }
+    return result(store.type(t));
+  }
+  if (!var && name.contains("::")) {
+    auto enclosing = lookup_type(scope_of(name));
+    if (enclosing && enclosing->object()) {
+      auto id = unqualified(name);
+      auto declaring = member_owner(enclosing->record, id, loc);
+      if (declaring) {
+        if (enclosing->record->introduced(declaring, id))
+          diagnostic(loc, "reflection names a using-declaration",
+                     "E.reflect.using");
+        var = declaring->field(id);
+      }
+    }
+  }
+  if (var) {
+    require_access(*var, loc);
+    if (var->requirement_parameter)
+      diagnostic(loc, "cannot reflect a requires-expression parameter",
+                 "E.reflect.parameter");
+    if (var->storage == Storage::Enumerator) {
+      auto it = ctx.enumerators.find(var->type);
+      if (it == ctx.enumerators.end() ||
+          std::ranges::find(it->second, var) == it->second.end())
+        diagnostic(loc, "cannot reflect a constant template parameter",
+                   "E.reflect.parameter");
+    }
+    if (owner && owner->lambda && var->storage == Storage::Field &&
+        owner->field(var->name) == var)
+      diagnostic(loc, "cannot reflect a capture", "E.reflect.capture");
+    return result(store.variable(var, fn));
+  }
+
+  auto functions = candidates(name);
+  vector<Tokens> arguments;
+  if (is("<")) {
+    arguments = template_args();
+    functions.clear();
+    for (auto &path : paths_found)
+      if (ctx.generic.contains(path)) {
+        functions = specialize(path, arguments, {}, loc);
+        break;
+      }
+  } else
+    std::erase_if(functions, [](auto f) { return f->function_template; });
+  std::erase_if(functions, [&](auto f) { return !eligible(f); });
+  if (functions.empty())
+    diagnostic(loc, "cannot reflect '" + name + "'", "E.reflect.name");
+  if (functions.size() != 1)
+    diagnostic(loc, "reflection requires a unique function",
+               "E.reflect.overload");
+  auto f = functions.front();
+  require_access(*f, loc);
+  is_noexcept(f);
+  if (f->result->placeholder())
+    require_body(f, loc);
+  if (f->result->placeholder())
+    diagnostic(loc, "undeduced function result", "E.reflect.placeholder");
+  if (f->pattern)
+    return result(store.application(*this, *f->pattern, arguments, loc,
+                                    store.function(f)));
+  return result(store.function(f));
+}
+
+void Parser::immediate_block() {
+  auto loc = need("consteval").loc;
+  since(26, loc, "consteval block");
+  // A consteval block has the function parameter scope of an imaginary
+  // immediate function. In particular, a return does not exit its host.
+  Parser p(ctx, group("{", "}", true));
+  p.scopes = scopes;
+  p.ns = ns;
+  p.owner = owner;
+  p.friend_class = friend_class;
+  p.template_depth = template_depth;
+  p.depth = depth;
+  auto &function = ctx.functions.emplace_back();
+  function.name = function.symbol = ".Lcf.consteval." + to_string(ctx.unique++);
+  function.loc = loc;
+  function.result = ty[K::Void];
+  function.constant = function.immediate = function.defined = true;
+  p.fn = &function;
+  function.body = p.compound();
+  auto call = ctx.make(N::Call, loc, ty[K::Void], {}, function.name);
+  call->fn = &function;
+  constant(ctx, call);
+}
+} // namespace cf::front
