@@ -50,6 +50,10 @@ $(BUILD)/unicode-test: tests/unicode.cpp $(BUILD)/obj/front/unicode.o
 abi: all
 	python3 tests/abi.py --compiler $(BIN)/cfcpp --reference $(ABI_REFERENCE) --json $(BUILD)/abi.json $(ABI_FLAGS)
 
+.PHONY: path-diff
+path-diff: all
+	python3 tests/path_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) $(PATH_FLAGS)
+
 .PHONY: regex-diff
 regex-diff: all
 	python3 tests/regex_diff.py --compiler $(BIN)/cfcpp $(REGEX_FLAGS)

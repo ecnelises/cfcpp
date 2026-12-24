@@ -1,0 +1,139 @@
+#pragma once
+#include <__cf/codecvt>
+#include <__cf/path_parts>
+
+namespace std::filesystem {
+class path;
+namespace __path {
+[[noreturn]] inline void encoding_error();
+
+template <class T> inline constexpr bool string_source = false;
+template <class C, class T, class A>
+inline constexpr bool string_source<basic_string<C, T, A>> = __cf::Character<C>;
+template <class C, class T>
+inline constexpr bool string_source<basic_string_view<C, T>> =
+    __cf::Character<C>;
+template <class I>
+concept Input = requires {
+  typename iterator_traits<I>::value_type;
+} && __cf::Character<remove_const_t<typename iterator_traits<I>::value_type>>;
+template <class S>
+concept Source = !is_same_v<remove_cvref_t<S>, path> &&
+                 (string_source<S> || Input<decay_t<S>>);
+
+template <class C, class T, class A, class D>
+basic_string<C, T, A> convert(const D *text, size_t count, const A &a,
+                              bool generic = false, size_t root = 0,
+                              bool replace = false) {
+  if (!count)
+    return basic_string<C, T, A>(a);
+  if constexpr (is_same_v<C, D>) {
+    if (!generic)
+      return basic_string<C, T, A>(text, count, a);
+  }
+  basic_string<C, T, A> out(a);
+  out.reserve(count);
+  for (size_t i = 0; i < count;) {
+    if (generic && separator(text[i])) {
+      out.push_back(C('/'));
+      if (i < root)
+        ++i;
+      else
+        while (i < count && separator(text[i]))
+          ++i;
+      continue;
+    }
+    if constexpr (is_same_v<C, D>) {
+      out.push_back(text[i++]);
+    } else {
+      unsigned point = 0;
+      int consumed;
+      if constexpr (sizeof(D) == 1)
+        consumed = __cf::decode_utf8(text + i, text + count, point);
+      else
+        consumed = __cf::decode_units(text + i, text + count, point);
+      if (consumed <= 0) {
+        if (!replace)
+          encoding_error();
+        point = 0xfffd;
+        consumed = 1;
+        if constexpr (sizeof(D) == 1)
+          while (i + consumed < count &&
+                 __cf::decode_utf8(text + i, text + i + consumed + 1, point) ==
+                     0)
+            ++consumed;
+      }
+      C buffer[4];
+      int width;
+      if constexpr (sizeof(C) == 1) {
+        width = __cf::utf8_size(point);
+        __cf::encode_utf8(buffer, point, width);
+      } else
+        width = __cf::encode_units(buffer, point);
+      out.append(buffer, width);
+      i += consumed;
+    }
+  }
+  return out;
+}
+
+template <class D> Native encode(const D *p, size_t length) {
+  return convert<Unit, char_traits<Unit>>(p, length, allocator<Unit>());
+}
+template <class I> Native encode_range(I first, I last) {
+  using D = remove_const_t<typename iterator_traits<I>::value_type>;
+  if constexpr (is_pointer_v<I>) {
+    if (first == last)
+      return {};
+    return encode(first, last - first);
+  } else {
+    basic_string<D> text;
+    for (; first != last; ++first)
+      text.push_back(*first);
+    return encode(text.data(), text.size());
+  }
+}
+template <class S> auto collect(const S &s) {
+  if constexpr (string_source<S>) {
+    using D = typename S::value_type;
+    return basic_string<D>(s.data(), s.size());
+  } else {
+    using D = remove_const_t<typename iterator_traits<decay_t<S>>::value_type>;
+    basic_string<D> text;
+    auto i = s;
+    for (; *i != D(); ++i)
+      text.push_back(*i);
+    return text;
+  }
+}
+template <class S> Native encode_source(const S &s) {
+  if constexpr (string_source<S>)
+    return encode(s.data(), s.size());
+  else if constexpr (is_pointer_v<decay_t<S>>) {
+    using D = remove_const_t<typename iterator_traits<decay_t<S>>::value_type>;
+    return encode(s, char_traits<D>::length(s));
+  } else {
+    auto temp = collect(s);
+    return encode(temp.data(), temp.size());
+  }
+}
+inline Native localized(const string &s, const locale &loc) {
+  const auto &facet = std::use_facet<codecvt<wchar_t, char, mbstate_t>>(loc);
+  mbstate_t state{};
+  const char *first = s.data(), *last = first + s.size();
+  wstring result;
+  while (first != last) {
+    wchar_t buffer[128];
+    wchar_t *out = buffer;
+    const char *next = first;
+    auto status = facet.in(state, first, last, next, buffer, buffer + 128, out);
+    if (status == codecvt_base::error || status == codecvt_base::noconv ||
+        first == next)
+      encoding_error();
+    result.append(buffer, out - buffer);
+    first = next;
+  }
+  return encode(result.data(), result.size());
+}
+} // namespace __path
+} // namespace std::filesystem

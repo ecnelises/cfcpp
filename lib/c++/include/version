@@ -24,6 +24,7 @@
 #include <__cf/version_exception>
 #include <__cf/version_execution>
 #include <__cf/version_expected>
+#include <__cf/version_filesystem>
 #include <__cf/version_flat_map>
 #include <__cf/version_flat_set>
 #include <__cf/version_forward_list>

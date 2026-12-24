@@ -1,0 +1,90 @@
+#pragma once
+namespace std::filesystem {
+inline path path::lexically_normal() const {
+  if (empty())
+    return {};
+  auto p = __parts();
+  vector<__path::View> names;
+  bool trailing = false;
+  for (auto i = p.first_file(); i != __path::none;) {
+    auto item = p.file(i);
+    i = p.next_file(i + item.size());
+    trailing = item.empty() || __path::dot(item);
+    if (trailing)
+      continue;
+    if (__path::parent(item)) {
+      if (!names.empty() && !__path::parent(names.back())) {
+        names.pop_back();
+        trailing = true;
+        continue;
+      }
+      if (p.directory())
+        continue;
+    }
+    names.push_back(item);
+  }
+  auto result = root_path();
+  result.make_preferred();
+  auto &out = result.__text;
+  out.reserve(__text.size());
+  bool join = false;
+  for (auto item : names) {
+    if (join)
+      out.push_back(preferred_separator);
+    out.append(item.data(), item.size());
+    join = true;
+  }
+  if (trailing && !names.empty() && !__path::parent(names.back()))
+    out.push_back(preferred_separator);
+  if (out.empty())
+    out.push_back('.');
+  return result;
+}
+
+namespace __path {
+inline bool nested_root(Parts p) noexcept {
+  if (!windows)
+    return false;
+  for (auto i = p.first_file(); i != none; i = p.next(i))
+    if (root_name(p.file(i)))
+      return true;
+  return false;
+}
+} // namespace __path
+inline path path::lexically_relative(const path &base) const {
+  if (root_name() != base.root_name() || is_absolute() != base.is_absolute() ||
+      (!has_root_directory() && base.has_root_directory()) ||
+      __path::nested_root(__parts()) || __path::nested_root(base.__parts()))
+    return {};
+  auto a = begin(), b = base.begin();
+  auto finish = end(), stop = base.end();
+  while (a != finish && b != stop && *a == *b) {
+    ++a;
+    ++b;
+  }
+  intmax_t count = 0;
+  for (; b != stop; ++b) {
+    __path::View item = b->native();
+    if (__path::parent(item))
+      --count;
+    else if (!item.empty() && !__path::dot(item))
+      ++count;
+  }
+  if (count < 0)
+    return {};
+  if (!count && (a == finish || a->empty()))
+    return path(".");
+  path result;
+  for (; count > 0; --count)
+    result /= "..";
+  for (; a != finish; ++a)
+    result /= *a;
+  return result;
+}
+inline path path::lexically_proximate(const path &base) const {
+  auto result = lexically_relative(base);
+  if (result.empty())
+    return *this;
+  return result;
+}
+} // namespace std::filesystem

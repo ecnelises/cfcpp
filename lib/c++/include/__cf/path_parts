@@ -1,0 +1,160 @@
+#pragma once
+#include <string>
+
+namespace std::filesystem::__path {
+#ifdef _WIN32
+using Unit = wchar_t;
+inline constexpr Unit preferred = L'\\';
+inline constexpr bool windows = true;
+#else
+using Unit = char;
+inline constexpr Unit preferred = '/';
+inline constexpr bool windows = false;
+#endif
+using View = basic_string_view<Unit>;
+using Native = basic_string<Unit>;
+inline constexpr size_t none = View::npos;
+
+inline bool separator(Unit c) noexcept { return c == '/' || c == preferred; }
+inline bool drive(View s) noexcept {
+  return windows && s.size() >= 2 && s[1] == ':' &&
+         ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'));
+}
+inline size_t root_name(View s) noexcept {
+  if (!windows)
+    return 0;
+  if (drive(s))
+    return 2;
+  if (s.size() < 3 || !separator(s[0]))
+    return 0;
+  if (s[1] == '?' && s[2] == '?' && s.size() > 3 && separator(s[3]))
+    return 3;
+  if (!separator(s[1]) || separator(s[2]))
+    return 0;
+  size_t end = 3;
+  while (end < s.size() && !separator(s[end]))
+    ++end;
+  return end;
+}
+inline bool dot(View s) noexcept { return s.size() == 1 && s[0] == '.'; }
+inline bool parent(View s) noexcept {
+  return s.size() == 2 && s[0] == '.' && s[1] == '.';
+}
+
+// Positions are offsets in the native representation. The size itself
+// denotes a trailing empty filename. Only none denotes the end iterator.
+struct Parts {
+  View text;
+  size_t name, relative;
+  explicit Parts(View s) noexcept
+      : text(s), name(root_name(s)), relative(name) {
+    while (relative < s.size() && separator(s[relative]))
+      ++relative;
+  }
+  bool directory() const noexcept { return name != relative; }
+  bool absolute() const noexcept {
+    if (!windows)
+      return directory();
+    return name && (!drive(text) || directory());
+  }
+  bool has_relative() const noexcept { return relative < text.size(); }
+  bool has_filename() const noexcept {
+    return has_relative() && !separator(text.back());
+  }
+  size_t first_file() const noexcept {
+    return has_relative() ? relative : none;
+  }
+  size_t end_file(size_t pos) const noexcept {
+    while (pos < text.size() && !separator(text[pos]))
+      ++pos;
+    return pos;
+  }
+  size_t next_file(size_t end) const noexcept {
+    if (end == text.size())
+      return none;
+    while (end < text.size() && separator(text[end]))
+      ++end;
+    return end;
+  }
+  View file(size_t pos) const noexcept {
+    return text.substr(pos, end_file(pos) - pos);
+  }
+  size_t next(size_t pos) const noexcept {
+    if (!pos && name)
+      return directory() ? name : first_file();
+    if (pos == name && directory())
+      return first_file();
+    return next_file(end_file(pos));
+  }
+  size_t previous(size_t pos) const noexcept {
+    if (pos == none) {
+      if (has_relative() && separator(text.back()))
+        return text.size();
+      pos = text.size();
+    }
+    if (pos > relative) {
+      while (pos > relative && separator(text[pos - 1]))
+        --pos;
+      while (pos > relative && !separator(text[pos - 1]))
+        --pos;
+      return pos;
+    }
+    if (pos == relative && directory())
+      return name;
+    return 0;
+  }
+  View part(size_t pos) const noexcept {
+    if (!pos && name)
+      return text.substr(0, name);
+    if (pos == name && directory())
+      return text.substr(name, 1);
+    return file(pos);
+  }
+  size_t filename() const noexcept {
+    return has_relative() ? previous(none) : text.size();
+  }
+  size_t extension() const noexcept {
+    auto first = filename();
+    if (parent(text.substr(first)))
+      return text.size();
+    for (size_t end = text.size(); end > first + 1; --end)
+      if (text[end - 1] == '.')
+        return end - 1;
+    return text.size();
+  }
+  size_t parent_end() const noexcept {
+    auto end = filename();
+    while (end > relative && separator(text[end - 1]))
+      --end;
+    return end;
+  }
+  int compare(Parts other) const noexcept {
+    auto c = text.substr(0, name).compare(other.text.substr(0, other.name));
+    if (c)
+      return c;
+    if (directory() != other.directory())
+      return directory() ? 1 : -1;
+    auto a = first_file(), b = other.first_file();
+    while (a != none && b != none) {
+      auto left = file(a), right = other.file(b);
+      auto result = left.compare(right);
+      if (result)
+        return result;
+      a = next_file(a + left.size());
+      b = other.next_file(b + right.size());
+    }
+    return (a != none) - (b != none);
+  }
+  size_t hash() const noexcept {
+    auto code = __cf::hash_text(text.data(), name);
+    code = code * 65599 + directory();
+    for (auto i = first_file(); i != none;) {
+      auto item = file(i);
+      code = code * 65599 + 1 + __cf::hash_text(item.data(), item.size());
+      i = next_file(i + item.size());
+    }
+    return code;
+  }
+};
+class Iterator;
+} // namespace std::filesystem::__path

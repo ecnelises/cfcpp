@@ -1,0 +1,30 @@
+#pragma once
+namespace std::filesystem {
+class filesystem_error : public system_error {
+  struct Paths {
+    path first, second;
+    Paths(const path &a, const path &b) : first(a), second(b) {}
+  };
+  shared_ptr<Paths> __paths;
+
+public:
+  filesystem_error(const string &what, error_code ec)
+      : filesystem_error(what, path(), path(), ec) {}
+  filesystem_error(const string &what, const path &a, error_code ec)
+      : filesystem_error(what, a, path(), ec) {}
+  filesystem_error(const string &what, const path &a, const path &b,
+                   error_code ec)
+      : system_error(ec, what), __paths(std::make_shared<Paths>(a, b)) {}
+  filesystem_error(const filesystem_error &) noexcept = default;
+  filesystem_error &operator=(const filesystem_error &) noexcept = default;
+  const path &path1() const noexcept { return __paths->first; }
+  const path &path2() const noexcept { return __paths->second; }
+  const char *what() const noexcept override { return system_error::what(); }
+};
+namespace __path {
+[[noreturn]] inline void encoding_error() {
+  throw filesystem_error("invalid path encoding",
+                         std::make_error_code(errc::illegal_byte_sequence));
+}
+} // namespace __path
+} // namespace std::filesystem

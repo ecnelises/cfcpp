@@ -1,0 +1,78 @@
+// Native and generic representations of filesystem::path.
+const string_type &native() const noexcept { return __text; }
+const value_type *c_str() const noexcept { return __text.c_str(); }
+operator string_type() const { return __text; }
+
+template <class C, class T = char_traits<C>, class A = allocator<C>>
+  requires __cf::Character<C>
+basic_string<C, T, A> string(const A &a = A()) const {
+  return __path::convert<C, T>(c_str(), __text.size(), a);
+}
+template <class C, class T = char_traits<C>, class A = allocator<C>>
+  requires __cf::Character<C>
+basic_string<C, T, A> generic_string(const A &a = A()) const {
+  return __path::convert<C, T>(c_str(), __text.size(), a, true, __parts().name);
+}
+std::string string() const { return string<char>(); }
+std::wstring wstring() const { return string<wchar_t>(); }
+std::u8string u8string() const { return string<char8_t>(); }
+std::u16string u16string() const { return string<char16_t>(); }
+std::u32string u32string() const { return string<char32_t>(); }
+std::string generic_string() const { return generic_string<char>(); }
+std::wstring generic_wstring() const { return generic_string<wchar_t>(); }
+std::u8string generic_u8string() const { return generic_string<char8_t>(); }
+std::u16string generic_u16string() const { return generic_string<char16_t>(); }
+std::u32string generic_u32string() const { return generic_string<char32_t>(); }
+#if __cplusplus >= 202603L
+std::string native_encoded_string() const { return string<char>(); }
+std::string generic_native_encoded_string() const {
+  return generic_string<char>();
+}
+std::string display_string() const {
+  return __path::convert<char, char_traits<char>>(
+      c_str(), __text.size(), allocator<char>(), false, 0, true);
+}
+std::string generic_display_string() const {
+  return __path::convert<char, char_traits<char>>(
+      c_str(), __text.size(), allocator<char>(), true, __parts().name, true);
+}
+#endif
+
+int compare(const path &other) const noexcept {
+  return __parts().compare(other.__parts());
+}
+int compare(const string_type &s) const { return compare(__path::View(s)); }
+int compare(__path::View s) const {
+  return __parts().compare(__path::Parts(s));
+}
+int compare(const value_type *s) const { return compare(__path::View(s)); }
+
+path root_name() const { return __slice(0, __parts().name); }
+path root_directory() const {
+  auto p = __parts();
+  return __slice(p.name, p.directory() ? 1 : 0);
+}
+path root_path() const {
+  auto p = __parts();
+  return __slice(0, p.name + p.directory());
+}
+path relative_path() const { return __slice(__parts().relative); }
+path parent_path() const { return __slice(0, __parts().parent_end()); }
+path filename() const { return __slice(__parts().filename()); }
+path stem() const {
+  auto p = __parts();
+  auto first = p.filename();
+  return __slice(first, p.extension() - first);
+}
+path extension() const { return __slice(__parts().extension()); }
+bool empty() const noexcept { return __text.empty(); }
+bool has_root_name() const { return __parts().name != 0; }
+bool has_root_directory() const { return __parts().directory(); }
+bool has_root_path() const { return __parts().relative != 0; }
+bool has_relative_path() const { return __parts().has_relative(); }
+bool has_parent_path() const { return __parts().parent_end() != 0; }
+bool has_filename() const { return __parts().has_filename(); }
+bool has_stem() const { return has_filename(); }
+bool has_extension() const { return __parts().extension() != __text.size(); }
+bool is_absolute() const { return __parts().absolute(); }
+bool is_relative() const { return !is_absolute(); }

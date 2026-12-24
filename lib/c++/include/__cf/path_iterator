@@ -1,0 +1,62 @@
+#pragma once
+namespace std::filesystem {
+namespace __path {
+class Iterator {
+  const path *owner = nullptr;
+  size_t pos = none;
+  path value;
+
+  void select(Parts p, size_t offset) {
+    if (offset == none)
+      value.clear();
+    else
+      value = p.part(offset);
+    pos = offset;
+  }
+
+public:
+  using iterator_category = bidirectional_iterator_tag;
+  using value_type = path;
+  using difference_type = ptrdiff_t;
+  using pointer = const path *;
+  using reference = const path &;
+  Iterator() = default;
+  Iterator(const path *p, bool first) : owner(p) {
+    if (first && !p->empty())
+      select(Parts(p->native()), 0);
+  }
+  reference operator*() const {
+    __builtin_cfcpp_precondition(pos != none);
+    return value;
+  }
+  pointer operator->() const { return std::addressof(operator*()); }
+  Iterator &operator++() {
+    __builtin_cfcpp_precondition(pos != none);
+    Parts p(owner->native());
+    select(p, p.next(pos));
+    return *this;
+  }
+  Iterator &operator--() {
+    __builtin_cfcpp_precondition(owner && !owner->empty() && pos != 0);
+    Parts p(owner->native());
+    select(p, p.previous(pos));
+    return *this;
+  }
+  Iterator operator++(int) {
+    auto copy = *this;
+    ++*this;
+    return copy;
+  }
+  Iterator operator--(int) {
+    auto copy = *this;
+    --*this;
+    return copy;
+  }
+  friend bool operator==(const Iterator &a, const Iterator &b) {
+    return a.owner == b.owner && a.pos == b.pos;
+  }
+};
+} // namespace __path
+inline path::iterator path::begin() const { return iterator(this, true); }
+inline path::iterator path::end() const { return iterator(this, false); }
+} // namespace std::filesystem

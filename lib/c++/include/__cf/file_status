@@ -1,0 +1,133 @@
+#pragma once
+#include <__cf/chrono_clocks>
+#include <cstdint>
+
+namespace std::filesystem {
+enum class file_type {
+  none = 0,
+  not_found = -1,
+  regular = 1,
+  directory,
+  symlink,
+  block,
+  character,
+  fifo,
+  socket,
+  unknown
+};
+enum class perms : unsigned {
+  none = 0,
+  owner_read = 0400,
+  owner_write = 0200,
+  owner_exec = 0100,
+  owner_all = 0700,
+  group_read = 0040,
+  group_write = 0020,
+  group_exec = 0010,
+  group_all = 0070,
+  others_read = 0004,
+  others_write = 0002,
+  others_exec = 0001,
+  others_all = 0007,
+  all = 0777,
+  set_uid = 04000,
+  set_gid = 02000,
+  sticky_bit = 01000,
+  mask = 07777,
+  unknown = 0xffff
+};
+enum class perm_options : unsigned {
+  replace = 1,
+  add = 2,
+  remove = 4,
+  nofollow = 8
+};
+enum class copy_options : unsigned {
+  none = 0,
+  skip_existing = 1,
+  overwrite_existing = 2,
+  update_existing = 4,
+  recursive = 8,
+  copy_symlinks = 16,
+  skip_symlinks = 32,
+  directories_only = 64,
+  create_symlinks = 128,
+  create_hard_links = 256
+};
+enum class directory_options : unsigned {
+  none = 0,
+  follow_directory_symlink = 1,
+  skip_permission_denied = 2
+};
+
+#define __CF_FS_MASK(T)                                                        \
+  constexpr T operator|(T a, T b) noexcept {                                   \
+    return T(unsigned(a) | unsigned(b));                                       \
+  }                                                                            \
+  constexpr T operator&(T a, T b) noexcept {                                   \
+    return T(unsigned(a) & unsigned(b));                                       \
+  }                                                                            \
+  constexpr T operator^(T a, T b) noexcept {                                   \
+    return T(unsigned(a) ^ unsigned(b));                                       \
+  }                                                                            \
+  constexpr T operator~(T a) noexcept { return T(~unsigned(a)); }              \
+  constexpr T &operator|=(T &a, T b) noexcept { return a = a | b; }            \
+  constexpr T &operator&=(T &a, T b) noexcept { return a = a & b; }            \
+  constexpr T &operator^=(T &a, T b) noexcept { return a = a ^ b; }
+__CF_FS_MASK(perms)
+__CF_FS_MASK(perm_options)
+__CF_FS_MASK(copy_options)
+__CF_FS_MASK(directory_options)
+#undef __CF_FS_MASK
+
+using file_time_type = chrono::time_point<chrono::file_clock>;
+struct space_info {
+  uintmax_t capacity, free, available;
+  friend bool operator==(const space_info &, const space_info &) = default;
+};
+class file_status {
+  file_type __type;
+  perms __permissions;
+
+public:
+  file_status() noexcept : file_status(file_type::none) {}
+  explicit file_status(file_type type,
+                       perms permissions = perms::unknown) noexcept
+      : __type(type), __permissions(permissions) {}
+  void type(file_type type) noexcept { __type = type; }
+  void permissions(perms permissions) noexcept { __permissions = permissions; }
+  file_type type() const noexcept { return __type; }
+  perms permissions() const noexcept { return __permissions; }
+  friend bool operator==(const file_status &, const file_status &) = default;
+};
+inline bool status_known(file_status s) noexcept {
+  return s.type() != file_type::none;
+}
+inline bool exists(file_status s) noexcept {
+  return status_known(s) && s.type() != file_type::not_found;
+}
+inline bool is_regular_file(file_status s) noexcept {
+  return s.type() == file_type::regular;
+}
+inline bool is_directory(file_status s) noexcept {
+  return s.type() == file_type::directory;
+}
+inline bool is_symlink(file_status s) noexcept {
+  return s.type() == file_type::symlink;
+}
+inline bool is_block_file(file_status s) noexcept {
+  return s.type() == file_type::block;
+}
+inline bool is_character_file(file_status s) noexcept {
+  return s.type() == file_type::character;
+}
+inline bool is_fifo(file_status s) noexcept {
+  return s.type() == file_type::fifo;
+}
+inline bool is_socket(file_status s) noexcept {
+  return s.type() == file_type::socket;
+}
+inline bool is_other(file_status s) noexcept {
+  return exists(s) && !is_regular_file(s) && !is_directory(s) && !is_symlink(s);
+}
+} // namespace std::filesystem

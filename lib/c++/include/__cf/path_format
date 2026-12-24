@@ -1,0 +1,50 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/format_tuple>
+
+namespace std {
+template <class C> struct formatter<filesystem::path, C> {
+private:
+  __fmt::sequence<C> __outer;
+  bool __debug = false;
+  bool __generic = false;
+
+public:
+  constexpr formatter() : __outer({}, {}) {}
+  constexpr void set_debug_format() { __debug = true; }
+  constexpr typename basic_format_parse_context<C>::iterator
+  parse(basic_format_parse_context<C> &pc) {
+    auto &c = pc.__cursor();
+    __outer.options(c);
+    __debug = c.peek() == '?';
+    if (__debug)
+      ++c.pos;
+    __generic = c.peek() == 'g';
+    if (__generic)
+      ++c.pos;
+    if (c.pos < c.size && c.peek() != '}')
+      __fmt::fail("invalid path specification");
+    return pc.begin();
+  }
+  template <class Context>
+  typename Context::iterator format(const filesystem::path &p,
+                                    Context &ctx) const {
+    using D = filesystem::path::value_type;
+    basic_string<D> storage;
+    basic_string_view<D> value = p.native();
+    if (__generic) {
+      storage = p.template generic_string<D>();
+      value = storage;
+    }
+    basic_string<D> escaped;
+    if (__debug) {
+      __fmt::escape(escaped, value.data(), value.size(), '"');
+      value = escaped;
+    }
+    auto text = filesystem::__path::convert<C, char_traits<C>>(
+        value.data(), value.size(), allocator<C>(), false, 0, true);
+    return __outer.finish(text, ctx);
+  }
+};
+} // namespace std
+#endif

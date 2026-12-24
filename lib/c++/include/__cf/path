@@ -1,0 +1,224 @@
+#pragma once
+#include <__cf/path_encoding>
+#include <__cf/shared_ptr>
+#include <iomanip>
+#include <system_error>
+#include <vector>
+
+namespace std::filesystem {
+class path {
+public:
+  using value_type = __path::Unit;
+  using string_type = __path::Native;
+  static constexpr value_type preferred_separator = __path::preferred;
+  enum format { native_format, generic_format, auto_format };
+  using iterator = __path::Iterator;
+  using const_iterator = iterator;
+
+private:
+  string_type __text;
+  __path::Parts __parts() const noexcept { return __path::Parts(__text); }
+  path __slice(size_t pos, size_t size = string_type::npos) const {
+    return path(__text.substr(pos, size));
+  }
+
+public:
+  path() noexcept = default;
+  path(const path &) = default;
+  path(path &&) noexcept = default;
+  path(string_type &&s, format = auto_format) : __text(std::move(s)) {}
+  template <class S>
+    requires __path::Source<S>
+  path(const S &s, format = auto_format) : __text(__path::encode_source(s)) {}
+  template <class I>
+    requires __path::Input<I>
+  path(I first, I last, format = auto_format)
+      : __text(__path::encode_range(first, last)) {}
+  template <class S>
+    requires __path::Source<S>
+  path(const S &s, const locale &loc, format = auto_format)
+      : __text(__path::localized(__path::collect(s), loc)) {}
+  template <class I>
+    requires __path::Input<I>
+  path(I first, I last, const locale &loc, format = auto_format)
+      : __text(__path::localized(std::string(first, last), loc)) {
+    static_assert(is_same_v<typename iterator_traits<I>::value_type, char>);
+  }
+
+  path &operator=(const path &) = default;
+  path &operator=(path &&other) noexcept {
+    if (this != &other)
+      swap(other);
+    return *this;
+  }
+  path &operator=(string_type &&s) { return assign(std::move(s)); }
+  path &assign(string_type &&s) {
+    __text = std::move(s);
+    return *this;
+  }
+  template <class S>
+    requires __path::Source<S>
+  path &operator=(const S &s) {
+    return assign(s);
+  }
+  template <class S>
+    requires __path::Source<S>
+  path &assign(const S &s) {
+    return assign(__path::encode_source(s));
+  }
+  template <class I>
+    requires __path::Input<I>
+  path &assign(I first, I last) {
+    return assign(__path::encode_range(first, last));
+  }
+
+  path &operator/=(const path &other) {
+    auto a = __parts(), b = other.__parts();
+    if (b.absolute() ||
+        (b.name && a.text.substr(0, a.name) != b.text.substr(0, b.name)))
+      return *this = other;
+    if (this == &other)
+      return *this /= path(other);
+    if (b.directory())
+      __text.erase(a.name);
+    else if ((!a.directory() && a.absolute()) || a.has_filename())
+      __text.push_back(preferred_separator);
+    __text.append(other.__text, b.name);
+    return *this;
+  }
+  template <class S>
+    requires __path::Source<S>
+  path &operator/=(const S &s) {
+    return *this /= path(s);
+  }
+  template <class S>
+    requires __path::Source<S>
+  path &append(const S &s) {
+    return *this /= path(s);
+  }
+  template <class I>
+    requires __path::Input<I>
+  path &append(I first, I last) {
+    return *this /= path(first, last);
+  }
+
+  path &operator+=(const path &p) { return *this += p.__text; }
+  path &operator+=(const string_type &s) {
+    __text += s;
+    return *this;
+  }
+  path &operator+=(__path::View s) {
+    __text.append(s.data(), s.size());
+    return *this;
+  }
+  path &operator+=(const value_type *s) {
+    __text += s;
+    return *this;
+  }
+  path &operator+=(value_type c) {
+    __text.push_back(c);
+    return *this;
+  }
+  template <class S>
+    requires __path::Source<S>
+  path &operator+=(const S &s) {
+    return concat(s);
+  }
+  template <class C>
+    requires __cf::Character<C>
+  path &operator+=(C c) {
+    return *this += __path::encode(&c, 1);
+  }
+  template <class S>
+    requires __path::Source<S>
+  path &concat(const S &s) {
+    return *this += __path::encode_source(s);
+  }
+  template <class I>
+    requires __path::Input<I>
+  path &concat(I first, I last) {
+    return *this += __path::encode_range(first, last);
+  }
+
+  void clear() noexcept { __text.clear(); }
+  path &make_preferred() {
+    if constexpr (__path::windows)
+      for (auto &c : __text)
+        if (c == '/')
+          c = preferred_separator;
+    return *this;
+  }
+  path &remove_filename() {
+    __text.erase(__parts().filename());
+    return *this;
+  }
+  path &replace_filename(const path &replacement) {
+    if (this == &replacement)
+      return replace_filename(path(replacement));
+    return remove_filename() /= replacement;
+  }
+  path &replace_extension(const path &replacement = path()) {
+    if (this == &replacement)
+      return replace_extension(path(replacement));
+    __text.erase(__parts().extension());
+    if (!replacement.empty() && replacement.__text.front() != '.')
+      __text.push_back('.');
+    return *this += replacement;
+  }
+  void swap(path &other) noexcept { __text.swap(other.__text); }
+
+  friend bool operator==(const path &a, const path &b) noexcept {
+    return a.compare(b) == 0;
+  }
+  friend strong_ordering operator<=>(const path &a, const path &b) noexcept {
+    return a.compare(b) <=> 0;
+  }
+  friend path operator/(const path &a, const path &b) {
+    path result(a);
+    result /= b;
+    return result;
+  }
+#include <__cf/path_observers>
+  iterator begin() const;
+  iterator end() const;
+  path lexically_normal() const;
+  path lexically_relative(const path &base) const;
+  path lexically_proximate(const path &base) const;
+};
+inline void swap(path &a, path &b) noexcept { a.swap(b); }
+inline size_t hash_value(const path &p) noexcept {
+  return __path::Parts(p.native()).hash();
+}
+template <class S>
+  requires __path::Source<S>
+path u8path(const S &s) {
+  return path(s);
+}
+template <class I>
+  requires __path::Input<I>
+path u8path(I first, I last) {
+  return path(first, last);
+}
+
+template <class C, class T>
+basic_ostream<C, T> &operator<<(basic_ostream<C, T> &os, const path &p) {
+  return os << std::quoted(p.template string<C, T>());
+}
+template <class C, class T>
+basic_istream<C, T> &operator>>(basic_istream<C, T> &is, path &p) {
+  basic_string<C, T> text;
+  is >> std::quoted(text);
+  p = std::move(text);
+  return is;
+}
+} // namespace std::filesystem
+namespace std {
+template <> struct hash<filesystem::path> {
+  size_t operator()(const filesystem::path &p) const noexcept {
+    return filesystem::hash_value(p);
+  }
+};
+} // namespace std
+#include <__cf/filesystem_error>
+#include <__cf/path_iterator>
+#include <__cf/path_lexical>
