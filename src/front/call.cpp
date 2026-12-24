@@ -1039,8 +1039,12 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       complete_class(source, loc);
       if (base_offset(source->record, t->record) >= 0) {
         auto selected = best_overload(set, args, nullptr);
-        if (!selected && selected.error().kind == OverloadFailure::NoMatch)
-          return initialize(t, args[0]);
+        if (!selected && selected.error().kind == OverloadFailure::NoMatch) {
+          // Direct initialization of the base value materializes a new
+          // object from the selected subobject, even in a discarded cast.
+          auto part = convert(args[0], t);
+          return construct(t, {part}, loc);
+        }
       }
     }
     if (!implicit)

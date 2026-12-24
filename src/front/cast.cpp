@@ -47,6 +47,12 @@ Expr Parser::named_cast(const Token &op, Expr value, Ty target) {
          (target->integral() && target->k != K::Bool && value->type->ptr())))
       diagnostic(loc, "invalid static_cast involving a pointer");
     require_destructor(target, loc);
+    // [expr.static.cast] A cast to a class value performs direct
+    // initialization, including when the source is a glvalue of that
+    // same class. Preserving its category can leak a dangling reference
+    // through a decltype(auto) return.
+    if (target->object())
+      return construct(target, {value}, loc);
     return convert(value, target, true);
   }
 

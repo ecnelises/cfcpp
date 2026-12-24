@@ -327,6 +327,8 @@ Expr Parser::prefix() {
     if (auto type = enclosed_type()) {
       need(")");
       require_destructor(type, t.loc);
+      if (type->object())
+        return construct(type, {prefix()}, t.loc);
       return convert(prefix(), type, true);
     }
     --pos;
