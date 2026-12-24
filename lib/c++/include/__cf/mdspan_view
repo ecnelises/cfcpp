@@ -1,7 +1,7 @@
 #pragma once
 #include <__cf/mdspan_accessor>
 #include <__cf/mdspan_stride>
-#include <__cf/swap>
+#include <type_traits>
 
 namespace std {
 template <class T, class E, class Layout = layout_right,

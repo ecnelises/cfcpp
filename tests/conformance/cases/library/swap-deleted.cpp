@@ -10,4 +10,8 @@ struct A { friend void swap(A&,A&)=delete; };
 struct B { friend void swap(B&,B&) {} };
 static_assert(!std::is_swappable_v<A>);
 static_assert(std::is_swappable_v<B> && !std::is_nothrow_swappable_v<B>);
+static_assert(!std::is_swappable_v<A[2]>);
+static_assert(std::is_swappable_v<B[2][3]>);
+static_assert(!std::is_nothrow_swappable_v<B[2][3]>);
+static_assert(!std::is_swappable_v<const int[2]>);
 int main(){return 42;}
