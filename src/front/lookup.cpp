@@ -59,9 +59,13 @@ vector<string> Parser::function_paths(const string &name,
   }
   if (!expand || (qualified && start.empty() && !scope_of(name).empty()))
     return {};
+  return namespace_paths(start, unqualified(name), qualified, visible);
+}
 
+vector<string> Parser::namespace_paths(
+    const string &start, const string &id, bool qualified,
+    const std::function<bool(const string &)> &visible) const {
   vector<string> result;
-  auto id = unqualified(name);
   auto collect = [&](const string &scope) {
     string path = scope.empty() ? id : scope + "::" + id;
     if (!hidden_header_name(path) && visible(path) &&
@@ -124,6 +128,58 @@ vector<string> Parser::function_paths(const string &name,
     if (!result.empty() || scope.empty())
       return result;
   }
+}
+
+// Consider the whole namespace lookup result before choosing a path.
+// A using-declaration can give the same entity several paths.
+// Different functions still belong to one overload set.
+vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
+                                      bool as_template) const {
+  auto chain = paths(name, as_template);
+  bool qualified = name.contains("::");
+  if (ctx.namespace_uses.empty() && ctx.inline_namespaces.empty() &&
+      (qualified || std::ranges::none_of(scopes, [](const Scope &s) {
+         return !s.using_ns.empty();
+       })))
+    return chain;
+  auto visible = [&](const string &path) {
+    return ctx.names.contains(path) || ctx.globals.contains(path) ||
+           visible_template(path) ||
+           (ctx.overloads.contains(path) && !visible_functions(path).empty());
+  };
+  for (auto &path : chain) {
+    auto scope = scope_of(path);
+    if (!scope.empty() && !ctx.namespaces.contains(scope)) {
+      if (visible(path))
+        return chain;
+      continue;
+    }
+    auto id = unqualified(name);
+    auto group = namespace_paths(scope, id, qualified, visible);
+    if (!use || group.size() < 2)
+      return group;
+    auto identity = [&](const string &key) {
+      auto object = ctx.globals.find(key);
+      auto type = ctx.names.find(key);
+      return std::pair{object == ctx.globals.end() ? nullptr : object->second,
+                       type == ctx.names.end() ? nullptr : type->second};
+    };
+    const auto &first = group.front();
+    auto entity = identity(first);
+    for (auto &other : group)
+      if (entity != identity(other)) {
+        const auto &where =
+            qualified && pos && pos <= tokens.size() && tokens[pos - 1].is(id)
+                ? tokens[pos - 1].loc
+                : *use;
+        diagnostic(where,
+                   "ambiguous reference to '" + id + "' through '" + first +
+                       "' and '" + other + "'",
+                   "E.lookup.ambiguous");
+      }
+    return group;
+  }
+  return chain;
 }
 
 Overloads Parser::converting_constructors(const string &name, const Args &args,

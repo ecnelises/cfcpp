@@ -184,7 +184,8 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
           Tokens(tokens.begin() + first, tokens.begin() + pos);
       continue;
     }
-    t = is("<") ? template_type(name, where, name_only) : lookup_type(name);
+    t = is("<") ? template_type(name, where, name_only)
+                : lookup_type(name, false, &where);
     if (t)
       require_type_access(name, where);
     if (!t)

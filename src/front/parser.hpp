@@ -136,10 +136,16 @@ class Parser {
   bool accessible(Record *declaring, Access access,
                   Record *through = nullptr) const;
   vector<string> paths(const string &name, bool as_template = false) const;
+  vector<string>
+  namespace_paths(const string &start, const string &id, bool qualified,
+                  const std::function<bool(const string &)> &visible) const;
+  vector<string> ordinary_paths(const string &name, const Loc *use,
+                                bool as_template = false) const;
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
                       Ty *conversion = nullptr);
   string operator_id(Ty *conversion = nullptr);
-  Ty lookup_type(const string &name, bool as_template = false) const;
+  Ty lookup_type(const string &name, bool as_template = false,
+                 const Loc *use = nullptr) const;
   Variable *implicit_field(const string &name, bool as_template = false) const;
   Variable *lookup(const string &name, const Loc *use = nullptr) const;
   Variable *lookup_field(Record *record, const string &name,

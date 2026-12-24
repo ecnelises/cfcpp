@@ -1156,6 +1156,36 @@ int main() {
             without = json.loads(tool("check", "--headers", "-nostdinc"))
             self.assertEqual(without["total"], without["missing"])
 
+        def test_namespace_lookup_identity(self):
+            declarations = """namespace A { int x = 1; struct X {}; }
+namespace B { int x = 2; struct X {}; }
+"""
+            for use in ("using namespace A; using namespace B; int f(){return x;}",
+                        "int f(){using namespace B; using namespace A; return x;}",
+                        "using namespace A; using namespace B; X value;",
+                        "namespace C {using namespace A; using namespace B;} int f(){return C::x;}",
+                        "namespace C {using namespace A; using namespace B;} using Alias = C::X;"):
+                with self.subTest(use=use):
+                    result = json.loads(tool("check", "--matrix", "-", input=declarations + use))
+                    for row in result["sources"][0]["modes"]:
+                        error = row["diagnostic"]
+                        self.assertEqual(error["code"], "E.lookup.ambiguous")
+                        name = "X" if "X" in use else "x"
+                        self.assertEqual(error["location"]["column"], use.rindex(name) + 1)
+                        for ns in ("A", "B"):
+                            self.assertIn(ns + "::" + name, error["message"])
+            controls = """namespace A { int x = 40; struct X {}; int f(int){return 1;} }
+namespace B { using A::x; using A::X; int f(double){return 0;} }
+namespace C { using namespace A; using namespace B; }
+namespace D { using namespace C; int x = 1; int local(){return x;} }
+using namespace C;
+X value;
+int main(){return x + f(0) + D::local();}
+"""
+            for year in (20, 23, 26):
+                run = json.loads(tool("", "--run", "--json", f"-std=c++{year}", "-", input=controls))
+                self.assertEqual(run["result"], 42)
+
         def test_matrix(self):
             src = "constexpr int f(){ if consteval {return 2;} return 1; }"
             modes = json.loads(tool("check", "--matrix", "-", input=src))["sources"][0]["modes"]

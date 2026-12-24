@@ -460,7 +460,8 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion) {
   }
   return name;
 }
-Ty Parser::lookup_type(const string &name, bool as_template) const {
+Ty Parser::lookup_type(const string &name, bool as_template,
+                       const Loc *use) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
     if (auto t = it->names.find(name); t != it->names.end()) {
       if (!as_template && t->second->deduction &&
@@ -475,7 +476,8 @@ Ty Parser::lookup_type(const string &name, bool as_template) const {
   if (owner && (unqualified(owner->name) == name ||
                 unqualified(owner->name).starts_with(name + "<")))
     return owner->type;
-  for (auto &p : paths(name, as_template)) {
+  for (auto &p : use ? ordinary_paths(name, use, as_template)
+                     : paths(name, as_template)) {
     if (static_initializer) {
       auto &declared = static_initializer->owner->declared_types;
       if (auto it = declared.find(p);
@@ -538,7 +540,7 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
       lookup_field(field->owner, name, *use);
     return field;
   }
-  for (auto &p : paths(name)) {
+  for (auto &p : use ? ordinary_paths(name, use) : paths(name)) {
     if (auto v = ctx.globals.find(p);
         v != ctx.globals.end() && !later_member(v->second)) {
       if (use && v->second->owner && p.ends_with("::_"))
@@ -687,7 +689,7 @@ bool Parser::type_start() const {
   if (is("...", i) && is("[", i + 1))
     if (auto items = pack(name))
       return items->empty() || lookup_type(items->front());
-  for (auto &path : paths(name, is("<", i))) {
+  for (auto &path : ordinary_paths(name, nullptr, is("<", i))) {
     if (ctx.globals.contains(path))
       return false;
     if (auto found = ctx.overloads.find(path); found != ctx.overloads.end())
