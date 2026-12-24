@@ -315,6 +315,34 @@ struct Arm64 : Encoder {
       extend(t);
     save(x.dst);
   }
+  void jump_context(const Inst &x) {
+    bool restore = x.op == RestoreContext;
+    get(x.args[0], 10);
+    if (restore) {
+      get(x.args[1]);
+      word(0x35000049); // cbnz w9,.+8
+      word(0x52800029); // mov w9,#1
+      extend(I32);
+    }
+    mem(restore, 29, 10, 8, 8);
+    for (int i = 0; i < 10; ++i)
+      mem(restore, 19 + i, 10, 24 + 8 * i, 8);
+    for (int i = 0; i < 8; ++i)
+      mem(restore, 8 + i, 10, 104 + 8 * i, 8, true);
+    if (restore) {
+      mem(true, 11, 10, 0, 8);
+      word(0x9100017f); // mov sp,x11
+      mem(true, 11, 10, 16, 8);
+      word(0xd61f0160); // br x11
+      return;
+    }
+    word(0x910003e9); // mov x9,sp
+    mem(false, 9, 10, 0, 8);
+    word(0x10000069); // adr x9,.+12
+    mem(false, 9, 10, 16, 8);
+    word(0xaa1f03e9); // mov x9,xzr
+    save(x.dst);
+  }
   void run() {
     if (frame.incoming_save) {
       word(0xd10003ff | (frame.incoming_save << 10));
@@ -421,6 +449,10 @@ struct Arm64 : Encoder {
       case AtomicExchange:
       case AtomicCompare:
         atomic_memory(x);
+        break;
+      case SaveContext:
+      case RestoreContext:
+        jump_context(x);
         break;
       case FenvGet:
         word(0xd53b4429); // mrs x9,fpsr

@@ -27,7 +27,7 @@ std::optional<uint64_t> exact_result(Op op, Type from, Type to, uint64_t a,
 }
 bool pure(const Inst &x, const vector<Type> &types) {
   return x.dst && x.op != Call && x.op != Indirect && x.op != VaArg &&
-         !atomic(x.op) && !x.vol &&
+         x.op != SaveContext && !atomic(x.op) && !x.vol &&
          (x.args.empty() || !floating_effect(x.op, types[x.args[0]], x.type));
 }
 void prune(Function &f) {
@@ -113,7 +113,9 @@ void simplify(Function &f, int level) {
       a = root(a);
     int r = x.args.empty() ? 0 : x.args[0];
     int s = x.args.size() < 2 ? 0 : x.args[1];
-    if (x.op == Label || terminal(x.op)) {
+    // The first execution of save_context falls through. A second
+    // execution can arrive from a different function.
+    if (x.op == Label || x.op == SaveContext || terminal(x.op)) {
       slot.clear();
       last_store.clear();
       cse.clear();

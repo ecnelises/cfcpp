@@ -51,6 +51,7 @@ constexpr string_view ops[] = {"nop",
                                "atomic_fence",
                                "fenv_get",
                                "fenv_set",
+                               "save_context",
                                "va_start",
                                "va_arg",
                                "va_copy",
@@ -67,6 +68,7 @@ constexpr string_view ops[] = {"nop",
                                "jump",
                                "branch",
                                "ret",
+                               "restore_context",
                                "trap"};
 static_assert(std::size(types) == F64 + 1 && std::size(ops) == Trap + 1);
 bool flag(const Json &node, string_view key) {

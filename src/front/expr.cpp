@@ -488,6 +488,25 @@ Expr Parser::primary() {
     return variable_arguments(t.loc);
   if (take("__builtin_cfcpp_atomic"))
     return atomic_expression(t.loc);
+  if (take("__builtin_cfcpp_setjmp") || take("__builtin_cfcpp_longjmp")) {
+    bool save = t.is("__builtin_cfcpp_setjmp");
+    auto buffer = lookup_type("std::__cf_jump_state");
+    if (!buffer)
+      diagnostic(t.loc, "expected a jmp_buf declared by <csetjmp>",
+                 "E.jump.buffer");
+    need("(");
+    auto env = decay(expression(2));
+    if (!env->type || env->type != ty.ptr(buffer))
+      diagnostic(t.loc, "expected a writable jmp_buf", "E.jump.buffer");
+    Args args{env};
+    if (!save) {
+      need(",");
+      args.push_back(convert(expression(2), ty[K::Int]));
+    }
+    need(")");
+    return ctx.make(N::NonlocalJump, t.loc, ty[save ? K::Int : K::Void],
+                    std::move(args));
+  }
   if (take("__builtin_cfcpp_fenv_get")) {
     need("(");
     need(")");

@@ -629,6 +629,16 @@ int Lower::value(Expr e) {
     return 0;
   case N::Atomic:
     return atomic_expression(e);
+  case N::NonlocalJump: {
+    int env = value(e->arg());
+    if (e->children.size() == 1) {
+      b.loc = e->loc;
+      return b.emit(ir::SaveContext, ir::I32, {env});
+    }
+    int result = value(e->children[1]);
+    b.loc = e->loc;
+    return b.emit(ir::RestoreContext, ir::Void, {env, result});
+  }
   case N::Fenv: {
     if (e->children.empty())
       return b.emit(ir::FenvGet, ir::U64);

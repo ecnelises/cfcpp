@@ -400,6 +400,36 @@ struct RV64 : Encoder {
       extend(t);
     save(x.dst);
   }
+  void jump_context(const Inst &x) {
+    bool restore = x.op == RestoreContext;
+    get(x.args[0], b);
+    if (restore) {
+      get(x.args[1]);
+      cond(a, zero, 8, true);
+      i(a, zero, 1);
+      extend(I32);
+    }
+    mem(restore, fp, b, 8);
+    // The integer and floating-point save sets both use registers
+    // 8, 9, and 18 through 27. s0 is the frame pointer saved above.
+    for (int i = 0; i < 12; ++i) {
+      int reg = i < 2 ? 8 + i : 16 + i;
+      if (i)
+        mem(restore, reg, b, 16 + 8 * i);
+      mem(restore, reg, b, 112 + 8 * i, F64, true);
+    }
+    mem(restore, sp, b, 0);
+    if (restore) {
+      mem(true, c, b, 16);
+      i(zero, c, 0, 0, 0x67); // jalr zero,0(t2)
+      return;
+    }
+    out.u32((a << 7) | 0x17); // auipc t0,0
+    i(a, a, 16);
+    mem(false, a, b, 16);
+    i(a, zero, 0);
+    save(x.dst);
+  }
   void run() {
     add_offset(sp, sp, -frame.bytes - 16 - frame.incoming_save);
     mem(false, ra, sp, frame.bytes + 8);
@@ -468,6 +498,10 @@ struct RV64 : Encoder {
       case AtomicExchange:
       case AtomicCompare:
         atomic_memory(x);
+        break;
+      case SaveContext:
+      case RestoreContext:
+        jump_context(x);
         break;
       case FenvGet:
         i(a, zero, 3, 2, 0x73); // frcsr t0

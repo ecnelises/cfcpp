@@ -185,6 +185,28 @@ class IR(unittest.TestCase):
             error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
             self.assertEqual(json.loads(error)["code"], "E.ir.verify")
 
+    def test_jump_ir(self):
+        source = ROOT / "tests/conformance/cases/library/setjmp-repeat.cpp"
+        original = json.loads(tool("fe", "--target=vm", source))
+        for level in ("-O0", "-O1", "-O2"):
+            ir = tool("opt", level, "-", input=json.dumps(original))
+            self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+            ops = [i["op"] for f in json.loads(ir)["functions"] for i in f["code"]]
+            self.assertEqual(ops.count("save_context"), 1)
+            self.assertEqual(ops.count("restore_context"), 1)
+        for op, change in (("save_context", "type"), ("save_context", "arity"),
+                           ("restore_context", "order"), ("restore_context", "arity")):
+            bad = copy.deepcopy(original)
+            jump = next(i for f in bad["functions"] for i in f["code"] if i["op"] == op)
+            if change == "type":
+                jump["type"] = "u32"
+            elif change == "arity":
+                jump["args"].pop()
+            else:
+                jump["args"].reverse()
+            error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+
     def test_variadic_ir(self):
         source = ROOT / "tests/conformance/cases/library/varargs-mixed.cpp"
         original = json.loads(tool("fe", "--target=vm", source))

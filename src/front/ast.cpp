@@ -55,6 +55,7 @@ string_view node_name(N n) {
                                           "exception_operation",
                                           "atomic",
                                           "floating_environment",
+                                          "nonlocal_jump",
                                           "varargs",
                                           "bit_cast",
                                           "string_data",

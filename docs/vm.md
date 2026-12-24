@@ -115,6 +115,51 @@ generated machine code using the guest's stack. It models the
 [Windows reset on delivery](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/signal?view=msvc-170)
 for the signals exercised by the tests.
 
+## Nonlocal jumps
+
+[`<csetjmp>`](../lib/c++/include/csetjmp) and
+[`<setjmp.h>`](../lib/runtime/include/setjmp.h) share an opaque array
+type. The [C++ restrictions](https://timsong-cpp.github.io/cppwp/n4950/csetjmp.syn)
+include jumps that would bypass a nontrivial automatic destructor and
+calls in coroutine suspension contexts. The VM does not currently
+diagnose every such misuse.
+
+The macro saves the continuation in the calling function. The frontend
+emits two CFIR instructions.
+
+| Operation | Operands | Result | Control flow |
+| --- | --- | --- | --- |
+| `save_context` | `ptr` | `i32` | Continue with zero initially and the jump value on resumption |
+| `restore_context` | `ptr, i32` | `void` | Transfer to the saved continuation, mapping zero to one |
+
+The [VM](../src/ir/vm_jump.cpp) records the frame identity, instruction
+position, result register and allocation position. The buffer itself
+contains an opaque token. A return invalidates the frame's saved
+continuations. A jump releases stack storage abandoned on the way back
+to the target frame. The checked VM treats modified nonvolatile automatic
+storage there as uninitialized. This check works at the allocation
+level, so an aggregate with volatile subobjects may need finer tracking.
+Heap and static storage retain their contents.
+
+A stale buffer, an overwritten token, a copy at another address or a
+destination on another thread produces `E.vm.ub.longjmp`. The checked VM
+also applies its ordinary pointer and lifetime checks. Access to a
+continuation is unavailable during constant evaluation.
+
+The three native instruction emitters store the stack pointer, frame
+pointer, continuation address and nonvolatile registers directly in
+the 256-byte, 16-byte-aligned buffer. This includes XMM6 through XMM15
+on Windows x86-64, D8 through D15 on AArch64 and the LP64D floating-point
+save set on RV64. The floating-point environment remains as it was at
+the jump. A cfcpp jump buffer can cross translation units compiled by
+cfcpp. Its representation is private to cfcpp and cannot be exchanged
+with a system libc jump buffer.
+
+~~~sh
+python3 tests/run.py build/bin IR.test_jump_ir Source.test_jump_storage
+make conformance TEST_FLAGS='--strict --filter "/setjmp-"'
+~~~
+
 ## A Reproducible Trap
 
 [vector-pop.cpp](../tests/conformance/cases/vm/vector-pop.cpp) saves a pointer to an element before `pop_back` and then reads the value through it. The allocation still exists, but the element's lifetime has ended.

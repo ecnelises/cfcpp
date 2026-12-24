@@ -428,6 +428,17 @@ int main(int argc, char **argv) {
                     self.assertEqual(json.loads(tool("vm", root / "stream.vm", *args)), result)
                     self.assertEqual(path.read_bytes(), b"host content")
 
+        def test_jump_storage(self):
+            src = ROOT / "tests/programs/jump_storage.cpp"
+            for opt in ("-O0", "-O2"):
+                with self.subTest(opt=opt):
+                    result = json.loads(tool("", "--run", "--json", "--memory=131072",
+                                             opt, src))
+                    self.assertEqual(result["result"], 42)
+                    error = json.loads(tool("", "--run", "--json", "--memory=8192",
+                                            opt, src, ok=False))
+                    self.assertEqual(error["code"], "E.vm.limit")
+
         def test_vm_directories(self):
             src = ROOT / "tests/programs/vm_directories.cpp"
             for opt in ("-O0", "-O2"):
@@ -976,6 +987,7 @@ int main() {
                     self.assertIn("filesystem", accepted)
                     self.assertTrue({"cfenv", "fenv.h"} <= accepted)
                     self.assertTrue({"csignal", "signal.h"} <= accepted)
+                    self.assertTrue({"csetjmp", "setjmp.h"} <= accepted)
                     self.assertEqual("hazard_pointer" in accepted, year >= 26)
                     self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)

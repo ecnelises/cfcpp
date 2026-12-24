@@ -1,0 +1,18 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __STDC_VERSION_SETJMP_H__ 202311L
+#endif
+
+namespace std {
+// Room for the continuation, the stack and frame pointers and all
+// nonvolatile registers, including XMM6 through XMM15 on Windows.
+struct alignas(16) __cf_jump_state {
+  unsigned long long __words[32];
+};
+using jmp_buf = __cf_jump_state[1];
+[[noreturn]] inline void longjmp(jmp_buf env, int value) noexcept {
+  __builtin_cfcpp_longjmp(env, value);
+}
+} // namespace std
+
+#define setjmp(env) __builtin_cfcpp_setjmp((env))

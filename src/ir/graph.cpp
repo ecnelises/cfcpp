@@ -393,6 +393,15 @@ void Module::verify() const {
         check(x.op == FenvGet ? t == U64 : (!t && arg(0) == U64),
               "floating-point environment requires a u64 image");
         break;
+      case SaveContext:
+        arity(1);
+        check(t == I32 && arg(0) == Ptr, "invalid save_context types");
+        break;
+      case RestoreContext:
+        arity(2);
+        check(!t && arg(0) == Ptr && arg(1) == I32,
+              "invalid restore_context types");
+        break;
       case AtomicExchange:
       case AtomicCompare:
         arity(x.op == AtomicCompare ? 3 : 2);

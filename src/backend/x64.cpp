@@ -479,6 +479,49 @@ struct X64 : Encoder {
       extend(t);
     save(x.dst);
   }
+  void jump_context(const Inst &x) {
+    bool restore = x.op == RestoreContext;
+    get(x.args[0], cx);
+    if (restore) {
+      get(x.args[1]);
+      bytes({0x85, 0xc0, 0x75, 0x05}); // test eax,eax / jne nonzero
+      literal(1);
+      extend(I32);
+    }
+    // Keep the slot at offset 16 for the continuation address. RSP is
+    // changed last on restore so all temporaries remain addressable.
+    stack(restore, bp, 8, cx);
+    int offset = 24;
+    for (int reg : {3, 12, 13, 14, 15}) {
+      stack(restore, reg, offset, cx);
+      offset += 8;
+    }
+    if (target.os == Target::Windows) {
+      for (int reg : {6, 7}) {
+        stack(restore, reg, offset, cx);
+        offset += 8;
+      }
+      for (int reg = 6; reg <= 15; ++reg) {
+        out.u8(0xf3);
+        rex(false, reg, cx);
+        bytes({0x0f, restore ? 0x6fu : 0x7fu}); // movdqu
+        memory(reg, cx, offset);
+        offset += 16;
+      }
+    }
+    stack(restore, sp, 0, cx);
+    if (restore) {
+      bytes({0xff, 0x61, 0x10}); // jmp qword ptr [rcx+16]
+      return;
+    }
+    bytes({0x48, 0x8d, 0x05}); // lea rax,[rip+continuation]
+    auto patch = out.pos();
+    out.u32(0);
+    stack(false, ax, 16, cx);
+    bytes({0x31, 0xc0}); // xor eax,eax
+    out.patch(patch, out.pos() - patch - 4);
+    save(x.dst);
+  }
   void run() {
     bytes({0x55, 0x48, 0x89, 0xe5}); // push rbp; mov rbp,rsp
     if (frame.bytes) {
@@ -563,6 +606,10 @@ struct X64 : Encoder {
       case AtomicExchange:
       case AtomicCompare:
         atomic_write(x);
+        break;
+      case SaveContext:
+      case RestoreContext:
+        jump_context(x);
         break;
       case FenvGet:
         // stmxcsr stores just the low four bytes of a CFIR image.

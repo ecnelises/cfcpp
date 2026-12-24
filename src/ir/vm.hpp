@@ -58,6 +58,7 @@ class VM {
     string bytes, initialized;
     bool writable;
     Storage storage;
+    uint64_t last_write = 0;
     string mutable_bits;
     size_t new_alignment = 0;
     struct NewObject {
@@ -115,6 +116,7 @@ class VM {
     uint64_t serial;
     size_t pc = 0;
     bool started_list = false;
+    bool saved_context = false;
     int signal = 0;
     bool pending = false, aborting = false;
   };
@@ -129,6 +131,16 @@ class VM {
     bool detached = false, finished = false, finalizing = false;
   };
   std::map<uint64_t, Thread> threads;
+  struct Continuation {
+    uint64_t serial, generation, watermark;
+    size_t depth, pc;
+    int result;
+  };
+  uint64_t generation = 0;
+  std::map<uint64_t, Continuation> continuations;
+  void save_context(Value buffer, int result);
+  void restore_context(Value buffer, int value);
+  void leave_frame(bool jumping);
   std::map<int, Value> handlers;
   int abort_signal() const;
   bool valid_signal(int number) const;
@@ -175,10 +187,10 @@ class VM {
   void copy_members(Region &dst, Value a, const Region &src, Value b, size_t n);
   [[noreturn]] void uninitialized(const Region &r);
   uint64_t bit_access(Value p, Type type, int shift, int width,
-                      std::optional<uint64_t> write);
+                      std::optional<uint64_t> write, bool vol = false);
   string read_bytes(Value p, size_t n);
   void check_terminator(Value p, string_view bytes) const;
-  void put(Value p, string_view bytes, Provenance origin);
+  void put(Value p, string_view bytes, Provenance origin, bool vol = false);
   static string pack(uint64_t value, int size);
   uint64_t unpack(Value p, int size);
   struct ArgumentSequence {

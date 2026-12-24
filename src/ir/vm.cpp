@@ -253,6 +253,9 @@ void VM::release(uint64_t p) {
   if (it == memory.end())
     ub("lifetime", "storage lifetime already ended");
   used -= it->second.bytes.size();
+  if (!continuations.empty())
+    continuations.erase(continuations.lower_bound(p),
+                        continuations.lower_bound(p + it->second.bytes.size()));
   memory.erase(it);
 }
 VM::Value VM::pointer(uint64_t p) const {
@@ -330,10 +333,12 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
   ub("uninitialized", "read of an uninitialized object");
 }
 uint64_t VM::bit_access(Value p, Type type, int shift, int width,
-                        std::optional<uint64_t> write) {
+                        std::optional<uint64_t> write, bool vol) {
   auto n = size(type);
   auto [r, o] =
       resolve(p, n, write.has_value(), n, false, shift + width, shift);
+  if (write && !vol)
+    r->last_write = generation;
   if (write && !r->pointers.empty()) {
     // A sub-byte write also invalidates a saved pointer representation.
     auto first = o + shift / 8;
@@ -379,9 +384,11 @@ void VM::check_terminator(Value p, string_view bytes) const {
       bytes.find_first_not_of('\0', skip) != string_view::npos)
     ub("precondition", "nonzero write to a basic_string terminator");
 }
-void VM::put(Value p, string_view bytes, Provenance origin) {
+void VM::put(Value p, string_view bytes, Provenance origin, bool vol) {
   auto [r, o] = resolve(p, bytes.size(), true);
   check_terminator(p, bytes);
+  if (!vol && !bytes.empty())
+    r->last_write = generation;
   r->bytes.replace(o, bytes.size(), bytes);
   r->initialized.replace(o, bytes.size(), bytes.size(), '\1');
   r->forget(o, bytes.size());
@@ -1361,8 +1368,15 @@ void VM::execute_frame() {
       v = bit_access(a, x.type, x.extra, int(x.imm), std::nullopt);
       break;
     case StoreBits:
-      bit_access(a, types[s], x.extra, int(x.imm), b.bits);
+      bit_access(a, types[s], x.extra, int(x.imm), b.bits, x.vol);
       continue;
+    case SaveContext:
+      save_context(a, x.dst);
+      v = 0;
+      break;
+    case RestoreContext:
+      restore_context(a, int(b.bits));
+      return;
     case VaStart:
     case VaCopy: {
       if (strict)
@@ -1434,7 +1448,7 @@ void VM::execute_frame() {
           (x.op == AtomicCompare && normalize(v.bits, x.type) == b.bits)) {
         auto desired = values[x.args.back()];
         resolve(a, n, true, n);
-        put(a, pack(desired.bits, n), desired.origin);
+        put(a, pack(desired.bits, n), desired.origin, x.vol);
       }
       break;
     }
@@ -1442,7 +1456,7 @@ void VM::execute_frame() {
     case Store: {
       int n = size(types[s]);
       resolve(a, n, true, n);
-      put(a, pack(b.bits, n), b.origin);
+      put(a, pack(b.bits, n), b.origin, x.vol);
       continue;
     }
     case Copy:
@@ -1499,47 +1513,26 @@ void VM::execute_frame() {
     case Branch:
       pc = labels.at(a.bits ? x.imm : x.extra);
       continue;
-    case Ret:
-      if (started_list) {
-        if (checked && std::ranges::any_of(active_lists, [&](auto &item) {
-              return item.second == frame.serial;
-            }))
-          ub("va-list",
-             "missing va_end before returning from variadic argument handling");
-        if (!checked)
-          std::erase_if(active_lists, [&](auto &item) {
-            return item.second == frame.serial;
-          });
+    case Ret: {
+      int destination = frame.destination;
+      int pending = frame.pending ? frame.signal : 0;
+      if (frame.aborting)
+        error("abort handler returned", "E.vm.abort");
+      leave_frame(false);
+      if (pending) {
+        deliver_signal(pending, false);
+        return;
       }
-      if (argument_block.bits) {
-        sequences.erase(argument_block.bits);
-        release(argument_block.bits);
-      }
-      for (auto p : slots)
-        if (p && memory.contains(p))
-          release(p);
-      current->trace.pop_back();
-      registers -= values.size();
-      {
-        int destination = frame.destination;
-        int pending = frame.pending ? frame.signal : 0;
-        if (frame.aborting)
-          error("abort handler returned", "E.vm.abort");
-        current->calls.pop_back();
-        if (pending) {
-          deliver_signal(pending, false);
-          return;
-        }
-        if (current->calls.empty()) {
-          if (!current->finalizing)
-            current->result = a;
-        } else if (destination) {
-          a.bits = normalize(a.bits, f.result);
-          a.type = f.result;
-          current->calls.back().values[destination] = a;
-        }
+      if (current->calls.empty()) {
+        if (!current->finalizing)
+          current->result = a;
+      } else if (destination) {
+        a.bits = normalize(a.bits, f.result);
+        a.type = f.result;
+        current->calls.back().values[destination] = a;
       }
       return;
+    }
     case Trap:
       error("execution reached a trap in '" + name + "'", "E.vm.trap");
     default: {

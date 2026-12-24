@@ -80,6 +80,7 @@ enum Op {
   AtomicFence,
   FenvGet,
   FenvSet,
+  SaveContext,
   VaStart,
   VaArg,
   VaCopy,
@@ -96,6 +97,7 @@ enum Op {
   Jump,
   Branch,
   Ret,
+  RestoreContext,
   Trap
 };
 string_view name(Op op);

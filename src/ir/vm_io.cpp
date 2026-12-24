@@ -9,6 +9,8 @@ namespace cf::ir {
 void VM::copy(Value a, Value b, size_t n, bool aggregate) {
   auto [source, off] = resolve(b, n, false, 1, aggregate);
   auto [dest, pos] = resolve(a, n, true, 1, aggregate);
+  if (n)
+    dest->last_write = generation;
   // A trivial aggregate transfer copies representations, including inactive
   // union storage. It does not read that storage as an object. Still reject
   // transfers from or into a dead complete object.
