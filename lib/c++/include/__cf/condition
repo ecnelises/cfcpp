@@ -1,0 +1,63 @@
+#pragma once
+#include <__cf/unique_lock>
+#include <stop_token>
+
+namespace std {
+enum class cv_status { no_timeout, timeout };
+namespace __cf {
+#if __cplusplus >= 202603L
+template <class T> using WaitTime = T;
+#else
+template <class T> using WaitTime = const T &;
+#endif
+
+template <class Lock> struct RestoreLock {
+  Lock &lock;
+  bool released = false;
+  ~RestoreLock() noexcept {
+    if (released)
+      lock.lock();
+  }
+};
+struct StopWait {
+  Waiter *waiter;
+  void operator()() const noexcept { waiter->signal(); }
+};
+struct WaitIndefinitely {
+  void operator()(Waiter &waiter) const noexcept { waiter.wait(); }
+};
+template <class Clock, class Duration> struct WaitUntil {
+  const chrono::time_point<Clock, Duration> &end;
+  cv_status operator()(Waiter &waiter) const {
+    while (!waiter.signaled()) {
+      auto ns = remaining(end);
+      if (!ns)
+        return cv_status::timeout;
+      waiter.wait(ns);
+    }
+    return cv_status::no_timeout;
+  }
+};
+
+// Publish the wait under the caller's lock. Remove the registration
+// before attempting to relock, including when a user clock throws.
+template <class Lock, class Block>
+auto condition_wait(const void *key, Lock &lock, Block block) {
+  RestoreLock<Lock> restore{lock};
+  Waiter waiter(key);
+  lock.unlock();
+  restore.released = true;
+  return block(waiter);
+}
+template <class Lock, class Block>
+auto condition_wait(const void *key, Lock &lock, Block block,
+                    const stop_token &token) {
+  RestoreLock<Lock> restore{lock};
+  Waiter waiter(key);
+  stop_callback<StopWait> wake(token, StopWait{&waiter});
+  lock.unlock();
+  restore.released = true;
+  return block(waiter);
+}
+} // namespace __cf
+} // namespace std

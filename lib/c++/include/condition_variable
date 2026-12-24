@@ -1,0 +1,158 @@
+#pragma once
+#include <__cf/condition>
+#include <__cf/exit_actions>
+
+namespace std {
+class condition_variable {
+public:
+  condition_variable() = default;
+  ~condition_variable() = default;
+  condition_variable(const condition_variable &) = delete;
+  condition_variable &operator=(const condition_variable &) = delete;
+  void notify_one() noexcept { __cf::notify_waiters(this, false); }
+  void notify_all() noexcept { __cf::notify_waiters(this, true); }
+
+  void wait(unique_lock<mutex> &lock) {
+    __builtin_cfcpp_precondition(lock.owns_lock());
+    __cf::condition_wait(this, lock, __cf::WaitIndefinitely{});
+  }
+  template <class Predicate>
+  void wait(unique_lock<mutex> &lock, Predicate pred) {
+    __builtin_cfcpp_precondition(lock.owns_lock());
+    while (!pred())
+      wait(lock);
+  }
+  template <class Clock, class Duration>
+  cv_status
+  wait_until(unique_lock<mutex> &lock,
+             __cf::WaitTime<chrono::time_point<Clock, Duration>> end) {
+    __builtin_cfcpp_precondition(lock.owns_lock());
+    return __cf::condition_wait(this, lock,
+                                __cf::WaitUntil<Clock, Duration>{end});
+  }
+  template <class Clock, class Duration, class Predicate>
+  bool wait_until(unique_lock<mutex> &lock,
+                  __cf::WaitTime<chrono::time_point<Clock, Duration>> end,
+                  Predicate pred) {
+    __builtin_cfcpp_precondition(lock.owns_lock());
+    while (!pred())
+      if (wait_until(lock, end) == cv_status::timeout)
+        return pred();
+    return true;
+  }
+  template <class Rep, class Period>
+  cv_status wait_for(unique_lock<mutex> &lock,
+                     __cf::WaitTime<chrono::duration<Rep, Period>> delay) {
+    return wait_until(lock, __cf::deadline(delay));
+  }
+  template <class Rep, class Period, class Predicate>
+  bool wait_for(unique_lock<mutex> &lock,
+                __cf::WaitTime<chrono::duration<Rep, Period>> delay,
+                Predicate pred) {
+    return wait_until(lock, __cf::deadline(delay), std::move(pred));
+  }
+};
+
+class condition_variable_any {
+public:
+  condition_variable_any() = default;
+  ~condition_variable_any() = default;
+  condition_variable_any(const condition_variable_any &) = delete;
+  condition_variable_any &operator=(const condition_variable_any &) = delete;
+  void notify_one() noexcept { __cf::notify_waiters(this, false); }
+  void notify_all() noexcept { __cf::notify_waiters(this, true); }
+
+  template <class Lock> void wait(Lock &lock) {
+    __cf::condition_wait(this, lock, __cf::WaitIndefinitely{});
+  }
+  template <class Lock, class Predicate> void wait(Lock &lock, Predicate pred) {
+    while (!pred())
+      wait(lock);
+  }
+  template <class Lock, class Clock, class Duration>
+  cv_status
+  wait_until(Lock &lock,
+             __cf::WaitTime<chrono::time_point<Clock, Duration>> end) {
+    return __cf::condition_wait(this, lock,
+                                __cf::WaitUntil<Clock, Duration>{end});
+  }
+  template <class Lock, class Clock, class Duration, class Predicate>
+  bool wait_until(Lock &lock,
+                  __cf::WaitTime<chrono::time_point<Clock, Duration>> end,
+                  Predicate pred) {
+    while (!pred())
+      if (wait_until(lock, end) == cv_status::timeout)
+        return pred();
+    return true;
+  }
+  template <class Lock, class Rep, class Period>
+  cv_status wait_for(Lock &lock,
+                     __cf::WaitTime<chrono::duration<Rep, Period>> delay) {
+    return wait_until(lock, __cf::deadline(delay));
+  }
+  template <class Lock, class Rep, class Period, class Predicate>
+  bool wait_for(Lock &lock, __cf::WaitTime<chrono::duration<Rep, Period>> delay,
+                Predicate pred) {
+    return wait_until(lock, __cf::deadline(delay), std::move(pred));
+  }
+
+  template <class Lock, class Predicate>
+  bool wait(Lock &lock, stop_token token, Predicate pred) {
+    while (!token.stop_requested()) {
+      if (pred())
+        return true;
+      __cf::condition_wait(this, lock, __cf::WaitIndefinitely{}, token);
+    }
+    return pred();
+  }
+  template <class Lock, class Clock, class Duration, class Predicate>
+  bool wait_until(Lock &lock, stop_token token,
+                  __cf::WaitTime<chrono::time_point<Clock, Duration>> end,
+                  Predicate pred) {
+    while (!token.stop_requested()) {
+      if (pred())
+        return true;
+      if (__cf::condition_wait(this, lock,
+                               __cf::WaitUntil<Clock, Duration>{end},
+                               token) == cv_status::timeout)
+        return pred();
+    }
+    return pred();
+  }
+  template <class Lock, class Rep, class Period, class Predicate>
+  bool wait_for(Lock &lock, stop_token token,
+                __cf::WaitTime<chrono::duration<Rep, Period>> delay,
+                Predicate pred) {
+    return wait_until(lock, std::move(token), __cf::deadline(delay),
+                      std::move(pred));
+  }
+};
+
+namespace __cf {
+struct ExitNotification : ExitAction {
+  condition_variable *condition;
+  mutex *held;
+
+  static void notify(ExitAction *action) noexcept {
+    auto *node = static_cast<ExitNotification *>(action);
+#if __cplusplus >= 202603L
+    node->condition->notify_all();
+    node->held->unlock();
+#else
+    node->held->unlock();
+    node->condition->notify_all();
+#endif
+    delete node;
+  }
+};
+} // namespace __cf
+inline void notify_all_at_thread_exit(condition_variable &cond,
+                                      unique_lock<mutex> lock) {
+  __builtin_cfcpp_precondition(lock.owns_lock());
+  auto *node = new __cf::ExitNotification;
+  node->run = &__cf::ExitNotification::notify;
+  node->condition = &cond;
+  node->held = lock.release();
+  __cf::schedule_exit(node);
+}
+} // namespace std

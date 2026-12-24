@@ -90,10 +90,40 @@ time. When the callable returns, an acquire load of the completed state
 publishes its writes to passive callers. An exception resets the flag
 and wakes contenders to retry.
 
+## Condition variables
+
+[`condition_variable` and `condition_variable_any`](../lib/c++/include/condition_variable)
+publish a wait node before releasing the caller's lock. A notification
+during the unlock sets the node's signal word, so a subsequent system
+call cannot sleep through the notification. Each waiter unlinks its
+node before reacquiring the lock. A scope guard restores ownership
+when a user clock throws. Failure to restore ownership calls
+`terminate`. The checked VM also diagnoses a missing lock on entry
+to `condition_variable::wait`.
+
+Interruptible waits register a stop callback on the calling thread's
+own wait node. A stop request wakes that waiter independently of
+ordinary notifications to other threads. The callback registration
+ends before the node leaves the stack. Predicate overloads evaluate
+the predicate under the caller's lock, including one final check on
+timeout or cancellation.
+
+[`notify_all_at_thread_exit`](../lib/c++/include/__cf/exit_actions) holds
+the supplied lock until the current thread's local destructors have
+run. An exit runner drains earlier TLS entries before processing the
+pending actions. A destructor can register more actions while that
+drain is in progress. The
+[C++20](https://timsong-cpp.github.io/cppwp/n4861/thread.condition.nonmember)
+and [C++23](https://timsong-cpp.github.io/cppwp/n4950/thread.condition.nonmember)
+editions unlock before notifying. The
+[C++26](https://timsong-cpp.github.io/cppwp/n5050/thread.condition.nonmember)
+edition notifies before unlocking. Keep the condition variable alive
+through the notification, even when a waiter wakes spuriously.
+
 ## Verification
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/(atomic-wait-|latch-|barrier-|semaphore-|mutex-)"'
+make conformance TEST_FLAGS='--strict --filter "/(atomic-wait-|latch-|barrier-|semaphore-|mutex-|condition-)"'
 python3 tests/run.py build/bin Source.test_blocking_synchronization \
   Checked.test_wait_without_notifier
 ~~~
@@ -107,4 +137,7 @@ checks queue identity across translation units. The
 The [mutex test](../tests/programs/mutex_threads.cpp) uses four threads
 to retry initialization after three exceptions, acquire three different
 mutex types in opposite orders and check snapshots under a shared lock.
+The [condition variable test](../tests/programs/condition_threads.cpp)
+hands off 2,048 values and races cancellation against broadcasts in
+64 groups of three waiting threads.
 The tests cannot exhaust all schedules or prove the absence of races.

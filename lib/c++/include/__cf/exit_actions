@@ -1,0 +1,41 @@
+#pragma once
+
+namespace std::__cf {
+// The compiler's per-thread finalizer removes each entry before invoking
+// it. At the point the exit runner is called, all later TLS objects have
+// already been destroyed. Drain the earlier entries before each action.
+extern "C" void __cf_tls_fini(void *);
+struct ExitAction {
+  ExitAction *next = nullptr;
+  void (*run)(ExitAction *) noexcept;
+};
+struct ExitQueue {
+  ExitAction *head = nullptr;
+  bool draining = false;
+};
+inline ExitQueue &exit_queue() noexcept {
+  static thread_local ExitQueue queue;
+  return queue;
+}
+struct ExitRunner {
+  ~ExitRunner() {
+    auto &queue = exit_queue();
+    queue.draining = true;
+    while (queue.head) {
+      __cf_tls_fini(nullptr);
+      auto *action = queue.head;
+      queue.head = action->next;
+      action->run(action);
+    }
+  }
+};
+inline void schedule_exit(ExitAction *action) noexcept {
+  auto &queue = exit_queue();
+  if (!queue.draining) {
+    static thread_local ExitRunner runner;
+    (void)runner;
+  }
+  action->next = queue.head;
+  queue.head = action;
+}
+} // namespace std::__cf

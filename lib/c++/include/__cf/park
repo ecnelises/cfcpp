@@ -114,6 +114,10 @@ struct Waiter {
   bool signaled() const noexcept {
     return __builtin_cfcpp_atomic(load, &word) != 0;
   }
+  void signal() noexcept {
+    __builtin_cfcpp_atomic(store, &word, 1u);
+    wake_word(&word);
+  }
   void wait(long long ns = -1) noexcept { wait_word(&word, 0, ns); }
 };
 
@@ -123,9 +127,8 @@ inline void notify_waiters(const volatile void *key, bool all) noexcept {
   for (auto *p = queue.first; p; p = p->next) {
     if (p->key != key || p->signaled())
       continue;
-    __builtin_cfcpp_atomic(store, &p->word, 1u);
     // The lock keeps the word alive until the system call returns.
-    wake_word(&p->word);
+    p->signal();
     if (!all)
       break;
   }
@@ -134,6 +137,8 @@ inline void notify_waiters(const volatile void *key, bool all) noexcept {
 #else
 struct Waiter {
   explicit Waiter(const volatile void *) noexcept {}
+  bool signaled() const noexcept { return false; }
+  void signal() noexcept {}
   void wait(long long = -1) noexcept {}
 };
 inline void notify_waiters(const volatile void *, bool) noexcept {
