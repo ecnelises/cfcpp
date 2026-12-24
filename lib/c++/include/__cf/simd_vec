@@ -1,0 +1,254 @@
+#pragma once
+#include <__cf/complex_value>
+#include <__cf/simd_convert>
+#include <__cf/simd_mask>
+
+namespace std::simd {
+template <__cf_simd::Lane T, int N>
+  requires(N > 0 && N <= 64)
+class basic_vec<T, __cf_simd::Abi<N>> {
+  T __data[N];
+  static constexpr bool __complex = __cf_simd::Component<T>::complex_value;
+  using Real = conditional_t<__complex, vec<__cf_simd::Part<T>, N>, int>;
+
+  template <class G, int... I>
+  constexpr void __generate(G &g, integer_sequence<int, I...>) {
+    ((__data[I] = static_cast<T>(g(integral_constant<int, I>{}))), ...);
+  }
+
+public:
+  using value_type = T;
+  using abi_type = __cf_simd::Abi<N>;
+  using mask_type = basic_mask<sizeof(T), abi_type>;
+  using iterator = __cf_simd::Iterator<basic_vec>;
+  using const_iterator = __cf_simd::Iterator<const basic_vec>;
+  static constexpr integral_constant<int, N> size{};
+  constexpr iterator begin() noexcept { return {*this, 0}; }
+  constexpr const_iterator begin() const noexcept { return {*this, 0}; }
+  constexpr const_iterator cbegin() const noexcept { return {*this, 0}; }
+  constexpr default_sentinel_t end() const noexcept { return {}; }
+  constexpr default_sentinel_t cend() const noexcept { return {}; }
+
+  constexpr basic_vec() noexcept = default;
+  template <class U>
+    requires(__cf_simd::broadcast<U, T>())
+  constexpr basic_vec(U &&x) noexcept {
+    T value = static_cast<T>(static_cast<U &&>(x));
+    for (int i = 0; i < N; ++i)
+      __data[i] = value;
+  }
+  template <class U, class A>
+    requires(__cf_simd::Vec<basic_vec<U, A>> && basic_vec<U, A>::size() == N &&
+             __cf_simd::Explicit<U, T>)
+  constexpr explicit(!__cf_simd::implicit<U, T>())
+      basic_vec(const basic_vec<U, A> &x) noexcept {
+    for (int i = 0; i < N; ++i)
+      __data[i] = static_cast<T>(x[i]);
+  }
+  template <class G>
+    requires __cf_simd::Generator<G, T, N>
+  constexpr explicit basic_vec(G &&gen) {
+    __generate(gen, make_integer_sequence<int, N>{});
+  }
+
+  template <__cf_simd::FixedRange R, class... F>
+    requires(__cf_simd::width<R> == N &&
+             __cf_simd::Explicit<ranges::range_value_t<R>, T>)
+  constexpr basic_vec(R &&r, flags<F...> f = {})
+      : basic_vec(static_cast<R &&>(r), mask_type(true), f) {}
+  template <__cf_simd::FixedRange R, class... F>
+    requires(__cf_simd::width<R> == N &&
+             __cf_simd::Explicit<ranges::range_value_t<R>, T>)
+  constexpr basic_vec(R &&r, const mask_type &k, flags<F...> f = {}) {
+    auto p = ranges::data(r);
+    __cf_simd::check<basic_vec, ranges::range_value_t<R>, T>(p, f);
+    for (int i = 0; i < N; ++i)
+      __data[i] = k[i] ? static_cast<T>(p[i]) : T();
+  }
+  constexpr basic_vec(const Real &reals, const Real &imags = {}) noexcept
+    requires(__complex)
+  {
+    for (int i = 0; i < N; ++i)
+      __data[i] = T(reals[i], imags[i]);
+  }
+
+  constexpr T operator[](int i) const {
+    __builtin_cfcpp_precondition(i >= 0 && i < N);
+    return __data[i];
+  }
+  template <__cf_simd::Index I>
+  constexpr resize_t<I::size(), basic_vec> operator[](const I &indices) const {
+    resize_t<I::size(), basic_vec> result{};
+    for (int i = 0; i < I::size(); ++i) {
+      __builtin_cfcpp_precondition(indices[i] >= 0 && indices[i] < N);
+      result.__set(i, __data[indices[i]]);
+    }
+    return result;
+  }
+  constexpr void __set(int i, T value) noexcept { __data[i] = value; }
+
+  constexpr Real real() const noexcept
+    requires(__complex)
+  {
+    Real result{};
+    for (int i = 0; i < N; ++i)
+      result.__set(i, __data[i].real());
+    return result;
+  }
+  constexpr Real imag() const noexcept
+    requires(__complex)
+  {
+    Real result{};
+    for (int i = 0; i < N; ++i)
+      result.__set(i, __data[i].imag());
+    return result;
+  }
+  constexpr void real(const Real &v) noexcept
+    requires(__complex)
+  {
+    for (int i = 0; i < N; ++i)
+      __data[i].real(v[i]);
+  }
+  constexpr void imag(const Real &v) noexcept
+    requires(__complex)
+  {
+    for (int i = 0; i < N; ++i)
+      __data[i].imag(v[i]);
+  }
+  constexpr basic_vec &operator++() noexcept
+    requires(!__complex)
+  {
+    for (int i = 0; i < N; ++i)
+      ++__data[i];
+    return *this;
+  }
+  constexpr basic_vec operator++(int) noexcept
+    requires(!__complex)
+  {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr basic_vec &operator--() noexcept
+    requires(!__complex)
+  {
+    for (int i = 0; i < N; ++i)
+      --__data[i];
+    return *this;
+  }
+  constexpr basic_vec operator--(int) noexcept
+    requires(!__complex)
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr mask_type operator!() const noexcept
+    requires(!__complex)
+  {
+    unsigned long long bits = 0;
+    for (int i = 0; i < N; ++i)
+      if (!__data[i])
+        bits |= 1ULL << i;
+    return mask_type(bits);
+  }
+  constexpr basic_vec operator~() const noexcept
+    requires integral<T>
+  {
+    basic_vec result{};
+    for (int i = 0; i < N; ++i)
+      result.__data[i] = static_cast<T>(~__data[i]);
+    return result;
+  }
+  constexpr basic_vec operator+() const noexcept { return *this; }
+  constexpr basic_vec operator-() const noexcept {
+    basic_vec result{};
+    for (int i = 0; i < N; ++i)
+      result.__data[i] = static_cast<T>(-__data[i]);
+    return result;
+  }
+
+#define __CF_VEC_BINARY(OP, REQ)                                               \
+  friend constexpr basic_vec operator OP(const basic_vec &a,                   \
+                                         const basic_vec &b) noexcept          \
+    requires(REQ)                                                              \
+  {                                                                            \
+    basic_vec result{};                                                        \
+    for (int i = 0; i < N; ++i)                                                \
+      result.__data[i] = static_cast<T>(a.__data[i] OP b.__data[i]);           \
+    return result;                                                             \
+  }                                                                            \
+  friend constexpr basic_vec &operator OP##=(basic_vec & a,                    \
+                                             const basic_vec & b) noexcept     \
+    requires(REQ)                                                              \
+  {                                                                            \
+    for (int i = 0; i < N; ++i)                                                \
+      a.__data[i] OP## = b.__data[i];                                          \
+    return a;                                                                  \
+  }
+  __CF_VEC_BINARY(+, true)
+  __CF_VEC_BINARY(-, true)
+  __CF_VEC_BINARY(*, true)
+  __CF_VEC_BINARY(/, true)
+  __CF_VEC_BINARY(%, integral<T>)
+  __CF_VEC_BINARY(&, integral<T>)
+  __CF_VEC_BINARY(|, integral<T>)
+  __CF_VEC_BINARY(^, integral<T>)
+  __CF_VEC_BINARY(<<, integral<T>)
+  __CF_VEC_BINARY(>>, integral<T>)
+#undef __CF_VEC_BINARY
+#define __CF_VEC_SHIFT(OP)                                                     \
+  friend constexpr basic_vec operator OP(const basic_vec &v, int n) noexcept   \
+    requires integral<T>                                                       \
+  {                                                                            \
+    basic_vec result{};                                                        \
+    for (int i = 0; i < N; ++i)                                                \
+      result.__data[i] = static_cast<T>(v.__data[i] OP n);                     \
+    return result;                                                             \
+  }                                                                            \
+  friend constexpr basic_vec &operator OP##=(basic_vec & v, int n) noexcept    \
+    requires integral<T>                                                       \
+  {                                                                            \
+    for (int i = 0; i < N; ++i)                                                \
+      v.__data[i] OP## = n;                                                    \
+    return v;                                                                  \
+  }
+  __CF_VEC_SHIFT(<<)
+  __CF_VEC_SHIFT(>>)
+#undef __CF_VEC_SHIFT
+
+#define __CF_VEC_COMPARE(OP, REQ)                                              \
+  friend constexpr mask_type operator OP(const basic_vec &a,                   \
+                                         const basic_vec &b) noexcept          \
+    requires(REQ)                                                              \
+  {                                                                            \
+    unsigned long long bits = 0;                                               \
+    for (int i = 0; i < N; ++i)                                                \
+      if (a.__data[i] OP b.__data[i])                                          \
+        bits |= 1ULL << i;                                                     \
+    return mask_type(bits);                                                    \
+  }
+  __CF_VEC_COMPARE(==, true)
+  __CF_VEC_COMPARE(!=, true)
+  __CF_VEC_COMPARE(<, !__complex)
+  __CF_VEC_COMPARE(>, !__complex)
+  __CF_VEC_COMPARE(<=, !__complex)
+  __CF_VEC_COMPARE(>=, !__complex)
+#undef __CF_VEC_COMPARE
+  friend constexpr basic_vec __select(const mask_type &condition,
+                                      const basic_vec &yes,
+                                      const basic_vec &no) noexcept {
+    basic_vec result{};
+    for (int i = 0; i < N; ++i)
+      result.__data[i] = condition[i] ? yes.__data[i] : no.__data[i];
+    return result;
+  }
+};
+
+template <__cf_simd::FixedRange R, class... Args>
+basic_vec(R &&, Args...) -> basic_vec<ranges::range_value_t<R>,
+                                      __cf_simd::Abi<int(__cf_simd::width<R>)>>;
+template <size_t B, class A>
+  requires(__cf_simd::Mask<basic_mask<B, A>> && B <= 8)
+basic_vec(basic_mask<B, A>) -> basic_vec<__cf_simd::Integer<B>, A>;
+} // namespace std::simd

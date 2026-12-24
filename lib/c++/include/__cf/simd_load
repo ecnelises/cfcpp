@@ -1,0 +1,147 @@
+#pragma once
+#include <__cf/simd_vec>
+#include <span>
+
+namespace std::__cf_simd {
+template <class V, class R>
+using Load =
+    conditional_t<is_void_v<V>, simd::vec<ranges::range_value_t<R>>, V>;
+template <class V, class I>
+using IterLoad = conditional_t<is_void_v<V>, simd::vec<iter_value_t<I>>, V>;
+template <class R, class T>
+concept OutputRange =
+    MemoryRange<R> &&
+    indirectly_writable<ranges::iterator_t<R>, ranges::range_value_t<R>> &&
+    Explicit<T, ranges::range_value_t<R>>;
+template <class I, class T>
+concept OutputIterator =
+    contiguous_iterator<I> && indirectly_writable<I, iter_value_t<I>> &&
+    Explicit<T, iter_value_t<I>>;
+
+template <bool Full, class V, class R> constexpr size_t count(R &r) {
+  auto n = ranges::size(r);
+  if constexpr (Full) {
+    if constexpr (FixedRange<R>)
+      static_assert(width<R> >= V::size(), "range shorter than SIMD width");
+    __builtin_cfcpp_precondition(n >= V::size());
+  }
+  return n;
+}
+template <bool Full, class V, class R, class... F>
+constexpr V load(R &r, const typename V::mask_type &k, simd::flags<F...> f) {
+  using U = ranges::range_value_t<R>;
+  using T = typename V::value_type;
+  static_assert(Vec<V> && Lane<U> && Explicit<U, T>);
+  auto n = count<Full, V>(r);
+  auto p = ranges::data(r);
+  check<V, U, T>(p, f);
+  V result{};
+  for (int i = 0; i < V::size(); ++i)
+    if (size_t(i) < n && k[i])
+      result.__set(i, static_cast<T>(p[i]));
+  return result;
+}
+template <bool Full, class V, class R, class... F>
+constexpr void store(const V &v, R &r, const typename V::mask_type &k,
+                     simd::flags<F...> f) {
+  using U = ranges::range_value_t<R>;
+  auto n = count<Full, V>(r);
+  auto p = ranges::data(r);
+  check<V, typename V::value_type, U>(p, f);
+  for (int i = 0; i < V::size(); ++i)
+    if (size_t(i) < n && k[i])
+      p[i] = static_cast<U>(v[i]);
+}
+template <class I> constexpr auto input(I first, iter_difference_t<I> count) {
+  __builtin_cfcpp_precondition(count >= 0);
+  return span<const iter_value_t<I>>(to_address(first), size_t(count));
+}
+template <class I> constexpr auto output(I first, iter_difference_t<I> count) {
+  __builtin_cfcpp_precondition(count >= 0);
+  return span<iter_value_t<I>>(to_address(first), size_t(count));
+}
+} // namespace std::__cf_simd
+
+namespace std::simd {
+#define __CF_SIMD_LOAD(NAME, FULL)                                             \
+  template <class V = void, __cf_simd::MemoryRange R, class... F>              \
+  constexpr __cf_simd::Load<V, R> NAME(R &&r, flags<F...> f = {}) {            \
+    using W = __cf_simd::Load<V, R>;                                           \
+    using M = typename W::mask_type;                                           \
+    return __cf_simd::load<FULL, W>(r, M(true), f);                            \
+  }                                                                            \
+  template <class V = void, __cf_simd::MemoryRange R, class... F>              \
+  constexpr __cf_simd::Load<V, R> NAME(                                        \
+      R &&r, const typename __cf_simd::Load<V, R>::mask_type &k,               \
+      flags<F...> f = {}) {                                                    \
+    return __cf_simd::load<FULL, __cf_simd::Load<V, R>>(r, k, f);              \
+  }                                                                            \
+  template <class V = void, contiguous_iterator I, class... F>                 \
+  constexpr __cf_simd::IterLoad<V, I> NAME(I first, iter_difference_t<I> n,    \
+                                           flags<F...> f = {}) {               \
+    return simd::NAME<V>(__cf_simd::input(first, n), f);                       \
+  }                                                                            \
+  template <class V = void, contiguous_iterator I, class... F>                 \
+  constexpr __cf_simd::IterLoad<V, I> NAME(                                    \
+      I first, iter_difference_t<I> n,                                         \
+      const typename __cf_simd::IterLoad<V, I>::mask_type &k,                  \
+      flags<F...> f = {}) {                                                    \
+    return simd::NAME<V>(__cf_simd::input(first, n), k, f);                    \
+  }                                                                            \
+  template <class V = void, contiguous_iterator I, sized_sentinel_for<I> S,    \
+            class... F>                                                        \
+  constexpr __cf_simd::IterLoad<V, I> NAME(I first, S last,                    \
+                                           flags<F...> f = {}) {               \
+    return simd::NAME<V>(first, last - first, f);                              \
+  }                                                                            \
+  template <class V = void, contiguous_iterator I, sized_sentinel_for<I> S,    \
+            class... F>                                                        \
+  constexpr __cf_simd::IterLoad<V, I> NAME(                                    \
+      I first, S last, const typename __cf_simd::IterLoad<V, I>::mask_type &k, \
+      flags<F...> f = {}) {                                                    \
+    return simd::NAME<V>(first, last - first, k, f);                           \
+  }
+__CF_SIMD_LOAD(unchecked_load, true)
+__CF_SIMD_LOAD(partial_load, false)
+#undef __CF_SIMD_LOAD
+
+#define __CF_SIMD_STORE(NAME, FULL)                                            \
+  template <class T, class A, __cf_simd::OutputRange<T> R, class... F>         \
+  constexpr void NAME(const basic_vec<T, A> &v, R &&r, flags<F...> f = {}) {   \
+    using M = typename basic_vec<T, A>::mask_type;                             \
+    __cf_simd::store<FULL>(v, r, M(true), f);                                  \
+  }                                                                            \
+  template <class T, class A, __cf_simd::OutputRange<T> R, class... F>         \
+  constexpr void NAME(const basic_vec<T, A> &v, R &&r,                         \
+                      const typename basic_vec<T, A>::mask_type &k,            \
+                      flags<F...> f = {}) {                                    \
+    __cf_simd::store<FULL>(v, r, k, f);                                        \
+  }                                                                            \
+  template <class T, class A, __cf_simd::OutputIterator<T> I, class... F>      \
+  constexpr void NAME(const basic_vec<T, A> &v, I first,                       \
+                      iter_difference_t<I> n, flags<F...> f = {}) {            \
+    simd::NAME(v, __cf_simd::output(first, n), f);                             \
+  }                                                                            \
+  template <class T, class A, __cf_simd::OutputIterator<T> I, class... F>      \
+  constexpr void NAME(                                                         \
+      const basic_vec<T, A> &v, I first, iter_difference_t<I> n,               \
+      const typename basic_vec<T, A>::mask_type &k, flags<F...> f = {}) {      \
+    simd::NAME(v, __cf_simd::output(first, n), k, f);                          \
+  }                                                                            \
+  template <class T, class A, __cf_simd::OutputIterator<T> I,                  \
+            sized_sentinel_for<I> S, class... F>                               \
+  constexpr void NAME(const basic_vec<T, A> &v, I first, S last,               \
+                      flags<F...> f = {}) {                                    \
+    simd::NAME(v, first, last - first, f);                                     \
+  }                                                                            \
+  template <class T, class A, __cf_simd::OutputIterator<T> I,                  \
+            sized_sentinel_for<I> S, class... F>                               \
+  constexpr void NAME(const basic_vec<T, A> &v, I first, S last,               \
+                      const typename basic_vec<T, A>::mask_type &k,            \
+                      flags<F...> f = {}) {                                    \
+    simd::NAME(v, first, last - first, k, f);                                  \
+  }
+__CF_SIMD_STORE(unchecked_store, true)
+__CF_SIMD_STORE(partial_store, false)
+#undef __CF_SIMD_STORE
+} // namespace std::simd

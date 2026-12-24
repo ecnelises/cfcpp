@@ -1,0 +1,72 @@
+#pragma once
+#include <__cf/complex_math>
+#include <__cf/simd_vec>
+
+namespace std::__cf_simd {
+template <class V>
+using Components = simd::rebind_t<Part<typename V::value_type>, V>;
+template <class V>
+using Polar = simd::rebind_t<complex<typename V::value_type>, V>;
+} // namespace std::__cf_simd
+
+namespace std::simd {
+template <__cf_simd::Complex V>
+constexpr __cf_simd::Components<V> real(const V &v) noexcept {
+  return v.real();
+}
+template <__cf_simd::Complex V>
+constexpr __cf_simd::Components<V> imag(const V &v) noexcept {
+  return v.imag();
+}
+#define __CF_SIMD_COMPLEX(NAME, RESULT)                                        \
+  template <__cf_simd::Complex V> constexpr RESULT NAME(const V &v) {          \
+    RESULT result{};                                                           \
+    for (int i = 0; i < V::size(); ++i)                                        \
+      result.__set(i, std::NAME(v[i]));                                        \
+    return result;                                                             \
+  }
+__CF_SIMD_COMPLEX(abs, __cf_simd::Components<V>)
+__CF_SIMD_COMPLEX(arg, __cf_simd::Components<V>)
+__CF_SIMD_COMPLEX(norm, __cf_simd::Components<V>)
+__CF_SIMD_COMPLEX(conj, V)
+__CF_SIMD_COMPLEX(proj, V)
+__CF_SIMD_COMPLEX(exp, V)
+__CF_SIMD_COMPLEX(log, V)
+__CF_SIMD_COMPLEX(log10, V)
+__CF_SIMD_COMPLEX(sqrt, V)
+__CF_SIMD_COMPLEX(sin, V)
+__CF_SIMD_COMPLEX(asin, V)
+__CF_SIMD_COMPLEX(cos, V)
+__CF_SIMD_COMPLEX(acos, V)
+__CF_SIMD_COMPLEX(tan, V)
+__CF_SIMD_COMPLEX(atan, V)
+__CF_SIMD_COMPLEX(sinh, V)
+__CF_SIMD_COMPLEX(asinh, V)
+__CF_SIMD_COMPLEX(cosh, V)
+__CF_SIMD_COMPLEX(acosh, V)
+__CF_SIMD_COMPLEX(tanh, V)
+__CF_SIMD_COMPLEX(atanh, V)
+#undef __CF_SIMD_COMPLEX
+template <__cf_simd::Floating V>
+inline __cf_simd::Polar<V> polar(const V &x, const V &y = {}) {
+  __cf_simd::Polar<V> result{};
+  for (int i = 0; i < V::size(); ++i)
+    result.__set(i, std::polar(x[i], y[i]));
+  return result;
+}
+template <__cf_simd::Complex V> constexpr V pow(const V &x, const V &y) {
+  V result{};
+  for (int i = 0; i < V::size(); ++i)
+    result.__set(i, std::pow(x[i], y[i]));
+  return result;
+}
+} // namespace std::simd
+namespace std {
+using simd::arg;
+using simd::conj;
+using simd::imag;
+using simd::norm;
+using simd::polar;
+using simd::proj;
+using simd::real;
+} // namespace std

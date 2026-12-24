@@ -1,0 +1,102 @@
+#pragma once
+#include <__cf/simd_load>
+
+namespace std::__cf_simd {
+template <class V, class R, class I>
+using Gather = conditional_t<is_void_v<V>,
+                             simd::vec<ranges::range_value_t<R>, I::size()>, V>;
+template <class R, class V, class I>
+concept Source =
+    MemoryRange<R> &&
+    Explicit<ranges::range_value_t<R>, typename Gather<V, R, I>::value_type>;
+template <class R, class V, class I>
+concept Destination =
+    OutputRange<R, typename V::value_type> && V::size() == I::size();
+
+template <bool Full, class V, class R, class I, class... F>
+constexpr V gather(R &r, const typename I::mask_type &k, const I &indices,
+                   simd::flags<F...> f) {
+  using T = typename V::value_type;
+  static_assert(Vec<V> && V::size() == I::size());
+  auto p = ranges::data(r);
+  size_t n = ranges::size(r);
+  check<V, ranges::range_value_t<R>, T>(p, f);
+  V result{};
+  for (int i = 0; i < I::size(); ++i) {
+    // The unchecked precondition uses zero in place of a masked index.
+    size_t j = k[i] ? static_cast<size_t>(indices[i]) : 0;
+    if constexpr (Full)
+      __builtin_cfcpp_precondition(j < n);
+    if (k[i] && j < n)
+      result.__set(i, static_cast<T>(p[j]));
+  }
+  return result;
+}
+
+template <bool Full, class V, class R, class I, class... F>
+constexpr void scatter(const V &v, R &r, const typename I::mask_type &k,
+                       const I &indices, simd::flags<F...> f) {
+  using U = ranges::range_value_t<R>;
+  auto p = ranges::data(r);
+  size_t n = ranges::size(r);
+  check<V, typename V::value_type, U>(p, f);
+  unsigned long long seen = 0;
+  for (int i = 0; i < I::size(); ++i) {
+    size_t j = k[i] ? static_cast<size_t>(indices[i]) : 0;
+    if constexpr (Full)
+      __builtin_cfcpp_precondition(j < n);
+    if (!k[i])
+      continue;
+    // Check for duplicates exactly. The usual case fits in one word
+    // and needs no comparisons with earlier lanes.
+    auto bit = 1ULL << (j & 63);
+    if (seen & bit)
+      for (int t = 0; t < i; ++t)
+        __builtin_cfcpp_precondition(!k[t] || indices[t] != indices[i]);
+    seen |= bit;
+    if (j < n)
+      p[j] = static_cast<U>(v[i]);
+  }
+}
+} // namespace std::__cf_simd
+
+namespace std::simd {
+#define __CF_GATHER(NAME, FULL)                                                \
+  template <class V = void, class R, __cf_simd::Index I, class... F>           \
+    requires __cf_simd::Source<R, V, I>                                        \
+  constexpr __cf_simd::Gather<V, R, I> NAME(R &&r, const I &indices,           \
+                                            flags<F...> f = {}) {              \
+    using M = typename I::mask_type;                                           \
+    return __cf_simd::gather<FULL, __cf_simd::Gather<V, R, I>>(r, M(true),     \
+                                                               indices, f);    \
+  }                                                                            \
+  template <class V = void, class R, __cf_simd::Index I, class... F>           \
+    requires __cf_simd::Source<R, V, I>                                        \
+  constexpr __cf_simd::Gather<V, R, I> NAME(                                   \
+      R &&r, const typename I::mask_type &k, const I &indices,                 \
+      flags<F...> f = {}) {                                                    \
+    return __cf_simd::gather<FULL, __cf_simd::Gather<V, R, I>>(r, k, indices,  \
+                                                               f);             \
+  }
+__CF_GATHER(partial_gather_from, false)
+__CF_GATHER(unchecked_gather_from, true)
+#undef __CF_GATHER
+
+#define __CF_SCATTER(NAME, FULL)                                               \
+  template <__cf_simd::Vec V, class R, __cf_simd::Index I, class... F>         \
+    requires __cf_simd::Destination<R, V, I>                                   \
+  constexpr void NAME(const V &v, R &&r, const I &indices,                     \
+                      flags<F...> f = {}) {                                    \
+    using M = typename I::mask_type;                                           \
+    __cf_simd::scatter<FULL>(v, r, M(true), indices, f);                       \
+  }                                                                            \
+  template <__cf_simd::Vec V, class R, __cf_simd::Index I, class... F>         \
+    requires __cf_simd::Destination<R, V, I>                                   \
+  constexpr void NAME(const V &v, R &&r, const typename I::mask_type &k,       \
+                      const I &indices, flags<F...> f = {}) {                  \
+    __cf_simd::scatter<FULL>(v, r, k, indices, f);                             \
+  }
+__CF_SCATTER(partial_scatter_to, false)
+__CF_SCATTER(unchecked_scatter_to, true)
+#undef __CF_SCATTER
+} // namespace std::simd

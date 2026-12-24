@@ -240,6 +240,12 @@ int main() { example::Site::record(); }
         def test_valarray_selections(self):
             self.check_native_model("valarray_selections", 20, "2048 array selections\n")
 
+        def test_simd_lanes(self):
+            self.check_native_model("simd_lanes", 26, "9216 SIMD lane selections\n")
+
+        def test_simd_math(self):
+            self.check_native_model("simd_math", 26, "116 SIMD math calls\n")
+
         def test_linalg_products(self):
             self.check_native_model("linalg_products", 26, "9216 matrix systems\n")
 
@@ -990,6 +996,7 @@ int main() {
                     self.assertTrue({"csetjmp", "setjmp.h"} <= accepted)
                     self.assertEqual("stacktrace" in accepted, year >= 23)
                     self.assertEqual("debugging" in accepted, year >= 26)
+                    self.assertEqual("simd" in accepted, year >= 26)
                     self.assertEqual("hazard_pointer" in accepted, year >= 26)
                     self.assertEqual("rcu" in accepted, year >= 26)
                     self.assertEqual("codecvt" in accepted, year < 26)

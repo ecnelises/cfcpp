@@ -1,0 +1,11 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/simd_algorithm>
+#include <__cf/simd_bit>
+#include <__cf/simd_chunk>
+#include <__cf/simd_gather>
+#include <__cf/simd_math>
+#include <__cf/simd_permute>
+#include <__cf/simd_reduce>
+#include <__cf/version_simd>
+#endif

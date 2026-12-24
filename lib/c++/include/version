@@ -57,6 +57,7 @@
 #include <__cf/version_semaphore>
 #include <__cf/version_set>
 #include <__cf/version_shared_mutex>
+#include <__cf/version_simd>
 #include <__cf/version_source_location>
 #include <__cf/version_span>
 #include <__cf/version_spanstream>

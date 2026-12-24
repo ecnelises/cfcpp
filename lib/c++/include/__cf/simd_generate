@@ -1,0 +1,63 @@
+#pragma once
+#include <__cf/sequence>
+#include <__cf/simd_traits>
+
+namespace std::__cf_simd {
+template <class U, class T> constexpr bool preserves() {
+  using R = Part<T>;
+  using F = Part<U>;
+  if constexpr (same_as<U, T>)
+    return true;
+  else if constexpr (!is_arithmetic_v<F> || !is_arithmetic_v<R> ||
+                     (Component<U>::complex_value &&
+                      !Component<T>::complex_value))
+    return false;
+  else if constexpr (is_floating_point_v<F> && !is_floating_point_v<R>)
+    return false;
+  else if constexpr (is_signed_v<F> && !is_signed_v<R>)
+    return false;
+  else if constexpr (is_floating_point_v<F>)
+    return numeric_limits<F>::digits <= numeric_limits<R>::digits &&
+           numeric_limits<F>::max_exponent <= numeric_limits<R>::max_exponent;
+  else
+    return numeric_limits<F>::digits <= numeric_limits<R>::digits;
+}
+template <class T> constexpr int rank() {
+  if constexpr (same_as<T, bool>)
+    return 0;
+  else if constexpr (same_as<T, long long> || same_as<T, unsigned long long>)
+    return 5;
+  else if constexpr (same_as<T, long> || same_as<T, unsigned long>)
+    return 4;
+  else
+    return sizeof(T) == 1 ? 1 : sizeof(T) == 2 ? 2 : 3;
+}
+template <class U, class T> constexpr bool implicit() {
+  if constexpr (!preserves<U, T>())
+    return false;
+  else if constexpr (integral<U> && integral<T>)
+    return rank<U>() <= rank<T>();
+  else
+    return true;
+}
+template <class U, class T>
+concept Explicit = requires { static_cast<T>(declval<U>()); };
+template <class G, class T, int I> constexpr bool generates() {
+  using Index = integral_constant<int, I>;
+  if constexpr (requires(G &g) { g(Index{}); }) {
+    using U = decltype(declval<G &>()(Index{}));
+    if constexpr (same_as<T, bool>)
+      return same_as<U, bool>;
+    else
+      return convertible_to<U, T> && (!is_arithmetic_v<U> || preserves<U, T>());
+  } else
+    return false;
+}
+template <class G, class T, int... I>
+constexpr bool generator(integer_sequence<int, I...>) {
+  return (generates<G, T, I>() && ...);
+}
+template <class G, class T, int N>
+concept Generator =
+    generates<G, T, 0>() && generator<G, T>(make_integer_sequence<int, N>{});
+} // namespace std::__cf_simd

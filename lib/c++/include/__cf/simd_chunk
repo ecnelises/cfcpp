@@ -1,0 +1,59 @@
+#pragma once
+#include <__cf/simd_vec>
+#include <array>
+#include <tuple>
+
+namespace std::__cf_simd {
+template <class V, class W>
+concept Related =
+    Parallel<V> && Parallel<W> && same_as<simd::resize_t<W::size(), V>, W>;
+template <class T, class V> constexpr T part(const V &v, int offset) noexcept {
+  T result{};
+  for (int i = 0; i < T::size(); ++i)
+    result.__set(i, v[i + offset]);
+  return result;
+}
+template <class T, class Tail, class V, int... I>
+constexpr auto pieces(const V &v, integer_sequence<int, I...>) noexcept {
+  return std::make_tuple(part<T>(v, I * T::size())...,
+                         part<Tail>(v, sizeof...(I) * T::size()));
+}
+template <class D, class S>
+constexpr void append(D &dst, int &offset, const S &src) noexcept {
+  for (int i = 0; i < S::size(); ++i)
+    dst.__set(offset++, src[i]);
+}
+} // namespace std::__cf_simd
+
+namespace std::simd {
+template <class T, class V>
+  requires __cf_simd::Related<T, V>
+constexpr auto chunk(const V &x) noexcept {
+  constexpr int count = V::size() / T::size();
+  constexpr int rest = V::size() % T::size();
+  if constexpr (rest == 0) {
+    array<T, count> result{};
+    for (int i = 0; i < count; ++i)
+      result[i] = __cf_simd::part<T>(x, i * T::size());
+    return result;
+  } else {
+    using Tail = resize_t<rest, T>;
+    return __cf_simd::pieces<T, Tail>(x, make_integer_sequence<int, count>{});
+  }
+}
+template <int N, __cf_simd::Parallel V>
+constexpr auto chunk(const V &x) noexcept {
+  return simd::chunk<resize_t<N, V>>(x);
+}
+
+template <__cf_simd::Parallel V, class... W>
+  requires(__cf_simd::Related<V, W> && ...)
+constexpr auto cat(const V &first, const W &...next) noexcept
+    -> resize_t<(V::size() + ... + W::size()), V> {
+  resize_t<(V::size() + ... + W::size()), V> result{};
+  int offset = 0;
+  __cf_simd::append(result, offset, first);
+  (__cf_simd::append(result, offset, next), ...);
+  return result;
+}
+} // namespace std::simd

@@ -1,0 +1,169 @@
+#pragma once
+#include <__cf/simd_generate>
+#include <__cf/simd_iterator>
+#include <bitset>
+
+namespace std::simd {
+template <size_t Bytes, int N>
+  requires(__cf_simd::valid_bytes<Bytes> && N >= 1 && N <= 64)
+class basic_mask<Bytes, __cf_simd::Abi<N>> {
+  using Word = unsigned long long;
+  using Signed = __cf_simd::Integer<Bytes>;
+  static constexpr Word __active = ~0ULL >> (64 - N);
+  Word __bits;
+
+  template <class G, int... I>
+  constexpr void __generate(G &gen, integer_sequence<int, I...>) {
+    ((__bits |= Word(gen(integral_constant<int, I>{})) << I), ...);
+  }
+
+public:
+  using value_type = bool;
+  using abi_type = __cf_simd::Abi<N>;
+  using iterator = __cf_simd::Iterator<basic_mask>;
+  using const_iterator = __cf_simd::Iterator<const basic_mask>;
+  static constexpr integral_constant<int, N> size{};
+  constexpr iterator begin() noexcept { return {*this, 0}; }
+  constexpr const_iterator begin() const noexcept { return {*this, 0}; }
+  constexpr const_iterator cbegin() const noexcept { return {*this, 0}; }
+  constexpr default_sentinel_t end() const noexcept { return {}; }
+  constexpr default_sentinel_t cend() const noexcept { return {}; }
+
+  constexpr basic_mask() noexcept = default;
+  template <same_as<bool> U>
+  constexpr explicit basic_mask(U b) noexcept : __bits(b ? __active : 0) {}
+  template <size_t B, class A>
+    requires(__cf_simd::Mask<basic_mask<B, A>> && basic_mask<B, A>::size() == N)
+  constexpr explicit basic_mask(const basic_mask<B, A> &x) noexcept
+      : __bits(x.to_ullong()) {}
+  template <class G>
+    requires __cf_simd::Generator<G, bool, N>
+  constexpr explicit basic_mask(G &&gen) : __bits(0) {
+    __generate(gen, make_integer_sequence<int, N>{});
+  }
+  template <same_as<bitset<N>> T>
+  constexpr basic_mask(const T &b) noexcept : __bits(b.to_ullong()) {}
+  template <unsigned_integral T>
+    requires(!same_as<T, bool>)
+  constexpr explicit basic_mask(T x) noexcept : __bits(Word(x) & __active) {}
+
+  constexpr bool operator[](int i) const {
+    __builtin_cfcpp_precondition(i >= 0 && i < N);
+    return (__bits >> i) & 1;
+  }
+  template <__cf_simd::Index I>
+  constexpr resize_t<I::size(), basic_mask> operator[](const I &indices) const {
+    Word bits = 0;
+    for (int i = 0; i < I::size(); ++i) {
+      __builtin_cfcpp_precondition(indices[i] >= 0 && indices[i] < N);
+      bits |= Word((*this)[int(indices[i])]) << i;
+    }
+    return resize_t<I::size(), basic_mask>(bits);
+  }
+  constexpr basic_mask operator!() const noexcept {
+    return basic_mask(~__bits);
+  }
+  constexpr vec<Signed, N> operator+() const noexcept
+    requires(Bytes <= 8)
+  {
+    vec<Signed, N> result{};
+    for (int i = 0; i < N; ++i)
+      result.__set(i, Signed((*this)[i]));
+    return result;
+  }
+  constexpr vec<Signed, N> operator-() const noexcept
+    requires(Bytes <= 8)
+  {
+    return -(+*this);
+  }
+  constexpr vec<Signed, N> operator~() const noexcept
+    requires(Bytes <= 8)
+  {
+    return ~(+*this);
+  }
+
+  template <class U, class A>
+    requires(__cf_simd::Vec<basic_vec<U, A>> && basic_vec<U, A>::size() == N)
+  constexpr explicit(sizeof(U) !=
+                     Bytes) operator basic_vec<U, A>() const noexcept {
+    basic_vec<U, A> result{};
+    for (int i = 0; i < N; ++i)
+      result.__set(i, static_cast<U>((*this)[i]));
+    return result;
+  }
+  constexpr bitset<N> to_bitset() const noexcept { return bitset<N>(__bits); }
+  constexpr Word to_ullong() const { return __bits; }
+  constexpr void __set(int i, bool value) noexcept {
+    Word bit = 1ULL << i;
+    __bits = value ? __bits | bit : __bits & ~bit;
+  }
+
+#define __CF_MASK_BINARY(OP, EXPR)                                             \
+  friend constexpr basic_mask operator OP(const basic_mask &a,                 \
+                                          const basic_mask &b) noexcept {      \
+    return basic_mask(EXPR);                                                   \
+  }
+  __CF_MASK_BINARY(&, a.__bits &b.__bits)
+  __CF_MASK_BINARY(|, a.__bits | b.__bits)
+  __CF_MASK_BINARY(^, a.__bits ^ b.__bits)
+  __CF_MASK_BINARY(&&, a.__bits &b.__bits)
+  __CF_MASK_BINARY(||, a.__bits | b.__bits)
+  __CF_MASK_BINARY(==, ~(a.__bits ^ b.__bits))
+  __CF_MASK_BINARY(!=, a.__bits ^ b.__bits)
+  __CF_MASK_BINARY(<, ~a.__bits &b.__bits)
+  __CF_MASK_BINARY(>, a.__bits & ~b.__bits)
+  __CF_MASK_BINARY(<=, ~a.__bits | b.__bits)
+  __CF_MASK_BINARY(>=, a.__bits | ~b.__bits)
+#undef __CF_MASK_BINARY
+  friend constexpr basic_mask &operator&=(basic_mask &a,
+                                          const basic_mask &b) noexcept {
+    a.__bits &= b.__bits;
+    return a;
+  }
+  friend constexpr basic_mask &operator|=(basic_mask &a,
+                                          const basic_mask &b) noexcept {
+    a.__bits |= b.__bits;
+    return a;
+  }
+  friend constexpr basic_mask &operator^=(basic_mask &a,
+                                          const basic_mask &b) noexcept {
+    a.__bits ^= b.__bits;
+    return a;
+  }
+};
+
+template <__cf_simd::Mask M> constexpr bool all_of(const M &k) noexcept {
+  return (!k).to_ullong() == 0;
+}
+template <__cf_simd::Mask M> constexpr bool any_of(const M &k) noexcept {
+  return k.to_ullong() != 0;
+}
+template <__cf_simd::Mask M> constexpr bool none_of(const M &k) noexcept {
+  return k.to_ullong() == 0;
+}
+template <__cf_simd::Mask M> constexpr int reduce_count(const M &k) noexcept {
+  return std::popcount(k.to_ullong());
+}
+template <__cf_simd::Mask M> constexpr int reduce_min_index(const M &k) {
+  __builtin_cfcpp_precondition(any_of(k));
+  return std::countr_zero(k.to_ullong());
+}
+template <__cf_simd::Mask M> constexpr int reduce_max_index(const M &k) {
+  __builtin_cfcpp_precondition(any_of(k));
+  return 63 - std::countl_zero(k.to_ullong());
+}
+template <same_as<bool> T> constexpr bool all_of(T x) noexcept { return x; }
+template <same_as<bool> T> constexpr bool any_of(T x) noexcept { return x; }
+template <same_as<bool> T> constexpr bool none_of(T x) noexcept { return !x; }
+template <same_as<bool> T> constexpr int reduce_count(T x) noexcept {
+  return x;
+}
+template <same_as<bool> T> constexpr int reduce_min_index(T x) {
+  __builtin_cfcpp_precondition(x);
+  return 0;
+}
+template <same_as<bool> T> constexpr int reduce_max_index(T x) {
+  __builtin_cfcpp_precondition(x);
+  return 0;
+}
+} // namespace std::simd

@@ -1,0 +1,59 @@
+#pragma once
+#include <__cf/pair>
+#include <__cf/simd_vec>
+
+namespace std::simd {
+template <class T, class U>
+constexpr auto select(bool c, const T &a, const U &b)
+    -> remove_cvref_t<decltype(c ? a : b)> {
+  return c ? a : b;
+}
+template <size_t B, class A, class T, class U>
+constexpr auto select(const basic_mask<B, A> &c, const T &a,
+                      const U &b) noexcept -> decltype(__select(c, a, b)) {
+  return __select(c, a, b);
+}
+template <__cf_simd::Mask M>
+constexpr M select(const M &c, const type_identity_t<M> &a,
+                   const type_identity_t<M> &b) noexcept {
+  return (c & a) | (!c & b);
+}
+template <__cf_simd::Mask M, same_as<bool> T, same_as<bool> U>
+constexpr M select(const M &c, T a, U b) noexcept {
+  return (c & M(a)) | (!c & M(b));
+}
+template <size_t B, class A, __cf_simd::Lane T>
+  requires(sizeof(T) == B)
+constexpr basic_vec<T, A> select(const basic_mask<B, A> &c, const T &a,
+                                 const T &b) noexcept {
+  return __select(c, basic_vec<T, A>(a), basic_vec<T, A>(b));
+}
+template <totally_ordered T, class A>
+constexpr basic_vec<T, A> min(const basic_vec<T, A> &a,
+                              const basic_vec<T, A> &b) noexcept {
+  return select(b < a, b, a);
+}
+template <totally_ordered T, class A>
+constexpr basic_vec<T, A> max(const basic_vec<T, A> &a,
+                              const basic_vec<T, A> &b) noexcept {
+  return select(a < b, b, a);
+}
+template <totally_ordered T, class A>
+constexpr pair<basic_vec<T, A>, basic_vec<T, A>>
+minmax(const basic_vec<T, A> &a, const basic_vec<T, A> &b) noexcept {
+  return {simd::min(a, b), simd::max(a, b)};
+}
+template <totally_ordered T, class A>
+constexpr basic_vec<T, A> clamp(const basic_vec<T, A> &v,
+                                const basic_vec<T, A> &lo,
+                                const basic_vec<T, A> &hi) {
+  __builtin_cfcpp_precondition(none_of(hi < lo));
+  return select(v < lo, lo, select(hi < v, hi, v));
+}
+} // namespace std::simd
+namespace std {
+using simd::clamp;
+using simd::max;
+using simd::min;
+using simd::minmax;
+} // namespace std

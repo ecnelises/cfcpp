@@ -1,0 +1,132 @@
+#pragma once
+#include <__cf/function_objects>
+#include <__cf/simd_vec>
+
+namespace std::__cf_simd {
+template <class Op, class T>
+concept Reduction = requires(const Op op, const simd::vec<T, 1> v) {
+  { op(v, v) } -> same_as<simd::vec<T, 1>>;
+};
+template <class Op>
+concept HasIdentity =
+    same_as<Op, plus<>> || same_as<Op, multiplies<>> ||
+    same_as<Op, bit_and<>> || same_as<Op, bit_or<>> || same_as<Op, bit_xor<>>;
+template <class T, class Op> constexpr T identity() {
+  if constexpr (same_as<Op, multiplies<>>)
+    return T(1);
+  else if constexpr (same_as<Op, bit_and<>>)
+    return T(~T());
+  else
+    return T();
+}
+
+// Only selected lanes participate. In particular an initial identity
+// would change some floating-point reductions on a single selected lane.
+template <class V, class Op>
+constexpr typename V::value_type
+fold(const V &v, const typename V::mask_type &k, const Op &op) {
+  using One = simd::vec<typename V::value_type, 1>;
+  int first = simd::reduce_min_index(k);
+  One acc(v[first]);
+  for (int i = first + 1; i < V::size(); ++i)
+    if (k[i])
+      acc = op(acc, One(v[i]));
+  return acc[0];
+}
+template <bool Minimum, class V>
+constexpr typename V::value_type
+extremum(const V &x, const typename V::mask_type &k) noexcept {
+  using T = typename V::value_type;
+  if (simd::none_of(k))
+    return Minimum ? numeric_limits<T>::max() : numeric_limits<T>::lowest();
+  int first = simd::reduce_min_index(k);
+  T best = x[first];
+  for (int i = first + 1; i < V::size(); ++i)
+    if (k[i] && (Minimum ? x[i] < best : best < x[i]))
+      best = x[i];
+  return best;
+}
+} // namespace std::__cf_simd
+
+namespace std::simd {
+template <class T, class A, class Op = plus<>>
+  requires __cf_simd::Reduction<Op, T>
+constexpr T reduce(const basic_vec<T, A> &x, Op op = {}) {
+  using Mask = typename basic_vec<T, A>::mask_type;
+  return __cf_simd::fold(x, Mask(true), op);
+}
+template <class T, class A, class Op>
+  requires __cf_simd::Reduction<Op, T>
+constexpr T reduce(const basic_vec<T, A> &x,
+                   const typename basic_vec<T, A>::mask_type &k, Op op,
+                   type_identity_t<T> identity) {
+  if (none_of(k))
+    return identity;
+  return __cf_simd::fold(x, k, op);
+}
+template <class T, class A, class Op = plus<>>
+  requires(__cf_simd::Reduction<Op, T> && __cf_simd::HasIdentity<Op>)
+constexpr T reduce(const basic_vec<T, A> &x,
+                   const typename basic_vec<T, A>::mask_type &k, Op op = {}) {
+  if (none_of(k))
+    return __cf_simd::identity<T, Op>();
+  return __cf_simd::fold(x, k, op);
+}
+
+template <__cf_simd::Lane T, class Op = plus<>>
+  requires __cf_simd::Reduction<Op, T>
+constexpr T reduce(const T &x, Op = {}) {
+  return x;
+}
+template <__cf_simd::Lane T, same_as<bool> M, class Op>
+  requires __cf_simd::Reduction<Op, T>
+constexpr T reduce(const T &x, M k, Op, type_identity_t<T> identity) {
+  return k ? x : identity;
+}
+template <__cf_simd::Lane T, same_as<bool> M, class Op = plus<>>
+  requires(__cf_simd::Reduction<Op, T> && __cf_simd::HasIdentity<Op>)
+constexpr T reduce(const T &x, M k, Op = {}) {
+  return k ? x : __cf_simd::identity<T, Op>();
+}
+
+template <totally_ordered T, class A>
+constexpr T reduce_min(const basic_vec<T, A> &x,
+                       const typename basic_vec<T, A>::mask_type &k) noexcept {
+  return __cf_simd::extremum<true>(x, k);
+}
+template <totally_ordered T, class A>
+constexpr T reduce_min(const basic_vec<T, A> &x) noexcept {
+  using Mask = typename basic_vec<T, A>::mask_type;
+  return __cf_simd::extremum<true>(x, Mask(true));
+}
+template <totally_ordered T, class A>
+constexpr T reduce_max(const basic_vec<T, A> &x,
+                       const typename basic_vec<T, A>::mask_type &k) noexcept {
+  return __cf_simd::extremum<false>(x, k);
+}
+template <totally_ordered T, class A>
+constexpr T reduce_max(const basic_vec<T, A> &x) noexcept {
+  using Mask = typename basic_vec<T, A>::mask_type;
+  return __cf_simd::extremum<false>(x, Mask(true));
+}
+template <__cf_simd::Lane T>
+  requires totally_ordered<T>
+constexpr T reduce_min(const T &x) noexcept {
+  return x;
+}
+template <__cf_simd::Lane T, same_as<bool> M>
+  requires totally_ordered<T>
+constexpr T reduce_min(const T &x, M k) noexcept {
+  return k ? x : numeric_limits<T>::max();
+}
+template <__cf_simd::Lane T>
+  requires totally_ordered<T>
+constexpr T reduce_max(const T &x) noexcept {
+  return x;
+}
+template <__cf_simd::Lane T, same_as<bool> M>
+  requires totally_ordered<T>
+constexpr T reduce_max(const T &x, M k) noexcept {
+  return k ? x : numeric_limits<T>::lowest();
+}
+} // namespace std::simd

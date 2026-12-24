@@ -1,0 +1,89 @@
+#pragma once
+#include <__cf/simd_vec>
+
+namespace std::simd {
+inline constexpr int zero_element = -1;
+inline constexpr int uninit_element = -2;
+} // namespace std::simd
+
+namespace std::__cf_simd {
+template <class V> struct Selector {
+  using type = typename V::mask_type;
+};
+template <Mask V> struct Selector<V> {
+  using type = V;
+};
+template <class V> using Selection = typename Selector<V>::type;
+
+template <class G>
+concept Mapping = requires(G &g) {
+  { g(0, 0) } -> integral;
+} || requires(G &g) {
+  { g(0) } -> integral;
+};
+
+template <class G> constexpr auto mapped(G &g, int i, int width) {
+  if constexpr (requires { g(i, width); })
+    return g(i, width);
+  else
+    return g(i);
+}
+template <int I, class V, class G>
+constexpr typename V::value_type element(const V &v, G &g) {
+  constexpr auto j = mapped(g, I, V::size());
+  if constexpr (j == simd::zero_element || j == simd::uninit_element)
+    return typename V::value_type();
+  else {
+    static_assert(j >= 0 && j < V::size(), "index outside SIMD width");
+    return v[j];
+  }
+}
+template <class W, class V, class G, int... I>
+constexpr W permuted(const V &v, G &g, integer_sequence<int, I...>) {
+  W result{};
+  (result.__set(I, element<I>(v, g)), ...);
+  return result;
+}
+} // namespace std::__cf_simd
+
+namespace std::simd {
+template <int N, __cf_simd::Parallel V, __cf_simd::Mapping G>
+constexpr resize_t<N, V> permute(const V &v, G &&g) {
+  return __cf_simd::permuted<resize_t<N, V>>(v, g,
+                                             make_integer_sequence<int, N>{});
+}
+template <__cf_simd::Parallel V, __cf_simd::Mapping G>
+constexpr V permute(const V &v, G &&g) {
+  return simd::permute<V::size()>(v, g);
+}
+template <__cf_simd::Parallel V, __cf_simd::Index I>
+constexpr resize_t<I::size(), V> permute(const V &v, const I &indices) {
+  return v[indices];
+}
+template <__cf_simd::Parallel V>
+constexpr V compress(const V &v, const __cf_simd::Selection<V> &k,
+                     const typename V::value_type &fill) {
+  V result{};
+  int dst = 0;
+  for (int i = 0; i < V::size(); ++i)
+    if (k[i])
+      result.__set(dst++, v[i]);
+  while (dst < V::size())
+    result.__set(dst++, fill);
+  return result;
+}
+template <__cf_simd::Parallel V>
+constexpr V compress(const V &v, const __cf_simd::Selection<V> &k) {
+  return simd::compress(v, k, typename V::value_type());
+}
+template <__cf_simd::Parallel V>
+constexpr V expand(const V &v, const __cf_simd::Selection<V> &k,
+                   const V &original = {}) {
+  V result = original;
+  int src = 0;
+  for (int i = 0; i < V::size(); ++i)
+    if (k[i])
+      result.__set(i, v[src++]);
+  return result;
+}
+} // namespace std::simd

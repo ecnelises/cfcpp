@@ -1,0 +1,157 @@
+#pragma once
+#include <bit>
+#include <concepts>
+#include <limits>
+#include <stdfloat>
+#include <type_traits>
+
+namespace std {
+template <class T> class complex;
+
+namespace __cf_simd {
+template <class T>
+concept Real = same_as<T, float> || same_as<T, double> ||
+               same_as<T, float32_t> || same_as<T, float64_t>;
+template <class T> struct Component {
+  using type = T;
+  static constexpr bool complex_value = false;
+};
+template <Real T> struct Component<complex<T>> {
+  using type = T;
+  static constexpr bool complex_value = true;
+};
+template <class T> using Part = typename Component<T>::type;
+template <class T>
+concept Lane = Real<T> || Component<T>::complex_value ||
+               (integral<T> && same_as<T, remove_cv_t<T>> &&
+                !same_as<T, bool> && sizeof(T) <= 8);
+
+// The width alone determines the ABI. Each vector has an array of
+// elements, each mask a single word with bit zero for the first lane.
+template <int N> struct Abi {};
+template <class T> constexpr int native_width() {
+  if constexpr (Lane<T>)
+    return 16 / sizeof(T);
+  else
+    return 0;
+}
+template <class T> constexpr size_t bytes() {
+  if constexpr (Lane<T>)
+    return sizeof(T);
+  else
+    return 0;
+}
+template <size_t B>
+inline constexpr bool valid_bytes =
+    B == 1 || B == 2 || B == 4 || B == 8 || B == 16;
+template <size_t B>
+using Integer = conditional_t<
+    B == 1, signed char,
+    conditional_t<B == 2, short, conditional_t<B == 4, int, long long>>>;
+
+struct Convert {};
+struct Aligned {};
+template <size_t N> struct Overaligned {
+  static constexpr size_t alignment = N;
+};
+template <class F> inline constexpr bool over = false;
+template <size_t N> inline constexpr bool over<Overaligned<N>> = true;
+template <class F>
+concept Flag = same_as<F, Convert> || same_as<F, Aligned> || over<F>;
+} // namespace __cf_simd
+
+namespace simd {
+template <class T, class Abi = __cf_simd::Abi<__cf_simd::native_width<T>()>>
+class basic_vec;
+template <size_t Bytes, class Abi> class basic_mask;
+template <class T, int N = __cf_simd::native_width<T>()>
+using vec = basic_vec<T, __cf_simd::Abi<N>>;
+template <class T, int N = __cf_simd::native_width<T>()>
+using mask = typename vec<T, N>::mask_type;
+
+template <class T, class Abi> class basic_vec {
+public:
+  using value_type = T;
+  using abi_type = Abi;
+  using mask_type = basic_mask<__cf_simd::bytes<T>(), Abi>;
+  basic_vec() = delete;
+  basic_vec(const basic_vec &) = delete;
+  basic_vec &operator=(const basic_vec &) = delete;
+  ~basic_vec() = delete;
+};
+
+template <size_t Bytes, class Abi> class basic_mask {
+public:
+  using value_type = bool;
+  using abi_type = Abi;
+  basic_mask() = delete;
+  basic_mask(const basic_mask &) = delete;
+  basic_mask &operator=(const basic_mask &) = delete;
+  ~basic_mask() = delete;
+};
+} // namespace simd
+
+namespace __cf_simd {
+template <class V> inline constexpr bool vector_type = false;
+template <Lane T, int N>
+inline constexpr bool vector_type<simd::basic_vec<T, Abi<N>>> =
+    N >= 1 && N <= 64;
+template <class V> inline constexpr bool mask_type = false;
+template <size_t B, int N>
+inline constexpr bool mask_type<simd::basic_mask<B, Abi<N>>> =
+    valid_bytes<B> && N >= 1 && N <= 64;
+template <class V>
+concept Vec = vector_type<V>;
+template <class V>
+concept Mask = mask_type<V>;
+template <class V>
+concept Parallel = Vec<V> || Mask<V>;
+template <class V>
+concept Index = Vec<V> && integral<typename V::value_type>;
+template <class V>
+concept Floating = Vec<V> && Real<typename V::value_type>;
+template <class V>
+concept Complex = Vec<V> && Component<typename V::value_type>::complex_value;
+} // namespace __cf_simd
+
+namespace simd {
+template <class T, class U = typename T::value_type> struct alignment {};
+template <class T, class A, __cf_simd::Lane U>
+struct alignment<basic_vec<T, A>, U> : integral_constant<size_t, alignof(U)> {};
+template <class T, class U = typename T::value_type>
+inline constexpr size_t alignment_v = alignment<T, U>::value;
+template <class T, class V> struct rebind {};
+template <__cf_simd::Lane T, __cf_simd::Vec V> struct rebind<T, V> {
+  using type = vec<T, V::size()>;
+};
+template <__cf_simd::Lane T, __cf_simd::Mask V> struct rebind<T, V> {
+  using type = mask<T, V::size()>;
+};
+template <class T, class V> using rebind_t = typename rebind<T, V>::type;
+
+template <int N, class V> struct resize {};
+template <int N, __cf_simd::Vec V>
+  requires(N > 0 && N <= 64)
+struct resize<N, V> {
+  using type = vec<typename V::value_type, N>;
+};
+template <int N, size_t B, class A>
+  requires(N > 0 && N <= 64 && __cf_simd::Mask<basic_mask<B, A>>)
+struct resize<N, basic_mask<B, A>> {
+  using type = basic_mask<B, __cf_simd::Abi<N>>;
+};
+template <int N, class V> using resize_t = typename resize<N, V>::type;
+
+template <__cf_simd::Flag... Flags> struct flags {};
+template <class... F, class... G>
+consteval auto operator|(flags<F...>, flags<G...>) {
+  return flags<F..., G...>{};
+}
+inline constexpr flags<> flag_default{};
+inline constexpr flags<__cf_simd::Convert> flag_convert{};
+inline constexpr flags<__cf_simd::Aligned> flag_aligned{};
+template <size_t N>
+  requires(std::has_single_bit(N))
+inline constexpr flags<__cf_simd::Overaligned<N>> flag_overaligned{};
+} // namespace simd
+} // namespace std

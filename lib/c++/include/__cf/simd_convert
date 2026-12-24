@@ -1,0 +1,73 @@
+#pragma once
+#include <__cf/align>
+#include <__cf/constant_wrapper>
+#include <__cf/ranges_size>
+#include <__cf/simd_generate>
+
+namespace std::__cf_simd {
+template <class C, class T> constexpr bool exact_constant() {
+  using U = remove_cvref_t<decltype(C::value)>;
+  using R = Part<T>;
+  if constexpr (!is_arithmetic_v<U>)
+    return false;
+  else if constexpr (preserves<U, R>())
+    return true;
+  else if constexpr (integral<U> && integral<R>) {
+    if constexpr (is_signed_v<U> && C::value < 0)
+      return is_signed_v<R> &&
+             static_cast<long long>(C::value) >=
+                 static_cast<long long>(numeric_limits<R>::lowest());
+    else
+      return static_cast<unsigned long long>(C::value) <=
+             static_cast<unsigned long long>(numeric_limits<R>::max());
+  } else if constexpr (requires {
+                         typename bool_constant<static_cast<U>(static_cast<R>(
+                                                    C::value)) == C::value>;
+                       })
+    return static_cast<U>(static_cast<R>(C::value)) == C::value;
+  else
+    return false;
+}
+template <class T>
+concept ConstexprWrapper =
+    convertible_to<T, decltype(T::value)> &&
+    equality_comparable_with<T, decltype(T::value)> &&
+    bool_constant<T() == T::value>::value &&
+    bool_constant<static_cast<decltype(T::value)>(T()) == T::value>::value;
+template <class U, class T> constexpr bool broadcast() {
+  using X = remove_cvref_t<U>;
+  if constexpr (is_arithmetic_v<X>)
+    return preserves<X, T>();
+  else if constexpr (ConstexprWrapper<X>)
+    return exact_constant<X, T>();
+  else
+    return convertible_to<U, T>;
+}
+
+template <class R>
+concept MemoryRange = ranges::contiguous_range<R> && ranges::sized_range<R> &&
+                      Lane<ranges::range_value_t<R>>;
+template <class R>
+concept FixedRange = MemoryRange<R> && requires(R &r) {
+  typename integral_constant<size_t, ranges::size(r)>;
+};
+template <class R>
+auto extent(R &r) -> integral_constant<size_t, ranges::size(r)>;
+template <class R>
+inline constexpr size_t width = decltype(extent(declval<R &>()))::value;
+
+template <class V, class F, class U> constexpr void check_alignment(U *p) {
+  if constexpr (over<F>)
+    __builtin_cfcpp_precondition(__cf::aligned(p, F::alignment));
+  else if constexpr (same_as<F, Aligned>)
+    __builtin_cfcpp_precondition(
+        __cf::aligned(p, simd::alignment_v<V, remove_cv_t<U>>));
+}
+template <class V, class From, class To, class U, class... Flags>
+constexpr void check(U *p, simd::flags<Flags...>) {
+  static_assert(preserves<From, To>() || (same_as<Flags, Convert> || ...),
+                "SIMD conversion requires flag_convert");
+  if (!is_constant_evaluated())
+    (check_alignment<V, Flags>(p), ...);
+}
+} // namespace std::__cf_simd

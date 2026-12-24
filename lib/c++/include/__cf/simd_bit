@@ -1,0 +1,89 @@
+#pragma once
+#include <__cf/simd_vec>
+
+namespace std::__cf_simd {
+template <class V>
+concept Unsigned = Vec<V> && __bit_unsigned<typename V::value_type>;
+template <class V>
+using Signed = simd::rebind_t<make_signed_t<typename V::value_type>, V>;
+} // namespace std::__cf_simd
+
+namespace std::simd {
+template <__cf_simd::Index V> constexpr V byteswap(const V &v) noexcept {
+  V r{};
+  for (int i = 0; i < V::size(); ++i)
+    r.__set(i, std::byteswap(v[i]));
+  return r;
+}
+template <__cf_simd::Unsigned V> constexpr V bit_ceil(const V &v) {
+  V r{};
+  for (int i = 0; i < V::size(); ++i)
+    r.__set(i, std::bit_ceil(v[i]));
+  return r;
+}
+template <__cf_simd::Unsigned V> constexpr V bit_floor(const V &v) noexcept {
+  V r{};
+  for (int i = 0; i < V::size(); ++i)
+    r.__set(i, std::bit_floor(v[i]));
+  return r;
+}
+template <__cf_simd::Unsigned V>
+constexpr typename V::mask_type has_single_bit(const V &v) noexcept {
+  typename V::mask_type r{};
+  for (int i = 0; i < V::size(); ++i)
+    r.__set(i, std::has_single_bit(v[i]));
+  return r;
+}
+
+#define __CF_SIMD_ROTATE(NAME)                                                 \
+  template <__cf_simd::Unsigned V, __cf_simd::Index I>                         \
+    requires(V::size() == I::size() &&                                         \
+             sizeof(typename V::value_type) == sizeof(typename I::value_type)) \
+  constexpr V NAME(const V &v, const I &s) noexcept {                          \
+    V r{};                                                                     \
+    for (int i = 0; i < V::size(); ++i)                                        \
+      r.__set(i, std::NAME(v[i], static_cast<int>(s[i])));                     \
+    return r;                                                                  \
+  }                                                                            \
+  template <__cf_simd::Unsigned V>                                             \
+  constexpr V NAME(const V &v, int s) noexcept {                               \
+    V r{};                                                                     \
+    for (int i = 0; i < V::size(); ++i)                                        \
+      r.__set(i, std::NAME(v[i], s));                                          \
+    return r;                                                                  \
+  }
+__CF_SIMD_ROTATE(rotl)
+__CF_SIMD_ROTATE(rotr)
+#undef __CF_SIMD_ROTATE
+
+#define __CF_SIMD_COUNT(NAME)                                                  \
+  template <__cf_simd::Unsigned V>                                             \
+  constexpr __cf_simd::Signed<V> NAME(const V &v) noexcept {                   \
+    __cf_simd::Signed<V> r{};                                                  \
+    for (int i = 0; i < V::size(); ++i)                                        \
+      r.__set(i, std::NAME(v[i]));                                             \
+    return r;                                                                  \
+  }
+__CF_SIMD_COUNT(bit_width)
+__CF_SIMD_COUNT(countl_zero)
+__CF_SIMD_COUNT(countl_one)
+__CF_SIMD_COUNT(countr_zero)
+__CF_SIMD_COUNT(countr_one)
+__CF_SIMD_COUNT(popcount)
+#undef __CF_SIMD_COUNT
+} // namespace std::simd
+
+namespace std {
+using simd::bit_ceil;
+using simd::bit_floor;
+using simd::bit_width;
+using simd::byteswap;
+using simd::countl_one;
+using simd::countl_zero;
+using simd::countr_one;
+using simd::countr_zero;
+using simd::has_single_bit;
+using simd::popcount;
+using simd::rotl;
+using simd::rotr;
+} // namespace std

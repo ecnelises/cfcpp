@@ -1,0 +1,334 @@
+#pragma once
+#include <__cf/simd_vec>
+
+namespace std::__cf_simd {
+template <class V>
+using Deduced = decltype(declval<const V &>() + declval<const V &>());
+template <class V>
+concept Math = Floating<Deduced<V>>;
+template <class V> using Predicate = typename Deduced<V>::mask_type;
+template <class V> using IntResult = simd::rebind_t<int, Deduced<V>>;
+template <class V> using LongResult = simd::rebind_t<long, Deduced<V>>;
+template <class V> using LongLongResult = simd::rebind_t<long long, Deduced<V>>;
+template <class V> using Order = simd::rebind_t<unsigned, Deduced<V>>;
+} // namespace std::__cf_simd
+
+namespace std::simd {
+template <signed_integral T, class A>
+constexpr basic_vec<T, A> abs(const basic_vec<T, A> &v) {
+  basic_vec<T, A> result{};
+  for (int i = 0; i < v.size(); ++i) {
+    __builtin_cfcpp_precondition(v[i] != numeric_limits<T>::lowest());
+    result.__set(i, static_cast<T>(std::abs(v[i])));
+  }
+  return result;
+}
+
+#define __CF_SIMD_UNARY(CX, NAME, RESULT)                                      \
+  template <__cf_simd::Math V> CX __cf_simd::RESULT<V> NAME(const V &value) {  \
+    __cf_simd::Deduced<V> x(value);                                            \
+    __cf_simd::RESULT<V> result{};                                             \
+    for (int i = 0; i < x.size(); ++i)                                         \
+      result.__set(i, std::NAME(x[i]));                                        \
+    return result;                                                             \
+  }
+__CF_SIMD_UNARY(constexpr, acos, Deduced)
+__CF_SIMD_UNARY(constexpr, asin, Deduced)
+__CF_SIMD_UNARY(constexpr, atan, Deduced)
+__CF_SIMD_UNARY(constexpr, cos, Deduced)
+__CF_SIMD_UNARY(constexpr, sin, Deduced)
+__CF_SIMD_UNARY(constexpr, tan, Deduced)
+__CF_SIMD_UNARY(constexpr, acosh, Deduced)
+__CF_SIMD_UNARY(constexpr, asinh, Deduced)
+__CF_SIMD_UNARY(constexpr, atanh, Deduced)
+__CF_SIMD_UNARY(constexpr, cosh, Deduced)
+__CF_SIMD_UNARY(constexpr, sinh, Deduced)
+__CF_SIMD_UNARY(constexpr, tanh, Deduced)
+__CF_SIMD_UNARY(constexpr, exp, Deduced)
+__CF_SIMD_UNARY(constexpr, exp2, Deduced)
+__CF_SIMD_UNARY(constexpr, expm1, Deduced)
+__CF_SIMD_UNARY(constexpr, log, Deduced)
+__CF_SIMD_UNARY(constexpr, log10, Deduced)
+__CF_SIMD_UNARY(constexpr, log1p, Deduced)
+__CF_SIMD_UNARY(constexpr, log2, Deduced)
+__CF_SIMD_UNARY(constexpr, logb, Deduced)
+__CF_SIMD_UNARY(constexpr, ilogb, IntResult)
+__CF_SIMD_UNARY(constexpr, cbrt, Deduced)
+__CF_SIMD_UNARY(constexpr, abs, Deduced)
+__CF_SIMD_UNARY(constexpr, fabs, Deduced)
+__CF_SIMD_UNARY(constexpr, sqrt, Deduced)
+__CF_SIMD_UNARY(constexpr, erf, Deduced)
+__CF_SIMD_UNARY(constexpr, erfc, Deduced)
+__CF_SIMD_UNARY(constexpr, lgamma, Deduced)
+__CF_SIMD_UNARY(constexpr, tgamma, Deduced)
+__CF_SIMD_UNARY(constexpr, ceil, Deduced)
+__CF_SIMD_UNARY(constexpr, floor, Deduced)
+__CF_SIMD_UNARY(inline, nearbyint, Deduced)
+__CF_SIMD_UNARY(inline, rint, Deduced)
+__CF_SIMD_UNARY(inline, lrint, LongResult)
+__CF_SIMD_UNARY(inline, llrint, LongLongResult)
+__CF_SIMD_UNARY(constexpr, round, Deduced)
+__CF_SIMD_UNARY(constexpr, lround, LongResult)
+__CF_SIMD_UNARY(constexpr, llround, LongLongResult)
+__CF_SIMD_UNARY(constexpr, trunc, Deduced)
+__CF_SIMD_UNARY(constexpr, fpclassify, IntResult)
+__CF_SIMD_UNARY(constexpr, isfinite, Predicate)
+__CF_SIMD_UNARY(constexpr, isinf, Predicate)
+__CF_SIMD_UNARY(constexpr, isnan, Predicate)
+__CF_SIMD_UNARY(constexpr, isnormal, Predicate)
+__CF_SIMD_UNARY(constexpr, signbit, Predicate)
+__CF_SIMD_UNARY(inline, comp_ellint_1, Deduced)
+__CF_SIMD_UNARY(inline, comp_ellint_2, Deduced)
+__CF_SIMD_UNARY(inline, expint, Deduced)
+__CF_SIMD_UNARY(inline, riemann_zeta, Deduced)
+#undef __CF_SIMD_UNARY
+
+// Deduce at least one operand. The other positions accept conversions
+// to that vector, including value-preserving scalar broadcasts.
+#define __CF_SIMD_BINARY_OVERLOAD(CX, NAME, RESULT, X, Y)                      \
+  template <__cf_simd::Math V>                                                 \
+  CX __cf_simd::RESULT<V> NAME(const X &a, const Y &b) {                       \
+    __cf_simd::Deduced<V> x(a), y(b);                                          \
+    __cf_simd::RESULT<V> result{};                                             \
+    for (int i = 0; i < x.size(); ++i)                                         \
+      result.__set(i, std::NAME(x[i], y[i]));                                  \
+    return result;                                                             \
+  }
+#define __CF_SIMD_BINARY(CX, NAME, RESULT)                                     \
+  __CF_SIMD_BINARY_OVERLOAD(CX, NAME, RESULT, V, V)                            \
+  __CF_SIMD_BINARY_OVERLOAD(CX, NAME, RESULT, V, __cf_simd::Deduced<V>)        \
+  __CF_SIMD_BINARY_OVERLOAD(CX, NAME, RESULT, __cf_simd::Deduced<V>, V)
+__CF_SIMD_BINARY(constexpr, atan2, Deduced)
+__CF_SIMD_BINARY(constexpr, hypot, Deduced)
+__CF_SIMD_BINARY(constexpr, pow, Deduced)
+__CF_SIMD_BINARY(constexpr, fmod, Deduced)
+__CF_SIMD_BINARY(constexpr, remainder, Deduced)
+__CF_SIMD_BINARY(constexpr, copysign, Deduced)
+__CF_SIMD_BINARY(constexpr, nextafter, Deduced)
+__CF_SIMD_BINARY(constexpr, fdim, Deduced)
+__CF_SIMD_BINARY(constexpr, fmax, Deduced)
+__CF_SIMD_BINARY(constexpr, fmin, Deduced)
+__CF_SIMD_BINARY(constexpr, isgreater, Predicate)
+__CF_SIMD_BINARY(constexpr, isgreaterequal, Predicate)
+__CF_SIMD_BINARY(constexpr, isless, Predicate)
+__CF_SIMD_BINARY(constexpr, islessequal, Predicate)
+__CF_SIMD_BINARY(constexpr, islessgreater, Predicate)
+__CF_SIMD_BINARY(constexpr, isunordered, Predicate)
+__CF_SIMD_BINARY(inline, beta, Deduced)
+__CF_SIMD_BINARY(inline, comp_ellint_3, Deduced)
+__CF_SIMD_BINARY(inline, cyl_bessel_i, Deduced)
+__CF_SIMD_BINARY(inline, cyl_bessel_j, Deduced)
+__CF_SIMD_BINARY(inline, cyl_bessel_k, Deduced)
+__CF_SIMD_BINARY(inline, cyl_neumann, Deduced)
+__CF_SIMD_BINARY(inline, ellint_1, Deduced)
+__CF_SIMD_BINARY(inline, ellint_2, Deduced)
+#undef __CF_SIMD_BINARY
+#undef __CF_SIMD_BINARY_OVERLOAD
+
+#define __CF_SIMD_THREE(CX, NAME, X, Y, Z, SPEC)                               \
+  template <__cf_simd::Math V>                                                 \
+  CX __cf_simd::Deduced<V> NAME(const X &a, const Y &b, const Z &c) SPEC {     \
+    __cf_simd::Deduced<V> x(a), y(b), z(c), result{};                          \
+    for (int i = 0; i < x.size(); ++i)                                         \
+      result.__set(i, std::NAME(x[i], y[i], z[i]));                            \
+    return result;                                                             \
+  }
+#define __CF_SIMD_TERNARY(CX, NAME, SPEC)                                      \
+  __CF_SIMD_THREE(CX, NAME, V, V, V, SPEC)                                     \
+  __CF_SIMD_THREE(CX, NAME, __cf_simd::Deduced<V>, V, V, )                     \
+  __CF_SIMD_THREE(CX, NAME, V, __cf_simd::Deduced<V>, V, )                     \
+  __CF_SIMD_THREE(CX, NAME, V, V, __cf_simd::Deduced<V>, )                     \
+  __CF_SIMD_THREE(CX, NAME, V, __cf_simd::Deduced<V>, __cf_simd::Deduced<V>, ) \
+  __CF_SIMD_THREE(CX, NAME, __cf_simd::Deduced<V>, V, __cf_simd::Deduced<V>, ) \
+  __CF_SIMD_THREE(CX, NAME, __cf_simd::Deduced<V>, __cf_simd::Deduced<V>, V, )
+__CF_SIMD_TERNARY(constexpr, hypot, )
+__CF_SIMD_TERNARY(constexpr, fma, )
+__CF_SIMD_TERNARY(constexpr, lerp, noexcept)
+__CF_SIMD_TERNARY(inline, ellint_3, )
+#undef __CF_SIMD_TERNARY
+#undef __CF_SIMD_THREE
+
+#define __CF_SIMD_SCALE(NAME, RESULT)                                          \
+  template <__cf_simd::Math V>                                                 \
+  constexpr __cf_simd::Deduced<V> NAME(const V &a,                             \
+                                       const __cf_simd::RESULT<V> &n) {        \
+    __cf_simd::Deduced<V> x(a), result{};                                      \
+    for (int i = 0; i < x.size(); ++i)                                         \
+      result.__set(i, std::NAME(x[i], n[i]));                                  \
+    return result;                                                             \
+  }
+__CF_SIMD_SCALE(ldexp, IntResult)
+__CF_SIMD_SCALE(scalbn, IntResult)
+__CF_SIMD_SCALE(scalbln, LongResult)
+#undef __CF_SIMD_SCALE
+
+#define __CF_SIMD_ORDER(NAME)                                                  \
+  template <__cf_simd::Math V>                                                 \
+  inline __cf_simd::Deduced<V> NAME(const __cf_simd::Order<V> &n,              \
+                                    const V &a) {                              \
+    __cf_simd::Deduced<V> x(a), result{};                                      \
+    for (int i = 0; i < x.size(); ++i)                                         \
+      result.__set(i, std::NAME(n[i], x[i]));                                  \
+    return result;                                                             \
+  }
+__CF_SIMD_ORDER(hermite)
+__CF_SIMD_ORDER(laguerre)
+__CF_SIMD_ORDER(legendre)
+__CF_SIMD_ORDER(sph_bessel)
+__CF_SIMD_ORDER(sph_neumann)
+#undef __CF_SIMD_ORDER
+#define __CF_SIMD_ASSOC(NAME)                                                  \
+  template <__cf_simd::Math V>                                                 \
+  inline __cf_simd::Deduced<V> NAME(const __cf_simd::Order<V> &n,              \
+                                    const __cf_simd::Order<V> &m,              \
+                                    const V &a) {                              \
+    __cf_simd::Deduced<V> x(a), result{};                                      \
+    for (int i = 0; i < x.size(); ++i)                                         \
+      result.__set(i, std::NAME(n[i], m[i], x[i]));                            \
+    return result;                                                             \
+  }
+__CF_SIMD_ASSOC(assoc_laguerre)
+__CF_SIMD_ASSOC(assoc_legendre)
+__CF_SIMD_ASSOC(sph_legendre)
+#undef __CF_SIMD_ASSOC
+
+// Stage both components so an aliased output cannot change an input
+// that is still needed for another lane.
+template <__cf_simd::Math V>
+constexpr __cf_simd::Deduced<V> frexp(const V &value,
+                                      __cf_simd::IntResult<V> *exp) {
+  __cf_simd::Deduced<V> x(value), result{};
+  __cf_simd::IntResult<V> powers{};
+  for (int i = 0; i < x.size(); ++i) {
+    int power = 0;
+    result.__set(i, std::frexp(x[i], &power));
+    powers.__set(i, power);
+  }
+  *exp = powers;
+  return result;
+}
+template <class T, class A>
+constexpr basic_vec<T, A> modf(const type_identity_t<basic_vec<T, A>> &x,
+                               basic_vec<T, A> *iptr) {
+  basic_vec<T, A> result{}, whole{};
+  for (int i = 0; i < x.size(); ++i) {
+    T part{};
+    result.__set(i, std::modf(x[i], &part));
+    whole.__set(i, part);
+  }
+  *iptr = whole;
+  return result;
+}
+
+#define __CF_SIMD_REMQUO(X, Y)                                                 \
+  template <__cf_simd::Math V>                                                 \
+  constexpr __cf_simd::Deduced<V> remquo(const X &a, const Y &b,               \
+                                         __cf_simd::IntResult<V> *quo) {       \
+    __cf_simd::Deduced<V> x(a), y(b), result{};                                \
+    __cf_simd::IntResult<V> quotients{};                                       \
+    for (int i = 0; i < x.size(); ++i) {                                       \
+      int q = 0;                                                               \
+      result.__set(i, std::remquo(x[i], y[i], &q));                            \
+      quotients.__set(i, q);                                                   \
+    }                                                                          \
+    *quo = quotients;                                                          \
+    return result;                                                             \
+  }
+__CF_SIMD_REMQUO(V, V)
+__CF_SIMD_REMQUO(__cf_simd::Deduced<V>, V)
+__CF_SIMD_REMQUO(V, __cf_simd::Deduced<V>)
+#undef __CF_SIMD_REMQUO
+} // namespace std::simd
+#include <__cf/simd_complex>
+namespace std {
+using simd::abs;
+using simd::acos;
+using simd::acosh;
+using simd::asin;
+using simd::asinh;
+using simd::assoc_laguerre;
+using simd::assoc_legendre;
+using simd::atan;
+using simd::atan2;
+using simd::atanh;
+using simd::beta;
+using simd::cbrt;
+using simd::ceil;
+using simd::comp_ellint_1;
+using simd::comp_ellint_2;
+using simd::comp_ellint_3;
+using simd::copysign;
+using simd::cos;
+using simd::cosh;
+using simd::cyl_bessel_i;
+using simd::cyl_bessel_j;
+using simd::cyl_bessel_k;
+using simd::cyl_neumann;
+using simd::ellint_1;
+using simd::ellint_2;
+using simd::ellint_3;
+using simd::erf;
+using simd::erfc;
+using simd::exp;
+using simd::exp2;
+using simd::expint;
+using simd::expm1;
+using simd::fabs;
+using simd::fdim;
+using simd::floor;
+using simd::fma;
+using simd::fmax;
+using simd::fmin;
+using simd::fmod;
+using simd::fpclassify;
+using simd::frexp;
+using simd::hermite;
+using simd::hypot;
+using simd::ilogb;
+using simd::isfinite;
+using simd::isgreater;
+using simd::isgreaterequal;
+using simd::isinf;
+using simd::isless;
+using simd::islessequal;
+using simd::islessgreater;
+using simd::isnan;
+using simd::isnormal;
+using simd::isunordered;
+using simd::laguerre;
+using simd::ldexp;
+using simd::legendre;
+using simd::lerp;
+using simd::lgamma;
+using simd::llrint;
+using simd::llround;
+using simd::log;
+using simd::log10;
+using simd::log1p;
+using simd::log2;
+using simd::logb;
+using simd::lrint;
+using simd::lround;
+using simd::modf;
+using simd::nearbyint;
+using simd::nextafter;
+using simd::pow;
+using simd::remainder;
+using simd::remquo;
+using simd::riemann_zeta;
+using simd::rint;
+using simd::round;
+using simd::scalbln;
+using simd::scalbn;
+using simd::signbit;
+using simd::sin;
+using simd::sinh;
+using simd::sph_bessel;
+using simd::sph_legendre;
+using simd::sph_neumann;
+using simd::sqrt;
+using simd::tan;
+using simd::tanh;
+using simd::tgamma;
+using simd::trunc;
+} // namespace std

@@ -1,0 +1,6 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_simd 202603L
+#define __cpp_lib_simd_complex 202502L
+#define __cpp_lib_simd_permutations 202506L
+#endif

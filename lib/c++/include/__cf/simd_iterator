@@ -1,0 +1,73 @@
+#pragma once
+#include <__cf/counted_iterator>
+#include <__cf/simd_traits>
+
+namespace std::__cf_simd {
+template <class V> class Iterator {
+public:
+  using value_type = typename V::value_type;
+  using reference = value_type;
+  using pointer = void;
+  using iterator_category = input_iterator_tag;
+  using iterator_concept = random_access_iterator_tag;
+  using difference_type = int;
+
+  V *data = nullptr;
+  int offset = 0;
+
+  constexpr Iterator() = default;
+  constexpr Iterator(V &v, int i) noexcept
+      : data(std::addressof(v)), offset(i) {}
+  template <class U>
+    requires(is_const_v<V> && same_as<U, remove_const_t<V>>)
+  constexpr Iterator(const Iterator<U> &i) : data(i.data), offset(i.offset) {}
+
+  constexpr value_type operator*() const { return (*data)[offset]; }
+  constexpr value_type operator[](int n) const { return (*data)[offset + n]; }
+  constexpr Iterator &operator++() { return *this += 1; }
+  constexpr Iterator operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr Iterator &operator--() { return *this -= 1; }
+  constexpr Iterator operator--(int) {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr Iterator &operator+=(int n) {
+    __builtin_cfcpp_precondition(n >= -offset && n <= V::size() - offset);
+    offset += n;
+    return *this;
+  }
+  constexpr Iterator &operator-=(int n) {
+    __builtin_cfcpp_precondition(n <= offset && n >= offset - V::size());
+    offset -= n;
+    return *this;
+  }
+  friend constexpr bool operator==(Iterator a, Iterator b) {
+    return a.data == b.data && a.offset == b.offset;
+  }
+  friend constexpr bool operator==(Iterator i, default_sentinel_t) noexcept {
+    return i.offset == V::size();
+  }
+  friend constexpr strong_ordering operator<=>(Iterator a, Iterator b) {
+    __builtin_cfcpp_precondition(a.data == b.data);
+    return a.offset <=> b.offset;
+  }
+  friend constexpr Iterator operator+(Iterator i, int n) { return i += n; }
+  friend constexpr Iterator operator+(int n, Iterator i) { return i += n; }
+  friend constexpr Iterator operator-(Iterator i, int n) { return i -= n; }
+  friend constexpr int operator-(Iterator a, Iterator b) {
+    __builtin_cfcpp_precondition(a.data == b.data);
+    return a.offset - b.offset;
+  }
+  friend constexpr int operator-(Iterator i, default_sentinel_t) noexcept {
+    return i.offset - V::size();
+  }
+  friend constexpr int operator-(default_sentinel_t, Iterator i) noexcept {
+    return V::size() - i.offset;
+  }
+};
+} // namespace std::__cf_simd
