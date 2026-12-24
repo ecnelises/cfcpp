@@ -31,10 +31,18 @@ Ty Parser::record(bool define) {
       !ctx.modules->exported_names.contains(full))
     diagnostic(key.loc, "export follows non-exported class declaration",
                "E.module.redeclaration");
-  if (!t || (define && (is("{") || is("final") || is(":") || is(";")) &&
-             t->name != full && !name.contains("::"))) {
+  bool declares = define && !name.contains("::") &&
+                  (is("{") || is("final") || is(":") || is(";"));
+  // A block declaration can hide an outer class with the same spelling.
+  // An elaborated type in an object declaration still finds that class.
+  if (!t || (declares &&
+             (fn ? !scopes.back().names.contains(name) : t->name != full))) {
     if (!define && name.contains("::"))
       diagnostic(key.loc, "unknown class '" + name + "'");
+    // Template keys and member symbols use qualified type names. Keep the
+    // injected name intact and distinguish even disjoint local declarations.
+    if (fn && !unnamed && !name.contains("::"))
+      full = qualify(".__local." + to_string(ctx.unique++) + "::" + name);
     auto &r = ctx.records.emplace_back(full, key.loc);
     t = ty.add({K::Record, full});
     t->record = &r;
@@ -73,6 +81,9 @@ Ty Parser::record(bool define) {
   if (take(":"))
     base_clause(t->record);
   if (is("{") && define) {
+    if (t->record->complete)
+      diagnostic(key.loc, "redefinition of class '" +
+                              (fn ? name : t->record->name) + "'");
     if (owner && owner->anonymous_union)
       diagnostic(key.loc, "nested type in an anonymous union",
                  "E.union.anonymous");
@@ -193,8 +204,6 @@ void merge_members(Context &ctx, Record &r) {
 } // namespace
 
 void Parser::record_body(Record *r) {
-  if (r->complete)
-    diagnostic(r->loc, "redefinition of class '" + r->name + "'");
   auto previous = owner;
   auto previous_access = member_access;
   member_access = r->is_class ? Access::Private : Access::Public;

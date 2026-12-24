@@ -585,6 +585,12 @@ int main() {
             self.assertEqual(result["result"], 42)
             self.assertEqual(result["stdout"], "0b101010 0B101010 0x1.p+0")
 
+        def test_local_class_redefinition(self):
+            source = "struct Item {};\nint f() {\nstruct Item {};\nstruct Item {};\nreturn 0;\n}"
+            error = json.loads(tool("check", "--json", "-", input=source, ok=False))
+            self.assertEqual(error["location"]["line"], 4)
+            self.assertEqual(error["message"], "redefinition of class 'Item'")
+
         def test_standard_workflows(self):
             # The filename starts with the first applicable edition. Keep
             # exercising older programs in every later language mode.

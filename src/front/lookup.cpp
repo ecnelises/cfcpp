@@ -251,6 +251,10 @@ struct Associations {
 
   void enclose(const string &name) {
     auto scope = scope_of(name);
+    // A local class has a distinct internal scope for template identity,
+    // but its associated namespace is still the enclosing namespace.
+    if (unqualified(scope).starts_with(".__local."))
+      scope = scope_of(scope);
     if (auto it = ctx.names.find(scope);
         it != ctx.names.end() && it->second->object()) {
       classes.insert(it->second->record);
