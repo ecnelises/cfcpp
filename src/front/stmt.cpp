@@ -2,6 +2,32 @@
 #include <algorithm>
 
 namespace cf::front {
+namespace {
+// Follow the lexical successor through compound statements and branches.
+// Each switch checks its own labels. An iteration boundary never transfers
+// directly to a case in the same execution of the loop body.
+void check_fallthrough(Expr node, bool next_case = false) {
+  if (!node || node->type || node->kind == N::Switch)
+    return;
+  if (node->kind == N::Empty && node->text == "fallthrough" && !next_case)
+    fail(node->loc,
+         "fallthrough must be followed by a case or default label of the same "
+         "switch",
+         "E.attribute.fallthrough");
+  if (node->kind == N::Block) {
+    for (auto i = node->children.rbegin(); i != node->children.rend(); ++i) {
+      check_fallthrough(*i, next_case);
+      next_case = *i && (*i)->kind == N::Case;
+    }
+    return;
+  }
+  if (node->kind == N::For || node->kind == N::While || node->kind == N::Do)
+    next_case = false;
+  for (auto child : node->children)
+    check_fallthrough(child, next_case);
+}
+} // namespace
+
 // [expr.prim.id.unqual] Only the complete operand can be move-eligible.
 // Parentheses retain a name node. An access to a captured field or a
 // member of a local object does not name the variable itself.
@@ -154,7 +180,23 @@ Expr Parser::selection(Args &setup, bool integral) {
 Expr Parser::statement(bool scoped) {
   Depth guard(*this);
   Loc indeterminate;
-  attributes(nullptr, &indeterminate);
+  StatementAttributes attrs;
+  attributes(nullptr, &indeterminate, &attrs);
+  if (attrs.likelihood &&
+      (indeterminate || is("using") || is("namespace") || is("static_assert") ||
+       (!is(":", 1) && decl_start())))
+    diagnostic(attrs.likelihood, "likelihood cannot apply to a declaration",
+               "E.attribute.likelihood");
+  if (attrs.assume && !is(";"))
+    diagnostic(attrs.assume, "assume applies only to a null statement",
+               "E.attribute.assume");
+  if (attrs.fallthrough) {
+    if (!take(";") || indeterminate)
+      diagnostic(attrs.fallthrough,
+                 "fallthrough applies only to a null statement",
+                 "E.attribute.fallthrough");
+    return ctx.make(N::Empty, attrs.fallthrough, nullptr, {}, "fallthrough");
+  }
   if (indeterminate) {
     if (!decl_start())
       diagnostic(indeterminate, "indeterminate requires a declaration",
@@ -326,6 +368,7 @@ Expr Parser::statement(bool scoped) {
     ++switches;
     auto body = substatement();
     --switches;
+    check_fallthrough(body);
     leave();
     auto node = ctx.make(N::Switch, loc, nullptr, {value, body});
     if (setup.empty())

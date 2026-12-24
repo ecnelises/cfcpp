@@ -103,7 +103,11 @@ class Parser {
   [[noreturn]] void diagnostic(const Loc &loc, string message,
                                string code = "E.sema") const;
   void since(int year, Loc loc, string feature) const;
-  void attributes(Function *target = nullptr, Loc *indeterminate = nullptr);
+  struct StatementAttributes {
+    Loc assume, fallthrough, likelihood;
+  };
+  void attributes(Function *target = nullptr, Loc *indeterminate = nullptr,
+                  StatementAttributes *statement = nullptr);
   Tokens group(string_view open, string_view close, bool edges = false);
   void skip_statement();
   string qualify(string_view name) const;
@@ -250,6 +254,7 @@ class Parser {
   bool aggregate_viable(Record &r, Expr list);
   Args list(string_view end, bool trailing = false);
   Expr expression(int minimum = 1);
+  Expr conditional_tail(Expr condition, Loc question);
   Expr prefix();
   Expr allocation(Loc loc, bool construct_at, bool global = false);
   Expr allocation_call(Ty type, Loc loc, bool array, bool global,

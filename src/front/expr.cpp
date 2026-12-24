@@ -46,6 +46,11 @@ Expr Parser::braced() {
   }
   return ctx.make(N::Init, loc, nullptr, std::move(members), "designated");
 }
+Expr Parser::conditional_tail(Expr condition, Loc question) {
+  auto yes = expression();
+  need(":");
+  return conditional(condition, yes, expression(2), question);
+}
 Expr Parser::expression(int min) {
   Depth guard(*this);
   auto a = prefix();
@@ -54,11 +59,9 @@ Expr Parser::expression(int min) {
     if (prec < min)
       break;
     auto op = pop();
-    if (op.is("?")) {
-      auto yes = expression();
-      need(":");
-      a = conditional(a, yes, expression(2), op.loc);
-    } else if (prec == 2)
+    if (op.is("?"))
+      a = conditional_tail(a, op.loc);
+    else if (prec == 2)
       a = assign(op.text, a, is("{") ? braced() : expression(2), op.loc);
     else
       a = binary(op.text, a, expression(prec + 1), op.loc);

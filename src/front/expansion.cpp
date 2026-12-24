@@ -16,6 +16,9 @@ void local_labels(Context &ctx, Expr block) {
       jumps.push_back(e);
     } else if (e->kind == N::Goto)
       jumps.push_back(e);
+    else if (e->kind == N::Empty && e->text == "fallthrough" && !in_switch)
+      fail(e->loc, "fallthrough in an expansion requires an inner switch",
+           "E.attribute.fallthrough");
     else if (e->kind == N::Case && !in_switch)
       fail(e->loc, "case label in expansion belongs to an outer switch",
            "E.expansion.label");

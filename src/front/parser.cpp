@@ -61,18 +61,25 @@ Tokens Parser::group(string_view open, string_view close, bool edges) {
   }
   return Tokens(tokens.begin() + start + !edges, tokens.begin() + pos - !edges);
 }
-void Parser::attributes(Function *target, Loc *indeterminate) {
+void Parser::attributes(Function *target, Loc *indeterminate,
+                        StatementAttributes *statement) {
+  bool likely = false;
   while (is("[") && is("[", 1)) {
     pos += 2;
+    // N4861 limits repetitions within one list. Conflicting likelihood
+    // hints are invalid across the entire sequence in every edition.
+    bool seen_fallthrough = false, seen_likelihood = false;
     string scope;
     if (take("using")) {
       scope = identifier().text;
       need(":");
     }
-    while (!is("]")) {
-      auto attr = pop();
-      if (attr.is(","))
+    for (bool first = true; !is("]"); first = false) {
+      if (!first)
+        need(",");
+      if (is(",") || is("]"))
         continue;
+      auto attr = pop();
       if (attr.is("=")) {
         since(26, attr.loc, "annotation");
         if (!scope.empty())
@@ -88,8 +95,54 @@ void Parser::attributes(Function *target, Loc *indeterminate) {
         prefix = attr.text;
         attr = pop();
       }
-      if (prefix.empty() && attr.is("assume"))
+      if (prefix.empty() && attr.is("assume")) {
         since(23, attr.loc, "[[assume]]");
+        if (!statement || !take("(") || is(")"))
+          diagnostic(attr.loc,
+                     "assume requires a condition on a null statement",
+                     "E.attribute.assume");
+        // [dcl.attr.assume] This is a conditional-expression. Name lookup,
+        // odr-use and contextual conversion still apply, but no code runs.
+        auto condition = expression(3);
+        if (is("?"))
+          condition = conditional_tail(condition, pop().loc);
+        if (!take(")") || is("..."))
+          diagnostic(attr.loc, "expected a conditional-expression in assume",
+                     "E.attribute.assume");
+        boolean(condition);
+        statement->assume = attr.loc;
+        continue;
+      }
+      if (prefix.empty() && attr.is("fallthrough")) {
+        if (!statement || !switches || is("(") || is("..."))
+          diagnostic(attr.loc,
+                     "fallthrough requires a null statement in a switch and no "
+                     "arguments",
+                     "E.attribute.fallthrough");
+        if (seen_fallthrough && ctx.opt.dialect.year == 20)
+          diagnostic(attr.loc, "repeated fallthrough in an attribute list",
+                     "E.attribute.fallthrough");
+        seen_fallthrough = true;
+        statement->fallthrough = attr.loc;
+        continue;
+      }
+      if (prefix.empty() && (attr.is("likely") || attr.is("unlikely"))) {
+        if (!statement || is("(") || is("..."))
+          diagnostic(
+              attr.loc,
+              "likelihood requires a statement or label and no arguments",
+              "E.attribute.likelihood");
+        if (statement->likelihood && likely != attr.is("likely"))
+          diagnostic(attr.loc, "conflicting likelihood attributes",
+                     "E.attribute.likelihood");
+        if (seen_likelihood && ctx.opt.dialect.year == 20)
+          diagnostic(attr.loc, "repeated likelihood in an attribute list",
+                     "E.attribute.likelihood");
+        seen_likelihood = true;
+        likely = attr.is("likely");
+        statement->likelihood = attr.loc;
+        continue;
+      }
       if (prefix.empty() && attr.is("indeterminate")) {
         since(26, attr.loc, "[[indeterminate]]");
         if (!indeterminate)
