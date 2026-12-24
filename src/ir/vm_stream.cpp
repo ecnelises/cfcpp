@@ -66,6 +66,9 @@ bool VM::stream_write(Stream &s, string_view bytes) {
   size_t end = s.position + bytes.size();
   if (end > storage.size()) {
     size_t increase = end - storage.size();
+    if ((&storage == &output || &storage == &errors) &&
+        increase > output_limit - output.size() - errors.size())
+      error("guest output limit exceeded", "E.vm.limit");
     if (increase > memory_limit - used - file_bytes)
       error("stream storage limit exceeded", "E.vm.limit");
     file_bytes += increase;

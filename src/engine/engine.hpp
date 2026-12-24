@@ -21,12 +21,15 @@ struct RunOptions {
   std::optional<string> program_name;
   uint64_t steps = 1000000, memory = 64ull << 20;
   int depth = 512;
+  uint64_t output_limit = UINT64_MAX;
+  const CancelCheck *cancel = nullptr;
   std::reference_wrapper<const GuestServices> services = GuestServices::fixed();
 };
 
 struct Execution {
   std::optional<Error> trap;
   std::optional<uint64_t> value;
+  ir::Type type = ir::Void;
   uint64_t steps = 0;
   string output, errors;
 };

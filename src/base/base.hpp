@@ -18,6 +18,7 @@ struct Loc {
   string file;
   int line = 0;
   int column = 0;
+  unsigned site = 0;
   Json json() const;
   string str() const;
   explicit operator bool() const { return !file.empty(); }

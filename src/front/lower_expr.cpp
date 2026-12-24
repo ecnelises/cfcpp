@@ -644,6 +644,7 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   return ret->indirect_value() || constructor ? destination : id;
 }
 int Lower::value(Expr e) {
+  poll(ctx.opt.cancel, eval ? "constexpr" : "lower");
   b.loc = e->loc;
   if (e->kind == N::Name && !initializer_objects.empty()) {
     if (auto it = initializer_objects.find(e->var);

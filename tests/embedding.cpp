@@ -62,6 +62,52 @@ int main() {
   }
 }
 
+void observe_source(const Engine &engine) {
+  string original = "\xef\xbb\xbf#define BAD )\r\n#line 80 \"generated\"\r\n/* "
+                    "🐈 */ int x = BAD;\r\n";
+  MemoryProject files({{"main.cpp", original}});
+  SourceMap sites;
+  CompileRequest request{files, {"main.cpp"}};
+  request.sites = &sites;
+  auto result = require_input(engine.check(request));
+  expect(bool(result.rejection), "missing source rejection");
+  auto diagnostic = result.rejection->json();
+  sites.annotate(diagnostic);
+  auto &loc = diagnostic.at("location");
+  auto &span = loc.at("span");
+  expect(loc.at("file").str() == "generated" &&
+             loc.at("line").integer() == 80 &&
+             span.at("file").str() == "main.cpp" &&
+             span.at("begin").number() == int64_t(original.rfind("BAD")) &&
+             span.at("end").number() == int64_t(original.rfind("BAD") + 3) &&
+             span.at("utf16").at("start").at("line").integer() == 2 &&
+             span.at("utf16").at("start").at("character").integer() == 17 &&
+             loc.at("macro_spellings").array().front().at("begin").number() ==
+                 int64_t(original.find(')')),
+         "macro source coordinates changed");
+}
+
+void cancel_stages(const Engine &engine) {
+  MemoryProject files({{"job.cpp", R"(
+constexpr int f(int n) { int r=0; while(n) r+=n--; return r; }
+static_assert(f(5)==15);
+int main(){return f(5);}
+)"}});
+  for (string stage : {"preprocess", "parse", "constexpr", "lower", "vm"}) {
+    CancelCheck stop = [&](string_view where) { return where == stage; };
+    CompileRequest r{files, {"job.cpp"}};
+    r.cancel = &stop;
+    auto cancelled = engine.run(r);
+    expect(!cancelled && cancelled.error().code == "E.cancelled" &&
+               cancelled.error().what() == stage,
+           "request did not stop at the selected stage");
+    r.cancel = nullptr;
+    auto next = require_input(engine.run(r));
+    expect(next.execution && next.execution->value == 15,
+           "cancel leaked to next run");
+  }
+}
+
 RunReport valid(const Engine &engine) {
   MemoryProject project(
       {{"src/main.cpp", R"(
@@ -90,6 +136,8 @@ int main() {
   using namespace cf;
   Engine engine;
   guest_services(engine);
+  observe_source(engine);
+  cancel_stages(engine);
   auto first = valid(engine);
   MemoryProject invalid(
       {{"src/main.cpp", "#include \"stale.h\"\n"},

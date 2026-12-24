@@ -257,7 +257,7 @@ void Preprocessor::file(const fs::path &path, string_view source) {
   if (files.size() >= 200)
     bad({path.string(), 1, 1}, "include nesting limit exceeded");
   files.push_back(path);
-  auto ts = lex(source, path.string(), opt.dialect);
+  auto ts = lex(source, path.string(), opt.dialect, opt.sites, opt.cancel);
   // The physical include, not the presumed #line name or the header
   // containing a macro definition, controls deferred library parsing.
   bool library_body =
@@ -285,6 +285,7 @@ void Preprocessor::file(const fs::path &path, string_view source) {
   string presumed = path.string();
   int64_t adjust = 0;
   for (size_t begin = 0; begin < ts.size();) {
+    poll(opt.cancel, "preprocess");
     size_t end = begin;
     while (end < ts.size() && ts[end].kind != Kind::Newline)
       ++end;

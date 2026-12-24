@@ -6,6 +6,8 @@
 namespace cf {
 Result<Compilation> Engine::compile(CompileRequest request, Product product,
                                     bool emit_interface) const {
+  if (request.sites)
+    *request.sites = {};
   if (request.lifetime) {
     request.lifetime->reset();
     if (request.target.arch != Target::VM || product != Product::IR)
@@ -39,6 +41,7 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
       sink(warning);
   };
   try {
+    poll(request.cancel, "preprocess");
     front::ModuleGraph graph(request);
     for (auto &path : request.inputs)
       graph.add(path);
@@ -47,6 +50,7 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
     for (auto source : graph.plan()) {
       front::Context ctx(request);
       auto exported = graph.translate(ctx, *source);
+      poll(request.cancel, "parse");
       if (product == Product::Interface || emit_interface)
         result.interface_image = graph.image(*source, exported);
       if (product == Product::Interface)
@@ -79,6 +83,9 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
                                     {"sources", std::move(checked)}});
     if (product == Product::IR)
       result.module = ir::merge(std::move(units));
+    poll(request.cancel, "compile");
+  } catch (const Cancelled &c) {
+    return failure(string(c.stage), "E.cancelled");
   } catch (const Error &e) {
     if (e.code == "E.driver" || e.code == "E.input" ||
         e.code == "E.project.path")
@@ -105,13 +112,19 @@ Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
   try {
     ir::VM vm(module, false, options.memory, options.services);
     vm.lifetime = lifetime;
+    vm.cancel = options.cancel;
     vm.limit = options.steps;
     vm.depth_limit = options.depth;
+    vm.output_limit = options.output_limit;
     vm.input = std::move(options.input);
     vm.program_arguments.push_back(options.program_name.value_or("cfcpp-vm"));
     for (auto &arg : options.argv)
       vm.program_arguments.push_back(std::move(arg));
     Execution result;
+    if (auto it = std::ranges::find(module.functions, options.entry,
+                                    &ir::Function::name);
+        it != module.functions.end())
+      result.type = it->result;
     try {
       result.value = vm.run(options.entry, options.args);
     } catch (const Error &e) {
@@ -120,7 +133,10 @@ Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
     result.steps = vm.steps;
     result.output = std::move(vm.output);
     result.errors = std::move(vm.errors);
+    poll(options.cancel, "vm");
     return result;
+  } catch (const Cancelled &c) {
+    return failure(string(c.stage), "E.cancelled");
   } catch (const Error &e) {
     return std::unexpected(e);
   }
@@ -138,6 +154,8 @@ Result<RunReport> Engine::run(CompileRequest request,
   if (options.entry.empty())
     options.entry = request.entry;
   request.entry = options.entry;
+  if (!options.cancel)
+    options.cancel = request.cancel;
   auto lifetime = request.lifetime;
   auto compiled = compile(std::move(request), Product::IR);
   if (!compiled)

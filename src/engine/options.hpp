@@ -1,5 +1,6 @@
 #pragma once
 #include "base/lifetime.hpp"
+#include "base/observe.hpp"
 #include "base/project.hpp"
 #include <functional>
 
@@ -21,6 +22,8 @@ struct CompileRequest {
   ContractMode contracts = ContractMode::Enforce;
   string entry;
   std::optional<int64_t> epoch = 0;
+  SourceMap *sites = nullptr;
+  const CancelCheck *cancel = nullptr;
   LifetimeTrace *lifetime = nullptr;
   std::function<void(const Json &)> warning;
 };

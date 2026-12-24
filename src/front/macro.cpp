@@ -143,6 +143,8 @@ Tokens Preprocessor::substitute(const Token &origin, const Macro &macro,
   for (size_t i = 0; i < sequence.size(); ++i) {
     Token t = sequence[i];
     t.loc = origin.loc;
+    if (opt.sites)
+      t.loc.site = opt.sites->expansion(t.loc.site, sequence[i].loc.site);
     if (t.is("##")) {
       paste = true;
       continue;
@@ -211,6 +213,7 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
   Tokens out;
   bool space = false;
   while (!todo.empty()) {
+    poll(opt.cancel, "preprocess");
     auto [t, hide] = std::move(todo.front());
     todo.pop_front();
     t.space |= space;

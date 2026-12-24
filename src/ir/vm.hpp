@@ -1,5 +1,6 @@
 #pragma once
 #include "base/lifetime.hpp"
+#include "base/observe.hpp"
 #include "base/services.hpp"
 #include "ir/byte_state.hpp"
 #include "ir/ir.hpp"
@@ -324,6 +325,8 @@ public:
               const GuestServices &services = GuestServices::fixed());
   uint64_t steps = 0, limit = 1000000, memory_limit = 64ull << 20;
   int depth_limit = 512;
+  uint64_t output_limit = UINT64_MAX;
+  const CancelCheck *cancel = nullptr;
   LifetimeTrace *lifetime = nullptr;
   string output, input, errors;
   vector<string> program_arguments;

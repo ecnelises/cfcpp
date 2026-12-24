@@ -353,6 +353,7 @@ void local_identity(Context &ctx, Variable &var) {
   evaluator.b.emit(ir::Ret);
   complete_evaluation(ctx, m);
   ir::VM vm(m, true);
+  vm.cancel = ctx.opt.cancel;
   install_reflection(ctx, vm);
   vm.run(".Lcf.binding");
 }
@@ -376,6 +377,7 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       evaluator.b.emit(ir::Ret);
       complete_evaluation(ctx, m);
       ir::VM vm(m, true);
+      vm.cancel = ctx.opt.cancel;
       install_reflection(ctx, vm);
       auto mask = vm.materialize(".Lcf.initialize", d);
       if (required && !initialized(var.type, mask, d))
@@ -424,6 +426,7 @@ std::optional<Constant> evaluate(Context &ctx, Expr e, bool required,
     evaluator.b.emit(ir::Ret, ir::Void, id ? vector<int>{id} : vector<int>{});
     complete_evaluation(ctx, m);
     ir::VM vm(m, true);
+    vm.cancel = ctx.opt.cancel;
     install_reflection(ctx, vm);
     uint64_t value = vm.run(".Lcf.evaluate");
     if (e->type->ptr() && value) {
@@ -476,6 +479,7 @@ string constant_message(Context &ctx, Expr data, uint64_t size) {
     evaluator.b.emit(ir::Ret);
     complete_evaluation(ctx, m);
     ir::VM vm(m, true);
+    vm.cancel = ctx.opt.cancel;
     install_reflection(ctx, vm);
     ir::Data result{".Lcf.message.text", string(size ? size : 1, 0)};
     auto mask = vm.materialize(".Lcf.message", result);

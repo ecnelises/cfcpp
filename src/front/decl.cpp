@@ -474,6 +474,7 @@ void check_default_order(const Vars &params) {
 Expr Parser::declaration(bool global, bool field, bool decision,
                          Loc indeterminate) {
   auto loc = peek().loc;
+  poll(ctx.opt.cancel, "parse");
   size_t declaration_start = pos;
   auto prefix_annotations = std::exchange(annotations, {});
   bool typedef_decl = take("typedef");

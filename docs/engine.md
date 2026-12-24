@@ -30,7 +30,7 @@ int main() {
 
 ## Ownership and results
 
-Keep the project and any optional observers alive until the synchronous call returns. The engine copies the settings, creates a module graph for the request and a semantic context per unit, then returns owned data. A new VM starts for each execution. Its guest files are separate from the compiler input tree. Pass bytes including NULs through `RunOptions::input`. Set `steps`, `memory` and `depth` to change VM limits.
+Keep the project and any optional observers alive until the synchronous call returns. The engine copies the settings, creates a module graph for the request and a semantic context per unit, then returns owned data. A new VM starts for each execution. Its guest files are separate from the compiler input tree. Pass bytes including NULs through `RunOptions::input`. Set `steps`, `memory`, `depth` and `output_limit` to change VM limits. The last limit covers combined stdout and stderr bytes.
 
 * An outer `Result` failure reports a request, input or setup problem.
 * A source rejection carries an `Error` with code, location and notes. Warnings remain available even after a rejection.
@@ -44,6 +44,12 @@ Memory projects own a case-sensitive map of relative paths to binary strings. Lo
 To use the target standard library, include the repository's resource files in the map under `lib/` and set `request.resources = "lib"`. Preserve `c++/include/`, `runtime/include/` and `drafts.json`. Set `include` for ordered user search directories and `module_paths` or `module_files` for precompiled interfaces. The [provider test](../tests/providers.cpp) exercises this with `import std`, a partition and a re-export.
 
 The disk adapter caches probes and reads for a driver invocation. It follows host symlinks and uses canonical paths for header identities. It reads only the requested prefix for a bounded embed. Concurrent edits on disk do not have atomic snapshot semantics. Use an immutable memory project to freeze all inputs before checking.
+
+## Source locations and cancellation
+
+Attach a `SourceMap` through `CompileRequest::sites`. After compilation, call `sites.annotate(json)` on a diagnostic or lifetime log from that request. Sites are numbered per compilation. Byte ranges are zero-based and half-open in the original file including BOM and CRLF bytes. Editor positions use zero-based lines and UTF-16 code units, excluding an initial BOM. A presumed location from `#line` remains separate. Ordinary macro substitutions also report spelling locations. Synthetic instructions, imported interfaces and some lexical errors have no site. Annotate before reusing the map.
+
+A `CancelCheck` callback can stop preprocessing, parsing, constexpr evaluation, lowering and VM execution. Attach it through `CompileRequest::cancel` or `RunOptions::cancel`. A true return unwinds the request with `E.cancelled` and the current stage. Polling is cooperative and does not guarantee an upper bound on latency inside every operation.
 
 ## Clocks and entropy
 
@@ -82,7 +88,7 @@ The starting revision was `e2b6f114`. On Apple Silicon, Apple Clang 21 with `-st
 | Baseline | `make roadmap` captures 27 CLI observations, streams, status, timings and artifact hashes in `build/roadmap.json` | Compare another build with `ROADMAP_FLAGS='--compare saved.json'`. Timing is excluded from equality. |
 | M0 build and lifetime | `make embedding` links only the archive, checks valid → invalid → limit → valid, retains earlier results and switches runtime services | No stable binary ABI or shared mutable session |
 | M0 inputs | `make provider-parity` compares 19 disk and memory outcomes including diagnostics, embeds and incompatible interfaces. It also compares all three lifetime logs with the CLI | No content-addressed resource pack or disk change tracking |
-| M1 first observation | `python3 tests/run.py build/bin Driver.test_lifetime_observations` checks three editions with tracing on and off | Original byte spans, complete manifests, cancellation and the one-shot wire protocol remain open |
+| M1 first observation | `python3 tests/run.py build/bin Driver.test_lifetime_observations` checks three editions with tracing on and off | Complete manifests, full macro provenance and the one-shot wire protocol remain open |
 | Native Darwin | `make darwin` runs native startup, TLS, assembly, and Apple Clang mixed-object tests | Full C++ ABI, cross-unit teardown interleaving and other macOS SDK versions remain unverified |
 
 ### Apple Silicon validation

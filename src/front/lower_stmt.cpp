@@ -660,6 +660,7 @@ void Lower::switch_statement(Expr e) {
   b.mark(end);
 }
 void Lower::statement(Expr e) {
+  poll(ctx.opt.cancel, eval ? "constexpr" : "lower");
   if (!e)
     return;
   b.loc = e->loc;

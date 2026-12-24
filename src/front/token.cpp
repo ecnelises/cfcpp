@@ -163,11 +163,19 @@ struct Source {
     size_t offset;
   };
   vector<Point> pos;
-  Source(string_view source, string path, Dialect d) : file(std::move(path)) {
+  vector<size_t> original;
+  Source(string_view source, string path, Dialect d, bool map,
+         const CancelCheck *cancel)
+      : file(std::move(path)) {
+    size_t bom = source.starts_with("\xef\xbb\xbf") ? 3 : 0;
     if (source.starts_with("\xef\xbb\xbf"))
       source.remove_prefix(3);
     raw.reserve(source.size());
     for (size_t i = 0; i < source.size(); ++i) {
+      if (!(i & 4095))
+        poll(cancel, "preprocess");
+      if (map)
+        original.push_back(bom + i);
       if (source[i] == '\r') {
         raw += '\n';
         if (i + 1 < source.size() && source[i + 1] == '\n')
@@ -175,6 +183,8 @@ struct Source {
       } else
         raw += source[i];
     }
+    if (map)
+      original.push_back(bom + source.size());
     if (!raw.empty() && raw.back() != '\n')
       raw += '\n';
     text.reserve(raw.size());
@@ -218,8 +228,10 @@ Json Token::json() const {
           {"location", loc.json()},
           {"space", space}};
 }
-Tokens lex(string_view source, string path, Dialect d) {
-  Source input(source, std::move(path), d);
+Tokens lex(string_view source, string path, Dialect d, SourceMap *sites,
+           const CancelCheck *cancel) {
+  unsigned file = sites ? sites->file(path, source) : 0;
+  Source input(source, std::move(path), d, sites != nullptr, cancel);
   string_view s = input.text;
   Tokens result;
   size_t p = 0;
@@ -276,6 +288,11 @@ Tokens lex(string_view source, string path, Dialect d) {
     auto loc = input.loc(start);
     auto tail = s.substr(p);
     auto token = [&](Kind k, string value) {
+      if (sites && k != Kind::Newline) {
+        size_t end = p > start ? p : start + value.size();
+        loc.site = sites->token(file, input.original[input.pos[start].offset],
+                                input.original[input.pos[end - 1].offset + 1]);
+      }
       result.push_back({k, std::move(value), loc, space});
       space = false;
     };

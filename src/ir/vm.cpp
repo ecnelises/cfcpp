@@ -1376,6 +1376,8 @@ void VM::execute_frame() {
   auto &types = frame.plan->types;
   auto &labels = frame.plan->labels;
   while (pc < f.code.size()) {
+    if (!(steps & 255))
+      poll(cancel, strict ? "constexpr" : "vm");
     if (steps >= slice)
       return;
     auto &x = f.code[pc++];

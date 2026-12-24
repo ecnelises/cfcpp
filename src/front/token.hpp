@@ -1,5 +1,5 @@
 #pragma once
-#include "base/base.hpp"
+#include "base/observe.hpp"
 
 namespace cf::front {
 enum class Kind { Id, Number, Character, String, Punct, Newline, End, Empty };
@@ -16,7 +16,8 @@ struct Token {
   Json json() const;
 };
 using Tokens = vector<Token>;
-Tokens lex(string_view text, string path, Dialect dialect);
+Tokens lex(string_view text, string path, Dialect dialect,
+           SourceMap *sites = nullptr, const CancelCheck *cancel = nullptr);
 string render(const Tokens &ts, bool keep_space = false);
 string alternative(string_view word);
 bool keyword(const string &word);
