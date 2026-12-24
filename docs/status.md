@@ -318,6 +318,38 @@ The [boundary test](../tests/conformance/cases/language/literal-subnormal.cpp)
 includes a decimal input whose result would change if converted to
 binary64 before rounding to binary32.
 
-The current long double model uses binary64. Extended floating-point
-suffixes and a host-independent conversion algorithm remain open.
-See [N5050 lex.fcon](https://timsong-cpp.github.io/cppwp/n5050/lex.fcon).
+### Fixed-width floating-point types
+
+In C++23 and C++26, [`<stdfloat>`](../lib/c++/include/stdfloat)
+provides two [extended types](https://timsong-cpp.github.io/cppwp/n5050/basic.extended.fp).
+They have independent type identities, overloads and template arguments.
+The [literal suffixes](https://timsong-cpp.github.io/cppwp/n5050/lex.fcon)
+require a floating-point literal.
+
+| Type | Suffixes | Predefined macro | CFIR type | Equal rank |
+| --- | --- | --- | --- | --- |
+| `std::float32_t` | `f32`, `F32` | `__STDCPP_FLOAT32_T__` | `f32` | `float` |
+| `std::float64_t` | `f64`, `F64` | `__STDCPP_FLOAT64_T__` | `f64` | `double` |
+
+The [rank rules](https://timsong-cpp.github.io/cppwp/n5050/conv.rank)
+give each extended type a higher subrank than its standard counterpart.
+For example, adding `1.f32` and `1.f` yields `std::float32_t`. Passing
+`1.f32` to an ellipsis retains its type. Only `float` promotes to
+`double`. When either type is extended, a conversion to a lower
+floating-point rank requires an [explicit cast](https://timsong-cpp.github.io/cppwp/n4950/conv.double).
+Overload resolution [compares equal-rank conversions](https://timsong-cpp.github.io/cppwp/n5050/over.ics.rank)
+in both directions, including conversions of a class to a scalar.
+
+The [stream extractor](../lib/c++/include/istream) reads through the
+locale facet for the standard type of equal rank. Formatting uses a
+handle for an extended argument and a formatter for its precision.
+The exact parser and differential formatter tests accept `--extended`.
+
+~~~sh
+python3 tests/charconv_exact.py --extended --count 512
+python3 tests/float_diff.py --extended --count 8192
+~~~
+
+The current long double model uses binary64. The optional binary16,
+bfloat16 and binary128 types and host-independent literal conversion
+remain open.

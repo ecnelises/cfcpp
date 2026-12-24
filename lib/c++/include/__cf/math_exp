@@ -115,7 +115,7 @@ constexpr double log_plus_one(double x) {
 
 template <class R> constexpr R narrow(double value) {
   R result = static_cast<R>(value);
-  if constexpr (is_same_v<R, float>) {
+  if constexpr (__cf::binary32<R>) {
     if (value != 0 && std::isfinite(value) &&
         (result == 0 || std::isinf(result)))
       report(ERANGE);

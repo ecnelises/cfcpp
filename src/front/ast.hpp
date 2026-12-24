@@ -44,6 +44,8 @@ enum class K {
   Float,
   Double,
   LongDouble,
+  Float32,
+  Float64,
   Null,
   Auto,
   Deduced,
@@ -77,7 +79,8 @@ struct Type {
   K function_ref = K::Void;
 
   bool integral() const { return k >= K::Bool && k <= K::ULLong; }
-  bool real() const { return k >= K::Float && k <= K::LongDouble; }
+  bool real() const { return k >= K::Float && k <= K::Float64; }
+  bool extended_real() const { return k == K::Float32 || k == K::Float64; }
   bool number() const {
     return integral() || real() || (k == K::Enum && !scoped);
   }

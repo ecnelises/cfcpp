@@ -13,6 +13,23 @@ inline int standard_rank(int rank, Expr argument, Ty parameter) {
     return 0;
   return rank;
 }
+// [over.ics.rank] This rule applies in either direction, including
+// the final conversion of a conversion function's return value.
+inline bool better_real_conversion(Ty common, Ty first, Ty second) {
+  if (common->ref())
+    common = common->elem;
+  if (!common->real())
+    return false;
+  if (first->ref())
+    first = first->elem;
+  if (second->ref())
+    second = second->elem;
+  return first->real() && common->rank() == first->rank() &&
+         (second->integral() ||
+          (second->real() &&
+           (common->rank() != second->rank() ||
+            (first->extended_real() && !second->extended_real()))));
+}
 std::partial_ordering order_references(Ty first, Ty second,
                                        bool compare_category = true);
 

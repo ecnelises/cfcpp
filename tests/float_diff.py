@@ -29,8 +29,9 @@ def samples(seed, count):
             yield width, magnitude | rng.getrandbits(1) << (width - 1)
 
 
-def observe(compiler, level, data, destination):
-    subprocess.run([compiler, "-std=c++23", level, SOURCE, "-o", destination],
+def observe(compiler, level, data, destination, extended=False):
+    flags = ["-DCFCPP_EXTENDED"] if extended else []
+    subprocess.run([compiler, "-std=c++23", level, *flags, SOURCE, "-o", destination],
                    timeout=90, check=True)
     return subprocess.run([destination], input=data, text=True, stdout=subprocess.PIPE,
                           timeout=180, check=True).stdout.splitlines()
@@ -42,6 +43,7 @@ def main():
     parser.add_argument("--reference", default="g++")
     parser.add_argument("--seed", type=int, default=314159)
     parser.add_argument("--count", type=int, default=2048)
+    parser.add_argument("--extended", action="store_true", help="compare <stdfloat> with standard types")
     args = parser.parse_args()
     trials = list(samples(args.seed, args.count))
     data = "".join(f"{width} {bits:x}\n" for width, bits in trials)
@@ -50,7 +52,7 @@ def main():
         exe = Path(work) / "probe"
         ref = observe(args.reference, "-O2", data, exe)
         for level in ("-O0", "-O2"):
-            actual = observe(args.compiler, level, data, exe)
+            actual = observe(args.compiler, level, data, exe, args.extended)
             for pattern, got, expected in zip(trials, actual, ref, strict=True):
                 width, bits = pattern
                 for field, lhs, rhs in zip(FIELDS, got.split("|"), expected.split("|"), strict=True):

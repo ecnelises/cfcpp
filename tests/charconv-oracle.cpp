@@ -1,5 +1,6 @@
 // Feed one bounded input at a time, and expose only observable state.
 // tests/charconv_exact.py supplies an independent exact-integer oracle.
+#include "float_types.hpp"
 #include <bit>
 #include <charconv>
 #include <cstdio>
@@ -45,8 +46,8 @@ int main() {
         while (*end)
             ++end;
         if (width == 32)
-            probe<float>(mode, buffer, end);
+            probe<Binary32>(mode, buffer, end);
         else
-            probe<double>(mode, buffer, end);
+            probe<Binary64>(mode, buffer, end);
     }
 }

@@ -12,7 +12,8 @@ public:
   constexpr complex(const T &re = T(), const T &im = T()) : __parts{re, im} {}
   constexpr complex(const complex &) = default;
   template <class X>
-  constexpr explicit(!is_same_v<common_type_t<T, X>, T>)
+  constexpr explicit(!is_same_v<__cf::StandardFloat<common_type_t<T, X>>,
+                                __cf::StandardFloat<T>>)
       complex(const complex<X> &value)
       : __parts{static_cast<T>(value.real()), static_cast<T>(value.imag())} {}
   constexpr T real() const { return __parts[0]; }
@@ -48,32 +49,32 @@ public:
   }
 
   template <class X> constexpr complex &operator=(const complex<X> &other) {
-    real(other.real());
-    imag(other.imag());
+    real(static_cast<T>(other.real()));
+    imag(static_cast<T>(other.imag()));
     return *this;
   }
   template <class X> constexpr complex &operator+=(const complex<X> &other) {
-    __parts[0] += other.real();
-    __parts[1] += other.imag();
+    real(static_cast<T>(real() + other.real()));
+    imag(static_cast<T>(imag() + other.imag()));
     return *this;
   }
   template <class X> constexpr complex &operator-=(const complex<X> &other) {
-    __parts[0] -= other.real();
-    __parts[1] -= other.imag();
+    real(static_cast<T>(real() - other.real()));
+    imag(static_cast<T>(imag() - other.imag()));
     return *this;
   }
   template <class X> constexpr complex &operator*=(const complex<X> &other) {
     auto result =
         __cf_complex::multiply(real(), imag(), other.real(), other.imag());
-    real(result.real);
-    imag(result.imag);
+    real(static_cast<T>(result.real));
+    imag(static_cast<T>(result.imag));
     return *this;
   }
   template <class X> constexpr complex &operator/=(const complex<X> &other) {
     auto result =
         __cf_complex::divide(real(), imag(), other.real(), other.imag());
-    real(result.real);
-    imag(result.imag);
+    real(static_cast<T>(result.real));
+    imag(static_cast<T>(result.imag));
     return *this;
   }
 #if __cplusplus >= 202603L

@@ -966,6 +966,7 @@ int main() {
                                      "inttypes.h", "ctype.h", "cuchar", "uchar.h", "cwchar",
                                      "wchar.h", "cwctype", "wctype.h"} <= accepted)
                     self.assertEqual("mdspan" in accepted, year >= 23)
+                    self.assertEqual("stdfloat" in accepted, year >= 23)
                     self.assertEqual("flat_map" in accepted, year >= 23)
                     self.assertEqual("flat_set" in accepted, year >= 23)
                     self.assertEqual("linalg" in accepted, year >= 26)

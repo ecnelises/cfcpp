@@ -498,9 +498,9 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
       auto x = a.parameters[i], y = b.parameters[i];
       if (!x || !y || a.rank[i] == 4)
         continue;
-      if (better_pointer_conversion(args[i], y, x))
+      if (better_standard_conversion(args[i], y, x))
         return false;
-      if (better_pointer_conversion(args[i], x, y)) {
+      if (better_standard_conversion(args[i], x, y)) {
         less = true;
         continue;
       }

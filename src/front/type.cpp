@@ -33,6 +33,10 @@ int Type::rank() const {
     return 5;
   if (k == K::LLong || k == K::ULLong)
     return 6;
+  // [conv.rank] A format shared by multiple standard types has the
+  // rank of double. Extended types take precedence only at equal rank.
+  if (extended_real())
+    return k == K::Float32 ? 7 : 8;
   if (real())
     return int(k) - int(K::Float) + 7;
   if (integral())
@@ -74,8 +78,10 @@ ir::Type Type::ir_type() const {
   case ULLong:
     return ir::U64;
   case Float:
+  case Float32:
     return ir::F32;
   case Double:
+  case Float64:
   case LongDouble:
     return ir::F64;
   case Member:
@@ -122,6 +128,8 @@ TypeSystem::TypeSystem(Target t) : target(t) {
   make(Float, "float", 4);
   make(Double, "double", 8);
   make(LongDouble, "long double", t.os == Target::Darwin ? 8 : 16);
+  make(Float32, "__cf_float32", 4);
+  make(Float64, "__cf_float64", 8);
   make(Null, "decltype(nullptr)", 8);
   make(Auto, "auto", 0);
   decltype_auto = add({K::Auto, "decltype(auto)"});
@@ -289,7 +297,7 @@ Ty TypeSystem::unsigned_of(Ty t) {
 Ty TypeSystem::common(Ty a, Ty b) {
   a = promote(a);
   b = promote(b);
-  if (a->rank() < b->rank())
+  if (a->rank() < b->rank() || (a->rank() == b->rank() && b->extended_real()))
     std::swap(a, b);
   if (a == b || a->real())
     return a;

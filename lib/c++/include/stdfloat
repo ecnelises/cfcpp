@@ -1,0 +1,11 @@
+#pragma once
+#if __cplusplus >= 202302L
+namespace std {
+#ifdef __STDCPP_FLOAT32_T__
+using float32_t = __cf_float32;
+#endif
+#ifdef __STDCPP_FLOAT64_T__
+using float64_t = __cf_float64;
+#endif
+} // namespace std
+#endif

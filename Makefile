@@ -129,7 +129,9 @@ random-exact: all
 
 numeric: all ratio arithmetic
 	python3 tests/charconv_exact.py --compiler $(BIN)/cfcpp --count 512
+	python3 tests/charconv_exact.py --compiler $(BIN)/cfcpp --extended --count 512
 	python3 tests/float_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) --count 8192
+	python3 tests/float_diff.py --compiler $(BIN)/cfcpp --reference $(CXX) --extended --count 8192
 
 regression: all
 	python3 tests/run.py $(BIN)

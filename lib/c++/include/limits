@@ -18,7 +18,7 @@ enum float_denorm_style {
 
 template <class U> constexpr int __numeric_digits() {
   if constexpr (is_floating_point_v<U>)
-    return is_same_v<U, float> ? 24 : 53;
+    return __cf::binary32<U> ? 24 : 53;
   else if constexpr (is_same_v<U, bool>)
     return 1;
   else if constexpr (is_integral_v<U>)
@@ -30,7 +30,7 @@ template <class T> struct numeric_limits {
 private:
   using U = remove_cv_t<T>;
   static constexpr bool __binary = is_floating_point_v<U>;
-  static constexpr bool __single = is_same_v<U, float>;
+  static constexpr bool __single = __cf::binary32<U>;
   static constexpr bool __bool = is_same_v<U, bool>;
 
 public:

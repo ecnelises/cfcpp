@@ -261,6 +261,11 @@ public:
 #endif
 };
 #if __cplusplus >= 202302L
+// Extended arguments use a handle in basic_format_arg. Their formatters
+// share the representation and precision of the matching standard type.
+template <class C> struct formatter<__cf_float32, C> : formatter<float, C> {};
+template <class C> struct formatter<__cf_float64, C> : formatter<double, C> {};
+
 template <class Alloc, class C>
 struct formatter<__cf::BitReference<Alloc>, C> : formatter<bool, C> {
   template <class Context>
@@ -272,7 +277,8 @@ struct formatter<__cf::BitReference<Alloc>, C> : formatter<bool, C> {
 #endif
 #if __cplusplus >= 202603L
 template <class T>
-  requires(__fmt::builtin_kind<T, char>() != __fmt::unknown ||
+  requires(is_floating_point_v<T> ||
+           __fmt::builtin_kind<T, char>() != __fmt::unknown ||
            __fmt::builtin_kind<T, wchar_t>() != __fmt::unknown)
 inline constexpr bool enable_nonlocking_formatter_optimization<T> = true;
 #endif

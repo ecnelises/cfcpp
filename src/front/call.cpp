@@ -388,12 +388,14 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
 }
 Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
                                         Expr object, bool user_conversion,
-                                        Rewrites *rewrites) {
+                                        Rewrites *rewrites,
+                                        Ty conversion_target) {
   struct Match {
     Function *fn;
     vector<int> score;
     Ty receiver;
     bool rewritten, reversed;
+    int result_rank;
   };
   vector<Match> viable;
   // [over.ics.rank] Direct binding with added top-level cv is still
@@ -460,12 +462,24 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         }
         score.push_back(r);
       }
+      int result_rank = 0;
+      if (ok && conversion_target) {
+        auto result = f->result;
+        Node value{N::Unresolved, object->loc,
+                   result->ref() ? result->elem : result};
+        value.lvalue = result->k == K::Ref;
+        value.xvalue = result->k == K::RRef;
+        result_rank = conversion_rank(&value, conversion_target);
+        if (result_rank >= 99)
+          continue;
+      }
       if (ok) {
         // Keep scores in source operand order even when the implicit
         // object is the right operand of a synthesized comparison.
         if (reversed)
           std::ranges::reverse(score);
-        viable.push_back({f, std::move(score), receiver, rewritten, reversed});
+        viable.push_back(
+            {f, std::move(score), receiver, rewritten, reversed, result_rank});
       }
     }
   };
@@ -592,9 +606,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           continue;
         }
       }
-      if (better_pointer_conversion(operand, second, first))
+      if (better_standard_conversion(operand, second, first))
         return false;
-      if (better_pointer_conversion(operand, first, second)) {
+      if (better_standard_conversion(operand, first, second)) {
         less = true;
         continue;
       }
@@ -610,6 +624,16 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     }
     if (less)
       return true;
+    // [over.match.best.general] Compare the final standard conversions
+    // only after the implicit object conversions tie.
+    if (conversion_target) {
+      if (a.result_rank != b.result_rank)
+        return a.result_rank < b.result_rank;
+      if (better_real_conversion(conversion_target, a.fn->result, b.fn->result))
+        return true;
+      if (better_real_conversion(conversion_target, b.fn->result, a.fn->result))
+        return false;
+    }
     if (a.fn->function_template != b.fn->function_template)
       return !a.fn->function_template;
     // A derived constructor wins the tie for matching parameter types

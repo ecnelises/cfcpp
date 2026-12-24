@@ -1,7 +1,9 @@
 #include "front/character.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
+#include <bit>
 #include <climits>
+#include <cmath>
 
 namespace cf::front {
 // [dcl.init] Default-initialization of an ordinary scalar leaves its
@@ -413,7 +415,16 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       if (c) {
         auto v =
             ir::evaluate(ir::Cast, from->ir_type(), type->ir_type(), c->bits);
-        if (v) {
+        if (v && from->real() && type->real()) {
+          // [dcl.init.list] Loss of precision is allowed for a
+          // floating-point constant. Overflow still narrows.
+          auto finite = [](Ty t, uint64_t bits) {
+            return t->ir_type() == ir::F32
+                       ? std::isfinite(std::bit_cast<float>(uint32_t(bits)))
+                       : std::isfinite(std::bit_cast<double>(bits));
+          };
+          narrowing = finite(from, c->bits) && !finite(type, *v);
+        } else if (v) {
           auto back =
               ir::evaluate(ir::Cast, type->ir_type(), from->ir_type(), *v);
           narrowing = !back || *back != c->bits;

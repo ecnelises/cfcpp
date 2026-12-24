@@ -104,6 +104,7 @@ def main():
     parser.add_argument("--compiler", default="build/bin/cfcpp")
     parser.add_argument("--seed", type=int, default=271828)
     parser.add_argument("--count", type=int, default=256)
+    parser.add_argument("--extended", action="store_true", help="test the fixed-width types in <stdfloat>")
     args = parser.parse_args()
     if args.count < 0:
         parser.error("--count must be nonnegative")
@@ -111,10 +112,11 @@ def main():
     data = "".join(f"{w} {fmt} {s}\n" for w, fmt, s in inputs)
     truth = [expected(*case) for case in inputs]
     failures = 0
+    flags = ["-DCFCPP_EXTENDED"] if args.extended else []
     with TemporaryDirectory() as work:
         exe = Path(work) / "probe"
         for level in ("-O0", "-O2"):
-            subprocess.run([args.compiler, "-std=c++23", level, SOURCE, "-o", exe],
+            subprocess.run([args.compiler, "-std=c++23", level, *flags, SOURCE, "-o", exe],
                            timeout=90, check=True)
             p = subprocess.run([exe], input=data, text=True, capture_output=True,
                                timeout=180, check=True)

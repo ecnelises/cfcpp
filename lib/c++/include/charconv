@@ -163,13 +163,13 @@ __CF_CHARCONV_CX from_chars_result from_chars(const char *first,
 template <class T>
   requires is_floating_point_v<T>
 inline to_chars_result to_chars(char *first, char *last, T value) noexcept {
-  return __conv::floating(first, last, value, is_same_v<T, float>, 0, -1);
+  return __conv::floating(first, last, value, __cf::binary32<T>, 0, -1);
 }
 template <class T>
   requires is_floating_point_v<T>
 inline to_chars_result to_chars(char *first, char *last, T value,
                                 chars_format fmt) noexcept {
-  return __conv::floating(first, last, value, is_same_v<T, float>,
+  return __conv::floating(first, last, value, __cf::binary32<T>,
                           __conv::style(fmt), -1);
 }
 template <class T>
@@ -179,7 +179,7 @@ inline to_chars_result to_chars(char *first, char *last, T value,
   char kind = __conv::style(fmt);
   if (precision < 0 && kind != 'a')
     precision = 6;
-  return __conv::floating(first, last, value, is_same_v<T, float>, kind,
+  return __conv::floating(first, last, value, __cf::binary32<T>, kind,
                           precision);
 }
 template <class T>
@@ -187,13 +187,12 @@ template <class T>
 inline from_chars_result
 from_chars(const char *first, const char *last, T &value,
            chars_format fmt = chars_format::general) noexcept {
-  auto parsed =
-      __fp::read(first, last, __conv::style(fmt), is_same_v<T, float>);
+  auto parsed = __fp::read(first, last, __conv::style(fmt), __cf::binary32<T>);
   if (parsed.end == first)
     return {first, errc::invalid_argument};
   if (parsed.range)
     return {parsed.end, errc::result_out_of_range};
-  if constexpr (is_same_v<T, float>)
+  if constexpr (__cf::binary32<T>)
     value = std::bit_cast<float>(static_cast<unsigned>(parsed.bits));
   else
     value = std::bit_cast<double>(parsed.bits);

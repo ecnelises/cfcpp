@@ -11,8 +11,8 @@ using Common = common_type_t<Promote<T>, Promote<U>>;
 // The current target model evaluates long double in binary64, including
 // on targets whose ABI reserves a larger object representation.
 template <class T> struct Binary {
-  using Storage = conditional_t<is_same_v<T, float>, float, double>;
-  using Word = conditional_t<is_same_v<T, float>, uint32_t, uint64_t>;
+  using Storage = conditional_t<__cf::binary32<T>, float, double>;
+  using Word = conditional_t<__cf::binary32<T>, uint32_t, uint64_t>;
   static constexpr int fraction = numeric_limits<Storage>::digits - 1;
   static constexpr int bias = numeric_limits<Storage>::max_exponent - 1;
   static constexpr Word sign = Word(1) << (sizeof(Word) * 8 - 1);

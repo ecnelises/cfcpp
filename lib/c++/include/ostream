@@ -117,6 +117,12 @@ public:
   basic_ostream &operator<<(long double v) { return __number(v); }
   basic_ostream &operator<<(const void *v) { return __number(v); }
 #if __cplusplus >= 202302L
+  basic_ostream &operator<<(__cf_float32 v) {
+    return __number(static_cast<double>(v));
+  }
+  basic_ostream &operator<<(__cf_float64 v) {
+    return __number(static_cast<double>(v));
+  }
   basic_ostream &operator<<(const volatile void *p) {
     return *this << const_cast<const void *>(p);
   }

@@ -283,7 +283,7 @@ class Parser {
                               const Overloads &constructors);
   Overloads initializer_list_candidates(const string &name, Expr list);
   int rank(Expr arg, Ty to, bool user_conversion = true);
-  bool better_pointer_conversion(Expr arg, Ty first, Ty second) const;
+  bool better_standard_conversion(Expr arg, Ty first, Ty second) const;
   enum class OverloadFailure { NoMatch, Ambiguous, Deleted };
   struct Rejection {
     OverloadFailure kind;
@@ -297,7 +297,8 @@ class Parser {
   };
   Selection best_overload(const Overloads &set, const Args &args, Expr object,
                           bool user_conversion = true,
-                          Rewrites *rewrites = nullptr);
+                          Rewrites *rewrites = nullptr,
+                          Ty conversion_target = nullptr);
   bool rewrite_target(Function *function, Expr object, const Loc &loc);
   void modifiable(Expr value, Loc loc);
   Function *resolve(const Overloads &set, const Args &args, Expr object,

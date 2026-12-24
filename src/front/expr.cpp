@@ -139,13 +139,25 @@ Expr Parser::number(const Token &t) {
   if (floating && (!significand || bad_separator || (hex && !exponent)))
     diagnostic(t.loc, "invalid floating literal '" + t.text + "'",
                "E.literal.floating");
+  K type = K::Double;
   if (pos < s.size()) {
     auto tail = string_view(s).substr(pos);
-    auto ordinary = floating ? "fFlL" : "uUlLzZ";
-    if (tail.find_first_not_of(ordinary) != tail.npos &&
-        (tail.starts_with('_') ||
-         std::isalpha(static_cast<unsigned char>(tail.front()))))
+    bool fixed = floating && ctx.opt.dialect.year >= 23;
+    if (floating && (tail == "f" || tail == "F"))
+      type = K::Float;
+    else if (floating && (tail == "l" || tail == "L"))
+      type = K::LongDouble;
+    else if (fixed && (tail == "f32" || tail == "F32"))
+      type = K::Float32;
+    else if (fixed && (tail == "f64" || tail == "F64"))
+      type = K::Float64;
+    else if (tail.find_first_not_of(floating ? "fFlL" : "uUlLzZ") !=
+                 tail.npos &&
+             (tail.starts_with('_') ||
+              std::isalpha(static_cast<unsigned char>(tail.front()))))
       return numeric_literal(t, pos, floating);
+    if (type != K::Double)
+      s.resize(pos);
   }
   if (!floating) {
     auto n = integer_literal(t, ctx.opt.dialect);
@@ -154,10 +166,7 @@ Expr Parser::number(const Token &t) {
     return literal;
   }
   std::erase(s, '\'');
-  bool small = s.ends_with('f') || s.ends_with('F'),
-       extended = s.ends_with('l') || s.ends_with('L');
-  if (small || extended)
-    s.pop_back();
+  bool small = type == K::Float || type == K::Float32;
   char *end = nullptr;
   // Convert directly to the selected precision. ERANGE can also mean
   // a correctly rounded subnormal or zero at the bottom of the range.
@@ -170,10 +179,7 @@ Expr Parser::number(const Token &t) {
   uint64_t bits =
       small ? convert.operator()<uint32_t>(std::strtof(s.c_str(), &end))
             : convert.operator()<uint64_t>(std::strtod(s.c_str(), &end));
-  return literal(t.loc, bits,
-                 small      ? K::Float
-                 : extended ? K::LongDouble
-                            : K::Double);
+  return literal(t.loc, bits, type);
 }
 Expr Parser::string_value() {
   auto first = pop();

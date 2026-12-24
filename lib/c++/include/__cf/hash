@@ -25,7 +25,7 @@ struct hash<T> {
       // The two signed zeros compare equal. Never read padding bits.
       if (value == 0)
         return 0;
-      if constexpr (is_same_v<T, float>)
+      if constexpr (__cf::binary32<T>)
         return std::bit_cast<unsigned>(value);
       else
         return std::bit_cast<unsigned long long>(static_cast<double>(value));

@@ -1,5 +1,6 @@
 // Differential probe. The same source is compiled by cfcpp and a reference
 // compiler. The Python driver provides finite IEEE-754 bit patterns.
+#include "float_types.hpp"
 #include <bit>
 #include <cstdio>
 #include <format>
@@ -15,8 +16,8 @@ int main() {
     unsigned width;
     while (std::scanf("%u %llx", &width, &bits) == 2) {
         if (width == 32)
-            print_sample(std::bit_cast<float>(static_cast<unsigned>(bits)));
+            print_sample(std::bit_cast<Binary32>(static_cast<unsigned>(bits)));
         else
-            print_sample(std::bit_cast<double>(bits));
+            print_sample(std::bit_cast<Binary64>(bits));
     }
 }

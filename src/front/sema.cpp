@@ -1,5 +1,6 @@
 #include "front/assignment.hpp"
 #include "front/parser.hpp"
+#include "front/partial.hpp"
 #include "front/reference.hpp"
 #include <algorithm>
 #include <bit>
@@ -194,7 +195,6 @@ Function *Parser::conversion_function(Expr object, Ty target,
   };
   collect(collect, from->record, {});
   Overloads choices;
-  int best = 99;
   for (auto method : methods) {
     if (method->explicit_ctor && !explicit_cast)
       continue;
@@ -214,28 +214,20 @@ Function *Parser::conversion_function(Expr object, Ty target,
     }
     if (!target && !type->scalar())
       continue;
-    if (!method->accepts_implicit_object(object))
-      continue;
-    Node value{N::Unresolved, object->loc, type};
-    value.lvalue = result->k == K::Ref;
-    value.xvalue = result->k == K::RRef;
-    int quality = target ? rank(&value, target, false) : 0;
-    if (quality >= 99 || quality > best || !eligible(method))
-      continue;
-    if (quality < best) {
-      choices.clear();
-      best = quality;
-    }
     choices.push_back(method);
   }
   if (choices.empty())
     return nullptr;
-  return best_overload(choices, {}, object, false).value_or(nullptr);
+  return best_overload(choices, {}, object, false, nullptr, target)
+      .value_or(nullptr);
 }
-// [over.ics.rank] Compare two viable standard pointer conversions.
-// Converting a null pointer constant does not add a qualification
-// conversion, so nullptr cannot break the tie between T* and const T*.
-bool Parser::better_pointer_conversion(Expr arg, Ty first, Ty second) const {
+bool Parser::better_standard_conversion(Expr arg, Ty first, Ty second) const {
+  if (!arg->type && arg->kind == N::Init && arg->children.size() == 1)
+    arg = arg->arg();
+  if (arg->type && better_real_conversion(arg->type, first, second))
+    return true;
+  // Converting a null pointer constant does not add a qualification
+  // conversion, so nullptr cannot break the tie between T* and const T*.
   if (!first->ptr() || !second->ptr() || !arg->type ||
       (!arg->type->ptr() && !arg->type->array()))
     return false;
@@ -429,6 +421,13 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (compatible_ptr(from, to))
     return to->elem->k == K::Void ? 2 : 1;
   if (from->number() && to->number() && to->k != K::Enum) {
+    // [conv.double] Only two standard floating-point types permit
+    // implicit conversion to a lower rank. A static_cast can still
+    // request the narrowing conversion explicitly.
+    if (from->real() && to->real() &&
+        (from->extended_real() || to->extended_real()) &&
+        from->rank() > to->rank())
+      return 99;
     if (ty.promote(e) == to->plain ||
         (from->k == K::Float && to->k == K::Double))
       return 1;

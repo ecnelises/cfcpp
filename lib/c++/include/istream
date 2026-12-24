@@ -99,6 +99,20 @@ private:
           bits |= ios_base::failbit;
         } else
           value = static_cast<T>(wide);
+      } else if constexpr (is_same_v<T, __cf_float32> ||
+                           is_same_v<T, __cf_float64>) {
+        // [istream.formatted.arithmetic] Use the facet overload for the
+        // standard type of equal rank, then check the destination range.
+        __cf::StandardFloat<T> standard{};
+        facet.get(first, Input(), *this, bits, standard);
+        if (standard < -numeric_limits<T>::max()) {
+          value = -numeric_limits<T>::max();
+          bits |= ios_base::failbit;
+        } else if (standard > numeric_limits<T>::max()) {
+          value = numeric_limits<T>::max();
+          bits |= ios_base::failbit;
+        } else
+          value = static_cast<T>(standard);
       } else
         facet.get(first, Input(), *this, bits, value);
     } catch (...) {
@@ -133,6 +147,10 @@ public:
   basic_istream &operator>>(float &v) { return __number(v); }
   basic_istream &operator>>(double &v) { return __number(v); }
   basic_istream &operator>>(long double &v) { return __number(v); }
+#if __cplusplus >= 202302L
+  basic_istream &operator>>(__cf_float32 &v) { return __number(v); }
+  basic_istream &operator>>(__cf_float64 &v) { return __number(v); }
+#endif
   basic_istream &operator>>(void *&v) { return __number(v); }
 
   streamsize gcount() const { return __count; }

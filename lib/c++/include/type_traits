@@ -175,6 +175,14 @@ template <class... Ts> using void_t = void;
 template <class... Pred> struct conjunction : true_type {};
 template <class... Pred> struct disjunction : false_type {};
 namespace __cf {
+template <class T>
+inline constexpr bool binary32 =
+    is_same_v<T, float> || is_same_v<T, __cf_float32>;
+template <class T>
+using StandardFloat =
+    conditional_t<is_same_v<T, __cf_float32>, float,
+                  conditional_t<is_same_v<T, __cf_float64>, double, T>>;
+
 // Instantiate the tail only when the head does not determine the result.
 // Inherit from the selected predicate, retaining its member names and value
 // type.
