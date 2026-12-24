@@ -4,7 +4,8 @@
 namespace std {
 namespace __cf {
 template <class Control, class A, class... Args>
-Control *create_control(const A &source, size_t units, Args &&...args) {
+__CF_SHARED_CX Control *create_control(const A &source, size_t units,
+                                       Args &&...args) {
   using Traits = typename allocator_traits<A>::template rebind_traits<Control>;
   typename Traits::allocator_type alloc(source);
   if (units > Traits::max_size(alloc))
@@ -20,7 +21,8 @@ Control *create_control(const A &source, size_t units, Args &&...args) {
 }
 
 template <class Control, class A>
-void free_control(Control *block, const A &source, size_t units = 1) noexcept {
+__CF_SHARED_CX void free_control(Control *block, const A &source,
+                                 size_t units = 1) noexcept {
   using Traits = typename allocator_traits<A>::template rebind_traits<Control>;
   typename Traits::allocator_type alloc(source);
   auto storage = pointer_traits<typename Traits::pointer>::pointer_to(*block);
@@ -31,9 +33,11 @@ void free_control(Control *block, const A &source, size_t units = 1) noexcept {
 template <class P, class D, class A>
 struct AllocatedExternal : ExternalControl<P, D> {
   A allocator;
-  AllocatedExternal(const A &a, P p, D &&d)
+  __CF_SHARED_CX AllocatedExternal(const A &a, P p, D &&d)
       : ExternalControl(p, static_cast<D &&>(d)), allocator(a) {}
-  void destroy() noexcept override { __cf::free_control(this, allocator); }
+  __CF_SHARED_CX void destroy() noexcept override {
+    __cf::free_control(this, allocator);
+  }
 };
 
 template <class T, class A, bool Overwrite>
@@ -43,58 +47,85 @@ struct AllocatedControl : SharedControl {
   typename Traits::allocator_type allocator;
   SharedStorage<remove_cv_t<T>> storage;
   template <class... Args>
-  explicit AllocatedControl(const A &a, Args &&...args) : allocator(a) {
+  explicit __CF_SHARED_CX AllocatedControl(const A &a, Args &&...args)
+      : allocator(a) {
     auto p = std::addressof(storage.object);
     if constexpr (Overwrite)
       ::new (static_cast<void *>(p)) T;
     else
       Traits::construct(allocator, p, static_cast<Args &&>(args)...);
   }
-  void dispose() noexcept override {
+  __CF_SHARED_CX void dispose() noexcept override {
     if constexpr (Overwrite)
       std::destroy_at(std::addressof(storage.object));
     else
       Traits::destroy(allocator, std::addressof(storage.object));
   }
-  void destroy() noexcept override { __cf::free_control(this, allocator); }
+  __CF_SHARED_CX void destroy() noexcept override {
+    __cf::free_control(this, allocator);
+  }
 };
 // Count constructed scalar elements so a throw at any nested array
 // index can unwind precisely the initialized prefix in reverse order.
 template <class T, class A, bool Overwrite>
 struct ArrayControl : SharedControl {
   using Element = remove_extent_t<T>;
+  using Storage = remove_cv_t<Element>;
   using Leaf = remove_cv_t<remove_all_extents_t<T>>;
   using Traits = typename allocator_traits<A>::template rebind_traits<Leaf>;
+  using Arrays = typename allocator_traits<A>::template rebind_traits<Storage>;
+  static constexpr size_t stride = sizeof(Element) / sizeof(Leaf);
   typename Traits::allocator_type allocator;
-  Leaf *storage;
+  Storage *storage = nullptr;
   size_t units;
   // The trailing elements start at the next complete block boundary.
   // Raising the block alignment keeps this address suitable for Leaf.
   alignas(Leaf) char alignment;
   size_t initialized = 0;
 
-  template <class U> void fill(const U &value) {
+  // Keep each pointer within its enclosing subarray even during
+  // construction and reverse-order unwinding of a partial row.
+  template <class U> static constexpr Leaf *at(U *p, size_t i) {
+    if constexpr (is_array_v<U>) {
+      constexpr size_t width = sizeof(remove_extent_t<U>) / sizeof(Leaf);
+      return at(std::addressof((*p)[i / width]), i % width);
+    } else
+      return p;
+  }
+  constexpr Leaf *element(size_t i) const {
+    return at(storage + i / stride, i % stride);
+  }
+  template <class U> __CF_SHARED_CX void fill(const U &value) {
     if constexpr (is_array_v<U>) {
       for (const auto &item : value)
         fill(item);
     } else {
-      Traits::construct(allocator, storage + initialized, value);
+      Traits::construct(allocator, element(initialized), value);
       ++initialized;
     }
   }
 
   template <class... Args>
-  ArrayControl(const A &a, size_t length, size_t count, const Args &...args)
-      : allocator(a), storage(reinterpret_cast<Leaf *>(this + 1)),
-        units(length) {
-    size_t capacity = count * (sizeof(Element) / sizeof(Leaf));
+  __CF_SHARED_CX ArrayControl(const A &a, size_t length, size_t count,
+                              const Args &...args)
+      : allocator(a), units(length) {
+    if (std::is_constant_evaluated()) {
+      // A constant expression cannot reinterpret trailing bytes after
+      // the control block. Allocate an array of the actual element type.
+      // A zero-length result must still have a non-null stored pointer.
+      units = count ? count : 1;
+      typename Arrays::allocator_type alloc(allocator);
+      storage = std::to_address(Arrays::allocate(alloc, units));
+    } else
+      storage = reinterpret_cast<Storage *>(this + 1);
+    size_t capacity = count * stride;
     try {
       if constexpr (sizeof...(Args) != 0) {
         for (size_t i = 0; i < count; ++i)
           fill(args...);
       } else {
         for (; initialized < capacity; ++initialized) {
-          Leaf *p = storage + initialized;
+          Leaf *p = element(initialized);
           if constexpr (Overwrite)
             ::new (static_cast<void *>(p)) Leaf;
           else
@@ -106,20 +137,24 @@ struct ArrayControl : SharedControl {
       throw;
     }
   }
-  Element *data() const noexcept {
-    return reinterpret_cast<Element *>(storage);
-  }
-  void dispose() noexcept override {
+  __CF_SHARED_CX Element *data() const noexcept { return storage; }
+  __CF_SHARED_CX void dispose() noexcept override {
     while (initialized) {
-      Leaf *p = storage + --initialized;
+      Leaf *p = element(--initialized);
       if constexpr (Overwrite)
         std::destroy_at(p);
       else
         Traits::destroy(allocator, p);
     }
+    if (std::is_constant_evaluated() && storage) {
+      typename Arrays::allocator_type alloc(allocator);
+      auto p = pointer_traits<typename Arrays::pointer>::pointer_to(*storage);
+      Arrays::deallocate(alloc, p, units);
+    }
   }
-  void destroy() noexcept override {
-    __cf::free_control(this, allocator, units);
+  __CF_SHARED_CX void destroy() noexcept override {
+    __cf::free_control(this, allocator,
+                       std::is_constant_evaluated() ? 1 : units);
   }
 };
 } // namespace __cf

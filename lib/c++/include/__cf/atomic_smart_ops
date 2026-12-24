@@ -1,0 +1,70 @@
+// Operations shared by the two [util.smartptr.atomic] specializations.
+private:
+value_type __data;
+
+public:
+static constexpr bool is_always_lock_free = false;
+bool is_lock_free() const noexcept { return false; }
+constexpr atomic() noexcept = default;
+__CF_SMART_CX atomic(value_type desired) noexcept
+    : __data(std::move(desired)) {}
+atomic(const atomic &) = delete;
+void operator=(const atomic &) = delete;
+
+__CF_SMART_CX value_type
+load(memory_order order = memory_order_seq_cst) const noexcept {
+  return __cf::SmartAtomic::load(__data, order);
+}
+__CF_SMART_CX operator value_type() const noexcept { return load(); }
+__CF_SMART_CX void store(value_type desired,
+                         memory_order order = memory_order_seq_cst) noexcept {
+  __cf::SmartAtomic::store(__data, desired, order);
+}
+__CF_SMART_CX void operator=(value_type desired) noexcept {
+  store(std::move(desired));
+}
+__CF_SMART_CX value_type
+exchange(value_type desired, memory_order = memory_order_seq_cst) noexcept {
+  __cf::SmartAtomic::exchange(__data, desired);
+  return desired;
+}
+__CF_SMART_CX bool compare_exchange_strong(value_type &expected,
+                                           value_type desired, memory_order,
+                                           memory_order failure) noexcept {
+  return __cf::SmartAtomic::compare(__data, expected, desired, failure);
+}
+__CF_SMART_CX bool compare_exchange_weak(value_type &expected,
+                                         value_type desired,
+                                         memory_order success,
+                                         memory_order failure) noexcept {
+  return compare_exchange_strong(expected, std::move(desired), success,
+                                 failure);
+}
+__CF_SMART_CX bool
+compare_exchange_strong(value_type &expected, value_type desired,
+                        memory_order order = memory_order_seq_cst) noexcept {
+  return compare_exchange_strong(expected, std::move(desired), order,
+                                 __failure_order(order));
+}
+__CF_SMART_CX bool
+compare_exchange_weak(value_type &expected, value_type desired,
+                      memory_order order = memory_order_seq_cst) noexcept {
+  return compare_exchange_strong(expected, std::move(desired), order);
+}
+__CF_SMART_CX void
+wait(value_type old, memory_order order = memory_order_seq_cst) const noexcept {
+  while (__cf::SmartAtomic::same(__data, old, order)) {
+    __cf::Waiter waiter(__builtin_addressof(__data));
+    if (!__cf::SmartAtomic::same(__data, old, order))
+      return;
+    waiter.wait();
+  }
+}
+__CF_SMART_CX void notify_one() noexcept {
+  if (!std::is_constant_evaluated())
+    __cf::notify_waiters(__builtin_addressof(__data), false);
+}
+__CF_SMART_CX void notify_all() noexcept {
+  if (!std::is_constant_evaluated())
+    __cf::notify_waiters(__builtin_addressof(__data), true);
+}

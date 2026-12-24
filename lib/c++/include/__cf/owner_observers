@@ -8,10 +8,12 @@ template <class Y> bool owner_before(const weak_ptr<Y> &other) const noexcept {
 }
 #if __cplusplus >= 202603L
 size_t owner_hash() const noexcept { return reinterpret_cast<size_t>(__owner); }
-template <class Y> bool owner_equal(const shared_ptr<Y> &other) const noexcept {
+template <class Y>
+constexpr bool owner_equal(const shared_ptr<Y> &other) const noexcept {
   return __owner == other.__owner;
 }
-template <class Y> bool owner_equal(const weak_ptr<Y> &other) const noexcept {
+template <class Y>
+constexpr bool owner_equal(const weak_ptr<Y> &other) const noexcept {
   return __owner == other.__owner;
 }
 #endif

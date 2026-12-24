@@ -1,4 +1,6 @@
 #pragma once
+#define __cpp_lib_atomic_shared_ptr 201711L
+#define __cpp_lib_atomic_value_initialization 201911L
 #define __cpp_lib_assume_aligned 201811L
 #define __cpp_lib_addressof_constexpr 201603L
 #define __cpp_lib_enable_shared_from_this 201603L
@@ -7,6 +9,13 @@
 #define __cpp_lib_shared_ptr_arrays 201707L
 #define __cpp_lib_shared_ptr_weak_type 201606L
 #define __cpp_lib_smart_ptr_for_overwrite 202002L
+#if __cplusplus >= 202603L
+#define __cpp_lib_constexpr_memory 202506L
+#elif __cplusplus >= 202302L
+#define __cpp_lib_constexpr_memory 202202L
+#else
+#define __cpp_lib_constexpr_memory 201811L
+#endif
 #if __cplusplus >= 202603L
 #define __cpp_lib_is_sufficiently_aligned 202411L
 #define __cpp_lib_smart_ptr_owner_equality 202306L

@@ -1,0 +1,134 @@
+#pragma once
+#include <__cf/shared_ptr>
+#include <atomic>
+#if __cplusplus >= 202603L
+#define __CF_SMART_CX constexpr
+#else
+#define __CF_SMART_CX
+#endif
+
+namespace std {
+namespace __cf {
+// A snapshot acquires its reference inside the critical section. Swap
+// displaced owners into a caller-owned argument so reference decrements
+// and arbitrary user deleters run only after releasing the value lock.
+struct SmartAtomic {
+  template <class P>
+  static constexpr bool equivalent(const P &x, const P &y) noexcept {
+    return x.__ptr == y.__ptr && x.__owner == y.__owner;
+  }
+  template <class P>
+  static constexpr P load(const P &value, memory_order order) noexcept {
+    __builtin_cfcpp_precondition(order != memory_order_release &&
+                                 order != memory_order_acq_rel);
+    AtomicLock lock(__builtin_addressof(value));
+    return value;
+  }
+  template <class P>
+  static constexpr bool same(const P &value, const P &old,
+                             memory_order order) noexcept {
+    __builtin_cfcpp_precondition(order != memory_order_release &&
+                                 order != memory_order_acq_rel);
+    AtomicLock lock(__builtin_addressof(value));
+    return equivalent(value, old);
+  }
+  template <class P>
+  static constexpr void exchange(P &value, P &desired) noexcept {
+    AtomicLock lock(__builtin_addressof(value));
+    value.swap(desired);
+  }
+  template <class P>
+  static constexpr void store(P &value, P &desired,
+                              memory_order order) noexcept {
+    __builtin_cfcpp_precondition(order == memory_order_relaxed ||
+                                 order == memory_order_release ||
+                                 order == memory_order_seq_cst);
+    SmartAtomic::exchange(value, desired);
+  }
+  template <class P>
+  static constexpr bool compare(P &value, P &expected, P &desired,
+                                memory_order failure) noexcept {
+    __builtin_cfcpp_precondition(failure != memory_order_release &&
+                                 failure != memory_order_acq_rel);
+    P snapshot;
+    {
+      AtomicLock lock(__builtin_addressof(value));
+      if (equivalent(value, expected)) {
+        value.swap(desired);
+        return true;
+      }
+      snapshot = value;
+    }
+    expected.swap(snapshot);
+    return false;
+  }
+};
+} // namespace __cf
+
+template <class T> struct atomic<shared_ptr<T>> {
+  using value_type = shared_ptr<T>;
+  constexpr atomic(nullptr_t) noexcept : atomic() {}
+  __CF_SMART_CX void operator=(nullptr_t) noexcept { store(nullptr); }
+#include <__cf/atomic_smart_ops>
+};
+template <class T> struct atomic<weak_ptr<T>> {
+  using value_type = weak_ptr<T>;
+#include <__cf/atomic_smart_ops>
+};
+#undef __CF_SMART_CX
+
+#if __cplusplus < 202603L
+// [depr.util.smartptr.shared.atomic]
+template <class T> bool atomic_is_lock_free(const shared_ptr<T> *p) {
+  __builtin_cfcpp_precondition(p != nullptr);
+  return false;
+}
+template <class T>
+shared_ptr<T> atomic_load_explicit(const shared_ptr<T> *p, memory_order order) {
+  __builtin_cfcpp_precondition(p != nullptr);
+  return __cf::SmartAtomic::load(*p, order);
+}
+template <class T> shared_ptr<T> atomic_load(const shared_ptr<T> *p) {
+  return std::atomic_load_explicit(p, memory_order_seq_cst);
+}
+template <class T>
+void atomic_store_explicit(shared_ptr<T> *p, shared_ptr<T> desired,
+                           memory_order order) {
+  __builtin_cfcpp_precondition(p != nullptr);
+  __cf::SmartAtomic::store(*p, desired, order);
+}
+template <class T> void atomic_store(shared_ptr<T> *p, shared_ptr<T> desired) {
+  std::atomic_store_explicit(p, std::move(desired), memory_order_seq_cst);
+}
+template <class T>
+shared_ptr<T> atomic_exchange_explicit(shared_ptr<T> *p, shared_ptr<T> desired,
+                                       memory_order) {
+  __builtin_cfcpp_precondition(p != nullptr);
+  __cf::SmartAtomic::exchange(*p, desired);
+  return desired;
+}
+template <class T>
+shared_ptr<T> atomic_exchange(shared_ptr<T> *p, shared_ptr<T> desired) {
+  return std::atomic_exchange_explicit(p, std::move(desired),
+                                       memory_order_seq_cst);
+}
+#define __CF_SHARED_CAS(kind)                                                  \
+  template <class T>                                                           \
+  bool atomic_compare_exchange_##kind##_explicit(                              \
+      shared_ptr<T> *p, shared_ptr<T> *expected, shared_ptr<T> desired,        \
+      memory_order, memory_order failure) {                                    \
+    __builtin_cfcpp_precondition(p != nullptr && expected != nullptr);         \
+    return __cf::SmartAtomic::compare(*p, *expected, desired, failure);        \
+  }                                                                            \
+  template <class T>                                                           \
+  bool atomic_compare_exchange_##kind(                                         \
+      shared_ptr<T> *p, shared_ptr<T> *expected, shared_ptr<T> desired) {      \
+    return std::atomic_compare_exchange_##kind##_explicit(                     \
+        p, expected, std::move(desired), memory_order_seq_cst,                 \
+        memory_order_seq_cst);                                                 \
+  }
+__CF_SHARED_CAS(strong)
+__CF_SHARED_CAS(weak)
+#undef __CF_SHARED_CAS
+#endif
+} // namespace std

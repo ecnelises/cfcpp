@@ -3,6 +3,12 @@
 #include <atomic>
 #include <typeinfo>
 
+#if __cplusplus >= 202603L
+#define __CF_SHARED_CX constexpr
+#else
+#define __CF_SHARED_CX
+#endif
+
 namespace std {
 class bad_weak_ptr : public exception {
 public:
@@ -23,15 +29,23 @@ class SharedControl {
   atomic<long> weak{1};
 
 public:
-  virtual ~SharedControl() = default;
-  virtual void dispose() noexcept = 0;
-  virtual void *query(const type_info &) noexcept { return nullptr; }
-  virtual void destroy() noexcept { delete this; }
+  virtual __CF_SHARED_CX ~SharedControl() = default;
+  virtual __CF_SHARED_CX void dispose() noexcept = 0;
+  virtual __CF_SHARED_CX void *query(const type_info &) noexcept {
+    return nullptr;
+  }
+  virtual __CF_SHARED_CX void destroy() noexcept { delete this; }
 
-  long count() const noexcept { return strong.load(memory_order_relaxed); }
-  void share() noexcept { strong.fetch_add(1, memory_order_relaxed); }
-  void watch() noexcept { weak.fetch_add(1, memory_order_relaxed); }
-  bool lock() noexcept {
+  __CF_SHARED_CX long count() const noexcept {
+    return strong.load(memory_order_relaxed);
+  }
+  __CF_SHARED_CX void share() noexcept {
+    strong.fetch_add(1, memory_order_relaxed);
+  }
+  __CF_SHARED_CX void watch() noexcept {
+    weak.fetch_add(1, memory_order_relaxed);
+  }
+  __CF_SHARED_CX bool lock() noexcept {
     long value = count();
     while (value != 0) {
       if (strong.compare_exchange_weak(value, value + 1, memory_order_acquire,
@@ -40,11 +54,11 @@ public:
     }
     return false;
   }
-  void unwatch() noexcept {
+  __CF_SHARED_CX void unwatch() noexcept {
     if (weak.fetch_sub(1, memory_order_acq_rel) == 1)
       destroy();
   }
-  void release() noexcept {
+  __CF_SHARED_CX void release() noexcept {
     if (strong.fetch_sub(1, memory_order_acq_rel) == 1) {
       dispose();
       unwatch();
@@ -55,9 +69,10 @@ public:
 template <class P, class D> struct ExternalControl : SharedControl {
   P pointer;
   D deleter;
-  ExternalControl(P p, D &&d) : pointer(p), deleter(static_cast<D &&>(d)) {}
-  void dispose() noexcept override { deleter(pointer); }
-  void *query(const type_info &type) noexcept override {
+  __CF_SHARED_CX ExternalControl(P p, D &&d)
+      : pointer(p), deleter(static_cast<D &&>(d)) {}
+  __CF_SHARED_CX void dispose() noexcept override { deleter(pointer); }
+  __CF_SHARED_CX void *query(const type_info &type) noexcept override {
     return typeid(D) == type ? std::addressof(deleter) : nullptr;
   }
 };
@@ -65,17 +80,18 @@ template <class P, class D> struct ExternalControl : SharedControl {
 template <class T> union SharedStorage {
   char empty;
   T object;
-  SharedStorage() : empty() {}
-  ~SharedStorage() {}
+  __CF_SHARED_CX SharedStorage() : empty() {}
+  __CF_SHARED_CX ~SharedStorage() {}
 };
 
 template <class T> struct InplaceControl : SharedControl {
   SharedStorage<T> storage;
-  template <class... Args> explicit InplaceControl(Args &&...args) {
+  template <class... Args>
+  explicit __CF_SHARED_CX InplaceControl(Args &&...args) {
     auto raw = const_cast<remove_cv_t<T> *>(std::addressof(storage.object));
     ::new (static_cast<void *>(raw)) T(static_cast<Args &&>(args)...);
   }
-  void dispose() noexcept override {
+  __CF_SHARED_CX void dispose() noexcept override {
     std::destroy_at(std::addressof(storage.object));
   }
 };

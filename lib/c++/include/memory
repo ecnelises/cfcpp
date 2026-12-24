@@ -2,6 +2,7 @@
 #include <__cf/align>
 #include <__cf/allocator>
 #include <__cf/allocator_construct_at>
+#include <__cf/atomic_smart>
 #include <__cf/hash>
 #include <__cf/shared_ptr>
 #include <__cf/start_lifetime>
