@@ -83,6 +83,17 @@ Preprocessor::Preprocessor(const Options &opts, HeaderCache *cache)
   add("__SIZEOF_LONG__", to_string(t.long_size()));
   add("__SIZEOF_POINTER__", "8");
   add("__CHAR_BIT__", "8");
+  add("__SIZEOF_WCHAR_T__", to_string(t.wchar_size()));
+  add("__WCHAR_TYPE__", t.wchar_size() == 2  ? "unsigned short"
+                        : t.unsigned_wchar() ? "unsigned int"
+                                             : "int");
+  add("__WINT_TYPE__", t.os == Target::Windows  ? "unsigned short"
+                       : t.os == Target::Darwin ? "int"
+                                                : "unsigned int");
+  if (t.unsigned_char())
+    add("__CHAR_UNSIGNED__");
+  if (t.unsigned_wchar())
+    add("__WCHAR_UNSIGNED__");
   if (t.long_size() == 8)
     add("__LP64__");
   if (t.os == Target::Windows) {

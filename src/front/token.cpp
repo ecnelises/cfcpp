@@ -537,13 +537,13 @@ Quoted decode(const Token &t, Dialect d) {
 }
 Character character_literal(const Token &t, Dialect d, Target target) {
   auto q = decode(t, d);
-  bool wide = q.prefix == "L", windows = target.os == Target::Windows;
-  unsigned width = q.prefix == "u" || (wide && windows) ? 16
-                   : q.prefix == "U" || wide            ? 32
-                                                        : 8;
-  bool unsign = q.prefix.empty()
-                    ? target.os == Target::Linux && target.arch != Target::X64
-                    : !wide || windows;
+  bool wide = q.prefix == "L";
+  unsigned width = wide              ? 8 * target.wchar_size()
+                   : q.prefix == "u" ? 16
+                   : q.prefix == "U" ? 32
+                                     : 8;
+  bool unsign = q.prefix.empty() ? target.unsigned_char()
+                                 : !wide || target.unsigned_wchar();
   if (uint64_t(q.largest_escape) >= (uint64_t(1) << width))
     fail(t.loc, "numeric escape exceeds character width", "E.lex.escape");
   uint32_t value = q.units.front();

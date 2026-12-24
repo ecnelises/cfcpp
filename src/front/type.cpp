@@ -48,6 +48,7 @@ ir::Type Type::ir_type() const {
   case Bool:
     return ir::Bool;
   case Char:
+  case WChar:
     return elem->ir_type();
   case SChar:
     return ir::I8;
@@ -64,8 +65,6 @@ ir::Type Type::ir_type() const {
   case UInt:
   case Char32:
     return ir::U32;
-  case WChar:
-    return bytes == 2 ? ir::U16 : ir::I32;
   case Long:
     return bytes == 4 ? ir::I32 : ir::I64;
   case ULong:
@@ -104,16 +103,18 @@ TypeSystem::TypeSystem(Target t) : target(t) {
   make(Bool, "bool", 1);
   make(SChar, "signed char", 1);
   make(UChar, "unsigned char", 1);
-  make(Char, "char", 1)->elem =
-      (*this)[t.os == Target::Linux && t.arch != Target::X64 ? UChar : SChar];
+  make(Char, "char", 1)->elem = (*this)[t.unsigned_char() ? UChar : SChar];
   make(Char8, "char8_t", 1);
   make(Char16, "char16_t", 2);
   make(Char32, "char32_t", 4);
-  make(WChar, "wchar_t", t.os == Target::Windows ? 2 : 4);
   make(Short, "short", 2);
   make(UShort, "unsigned short", 2);
   make(Int, "int", 4);
   make(UInt, "unsigned int", 4);
+  make(WChar, "wchar_t", t.wchar_size())->elem =
+      (*this)[t.wchar_size() == 2  ? UShort
+              : t.unsigned_wchar() ? UInt
+                                   : Int];
   make(Long, "long", t.long_size());
   make(ULong, "unsigned long", t.long_size());
   make(LLong, "long long", 8);
@@ -262,7 +263,7 @@ Ty TypeSystem::promote(Ty t) {
   if (t->k == K::Char32)
     return (*this)[K::UInt];
   if (t->k == K::WChar)
-    return (*this)[K::Int];
+    return t->elem;
   return t;
 }
 Ty TypeSystem::unsigned_of(Ty t) {

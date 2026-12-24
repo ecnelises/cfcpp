@@ -69,6 +69,11 @@ struct Target {
   string symbol(string_view s) const;
   string format() const;
   int long_size() const { return os == Windows ? 4 : 8; }
+  int wchar_size() const { return os == Windows ? 2 : 4; }
+  bool unsigned_char() const { return os == Linux && arch != X64; }
+  bool unsigned_wchar() const {
+    return os == Windows || (os == Linux && arch == ARM64);
+  }
   int va_list_size() const {
     if (os == Linux && arch == X64)
       return 24;
