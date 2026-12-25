@@ -34,9 +34,11 @@ class DefinitionIndex {
     vector<DefaultUse> defaults;
   };
   Map<Definition> definitions;
-  Map<Selection> constructors;
-  void select_constructor(const Record &record, const string &kind,
-                          const Variable &field, size_t index, Selection next);
+  enum class Operation { Default, Copy, Move, CopyAssign, MoveAssign };
+  Map<Selection> selections;
+  void select_subobject(const Record &record, Operation operation,
+                        const Variable &field, size_t index, Selection next,
+                        const Function *declaration = nullptr);
   void implicit_default(Expr init);
   static void collect(const Context &ctx, Expr root, Ty result,
                       Definition &definition);

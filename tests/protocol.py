@@ -923,6 +923,86 @@ def lookup_tests():
     replay(observed)
 
 
+def definition_tests():
+    first = "constexpr int n = 21;\ninline int read() { return n; }\n"
+    request = job(first + "int peer(); int main(){ return peer() + read(); }")
+    project = request["project"]
+    project["roots"].append("peer.cpp")
+    second = dict(path="peer.cpp", utf8=first + "int peer(){ return read(); }")
+    project["files"].append(second)
+    equal = submit(request)
+    assert equal["execution"]["return"]["decimal"] == "42"
+    replay(equal)
+    for variant, rule in ((first.replace("21", "22"), "lookup"),
+                          (first.replace("return n;", "return 21;"), "tokens")):
+        second["utf8"] = variant + "int peer(){ return read(); }"
+        for operation in ("check", "run"):
+            conflict = submit(dict(request, operation=operation))
+            assert conflict["translation"]["status"] == "rejected" and "execution" not in conflict
+            error, = conflict["diagnostics"]
+            assert error["code"] == "E.odr.ifndr." + rule
+            assert error["behavior"] == "ill-formed-no-diagnostic-required"
+            previous, = error["notes"]
+            for item, name in ((error, "peer.cpp"), (previous, "m.cpp")):
+                site = item["location"]
+                assert site["file"] == name and site["line"] == 2
+                assert site["span"]["file"] == name
+            replay(conflict)
+
+    # Preserve the use and definition spans across two released ASTs.
+    variants = [
+        ("using T = int;", "using T = long;", "inline T n = 0;", "type"),
+        ("constexpr int n = 1;", "constexpr int n = 2;", "enum class E { k = n };", "value"),
+        ("int f(int);", "int f(long);",
+         "template<class T> int g(T t) { return f(t); }", "lookup"),
+    ]
+    for before, after, definition, rule in variants:
+        project["files"][0]["utf8"] = before + "\n" + definition + "\n"
+        second["utf8"] = after + "\n" + definition + "\n"
+        if rule == "lookup":
+            project["files"][0]["utf8"] += "int first(){return g(1);}"
+            second["utf8"] += "int second(){return g(1);}"
+        outcome = submit(dict(request, operation="check"))
+        error, = outcome["diagnostics"]
+        assert error["code"] == "E.odr.ifndr." + rule
+        assert error["behavior"] == "ill-formed-no-diagnostic-required"
+        assert error["location"]["span"]["file"] == "peer.cpp"
+        previous, = error["notes"]
+        assert previous["location"]["span"]["file"] == "m.cpp"
+        assert previous["location"]["line"] == error["location"]["line"] == 2
+        replay(outcome)
+
+    # Compare the selected declarations as well as the two uses. Both
+    # locations must survive release of the previous unit's AST.
+    for case, rule, origin, earlier in [("ctor-base", "constructor", 5, 4),
+                                       ("copy-member", "constructor", 6, 5),
+                                       ("move-array", "constructor", 6, 5),
+                                       ("assign-member", "assignment", 6, 5),
+                                       ("assign-move-array", "assignment", 6, 5),
+                                       ("assign-named", "assignment", 6, 5),
+                                       ("template-default-type", "default", 2, 2),
+                                       ("template-default-alias", "lookup", 2, 2),
+                                       ("template-default-dependent", "lookup", 2, 2),
+                                       ("default-second", "default", 1, 1)]:
+        base = ROOT / "tests/conformance/cases/diagnostics"
+        right = (base / f"odr-{case}.cpp").read_text().split("*/\n", 1)[1]
+        left = (base / f"units/odr-{case}.cc").read_text()
+        for reverse in (False, True):
+            project["files"][0]["utf8"], second["utf8"] = ((right, left) if reverse else (left, right))
+            result = submit(dict(request, operation="check"))
+            error, = result["diagnostics"]
+            assert error["code"] == "E.odr.ifndr." + rule
+            assert error["behavior"] == "ill-formed-no-diagnostic-required"
+            previous, here, there = error["notes"]
+            for item, file in [(error, "peer.cpp"), (previous, "m.cpp"),
+                               (here, "peer.cpp"), (there, "m.cpp")]:
+                loc = item["location"]
+                assert loc["file"] == loc["span"]["file"] == file
+            assert here["location"]["line"] == (earlier if reverse else origin)
+            assert there["location"]["line"] == (origin if reverse else earlier)
+            replay(result)
+
+
 def tests():
     caps = submit(dict(BASE, operation="capabilities"))["capabilities"]
     assert len(caps["profiles"]) == 4 and caps["revision"]
@@ -935,6 +1015,7 @@ def tests():
     object_events()
     overload_tests()
     lookup_tests()
+    definition_tests()
     proposal_tests()
     assert caps["experiments"]["resolutions"][0]["id"] == "CWG3189-20260519"
     resolution_tests()

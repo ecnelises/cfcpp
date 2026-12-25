@@ -38,8 +38,9 @@ bool comparable(Ty type) {
   error.notes.emplace_back(
       previous, "corresponding declaration or use in the previous definition");
   if (origin && earlier) {
-    auto label =
-        category == "constructor" ? "selected constructor" : "default argument";
+    auto label = category == "constructor"  ? "selected constructor"
+                 : category == "assignment" ? "selected assignment operator"
+                                            : "default argument";
     error.notes.emplace_back(origin,
                              string(label) + " in this translation unit");
     error.notes.emplace_back(earlier, string(label) +
@@ -274,13 +275,25 @@ void DefinitionIndex::add(const Template &pattern,
           std::move(definition));
 }
 
-void DefinitionIndex::select_constructor(const Record &record,
-                                         const string &kind,
-                                         const Variable &field, size_t index,
-                                         Selection next) {
-  auto key = record.name + ":" + kind + ":" +
+void DefinitionIndex::select_subobject(const Record &record,
+                                       Operation operation,
+                                       const Variable &field, size_t index,
+                                       Selection next,
+                                       const Function *declaration) {
+  // A class can have more than one explicitly defaulted overload. Match
+  // corresponding definitions, not all uses of the class in the program.
+  bool assign =
+      operation == Operation::CopyAssign || operation == Operation::MoveAssign;
+  bool move =
+      operation == Operation::Move || operation == Operation::MoveAssign;
+  string kind = operation == Operation::Default ? "default"
+                : move                          ? "move"
+                                                : "copy";
+  string member = assign ? "assignment operator" : "constructor";
+  auto key = record.name + ":" + kind + ":" + member + ":" +
+             (declaration ? declaration->symbol : string{}) + ":" +
              (record.is_union ? field.name : to_string(index));
-  auto [it, inserted] = constructors.try_emplace(key, std::move(next));
+  auto [it, inserted] = selections.try_emplace(key, std::move(next));
   if (inserted)
     return;
   auto &previous = it->second;
@@ -288,14 +301,16 @@ void DefinitionIndex::select_constructor(const Record &record,
     return;
   auto subobject = field.is_base ? "base '" + field.type->name + "'"
                                  : "member '" + field.name + "'";
+  string origin = declaration ? "defaulted " : "implicit ";
   conflict(next.use, previous.use, record.name,
-           "implicit " + kind +
-               " constructor selects different constructors for " + subobject,
-           "constructor", next.declaration, previous.declaration);
+           origin + kind + " " + member + " selects different " + member +
+               "s for " + subobject,
+           assign ? "assignment" : "constructor", next.declaration,
+           previous.declaration);
 }
 
 namespace {
-bool compare_construction(const Record &record) {
+bool compare_subobjects(const Record &record) {
   return !record.enclosing_function && !record.type->unit_local &&
          comparable(record.type) &&
          (!record.primary_template ||
@@ -309,7 +324,7 @@ bool compare_construction(const Record &record) {
 // of expressions to the two calls.
 void DefinitionIndex::implicit_default(Expr init) {
   const auto &record = *init->type->record;
-  if (record.default_ctor.method || !compare_construction(record))
+  if (record.default_ctor.method || !compare_subobjects(record))
     return;
   for (size_t i = 0; i < init->children.size(); ++i) {
     auto part = init->children[i];
@@ -323,8 +338,8 @@ void DefinitionIndex::implicit_default(Expr init) {
     if (!field)
       continue;
     auto &fn = *part->fn;
-    select_constructor(record, "default", *field, i,
-                       {init->loc, fn.loc, fn.symbol, fn.local});
+    select_subobject(record, Operation::Default, *field, i,
+                     {init->loc, fn.loc, fn.symbol, fn.local});
   }
 }
 
@@ -339,41 +354,52 @@ void DefinitionIndex::finish_unit(const Context &ctx) {
   // substitution, an unevaluated operand or a discarded statement can
   // also build a complete initialization tree.
   std::unordered_set<Expr> visited;
-  std::unordered_set<const Record *> defaults, copies, moves;
+  std::unordered_set<const Record *> defaults, copies, moves, copy_assignments,
+      move_assignments;
+  std::unordered_set<const Function *> explicit_operations;
   // Only a memberwise transfer reaches the subobjects. A user-provided
   // call has its own body, and a union copies its object representation.
   auto transfer = [&](auto &&self, const Record &record, const Transfer &plan,
-                      const Loc &use) -> void {
+                      bool assignment, const Loc &use) -> void {
     if (plan.method || plan.deleted || record.is_union ||
-        !compare_construction(record))
+        !compare_subobjects(record))
       return;
-    auto &seen = plan.move ? moves : copies;
-    if (!seen.insert(&record).second)
-      return;
+    if (plan.selected) {
+      if (!plan.selected->defaulted_first() ||
+          !explicit_operations.insert(plan.selected).second)
+        return;
+    } else {
+      auto &seen = assignment
+                       ? (plan.move ? move_assignments : copy_assignments)
+                       : (plan.move ? moves : copies);
+      if (!seen.insert(&record).second)
+        return;
+    }
+    auto operation =
+        assignment ? (plan.move ? Operation::MoveAssign : Operation::CopyAssign)
+                   : (plan.move ? Operation::Move : Operation::Copy);
     for (size_t i = 0; i < record.fields.size(); ++i) {
       auto field = record.fields[i];
-      if (record.abstract && field->is_virtual_base)
+      if (!assignment && record.abstract && field->is_virtual_base)
         continue;
       auto part = field->type;
       while (part->array())
         part = part->elem;
       if (!part->object())
         continue;
-      auto sub = transfer_for(part, false, plan.move,
+      auto sub = transfer_for(part, assignment, plan.move,
                               plan.const_subobject(field, part));
-      if (!plan.selected) {
-        auto fn = sub.selected;
-        auto symbol =
-            fn ? fn->symbol
-               : part->plain->name + (sub.move           ? ":move"
-                                      : sub.const_source ? ":const-copy"
-                                                         : ":copy");
-        if (!symbol.empty())
-          select_constructor(record, plan.move ? "move" : "copy", *field, i,
-                             {use, fn ? fn->loc : part->record->loc,
-                              std::move(symbol), fn && fn->local});
-      }
-      self(self, *part->record, sub, use);
+      auto fn = sub.selected;
+      auto symbol = fn ? fn->symbol
+                       : part->plain->name + (sub.move           ? ":move"
+                                              : sub.const_source ? ":const-copy"
+                                                                 : ":copy");
+      if (!symbol.empty())
+        select_subobject(record, operation, *field, i,
+                         {use, fn ? fn->loc : part->record->loc,
+                          std::move(symbol), fn && fn->local},
+                         plan.selected);
+      self(self, *part->record, sub, assignment, use);
     }
   };
   auto visit = [&](auto &&self, Expr e) -> void {
@@ -384,7 +410,21 @@ void DefinitionIndex::finish_unit(const Context &ctx) {
     if (auto it = ctx.used_transfers.find(e); it != ctx.used_transfers.end()) {
       auto &item = it->second;
       auto step = transfer_for(item.type, false, item.move, item.const_source);
-      transfer(transfer, *item.type->record, step, item.loc);
+      transfer(transfer, *item.type->record, step, false, item.loc);
+    }
+    // [basic.def.odr] A generated assignment odr-uses the member
+    // operators. The expression owns the use even when a trivial copy
+    // emits no calls. Named calls may instead refer to a defaulted body.
+    if (e->kind == N::Assign && e->type && e->type->object()) {
+      auto rhs = e->arg(1);
+      auto step =
+          transfer_for(e->type, true, !rhs->lvalue, rhs->type->is_const);
+      transfer(transfer, *e->type->record, step, true, e->loc);
+    }
+    if ((e->kind == N::Call || e->kind == N::Construct) && e->fn &&
+        e->fn->defaulted_first() && transfer_member(*e->fn)) {
+      auto step = declared_transfer(*e->fn);
+      transfer(transfer, *e->fn->owner, step, !e->fn->ctor, e->loc);
     }
     if (auto it = ctx.transfer_calls.find(e); it != ctx.transfer_calls.end())
       for (auto &call : it->second)
