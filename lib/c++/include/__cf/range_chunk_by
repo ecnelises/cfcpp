@@ -1,0 +1,162 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/indirect_callable>
+#include <__cf/invoke>
+#include <__cf/range_adaptor>
+#include <__cf/range_box>
+#include <__cf/subrange>
+
+namespace std::__cf_ranges {
+template <class V, class F>
+concept Chunkable =
+    ranges::view<V> && ranges::forward_range<V> && is_object_v<F> &&
+    indirect_binary_predicate<F, ranges::iterator_t<V>, ranges::iterator_t<V>>;
+
+// Compare neighbours in source order, including on a backwards walk.
+// There is no transitivity requirement on the predicate.
+template <class I, class S, class F>
+constexpr I chunk_end(I first, S last, F &pred) {
+  if (first == last)
+    return first;
+  auto prev = first;
+  while (++first != last) {
+    if (!std::invoke(pred, *prev, *first))
+      break;
+    prev = first;
+  }
+  return first;
+}
+
+template <class V, class F> class ChunkByIterator {
+  using I = ranges::iterator_t<V>;
+  V *source = nullptr;
+  MovableBox<F> *test = nullptr;
+  I current = I();
+  I next = I();
+
+public:
+  using value_type = ranges::subrange<I>;
+  using difference_type = ranges::range_difference_t<V>;
+  using iterator_category = input_iterator_tag;
+  using iterator_concept =
+      conditional_t<ranges::bidirectional_range<V>, bidirectional_iterator_tag,
+                    forward_iterator_tag>;
+
+  ChunkByIterator() = default;
+  constexpr ChunkByIterator(V &base, MovableBox<F> &pred, I first, I last)
+      : source(std::addressof(base)), test(std::addressof(pred)),
+        current(std::move(first)), next(std::move(last)) {}
+
+  constexpr value_type operator*() const {
+    __builtin_cfcpp_precondition(current != next);
+    return value_type(current, next);
+  }
+  constexpr ChunkByIterator &operator++() {
+    __builtin_cfcpp_precondition(current != next);
+    current = next;
+    next = chunk_end(current, ranges::end(*source), **test);
+    return *this;
+  }
+  constexpr ChunkByIterator operator++(int) {
+    auto copy = *this;
+    ++*this;
+    return copy;
+  }
+  constexpr ChunkByIterator &operator--()
+    requires ranges::bidirectional_range<V>
+  {
+    auto first = ranges::begin(*source);
+    __builtin_cfcpp_precondition(current != first);
+    next = current;
+    --current;
+    while (current != first) {
+      auto prev = current;
+      --prev;
+      if (!std::invoke(**test, *prev, *current))
+        break;
+      current = prev;
+    }
+    return *this;
+  }
+  constexpr ChunkByIterator operator--(int)
+    requires ranges::bidirectional_range<V>
+  {
+    auto copy = *this;
+    --*this;
+    return copy;
+  }
+  friend constexpr bool operator==(const ChunkByIterator &a,
+                                   const ChunkByIterator &b) {
+    return a.current == b.current;
+  }
+  friend constexpr bool operator==(const ChunkByIterator &i,
+                                   default_sentinel_t) {
+    return i.current == i.next;
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class V, class Pred>
+  requires __cf_ranges::Chunkable<V, Pred>
+class chunk_by_view : public view_interface<chunk_by_view<V, Pred>> {
+  using Iter = __cf_ranges::ChunkByIterator<V, Pred>;
+  V source = V();
+  __cf_ranges::MovableBox<Pred> test;
+  __cf_ranges::Cache<iterator_t<V>> cache;
+
+public:
+  chunk_by_view()
+    requires default_initializable<V> && default_initializable<Pred>
+  = default;
+  constexpr explicit chunk_by_view(V base, Pred pred)
+      : source(std::move(base)), test(in_place, std::move(pred)) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr const Pred &pred() const { return *test; }
+  constexpr auto begin() {
+    __builtin_cfcpp_precondition(static_cast<bool>(test));
+    auto first = ranges::begin(source);
+    if (!cache.value)
+      cache.value.emplace(
+          __cf_ranges::chunk_end(first, ranges::end(source), *test));
+    return Iter(source, test, std::move(first), *cache.value);
+  }
+  constexpr auto end() {
+    if constexpr (common_range<V>) {
+      auto last = ranges::end(source);
+      return Iter(source, test, last, last);
+    } else
+      return default_sentinel;
+  }
+};
+template <class R, class Pred>
+chunk_by_view(R &&, Pred) -> chunk_by_view<views::all_t<R>, Pred>;
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+struct ChunkByAdaptor {
+  template <class R, class F>
+    requires ranges::viewable_range<R> &&
+             Chunkable<ranges::views::all_t<R>, decay_t<F>> &&
+             constructible_from<decay_t<F>, F>
+  constexpr auto operator()(R &&r, F &&f) const {
+    using Result = ranges::chunk_by_view<ranges::views::all_t<R>, decay_t<F>>;
+    return Result(ranges::views::all(std::forward<R>(r)), std::forward<F>(f));
+  }
+  template <class F>
+    requires constructible_from<decay_t<F>, F>
+  constexpr auto operator()(F &&f) const {
+    return Bound<ChunkByAdaptor, decay_t<F>>(std::forward<F>(f));
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges::views {
+inline constexpr __cf_ranges::ChunkByAdaptor chunk_by{};
+}
+#endif

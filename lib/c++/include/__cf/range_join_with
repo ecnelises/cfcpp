@@ -1,0 +1,331 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_flatten>
+#include <__cf/range_single>
+#include <variant>
+
+namespace std::__cf_ranges {
+template <class V, class Pattern>
+concept JoinableWith =
+    Flattenable<V> && ranges::view<Pattern> && ranges::forward_range<Pattern> &&
+    common_with<ranges::range_value_t<InnerRange<V>>,
+                ranges::range_value_t<Pattern>> &&
+    common_reference_with<ranges::range_reference_t<InnerRange<V>>,
+                          ranges::range_reference_t<Pattern>> &&
+    common_reference_with<ranges::range_rvalue_reference_t<InnerRange<V>>,
+                          ranges::range_rvalue_reference_t<Pattern>>;
+
+template <class V, class P, bool = FlatForward<V>> struct JoinWithCategory {};
+template <class V, class P> struct JoinWithCategory<V, P, true> {
+  using Ref = common_reference_t<ranges::range_reference_t<InnerRange<V>>,
+                                 ranges::range_reference_t<P>>;
+  template <class Tag>
+  static constexpr bool supports =
+      is_reference_v<Ref> && derived_from<LegacyTag<V>, Tag> &&
+      derived_from<LegacyTag<InnerRange<V>>, Tag> &&
+      derived_from<LegacyTag<P>, Tag>;
+  using iterator_category =
+      conditional_t<supports<bidirectional_iterator_tag> &&
+                        ranges::common_range<InnerRange<V>> &&
+                        ranges::common_range<P>,
+                    bidirectional_iterator_tag,
+                    conditional_t<supports<forward_iterator_tag>,
+                                  forward_iterator_tag, input_iterator_tag>>;
+};
+
+template <class V, class Pattern, bool Const>
+struct JoinWithIterator
+    : JoinWithCategory<Qualified<Const, V>, Qualified<Const, Pattern>> {
+  using Base = Qualified<Const, V>;
+  using Delimiter = Qualified<Const, Pattern>;
+  using Inner = InnerRange<Base>;
+  using I = ranges::iterator_t<Inner>;
+  using D = ranges::iterator_t<Delimiter>;
+  using O = ranges::iterator_t<Base>;
+  using Position = FlatPosition<V, Const>;
+  using State = typename Position::State;
+  static constexpr bool reversible = FlatBidirectional<Base> &&
+                                     ranges::bidirectional_range<Delimiter> &&
+                                     ranges::common_range<Delimiter>;
+  using iterator_concept =
+      conditional_t<reversible, bidirectional_iterator_tag,
+                    conditional_t<FlatForward<Base>, forward_iterator_tag,
+                                  input_iterator_tag>>;
+  using value_type = common_type_t<iter_value_t<I>, iter_value_t<D>>;
+  using difference_type =
+      common_type_t<iter_difference_t<O>, iter_difference_t<I>,
+                    iter_difference_t<D>>;
+  using reference =
+      common_reference_t<iter_reference_t<I>, iter_reference_t<D>>;
+  using Rvalue = common_reference_t<iter_rvalue_reference_t<I>,
+                                    iter_rvalue_reference_t<D>>;
+
+  Position where;
+  Delimiter *pattern = nullptr;
+  variant<D, I> current;
+
+  // While traversing a delimiter the outer iterator already denotes
+  // the next inner range. Refresh a prvalue only after the delimiter.
+  constexpr void satisfy() {
+    for (;;) {
+      if (current.index() == 0) {
+        if (std::get<0>(current) != ranges::end(*pattern))
+          return;
+        current.template emplace<1>(ranges::begin(where.refresh()));
+      } else {
+        if (std::get<1>(current) != ranges::end(where.read()))
+          return;
+        ++where.outer();
+        if (where.done()) {
+          if constexpr (is_reference_v<Inner>)
+            current.template emplace<0>();
+          return;
+        }
+        current.template emplace<0>(ranges::begin(*pattern));
+      }
+    }
+  }
+  constexpr void start() {
+    if (!where.done()) {
+      current.template emplace<1>(ranges::begin(where.refresh()));
+      satisfy();
+    }
+  }
+
+  JoinWithIterator() = default;
+  constexpr JoinWithIterator(State &s, Delimiter &p, O it)
+      : where(s, std::move(it)), pattern(std::addressof(p)) {
+    start();
+  }
+  constexpr JoinWithIterator(State &s, Delimiter &p)
+      : where(s), pattern(std::addressof(p)) {
+    start();
+  }
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, O> &&
+             convertible_to<ranges::iterator_t<InnerRange<V>>, I> &&
+             convertible_to<ranges::iterator_t<Pattern>, D>)
+  constexpr JoinWithIterator(JoinWithIterator<V, Pattern, C> other)
+      : where(std::move(other.where)), pattern(other.pattern) {
+    if (other.current.index() == 0)
+      current.template emplace<0>(std::get<0>(std::move(other.current)));
+    else
+      current.template emplace<1>(std::get<1>(std::move(other.current)));
+  }
+
+  constexpr reference operator*() const {
+    if (current.index() == 0)
+      return *std::get<0>(current);
+    return *std::get<1>(current);
+  }
+  constexpr JoinWithIterator &operator++() {
+    if (current.index() == 0)
+      ++std::get<0>(current);
+    else
+      ++std::get<1>(current);
+    satisfy();
+    return *this;
+  }
+  constexpr void operator++(int) { ++*this; }
+  constexpr JoinWithIterator operator++(int)
+    requires FlatForward<Base>
+  {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr JoinWithIterator &operator--()
+    requires reversible
+  {
+    if (where.done()) {
+      --where.outer();
+      current.template emplace<1>(ranges::end(where.read()));
+    }
+    for (;;) {
+      if (current.index() == 0) {
+        if (std::get<0>(current) != ranges::begin(*pattern)) {
+          --std::get<0>(current);
+          return *this;
+        }
+        --where.outer();
+        current.template emplace<1>(ranges::end(where.read()));
+      } else {
+        if (std::get<1>(current) != ranges::begin(where.read())) {
+          --std::get<1>(current);
+          return *this;
+        }
+        current.template emplace<0>(ranges::end(*pattern));
+      }
+    }
+  }
+  constexpr JoinWithIterator operator--(int)
+    requires reversible
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  friend constexpr bool operator==(const JoinWithIterator &x,
+                                   const JoinWithIterator &y)
+    requires(is_reference_v<Inner> && ranges::forward_range<Base> &&
+             equality_comparable<I>)
+  {
+    if (x.where.outer() != y.where.outer() ||
+        x.current.index() != y.current.index())
+      return false;
+    if (x.current.index() == 0)
+      return std::get<0>(x.current) == std::get<0>(y.current);
+    return std::get<1>(x.current) == std::get<1>(y.current);
+  }
+  friend constexpr Rvalue iter_move(const JoinWithIterator &x) {
+    if (x.current.index() == 0)
+      return ranges::iter_move(std::get<0>(x.current));
+    return ranges::iter_move(std::get<1>(x.current));
+  }
+  template <class T>
+  static constexpr void swap_one(const T &it, const JoinWithIterator &y) {
+    if (y.current.index() == 0)
+      ranges::iter_swap(it, std::get<0>(y.current));
+    else
+      ranges::iter_swap(it, std::get<1>(y.current));
+  }
+  friend constexpr void iter_swap(const JoinWithIterator &x,
+                                  const JoinWithIterator &y)
+    requires indirectly_swappable<I, D>
+  {
+    if (x.current.index() == 0)
+      swap_one(std::get<0>(x.current), y);
+    else
+      swap_one(std::get<1>(x.current), y);
+  }
+};
+
+template <class V, class Pattern, bool Const> struct JoinWithSentinel {
+  using S = ranges::sentinel_t<Qualified<Const, V>>;
+  S last = S();
+  JoinWithSentinel() = default;
+  constexpr explicit JoinWithSentinel(S end) : last(std::move(end)) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::sentinel_t<V>, S>)
+  constexpr JoinWithSentinel(JoinWithSentinel<V, Pattern, C> other)
+      : last(std::move(other.last)) {}
+  template <bool C>
+    requires sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr bool operator==(const JoinWithIterator<V, Pattern, C> &x,
+                                   const JoinWithSentinel &y) {
+    return x.where.outer() == y.last;
+  }
+};
+template <class R> using InnerValue = ranges::range_value_t<InnerRange<R>>;
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class V, class Pattern>
+  requires __cf_ranges::JoinableWith<V, Pattern>
+class join_with_view : public view_interface<join_with_view<V, Pattern>> {
+  static constexpr bool simple =
+      __cf_ranges::SimpleView<V> && __cf_ranges::SimpleView<Pattern>;
+  static constexpr bool readable =
+      __cf_ranges::FlatConst<V> && forward_range<const Pattern>;
+  __cf_ranges::FlatSource<V> state;
+  Pattern pattern = Pattern();
+
+public:
+  join_with_view()
+    requires default_initializable<V> && default_initializable<Pattern>
+  = default;
+  constexpr explicit join_with_view(V base, Pattern p)
+      : state(std::move(base)), pattern(std::move(p)) {}
+  template <input_range R>
+    requires constructible_from<V, views::all_t<R>> &&
+                 constructible_from<Pattern,
+                                    single_view<__cf_ranges::InnerValue<V>>>
+  constexpr explicit join_with_view(R &&r, __cf_ranges::InnerValue<V> e)
+      : state(views::all(std::forward<R>(r))),
+        pattern(views::single(std::move(e))) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return state.base;
+  }
+  constexpr V base() && { return std::move(state.base); }
+  constexpr auto begin() {
+    if constexpr (forward_range<V>) {
+      constexpr bool use_const = simple && is_reference_v<range_reference_t<V>>;
+      return __cf_ranges::JoinWithIterator<V, Pattern, use_const>(
+          state, pattern, ranges::begin(state.base));
+    } else {
+      state.outer.value.emplace(ranges::begin(state.base));
+      return __cf_ranges::JoinWithIterator<V, Pattern, false>(state, pattern);
+    }
+  }
+  constexpr auto begin() const
+    requires readable
+  {
+    return __cf_ranges::JoinWithIterator<V, Pattern, true>(
+        state, pattern, ranges::begin(state.base));
+  }
+  constexpr auto end() {
+    if constexpr (__cf_ranges::FlatCommon<V>)
+      return __cf_ranges::JoinWithIterator<V, Pattern, simple>(
+          state, pattern, ranges::end(state.base));
+    else
+      return __cf_ranges::JoinWithSentinel<V, Pattern, simple>(
+          ranges::end(state.base));
+  }
+  constexpr auto end() const
+    requires readable
+  {
+    if constexpr (__cf_ranges::FlatCommon<const V>)
+      return __cf_ranges::JoinWithIterator<V, Pattern, true>(
+          state, pattern, ranges::end(state.base));
+    else
+      return __cf_ranges::JoinWithSentinel<V, Pattern, true>(
+          ranges::end(state.base));
+  }
+};
+template <class R, class P>
+join_with_view(R &&, P &&) -> join_with_view<views::all_t<R>, views::all_t<P>>;
+template <input_range R>
+join_with_view(R &&, __cf_ranges::InnerValue<R>)
+    -> join_with_view<views::all_t<R>, single_view<__cf_ranges::InnerValue<R>>>;
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+template <class R, class P>
+concept PatternJoin =
+    ranges::viewable_range<P> &&
+    JoinableWith<ranges::views::all_t<R>, ranges::views::all_t<P>>;
+template <class R, class E>
+concept ElementJoin =
+    convertible_to<E, InnerValue<R>> &&
+    JoinableWith<ranges::views::all_t<R>, ranges::single_view<InnerValue<R>>>;
+
+struct JoinWithAdaptor {
+  template <class R, class P>
+    requires ranges::viewable_range<R> &&
+             (PatternJoin<R, P> || ElementJoin<R, P>)
+  constexpr auto operator()(R &&r, P &&p) const {
+    using Base = ranges::views::all_t<R>;
+    if constexpr (PatternJoin<R, P>) {
+      using Result = ranges::join_with_view<Base, ranges::views::all_t<P>>;
+      return Result(ranges::views::all(std::forward<R>(r)),
+                    ranges::views::all(std::forward<P>(p)));
+    } else {
+      using Result =
+          ranges::join_with_view<Base, ranges::single_view<InnerValue<R>>>;
+      return Result(std::forward<R>(r), std::forward<P>(p));
+    }
+  }
+  template <class P>
+    requires constructible_from<decay_t<P>, P>
+  constexpr auto operator()(P &&p) const {
+    return Bound<JoinWithAdaptor, decay_t<P>>(std::forward<P>(p));
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges::views {
+inline constexpr __cf_ranges::JoinWithAdaptor join_with{};
+}
+#endif

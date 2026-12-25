@@ -1,0 +1,123 @@
+#pragma once
+#include <__cf/range_adaptor>
+
+namespace std::__cf_ranges {
+template <class V> using InnerRange = ranges::range_reference_t<V>;
+template <class V>
+concept Flattenable =
+    ranges::view<V> && ranges::input_range<V> &&
+    ranges::input_range<InnerRange<V>>
+#if __cplusplus < 202302L
+    && (is_reference_v<InnerRange<V>> || ranges::view<ranges::range_value_t<V>>)
+#endif
+    ;
+template <class V>
+concept FlatForward =
+    is_reference_v<InnerRange<V>> && ranges::forward_range<V> &&
+    ranges::forward_range<InnerRange<V>>;
+template <class V>
+concept FlatCommon = FlatForward<V> && ranges::common_range<V> &&
+                     ranges::common_range<InnerRange<V>>;
+template <class V>
+concept FlatBidirectional =
+    is_reference_v<InnerRange<V>> && ranges::bidirectional_range<V> &&
+    ranges::bidirectional_range<InnerRange<V>> &&
+    ranges::common_range<InnerRange<V>>;
+template <class V>
+concept FlatConst =
+#if __cplusplus < 202302L
+    ranges::input_range<const V> &&
+#else
+    ranges::forward_range<const V> &&
+#endif
+    is_reference_v<InnerRange<const V>> &&
+    ranges::input_range<InnerRange<const V>>;
+
+template <class V>
+using LegacyTag =
+    typename iterator_traits<ranges::iterator_t<V>>::iterator_category;
+
+// Initialize the cached object directly from the outer iterator. The
+// expression can produce a prvalue with no copy or move constructor.
+template <class V> struct FlatValue {
+  remove_cv_t<InnerRange<V>> value;
+  constexpr explicit FlatValue(const ranges::iterator_t<V> &it) : value(*it) {}
+};
+template <class V> struct FlatSource {
+  V base = V();
+#if __cplusplus >= 202302L
+  conditional_t<ranges::forward_range<V>, NoCache, Cache<ranges::iterator_t<V>>>
+      outer;
+  conditional_t<is_reference_v<InnerRange<V>>, NoCache, Cache<FlatValue<V>>>
+      inner;
+#else
+  conditional_t<is_reference_v<InnerRange<V>>, NoCache, InnerRange<V>> inner;
+#endif
+  FlatSource()
+    requires default_initializable<V>
+  = default;
+  constexpr explicit FlatSource(V v) : base(std::move(v)) {}
+};
+
+// A forward iterator owns its position. Since C++23, a single-pass
+// source keeps one shared outer iterator in the view.
+template <class V, bool Const> struct FlatPosition {
+  using Base = Qualified<Const, V>;
+  using State = Qualified<Const, FlatSource<V>>;
+  using O = ranges::iterator_t<Base>;
+  State *source = nullptr;
+#if __cplusplus >= 202302L
+  conditional_t<ranges::forward_range<Base>, O, NoCache> position{};
+#else
+  O position{};
+#endif
+  FlatPosition() = default;
+  constexpr FlatPosition(State &s, O it)
+      : source(std::addressof(s)), position(std::move(it)) {}
+  constexpr explicit FlatPosition(State &s) : source(std::addressof(s)) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, O>)
+  constexpr FlatPosition(FlatPosition<V, C> other)
+      : source(other.source), position(std::move(other.position)) {}
+  constexpr O &outer() {
+#if __cplusplus >= 202302L
+    if constexpr (!ranges::forward_range<Base>)
+      return *source->outer.value;
+    else
+#endif
+      return position;
+  }
+  constexpr const O &outer() const {
+#if __cplusplus >= 202302L
+    if constexpr (!ranges::forward_range<Base>)
+      return *source->outer.value;
+    else
+#endif
+      return position;
+  }
+  constexpr bool done() const { return outer() == ranges::end(source->base); }
+  constexpr auto &read() {
+    if constexpr (is_reference_v<InnerRange<Base>>) {
+      auto &&r = *outer();
+      return static_cast<remove_reference_t<InnerRange<Base>> &>(r);
+    } else {
+#if __cplusplus >= 202302L
+      return source->inner.value->value;
+#else
+      return source->inner;
+#endif
+    }
+  }
+  constexpr auto &refresh() {
+    if constexpr (is_reference_v<InnerRange<Base>>)
+      return read();
+    else {
+#if __cplusplus >= 202302L
+      return source->inner.value.emplace(outer()).value;
+#else
+      return source->inner = *outer();
+#endif
+    }
+  }
+};
+} // namespace std::__cf_ranges

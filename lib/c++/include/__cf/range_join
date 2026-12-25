@@ -1,0 +1,235 @@
+#pragma once
+#include <__cf/range_flatten>
+
+namespace std::__cf_ranges {
+template <class V, bool = FlatForward<V>> struct JoinCategory {
+#if __cplusplus < 202302L
+  using iterator_category = input_iterator_tag;
+#endif
+};
+template <class V> struct JoinCategory<V, true> {
+  using Out = LegacyTag<V>;
+  using In = LegacyTag<InnerRange<V>>;
+  using iterator_category =
+      conditional_t<derived_from<Out, bidirectional_iterator_tag> &&
+#if __cplusplus >= 202302L
+                        ranges::common_range<InnerRange<V>> &&
+#endif
+                        derived_from<In, bidirectional_iterator_tag>,
+                    bidirectional_iterator_tag,
+                    conditional_t<derived_from<Out, forward_iterator_tag> &&
+                                      derived_from<In, forward_iterator_tag>,
+                                  forward_iterator_tag, input_iterator_tag>>;
+};
+
+template <class V, bool Const>
+struct JoinIterator : JoinCategory<Qualified<Const, V>> {
+  using Base = Qualified<Const, V>;
+  using Inner = InnerRange<Base>;
+  using O = ranges::iterator_t<Base>;
+  using I = ranges::iterator_t<Inner>;
+  using Position = FlatPosition<V, Const>;
+  using State = typename Position::State;
+  using iterator_concept = conditional_t<
+#if __cplusplus < 202302L
+      is_reference_v<Inner> && ranges::bidirectional_range<Base> &&
+          ranges::bidirectional_range<Inner>,
+#else
+      FlatBidirectional<Base>,
+#endif
+      bidirectional_iterator_tag,
+      conditional_t<FlatForward<Base>, forward_iterator_tag,
+                    input_iterator_tag>>;
+  using value_type = iter_value_t<I>;
+  using difference_type =
+      common_type_t<iter_difference_t<O>, iter_difference_t<I>>;
+  Position where;
+  optional<I> current;
+
+  constexpr void satisfy() {
+    while (!where.done()) {
+      auto &row = where.refresh();
+      current.emplace(ranges::begin(row));
+      if (*current != ranges::end(row))
+        return;
+      ++where.outer();
+    }
+    if constexpr (is_reference_v<Inner>)
+      current.reset();
+  }
+  JoinIterator() = default;
+  constexpr JoinIterator(State &s, O it) : where(s, std::move(it)) {
+    satisfy();
+  }
+  constexpr explicit JoinIterator(State &s) : where(s) { satisfy(); }
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, O> &&
+             convertible_to<ranges::iterator_t<InnerRange<V>>, I>)
+  constexpr JoinIterator(JoinIterator<V, C> other)
+      : where(std::move(other.where)) {
+    if (other.current)
+      current.emplace(std::move(*other.current));
+  }
+  constexpr decltype(auto) operator*() const { return **current; }
+#if __cplusplus < 202302L
+  constexpr O operator->() const
+    requires((is_pointer_v<O> || requires(const O &it) { it.operator->(); }) &&
+             copyable<O>)
+#else
+  constexpr I operator->() const
+    requires((is_pointer_v<I> || requires(const I &it) { it.operator->(); }) &&
+             copyable<I>)
+#endif
+  {
+    return *current;
+  }
+  constexpr JoinIterator &operator++() {
+    if (++*current == ranges::end(where.read())) {
+      ++where.outer();
+      satisfy();
+    }
+    return *this;
+  }
+  constexpr void operator++(int) { ++*this; }
+  constexpr JoinIterator operator++(int)
+    requires FlatForward<Base>
+  {
+    auto prior = *this;
+    ++*this;
+    return prior;
+  }
+  constexpr JoinIterator &operator--()
+    requires FlatBidirectional<Base>
+  {
+    if (where.done()) {
+      --where.outer();
+      current.emplace(ranges::end(where.read()));
+    }
+    while (*current == ranges::begin(where.read())) {
+      --where.outer();
+      current.emplace(ranges::end(where.read()));
+    }
+    --*current;
+    return *this;
+  }
+  constexpr JoinIterator operator--(int)
+    requires FlatBidirectional<Base>
+  {
+    auto prior = *this;
+    --*this;
+    return prior;
+  }
+  friend constexpr bool operator==(const JoinIterator &x, const JoinIterator &y)
+    requires(is_reference_v<Inner> &&
+#if __cplusplus < 202302L
+             equality_comparable<O> &&
+#else
+             ranges::forward_range<Base> &&
+#endif
+             equality_comparable<I>)
+  {
+    return x.where.outer() == y.where.outer() && x.current == y.current;
+  }
+  friend constexpr decltype(auto) iter_move(const JoinIterator &it) noexcept(
+      noexcept(ranges::iter_move(*it.current))) {
+    return ranges::iter_move(*it.current);
+  }
+  friend constexpr void
+  iter_swap(const JoinIterator &x, const JoinIterator &y) noexcept(
+      noexcept(ranges::iter_swap(*x.current, *y.current)))
+    requires indirectly_swappable<I>
+  {
+    ranges::iter_swap(*x.current, *y.current);
+  }
+};
+template <class V, bool Const> struct JoinSentinel {
+  using S = ranges::sentinel_t<Qualified<Const, V>>;
+  S last = S();
+  JoinSentinel() = default;
+  constexpr explicit JoinSentinel(S end) : last(std::move(end)) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::sentinel_t<V>, S>)
+  constexpr JoinSentinel(JoinSentinel<V, C> other)
+      : last(std::move(other.last)) {}
+  template <bool C>
+    requires sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr bool operator==(const JoinIterator<V, C> &x,
+                                   const JoinSentinel &y) {
+    return x.where.outer() == y.last;
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class V>
+  requires __cf_ranges::Flattenable<V>
+class join_view : public view_interface<join_view<V>> {
+  static constexpr bool simple = __cf_ranges::SimpleView<V>;
+  __cf_ranges::FlatSource<V> state;
+
+public:
+  join_view()
+    requires default_initializable<V>
+  = default;
+  constexpr explicit join_view(V base) : state(std::move(base)) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return state.base;
+  }
+  constexpr V base() && { return std::move(state.base); }
+  constexpr auto begin() {
+#if __cplusplus >= 202302L
+    if constexpr (!forward_range<V>) {
+      state.outer.value.emplace(ranges::begin(state.base));
+      return __cf_ranges::JoinIterator<V, false>(state);
+    } else
+#endif
+    {
+      constexpr bool use_const = simple && is_reference_v<range_reference_t<V>>;
+      return __cf_ranges::JoinIterator<V, use_const>(state,
+                                                     ranges::begin(state.base));
+    }
+  }
+  constexpr auto begin() const
+    requires __cf_ranges::FlatConst<V>
+  {
+    return __cf_ranges::JoinIterator<V, true>(state, ranges::begin(state.base));
+  }
+  constexpr auto end() {
+    if constexpr (__cf_ranges::FlatCommon<V>)
+      return __cf_ranges::JoinIterator<V, simple>(state,
+                                                  ranges::end(state.base));
+    else
+      return __cf_ranges::JoinSentinel<V, simple>(ranges::end(state.base));
+  }
+  constexpr auto end() const
+    requires __cf_ranges::FlatConst<V>
+  {
+    if constexpr (__cf_ranges::FlatCommon<const V>)
+      return __cf_ranges::JoinIterator<V, true>(state, ranges::end(state.base));
+    else
+      return __cf_ranges::JoinSentinel<V, true>(ranges::end(state.base));
+  }
+};
+template <class R> join_view(R &&) -> join_view<views::all_t<R>>;
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+struct JoinAdaptor : Closure<JoinAdaptor> {
+  template <class R>
+    requires ranges::viewable_range<R> && Flattenable<ranges::views::all_t<R>>
+  constexpr auto operator()(R &&r) const {
+#if __cplusplus >= 202302L
+    using Result = ranges::join_view<ranges::views::all_t<R>>;
+    return Result(ranges::views::all(std::forward<R>(r)));
+#else
+    return ranges::join_view(std::forward<R>(r));
+#endif
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges::views {
+inline constexpr __cf_ranges::JoinAdaptor join{};
+}
