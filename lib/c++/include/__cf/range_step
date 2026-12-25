@@ -1,0 +1,339 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_slice>
+#include <__cf/range_transform>
+#include <limits>
+
+namespace std::__cf_ranges {
+template <class D> constexpr D step_count(D length, D width) {
+  return length / width + (length % width != 0);
+}
+template <class Base, bool Forward = ranges::forward_range<Base>>
+struct StepCategory {};
+template <class Base> struct StepCategory<Base, true> {
+  using Underlying =
+      typename iterator_traits<ranges::iterator_t<Base>>::iterator_category;
+  using iterator_category =
+      conditional_t<derived_from<Underlying, random_access_iterator_tag>,
+                    random_access_iterator_tag, Underlying>;
+};
+
+template <class Base, bool Chunks> struct StepTraits : StepCategory<Base> {
+  using value_type = ranges::range_value_t<Base>;
+};
+template <class Base> struct StepTraits<Base, true> {
+  using iterator_category = input_iterator_tag;
+  using value_type = decltype(ranges::views::take(
+      declval<ranges::subrange<ranges::iterator_t<Base>,
+                               ranges::sentinel_t<Base>>>(),
+      declval<ranges::range_difference_t<Base>>()));
+};
+
+// [range.stride.iterator], [range.chunk.fwd.iter] After a partial step
+// the base position is at the physical end. The unused part belongs to
+// this iterator, so stepping back or subtracting works without a parent.
+template <class V, bool Const, bool Chunks>
+struct StepIterator : StepTraits<Qualified<Const, V>, Chunks> {
+  using Base = Qualified<Const, V>;
+  using I = ranges::iterator_t<Base>;
+  using S = ranges::sentinel_t<Base>;
+  using iterator_concept = ViewTag<Base>;
+  using difference_type = ranges::range_difference_t<Base>;
+  I current = I();
+  S last = S();
+  difference_type width = 0;
+  difference_type missing = 0;
+
+  StepIterator()
+    requires default_initializable<I>
+  = default;
+  constexpr StepIterator(I it, S end, difference_type step,
+                         difference_type gap = 0)
+      : current(std::move(it)), last(std::move(end)), width(step),
+        missing(gap) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, I> &&
+             convertible_to<ranges::sentinel_t<V>, S>)
+  constexpr StepIterator(StepIterator<V, C, Chunks> other)
+      : current(std::move(other.current)), last(std::move(other.last)),
+        width(other.width), missing(other.missing) {}
+
+  constexpr decltype(auto) base() const & noexcept(!Chunks) {
+    if constexpr (Chunks)
+      return I(current);
+    else
+      return (current);
+  }
+  constexpr I base() && requires(!Chunks) {
+    return std::move(current);
+  } constexpr decltype(auto) operator*() const {
+    if constexpr (Chunks)
+      return ranges::views::take(ranges::subrange(current, last), width);
+    else
+      return *current;
+  }
+  constexpr StepIterator &operator++() {
+    __builtin_cfcpp_precondition(current != last);
+    missing = ranges::advance(current, width, last);
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (ranges::forward_range<Base>) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  constexpr StepIterator &operator--()
+    requires ranges::bidirectional_range<Base>
+  {
+    ranges::advance(current, missing - width);
+    missing = 0;
+    return *this;
+  }
+  constexpr StepIterator operator--(int)
+    requires ranges::bidirectional_range<Base>
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr StepIterator &operator+=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    // Leave one bounded step at the end. In particular n*width need not
+    // fit when the final step is short, in either direction.
+    if (n > 0) {
+      if constexpr (sized_sentinel_for<S, I>)
+        __builtin_cfcpp_precondition(n <= step_count(last - current, width));
+      __builtin_cfcpp_precondition(
+          n - 1 <= numeric_limits<difference_type>::max() / width);
+      current += (n - 1) * width;
+      ++*this;
+    } else if (n < 0) {
+      --*this;
+      __builtin_cfcpp_precondition(
+          n + 1 >= numeric_limits<difference_type>::min() / width);
+      current += (n + 1) * width;
+    }
+    return *this;
+  }
+  constexpr StepIterator &operator-=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    __builtin_cfcpp_precondition(n != numeric_limits<difference_type>::min());
+    return *this += -n;
+  }
+  constexpr decltype(auto) operator[](difference_type n) const
+    requires ranges::random_access_range<Base>
+  {
+    return *(*this + n);
+  }
+
+  friend constexpr bool operator==(const StepIterator &it, default_sentinel_t) {
+    return it.current == it.last;
+  }
+  friend constexpr bool operator==(const StepIterator &a, const StepIterator &b)
+    requires equality_comparable<I>
+  {
+    return a.current == b.current;
+  }
+  friend constexpr bool operator<(const StepIterator &a, const StepIterator &b)
+    requires ranges::random_access_range<Base>
+  {
+    return a.current < b.current;
+  }
+  friend constexpr bool operator>(const StepIterator &a, const StepIterator &b)
+    requires ranges::random_access_range<Base>
+  {
+    return b < a;
+  }
+  friend constexpr bool operator<=(const StepIterator &a, const StepIterator &b)
+    requires ranges::random_access_range<Base>
+  {
+    return !(b < a);
+  }
+  friend constexpr bool operator>=(const StepIterator &a, const StepIterator &b)
+    requires ranges::random_access_range<Base>
+  {
+    return !(a < b);
+  }
+  friend constexpr auto operator<=>(const StepIterator &a,
+                                    const StepIterator &b)
+    requires ranges::random_access_range<Base> && three_way_comparable<I>
+  {
+    return a.current <=> b.current;
+  }
+  friend constexpr StepIterator operator+(StepIterator i, difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    i += n;
+    return i;
+  }
+  friend constexpr StepIterator operator+(difference_type n, StepIterator i)
+    requires ranges::random_access_range<Base>
+  {
+    i += n;
+    return i;
+  }
+  friend constexpr StepIterator operator-(StepIterator i, difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    i -= n;
+    return i;
+  }
+
+  friend constexpr difference_type operator-(const StepIterator &a,
+                                             const StepIterator &b)
+    requires sized_sentinel_for<I, I>
+  {
+    auto delta = a.current - b.current;
+    auto full = delta / a.width;
+    auto tail = delta % a.width;
+    if constexpr (ranges::forward_range<Base>) {
+      // The adjusted distance can exceed the largest difference. Keep
+      // the quotient separate and combine just the two remainders.
+      auto gap = a.missing - b.missing;
+      if (tail > 0 && gap >= a.width - tail)
+        return full + 1;
+      if (tail < 0 && gap <= -a.width - tail)
+        return full - 1;
+      return full;
+    } else
+      return full + (tail > 0) - (tail < 0);
+  }
+  friend constexpr difference_type operator-(default_sentinel_t,
+                                             const StepIterator &it)
+    requires sized_sentinel_for<S, I>
+  {
+    return step_count(it.last - it.current, it.width);
+  }
+  friend constexpr difference_type operator-(const StepIterator &it,
+                                             default_sentinel_t s)
+    requires sized_sentinel_for<S, I>
+  {
+    return -(s - it);
+  }
+
+  friend constexpr decltype(auto) iter_move(const StepIterator &it) noexcept(
+      noexcept(ranges::iter_move(it.current)))
+    requires(!Chunks)
+  {
+    return ranges::iter_move(it.current);
+  }
+  friend constexpr void
+  iter_swap(const StepIterator &a, const StepIterator &b) noexcept(
+      noexcept(ranges::iter_swap(a.current, b.current)))
+    requires(!Chunks && indirectly_swappable<I>)
+  {
+    ranges::iter_swap(a.current, b.current);
+  }
+};
+
+template <class Derived, class V, bool Chunks>
+class StepView : public ranges::view_interface<Derived> {
+  V source;
+  using D = ranges::range_difference_t<V>;
+  template <bool C> using Iter = StepIterator<V, C, Chunks>;
+
+  template <bool C> static constexpr auto finish(Qualified<C, V> &v, D n) {
+    using Base = Qualified<C, V>;
+    if constexpr (ranges::common_range<Base> && ranges::sized_range<Base> &&
+                  ranges::forward_range<Base>) {
+      auto missing = (n - ranges::distance(v) % n) % n;
+      auto end = ranges::end(v);
+      return Iter<C>(end, end, n, missing);
+    } else if constexpr (ranges::common_range<Base> &&
+                         !ranges::bidirectional_range<Base>) {
+      auto end = ranges::end(v);
+      return Iter<C>(end, end, n);
+    } else
+      return default_sentinel;
+  }
+
+protected:
+  D step;
+  constexpr StepView(V base, D n) : source(std::move(base)), step(n) {
+    __builtin_cfcpp_precondition(n > 0);
+  }
+
+public:
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr auto begin()
+    requires(!SimpleView<V>)
+  {
+    return Iter<false>(ranges::begin(source), ranges::end(source), step);
+  }
+  constexpr auto begin() const
+    requires(ranges::range<const V> &&
+             (!Chunks || ranges::forward_range<const V>))
+  {
+    return Iter<true>(ranges::begin(source), ranges::end(source), step);
+  }
+  constexpr auto end()
+    requires(!SimpleView<V>)
+  {
+    return finish<false>(source, step);
+  }
+  constexpr auto end() const
+    requires(ranges::range<const V> &&
+             (!Chunks || ranges::forward_range<const V>))
+  {
+    return finish<true>(source, step);
+  }
+
+  constexpr auto size()
+    requires ranges::sized_range<V>
+  {
+    return static_cast<make_unsigned_t<D>>(
+        step_count(ranges::distance(source), step));
+  }
+  constexpr auto size() const
+    requires ranges::sized_range<const V>
+  {
+    using Diff = ranges::range_difference_t<const V>;
+    return static_cast<make_unsigned_t<Diff>>(
+        step_count(ranges::distance(source), static_cast<Diff>(step)));
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires ranges::approximately_sized_range<V>
+  {
+    return static_cast<make_unsigned_t<D>>(
+        step_count(static_cast<D>(ranges::reserve_hint(source)), step));
+  }
+  constexpr auto reserve_hint() const
+    requires ranges::approximately_sized_range<const V>
+  {
+    using Diff = ranges::range_difference_t<const V>;
+    return static_cast<make_unsigned_t<Diff>>(
+        step_count(static_cast<Diff>(ranges::reserve_hint(source)),
+                   static_cast<Diff>(step)));
+  }
+#endif
+};
+
+template <template <class> class View, bool Forward = false>
+struct StepAdaptor {
+  template <class R, class N>
+    requires(ranges::viewable_range<R> && ranges::input_range<R> &&
+             (!Forward || ranges::forward_range<R>) &&
+             convertible_to<N, ranges::range_difference_t<R>>)
+  constexpr auto operator()(R &&r, N &&n) const {
+    return View<ranges::views::all_t<R>>(ranges::views::all(std::forward<R>(r)),
+                                         std::forward<N>(n));
+  }
+  template <class N>
+    requires constructible_from<decay_t<N>, N>
+  constexpr auto operator()(N &&n) const {
+    return Bound<StepAdaptor, decay_t<N>>(std::forward<N>(n));
+  }
+};
+} // namespace std::__cf_ranges
+#endif

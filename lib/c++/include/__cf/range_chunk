@@ -1,0 +1,221 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_step>
+
+namespace std::__cf_ranges {
+// [range.chunk.view.input] Outer and inner iterators use the same cursor.
+// The current group lasts until the outer iterator advances, even after
+// the inner iterator has consumed its last element.
+template <class V> struct ChunkCursor {
+  using D = ranges::range_difference_t<V>;
+  using I = ranges::iterator_t<V>;
+  using S = ranges::sentinel_t<V>;
+  V source;
+  D width;
+  D remaining = 0;
+  Cache<I> current;
+
+  constexpr ChunkCursor(V base, D n) : source(std::move(base)), width(n) {
+    __builtin_cfcpp_precondition(n > 0);
+  }
+  constexpr I &position() { return *current.value; }
+  constexpr S last() { return ranges::end(source); }
+  constexpr D available()
+    requires sized_sentinel_for<S, I>
+  {
+    auto n = last() - position();
+    return remaining < n ? remaining : n;
+  }
+  constexpr D groups()
+    requires sized_sentinel_for<S, I>
+  {
+    auto n = last() - position();
+    if (n < remaining)
+      return n == 0 ? 0 : 1;
+    return step_count(n - remaining, width) + 1;
+  }
+};
+
+template <class V> struct ChunkInner {
+  using I = ranges::iterator_t<V>;
+  using S = ranges::sentinel_t<V>;
+  using value_type = ranges::range_value_t<V>;
+  using difference_type = ranges::range_difference_t<V>;
+  using iterator_concept = input_iterator_tag;
+  ChunkCursor<V> *state;
+
+  constexpr explicit ChunkInner(ChunkCursor<V> *s) noexcept : state(s) {}
+  ChunkInner(ChunkInner &&) = default;
+  ChunkInner &operator=(ChunkInner &&) = default;
+
+  constexpr const I &base() const & { return state->position(); }
+  constexpr ranges::range_reference_t<V> operator*() const {
+    __builtin_cfcpp_precondition(state->remaining != 0);
+    return *state->position();
+  }
+  constexpr ChunkInner &operator++() {
+    __builtin_cfcpp_precondition(state->remaining != 0);
+    ++state->position();
+    if (state->position() == state->last())
+      state->remaining = 0;
+    else
+      --state->remaining;
+    return *this;
+  }
+  constexpr void operator++(int) { ++*this; }
+  friend constexpr bool operator==(const ChunkInner &it, default_sentinel_t) {
+    return it.state->remaining == 0;
+  }
+  friend constexpr difference_type operator-(default_sentinel_t,
+                                             const ChunkInner &it)
+    requires sized_sentinel_for<S, I>
+  {
+    return it.state->available();
+  }
+  friend constexpr difference_type operator-(const ChunkInner &it,
+                                             default_sentinel_t)
+    requires sized_sentinel_for<S, I>
+  {
+    return -it.state->available();
+  }
+  friend constexpr decltype(auto) iter_move(const ChunkInner &it) noexcept(
+      noexcept(ranges::iter_move(declval<I &>()))) {
+    return ranges::iter_move(it.state->position());
+  }
+  friend constexpr void
+  iter_swap(const ChunkInner &a, const ChunkInner &b) noexcept(
+      noexcept(ranges::iter_swap(declval<I &>(), declval<I &>())))
+    requires indirectly_swappable<I>
+  {
+    ranges::iter_swap(a.state->position(), b.state->position());
+  }
+};
+
+template <class V> struct InputChunk : ranges::view_interface<InputChunk<V>> {
+  ChunkCursor<V> *state;
+  constexpr explicit InputChunk(ChunkCursor<V> *s) : state(s) {}
+  constexpr auto begin() const noexcept { return ChunkInner<V>(state); }
+  constexpr default_sentinel_t end() const noexcept { return default_sentinel; }
+  constexpr auto size() const
+    requires sized_sentinel_for<ranges::sentinel_t<V>, ranges::iterator_t<V>>
+  {
+    using D = ranges::range_difference_t<V>;
+    return static_cast<make_unsigned_t<D>>(state->available());
+  }
+};
+
+template <class V> struct ChunkOuter {
+  using I = ranges::iterator_t<V>;
+  using S = ranges::sentinel_t<V>;
+  using iterator_concept = input_iterator_tag;
+  using difference_type = ranges::range_difference_t<V>;
+  using value_type = InputChunk<V>;
+  ChunkCursor<V> *state;
+
+  constexpr explicit ChunkOuter(ChunkCursor<V> *s) : state(s) {}
+  ChunkOuter(ChunkOuter &&) = default;
+  ChunkOuter &operator=(ChunkOuter &&) = default;
+
+  constexpr value_type operator*() const {
+    __builtin_cfcpp_precondition(*this != default_sentinel);
+    return value_type(state);
+  }
+  constexpr ChunkOuter &operator++() {
+    __builtin_cfcpp_precondition(*this != default_sentinel);
+    ranges::advance(state->position(), state->remaining, state->last());
+    state->remaining = state->width;
+    return *this;
+  }
+  constexpr void operator++(int) { ++*this; }
+  friend constexpr bool operator==(const ChunkOuter &it, default_sentinel_t) {
+    return it.state->position() == it.state->last() && it.state->remaining != 0;
+  }
+  friend constexpr difference_type operator-(default_sentinel_t,
+                                             const ChunkOuter &it)
+    requires sized_sentinel_for<S, I>
+  {
+    return it.state->groups();
+  }
+  friend constexpr difference_type operator-(const ChunkOuter &it,
+                                             default_sentinel_t)
+    requires sized_sentinel_for<S, I>
+  {
+    return -it.state->groups();
+  }
+};
+
+template <class Derived, class V>
+class InputChunks : public ranges::view_interface<Derived> {
+  using D = ranges::range_difference_t<V>;
+  ChunkCursor<V> state;
+
+public:
+  constexpr InputChunks(V base, D n) : state(std::move(base), n) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return state.source;
+  }
+  constexpr V base() && { return std::move(state.source); }
+  constexpr auto begin() {
+    state.current.value.emplace(ranges::begin(state.source));
+    state.remaining = state.width;
+    return ChunkOuter<V>(std::addressof(state));
+  }
+  constexpr default_sentinel_t end() const noexcept { return default_sentinel; }
+  constexpr auto size()
+    requires ranges::sized_range<V>
+  {
+    return static_cast<make_unsigned_t<D>>(
+        step_count(ranges::distance(state.source), state.width));
+  }
+  constexpr auto size() const
+    requires ranges::sized_range<const V>
+  {
+    using Diff = ranges::range_difference_t<const V>;
+    return static_cast<make_unsigned_t<Diff>>(step_count(
+        ranges::distance(state.source), static_cast<Diff>(state.width)));
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires ranges::approximately_sized_range<V>
+  {
+    return static_cast<make_unsigned_t<D>>(step_count(
+        static_cast<D>(ranges::reserve_hint(state.source)), state.width));
+  }
+  constexpr auto reserve_hint() const
+    requires ranges::approximately_sized_range<const V>
+  {
+    using Diff = ranges::range_difference_t<const V>;
+    return static_cast<make_unsigned_t<Diff>>(
+        step_count(static_cast<Diff>(ranges::reserve_hint(state.source)),
+                   static_cast<Diff>(state.width)));
+  }
+#endif
+};
+template <class Derived, class V>
+using ChunkBase =
+    conditional_t<ranges::forward_range<V>, StepView<Derived, V, true>,
+                  InputChunks<Derived, V>>;
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <view V>
+  requires input_range<V>
+class chunk_view : public __cf_ranges::ChunkBase<chunk_view<V>, V> {
+  using Base = __cf_ranges::ChunkBase<chunk_view<V>, V>;
+
+public:
+  constexpr explicit chunk_view(V base, range_difference_t<V> n)
+      : Base(std::move(base), n) {}
+};
+template <class R>
+chunk_view(R &&, range_difference_t<R>) -> chunk_view<views::all_t<R>>;
+template <class V>
+inline constexpr bool enable_borrowed_range<chunk_view<V>> =
+    forward_range<V> && enable_borrowed_range<V>;
+namespace views {
+inline constexpr __cf_ranges::StepAdaptor<chunk_view> chunk{};
+}
+} // namespace std::ranges
+#endif

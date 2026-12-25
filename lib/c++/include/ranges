@@ -4,6 +4,7 @@
 #include <__cf/range_as>
 #include <__cf/range_cache>
 #include <__cf/range_cartesian>
+#include <__cf/range_chunk>
 #include <__cf/range_chunk_by>
 #include <__cf/range_concepts>
 #include <__cf/range_drop>
@@ -18,6 +19,7 @@
 #include <__cf/range_reverse>
 #include <__cf/range_single>
 #include <__cf/range_slice>
+#include <__cf/range_stride>
 #include <__cf/range_take>
 #include <__cf/range_to>
 #include <__cf/range_transform>

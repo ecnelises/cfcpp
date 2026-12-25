@@ -49,6 +49,30 @@ construction and make the two-argument overload explicit.
 From the [C++23 synopsis](https://timsong-cpp.github.io/cppwp/n4950/ranges.syn)
 the drop view propagates borrowing from the base.
 
+## Steps and fixed-size groups
+
+Starting in C++23, [`stride`](../lib/c++/include/__cf/range_stride)
+visits the first element and advances by the specified positive step.
+[`chunk`](../lib/c++/include/__cf/range_chunk) groups successive
+elements, retaining the last group even when short. Both accept a
+range and a width or a width alone for use in a pipe.
+
+On a forward base, their [iterators](../lib/c++/include/__cf/range_step)
+remember how much of the final step was unused. For five elements and
+width three, the second position starts at index three. A reverse step
+from the end moves back two elements. The [distance test](../tests/conformance/cases/library/view-stride-matrix.cpp)
+checks all position pairs across complete and incomplete steps.
+See the [stride iterator](https://timsong-cpp.github.io/cppwp/n4950/range.stride.iterator)
+and [forward chunk iterator](https://timsong-cpp.github.io/cppwp/n4950/range.chunk.fwd.iter).
+
+On an input-only base the two levels of a [chunk traversal](https://timsong-cpp.github.io/cppwp/n4950/range.chunk)
+share one cursor. Advancing the outer iterator skips
+[unread elements](../tests/conformance/cases/library/view-chunk-skip.cpp).
+Consume the current group before taking the next. Only the forward
+version can borrow from the underlying range. In C++26 both adaptors
+can [round a reserve hint up](../tests/conformance/cases/library/view-chunk-hint.cpp)
+without adding an exact size.
+
 ## Input streams
 
 [`views::istream<T>`](../lib/c++/include/__cf/range_istream) accepts an
@@ -77,7 +101,7 @@ can also consume the stream in one pass.
 ## Re-test
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while)-|/ranges-to-"'
+make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk)-|/ranges-to-"'
 ~~~
 
 The `cf-test` marker for each test case lists the applicable version, clause, and expected result. External implementation comparisons additionally include `--reference g++`, and configurations where version macros or library feature macros have not yet reached the target value are reported as skipped. The individual tests constrain only specific observable behaviors and do not yet exhaustively constrain degradation, iterator combinations, exception paths, or complexity upper bounds.

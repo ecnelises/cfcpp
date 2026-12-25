@@ -1,0 +1,25 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_step>
+
+namespace std::ranges {
+template <input_range V>
+  requires view<V>
+class stride_view : public __cf_ranges::StepView<stride_view<V>, V, false> {
+  using Base = __cf_ranges::StepView<stride_view<V>, V, false>;
+
+public:
+  constexpr explicit stride_view(V base, range_difference_t<V> stride)
+      : Base(std::move(base), stride) {}
+  constexpr range_difference_t<V> stride() const noexcept { return this->step; }
+};
+template <class R>
+stride_view(R &&, range_difference_t<R>) -> stride_view<views::all_t<R>>;
+template <class V>
+inline constexpr bool enable_borrowed_range<stride_view<V>> =
+    enable_borrowed_range<V>;
+namespace views {
+inline constexpr __cf_ranges::StepAdaptor<stride_view> stride{};
+}
+} // namespace std::ranges
+#endif

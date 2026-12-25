@@ -639,17 +639,76 @@ probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::s
 
 [chunk-fixed-size]
 clause = "range.chunk.overview"
-claim = "Partition an input range into groups with a possibly shorter final group."
-support = "unimplemented"
+claim = "Partition an input range into successive groups and expose the possibly shorter final group."
+support = "implemented"
 years = [23, 26]
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::chunk(a, 2);\n", code = "E.lookup.name", line = 3 }
+positive = ["library/view-chunk-random", "library/view-chunk-shared", "library/view-chunk-join"]
+negative = ["diagnostics/view-chunk-argument", "vm/view-chunk-zero", "vm/view-chunk-negative"]
+boundary = ["library/view-chunk-empty", "library/view-chunk-generator"]
+
+[chunk-input-progress]
+clause = "range.chunk.outer.iter"
+claim = "Share a single input cursor and advance past unread elements, even if the group was skipped or already exhausted."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-chunk-shared", "library/view-chunk-skip"]
+negative = ["vm/view-chunk-outer-end"]
+boundary = ["library/view-chunk-generator"]
+
+[chunk-input-window]
+clause = "range.chunk.inner.iter"
+claim = "Expose a move-only iterator over the remaining input elements with bounded reads and reference-preserving moves."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-chunk-inner-move", "library/view-chunk-shared"]
+negative = ["vm/view-chunk-inner-end"]
+boundary = ["library/view-chunk-skip"]
+
+[chunk-forward-distance]
+clause = "range.chunk.fwd.iter"
+claim = "Keep independent forward groups and account for the short tail in distances, reverse steps and const conversion."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-chunk-write", "library/view-chunk-reverse", "library/view-chunk-random"]
+boundary = ["library/view-chunk-non-common", "library/view-chunk-const"]
+
+[chunk-width-hint]
+clause = "range.chunk.view.fwd"
+claim = "Round a forward base's approximate size up to a number of groups."
+support = "implemented"
+years = [26]
+boundary = ["library/view-chunk-hint"]
 
 [stride-elements]
 clause = "range.stride.overview"
-claim = "Visit every second element of a range, starting with its first element."
-support = "unimplemented"
+claim = "Visit every nth element from the first element with a positive stride and preserve references."
+support = "implemented"
 years = [23, 26]
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::stride(a, 2);\n", code = "E.lookup.name", line = 3 }
+positive = ["library/view-stride-reference", "library/view-stride-random", "library/view-stride-borrowed"]
+negative = ["diagnostics/view-stride-width", "vm/view-stride-zero", "vm/view-stride-negative"]
+boundary = ["library/view-stride-generator", "library/view-stride-noncopy", "library/view-stride-empty"]
+
+[stride-distance]
+clause = "range.stride.iterator"
+claim = "Compute signed distances and random access jumps, including from the physical end of an incomplete stride."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-stride-distance", "library/view-stride-matrix", "library/view-stride-exact"]
+negative = ["vm/view-stride-end", "vm/view-stride-jump"]
+boundary = ["library/view-stride-larger", "library/view-stride-noncommon", "library/view-stride-const", "library/view-stride-unsized-bidi"]
+
+[stride-width-hint]
+clause = "range.stride.view"
+claim = "Round a non-exact reserve hint up using the positive step size."
+support = "implemented"
+years = [26]
+boundary = ["library/view-stride-hint"]
+
+[stepped-availability]
+clause = "ranges.syn"
+claim = "The stride and chunk adaptors first appear in C++23."
+support = "implemented"
+difference = ["library/view-stride-version", "library/view-chunk-version"]
 
 [take-while-prefix]
 clause = "range.take.while.overview"
