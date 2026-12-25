@@ -63,7 +63,9 @@ library requirement with a reproducible example.
    apply the same checks to independent compilations. Exercise the
    [incremental builder](modules.md#incremental-native-build) with
    import-only images, including private fragment edits and external
-   providers. A standalone semantic import representation remains open.
+   providers. [Standalone declarations](modules.md#declaration-only-interfaces)
+   cover ordinary functions, aliases and re-exported dependencies.
+   Extend their type representation to user-defined classes and templates.
 4. Extend the [reflection](reflection.md) evaluation context and staged
    aggregate definitions to other stateful queries. Compare failed
    probes, successful injections and visibility after import.

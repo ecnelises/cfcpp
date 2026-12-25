@@ -522,8 +522,17 @@ happens. Neither should force an instantiation to explain it.
 
 A [module interface](modules.md) may contain an export index with the
 declaring module, re-export paths, signatures and generated class layout.
-Loading an image still rebuilds declarations from the bundled token
-streams. The graph checks the new index against those declarations.
+Replay images rebuild declarations from the bundled token streams.
+For [declaration-only interfaces](modules.md#declaration-only-interfaces)
+the graph instead restores an owned [declaration table](../src/front/module_declarations.hpp)
+in the receiving context. Both paths introduce the functions through
+the same declaration and export services. The graph checks the new
+index against those declarations. The first binding point records
+whether an import introduced it. This separates a dependency's
+declarations from locally declared aliases and namespace extensions.
+[Alias reflection](../tests/conformance/cases/modules/reflect-alias-targets.cpp)
+resolves the owning declaration before interning a handle. The canonical
+type alone cannot identify the alias.
 Indices do not replace the private definitions needed by an exported
 template. A declaration's display name alone cannot establish ODR
 equivalence across translation units.

@@ -124,9 +124,8 @@ Expr Parser::reflect_expression(Loc loc) {
         }
       for (auto &p : paths_found)
         if (ctx.names.contains(p) && ctx.names.at(p) == t) {
-          if (auto where = store.locations.find(p);
-              where != store.locations.end())
-            return result(store.alias(p, t, where->second));
+          if (auto entity = store.named_alias(p, t))
+            return result(entity);
           break;
         }
     }

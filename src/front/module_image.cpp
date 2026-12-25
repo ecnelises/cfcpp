@@ -9,10 +9,21 @@ bool has_private(const ModuleUnit &unit) {
   });
 }
 
+Json imports(const ModuleUnit &unit, size_t limit) {
+  Json::Array edges;
+  for (auto &d : unit.directives)
+    if (d.provider && d.end <= limit)
+      edges.push_back({{"name", d.name},
+                       {"unit", d.provider->name},
+                       {"reexport", d.exported},
+                       {"lookup", d.lookup}});
+  return edges;
+}
+
 // The interface is a source-independent replay of preprocessed tokens.
 // File indices preserve diagnostics without repeating the path per token.
 Json freeze(const ModuleUnit &unit, size_t limit) {
-  Json::Array files, tokens, edges;
+  Json::Array files, tokens;
   Map<int> ids;
   for (size_t i = 0; i < limit; ++i) {
     const auto &t = unit.tokens[i];
@@ -22,23 +33,43 @@ Json freeze(const ModuleUnit &unit, size_t limit) {
     tokens.push_back(Json::Array{int(t.kind), t.text, it->second, t.loc.line,
                                  t.loc.column, t.space});
   }
-  for (auto &d : unit.directives)
-    if (d.provider && d.end <= limit)
-      edges.push_back({{"name", d.name},
-                       {"unit", d.provider->name},
-                       {"reexport", d.exported},
-                       {"lookup", d.lookup}});
   return {{"name", unit.name},           {"path", unit.path},
           {"header", unit.header},       {"files", std::move(files)},
-          {"tokens", std::move(tokens)}, {"imports", std::move(edges)}};
+          {"tokens", std::move(tokens)}, {"imports", imports(unit, limit)}};
 }
 
-ModuleUnit thaw(const Json &stored, Loc loc) {
+Json freeze(const ModuleUnit &unit, const ModuleDeclarations &declarations) {
+  return {{"name", unit.name},
+          {"path", unit.path},
+          {"header", false},
+          {"imports", imports(unit, unit.import_limit())},
+          {"declarations", declarations.json()}};
+}
+
+ModuleUnit thaw(const Json &stored, Loc loc, const Dialect &dialect) {
   ModuleUnit unit;
   unit.path = stored.at("path").str();
   unit.location = {unit.path, 1, 1};
   auto name = stored.at("name").str();
   unit.header = stored.at("header").boolean();
+  if (!stored.get("declarations").null()) {
+    if (unit.header || !stored.get("files").null() ||
+        !stored.get("tokens").null() || !stored.get("private_omitted").null() ||
+        unit.path.empty() || unit.path.contains('\0'))
+      fail(loc, "mixed replay and semantic module data", "E.module.image");
+    unit.declarations =
+        ModuleDeclarations::read(stored.at("declarations"), name, dialect);
+    unit.location = unit.declarations->location;
+    unit.interface = true;
+    unit.name = name;
+    unit.check_name();
+    unit.directives.push_back(
+        {ModuleDirective::Named, 0, 0, unit.location, true, name});
+    for (auto &edge : unit.declarations->imports)
+      unit.directives.push_back({ModuleDirective::Import, 0, 0, edge.location,
+                                 edge.reexport, edge.name});
+    return unit;
+  }
   if (unit.header) {
     if (!name.starts_with('@') && name != "std" && name != "std.compat")
       fail(loc, "invalid header unit identity", "E.module.image");
@@ -77,19 +108,25 @@ Json ModuleGraph::image(const ModuleUnit &root, bool import_only) const {
   auto freeze_unit = [&](auto &&visit, const ModuleUnit &unit) -> void {
     if (!seen.insert(&unit).second)
       return;
-    auto limit = import_only ? unit.import_limit() : unit.tokens.size();
+    auto limit =
+        (import_only || boundary) ? unit.import_limit() : unit.tokens.size();
     for (auto &d : unit.directives)
       if (d.provider && d.end <= limit)
         visit(visit, *d.provider);
-    auto stored = freeze(unit, limit);
-    if (unit.private_omitted || (import_only && has_private(unit)))
+    auto &declarations = &unit == &root ? boundary : unit.declarations;
+    auto stored =
+        declarations ? freeze(unit, *declarations) : freeze(unit, limit);
+    if (!declarations &&
+        (unit.private_omitted || (import_only && has_private(unit))))
       stored["private_omitted"] = true;
     if (&unit != &root && !unit.header)
       stored["exports"] = observed_exports.at(&unit);
     sources.push_back(std::move(stored));
   };
   freeze_unit(freeze_unit, root);
-  auto format = import_only ? "cfcpp.import/1" : "cfcpp.bmi/1";
+  auto format = boundary      ? "cfcpp.semantic/1"
+                : import_only ? "cfcpp.import/1"
+                              : "cfcpp.bmi/1";
   return opt.dialect.describe({{"format", format},
                                {"target", opt.target.name()},
                                {"freestanding", opt.freestanding},
@@ -107,7 +144,8 @@ ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
     fail(loc, data.error().what(), "E.module.image");
   try {
     auto &image = *data;
-    bool import_only = image.at("format").str() == "cfcpp.import/1";
+    bool semantic = image.at("format").str() == "cfcpp.semantic/1";
+    bool import_only = semantic || image.at("format").str() == "cfcpp.import/1";
     if (primary && import_only)
       fail(loc, "an import-only image cannot define a translation unit",
            "E.module.import_only");
@@ -134,7 +172,10 @@ ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
     std::unordered_set<string> imported;
     ModuleUnit *last = nullptr;
     for (auto &stored : image.at("units").array()) {
-      auto unit = thaw(stored, loc);
+      auto unit = thaw(stored, loc, opt.dialect);
+      if ((unit.name == root && semantic != bool(unit.declarations)) ||
+          (unit.declarations && !indexed))
+        fail(loc, "inconsistent semantic module image", "E.module.image");
       if (!stored.get("private_omitted").null())
         unit.private_omitted = stored.at("private_omitted").boolean();
       if ((import_only && !unit.private_omitted && has_private(unit)) ||
@@ -159,6 +200,8 @@ ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
         if (found == previous.end() || entry.at("name").str() != d.name ||
             (d.lookup.empty() ? d.name != name : !found->second->header))
           fail(loc, "inconsistent module dependency", "E.module.image");
+        if (unit.declarations && !found->second->declarations)
+          fail(loc, "replay dependency in semantic module", "E.module.image");
         if (indexed && (entry.at("reexport").boolean() != d.exported ||
                         entry.at("lookup").str() != d.lookup))
           fail(loc, "inconsistent import kind", "E.module.image");

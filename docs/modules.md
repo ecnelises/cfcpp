@@ -193,6 +193,55 @@ private implementation edit can invalidate a full replay image even
 when the exported interface remains identical. The generated template
 rebuild test exercises this distinction.
 
+## Declaration-only interfaces
+
+For a named module consisting of ordinary non-inline free functions
+and aliases of supported types, use `--module-semantic-only` with `--precompile` or `--module-output`.
+The engine equivalent is `cf::ModuleOutput::Semantic`. The import path
+and the requirement to link the provider object are the same as for
+`--module-import-only`. Choose one output option per invocation.
+
+~~~sh
+printf 'export module api;\nexport int twice(int n){return 2*n;}\n' >api.cppm
+printf 'import api;\nint main(){return twice(21);}\n' >use.cpp
+cfcpp -c api.cppm -o api.o --module-output=api.cfmi --module-semantic-only
+cfcpp -c use.cpp -o use.o --module-file=api.cfmi
+cfcpp use.o api.o -o use
+~~~
+
+The `cfcpp.semantic/1` image carries a
+[declaration table](../src/front/declaration_image.cpp) tagged
+`cfcpp.declarations/1`. It contains namespaces, overloads, parameter
+names, types, declaration locations and flags, including hidden
+declarations needed by implementation units. It has no function bodies
+or token stream. Import interns cv-qualified fundamental types, pointers
+and references, computes the linker names and checks the resulting
+export index. A replay image can re-export a semantic dependency. A semantic provider
+can also import or re-export other semantic interfaces. The compiler
+restores dependencies first and reuses the provider identity across
+a diamond. The graph checks their names and re-export flags against
+the declaration table. Imports confined to the private fragment are
+omitted and may use either format.
+
+The alias entry contains a target type, declaration location and export
+flag. Re-exporting a name preserves the original module's type binding.
+[Alias reflection](https://eel.is/c++draft/expr.reflect) can then distinguish
+two names denoting the same underlying type. Each occurrence of a provider
+in one build must agree on its representation.
+
+A provider with an unsupported declaration or dependency reports
+`E.module.semantic`. For instance, use the replay formats for templates,
+default arguments, classes, inline definitions, header units and partitions.
+A semantic image is a build artifact. It can disclose paths and names.
+Regenerate it with the producer and treat it as trusted input.
+
+Select a provider in the [incremental builder](#incremental-native-build)
+with `--semantic-module api`. The option is repeatable. A function body
+edit that preserves the table and export index only rebuilds that
+provider and relinks. A changed signature, name or recorded location
+can also invalidate importers. The [incremental tests](../tests/incremental.py)
+cover both edits through a re-export, switching modes and a failed update.
+
 ## Header visibility
 
 When directly importing a header unit, a separate preprocessing environment is used. After the import directive ends, the valid macro definitions from the header unit are visible. Repeated imports and diamond imports track the same identity and `#define` of `#undef`. Declarations imported via named modules do not carry these macros. Since C++23, `import std;` and `import std.compat;` provide the currently implemented standard library namespace interfaces and additional global C interfaces, respectively. Header and imported forms of interfaces share entities.

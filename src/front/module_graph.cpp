@@ -140,6 +140,15 @@ size_t ModuleUnit::import_limit() const {
   return tokens.size();
 }
 
+void ModuleUnit::check_name() const {
+  auto first = name.substr(0, name.find_first_of(".:"));
+  if ((first.starts_with("std") &&
+       first.find_first_not_of("0123456789", 3) == string::npos) ||
+      name.contains("__"))
+    fail(location, "module name reserved for the implementation",
+         "E.module.reserved");
+}
+
 void ModuleUnit::describe() {
   directives = module_directives(tokens, true);
   bool global = false, private_part = false;
@@ -165,12 +174,7 @@ void ModuleUnit::describe() {
       interface = d.exported;
       name = d.name;
       location = d.loc;
-      auto first = name.substr(0, name.find_first_of(".:"));
-      if ((first.starts_with("std") &&
-           first.find_first_not_of("0123456789", 3) == string::npos) ||
-          name.contains("__"))
-        fail(d.loc, "module name reserved for the implementation",
-             "E.module.reserved");
+      check_name();
       break;
     }
     case ModuleDirective::Private:
@@ -226,6 +230,10 @@ ModuleUnit source_unit(string path, Preprocessed pp, string header = {}) {
 }
 
 bool same_source(const ModuleUnit &a, const ModuleUnit &b) {
+  if (a.declarations || b.declarations)
+    return a.declarations && b.declarations && a.path == b.path &&
+           a.name == b.name &&
+           a.declarations->json().dump() == b.declarations->json().dump();
   auto content = [&](const ModuleUnit &unit) {
     auto tokens = std::span(unit.tokens);
     return a.private_omitted || b.private_omitted

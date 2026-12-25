@@ -51,6 +51,16 @@ uint64_t ReflectionStore::type(Ty t) {
                       ctx.types.pool.begin());
   return intern(std::move(r));
 }
+uint64_t ReflectionStore::named_alias(const string &name, Ty t) {
+  const string *path = &name;
+  if (ctx.modules) {
+    auto &declarations = ctx.modules->type_declarations;
+    if (auto found = declarations.find(name); found != declarations.end())
+      path = &found->second;
+  }
+  auto where = locations.find(*path);
+  return where == locations.end() ? 0 : alias(*path, t, where->second);
+}
 uint64_t ReflectionStore::alias(string name, Ty t, Loc loc,
                                 const Template *pattern) {
   Reflection r{Entity::Alias, std::move(name), t, std::move(loc)};

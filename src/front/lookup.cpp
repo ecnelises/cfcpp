@@ -9,7 +9,8 @@ void DeclarationIndex::bind(Map<Point> &table, const string &path,
   // A name introduced only by friendship has an identity but no point
   // of visibility until a matching namespace declaration is seen.
   if (added || !entry->second.epoch)
-    entry->second = {import_point ? import_point : ++epoch, loc};
+    entry->second = {import_point ? import_point : ++epoch, loc,
+                     import_point != 0};
 }
 void DeclarationIndex::introduce(const string &path, unsigned entity,
                                  const Loc &loc, unsigned import_point) {
@@ -17,7 +18,8 @@ void DeclarationIndex::introduce(const string &path, unsigned entity,
     return;
   auto &bindings = introductions[path];
   if (!bindings.contains(entity))
-    bindings.emplace(entity, Point{import_point ? import_point : ++epoch, loc});
+    bindings.emplace(entity, Point{import_point ? import_point : ++epoch, loc,
+                                   import_point != 0});
 }
 
 bool SemanticContext::visible(const Map<DeclarationIndex::Point> &bindings,

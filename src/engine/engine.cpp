@@ -84,7 +84,7 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
       front::Context ctx(request);
       ctx.observations.unit = ++unit;
       bool capture = product == Product::Interface || emit_interface;
-      graph.translate(ctx, *source, capture);
+      graph.translate(ctx, *source, capture, output == ModuleOutput::Semantic);
       poll(request.cancel, "parse");
       if (capture)
         result.interface_image =

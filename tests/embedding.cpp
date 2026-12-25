@@ -271,6 +271,30 @@ void definition_index(const Engine &engine) {
   expect(!good.rejection && good.definition_image.null() && !good.module,
          "evidence leaked into next comparison");
 }
+void semantic_interface(const Engine &engine) {
+  auto image = [&] {
+    MemoryProject provider({{"leaf.cppm", R"(
+export module leaf;
+export int value(const long &x) noexcept {return x;}
+)"}});
+    auto result = require_input(engine.compile(
+        {provider, {"leaf.cppm"}}, Product::Interface, ModuleOutput::Semantic));
+    expect(!result.rejection && !result.module &&
+               result.interface_image.at("format").str() == "cfcpp.semantic/1",
+           "missing semantic module interface");
+    return result.interface_image.dump();
+  }();
+  MemoryProject consumer({{"leaf.cfmi", image}, {"main.cpp", R"(
+import leaf;
+static_assert(noexcept(value(1L)));
+int main(){return value(42);}
+)"}});
+  CompileRequest request{consumer, {"main.cpp"}};
+  request.module_files.emplace_back("leaf.cfmi");
+  auto result = require_input(engine.compile(request, Product::IR));
+  expect(result.module && !result.rejection && result.interface_image.null(),
+         "failed to restore declarations after provider destruction");
+}
 void observe_semantics(const Engine &engine) {
   MemoryProject files({{"main.cpp", R"(
 template<class T> struct Value;
@@ -449,6 +473,7 @@ int main() {
   observe_source(engine);
   observe_semantics(engine);
   definition_index(engine);
+  semantic_interface(engine);
   cancel_stages(engine);
   auto first = valid(engine);
   MemoryProject invalid(

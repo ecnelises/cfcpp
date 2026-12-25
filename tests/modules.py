@@ -256,6 +256,267 @@ export union Number {
             self.invoke("", "--target=vm", "-fsyntax-only",
                         "--module-file=legacy.cfmi", "partition.cpp")
 
+        def test_exported_using_binding(self):
+            self.write("api.cppm", """export module api;
+export namespace detail { int value(int n) { return n * 2; } }
+export namespace public_api { using detail::value; }""")
+            self.write("use.cpp", "import api;\nint main(){return public_api::value(21);}")
+            self.check_result("use.cpp", "api.cppm")
+            image = json.loads(self.invoke("", "--precompile", "api.cppm"))
+            symbols = {e["name"]: e["functions"] for e in image["exports"] if "functions" in e}
+            self.assertEqual(symbols["public_api::value"], symbols["detail::value"])
+            self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",
+                            "api.cppm")
+
+        def test_semantic_interface(self):
+            source = """export module api.math;
+int helper(int x){return x*2;}
+export namespace calc::math {
+  int twice(int n) noexcept {return helper(n);}
+  long twice(long n){return n;}
+  int &answer(int &x){return x;}
+  int extra(const int *volatile *p, int &&delta);
+}
+"""
+            self.write("calc.cppm", source)
+            flags = ("--module-semantic-only",)
+            saved = self.invoke("", "--precompile", *flags, "calc.cppm")
+            image = json.loads(saved)
+            self.assertEqual(image["format"], "cfcpp.semantic/1")
+            unit, = image["units"]
+            self.assertNotIn("tokens", unit)
+            self.assertNotIn("files", unit)
+            api = unit["declarations"]
+            self.assertEqual(api["format"], "cfcpp.declarations/1")
+            names = [f["name"] for f in api["functions"]]
+            self.assertEqual(names.count("calc::math::twice"), 2)
+            self.assertIn("helper", names)
+            self.assertNotIn("helper", [e["name"] for e in image["exports"]])
+            self.write("calc.cppm", source.replace("x*2", "x+x"))
+            self.invoke("", "-c", *flags, "calc.cppm", "--module-output=api.math.cfmi",
+                        "-o", "calc.o")
+            self.assertEqual((self.path / "api.math.cfmi").read_text(), saved)
+            (self.path / "calc.cppm").unlink()
+            self.write("extra.cppu", """module api.math;
+int calc::math::extra(const int *volatile *p, int &&delta){
+  return helper(**p) + delta;
+}""")
+            self.write("use.cpp", """import api.math;
+using namespace calc::math;
+static_assert(noexcept(twice(1)));
+static_assert(!noexcept(twice(1L)));
+int main(){
+  int x = 8;
+  const int *p = &x;
+  answer(x) += twice(1L);
+  return twice(x) + extra(&p, 6);
+}""")
+            for path in ("extra.cppu", "use.cpp"):
+                self.invoke("", "-O2", "-c", path, "--module-path=.", "-o", path + ".o")
+            self.invoke("", "calc.o", "use.cpp.o", "extra.cppu.o", "-o", "test")
+            p = subprocess.run([self.path / "test"], capture_output=True, timeout=15)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (42, b"", b""))
+            self.write("use.cpp", "import api.math;\nint f(){return helper(9);}")
+            self.diagnostic("E.lookup.name", "-fsyntax-only", "use.cpp", "--module-path=.")
+            self.diagnostic("E.module.import_only", "-fsyntax-only", "api.math.cfmi")
+
+        def test_semantic_reexport(self):
+            flags = ("--target=vm", "-std=c++26")
+            self.write("leaf.cppm", """export module leaf;
+export int inc(int number);
+module :private;
+int inc(int number){return number+1;}
+""")
+            self.write("wrapper.cppm", """export module wrapper;
+export import leaf;
+export template<class T> int next(T n){return inc(n);}
+""")
+            self.write("use.cpp", """import wrapper;
+#include <meta>
+using namespace std::meta;
+static_assert(return_type_of(^^inc) == ^^int);
+static_assert(identifier_of(parameters_of(^^inc)[0]) == "number");
+int f(){return next(41);}""")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "leaf.cppm", "-o", "leaf.cfmi")
+            (self.path / "leaf.cppm").unlink()
+            for option in ((), ("--module-import-only",)):
+                self.invoke("", *flags, "--precompile", *option, "--module-file=leaf.cfmi",
+                            "wrapper.cppm", "-o", "wrapper.cfmi")
+                leaf, wrapper = json.loads((self.path / "wrapper.cfmi").read_text())["units"]
+                self.assertIn("declarations", leaf)
+                self.assertNotIn("tokens", leaf)
+                self.assertIn("tokens", wrapper)
+                self.invoke("", *flags, "-fsyntax-only", "--module-file=wrapper.cfmi", "use.cpp")
+                self.invoke("", *flags, "-fsyntax-only", "--module-file=leaf.cfmi",
+                            "--module-file=wrapper.cfmi", "use.cpp")
+
+        def test_semantic_diamond(self):
+            sources = {
+                "origin": """export module origin;
+namespace api {
+  using Hidden = int;
+  export using Scalar = int;
+  export using Ptr = const Scalar *;
+  export Scalar read(Ptr p){return *p + 1;}
+}""",
+                "left": """export module left;
+export import origin;
+export namespace api {
+  using Count = long;
+  Count first(Scalar value){return read(&value) + 1;}
+}""",
+                "right": """export module right;
+import origin;
+export namespace api {
+  int second(Scalar value){return read(&value) + 1;}
+}""",
+                "top": """export module top;
+export import left;
+export import right;"""}
+            for name, text in sources.items():
+                self.write(f"{name}.cppm", text)
+            self.write("use.cpp", """import top;
+int main(){
+  api::Scalar value = 19;
+  api::Count result = api::first(value) + api::second(value);
+  return result;
+}""")
+            # Compile each module with only its direct dependencies.
+            for year in (20, 23, 26):
+                flags = (f"-std=c++{year}", "--module-semantic-only", "--module-path=.")
+                for name in sources:
+                    self.invoke("", *flags, "-c", f"{name}.cppm", "-o", f"{name}.o",
+                                f"--module-output={name}.cfmi")
+                saved = json.loads((self.path / "top.cfmi").read_text())
+                self.assertEqual([u["name"] for u in saved["units"]], list(sources))
+                for unit in saved["units"]:
+                    self.assertNotIn("tokens", unit)
+                    self.assertIn("declarations", unit)
+                self.invoke("", flags[0], "-O2", "-c", "use.cpp", "-o", "use.o",
+                            "--module-file=top.cfmi")
+                self.invoke("", "use.o", *(f"{n}.o" for n in sources), "-o", "app")
+                self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+                self.write("hidden.cpp", "import right;\nint f(){return api::read(nullptr);}")
+                self.diagnostic("E.lookup.name", flags[0], "-fsyntax-only", "--module-path=.",
+                                "hidden.cpp")
+            self.write("reflect.cpp", """#include <meta>
+import top;
+using namespace std::meta;
+static_assert(is_type_alias(^^api::Scalar));
+static_assert(is_type_alias(^^api::Ptr));
+static_assert(dealias(^^api::Ptr) == ^^const int *);
+static_assert(identifier_of(^^api::Count) == "Count");
+static_assert(return_type_of(^^api::read) == dealias(^^api::Scalar));
+""")
+            for name in sources:
+                (self.path / f"{name}.cppm").unlink()
+            for deps in (["top"], sources, reversed(sources)):
+                self.invoke("", "-std=c++26", "-fsyntax-only", "reflect.cpp",
+                            *("--module-file=" + n + ".cfmi" for n in deps))
+
+        def test_semantic_dependency_checks(self):
+            flags = ("--target=vm", "-std=c++23")
+            emit = (*flags, "--precompile", "--module-semantic-only")
+            self.write("base.cppm", """export module base;
+export namespace lib {using N = long; N value();}""")
+            self.write("mid.cppm", "export module mid;\nexport import base;")
+            self.write("use.cpp", "import mid;\nlib::N f(){return lib::value();}")
+            self.invoke("", *flags, "--precompile", "base.cppm", "-o", "base.cfmi")
+            self.diagnostic("E.module.semantic", *emit, "--module-path=.", "mid.cppm")
+            # A private import is needed during compilation, but is not
+            # an edge in the importable interface.
+            self.write("private.cppm", """export module app;
+export long call();
+module :private;
+import base;
+long call(){return lib::value();}""")
+            private = json.loads(self.invoke("", *emit, "--module-path=.", "private.cppm"))
+            app, = private["units"]
+            self.assertEqual((app["imports"], app["declarations"]["imports"]), ([], []))
+            self.invoke("", *emit, "base.cppm", "-o", "base.cfmi")
+            saved = self.invoke("", *emit, "--module-path=.", "mid.cppm")
+            self.write("mid.cfmi", saved)
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=mid.cfmi", "use.cpp")
+            for change in (
+                    lambda a, b: a["aliases"].append(a["aliases"][0]),
+                    lambda a, b: a["aliases"][0].update(exported=False),
+                    lambda a, b: a["aliases"][0]["target"].update(base="int"),
+                    lambda a, b: b["namespaces"][0].update(imported=False),
+                    lambda a, b: b["namespaces"][0]["location"].update(line=99),
+                    lambda a, b: b["imports"][0].update(name="another"),
+                    lambda a, b: b["imports"][0].update(reexport=False),
+                    lambda a, b: b.update(imports=[])):
+                with self.subTest(line=change.__code__.co_firstlineno):
+                    data = json.loads(saved)
+                    base, mid = data["units"]
+                    change(base["declarations"], mid["declarations"])
+                    self.write("bad.cfmi", json.dumps(data))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only", "use.cpp",
+                                    "--module-file=bad.cfmi")
+            data = json.loads(saved)
+            data["units"][0]["declarations"]["aliases"][0]["location"]["line"] += 1
+            self.write("other.cfmi", json.dumps(data))
+            self.diagnostic("E.module.duplicate", *flags, "-fsyntax-only", "use.cpp",
+                            "--module-file=base.cfmi", "--module-file=other.cfmi")
+
+        def test_semantic_validation(self):
+            self.write("api.cppm", """export module api;
+export namespace math {int f(int &x) noexcept;}
+int detail(int x);
+""")
+            self.write("use.cpp", "import api;\nint f(int x){return math::f(x);}")
+            flags = ("--target=vm", "--precompile", "--module-semantic-only")
+            saved = self.invoke("", *flags, "api.cppm")
+            for change in (
+                    lambda u, a, f, p: u.update(tokens=[]),
+                    lambda u, a, f, p: u.update(files=[]),
+                    lambda u, a, f, p: u.update(header=True),
+                    lambda u, a, f, p: u.update(imports=[{"name": "api"}]),
+                    lambda u, a, f, p: a.update(format="cfcpp.declarations/2"),
+                    lambda u, a, f, p: a["functions"].append(f),
+                    lambda u, a, f, p: a.update(namespaces=[]),
+                    lambda u, a, f, p: f.update(name="other::f"),
+                    lambda u, a, f, p: f.update(name="math::f();"),
+                    lambda u, a, f, p: f.update(exported=False),
+                    lambda u, a, f, p: f.update(explicit_noexcept=False),
+                    lambda u, a, f, p: f["location"].update(column=-1),
+                    lambda u, a, f, p: f["result"].update(base="fictitious"),
+                    lambda u, a, f, p: p.update(base="void"),
+                    lambda u, a, f, p: p["layers"][0].update(kind="array"),
+                    lambda u, a, f, p: p["layers"][0].update(const=True),
+                    lambda u, a, f, p: p["layers"].append(p["layers"][0])):
+                with self.subTest(line=change.__code__.co_firstlineno):
+                    data = json.loads(saved)
+                    unit, = data["units"]
+                    api = unit["declarations"]
+                    first = api["functions"][0]
+                    change(unit, api, first, first["parameters"][0]["type"])
+                    self.write("bad.cfmi", json.dumps(data))
+                    self.diagnostic("E.module.image", "--target=vm", "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+            self.diagnostic("E.driver", *flags, "--module-import-only", "api.cppm")
+            self.diagnostic("E.driver", "-fsyntax-only", "--module-semantic-only", "api.cppm")
+            self.write("api.cfmi", saved)
+            self.diagnostic("E.module.dialect", "--target=vm", "-std=c++20", "-fsyntax-only",
+                            "--module-file=api.cfmi", "use.cpp")
+            self.diagnostic("E.module.target", "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
+
+        def test_semantic_unsupported(self):
+            for decl in ("int x;", "export struct X{};", "using X = int[3];",
+                         "export template<class T> T f(T x);",
+                         "export constexpr int g(){return 7;}",
+                         "inline int g(){return 7;}", 'extern "C" int g();',
+                         "namespace n {} namespace m = n;",
+                         "namespace n {} using namespace n;",
+                         'export int operator""_val(unsigned long long);',
+                         "int f(int x = 3);", "int f(int (*p)(int));"):
+                with self.subTest(decl=decl):
+                    self.write("api.cppm", "export module api;\n" + decl)
+                    self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",
+                                    "api.cppm")
+                    self.invoke("", "--precompile", "api.cppm")
+
         def test_import_only_interface(self):
             self.write("secret.cppm", "export module secret;\nexport int detail(){return 40;}")
             flags = ("--target=vm",)

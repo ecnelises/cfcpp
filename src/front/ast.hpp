@@ -632,6 +632,9 @@ struct Template {
 using FileSet = std::unordered_set<string>;
 struct ModuleVisibility {
   Map<FileSet> origins;
+  // Imported names can denote aliases of the same canonical type. Keep
+  // the owner's name for reflection independently of the spelling here.
+  Map<string> type_declarations;
   Map<FileSet> visible;
   FileSet headers, exported_names;
 };
@@ -686,6 +689,7 @@ struct DeclarationIndex {
   struct Point {
     unsigned epoch;
     Loc site;
+    bool imported = false;
   };
   unsigned epoch = 1;
   Map<Point> objects, types, spaces;
@@ -799,6 +803,7 @@ struct Context {
   Expr literal(Loc loc, Ty type, uint64_t n);
   Expr use(Variable *var, Loc loc);
   Variable *variable(string name, Ty type, Loc loc, Storage storage);
+  Function *introduce_function(Function &&declaration);
   Expr string_node(const Token &t, const Quoted &spelling);
   string mangle(const Function &f) const;
   Json json() const;

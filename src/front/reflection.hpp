@@ -93,6 +93,7 @@ struct ReflectionStore {
   const Reflection &get(uint64_t id, const Loc &loc) const;
   uint64_t intern(Reflection r);
   uint64_t type(Ty t);
+  uint64_t named_alias(const string &name, Ty type);
   uint64_t alias(string name, Ty t, Loc loc, const Template *pattern = nullptr);
   uint64_t local_alias(string name, uint64_t target, Loc loc, Function *fn);
   uint64_t space(string name);

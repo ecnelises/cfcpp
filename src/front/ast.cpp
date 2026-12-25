@@ -158,6 +158,20 @@ Variable *Context::variable(string name, Ty type, Loc loc, Storage storage) {
   return &variables.emplace_back(std::move(name), type, std::move(loc),
                                  storage);
 }
+// The caller resolves redeclarations before introducing a new entity.
+// Source declarations and imported signatures share the same order,
+// ownership and overload registration.
+Function *Context::introduce_function(Function &&declaration) {
+  if (declaration.owner && !declaration.owner->complete)
+    declaration.declared_at = ++declaration.owner->declaration_count;
+  if (!declaration.owner && !declaration.instantiated)
+    declaration.first_declaration = ++declarations.epoch;
+  auto f = &functions.emplace_back(std::move(declaration));
+  overloads[f->name].push_back(f);
+  if (f->owner)
+    f->owner->methods.push_back(f);
+  return f;
+}
 Expr Context::string_node(const Token &t, const Quoted &q) {
   K k = q.prefix == "u8"  ? K::Char8
         : q.prefix == "u" ? K::Char16

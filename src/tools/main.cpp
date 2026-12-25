@@ -36,7 +36,8 @@ string usage() {
   -fstacktrace     record call sites even in units without <stacktrace>
   -fcontracts=ignore|observe|enforce|quick-enforce  (default enforce)
   --precompile [-o name.cfmi]  --module-file=[name=]file.cfmi
-  --module-path=dir  --module-output=name.cfmi  --module-import-only
+  --module-path=dir  --module-output=name.cfmi
+  --module-import-only  --module-semantic-only
   --odr-output=file.cfodr  write definition index with -c or -fsyntax-only
   -fsyntax-only a.cfodr b.cfodr  compare previously compiled definitions
   --target=wasm64  emit a freestanding WebAssembly Memory64 module
@@ -160,6 +161,8 @@ Result<void> Options::parse(int argc, char **argv) {
       action = Action::EmitBMI;
     else if (a == "--module-import-only")
       import_only = true;
+    else if (a == "--module-semantic-only")
+      semantic_only = true;
     else if (a.starts_with("--module-file=") ||
              a.starts_with("-fmodule-file=")) {
       if (value().empty())
@@ -283,6 +286,12 @@ Result<void> Options::parse(int argc, char **argv) {
       return result;
   if (export_definitions && action != Action::Check && action != Action::Object)
     return failure("--odr-output requires -c or -fsyntax-only");
+  if (semantic_only && import_only)
+    return failure(
+        "choose either --module-import-only or --module-semantic-only");
+  if (semantic_only && action != Action::EmitBMI && module_output.empty())
+    return failure(
+        "--module-semantic-only requires --precompile or --module-output");
   if (import_only && action != Action::EmitBMI && module_output.empty())
     return failure(
         "--module-import-only requires --precompile or --module-output");

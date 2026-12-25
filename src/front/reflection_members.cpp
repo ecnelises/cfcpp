@@ -319,8 +319,8 @@ Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
       auto order = record && record->declared_types.contains(key)
                        ? record->declared_types.at(key)
                        : 0;
-      if (auto it = locations.find(key); it != locations.end())
-        append(order, alias(key, member, it->second));
+      if (auto handle = named_alias(key, member))
+        append(order, handle);
       else if (key == member->name &&
                (member->k == K::Enum ||
                 (member->object() && !member->record->lambda)))

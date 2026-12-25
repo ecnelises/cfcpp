@@ -75,6 +75,35 @@ def incremental_suite(binary, timeout):
             self.assertEqual(repaired["a/mod.cppm"]["reasons"], ["interface"])
             self.assertEqual(self.compiled(self.build("-O2", *sources, result=43)), set(sources))
 
+        def test_semantic_module(self):
+            code = "export module api;\nexport int value(){return 40;}"
+            self.write("api.cppm", code)
+            self.write("bridge.cppm", "export module bridge;\nexport import api;")
+            self.write("main.cpp", "import bridge;\nint main(){return value()+2;}")
+            self.write("other.cpp", "int unrelated(){return 1;}")
+            sources = ("main.cpp", "other.cpp", "bridge.cppm", "api.cppm")
+            flags = ("--semantic-module=api", *sources)
+            self.build("--semantic-module=typo", *sources, failure="no source provider")
+            first = self.build(*flags, result=42)
+            api = Path(first["api.cppm"]["interface"])
+            saved = api.read_bytes()
+            self.assertEqual(json.loads(saved)["format"], "cfcpp.semantic/1")
+            self.write("api.cppm", code.replace("40", "41"))
+            rebuilt = self.build(*flags, result=43)
+            self.assertEqual(self.compiled(rebuilt), {"api.cppm"})
+            self.assertEqual(api.read_bytes(), saved)
+            self.write("api.cppm", code.replace("int", "long"))
+            chain = set(sources) - {"other.cpp"}
+            self.assertEqual(self.compiled(self.build(*flags, result=42)), chain)
+            self.write("api.cppm", code.replace("int", "inline int"))
+            self.build(*flags, failure="semantic-only")
+            self.write("api.cppm", code.replace("int", "long"))
+            self.assertEqual(self.compiled(self.build(*flags, result=42)), set())
+            for args in (sources, flags):
+                switched = self.build(*args, result=42)
+                self.assertEqual(self.compiled(switched), chain)
+                self.assertEqual(switched["api.cppm"]["reasons"], ["image"])
+
         def test_definition_indexes(self):
             header = "template<class T = int> struct Inner;\n" \
                      "template<class U = Inner<>> struct Box;\n" \

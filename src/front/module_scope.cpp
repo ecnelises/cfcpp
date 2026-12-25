@@ -20,6 +20,21 @@ ModuleBinding &ModuleScope::binding(const string &name) {
   return published[bare];
 }
 
+void ModuleScope::publish_function(Context &ctx, const string &name,
+                                   Function &function) {
+  // A using-declaration can publish a binding in another namespace.
+  ctx.modules->exported_names.insert(name);
+  function.exported = true;
+  extend(binding(name).functions, Overloads{&function});
+}
+
+void ModuleScope::publish_type(Context &ctx, const string &name, Ty type) {
+  ctx.modules->exported_names.insert(name);
+  auto &dest = binding(name);
+  dest.type = type;
+  dest.type_domain = prefix;
+}
+
 string Parser::module_prefix() const {
   if (!ctx.modules)
     return {};
@@ -79,17 +94,15 @@ void Parser::publish(const string &name, Ty type, Variable *value,
   }
   if (!exporting || !module_scope)
     return;
+  if (function)
+    return module_scope->publish_function(ctx, name, *function);
+  if (type)
+    return module_scope->publish_type(ctx, name, type);
   ctx.modules->exported_names.insert(name);
   auto &dest = module_scope->binding(name);
-  if (type) {
-    dest.type = type;
-    dest.type_domain = module_scope->prefix;
-  } else if (value)
+  if (value)
     dest.value = value;
-  else if (function) {
-    function->exported = true;
-    extend(dest.functions, Overloads{function});
-  } else if (definition) {
+  else if (definition) {
     definition->exported = true;
     extend(dest.templates, vector<Template *>{definition});
   } else
@@ -128,6 +141,9 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
              "E.module.conflict");
     };
     bind(ctx.names, entry.type);
+    if (entry.type && !entry.type_domain.empty())
+      ctx.modules->type_declarations.try_emplace(id, entry.type_domain +
+                                                         "::" + name);
     bind(ctx.globals, entry.value);
     if (!entry.functions.empty())
       extend(ctx.overloads[id], entry.functions);
@@ -150,9 +166,10 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
   }
 }
 
-void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
-                            bool capture) {
+void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
+                            bool semantic) {
   observed_exports.clear();
+  boundary.reset();
   if (root.directives.empty()) {
     Parser parser(ctx, root.tokens);
     if (opt.track_definitions())
@@ -193,6 +210,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
         fail(unit.location,
              "exported declarations disagree with module interface",
              "E.module.image");
+      if (semantic && !imported)
+        boundary = ModuleDeclarations::capture(ctx, unit, scope);
       if (capture)
         observed_exports.emplace(&unit, std::move(index));
     };
@@ -301,6 +320,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
       }
     }
     segment(begin, unit.tokens.size());
+    if (unit.declarations)
+      unit.declarations->restore(ctx, scope);
     if (!scope.private_fragment)
       snapshot();
     return views.emplace(&unit, std::move(scope.published)).first->second;

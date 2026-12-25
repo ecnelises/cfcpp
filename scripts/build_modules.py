@@ -126,9 +126,11 @@ class Build:
         rules = {r["source"]: r for r in data["rules"]}
         if list(rules) != self.sources:
             raise BuildError("the dependency scan did not return all source units in order")
-        available = set(self.external)
-        for rule in rules.values():
-            available.update(d["logical-name"] for d in rule.get("provides", []))
+        provided = {d["logical-name"] for rule in rules.values() for d in rule.get("provides", [])}
+        unknown = set(self.options.semantic_module) - provided
+        if unknown:
+            raise BuildError("no source provider for --semantic-module " + min(unknown))
+        available = provided.union(self.external)
         compiler = digest(self.compiler)
         flags = fingerprint([str(Path.cwd()), self.flags, str(self.compiler)])
         external = {name: digest(path) for name, path in self.external.items()}
@@ -180,13 +182,16 @@ class Build:
                 raise BuildError(f"artifact for {source} would overwrite another file")
             imports = {n: interfaces[n] for n in dependencies(rule) if n in interfaces}
             inputs = dict(base[source], imports={n: value[1] for n, value in imports.items()})
+            if name:
+                selected = name in self.options.semantic_module
+                inputs["image"] = "--module-semantic-only" if selected else "--module-import-only"
             reasons = changed(previous.get(source), inputs, final)
             outputs = final
             if reasons:
                 outputs = {k: staging / p.name for k, p in final.items()}
                 flags = [f"--module-file={n}={p}" for n, (p, _) in imports.items()]
                 if name:
-                    flags.extend(["--module-output", outputs["interface"], "--module-import-only"])
+                    flags.extend(["--module-output", outputs["interface"], inputs["image"]])
                 self.run(*flags, "--odr-output", outputs["definitions"],
                          "-c", source, "-o", outputs["object"])
                 pending.extend((outputs[k], path) for k, path in final.items())
@@ -260,6 +265,8 @@ def main():
     parser.add_argument("--resolution", action="append", default=[])
     parser.add_argument("--module-file", action="append", default=[], metavar="NAME=PATH",
                         help="prebuilt provider for a required module")
+    parser.add_argument("--semantic-module", action="append", default=[], metavar="NAME",
+                        help="emit a declaration-only interface for this local module (repeatable)")
     parser.set_defaults(cppflags=[])
     for flag, name in (("-I", "DIRECTORY"), ("-D", "DEFINITION"), ("-U", "NAME")):
         parser.add_argument(flag, action=PreprocessingFlag, metavar=name)

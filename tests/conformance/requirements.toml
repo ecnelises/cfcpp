@@ -2395,3 +2395,21 @@ support = "partial"
 years = [26]
 positive = ["library/reflect-function-pointer", "library/reflect-function-overloads"]
 boundary = ["library/reflect-function-extract-ref"]
+
+[reflect-imported-alias]
+clause = "expr.reflect"
+claim = "Reflect a type alias imported through a named module as its own declaration while preserving identity of the underlying type."
+support = "partial"
+years = [26]
+positive = ["modules/reflect-alias-reexport"]
+negative = ["modules/reflect-alias-hidden"]
+boundary = ["modules/reflect-alias-targets", "modules/reflect-alias-private"]
+
+[reflect-alias-owner]
+clause = "module.reach"
+claim = "Distinguish the declaring module and location of an alias from the point where it was imported."
+support = "partial"
+years = [26]
+positive = ["modules/reflect-alias-location"]
+negative = ["modules/reflect-alias-hidden"]
+boundary = ["modules/reflect-alias-private", "modules/reflect-alias-targets"]

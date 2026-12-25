@@ -1,5 +1,6 @@
 #pragma once
 #include "front/ast.hpp"
+#include "front/module_declarations.hpp"
 #include "front/odr.hpp"
 #include "front/pp.hpp"
 #include <deque>
@@ -31,11 +32,13 @@ struct ModuleUnit {
   vector<Include> includes;
   bool interface = false, header = false, primary_input = false;
   bool private_omitted = false;
+  std::optional<ModuleDeclarations> declarations;
   size_t import_limit() const;
   Loc location;
   bool partition() const { return name.contains(':') && !header; }
   bool provides() const { return header || interface || partition(); }
   string primary() const { return name.substr(0, name.find(':')); }
+  void check_name() const;
   void describe();
   Json summary() const;
 };
@@ -54,8 +57,11 @@ struct ModuleScope {
   string prefix;
   bool interface = false, private_fragment = false;
   PublicNames published;
+  Loc using_declaration;
 
   ModuleBinding &binding(const string &name);
+  void publish_function(Context &ctx, const string &name, Function &function);
+  void publish_type(Context &ctx, const string &name, Ty type);
   void expose(Context &ctx, const PublicNames &names, bool reexport, Loc loc);
 };
 
@@ -71,6 +77,7 @@ class ModuleGraph {
   // The serialized names have an independent lifetime from the AST.
   std::unordered_map<const ModuleUnit *, Json> expected_exports,
       observed_exports;
+  std::optional<ModuleDeclarations> boundary;
   Json export_index(const PublicNames &names) const;
   std::unordered_set<ModuleUnit *> visiting, completed;
   vector<ModuleUnit *> roots, ordered;
@@ -84,7 +91,8 @@ public:
   explicit ModuleGraph(const CompileRequest &opts) : opt(opts) {}
   ModuleUnit &add(string path, std::optional<string_view> source = {});
   const vector<ModuleUnit *> &plan(ModuleUnit *only = nullptr);
-  void translate(Context &ctx, const ModuleUnit &root, bool capture = false);
+  void translate(Context &ctx, const ModuleUnit &root, bool capture = false,
+                 bool semantic = false);
   Json image(const ModuleUnit &root, bool import_only = false) const;
   void import_definitions(const string &path) { definitions.read(opt, path); }
   Json definition_image() const { return definitions.image(opt); }

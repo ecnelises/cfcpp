@@ -92,7 +92,8 @@ Result<int> compile(const Options &opt) {
                       : opt.action == EmitAST         ? Product::Tree
                       : opt.action == EmitBMI         ? Product::Interface
                                                       : Product::IR;
-    auto output = opt.import_only              ? ModuleOutput::ImportOnly
+    auto output = opt.semantic_only            ? ModuleOutput::Semantic
+                  : opt.import_only            ? ModuleOutput::ImportOnly
                   : !opt.module_output.empty() ? ModuleOutput::Replay
                                                : ModuleOutput::None;
     auto compiled = Engine{}.compile(std::move(request), product, output);

@@ -174,6 +174,8 @@ void Parser::using_decl() {
         break;
       }
       first = false;
+      if (module_scope && !fn && !owner)
+        module_scope->using_declaration = loc;
       if (member && inherit_constructors(name, qualifier, loc))
         continue;
       if (auto t = lookup_type(name)) {
@@ -1784,14 +1786,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if ((current.c_link && std::ranges::any_of(set, &Function::c_link)) ||
         (!set.empty() && current.name == "main"))
       diagnostic(d.loc, "function cannot be overloaded");
-    if (current.owner && !current.owner->complete)
-      current.declared_at = ++current.owner->declaration_count;
-    if (!current.owner && !current.instantiated)
-      current.first_declaration = ++ctx.declarations.epoch;
-    f = &ctx.functions.emplace_back(std::move(current));
-    set.push_back(f);
-    if (f->owner)
-      f->owner->methods.push_back(f);
+    f = ctx.introduce_function(std::move(current));
   }
   if (pending)
     ctx.member_constraints.insert_or_assign(f, std::move(*pending));

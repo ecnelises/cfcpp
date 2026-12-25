@@ -6,7 +6,7 @@
 
 namespace cf {
 enum class Product { Check, Tree, Interface, IR };
-enum class ModuleOutput { None, Replay, ImportOnly };
+enum class ModuleOutput { None, Replay, ImportOnly, Semantic };
 
 struct Compilation {
   vector<Json> warnings;
