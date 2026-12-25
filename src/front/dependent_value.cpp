@@ -99,6 +99,9 @@ Json DependentValue::json() const {
   if (parameter) {
     result["kind"] = "value-parameter";
     result["index"] = int(*parameter);
+  } else if (!field_name.empty()) {
+    result["kind"] = "field";
+    result["name"] = field_name;
   } else if (!left) {
     if (literal_kind == K::Bool) {
       result["kind"] = "bool";
@@ -181,6 +184,7 @@ struct ValueReader {
   Context &ctx;
   const Template &def;
   std::span<const Token> input;
+  std::span<const string> fields;
   size_t count = 0;
 
   const Token &next() {
@@ -213,11 +217,21 @@ struct ValueReader {
     } else if (token.is("nullptr")) {
       node->literal_kind = K::Null;
       node->literal = 0;
+    } else if (token.is("this") && input.size() >= 2 && input[0].is("->") &&
+               input[1].id()) {
+      next();
+      auto &member = next();
+      if (std::ranges::find(fields, member.text) == fields.end())
+        return {};
+      node->field_name = member.text;
     } else if (token.id()) {
       auto p = std::ranges::find(def.params, token.text, &TemplateParam::name);
       if (p != def.params.end() && !p->pack && DependentValue::supported(*p) &&
           (input.empty() || !input.front().is("::"))) {
         node->parameter = p - def.params.begin();
+      } else if ((input.empty() || !input.front().is("::")) &&
+                 std::ranges::find(fields, token.text) != fields.end()) {
+        node->field_name = token.text;
       } else {
         string spelling = token.text;
         while (input.size() >= 2 && input[0].is("::") && input[1].id()) {
@@ -292,8 +306,9 @@ struct ValueReader {
 } // namespace
 
 ValuePattern DependentValue::parse(Context &ctx, const Template &def,
-                                   std::span<const Token> tokens) {
-  ValueReader reader{ctx, def, tokens};
+                                   std::span<const Token> tokens,
+                                   std::span<const string> fields) {
+  ValueReader reader{ctx, def, tokens, fields};
   auto value = reader.expression(1, 0);
   return reader.input.empty() ? value : nullptr;
 }
@@ -301,9 +316,20 @@ ValuePattern DependentValue::parse(Context &ctx, const Template &def,
 Result<Expr>
 DependentValue::substitute(Context &ctx, const Template &def,
                            const Scope &scope,
-                           const vector<TemplateArgument> *bindings) const {
+                           const vector<TemplateArgument> *bindings,
+                           Variable *self, Record *owner) const {
   Parser p(ctx, {});
-  auto form = [&](auto &&self, const DependentValue &node) -> Result<Expr> {
+  p.owner = owner;
+  p.self = self;
+  auto form = [&](auto &&self_fn, const DependentValue &node) -> Result<Expr> {
+    if (!node.field_name.empty()) {
+      if (!self || !owner || !owner->field(node.field_name))
+        return failure("unresolved member '" + node.field_name +
+                           "' in default member initializer",
+                       "E.init.member", node.loc);
+      return p.member(p.unary("*", ctx.use(self, node.loc), node.loc),
+                      node.field_name, node.loc, false);
+    }
     if (node.parameter) {
       auto index = *node.parameter;
       Expr value = nullptr;
@@ -336,12 +362,12 @@ DependentValue::substitute(Context &ctx, const Template &def,
                            !DependentValue::real_kind(node.literal_kind);
       return e;
     }
-    auto left = self(self, *node.left);
+    auto left = self_fn(self_fn, *node.left);
     if (!left)
       return left;
     if (!node.right)
       return p.unary(node.op, *left, node.loc);
-    auto right = self(self, *node.right);
+    auto right = self_fn(self_fn, *node.right);
     if (!right)
       return right;
     return p.binary(node.op, *left, *right, node.loc);

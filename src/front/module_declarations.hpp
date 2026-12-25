@@ -77,6 +77,7 @@ struct ModuleDeclarations {
     bool mutable_field, no_unique_address;
     bool has_initializer = false;
     string initializer;
+    ValuePattern expression;
   };
   struct Aggregate {
     Loc location;

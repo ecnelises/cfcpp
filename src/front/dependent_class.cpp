@@ -29,6 +29,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
   bool accessible = !result->is_class;
   size_t initialized_fields = 0;
   FileSet local{body[1].text};
+  vector<string> earlier_fields;
   while (!members.empty()) {
     if (members.front().is(";")) {
       members = members.subspan(1);
@@ -95,18 +96,24 @@ DependentClass::parse(Context &ctx, const Template &def) {
         if (inner.empty())
           field.value_init = true;
         else {
-          field.default_value = DependentValue::parse(ctx, def, inner);
+          field.default_value = DependentValue::parse(
+              ctx, def, inner,
+              result->is_union ? std::span<const string>{} : earlier_fields);
           if (!field.default_value)
             return {};
         }
       } else {
         field.brace_init = false;
-        field.default_value = DependentValue::parse(ctx, def, rest);
+        field.default_value = DependentValue::parse(
+            ctx, def, rest,
+            result->is_union ? std::span<const string>{} : earlier_fields);
         if (!field.default_value)
           return {};
       }
     }
     local.insert(name.text);
+    if (!result->is_union)
+      earlier_fields.push_back(name.text);
     result->fields.push_back(std::move(field));
     members = members.subspan(size_t(end - members.begin()) + 1);
   }

@@ -15,6 +15,8 @@ bool project_bound(Tokens &result, const DependentValue &value,
   auto punct = [&](string op) {
     result.push_back({Kind::Punct, std::move(op), value.loc});
   };
+  if (!value.field_name.empty())
+    return false;
   if (value.parameter) {
     if (*value.parameter >= args.size())
       return false;

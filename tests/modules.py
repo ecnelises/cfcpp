@@ -784,6 +784,41 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=cycle.cfmi", "use_cycle.cpp")
 
+        def test_semantic_self_defaults(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("self_defaults.cppm", "semantic-self-defaults.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "self_defaults.cppm",
+                        "--module-semantic-only", "-o", "self_defaults.cfmi")
+            saved = json.loads((self.path / "self_defaults.cfmi").read_text())
+            (self.path / "self_defaults.cppm").unlink()
+            self.check_result(*flags, "--module-file=self_defaults.cfmi",
+                              "semantic-self-defaults.cpp")
+            # Native build & execute with sources deleted.
+            self.fixture("self_defaults.cppm")
+            self.invoke("", "-std=c++23", "-c", "self_defaults.cppm", "-o",
+                        "self_defaults.o", "--module-semantic-only",
+                        "--module-output=self_defaults-nat.cfmi")
+            (self.path / "self_defaults.cppm").unlink()
+            self.invoke("", "-std=c++23", "-O2",
+                        "--module-file=self_defaults-nat.cfmi",
+                        "semantic-self-defaults.cpp", "self_defaults.o",
+                        "-o", "self_defaults-app")
+            self.assertEqual(subprocess.run([self.path / "self_defaults-app"], timeout=15).returncode, 42)
+            # Corrupt forward-field reference in Seq and TSeq.
+            self.write("use.cpp", "import self_defaults;")
+            for corrupt in (
+                    lambda d: next(r for r in d["records"] if r["name"] == "Seq")[
+                        "fields"][1]["expression"]["left"].update(name="c"),
+                    lambda d: next(t for t in d["templates"] if t["name"] == "TSeq")[
+                        "record"]["fields"][1]["initializer"]["expression"]["left"].update(name="z")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_nonintegral_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("nonintegral.cppm", "class-template-nonintegral.cpp",
@@ -1403,7 +1438,7 @@ int detail(int x);
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "inline int x;", "using X = int(int);",
                          "int f(); const int &ref = f();", 'constexpr auto p = "x";',
-                         "export struct X{int f();};", "struct X{int a; int b = a;};",
+                         "export struct X{int f();};", "int ext(); struct X{int a = ext();};",
                          "struct X{private: int x;};", "struct X{static int x;};",
                          "struct X{using T = int;};", "struct X{int (*f)(int);};",
                          "export template<class T> T f(T x);",

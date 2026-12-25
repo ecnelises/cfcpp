@@ -66,6 +66,7 @@ struct DependentValue {
   K literal_kind = K::Int;
   Ty enum_type = nullptr;
   string enum_name;
+  string field_name;
   string op;
   ValuePattern left, right;
 
@@ -82,10 +83,12 @@ struct DependentValue {
                                      const string &spelling, const Loc &loc);
   static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
-                            std::span<const Token> tokens);
-  Result<Expr>
-  substitute(Context &ctx, const Template &def, const Scope &scope,
-             const vector<TemplateArgument> *bindings = nullptr) const;
+                            std::span<const Token> tokens,
+                            std::span<const string> fields = {});
+  Result<Expr> substitute(Context &ctx, const Template &def, const Scope &scope,
+                          const vector<TemplateArgument> *bindings = nullptr,
+                          Variable *self = nullptr,
+                          Record *owner = nullptr) const;
 };
 using DependentArgument = std::variant<DependentType, ValuePattern>;
 

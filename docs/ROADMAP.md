@@ -75,9 +75,9 @@ library requirement with a reproducible example.
    reflection-generated fields), alias and aggregate class templates
    with type and scalar parameters (integral, `bool`, floating-point
    with exact IEEE-754 bits, enumerations and `nullptr_t`, plus
-   arithmetic, comparison and logical defaults), constant default member
-   initializers on ordinary aggregates and lazy default member
-   initializers on aggregate class templates, concrete class template
+   arithmetic, comparison and logical defaults), constant, earlier-field
+   and `this`-dependent scalar default member initializers on ordinary
+   aggregates and aggregate class templates, concrete class template
    specializations in exported signatures, aliases, records and objects,
    scoped, unscoped and opaque fixed-base enumerations, dependent array
    bounds, aggregate deduction and re-exported dependencies. Extend this

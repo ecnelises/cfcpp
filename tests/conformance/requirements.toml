@@ -2761,3 +2761,9 @@ claim = "Scalar non-integral non-type template parameters (floating-point with e
 support = "partial"
 positive = ["templates/dependent-value-nonintegral", "modules/class-template-nonintegral"]
 boundary = ["modules/reflect-nonintegral-template"]
+
+[self-dependent-member-defaults]
+clause = "class.mem"
+claim = "Earlier-field and this->field scalar arithmetic default member initializers work in aggregate class templates and round-trip through semantic module interfaces."
+support = "partial"
+positive = ["templates/dependent-class-self-init", "modules/semantic-self-defaults"]

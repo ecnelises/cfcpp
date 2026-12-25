@@ -18,6 +18,87 @@ bool uses_self(Expr e, const Variable *self) {
       e->children, [&](Expr child) { return uses_self(child, self); });
 }
 
+ValuePattern extract_field_expr(Expr e, const Variable *self, const Record &r,
+                                const FileSet &earlier, unsigned depth = 0) {
+  if (!e || depth >= 64)
+    return {};
+  if (e->kind == N::Cast && e->children.size() == 1 && e->type &&
+      e->type->scalar() && e->arg()->type && e->arg()->type->scalar() &&
+      e->text.empty())
+    return extract_field_expr(e->arg(), self, r, earlier, depth + 1);
+  if (e->kind == N::Literal && e->type && e->type->scalar()) {
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->literal_kind = e->type->plain->k;
+    node->literal = e->bits;
+    if (node->literal_kind == K::Enum) {
+      if (e->type->plain->unit_local)
+        return {};
+      node->enum_type = e->type->plain;
+      node->enum_name =
+          string(ModuleVisibility::relative(e->type->plain->name));
+    }
+    return node;
+  }
+  if (e->kind == N::Field && e->var && e->var->owner == &r &&
+      earlier.contains(e->var->name) && e->children.size() == 1) {
+    auto base = e->arg();
+    bool is_self = (base->kind == N::Name && base->var == self) ||
+                   (base->kind == N::Deref && base->children.size() == 1 &&
+                    base->arg()->kind == N::Name && base->arg()->var == self);
+    if (is_self) {
+      auto node = std::make_shared<DependentValue>();
+      node->loc = e->loc;
+      node->field_name = e->var->name;
+      return node;
+    }
+    return {};
+  }
+  if (e->kind == N::Unary && e->children.size() == 1 &&
+      DependentValue::operation(e->text, true)) {
+    auto left = extract_field_expr(e->arg(), self, r, earlier, depth + 1);
+    if (!left)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->op = e->text;
+    node->left = std::move(left);
+    return node;
+  }
+  if (e->kind == N::Binary && e->children.size() == 2 &&
+      DependentValue::operation(e->text, false)) {
+    auto left = extract_field_expr(e->arg(0), self, r, earlier, depth + 1);
+    auto right = extract_field_expr(e->arg(1), self, r, earlier, depth + 1);
+    if (!left || !right)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->op = e->text;
+    node->left = std::move(left);
+    node->right = std::move(right);
+    return node;
+  }
+  return {};
+}
+
+ValuePattern rebind_record_enums(const ValuePattern &pattern,
+                                 const Context &ctx, const ModuleScope &scope,
+                                 const Loc &loc) {
+  if (!pattern)
+    return {};
+  auto node = std::make_shared<DependentValue>(*pattern);
+  if (node->literal_kind == K::Enum && !node->enum_name.empty()) {
+    auto found = ctx.names.find(scope.prefix + "::" + node->enum_name);
+    if (found == ctx.names.end() || found->second->k != K::Enum)
+      fail(loc, "invalid enumeration constant in module interface",
+           "E.module.image");
+    node->enum_type = found->second->plain;
+  }
+  node->left = rebind_record_enums(node->left, ctx, scope, loc);
+  node->right = rebind_record_enums(node->right, ctx, scope, loc);
+  return node;
+}
+
 bool no_bit_fields(Ty t, size_t depth = 0) {
   if (depth >= ModuleDeclarations::max_layers)
     return false;
@@ -85,6 +166,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                    r.is_class,
                    r.is_union,
                    r.is_final};
+  FileSet earlier;
   auto add = [&](Variable *v) {
     if (v->access != Access::Public || v->anonymous_union || v->indeterminate ||
         v->storage != Storage::Field)
@@ -98,10 +180,18 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                 v->no_unique_address};
     if (v->has_initializer()) {
       if (!v->init || v->pending_default || v->type->ref() ||
-          v->type->is_volatile || v->type->incomplete() ||
-          uses_self(v->init, v->initializer_self))
+          v->type->is_volatile || v->type->incomplete())
         unsupported(v->loc, "a non-constant member initializer");
-      if (v->type->scalar() || v->is_bit_field()) {
+      if (uses_self(v->init, v->initializer_self)) {
+        if (r.is_union || (!v->type->scalar() && !v->is_bit_field()))
+          unsupported(v->loc, "a non-constant member initializer");
+        auto expr =
+            extract_field_expr(v->init, v->initializer_self, r, earlier);
+        if (!expr)
+          unsupported(v->loc, "a non-constant member initializer");
+        field.has_initializer = true;
+        field.expression = std::move(expr);
+      } else if (v->type->scalar() || v->is_bit_field()) {
         auto c = try_constant(ctx, v->init);
         if (!c || v->type->size() > 8)
           unsupported(v->loc, "a non-constant member initializer");
@@ -132,6 +222,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
         field.initializer = std::move(temp.image->bytes);
       }
     }
+    if (!r.is_union && !v->name.empty())
+      earlier.insert(v->name);
     result.fields.push_back(std::move(field));
   };
   // Unnamed bit-fields have layout but are absent from aggregate
@@ -257,10 +349,27 @@ void ModuleDeclarations::define_records(Context &ctx,
       v->no_unique_address = f.no_unique_address;
       if (f.has_initializer) {
         if (f.name.empty() || (r.is_union && ++initialized > 1) ||
-            type->ref() || type->is_volatile ||
-            f.initializer.size() > Object::max_bytes)
+            type->ref() || type->is_volatile)
           invalid(loc, "invalid field initializer");
-        if (v->is_bit_field()) {
+        if (f.expression) {
+          if (r.is_union || (!type->scalar() && !v->is_bit_field()))
+            invalid(loc, "invalid field initializer expression");
+          auto expr = rebind_record_enums(f.expression, ctx, scope, loc);
+          auto self = ctx.variable("this", ctx.types.ptr(r.type), loc,
+                                   Storage::Parameter);
+          auto formed =
+              expr->substitute(ctx, Template{}, Scope{}, nullptr, self, &r);
+          if (!formed)
+            invalid(loc, formed.error().what());
+          try {
+            v->init = parser.initialize(type, *formed);
+          } catch (const Error &e) {
+            invalid(loc, e.what());
+          }
+          v->initializer_self = self;
+        } else if (f.initializer.size() > Object::max_bytes) {
+          invalid(loc, "invalid field initializer");
+        } else if (v->is_bit_field()) {
           if (!type->integral() ||
               f.initializer.size() != size_t(type->size()) ||
               f.initializer.size() > 8)

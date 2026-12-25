@@ -287,6 +287,8 @@ Expr Parser::member_default(Variable *field, const Loc &use) {
     p.ns = scope_of(saved.owner->name);
     p.owner = saved.owner;
     p.template_depth = std::max(saved.depth, template_depth);
+    p.self = ctx.variable("this", ty.ptr(p.owner->type), field->loc,
+                          Storage::Parameter);
     saved.evaluating = true;
     try {
       if (saved.value_init) {
@@ -294,14 +296,15 @@ Expr Parser::member_default(Variable *field, const Loc &use) {
         field->init = saved.brace_init ? p.direct_list(field->type, empty)
                                        : p.convert(empty, field->type);
       } else {
-        auto expr = require_input(
-            saved.value->substitute(ctx, *saved.pattern, saved.binding));
+        auto expr = require_input(saved.value->substitute(
+            ctx, *saved.pattern, saved.binding, nullptr, p.self, p.owner));
         if (saved.brace_init) {
           auto list = ctx.make(N::Init, saved.loc, nullptr, {expr});
           field->init = p.direct_list(field->type, list);
         } else
           field->init = p.initialize(field->type, expr);
       }
+      field->initializer_self = p.self;
       field->pending_default = false;
       auto &ctor = p.owner->default_ctor;
       if ((!ctor.method || (ctor.method->defaulted_first() &&

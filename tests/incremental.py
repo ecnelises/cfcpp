@@ -204,6 +204,20 @@ export int sum(const Pair<int, 2> &p) { return p.items[0] + p.items[1]; }
             report = self.build(*flags, result=43)
             self.assertEqual(self.compiled(report), {"pair_api.cppm"})
 
+        def test_semantic_self_defaults(self):
+            code = """export module self_api;
+export struct Seq { int a = 10; int b = a + 32; };
+export template<int N = 10> struct TSeq { int x = N; int y = this->x + 32; };
+"""
+            self.write("self_api.cppm", code)
+            self.write("main.cpp", "import self_api;\nint main(){Seq s{}; TSeq<> t{}; return s.b == t.y ? s.b : 1;}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=self_api", "self_api.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("self_api.cppm", code.replace("a + 32", "a + 31").replace("this->x + 32", "this->x + 31"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"self_api.cppm", "main.cpp"})
+
         def test_semantic_nonintegral_template(self):
             code = """export module ni_api;
 export enum class Level : int { Low = 10, High = 30 };

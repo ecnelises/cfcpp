@@ -1,4 +1,5 @@
 #include "front/modules.hpp"
+#include <algorithm>
 #include <charconv>
 
 namespace cf::front {
@@ -274,7 +275,8 @@ using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 // A value expression can refer only to earlier integral parameters. Read
 // just the operators admitted by the source binder. The source grammar
 // limits an expression to 64 primaries and at most 63 binary operators.
-ValuePattern read_value(const Json &row, const Parameters &visible) {
+ValuePattern read_value(const Json &row, const Parameters &visible,
+                        std::span<const string> fields = {}) {
   unsigned remaining = 127;
   auto read = [&](auto &&self, const Json &part,
                   unsigned depth) -> ValuePattern {
@@ -329,6 +331,10 @@ ValuePattern read_value(const Json &row, const Parameters &visible) {
         node->literal =
             read_integral_value(node->literal_kind, part.at("value"));
       }
+    } else if (kind == "field") {
+      auto &fname = part.at("name").str();
+      require(std::ranges::find(fields, fname) != fields.end());
+      node->field_name = fname;
     } else if (kind == "value-parameter") {
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < visible.size() && !visible[i].is_type());
@@ -437,7 +443,9 @@ Json ModuleDeclarations::json() const {
                {"width", f.width},
                {"mutable", f.mutable_field},
                {"no_unique_address", f.no_unique_address}};
-      if (f.has_initializer)
+      if (f.expression)
+        row["expression"] = f.expression->json();
+      else if (f.has_initializer)
         row["initializer"] = hex_bytes(f.initializer);
       fields.push_back(std::move(row));
     }
@@ -686,6 +694,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     require(record.complete ||
             (!record.is_final && row.at("fields").array().empty()));
     FileSet seen;
+    vector<string> earlier_fields;
     for (auto &member : row.at("fields").array()) {
       auto &field = member.at("name").str();
       if (!field.empty()) {
@@ -700,7 +709,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                  member.at("width").integer(),
                  member.at("mutable").boolean(),
                  member.at("no_unique_address").boolean()};
-      if (!member.get("initializer").null()) {
+      if (!member.get("expression").null()) {
+        require(!field.empty() && !record.is_union &&
+                member.get("initializer").null());
+        item.has_initializer = true;
+        item.expression =
+            read_value(member.at("expression"), {}, earlier_fields);
+      } else if (!member.get("initializer").null()) {
         auto &text = member.at("initializer").str();
         require(!field.empty() && !text.empty() &&
                 text.size() <= 2 * Object::max_bytes && text.size() % 2 == 0 &&
@@ -708,6 +723,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         item.has_initializer = true;
         item.initializer = unhex(text);
       }
+      if (!field.empty() && !record.is_union)
+        earlier_fields.push_back(field);
       record.fields.push_back(std::move(item));
     }
     require(result.records.emplace(id, std::move(record)).second);
@@ -800,6 +817,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       ClassTemplate body{key == "class", key == "union",
                          record.at("final").boolean()};
       FileSet fields;
+      vector<string> earlier_fields;
       size_t initialized = 0;
       for (auto &field : record.at("fields").array()) {
         auto &id = field.at("name").str();
@@ -818,9 +836,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             item.value_init = init.at("value_init").boolean();
             require(item.value_init && init.get("expression").null());
           } else
-            item.default_value =
-                read_value(init.at("expression"), entry.parameters);
+            item.default_value = read_value(
+                init.at("expression"), entry.parameters,
+                body.is_union ? std::span<const string>{} : earlier_fields);
         }
+        if (!body.is_union)
+          earlier_fields.push_back(id);
         body.fields.push_back(std::move(item));
       }
       entry.record = std::move(body);
