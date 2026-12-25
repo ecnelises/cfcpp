@@ -569,6 +569,20 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   }
 
   bool array_pattern = left < form.size();
+  // Peel a parenthesized pointer outside the array dimensions. The
+  // remaining pointer operators belong to the element type.
+  if (array_pattern && !ref && !outer.empty() && outer.back().is(")")) {
+    auto open = std::ranges::find(outer, "(", &Token::text);
+    if (open != outer.end() && (open + 1)->is("*")) {
+      for (auto it = open + 1; it->is("*"); ++it) {
+        if (!actual->ptr())
+          return false;
+        actual = actual->elem;
+        ++order;
+      }
+      outer.erase(open, outer.end());
+    }
+  }
   while (left < form.size() && form[left].is("[")) {
     if (!actual->array())
       return false;

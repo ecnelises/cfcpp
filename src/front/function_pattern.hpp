@@ -2,6 +2,8 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+bool expands_parameter_list(const vector<Tokens> &parameters);
+
 struct FunctionQualifiers {
   unsigned cv = 0;
   K reference = K::Void;

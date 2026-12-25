@@ -320,7 +320,8 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
   if (name == "is_user_declared")
     return f && f->loc.file != "<implicit>";
   if (name == "is_user_provided")
-    return f && !f->is_deleted && !f->defaulted && f->loc.file != "<implicit>";
+    return f && !f->is_deleted && !f->defaulted_first() &&
+           f->loc.file != "<implicit>";
   if (name == "is_const")
     return f ? f->is_const : t && (t->is_const || t->function_const);
   if (name == "is_volatile")

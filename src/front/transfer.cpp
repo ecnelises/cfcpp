@@ -93,9 +93,9 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
   }
   if (selected && selected->explicit_noexcept)
     result.no_throw = selected->no_throw;
-  if (selected && selected->contracts) {
-    // A definition defaulted after a declaration with contracts still
-    // has a callable entry point, even for a trivially copied layout.
+  if (selected && (selected->defaulted_late || selected->contracts)) {
+    // Out-of-class defaulting preserves the declared exception
+    // specification and a non-trivial callable entry point.
     result.trivial = false;
     result.no_throw = selected->no_throw;
   }
@@ -193,7 +193,8 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
                     : "use of deleted copy or move constructor",
          assignment ? "E.assign.deleted" : "E.copy.deleted");
   auto method = plan.method;
-  if (!method && plan.selected && plan.selected->contracts &&
+  if (!method && plan.selected &&
+      (plan.selected->defaulted_late || plan.selected->contracts) &&
       plan.selected != source)
     method = plan.selected;
   if (method) {

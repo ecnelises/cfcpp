@@ -1,4 +1,5 @@
 #include "front/diagnostic.hpp"
+#include "front/function_pattern.hpp"
 #include "front/match.hpp"
 #include "front/odr.hpp"
 #include "front/precedence.hpp"
@@ -1105,24 +1106,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
     }
     if (def.explicit_object && !forms.empty() && !forms.front().empty())
       forms.front().erase(forms.front().begin());
-    // A pack in the signature of a function pointer is not an
-    // expansion of the enclosing parameter list.
-    bool expanding = false;
-    if (!forms.empty()) {
-      int depth = 0;
-      for (const auto &token : forms.back()) {
-        if (!depth && token.is("...")) {
-          expanding = true;
-          break;
-        }
-        if (token.is("(") || token.is("<") || token.is("["))
-          ++depth;
-        if (token.is(")") || token.is(">") || token.is("]"))
-          --depth;
-        if (token.is(">>"))
-          depth -= 2;
-      }
-    }
+    bool expanding = expands_parameter_list(forms);
     // Reject an arity mismatch before substituting a dependent return
     // type. In particular, unary and binary operator templates may share
     // a name but have unrelated expression requirements.

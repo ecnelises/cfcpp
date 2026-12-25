@@ -3,6 +3,69 @@
 #include <algorithm>
 
 namespace cf::front {
+namespace {
+// [dcl.fct] Only the first bound of an array parameter disappears.
+// T a[][N] and T (*a)[N] both deduce N from the pointed-to array, while
+// a reference to an array retains all of its dimensions.
+void adjust_array_parameter(Tokens &form) {
+  if (std::ranges::none_of(form, [](auto &t) { return t.is("["); }))
+    return;
+  int depth = 0;
+  for (size_t i = 0; i < form.size(); ++i) {
+    auto &t = form[i];
+    if (!depth && t.is("="))
+      return;
+    if (!depth && t.is("[")) {
+      if (!i || form[i - 1].is(")"))
+        return;
+      size_t end = i + 1;
+      int brackets = 1;
+      while (end < form.size() && brackets) {
+        auto &token = form[end++];
+        brackets += int(token.is("[")) - int(token.is("]"));
+      }
+      if (brackets)
+        return;
+      auto id = parameter_id(form);
+      size_t start = id + 1 == i ? id : i;
+      auto loc = t.loc;
+      bool inner = end < form.size() && form[end].is("[");
+      Tokens adjusted;
+      if (inner)
+        adjusted.push_back({Kind::Punct, "(", loc});
+      adjusted.push_back({Kind::Punct, "*", loc});
+      if (start != i)
+        adjusted.push_back(form[start]);
+      if (inner)
+        adjusted.push_back({Kind::Punct, ")", loc});
+      form.erase(form.begin() + start, form.begin() + end);
+      form.insert(form.begin() + start, adjusted.begin(), adjusted.end());
+      return;
+    }
+    depth += int(t.is("(") || t.is("<")) - int(t.is(")") || t.is(">")) -
+             2 * int(t.is(">>"));
+  }
+}
+} // namespace
+
+// An expansion within the signature of a function pointer or within a
+// template-id cannot supply additional parameters to an enclosing call.
+bool expands_parameter_list(const vector<Tokens> &parameters) {
+  if (parameters.empty())
+    return false;
+  int depth = 0;
+  for (const auto &token : parameters.back()) {
+    if (!depth && token.is("..."))
+      return true;
+    if (!depth && token.is("="))
+      return false;
+    depth += int(token.is("(") || token.is("<") || token.is("[")) -
+             int(token.is(")") || token.is(">") || token.is("]")) -
+             2 * int(token.is(">>"));
+  }
+  return false;
+}
+
 // Keep the saved declaration intact for binding and partial ordering.
 // [temp.deduct.funcaddr] An address target also supplies the return
 // type. Ordinary calls only use the parameter types for deduction.
@@ -29,8 +92,10 @@ std::optional<vector<Tokens>> parameter_forms(const Template &def,
     return {};
   auto forms =
       split_arguments(Tokens(body.begin() + begin, body.begin() + end));
-  for (auto &form : forms)
+  for (auto &form : forms) {
     strip_parameter_attributes(form);
+    adjust_array_parameter(form);
+  }
   if (!result)
     return forms;
 
@@ -186,6 +251,7 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
     params.pop_back();
   }
   for (auto &param : params) {
+    adjust_array_parameter(param);
     if (auto id = parameter_id(param); id < param.size())
       param.erase(param.begin() + id);
     if (param.empty())

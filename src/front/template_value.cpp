@@ -11,7 +11,7 @@ bool constexpr_constructor(const Record &r) {
   for (auto f : r.methods)
     if (f->ctor) {
       implicit = false;
-      if ((f->constant || f->defaulted) && !transfer_member(*f))
+      if ((f->constant || f->defaulted_first()) && !transfer_member(*f))
         return true;
     }
   if (implicit && !r.default_ctor.deleted)
@@ -36,7 +36,7 @@ bool structural(Ty type) {
     return record.captureless;
   auto dtor = record.destructor.method;
   if (!record.complete || record.destructor.deleted ||
-      (dtor && !dtor->defaulted && !dtor->constant))
+      (dtor && !dtor->defaulted_first() && !dtor->constant))
     return false;
   bool nonvolatile = record.fields.empty();
   for (auto field : record.fields) {

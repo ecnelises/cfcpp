@@ -21,8 +21,9 @@ bool may_escalate(const Context &ctx, const Function *f) {
   if (!f || ctx.opt.dialect.year < 23)
     return false;
   return (f->owner && f->owner->lambda && f->name.ends_with("::operator()")) ||
-         (f->defaulted && (ctx.opt.dialect.year >= 26 || f->ctor || f->dtor ||
-                           f->name.ends_with("::operator="))) ||
+         (f->defaulted_first() &&
+          (ctx.opt.dialect.year >= 26 || f->ctor || f->dtor ||
+           f->name.ends_with("::operator="))) ||
          (f->constant && f->instantiated && !f->dtor);
 }
 

@@ -310,6 +310,10 @@ struct Function {
   bool is_const = false, is_volatile = false, is_static = false, c_link = false,
        is_deleted = false, ctor = false, dtor = false;
   bool instantiated = false, defined = false, defaulted = false;
+  // [dcl.fct.def.default] A definition defaulted after the first
+  // declaration is both explicitly defaulted and user-provided.
+  bool defaulted_late = false;
+  bool defaulted_first() const { return defaulted && !defaulted_late; }
   // An unresolved request made while instantiating another body can
   // bind at the end of the translation unit. A direct call has already
   // committed to the primary at its point of instantiation.
@@ -369,6 +373,7 @@ struct SpecialMember {
   bool deleted = false;
   bool trivial = true;
   bool no_throw = true;
+  bool deleted_if_defaulted = false;
   Json json() const;
 };
 SpecialMember destruction_of(Ty type);

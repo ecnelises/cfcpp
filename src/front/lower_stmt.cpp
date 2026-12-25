@@ -133,7 +133,7 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
       call(inherited_call->expression, p, nullptr, true);
       return;
     }
-    if (e->fn && e->fn->defaulted && e->bits && !empty_class(type))
+    if (e->fn && e->fn->defaulted_first() && e->bits && !empty_class(type))
       zero();
     if (e->fn)
       call(e, p, nullptr, as_base);
@@ -448,7 +448,7 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
     auto f = dtor.method;
     bool post = f && f->has_postconditions();
     int previous = post && pending ? b.emit(ir::Load, ir::Ptr, {pending}) : 0;
-    if (f && (!f->defaulted || f->contracts)) {
+    if (f && (!f->defaulted_first() || f->contracts)) {
       external(f->symbol, ir::Void, {p});
       if (ctx.exceptions && !f->no_throw && f->can_propagate)
         defer_exception(pending);

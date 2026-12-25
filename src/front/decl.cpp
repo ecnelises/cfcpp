@@ -1739,6 +1739,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       *f = std::move(current);
     break;
   }
+  bool redeclared = f != nullptr;
   if (!f) {
     if (current.contracts && is("=") && is("default", 1))
       diagnostic(d.loc,
@@ -1837,14 +1838,39 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       }
     } else if (take("default")) {
       f->defaulted = true;
+      f->defaulted_late = redeclared;
       if (f->name.ends_with("operator<=>") || f->name.ends_with("operator=="))
         declare_comparison(f);
       else if (!ctor && !dtor && !transfer_member(*f))
         diagnostic(d.loc, "unsupported defaulted member");
       else if (transfer_member(*f)) {
-        // Request the memberwise definition only on use. The subobject
-        // functions it selects can themselves have dependent bodies.
-        f->constant = true;
+        if (f->defaulted_late) {
+          auto param = f->non_object_parameters().front()->type;
+          auto plan = transfer_for(f->owner->type, !ctor, param->k == K::RRef,
+                                   param->elem->is_const);
+          if (plan.deleted)
+            diagnostic(d.loc, "defaulted definition would be deleted",
+                       "E.member.defaulted");
+          require_body(f, d.loc);
+        } else {
+          // The subobject functions can themselves have dependent bodies.
+          // Request the memberwise definition on use.
+          f->constant = true;
+        }
+      } else if (ctor && (!f->params.empty() || f->variadic)) {
+        diagnostic(d.loc, "only a special member can be defaulted",
+                   "E.member.defaulted");
+      } else if (f->defaulted_late && f->owner && f->owner->complete) {
+        auto &op = ctor ? f->owner->default_ctor : f->owner->destructor;
+        if (op.deleted_if_defaulted)
+          diagnostic(d.loc, "defaulted definition would be deleted",
+                     "E.member.defaulted");
+        // [dcl.fct.def.default] Define it here. The ordinary body path
+        // builds base and member initializers and checks destructors.
+        Tokens body{{Kind::Punct, "{", d.loc}, {Kind::Punct, "}", d.loc}};
+        ctx.delayed.insert_or_assign(f, DelayedBody{std::move(body), scopes, ns,
+                                                    f->owner, template_depth});
+        require_body(f, d.loc);
       } else if (ctor && owner && !owner->complete)
         deferred.emplace_back(
             f, Tokens{{Kind::Punct, "{", d.loc}, {Kind::Punct, "}", d.loc}});

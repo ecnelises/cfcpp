@@ -9,6 +9,9 @@ Ty element_type(Ty t) {
   return t;
 }
 void finish(SpecialMember &operation) {
+  // Preserve the result for a possible later '= default'. A merely
+  // declared user-provided operation can supply a different body.
+  operation.deleted_if_defaulted = operation.deleted;
   auto f = operation.method;
   if (!f)
     return;
@@ -79,12 +82,12 @@ void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
     return;
   if (include_self) {
     if (auto method = r.destructor.method) {
-      if (!method->defaulted || method->contracts)
+      if (!method->defaulted_first() || method->contracts)
         require_body(method, loc);
       // [class.dtor] A user-provided destructor names its subobject
       // destructors in the definition. Its declaration may be all that
       // is present in this translation unit (e.g. an opaque handle).
-      if (!method->defaulted)
+      if (!method->defaulted_first())
         return;
     }
   }
@@ -172,8 +175,8 @@ void Parser::complete_special_members(Record &r) {
           dtor.deleted |= operation.deleted || !operation.trivial ||
                           unavailable(operation.method, dtor.method);
         if (part->has_initializer())
-          ctor.deleted |= operation.deleted ||
-                          unavailable(operation.method, ctor.method);
+          ctor.deleted |=
+              operation.deleted || unavailable(operation.method, ctor.method);
       };
       if (field->anonymous_union) {
         for (auto part : t->record->fields)
@@ -189,8 +192,8 @@ void Parser::complete_special_members(Record &r) {
       } else if (field->has_initializer() && !sub_dtor.trivial)
         dtor.deleted = true;
       if (!relaxed_union || field->has_initializer())
-        ctor.deleted |= sub_dtor.deleted ||
-                        unavailable(sub_dtor.method, ctor.method);
+        ctor.deleted |=
+            sub_dtor.deleted || unavailable(sub_dtor.method, ctor.method);
     }
     if (field->has_initializer()) {
       ctor.trivial = false;

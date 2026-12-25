@@ -29,7 +29,7 @@ bool trivially_copyable(Ty type) {
       !record.destructor.trivial)
     return false;
   for (auto fn : record.methods) {
-    if (fn->function_template || fn->is_deleted || fn->defaulted ||
+    if (fn->function_template || fn->is_deleted || fn->defaulted_first() ||
         fn->non_object_parameters().empty())
       continue;
     auto param = fn->non_object_parameters().front()->type;
@@ -333,8 +333,8 @@ Expr Parser::trait() {
         return t->scalar() || t->array();
       auto &r = *t->record;
       auto &dtor = r.destructor;
-      if (aggregate(t) &&
-          (!dtor.method || dtor.method->defaulted || dtor.method->is_deleted))
+      if (aggregate(t) && (!dtor.method || dtor.method->defaulted_first() ||
+                           dtor.method->is_deleted))
         return true;
       if (!dtor.trivial || dtor.deleted)
         return false;
@@ -487,7 +487,8 @@ Expr Parser::trait() {
         return match && available(*match) &&
                inherited_viable(*t->record, *match, args, loc,
                                 op == "is_nothrow_constructible") &&
-               (op != "is_trivially_constructible" || (*match)->defaulted);
+               (op != "is_trivially_constructible" ||
+                (*match)->defaulted_first());
       }
       if (!t->record->aggregate() || rest.size() > t->record->fields.size())
         return false;
@@ -526,7 +527,7 @@ Expr Parser::trait() {
         if (match && !set.implicit(*match)) {
           if (!available(*match))
             return false;
-          if (trivial_only && !(*match)->defaulted)
+          if (trivial_only && !(*match)->defaulted_first())
             return false;
           if (!nonthrowing && !trivial_only)
             return true;

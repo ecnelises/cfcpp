@@ -42,7 +42,7 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   if (!set.empty() || ctx.generic.contains(name)) {
     auto f = resolve(set, {}, nullptr, loc, name);
     auto result = invoke(f, {}, nullptr, loc);
-    if (zero && f->defaulted)
+    if (zero && f->defaulted_first())
       result->bits = 1;
     return result;
   }

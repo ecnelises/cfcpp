@@ -298,7 +298,7 @@ Expr Parser::member_default(Variable *field, const Loc &use) {
     field->pending_default = false;
     auto &ctor = p.owner->default_ctor;
     if ((!ctor.method ||
-         (ctor.method->defaulted && !ctor.method->explicit_noexcept)) &&
+         (ctor.method->defaulted_first() && !ctor.method->explicit_noexcept)) &&
         can_throw(field->init)) {
       ctor.no_throw = false;
       if (ctor.method)
@@ -321,7 +321,7 @@ void Parser::default_exceptions(Record &record) {
     if (!seen.insert(&r).second || ctor.deleted)
       return;
     if (ctor.method &&
-        (!ctor.method->defaulted || ctor.method->explicit_noexcept)) {
+        (!ctor.method->defaulted_first() || ctor.method->explicit_noexcept)) {
       ctor.no_throw = is_noexcept(ctor.method);
       return;
     }

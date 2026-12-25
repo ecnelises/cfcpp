@@ -214,12 +214,14 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
     else if (token.is("=") && outer)
       break;
     else if (token.is("(") && outer && i + 1 < form.size() &&
-             (form[i + 1].is("&") || form[i + 1].is("&&"))) {
+             (form[i + 1].is("&") || form[i + 1].is("&&") ||
+              form[i + 1].is("*"))) {
       // Treat the element and each bound as independent components.
       // Keep the reference and top-level cv outside the array pattern.
       if (type.name.empty())
         return {};
-      K ref = form[++i].is("&") ? K::Ref : K::RRef;
+      ++i;
+      K ref = form[i].is("*") ? K::Void : form[i].is("&") ? K::Ref : K::RRef;
       ++i;
       if (i < form.size() && form[i].id())
         ++i;
@@ -229,6 +231,8 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
       array.name = "[]";
       array.reference = ref;
       array.cv.back() = std::exchange(type.cv.back(), 0);
+      if (ref == K::Void)
+        array.cv.push_back(0);
       array.arguments.push_back(std::move(type));
       while (i + 1 < form.size() && form[i + 1].is("[")) {
         if (i + 3 >= form.size() || !form[i + 3].is("]"))
@@ -321,16 +325,7 @@ std::optional<Signature> signature(Parser &parser, const Template &def,
     return {};
   auto &forms = *parsed;
   Signature result;
-  if (!forms.empty()) {
-    int depth = 0;
-    for (auto &token : forms.back()) {
-      if (!depth && token.is("..."))
-        result.pack = true;
-      depth += int(token.is("(") || token.is("<") || token.is("[")) -
-               int(token.is(")") || token.is(">") || token.is("]")) -
-               2 * int(token.is(">>"));
-    }
-  }
+  result.pack = expands_parameter_list(forms);
   if (!result.pack && count > forms.size())
     return {};
   TemplateMatch match{parser, def};
