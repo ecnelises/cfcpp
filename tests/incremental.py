@@ -250,6 +250,27 @@ export struct Agg { int x = 12; int arr[2] = {x, bump(x)}; Pair p = {g, arr[0]};
             report = self.build(*flags, result=42)
             self.assertEqual(self.compiled(report), {"nca_api.cppm", "main.cpp"})
 
+        def test_semantic_using(self):
+            code = """export module suse_api;
+namespace detail {
+export int base = 2;
+export int add(int x) { return x + base; }
+}
+namespace api {
+export using detail::add;
+}
+"""
+            self.write("suse_api.cppm", code)
+            self.write("main.cpp",
+                       "import suse_api;\nint main(){return api::add(40);}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=suse_api", "suse_api.cppm", "main.cpp",
+                     "other.cpp")
+            self.build(*flags, result=42)
+            self.write("suse_api.cppm", code.replace("x + base", "x + base - 1"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"suse_api.cppm"})
+
         def test_semantic_template_aggregate_init(self):
             code = """export module tai_api;
 export int offset = 10;

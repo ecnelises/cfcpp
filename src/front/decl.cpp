@@ -155,6 +155,9 @@ void Parser::using_decl() {
         diagnostic(loc, "conflicting using enum declaration",
                    "E.enum.conflict");
     }
+    if (module_scope && !fn && !owner)
+      module_scope->using_enums.push_back(
+          {ns, type->plain->name, loc, exporting});
   } else if (take("namespace")) {
     auto name = qualified_id();
     auto target = namespace_target(name, loc);
@@ -166,6 +169,8 @@ void Parser::using_decl() {
       if (!fn)
         ctx.declarations.bind(ctx.declarations.directives[ns], *target, loc);
     }
+    if (module_scope && !fn && !owner)
+      module_scope->using_directives.push_back({ns, *target, loc});
   } else {
     bool member = owner && !block_scope();
     bool first = true;
@@ -181,13 +186,30 @@ void Parser::using_decl() {
         break;
       }
       first = false;
-      if (module_scope && !fn && !owner)
-        module_scope->using_declaration = loc;
+      bool record_using = module_scope && !fn && !owner && !member;
       if (member && inherit_constructors(name, qualifier, loc))
         continue;
       if (auto t = lookup_type(name)) {
         require_type_access(name, loc);
+        string resolved_target;
+        if (record_using) {
+          for (auto &p : ordinary_paths(name, &loc))
+            if (ctx.names.contains(p)) {
+              resolved_target = p;
+              break;
+            }
+          if (resolved_target.empty())
+            resolved_target = t->name;
+        }
         alias(unqualified(name), t, loc);
+        if (record_using) {
+          if (resolved_target.starts_with(module_scope->prefix + "::"))
+            module_scope->using_decls.push_back({qualify(unqualified(name)),
+                                                 resolved_target, "type", loc,
+                                                 exporting});
+          else
+            module_scope->unsupported_using = loc;
+        }
       } else if (member && import_member(name, loc)) {
         continue;
       } else if (auto v = lookup(name)) {
@@ -204,6 +226,17 @@ void Parser::using_decl() {
                      "E.decl.redefinition");
         if (!fn)
           publish(id, nullptr, v);
+        if (record_using) {
+          bool is_enum = v->storage == Storage::Enumerator;
+          string target =
+              is_enum ? v->type->plain->name + "::" + v->name : v->name;
+          if (target.starts_with(module_scope->prefix + "::"))
+            module_scope->using_decls.push_back(
+                {id, target, is_enum ? "enumerator" : "object", loc,
+                 exporting});
+          else
+            module_scope->unsupported_using = loc;
+        }
       } else {
         auto id = unqualified(name);
         bool found = false;
@@ -224,13 +257,29 @@ void Parser::using_decl() {
             };
             if (!set.empty()) {
               add(ctx.overloads[qualify(id)], set);
-              for (auto f : set)
+              for (auto f : set) {
                 publish(qualify(id), nullptr, nullptr, f);
+                if (record_using) {
+                  if (f->name.starts_with(module_scope->prefix + "::"))
+                    module_scope->using_decls.push_back(
+                        {qualify(id), f->name, "function", loc, exporting});
+                  else
+                    module_scope->unsupported_using = loc;
+                }
+              }
             }
             if (visible_template(path)) {
               add(ctx.generic[qualify(id)], ctx.generic.at(path));
-              for (auto def : ctx.generic.at(path))
+              for (auto def : ctx.generic.at(path)) {
                 publish(qualify(id), nullptr, nullptr, nullptr, def);
+                if (record_using) {
+                  if (def->name.starts_with(module_scope->prefix + "::"))
+                    module_scope->using_decls.push_back(
+                        {qualify(id), def->name, "template", loc, exporting});
+                  else
+                    module_scope->unsupported_using = loc;
+                }
+              }
             }
           }
           found = true;

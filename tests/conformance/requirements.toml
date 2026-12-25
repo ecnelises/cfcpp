@@ -2939,3 +2939,9 @@ clause = "expr.prim.lambda.capture"
 claim = "Pack expansions in lambda init-captures support by-value, by-reference, expression, direct-init, brace-init, empty packs, generic lambdas, and C++26 pack indexing."
 support = "partial"
 positive = ["language/lambda-init-capture-pack"]
+
+[semantic-using]
+clause = "namespace.udecl"
+claim = "Namespace-scope using-declarations (types, aliases, objects, enumerators, overload sets, and type templates), using enum, and module-local using-directives round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-using"]

@@ -87,7 +87,9 @@ library requirement with a reproducible example.
    aggregate class/union bindings, public non-virtual base classes,
    and non-aggregate structural classes with `constexpr` constructors
    and out-of-line member functions), inline namespaces, namespace
-   aliases, default function arguments on free functions and methods,
+   aliases, namespace-scope `using`-declarations, `using enum`,
+   module-local `using`-directives, default function arguments on free
+   functions and methods,
    scoped, unscoped and opaque fixed-base enumerations, dependent array
    bounds, aggregate deduction and re-exported dependencies. Extend this
    representation to remaining member declarations and non-scalar

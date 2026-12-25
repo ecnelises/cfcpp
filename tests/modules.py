@@ -887,6 +887,49 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_using(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_using.cppm", "semantic-using.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_using.cppm",
+                        "--module-semantic-only", "-o", "semantic_using.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_using.cfmi").read_text())
+            (self.path / "semantic_using.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_using.cfmi",
+                        "semantic-using.cpp")
+            for std_flag in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("semantic_using.cppm")
+                self.invoke("", std_flag, "-c", "semantic_using.cppm",
+                            "-o", f"suse_{tag}.o", "--module-semantic-only",
+                            f"--module-output=suse_{tag}.cfmi")
+                (self.path / "semantic_using.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=suse_{tag}.cfmi",
+                            "semantic-using.cpp", f"suse_{tag}.o", "-o",
+                            f"suse_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"suse_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_using;")
+            def bad_target(d):
+                d["using_declarations"][0]["target"] = "detail::missing"
+            def bad_kind(d):
+                d["using_declarations"][0]["kind"] = "bogus"
+            def bad_enum(d):
+                d["using_enums"][0]["enum"] = "detail::missing"
+            def bad_dir(d):
+                d["using_directives"][0]["target"] = "missing"
+            for corrupt in (bad_target, bad_kind, bad_enum, bad_dir):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_reflect_semantic_special_members(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("reflect_special_members.cppm",
@@ -1885,7 +1928,6 @@ int detail(int x);
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}", 'extern "C" int g();',
-                         "namespace n {} using namespace n;",
                          'export int operator""_val(unsigned long long);',
                          "int f(int (*p)(int));"):
                 with self.subTest(decl=decl):

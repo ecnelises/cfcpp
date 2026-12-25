@@ -768,6 +768,28 @@ Json ModuleDeclarations::json() const {
     result["enums"] = std::move(enum_list);
   if (!variables.empty())
     result["objects"] = std::move(variables);
+  Json::Array using_dirs, using_enum_list, using_decl_list;
+  for (auto &d : using_directives)
+    using_dirs.emplace_back(Json{{"space", d.space},
+                                 {"target", d.target},
+                                 {"location", site(d.location)}});
+  for (auto &ue : using_enums)
+    using_enum_list.emplace_back(Json{{"space", ue.space},
+                                      {"enum", ue.enum_name},
+                                      {"location", site(ue.location)},
+                                      {"exported", ue.exported}});
+  for (auto &u : using_declarations)
+    using_decl_list.emplace_back(Json{{"name", u.name},
+                                      {"target", u.target},
+                                      {"kind", u.kind},
+                                      {"location", site(u.location)},
+                                      {"exported", u.exported}});
+  if (!using_dirs.empty())
+    result["using_directives"] = std::move(using_dirs);
+  if (!using_enum_list.empty())
+    result["using_enums"] = std::move(using_enum_list);
+  if (!using_decl_list.empty())
+    result["using_declarations"] = std::move(using_decl_list);
   return result;
 }
 
@@ -1172,6 +1194,34 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     }
     result.functions.push_back(std::move(f));
   }
+  if (!stored.get("using_directives").null())
+    for (auto &row : stored.at("using_directives").array()) {
+      auto &sp = row.at("space").str();
+      auto &target = row.at("target").str();
+      require((sp.empty() || result.spaces.contains(sp)) && !target.empty() &&
+              result.spaces.contains(target));
+      result.using_directives.push_back({sp, target, site(row)});
+    }
+  if (!stored.get("using_enums").null())
+    for (auto &row : stored.at("using_enums").array()) {
+      auto &sp = row.at("space").str();
+      auto &ename = row.at("enum").str();
+      require((sp.empty() || result.spaces.contains(sp)) && !ename.empty() &&
+              result.enums.contains(ename));
+      result.using_enums.push_back(
+          {sp, ename, site(row), row.at("exported").boolean()});
+    }
+  if (!stored.get("using_declarations").null())
+    for (auto &row : stored.at("using_declarations").array()) {
+      auto id = qualified(row);
+      auto &target = row.at("target").str();
+      auto &kind = row.at("kind").str();
+      require(!target.empty() &&
+              (kind == "type" || kind == "object" || kind == "enumerator" ||
+               kind == "function" || kind == "template"));
+      result.using_declarations.push_back(
+          {id, target, kind, site(row), row.at("exported").boolean()});
+    }
   return result;
 }
 } // namespace cf::front

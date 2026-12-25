@@ -228,6 +228,24 @@ struct ModuleDeclarations {
     string target;
     bool exported = false;
   };
+  struct UsingDeclaration {
+    string name;
+    string target;
+    string kind;
+    Loc location;
+    bool exported = false;
+  };
+  struct UsingEnum {
+    string space;
+    string enum_name;
+    Loc location;
+    bool exported = false;
+  };
+  struct UsingDirective {
+    string space;
+    string target;
+    Loc location;
+  };
 
   Loc location;
   vector<Import> imports;
@@ -239,6 +257,9 @@ struct ModuleDeclarations {
   std::map<string, Object> objects;
   vector<Signature> functions;
   vector<TypeTemplate> templates;
+  vector<UsingDeclaration> using_declarations;
+  vector<UsingEnum> using_enums;
+  vector<UsingDirective> using_directives;
 
   [[noreturn]] static void unsupported(const Loc &loc, string feature);
   static const Template *find_type_template(const Context &ctx,

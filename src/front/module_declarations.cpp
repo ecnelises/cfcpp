@@ -205,8 +205,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       result.imports.push_back({d.name, d.loc, d.exported});
     }
   }
-  if (scope.using_declaration)
-    unsupported(scope.using_declaration, "a using-declaration");
+  if (scope.unsupported_using)
+    unsupported(scope.unsupported_using, "a using-declaration");
   // Includes in a global fragment may supply the implementation of a
   // generator. Its result must be self-contained in the named purview.
   for (auto &d : unit.directives)
@@ -259,16 +259,60 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       for (auto &child : nested)
         if (!child.starts_with(prefix))
           unsupported(unit.location, "inline namespaces");
+  auto rel_of = [&](const string &full) -> string {
+    if (full == scope.prefix)
+      return {};
+    return full.starts_with(prefix) ? full.substr(prefix.size()) : full;
+  };
+  for (auto &d : scope.using_directives) {
+    if (!belongs(d.space) || !d.target.starts_with(prefix) ||
+        !ctx.namespaces.contains(d.target))
+      unsupported(d.loc, "external using-directives");
+    result.using_directives.push_back(
+        {rel_of(d.space), rel_of(d.target), d.loc});
+  }
   for (auto &[name, uses] : ctx.namespace_uses)
-    if (belongs(name) && !uses.empty())
-      unsupported(unit.location, "using-directives");
+    if (belongs(name))
+      for (auto &target : uses) {
+        if (!std::ranges::any_of(scope.using_directives, [&](const auto &d) {
+              return d.space == name && d.target == target;
+            }))
+          unsupported(unit.location, "using-directives");
+      }
+  for (auto &ue : scope.using_enums) {
+    if (!belongs(ue.space) || !ue.enum_name.starts_with(prefix))
+      unsupported(ue.loc, "external using enum");
+    result.using_enums.push_back(
+        {rel_of(ue.space), rel_of(ue.enum_name), ue.loc, ue.exported});
+  }
+  FileSet using_type_names, using_intro_names;
+  for (auto &u : scope.using_decls) {
+    if (!u.name.starts_with(prefix) || !u.target.starts_with(prefix))
+      unsupported(u.loc, "external using-declarations");
+    auto rel_name = u.name.substr(prefix.size());
+    auto rel_target = u.target.substr(prefix.size());
+    bool dup =
+        std::ranges::any_of(result.using_declarations, [&](const auto &prev) {
+          return prev.name == rel_name && prev.target == rel_target &&
+                 prev.kind == u.kind;
+        });
+    if (!dup)
+      result.using_declarations.push_back(
+          {rel_name, rel_target, u.kind, u.loc, u.exported});
+    if (u.kind == "type")
+      using_type_names.insert(rel_name);
+    if (u.kind == "function" || u.kind == "template")
+      using_intro_names.insert(u.name);
+  }
   for (auto &[name, uses] : index.introductions)
     if (belongs(name))
       for (auto &[entity, point] : uses)
-        if (!point.imported)
+        if (!point.imported && !using_intro_names.contains(name))
           unsupported(point.site, "using-declarations");
   for (auto &[name, point] : index.types) {
     if (!name.starts_with(prefix) || point.imported)
+      continue;
+    if (using_type_names.contains(name.substr(prefix.size())))
       continue;
     auto found = ctx.names.find(name);
     if (found == ctx.names.end() || !point.epoch)
@@ -347,6 +391,47 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       signature.parameters.push_back(std::move(item));
     }
     result.functions.push_back(std::move(signature));
+  }
+  for (auto &ue : result.using_enums) {
+    auto it = result.enums.find(ue.enum_name);
+    if (it == result.enums.end() || !it->second.defined)
+      unsupported(ue.location, "using enum target '" + ue.enum_name + "'");
+  }
+  for (auto &u : result.using_declarations) {
+    if (u.kind == "type") {
+      if (!result.enums.contains(u.target) &&
+          !result.records.contains(u.target) &&
+          !result.aliases.contains(u.target))
+        unsupported(u.location, "using-declaration target '" + u.target + "'");
+    } else if (u.kind == "object") {
+      if (!result.objects.contains(u.target))
+        unsupported(u.location, "using-declaration target '" + u.target + "'");
+    } else if (u.kind == "enumerator") {
+      auto split = u.target.rfind("::");
+      bool ok = false;
+      if (split != string::npos) {
+        auto it = result.enums.find(u.target.substr(0, split));
+        auto ename = u.target.substr(split + 2);
+        if (it != result.enums.end() && it->second.defined)
+          ok = std::ranges::any_of(it->second.enumerators, [&](const auto &e) {
+            return e.name == ename;
+          });
+      }
+      if (!ok)
+        unsupported(u.location, "using-declaration target '" + u.target + "'");
+    } else if (u.kind == "function") {
+      if (!std::ranges::any_of(result.functions, [&](const auto &f) {
+            return f.name == u.target;
+          }))
+        unsupported(u.location, "using-declaration target '" + u.target + "'");
+    } else if (u.kind == "template") {
+      if (!std::ranges::any_of(result.templates, [&](const auto &t) {
+            return t.name == u.target;
+          }))
+        unsupported(u.location, "using-declaration target '" + u.target + "'");
+    } else {
+      unsupported(u.location, "using-declaration kind '" + u.kind + "'");
+    }
   }
   return result;
 }
@@ -760,5 +845,107 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       scope.publish_function(ctx, entry->name, *entry);
   }
   restore_record_initializers(ctx, scope);
+  for (auto &d : using_directives) {
+    auto sp = d.space.empty() ? scope.prefix : path(d.space);
+    auto target = path(d.target);
+    if (!ctx.namespaces.contains(sp) || !ctx.namespaces.contains(target))
+      fail(d.location, "unknown namespace in using-directive",
+           "E.module.image");
+    auto &uses = ctx.namespace_uses[sp];
+    if (std::ranges::find(uses, target) == uses.end()) {
+      uses.push_back(target);
+      ctx.declarations.bind(ctx.declarations.directives[sp], target,
+                            d.location);
+    }
+  }
+  for (auto &ue : using_enums) {
+    auto sp = ue.space.empty() ? scope.prefix : path(ue.space);
+    auto enum_id = path(ue.enum_name);
+    auto it = ctx.names.find(enum_id);
+    if (it == ctx.names.end() || it->second->k != K::Enum ||
+        !ctx.enumerators.contains(it->second->plain))
+      fail(ue.location, "unknown enumeration in using enum", "E.module.image");
+    for (auto *member : ctx.enumerators.at(it->second->plain)) {
+      auto id = sp + "::" + member->name;
+      auto [ins, added] = ctx.globals.emplace(id, member);
+      if (!added && ins->second != member)
+        fail(ue.location, "conflicting using enum in module interface",
+             "E.module.image");
+      ctx.declarations.bind(ctx.declarations.objects, id, ue.location);
+      if (ue.exported)
+        scope.publish_object(ctx, id, *member);
+    }
+  }
+  for (auto &u : using_declarations) {
+    auto id = path(u.name);
+    auto target = path(u.target);
+    if (u.kind == "type") {
+      auto it = ctx.names.find(target);
+      if (it == ctx.names.end())
+        fail(u.location, "unknown type in using-declaration", "E.module.image");
+      auto [ins, added] = ctx.names.emplace(id, it->second);
+      if (!added && ins->second != it->second)
+        fail(u.location, "conflicting type using-declaration",
+             "E.module.image");
+      ctx.declarations.bind(ctx.declarations.types, id, u.location);
+      if (u.exported)
+        scope.publish_type(ctx, id, it->second);
+    } else if (u.kind == "object") {
+      auto it = ctx.globals.find(target);
+      if (it == ctx.globals.end() || it->second->storage != Storage::Global)
+        fail(u.location, "unknown object in using-declaration",
+             "E.module.image");
+      auto [ins, added] = ctx.globals.emplace(id, it->second);
+      if (!added && ins->second != it->second)
+        fail(u.location, "conflicting object using-declaration",
+             "E.module.image");
+      ctx.declarations.bind(ctx.declarations.objects, id, u.location);
+      if (u.exported)
+        scope.publish_object(ctx, id, *it->second);
+    } else if (u.kind == "enumerator") {
+      auto it = ctx.globals.find(target);
+      if (it == ctx.globals.end() || it->second->storage != Storage::Enumerator)
+        fail(u.location, "unknown enumerator in using-declaration",
+             "E.module.image");
+      auto [ins, added] = ctx.globals.emplace(id, it->second);
+      if (!added && ins->second != it->second)
+        fail(u.location, "conflicting enumerator using-declaration",
+             "E.module.image");
+      ctx.declarations.bind(ctx.declarations.objects, id, u.location);
+      if (u.exported)
+        scope.publish_object(ctx, id, *it->second);
+    } else if (u.kind == "function") {
+      auto it = ctx.overloads.find(target);
+      if (it == ctx.overloads.end() || it->second.empty())
+        fail(u.location, "unknown function in using-declaration",
+             "E.module.image");
+      auto &dest = ctx.overloads[id];
+      for (auto *f : it->second) {
+        if (std::ranges::find(dest, f) == dest.end()) {
+          dest.push_back(f);
+          ctx.declarations.introduce(id, f->first_declaration, u.location);
+        }
+        if (u.exported)
+          scope.publish_function(ctx, id, *f);
+      }
+    } else if (u.kind == "template") {
+      auto it = ctx.generic.find(target);
+      if (it == ctx.generic.end() || it->second.empty())
+        fail(u.location, "unknown template in using-declaration",
+             "E.module.image");
+      auto &dest = ctx.generic[id];
+      for (auto *def : it->second) {
+        if (std::ranges::find(dest, def) == dest.end()) {
+          dest.push_back(def);
+          ctx.declarations.introduce(id, def->first_declaration, u.location);
+        }
+        if (u.exported)
+          scope.publish_template(ctx, id, *def);
+      }
+    } else {
+      fail(u.location, "invalid using-declaration kind in module interface",
+           "E.module.image");
+    }
+  }
 }
 } // namespace cf::front

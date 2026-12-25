@@ -80,6 +80,12 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     for (auto def : items) {
       if (!def->name.starts_with(prefix))
         continue;
+      if (def->name != id &&
+          std::ranges::any_of(using_declarations, [&](const auto &u) {
+            return u.kind == "template" && u.name == id.substr(prefix.size()) &&
+                   u.target == def->name.substr(prefix.size());
+          }))
+        continue;
       if (def->name != id || (!def->alias_type && !def->class_pattern) ||
           def->owner || def->unit_local || def->partial ||
           def->params.empty() || !def->constraint.empty() ||

@@ -55,10 +55,31 @@ struct ModuleBinding {
 using PublicNames = std::map<string, ModuleBinding, std::less<>>;
 
 struct ModuleScope {
+  struct UsingRecord {
+    string name;
+    string target;
+    string kind;
+    Loc loc;
+    bool exported = false;
+  };
+  struct UsingEnumRecord {
+    string space;
+    string enum_name;
+    Loc loc;
+    bool exported = false;
+  };
+  struct UsingDirectiveRecord {
+    string space;
+    string target;
+    Loc loc;
+  };
   string prefix;
   bool interface = false, private_fragment = false;
   PublicNames published;
-  Loc using_declaration;
+  Loc unsupported_using;
+  vector<UsingRecord> using_decls;
+  vector<UsingEnumRecord> using_enums;
+  vector<UsingDirectiveRecord> using_directives;
   // Only imported purviews need a disambiguator for internal symbols.
   string local_suffix;
   FileSet unnamed;

@@ -141,6 +141,11 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
     auto &v = *found->second;
     if (v.storage == Storage::Enumerator)
       continue;
+    auto rel = id.substr(prefix.size());
+    if (std::ranges::any_of(using_declarations, [&](const auto &u) {
+          return u.kind == "object" && u.name == rel;
+        }))
+      continue;
     if (v.storage != Storage::Global || v.owner || v.name != id || v.binding ||
         v.block_static || v.is_static || v.anonymous_union || v.indeterminate ||
         v.no_unique_address || v.type->k == K::RRef ||
