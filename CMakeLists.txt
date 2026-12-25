@@ -124,31 +124,80 @@ add_executable(wire tests/wire.c)
 target_link_libraries(wire PRIVATE cfcpp_core Threads::Threads)
 
 if(CFCPP_BUILD_MODULES)
-  add_library(cfcpp_modules STATIC)
-  target_sources(cfcpp_modules
+  add_library(cfcpp_base_modules STATIC)
+  target_sources(cfcpp_base_modules
     PUBLIC
       FILE_SET CXX_MODULES FILES
         src/base/cfcpp.base-core.cppm
         src/base/cfcpp.base-project.cppm
         src/base/cfcpp.base-observe.cppm
         src/base/cfcpp.base.cppm
+  )
+  target_compile_options(cfcpp_base_modules PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(cfcpp_base_modules PUBLIC cfcpp_core)
+
+  add_library(cfcpp_ir_modules STATIC)
+  target_sources(cfcpp_ir_modules
+    PUBLIC
+      FILE_SET CXX_MODULES FILES
         src/ir/cfcpp.ir-model.cppm
         src/ir/cfcpp.ir-analysis.cppm
         src/ir/cfcpp.ir-vm.cppm
         src/ir/cfcpp.ir.cppm
+  )
+  target_compile_options(cfcpp_ir_modules PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(cfcpp_ir_modules PUBLIC cfcpp_base_modules)
+
+  add_library(cfcpp_front_modules STATIC)
+  target_sources(cfcpp_front_modules
+    PUBLIC
+      FILE_SET CXX_MODULES FILES
         src/front/cfcpp.front-ast.cppm
         src/front/cfcpp.front-modules.cppm
         src/front/cfcpp.front-lower.cppm
         src/front/cfcpp.front.cppm
+  )
+  target_compile_options(cfcpp_front_modules PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(cfcpp_front_modules PUBLIC cfcpp_ir_modules)
+
+  add_library(cfcpp_backend_modules STATIC)
+  target_sources(cfcpp_backend_modules
+    PUBLIC
+      FILE_SET CXX_MODULES FILES
+        src/backend/cfcpp.backend-object.cppm
+        src/backend/cfcpp.backend-codegen.cppm
         src/backend/cfcpp.backend.cppm
+  )
+  target_compile_options(cfcpp_backend_modules PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(cfcpp_backend_modules PUBLIC cfcpp_ir_modules cfcpp_backend)
+
+  add_library(cfcpp_engine_modules STATIC)
+  target_sources(cfcpp_engine_modules
+    PUBLIC
+      FILE_SET CXX_MODULES FILES
+        src/engine/cfcpp-engine.cppm
+        src/engine/cfcpp-protocol.cppm
         src/engine/cfcpp.cppm
   )
-  target_compile_options(cfcpp_modules PRIVATE ${CFCPP_WARNINGS})
-  target_link_libraries(cfcpp_modules PUBLIC cfcpp_backend cfcpp_core)
+  target_compile_options(cfcpp_engine_modules PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(cfcpp_engine_modules PUBLIC cfcpp_ir_modules)
+
+  add_library(cfcpp_modules INTERFACE)
+  target_link_libraries(cfcpp_modules INTERFACE
+    cfcpp_base_modules
+    cfcpp_ir_modules
+    cfcpp_front_modules
+    cfcpp_backend_modules
+    cfcpp_engine_modules
+  )
 
   add_executable(embedding_module tests/embedding_module.cpp)
   target_compile_options(embedding_module PRIVATE ${CFCPP_WARNINGS})
-  target_link_libraries(embedding_module PRIVATE cfcpp_modules)
+  target_link_libraries(embedding_module PRIVATE cfcpp_engine_modules)
+
+  add_executable(backend_module tests/backend_module.cpp)
+  target_compile_options(backend_module PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(backend_module PRIVATE cfcpp_backend_modules)
 
   add_executable(pipeline_module tests/pipeline_module.cpp)
   target_compile_options(pipeline_module PRIVATE ${CFCPP_WARNINGS})
@@ -159,6 +208,7 @@ enable_testing()
 add_test(NAME embedding COMMAND embedding)
 if(CFCPP_BUILD_MODULES)
   add_test(NAME embedding_module COMMAND embedding_module)
+  add_test(NAME backend_module COMMAND backend_module)
   add_test(NAME pipeline_module COMMAND pipeline_module)
 endif()
 if(Python3_Interpreter_FOUND)
