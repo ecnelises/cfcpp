@@ -132,7 +132,7 @@
           "required": ["kind", "id", "phase", "unit", "rule", "location", "tentative", "instantiation_epoch", "outcome"],
           "properties": {
             "kind": {"enum": [
-              "constant.evaluate", "constant.initialize", "constant.binding", "constant.block", "constant.message",
+              "layout.class", "constant.evaluate", "constant.initialize", "constant.binding", "constant.block", "constant.message",
               "conversion.implicit", "lookup.declarator", "template.class.name", "template.class.complete", "template.member.complete",
               "template.rebind", "template.alias", "template.variable", "template.function", "template.body",
               "constraint.check", "constraint.concept", "constraint.requires", "constraint.atom",
@@ -193,6 +193,33 @@
             "object": {"type": "string"},
             "bytes": {"type": "integer", "minimum": 0},
             "relocations": {"type": "integer", "minimum": 0},
+            "layout_origin": {"enum": ["definition", "lambda", "reflection", "module"]},
+            "class_key": {"enum": ["class", "struct", "union"]},
+            "base_size": {"type": "integer", "minimum": 1},
+            "requested_alignment": {"type": "integer", "minimum": 0},
+            "table_count": {"type": "integer", "minimum": 0},
+            "slot_count": {"type": "integer", "minimum": 0},
+            "slots": {"type": "array", "maxItems": 32, "items": {
+              "type": "object", "required": ["name", "type", "role", "bytes", "offset", "alignment", "location"],
+              "properties": {
+                "name": {"type": "string"},
+                "type": {"type": "string"},
+                "location": {"type": "object", "required": ["file", "line", "column"]},
+                "role": {"enum": ["base", "virtual-base", "capture", "anonymous-union", "unnamed-bit-field", "member"]},
+                "offset": {"type": "integer", "minimum": 0},
+                "link_offset": {"type": "integer", "minimum": 0},
+                "bytes": {"type": "integer", "minimum": 0},
+                "alignment": {"type": "integer", "minimum": 1},
+                "requested_alignment": {"type": "integer", "minimum": 0},
+                "bit_width": {"type": "integer", "minimum": 0},
+                "bit_shift": {"type": "integer", "minimum": 0},
+                "value_bits": {"type": "integer", "minimum": 0},
+                "bit_group": {"type": "integer", "minimum": 1},
+                "mutable": {"type": "boolean"},
+                "no_unique_address": {"type": "boolean"}
+              },
+              "dependentRequired": {"bit_width": ["bit_shift", "value_bits"]}
+            }},
             "setup_count": {"type": "integer", "minimum": 1},
             "result_bits": {"type": "string", "pattern": "^[0-9]+$"},
             "symbol": {"type": "string", "minLength": 1},
@@ -256,6 +283,9 @@
              "then": {"required": ["required", "method"]}},
             {"if": {"properties": {"kind": {"enum": ["constant.initialize", "constant.binding"]}}},
              "then": {"required": ["object", "target_type"]}},
+            {"if": {"properties": {"kind": {"const": "layout.class"}}},
+             "then": {"required": ["layout_origin", "class_key", "target_type", "size", "alignment", "base_size",
+                                   "table_count", "slot_count", "slots"]}},
             {"if": {"properties": {"kind": {"const": "constant.message"}}},
              "then": {"required": ["bytes"]}}
           ],

@@ -275,10 +275,30 @@ the declaration sequence at definition and at instantiation.
 | `constraint.order` | Subsumption in both directions when both comparisons are available |
 | `reflection.substitute` | Query name, argument count, binding path and the result of a substitution or probe |
 | `reflection.inject`, `reflection.publish` | Staged definition, publication, member count, size and alignment |
+| `layout.class` | Completed class, union or closure layout, its origin, size, alignment and subobject positions |
 | `constant.evaluate`, `constant.block` | Required evaluation or speculative probe, method, scalar bits or a symbolic address, and calls reached by the VM |
 | `constant.initialize`, `constant.binding` | Object type, initialized storage and relocations or the live binding of a local pointer or reference |
 | `constant.message` | Code units copied for a computed static assertion message and the cleanup needed to validate it |
 | `conversion.implicit` | Source category, target type, context, conversion steps and success or failure |
+
+In the [layout example](../examples/layout.cpp), the empty base and the
+first member share an address. Each `layout.class` event describes the
+target layout at completion. `layout_origin` distinguishes ordinary
+definitions, lambdas, reflection publication and declaration-only
+imports. Use `entity_id` to follow a template specialization or a
+reflected type into its layout. A failed injection cannot publish
+a layout.
+
+`slot_count` includes base subobjects, unnamed bit-fields, members and
+captures. `slots` retains the first 32 in construction and declaration
+order. Each entry gives a byte offset, alignment and extent. Extents
+can overlap. A virtual base has a separate `link_offset` and a base
+subobject uses the class's embedded size. `bit_shift` locates a field in
+its allocation unit. `bit_width` can exceed `value_bits`. Consecutive
+nonzero bit-fields in a struct share a `bit_group`, numbered by the
+one-based position of its first entry. A zero-width field has no group
+and separates the neighboring groups. These choices describe the
+compiler's target layout and do not prescribe a portable ABI.
 
 Try the [constant evaluation example](../examples/evaluation.cpp) to see
 the constructor of `Total` and a recursive call to `sum`. The event for

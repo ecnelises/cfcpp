@@ -13,4 +13,5 @@ struct BitGroup {
 BitGroup bit_group(Variable *field);
 void place_field(Record &record, Variable &field);
 void place_empty_bases(Record &record);
+void observe_layout(Context &ctx, const Record &r, string_view origin);
 } // namespace cf::front

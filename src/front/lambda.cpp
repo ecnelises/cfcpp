@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -342,6 +343,7 @@ Expr Parser::lambda() {
   closure.size = int(align_up(std::max(1, closure.size), closure.align));
   complete_special_members(closure);
   closure.complete = true;
+  observe_layout(ctx, closure, "lambda");
 
   // Keep the defining scope's type aliases and template bindings. Ordinary
   // automatic variables are only reachable through the closure's fields.

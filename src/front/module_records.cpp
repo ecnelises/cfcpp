@@ -132,6 +132,7 @@ void ModuleDeclarations::restore_records(Context &ctx,
       invalid(r.loc, "class alignment weaker than a field");
     r.size = int(align_up(std::max(1, r.size), r.align));
     r.complete = true;
+    observe_layout(ctx, r, "module");
     parser.complete_special_members(r);
     visiting.erase(name);
   };

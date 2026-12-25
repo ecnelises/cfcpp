@@ -737,7 +737,10 @@ int main() {
         assert traced["execution"]["return"]["decimal"] == "42"
         events = validate_semantics(traced)
         if "Box" in source:
-            first, defined, reused = events
+            first, defined, layout, reused = events
+            assert layout["kind"] == "layout.class" and layout["parent"] == defined["id"]
+            assert layout["tentative"] and layout["previous"] == defined["id"]
+            assert reused["previous"] == layout["id"]
             assert first["outcome"] == "pending" and defined["outcome"] == "complete"
             assert first["tentative"] and defined["tentative"]
             assert not reused["tentative"] and reused["outcome"] == "cached"
@@ -840,6 +843,74 @@ def declarator_events():
     event, = [e for e in validate_semantics(large) if e["kind"] == "lookup.declarator"]
     assert event["path_count"] == event["found_templates"] == 41
     assert event["excluded_count"] == 40 and len(event["excluded"]) == len(event["paths"]) == 32
+
+
+def layout_events():
+    request = json.loads(subprocess.check_output(
+        ["python3", "scripts/request.py", "--trace-semantics", "examples/layout.cpp"], cwd=ROOT))
+    report = submit(request)
+    events = validate_semantics(report)
+    assert report["execution"] == submit(dict(request, observe=[]))["execution"]
+    assert report["execution"]["return"]["decimal"] == "42"
+    empty, packet, closure = [e for e in events if e["kind"] == "layout.class"]
+    assert empty["size"] == 1 and not empty["slots"] and not empty["slot_count"]
+    assert packet["layout_origin"] == "definition" and packet["target_type"] == "Packet"
+    assert packet["alignment"] == packet["size"] == packet["requested_alignment"] == 16
+    base, kind, pad, data, zero, ready, values = packet["slots"]
+    assert packet["slot_count"] == 7 and base["role"] == "base"
+    assert base["offset"] == data["offset"] == 0
+    assert kind["bit_group"] == data["bit_group"] == pad["bit_group"] != ready["bit_group"]
+    assert [s["bit_shift"] for s in (kind, pad, data, ready)] == [0, 3, 5, 0]
+    assert zero["role"] == pad["role"] == "unnamed-bit-field"
+    assert not zero["bytes"] and not zero["bit_width"] and "bit_group" not in zero
+    assert ready["offset"] == 4 and values["offset"] == values["bytes"] == 8
+    assert closure["layout_origin"] == "lambda" and closure["slots"][0]["role"] == "capture"
+    assert closure["slots"][0]["name"] == "p" and closure["size"] == 8
+    replay(report)
+    for count in (0, 1, packet["id"], closure["id"]):
+        short = submit(dict(request, limits={"trace_events": count}))
+        assert validate_semantics(short) == events[:count]
+        assert short["execution"] == report["execution"]
+
+    source = """struct Root { int n; };
+struct V : virtual Root { virtual void f(); unsigned : 3; unsigned value : 3; };
+union Choice { int n; long long other; };
+struct Big { """ + "".join(f"int n{i};" for i in range(41)) + " };"
+    result = submit(job(source, observe=["semantics"], operation="check"))
+    assert not result["diagnostics"]
+    by_type = {e["target_type"]: e for e in validate_semantics(result) if e["kind"] == "layout.class"}
+    v = by_type["V"]
+    base, unnamed, named = v["slots"]
+    assert v["table_count"] and base["role"] == "virtual-base"
+    assert 0 < base["link_offset"] < base["offset"] == v["base_size"]
+    assert named["offset"] == unnamed["offset"] == 8
+    assert named["bit_group"] == unnamed["bit_group"]
+    choice = by_type["Choice"]
+    assert choice["class_key"] == "union" and {s["offset"] for s in choice["slots"]} == {0}
+    big = by_type["Big"]
+    assert big["slot_count"] == 41 and len(big["slots"]) == 32 and big["size"] == 164
+    assert not result["semantics"]["truncated"]
+
+    # Import the declaration table without including the producer's source.
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "wire.cppm").write_text("export module wire;\n"
+                                        "export struct Row { char tag; int data[2]; };")
+        cmd = [driver.absolute(), "--target=vm", "-std=c++23", "--precompile",
+               "--module-semantic-only", "wire.cppm", "-o", "wire.cfmi"]
+        subprocess.run(cmd, check=True, cwd=folder, capture_output=True, timeout=30)
+        image = (root / "wire.cfmi").read_text()
+    request = job("import wire;\nint main(){return 30 + sizeof(Row);}",
+                  profile={"edition": "c++23"}, observe=["semantics"])
+    project = request["project"]
+    project["module_paths"] = ["interfaces"]
+    project["files"].append({"path": "interfaces/wire.cfmi", "utf8": image})
+    result = submit(request)
+    assert result["execution"]["return"]["decimal"] == "42"
+    layout, = [e for e in validate_semantics(result) if e["kind"] == "layout.class"]
+    assert layout["layout_origin"] == "module"
+    assert layout["location"]["file"] == "wire.cppm" and layout["slots"][1]["offset"] == 4
+    replay(result)
 
 
 def evaluation_events():
@@ -977,6 +1048,9 @@ int main() { return 41 + sizeof(Item); }
     assert published["previous"] == staged["id"]
     assert published["member_count"] == staged["member_count"] == 0
     assert published["size"] == published["alignment"] == 1
+    layout = next(e for e in events if e.get("layout_origin") == "reflection")
+    assert layout["parent"] == layout["previous"] == published["id"]
+    assert layout["size"] == published["size"] and layout["slots"] == []
     assert published["location"] == staged["location"]
     block = next(e for e in events if e["kind"] == "constant.block")
     assert block["outcome"] == "evaluated" and block["required"]
@@ -1020,6 +1094,7 @@ int main() { return 41 + sizeof(Item); }
     assert events[1]["previous"] == events[0]["id"]
     failed_block = next(e for e in validate_semantics(rejected) if e["kind"] == "constant.block")
     assert failed_block["outcome"] == "failed" and failed_block["reason"]
+    assert not any(e.get("layout_origin") == "reflection" for e in validate_semantics(rejected))
 
     # A reflected declaration is fixed even when a later overload has
     # the same name. Only the original participates, even on cache hits.
@@ -1456,6 +1531,7 @@ def tests():
     scalar_initialization()
     template_bindings()
     declarator_events()
+    layout_events()
     evaluation_events()
     reflection_events()
     specialization_tests()

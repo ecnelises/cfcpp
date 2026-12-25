@@ -188,6 +188,8 @@ void Record::layout_dispatch() {
     align = std::max(8, align);
     for (auto field : fields)
       field->offset += align;
+    for (auto &entry : padding)
+      entry.second->offset += align;
     size += align;
     tables.emplace_back();
   }

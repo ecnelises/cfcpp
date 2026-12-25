@@ -251,6 +251,83 @@ void place_field(Record &record, Variable &field) {
   record.size = std::max(record.size, field.offset + bytes);
 }
 
+// Report final positions, including changes made by virtual dispatch
+// layout and empty base placement. An observer must never complete a
+// class, evaluate a member initializer or perform another lookup.
+void observe_layout(Context &ctx, const Record &r, string_view origin) {
+  SemanticEvent event(ctx, "layout.class", "class.mem.general", r.loc);
+  if (!event)
+    return;
+  event.entity(r.type);
+  auto &row = event.row();
+  row["target_type"] = r.name;
+  row["layout_origin"] = origin;
+  row["class_key"] = r.is_union ? "union" : r.is_class ? "class" : "struct";
+  row["size"] = r.size;
+  row["alignment"] = r.align;
+  row["base_size"] = r.base_size();
+  row["table_count"] = unsigned(r.tables.size());
+  if (r.declared_alignment.requested >= 0)
+    row["requested_alignment"] = r.declared_alignment.requested;
+
+  // Include unnamed bit-fields in declaration order. A run of adjacent
+  // non-zero-width bit-fields shares a memory location even across
+  // allocation units. A union has separate alternative members.
+  Json::Array slots;
+  row["slot_count"] = unsigned(r.fields.size() + r.padding.size());
+  unsigned group = 0;
+  auto describe = [&](const Variable &v) {
+    auto t = v.type;
+    auto bytes = t->ref() ? 8 : t->size();
+    if (v.is_base)
+      bytes = t->record->base_size();
+    auto align = v.alignment ? v.alignment : t->ref() ? 8 : t->align();
+    auto role = v.is_virtual_base                    ? "virtual-base"
+                : v.is_base                          ? "base"
+                : r.lambda                           ? "capture"
+                : v.anonymous_union                  ? "anonymous-union"
+                : v.is_bit_field() && v.name.empty() ? "unnamed-bit-field"
+                                                     : "member";
+    Json slot{{"name", v.name},           {"type", t->name},
+              {"location", v.loc.json()}, {"role", role},
+              {"offset", v.offset},       {"alignment", align}};
+    if (v.is_virtual_base)
+      slot["link_offset"] = v.link_offset;
+    if (v.no_unique_address)
+      slot["no_unique_address"] = true;
+    if (v.mutable_field)
+      slot["mutable"] = true;
+    if (v.declared_alignment.requested >= 0)
+      slot["requested_alignment"] = v.declared_alignment.requested;
+    if (v.is_bit_field()) {
+      slot["bit_shift"] = v.bit_shift;
+      slot["bit_width"] = v.bit_width;
+      slot["value_bits"] = v.value_bits();
+      bytes = v.bit_width ? std::max(bytes, int((int64_t(v.bit_width) + 7) / 8))
+                          : 0;
+    }
+    if (v.bit_width > 0) {
+      if (!group || r.is_union)
+        group = unsigned(slots.size() + 1);
+      slot["bit_group"] = group;
+    } else
+      group = 0;
+    slot["bytes"] = bytes;
+    slots.push_back(std::move(slot));
+  };
+  auto pad = r.padding.begin();
+  for (size_t i = 0; i <= r.fields.size() && slots.size() < 32; ++i) {
+    while (pad != r.padding.end() && pad->first == i && slots.size() < 32) {
+      describe(*pad->second);
+      ++pad;
+    }
+    if (i < r.fields.size() && slots.size() < 32)
+      describe(*r.fields[i]);
+  }
+  row["slots"] = std::move(slots);
+  event.finish("complete");
+}
+
 void place_empty_bases(Record &record) {
   if (record.bases.empty() || !standard_layout(record.type))
     return;

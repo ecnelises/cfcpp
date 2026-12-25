@@ -368,6 +368,7 @@ void Parser::record_body(Record *r) {
   place_empty_bases(*r);
   r->size = int(align_up(std::max(1, r->size), r->align));
   r->complete = true;
+  observe_layout(ctx, *r, "definition");
   // Complete the class layer of each saved lookup environment. Keep the
   // parameter scope and any intervening nested classes above this layer.
   for (size_t i = defaults_start; i < class_defaults.size(); ++i) {

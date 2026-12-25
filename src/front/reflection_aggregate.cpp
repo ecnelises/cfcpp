@@ -168,6 +168,7 @@ void ReflectionStore::commit(EvaluationContext &evaluation) {
     ctx.pending_classes.erase(t);
     if (auto it = ctx.instances.find(t); it != ctx.instances.end())
       it->second.from_primary = false;
+    observe_layout(ctx, record, "reflection");
     p.complete_special_members(record);
     event.finish("published");
   }
