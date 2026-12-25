@@ -207,6 +207,8 @@ class Parser {
   vector<string> paths(const string &name, bool as_template = false) const;
   vector<string> inline_namespace_set(const string &root) const;
   vector<Template *> nominable_templates(const string &name) const;
+  vector<Template *> declarator_templates(const string &name,
+                                          const Loc &use) const;
   vector<string>
   namespace_paths(const string &start, const string &id, bool qualified,
                   const std::function<bool(const string &)> &visible,
@@ -461,6 +463,11 @@ class Parser {
   void instantiate_record(Instantiation kind, Loc loc);
   void instantiate_definition(Function &target, Instantiation kind, Loc loc);
   Instantiation written_instantiation = Instantiation::Implicit;
+  bool written_qualified = false;
+  bool unqualified_instantiation_lookup() const {
+    return ctx.opt.dialect.year == 20 && !written_qualified &&
+           written_instantiation != Instantiation::Implicit;
+  }
   const Template *written_specialization = nullptr;
   Function *specialization_target(const Function &current,
                                   const Template &declaration);

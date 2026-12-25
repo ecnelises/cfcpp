@@ -165,6 +165,89 @@ vector<Template *> Parser::nominable_templates(const string &name) const {
   return result;
 }
 
+// Resolve the terminal name before filtering by target namespace.
+// A variable template and a function template from separate namespaces
+// are ambiguous at lookup, even if just one would be nominable.
+vector<Template *> Parser::declarator_templates(const string &name,
+                                                const Loc &use) const {
+  bool legacy = unqualified_instantiation_lookup();
+  SemanticEvent event(ctx, "lookup.declarator",
+                      legacy ? "basic.lookup.unqual" : "dcl.meaning", use);
+  if (event) {
+    event.row()["name"] = name;
+    event.row()["qualified"] = written_qualified;
+    event.row()["lookup"] = legacy ? "unqualified" : "nominable";
+  }
+  auto context = semantic_context();
+  auto visible = [&](const string &key) {
+    return (ctx.globals.contains(key) &&
+            context.visible(ctx.declarations.objects, key)) ||
+           (ctx.names.contains(key) &&
+            context.visible(ctx.declarations.types, key)) ||
+           visible_template(key) ||
+           (ctx.overloads.contains(key) && !visible_functions(key).empty());
+  };
+  auto found = namespace_paths(scope_of(name), unqualified(name),
+                               written_qualified, visible, 0);
+  vector<Template *> candidates;
+  bool has_function = false, has_other = false;
+  for (auto &path : found) {
+    has_function |=
+        ctx.overloads.contains(path) && !visible_functions(path).empty();
+    has_other |= (ctx.globals.contains(path) &&
+                  context.visible(ctx.declarations.objects, path)) ||
+                 (ctx.names.contains(path) &&
+                  context.visible(ctx.declarations.types, path));
+    if (auto it = ctx.generic.find(path); it != ctx.generic.end())
+      for (auto candidate : it->second) {
+        if (candidate->friend_class || later_member(candidate))
+          continue;
+        if (candidate->kind() != TemplateKind::Function) {
+          has_other = true;
+          continue;
+        }
+        has_function = true;
+        if (std::ranges::find(candidates, candidate) == candidates.end())
+          candidates.push_back(candidate);
+      }
+  }
+  if (event) {
+    auto &row = event.row();
+    row["path_count"] = unsigned(found.size());
+    row["paths"] = Json::Array(
+        found.begin(), found.begin() + std::min(found.size(), size_t(32)));
+    row["found_templates"] = unsigned(candidates.size());
+  }
+  if (found.size() > 1 && has_function && has_other) {
+    event.finish("ambiguous");
+    diagnostic(
+        use, "ambiguous reference to '" + name + "' in a template declaration",
+        "E.lookup.ambiguous");
+  }
+  auto local = nominable_templates(name);
+  vector<Template *> selected;
+  for (auto candidate : candidates)
+    if (legacy || std::ranges::find(local, candidate) != local.end())
+      selected.push_back(candidate);
+  if (event) {
+    Json::Array excluded;
+    unsigned count = 0;
+    for (auto candidate : candidates)
+      if (std::ranges::find(selected, candidate) == selected.end()) {
+        ++count;
+        if (excluded.size() < 32)
+          excluded.push_back(Json{{"name", candidate->name},
+                                  {"location", candidate->loc.json()},
+                                  {"reason", "not-nominable"}});
+      }
+    event.row()["excluded_count"] = count;
+    event.row()["excluded"] = std::move(excluded);
+    event.row()["candidate_count"] = unsigned(selected.size());
+    event.finish(selected.empty() ? "empty" : "found");
+  }
+  return selected;
+}
+
 vector<string>
 Parser::namespace_paths(const string &start, const string &id, bool qualified,
                         const std::function<bool(const string &)> &visible,

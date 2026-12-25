@@ -932,6 +932,7 @@ void Parser::template_decl(bool external) {
     declaration.external_member = qualified_member;
     declaration.written_specialization = &def;
     declaration.written_instantiation = action;
+    declaration.written_qualified = qualified_member || qualifier_size != 0;
     declaration.translation_unit();
     if (declaration.written_specialization)
       diagnostic(loc, "expected a function specialization",
@@ -1593,7 +1594,7 @@ Overloads Parser::specialize(const string &name,
   bool foreign =
       associated && (foreign_module(name) || hidden_header_name(name));
   auto patterns = lookup == TemplateLookup::Declarator
-                      ? nominable_templates(name)
+                      ? declarator_templates(name, loc)
                       : ctx.generic.at(name);
   auto context = semantic_context();
   LookupBuffer excluded{probe && associated && limit ? probe->log.remaining()

@@ -213,6 +213,7 @@ the declaration sequence at definition and at instantiation.
 
 | Event | Evidence |
 | --- | --- |
+| `lookup.declarator` | Lookup mode for a function specialization or instantiation, qualifying syntax, paths and candidates excluded before deduction. The first 32 paths and exclusions are retained with full counts. |
 | `template.class.name`, `template.class.complete`, `template.member.complete` | Pending and cached types, deferred completion and the selected primary, partial or explicit specialization |
 | `template.function`, `template.body`, `template.rebind` | Signature requests, body demand and the definition that resumes pending work |
 | `template.alias`, `template.variable` | Substitution and reuse of a bound template-id |

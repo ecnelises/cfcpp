@@ -136,6 +136,17 @@ Function *Parser::specialization_target(const Function &current,
                "no function template matches the specialization of '" + name +
                    "'",
                "E.template.specialization");
+  // N4861 [temp.explicit] limits the placement of an unqualified
+  // instantiation after lookup and deduction. N4950 [dcl.meaning]
+  // limits the set of function templates considered during deduction.
+  if (!current.owner && unqualified_instantiation_lookup() && target->pattern) {
+    auto local = nominable_templates(name);
+    if (std::ranges::find(local, target->pattern) == local.end())
+      diagnostic(loc,
+                 "explicit instantiation outside the namespace of '" +
+                     target->pattern->name + "'",
+                 "E.template.specialization");
+  }
   if (written_instantiation == Instantiation::Implicit &&
       !target->explicit_specialization &&
       (target->body || target->body_use == Function::BodyUse::Direct ||

@@ -531,6 +531,52 @@ int main() { return pick(40, 2); }
     assert len({e["entity_id"] for e in boxes}) == 2
 
 
+def declarator_events():
+    source = ("namespace other { template<int> int value() { return 0; } }\n"
+              "using namespace other;\n"
+              "template<int> int value() { return 42; }\n"
+              "template int value<0>();")
+    for edition in ("20", "23", "26"):
+        request = job(source, operation="check", profile={"edition": edition}, observe=["semantics"])
+        report = submit(request)
+        replay(report)
+        events = validate_semantics(report)
+        entry, = [e for e in events if e["kind"] == "lookup.declarator"]
+        assert not entry["qualified"] and entry["location"]["line"] == 4
+        assert entry["outcome"] == "found" and entry["found_templates"] == 2
+        assert entry["path_count"] == 2 and entry["paths"] == ["value", "other::value"]
+        if edition == "20":
+            assert report["diagnostics"][0]["code"] == "E.template.specialization"
+            assert entry["rule"] == "basic.lookup.unqual" and entry["lookup"] == "unqualified"
+            assert entry["candidate_count"] == 2 and not entry["excluded"]
+        else:
+            assert not report["diagnostics"]
+            assert entry["rule"] == "dcl.meaning" and entry["lookup"] == "nominable"
+            assert entry["candidate_count"] == entry["excluded_count"] == 1
+            skipped, = entry["excluded"]
+            assert skipped["name"] == "other::value" and skipped["reason"] == "not-nominable"
+            assert skipped["location"]["line"] == 1
+        limited = submit(dict(request, limits={"trace_events": 1}))
+        assert limited["semantics"]["events"] == events[:1] and limited["semantics"]["truncated"]
+
+    mixed = ("namespace N { inline namespace O { template<class T> void f(T) {} }\n"
+             "namespace P { template<class> int f; } using P::f; }\n"
+             "template void N::f(int);")
+    fail = submit(job(mixed, operation="check", observe=["semantics"]))
+    assert fail["diagnostics"][0]["code"] == "E.lookup.ambiguous"
+    event, = [e for e in validate_semantics(fail) if e["kind"] == "lookup.declarator"]
+    assert event["qualified"] and event["outcome"] == "ambiguous"
+
+    # Many viable templates can be removed by one target-scope filter.
+    many = "".join(f"namespace V{i} {{ template<int> void f() {{}} }} using namespace V{i};\n"
+                   for i in range(40)) + "template<int> void f() {} template void f<0>();"
+    large = submit(job(many, operation="check", profile={"edition": "23"}, observe=["semantics"]))
+    assert not large["diagnostics"]
+    event, = [e for e in validate_semantics(large) if e["kind"] == "lookup.declarator"]
+    assert event["path_count"] == event["found_templates"] == 41
+    assert event["excluded_count"] == 40 and len(event["excluded"]) == len(event["paths"]) == 32
+
+
 def reflection_events():
     # Exercise the same intrinsics as <meta> without spending thousands
     # of trace entries on the supporting headers.
@@ -852,6 +898,7 @@ def tests():
     assert caps["experiments"]["resolutions"][0]["id"] == "CWG3189-20260519"
     resolution_tests()
     semantic_tests()
+    declarator_events()
     reflection_events()
     specialization_tests()
     assert submit(dict(BASE, operation="profile.resolve", profile={"edition": "c++2c"}))["profile"]["draft"] == "n5050"

@@ -17,10 +17,14 @@ try {
   const calls = new Map()
   for (const event of result.overloads.events) {
     if (event.kind === 'overload.begin') {
-      calls.set(event.id, {...event, candidates: []})
+      calls.set(event.id, {...event, excluded: [], candidates: []})
       continue
     }
     const call = calls.get(event.attempt)
+    if (event.kind === 'lookup.excluded') {
+      call.excluded.push(event)
+      continue
+    }
     if (event.kind === 'overload.end') {
       call.decision = event
       continue
