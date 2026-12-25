@@ -309,8 +309,9 @@ The implementation instantiates bodies on demand. For zero-iteration
 expansions it checks misplaced `case`/`default` labels,
 `[[fallthrough]]` without an inner `switch`, and missing qualified
 namespace names while leaving dependent uses of the expansion variable
-intact. Some constant references into enclosing functions and
-objects with self-referential initializers still need work.
+intact. Enclosing `constexpr` local arrays, `std::array`,
+self-referential aggregate defaults, enclosing-loop `break`/`continue`,
+and generic lambdas are covered by tests.
 
 ## Implicit moves
 

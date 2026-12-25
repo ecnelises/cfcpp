@@ -2893,3 +2893,10 @@ clause = "temp.deduct.partial"
 claim = "Partial ordering and constraint correspondence structurally compare function-pointer declarators and dependent non-type template argument expressions across renamed parameters."
 support = "partial"
 positive = ["templates/partial-order-fn-declarator"]
+
+[expansion-enclosing-and-control]
+clause = "stmt.expand"
+claim = "C++26 template for expands over enclosing constexpr local/static arrays and std::array, self-referential aggregate defaults, temporary ranges, enclosing loop break/continue, and generic lambdas."
+support = "partial"
+years = [26]
+positive = ["language/expand-enclosing-constexpr", "language/expand-self-init", "language/expand-nested-control"]
