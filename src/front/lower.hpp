@@ -27,6 +27,7 @@ struct Lower {
   size_t parameters_end = 0;
   void preconditions();
   void postconditions(int result);
+  void normal_return(int result, const Loc &loc);
   void destructor_post(Function &f);
   void contract(Expr e);
   void violation(Expr e, bool exception);

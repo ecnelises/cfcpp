@@ -242,26 +242,15 @@ Ty Parser::pointer_ops(Ty t) {
       need("::");
     }
     auto op = pop();
-    // [dcl.fct] A cv/ref-qualified function can be the target of a
-    // pointer to member, but cannot form an ordinary pointer or reference.
-    if (!member_of && t->k == K::Fn &&
-        (t->function_const || t->function_volatile ||
-         t->function_ref != K::Void))
-      diagnostic(op.loc, "pointer or reference to a qualified function type",
-                 "E.type.function");
-    if (op.is("*")) {
-      if (t->ref())
-        diagnostic(op.loc, "pointer to reference", "E.type.reference");
-      t = member_of ? ty.member(member_of, t) : ty.ptr(t);
+    auto kind = op.is("*") ? K::Ptr : op.is("&") ? K::Ref : K::RRef;
+    t = member_of ? ty.member(member_of, t)
+                  : require_input(ty.indirect(t, kind, op.loc));
+    if (kind == K::Ptr) {
       attributes();
       while (is("const") || is("volatile")) {
         bool c = pop().is("const");
         t = ty.qualify(t, c, !c);
       }
-    } else {
-      if (t->k == K::Void)
-        diagnostic(op.loc, "reference to void", "E.type.reference");
-      t = ty.ref(t, op.is("&&"));
     }
   }
   return t;
@@ -295,9 +284,11 @@ Vars Parser::parameters(bool &variadic) {
       need(")");
       break;
     }
+    auto first = pos;
     auto start = peek().loc;
     Spec spec;
-    attributes(nullptr, &spec.indeterminate);
+    attributes(&spec.attrs);
+    spec.attrs.check(DeclTarget::Automatic);
     bool object = take("this");
     if (object) {
       since(23, start, "explicit object parameter");
@@ -319,11 +310,17 @@ Vars Parser::parameters(bool &variadic) {
     if (d.type->array() || d.type->k == K::Fn)
       d.type = ty.decay(d.type);
     auto v = ctx.variable(d.name, d.type, d.loc, Storage::Parameter);
-    v->indeterminate = spec.indeterminate || d.indeterminate;
+    v->indeterminate = spec.attrs.indeterminate || d.attrs.indeterminate;
     if (!annotations.empty())
       reflections(ctx).parameter_annotations[v] =
           std::exchange(annotations, {});
     v->object_parameter = object;
+    if (definition_epoch() && !owner && !friend_class)
+      v->nondependent_parameter = std::none_of(
+          tokens.begin() + first, tokens.begin() + pos, [](const Token &t) {
+            return t.template_parameter || t.is("auto") || t.is("decltype") ||
+                   t.is("typename") || t.is("...");
+          });
     declare(v);
     if (take("=")) {
       // [class.mem.general] A default argument is a complete-class
@@ -389,7 +386,9 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
     d.name = qualified_id(true);
   } else if (!abstract && !parameter)
     error("expected a declarator");
-  attributes(nullptr, d.name.empty() ? nullptr : &d.indeterminate);
+  attributes(d.name.empty() ? nullptr : &d.attrs);
+  if (parameter)
+    d.attrs.check(DeclTarget::Automatic);
   vector<int> bounds;
   while (take("[")) {
     if (take("]"))

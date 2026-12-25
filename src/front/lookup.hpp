@@ -1,0 +1,60 @@
+#pragma once
+#include "front/ast.hpp"
+
+namespace cf::front {
+// Gather exclusions while parsing the callee. The overload attempt starts
+// only after its arguments have been parsed, possibly after nested calls.
+struct LookupExclusion {
+  string path;
+  Loc declaration;
+  bool is_template;
+  unsigned entity;
+  unsigned definition;
+  const DeclarationIndex::Point *introduction;
+  Json event(unsigned attempt, bool adl) const;
+};
+struct LookupBuffer {
+  size_t limit;
+  vector<LookupExclusion> excluded;
+  void add(LookupExclusion item);
+};
+
+// A transient view of one semantic query. Epochs compare declarations
+// within a translation, never across compiler invocations. Module reachability
+// remains independent of class access and namespace visibility.
+struct SemanticContext {
+  const DeclarationIndex &declarations;
+  unsigned definition, instantiation;
+  const ModuleVisibility *modules;
+  string module;
+  const string &file;
+  bool hidden_header_name(const string &path) const;
+  bool foreign_module(const string &path) const;
+  bool visible(const Map<DeclarationIndex::Point> &bindings,
+               const string &path) const;
+  bool later(const string &path, const auto *item, unsigned limit,
+             LookupBuffer *buffer = nullptr) const {
+    if (!limit || item->owner)
+      return false;
+    auto first = item->first_declaration;
+    const DeclarationIndex::Point *point = nullptr;
+    if (first <= limit) {
+      auto bindings = declarations.introductions.find(path);
+      if (bindings == declarations.introductions.end())
+        return false;
+      auto it = bindings->second.find(first);
+      if (it == bindings->second.end() || it->second.epoch <= limit)
+        return false;
+      point = &it->second;
+    }
+    if (buffer) {
+      if constexpr (requires { item->function_template; }) {
+        if (!item->function_template)
+          buffer->add({path, item->loc, false, first, limit, point});
+      } else if (item->kind() == TemplateKind::Function)
+        buffer->add({path, item->loc, true, first, limit, point});
+    }
+    return true;
+  }
+};
+} // namespace cf::front

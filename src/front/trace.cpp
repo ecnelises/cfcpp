@@ -72,6 +72,7 @@ void attach_stacktrace(const Context &ctx, ir::Module &module) {
   std::unordered_map<string, const Function *> source;
   for (auto &f : ctx.functions) {
     if (!f.body || f.immediate || f.imported || !f.loc ||
+        f.instantiation == Instantiation::Declaration ||
         f.loc.file == "<implicit>" || is_library_location(f.loc, ctx.opt))
       continue;
     // Instrument the active coroutine step, so resumption sees the

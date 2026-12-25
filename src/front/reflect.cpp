@@ -39,7 +39,7 @@ Expr Parser::reflect_expression(Loc loc) {
   }
   auto var = bound ? nullptr : lookup(name, &loc);
   if (!var && !is("<") && !type)
-    if (auto target = namespace_target(name)) {
+    if (auto target = namespace_target(name, loc)) {
       for (auto &p : paths_found)
         if (ctx.namespace_alias.contains(p))
           return result(store.namespace_alias(p, *target));

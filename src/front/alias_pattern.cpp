@@ -74,7 +74,7 @@ std::optional<Tokens> substitute_alias(const Context &ctx,
 } // namespace
 
 const Template *TemplateMatch::expand_alias(Tokens &form,
-                                            Tokens *original) const {
+                                            PendingArgument *written) const {
   const Template *context = &def;
   for (unsigned depth = 0; depth < 96; ++depth) {
     size_t start = 0;
@@ -133,8 +133,12 @@ const Template *TemplateMatch::expand_alias(Tokens &form,
     // Preserve the original cv-qualifiers, references and declarator.
     type->insert(type->begin(), form.begin(), form.begin() + start);
     type->insert(type->end(), p.tokens.begin() + p.pos, p.tokens.end());
-    if (original && !depth)
-      *original = std::move(form);
+    if (written && !depth) {
+      if (start == 0 && p.done())
+        written->alias = DependentAlias::bind(parser.ty, def, *alias,
+                                              form[end - 1].loc, args);
+      written->pattern = std::move(form);
+    }
     form = std::move(*type);
     context = alias;
   }

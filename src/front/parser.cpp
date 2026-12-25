@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include "front/precedence.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
 
@@ -61,14 +62,42 @@ Tokens Parser::group(string_view open, string_view close, bool edges) {
   }
   return Tokens(tokens.begin() + start + !edges, tokens.begin() + pos - !edges);
 }
-void Parser::attributes(Function *target, Loc *indeterminate,
-                        StatementAttributes *statement) {
+void DeclarationAttributes::check(DeclTarget target) const {
+  if (no_return && target != DeclTarget::Function)
+    fail(no_return, "noreturn requires a function", "E.attribute.noreturn");
+  if (no_unique_address && target != DeclTarget::Field)
+    fail(no_unique_address,
+         "no_unique_address requires a non-static data member other than a "
+         "bit-field",
+         "E.attribute.no_unique_address");
+  if (indeterminate && target != DeclTarget::Automatic)
+    fail(indeterminate,
+         "indeterminate requires an automatic variable or a function parameter",
+         "E.attribute.indeterminate");
+}
+
+// Process one attribute-list at a time, including in a saved template.
+void DeclarationAttributes::add(const Token &name, const Token &after,
+                                int year) {
+  auto &at = name.is("noreturn") ? no_return : no_unique_address;
+  if (at && year == 20)
+    fail(name.loc, "repeated " + name.text + " in an attribute list",
+         "E.attribute." + name.text);
+  if (after.is("(") || after.is("..."))
+    fail(name.loc, name.text + " accepts no arguments or pack expansion",
+         "E.attribute." + name.text);
+  at = name.loc;
+}
+
+void Parser::attributes(DeclarationAttributes *declaration,
+                        StatementAttributes *statement, Function *target) {
   bool likely = false;
   while (is("[") && is("[", 1)) {
     pos += 2;
     // N4861 limits repetitions within one list. Conflicting likelihood
     // hints are invalid across the entire sequence in every edition.
     bool seen_fallthrough = false, seen_likelihood = false;
+    DeclarationAttributes list;
     string scope;
     if (take("using")) {
       scope = identifier().text;
@@ -143,9 +172,21 @@ void Parser::attributes(Function *target, Loc *indeterminate,
         statement->likelihood = attr.loc;
         continue;
       }
+      if (prefix.empty() &&
+          (attr.is("no_unique_address") || attr.is("noreturn"))) {
+        list.add(attr, peek(), ctx.opt.dialect.year);
+        if (!declaration)
+          diagnostic(attr.loc, attr.text + " cannot apply here",
+                     "E.attribute." + attr.text);
+        auto &at = attr.is("noreturn") ? declaration->no_return
+                                       : declaration->no_unique_address;
+        if (!at)
+          at = attr.loc;
+        continue;
+      }
       if (prefix.empty() && attr.is("indeterminate")) {
         since(26, attr.loc, "[[indeterminate]]");
-        if (!indeterminate)
+        if (!declaration)
           diagnostic(attr.loc,
                      "indeterminate requires an automatic variable or a "
                      "function parameter",
@@ -154,7 +195,7 @@ void Parser::attributes(Function *target, Loc *indeterminate,
           diagnostic(attr.loc,
                      "indeterminate accepts no arguments or pack expansion",
                      "E.attribute.indeterminate");
-        *indeterminate = attr.loc;
+        declaration->indeterminate = attr.loc;
       }
       if (prefix == "cfcpp" && attr.is("literal_max")) {
         if (!target || target->owner || target->variadic ||
@@ -377,7 +418,8 @@ bool Parser::followed_by_scope() const {
       return false;
     if (parens > 0)
       continue;
-    if (is("<", i))
+    if (is("<", i) &&
+        (!i || template_opener(std::span(tokens).subspan(pos, i))))
       ++depth;
     else if (is(">", i))
       --depth;
@@ -399,7 +441,7 @@ void Parser::resolve_qualifier(string &name, const Loc &loc) const {
     name = type->plain->name;
   } else if (fn || !ctx.namespace_alias.empty() ||
              !ctx.namespace_uses.empty() || !ctx.inline_namespaces.empty()) {
-    if (auto target = namespace_target(name); target && *target != name)
+    if (auto target = namespace_target(name, loc); target && *target != name)
       name = "::" + *target;
   }
 }
@@ -476,7 +518,9 @@ Ty Parser::lookup_type(const string &name, bool as_template,
   if (owner && (unqualified(owner->name) == name ||
                 unqualified(owner->name).starts_with(name + "<")))
     return owner->type;
-  for (auto &p : use ? ordinary_paths(name, use, as_template)
+  auto context = semantic_context();
+  for (auto &p : use || context.definition
+                     ? ordinary_paths(name, use, as_template)
                      : paths(name, as_template)) {
     if (static_initializer) {
       auto &declared = static_initializer->owner->declared_types;
@@ -484,7 +528,7 @@ Ty Parser::lookup_type(const string &name, bool as_template,
           it != declared.end() && it->second > static_initializer->declared_at)
         continue;
     }
-    if (ctx.names.contains(p))
+    if (ctx.names.contains(p) && context.visible(ctx.declarations.types, p))
       return ctx.names.at(p);
   }
   return nullptr;
@@ -525,7 +569,16 @@ Variable *Parser::lookup_field(Record *record, const string &name,
   return field;
 }
 Variable *Parser::lookup(const string &name, const Loc *use) const {
+  auto member = [&]() -> Variable * {
+    auto field = implicit_field(name);
+    if (field && use && name == "_" && field->owner)
+      lookup_field(field->owner, name, *use);
+    return field;
+  };
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+    if (owner && owner->enclosing_function && it->class_scope == owner)
+      if (auto field = member())
+        return field;
     if (auto v = it->vars.find(name); v != it->vars.end()) {
       if (use && it->ambiguous_placeholder && name == "_")
         diagnostic(*use, "ambiguous reference to '_'", "E.lookup.ambiguous");
@@ -535,22 +588,23 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
         it->using_functions.contains(name))
       return nullptr;
   }
-  if (auto field = implicit_field(name)) {
-    if (use && name == "_" && field->owner)
-      lookup_field(field->owner, name, *use);
+  if (auto field = member())
     return field;
-  }
-  for (auto &p : use ? ordinary_paths(name, use) : paths(name)) {
+  auto context = semantic_context();
+  for (auto &p :
+       use || context.definition ? ordinary_paths(name, use) : paths(name)) {
     if (auto v = ctx.globals.find(p);
-        v != ctx.globals.end() && !later_member(v->second)) {
+        v != ctx.globals.end() && !later_member(v->second) &&
+        context.visible(ctx.declarations.objects, p)) {
       if (use && v->second->owner && p.ends_with("::_"))
         lookup_field(v->second->owner, "_", *use);
       return v->second;
     }
     // [basic.lookup.unqual] A nearer function declaration stops the
     // search even if a variable in an enclosing scope is callable.
-    if (visible_template(p) ||
-        (ctx.overloads.contains(p) && !visible_functions(p).empty()))
+    if (visible_template(p, context.definition) ||
+        (ctx.overloads.contains(p) &&
+         !visible_functions(p, context.definition).empty()))
       return nullptr;
   }
   return nullptr;
@@ -660,7 +714,7 @@ bool Parser::type_start() const {
     if (is("<", i)) {
       int nesting = 0;
       do {
-        if (is("<", i))
+        if (is("<", i) && template_opener(std::span(tokens).first(pos + i)))
           ++nesting;
         if (is(">", i) || is(">>", i))
           nesting -= is(">>", i) ? 2 : 1;
@@ -673,6 +727,9 @@ bool Parser::type_start() const {
   // nearer function or object hides both an outer type and a class
   // template. Nested-name-specifiers above still use type-only lookup.
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+    if (owner && owner->enclosing_function && it->class_scope == owner &&
+        implicit_field(name, is("<", i)))
+      return false;
     if (auto t = it->names.find(name); t != it->names.end())
       return !t->second->deduction || introduces_type(*t->second->deduction);
     if (it->vars.contains(name) || it->block_functions.contains(name) ||
@@ -689,20 +746,25 @@ bool Parser::type_start() const {
   if (is("...", i) && is("[", i + 1))
     if (auto items = pack(name))
       return items->empty() || lookup_type(items->front());
+  auto context = semantic_context();
   for (auto &path : ordinary_paths(name, nullptr, is("<", i))) {
-    if (ctx.globals.contains(path))
+    if (ctx.globals.contains(path) &&
+        context.visible(ctx.declarations.objects, path))
       return false;
     if (auto found = ctx.overloads.find(path); found != ctx.overloads.end())
       for (auto f : found->second)
-        if (!f->ctor && !f->block_only && f->hidden_in.empty())
+        if (!f->ctor && !f->block_only && f->hidden_in.empty() &&
+            !context.later(path, f, context.definition))
           return false;
-    if (ctx.names.contains(path))
+    if (ctx.names.contains(path) &&
+        context.visible(ctx.declarations.types, path))
       return true;
     auto entries = ctx.generic.find(path);
     if (entries == ctx.generic.end())
       continue;
     for (auto def : entries->second) {
-      if (def->friend_class || def->guide || def->constructor)
+      if (def->friend_class || def->guide || def->constructor ||
+          context.later(path, def, context.definition))
         continue;
       return introduces_type(*def);
     }
@@ -735,7 +797,7 @@ bool Parser::decl_start() const {
         else if (is(")", i) || is("]", i) || is("}", i))
           --group;
         else if (!group) {
-          if (is("<", i))
+          if (is("<", i) && template_opener(std::span(tokens).first(pos + i)))
             ++nesting;
           if (is(">", i))
             --nesting;

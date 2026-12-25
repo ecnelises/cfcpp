@@ -470,6 +470,78 @@ bool constraint_parameters(Parser &parser, const Template &first,
   return true;
 }
 
+namespace {
+// [temp.spec.partial.order] Compare the template-ids inside the two
+// invented parameter types. These arguments retain cv and reference
+// qualifiers that would be discarded for a by-value function parameter.
+struct Arguments {
+  const Template &def;
+  bool pack = !def.pattern.empty() && !def.pattern.back().empty() &&
+              def.pattern.back().back().is("...");
+  size_t fixed = def.pattern.size() - size_t(pack);
+
+  std::optional<Pattern> at(Parser &parser, size_t i) const {
+    auto tokens = def.pattern[std::min(i, fixed)];
+    if (i >= fixed)
+      tokens.pop_back();
+    auto type =
+        read_type(TemplateMatch{parser, def}, std::move(tokens), i, false);
+    if (!type)
+      return {};
+    auto dependent = [](auto &&visit, const Pattern &p) -> bool {
+      if (p.nondeduced)
+        return true;
+      for (auto &arg : p.arguments)
+        if (visit(visit, arg))
+          return true;
+      return false;
+    };
+    if (dependent(dependent, *type))
+      return {};
+    return type;
+  }
+};
+
+std::optional<bool> accepts(Parser &parser, Arguments p, Arguments a) {
+  // [temp.deduct.type] An expansion in A cannot fill a fixed slot in P.
+  // An extra expansion in A without a corresponding parameter is ignored.
+  if (p.fixed > a.fixed || (!p.pack && p.fixed < a.fixed))
+    return false;
+  Map<Pattern> bindings;
+  auto count = a.fixed + size_t(p.pack && a.pack);
+  for (size_t i = 0; i < count; ++i) {
+    auto param = p.at(parser, i);
+    auto argument = a.at(parser, i);
+    if (!param || !argument)
+      return {};
+    if (!deduce(*param, std::move(*argument), bindings))
+      return false;
+  }
+  return true;
+}
+} // namespace
+
+std::optional<std::partial_ordering>
+order_specializations(Parser &parser, const Template &first,
+                      const Template &second) {
+  Arguments a{first}, b{second};
+  // Missing default arguments would have to be substituted in the
+  // primary's environment before the transformed ids are comparable.
+  if (!a.pack && !b.pack && a.fixed != b.fixed)
+    return {};
+  auto left = accepts(parser, b, a), right = accepts(parser, a, b);
+  if (!left || !right)
+    return {};
+  if (*left != *right)
+    return *left ? std::partial_ordering::greater : std::partial_ordering::less;
+  if (!*left)
+    return std::partial_ordering::unordered;
+  if (a.pack != b.pack)
+    return a.pack ? std::partial_ordering::less
+                  : std::partial_ordering::greater;
+  return std::partial_ordering::equivalent;
+}
+
 std::optional<std::partial_ordering>
 order_call_templates(Parser &parser, const Template &first,
                      const Template &second, size_t arguments, bool reverse) {

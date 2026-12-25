@@ -1498,6 +1498,8 @@ void VM::execute_frame() {
         if (x.imm == 7)
           error("constructing an object with virtual bases requires C++26 in "
                 "constant evaluation");
+        if (x.imm == 8)
+          ub("noreturn", "function declared [[noreturn]] returned normally");
         ub("guard", "failed a semantic check");
       }
       continue;

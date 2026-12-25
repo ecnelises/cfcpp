@@ -216,6 +216,7 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   result.names = std::move(mapping);
   auto &names = result.names;
   result.value = key(def.constraint, names) + "|";
+  string result_type;
   size_t i = 0;
   while (i + width < body.size() &&
          !(body[i].is(name) && body[i + width].is("("))) {
@@ -228,7 +229,7 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
                                       body.begin() + i, body.begin() + next);
     else if (!t.is("inline") && !t.is("extern") && !t.is("friend") &&
              !(next > i + 1 && t.is("[")))
-      result.value += key(body.subspan(i, next - i), names);
+      result_type += key(body.subspan(i, next - i), names);
     i = next;
   }
   auto open = i + width;
@@ -283,6 +284,13 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
       }
     }
   }
+  // In a function-try-block the protected statement and the handlers
+  // are part of the definition only.
+  for (auto i = end + 1; i < stop; ++i)
+    if (body[i].is("try")) {
+      stop = i;
+      break;
+    }
   if (stop <= end)
     return {};
   size_t suffix = end + 1;
@@ -308,10 +316,59 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
     }
   }
   stop = contract_suffix(result, body, suffix, stop);
-  result.value += ")" + key(body.subspan(suffix, stop - suffix), names);
+  // [temp.over.link] A declared result can precede the name or follow
+  // the parameter list. Keep the trailing requires-clause separate.
+  if (result_type == "auto " && suffix < stop && body[suffix].is("->")) {
+    auto first = ++suffix;
+    int nesting = 0;
+    while (suffix < stop && (nesting || !body[suffix].is("requires"))) {
+      auto &token = body[suffix++];
+      nesting += int(token.is("(") || token.is("[") || token.is("{")) -
+                 int(token.is(")") || token.is("]") || token.is("}"));
+    }
+    result_type = key(body.subspan(first, suffix - first), names);
+  }
+  result.value += ")" + key(body.subspan(suffix, stop - suffix), names) +
+                  "$R " + result_type;
   return result;
 }
 } // namespace
+
+// [temp.over.link] Use the same positional names and declarator as
+// redeclaration matching. Parameter names, defaults, definition order
+// and file coordinates must not participate in external linkage.
+std::optional<string> function_template_identity(const Template &def) {
+  string out;
+  auto add = [&](const string &value) {
+    out += to_string(value.size()) + ":" + value;
+  };
+  auto head = [&](auto &&visit, const vector<TemplateParam> &params,
+                  Names &names) -> void {
+    out += '<';
+    for (size_t i = 0; i < params.size(); ++i) {
+      const auto &p = params[i];
+      out += p.type ? 'T' : 'V';
+      if (p.pack)
+        out += '*';
+      add(key(p.declared, names));
+      if (p.template_params) {
+        out += to_string(int(p.template_kind));
+        auto inner = names;
+        visit(visit, *p.template_params, inner);
+        add(key(p.template_constraint, inner));
+      }
+      names[p.name] = "$T" + to_string(i);
+    }
+    out += '>';
+  };
+  Names names;
+  head(head, def.params, names);
+  auto pattern = signature(def, std::move(names));
+  if (!pattern)
+    return {};
+  out += pattern->value;
+  return out;
+}
 
 // [basic.scope.scope] Compare the declarations as if they shared a name.
 // The exception specification does not participate in correspondence.
@@ -359,6 +416,27 @@ void merge_template_defaults(Template &target, const Template &source,
 }
 
 namespace {
+// Parameter names can be permuted or supplied only on the definition.
+// Rename all maps from the original binding, including template-template
+// parameters. The generated names of individual pack elements stay valid.
+void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
+                       const vector<TemplateParam> &to) {
+  auto rename = [&](auto &map) {
+    if (map.empty())
+      return;
+    auto original = map;
+    for (auto &param : from)
+      map.erase(param.name);
+    for (size_t i = 0; i < from.size(); ++i)
+      if (auto it = original.find(from[i].name); it != original.end())
+        map.emplace(to[i].name, it->second);
+  };
+  rename(scope.names);
+  rename(scope.vars);
+  rename(scope.packs);
+  rename(scope.template_heads);
+}
+
 bool merge_function_template(Template &previous, Template &def) {
   auto &kept = def.forward ? previous : def;
   auto &other = def.forward ? def : previous;
@@ -371,6 +449,11 @@ bool merge_function_template(Template &previous, Template &def) {
   if (!left || !right || left->value != right->value ||
       left->ends.size() != right->ends.size())
     return false;
+  if (def.no_return && !previous.no_return)
+    fail(def.no_return,
+         "noreturn must appear on the first declaration of '" + def.name + "'",
+         "E.attribute.noreturn");
+  def.no_return = previous.no_return;
   if (left->constant != right->constant)
     fail(loc, "inconsistent constexpr or consteval declaration",
          "E.template.redecl");
@@ -471,6 +554,48 @@ bool merge_function_template(Template &previous, Template &def) {
 bool Parser::merge_redeclaration(Template &def,
                                  const vector<Template *> &declarations) {
   auto loc = def.loc;
+  if ((def.record || def.alias) && !def.partial) {
+    for (auto previous : declarations) {
+      if (previous->partial || (!previous->record && !previous->alias))
+        continue;
+      if (previous->alias != def.alias || previous->name != def.name ||
+          previous->params.size() != def.params.size())
+        diagnostic(loc,
+                   "conflicting declaration of template '" + def.name + "'",
+                   "E.template.redecl");
+      if (def.alias) {
+        // Distinct dependent spellings can denote equivalent aliases.
+        // Diagnose a type mismatch only when both have a semantic form.
+        if (!equivalent_heads(*previous, def) ||
+            (previous->alias_type && def.alias_type &&
+             !previous->alias_type->equivalent(*def.alias_type)))
+          diagnostic(loc, "conflicting alias template '" + def.name + "'",
+                     "E.template.redecl");
+      } else if (!previous->forward && !def.forward)
+        diagnostic(loc, "redefinition of class template '" + def.name + "'",
+                   "E.template.redecl");
+      if (exporting && !owner && !previous->exported)
+        diagnostic(loc, "export follows non-exported template declaration",
+                   "E.module.redeclaration");
+      if (def.forward || def.alias) {
+        merge_template_defaults(*previous, def, loc);
+      } else {
+        merge_template_defaults(def, *previous, loc);
+        // Update the original entity in place. Using-declarations, module
+        // bindings and template-template arguments all retain its address.
+        for (auto &[type, binding] : ctx.pending_classes)
+          if (binding.pattern == previous)
+            rebind_parameters(binding.scope, previous->params, def.params);
+        def.first_declaration = previous->first_declaration;
+        def.declared_at = previous->declared_at;
+        def.template_name = previous->template_name;
+        def.exported = previous->exported;
+        *previous = std::move(def);
+      }
+      publish(previous->name, nullptr, nullptr, nullptr, previous);
+      return true;
+    }
+  }
   if (def.record && def.partial) {
     for (auto previous : declarations) {
       if (!previous->record || !previous->partial ||
@@ -531,23 +656,13 @@ bool Parser::merge_redeclaration(Template &def,
         *previous = def;
         vector<std::pair<string, Function *>> pending;
         for (auto &[id, f] : ctx.instantiated)
-          if (f->pattern == previous && !f->defined && ctx.delayed.contains(f))
+          if (f->pattern == previous && !f->explicit_specialization &&
+              !f->defined && ctx.delayed.contains(f))
             pending.emplace_back(id, f);
         for (auto &[id, f] : pending) {
           auto saved = std::move(ctx.delayed.at(f));
           ctx.delayed.erase(f);
-          auto &scope = saved.scopes.back();
-          auto rename = [&](auto &map) {
-            auto origin = map;
-            for (auto &param : old_params)
-              map.erase(param.name);
-            for (size_t i = 0; i < old_params.size(); ++i)
-              if (auto it = origin.find(old_params[i].name); it != origin.end())
-                map.emplace(def.params[i].name, it->second);
-          };
-          rename(scope.names);
-          rename(scope.vars);
-          rename(scope.packs);
+          rebind_parameters(saved.scopes.back(), old_params, def.params);
           Parser p(ctx, def.body);
           p.scopes = std::move(saved.scopes);
           p.ns = def.scope;

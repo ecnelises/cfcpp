@@ -96,7 +96,8 @@ unsigned SpecializationTrace::begin(const Loc &use, string_view instance,
   return id;
 }
 void SpecializationTrace::candidate(unsigned attempt, const Loc &where,
-                                    string_view outcome, const Error *reason) {
+                                    string_view outcome, const Error *reason,
+                                    const Json *substitution) {
   if (!attempt || full())
     return;
   Json event{{"kind", "specialization.candidate"},
@@ -104,6 +105,8 @@ void SpecializationTrace::candidate(unsigned attempt, const Loc &where,
              {"attempt", attempt},
              {"location", where.json()},
              {"outcome", outcome}};
+  if (substitution && !substitution->null())
+    event["last_substitution"] = *substitution;
   if (reason)
     event["reason"] = Json{{"code", reason->code},
                            {"location", reason->loc.json()},

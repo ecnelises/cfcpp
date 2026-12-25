@@ -1,4 +1,5 @@
 #pragma once
+#include "front/dependent.hpp"
 #include "front/parser.hpp"
 
 namespace cf::front {
@@ -7,6 +8,7 @@ Tokens::iterator parameter_default(Tokens &form);
 Loc strip_parameter_attributes(Tokens &form);
 size_t specifier_end(std::span<const Token> body, size_t start);
 bool corresponding_templates(const Template &a, const Template &b);
+std::optional<string> function_template_identity(const Template &def);
 bool equivalent_parameters(const vector<TemplateParam> &a,
                            const vector<TemplateParam> &b);
 bool equivalent_heads(const Template &a, const Template &b);
@@ -39,13 +41,17 @@ struct TemplateMatch {
     Tokens pattern;
     TemplateArgument actual;
     size_t index;
+    std::optional<DependentAlias> alias;
   };
+  Json *last_substitution = nullptr;
   vector<PendingArgument> pending_arguments;
   bool expansion(const Tokens &form, size_t size);
+  bool convertible(const Tokens &form, Expr argument) const;
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
-  const Template *expand_alias(Tokens &form, Tokens *original = nullptr) const;
+  const Template *expand_alias(Tokens &form,
+                               PendingArgument *written = nullptr) const;
   std::optional<bool> function_pattern(const Tokens &form, Ty actual,
                                        bool call);
   bool argument(Tokens form, TemplateArgument arg, bool call = false,

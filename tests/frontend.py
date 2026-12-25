@@ -77,6 +77,20 @@ int main() {
                                        "--json", "-", input=test, ok=False))
                 self.assertEqual(diag["code"], "E.constexpr")
 
+        def test_declaration_attributes(self):
+            code = """struct S { [[no_unique_address]] int a, b; int c [[no_unique_address]], d; };
+[[noreturn]] void f();
+void f() { throw 1; }
+int f(int x) { return x; }
+[[vendor::noreturn]] void g() {}
+"""
+            tree = json.loads(tool("", "--emit-ast", "-", input=code))
+            fields = next(r for r in tree["records"] if r["name"] == "S")["fields"]
+            self.assertEqual([f["name"] for f in fields if f.get("no_unique_address")],
+                             ["a", "b", "c"])
+            self.assertEqual([(f["name"], len(f["params"])) for f in tree["functions"]
+                              if f.get("noreturn")], [("f", 0)])
+
         def test_contract_ast(self):
             code = "int f(int i) pre(i >= 0) post(r: r > 0) { contract_assert(i < 20); return i+1; }"
             tree = json.loads(tool("", "-std=c++26", "--emit-ast", "-", input=code))

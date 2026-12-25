@@ -53,10 +53,11 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
     Json::Array checked;
     for (auto source : graph.plan()) {
       front::Context ctx(request);
-      auto exported = graph.translate(ctx, *source);
+      bool capture = product == Product::Interface || emit_interface;
+      graph.translate(ctx, *source, capture);
       poll(request.cancel, "parse");
-      if (product == Product::Interface || emit_interface)
-        result.interface_image = graph.image(*source, exported);
+      if (capture)
+        result.interface_image = graph.image(*source);
       if (product == Product::Interface)
         continue;
       if (product == Product::IR) {

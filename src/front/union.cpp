@@ -5,7 +5,7 @@
 
 namespace cf::front {
 namespace {
-ir::UnionLayout layout_of(Record &record) {
+ir::UnionLayout layout_of(Record &record, const Dialect &dialect) {
   ir::UnionLayout layout{record.size};
   bool standard = standard_layout(record.type);
   for (auto field : record.fields) {
@@ -20,7 +20,7 @@ ir::UnionLayout layout_of(Record &record) {
     }
     if (standard && field->type->object() && !field->type->record->is_union)
       for (auto other : record.fields) {
-        auto end = common_bits(field->type, other->type);
+        auto end = common_bits(field->type, other->type, dialect);
         candidate.common.push_back(int(end / 8));
         candidate.common_tail.push_back(int(end % 8));
       }
@@ -35,7 +35,7 @@ ir::UnionLayout layout_of(Record &record) {
 
 void describe_union(ir::Module &module, Record &record) {
   if (!module.unions.contains(record.name))
-    module.unions.emplace(record.name, layout_of(record));
+    module.unions.emplace(record.name, layout_of(record, module.dialect));
 }
 
 int Lower::union_field(int p, Variable *field, bool initialize) {

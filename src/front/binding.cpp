@@ -48,7 +48,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
   auto storage = global || spec.is_static ? Storage::Global : Storage::Local;
   string internal = ".Lcf.binding." + to_string(ctx.unique++);
   auto holder = ctx.variable(internal, type, loc, storage);
-  holder->indeterminate = bool(spec.indeterminate);
+  holder->indeterminate = bool(spec.attrs.indeterminate);
   holder->init = type->array() ? init : initialize(type, init);
   holder->constant = spec.constant;
   holder->thread_storage = spec.thread_storage;

@@ -1,7 +1,15 @@
 #pragma once
-#include "front/ast.hpp"
+#include "front/lookup.hpp"
 
 namespace cf::front {
+// Attributes on a simple-declaration apply to each declarator. Keep
+// their sites until the declaration kind and storage are known.
+enum class DeclTarget { Other, Function, Field, Automatic };
+struct DeclarationAttributes {
+  Loc indeterminate, no_return, no_unique_address;
+  void check(DeclTarget target = DeclTarget::Other) const;
+  void add(const Token &name, const Token &after, int year);
+};
 struct Spec {
   bool constant = false, immediate = false, inline_decl = false,
        is_static = false, external = false;
@@ -11,7 +19,7 @@ struct Spec {
   int align = 0;
   bool thread_storage = false;
   Tokens type_constraint;
-  Loc indeterminate;
+  DeclarationAttributes attrs;
 };
 struct Declarator {
   Ty type = nullptr;
@@ -19,7 +27,7 @@ struct Declarator {
   Loc loc;
   Vars params;
   bool function = false, variadic = false;
-  Loc indeterminate;
+  DeclarationAttributes attrs;
 };
 // One named call. Nested instantiations have independent attempts.
 struct OverloadProbe {
@@ -28,6 +36,7 @@ struct OverloadProbe {
   unsigned attempt;
   std::unordered_set<const Function *> added_by_adl;
   std::unordered_set<const Template *> rejected;
+  void exclude(const vector<LookupExclusion> &items, bool adl);
   void reject(const Template &def, string_view reason,
               const Error *error = nullptr);
   unsigned candidate(const Function &fn, string_view outcome,
@@ -61,6 +70,15 @@ class Parser {
   Access member_access = Access::Public;
   Record *initializing_base = nullptr;
   bool unrelated_access = false;
+  // A leading decl-specifier can name a private type before the parser
+  // reaches the qualified declarator that supplies its access context.
+  struct TypeAccess {
+    Record *declaring;
+    Access access;
+    string name;
+    Loc loc;
+  };
+  vector<TypeAccess> *specifier_access = nullptr;
   Variable *self = nullptr;
   bool c_link = false, constrained = false;
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
@@ -95,6 +113,7 @@ class Parser {
   std::unordered_set<Expr> unqualified_calls;
   std::unordered_map<Expr, BlockFunctions> block_calls;
   std::unordered_map<Expr, vector<string>> additional_sets;
+  std::unordered_map<Expr, vector<LookupExclusion>> lookup_exclusions;
   using AssociatedClasses = std::unordered_set<Record *>;
   struct Depth {
     Parser &p;
@@ -120,8 +139,9 @@ class Parser {
   struct StatementAttributes {
     Loc assume, fallthrough, likelihood;
   };
-  void attributes(Function *target = nullptr, Loc *indeterminate = nullptr,
-                  StatementAttributes *statement = nullptr);
+  void attributes(DeclarationAttributes *declaration = nullptr,
+                  StatementAttributes *statement = nullptr,
+                  Function *target = nullptr);
   Tokens group(string_view open, string_view close, bool edges = false);
   void skip_statement();
   string qualify(string_view name) const;
@@ -165,11 +185,13 @@ class Parser {
   Variable *lookup(const string &name, const Loc *use = nullptr) const;
   Variable *lookup_field(Record *record, const string &name,
                          const Loc &loc) const;
-  vector<string> function_paths(const string &name,
-                                bool nonmember = false) const;
+  vector<string> function_paths(const string &name, bool nonmember = false,
+                                LookupBuffer *buffer = nullptr) const;
   Overloads candidates(const string &name) const;
-  bool visible_template(const string &path, unsigned limit = 0) const;
-  Overloads visible_functions(const string &path, unsigned limit = 0) const;
+  bool visible_template(const string &path, unsigned limit = 0,
+                        LookupBuffer *buffer = nullptr) const;
+  Overloads visible_functions(const string &path, unsigned limit = 0,
+                              LookupBuffer *buffer = nullptr) const;
   Overloads functions(const string &name, const Args &args, Loc loc,
                       const vector<Tokens> *explicit_list = nullptr,
                       const AssociatedClasses *associated = nullptr,
@@ -220,8 +242,8 @@ class Parser {
   Ty record(bool define);
   Spec member_specifiers();
   void conversion_declaration(Spec spec, size_t start);
-  bool abbreviated_declaration(const Declarator &d, size_t start,
-                               Tokens conversion = {});
+  bool abbreviated_declaration(const Declarator &d, const Spec &spec,
+                               size_t start, Tokens conversion = {});
   void skip_ctor_initializers();
   Ty enumeration(bool define);
   void record_body(Record *r);
@@ -240,13 +262,14 @@ class Parser {
   Expr dynamic_conversion(Expr e, Ty target, Loc loc);
   Expr type_id_expression(Loc loc);
   void item();
-  std::optional<string> namespace_target(const string &name) const;
+  std::optional<string> namespace_target(const string &name,
+                                         const Loc &use = {}) const;
   void resolve_qualifier(string &name, const Loc &loc) const;
   void namespace_decl(bool inlined);
   void using_decl();
   void parse_static_assert();
   Expr declaration(bool global, bool field = false, bool decision = false,
-                   Loc indeterminate = {});
+                   DeclarationAttributes prefix = {});
   Tokens binding_names();
   Expr decompose(const Tokens &names, Ty pattern, const Spec &spec, Expr init,
                  bool global, Vars *expanded = nullptr);
@@ -257,7 +280,7 @@ class Parser {
   void require_transfer_parts(Ty type, bool assignment, const Transfer &plan,
                               const Loc &loc);
   Expr statement(bool scoped = false);
-  Expr try_block();
+  Expr try_block(bool function = false);
   Expr throw_expression(Loc loc);
   Expr atomic_expression(Loc loc);
   Expr variable_arguments(Loc loc);
@@ -270,6 +293,7 @@ class Parser {
   Expr condition(Expr &trial, bool integral = false);
   Expr selection(Args &setup, bool integral = false);
   Expr initializer(Ty type, bool direct = false);
+  Ty array_bound(Ty type, Expr init, const Loc &loc);
   Expr direct_list(Ty type, Expr value);
   Expr initialize(Ty type, Expr value, bool list = false);
   Expr braced();
@@ -314,6 +338,8 @@ class Parser {
                                               vector<Tokens> &args,
                                               const Loc &loc) const;
   void invent_parameters(Template &def);
+  void check_definition_names(const Template &def, const vector<Tokens> &forms,
+                              size_t body) const;
   const vector<string> *pack(const string &name) const;
   void expand_packs();
   string pack_index(const string &name, Loc loc);
@@ -332,7 +358,8 @@ class Parser {
   void define_comparison(Record &record, Function &comparison);
   Expr call(Expr callee, Args args, Loc loc);
   Expr invoke(Function *function, Args args, Expr object, Loc loc,
-              const BlockFunctions *block = nullptr);
+              const BlockFunctions *block = nullptr,
+              Record *constructed = nullptr);
   Expr construct(Ty type, Args args, Loc loc, bool implicit = false);
   Expr default_initialize(Ty type, const Loc &loc, bool zero = false);
   void prepare_transfer(Ty type, bool assignment, bool rvalue,
@@ -380,7 +407,13 @@ class Parser {
   Function *resolve(const Overloads &set, const Args &args, Expr object,
                     Loc loc, string name, const BlockFunctions *block = nullptr,
                     OverloadProbe *probe = nullptr);
-  void template_decl();
+  void template_decl(bool external = false);
+  void instantiate_record(Instantiation kind, Loc loc);
+  void instantiate_definition(Function &target, Instantiation kind, Loc loc);
+  Instantiation written_instantiation = Instantiation::Implicit;
+  const Template *written_specialization = nullptr;
+  Function *specialization_target(const Function &current,
+                                  const Template &declaration);
   bool external_member = false;
   // A static data initializer is not a complete-class context. Retain
   // its declaration point even when we parse it after completing the class.
@@ -390,18 +423,10 @@ class Parser {
   unsigned definition_epoch() const {
     return tokens.empty() ? 0 : tokens.front().lookup_epoch;
   }
-  bool later_function(const string &path, const auto *item,
-                      unsigned limit) const {
-    if (!limit || item->owner)
-      return false;
-    auto first = item->first_declaration;
-    if (first > limit)
-      return true;
-    auto bindings = ctx.using_epochs.find(path);
-    if (bindings == ctx.using_epochs.end())
-      return false;
-    auto binding = bindings->second.find(first);
-    return binding != bindings->second.end() && binding->second > limit;
+  SemanticContext semantic_context() const {
+    return {ctx.declarations,       definition_epoch(),
+            ctx.declarations.epoch, ctx.modules ? &*ctx.modules : nullptr,
+            module_prefix(),        peek().loc.file};
   }
   bool later_member(const auto *item) const {
     return static_initializer && item &&

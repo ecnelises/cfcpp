@@ -213,7 +213,12 @@ Expr Parser::lambda() {
       add_constraint(def, requires_clause());
   }
   auto loc = start.loc;
-  attributes();
+  DeclarationAttributes prefix;
+  attributes(&prefix);
+  prefix.check(DeclTarget::Function);
+  if (prefix.no_return)
+    since(23, prefix.no_return, "noreturn on a lambda call operator");
+  def.no_return = prefix.no_return;
   Tokens parameters;
   if (is("("))
     parameters = group("(", ")");
@@ -351,6 +356,13 @@ Expr Parser::lambda() {
   auto punct = [&](string s) {
     dst.push_back({Kind::Punct, std::move(s), loc});
   };
+  if (def.no_return) {
+    punct("[");
+    punct("[");
+    word("noreturn");
+    punct("]");
+    punct("]");
+  }
   if (is_static)
     word("static");
   bool coroutine_syntax = std::ranges::any_of(body, [](const Token &t) {

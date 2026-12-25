@@ -1,5 +1,4 @@
 #include "front/allocation.hpp"
-#include "front/character.hpp"
 #include "front/diagnostic.hpp"
 #include "front/immediate.hpp"
 #include "front/layout.hpp"
@@ -18,23 +17,6 @@ void Parser::translation_unit() {
     declare_storage(ctx);
   while (!done())
     item();
-}
-// Store a canonical target when introducing an alias. The target
-// can itself end in an alias, including a block-scope declaration.
-std::optional<string> Parser::namespace_target(const string &name) const {
-  if (!name.contains("::"))
-    for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope)
-      if (auto it = scope->namespace_alias.find(name);
-          it != scope->namespace_alias.end())
-        return it->second;
-  for (auto &path : paths(name)) {
-    if (auto it = ctx.namespace_alias.find(path);
-        it != ctx.namespace_alias.end())
-      return it->second;
-    if (ctx.namespaces.contains(path))
-      return path;
-  }
-  return {};
 }
 void Parser::namespace_decl(bool inlined) {
   auto loc = need("namespace").loc;
@@ -58,7 +40,7 @@ void Parser::namespace_decl(bool inlined) {
     if (inlined || components.size() != 1 || name == "__anonymous")
       diagnostic(loc, "invalid namespace alias name", "E.namespace.alias");
     auto target_name = qualified_id();
-    auto target = namespace_target(target_name);
+    auto target = namespace_target(target_name, loc);
     if (!target)
       diagnostic(loc, "unknown namespace '" + target_name + "'",
                  "E.namespace.target");
@@ -76,6 +58,8 @@ void Parser::namespace_decl(bool inlined) {
       diagnostic(loc, "conflicting namespace alias '" + name + "'",
                  "E.namespace.conflict");
     aliases[qualified] = *target;
+    if (!fn)
+      ctx.declarations.bind(ctx.declarations.spaces, qualified, loc);
     if (ctx.opt.dialect.year >= 26) {
       auto &store = reflections(ctx);
       if (fn)
@@ -114,6 +98,7 @@ void Parser::namespace_decl(bool inlined) {
       ctx.namespace_uses[ns].push_back(qualified);
     ns = qualified;
     ctx.namespaces.insert(ns);
+    ctx.declarations.bind(ctx.declarations.spaces, ns, loc);
     publish(ns);
   }
   if (!annotations.empty()) {
@@ -160,14 +145,14 @@ void Parser::using_decl() {
     }
   } else if (take("namespace")) {
     auto name = qualified_id();
-    auto target = namespace_target(name);
+    auto target = namespace_target(name, loc);
     if (!target)
       diagnostic(loc, "unknown namespace '" + name + "'", "E.namespace.target");
     auto &used = fn ? scopes.back().using_ns : ctx.namespace_uses[ns];
     if (std::ranges::find(used, *target) == used.end()) {
       used.push_back(*target);
       if (!fn)
-        ctx.directive_epochs[ns][*target] = ++ctx.declaration_epoch;
+        ctx.declarations.bind(ctx.declarations.directives[ns], *target, loc);
     }
   } else {
     bool first = true;
@@ -217,8 +202,8 @@ void Parser::using_decl() {
               for (auto item : items)
                 if (std::ranges::find(sequence, item) == sequence.end()) {
                   sequence.push_back(item);
-                  ctx.using_epochs[qualify(id)].try_emplace(
-                      item->first_declaration, ++ctx.declaration_epoch);
+                  ctx.declarations.introduce(qualify(id),
+                                             item->first_declaration, loc);
                 }
             };
             if (!set.empty()) {
@@ -305,7 +290,14 @@ void Parser::parse_static_assert() {
 }
 void Parser::item() {
   Depth guard(*this);
-  attributes();
+  DeclarationAttributes prefix;
+  attributes(&prefix);
+  if (is(";") || is("export") || is("namespace") ||
+      (is("inline") && is("namespace", 1)) || is("using") ||
+      is("static_assert") || is("template") ||
+      (is("consteval") && is("{", 1)) ||
+      (is("extern") && peek(1).kind == Kind::String))
+    prefix.check();
   if (is("consteval") && is("{", 1)) {
     immediate_block();
     return;
@@ -339,8 +331,9 @@ void Parser::item() {
     parse_static_assert();
     return;
   }
-  if (is("template")) {
-    template_decl();
+  if (is("template") || (is("extern") && is("template", 1))) {
+    prefix.check();
+    template_decl(take("extern"));
     return;
   }
   if (is("extern") && peek(1).kind == Kind::String) {
@@ -366,6 +359,7 @@ void Parser::item() {
   if (!owner) {
     size_t start = pos;
     Spec spec;
+    spec.attrs = prefix;
     while (is("constexpr") || is("consteval") || is("inline")) {
       auto token = pop();
       spec.inline_decl |= token.is("inline");
@@ -408,11 +402,13 @@ void Parser::item() {
     }
     pos = start;
   }
-  if (((peek().id() && is("(", 1)) || is("explicit")) && deduction_guide())
+  if (((peek().id() && is("(", 1)) || is("explicit")) && deduction_guide()) {
+    prefix.check();
     return;
-  declaration(true);
+  }
+  declaration(true, false, false, std::move(prefix));
 }
-bool Parser::abbreviated_declaration(const Declarator &d,
+bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
                                      size_t declaration_start,
                                      Tokens conversion) {
   bool abbreviated = false;
@@ -427,8 +423,9 @@ bool Parser::abbreviated_declaration(const Declarator &d,
     return false;
 
   auto &def = ctx.templates.emplace_back();
-  def.first_declaration = ++ctx.declaration_epoch;
+  def.first_declaration = ++ctx.declarations.epoch;
   def.name = qualify(conversion.empty() ? d.name : "operator");
+  def.no_return = d.attrs.no_return ? d.attrs.no_return : spec.attrs.no_return;
   def.conversion_type = std::move(conversion);
   def.scope = scope_name();
   def.owner = owner;
@@ -456,7 +453,7 @@ bool Parser::abbreviated_declaration(const Declarator &d,
     }
   }
   invent_parameters(def);
-  def.capture_lookup(ctx.declaration_epoch);
+  def.capture_lookup(ctx.declarations.epoch);
   if (def.params.empty())
     diagnostic(d.loc, "unsupported abbreviated template", "E.template");
   ctx.generic[def.name].push_back(&def);
@@ -480,22 +477,34 @@ void check_default_order(const Vars &params) {
 } // namespace
 
 Expr Parser::declaration(bool global, bool field, bool decision,
-                         Loc indeterminate) {
+                         DeclarationAttributes prefix) {
   auto loc = peek().loc;
   poll(ctx.opt.cancel, "parse");
   size_t declaration_start = pos;
   auto prefix_annotations = std::exchange(annotations, {});
   bool typedef_decl = take("typedef");
   Spec spec;
-  spec.indeterminate = std::move(indeterminate);
-  attributes(nullptr, &spec.indeterminate);
-  auto base = specifiers(spec, true, true);
-  if (spec.indeterminate &&
-      (global || field || spec.is_static || spec.external ||
-       spec.thread_storage || typedef_decl || is(";")))
-    diagnostic(spec.indeterminate,
-               "indeterminate requires an automatic block variable",
-               "E.attribute.indeterminate");
+  spec.attrs = std::move(prefix);
+  attributes(&spec.attrs);
+  // [class.access.general] Retain the binding from ordinary lookup, then
+  // check it separately for each entity in the declaration.
+  vector<TypeAccess> accesses;
+  auto base = [&] {
+    struct Restore {
+      vector<TypeAccess> *&slot;
+      vector<TypeAccess> *previous;
+      ~Restore() { slot = previous; }
+    } restore{specifier_access, specifier_access};
+    specifier_access = global && !owner && !fn && !friend_class && !typedef_decl
+                           ? &accesses
+                           : nullptr;
+    return specifiers(spec, true, true);
+  }();
+  auto check_access = [&](Record *context, Function *function = nullptr) {
+    for (auto &use : accesses)
+      if (!use.declaring->permits(use.access, context, function))
+        require_access(use.declaring, use.access, use.name, use.loc);
+  };
   if (spec.friend_decl) {
     if (!global || !friend_class)
       diagnostic(loc, "friend declaration outside a class", "E.friend.type");
@@ -530,6 +539,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     diagnostic(loc, "invalid storage class for an anonymous union",
                "E.union.storage");
   if (!anonymous && take(";")) {
+    check_access(nullptr);
+    spec.attrs.check();
     if (!prefix_annotations.empty())
       diagnostic(loc, "annotation must follow the class or enum key",
                  "E.annotation");
@@ -547,6 +558,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       if (field || typedef_decl || spec.external ||
           base->plain == ty.decltype_auto)
         error("invalid structured binding declaration");
+      spec.attrs.check(global || spec.is_static ? DeclTarget::Other
+                                                : DeclTarget::Automatic);
+      check_access(nullptr);
       auto names = binding_names();
       bool brace = is("{"), paren = is("(");
       if (!(brace || paren))
@@ -573,12 +587,18 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                  ? Declarator{base, ".union." + to_string(ctx.unique++), loc}
              : field && is(":") ? Declarator{base, {}, peek().loc}
                                 : declarator(base);
-    if ((spec.indeterminate || d.indeterminate) &&
-        (global || field || spec.is_static || spec.external ||
-         spec.thread_storage || typedef_decl || d.function))
-      diagnostic(d.indeterminate ? d.indeterminate : spec.indeterminate,
-                 "indeterminate requires an automatic block variable",
-                 "E.attribute.indeterminate");
+    auto target = DeclTarget::Other;
+    if (!typedef_decl) {
+      if (d.function)
+        target = DeclTarget::Function;
+      else if (field && !spec.is_static && !is(":"))
+        target = DeclTarget::Field;
+      else if (!field && !global && !spec.is_static && !spec.external &&
+               !spec.thread_storage)
+        target = DeclTarget::Automatic;
+    }
+    spec.attrs.check(target);
+    d.attrs.check(target);
     auto values = prefix_annotations;
     values.insert(values.end(), annotations.begin(), annotations.end());
     annotations.clear();
@@ -634,13 +654,14 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         check_default_order(params);
         return empty(loc);
       }
-      if (!abbreviated_declaration(d, declaration_start)) {
+      if (!abbreviated_declaration(d, spec, declaration_start)) {
         auto previous = owner;
         if (!owner && d.name.contains("::"))
           if (auto scope = lookup_type(scope_of(d.name));
               scope && scope->object())
             owner = scope->record;
         auto f = function(d, spec);
+        check_access(owner, f);
         if (ctx.opt.overloads && f && f->loc.site &&
             f->loc.site == d.loc.site) {
           f->source_begin = tokens[declaration_start].loc.site;
@@ -654,7 +675,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
           }
         }
         owner = previous;
-      }
+      } else
+        check_access(owner);
       return empty(loc);
     }
     if (spec.friend_decl)
@@ -684,6 +706,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     // arguments. Only a scope operator outside those arguments qualifies
     // the declarator itself.
     bool qualified = global && !scope_of(d.name).empty();
+    if (!accesses.empty()) {
+      auto data = ctx.globals.find(name);
+      check_access(qualified && data != ctx.globals.end() ? data->second->owner
+                                                          : nullptr);
+    }
     bool member_template = global && owner && specialization == name;
     if (block_extern && !ns.empty())
       name = ns + "::" + name;
@@ -719,7 +746,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       }
     }
     auto v = ctx.variable(name, d.type, d.loc, storage);
-    v->indeterminate = spec.indeterminate || d.indeterminate;
+    v->indeterminate = spec.attrs.indeterminate || d.attrs.indeterminate;
+    v->no_unique_address =
+        spec.attrs.no_unique_address || d.attrs.no_unique_address;
     if (owner && (field || member_template)) {
       v->owner = owner;
       v->access = member_access;
@@ -962,15 +991,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     constrain_deduction(spec.type_constraint, d.type, type, d.loc);
     if (spec.constant && !type->ref())
       type = ty.qualify(type, true);
-    if (type->array() && !type->count && init) {
-      auto source = init;
-      if (character_array(type) && init->kind == N::Init &&
-          init->children.size() == 1 && init->arg(0)->kind == N::String)
-        source = init->arg(0);
-      int n = source->kind == N::String ? source->type->count
-                                        : int(init->children.size());
-      type = ty.array(type->elem, n, d.loc);
-    }
+    type = array_bound(type, init, d.loc);
     v->type = type;
     if (!v->external && type != d.type)
       complete_class(type, d.loc);
@@ -1134,6 +1155,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
 }
 Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                            bool dtor, bool block) {
+  auto written = std::exchange(written_specialization, nullptr);
   Function current;
   current.block_only = block;
   current.name =
@@ -1148,6 +1170,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         value->indeterminate = v->indeterminate;
         v = value;
       }
+  spec.attrs.check(DeclTarget::Function);
+  const auto &no_return =
+      d.attrs.no_return ? d.attrs.no_return : spec.attrs.no_return;
+  current.no_return = bool(no_return);
   current.loc = d.loc;
   current.result = d.type;
   current.return_constraint = spec.type_constraint;
@@ -1238,6 +1264,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   // Constraints on the enclosing class do not distinguish its members.
   current.constrained = current.function_template && constrained;
   current.explicit_ctor = spec.explicit_ctor;
+  current.inline_decl =
+      spec.inline_decl || current.constant || owner || friend_class;
   current.weak =
       !current.local && (spec.inline_decl || current.constant || owner ||
                          friend_class || current.instantiated);
@@ -1285,13 +1313,16 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (storage_operator && id.starts_with("operator delete") &&
       !current.explicit_noexcept)
     current.no_throw = true;
-  attributes(&current);
+  attributes(nullptr, nullptr, &current);
   auto function_annotations = std::exchange(annotations, {});
   if (take("->")) {
     if (current.result != ty[K::Auto])
       diagnostic(d.loc, "trailing return type requires auto");
     Spec trailing;
-    current.result = declarator(specifiers(trailing), false, true).type;
+    // Merely declaring the result type does not require its definition.
+    // Complete it at a call or when demanding the actual body.
+    current.result =
+        declarator(specifiers(trailing, false, true), false, true).type;
     current.return_constraint = std::move(trailing.type_constraint);
   }
   std::optional<MemberConstraint> pending;
@@ -1389,7 +1420,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                "E.decl.block");
   if (storage_operator)
     check_storage_operator(current);
-  bool defined = is("{") || is(":") || is("=");
+  bool defined = is("{") || is(":") || is("=") || is("try");
   if (current.contracts) {
     if (current.is_virtual || current.is_override || current.is_final ||
         (is("=") && (is("delete", 1) || is("0", 1))))
@@ -1419,12 +1450,57 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.symbol += "$I" + hex_bytes(specialization);
   if (pending)
     current.symbol += "$Q" + hex_bytes(render(pending->clause.tokens, true));
+  Function *target = nullptr;
+  if (written) {
+    if (spec.is_static || spec.external || spec.friend_decl)
+      diagnostic(d.loc, "invalid specifier on function specialization",
+                 "E.template.specialization");
+    auto action = written_instantiation;
+    if (action != Instantiation::Implicit &&
+        (spec.inline_decl || spec.constant || spec.immediate || !is(";")))
+      diagnostic(d.loc, "invalid explicit instantiation of a function",
+                 "E.template.instantiation");
+    target = specialization_target(current, *written);
+    if (action != Instantiation::Implicit) {
+      need(";");
+      instantiate_definition(*target, action, d.loc);
+      return target;
+    }
+    current.symbol = target->symbol;
+    current.pattern = target->pattern;
+    current.function_template = current.explicit_specialization = true;
+    current.template_order = target->template_order;
+    current.constrained = target->constrained;
+    current.local = target->local;
+  }
   auto &set = ctx.overloads[current.name];
   Function *f = nullptr;
   for (auto prev : set) {
+    if (prev == target && !prev->explicit_specialization) {
+      // [temp.expl.spec] This declaration supplies its own body,
+      // attributes and constexpr/inline status. The primary's parameter
+      // defaults still apply at calls selecting the specialization.
+      ctx.delayed.erase(prev);
+      ctx.exception_conditions.erase(prev);
+      current.first_declaration = prev->first_declaration;
+      for (size_t i = 0; i < current.params.size(); ++i) {
+        auto old = prev->params[i];
+        auto parameter = current.params[i];
+        parameter->init = old->init;
+        if (old->pending_default) {
+          parameter->pending_default = true;
+          ctx.default_initializers.emplace(parameter,
+                                           ctx.default_initializers.at(old));
+        }
+      }
+      f = prev;
+      *f = std::move(current);
+      break;
+    }
     if (current.owner && prev->owner != current.owner)
       continue;
-    if ((current.instantiated || prev->instantiated) &&
+    if ((current.instantiated || prev->instantiated ||
+         current.explicit_specialization || prev->explicit_specialization) &&
         prev->symbol != current.symbol)
       continue;
     if (current.owner && prev->owner == current.owner &&
@@ -1492,6 +1568,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
             "E.attribute.indeterminate");
       parameter->indeterminate = prev->params[i]->indeterminate;
     }
+    if (current.no_return && !prev->no_return)
+      diagnostic(no_return,
+                 "noreturn must appear on the first declaration of '" +
+                     current.name + "'",
+                 "E.attribute.noreturn");
+    current.no_return = prev->no_return;
     if (prev->literal_max && current.literal_max &&
         prev->literal_max != current.literal_max)
       diagnostic(d.loc, "conflicting literal_max attributes",
@@ -1584,6 +1666,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     f = prev;
     current.exported = prev->exported;
     current.body_requested = prev->body_requested;
+    current.instantiation = prev->instantiation;
+    current.inline_decl |= prev->inline_decl;
     current.declared_at = prev->declared_at;
     current.first_declaration = prev->first_declaration;
     if (defined)
@@ -1606,7 +1690,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (current.owner && !current.owner->complete)
       current.declared_at = ++current.owner->declaration_count;
     if (!current.owner && !current.instantiated)
-      current.first_declaration = ++ctx.declaration_epoch;
+      current.first_declaration = ++ctx.declarations.epoch;
     f = &ctx.functions.emplace_back(std::move(current));
     set.push_back(f);
     if (f->owner)
@@ -1622,7 +1706,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   }
   if (friend_class && spec.friend_decl)
     friend_class->friend_functions.insert(f);
-  if (f->function_template)
+  if (f->function_template && !f->explicit_specialization)
     ctx.instantiated[specialization] = f;
   if (!function_annotations.empty()) {
     if ((spec.friend_decl && !defined) || block || d.name.contains("::"))
@@ -1711,7 +1795,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
        !storage_operator)) {
     size_t start = pos;
     skip_ctor_initializers();
-    group("{", "}");
+    if (is("try") && !ctor && !dtor)
+      skip_statement();
+    else
+      group("{", "}");
     Tokens body(tokens.begin() + start, tokens.begin() + pos);
     // A function template specialization has its own parser. Only the
     // parser reading the class definition drains the local deferred list.
@@ -1748,6 +1835,11 @@ void Parser::require_body(Function *f, const Loc &use) {
   is_noexcept(f);
   check_contracts(*f);
   if (f->body)
+    return;
+  // [temp.explicit] An extern declaration can still need the definition
+  // of an inline function, or the deduction of its return type.
+  if (f->instantiation == Instantiation::Declaration && !f->inline_decl &&
+      !f->result->placeholder())
     return;
   if (ctx.pending_bodies && f->instantiated && f->owner &&
       !f->owner->complete && !f->result->placeholder() && f->defined) {
@@ -1948,7 +2040,10 @@ void Parser::function_body(Function *f) {
         prelude.push_back(ctx.make(N::SetDynamic, f->loc));
     }
   }
-  f->body = compound(false);
+  if (is("try") && !f->ctor && !f->dtor)
+    f->body = ctx.make(N::Block, f->loc, nullptr, {try_block(true)});
+  else
+    f->body = compound(false);
   if (f->coroutine)
     complete_coroutine(f);
   f->body->children.insert(f->body->children.begin(), prelude.begin(),

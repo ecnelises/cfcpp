@@ -83,6 +83,7 @@ Vars data_members(Record *r) {
 // Cache within a single query. Template instantiation may complete other
 // records between queries, and repeated member types form a DAG.
 class Layout {
+  bool exclude_overlapping;
   std::unordered_map<Record *, bool> standard_records;
   std::map<std::pair<Ty, Ty>, bool> pairs;
 
@@ -133,6 +134,8 @@ class Layout {
   }
 
 public:
+  explicit Layout(bool exclude_overlapping = false)
+      : exclude_overlapping(exclude_overlapping) {}
   bool standard(Ty type) {
     while (type->array())
       type = type->elem;
@@ -161,7 +164,11 @@ public:
     size_t i = 0;
     for (; i < std::min(a.size(), b.size()); ++i) {
       auto x = a[i], y = b[i];
-      if (x->alignment != y->alignment || x->bit_width != y->bit_width ||
+      // [class.mem.general] With a nonzero __has_cpp_attribute result,
+      // N5050 stops even at two matching no_unique_address members.
+      if (x->no_unique_address != y->no_unique_address ||
+          (exclude_overlapping && x->no_unique_address) ||
+          x->alignment != y->alignment || x->bit_width != y->bit_width ||
           !compatible(x->type, y->type))
         break;
     }
@@ -170,9 +177,11 @@ public:
 };
 } // namespace
 bool standard_layout(Ty type) { return Layout{}.standard(type); }
-bool layout_compatible(Ty a, Ty b) { return Layout{}.compatible(a, b); }
-int64_t common_bits(Ty a, Ty b) {
-  Layout layout;
+bool layout_compatible(Ty a, Ty b, const Dialect &dialect) {
+  return Layout{dialect.year >= 26}.compatible(a, b);
+}
+int64_t common_bits(Ty a, Ty b, const Dialect &dialect) {
+  Layout layout{dialect.year >= 26};
   if (!a->object() || !b->object() || a->record->is_union ||
       b->record->is_union || !layout.standard(a) || !layout.standard(b))
     return 0;

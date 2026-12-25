@@ -1,0 +1,134 @@
+#include "front/modules.hpp"
+
+namespace cf::front {
+namespace {
+Json location(Loc loc) {
+  loc.site = 0;
+  return loc.json();
+}
+Json object(const Variable &v) {
+  auto info = v.json();
+  info["location"] = location(v.loc);
+  return info;
+}
+
+// Preserve a declaration's written pattern as token spellings. Constraints,
+// return types and non-type defaults need not have concrete types yet.
+Json spell(const Tokens &tokens) {
+  Json::Array words;
+  for (auto &t : tokens)
+    words.emplace_back(t.text);
+  return words;
+}
+
+Json parameters(const vector<TemplateParam> &params) {
+  Json::Array result;
+  for (auto &p : params) {
+    Json param{{"name", p.name},
+               {"kind", p.template_params ? "template"
+                        : p.type          ? "type"
+                                          : "value"},
+               {"pack", p.pack}};
+    if (p.template_params)
+      param["parameters"] = parameters(*p.template_params);
+    if (!p.declared.empty())
+      param["declaration"] = spell(p.declared);
+    if (!p.template_constraint.empty())
+      param["constraint"] = spell(p.template_constraint);
+    if (!p.fallback.empty())
+      param["default"] = spell(p.fallback);
+    result.push_back(std::move(param));
+  }
+  return result;
+}
+
+Json layout(const Record &r) {
+  Json info{{"location", location(r.loc)},
+            {"complete", r.complete},
+            {"union", r.is_union}};
+  if (r.complete) {
+    Json::Array fields;
+    for (auto field : r.fields)
+      fields.push_back(object(*field));
+    info["size"] = r.size;
+    info["alignment"] = r.align;
+    info["fields"] = std::move(fields);
+    info["aggregate"] = r.aggregate();
+  }
+  return info;
+}
+} // namespace
+
+// This index belongs to the module boundary. It contains no Context-local
+// pointers, declaration epochs, or ids allocated by the lookup tracer.
+Json ModuleGraph::export_index(const PublicNames &names) const {
+  auto owner = [&](const string &name) -> string {
+    auto prefix = name.substr(0, name.find("::"));
+    auto it = domains.find(prefix);
+    return it == domains.end() ? string{} : it->second;
+  };
+  Json::Array visible;
+  for (auto &[name, binding] : names) {
+    Json item{{"name", name}};
+    if (auto t = binding.type) {
+      item["type"] = t->name;
+      item["type_owner"] = owner(binding.type_domain);
+      if (t->k == K::Record)
+        item["record"] = layout(*t->record);
+    }
+    if (auto v = binding.value) {
+      item["variable"] = v->type->name;
+      item["object"] = object(*v);
+      item["object"]["owner"] = owner(v->name);
+    }
+    if (binding.is_namespace)
+      item["namespace"] = true;
+    if (!binding.namespace_alias.empty())
+      item["namespace_alias"] = binding.namespace_alias;
+    if (!binding.functions.empty()) {
+      Json::Array symbols, signatures;
+      for (auto f : binding.functions) {
+        symbols.emplace_back(f->symbol);
+        Json::Array params;
+        for (auto param : f->params)
+          params.emplace_back(param->type->name);
+        signatures.push_back({{"owner", owner(f->name)},
+                              {"location", location(f->loc)},
+                              {"result", f->result->name},
+                              {"parameters", std::move(params)},
+                              {"variadic", f->variadic},
+                              {"constexpr", f->constant},
+                              {"consteval", f->immediate},
+                              {"noexcept", f->no_throw},
+                              {"noreturn", f->no_return}});
+      }
+      item["functions"] = std::move(symbols);
+      item["signatures"] = std::move(signatures);
+    }
+    if (!binding.templates.empty()) {
+      Json::Array patterns;
+      for (auto t : binding.templates) {
+        auto kind = t->alias        ? "alias"
+                    : t->record     ? "class"
+                    : t->is_concept ? "concept"
+                    : t->variable   ? "variable"
+                                    : "function";
+        Json pattern{{"kind", kind},
+                     {"owner", owner(t->name)},
+                     {"location", location(t->loc)},
+                     {"forward", t->forward},
+                     {"parameters", parameters(t->params)}};
+        if (!t->constraint.empty())
+          pattern["constraint"] = spell(t->constraint);
+        if (!t->trailing.empty())
+          pattern["trailing"] = spell(t->trailing);
+        patterns.push_back(std::move(pattern));
+      }
+      item["templates"] = int(patterns.size());
+      item["patterns"] = std::move(patterns);
+    }
+    visible.push_back(std::move(item));
+  }
+  return visible;
+}
+} // namespace cf::front

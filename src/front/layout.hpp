@@ -4,8 +4,8 @@
 namespace cf::front {
 bool empty_class(Ty type);
 bool standard_layout(Ty type);
-bool layout_compatible(Ty a, Ty b);
-int64_t common_bits(Ty a, Ty b);
+bool layout_compatible(Ty a, Ty b, const Dialect &dialect);
+int64_t common_bits(Ty a, Ty b, const Dialect &dialect);
 void place_field(Record &record, Variable &field);
 void place_empty_bases(Record &record);
 } // namespace cf::front

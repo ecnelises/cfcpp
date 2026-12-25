@@ -135,7 +135,7 @@ void Parser::conversion_declaration(Spec spec, size_t start) {
                "E.conversion.declaration");
   if (!d.params.empty() &&
       abbreviated_declaration(
-          d, start,
+          d, spec, start,
           Tokens(tokens.begin() + type_start, tokens.begin() + type_end)))
     return;
   function(d, spec);
@@ -213,12 +213,18 @@ void Parser::record_body(Record *r) {
   owner = r;
   need("{");
   push();
+  scopes.back().class_scope = r;
   // The injected class name is visible in nested template arguments and
   // constraints, including the independent parser used for substitution.
   auto injected = unqualified(r->name);
   scopes.back().names[injected.substr(0, injected.find('<'))] = r->type;
   while (!take("}")) {
-    attributes();
+    DeclarationAttributes prefix;
+    attributes(&prefix);
+    if (is(";") || is("private") || is("protected") || is("public") ||
+        is("static_assert") || is("using") || is("template") ||
+        (is("consteval") && is("{", 1)))
+      prefix.check();
     if (is("consteval") && is("{", 1)) {
       immediate_block();
       continue;
@@ -253,14 +259,17 @@ void Parser::record_body(Record *r) {
     }
     auto saved = pos;
     auto spec = member_specifiers();
+    spec.attrs = prefix;
     if (is("friend")) {
-      if (saved == pos && friend_type(*r, false))
+      if (saved == pos && friend_type(*r, false)) {
+        prefix.check();
         continue;
+      }
       pos = saved;
       auto saved_friend = friend_class;
       friend_class = r;
       owner = nullptr;
-      declaration(true);
+      declaration(true, false, false, std::move(prefix));
       owner = r;
       friend_class = saved_friend;
       continue;
@@ -278,7 +287,7 @@ void Parser::record_body(Record *r) {
       conversion_declaration(spec, saved);
     } else {
       pos = saved;
-      declaration(true, true);
+      declaration(true, true, false, std::move(prefix));
     }
   }
   merge_members(ctx, *r);

@@ -248,7 +248,8 @@ void DeductionGuide::gather(Parser &use, const Template &target,
       }
       // Attributes on a data member do not become part of its type in
       // the fictional function's parameter list.
-      scan.attributes();
+      while (scan.is("[") && scan.is("[", 1))
+        scan.group("[", "]");
       auto start = scan.pos;
       bool field = true;
       Template member;
@@ -359,14 +360,16 @@ void DeductionGuide::gather(Parser &use, const Template &target,
       // [over.match.class.deduct] Each initializer contributes one
       // parameter. Designated initialization can skip earlier members,
       // including members whose types depend on default template arguments.
-      if (field && end > start && supplied_fields < args.size() &&
-          (!designated ||
-           scan.tokens[end - 1].is(args[supplied_fields]->text))) {
-        ++supplied_fields;
-        if (fields.size() > 2)
-          fields.push_back({Kind::Punct, ",", loc});
-        fields.insert(fields.end(), scan.tokens.begin() + start,
-                      scan.tokens.begin() + end);
+      if (field && end > start && supplied_fields < args.size()) {
+        Tokens form(first, init_pos);
+        strip_parameter_attributes(form);
+        if (!form.empty() &&
+            (!designated || form.back().is(args[supplied_fields]->text))) {
+          ++supplied_fields;
+          if (fields.size() > 2)
+            fields.push_back({Kind::Punct, ",", loc});
+          fields.insert(fields.end(), form.begin(), form.end());
+        }
       }
       scan.take(";");
     }

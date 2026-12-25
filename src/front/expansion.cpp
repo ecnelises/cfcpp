@@ -92,7 +92,8 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
       auto type = deduce(d.type, element, d.loc);
       constrain_deduction(spec.type_constraint, d.type, type, d.loc);
       binding = local(d.name, type, element, spec.constant);
-      binding->var->indeterminate = spec.indeterminate || d.indeterminate;
+      binding->var->indeterminate =
+          spec.attrs.indeterminate || d.attrs.indeterminate;
       auto v = binding->var;
       v->loc = d.loc;
       if (spec.constant) {

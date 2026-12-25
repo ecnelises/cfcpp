@@ -3,15 +3,18 @@
 #include "front/match.hpp"
 #include "front/partial.hpp"
 #include <algorithm>
-#include <climits>
 
 namespace cf::front {
 std::optional<std::pair<const Template *, Scope>>
 Parser::select_specialization(const Template &primary,
                               const TemplateInstance &instance,
                               const string &key, Loc loc) {
-  vector<std::pair<const Template *, Scope>> finalists;
-  int rank = -1;
+  struct Candidate {
+    const Template *pattern;
+    Scope binding;
+    int rank;
+  };
+  vector<Candidate> finalists;
   auto choices = ctx.generic.at(instance.name);
   auto trace = ctx.opt.specializations;
   unsigned attempt = 0;
@@ -27,12 +30,15 @@ Parser::select_specialization(const Template &primary,
       continue;
     }
     Scope binding;
+    Json substitution;
+    if (attempt)
+      match.last_substitution = &substitution;
     std::optional<Error> reason;
     if (!match.bind_partial(binding, loc, attempt ? &reason : nullptr)) {
       if (attempt)
         trace->candidate(attempt, candidate->loc,
                          reason ? "substitution-failed" : "binding-failed",
-                         reason ? &*reason : nullptr);
+                         reason ? &*reason : nullptr, &substitution);
       continue;
     }
     if (!candidate->constraint.empty()) {
@@ -41,37 +47,41 @@ Parser::select_specialization(const Template &primary,
       leave();
       if (!accepts) {
         if (attempt)
-          trace->candidate(attempt, candidate->loc, "constraints-unsatisfied");
+          trace->candidate(attempt, candidate->loc, "constraints-unsatisfied",
+                           nullptr, &substitution);
         continue;
       }
     }
     if (attempt)
-      trace->candidate(attempt, candidate->loc, "viable");
-    int quality = candidate->params.empty()
-                      ? INT_MAX
-                      : 2 * match.order + !candidate->constraint.empty();
-    if (quality > rank) {
-      rank = quality;
-      finalists.clear();
-    }
-    if (quality == rank)
-      finalists.emplace_back(candidate, std::move(binding));
+      trace->candidate(attempt, candidate->loc, "viable", nullptr,
+                       &substitution);
+    finalists.push_back({candidate, std::move(binding), match.order});
   }
   if (finalists.empty()) {
     if (attempt)
       trace->finish(attempt, "primary", primary.loc);
     return std::nullopt;
   }
+  auto better = [&](const Candidate &x, const Candidate &y) {
+    auto &a = *x.pattern, &b = *y.pattern;
+    if (a.params.empty() || b.params.empty())
+      return a.params.empty() && !b.params.empty();
+    if (auto order = order_specializations(*this, a, b)) {
+      if (*order != std::partial_ordering::equivalent)
+        return *order == std::partial_ordering::greater;
+    } else if (x.rank != y.rank)
+      return x.rank > y.rank;
+    return more_constrained(a, b);
+  };
   for (auto &winner : finalists)
-    if (std::ranges::all_of(finalists, [&](auto &other) {
-          return winner.first == other.first ||
-                 more_constrained(*winner.first, *other.first);
+    if (std::ranges::all_of(finalists, [&](const auto &other) {
+          return winner.pattern == other.pattern || better(winner, other);
         })) {
       if (attempt)
         trace->finish(attempt,
-                      winner.first->params.empty() ? "explicit" : "partial",
-                      winner.first->loc);
-      return std::move(winner);
+                      winner.pattern->params.empty() ? "explicit" : "partial",
+                      winner.pattern->loc);
+      return std::pair{winner.pattern, std::move(winner.binding)};
     }
   if (attempt)
     trace->finish(attempt, "ambiguous");
@@ -90,6 +100,7 @@ Ty Parser::name_class(const Template &def, const string &key, Loc loc) {
   r.type = type;
   type->record = &r;
   r.enclosing = def.owner;
+  r.primary_template = &def;
   for (auto &token : def.body) {
     if (token.is("class") || token.is("struct") || token.is("union")) {
       r.is_union = token.is("union");
@@ -112,45 +123,15 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   auto it = ctx.pending_classes.find(type);
   if (it == ctx.pending_classes.end())
     return;
-  const auto *original = it->second.pattern;
-  const auto *def = original;
-  if (def->forward) {
-    auto &patterns = ctx.generic.at(def->name);
-    for (auto candidate : patterns)
-      if (candidate->record && !candidate->partial)
-        def = candidate;
-    if (def->forward && patterns.size() == 1)
-      return;
-  }
+  const auto *def = it->second.pattern;
+  if (def->forward && ctx.generic.at(def->name).size() == 1)
+    return;
   if (template_depth > 96)
     fail(loc, "template instantiation depth exceeded", "E.template");
   // Remove the binding while resolving this specialization so recursive
   // references see its existing, still-incomplete type.
   auto entry = ctx.pending_classes.extract(it);
   auto &binding = entry.mapped().scope;
-  if (def != original) {
-    // The definition may give the original parameter names a permutation
-    // or replace unnamed parameters. Rename all entries simultaneously.
-    auto old = std::move(binding);
-    binding = {};
-    for (size_t i = 0; i < def->params.size(); ++i) {
-      const auto &from = original->params[i].name;
-      const auto &to = def->params[i].name;
-      if (auto it = old.names.find(from); it != old.names.end())
-        binding.names[to] = it->second;
-      if (auto it = old.vars.find(from); it != old.vars.end())
-        binding.vars[to] = it->second;
-      if (auto it = old.packs.find(from); it != old.packs.end()) {
-        binding.packs[to] = it->second;
-        for (auto &name : it->second.names) {
-          if (old.names.contains(name))
-            binding.names[name] = old.names.at(name);
-          if (old.vars.contains(name))
-            binding.vars[name] = old.vars.at(name);
-        }
-      }
-    }
-  }
   Parser p(ctx, {});
   p.scopes = def->environment;
   p.scopes.push_back(std::move(binding));
@@ -167,7 +148,9 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
     ctx.pending_classes.insert(std::move(entry));
     return;
   }
-  ctx.instances.at(type).from_primary = !choice;
+  auto &instance = ctx.instances.at(type);
+  instance.from_primary = !choice;
+  instance.explicit_specialization = choice && choice->first->params.empty();
   if (choice) {
     def = choice->first;
     p.scopes = def->environment;
@@ -199,6 +182,13 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   scopes = def.environment;
   scopes.push_back(std::move(bindings));
   auto label = unqualified(def.name) + key.substr(def.name.size());
+  if (def.alias_type) {
+    auto &type = *def.alias_type;
+    auto t =
+        require_input(type.substitute(ty, type.binding(def, scopes.back())));
+    declare_alias(label, t, def.body.front().loc, {});
+    return ctx.type_instances[key] = t;
+  }
   for (auto &token : tokens)
     if (token.is(unqualified(def.name))) {
       token.text = label;

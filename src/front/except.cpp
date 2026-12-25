@@ -44,22 +44,29 @@ Expr Parser::throw_expression(Loc loc) {
   }
   return result;
 }
-Expr Parser::try_block() {
+Expr Parser::try_block(bool function) {
   ctx.exceptions = true;
   auto loc = need("try").loc;
   auto outer = try_scope;
   try_scope = scopes.size();
-  auto attempt = ctx.make(N::Try, loc, nullptr, {compound()});
+  // Function parameters enclose both the protected body and each
+  // handler. Locals in the protected body must not leak into a handler.
+  push();
+  scopes.back().substatement = function;
+  auto attempt = ctx.make(N::Try, loc, nullptr, {compound(false)});
+  leave();
   try_scope = outer;
   do {
     auto at = need("catch").loc;
     need("(");
     push();
+    scopes.back().substatement = function;
     auto handler = ctx.make(N::Handler, at);
     bool any = take("...");
     if (!any) {
       Spec spec;
-      attributes(nullptr, &spec.indeterminate);
+      attributes(&spec.attrs);
+      spec.attrs.check(DeclTarget::Automatic);
       auto base = specifiers(spec);
       auto decl = declarator(base, true);
       auto t = decl.type;
@@ -74,7 +81,7 @@ Expr Parser::try_block() {
                    "E.catch.type");
       require_destructor(t, at);
       auto v = ctx.variable(decl.name, t, at, Storage::Local);
-      v->indeterminate = spec.indeterminate || decl.indeterminate;
+      v->indeterminate = spec.attrs.indeterminate || decl.attrs.indeterminate;
       if (!decl.name.empty())
         declare(v);
       handler->var = v;

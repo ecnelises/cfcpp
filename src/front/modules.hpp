@@ -14,6 +14,7 @@ struct ModuleDirective {
   bool exported = false;
   string name, lookup;
   ModuleUnit *provider = nullptr;
+  string expected_provider;
 };
 
 // Shared between P1689 scanning and actual compilation.
@@ -42,7 +43,7 @@ struct ModuleBinding {
   Overloads functions;
   vector<Template *> templates;
   bool is_namespace = false;
-  string namespace_alias;
+  string namespace_alias, type_domain;
 };
 using PublicNames = std::map<string, ModuleBinding, std::less<>>;
 
@@ -62,6 +63,10 @@ class ModuleGraph {
   HeaderCache headers;
   std::deque<ModuleUnit> units;
   Map<ModuleUnit *> providers;
+  Map<string> domains;
+  // The serialized names have an independent lifetime from the AST.
+  std::unordered_map<const ModuleUnit *, Json> expected_exports, observed_exports;
+  Json export_index(const PublicNames &names) const;
   std::unordered_set<ModuleUnit *> visiting, completed;
   vector<ModuleUnit *> roots, ordered;
   ModuleUnit &register_unit(ModuleUnit unit, bool dependency = false);
@@ -73,7 +78,7 @@ public:
   explicit ModuleGraph(const CompileRequest &opts) : opt(opts) {}
   ModuleUnit &add(string path, std::optional<string_view> source = {});
   const vector<ModuleUnit *> &plan(ModuleUnit *only = nullptr);
-  PublicNames translate(Context &ctx, const ModuleUnit &root);
-  Json image(const ModuleUnit &root, const PublicNames &exports) const;
+  void translate(Context &ctx, const ModuleUnit &root, bool capture = false);
+  Json image(const ModuleUnit &root) const;
 };
 } // namespace cf::front

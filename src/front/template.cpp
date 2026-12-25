@@ -1,5 +1,6 @@
 #include "front/diagnostic.hpp"
 #include "front/match.hpp"
+#include "front/precedence.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -20,7 +21,7 @@ vector<Tokens> split_arguments(const Tokens &ts) {
     else if (t.is(")") || t.is("]") || t.is("}") || t.is(":]"))
       --groups;
     else if (!groups) {
-      if (t.is("<"))
+      if (t.is("<") && template_opener(result.back()))
         ++angles;
       else if (t.is(">") && angles)
         --angles;
@@ -32,7 +33,7 @@ vector<Tokens> split_arguments(const Tokens &ts) {
   return result;
 }
 vector<Tokens> Parser::template_args() {
-  need("<");
+  auto open = need("<").loc;
   vector<Tokens> result(1);
   int nesting = 0;
   while (!done()) {
@@ -81,13 +82,13 @@ vector<Tokens> Parser::template_args() {
                            std::make_move_iterator(g.end()));
       continue;
     }
-    if (is("<"))
+    if (is("<") && template_opener(result.back()))
       ++nesting;
     if (is(">"))
       --nesting;
     result.back().push_back(pop());
   }
-  error("unterminated template argument list");
+  diagnostic(open, "unterminated template argument list", "E.parse");
 }
 Ty Template::placeholder(TypeSystem &types) {
   if (!template_name) {
@@ -234,14 +235,23 @@ void Parser::template_parameters(Template &def) {
       param.template_params = std::move(signature.params);
       part.assign(nested.tokens.begin() + nested.pos, nested.tokens.end());
     }
-    // All three kinds bind template identities, never folded values.
-    param.type =
-        param.template_params || part[0].is("class") || part[0].is("typename");
     size_t end = 0;
     while (end < part.size() && !part[end].is("="))
       ++end;
     if (end == 0)
       diagnostic(loc, "invalid template parameter");
+    // [temp.param] A type-parameter-key may be followed only by an
+    // ellipsis and an identifier. In 'typename T::type N' the entire
+    // typename-specifier instead declares the type of a constant parameter.
+    size_t after_key = 1;
+    if (after_key < end && part[after_key].is("..."))
+      ++after_key;
+    if (after_key < end && part[after_key].id() &&
+        !keyword(part[after_key].text))
+      ++after_key;
+    param.type =
+        param.template_params ||
+        ((part[0].is("class") || part[0].is("typename")) && after_key == end);
     size_t name_index = end;
     if (end > 1 && part[end - 1].id() && !keyword(part[end - 1].text) &&
         !part[end - 2].is("::"))
@@ -300,11 +310,66 @@ void Parser::template_parameters(Template &def) {
     def.params.push_back(std::move(param));
   }
 }
+// [temp.res] Check simple non-dependent name uses at the definition,
+// without forming the template's signature or instantiating its body.
+// This first expression subset has no local declarations or class context.
+// Calls with possible associated namespaces still need dependent lookup.
+void Parser::check_definition_names(const Template &def,
+                                    const vector<Tokens> &forms,
+                                    size_t body) const {
+  if (def.owner || def.friend_class || fn || owner || def.guide ||
+      def.body.size() < body + 4 || !def.body[body].is("{") ||
+      !def.body.back().is("}") || !def.body[def.body.size() - 2].is(";"))
+    return;
+  auto expr = std::span(def.body).subspan(body + 1, def.body.size() - body - 3);
+  if (expr.front().is("return"))
+    expr = expr.subspan(1);
+  if (expr.empty() || !expr.front().id())
+    return;
+  auto &name = expr.front();
+  if (keyword(name.text) || name.template_parameter ||
+      name.text.starts_with("__") || name.is(unqualified(def.name)) ||
+      std::ranges::any_of(def.params, [&](auto &p) { return name.is(p.name); }))
+    return;
+  for (auto &form : forms)
+    if (std::ranges::find(form, name.text, &Token::text) != form.end())
+      return;
+  if (expr.size() > 1) {
+    if (!expr[1].is("(") || !expr.back().is(")"))
+      return;
+    for (auto &arg : expr.subspan(2, expr.size() - 3))
+      if (!arg.is(",") && !arg.is("true") && !arg.is("false") &&
+          !arg.is("nullptr") &&
+          (arg.kind != Kind::Number ||
+           arg.text.find_first_not_of("0123456789") != string::npos))
+        return;
+  }
+  if (!lookup(name.text, &name.loc) &&
+      !lookup_type(name.text, true, &name.loc) &&
+      function_paths(name.text).empty())
+    diagnostic(name.loc, "use of undeclared identifier '" + name.text + "'",
+               "E.lookup.name");
+}
+
 void Parser::invent_parameters(Template &def) {
   if (def.record || def.variable || def.alias)
     return;
   auto &tokens = def.body;
   auto name = unqualified(def.name);
+  // The saved function signature has a single name token immediately
+  // followed by its parameter list. Declarator attributes appertain to
+  // the same function as prefix attributes. Preserve their source sites.
+  for (size_t i = 0; i + 2 < tokens.size(); ++i)
+    if (tokens[i].is(name) && tokens[i + 1].is("[") && tokens[i + 2].is("[")) {
+      size_t end = i + 1;
+      while (end + 1 < tokens.size() && tokens[end].is("[") &&
+             tokens[end + 1].is("["))
+        end = specifier_end(tokens, end);
+      if (end < tokens.size() && tokens[end].is("("))
+        std::rotate(tokens.begin(), tokens.begin() + i + 1,
+                    tokens.begin() + end);
+      break;
+    }
   for (size_t i = 0; i + 1 < tokens.size(); ++i)
     if (tokens[i].is(name) &&
         i + 1 + def.conversion_type.size() < tokens.size() &&
@@ -327,6 +392,7 @@ void Parser::invent_parameters(Template &def) {
       for (auto &form : forms)
         if (auto attr = strip_parameter_attributes(form))
           since(26, attr, "[[indeterminate]]");
+      check_definition_names(def, forms, end);
       if (name == "operator new" || name == "operator new[]" ||
           name == "operator delete" || name == "operator delete[]") {
         auto dependent = [&](const Token &t) {
@@ -393,6 +459,7 @@ void Parser::invent_parameters(Template &def) {
         if (depth != 1 || !t.is("auto"))
           continue;
         t.text = "__cf_auto_" + to_string(def.params.size());
+        t.template_parameter = true;
         bool pack = (i + 1 < tokens.size() && tokens[i + 1].is("...")) ||
                     (i + 2 < tokens.size() && tokens[i + 2].is("..."));
         def.params.push_back({t.text, true, pack});
@@ -462,10 +529,16 @@ const Token *friend_list(const Tokens &ts, size_t start) {
 } // namespace
 void Template::capture_lookup(unsigned epoch) {
   // Nested patterns retain the lookup point of their enclosing template.
-  auto stamp = [epoch](Tokens &part) {
-    for (auto &token : part)
+  std::unordered_set<string_view> parameters;
+  for (auto &param : params)
+    parameters.insert(param.name);
+  auto stamp = [&](Tokens &part) {
+    for (auto &token : part) {
       if (!token.lookup_epoch)
         token.lookup_epoch = epoch;
+      if (token.id() && parameters.contains(token.text))
+        token.template_parameter = true;
+    }
   };
   stamp(body);
   stamp(constraint);
@@ -475,12 +548,25 @@ void Template::capture_lookup(unsigned epoch) {
     stamp(param.fallback);
 }
 
-void Parser::template_decl() {
+void Parser::template_decl(bool external) {
   auto prefix = pos;
   auto loc = need("template").loc;
+  auto action = Instantiation::Implicit;
+  if (!is("<")) {
+    if (owner || fn || exporting || is("["))
+      diagnostic(loc, "invalid explicit instantiation",
+                 "E.template.instantiation");
+    action = external ? Instantiation::Declaration : Instantiation::Definition;
+    if (is("class") || is("struct") || is("union")) {
+      instantiate_record(action, loc);
+      return;
+    }
+  } else if (external)
+    diagnostic(loc, "extern template requires an explicit instantiation",
+               "E.template.instantiation");
   auto &def = ctx.templates.emplace_back();
   def.scope = scope_name();
-  def.first_declaration = ++ctx.declaration_epoch;
+  def.first_declaration = ++ctx.declarations.epoch;
   def.loc = loc;
   def.owner = owner;
   def.access = member_access;
@@ -488,7 +574,8 @@ void Parser::template_decl() {
     def.declared_at = ++owner->declaration_count;
   if (owner)
     def.environment = scopes;
-  template_parameters(def);
+  if (action == Instantiation::Implicit)
+    template_parameters(def);
   if (owner && is("friend"))
     if (auto separator = friend_list(tokens, pos))
       diagnostic(separator->loc, "a template can declare only one friend type",
@@ -529,13 +616,32 @@ void Parser::template_decl() {
     diagnostic(loc, "no primary template for '" + name + "'",
                "E.template.specialization");
   };
-  // An annotation can depend on a template argument. Here only locate
-  // the declaration and keep the attribute tokens for instantiation.
-  auto skip_attributes = [&] {
-    while (is("[") && is("[", 1))
-      group("[", "]");
+  // Dependent annotations remain unevaluated. Declaration attributes
+  // already constrain the first declaration of an unused template.
+  DeclarationAttributes prefix_attrs;
+  auto skip_attributes = [&](bool declaration = false) {
+    while (is("[") && is("[", 1)) {
+      auto list = group("[", "]");
+      if (!declaration || list.size() < 3 || list[1].is("using"))
+        continue;
+      list.pop_back();
+      list.erase(list.begin());
+      DeclarationAttributes seen;
+      for (auto &entry : split_arguments(list)) {
+        if (entry.empty() || (entry.size() > 1 && entry[1].is("::")))
+          continue;
+        auto &attr = entry.front();
+        if (attr.is("noreturn") || attr.is("no_unique_address"))
+          seen.add(attr, entry.size() > 1 ? entry[1] : eof,
+                   ctx.opt.dialect.year);
+      }
+      if (seen.no_return)
+        prefix_attrs.no_return = seen.no_return;
+      if (seen.no_unique_address)
+        prefix_attrs.no_unique_address = seen.no_unique_address;
+    }
   };
-  skip_attributes();
+  skip_attributes(true);
   def.record = is("struct") || is("class") || is("union");
   def.alias = is("using");
   if (def.record || def.alias) {
@@ -627,10 +733,34 @@ void Parser::template_decl() {
         break;
       }
       if (is("(")) {
-        if (pos > start && tokens[pos - 1].id() &&
-            tokens[pos - 1].text != "decltype" &&
-            !tokens[pos - 1].is("explicit")) {
-          match = pos - 1;
+        auto end = pos == after_attributes ? before_attributes : pos;
+        // An explicit specialization can spell its function template-id
+        // immediately before the parameter list. Keep those arguments for
+        // deduction instead of consuming the parameter list as a group.
+        if (last_end == end && last_open > start + 1) {
+          if (!def.params.empty())
+            diagnostic(tokens[last_open - 1].loc,
+                       "function templates cannot be partially specialized",
+                       "E.template.specialization");
+          match = last_open - 1;
+          def.pattern = std::move(last_args);
+          def.partial = true;
+          omit = last_open - start;
+          omitted = last_end - last_open;
+          if (end != pos) {
+            pos = end;
+            skip_attributes(true);
+          }
+          break;
+        }
+        if (end > start && tokens[end - 1].id() &&
+            tokens[end - 1].text != "decltype" &&
+            !tokens[end - 1].is("explicit")) {
+          if (end != pos) {
+            pos = end;
+            skip_attributes(true);
+          }
+          match = end - 1;
           break;
         }
         group("(", ")");
@@ -659,6 +789,10 @@ void Parser::template_decl() {
     auto first = match;
     if (first > start && tokens[first - 1].is("~"))
       --first;
+    if (!owner && def.params.empty() && !def.variable && match >= start + 2 &&
+        tokens[match - 1].is("::") && tokens[match - 2].id() &&
+        !keyword(tokens[match - 2].text))
+      def.partial = true;
     qualified_member =
         !owner && !def.partial && first > start && tokens[first - 1].is("::");
     if (owner && std::any_of(tokens.begin() + start, tokens.begin() + match,
@@ -682,8 +816,7 @@ void Parser::template_decl() {
     def.name = def.friend_class
                    ? (ns.empty() ? "" : ns + "::") + tokens[match].text
                    : qualify(tokens[match].text);
-    if (!owner && def.variable && def.partial && match > start &&
-        tokens[match - 1].is("::")) {
+    if (!owner && def.partial && match > start && tokens[match - 1].is("::")) {
       auto first = match;
       while (first > start && tokens[first - 1].is("::")) {
         --first;
@@ -698,7 +831,7 @@ void Parser::template_decl() {
       pos = saved;
       qualified_specialization(first, match, name);
     }
-    while (!is(";") && (def.variable || !is("{"))) {
+    while (!is(";") && (def.variable || (!is("{") && !is("try")))) {
       if ((def.constructor || qualified_member) && is(":")) {
         skip_ctor_initializers();
         break;
@@ -714,13 +847,16 @@ void Parser::template_decl() {
       else
         pop();
     }
-    if (is("{"))
-      group("{", "}");
+    if (is("{") || is("try"))
+      skip_statement();
     else
       need(";");
   }
+  prefix_attrs.check(def.kind() == TemplateKind::Function ? DeclTarget::Function
+                                                          : DeclTarget::Other);
+  def.no_return = prefix_attrs.no_return;
   def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
-  def.capture_lookup(ctx.declaration_epoch);
+  def.capture_lookup(ctx.declarations.epoch);
   if (def.record && ctx.opt.dialect.year < 26)
     for (size_t i = 0; i < def.body.size(); ++i)
       if (def.body[i].is("friend"))
@@ -731,8 +867,28 @@ void Parser::template_decl() {
   if (qualifier_size)
     def.body.erase(def.body.begin() + qualifier,
                    def.body.begin() + qualifier + qualifier_size);
+  if (action != Instantiation::Implicit &&
+      (def.alias || def.variable || qualified_member))
+    diagnostic(loc, "unsupported explicit instantiation",
+               "E.template.instantiation");
   if (qualified_member && member_definition(def, prefix))
     return;
+  if (!owner && !qualified_member && def.params.empty() && !def.record &&
+      !def.alias && !def.variable) {
+    if (exporting)
+      diagnostic(loc, "an explicit specialization cannot be exported",
+                 "E.module.export");
+    Parser declaration(ctx, def.body);
+    declaration.ns = def.scope;
+    declaration.scopes = scopes;
+    declaration.written_specialization = &def;
+    declaration.written_instantiation = action;
+    declaration.translation_unit();
+    if (declaration.written_specialization)
+      diagnostic(loc, "expected a function specialization",
+                 "E.template.specialization");
+    return;
+  }
   if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
     def.is_concept = true;
     auto equal = std::ranges::find(def.body, "=", &Token::text);
@@ -752,6 +908,17 @@ void Parser::template_decl() {
     }
   }
   invent_parameters(def);
+  // Keep the written body for deduction and unsupported type-id forms.
+  // Attributes and more complex heads still use declaration replay.
+  if (def.alias && !def.owner && def.body.size() >= 5 &&
+      def.body[0].is("using") && def.body[2].is("=") &&
+      std::ranges::all_of(def.params, [](const auto &param) {
+        return param.type && !param.template_params;
+      })) {
+    auto rhs = std::span(def.body).subspan(3, def.body.size() - 4);
+    if (auto type = DependentType::parse(ty, def, rhs))
+      def.alias_type = std::make_shared<DependentType>(std::move(*type));
+  }
   if (def.partial && def.name == "std::type_order" &&
       ctx.opt.dialect.year >= 26)
     diagnostic(loc, "specialization of std::type_order is not allowed",
@@ -768,29 +935,6 @@ void Parser::template_decl() {
     diagnostic(loc, "a partial specialization cannot be exported",
                "E.module.export");
   auto &declarations = ctx.generic[def.name];
-  if (def.record && !def.partial) {
-    for (auto &previous : declarations) {
-      if (!previous->record || previous->partial)
-        continue;
-      if (previous->params.size() != def.params.size())
-        diagnostic(loc, "inconsistent number of template parameters",
-                   "E.template.redecl");
-      if (!previous->forward && !def.forward)
-        diagnostic(loc, "redefinition of class template '" + def.name + "'",
-                   "E.template.redecl");
-      auto &keep = def.forward ? *previous : def;
-      auto &other = def.forward ? def : *previous;
-      merge_template_defaults(keep, other, loc);
-      if (exporting && !owner && !previous->exported)
-        diagnostic(loc,
-                   "export follows non-exported class template declaration",
-                   "E.module.redeclaration");
-      keep.exported = previous->exported;
-      previous = &keep;
-      publish(keep.name, nullptr, nullptr, nullptr, &keep);
-      return;
-    }
-  }
   if (merge_redeclaration(def, declarations))
     return;
   declarations.push_back(&def);
@@ -841,6 +985,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
     input.self = use.self;
     input.fn = use.fn;
     input.in_contract = use.in_contract;
+    input.specifier_access = use.specifier_access;
   };
   auto pack_begin = std::ranges::find(def.params, true, &TemplateParam::pack);
   size_t pack_index = pack_begin - def.params.begin();
@@ -984,6 +1129,12 @@ string Parser::bind(const Template &def, vector<Tokens> args,
                               call_args[i]->lvalue))
         return {};
     }
+    // A converting constructor's own candidate set is checked without
+    // further user-defined conversions by best_overload.
+    if (!address_target && !def.guide && !def.constructor)
+      for (size_t i = 0; i < std::min(fixed_count, count); ++i)
+        if (!deduction.convertible(forms[i], call_args[i]))
+          return {};
     // For equally specific parameter patterns a fixed argument list
     // wins over a trailing function parameter pack ([temp.deduct.partial]).
     template_order = 2 * deduction.order - int(expanding);
@@ -1287,14 +1438,14 @@ bool Parser::fixed_explicit(const Template &def) const {
 // same declaration path as a specialization formed from the definition.
 void Parser::instantiate_function(const Template &def) {
   instantiating_function = true;
-  if (!def.conversion_type.empty()) {
-    attributes();
+  if (!def.conversion_type.empty() || def.constructor) {
+    DeclarationAttributes prefix;
+    attributes(&prefix);
     auto start = pos;
     auto spec = member_specifiers();
-    conversion_declaration(spec, start);
-  } else if (def.constructor) {
-    attributes();
-    auto spec = member_specifiers();
+    spec.attrs = std::move(prefix);
+    if (!def.conversion_type.empty())
+      return conversion_declaration(spec, start);
     auto id = identifier();
     need("(");
     Declarator ctor{ty[K::Void], id.text, id.loc};
@@ -1316,10 +1467,19 @@ Overloads Parser::specialize(const string &name,
   bool foreign =
       associated && (foreign_module(name) || hidden_header_name(name));
   auto patterns = ctx.generic.at(name);
+  auto context = semantic_context();
+  LookupBuffer excluded{probe && associated && limit ? probe->log.remaining()
+                                                     : 0};
   for (size_t i = 0; i < patterns.size(); ++i) {
     auto def = patterns[i];
-    if (later_member(def) || later_function(name, def, limit))
+    if (later_member(def) ||
+        context.later(name, def, limit, excluded.limit ? &excluded : nullptr)) {
+      if (probe && !excluded.excluded.empty()) {
+        probe->exclude(excluded.excluded, true);
+        excluded.excluded.clear();
+      }
       continue;
+    }
     if (foreign && !def->exported && !def->friend_class)
       continue;
     if (def->friend_class &&
@@ -1351,19 +1511,16 @@ Overloads Parser::specialize(const string &name,
             probe->reject(*def, unsatisfied ? "constraints" : "deduction");
           continue;
         }
-        key +=
-            "@" + to_string(def->loc.line) + "." + to_string(def->loc.column);
-        // A single macro invocation can introduce several overloads with
-        // identical expansion locations and template arguments.
-        auto ordinal = std::count_if(
-            patterns.begin(), patterns.begin() + i, [&](auto earlier) {
-              return earlier->loc.line == def->loc.line &&
-                     earlier->loc.column == def->loc.column;
-            });
+        // Distinguish overloads even if substitution gives them the same
+        // function type. A source coordinate is not stable across units.
+        if (!def->linkage_pattern)
+          def->linkage_pattern = function_template_identity(*def);
+        if (def->linkage_pattern)
+          key += "@" + *def->linkage_pattern;
+        else
+          key += "@" + to_string(def->first_declaration) + "." + to_string(i);
         if (def->friend_class)
           key += "@" + def->friend_class->name;
-        else if (ordinal)
-          key += "." + to_string(ordinal);
         if (!ctx.instantiated.contains(key)) {
           p.ns = def->scope;
           p.owner = def->owner;
@@ -1378,8 +1535,11 @@ Overloads Parser::specialize(const string &name,
         if (ctx.instantiated.contains(key)) {
           auto f = ctx.instantiated.at(key);
           f->pattern = def;
+          if (!f->explicit_specialization)
+            f->no_return |= bool(def->no_return);
           f->first_declaration = def->first_declaration;
-          if (def->forward && !f->defined && !ctx.delayed.contains(f))
+          if (!f->explicit_specialization && def->forward && !f->defined &&
+              !ctx.delayed.contains(f))
             ctx.delayed.emplace(
                 f, DelayedBody{
                        {}, p.scopes, def->scope, def->owner, p.template_depth});

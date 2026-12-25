@@ -11,6 +11,9 @@ struct Token {
   bool library_body = false;
   // A direct initializer can become token-empty after substitution.
   bool pack_initializer = false;
+  // Preserve parameter occurrences when nested templates and packs are
+  // replayed.
+  bool template_parameter = false;
   // Namespace function visibility when this template pattern was saved.
   unsigned lookup_epoch = 0;
   bool is(string_view word) const { return text == word; }

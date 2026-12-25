@@ -18,6 +18,7 @@ struct Variable;
 struct Node;
 struct Template;
 struct TemplateParam;
+struct DependentType;
 using Ty = Type *;
 using Expr = Node *;
 using Args = vector<Expr>;
@@ -123,6 +124,7 @@ struct TypeSystem {
   Ty operator[](K k) const { return basic[int(k)]; }
   Ty qualify(Ty type, bool c, bool v = false);
   Ty ptr(Ty type);
+  Result<Ty> indirect(Ty type, K kind, const Loc &loc);
   Ty member(Record *owner, Ty type);
   Ty signature(Ty function, bool is_const, bool is_volatile, K ref,
                bool no_throw);
@@ -258,7 +260,10 @@ struct Variable {
   bool definition_requested = false;
   size_t declared_at = 0;
   bool object_parameter = false, requirement_parameter = false;
-  bool indeterminate = false;
+  // A concrete parameter can have the same substituted type as a dependent
+  // one. Only the latter may introduce associated functions at instantiation.
+  bool nondependent_parameter = false;
+  bool indeterminate = false, no_unique_address = false;
   bool imported = false;
   bool is_base = false, is_virtual_base = false;
   int link_offset = 0;
@@ -279,6 +284,7 @@ struct Coroutine {
   Expr unhandled = nullptr, final = nullptr, fallthrough = nullptr;
   bool return_void = false;
 };
+enum class Instantiation { Implicit, Declaration, Definition };
 struct Function {
   string name, symbol;
   unsigned first_declaration = 0;
@@ -301,9 +307,11 @@ struct Function {
   bool body_requested = false;
   bool source_location = false;
   std::optional<uint64_t> literal_max;
-  bool ordinary_return = false;
+  bool ordinary_return = false, no_return = false;
   std::optional<Coroutine> coroutine;
   bool function_template = false, explicit_ctor = false;
+  bool explicit_specialization = false, inline_decl = false;
+  Instantiation instantiation = Instantiation::Implicit;
   bool no_throw = false, explicit_noexcept = false, constrained = false;
   int template_order = 0;
   const Template *pattern = nullptr;
@@ -376,7 +384,10 @@ struct Record {
   Function *enclosing_function = nullptr;
   std::unordered_set<const Record *> friend_classes;
   std::unordered_set<const Function *> friend_functions;
-  std::unordered_set<string> friend_templates;
+  // All partial and explicit specializations point at the primary.
+  const Template *primary_template = nullptr;
+  std::unordered_set<const Template *> friend_templates;
+  std::unordered_set<string> introduced_friends;
   struct Import {
     Record *declaring;
     Access access;
@@ -434,6 +445,9 @@ struct BlockFunctions {
   std::unordered_map<Function *, Vars> parameters;
 };
 struct Scope {
+  // A local class can hide enclosing automatic variables. Retain its
+  // position relative to function parameters and intervening blocks.
+  Record *class_scope = nullptr;
   Map<Variable *> vars;
   // A second name-independent declaration makes lookup ambiguous only
   // from that point and only in this scope.
@@ -500,7 +514,8 @@ struct TemplateArgument {
 struct TemplateInstance {
   string name;
   vector<TemplateArgument> args;
-  bool from_primary = true;
+  bool from_primary = true, explicit_specialization = false;
+  Instantiation instantiation = Instantiation::Implicit;
 };
 enum class TemplateKind { Type, Variable, Concept, Function };
 struct TemplateParam {
@@ -520,9 +535,12 @@ struct Template {
   Loc loc;
   vector<TemplateParam> params;
   Tokens body, constraint, trailing, conversion_type;
+  Loc no_return;
   void capture_lookup(unsigned epoch);
   vector<Tokens> pattern;
   Ty template_name = nullptr;
+  std::shared_ptr<const DependentType> alias_type;
+  std::optional<string> linkage_pattern;
   Ty placeholder(TypeSystem &types);
   bool partial = false, forward = false;
   bool is_concept = false, guide = false, constructor = false;
@@ -572,6 +590,22 @@ struct ActiveConstraint {
   std::pair<const Template *, string_view> identity;
   Loc loc;
 };
+// A binding can be introduced later than its target, for example by a
+// using-declaration or an import. Redeclarations share the first point.
+struct DeclarationIndex {
+  struct Point {
+    unsigned epoch;
+    Loc site;
+  };
+  unsigned epoch = 1;
+  Map<Point> objects, types, spaces;
+  Map<Map<Point>> directives;
+  Map<std::unordered_map<unsigned, Point>> introductions;
+  void bind(Map<Point> &table, const string &path, const Loc &loc,
+            unsigned import_point = 0);
+  void introduce(const string &path, unsigned entity, const Loc &loc,
+                 unsigned import_point = 0);
+};
 struct ReflectionStore;
 bool structural(Ty type);
 bool consteval_only(Ty type);
@@ -581,7 +615,7 @@ struct Context {
   TypeSystem types;
   std::deque<Node> nodes;
   std::deque<Variable> variables;
-  unsigned declaration_epoch = 1;
+  DeclarationIndex declarations;
   std::deque<Function> functions;
   std::deque<ContractSet> contracts;
   std::deque<Record> records;
@@ -616,10 +650,6 @@ struct Context {
   std::unordered_set<string> namespaces;
   Map<vector<string>> inline_namespaces;
   Map<vector<string>> namespace_uses;
-  // A using declaration or directive can expose an earlier declaration
-  // through a new path after the template definition.
-  Map<Map<unsigned>> directive_epochs;
-  Map<std::unordered_map<unsigned, unsigned>> using_epochs;
   std::shared_ptr<ReflectionStore> reflections;
   vector<ir::Data> strings;
   Map<string> literals;

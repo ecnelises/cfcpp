@@ -56,6 +56,7 @@ public:
     overflow = true;
     return true;
   }
+  size_t remaining() const { return limit - events.size(); }
   unsigned record(Json event) {
     if (full())
       return 0;
@@ -90,7 +91,8 @@ public:
   void reset();
   unsigned begin(const Loc &use, string_view instance, bool variable);
   void candidate(unsigned attempt, const Loc &where, string_view outcome,
-                 const Error *reason = nullptr);
+                 const Error *reason = nullptr,
+                 const Json *substitution = nullptr);
   void finish(unsigned attempt, string_view outcome, const Loc &where = {});
   Json json(const Dialect &dialect) const;
   bool truncated() const { return overflow; }

@@ -77,6 +77,31 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   return result;
 }
 
+// [dcl.init.aggr] The bound counts explicitly initialized elements,
+// including those initialized by several clauses through brace elision.
+Ty Parser::array_bound(Ty type, Expr init, const Loc &loc) {
+  if (!type->array() || type->count || !init)
+    return type;
+  auto &args = init->children;
+  if (character_array(type)) {
+    auto source =
+        init->kind == N::Init && args.size() == 1 ? args.front() : init;
+    if (source->kind == N::String)
+      return ty.array(type->elem, source->type->count, loc);
+  }
+  if (init->kind != N::Init)
+    return type;
+  if (args.empty())
+    diagnostic(loc, "cannot deduce array bound from an empty initializer",
+               "E.type.array");
+  if (!type->elem->aggregate() || init->text == "direct")
+    return ty.array(type->elem, int(args.size()), loc);
+  int bound = 0;
+  for (size_t used = 0; used < args.size(); ++bound)
+    aggregate_clause(type->elem, args, used);
+  return ty.array(type->elem, bound, loc);
+}
+
 Expr Parser::direct_list(Ty type, Expr value) {
   // [dcl.init.list] A single scalar may directly initialize an enum
   // with a fixed base. Check narrowing on the underlying type first.
@@ -216,12 +241,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
                         source->record->offset_to(target->record, false) >= 0)))
           return convert(arg, type);
       }
-      if (target->array() && !target->count) {
-        if (args.empty())
-          diagnostic(loc, "cannot deduce array bound from an empty initializer",
-                     "E.type.array");
-        target = ty.array(target->elem, int(args.size()), loc);
-      }
+      target = array_bound(target, value, loc);
       return convert(convert(value, target), type);
     }
     if (value->text == "designated") {
@@ -365,16 +385,21 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       return ctx.make(N::Init, loc, type, std::move(members));
     }
     if (type->array()) {
+      type = array_bound(type, value, loc);
       if (character_array(type) && args.size() == 1 &&
           args.front()->kind == N::String)
         return initialize(type, args.front(), true);
-      if (args.size() > size_t(type->count))
-        diagnostic(loc, "too many array elements");
       Args elements;
-      for (auto arg : args)
+      for (size_t used = 0; used < args.size();) {
+        if (elements.size() == size_t(type->count))
+          diagnostic(loc, "too many array elements");
+        auto arg = value->text == "direct"
+                       ? args[used++]
+                       : aggregate_clause(type->elem, args, used);
         elements.push_back(initialize(type->elem, arg, list_init));
+      }
+      auto missing = type->count - int(elements.size());
       auto result = ctx.make(N::Init, loc, type, std::move(elements));
-      auto missing = type->count - int(args.size());
       if (missing && type->elem->aggregate()) {
         auto tail = initialize(type->elem, ctx.make(N::Init, loc), true);
         result->children.push_back(tail);

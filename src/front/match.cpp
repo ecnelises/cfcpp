@@ -141,6 +141,35 @@ bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
   }
   return true;
 }
+// [temp.deduct.general] Before substituting the return type, a call
+// must admit implicit conversions for originally non-dependent parameters.
+// Leave compound declarators and dependent forms to overload resolution.
+bool TemplateMatch::convertible(const Tokens &form, Expr argument) const {
+  if (form.empty() || !argument->type)
+    return true;
+  for (auto &token : form) {
+    if (token.is("="))
+      break;
+    if (token.template_parameter || token.is("auto") || token.is("decltype") ||
+        token.is("typename") || token.is("...") || token.is("(") ||
+        token.is("[") || token.is("<"))
+      return true;
+  }
+  Parser p(parser.ctx, form);
+  p.scopes = def.environment;
+  p.ns = def.scope;
+  p.owner = def.friend_class ? def.friend_class : def.owner;
+  p.template_depth = parser.template_depth;
+  Spec spec;
+  auto base = p.specifiers(spec, false, true);
+  auto target = p.declarator(base, true).type;
+  if (!p.done() && !p.is("="))
+    return true;
+  if (target->array() || target->k == K::Fn)
+    target = p.ty.decay(target);
+  return parser.rank(argument, target) < 99;
+}
+
 bool TemplateMatch::fixed(Tokens form, TemplateArgument arg) {
   Parser p(parser.ctx, std::move(form));
   p.scopes = def.environment;
@@ -307,6 +336,31 @@ bool TemplateMatch::check_arguments(const Scope &binding,
   // parameters have been determined, including parameters appearing
   // later in the specialization argument list.
   for (auto &check : pending_arguments) {
+    if (last_substitution) {
+      *last_substitution =
+          Json{{"method", check.alias ? "dependent-type" : "token-replay"},
+               {"location", check.pattern.front().loc.json()},
+               {"expected_type", check.actual.type->name}};
+    }
+    if (check.alias) {
+      auto &alias = *check.alias;
+      auto formed = alias.substitute(parser.ty, def, binding);
+      if (last_substitution) {
+        (*last_substitution)["alias"] = alias.pattern->name;
+        (*last_substitution)["location"] = alias.loc.json();
+        (*last_substitution)["arguments"] = int(alias.arguments.size());
+        if (formed)
+          (*last_substitution)["type"] = (*formed)->name;
+      }
+      if (!formed) {
+        if (reason)
+          *reason = std::move(formed).error();
+        return false;
+      }
+      if (*formed != check.actual.type)
+        return false;
+      continue;
+    }
     Parser value(parser.ctx, check.pattern);
     value.scopes = def.environment;
     value.scopes.push_back(binding);
@@ -380,10 +434,10 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   // [temp.alias] Deduce against the expanded type, then substitute into
   // the written alias as well. Even an unused argument of void_t must
   // form a valid type in the immediate context of a specialization.
-  Tokens original;
-  auto declared = expand_alias(form, def.partial ? &original : nullptr);
-  if (!original.empty())
-    pending_arguments.push_back({std::move(original), arg, pack_position});
+  PendingArgument written{{}, arg, pack_position};
+  auto declared = expand_alias(form, def.partial ? &written : nullptr);
+  if (!written.pattern.empty())
+    pending_arguments.push_back(std::move(written));
   if (!any(form))
     return check_fixed();
   if (auto matched = function_pattern(form, arg.type, call))

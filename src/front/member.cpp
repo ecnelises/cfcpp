@@ -75,8 +75,9 @@ Expr Parser::member_relationship(Loc loc, bool pair) {
       return binary("!=", encoded(a), number(0), loc);
     return binary("==", encoded(a), number(member_bias), loc);
   }
-  auto limit = common_bits(x->type, y->type) / 8;
-  if (!limit || !layout_compatible(a->type->elem, b->type->elem))
+  auto limit = common_bits(x->type, y->type, ctx.opt.dialect) / 8;
+  if (!limit ||
+      !layout_compatible(a->type->elem, b->type->elem, ctx.opt.dialect))
     return no();
   // A null member pointer is zero. Unsigned subtraction also excludes
   // adjustments that would point before the common sequence.

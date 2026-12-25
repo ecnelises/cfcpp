@@ -197,6 +197,24 @@ Ty TypeSystem::qualify(Ty type, bool c, bool v) {
   t.name += (c ? " const" : string()) + (v ? " volatile" : string());
   return intern(std::move(t));
 }
+// [dcl.fct] Qualified function types are valid for a pointer to member,
+// but cannot form an ordinary pointer or reference. Use the same checks
+// in a parsed declarator and during substitution of a dependent type-id.
+Result<Ty> TypeSystem::indirect(Ty t, K kind, const Loc &loc) {
+  if (t->k == K::Fn &&
+      (t->function_const || t->function_volatile || t->function_ref != K::Void))
+    return failure("pointer or reference to a qualified function type",
+                   "E.type.function", loc);
+  if (kind == K::Ptr) {
+    if (t->ref())
+      return failure("pointer to reference", "E.type.reference", loc);
+    return ptr(t);
+  }
+  if (t->k == K::Void)
+    return failure("reference to void", "E.type.reference", loc);
+  return ref(t, kind == K::RRef);
+}
+
 Ty TypeSystem::ptr(Ty t) {
   Type result{K::Ptr, t->name + "*", 8, 8};
   result.elem = t;

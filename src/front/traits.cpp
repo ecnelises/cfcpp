@@ -365,7 +365,7 @@ Expr Parser::trait() {
     if (op == "is_standard_layout")
       return standard_layout(t);
     if (op == "is_layout_compatible")
-      return layout_compatible(t, other());
+      return layout_compatible(t, other(), ctx.opt.dialect);
     if (op == "is_pointer_interconvertible_base_of") {
       auto u = other();
       return t->object() && u->object() && !t->record->is_union &&

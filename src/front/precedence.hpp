@@ -1,7 +1,18 @@
 #pragma once
-#include "base/base.hpp"
+#include "front/token.hpp"
+#include <span>
 
 namespace cf::front {
+// A literal or the closing parenthesis of an expression such as sizeof(T)
+// cannot introduce a template argument list. Preserve operator()<...>.
+inline bool template_opener(std::span<const Token> prefix) {
+  if (prefix.empty())
+    return false;
+  auto &last = prefix.back();
+  return (last.id() && !last.is("operator")) || last.is("]") ||
+         (last.is(")") && prefix.size() >= 3 &&
+          prefix[prefix.size() - 3].is("operator"));
+}
 constexpr int precedence(string_view op) {
   if (op == ",")
     return 1;

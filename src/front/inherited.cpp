@@ -125,7 +125,7 @@ Expr Parser::invoke_constructor(Record &target, Function *ctor, Args args,
   if (!selected)
     diagnostic(loc, "no base subobject for inherited constructor",
                "E.ctor.base");
-  auto call = invoke(ctor, std::move(args), nullptr, loc);
+  auto call = invoke(ctor, std::move(args), nullptr, loc, nullptr, &target);
   if (!unevaluated)
     request_destruction(target, loc, false);
   auto result =

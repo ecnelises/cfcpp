@@ -498,7 +498,7 @@ namespace {
 // routine. Internal entities, implicit template instantiations and inline
 // definitions need code or data only if reachable (possibly via a relocation).
 std::unordered_set<string> select_definitions(ir::Module &m,
-                                              const string &entry) {
+                                              const Context &ctx) {
   std::unordered_set<string> used;
   vector<string> pending;
   Map<const ir::Function *> functions;
@@ -507,7 +507,11 @@ std::unordered_set<string> select_definitions(ir::Module &m,
     if (!name.empty() && used.insert(name).second)
       pending.push_back(name);
   };
-  mark(entry);
+  mark(ctx.opt.entry);
+  // A different translation unit may be the only user of this weak body.
+  for (auto &f : ctx.functions)
+    if (f.instantiation == Instantiation::Definition && !f.immediate)
+      mark(f.symbol);
   // These callbacks are reached from the process or thread exit path.
   for (auto &f : m.functions)
     if (f.name == "__cf_tls_fini" || f.name == "__cf_tls_callback")
@@ -684,7 +688,8 @@ ir::Module lower_unit(Context &ctx) {
     Lower(ctx, module).finalize_all();
   }
   for (auto &f : ctx.functions)
-    if (f.body && !f.immediate && !f.imported) {
+    if (f.body && !f.immediate && !f.imported &&
+        f.instantiation != Instantiation::Declaration) {
       Lower(ctx, module).function(f);
       if (f.ctor && !f.owner->virtual_bases.empty())
         Lower(ctx, module).function(f, true);
@@ -700,7 +705,7 @@ ir::Module lower_unit(Context &ctx) {
 
 ir::Module lower(Context &ctx) {
   auto module = lower_unit(ctx);
-  auto used = select_definitions(module, ctx.opt.entry);
+  auto used = select_definitions(module, ctx);
   bool storage = std::ranges::any_of(ctx.functions, [&](const Function &f) {
     return f.loc.file == "<implicit>" && used.contains(f.symbol);
   });
@@ -730,7 +735,7 @@ ir::Module lower(Context &ctx) {
     units.push_back(std::move(module));
     units.push_back(lower_unit(runtime));
     module = ir::merge(std::move(units));
-    select_definitions(module, ctx.opt.entry);
+    select_definitions(module, ctx);
   }
   return module;
 }

@@ -1,6 +1,7 @@
 #include "front/ast.hpp"
 #include <algorithm>
 #include <array>
+#include <cctype>
 
 namespace cf::front {
 string_view node_name(N n) {
@@ -338,6 +339,8 @@ Json Variable::json() const {
     obj["thread_local"] = true;
   if (storage == Storage::Field)
     obj["offset"] = offset;
+  if (no_unique_address)
+    obj["no_unique_address"] = true;
   if (is_base)
     obj["base"] = true;
   if (is_virtual_base) {
@@ -399,6 +402,14 @@ Json Function::json() const {
          {"variadic", variadic}};
   if (owner)
     j["access"] = string(access_name(access));
+  if (no_return)
+    j["noreturn"] = true;
+  if (explicit_specialization)
+    j["explicit_specialization"] = true;
+  if (instantiation != Instantiation::Implicit)
+    j["explicit_instantiation"] = instantiation == Instantiation::Declaration
+                                      ? "declaration"
+                                      : "definition";
   if (is_const)
     j["const"] = true;
   if (is_volatile)

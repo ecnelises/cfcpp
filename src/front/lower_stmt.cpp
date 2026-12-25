@@ -731,8 +731,7 @@ void Lower::statement(Expr e) {
     finish_temps();
     postconditions(v);
     rollback.resize(start);
-    b.loc = e->loc;
-    b.emit(ir::Ret, ir::Void, v ? vector<int>{v} : vector<int>{});
+    normal_return(v, e->loc);
     break;
   }
   case N::If: {
@@ -789,6 +788,14 @@ void Lower::statement(Expr e) {
     discard(e);
     finish_temps();
   }
+}
+void Lower::normal_return(int result, const Loc &loc) {
+  b.loc = loc;
+  // Only a completed return violates [dcl.attr.noreturn]. Cleanups
+  // and postconditions can still leave the function by throwing.
+  if (source->no_return && (!eval || ctx.opt.dialect.year < 26))
+    guard(8, loc);
+  b.emit(ir::Ret, ir::Void, result ? vector<int>{result} : vector<int>{});
 }
 void Lower::function(Function &f, bool as_base) {
   source = &f;
@@ -857,22 +864,17 @@ void Lower::function(Function &f, bool as_base) {
              param->type->k == K::RRef, param->type->elem->is_const, as_base);
     if (!f.ctor) {
       postconditions(object);
-      b.emit(ir::Ret, ir::Void, {object});
+      normal_return(object, f.loc);
     }
   } else
     statement(f.body);
   if (!b.ended()) {
     int result = f.name == "main" ? b.literal(0) : 0;
-    if (result || f.result->k == K::Void)
+    if (result || f.result->k == K::Void) {
       postconditions(result);
-    else
+      normal_return(result, f.loc);
+    } else {
       cleanup(0);
-    b.loc = f.loc;
-    if (result)
-      b.emit(ir::Ret, ir::Void, {result});
-    else if (f.result->k == K::Void)
-      b.emit(ir::Ret);
-    else {
       guard(2, f.loc);
       b.emit(ir::Trap);
     }

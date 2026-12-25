@@ -179,11 +179,13 @@ Expr Parser::selection(Args &setup, bool integral) {
 }
 Expr Parser::statement(bool scoped) {
   Depth guard(*this);
-  Loc indeterminate;
+  DeclarationAttributes prefix;
   StatementAttributes attrs;
-  attributes(nullptr, &indeterminate, &attrs);
+  attributes(&prefix, &attrs);
+  bool attributed =
+      prefix.indeterminate || prefix.no_return || prefix.no_unique_address;
   if (attrs.likelihood &&
-      (indeterminate || is("using") || is("namespace") || is("static_assert") ||
+      (attributed || is("using") || is("namespace") || is("static_assert") ||
        (!is(":", 1) && decl_start())))
     diagnostic(attrs.likelihood, "likelihood cannot apply to a declaration",
                "E.attribute.likelihood");
@@ -191,17 +193,16 @@ Expr Parser::statement(bool scoped) {
     diagnostic(attrs.assume, "assume applies only to a null statement",
                "E.attribute.assume");
   if (attrs.fallthrough) {
-    if (!take(";") || indeterminate)
+    if (!take(";") || attributed)
       diagnostic(attrs.fallthrough,
                  "fallthrough applies only to a null statement",
                  "E.attribute.fallthrough");
     return ctx.make(N::Empty, attrs.fallthrough, nullptr, {}, "fallthrough");
   }
-  if (indeterminate) {
+  if (attributed) {
     if (!decl_start())
-      diagnostic(indeterminate, "indeterminate requires a declaration",
-                 "E.attribute.indeterminate");
-    return declaration(false, false, false, indeterminate);
+      prefix.check();
+    return declaration(false, false, false, std::move(prefix));
   }
   auto loc = peek().loc;
   if (is("consteval") && is("{", 1)) {
@@ -474,7 +475,8 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
                "E.expansion.declaration");
   if (range) {
     Spec spec;
-    attributes(nullptr, &spec.indeterminate);
+    attributes(&spec.attrs);
+    spec.attrs.check(DeclTarget::Automatic);
     auto base = specifiers(spec);
     auto begin_decl = pos;
     Declarator d;
@@ -485,6 +487,7 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
     else {
       pos = begin_decl;
       d = declarator(base);
+      d.attrs.check(DeclTarget::Automatic);
     }
     need(":");
     if (expansion) {
@@ -538,7 +541,8 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
       Ty deduced = deduce(d.type, element, loc);
       constrain_deduction(spec.type_constraint, d.type, deduced, d.loc);
       binding = declare_temp(d.name, deduced, initialize(deduced, element));
-      binding->var->indeterminate = spec.indeterminate || d.indeterminate;
+      binding->var->indeterminate =
+          spec.attrs.indeterminate || d.attrs.indeterminate;
       declare(binding->var);
     }
   }

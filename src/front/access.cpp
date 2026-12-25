@@ -33,13 +33,10 @@ bool grants_access(const Record *grantor, const Record *context,
     if (r == grantor || grantor->friend_classes.contains(r) ||
         grantor->friend_functions.contains(r->enclosing_function))
       return true;
-    if (!grantor->friend_templates.empty() && r->name.contains('<')) {
-      auto base = scope_of(r->name);
-      auto id = unqualified(r->name);
-      if (grantor->friend_templates.contains((base.empty() ? "" : base + "::") +
-                                             id.substr(0, id.find('<'))))
-        return true;
-    }
+    if (auto primary = r->primary_template;
+        primary && (grantor->friend_templates.contains(primary) ||
+                    grantor->introduced_friends.contains(primary->name)))
+      return true;
   }
   return false;
 }
@@ -160,8 +157,14 @@ void Parser::require_access(Record *declaring, Access access, string_view name,
 
 void Parser::require_access(const Function &f, const Loc &loc,
                             Record *through) const {
-  if (f.ctor)
-    through = initializing_base == f.owner ? owner : f.owner;
+  if (f.ctor) {
+    // [class.protected] An inherited constructor still belongs to its
+    // original base, but access is through the object being constructed.
+    if (!through)
+      through = f.owner;
+    if (initializing_base == through)
+      through = owner;
+  }
   require_access(f.owner, f.access, f.name, loc,
                  f.is_static ? nullptr : through);
 }
@@ -182,8 +185,14 @@ void Parser::require_type_access(const string &name, const Loc &loc) const {
   for (const auto &path : paths(name)) {
     if (!ctx.names.contains(path))
       continue;
-    if (auto it = ctx.type_access.find(path); it != ctx.type_access.end())
-      require_access(it->second.first, it->second.second, path, loc);
+    if (auto it = ctx.type_access.find(path); it != ctx.type_access.end()) {
+      auto [declaring, access] = it->second;
+      if (specifier_access && !owner && !fn && !friend_class &&
+          access != Access::Public)
+        specifier_access->push_back({declaring, access, path, loc});
+      else
+        require_access(declaring, access, path, loc);
+    }
     break;
   }
 }
@@ -234,7 +243,33 @@ bool Parser::friend_type(Record &record, bool pattern) {
     }
     string full = (ns.empty() || name.contains("::")) ? name : ns + "::" + name;
     if (pattern) {
-      record.friend_templates.insert(full);
+      // [temp.friend] The grant names the primary, including when
+      // lookup went through a namespace alias or inline namespace.
+      const Template *target = nullptr;
+      bool qualified = name.contains("::");
+      for (const auto &path : ordinary_paths(name, &loc, true)) {
+        auto it = ctx.generic.find(path);
+        if (it == ctx.generic.end())
+          continue;
+        for (auto candidate : it->second)
+          if (candidate->record && !candidate->partial) {
+            if (!qualified && scope_of(candidate->name) != ns)
+              continue;
+            if (target && target != candidate)
+              diagnostic(loc, "ambiguous friend template '" + name + "'",
+                         "E.lookup.ambiguous");
+            target = candidate;
+          }
+        if (target)
+          break;
+      }
+      if (target)
+        record.friend_templates.insert(target);
+      else if (qualified)
+        diagnostic(loc, "unknown friend class template '" + name + "'",
+                   "E.friend.type");
+      else
+        record.introduced_friends.insert(full);
       need(";");
       return true;
     }

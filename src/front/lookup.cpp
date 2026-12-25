@@ -3,30 +3,88 @@
 #include <functional>
 
 namespace cf::front {
-bool Parser::visible_template(const string &path, unsigned limit) const {
-  auto it = ctx.generic.find(path);
-  return it != ctx.generic.end() &&
-         std::ranges::any_of(it->second, [&](auto def) {
-           return !def->friend_class && !later_member(def) &&
-                  (def->kind() != TemplateKind::Function ||
-                   !later_function(path, def, limit));
-         });
+void DeclarationIndex::bind(Map<Point> &table, const string &path,
+                            const Loc &loc, unsigned import_point) {
+  if (!table.contains(path))
+    table.emplace(path, Point{import_point ? import_point : ++epoch, loc});
+}
+void DeclarationIndex::introduce(const string &path, unsigned entity,
+                                 const Loc &loc, unsigned import_point) {
+  if (!entity)
+    return;
+  auto &bindings = introductions[path];
+  if (!bindings.contains(entity))
+    bindings.emplace(entity, Point{import_point ? import_point : ++epoch, loc});
 }
 
-Overloads Parser::visible_functions(const string &path, unsigned limit) const {
+bool SemanticContext::visible(const Map<DeclarationIndex::Point> &bindings,
+                              const string &path) const {
+  if (!definition)
+    return true;
+  auto it = bindings.find(path);
+  return it == bindings.end() || it->second.epoch <= definition;
+}
+
+void LookupBuffer::add(LookupExclusion item) {
+  if (excluded.size() < limit &&
+      std::ranges::none_of(excluded, [&](auto &entry) {
+        return entry.entity == item.entity && entry.path == item.path;
+      }))
+    excluded.push_back(std::move(item));
+}
+Json LookupExclusion::event(unsigned attempt, bool adl) const {
+  Json row{{"kind", "lookup.excluded"},
+           {"attempt", attempt},
+           {"path", path},
+           {"search", adl ? "argument-dependent" : "ordinary"},
+           {"location", declaration.json()},
+           {"template", is_template},
+           {"entity_id", entity},
+           {"definition_epoch", definition},
+           {"visible_from", introduction ? introduction->epoch : entity},
+           {"reason", introduction ? "introduced-after-definition"
+                                   : "declared-after-definition"}};
+  if (introduction)
+    row["introduced_at"] = introduction->site.json();
+  return row;
+}
+
+bool Parser::visible_template(const string &path, unsigned limit,
+                              LookupBuffer *buffer) const {
+  auto it = ctx.generic.find(path);
+  if (it == ctx.generic.end())
+    return false;
+  auto context = semantic_context();
+  bool found = false;
+  for (auto def : it->second) {
+    if (!def->friend_class && !later_member(def) &&
+        (def->kind() != TemplateKind::Function ||
+         !context.later(path, def, limit, buffer))) {
+      if (!buffer)
+        return true;
+      found = true;
+    }
+  }
+  return found;
+}
+
+Overloads Parser::visible_functions(const string &path, unsigned limit,
+                                    LookupBuffer *buffer) const {
   Overloads result;
+  auto context = semantic_context();
   if (auto it = ctx.overloads.find(path); it != ctx.overloads.end())
     for (auto function : it->second)
-      if (!later_member(function) && !later_function(path, function, limit) &&
-          !function->block_only && function->hidden_in.empty())
+      if (!later_member(function) && !function->block_only &&
+          function->hidden_in.empty() &&
+          !context.later(path, function, limit, buffer))
         result.push_back(function);
   return result;
 }
 
 // Keep the functions in one lookup result together until the call or
 // address target supplies the types used for overload resolution.
-vector<string> Parser::function_paths(const string &name,
-                                      bool nonmember) const {
+vector<string> Parser::function_paths(const string &name, bool nonmember,
+                                      LookupBuffer *buffer) const {
   bool qualified = name.contains("::");
   auto limit = definition_epoch();
   bool local_directives = false;
@@ -38,9 +96,10 @@ vector<string> Parser::function_paths(const string &name,
       local_directives |= !it->using_ns.empty();
     }
   auto visible = [&](const string &path) {
-    return visible_template(path, limit) ||
-           (ctx.overloads.contains(path) &&
-            !visible_functions(path, limit).empty());
+    bool generic = visible_template(path, limit, buffer);
+    bool normal = (buffer || !generic) && ctx.overloads.contains(path) &&
+                  !visible_functions(path, limit, buffer).empty();
+    return generic || normal;
   };
   // Reuse class lookup, including inherited names and module prefixes,
   // until reaching the first namespace in the scope chain.
@@ -91,11 +150,11 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
     auto uses = ctx.namespace_uses.find(scope);
     if (uses == ctx.namespace_uses.end())
       return;
-    auto points = ctx.directive_epochs.find(scope);
+    auto points = ctx.declarations.directives.find(scope);
     for (auto &target : uses->second) {
-      if (limit && points != ctx.directive_epochs.end()) {
+      if (limit && points != ctx.declarations.directives.end()) {
         auto point = points->second.find(target);
-        if (point != points->second.end() && point->second > limit)
+        if (point != points->second.end() && point->second.epoch > limit)
           continue;
       }
       include(list, target);
@@ -105,6 +164,7 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
     // [namespace.qual] Search a namespace and its inline set first.
     // Only an empty direct result follows using-directives, independently
     // for each nominated namespace. A cycle may lead back to the root.
+    auto context = semantic_context();
     vector<string> pending{start};
     for (size_t i = 0; i < pending.size(); ++i) {
       vector<string> direct{pending[i]};
@@ -113,8 +173,13 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
       bool found = false;
       for (auto &scope : direct) {
         auto path = scope.empty() ? id : scope + "::" + id;
-        found |= visible(path) || ctx.globals.contains(path) ||
-                 ctx.names.contains(path);
+        if (context.hidden_header_name(path))
+          continue;
+        found |= visible(path) ||
+                 (ctx.globals.contains(path) &&
+                  context.visible(ctx.declarations.objects, path)) ||
+                 (ctx.names.contains(path) &&
+                  context.visible(ctx.declarations.types, path));
         collect(scope);
       }
       if (!found)
@@ -149,6 +214,47 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
   }
 }
 
+// Namespace aliases introduce bindings, not new namespace identities.
+// Search with the same nomination rules as ordinary and overload lookup.
+std::optional<string> Parser::namespace_target(const string &name,
+                                               const Loc &use) const {
+  bool qualified = name.contains("::");
+  if (!qualified)
+    for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope)
+      if (auto it = scope->namespace_alias.find(name);
+          it != scope->namespace_alias.end())
+        return it->second;
+  auto context = semantic_context();
+  auto visible = [&](const string &path) {
+    return (ctx.namespaces.contains(path) ||
+            ctx.namespace_alias.contains(path)) &&
+           context.visible(ctx.declarations.spaces, path);
+  };
+  for (auto &path : paths(name)) {
+    auto scope = scope_of(path);
+    if (!scope.empty() && !ctx.namespaces.contains(scope))
+      continue;
+    auto group = namespace_paths(scope, unqualified(name), qualified, visible,
+                                 definition_epoch());
+    std::optional<string> result;
+    for (auto &key : group) {
+      auto it = ctx.namespace_alias.find(key);
+      auto &target = it == ctx.namespace_alias.end() ? key : it->second;
+      if (result && *result != target) {
+        if (!use)
+          return {};
+        diagnostic(use,
+                   "ambiguous namespace '" + name + "' through '" + *result +
+                       "' and '" + target + "'",
+                   "E.lookup.ambiguous");
+      }
+      result = target;
+    }
+    return result;
+  }
+  return {};
+}
+
 // Consider the whole namespace lookup result before choosing a path.
 // A using-declaration can give the same entity several paths.
 // Different functions still belong to one overload set.
@@ -162,8 +268,12 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
          return !s.using_ns.empty();
        })))
     return chain;
+  auto context = semantic_context();
   auto visible = [&](const string &path) {
-    return ctx.names.contains(path) || ctx.globals.contains(path) ||
+    return (ctx.names.contains(path) &&
+            context.visible(ctx.declarations.types, path)) ||
+           (ctx.globals.contains(path) &&
+            context.visible(ctx.declarations.objects, path)) ||
            visible_template(path, limit) ||
            (ctx.overloads.contains(path) &&
             !visible_functions(path, limit).empty());
@@ -182,8 +292,14 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
     auto identity = [&](const string &key) {
       auto object = ctx.globals.find(key);
       auto type = ctx.names.find(key);
-      return std::pair{object == ctx.globals.end() ? nullptr : object->second,
-                       type == ctx.names.end() ? nullptr : type->second};
+      return std::pair{object == ctx.globals.end() ||
+                               !context.visible(ctx.declarations.objects, key)
+                           ? nullptr
+                           : object->second,
+                       type == ctx.names.end() ||
+                               !context.visible(ctx.declarations.types, key)
+                           ? nullptr
+                           : type->second};
     };
     const auto &first = group.front();
     auto entity = identity(first);
@@ -219,10 +335,14 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   bool foreign =
       associated && (foreign_module(name) || hidden_header_name(name));
   Overloads result;
+  auto context = semantic_context();
+  LookupBuffer excluded{probe && associated && limit ? probe->log.remaining()
+                                                     : 0};
   if (auto it = ctx.overloads.find(name); it != ctx.overloads.end()) {
     for (auto f : it->second) {
-      if (later_member(f) || later_function(name, f, limit) || f->block_only ||
-          explicit_list || (implicit && f->explicit_ctor) ||
+      if (later_member(f) ||
+          context.later(name, f, limit, excluded.limit ? &excluded : nullptr) ||
+          f->block_only || explicit_list || (implicit && f->explicit_ctor) ||
           (generic && f->function_template))
         continue;
       if ((f->hidden_in.empty() && (!foreign || f->exported)) ||
@@ -232,6 +352,8 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
         result.push_back(f);
     }
   }
+  if (probe)
+    probe->exclude(excluded.excluded, true);
   if (generic) {
     auto selected = specialize(
         name, explicit_list ? *explicit_list : vector<Tokens>{}, args, loc,
@@ -402,13 +524,21 @@ struct Associations {
 Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
                                   const vector<Tokens> *explicit_list,
                                   Overloads initial, OverloadProbe *probe) {
+  // [temp.dep.candidate] A concrete parameter stays non-dependent even
+  // when a dependent parameter has the same type after substitution.
+  unsigned limit = definition_epoch();
+  if (limit && (explicit_list || !std::ranges::all_of(args, [](Expr e) {
+                  return e->kind == N::Name && e->var &&
+                         e->var->nondependent_parameter;
+                })))
+    limit = 0;
   Associations associated{ctx, [&](Ty t) { complete_class(t, loc); }};
   for (auto e : args)
     associated.argument(e);
   for (auto &scope : associated.namespaces) {
     string path = scope.empty() ? name : scope + "::" + name;
     for (auto f : functions(path, args, loc, explicit_list, &associated.classes,
-                            nullptr, nullptr, false, 0, probe))
+                            nullptr, nullptr, false, limit, probe))
       if (std::ranges::find(initial, f) == initial.end()) {
         if (probe && !probe->log.full())
           probe->added_by_adl.insert(f);

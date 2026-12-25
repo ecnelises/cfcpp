@@ -204,7 +204,13 @@ Expr Parser::named(string name, Loc loc) {
   auto limit = definition_epoch();
   Overloads set;
   bool generic = false;
-  auto paths_found = function_paths(name);
+  std::optional<LookupBuffer> observed;
+  if (auto log = ctx.opt.overloads; limit && log && log->remaining() &&
+                                    (log->name.empty() || log->name == name ||
+                                     log->name == unqualified(name)))
+    observed.emplace(LookupBuffer{log->remaining()});
+  auto paths_found =
+      function_paths(name, false, observed ? &*observed : nullptr);
   for (auto &path : paths_found) {
     generic = visible_template(path, limit);
     set = visible_functions(path, limit);
@@ -219,10 +225,15 @@ Expr Parser::named(string name, Loc loc) {
       break;
     }
   }
+  if (self && set.empty() && !generic && unqualified(name) == "operator=" &&
+      is("("))
+    return member(deref(id_expression(self, loc), loc), name, loc, false);
   // An unqualified call can be resolved only after its arguments
   // have been parsed, even when it names a template-id ([temp.names]).
   if (generic || !set.empty() || (unqualified_id && (is("(") || is("<")))) {
     auto e = ctx.make(N::Function, loc, nullptr, {}, name);
+    if (observed && !observed->excluded.empty())
+      lookup_exclusions.emplace(e, std::move(observed->excluded));
     // A failed ordinary lookup only permits ADL. Do not reopen the
     // global overload set after parsing the arguments.
     if (!generic && set.empty())
@@ -337,6 +348,9 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   auto record = object->type->record;
   auto through = record;
   bool qualified_call = !scope_of(name).empty();
+  // [class.copy.assign] The implicitly declared assignment hides base
+  // assignments even when no member has been entered in the method table.
+  bool assignment = unqualified(name) == "operator=" && is("(");
   Record *owner_type = nullptr;
   auto adjust = [&](Record *base) {
     auto delta = member_offset(record, base, name);
@@ -358,7 +372,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
       diagnostic(loc, "invalid member qualifier");
     owner_type = selected->record;
     name = unqualified(name);
-    if (!name.starts_with('~') && !owner_type->bases.empty()) {
+    if (!assignment && !name.starts_with('~') && !owner_type->bases.empty()) {
       auto declaring = member_owner(owner_type, name, loc);
       if (declaring && declaring != owner_type) {
         // An explicit qualifier can pick a unique path to a repeated
@@ -373,14 +387,14 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
         owner_type = declaring;
       }
     }
-  } else if (!record->bases.empty())
+  } else if (!assignment && !record->bases.empty())
     owner_type = member_owner(record, name, loc);
   if (owner_type && owner_type != record) {
     int delta = adjust(owner_type);
     // Lookup can find a declaration in a base. Preserve the object's
     // original type for deduction of an explicit object parameter.
     // invoke() adjusts an implicit receiver after overload resolution.
-    if (owner_type->field(name) || name.starts_with('~'))
+    if (assignment || owner_type->field(name) || name.starts_with('~'))
       select_base(owner_type, delta);
     record = owner_type;
   }
@@ -421,7 +435,8 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
       return result;
     }
   }
-  if (!ctx.overloads.contains(qualified) && !ctx.generic.contains(qualified))
+  if (!assignment && !ctx.overloads.contains(qualified) &&
+      !ctx.generic.contains(qualified))
     diagnostic(loc, "'" + record->name + "' has no member named '" + name + "'",
                "E.lookup.member");
   auto result = ctx.make(N::Function, loc, nullptr, {object}, qualified);
@@ -430,6 +445,14 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     explicit_template_args[result] = template_args();
   return result;
 }
+void OverloadProbe::exclude(const vector<LookupExclusion> &items, bool adl) {
+  for (auto &item : items) {
+    if (log.full())
+      break;
+    log.record(item.event(attempt, adl));
+  }
+}
+
 void OverloadProbe::reject(const Template &def, string_view reason,
                            const Error *error) {
   if (log.full() || !rejected.insert(&def).second)
@@ -437,6 +460,7 @@ void OverloadProbe::reject(const Template &def, string_view reason,
   Json row{{"kind", "overload.candidate"},
            {"attempt", attempt},
            {"name", def.name},
+           {"entity_id", def.first_declaration},
            {"location", def.loc.json()},
            {"template", true},
            {"outcome", "rejected"},
@@ -469,6 +493,8 @@ unsigned OverloadProbe::candidate(const Function &fn, string_view outcome,
            {"variadic", fn.variadic},
            {"deleted", fn.is_deleted},
            {"outcome", outcome}};
+  if (fn.first_declaration)
+    row["entity_id"] = fn.first_declaration;
   if (fn.result)
     row["result"] = fn.result->name;
   if (fn.source_begin && fn.source_end) {
@@ -938,7 +964,7 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
              "E.overload.deleted");
 }
 Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
-                    const BlockFunctions *block) {
+                    const BlockFunctions *block, Record *constructed) {
   if (!unevaluated)
     complete_class(f->result, loc);
   for (auto v : f->params)
@@ -949,7 +975,7 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
   if (object && object->access_through)
     through = object->access_through;
   if (!spliced_access)
-    require_access(*f, loc, through);
+    require_access(*f, loc, constructed ? constructed : through);
   spliced_access = false;
   is_noexcept(f);
   if (f->immediate && f->name.starts_with("std::meta::") && args.empty()) {
@@ -1037,6 +1063,19 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto block =
         block_calls.contains(callee) ? &block_calls.at(callee) : nullptr;
     bool spliced = callee->bits == 2 && callee->fn;
+    if (object && !explicit_list && !spliced && !block &&
+        name.ends_with("::operator=") && !ctx.overloads.contains(name) &&
+        !ctx.generic.contains(name)) {
+      if (args.size() != 1)
+        diagnostic(loc, "assignment requires one source argument",
+                   "E.overload.none");
+      auto result = assign("=", object, args.front(), loc);
+      // Explicit call syntax sequences the receiver first, unlike the
+      // assignment expression which evaluates the right operand first.
+      if (result->kind == N::Assign)
+        result->text = "operator=";
+      return result;
+    }
     std::optional<OverloadProbe> observation;
     if (auto log = ctx.opt.overloads; log &&
                                       (log->name.empty() || log->name == name ||
@@ -1045,12 +1084,20 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
       Json::Array arguments;
       for (auto arg : args)
         arguments.emplace_back(arg->type ? arg->type->name : "{...}");
-      auto id = log->record({{"kind", "overload.begin"},
-                             {"location", callee->loc.json()},
-                             {"name", name},
-                             {"arguments", std::move(arguments)},
-                             {"object", object != nullptr}});
+      Json event{{"kind", "overload.begin"},
+                 {"location", callee->loc.json()},
+                 {"name", name},
+                 {"arguments", std::move(arguments)},
+                 {"object", object != nullptr}};
+      if (auto context = semantic_context(); context.definition) {
+        event["definition_epoch"] = context.definition;
+        event["instantiation_epoch"] = context.instantiation;
+      }
+      auto id = log->record(std::move(event));
       observation.emplace(OverloadProbe{ctx, *log, id});
+      if (auto it = lookup_exclusions.find(callee);
+          it != lookup_exclusions.end())
+        observation->exclude(it->second, false);
     }
     auto probe = observation ? &*observation : nullptr;
     bool ordinary = unqualified_calls.contains(callee);

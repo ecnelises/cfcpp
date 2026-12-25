@@ -17,7 +17,10 @@ Json freeze(const ModuleUnit &unit) {
   }
   for (auto &d : unit.directives)
     if (d.provider)
-      edges.push_back({{"name", d.name}, {"unit", d.provider->name}});
+      edges.push_back({{"name", d.name},
+                       {"unit", d.provider->name},
+                       {"reexport", d.exported},
+                       {"lookup", d.lookup}});
   return {{"name", unit.name},           {"path", unit.path},
           {"header", unit.header},       {"files", std::move(files)},
           {"tokens", std::move(tokens)}, {"imports", std::move(edges)}};
@@ -58,12 +61,11 @@ ModuleUnit thaw(const Json &stored, Loc loc) {
 }
 } // namespace
 
-Json ModuleGraph::image(const ModuleUnit &root,
-                        const PublicNames &exports) const {
+Json ModuleGraph::image(const ModuleUnit &root) const {
   if (!root.provides() || root.header)
     fail(root.location, "expected a module interface or partition",
          "E.module.interface");
-  Json::Array sources, visible;
+  Json::Array sources;
   std::unordered_set<const ModuleUnit *> seen;
   auto freeze_unit = [&](auto &&visit, const ModuleUnit &unit) -> void {
     if (!seen.insert(&unit).second)
@@ -71,32 +73,18 @@ Json ModuleGraph::image(const ModuleUnit &root,
     for (auto &d : unit.directives)
       if (d.provider)
         visit(visit, *d.provider);
-    sources.push_back(freeze(unit));
+    auto stored = freeze(unit);
+    if (&unit != &root && !unit.header)
+      stored["exports"] = observed_exports.at(&unit);
+    sources.push_back(std::move(stored));
   };
   freeze_unit(freeze_unit, root);
-  for (auto &[name, binding] : exports) {
-    Json item{{"name", name}};
-    if (binding.type)
-      item["type"] = binding.type->name;
-    if (binding.value)
-      item["variable"] = binding.value->type->name;
-    if (binding.is_namespace)
-      item["namespace"] = true;
-    if (!binding.functions.empty()) {
-      Json::Array symbols;
-      for (auto f : binding.functions)
-        symbols.push_back(f->symbol);
-      item["functions"] = std::move(symbols);
-    }
-    if (!binding.templates.empty())
-      item["templates"] = int(binding.templates.size());
-    visible.push_back(std::move(item));
-  }
   return opt.dialect.describe({{"format", "cfcpp.bmi/1"},
                                {"target", opt.target.name()},
                                {"freestanding", opt.freestanding},
                                {"module", root.name},
-                               {"exports", std::move(visible)},
+                               {"export_format", "cfcpp.exports/1"},
+                               {"exports", observed_exports.at(&root)},
                                {"units", std::move(sources)}});
 }
 
@@ -122,7 +110,11 @@ ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
       fail(loc,
            "expected module '" + string(expected) + "', found '" + root + "'",
            "E.module.name");
+    bool indexed = !image.get("export_format").null();
+    if (indexed && image.at("export_format").str() != "cfcpp.exports/1")
+      fail(loc, "unsupported export index format", "E.module.image");
     Map<ModuleUnit *> previous;
+    std::unordered_set<string> imported;
     ModuleUnit *last = nullptr;
     for (auto &stored : image.at("units").array()) {
       auto unit = thaw(stored, loc);
@@ -141,16 +133,32 @@ ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
         if (found == previous.end() || entry.at("name").str() != d.name ||
             (d.lookup.empty() ? d.name != name : !found->second->header))
           fail(loc, "inconsistent module dependency", "E.module.image");
+        if (indexed && (entry.at("reexport").boolean() != d.exported ||
+                        entry.at("lookup").str() != d.lookup))
+          fail(loc, "inconsistent import kind", "E.module.image");
+        imported.insert(name);
         d.provider = found->second;
+        d.expected_provider = name;
       }
       if (next != imports.size())
         fail(loc, "unexpected dependency in module interface",
              "E.module.image");
       last = &register_unit(std::move(unit), true);
+      if (indexed && !last->header) {
+        auto &index = (last->name == root ? image : stored).at("exports");
+        auto [it, added] = expected_exports.try_emplace(last, index);
+        if (!added && it->second.dump() != index.dump())
+          fail(loc, "conflicting export indices for '" + last->name + "'",
+               "E.module.image");
+      }
       previous.emplace(last->name, last);
     }
     if (!last || last->header || last->name != root)
       fail(loc, "missing primary unit in module interface", "E.module.image");
+    // Edges only point backwards. Every unit except the root must be
+    // referenced so a file cannot install an unrelated provider.
+    if (imported.size() + 1 != previous.size())
+      fail(loc, "unrelated unit in module interface", "E.module.image");
     return *last;
   } catch (const Error &) {
     throw;

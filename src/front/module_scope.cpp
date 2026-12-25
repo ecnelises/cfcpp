@@ -33,20 +33,24 @@ string Parser::module_prefix() const {
 // class can be found even through an indirect import when it is exported.
 // The separate hidden-friend rule does not require that export.
 bool Parser::foreign_module(const string &path) const {
-  return ctx.modules && path.starts_with("__cf_module_") &&
-         path.substr(0, path.find("::")) != module_prefix();
+  return ctx.modules && semantic_context().foreign_module(path);
+}
+bool SemanticContext::foreign_module(const string &path) const {
+  return modules && path.starts_with("__cf_module_") &&
+         path.substr(0, path.find("::")) != module;
 }
 
 bool Parser::hidden_header_name(const string &path) const {
-  if (!ctx.modules)
+  return ctx.modules && semantic_context().hidden_header_name(path);
+}
+bool SemanticContext::hidden_header_name(const string &path) const {
+  if (!modules)
     return false;
-  auto &modules = *ctx.modules;
-  auto declaration = modules.origins.find(path);
-  if (declaration == modules.origins.end() ||
-      modules.headers.contains(peek().loc.file))
+  auto declaration = modules->origins.find(path);
+  if (declaration == modules->origins.end() || modules->headers.contains(file))
     return false;
-  auto files = modules.visible.find(module_prefix());
-  if (files == modules.visible.end())
+  auto files = modules->visible.find(module);
+  if (files == modules->visible.end())
     return true;
   return std::ranges::none_of(declaration->second, [&](auto &file) {
     return files->second.contains(file) ||
@@ -60,6 +64,11 @@ void Parser::publish(const string &name, Ty type, Variable *value,
                      Function *function, Template *definition) {
   if (owner || fn || friend_class)
     return;
+  if ((type || value) && !name.contains('<')) {
+    auto &index = ctx.declarations;
+    auto &loc = pos ? tokens[pos - 1].loc : peek().loc;
+    index.bind(type ? index.types : index.objects, name, loc);
+  }
   if (ctx.modules && pos && !module_scope) {
     auto &file = tokens[pos - 1].loc.file;
     if (ctx.modules->headers.contains(file))
@@ -69,9 +78,10 @@ void Parser::publish(const string &name, Ty type, Variable *value,
     return;
   ctx.modules->exported_names.insert(name);
   auto &dest = module_scope->binding(name);
-  if (type)
+  if (type) {
     dest.type = type;
-  else if (value)
+    dest.type_domain = module_scope->prefix;
+  } else if (value)
     dest.value = value;
   else if (function) {
     function->exported = true;
@@ -87,8 +97,21 @@ void Parser::publish(const string &name, Ty type, Variable *value,
 // its linkage. Only an export-import forwards those aliases to clients.
 void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
                          Loc loc) {
+  auto &index = ctx.declarations;
+  // All names arrive at one import point, regardless of hash table order.
+  auto point = ++index.epoch;
   for (auto &[name, entry] : names) {
     auto id = prefix.empty() ? name : prefix + "::" + name;
+    if (entry.is_namespace || !entry.namespace_alias.empty())
+      index.bind(index.spaces, id, loc, point);
+    if (entry.type)
+      index.bind(index.types, id, loc, point);
+    if (entry.value)
+      index.bind(index.objects, id, loc, point);
+    for (auto f : entry.functions)
+      index.introduce(id, f->first_declaration, loc, point);
+    for (auto def : entry.templates)
+      index.introduce(id, def->first_declaration, loc, point);
     if (entry.is_namespace)
       ctx.namespaces.insert(id);
     if (!entry.namespace_alias.empty())
@@ -109,8 +132,10 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
       extend(ctx.generic[id], entry.templates);
     if (reexport) {
       auto &dest = published[name];
-      if (entry.type)
+      if (entry.type) {
         dest.type = entry.type;
+        dest.type_domain = entry.type_domain;
+      }
       if (entry.value)
         dest.value = entry.value;
       dest.is_namespace |= entry.is_namespace;
@@ -122,10 +147,12 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
   }
 }
 
-PublicNames ModuleGraph::translate(Context &ctx, const ModuleUnit &root) {
+void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
+                            bool capture) {
+  observed_exports.clear();
   if (root.directives.empty()) {
     Parser(ctx, root.tokens).translation_unit();
-    return {};
+    return;
   }
   std::unordered_map<const ModuleUnit *, PublicNames> views;
   auto &access = ctx.modules.emplace();
@@ -140,7 +167,23 @@ PublicNames ModuleGraph::translate(Context &ctx, const ModuleUnit &root) {
     auto domain = unit.name.empty() || unit.header
                       ? string{}
                       : "__cf_module_" + hex_bytes(unit.primary());
+    if (!domain.empty())
+      domains.try_emplace(domain, unit.primary());
     auto &exported_headers = forwarded[&unit];
+    auto snapshot = [&] {
+      if (!unit.provides() || unit.header)
+        return;
+      auto stored = expected_exports.find(&unit);
+      if (!capture && stored == expected_exports.end())
+        return;
+      auto index = export_index(scope.published);
+      if (stored != expected_exports.end() && stored->second.dump() != index.dump())
+        fail(unit.location,
+             "exported declarations disagree with module interface",
+             "E.module.image");
+      if (capture)
+        observed_exports.emplace(&unit, std::move(index));
+    };
     // Import records are processed at their point of appearance. The
     // parser retains namespace-level using directives between segments.
     auto segment = [&](size_t begin, size_t end) {
@@ -215,6 +258,10 @@ PublicNames ModuleGraph::translate(Context &ctx, const ModuleUnit &root) {
         ctx.namespaces.insert(parser.ns);
       }
       if (d.kind == ModuleDirective::Private) {
+        // Later definitions in the private fragment must not update the
+        // recorded layout or declarations observed by an importer.
+        snapshot();
+        scope.private_fragment = true;
         for (auto &f : ctx.functions)
           if (f.name.starts_with(domain + "::") && !f.owner && !f.defined &&
               (f.weak || (f.exported && f.result->placeholder())))
@@ -224,7 +271,6 @@ PublicNames ModuleGraph::translate(Context &ctx, const ModuleUnit &root) {
           begin = unit.tokens.size();
           break;
         }
-        scope.private_fragment = true;
       }
       if (d.provider) {
         try {
@@ -243,9 +289,10 @@ PublicNames ModuleGraph::translate(Context &ctx, const ModuleUnit &root) {
       }
     }
     segment(begin, unit.tokens.size());
+    if (!scope.private_fragment)
+      snapshot();
     return views.emplace(&unit, std::move(scope.published)).first->second;
   };
   parse(parse, root);
-  return std::move(views.at(&root));
 }
 } // namespace cf::front

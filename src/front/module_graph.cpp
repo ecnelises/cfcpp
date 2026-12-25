@@ -221,6 +221,7 @@ bool same_source(const ModuleUnit &a, const ModuleUnit &b) {
          std::ranges::equal(
              a.tokens, b.tokens, [](const Token &x, const Token &y) {
                return x.kind == y.kind && x.text == y.text &&
+                      x.space == y.space && x.loc.file == y.loc.file &&
                       x.loc.line == y.loc.line && x.loc.column == y.loc.column;
              });
 }
@@ -230,8 +231,23 @@ ModuleUnit &ModuleGraph::register_unit(ModuleUnit unit, bool dependency) {
   if (unit.provides()) {
     if (auto seen = providers.find(unit.name); seen != providers.end()) {
       auto &old = *seen->second;
-      if ((dependency || !old.primary_input) && same_source(old, unit))
+      if ((dependency || !old.primary_input) && same_source(old, unit)) {
+        // Identical import spellings can resolve to different header units.
+        // Check a source provider again when its imports are resolved.
+        for (size_t i = 0; i < old.directives.size(); ++i) {
+          auto &d = old.directives[i];
+          auto &other = unit.directives[i];
+          if (!other.provider)
+            continue;
+          auto &name = other.provider->name;
+          if ((d.provider && d.provider->name != name) ||
+              (!d.expected_provider.empty() && d.expected_provider != name))
+            fail(d.loc, "inconsistent providers for '" + d.name + "'",
+                 "E.module.duplicate");
+          d.expected_provider = name;
+        }
         return old;
+      }
       Error error(unit.location, "duplicate provider of '" + unit.name + "'",
                   "E.module.duplicate");
       error.notes.emplace_back(old.location, "previous provider");
@@ -329,6 +345,9 @@ void ModuleGraph::visit(ModuleUnit &unit, const Loc &use) {
         !(d.kind == ModuleDirective::Named && !unit.provides()))
       continue;
     d.provider = &resolve(d);
+    if (!d.expected_provider.empty() && d.provider->name != d.expected_provider)
+      fail(d.loc, "stale dependency for '" + d.name + "'",
+           "E.module.duplicate");
     if (d.exported && d.provider->partition() && !d.provider->interface)
       fail(d.loc, "cannot re-export an implementation partition",
            "E.module.export");

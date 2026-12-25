@@ -683,7 +683,12 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
     diagnostic(loc, "three-way comparison of two arrays", "E.compare.operands");
   a = decay(a);
   b = decay(b);
-  if (op == "+" && b->type->ptr() && a->type->integral())
+  // [expr.add] Both pointer offsets and built-in subscripts accept an
+  // unscoped enumeration. User-defined operators have already been tried.
+  auto offset = [](Ty t) {
+    return t->integral() || (t->k == K::Enum && !t->scoped);
+  };
+  if (op == "+" && b->type->ptr() && offset(a->type))
     std::swap(a, b);
   Ty x = a->type, y = b->type;
   if ((op == "==" || op == "!=") && x->k == K::Info && y->k == K::Info)
@@ -729,7 +734,7 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
   if ((op == "+" || op == "-") && x->ptr())
     complete_class(x->elem, loc);
   if ((op == "+" || op == "-") && x->ptr() && !x->elem->incomplete()) {
-    if (y->integral())
+    if (offset(y))
       return ctx.make(N::Binary, loc, x->plain, {a, convert(b, ty.diff_type())},
                       op);
     if (op == "-" && y->ptr() && x->elem->plain == y->elem->plain)

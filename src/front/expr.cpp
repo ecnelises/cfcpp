@@ -661,6 +661,9 @@ Expr Parser::primary() {
       return direct_list(type, braced());
     if (take("(")) {
       auto args = list(")");
+      if (type->array())
+        diagnostic(t.loc, "parenthesized type conversion to an array",
+                   "E.type.array");
       if (type->object())
         return construct(type, args, t.loc);
       if (args.empty())
