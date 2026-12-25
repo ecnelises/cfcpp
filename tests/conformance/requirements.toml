@@ -3109,3 +3109,9 @@ clause = "dcl.inline"
 claim = "Inline namespace variables and inline static data members with constant or zero initializers share a single writable entity across semantic module providers and importers."
 support = "partial"
 positive = ["modules/semantic-inline-var"]
+
+[semantic-anon-union]
+clause = "class.union.anon"
+claim = "Anonymous union members inside structs round-trip through semantic module interfaces with proper layout and member access."
+support = "partial"
+positive = ["modules/semantic-anon-union"]

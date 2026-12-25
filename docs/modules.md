@@ -271,7 +271,7 @@ two names denoting the same underlying type. Each occurrence of a provider
 in one build must agree on its representation.
 
 Class entries can describe forward declarations, structs, classes and
-unions with public, protected or private bases (including virtual bases), data members,
+unions (including anonymous union members) with public, protected or private bases (including virtual bases), data members,
 static data members, nested records, nested enumerations,
 nested type aliases, friend classes and non-hidden friend functions,
 virtual and pure virtual

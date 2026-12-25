@@ -647,6 +647,30 @@ Json ModuleDeclarations::json() const {
       bases.push_back(std::move(brow));
     }
     for (auto &f : r.fields) {
+      if (f.is_anonymous_union) {
+        Json::Array ufields;
+        for (auto &uf : f.union_fields) {
+          Json urow{{"name", uf.name},
+                    {"location", site(uf.location)},
+                    {"type", describe(uf.type)},
+                    {"alignment", uf.alignment},
+                    {"width", uf.width},
+                    {"mutable", uf.mutable_field},
+                    {"no_unique_address", uf.no_unique_address}};
+          if (uf.access != Access::Public)
+            urow["access"] = access_name(uf.access);
+          ufields.push_back(std::move(urow));
+        }
+        Json row{{"name", f.name},
+                 {"location", site(f.location)},
+                 {"anonymous_union", true},
+                 {"union_name", f.union_name},
+                 {"fields", std::move(ufields)}};
+        if (f.access != Access::Public)
+          row["access"] = access_name(f.access);
+        fields.push_back(std::move(row));
+        continue;
+      }
       Json row{{"name", f.name},
                {"location", site(f.location)},
                {"type", describe(f.type)},
@@ -1158,6 +1182,36 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     FileSet seen;
     vector<string> earlier_fields;
     for (auto &member : row.at("fields").array()) {
+      if (!member.get("anonymous_union").null() &&
+          member.at("anonymous_union").boolean()) {
+        auto &hname = member.at("name").str();
+        auto &uname = member.at("union_name").str();
+        require(!record.is_union && hname.starts_with(".union.") &&
+                !uname.empty() && member.get("expression").null() &&
+                member.get("initializer").null());
+        Field item{hname, site(member), {}, 1, -1, false, false};
+        item.access = read_access(member);
+        item.is_anonymous_union = true;
+        item.union_name = uname;
+        auto &ufields = member.at("fields").array();
+        require(!ufields.empty());
+        for (auto &uf : ufields) {
+          auto &ufield = uf.at("name").str();
+          identifier(ufield, dialect);
+          require(seen.insert(ufield).second);
+          Field uitem{ufield,
+                      site(uf),
+                      type(uf.at("type")),
+                      uf.at("alignment").integer(),
+                      uf.at("width").integer(),
+                      uf.at("mutable").boolean(),
+                      uf.at("no_unique_address").boolean()};
+          uitem.access = read_access(uf);
+          item.union_fields.push_back(std::move(uitem));
+        }
+        record.fields.push_back(std::move(item));
+        continue;
+      }
       auto &field = member.at("name").str();
       if (!field.empty()) {
         identifier(field, dialect);

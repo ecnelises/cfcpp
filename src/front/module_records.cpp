@@ -364,7 +364,40 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   auto add = [&](Variable *v) {
     if (v->is_base)
       return;
-    if (v->anonymous_union || v->indeterminate || v->storage != Storage::Field)
+    if (v->anonymous_union) {
+      if (r.is_union || v->indeterminate || v->storage != Storage::Field ||
+          v->has_initializer() || !v->type || !v->type->object() ||
+          !v->type->record->anonymous_union || !v->type->record->is_union ||
+          !v->type->record->complete)
+        unsupported(v->loc, "an unsupported field");
+      Field field{v->name, v->loc, {}, v->alignment, -1, false, false};
+      field.access = v->access;
+      field.is_anonymous_union = true;
+      auto &u = *v->type->record;
+      if (!u.name.starts_with(prefix))
+        unsupported(v->loc, "an unsupported anonymous union name");
+      field.union_name = u.name.substr(prefix.size());
+      for (auto *mv : u.fields) {
+        if (mv->anonymous_union || mv->indeterminate ||
+            mv->storage != Storage::Field || mv->has_initializer() ||
+            mv->name.empty())
+          unsupported(mv->loc, "an unsupported field");
+        Field mf{mv->name,
+                 mv->loc,
+                 Type::capture(ctx, scope, mv->type, mv->loc),
+                 mv->alignment,
+                 mv->bit_width,
+                 mv->mutable_field,
+                 mv->no_unique_address};
+        mf.access = mv->access;
+        field.union_fields.push_back(std::move(mf));
+      }
+      if (field.union_fields.empty())
+        unsupported(v->loc, "an empty anonymous union");
+      result.fields.push_back(std::move(field));
+      return;
+    }
+    if (v->indeterminate || v->storage != Storage::Field)
       unsupported(v->loc, "an unsupported field");
     Field field{v->name,
                 v->loc,
@@ -825,6 +858,69 @@ void ModuleDeclarations::define_records(Context &ctx,
     size_t initialized = 0;
     for (auto &f : entry.fields) {
       auto &loc = f.location;
+      if (f.is_anonymous_union) {
+        if (r.is_union || f.name.empty() || f.union_name.empty() ||
+            f.union_fields.empty() || f.has_initializer)
+          invalid(loc, "invalid anonymous union member");
+        string uname = scope.prefix + "::" + f.union_name;
+        if (ctx.names.contains(uname))
+          invalid(loc, "conflicting anonymous union name");
+        auto &u = ctx.new_record(uname, loc);
+        u.is_union = true;
+        u.anonymous_union = true;
+        u.enclosing = &r;
+        FileSet unames;
+        for (auto &uf : f.union_fields) {
+          if (uf.is_anonymous_union || uf.name.empty() || uf.has_initializer ||
+              !unames.insert(uf.name).second)
+            invalid(uf.location, "invalid anonymous union field");
+          prepare_value_types(visit, prepare_value_types, uf.type, false);
+          auto utype = uf.type.intern(ctx, scope, uf.location);
+          if (utype->incomplete() || utype->k == K::Void || utype->ref())
+            invalid(uf.location, "invalid anonymous union field type");
+          int unatural = utype->align();
+          if (!alignment(uf.alignment) || uf.alignment < unatural)
+            invalid(uf.location, "invalid field alignment");
+          if (uf.width < -1 ||
+              (uf.width >= 0 &&
+               (!utype->integral() || uf.alignment != unatural ||
+                uf.no_unique_address || !uf.width)))
+            invalid(uf.location, "invalid bit-field");
+          auto *mv = ctx.variable(uf.name, utype, uf.location, Storage::Field);
+          mv->owner = &u;
+          mv->access = uf.access;
+          mv->declared_at = ++u.declaration_count;
+          mv->alignment = uf.alignment;
+          mv->bit_width = uf.width;
+          mv->mutable_field = uf.mutable_field;
+          mv->no_unique_address = uf.no_unique_address;
+          try {
+            place_field(u, *mv);
+          } catch (const Error &e) {
+            invalid(uf.location, e.what());
+          }
+          u.fields.push_back(mv);
+        }
+        u.size = int(align_up(std::max(1, u.size), u.align));
+        u.complete = true;
+        parser.complete_special_members(u);
+        ctx.names.emplace(uname, u.type);
+        ctx.type_access[uname] = {&r, f.access};
+        r.declared_types.try_emplace(uname, ++r.declaration_count);
+        auto *v = ctx.variable(f.name, u.type, loc, Storage::Field);
+        v->owner = &r;
+        v->access = f.access;
+        v->anonymous_union = true;
+        v->alignment = u.align;
+        v->declared_at = ++r.declaration_count;
+        try {
+          place_field(r, *v);
+        } catch (const Error &e) {
+          invalid(loc, e.what());
+        }
+        r.fields.push_back(v);
+        continue;
+      }
       // Forming an array or a by-value specialization needs its complete
       // element or referenced records first. An argument pointing back to
       // a record currently being defined can remain incomplete (e.g.

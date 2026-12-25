@@ -898,6 +898,48 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_anon_union(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_anon_union.cppm",
+                         "semantic-anon-union.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_anon_union.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_anon_union.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_anon_union.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_anon_union.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_anon_union.cfmi",
+                        "semantic-anon-union.cpp")
+            self.fixture("semantic_anon_union.cppm")
+            self.invoke("", "-c", "semantic_anon_union.cppm", "-o",
+                        "sau.o", "--module-semantic-only",
+                        "--module-output=sau.cfmi")
+            (self.path / "semantic_anon_union.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sau.cfmi",
+                        "semantic-anon-union.cpp", "sau.o", "-o", "sau-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sau-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_anon_union;")
+            def empty_union(d):
+                r = next(x for x in d["records"] if x["name"] == "Tagged")
+                r["fields"][1]["fields"] = []
+            def colliding_name(d):
+                r = next(x for x in d["records"] if x["name"] == "Tagged")
+                r["fields"][1]["fields"][0]["name"] = "tag"
+            for corrupt in (empty_union, colliding_name):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_inline_var(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_inline_var.cppm",

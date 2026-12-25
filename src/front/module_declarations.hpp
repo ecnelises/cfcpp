@@ -124,6 +124,9 @@ struct ModuleDeclarations {
     string initializer;
     ValuePattern expression;
     Access access = Access::Public;
+    bool is_anonymous_union = false;
+    string union_name;
+    vector<Field> union_fields;
   };
   struct Base {
     Type type;
