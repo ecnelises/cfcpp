@@ -378,10 +378,10 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       if (!u.name.starts_with(prefix))
         unsupported(v->loc, "an unsupported anonymous union name");
       field.union_name = u.name.substr(prefix.size());
+      size_t u_inits = 0;
       for (auto *mv : u.fields) {
         if (mv->anonymous_union || mv->indeterminate ||
-            mv->storage != Storage::Field || mv->has_initializer() ||
-            mv->name.empty())
+            mv->storage != Storage::Field || mv->name.empty())
           unsupported(mv->loc, "an unsupported field");
         Field mf{mv->name,
                  mv->loc,
@@ -391,6 +391,45 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                  mv->mutable_field,
                  mv->no_unique_address};
         mf.access = mv->access;
+        if (mv->has_initializer()) {
+          if (++u_inits > 1 || !mv->init || mv->pending_default ||
+              mv->type->ref() || mv->type->is_volatile ||
+              mv->type->incomplete() ||
+              uses_self(mv->init, mv->initializer_self))
+            unsupported(mv->loc, "a non-constant member initializer");
+          if (mv->type->scalar() || mv->is_bit_field()) {
+            auto c = try_constant(ctx, mv->init);
+            if (!c || mv->type->size() > 8)
+              unsupported(mv->loc, "a non-constant member initializer");
+            auto bytes = encode_bits(c->bits, mv->type->size());
+            if (!mv->is_bit_field() && !Object::valid_value(mv->type, bytes))
+              unsupported(mv->loc, "a non-constant member initializer");
+            mf.has_initializer = true;
+            mf.initializer = std::move(bytes);
+          } else {
+            if (size_t(mv->type->size()) > Object::max_bytes ||
+                !no_bit_fields(mv->type))
+              unsupported(mv->loc, "a non-constant member initializer");
+            Variable temp{mv->name, ctx.types.qualify(mv->type, true), mv->loc,
+                          Storage::Global};
+            temp.constant = true;
+            temp.inline_storage = true;
+            temp.init = mv->init;
+            bool ok = false;
+            try {
+              static_initialize(ctx, temp, false);
+              ok = temp.image && temp.image->fixups.empty() &&
+                   temp.image->active.empty() && temp.image->inactive.empty() &&
+                   Object::valid_value(mv->type, temp.image->bytes);
+            } catch (const Error &) {
+              ok = false;
+            }
+            if (!ok)
+              unsupported(mv->loc, "a non-constant member initializer");
+            mf.has_initializer = true;
+            mf.initializer = std::move(temp.image->bytes);
+          }
+        }
         field.union_fields.push_back(std::move(mf));
       }
       if (field.union_fields.empty())
@@ -914,8 +953,9 @@ void ModuleDeclarations::define_records(Context &ctx,
         u.anonymous_union = true;
         u.enclosing = &r;
         FileSet unames;
+        size_t u_inits = 0;
         for (auto &uf : f.union_fields) {
-          if (uf.is_anonymous_union || uf.name.empty() || uf.has_initializer ||
+          if (uf.is_anonymous_union || uf.name.empty() ||
               !unames.insert(uf.name).second)
             invalid(uf.location, "invalid anonymous union field");
           prepare_value_types(visit, prepare_value_types, uf.type, false);
@@ -938,6 +978,28 @@ void ModuleDeclarations::define_records(Context &ctx,
           mv->bit_width = uf.width;
           mv->mutable_field = uf.mutable_field;
           mv->no_unique_address = uf.no_unique_address;
+          if (uf.has_initializer) {
+            if (++u_inits > 1 || uf.expression || utype->is_volatile ||
+                uf.initializer.size() > Object::max_bytes)
+              invalid(uf.location, "invalid anonymous union initializer");
+            if (mv->is_bit_field()) {
+              if (!utype->integral() ||
+                  uf.initializer.size() != size_t(utype->size()) ||
+                  uf.initializer.size() > 8)
+                invalid(uf.location,
+                        "invalid anonymous union bit-field initializer");
+              auto e = ctx.literal(uf.location, utype->plain,
+                                   Object::scalar_bits(uf.initializer));
+              e->integer_literal = utype->k != K::Bool;
+              mv->init = e;
+            } else {
+              if (!Object::valid_value(utype, uf.initializer) ||
+                  !no_bit_fields(utype))
+                invalid(uf.location, "invalid anonymous union initializer");
+              mv->init =
+                  reconstruct_constant(ctx, utype, uf.initializer, uf.location);
+            }
+          }
           try {
             place_field(u, *mv);
           } catch (const Error &e) {

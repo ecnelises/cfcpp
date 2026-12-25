@@ -681,6 +681,8 @@ Json ModuleDeclarations::json() const {
                     {"no_unique_address", uf.no_unique_address}};
           if (uf.access != Access::Public)
             urow["access"] = access_name(uf.access);
+          if (uf.has_initializer)
+            urow["initializer"] = hex_bytes(uf.initializer);
           ufields.push_back(std::move(urow));
         }
         Json row{{"name", f.name},
@@ -1219,10 +1221,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         item.union_name = uname;
         auto &ufields = member.at("fields").array();
         require(!ufields.empty());
+        size_t u_inits = 0;
         for (auto &uf : ufields) {
           auto &ufield = uf.at("name").str();
           identifier(ufield, dialect);
           require(seen.insert(ufield).second);
+          require(uf.get("expression").null());
           Field uitem{ufield,
                       site(uf),
                       type(uf.at("type")),
@@ -1231,6 +1235,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                       uf.at("mutable").boolean(),
                       uf.at("no_unique_address").boolean()};
           uitem.access = read_access(uf);
+          if (!uf.get("initializer").null()) {
+            require(++u_inits == 1);
+            auto &text = uf.at("initializer").str();
+            require(text.size() <= 2 * ModuleDeclarations::Object::max_bytes &&
+                    text.size() % 2 == 0 &&
+                    text.find_first_not_of("0123456789abcdef") == string::npos);
+            uitem.has_initializer = true;
+            uitem.initializer = unhex(text);
+          }
           item.union_fields.push_back(std::move(uitem));
         }
         record.fields.push_back(std::move(item));

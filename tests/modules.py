@@ -954,6 +954,52 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_anon_union_init(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_anon_union_init.cppm",
+                         "semantic-anon-union-init.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_anon_union_init.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_anon_union_init.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_anon_union_init.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_anon_union_init.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_anon_union_init.cfmi",
+                        "semantic-anon-union-init.cpp")
+            self.fixture("semantic_anon_union_init.cppm")
+            self.invoke("", "-c", "semantic_anon_union_init.cppm", "-o",
+                        "saui.o", "--module-semantic-only",
+                        "--module-output=saui.cfmi")
+            (self.path / "semantic_anon_union_init.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=saui.cfmi",
+                        "semantic-anon-union-init.cpp", "saui.o", "-o",
+                        "saui-app")
+            self.assertEqual(
+                subprocess.run([self.path / "saui-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_anon_union_init;")
+            def two_inits(d):
+                r = next(x for x in d["records"] if x["name"] == "ScalarInit")
+                r["fields"][1]["fields"][1]["initializer"] = "0000000000000000"
+            def expr_init(d):
+                r = next(x for x in d["records"] if x["name"] == "ScalarInit")
+                r["fields"][1]["fields"][0]["expression"] = {
+                    "kind": "integer", "value": 1,
+                    "location": r["fields"][1]["fields"][0]["location"]
+                }
+            for corrupt in (two_inits, expr_init):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_anon_union(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_anon_union.cppm",
