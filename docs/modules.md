@@ -344,6 +344,7 @@ enumerators, overload sets, and type templates), `using enum`,
 module-local `using`-directives, function types and function pointers
 (including `noexcept`, variadic, struct fields, and `nullptr` constants),
 `extern "C"` free functions (retaining unmangled C symbol linkage),
+user-defined literal operators,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 

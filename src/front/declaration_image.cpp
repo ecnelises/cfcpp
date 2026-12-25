@@ -566,6 +566,14 @@ void identifier(const string &id, const Dialect &dialect,
                 bool function = false) {
   require(!id.empty() && !keyword(id));
   try {
+    if (function && id.starts_with("operator\"\"")) {
+      auto suffix = id.substr(10);
+      require(!suffix.empty() && !keyword(suffix));
+      auto words = lex(suffix, {}, dialect);
+      require(words.size() == 2 && words.back().kind == Kind::Newline &&
+              words.front().id() && words.front().text == suffix);
+      return;
+    }
     auto words = lex(id, {}, dialect);
     // The lexer terminates a source file with a newline.
     // The parser joins an operator-function-id into one linker spelling.

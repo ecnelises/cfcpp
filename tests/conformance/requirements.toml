@@ -2997,3 +2997,9 @@ clause = "class.static.data"
 claim = "Static data members (out-of-class, inline, constexpr, and in-class const integral) and nested type aliases with access specifiers round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-class-members"]
+
+[semantic-udl]
+clause = "over.literal"
+claim = "Exported user-defined literal operators round-trip through semantic module interfaces including namespace-scoped literal operators."
+support = "partial"
+positive = ["modules/semantic-udl"]

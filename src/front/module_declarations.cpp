@@ -384,7 +384,7 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         f.is_deleted || f.instantiated || f.contracts || f.coroutine ||
         f.return_pattern || f.literal_max || f.constrained ||
         !f.return_constraint.empty() || f.name.contains("::operator ") ||
-        f.name.contains("::operator\"\"") || f.symbol != ctx.mangle(f))
+        f.symbol != ctx.mangle(f))
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     Signature signature{f.name.substr(prefix.size()),
                         f.loc,

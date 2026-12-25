@@ -898,6 +898,46 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_udl(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_udl.cppm", "semantic-udl.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_udl.cppm",
+                        "--module-semantic-only", "-o", "semantic_udl.cfmi")
+            saved = json.loads((self.path / "semantic_udl.cfmi").read_text())
+            (self.path / "semantic_udl.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_udl.cfmi", "semantic-udl.cpp")
+            self.fixture("semantic_udl.cppm")
+            self.invoke("", "-c", "semantic_udl.cppm", "-o", "sudl.o",
+                        "--module-semantic-only", "--module-output=sudl.cfmi")
+            (self.path / "semantic_udl.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sudl.cfmi",
+                        "semantic-udl.cpp", "sudl.o", "-o", "sudl-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sudl-app"], timeout=15).returncode,
+                42)
+            self.write("use.cpp", "import semantic_udl;")
+            def empty_suffix(d):
+                f = next(x for x in d["functions"]
+                         if x["name"] == 'operator""_scale')
+                f["name"] = 'operator""'
+            def bad_suffix(d):
+                f = next(x for x in d["functions"]
+                         if x["name"] == 'operator""_scale')
+                f["name"] = 'operator""123'
+            def c_link_udl(d):
+                f = next(x for x in d["functions"]
+                         if x["name"] == 'operator""_scale')
+                f["c_link"] = True
+            for corrupt in (empty_suffix, bad_suffix, c_link_udl):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_class_members(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_class_members.cppm",
@@ -2132,8 +2172,7 @@ int detail(int x);
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
-                         "inline int g(){return 7;}",
-                         'export int operator""_val(unsigned long long);'):
+                         "inline int g(){return 7;}"):
                 with self.subTest(decl=decl):
                     self.write("api.cppm", "export module api;\n" + decl)
                     self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",
