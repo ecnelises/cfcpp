@@ -3052,3 +3052,10 @@ years = [26]
 claim = "C++26 pack indexing and splices are accepted in qualified member lookups, pointers to members, local declarations, explicit destructor calls, and statement starts."
 support = "partial"
 positive = ["templates/pack-index-qualified"]
+
+[memory-indirect]
+clause = "indirect"
+years = [26]
+claim = "C++26 std::indirect provides value-semantic indirect storage with allocator propagation, valueless-after-move tracking, comparisons, hashing, deduction guides, and std::pmr::indirect."
+support = "partial"
+positive = ["library/memory-indirect"]

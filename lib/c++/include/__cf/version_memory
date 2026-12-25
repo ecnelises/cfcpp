@@ -27,6 +27,7 @@
 #define __cpp_lib_smart_ptr_owner_equality 202306L
 #define __cpp_lib_start_lifetime 202603L
 #define __cpp_lib_out_ptr 202311L
+#define __cpp_lib_indirect 202502L
 #endif
 #if __cplusplus >= 202302L
 #define __cpp_lib_allocate_at_least 202302L

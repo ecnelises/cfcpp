@@ -1,0 +1,327 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/allocator>
+#include <__cf/allocator_tag>
+#include <__cf/hash>
+#include <__cf/pmr_fwd>
+#include <__cf/utility_base>
+#include <compare>
+#include <initializer_list>
+#include <type_traits>
+
+namespace std {
+template <class T, class Allocator> class indirect;
+
+namespace __cf {
+template <class T> inline constexpr bool is_indirect_v = false;
+template <class T, class A>
+inline constexpr bool is_indirect_v<indirect<T, A>> = true;
+
+template <class T> inline constexpr bool is_in_place_type_v = false;
+template <class T>
+inline constexpr bool is_in_place_type_v<in_place_type_t<T>> = true;
+
+template <class A> constexpr void indirect_swap_alloc(A &a, A &b) noexcept {
+  using std::swap;
+  swap(a, b);
+}
+
+template <class T, class Allocator, class... Args>
+constexpr typename allocator_traits<Allocator>::pointer
+indirect_make(Allocator &alloc, Args &&...args) {
+  using AT = allocator_traits<Allocator>;
+  auto p = AT::allocate(alloc, 1);
+  try {
+    AT::construct(alloc, std::to_address(p), std::forward<Args>(args)...);
+  } catch (...) {
+    AT::deallocate(alloc, p, 1);
+    throw;
+  }
+  return p;
+}
+} // namespace __cf
+
+template <class T, class Allocator = allocator<T>> class indirect {
+  static_assert(is_object_v<T>, "indirect requires an object type");
+  static_assert(!is_array_v<T>, "indirect does not support array types");
+  static_assert(!is_same_v<remove_cv_t<T>, in_place_t>,
+                "indirect value_type cannot be in_place_t");
+  static_assert(!__cf::is_in_place_type_v<remove_cv_t<T>>,
+                "indirect value_type cannot be a specialization of "
+                "in_place_type_t");
+  static_assert(is_same_v<typename allocator_traits<Allocator>::value_type, T>,
+                "indirect allocator value_type must match T");
+
+  using AT = allocator_traits<Allocator>;
+
+public:
+  using value_type = T;
+  using allocator_type = Allocator;
+  using pointer = typename AT::pointer;
+  using const_pointer = typename AT::const_pointer;
+
+private:
+  pointer __ptr = nullptr;
+  [[no_unique_address]] Allocator __alloc{};
+
+  constexpr void __reset() noexcept {
+    if (__ptr) {
+      AT::destroy(__alloc, std::to_address(__ptr));
+      AT::deallocate(__alloc, __ptr, 1);
+      __ptr = nullptr;
+    }
+  }
+
+public:
+  constexpr explicit indirect()
+    requires is_default_constructible_v<Allocator>
+      : __ptr(__cf::indirect_make<T>(__alloc)), __alloc() {}
+
+  constexpr explicit indirect(allocator_arg_t, const Allocator &a)
+      : __alloc(a) {
+    __ptr = __cf::indirect_make<T>(__alloc);
+  }
+
+  template <class U = T>
+    requires(!is_same_v<remove_cvref_t<U>, indirect> &&
+             !is_same_v<remove_cvref_t<U>, in_place_t> &&
+             !is_same_v<remove_cvref_t<U>, allocator_arg_t> &&
+             is_constructible_v<T, U> &&
+             is_default_constructible_v<Allocator>)
+  constexpr explicit(!is_convertible_v<U, T>) indirect(U &&u)
+      : __ptr(__cf::indirect_make<T>(__alloc, std::forward<U>(u))), __alloc() {}
+
+  template <class U = T>
+    requires(!is_same_v<remove_cvref_t<U>, indirect> &&
+             !is_same_v<remove_cvref_t<U>, in_place_t> &&
+             !is_same_v<remove_cvref_t<U>, allocator_arg_t> &&
+             is_constructible_v<T, U>)
+  constexpr explicit(!is_convertible_v<U, T>)
+      indirect(allocator_arg_t, const Allocator &a, U &&u)
+      : __alloc(a) {
+    __ptr = __cf::indirect_make<T>(__alloc, std::forward<U>(u));
+  }
+
+  template <class... Ts>
+    requires(is_constructible_v<T, Ts...> &&
+             is_default_constructible_v<Allocator>)
+  constexpr explicit indirect(in_place_t, Ts &&...ts)
+      : __ptr(__cf::indirect_make<T>(__alloc, std::forward<Ts>(ts)...)),
+        __alloc() {}
+
+  template <class... Ts>
+    requires is_constructible_v<T, Ts...>
+  constexpr explicit indirect(allocator_arg_t, const Allocator &a, in_place_t,
+                              Ts &&...ts)
+      : __alloc(a) {
+    __ptr = __cf::indirect_make<T>(__alloc, std::forward<Ts>(ts)...);
+  }
+
+  template <class I, class... Ts>
+    requires(is_constructible_v<T, initializer_list<I> &, Ts...> &&
+             is_default_constructible_v<Allocator>)
+  constexpr explicit indirect(in_place_t, initializer_list<I> il, Ts &&...ts)
+      : __ptr(__cf::indirect_make<T>(__alloc, il, std::forward<Ts>(ts)...)),
+        __alloc() {}
+
+  template <class I, class... Ts>
+    requires is_constructible_v<T, initializer_list<I> &, Ts...>
+  constexpr explicit indirect(allocator_arg_t, const Allocator &a, in_place_t,
+                              initializer_list<I> il, Ts &&...ts)
+      : __alloc(a) {
+    __ptr = __cf::indirect_make<T>(__alloc, il, std::forward<Ts>(ts)...);
+  }
+
+  constexpr indirect(const indirect &other)
+      : __alloc(AT::select_on_container_copy_construction(other.__alloc)) {
+    if (other.__ptr)
+      __ptr = __cf::indirect_make<T>(__alloc, *other.__ptr);
+  }
+
+  constexpr indirect(allocator_arg_t, const Allocator &a,
+                     const indirect &other)
+      : __alloc(a) {
+    if (other.__ptr)
+      __ptr = __cf::indirect_make<T>(__alloc, *other.__ptr);
+  }
+
+  constexpr indirect(indirect &&other) noexcept
+      : __ptr(std::exchange(other.__ptr, nullptr)),
+        __alloc(std::move(other.__alloc)) {}
+
+  constexpr indirect(allocator_arg_t, const Allocator &a,
+                     indirect &&other) noexcept(AT::is_always_equal::value)
+      : __alloc(a) {
+    if (__alloc == other.__alloc) {
+      __ptr = std::exchange(other.__ptr, nullptr);
+    } else if (other.__ptr) {
+      __ptr = __cf::indirect_make<T>(__alloc, std::move(*other.__ptr));
+    }
+  }
+
+  constexpr ~indirect() { __reset(); }
+
+  constexpr indirect &operator=(const indirect &other) {
+    if (this == &other)
+      return *this;
+    constexpr bool pocca = AT::propagate_on_container_copy_assignment::value;
+    if (!other.__ptr) {
+      __reset();
+      if constexpr (pocca)
+        __alloc = other.__alloc;
+      return *this;
+    }
+    if constexpr (pocca) {
+      if (__alloc != other.__alloc) {
+        Allocator next = other.__alloc;
+        pointer p = __cf::indirect_make<T>(next, *other.__ptr);
+        __reset();
+        __alloc = std::move(next);
+        __ptr = p;
+        return *this;
+      }
+      __alloc = other.__alloc;
+    }
+    if (__ptr) {
+      *__ptr = *other.__ptr;
+    } else {
+      __ptr = __cf::indirect_make<T>(__alloc, *other.__ptr);
+    }
+    return *this;
+  }
+
+  constexpr indirect &operator=(indirect &&other) noexcept(
+      AT::propagate_on_container_move_assignment::value ||
+      AT::is_always_equal::value) {
+    if (this == &other)
+      return *this;
+    constexpr bool pocma = AT::propagate_on_container_move_assignment::value;
+    if (!other.__ptr) {
+      __reset();
+      if constexpr (pocma)
+        __alloc = std::move(other.__alloc);
+      return *this;
+    }
+    if constexpr (pocma) {
+      __reset();
+      __alloc = std::move(other.__alloc);
+      __ptr = std::exchange(other.__ptr, nullptr);
+    } else if (__alloc == other.__alloc) {
+      __reset();
+      __ptr = std::exchange(other.__ptr, nullptr);
+    } else {
+      if (__ptr) {
+        *__ptr = std::move(*other.__ptr);
+      } else {
+        __ptr = __cf::indirect_make<T>(__alloc, std::move(*other.__ptr));
+      }
+    }
+    return *this;
+  }
+
+  template <class U = T>
+    requires(!is_same_v<remove_cvref_t<U>, indirect> &&
+             is_constructible_v<T, U> && is_assignable_v<T &, U>)
+  constexpr indirect &operator=(U &&u) {
+    if (__ptr) {
+      *__ptr = std::forward<U>(u);
+    } else {
+      __ptr = __cf::indirect_make<T>(__alloc, std::forward<U>(u));
+    }
+    return *this;
+  }
+
+  constexpr const T &operator*() const & noexcept { return *__ptr; }
+  constexpr T &operator*() & noexcept { return *__ptr; }
+  constexpr const T &&operator*() const && noexcept {
+    return std::move(*__ptr);
+  }
+  constexpr T &&operator*() && noexcept { return std::move(*__ptr); }
+
+  constexpr const_pointer operator->() const noexcept { return __ptr; }
+  constexpr pointer operator->() noexcept { return __ptr; }
+
+  constexpr bool valueless_after_move() const noexcept {
+    return __ptr == nullptr;
+  }
+  constexpr allocator_type get_allocator() const noexcept { return __alloc; }
+
+  constexpr void swap(indirect &other) noexcept(
+      AT::propagate_on_container_swap::value || AT::is_always_equal::value) {
+    using std::swap;
+    swap(__ptr, other.__ptr);
+    if constexpr (AT::propagate_on_container_swap::value)
+      __cf::indirect_swap_alloc(__alloc, other.__alloc);
+  }
+
+  friend constexpr void swap(indirect &lhs,
+                             indirect &rhs) noexcept(noexcept(lhs.swap(rhs))) {
+    lhs.swap(rhs);
+  }
+
+  template <class U, class AA>
+  friend constexpr bool
+  operator==(const indirect &lhs, const indirect<U, AA> &rhs)
+    requires requires { static_cast<bool>(*lhs == *rhs); }
+  {
+    if (lhs.valueless_after_move() || rhs.valueless_after_move())
+      return lhs.valueless_after_move() && rhs.valueless_after_move();
+    return static_cast<bool>(*lhs == *rhs);
+  }
+
+  template <class U>
+  friend constexpr bool operator==(const indirect &lhs, const U &rhs)
+    requires(!__cf::is_indirect_v<remove_cvref_t<U>> &&
+             requires { static_cast<bool>(*lhs == rhs); })
+  {
+    if (lhs.valueless_after_move())
+      return false;
+    return static_cast<bool>(*lhs == rhs);
+  }
+
+  template <class U, class AA>
+  friend constexpr auto operator<=>(const indirect &lhs,
+                                    const indirect<U, AA> &rhs)
+    requires requires { *lhs <=> *rhs; }
+  {
+    using Result = decltype(*lhs <=> *rhs);
+    bool lv = lhs.valueless_after_move(), rv = rhs.valueless_after_move();
+    if (lv || rv)
+      return lv == rv ? Result::equivalent
+             : lv     ? Result::less
+                      : Result::greater;
+    return *lhs <=> *rhs;
+  }
+
+  template <class U>
+  friend constexpr auto operator<=>(const indirect &lhs, const U &rhs)
+    requires(!__cf::is_indirect_v<remove_cvref_t<U>> &&
+             requires { *lhs <=> rhs; })
+  {
+    using Result = decltype(*lhs <=> rhs);
+    if (lhs.valueless_after_move())
+      return Result::less;
+    return *lhs <=> rhs;
+  }
+};
+
+template <class Value> indirect(Value) -> indirect<Value>;
+template <class Allocator, class Value>
+indirect(allocator_arg_t, Allocator, Value)
+    -> indirect<Value, typename allocator_traits<Allocator>::template rebind_alloc<Value>>;
+
+template <class T, class Allocator>
+  requires __cf::EnabledHash<T>
+struct hash<indirect<T, Allocator>> {
+  constexpr size_t operator()(const indirect<T, Allocator> &x) const noexcept {
+    if (x.valueless_after_move())
+      return 0;
+    return hash<T>{}(*x);
+  }
+};
+
+namespace pmr {
+template <class T> using indirect = std::indirect<T, polymorphic_allocator<T>>;
+} // namespace pmr
+} // namespace std
+#endif
