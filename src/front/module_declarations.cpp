@@ -13,10 +13,14 @@ ModuleDeclarations::Type
 ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
                                   Ty type, const Loc &loc) {
   ModuleDeclarations::Type result;
-  while (type->ptr() || type->ref()) {
+  while (type->ptr() || type->ref() || type->array()) {
     if (result.layers.size() >= ModuleDeclarations::max_layers)
       unsupported(loc, "a deeply nested type");
-    result.layers.push_back({type->k, type->is_const, type->is_volatile});
+    // Array cv is wholly determined by the element type.
+    if (type->array())
+      result.layers.push_back({K::Array, false, false, type->count});
+    else
+      result.layers.push_back({type->k, type->is_const, type->is_volatile});
     type = type->elem;
   }
   if (type->object()) {
@@ -183,6 +187,14 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
     if (type->ref() || (layer.kind != K::Ptr && (layer.constant || layer.vol)))
       fail(loc, "invalid reference layer in module interface",
            "E.module.image");
+    if (layer.kind == K::Array) {
+      try {
+        type = types.array(type, layer.count, loc);
+      } catch (const Error &e) {
+        fail(loc, e.what(), "E.module.image");
+      }
+      continue;
+    }
     auto next = types.indirect(type, layer.kind, loc);
     if (!next)
       fail(loc, "invalid indirect type in module interface", "E.module.image");
@@ -238,6 +250,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     f.name = path(signature.name);
     f.loc = loc;
     f.result = signature.result.intern(ctx, scope, loc);
+    if (f.result->array())
+      fail(loc, "array return in module interface", "E.module.image");
     f.defined = signature.defined;
     f.imported = true;
     f.variadic = signature.variadic;
@@ -246,8 +260,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     f.no_return = signature.no_return;
     for (auto &p : signature.parameters) {
       auto type = p.type.intern(ctx, scope, p.location);
-      if (type->k == K::Void)
-        fail(p.location, "void parameter in module interface",
+      if (type->k == K::Void || type->array())
+        fail(p.location, "invalid parameter in module interface",
              "E.module.image");
       f.params.push_back(
           ctx.variable(p.name, type, p.location, Storage::Parameter));

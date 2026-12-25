@@ -10,6 +10,8 @@ Json site(Loc loc) {
 }
 
 string_view kind_name(K kind) {
+  if (kind == K::Array)
+    return "array";
   return kind == K::Ptr   ? "pointer"
          : kind == K::Ref ? "lvalue-reference"
                           : "rvalue-reference";
@@ -21,6 +23,8 @@ Json describe(const Description &type) {
     auto kind = kind_name(layer.kind);
     layers.emplace_back(Json{
         {"kind", kind}, {"const", layer.constant}, {"volatile", layer.vol}});
+    if (layer.kind == K::Array)
+      layers.back()["count"] = layer.count;
   }
   return {{"base", type.base},
           {"record", type.record},
@@ -59,8 +63,12 @@ Description type(const Json &row) {
   auto &layers = row.at("layers").array();
   require(layers.size() <= ModuleDeclarations::max_layers);
   for (auto &layer : layers) {
-    result.layers.push_back({layer_kind(layer), layer.at("const").boolean(),
-                             layer.at("volatile").boolean()});
+    auto array = layer.at("kind").str() == "array";
+    auto count = array ? layer.at("count").integer() : 0;
+    require(count >= 0 && (array || layer.get("count").null()));
+    result.layers.push_back({array ? K::Array : layer_kind(layer),
+                             layer.at("const").boolean(),
+                             layer.at("volatile").boolean(), count});
   }
   return result;
 }

@@ -15,6 +15,7 @@ struct ModuleDeclarations {
     struct Layer {
       K kind;
       bool constant, vol;
+      int count = 0;
     };
     string base;
     bool constant = false, vol = false;

@@ -545,7 +545,11 @@ type alone cannot identify the alias.
 
 The [class importer](../src/front/module_records.cpp) creates identities
 before it visits the fields. Only by-value containment requires a
-definition at this point. The walk detects cycles, computes the target
+definition at this point. For an array field, follow all dimensions to
+the element before deciding if its class must be complete. Array bounds
+are stored from the innermost layer out. The importer checks each layer
+and rebuilds the array through the ordinary type system.
+The walk detects cycles, computes the target
 layout with the same field placement routine as a source definition
 and completes implicit special members. Named and unnamed bit-fields
 keep their positions. A completed reflected aggregate goes through

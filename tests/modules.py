@@ -353,6 +353,56 @@ static_assert(dealias(substitute(^^api::Any, {^^void})) == ^^const api::Item &);
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_arrays(self):
+            self.write("layout.cppm", """export module layout;
+export struct ZItem { int n; };
+export using Table = const ZItem[2][3];
+export struct ABox {
+  ZItem cells[2][3];
+  ABox *neighbors[2];
+};
+export using Unknown = const ZItem[];
+export int get(Table &t) {return t[1][2].n;}
+export int sum(const int values[][2]) {return values[0][0]+values[1][1];}""")
+            self.write("use.cpp", """import layout;
+static_assert(sizeof(Table)==6*sizeof(ZItem));
+static_assert(sizeof(ABox)==6*sizeof(ZItem)+2*sizeof(ABox*));
+int main() {
+  ABox b{};
+  b.neighbors[0] = &b;
+  b.neighbors[0]->cells[1][2].n = 30;
+  int values[2][2] = {{4, 0}, {0, 8}};
+  return get(b.cells) + sum(values);
+}""")
+            for year in (20, 23, 26):
+                flags = (f"-std=c++{year}",)
+                self.invoke("", *flags, "-c", "layout.cppm", "-o", "layout.o",
+                            "--module-semantic-only", "--module-output=layout.cfmi")
+                self.invoke("", *flags, "use.cpp", "layout.o", "--module-file=layout.cfmi",
+                            "-o", "app")
+                self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+            (self.path / "layout.cppm").unlink()
+            self.write("bad.cpp", "import layout;\nvoid set(Table &t){t[0][0].n = 3;}")
+            self.invoke("", *flags, "-fsyntax-only", "bad.cpp", "--module-file=layout.cfmi", ok=False)
+            self.write("bad.cpp", "import layout;\nint n = sizeof(Unknown);")
+            self.invoke("", *flags, "-fsyntax-only", "bad.cpp", "--module-file=layout.cfmi", ok=False)
+            saved = json.loads((self.path / "layout.cfmi").read_text())
+            declarations = saved["units"][0]["declarations"]
+            record = next(r for r in declarations["records"] if r["name"] == "ABox")
+            cells, links = (f["type"] for f in record["fields"])
+            self.assertEqual([l["count"] for l in cells["layers"]], [3, 2])
+            self.assertEqual([l["kind"] for l in links["layers"]], ["pointer", "array"])
+            for change in ({"count": -1}, {"count": 0}, {"count": 2147483647},
+                           {"count": 4}, {"const": True}, {"kind": "pointer"}):
+                with self.subTest(change=change):
+                    layer = cells["layers"][0]
+                    old = layer.copy()
+                    layer.update(change)
+                    self.write("bad.cfmi", json.dumps(saved))
+                    cells["layers"][0] = old
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_records(self):
             self.write("shape.cppm", """export module shape;
 export struct ZRow;
@@ -778,10 +828,10 @@ int detail(int x);
             self.diagnostic("E.module.target", "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
 
         def test_semantic_unsupported(self):
-            for decl in ("int x;", "using X = int[3];",
+            for decl in ("int x;", "using X = int(int);",
                          "export struct X{int f();};", "struct X{int x = 1;};",
                          "struct X{private: int x;};", "struct X{static int x;};",
-                         "struct X{using T = int;};", "struct X{int x[2];};",
+                         "struct X{using T = int;};", "struct X{int (*f)(int);};",
                          "export template<class T> T f(T x);",
                          "export template<class... T> using A = int;",
                          "export template<int N> using A = int;",

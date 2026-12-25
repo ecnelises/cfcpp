@@ -95,7 +95,7 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   result.parameter = parameter;
   if (fixed) {
     auto t = fixed->intern(ctx, scope, location);
-    if (t->plain != t || t->ptr() || t->ref())
+    if (t->plain != t || t->ptr() || t->ref() || t->array())
       invalid(location, "fixed type");
     result.fixed = t;
   } else if (!application.empty()) {

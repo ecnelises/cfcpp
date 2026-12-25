@@ -90,12 +90,15 @@ void ModuleDeclarations::restore_records(Context &ctx,
     r.align = std::max(r.align, entry.alignment);
     for (auto &f : entry.fields) {
       auto &loc = f.location;
-      auto type = f.type.intern(ctx, scope, loc);
-      if (type->object() && !type->record->complete) {
+      // Forming an array needs its complete element even inside a
+      // pointer to array. An array of pointers can remain recursive.
+      if (f.type.record &&
+          (f.type.layers.empty() || f.type.layers.front().kind == K::Array)) {
         auto nested = records.find(f.type.base);
         if (nested != records.end())
           visit(visit, nested->first, nested->second);
       }
+      auto type = f.type.intern(ctx, scope, loc);
       if (type->incomplete() || (r.is_union && type->ref()) ||
           (f.mutable_field && (type->ref() || type->is_const)))
         invalid(loc, "invalid field type");

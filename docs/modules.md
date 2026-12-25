@@ -234,7 +234,10 @@ in one build must agree on its representation.
 Class entries can describe forward declarations, structs, classes and
 unions with public data members. The [importer](../src/front/module_records.cpp)
 resolves mutually recursive pointers and recomputes field offsets and
-implicit special members. The [tests](../tests/modules.py) check the
+implicit special members. The table preserves array bounds, including
+a missing outer bound in an alias, and the element qualifiers. Fields
+can contain multidimensional arrays of classes and arrays of pointers
+to an enclosing class. The [tests](../tests/modules.py) check the
 layout on every target. They also import the result of a C++26
 `define_aggregate` call through a second aggregate and a re-exported
 template, after deleting the original source files. The producer needs
