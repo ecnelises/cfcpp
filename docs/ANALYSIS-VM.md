@@ -155,23 +155,27 @@ A trap under a proposed set can exclude that interpretation. One failed
 interpretation alone does not justify diagnosing the program for every set.
 
 The [object model in the protocol](protocol.md#implicit-object-analysis)
-varies scalar element lifetimes at the switch to an array member. No
-values are initialized by the choice. It records the VM's ordinary
-policy first. Each alternative starts with a fresh VM. The rest of the
-path can visit different choices. The scheduler and argument order
-stay fixed. Explicit `start_lifetime`, constant evaluation and assignments
-to the active member use the ordinary execution policy.
+varies scalar element lifetimes at the switch to an array member, and
+also explores binary implicit-creation choices for allocations
+(`malloc`, `__cf_new`, `__cf_new_array`) and raw byte copies (`memcpy`,
+`memmove`). No values are initialized by the choice. It records the VM's
+ordinary policy first. Each alternative starts with a fresh VM. The rest
+of the path can visit different choices. The scheduler and argument
+order stay fixed. Explicit `start_lifetime`, constant evaluation and
+assignments to the active member use the ordinary execution policy.
 
-* More than five elements increments `creation.oversize` and reports
+* More than five union array elements, or an allocation/byte copy larger
+  than 64 bytes, increments `creation.oversize` and reports
   `element-bound`. A multidimensional array or a non-scalar element
   increments `creation.unsupported` and reports `element-type`.
 * A bound or unmodeled switch prevents `modeled_orders_exhausted`.
-  Exhaustion refers only to these candidate sets. The model does not
-  search arbitrary storage from allocation, byte transfers or other
-  implicit creation operations.
+  Exhaustion refers only to these candidate sets. Other implicit
+  creation operations outside union array switches, bounded allocations
+  and raw byte copies remain outside this search.
 * The [tests](../tests/object_sets.py) check alternative paths through
-  later indirect writes, erroneous reads, repeated switches, replay
-  mismatches and selection of the corresponding lifetime log.
+  later indirect writes, erroneous reads, repeated switches, `malloc`
+  and `memcpy` combinations, oversize exclusions, replay mismatches and
+  selection of the corresponding lifetime log.
 
 ## Extend single-execution evidence
 

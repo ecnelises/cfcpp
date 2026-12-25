@@ -116,8 +116,10 @@ and can explain stale pointers after [partial storage reuse](../tests/conformanc
 The VM distinguishes [nested storage providers](../tests/conformance/cases/library/launder-nested-provider.cpp)
 from the objects they contain. [Implicit object analysis](protocol.md#implicit-object-analysis)
 explores candidate element lifetimes when an assignment switches a
-union to an array member. Extend the search to allocation and byte copies.
-Keep model limitations and resource exhaustion separate from violations.
+union to an array member, and binary implicit-creation choices for
+allocations (`malloc`, `operator new`, `operator new[]` up to 64 bytes)
+and raw byte copies (`memcpy`, `memmove` up to 64 bytes). Keep model
+limitations and resource exhaustion separate from violations.
 
 ## P2 · Compare experimental wording
 

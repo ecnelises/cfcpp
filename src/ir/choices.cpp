@@ -12,6 +12,18 @@ vector<unsigned> source_order(size_t count) {
 }
 
 bool CreationSet::advance() {
+  if (kind != Kind::UnionArray) {
+    if (all_first) {
+      if (!mask)
+        return false;
+      --mask;
+      return true;
+    }
+    if (mask >= 1u)
+      return false;
+    ++mask;
+    return true;
+  }
   unsigned end = 1u << elements;
   for (auto next = mask;;) {
     if (all_first) {
@@ -30,7 +42,9 @@ bool CreationSet::advance() {
 size_t Decision::remaining(bool exploring) const {
   if (creation.elements) {
     if (!exploring)
-      return (1u << (creation.elements - 1)) - 1;
+      return creation.kind == CreationSet::Kind::UnionArray
+                 ? (1u << (creation.elements - 1)) - 1
+                 : 1;
     auto set = creation;
     size_t count = 0;
     while (set.advance())
@@ -79,18 +93,25 @@ Result<void> AnalysisOptions::validate() const {
     auto &set = choice.creation;
     if (objects()) {
       ++occurrence;
+      bool valid_set =
+          set.kind == CreationSet::Kind::UnionArray
+              ? (set.elements >= 2 &&
+                 set.elements <= CreationSet::max_elements &&
+                 set.assigned < set.elements &&
+                 set.mask < (1u << set.elements) &&
+                 (set.mask & (1u << set.assigned)))
+              : ((set.kind == CreationSet::Kind::Allocation ||
+                  set.kind == CreationSet::Kind::ByteCopy) &&
+                 set.elements == 1 && set.assigned == 0 && set.mask <= 1u);
       if (choice.site.empty() || choice.occurrence != occurrence ||
           !choice.order.empty() || !choice.runnable.empty() || choice.from ||
           !choice.thread || choice.thread > 100000001 || !choice.step ||
-          choice.step > 100000000 || set.element_type.empty() ||
-          set.elements < 2 || set.elements > CreationSet::max_elements ||
-          set.assigned >= set.elements || set.mask >= (1u << set.elements) ||
-          !(set.mask & (1u << set.assigned)))
+          choice.step > 100000000 || set.element_type.empty() || !valid_set)
         return failure("invalid replay object set", "E.analysis.options");
       continue;
     }
     if (set.elements || set.assigned || set.mask || !set.element_type.empty() ||
-        set.all_first)
+        set.all_first || set.kind != CreationSet::Kind::UnionArray)
       return failure("unexpected object set", "E.analysis.options");
     if (threads()) {
       auto &ready = choice.runnable;
@@ -308,8 +329,8 @@ unsigned ChoiceTrace::select_objects(string site, CreationSet set,
     auto &old = expected.creation;
     if (expected.site != site || expected.occurrence != position + 1 ||
         expected.step != step || expected.thread != thread ||
-        old.elements != set.elements || old.assigned != set.assigned ||
-        old.element_type != set.element_type)
+        old.kind != set.kind || old.elements != set.elements ||
+        old.assigned != set.assigned || old.element_type != set.element_type)
       mismatch("array activation differs from the recorded path");
     set.mask = old.mask;
   }

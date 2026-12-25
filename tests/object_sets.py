@@ -36,8 +36,15 @@ def object_set_tests(job, submit, replay):
             assert len(path["choices"]) == len(path["creation"]["locations"])
             for i, choice in enumerate(path["choices"], 1):
                 assert choice["occurrence"] == i and choice["thread"] > 0 and choice["step"] > 0
-                assert 2 <= choice["elements"] <= 5 and choice["element_type"]
-                assert choice["assigned"] in choice["created"]
+                op = choice.get("operation", "union-array")
+                assert choice["element_type"]
+                if op == "union-array":
+                    assert 2 <= choice["elements"] <= 5
+                    assert choice["assigned"] in choice["created"]
+                else:
+                    assert op in ("allocation", "byte-copy")
+                    assert choice["elements"] == 1 and choice["assigned"] == 0
+                    assert choice["created"] in ([], [0])
                 assert choice["created"] == sorted(set(choice["created"]))
         replay(result)
         return result
@@ -179,3 +186,65 @@ int main(){ U u{.k=1}; u.a[0].n=42; return u.a[0].n; }""", "element-type")]:
         error = submit(request(source, mode="replay", choices=decisions), "failed")
         assert error["diagnostics"][0]["code"] == "E.analysis.replay"
     submit(request(source, quantum=4), "failed")
+
+    # Allocation and raw byte copies add binary implicit-creation choices.
+    malloc_src = """extern "C" void *malloc(unsigned long);
+extern "C" void free(void *);
+int main() {
+  int *p = static_cast<int *>(malloc(sizeof(int)));
+  *p = 42;
+  int r = *p;
+  free(p);
+  return r;
+}"""
+    alloc_res = observed(request(malloc_src))["analysis"]
+    assert alloc_res["modeled_orders_exhausted"] and not alloc_res["limits_hit"]
+    assert len(alloc_res["paths"]) == 2
+    p0, p1 = alloc_res["paths"]
+    assert p0["choices"][0]["operation"] == "allocation"
+    assert p0["choices"][0]["site"] == "allocation:malloc"
+    assert p0["choices"][0]["created"] == [0]
+    assert p0["execution"]["return"]["decimal"] == "42"
+    assert p1["choices"][0]["created"] == []
+    assert p1["assessment"] == "rejected-candidate"
+    assert p1["diagnostics"][0]["code"] == "E.vm.ub.lifetime"
+    for path in alloc_res["paths"]:
+        repeated = observed(request(malloc_src, mode="replay", choices=path["choices"]))
+        assert repeated["analysis"]["paths"] == [path]
+    mismatch = submit(request(malloc_src, mode="replay",
+                              choices=[dict(p0["choices"][0], operation="byte-copy")]),
+                      "failed")
+    assert mismatch["diagnostics"][0]["code"] == "E.analysis.replay"
+
+    copy_src = """extern "C" void *malloc(unsigned long);
+extern "C" void free(void *);
+extern "C" void *memcpy(void *, const void *, unsigned long);
+int main() {
+  int src = 42;
+  int *p = static_cast<int *>(malloc(sizeof(int)));
+  memcpy(p, &src, sizeof(int));
+  int r = *p;
+  free(p);
+  return r;
+}"""
+    copy_res = observed(request(copy_src))["analysis"]
+    assert copy_res["modeled_orders_exhausted"] and not copy_res["limits_hit"]
+    assert len(copy_res["paths"]) == 4
+    expected_pairs = [([0], [0]), ([0], []), ([], [0]), ([], [])]
+    assert [(p["choices"][0]["created"], p["choices"][1]["created"])
+            for p in copy_res["paths"]] == expected_pairs
+    assert [p["choices"][1]["operation"] for p in copy_res["paths"]] == ["byte-copy"] * 4
+    assert [p["assessment"] for p in copy_res["paths"]] == [
+        "no-violation-observed", "rejected-candidate",
+        "no-violation-observed", "rejected-candidate"]
+    for path in copy_res["paths"]:
+        repeated = observed(request(copy_src, mode="replay", choices=path["choices"]))
+        assert repeated["analysis"]["paths"] == [path]
+
+    oversize_alloc = malloc_src.replace("sizeof(int)", "128")
+    over = observed(request(oversize_alloc))["analysis"]
+    assert not over["paths"][0]["choices"]
+    assert over["paths"][0]["assessment"] == "incomplete"
+    assert over["limits_hit"] == ["element-bound"]
+    assert not over["modeled_orders_exhausted"]
+    assert over["paths"][0]["creation"]["oversize"] == "1"

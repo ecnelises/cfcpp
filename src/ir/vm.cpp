@@ -1273,7 +1273,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
         if (name == "memcpy" && a.origin.owner == b.origin.owner &&
             std::max(a.bits, b.bits) - std::min(a.bits, b.bits) < n)
           ub("overlap", "overlapping memcpy ranges");
-        copy(a, b, n);
+        copy(a, b, n, false, name);
         return a;
       }
       if (name == "memset") {
@@ -1308,12 +1308,29 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   }
   if (args.size() == 1) {
     Value v = args[0];
+    auto allocate_implicit = [&](Storage storage) -> Value {
+      auto ptr = alloc(v.bits, storage);
+      if (ptr.bits && choices && choices->options.objects() && !strict &&
+          v.bits > 0) {
+        if (v.bits > CreationSet::max_allocation_bytes)
+          ++choices->creations.oversize;
+        else {
+          auto mask = choices->select_objects(
+              "allocation:" + name,
+              {1, 0, 1, "byte", true, CreationSet::Kind::Allocation},
+              unsigned(current->id), unsigned(steps), observation_location());
+          if (!mask)
+            memory.at(ptr.bits).initialized.assign(v.bits, Inactive);
+        }
+      }
+      return ptr;
+    };
     if (name == "malloc" && !strict)
-      return alloc(v.bits, Heap);
+      return allocate_implicit(Heap);
     if (name == "__cf_new")
-      return alloc(v.bits, ScalarNew);
+      return allocate_implicit(ScalarNew);
     if (name == "__cf_new_array")
-      return alloc(v.bits, ArrayNew);
+      return allocate_implicit(ArrayNew);
     if ((name == "free" && !strict) || name == "__cf_delete" ||
         (!strict && name == "__cf_operator_release") ||
         name == "__cf_delete_array") {

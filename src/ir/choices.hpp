@@ -8,10 +8,13 @@ namespace cf {
 // Bit i means the lifetime of element i starts. Every interpretation
 // includes the assigned element. No element is initialized by the choice.
 struct CreationSet {
+  enum class Kind { UnionArray, Allocation, ByteCopy };
   static constexpr unsigned max_elements = 5;
+  static constexpr size_t max_allocation_bytes = 64;
   unsigned elements = 0, assigned = 0, mask = 0;
   string element_type;
   bool all_first = false;
+  Kind kind = Kind::UnionArray;
   bool advance();
 };
 // Occurrences are local to a path. Argument choices count each static

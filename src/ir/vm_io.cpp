@@ -6,9 +6,12 @@
 #include <cmath>
 
 namespace cf::ir {
-void VM::copy(Value a, Value b, size_t n, bool aggregate) {
+void VM::copy(Value a, Value b, size_t n, bool aggregate,
+              string_view copy_name) {
+  bool object_copy = !aggregate && !copy_name.empty() && choices &&
+                     choices->options.objects() && !strict && n > 0;
   auto [source, off] = resolve(b, n, false, 1, aggregate);
-  auto [dest, pos] = resolve(a, n, true, 1, aggregate);
+  auto [dest, pos] = resolve(a, n, true, 1, aggregate || object_copy);
   if (n)
     dest->last_write = generation;
   // A trivial aggregate transfer copies representations, including inactive
@@ -76,6 +79,18 @@ void VM::copy(Value a, Value b, size_t n, bool aggregate) {
   copy_members(*dest, a, *source, b, n);
   dest->initialized.replace(pos, n, init);
   dest->pointers.insert(origins.begin(), origins.end());
+  if (object_copy) {
+    if (n > CreationSet::max_allocation_bytes)
+      ++choices->creations.oversize;
+    else {
+      auto mask = choices->select_objects(
+          "copy:" + string(copy_name),
+          {1, 0, 1, "byte", true, CreationSet::Kind::ByteCopy},
+          unsigned(current->id), unsigned(steps), observation_location());
+      if (!mask)
+        dest->initialized.replace(pos, n, n, Inactive);
+    }
+  }
 }
 string VM::cstring(Value p, size_t max) {
   string result;

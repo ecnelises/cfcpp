@@ -103,10 +103,11 @@
         "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
         "step": {"type": "integer", "minimum": 1, "maximum": 100000000},
         "thread": {"$ref": "#/$defs/thread_id"},
+        "operation": {"enum": ["union-array", "allocation", "byte-copy"]},
         "element_type": {"type": "string", "minLength": 1},
-        "elements": {"type": "integer", "minimum": 2, "maximum": 5},
+        "elements": {"type": "integer", "minimum": 1, "maximum": 5},
         "assigned": {"type": "integer", "minimum": 0, "maximum": 4},
-        "created": {"type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true,
+        "created": {"type": "array", "minItems": 0, "maxItems": 5, "uniqueItems": true,
                     "items": {"type": "integer", "minimum": 0, "maximum": 4}}
       }
     },

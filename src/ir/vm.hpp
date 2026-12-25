@@ -304,7 +304,8 @@ class VM {
   Value next_argument(Value list, Type type, string_view spelling,
                       bool string_input);
   Value invoke(const string &name, vector<Value> args);
-  void copy(Value dest, Value source, size_t n, bool aggregate = false);
+  void copy(Value dest, Value source, size_t n, bool aggregate = false,
+            string_view copy_name = {});
   string cstring(Value p, size_t max = SIZE_MAX);
   struct File {
     enum Kind : unsigned {

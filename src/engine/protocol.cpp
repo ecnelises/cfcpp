@@ -201,15 +201,28 @@ CompileRequest configure(const MemoryProject &memory, const Json &project) {
 
 Decision object_choice(const Json &choice) {
   keys(choice, {"site", "occurrence", "step", "thread", "element_type",
-                "elements", "assigned", "created"});
+                "elements", "assigned", "created", "operation"});
   Decision result;
   result.site = text(choice, "site");
   result.occurrence = limit(choice, "occurrence", 0, 1, 64);
   result.step = limit(choice, "step", 0, 1, 100000000);
   result.thread = limit(choice, "thread", 0, 1, 100000001);
   auto &set = result.creation;
+  auto operation = text(choice, "operation", "union-array");
+  if (operation == "union-array")
+    set.kind = CreationSet::Kind::UnionArray;
+  else if (operation == "allocation")
+    set.kind = CreationSet::Kind::Allocation;
+  else if (operation == "byte-copy")
+    set.kind = CreationSet::Kind::ByteCopy;
+  else
+    invalid("invalid object creation operation");
   set.element_type = text(choice, "element_type");
-  set.elements = limit(choice, "elements", 0, 2, CreationSet::max_elements);
+  int min_elements = set.kind == CreationSet::Kind::UnionArray ? 2 : 1;
+  int max_elements = set.kind == CreationSet::Kind::UnionArray
+                         ? int(CreationSet::max_elements)
+                         : 1;
+  set.elements = limit(choice, "elements", 0, min_elements, max_elements);
   set.assigned = limit(choice, "assigned", -1, 0, int(set.elements) - 1);
   int previous = -1;
   for (auto &value : choice.at("created").array()) {
@@ -474,6 +487,10 @@ Json analysis_result(AnalysisReport &report) {
             created.emplace_back(i);
         item["step"] = choice.step;
         item["thread"] = choice.thread;
+        if (set.kind != CreationSet::Kind::UnionArray)
+          item["operation"] = set.kind == CreationSet::Kind::Allocation
+                                  ? "allocation"
+                                  : "byte-copy";
         item["element_type"] = set.element_type;
         item["elements"] = set.elements;
         item["assigned"] = set.assigned;

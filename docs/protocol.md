@@ -150,7 +150,13 @@ order. Use `--implicit-objects --replay-choices FILE` with one path's
 For a one-dimensional array of two to five scalar elements there are
 2^(N−1) sets. C++20 and C++23 visit the full set first. C++26 starts
 with just the assigned element. The remaining sets follow descending
-or ascending bit-mask order respectively. See the
+or ascending bit-mask order respectively. Allocations (`malloc`,
+`__cf_new`, `__cf_new_array`) and raw byte copies (`memcpy`, `memmove`)
+up to 64 bytes emit an optional `"operation"` field (`"allocation"` or
+`"byte-copy"`, omitted for union arrays) with `elements: 1`,
+`assigned: 0`, and `created` equal to `[0]` or `[]`. Larger allocations
+and byte copies increment `creation.oversize` and report
+`element-bound`. See the
 [scope and exclusions](ANALYSIS-VM.md#implicit-object-sets).
 
 ## Thread schedule analysis
