@@ -262,6 +262,22 @@ function parameter still uses its own form of initialization.
 * The fast path for a base subobject adjustment checks both `const`
   and `volatile` before applying an implicit pointer conversion.
 
+### Check named pointer and reference casts
+
+The [cast checker](../src/front/cast.cpp) keeps a
+[`static_cast`](https://eel.is/c++draft/expr.static.cast) request
+distinct from the combinations permitted by a C-style cast. After
+ordinary reference binding and conversion functions, it checks whether
+a category change or an inverse base adjustment is available. The
+subobject path retains the existing virtual-base check.
+
+The scalar converter checks pointer conversions after decay and base
+adjustment. It can convert a qualified `void*` back to a suitably
+qualified object pointer. The [qualification cases](../tests/conformance/cases/language/static-conversion-nested.cpp)
+exercise an intervening const pointer. The
+[negative control](../tests/conformance/cases/diagnostics/static-conversion-nested.cpp)
+would allow a write through an alias.
+
 ### Determine copy and move operations
 
 [Class completion](../src/front/assignment.cpp) derives the parameter

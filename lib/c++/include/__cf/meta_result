@@ -9,14 +9,19 @@ consteval size_t __cf_meta_extent(info, unsigned);
 consteval bool __cf_meta_literal(const void *);
 consteval info __cf_meta_reflect(info, const void *);
 consteval info __cf_meta_reflect_object(info, const void *);
-consteval info __cf_meta_reflect_function(info, const void *);
+// The second argument has the actual function pointer type. Avoid
+// converting it to an object pointer in a constant expression.
+consteval info __cf_meta_reflect_function(info, ...);
 consteval info __cf_meta_array(info, const void *, size_t, info);
 consteval void *__cf_meta_ptr_extract(info, info);
 }
 template <class T> consteval T extract(info r) {
   using U = remove_reference_t<T>;
-  return static_cast<T>(
-      *static_cast<U *>(__detail::checked(__cf_meta_ptr_extract(r, ^^T))));
+  if constexpr (is_function_v<U>)
+    throw exception("reference extraction requires an object", ^^extract<T>);
+  else
+    return static_cast<T>(
+        *static_cast<U *>(__detail::checked(__cf_meta_ptr_extract(r, ^^T))));
 }
 
 template <class T> consteval info reflect_constant(T value) {
@@ -30,8 +35,7 @@ template <class T> consteval info reflect_object(T &obj) {
 }
 template <class T> consteval info reflect_function(T &fn) {
   static_assert(is_function_v<T>);
-  return __detail::checked(__cf_meta_reflect_function(
-      ^^T, static_cast<const void *>(std::addressof(fn))));
+  return __detail::checked(__cf_meta_reflect_function(^^T, std::addressof(fn)));
 }
 } // namespace meta
 

@@ -455,6 +455,7 @@ class Parser {
   enum class Conversion {
     Implicit,
     Explicit,
+    StaticCast,
     Condition,
     Direct,
     DirectList,
@@ -465,6 +466,7 @@ class Parser {
   Expr convert(Expr value, Ty to, Conversion mode = Conversion::Implicit);
   Expr apply_conversion(Expr value, Ty to, Conversion mode,
                         ConversionEvent &trace);
+  bool static_reference(Expr value, Ty target);
   Expr named_cast(const Token &op, Expr value, Ty target);
   Expr boolean(Expr value) {
     return convert(value, ty[K::Bool], Conversion::Condition);

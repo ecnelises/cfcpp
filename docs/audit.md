@@ -169,6 +169,14 @@ make differential DIFFERENTIAL_FLAGS="--filter '/probe-local-|/init-null-|/init-
   after selecting a conversion function. EDG observations here only
   check translation.
 
+* Both EDG modes accept [restoring an array bound](../tests/conformance/cases/diagnostics/static-conversion-array-bound.cpp)
+  and [initializing a bool reference](../tests/conformance/cases/diagnostics/static-conversion-null-reference.cpp)
+  by `static_cast`. Its GNU mode also accepts a
+  [function pointer cast to void pointer](../tests/conformance/cases/diagnostics/static-conversion-function-void.cpp).
+  GCC 14, Clang 19 and cfcpp reject these casts. The reference test
+  passes its result to a function so the C++26 check on returning a
+  reference to a temporary cannot hide acceptance of the cast.
+
 ### Read a library difference
 
 ~~~sh

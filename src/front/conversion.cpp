@@ -19,7 +19,9 @@ struct Parser::ConversionEvent : SemanticEvent {
   ConversionEvent(Context &ctx, Expr source, Ty target, Conversion mode,
                   bool unevaluated)
       : SemanticEvent(ctx,
-                      mode != Conversion::Explicit && source->type != target
+                      mode != Conversion::Explicit &&
+                              mode != Conversion::StaticCast &&
+                              source->type != target
                           ? "conversion.implicit"
                           : "",
                       target->ref() ? "dcl.init.ref" : "conv", source->loc) {
@@ -113,7 +115,8 @@ Expr Parser::convert(Expr e, Ty to, Conversion mode) {
 
 Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
                               ConversionEvent &trace) {
-  bool explicit_cast = mode == Conversion::Explicit;
+  bool named = mode == Conversion::StaticCast;
+  bool explicit_cast = named || mode == Conversion::Explicit;
   bool direct = mode != Conversion::Implicit && mode != Conversion::CopyList;
   bool list = mode == Conversion::DirectList || mode == Conversion::CopyList;
   if (e->kind == N::Init && !e->type) {
@@ -153,7 +156,13 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     check_narrowing(to, e);
   if (to->ref()) {
     Ty t = to->elem;
-    if (rank(e, to) >= 99 && !explicit_cast)
+    int cost = rank(e, to);
+    if (named && cost >= 99 && !static_reference(e, to))
+      diagnostic(loc,
+                 "invalid static_cast from '" + e->type->name + "' to '" +
+                     to->name + "'",
+                 "E.cast.static");
+    if (cost >= 99 && !explicit_cast)
       diagnostic(loc,
                  "cannot bind '" + to->name + "' to '" + e->type->name + "'",
                  "E.type.reference");
@@ -190,7 +199,7 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     trace.step("reference-binding", "dcl.init.ref");
     if (explicit_cast) {
       auto n = ctx.make(N::Cast, loc, t, {e}, "reference");
-      n->lvalue = to->k == K::Ref;
+      n->lvalue = to->k == K::Ref || t->k == K::Fn;
       n->xvalue = !n->lvalue;
       return n;
     }
@@ -219,6 +228,9 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     if (explicit_cast)
       complete_class(dst, loc);
     int delta = base_offset(src->record, dst->record);
+    if (named && pointer_pair && !includes_cv(dst, src))
+      diagnostic(loc, "static_cast drops a base or derived pointer qualifier",
+                 "E.cast.static");
     if (delta >= 0 &&
         (!pointer_pair || explicit_cast || includes_cv(dst, src))) {
       if (trace) {
@@ -263,6 +275,17 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   // [dcl.init] Direct-initializing bool evaluates the nullptr_t operand
   // and produces false. Keep that evaluation even if the value is known.
   bool null_bool = direct && from->k == K::Null && to->k == K::Bool;
+  // A named cast cannot fall through to the C-style reinterpretation
+  // rules. The remaining pointer conversion is from suitably qualified
+  // void* to a pointer to an object. Downcasts were adjusted above.
+  if (named && cost >= 99 && !null_bool &&
+      (from->ptr() || to->ptr() || from->k == K::Null || to->k == K::Null) &&
+      !(pointer_pair && src->k == K::Void && dst->k != K::Fn &&
+        includes_cv(dst, src)))
+    diagnostic(loc,
+               "invalid static_cast from '" + from->name + "' to '" + to->name +
+                   "'",
+               "E.cast.static");
   if (cost >= 99 && !null_bool &&
       !(explicit_cast && from->scalar() && to->scalar() && from->k != K::Info &&
         to->k != K::Info &&

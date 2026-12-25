@@ -48,6 +48,13 @@ can therefore read different values through the same reflection.
 `constant_of` captures a value. `object_of` identifies an object with static
 storage duration. `extract<T&>` binds a reference when permitted.
 
+* [Function reflection](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.result)
+  passes the selected function pointer through the constant evaluation
+  service with its original type. The [overload test](../tests/conformance/cases/library/reflect-function-overloads.cpp)
+  checks two signatures, one with `noexcept`. Use
+  [pointer extraction](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.extract)
+  to call the function. Asking for a function reference reports
+  [a reflection exception](../tests/conformance/cases/library/reflect-function-extract-ref.cpp).
 * A reflected scalar has a type and a target value. Class values use the
   same template parameter objects as ordinary constant template arguments.
   [Separate units](../tests/conformance/cases/library/reflect-object-units.cpp)

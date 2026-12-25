@@ -37,6 +37,26 @@ bool reinterpret_value(Ty from, Ty to) {
 }
 } // namespace
 
+// [expr.static.cast] Additional reference cases after ordinary binding
+// and direct conversion functions have been tried. A cast can change
+// value category or reverse a base conversion, but cannot drop cv.
+bool Parser::static_reference(Expr value, Ty target) {
+  auto from = value->type;
+  auto to = target->elem;
+  if (!includes_cv(to, from) || (target->k == K::Ref && !value->lvalue))
+    return false;
+  if (similar_types(from, to))
+    return target->k == K::RRef && value->lvalue &&
+           qualification_conversion(from, to);
+  if (!from->object() || !to->object())
+    return false;
+  complete_class(to, value->loc);
+  if (base_offset(to->record, from->record) >= 0)
+    return true; // The adjustment rejects a virtual base.
+  return target->k == K::RRef && value->lvalue &&
+         base_offset(from->record, to->record) >= 0;
+}
+
 Expr Parser::named_cast(const Token &op, Expr value, Ty target) {
   auto loc = op.loc;
   if (op.is("static_cast")) {
@@ -53,7 +73,7 @@ Expr Parser::named_cast(const Token &op, Expr value, Ty target) {
     // through a decltype(auto) return.
     if (target->object())
       return construct(target, {value}, loc);
-    return convert(value, target, Conversion::Explicit);
+    return convert(value, target, Conversion::StaticCast);
   }
 
   bool qualify = op.is("const_cast");

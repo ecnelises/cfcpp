@@ -2340,3 +2340,58 @@ support = "partial"
 positive = ["language/cv-pointer-upcast"]
 negative = ["diagnostics/cv-pointer-volatile"]
 boundary = ["diagnostics/cv-pointer-mixed"]
+
+[static-base-cv]
+clause = "expr.static.cast"
+claim = "Static adjustment between a base and derived subobject preserves qualifiers and null values in both directions."
+support = "partial"
+positive = ["language/static-conversion-base", "language/static-conversion-reference"]
+negative = ["diagnostics/static-conversion-base", "diagnostics/static-conversion-down", "diagnostics/static-conversion-base-reference", "diagnostics/static-conversion-down-reference"]
+boundary = ["language/static-conversion-c-style"]
+
+[static-pointer-domains]
+clause = "expr.static.cast"
+claim = "Restrict static conversions involving object and function pointers to permitted standard conversions and suitably qualified void pointer conversions."
+support = "partial"
+positive = ["language/static-conversion-void", "language/static-conversion-function"]
+negative = ["diagnostics/static-conversion-from-void", "diagnostics/static-conversion-to-void", "diagnostics/static-conversion-function-void", "diagnostics/static-conversion-unrelated"]
+boundary = ["diagnostics/static-conversion-function", "diagnostics/static-conversion-enum", "diagnostics/static-conversion-array-decay"]
+
+[static-nested-qualification]
+clause = "expr.static.cast"
+claim = "Preserve nested qualification and array bounds when checking static casts between pointer types."
+support = "partial"
+positive = ["language/static-conversion-nested"]
+negative = ["diagnostics/static-conversion-nested"]
+boundary = ["diagnostics/static-conversion-array-bound"]
+
+[static-null-domain]
+clause = "expr.static.cast"
+claim = "Distinguish a null pointer constant conversion from reinterpreting the representation of an integer or nullptr_t."
+support = "partial"
+positive = ["language/static-conversion-null"]
+negative = ["diagnostics/static-conversion-integer-null", "diagnostics/static-conversion-null-integer"]
+boundary = ["diagnostics/address-target-integer", "diagnostics/static-conversion-null-reference"]
+
+[static-reference-compatibility]
+clause = "expr.static.cast"
+claim = "Check the cv-qualification and category of a static reference cast while admitting a converted temporary and explicit conversion to a reference."
+support = "partial"
+positive = ["language/static-conversion-reference", "language/static-conversion-explicit-ref"]
+negative = ["diagnostics/static-conversion-const-reference", "diagnostics/static-conversion-rvalue-cv", "diagnostics/static-conversion-rvalue-const", "diagnostics/static-conversion-unrelated-reference", "diagnostics/static-conversion-temporary"]
+boundary = ["language/static-conversion-materialize", "diagnostics/static-conversion-down-reference"]
+
+[reflection-function-address]
+clause = "meta.reflection.result"
+claim = "Reflect the function designated by a reference of its own type, retaining the selected overload and exception specification."
+support = "partial"
+years = [26]
+positive = ["library/reflect-function-identity", "library/reflect-function-overloads"]
+
+[reflection-function-extraction]
+clause = "meta.reflection.extract"
+claim = "Extract a compatible function pointer and report a reflection exception when asked for a reference to a function instead of an object."
+support = "partial"
+years = [26]
+positive = ["library/reflect-function-pointer", "library/reflect-function-overloads"]
+boundary = ["library/reflect-function-extract-ref"]
