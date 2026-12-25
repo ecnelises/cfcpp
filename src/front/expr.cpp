@@ -317,30 +317,6 @@ Expr Parser::prefix() {
   }
   if (take("throw"))
     return throw_expression(t.loc);
-  if (take("__builtin_cfcpp_exception")) {
-    need("(");
-    auto action = identifier().text;
-    auto type = ty[K::Void];
-    Args args;
-    if (action == "get_terminate" || action == "set_terminate") {
-      type = ty.ptr(ty.function(ty[K::Void], {}));
-      if (action == "set_terminate") {
-        need(",");
-        args.push_back(convert(expression(2), type));
-      }
-    } else if (action == "count")
-      type = ty[K::Int];
-    else if (action == "current")
-      type = ty.ptr(ty[K::Void]);
-    else if (action == "retain" || action == "release" || action == "rethrow") {
-      need(",");
-      args.push_back(convert(expression(2), ty.ptr(ty[K::Void])));
-    } else if (action != "terminate")
-      diagnostic(t.loc, "invalid exception operation");
-    need(")");
-    ctx.exceptions = true;
-    return ctx.make(N::ExceptionOp, t.loc, type, std::move(args), action);
-  }
   if (take("typeid"))
     return postfix(type_id_expression(t.loc));
   if (take("dynamic_cast")) {
@@ -377,54 +353,6 @@ Expr Parser::prefix() {
     pop();
   if (take("new"))
     return allocation(t.loc, false, global_storage);
-  if (take("__builtin_launder")) {
-    need("(");
-    auto p = decay(expression(2));
-    need(")");
-    if (!p->type->ptr() || p->type->elem->k == K::Void ||
-        p->type->elem->k == K::Fn)
-      diagnostic(t.loc, "launder requires a pointer to an object",
-                 "E.lifetime.type");
-    return ctx.make(N::Launder, t.loc, p->type, {p});
-  }
-  if (take("__builtin_cfcpp_start_lifetime_as")) {
-    since(23, t.loc, "explicit object creation in storage");
-    need("(");
-    auto p = decay(expression(2));
-    if (!p->type->ptr() || p->type->elem->incomplete() ||
-        p->type->elem->k == K::Void || p->type->elem->k == K::Fn)
-      diagnostic(t.loc, "start_lifetime_as requires a complete object type",
-                 "E.lifetime.type");
-    need(",");
-    auto count = convert(expression(2), ty.size_type());
-    need(",");
-    Args arguments{p, count, boolean(expression(2))};
-    if (take(",")) {
-      arguments.push_back(boolean(expression(2)));
-      need(",");
-      arguments.push_back(boolean(expression(2)));
-    }
-    need(")");
-    return ctx.make(N::StartLifetime, t.loc, p->type, std::move(arguments),
-                    "as");
-  }
-  if (take("__builtin_cfcpp_start_lifetime")) {
-    since(26, t.loc, "explicit lifetime start");
-    need("(");
-    auto object = expression(2);
-    need(")");
-    if (!object->type || !object->lvalue || object->type->incomplete() ||
-        (!object->type->array() && !object->type->object()))
-      diagnostic(t.loc, "start_lifetime requires a complete aggregate lvalue",
-                 "E.lifetime.type");
-    return ctx.make(N::StartLifetime, t.loc, ty[K::Void], {object});
-  }
-  if (take("__builtin_cfcpp_construct_at"))
-    return allocation(t.loc, true);
-  if (take("__builtin_cfcpp_allocate"))
-    return storage_operation(t.loc, false);
-  if (take("__builtin_cfcpp_deallocate"))
-    return storage_operation(t.loc, true);
   if (take("delete")) {
     bool array = take("[");
     if (array)
@@ -505,6 +433,78 @@ Expr Parser::primary() {
       e->parenthesized = true;
     return e;
   }
+  if (take("__builtin_cfcpp_exception")) {
+    need("(");
+    auto action = identifier().text;
+    auto type = ty[K::Void];
+    Args args;
+    if (action == "get_terminate" || action == "set_terminate") {
+      type = ty.ptr(ty.function(ty[K::Void], {}));
+      if (action == "set_terminate") {
+        need(",");
+        args.push_back(convert(expression(2), type));
+      }
+    } else if (action == "count")
+      type = ty[K::Int];
+    else if (action == "current")
+      type = ty.ptr(ty[K::Void]);
+    else if (action == "retain" || action == "release" || action == "rethrow") {
+      need(",");
+      args.push_back(convert(expression(2), ty.ptr(ty[K::Void])));
+    } else if (action != "terminate")
+      diagnostic(t.loc, "invalid exception operation");
+    need(")");
+    ctx.exceptions = true;
+    return ctx.make(N::ExceptionOp, t.loc, type, std::move(args), action);
+  }
+  if (take("__builtin_launder")) {
+    need("(");
+    auto p = decay(expression(2));
+    need(")");
+    if (!p->type->ptr() || p->type->elem->k == K::Void ||
+        p->type->elem->k == K::Fn)
+      diagnostic(t.loc, "launder requires a pointer to an object",
+                 "E.lifetime.type");
+    return ctx.make(N::Launder, t.loc, p->type, {p});
+  }
+  if (take("__builtin_cfcpp_start_lifetime_as")) {
+    since(23, t.loc, "explicit object creation in storage");
+    need("(");
+    auto p = decay(expression(2));
+    if (!p->type->ptr() || p->type->elem->incomplete() ||
+        p->type->elem->k == K::Void || p->type->elem->k == K::Fn)
+      diagnostic(t.loc, "start_lifetime_as requires a complete object type",
+                 "E.lifetime.type");
+    need(",");
+    auto count = convert(expression(2), ty.size_type());
+    need(",");
+    Args arguments{p, count, boolean(expression(2))};
+    if (take(",")) {
+      arguments.push_back(boolean(expression(2)));
+      need(",");
+      arguments.push_back(boolean(expression(2)));
+    }
+    need(")");
+    return ctx.make(N::StartLifetime, t.loc, p->type, std::move(arguments),
+                    "as");
+  }
+  if (take("__builtin_cfcpp_start_lifetime")) {
+    since(26, t.loc, "explicit lifetime start");
+    need("(");
+    auto object = expression(2);
+    need(")");
+    if (!object->type || !object->lvalue || object->type->incomplete() ||
+        (!object->type->array() && !object->type->object()))
+      diagnostic(t.loc, "start_lifetime requires a complete aggregate lvalue",
+                 "E.lifetime.type");
+    return ctx.make(N::StartLifetime, t.loc, ty[K::Void], {object});
+  }
+  if (take("__builtin_cfcpp_construct_at"))
+    return allocation(t.loc, true);
+  if (take("__builtin_cfcpp_allocate"))
+    return storage_operation(t.loc, false);
+  if (take("__builtin_cfcpp_deallocate"))
+    return storage_operation(t.loc, true);
   if (take("__builtin_cfcpp_interconvertible"))
     return member_relationship(t.loc, false);
   if (take("__builtin_cfcpp_corresponding"))

@@ -41,6 +41,23 @@ class Driver(unittest.TestCase):
         result = json.loads(tool("vm", "--json", "-", input=optimized))
         self.assertEqual((result["result"], result["stdout"], result["stderr"]), (0, expected, ""))
 
+    def test_postfix_after_builtin(self):
+        source = """struct Item { int n; };
+int main() {
+    Item a{10}, b{20}, c{0};
+    int x = __builtin_launder(&a)->n;
+    int y = __builtin_cfcpp_start_lifetime_as(&b, 1, true, false, false)[0].n;
+    return x + y + __builtin_cfcpp_construct_at(&c) Item{12}->n;
+}
+"""
+        for level in ("-O0", "-O2"):
+            result = tool("", "--run", "--json", "-std=c++23", level, "-", input=source)
+            self.assertEqual(json.loads(result)["result"], 42)
+        tool("", "-fsyntax-only", "-", input="void f(){__builtin_cfcpp_exception(get_terminate)();}")
+        bad = source.replace("__builtin_launder(&a)", "__builtin_launder(42)")
+        problem = tool("", "-fsyntax-only", "--json", "-std=c++23", "-", input=bad, ok=False)
+        self.assertEqual(json.loads(problem)["code"], "E.lifetime.type")
+
     def test_lifetime_observations(self):
         src = ROOT / "examples/range-lifetime.cpp"
         for year, draft, result in [(20, "n4861", 1), (23, "n4950", 0), (26, "n5050", 0)]:
