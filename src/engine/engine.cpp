@@ -211,7 +211,8 @@ Result<RunReport> Engine::run(CompileRequest request, RunOptions options,
     if (&options.services.get() != &GuestServices::fixed())
       return failure("analysis requires fixed guest services",
                      "E.analysis.options");
-    request.choice_plan = analysis->threads() ? nullptr : &plan;
+    request.choice_plan =
+        analysis->model == AnalysisOptions::Model::Arguments ? &plan : nullptr;
   }
   auto lifetime = request.lifetime;
   auto compiled = compile(std::move(request), Product::IR);
@@ -223,7 +224,7 @@ Result<RunReport> Engine::run(CompileRequest request, RunOptions options,
     auto paths = explore(*compiled->module, options, lifetime, plan, *analysis);
     if (!paths)
       return std::unexpected(std::move(paths).error());
-    report.execution = paths->paths.front().execution;
+    report.execution = paths->paths[paths->representative].execution;
     report.analysis = std::move(*paths);
   } else if (!report.rejection) {
     auto executed = execute(*compiled->module, std::move(options), lifetime);

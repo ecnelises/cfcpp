@@ -43,11 +43,16 @@ struct AnalysisPath {
   uint64_t unrecorded = 0, excluded_calls = 0;
   vector<Loc> switches;
   ir::RaceReport races;
+  ir::CreationReport creations;
 };
 struct AnalysisReport {
   AnalysisOptions::Mode mode;
   unsigned max_paths, max_choices;
-  // Zero for an argument-order analysis.
+  // Object analysis retains the first normally returning interpretation,
+  // or the initial path if none returned. Zero for the other models.
+  size_t representative = 0;
+  unsigned object_edition = 0;
+  // Nonzero only for a thread schedule.
   unsigned quantum = 0;
   ir::ConflictRule conflicts{};
   vector<ir::ArgumentSite> sites;

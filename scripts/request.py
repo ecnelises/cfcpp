@@ -88,13 +88,16 @@ def snapshot(options):
             raise ValueError("analysis requires execution")
         if options.thread_schedules:
             request["analysis"]["model"] = "thread-schedules/1"
+        elif options.implicit_objects:
+            request["analysis"]["model"] = "implicit-objects/1"
         if options.quantum is not None:
             if not options.thread_schedules:
                 raise ValueError("--quantum requires --thread-schedules")
             request["analysis"]["quantum"] = options.quantum
         if options.max_choices is not None:
             request["analysis"]["max_choices"] = options.max_choices
-    elif options.max_choices is not None or options.thread_schedules or options.quantum is not None:
+    elif (options.max_choices is not None or options.thread_schedules
+          or options.implicit_objects or options.quantum is not None):
         raise ValueError("choose --record-choices, --replay-choices or --explore for analysis")
     return request
 
@@ -115,8 +118,11 @@ def main():
     parser.add_argument("--trace-semantics", action="store_true")
     analysis = parser.add_mutually_exclusive_group()
     analysis.add_argument("--record-choices", action="store_true", help="record execution choices")
-    parser.add_argument("--thread-schedules", action="store_true",
-                        help="analyze runnable threads and conflicting memory accesses")
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument("--thread-schedules", action="store_true",
+                       help="analyze runnable threads and conflicting memory accesses")
+    model.add_argument("--implicit-objects", action="store_true",
+                       help="try candidate element lifetimes when activating a union array")
     parser.add_argument("--quantum", type=int, choices=range(1, 4097), metavar="N",
                         help="VM instructions per thread time slice (default 256)")
     analysis.add_argument("--explore", type=int, choices=range(1, 17), metavar="PATHS",

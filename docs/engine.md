@@ -33,8 +33,10 @@ int main() {
 Use the optional third argument of `Engine::run` to request
 [argument-order analysis](ANALYSIS-VM.md#argument-order-model).
 The engine compiles once and uses fresh fixed guest services and VM
-state for each path. The ordinary execution is the first path. A replay
-can use the choices of any fully recorded path.
+state for each path. For argument orders and thread schedules, the
+ordinary execution is the first path. For [implicit object creation](protocol.md#implicit-object-analysis),
+`report.representative` selects the first normal return, falling back to
+path zero. A replay can use the choices of any fully recorded path.
 
 ~~~cpp
 cf::AnalysisOptions options{cf::AnalysisOptions::Mode::Explore, 8};
@@ -150,7 +152,7 @@ provider. Use the generation to distinguish their histories.
 This is a bounded log of [selected transitions](vm.md#explicit-replacement-and-laundering).
 The [protocol tests](../tests/protocol.py) compare enabled, disabled,
 truncated and replayed logs. For an exploration the log belongs to the
-first path. Replay another path's choices to inspect its history.
+selected execution. Replay another path's choices to inspect its history.
 
 ## Exception propagation and unwinding
 

@@ -86,6 +86,8 @@ ir::UnionLayout layout_of(Record &record, ir::Module &module) {
         item = item->elem;
       candidate.element_size = item->size();
       candidate.element_type = similar_type_id(item);
+      if (candidate.implicit && field->type->elem->scalar())
+        candidate.scalar_element = item->name;
     }
     if (standard && field->type->object() && !field->type->record->is_union)
       for (auto other : record.fields) {

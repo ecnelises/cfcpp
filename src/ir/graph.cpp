@@ -149,6 +149,10 @@ void Module::verify() const {
       if ((!field.type.empty() && !occupants.contains(field.type)) ||
           (!field.element_type.empty() && !field.element_size))
         reject("invalid union member type");
+      if (!field.scalar_element.empty() &&
+          (!field.implicit || !field.element_size ||
+           field.element_type.empty()))
+        reject("invalid union scalar element");
       if (field.element_size < 0 ||
           (field.element_size && field.size % field.element_size))
         reject("invalid union array stride");

@@ -100,7 +100,9 @@ inside VM services and explicit lifetime transitions. The checked VM tracks
 [explicit replacements](vm.md#explicit-replacement-and-laundering)
 and can explain stale pointers after [partial storage reuse](../tests/conformance/cases/vm/launder-overlap-tail.cpp).
 The VM distinguishes [nested storage providers](../tests/conformance/cases/library/launder-nested-provider.cpp)
-from the objects they contain. Extend those histories to implicit creation.
+from the objects they contain. [Implicit object analysis](protocol.md#implicit-object-analysis)
+explores candidate element lifetimes when an assignment switches a
+union to an array member. Extend the search to allocation and byte copies.
 Keep model limitations and resource exhaustion separate from violations.
 
 ## P2 · Compare experimental wording

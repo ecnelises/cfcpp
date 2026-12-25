@@ -320,6 +320,53 @@ int main(){ Value<int> v{42}; ptr = &v; return ptr->n; }
              trace.json(request.dialect).dump() == saved.dump(),
          "semantic identities leaked across independent requests");
 }
+void implicit_objects(const Engine &engine) {
+  using Model = AnalysisOptions::Model;
+  using Mode = AnalysisOptions::Mode;
+  MemoryProject files({{"main.cpp", R"(
+union Storage { int other; int items[2]; };
+int main() {
+  Storage u{.other = 0};
+  u.items[0] = 1;
+  int *q = &u.items[1];
+  *q = 41;
+  return u.items[0] + *__builtin_launder(q);
+}
+)"}});
+  CompileRequest request{files, {"main.cpp"}};
+  request.dialect.year = 26;
+  request.level = 2;
+  LifetimeTrace lifetime;
+  request.lifetime = &lifetime;
+  AnalysisOptions options{Mode::Explore, 4, 64, {}, Model::Objects};
+  auto run = require_input(engine.run(request, {}, &options));
+  expect(run.analysis && run.analysis->paths.size() == 2 &&
+             run.analysis->representative == 1 && run.execution &&
+             run.execution->value == 42 && !lifetime.events().empty() &&
+             lifetime.events().back().object.action ==
+                 LifetimeTrace::Action::Launder,
+         "object interpretation and selected lifetime log disagree");
+  auto &paths = run.analysis->paths;
+  expect(paths.front().execution.trap &&
+             paths.front().execution.trap->code == "E.vm.ub.lifetime" &&
+             paths.front().choices.size() == 1 &&
+             paths.front().choices[0].creation.mask == 1 &&
+             paths.back().choices[0].creation.mask == 3 &&
+             paths.back().creations.locations.size() == 1,
+         "wrong created elements on implicit union activation");
+  AnalysisOptions replay{Mode::Replay, 1, 64, paths.back().choices,
+                         Model::Objects};
+  auto repeated = require_input(engine.run(request, {}, &replay));
+  expect(repeated.execution && repeated.execution->value == 42 &&
+             repeated.execution->steps == run.execution->steps,
+         "object interpretation replay diverged");
+  replay.choices.front().creation.mask = 2;
+  expect(!replay.validate(), "accepted a set excluding the assigned element");
+  replay.choices.front().creation.mask = 3;
+  replay.choices.front().creation.elements = 64;
+  expect(!replay.validate(), "accepted an unbounded object set");
+}
+
 void thread_schedules(const Engine &engine) {
   using Model = AnalysisOptions::Model;
   using Mode = AnalysisOptions::Mode;
@@ -472,6 +519,7 @@ int main() {
   verify_orders();
   argument_orders(engine);
   thread_schedules(engine);
+  implicit_objects(engine);
   observe_source(engine);
   observe_semantics(engine);
   definition_index(engine);

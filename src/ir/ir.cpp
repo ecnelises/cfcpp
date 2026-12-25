@@ -292,6 +292,8 @@ Json Module::json() const {
           fields.back()["element_type"] = f.element_type;
         if (f.element_size)
           fields.back()["element_size"] = f.element_size;
+        if (!f.scalar_element.empty())
+          fields.back()["scalar_element"] = f.scalar_element;
         if (!f.common_tail.empty()) {
           Json::Array tail;
           for (int bits : f.common_tail)
@@ -348,6 +350,8 @@ Module Module::parse(const Json &j) {
           field.element_type = f.at("element_type").str();
         if (!f.get("element_size").null())
           field.element_size = f.at("element_size").integer();
+        if (!f.get("scalar_element").null())
+          field.scalar_element = f.at("scalar_element").str();
         if (!f.get("common_tail").null())
           for (auto &bits : f.at("common_tail").array())
             field.common_tail.push_back(bits.integer());

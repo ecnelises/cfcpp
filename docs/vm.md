@@ -396,13 +396,13 @@ access or a successful laundering operation to the replacement.
 
 These checks cover tracked types, scalar replacements in raw storage,
 selected array regions and direct union projections. The model has no
-general search for implicitly created objects. The complete-object index excludes allocator
-blocks, union member paths and ordinary subobjects. The member table
+general search for implicitly created objects. The complete-object index
+excludes allocator blocks, union member paths and ordinary subobjects. The member table
 omits bases, potentially overlapping members, bit-fields and references.
 Nested arrays of bytes, array replacement, conflicting layouts with
 the same local spelling in different translation units and arbitrary
-casts can still exceed its type and reachability information. A successful execution alone does
-not establish lifetime correctness.
+casts can still exceed its type and reachability information. A successful execution alone
+does not establish lifetime correctness.
 
 ## Lifetime of union members
 
@@ -445,7 +445,15 @@ static_assert(table.slots[1] + table.slots[2] == 42);
 
 As per [basic.memobj](https://timsong-cpp.github.io/cppwp/n5050/basic.memobj#11), [inactive slots](../tests/conformance/cases/library/start-lifetime-sparse.cpp) do not contribute values to constant objects. If the lifetime of a struct within a slot is explicitly started, its [plain fields](../tests/conformance/cases/diagnostics/start-lifetime-missing-element-fields.cpp) must be checked individually. `std::is_implicit_lifetime` Provided since C++23. The array itself satisfies this property, but its elements may not.
 
-The C++26 check distinguishes between elements in a union array that are not yet active and those that are alive but uninitialized. `std::start_lifetime(u.arr)` explicitly does not start subobjects. For the implicit member creation in [class.union.general](https://timsong-cpp.github.io/cppwp/n5050/class.union.general#5), the current implementation only activates the array elements required for the assignment. This is the lifetime-starting strategy chosen by the VM; [basic.memobj](https://timsong-cpp.github.io/cppwp/n5050/basic.memobj#13) permits a choice among multiple sets of implicitly created objects that can lead to defined behavior, and the VM cannot yet enumerate all such choices based on arbitrary subsequent execution.
+The C++26 check distinguishes inactive elements from live, uninitialized
+ones. `std::start_lifetime(u.arr)` explicitly leaves subobjects inactive.
+For implicit creation by [assignment](https://timsong-cpp.github.io/cppwp/n5050/class.union.general#5)
+the ordinary C++26 VM starts only the required elements. An access
+rejected under this policy can work under a different interpretation.
+Use [implicit object analysis](protocol.md#implicit-object-analysis) to
+compare the candidate sets of small scalar arrays. The optional
+`scalar_element` field on a CFIR union entry identifies the element type
+for this analysis.
 
 | Experiment | C++26 VM Observation |
 | --- | --- |

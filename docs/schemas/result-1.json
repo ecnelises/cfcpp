@@ -384,7 +384,7 @@
                    "unrecorded", "modeled_orders_exhausted", "witnessed_violations", "sites", "paths", "excluded_sites", "unlisted_executions"],
       "properties": {
         "format": {"const": "cfcpp.analysis/1"},
-        "model": {"enum": ["scalar-call-order/1", "thread-schedules/1"]},
+        "model": {"enum": ["scalar-call-order/1", "thread-schedules/1", "implicit-objects/1"]},
         "quantum": {"type": "integer", "minimum": 1, "maximum": 4096},
         "atomic_model": {"const": "cfir-memory-orders/1"},
         "conflict_rule": {"$ref": "#/$defs/conflict_rule"},
@@ -398,7 +398,7 @@
         "max_choices": {"type": "integer", "minimum": 1, "maximum": 64},
         "steps": {"type": "string", "pattern": "^[0-9]+$"},
         "limits_hit": {"type": "array", "uniqueItems": true, "items": {"oneOf": [
-          {"enum": ["choice-bound", "path-bound", "aggregate-limit"]}, {"$ref": "#/$defs/race_limit"}
+          {"enum": ["choice-bound", "path-bound", "aggregate-limit", "element-bound", "element-type"]}, {"$ref": "#/$defs/race_limit"}
         ]}},
         "remaining_branches": {"type": "integer", "minimum": 0},
         "unrecorded": {"type": "string", "pattern": "^[0-9]+$"},
@@ -435,7 +435,7 @@
           "properties": {
             "execution": {"$ref": "#/properties/execution"},
             "diagnostics": {"$ref": "#/properties/diagnostics"},
-            "assessment": {"enum": ["no-violation-observed", "witnessed-violation", "model-unavailable", "resource-limit", "other-trap", "incomplete"]},
+            "assessment": {"enum": ["no-violation-observed", "witnessed-violation", "rejected-candidate", "erroneous-candidate", "model-unavailable", "resource-limit", "other-trap", "incomplete"]},
             "unrecorded": {"type": "string", "pattern": "^[0-9]+$"},
             "excluded_calls": {"type": "string", "pattern": "^[0-9]+$"},
             "scheduling": {"$ref": "#/$defs/scheduling"},
@@ -446,21 +446,71 @@
       "if": {"properties": {"model": {"const": "thread-schedules/1"}}},
       "then": {
         "required": ["quantum", "atomic_model", "race_limits"],
-        "properties": {"paths": {"items": {
+        "properties": {"interpretations": false, "paths": {"items": {
           "required": ["scheduling"],
-          "properties": {"choices": {"items": {"$ref": "#/$defs/thread_choice"}}}
+          "properties": {"creation": false, "choices": {"items": {"$ref": "#/$defs/thread_choice"}}}
         }}}
       },
       "else": {
-        "properties": {"quantum": false, "atomic_model": false, "race_limits": false, "paths": {"items": {
-          "properties": {"scheduling": false, "choices": {"items": {"$ref": "#/$defs/argument_choice"}}}
-        }}}
+        "properties": {"quantum": false, "atomic_model": false, "race_limits": false,
+                       "paths": {"items": {"properties": {"scheduling": false}}}},
+        "if": {"properties": {"model": {"const": "implicit-objects/1"}}},
+        "then": {
+          "required": ["interpretations"],
+          "properties": {"interpretations": {"$ref": "#/$defs/interpretations"}, "paths": {"items": {
+            "required": ["creation"],
+            "properties": {"creation": {"$ref": "#/$defs/creation"}, "choices": {"items": {"$ref": "#/$defs/object_choice"}}}
+          }}}
+        },
+        "else": {
+          "properties": {"interpretations": false, "paths": {"items": {
+            "properties": {"creation": false, "choices": {"items": {"$ref": "#/$defs/argument_choice"}}}
+          }}}
+        }
       }
     },
     "evidence": {"type": "object", "required": ["kind", "paths", "exhaustive", "trace_truncated"]}
   },
   "$defs": {
+    "interpretations": {
+      "type": "object", "additionalProperties": false,
+      "required": ["rule", "scope", "member_rule", "max_elements", "selected_path", "returned", "undefined", "erroneous", "other"],
+      "properties": {
+        "scope": {"const": "union-array-assignment"},
+        "rule": {"enum": ["intro.object", "basic.memobj"]},
+        "member_rule": {"enum": ["class.union", "class.union.general"]},
+        "max_elements": {"const": 5},
+        "selected_path": {"type": "integer", "minimum": 0, "maximum": 15},
+        "returned": {"type": "integer", "minimum": 0, "maximum": 16},
+        "undefined": {"type": "integer", "minimum": 0, "maximum": 16},
+        "erroneous": {"type": "integer", "minimum": 0, "maximum": 16},
+        "other": {"type": "integer", "minimum": 0, "maximum": 16}
+      }
+    },
+    "creation": {
+      "type": "object", "additionalProperties": false, "required": ["locations", "oversize", "unsupported"],
+      "properties": {
+        "locations": {"type": "array", "maxItems": 64, "items": {"type": "object"}},
+        "oversize": {"type": "string", "pattern": "^[0-9]+$"},
+        "unsupported": {"type": "string", "pattern": "^[0-9]+$"}
+      }
+    },
     "conflict_rule": {"enum": ["n4861", "n4950", "n5050", "CWG1953-20241108"]},
+    "object_choice": {
+      "type": "object", "additionalProperties": false,
+      "required": ["site", "occurrence", "step", "thread", "element_type", "elements", "assigned", "created"],
+      "properties": {
+        "site": {"type": "string", "minLength": 1},
+        "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
+        "step": {"type": "integer", "minimum": 1, "maximum": 100000000},
+        "thread": {"$ref": "#/$defs/thread_id"},
+        "element_type": {"type": "string", "minLength": 1},
+        "elements": {"type": "integer", "minimum": 2, "maximum": 5},
+        "assigned": {"type": "integer", "minimum": 0, "maximum": 4},
+        "created": {"type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true,
+                    "items": {"type": "integer", "minimum": 0, "maximum": 4}}
+      }
+    },
     "argument_choice": {
       "type": "object", "additionalProperties": false, "required": ["site", "occurrence", "order"],
       "properties": {

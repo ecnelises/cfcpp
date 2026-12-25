@@ -17,6 +17,8 @@ Result<AnalysisReport> Engine::explore(const ir::Module &module,
   }
   AnalysisReport report;
   report.mode = analysis.mode;
+  if (analysis.objects())
+    report.object_edition = module.dialect.year;
   if (analysis.threads()) {
     report.quantum = analysis.quantum;
     report.conflicts =
@@ -28,11 +30,22 @@ Result<AnalysisReport> Engine::explore(const ir::Module &module,
   std::set<unsigned> observed;
   std::map<unsigned, uint64_t> exclusions;
   uint64_t bytes = 0;
+  // A rejected set of implicit objects is evidence about one candidate.
+  // Keep the first returning path and its log together. Preserve any
+  // lowering observations when a later interpretation is selected.
+  std::optional<LifetimeTrace> initial;
+  if (analysis.objects() && lifetime)
+    initial = *lifetime;
   for (;;) {
     ir::ChoiceTrace trace{plan, analysis, next, exclusions};
     trace.detector.track_lifetimes = report.conflicts.lifetimes;
-    auto result = execute_path(
-        module, options, report.paths.empty() ? lifetime : nullptr, &trace);
+    std::optional<LifetimeTrace> trial;
+    auto log = report.paths.empty() ? lifetime : nullptr;
+    if (initial && !report.paths.empty()) {
+      trial = *initial;
+      log = &*trial;
+    }
+    auto result = execute_path(module, options, log, &trace);
     if (!result)
       return std::unexpected(std::move(result).error());
     if (result->trap && result->trap->code == "E.analysis.replay")
@@ -45,13 +58,22 @@ Result<AnalysisReport> Engine::explore(const ir::Module &module,
     bytes += result->output.size() + result->errors.size();
     report.unrecorded += trace.beyond_bound;
     report.unlisted += trace.unlisted;
+    if (analysis.objects() && !result->trap &&
+        (report.paths.empty() ||
+         report.paths[report.representative].execution.trap)) {
+      report.representative = report.paths.size();
+      if (trial)
+        *lifetime = std::move(*trial);
+      initial.reset();
+    }
     auto &races = trace.detector.report;
     if (analysis.threads() && !result->trap && races.limit.empty() &&
         races.threads != races.finished + 1)
       races.limit = "unfinished-threads";
     report.paths.push_back({std::move(trace.choices), std::move(*result),
                             trace.beyond_bound, trace.excluded_calls,
-                            std::move(trace.switches), std::move(races)});
+                            std::move(trace.switches), std::move(races),
+                            std::move(trace.creations)});
     const auto &path = report.paths.back();
     bool explore = analysis.mode == AnalysisOptions::Mode::Explore;
     report.remaining = 0;

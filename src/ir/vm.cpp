@@ -1530,7 +1530,9 @@ void VM::execute_frame() {
     if (steps >= slice)
       return;
     auto index =
-        choices && !detector ? choices->instruction(f, pc, frame.order) : pc;
+        choices && choices->options.model == AnalysisOptions::Model::Arguments
+            ? choices->instruction(f, pc, frame.order)
+            : pc;
     ++pc;
     auto &x = f.code[index];
     loc = x.loc;

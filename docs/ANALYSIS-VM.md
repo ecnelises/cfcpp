@@ -143,6 +143,36 @@ A clean path alone establishes no race-freedom guarantee.
 choices, synchronization, overlapping accesses and resource bounds through
 both the CLI and the C interface.
 
+## Implicit object sets
+
+[Array activation](../src/ir/vm_union.cpp) by a direct assignment to a
+qualifying union member can start a set of implicit-lifetime objects.
+See [C++20](https://timsong-cpp.github.io/cppwp/n4861/intro.object),
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/basic.memobj) and
+[C++26](https://timsong-cpp.github.io/cppwp/n5050/basic.memobj#13).
+When multiple admissible sets exist the selection is unspecified.
+A trap under a proposed set can exclude that interpretation. One failed
+interpretation alone does not justify diagnosing the program for every set.
+
+The [object model in the protocol](protocol.md#implicit-object-analysis)
+varies scalar element lifetimes at the switch to an array member. No
+values are initialized by the choice. It records the VM's ordinary
+policy first. Each alternative starts with a fresh VM. The rest of the
+path can visit different choices. The scheduler and argument order
+stay fixed. Explicit `start_lifetime`, constant evaluation and assignments
+to the active member use the ordinary execution policy.
+
+* More than five elements increments `creation.oversize` and reports
+  `element-bound`. A multidimensional array or a non-scalar element
+  increments `creation.unsupported` and reports `element-type`.
+* A bound or unmodeled switch prevents `modeled_orders_exhausted`.
+  Exhaustion refers only to these candidate sets. The model does not
+  search arbitrary storage from allocation, byte transfers or other
+  implicit creation operations.
+* The [tests](../tests/object_sets.py) check alternative paths through
+  later indirect writes, erroneous reads, repeated switches, replay
+  mismatches and selection of the corresponding lifetime log.
+
 ## Extend single-execution evidence
 
 Use the [range initializer example](engine.md#range-for-lifetime-observation)

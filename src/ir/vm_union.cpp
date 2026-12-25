@@ -123,11 +123,11 @@ void VM::activate(Value p, size_t count, bool explicit_init) {
         (!explicit_init && !layout->second.fields.at(path.index).implicit))
       continue;
     Region::UnionKey key{path.at, path.type};
-    auto current = r.unions.find(key);
+    auto active = r.unions.find(key);
     const auto &field = layout->second.fields.at(path.index);
     bool array_assignment =
         !explicit_init && mod.dialect.year >= 26 && field.element_size;
-    if (current == r.unions.end() || current->second.index != path.index) {
+    if (active == r.unions.end() || active->second.index != path.index) {
       Value base = p;
       base.bits = p.origin.owner + path.at;
       base.origin.path = path.parent;
@@ -138,6 +138,35 @@ void VM::activate(Value p, size_t count, bool explicit_init) {
       r.forget(path.at, path.extent);
       r.initialized.replace(path.at, path.extent, path.extent,
                             array_assignment ? Inactive : r.initial);
+      if (choices && choices->options.objects() && !explicit_init &&
+          field.element_size) {
+        // [basic.memobj] These are hypotheses about the lifetimes that
+        // start with the array. Only subsequent execution can rule out
+        // an interpretation. Starting a lifetime writes no value.
+        auto stride = unsigned(field.element_size);
+        auto elements = unsigned(field.size) / stride;
+        auto offset = p.bits - p.origin.owner;
+        if (offset < path.at || offset - path.at >= size_t(field.size))
+          ub("bounds", "assignment outside a union array");
+        if (field.scalar_element.empty())
+          ++choices->creations.unsupported;
+        else if (elements > CreationSet::max_elements)
+          ++choices->creations.oversize;
+        else if (elements > 1) {
+          auto assigned = unsigned((offset - path.at) / stride);
+          // Visit the ordinary VM policy first in each edition.
+          auto initial =
+              array_assignment ? 1u << assigned : (1u << elements) - 1;
+          auto mask = choices->select_objects(
+              string(path.type) + "." + field.name,
+              {elements, assigned, initial, field.scalar_element,
+               !array_assignment},
+              unsigned(current->id), unsigned(steps), observation_location());
+          for (unsigned i = 0; i < elements; ++i)
+            r.initialized.replace(path.at + i * stride, stride, stride,
+                                  mask & (1u << i) ? r.initial : Inactive);
+        }
+      }
     }
     if (array_assignment) {
       // Only the selected union elemental subobject is needed for this

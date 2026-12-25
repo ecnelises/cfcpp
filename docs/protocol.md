@@ -53,7 +53,7 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `specializations` | Optional [template selection log](future.md#comparing-specialization-decisions) on accepted and rejected translations. |
 | `semantics` | Optional [semantic events](#semantic-observations) for lookup, templates, constraints, reflection, constant evaluation and implicit conversions. |
 | `lifetime` | Optional [object transitions](engine.md#object-lifetime-observation), [unwinding](engine.md#exception-propagation-and-unwinding) and range-for cleanup observations. |
-| `analysis` | Optional [argument orders](#argument-order-analysis) or [thread schedules](#thread-schedule-analysis) with an execution per observed path. |
+| `analysis` | Optional [argument orders](#argument-order-analysis), [implicit object sets](#implicit-object-analysis) or [thread schedules](#thread-schedule-analysis) with an execution per observed path. |
 | `evidence` | Number of observed paths and the trace truncation flag. No exhaustive claim. |
 
 The manifest embeds the **entire request, including sources and stdin**. Treat a saved result as private project data. It records the resolved profile, provider, Git revision at build time, resource path, limits, fixed UTC clock, zero epoch, unavailable entropy, entry and seed. The Git revision falls back to `unknown` outside a checkout and does not identify local edits or host libraries.
@@ -101,11 +101,57 @@ only for the same job, compiler and inputs.
 
 The `cfcpp.analysis/1` result records sites, decisions, per-path
 executions, assessments and diagnostics. The top-level `execution`,
-execution diagnostics and lifetime log refer to the first path.
+execution diagnostics and lifetime log refer to the first path for
+argument orders and thread schedules.
 Inspect later paths even when the job completed and that first path
 returned normally. Consult [model limits](ANALYSIS-VM.md) before
 interpreting `modeled_orders_exhausted`. Inspect `excluded_sites`,
 `unlisted_executions` and each path’s `excluded_calls` count as well.
+
+## Implicit object analysis
+
+Use `analysis.model` equal to `implicit-objects/1` to explore a specific
+question about [implicit creation](https://timsong-cpp.github.io/cppwp/n5050/basic.memobj#13).
+When assignment switches a union to an array member, which scalar
+elements started their lifetimes?
+
+~~~sh
+python3 scripts/request.py --std c++26 --implicit-objects --explore 2 examples/implicit-objects.cpp |
+  build/bin/cfcpp --request >build/objects.json
+build/bin/cfcpp --replay build/objects.json
+~~~
+
+In [this example](../examples/implicit-objects.cpp) an assignment starts
+the array. A later write goes through a pointer. It requires the second
+element to be alive already.
+
+| Zero-based path | `created` | What happens under the C++26 VM policy |
+|---|---|---|
+| 0 | `[0]` | The indirect write traps with `E.vm.ub.lifetime` |
+| 1 | `[0,1]` | Both elements are live and the program returns 42 |
+
+`analysis.interpretations.selected_path` indexes the first path that
+returned normally, or path zero if none returned. The top-level
+execution, diagnostics and lifetime log all come from that path.
+`returned`, `undefined`, `erroneous` and `other` count individual
+interpretations. A `rejected-candidate` or `erroneous-candidate` retains
+the diagnostic for that hypothetical execution. These assessments do
+not contribute to `witnessed_violations`. A successful candidate alone
+does not establish that all behavior of the program is well-defined.
+
+The model uses the same `record`, `replay`, `explore` modes and bounds as
+argument orders. A choice identifies the union member, chronological
+occurrence, VM step, thread, element type, element count and zero-based
+`assigned` element. `created` is an increasing list of zero-based indices
+including that element. `creation.locations` records the sites in choice
+order. Use `--implicit-objects --replay-choices FILE` with one path's
+`choices` array to repeat just that interpretation.
+
+For a one-dimensional array of two to five scalar elements there are
+2^(N−1) sets. C++20 and C++23 visit the full set first. C++26 starts
+with just the assigned element. The remaining sets follow descending
+or ascending bit-mask order respectively. See the
+[scope and exclusions](ANALYSIS-VM.md#implicit-object-sets).
 
 ## Thread schedule analysis
 

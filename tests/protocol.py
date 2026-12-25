@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from object_sets import object_set_tests
 from scheduling import library_schedules, schedule_tests
 from unwinding import unwind_tests
 
@@ -1591,7 +1592,9 @@ def tests():
     assert "specializations" in caps["observations"]
     assert "overloads" in caps["observations"] and "semantics" in caps["observations"]
     assert caps["analysis"]["modes"] == ["record", "replay", "explore"]
-    assert caps["analysis"]["models"] == ["scalar-call-order/1", "thread-schedules/1"]
+    assert caps["analysis"]["models"] == ["scalar-call-order/1", "thread-schedules/1", "implicit-objects/1"]
+    assert caps["analysis"]["max_elements"] == 5
+    object_set_tests(job, submit, replay)
     schedule_tests(job, submit, replay)
     library_schedules(submit)
     argument_orders()

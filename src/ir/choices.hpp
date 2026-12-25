@@ -4,6 +4,16 @@
 #include <map>
 
 namespace cf {
+// An interpretation of one assignment that activates an array member.
+// Bit i means the lifetime of element i starts. Every interpretation
+// includes the assigned element. No element is initialized by the choice.
+struct CreationSet {
+  static constexpr unsigned max_elements = 5;
+  unsigned elements = 0, assigned = 0, mask = 0;
+  string element_type;
+  bool all_first = false;
+  bool advance();
+};
 // Occurrences are local to a path. Argument choices count each static
 // call site independently. Schedule choices share a chronological index.
 struct Decision {
@@ -14,6 +24,7 @@ struct Decision {
   // The scheduler lists runnable guest IDs in deterministic policy order.
   vector<unsigned> runnable;
   unsigned from = 0, step = 0, thread = 0;
+  CreationSet creation;
   size_t remaining(bool exploring) const;
   bool advance();
 };
@@ -25,12 +36,13 @@ struct AnalysisOptions {
   Mode mode = Mode::Record;
   unsigned max_paths = 1, max_choices = 64;
   vector<Decision> choices;
-  enum class Model { Arguments, Threads };
+  enum class Model { Arguments, Threads, Objects };
   Model model = Model::Arguments;
   unsigned quantum = 256;
   // Compare just [intro.races]/2 with its wording in the chosen draft.
   bool draft_conflicts = false;
   bool threads() const { return model == Model::Threads; }
+  bool objects() const { return model == Model::Objects; }
   [[nodiscard]] Result<void> validate() const;
 };
 
@@ -79,6 +91,10 @@ struct ArgumentOrder {
   };
   vector<Active> reordered;
 };
+struct CreationReport {
+  vector<Loc> locations;
+  uint64_t oversize = 0, unsupported = 0;
+};
 struct ChoiceTrace {
   const ChoicePlan &plan;
   const AnalysisOptions &options;
@@ -92,6 +108,9 @@ struct ChoiceTrace {
   uint64_t beyond_bound = 0;
   RaceDetector detector;
   vector<Loc> switches;
+  CreationReport creations;
+  unsigned select_objects(string site, CreationSet set, unsigned thread,
+                          unsigned step, const Loc &loc);
   unsigned select_thread(string_view site, unsigned from, unsigned step,
                          vector<unsigned> runnable, const Loc &loc);
 

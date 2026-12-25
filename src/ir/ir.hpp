@@ -189,6 +189,9 @@ struct UnionLayout {
     int element_size = 0;
     // Optional on older images. Types are keys in Module::occupants.
     string type, element_type;
+    // Name of the scalar element of a one-dimensional array. Only
+    // these implicit-lifetime elements have candidate set analysis.
+    string scalar_element;
     bool operator==(const Field &) const = default;
   };
   int size;

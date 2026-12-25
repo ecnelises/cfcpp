@@ -199,6 +199,29 @@ CompileRequest configure(const MemoryProject &memory, const Json &project) {
   return request;
 }
 
+Decision object_choice(const Json &choice) {
+  keys(choice, {"site", "occurrence", "step", "thread", "element_type",
+                "elements", "assigned", "created"});
+  Decision result;
+  result.site = text(choice, "site");
+  result.occurrence = limit(choice, "occurrence", 0, 1, 64);
+  result.step = limit(choice, "step", 0, 1, 100000000);
+  result.thread = limit(choice, "thread", 0, 1, 100000001);
+  auto &set = result.creation;
+  set.element_type = text(choice, "element_type");
+  set.elements = limit(choice, "elements", 0, 2, CreationSet::max_elements);
+  set.assigned = limit(choice, "assigned", -1, 0, int(set.elements) - 1);
+  int previous = -1;
+  for (auto &value : choice.at("created").array()) {
+    int index = value.integer();
+    if (index <= previous || index >= int(set.elements))
+      invalid("invalid or unordered array element");
+    previous = index;
+    set.mask |= 1u << index;
+  }
+  return result;
+}
+
 AnalysisOptions analysis_options(const Json &options) {
   keys(options,
        {"mode", "model", "quantum", "max_paths", "max_choices", "choices"});
@@ -207,8 +230,14 @@ AnalysisOptions analysis_options(const Json &options) {
   if (model == "thread-schedules/1") {
     analysis.model = AnalysisOptions::Model::Threads;
     analysis.quantum = limit(options, "quantum", 256, 1, 4096);
-  } else if (model != "scalar-call-order/1" || has(options, "quantum"))
-    invalid("invalid analysis model or quantum");
+  } else {
+    if (model == "implicit-objects/1")
+      analysis.model = AnalysisOptions::Model::Objects;
+    else if (model != "scalar-call-order/1")
+      invalid("invalid analysis model");
+    if (has(options, "quantum"))
+      invalid("quantum requires thread schedules");
+  }
   auto mode = text(options, "mode");
   using Mode = AnalysisOptions::Mode;
   if (mode == "replay")
@@ -228,6 +257,10 @@ AnalysisOptions analysis_options(const Json &options) {
     if (choices.size() > analysis.max_choices)
       invalid("too many replay choices");
     for (auto &choice : choices) {
+      if (analysis.objects()) {
+        analysis.choices.push_back(object_choice(choice));
+        continue;
+      }
       if (analysis.threads()) {
         keys(choice,
              {"site", "occurrence", "from", "step", "runnable", "thread"});
@@ -347,6 +380,40 @@ Json schedule_result(const AnalysisPath &path) {
   return result;
 }
 
+Json creation_result(const ir::CreationReport &observed) {
+  Array locations;
+  for (auto &loc : observed.locations)
+    locations.push_back(loc.json());
+  return {{"locations", std::move(locations)},
+          {"oversize", to_string(observed.oversize)},
+          {"unsupported", to_string(observed.unsupported)}};
+}
+
+Json interpretations(const AnalysisReport &report) {
+  unsigned returned = 0, undefined = 0, erroneous = 0, other = 0;
+  for (auto &path : report.paths) {
+    if (!path.execution.trap)
+      ++returned;
+    else if (path.execution.trap->code.starts_with("E.vm.ub."))
+      ++undefined;
+    else if (path.execution.trap->code.starts_with("E.vm.erroneous."))
+      ++erroneous;
+    else
+      ++other;
+  }
+  return {
+      {"scope", "union-array-assignment"},
+      {"rule", report.object_edition == 20 ? "intro.object" : "basic.memobj"},
+      {"member_rule",
+       report.object_edition == 20 ? "class.union" : "class.union.general"},
+      {"max_elements", CreationSet::max_elements},
+      {"selected_path", int(report.representative)},
+      {"returned", returned},
+      {"undefined", undefined},
+      {"erroneous", erroneous},
+      {"other", other}};
+}
+
 Json analysis_result(AnalysisReport &report) {
   using Mode = AnalysisOptions::Mode;
   Array sites, paths, limits, excluded;
@@ -377,6 +444,14 @@ Json analysis_result(AnalysisReport &report) {
     limits.emplace_back(report.stop);
   if (report.unrecorded)
     limits.emplace_back("choice-bound");
+  if (report.object_edition) {
+    if (std::ranges::any_of(report.paths,
+                            [](auto &p) { return p.creations.oversize != 0; }))
+      limits.emplace_back("element-bound");
+    if (std::ranges::any_of(
+            report.paths, [](auto &p) { return p.creations.unsupported != 0; }))
+      limits.emplace_back("element-type");
+  }
   bool incomplete = !limits.empty() || report.remaining;
   unsigned violations = 0;
   for (auto &path : report.paths) {
@@ -391,11 +466,25 @@ Json analysis_result(AnalysisReport &report) {
         item["step"] = choice.step;
         item["thread"] = choice.thread;
         item["runnable"] = std::move(ready);
+      } else if (report.object_edition) {
+        auto &set = choice.creation;
+        Array created;
+        for (unsigned i = 0; i < set.elements; ++i)
+          if (set.mask & (1u << i))
+            created.emplace_back(i);
+        item["step"] = choice.step;
+        item["thread"] = choice.thread;
+        item["element_type"] = set.element_type;
+        item["elements"] = set.elements;
+        item["assigned"] = set.assigned;
+        item["created"] = std::move(created);
       } else
         item["order"] = argument_order(choice.order);
       choices.push_back(std::move(item));
     }
     string_view assessment = "no-violation-observed";
+    if (path.creations.oversize || path.creations.unsupported)
+      assessment = "incomplete";
     if (!path.races.limit.empty()) {
       assessment = "incomplete";
       incomplete = true;
@@ -408,8 +497,15 @@ Json analysis_result(AnalysisReport &report) {
       diagnostics.push_back(trap->json());
       if (trap->code.starts_with("E.vm.ub.") ||
           trap->code.starts_with("E.vm.erroneous.")) {
-        assessment = "witnessed-violation";
-        ++violations;
+        if (report.object_edition && !path.choices.empty()) {
+          // A different set may allow the program to finish normally.
+          assessment = trap->code.starts_with("E.vm.ub.")
+                           ? "rejected-candidate"
+                           : "erroneous-candidate";
+        } else {
+          assessment = "witnessed-violation";
+          ++violations;
+        }
       } else if (trap->code == "E.vm.limit") {
         assessment = "resource-limit";
         incomplete = true;
@@ -430,10 +526,14 @@ Json analysis_result(AnalysisReport &report) {
                             {"diagnostics", std::move(diagnostics)}});
     if (report.quantum)
       paths.back()["scheduling"] = schedule_result(path);
+    if (report.object_edition)
+      paths.back()["creation"] = creation_result(path.creations);
   }
   Json result{
       {"format", "cfcpp.analysis/1"},
-      {"model", report.quantum ? "thread-schedules/1" : "scalar-call-order/1"},
+      {"model", report.quantum          ? "thread-schedules/1"
+                : report.object_edition ? "implicit-objects/1"
+                                        : "scalar-call-order/1"},
       {"mode", report.mode == Mode::Record   ? "record"
                : report.mode == Mode::Replay ? "replay"
                                              : "explore"},
@@ -449,6 +549,8 @@ Json analysis_result(AnalysisReport &report) {
       {"unlisted_executions", to_string(report.unlisted)},
       {"sites", std::move(sites)},
       {"paths", std::move(paths)}};
+  if (report.object_edition)
+    result["interpretations"] = interpretations(report);
   if (report.quantum) {
     result["quantum"] = report.quantum;
     result["atomic_model"] = "cfir-memory-orders/1";
@@ -667,7 +769,9 @@ Json capabilities() {
                              "specializations", "overloads", "semantics"}},
       {"analysis",
        Json{{"model", "scalar-call-order/1"},
-            {"models", Array{"scalar-call-order/1", "thread-schedules/1"}},
+            {"models", Array{"scalar-call-order/1", "thread-schedules/1",
+                             "implicit-objects/1"}},
+            {"max_elements", CreationSet::max_elements},
             {"race_limits", thread_limits()},
             {"max_quantum", 4096},
             {"modes", Array{"record", "replay", "explore"}},

@@ -11,7 +11,32 @@ vector<unsigned> source_order(size_t count) {
   return order;
 }
 
+bool CreationSet::advance() {
+  unsigned end = 1u << elements;
+  for (auto next = mask;;) {
+    if (all_first) {
+      if (!next)
+        return false;
+      --next;
+    } else if (++next >= end)
+      return false;
+    if (next & (1u << assigned)) {
+      mask = next;
+      return true;
+    }
+  }
+}
+
 size_t Decision::remaining(bool exploring) const {
+  if (creation.elements) {
+    if (!exploring)
+      return (1u << (creation.elements - 1)) - 1;
+    auto set = creation;
+    size_t count = 0;
+    while (set.advance())
+      ++count;
+    return count;
+  }
   if (!runnable.empty()) {
     if (!exploring)
       return runnable.size() - 1;
@@ -26,6 +51,8 @@ size_t Decision::remaining(bool exploring) const {
 }
 
 bool Decision::advance() {
+  if (creation.elements)
+    return creation.advance();
   if (runnable.empty())
     return std::next_permutation(order.begin(), order.end());
   auto it = std::ranges::find(runnable, thread);
@@ -36,7 +63,7 @@ bool Decision::advance() {
 }
 
 Result<void> AnalysisOptions::validate() const {
-  if ((model != Model::Arguments && model != Model::Threads) || !quantum ||
+  if ((model != Model::Arguments && !threads() && !objects()) || !quantum ||
       quantum > 4096 || (!threads() && quantum != 256))
     return failure("invalid analysis model or quantum", "E.analysis.options");
   if (mode != Mode::Record && mode != Mode::Replay && mode != Mode::Explore)
@@ -49,6 +76,22 @@ Result<void> AnalysisOptions::validate() const {
     return failure("invalid replay sequence", "E.analysis.options");
   unsigned occurrence = 0;
   for (auto &choice : choices) {
+    auto &set = choice.creation;
+    if (objects()) {
+      ++occurrence;
+      if (choice.site.empty() || choice.occurrence != occurrence ||
+          !choice.order.empty() || !choice.runnable.empty() || choice.from ||
+          !choice.thread || choice.thread > 100000001 || !choice.step ||
+          choice.step > 100000000 || set.element_type.empty() ||
+          set.elements < 2 || set.elements > CreationSet::max_elements ||
+          set.assigned >= set.elements || set.mask >= (1u << set.elements) ||
+          !(set.mask & (1u << set.assigned)))
+        return failure("invalid replay object set", "E.analysis.options");
+      continue;
+    }
+    if (set.elements || set.assigned || set.mask || !set.element_type.empty() ||
+        set.all_first)
+      return failure("unexpected object set", "E.analysis.options");
     if (threads()) {
       auto &ready = choice.runnable;
       ++occurrence;
@@ -243,6 +286,44 @@ bool ChoiceTrace::select(unsigned index, const ArgumentSite &site) {
   }
   choices.push_back({site.id, occurrence, source_order(site.arguments.size())});
   return false;
+}
+
+unsigned ChoiceTrace::select_objects(string site, CreationSet set,
+                                     unsigned thread, unsigned step,
+                                     const Loc &loc) {
+  auto position = choices.size();
+  auto mismatch = [&](const string &reason) {
+    fail(loc, "object choice " + to_string(position + 1) + ": " + reason,
+         "E.analysis.replay");
+  };
+  if (options.mode == AnalysisOptions::Mode::Replay &&
+      position >= prefix.size())
+    mismatch("missing object set");
+  if (position == options.max_choices) {
+    ++beyond_bound;
+    return set.mask;
+  }
+  if (position < prefix.size()) {
+    auto &expected = prefix[position];
+    auto &old = expected.creation;
+    if (expected.site != site || expected.occurrence != position + 1 ||
+        expected.step != step || expected.thread != thread ||
+        old.elements != set.elements || old.assigned != set.assigned ||
+        old.element_type != set.element_type)
+      mismatch("array activation differs from the recorded path");
+    set.mask = old.mask;
+  }
+  creations.locations.push_back(loc);
+  auto mask = set.mask;
+  choices.push_back({std::move(site),
+                     unsigned(position + 1),
+                     {},
+                     {},
+                     0,
+                     step,
+                     thread,
+                     std::move(set)});
+  return mask;
 }
 
 unsigned ChoiceTrace::select_thread(string_view site, unsigned from,
