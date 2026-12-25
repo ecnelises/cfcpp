@@ -44,6 +44,10 @@ class Case:
     call_line: int = 0
 
     @property
+    def ifndr(self):
+        return self.code.startswith("E.odr.ifndr.")
+
+    @property
     def reference_line(self):
         return self.call_line or self.line
 
@@ -184,6 +188,9 @@ def parse_case(path, root, lookup):
                         "cf-call requires a constant evaluation diagnostic")
                 fields.add("call_line")
                 cfg["call_line"] = calls[0]
+            if code.startswith("E.odr.ifndr."):
+                require(units and "basic.def.odr" in labels,
+                        "a cross-unit ODR diagnostic needs a peer unit and [basic.def.odr]")
             if mode == "diagnose":
                 require(not code.startswith("E.vm."), "diagnose requires a front-end diagnostic")
             if mode == "vm-erroneous":

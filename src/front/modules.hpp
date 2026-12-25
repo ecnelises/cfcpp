@@ -1,5 +1,6 @@
 #pragma once
 #include "front/ast.hpp"
+#include "front/odr.hpp"
 #include "front/pp.hpp"
 #include <deque>
 #include <map>
@@ -61,6 +62,7 @@ struct ModuleScope {
 class ModuleGraph {
   const CompileRequest &opt;
   HeaderCache headers;
+  DefinitionIndex definitions;
   std::deque<ModuleUnit> units;
   Map<ModuleUnit *> providers;
   Map<string> domains;

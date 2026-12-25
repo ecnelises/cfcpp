@@ -77,6 +77,7 @@ def report_row(job, verdict, lookup):
                if case.profile else {}),
             **({"stdin_hex": case.input_bytes.hex()} if case.input_bytes else {}),
             "expect": {"code": case.code, "line": case.line, "column": case.column,
+                       **({"behavior": "ill-formed-no-diagnostic-required"} if case.ifndr else {}),
                        **({"call_line": case.call_line, "reference_line": case.reference_line}
                           if case.call_line else {})} if case.code
             else {"result": case.result, "stdout": case.stdout, "stderr": case.stderr}
@@ -85,6 +86,8 @@ def report_row(job, verdict, lookup):
 
 
 def reference_skip(case, features):
+    if case.ifndr:
+        return "cross-unit ODR check, no diagnostic required"
     if features.get("__cplusplus", 0) < {20: 202002, 23: 202302, 26: 202603}[case.year]:
         return "compiler does not advertise the selected edition"
     for key, minimum in case.reference_requires:

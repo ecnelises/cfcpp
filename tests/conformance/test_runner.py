@@ -31,6 +31,17 @@ class TestHarness(unittest.TestCase):
         p = CompletedProcess([], rc, b"", data)
         return diagnostic(p, "check", self.case, True).status
 
+    def test_odr_comparison(self):
+        self.case = replace(self.case, code="E.odr.ifndr.lookup", clauses=("basic.def.odr",),
+                            units=(("other.cc", "a" * 64),))
+        self.assertIn("no diagnostic required", reference_skip(self.case, {"__cplusplus": 202002}))
+        self.record.update(code=self.case.code, notes=[{"location": {"file": "other.cc", "line": 2}}])
+        self.assertEqual(self.verdict(json.dumps(self.record).encode()), "FAIL")
+        self.record["behavior"] = "ill-formed-no-diagnostic-required"
+        self.assertEqual(self.verdict(json.dumps(self.record).encode()), "PASS")
+        self.record["notes"][0]["location"]["file"] = "unrelated.cc"
+        self.assertEqual(self.verdict(json.dumps(self.record).encode()), "FAIL")
+
     def test_constexpr_call_chain(self):
         with TemporaryDirectory() as work:
             root = Path(work)

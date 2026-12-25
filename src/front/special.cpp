@@ -77,10 +77,17 @@ void Parser::require_destructor(Ty type, const Loc &loc) {
 void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
   if (unevaluated)
     return;
-  if (include_self)
-    if (auto method = r.destructor.method;
-        method && (!method->defaulted || method->contracts))
-      require_body(method, loc);
+  if (include_self) {
+    if (auto method = r.destructor.method) {
+      if (!method->defaulted || method->contracts)
+        require_body(method, loc);
+      // [class.dtor] A user-provided destructor names its subobject
+      // destructors in the definition. Its declaration may be all that
+      // is present in this translation unit (e.g. an opaque handle).
+      if (!method->defaulted)
+        return;
+    }
+  }
   if (r.is_union)
     return;
   for (auto field : r.fields) {

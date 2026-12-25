@@ -735,6 +735,29 @@ void Parser::template_decl(bool external) {
         break;
       }
       if (is("(")) {
+        // A parenthesized ptr-declarator can contain the function name
+        // and its parameters. In T (&f(U))[N] the first '(' belongs to
+        // the return type. Keep both suffixes for the declarator parser.
+        if (pos > start && !tokens[pos - 1].is("decltype") &&
+            !tokens[pos - 1].is("explicit") &&
+            (is("&", 1) || is("&&", 1) || is("*", 1))) {
+          size_t next = 2;
+          while (is("const", next) || is("volatile", next) || is("*", next) ||
+                 is("&", next) || is("&&", next))
+            ++next;
+          if (peek(next).id() &&
+              (is("(", next + 1) || is(")", next + 1) || is("<", next + 1))) {
+            pos += next;
+            match = pos++;
+            if (is(")")) {
+              def.variable = true;
+              break;
+            }
+            if (is("("))
+              break;
+            continue;
+          }
+        }
         auto end = pos == after_attributes ? before_attributes : pos;
         // An explicit specialization can spell its function template-id
         // immediately before the parameter list. Keep those arguments for

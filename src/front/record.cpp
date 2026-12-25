@@ -1,5 +1,6 @@
 #include "front/allocation.hpp"
 #include "front/layout.hpp"
+#include "front/odr.hpp"
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
@@ -7,6 +8,7 @@
 
 namespace cf::front {
 Ty Parser::record(bool define) {
+  auto first_token = pos;
   auto key = pop();
   attributes();
   int alignment = 0;
@@ -119,6 +121,11 @@ Ty Parser::record(bool define) {
     }
   }
   finish_record(t, key.loc, unnamed, define, alignment);
+  if (definitions && define && !unnamed && !fn && !owner &&
+      t->record->complete) {
+    auto source = std::span(tokens).subspan(first_token, pos - first_token);
+    definitions->add(*t->record, key.loc, source, !module_prefix().empty());
+  }
   return t;
 }
 

@@ -154,7 +154,10 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
                             bool capture) {
   observed_exports.clear();
   if (root.directives.empty()) {
-    Parser(ctx, root.tokens).translation_unit();
+    Parser parser(ctx, root.tokens);
+    if (roots.size() > 1)
+      parser.definitions = &definitions;
+    parser.translation_unit();
     return;
   }
   std::unordered_map<const ModuleUnit *, PublicNames> views;
@@ -167,6 +170,9 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
     ModuleScope scope;
     Parser parser(ctx, {});
     bool imported = &unit != &root;
+    // Replaying an import is not another definition of the provider.
+    if (!imported && roots.size() > 1)
+      parser.definitions = &definitions;
     auto domain = unit.name.empty() || unit.header
                       ? string{}
                       : "__cf_module_" + hex_bytes(unit.primary());

@@ -305,10 +305,11 @@ Expr Parser::arrow_pointer(Expr object, Loc loc) {
 }
 // A structured binding selects a subobject by position, even if no
 // id-expression could unambiguously designate that member.
-Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through) {
+Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through,
+                     Record *lookup) {
   auto record = object->type->record;
   if (field->owner && record != field->owner) {
-    auto delta = member_offset(record, field->owner, field->name);
+    auto delta = member_offset(record, field->owner, field->name, lookup);
     if (delta < 0)
       diagnostic(loc, "ambiguous or inaccessible base member",
                  "E.class.conversion");
@@ -319,7 +320,7 @@ Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through) {
                        delta);
     object->access_through = through;
   }
-  require_access(*field, loc, through);
+  require_access(*field, loc, through, lookup);
   auto type = field->type;
   if (type->ref())
     type = type->elem;
@@ -347,13 +348,14 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   complete_class(object->type, loc);
   auto record = object->type->record;
   auto through = record;
+  auto naming = record;
   bool qualified_call = !scope_of(name).empty();
   // [class.copy.assign] The implicitly declared assignment hides base
   // assignments even when no member has been entered in the method table.
   bool assignment = unqualified(name) == "operator=" && is("(");
   Record *owner_type = nullptr;
   auto adjust = [&](Record *base) {
-    auto delta = member_offset(record, base, name);
+    auto delta = member_offset(record, base, name, naming);
     if (delta < 0)
       diagnostic(loc, "ambiguous or inaccessible base member",
                  "E.class.conversion");
@@ -370,7 +372,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     auto selected = lookup_type(scope_of(name));
     if (!selected || !selected->object())
       diagnostic(loc, "invalid member qualifier");
-    owner_type = selected->record;
+    naming = owner_type = selected->record;
     name = unqualified(name);
     if (!assignment && !name.starts_with('~') && !owner_type->bases.empty()) {
       auto declaring = member_owner(owner_type, name, loc);
@@ -380,7 +382,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
         if (owner_type != record) {
           int delta = adjust(owner_type);
           if (declaring->field(name) ||
-              member_offset(record, declaring, name) < 0)
+              member_offset(record, declaring, name, naming) < 0)
             select_base(owner_type, delta);
           record = owner_type;
         }
@@ -407,12 +409,12 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
         auto inner = member(object, holder->name, loc, false);
         return member(inner, name, loc, false);
       }
-    return project(object, field, loc, through);
+    return project(object, field, loc, through, naming);
   }
   string qualified = record->name + "::" + name;
   if (ctx.globals.contains(qualified)) {
     auto data = ctx.globals.at(qualified);
-    require_access(*data, loc, through);
+    require_access(*data, loc, through, naming);
     auto use = id_expression(require_static(data, loc), loc);
     if (evaluate_object(object, self))
       use->children.push_back(object);
@@ -431,6 +433,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     if (!set.empty()) {
       auto result = ctx.make(N::Function, loc, nullptr, {object}, qualified);
       result->bits = qualified_call;
+      result->access_through = naming;
       block_calls[result].functions = std::move(set);
       return result;
     }
@@ -441,6 +444,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
                "E.lookup.member");
   auto result = ctx.make(N::Function, loc, nullptr, {object}, qualified);
   result->bits = qualified_call;
+  result->access_through = naming;
   if (read_arguments && ctx.generic.contains(qualified) && is("<"))
     explicit_template_args[result] = template_args();
   return result;
@@ -608,10 +612,12 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           // [over.match.funcs] Conversion members and members introduced
           // by a using-declaration use the implied object's class.
           auto type = f->owner->type;
-          if (f->name.contains("::operator ") ||
-              (object->type->object() && object->type->record->introduced(
-                                             f->owner, unqualified(f->name))))
+          if (f->name.contains("::operator "))
             type = object->type->plain;
+          else if (object->type->object() && object->type->record != f->owner)
+            if (auto entry = member_introduction(object->type->record, f->owner,
+                                                 unqualified(f->name)))
+              type = entry->scope->type;
           receiver = ty.ref(ty.qualify(type, f->is_const, f->is_volatile),
                             f->ref_qualifier == K::RRef);
           if (object->type->plain != type)
@@ -964,7 +970,8 @@ Function *Parser::resolve(const Overloads &set, const Args &args, Expr object,
              "E.overload.deleted");
 }
 Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
-                    const BlockFunctions *block, Record *constructed) {
+                    const BlockFunctions *block, Record *constructed,
+                    Record *lookup) {
   if (!unevaluated)
     complete_class(f->result, loc);
   for (auto v : f->params)
@@ -975,7 +982,7 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
   if (object && object->access_through)
     through = object->access_through;
   if (!spliced_access)
-    require_access(*f, loc, constructed ? constructed : through);
+    require_access(*f, loc, constructed ? constructed : through, lookup);
   spliced_access = false;
   is_noexcept(f);
   if (f->immediate && f->name.starts_with("std::meta::") && args.empty()) {
@@ -1035,8 +1042,8 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
     if (!object)
       diagnostic(loc, "call to non-static member requires an object");
     if (object->type->object() && object->type->record != f->owner) {
-      auto delta =
-          member_offset(object->type->record, f->owner, unqualified(f->name));
+      auto delta = member_offset(object->type->record, f->owner,
+                                 unqualified(f->name), lookup);
       if (delta < 0)
         diagnostic(loc, "ambiguous or inaccessible base member",
                    "E.class.conversion");
@@ -1130,7 +1137,8 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     }
     auto chosen = resolve(set, args, object, loc, name, block, probe);
     spliced_access = spliced;
-    auto result = invoke(chosen, std::move(args), object, loc, block);
+    auto result = invoke(chosen, std::move(args), object, loc, block, nullptr,
+                         callee->access_through);
     if (chosen->is_virtual && result->kind == N::Call)
       result->bits = callee->bits == 1;
     if (chosen->is_static && evaluate_object(object, self)) {

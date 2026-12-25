@@ -107,6 +107,17 @@ def diagnostic(p, phase, case, expected=False):
     if code != case.code or file != str(case.path) or line != case.line or col < 1 or (
             case.column and case.column != col):
         return failure(phase, f"expected {case.code} at {case.path}:{case.line} / got {message}", code)
+    if case.ifndr:
+        if detail.get("behavior") != "ill-formed-no-diagnostic-required":
+            return failure(phase, "missing IFNDR classification", code)
+        peers = {str(p) for p in case.extra_sources()}
+        notes = detail.get("notes", [])
+        if not isinstance(notes, list) or not any(
+                isinstance(n, dict) and isinstance(n.get("location"), dict)
+                and n["location"].get("file") in peers
+                and type(n["location"].get("line")) is int and n["location"]["line"] > 0
+                for n in notes):
+            return failure(phase, "missing previous definition in a peer unit", code)
     if case.call_line:
         notes = detail.get("notes", [])
         if not isinstance(notes, list) or any(not isinstance(n, dict) or
@@ -338,8 +349,11 @@ def run_one(job, binary, host, timeout, translation=None):
                 flags.append("-ffreestanding")
             if job.sysroot:
                 flags.append(f"--sysroot={job.sysroot}")
-            args = [*flags, f"--target={target}", f"-std={job.standard}", case.path,
-                    *case.extra_sources()]
+            # ODR checks cite the later definition and attach the earlier
+            # one as a note. Keep the primary file as the diagnostic site.
+            sources = ([*case.extra_sources(), case.path] if case.ifndr else
+                       [case.path, *case.extra_sources()])
+            args = [*flags, f"--target={target}", f"-std={job.standard}", *sources]
             if case.mode == "diagnose":
                 phase = "check"
                 return diagnostic(tool("check", *args), phase, case, True)

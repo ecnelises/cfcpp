@@ -102,10 +102,32 @@ const Record::Import *Record::introduced(Record *base, const string &id) const {
         return &entry;
   return nullptr;
 }
-int Parser::member_offset(Record *derived, Record *base,
-                          const string &name) const {
-  if (derived->introduced(base, name))
-    return derived->offset_to(base, false);
+std::optional<MemberIntroduction>
+member_introduction(Record *lookup, Record *declaring, const string &id) {
+  if (!lookup || !declaring || lookup == declaring || lookup->bases.empty())
+    return {};
+  // The nearest using-declaration governs access. It can name an
+  // overload set that includes members introduced by another using.
+  if (auto group = lookup->imports.find(id); group != lookup->imports.end())
+    for (auto &entry : group->second)
+      if (entry.declaring == declaring ||
+          member_introduction(entry.declaring, declaring, id))
+        return MemberIntroduction{lookup, entry.access};
+  for (auto edge : lookup->bases)
+    if (auto entry = member_introduction(edge->type->record, declaring, id))
+      return entry;
+  return {};
+}
+
+int Parser::member_offset(Record *derived, Record *base, const string &name,
+                          Record *lookup) const {
+  if (auto entry = member_introduction(lookup ? lookup : derived, base, name)) {
+    // The private part of the path was checked at the using-declaration.
+    // The use still needs an accessible introducing base and a unique
+    // subobject containing the original member.
+    int offset = base_offset(derived, entry->scope);
+    return offset < 0 ? offset : derived->offset_to(base, false);
+  }
   return base_offset(derived, base);
 }
 
@@ -141,10 +163,14 @@ bool Parser::import_member(const string &name, const Loc &loc) {
 }
 
 void Parser::require_access(Record *declaring, Access access, string_view name,
-                            const Loc &where, Record *through) const {
-  if (declaring && through && !through->imports.empty()) {
-    if (auto entry = through->introduced(declaring, unqualified(name))) {
-      declaring = through;
+                            const Loc &where, Record *through,
+                            Record *lookup) const {
+  if (!lookup)
+    lookup = through;
+  if (lookup && declaring && !lookup->bases.empty() && lookup != declaring) {
+    if (auto entry =
+            member_introduction(lookup, declaring, unqualified(name))) {
+      declaring = entry->scope;
       access = entry->access;
     }
   }
@@ -155,8 +181,8 @@ void Parser::require_access(Record *declaring, Access access, string_view name,
                "E.member.access");
 }
 
-void Parser::require_access(const Function &f, const Loc &loc,
-                            Record *through) const {
+void Parser::require_access(const Function &f, const Loc &loc, Record *through,
+                            Record *lookup) const {
   if (f.ctor) {
     // [class.protected] An inherited constructor still belongs to its
     // original base, but access is through the object being constructed.
@@ -166,13 +192,14 @@ void Parser::require_access(const Function &f, const Loc &loc,
       through = owner;
   }
   require_access(f.owner, f.access, f.name, loc,
-                 f.is_static ? nullptr : through);
+                 f.is_static ? nullptr : through, lookup ? lookup : through);
 }
 
-void Parser::require_access(const Variable &v, const Loc &loc,
-                            Record *through) const {
+void Parser::require_access(const Variable &v, const Loc &loc, Record *through,
+                            Record *lookup) const {
   require_access(v.owner, v.access, v.name, loc,
-                 v.storage == Storage::Field ? through : nullptr);
+                 v.storage == Storage::Field ? through : nullptr,
+                 lookup ? lookup : through);
 }
 
 void Parser::require_type_access(const string &name, const Loc &loc) const {

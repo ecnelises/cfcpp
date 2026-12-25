@@ -15,6 +15,8 @@ Json Error::json() const {
                  {"code", code},
                  {"message", what()},
                  {"location", loc.json()}};
+  if (code.starts_with("E.odr.ifndr."))
+    result["behavior"] = "ill-formed-no-diagnostic-required";
   if (!notes.empty()) {
     Json::Array items;
     for (auto &[where, message] : notes)

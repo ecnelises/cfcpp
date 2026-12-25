@@ -7,7 +7,18 @@
     "schema": {"const": "cfcpp.result/1"},
     "id": {"type": ["string", "null"]},
     "job": {"enum": ["completed", "limit", "cancelled", "failed"]},
-    "diagnostics": {"type": "array", "items": {"type": "object", "required": ["code", "severity", "message", "location"]}},
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["code", "severity", "message", "location"],
+        "properties": {
+          "behavior": {"const": "ill-formed-no-diagnostic-required"}
+        },
+        "if": {"properties": {"code": {"pattern": "^E[.]odr[.]ifndr[.]"}}},
+        "then": {"required": ["behavior", "notes"]},
+        "else": {"properties": {"behavior": false}}
+      }
+    },
     "capabilities": {"type": "object", "required": ["operations", "profiles", "revision", "request", "result"]},
     "profile": {"$ref": "#/$defs/profile"},
     "manifest": {

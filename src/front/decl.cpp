@@ -665,6 +665,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
             owner = scope->record;
         auto f = function(d, spec);
         check_access(owner, f);
+        if (definitions && f && f->defined && !owner && !fn) {
+          auto source = std::span(tokens).subspan(declaration_start,
+                                                  pos - declaration_start);
+          definitions->add(*f, d.loc, source, !module_prefix().empty());
+        }
         if (ctx.opt.overloads && f && f->loc.site &&
             f->loc.site == d.loc.site) {
           f->source_begin = tokens[declaration_start].loc.site;
@@ -1961,6 +1966,21 @@ void Parser::function_body(Function *f) {
   for (auto v : f->params)
     declare(v);
   Args prelude;
+  auto require_part = [&](Variable *field) {
+    if (f->owner->is_union || field->anonymous_union)
+      return;
+    auto saved_base = initializing_base;
+    initializing_base = field->is_base ? field->type->record : nullptr;
+    require_destructor(field->type, f->loc);
+    initializing_base = saved_base;
+  };
+  if (f->dtor) {
+    // [class.dtor] Calls to base and member destructors belong to this
+    // definition, including when nobody constructs a complete object.
+    for (auto field : f->owner->fields)
+      if (!f->owner->abstract || !field->is_virtual_base)
+        require_part(field);
+  }
   if (f->ctor) {
     Map<Expr> init;
     Expr delegate = nullptr;
@@ -2042,12 +2062,7 @@ void Parser::function_body(Function *f) {
           continue;
         // [class.base.init] Check potential cleanup in the constructor's
         // access context. Variant members are not potentially constructed.
-        if (!f->owner->is_union && !field->anonymous_union) {
-          auto saved_base = initializing_base;
-          initializing_base = field->is_base ? field->type->record : nullptr;
-          require_destructor(field->type, f->loc);
-          initializing_base = saved_base;
-        }
+        require_part(field);
         if (set_dynamic && !field->is_base) {
           prelude.push_back(ctx.make(N::SetDynamic, f->loc));
           set_dynamic = false;

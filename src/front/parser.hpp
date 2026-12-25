@@ -29,6 +29,15 @@ struct Declarator {
   bool function = false, variadic = false;
   DeclarationAttributes attrs;
 };
+// A using-declaration can change access without changing the declaring
+// class of the base member or the type of the object expression.
+struct MemberIntroduction {
+  Record *scope;
+  Access access;
+};
+std::optional<MemberIntroduction>
+member_introduction(Record *lookup, Record *declaring, const string &id);
+
 // One named call. Nested instantiations have independent attempts.
 struct OverloadProbe {
   Context &ctx;
@@ -45,9 +54,11 @@ struct OverloadProbe {
   void finish(string_view outcome, unsigned selected = 0);
 };
 struct ModuleScope;
+class DefinitionIndex;
 class Parser {
   friend class ModuleGraph;
   ModuleScope *module_scope = nullptr;
+  DefinitionIndex *definitions = nullptr;
   bool exporting = false;
   string module_prefix() const;
   bool hidden_header_name(const string &path) const;
@@ -154,11 +165,14 @@ class Parser {
                        bool as_template = false) const;
   bool friend_type(Record &record, bool pattern);
   void require_access(Record *declaring, Access access, string_view name,
-                      const Loc &where, Record *through = nullptr) const;
+                      const Loc &where, Record *through = nullptr,
+                      Record *lookup = nullptr) const;
   void require_access(const Function &f, const Loc &loc,
-                      Record *through = nullptr) const;
+                      Record *through = nullptr,
+                      Record *lookup = nullptr) const;
   void require_access(const Variable &v, const Loc &loc,
-                      Record *through = nullptr) const;
+                      Record *through = nullptr,
+                      Record *lookup = nullptr) const;
   void require_type_access(const string &name, const Loc &loc) const;
   bool inherit_constructors(const string &name, string_view qualifier,
                             const Loc &loc);
@@ -170,7 +184,8 @@ class Parser {
   bool inherited_viable(Record &target, Function *ctor, const Args &args,
                         const Loc &loc, bool nonthrowing);
   bool import_member(const string &name, const Loc &loc);
-  int member_offset(Record *derived, Record *base, const string &name) const;
+  int member_offset(Record *derived, Record *base, const string &name,
+                    Record *lookup = nullptr) const;
   int base_offset(Record *derived, Record *base) const;
   bool accessible(Record *declaring, Access access,
                   Record *through = nullptr) const;
@@ -358,7 +373,8 @@ class Parser {
   Expr numeric_literal(const Token &token, size_t suffix, bool floating);
   Expr member(Expr object, string name, Loc loc, bool arrow,
               bool read_arguments = true, Ty conversion = nullptr);
-  Expr project(Expr object, Variable *field, Loc loc, Record *through);
+  Expr project(Expr object, Variable *field, Loc loc, Record *through,
+               Record *lookup = nullptr);
   Expr overload_operator(const string &op, Expr a, Expr b, Loc loc);
   void declare_comparison(Function *comparison);
   void define_comparisons(Record &record);
@@ -366,7 +382,7 @@ class Parser {
   Expr call(Expr callee, Args args, Loc loc);
   Expr invoke(Function *function, Args args, Expr object, Loc loc,
               const BlockFunctions *block = nullptr,
-              Record *constructed = nullptr);
+              Record *constructed = nullptr, Record *lookup = nullptr);
   Expr construct(Ty type, Args args, Loc loc, bool implicit = false);
   Expr default_initialize(Ty type, const Loc &loc, bool zero = false);
   void prepare_transfer(Ty type, bool assignment, bool rvalue,
