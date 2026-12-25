@@ -347,6 +347,8 @@ int main(){
   auto run = require_input(engine.run(request, {}, &options));
   expect(run.execution && run.execution->value == 0 && run.analysis &&
              run.analysis->quantum == 4096 && !run.analysis->remaining &&
+             run.analysis->conflicts.lifetimes &&
+             run.analysis->conflicts.source == "CWG1953-20241108" &&
              run.analysis->paths.size() == 2,
          "thread exploration lost the default path or its alternative");
   auto &other = run.analysis->paths[1];

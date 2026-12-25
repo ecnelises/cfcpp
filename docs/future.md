@@ -54,6 +54,40 @@ the whole addition. Today's entries are independent revisions of a
 single paper. [Embedding tests](../tests/embedding.cpp) also exercise
 dependency graphs with synthetic entries.
 
+## Historical race wording
+
+[CWG 1953](https://cplusplus.github.io/CWG/issues/1953.html) changed the
+conflict test for overlapping object lifetimes. The [VM checker](ANALYSIS-VM.md#thread-schedules)
+uses the correction by default. Use `--defect-policy=as-written` to
+compare that specific test with the selected draft. This option does
+not restore every rule in the draft. The profile continues to list
+the incomplete historical coverage in `unresolved`.
+
+| Edition | Default conflict rule | As written |
+|---|---|---|
+| C++20 | CWG1953-20241108 | [N4861](https://timsong-cpp.github.io/cppwp/n4861/intro.races#2) |
+| C++23 | CWG1953-20241108 | [N4950](https://timsong-cpp.github.io/cppwp/n4950/intro.races#2) |
+| C++26 and future | [N5050](https://timsong-cpp.github.io/cppwp/n5050/intro.races#2) | N5050 |
+
+The [example](../examples/lifetime-race.cpp) deliberately races two
+placement constructions without initializing the scalar member. Run it
+only in the checked VM. Inspect `analysis.conflict_rule`,
+`analysis.lifetime_conflicts` and `analysis.witnessed_violations`.
+
+~~~sh
+for policy in implementation as-written
+do
+  python3 scripts/request.py --stdlib --std c++23 --defect-policy "$policy" \
+    --thread-schedules --quantum 4096 --explore 2 examples/lifetime-race.cpp |
+    build/bin/cfcpp --request >"build/$policy.json"
+done
+~~~
+
+The default checker finds a conflict in each order. The earlier rule
+checks ordinary modifications and reads. These two operations change
+only lifetimes, so the earlier test finds no conflict on either path.
+Separate validity checks, such as access after destruction, still run.
+
 ## Dated issue resolutions
 
 The `future` profile accepts a separate, date-pinned selection for

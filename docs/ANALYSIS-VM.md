@@ -122,7 +122,8 @@ for each guest. An epoch pairs a thread with its local clock value.
   release of storage participate as conflicting writes. Two placement
   constructions can race without writing any bits. The checker applies
   [CWG 1953](https://cplusplus.github.io/CWG/issues/1953.html) to earlier
-  editions as well.
+  editions as well. Use the [historical setting](future.md#historical-race-wording)
+  to compare the earlier wording with the same schedule.
 
 The detector caps each path at 128 distinct thread IDs, 32,768 tracked
 bytes, 65,536 history entries, 4,096 atomic addresses and 4,194,304

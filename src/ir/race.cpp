@@ -13,6 +13,14 @@ bool release(MemoryOrder order) {
 }
 } // namespace
 
+ConflictRule ConflictRule::select(const Dialect &dialect, bool as_written) {
+  // CWG 1953 was accepted as a defect report in November 2024.
+  // N5050 already includes the lifetime conflict wording.
+  if (dialect.year < 26 && !as_written)
+    return {"CWG1953-20241108", true};
+  return {dialect.draft(), dialect.year >= 26};
+}
+
 void RaceDetector::Clock::merge(const Clock &published, size_t count) {
   for (size_t i = 0; i < count; ++i)
     ticks[i] = std::max(ticks[i], published.ticks[i]);
@@ -112,7 +120,8 @@ void RaceDetector::access(const Inst &instruction, uint64_t step,
                           uint64_t thread, uint64_t address, uint64_t bytes,
                           bool write, MemoryOrder order, string_view service,
                           LifetimeEffect lifetime) {
-  if (!active() || !bytes)
+  if (!active() || !bytes ||
+      (!track_lifetimes && lifetime != LifetimeEffect::None))
     return;
   if (bytes > max_bytes)
     return stop("byte-bound");

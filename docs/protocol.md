@@ -145,6 +145,13 @@ fields are decimal strings. A service access also identifies the
 `service` at the guest call site. The optional `lifetime` field
 distinguishes `begin` from `end`. Both set `write` for conflict
 detection, even when the representation stays unchanged.
+
+The profile and thread analysis both identify the selected
+[conflict rule](future.md#historical-race-wording) in `conflict_rule`.
+The analysis also returns `lifetime_conflicts` as a boolean. Request
+`profile.defect_policy` set to `as-written` to compare earlier wording
+or set `AnalysisOptions::draft_conflicts` in C++. This comparison only
+changes the race detector's conflict test.
 A `limit` is also listed in `limits_hit` even
 when the guest returned successfully. The [model and bounds](ANALYSIS-VM.md#thread-schedules)
 explain what `modeled_orders_exhausted` covers.

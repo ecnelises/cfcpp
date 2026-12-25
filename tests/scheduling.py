@@ -55,6 +55,18 @@ def library_schedules(submit):
         packed = subprocess.check_output([*command, "--replay-choices", choices, sample], cwd=root)
         assert submit(json.loads(packed))["analysis"]["paths"] == [recorded]
 
+    packed = subprocess.check_output([*command, "--explore", "2", "--std", "c++23",
+                                      "--defect-policy=as-written", "examples/lifetime-race.cpp"],
+                                     cwd=root)
+    earlier = json.loads(packed)
+    assert earlier["profile"] == {"edition": "c++23", "defect_policy": "as-written"}
+    legacy = submit(earlier)["analysis"]
+    assert legacy["conflict_rule"] == "n4950" and legacy["witnessed_violations"] == 0
+    earlier["profile"]["defect_policy"] = "implementation"
+    current = submit(earlier)["analysis"]
+    assert current["conflict_rule"] == "CWG1953-20241108"
+    assert current["witnessed_violations"] == 2
+
     # This variant deliberately races. Only execute it in the checked VM.
     source = next(f for f in request["project"]["files"] if f["path"] == sample)
     source["utf8"] = source["utf8"].replace("atomic_thread_fence", "atomic_signal_fence")
@@ -170,6 +182,29 @@ struct Cell { int n; }; Cell cells[2]{{42}, {0}};"""
         for entry in effects(path):
             assert entry["service"] == "__cf_placement"
             assert entry["lifetime"] == "begin" and entry["bytes"] == "4"
+    # Compare the same two decisions against the original draft wording
+    # and the November 2024 correction. N5050 already has the correction.
+    for year, draft in ((20, "n4861"), (23, "n4950"), (26, "n5050")):
+        for policy in ("implementation", "as-written"):
+            active = year == 26 or policy == "implementation"
+            profile = {"edition": f"c++{year}", "defect_policy": policy}
+            rule = draft if policy == "as-written" or year == 26 else "CWG1953-20241108"
+            source = program(start, start, "42", cells)
+            result = run(source, profile=profile)
+            analysis = result["analysis"]
+            assert analysis["conflict_rule"] == result["manifest"]["profile"]["conflict_rule"] == rule
+            assert analysis["lifetime_conflicts"] == active
+            assert analysis["witnessed_violations"] == (2 if active else 0)
+            for index, path in enumerate(analysis["paths"]):
+                if not active:
+                    assert path["execution"]["return"]["decimal"] == "42"
+                else:
+                    assert path["diagnostics"][0]["code"] == "E.vm.ub.data-race"
+                assert path["choices"] == paths[index]["choices"]
+                replay = run(source, "replay", profile=profile, choices=path["choices"])
+                assert replay["analysis"]["paths"] == [path]
+            plain = run(program("shared = 1;", "shared = 2;"), profile=profile)
+            assert plain["analysis"]["witnessed_violations"] == 2
     explore(program(start, "::new (&cells[1]) Cell;", "42", cells), [42, 42])
     explore(program(start, result="42", globals_=cells, after="pthread_join(id,nullptr); " + start),
             [42, 42])
@@ -197,10 +232,12 @@ struct Cell { int n; }; Cell cells[2]{{42}, {0}};"""
 
 
 def schedule_tests(job, submit, replay):
-    def run(source, mode="explore", status="completed", **options):
+    def run(source, mode="explore", status="completed", profile=None, **options):
         if mode == "explore":
             options.setdefault("max_paths", 16)
         request = job(source, analysis=dict(options, model=MODEL, mode=mode))
+        if profile is not None:
+            request["profile"] = profile
         result = submit(request, status)
         if status != "completed":
             return result

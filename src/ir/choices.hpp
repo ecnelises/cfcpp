@@ -28,6 +28,8 @@ struct AnalysisOptions {
   enum class Model { Arguments, Threads };
   Model model = Model::Arguments;
   unsigned quantum = 256;
+  // Compare just [intro.races]/2 with its wording in the chosen draft.
+  bool draft_conflicts = false;
   bool threads() const { return model == Model::Threads; }
   [[nodiscard]] Result<void> validate() const;
 };

@@ -62,6 +62,8 @@ def snapshot(options):
     if options.trace_semantics:
         observations.append("semantics")
     profile = {"edition": options.std}
+    if options.defect_policy:
+        profile["defect_policy"] = options.defect_policy
     if options.proposal:
         profile["proposals"] = options.proposal
     if options.resolution:
@@ -106,6 +108,8 @@ def main():
     parser.add_argument("--stdlib", action="store_true", help="include cfcpp target headers and drafts")
     parser.add_argument("--std", choices=["c++20", "c++23", "c++26", "future"], default="c++23")
     parser.add_argument("--proposal", action="append", help="explicit paper revision for the future dialect")
+    parser.add_argument("--defect-policy", choices=("implementation", "as-written"),
+                        help="use supported draft wording for defects such as CWG 1953")
     parser.add_argument("--resolution", action="append", help="dated issue resolution for the future dialect")
     parser.add_argument("--trace-specializations", action="store_true")
     parser.add_argument("--trace-semantics", action="store_true")

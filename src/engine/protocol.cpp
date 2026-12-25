@@ -71,7 +71,7 @@ void stream(Json &report, string name, string data) {
     report[name + "_hex"] = hex_bytes(data);
 }
 
-Json profile(const Dialect &d) {
+Json profile(const Dialect &d, bool as_written = false) {
   Array proposals, resolutions;
   for (auto &paper : d.proposals)
     proposals.emplace_back(paper);
@@ -81,6 +81,7 @@ Json profile(const Dialect &d) {
           {"edition", d.name()},
           {"draft", d.draft()},
           {"defect_policy", "implementation"},
+          {"conflict_rule", ir::ConflictRule::select(d, as_written).source},
           {"proposals", std::move(proposals)},
           {"resolutions", std::move(resolutions)},
           {"target", "vm"},
@@ -109,8 +110,8 @@ Json resolve(const Json &input, Dialect &d) {
     for (auto &id : input.at("resolutions").array())
       if (auto status = d.apply_resolution(id.str()); !status)
         invalid(status.error().what());
-  auto p = profile(d);
   auto policy = text(input, "defect_policy", "implementation");
+  auto p = profile(d, policy == "as-written");
   if (policy == "as-written") {
     if (!d.resolutions.empty())
       invalid("as-written conflicts with explicit issue resolutions");
@@ -451,6 +452,8 @@ Json analysis_result(AnalysisReport &report) {
   if (report.quantum) {
     result["quantum"] = report.quantum;
     result["atomic_model"] = "cfir-memory-orders/1";
+    result["conflict_rule"] = report.conflicts.source;
+    result["lifetime_conflicts"] = report.conflicts.lifetimes;
     result["race_limits"] = thread_limits();
   }
   return result;
@@ -567,6 +570,7 @@ struct Job {
       if (op != "run")
         invalid("analysis requires a run job");
       analysis = analysis_options(input.at("analysis"));
+      analysis->draft_conflicts = has(resolved, "requested_defect_policy");
     }
     bool trace = false, selections = false, calls = false, semantic = false;
     if (has(input, "observe"))

@@ -7,6 +7,12 @@ namespace cf::ir {
 // Lifetime transitions conflict like writes even when no byte changes.
 enum class LifetimeEffect { None, Begin, End };
 
+struct ConflictRule {
+  string source;
+  bool lifetimes;
+  static ConflictRule select(const Dialect &dialect, bool as_written);
+};
+
 struct MemoryAccess {
   Loc location;
   Op operation;
@@ -33,6 +39,7 @@ public:
                           max_entries = 65536, max_atomics = 4096;
   static constexpr uint64_t max_checks = 4194304;
   RaceReport report;
+  bool track_lifetimes = true;
   void fork(uint64_t parent, uint64_t child);
   void join(uint64_t parent, uint64_t child);
   void fence(uint64_t thread, MemoryOrder order);

@@ -305,6 +305,8 @@
         "model": {"enum": ["scalar-call-order/1", "thread-schedules/1"]},
         "quantum": {"type": "integer", "minimum": 1, "maximum": 4096},
         "atomic_model": {"const": "cfir-memory-orders/1"},
+        "conflict_rule": {"$ref": "#/$defs/conflict_rule"},
+        "lifetime_conflicts": {"type": "boolean"},
         "race_limits": {
           "type": "object", "required": ["tracked_threads", "tracked_bytes", "history_entries", "atomic_addresses", "comparisons"],
           "additionalProperties": {"type": "integer", "minimum": 1}
@@ -376,6 +378,7 @@
     "evidence": {"type": "object", "required": ["kind", "paths", "exhaustive", "trace_truncated"]}
   },
   "$defs": {
+    "conflict_rule": {"enum": ["n4861", "n4950", "n5050", "CWG1953-20241108"]},
     "argument_choice": {
       "type": "object", "additionalProperties": false, "required": ["site", "occurrence", "order"],
       "properties": {
@@ -448,6 +451,7 @@
       "type": "object", "required": ["schema", "edition", "draft", "defect_policy", "target", "execution", "coverage"],
       "properties": {
         "schema": {"const": "cfcpp.profile/1"},
+        "conflict_rule": {"$ref": "#/$defs/conflict_rule"},
         "target": {"const": "vm"},
         "execution": {"const": "checked"},
         "resolutions": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^CWG[0-9]+-[0-9]{8}$"}}

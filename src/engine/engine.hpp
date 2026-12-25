@@ -49,6 +49,7 @@ struct AnalysisReport {
   unsigned max_paths, max_choices;
   // Zero for an argument-order analysis.
   unsigned quantum = 0;
+  ir::ConflictRule conflicts{};
   vector<ir::ArgumentSite> sites;
   vector<ir::ExcludedCall> excluded;
   uint64_t unlisted = 0;

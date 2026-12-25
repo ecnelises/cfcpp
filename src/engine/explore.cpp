@@ -17,8 +17,11 @@ Result<AnalysisReport> Engine::explore(const ir::Module &module,
   }
   AnalysisReport report;
   report.mode = analysis.mode;
-  if (analysis.threads())
+  if (analysis.threads()) {
     report.quantum = analysis.quantum;
+    report.conflicts =
+        ir::ConflictRule::select(module.dialect, analysis.draft_conflicts);
+  }
   report.max_paths = analysis.max_paths;
   report.max_choices = analysis.max_choices;
   auto next = analysis.choices;
@@ -27,6 +30,7 @@ Result<AnalysisReport> Engine::explore(const ir::Module &module,
   uint64_t bytes = 0;
   for (;;) {
     ir::ChoiceTrace trace{plan, analysis, next, exclusions};
+    trace.detector.track_lifetimes = report.conflicts.lifetimes;
     auto result = execute_path(
         module, options, report.paths.empty() ? lifetime : nullptr, &trace);
     if (!result)

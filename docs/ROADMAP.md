@@ -102,5 +102,7 @@ The resolver checks dependencies, conflicts and competing revisions,
 including when reloading CFIR. Add more isolated revisions with explicit
 tests for the proposed wording and preserve both requested and resolved
 profiles. The optional [CWG 3189 resolution](future.md#dated-issue-resolutions)
-compares union destructor rules with the N5050 baseline. Continue
+compares union destructor rules with the N5050 baseline. The
+[conflict test](future.md#historical-race-wording) can use draft wording
+or the CWG 1953 correction on identical thread schedules. Continue
 isolating individual corrections and historical wording.
