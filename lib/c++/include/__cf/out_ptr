@@ -1,0 +1,129 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+template <class T> class shared_ptr;
+template <class T, class D> class unique_ptr;
+
+namespace __cf {
+template <class Smart, class = void> struct OutPtrDefault {
+  using type = typename Smart::element_type *;
+};
+template <class Smart>
+struct OutPtrDefault<Smart, void_t<typename Smart::pointer>> {
+  using type = typename Smart::pointer;
+};
+template <class T> struct OutPtrDefault<T *, void> {
+  using type = T *;
+};
+template <class Smart, class = void> struct SmartPointerType {
+  using type = typename OutPtrDefault<Smart>::type;
+};
+template <class Smart>
+struct SmartPointerType<Smart, void_t<typename Smart::pointer>> {
+  using type = typename Smart::pointer;
+};
+template <class T> inline constexpr bool is_shared_ptr_v = false;
+template <class T> inline constexpr bool is_shared_ptr_v<shared_ptr<T>> = true;
+
+template <class Smart, class SP, class Pointer, class... Args, size_t... I>
+void reset_smart(Smart &smart, Pointer ptr, tuple<Args...> &&args,
+                 index_sequence<I...>) {
+  if constexpr (requires {
+                  smart.reset(static_cast<SP>(ptr),
+                              std::forward<Args>(get<I>(args))...);
+                })
+    smart.reset(static_cast<SP>(ptr), std::forward<Args>(get<I>(args))...);
+  else if constexpr (sizeof...(Args) == 0 &&
+                     requires { smart = static_cast<SP>(ptr); })
+    smart = static_cast<SP>(ptr);
+  else
+    smart = Smart(static_cast<SP>(ptr), std::forward<Args>(get<I>(args))...);
+}
+} // namespace __cf
+
+template <class Smart, class Pointer, class... Args> class out_ptr_t {
+  static_assert(!__cf::is_shared_ptr_v<Smart> || sizeof...(Args) != 0,
+                "out_ptr with shared_ptr requires a deleter argument");
+  using SP = typename __cf::SmartPointerType<Smart>::type;
+  Smart &smart;
+  tuple<Args...> args;
+  mutable Pointer ptr{};
+
+public:
+  explicit out_ptr_t(Smart &s, Args... a) noexcept(
+      is_nothrow_move_constructible_v<tuple<Args...>>)
+      : smart(s), args(std::forward<Args>(a)...) {}
+  out_ptr_t(const out_ptr_t &) = delete;
+  out_ptr_t &operator=(const out_ptr_t &) = delete;
+  ~out_ptr_t() {
+    if (ptr)
+      __cf::reset_smart<Smart, SP>(smart, ptr, std::move(args),
+                                   index_sequence_for<Args...>{});
+    else if constexpr (requires { smart.reset(); })
+      smart.reset();
+    else if constexpr (is_pointer_v<Smart>)
+      smart = nullptr;
+  }
+  operator Pointer *() const noexcept { return addressof(ptr); }
+  operator void **() const noexcept
+    requires(!is_same_v<Pointer, void *> && is_pointer_v<Pointer>)
+  {
+    return reinterpret_cast<void **>(addressof(ptr));
+  }
+};
+
+template <class Smart, class Pointer, class... Args> class inout_ptr_t {
+  static_assert(!__cf::is_shared_ptr_v<Smart>,
+                "inout_ptr cannot be used with shared_ptr");
+  using SP = typename __cf::SmartPointerType<Smart>::type;
+  Smart &smart;
+  tuple<Args...> args;
+  mutable Pointer ptr{};
+
+public:
+  explicit inout_ptr_t(Smart &s, Args... a)
+      : smart(s), args(std::forward<Args>(a)...) {
+    if constexpr (is_pointer_v<Smart>) {
+      ptr = static_cast<Pointer>(smart);
+    } else {
+      ptr = static_cast<Pointer>(smart.get());
+      if constexpr (requires { smart.release(); })
+        smart.release();
+    }
+  }
+  inout_ptr_t(const inout_ptr_t &) = delete;
+  inout_ptr_t &operator=(const inout_ptr_t &) = delete;
+  ~inout_ptr_t() {
+    if (ptr)
+      __cf::reset_smart<Smart, SP>(smart, ptr, std::move(args),
+                                   index_sequence_for<Args...>{});
+    else if constexpr (is_pointer_v<Smart>)
+      smart = nullptr;
+  }
+  operator Pointer *() const noexcept { return addressof(ptr); }
+  operator void **() const noexcept
+    requires(!is_same_v<Pointer, void *> && is_pointer_v<Pointer>)
+  {
+    return reinterpret_cast<void **>(addressof(ptr));
+  }
+};
+
+template <class Pointer = void, class Smart, class... Args>
+auto out_ptr(Smart &s, Args &&...args) {
+  using P = conditional_t<is_void_v<Pointer>,
+                          typename __cf::OutPtrDefault<Smart>::type, Pointer>;
+  return out_ptr_t<Smart, P, Args &&...>(s, std::forward<Args>(args)...);
+}
+
+template <class Pointer = void, class Smart, class... Args>
+auto inout_ptr(Smart &s, Args &&...args) {
+  using P = conditional_t<is_void_v<Pointer>,
+                          typename __cf::OutPtrDefault<Smart>::type, Pointer>;
+  return inout_ptr_t<Smart, P, Args &&...>(s, std::forward<Args>(args)...);
+}
+} // namespace std
+#endif

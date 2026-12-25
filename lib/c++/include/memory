@@ -10,6 +10,9 @@
 #include <__cf/start_lifetime>
 #include <__cf/unique_ptr>
 #include <__cf/version_memory>
+#if __cplusplus >= 202302L
+#include <__cf/out_ptr>
+#endif
 
 namespace std {
 template <class T, class D>

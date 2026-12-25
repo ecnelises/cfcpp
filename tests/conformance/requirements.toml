@@ -2965,3 +2965,10 @@ claim = "C++26 std::span supports construction from std::initializer_list for co
 support = "partial"
 years = [26]
 positive = ["library/span-initializer-list"]
+
+[out-ptr]
+clause = "out.ptr"
+claim = "C++23 std::out_ptr and std::inout_ptr adapt unique_ptr, shared_ptr with a deleter, and raw pointers for C-style output and in-out pointer parameters."
+support = "partial"
+years = [23, 26]
+positive = ["library/memory-out-ptr"]
