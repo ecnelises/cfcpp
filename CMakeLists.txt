@@ -152,6 +152,7 @@ if(CFCPP_BUILD_MODULES)
   target_sources(cfcpp_front_modules
     PUBLIC
       FILE_SET CXX_MODULES FILES
+        src/front/cfcpp.front-pp.cppm
         src/front/cfcpp.front-ast.cppm
         src/front/cfcpp.front-modules.cppm
         src/front/cfcpp.front-lower.cppm
@@ -159,6 +160,25 @@ if(CFCPP_BUILD_MODULES)
   )
   target_compile_options(cfcpp_front_modules PRIVATE ${CFCPP_WARNINGS})
   target_link_libraries(cfcpp_front_modules PUBLIC cfcpp_ir_modules)
+
+  add_library(cfcpp_tools_modules STATIC
+    src/tools/files.cpp
+    src/tools/services.cpp
+    src/tools/process.cpp
+  )
+  set_source_files_properties(
+    src/tools/files.cpp
+    src/tools/services.cpp
+    src/tools/process.cpp
+    PROPERTIES CXX_SCAN_FOR_MODULES OFF
+  )
+  target_sources(cfcpp_tools_modules
+    PUBLIC
+      FILE_SET CXX_MODULES FILES
+        src/tools/cfcpp.tools.cppm
+  )
+  target_compile_options(cfcpp_tools_modules PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(cfcpp_tools_modules PUBLIC cfcpp_base_modules)
 
   add_library(cfcpp_backend_modules STATIC)
   target_sources(cfcpp_backend_modules
@@ -199,6 +219,14 @@ if(CFCPP_BUILD_MODULES)
   target_compile_options(backend_module PRIVATE ${CFCPP_WARNINGS})
   target_link_libraries(backend_module PRIVATE cfcpp_backend_modules)
 
+  add_executable(frontend_module tests/frontend_module.cpp)
+  target_compile_options(frontend_module PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(frontend_module PRIVATE
+    cfcpp_front_modules
+    cfcpp_engine_modules
+    cfcpp_tools_modules
+  )
+
   add_executable(pipeline_module tests/pipeline_module.cpp)
   target_compile_options(pipeline_module PRIVATE ${CFCPP_WARNINGS})
   target_link_libraries(pipeline_module PRIVATE cfcpp_modules)
@@ -209,6 +237,7 @@ add_test(NAME embedding COMMAND embedding)
 if(CFCPP_BUILD_MODULES)
   add_test(NAME embedding_module COMMAND embedding_module)
   add_test(NAME backend_module COMMAND backend_module)
+  add_test(NAME frontend_module COMMAND frontend_module)
   add_test(NAME pipeline_module COMMAND pipeline_module)
 endif()
 if(Python3_Interpreter_FOUND)
