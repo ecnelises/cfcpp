@@ -137,10 +137,11 @@ struct Representation {
       for (auto field : type->record->fields) {
         int x = lower.offset(lhs, field->offset);
         int y = lower.offset(rhs, field->offset);
-        if (field->is_bit_field())
-          compare(lower.load_bits(x, field->type, field),
-                  lower.load_bits(y, field->type, field));
-        else
+        if (field->is_bit_field()) {
+          int left = lower.load_bits(x, field->type, field);
+          int right = lower.load_bits(y, field->type, field);
+          compare(left, right);
+        } else
           visit(x, y, field->type);
       }
       return;
@@ -151,10 +152,15 @@ struct Representation {
       t = ir::U8;
     else if (ir::floating(t))
       t = t == ir::F32 ? ir::U32 : ir::U64;
-    compare(b.emit(ir::Load, t, {lhs}), b.emit(ir::Load, t, {rhs}));
-    if (type->member_function())
-      compare(b.emit(ir::Load, ir::U64, {lower.offset(lhs, 8)}),
-              b.emit(ir::Load, ir::U64, {lower.offset(rhs, 8)}));
+    // Keep load order independent of the host's function argument order.
+    int left = b.emit(ir::Load, t, {lhs});
+    int right = b.emit(ir::Load, t, {rhs});
+    compare(left, right);
+    if (type->member_function()) {
+      left = b.emit(ir::Load, ir::U64, {lower.offset(lhs, 8)});
+      right = b.emit(ir::Load, ir::U64, {lower.offset(rhs, 8)});
+      compare(left, right);
+    }
   }
 };
 } // namespace

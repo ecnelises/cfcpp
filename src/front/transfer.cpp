@@ -210,7 +210,10 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
   if (plan.trivial && empty_class(type))
     return;
   if (plan.trivial || (type->object() && type->record->is_union)) {
-    b.emit(ir::Copy, ir::Void, {dest, src}, type->size());
+    // A reference member stores a binding. sizeof(T&) describes the
+    // referent and may be smaller or larger than the stored pointer.
+    b.emit(ir::Copy, ir::Void, {dest, src},
+           type->ref() ? ir::size(ir::Ptr) : type->size());
     return;
   }
   // An exception from one member destroys the preceding members only.
@@ -224,7 +227,11 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
   if (type->array()) {
     for (int i = 0; i < type->count; ++i) {
       int delta = i * type->elem->size();
-      member(offset(dest, delta), offset(src, delta), type->elem, false);
+      // Both offsets emit instructions. Sequence them like the class
+      // case below so the host's argument order cannot change CFIR.
+      int target = offset(dest, delta);
+      int source = offset(src, delta);
+      member(target, source, type->elem, false);
     }
   } else {
     if (!assignment && !as_base)
