@@ -1,0 +1,150 @@
+cmake_minimum_required(VERSION 3.28)
+project(cfcpp LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+set(_default_modules OFF)
+if(CMAKE_GENERATOR MATCHES "Ninja" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+  set(_default_modules ON)
+endif()
+option(CFCPP_BUILD_MODULES "Build C++23 named module wrappers (requires Ninja and Clang/GCC with scan-deps)" ${_default_modules})
+
+find_package(Threads REQUIRED)
+find_package(Python3 3.11 COMPONENTS Interpreter)
+
+# Refresh generated/revision.hpp only when HEAD changes to preserve incremental builds.
+set(CFCPP_REVISION_HEADER "${CMAKE_BINARY_DIR}/generated/revision.hpp")
+execute_process(
+  COMMAND git rev-parse --verify HEAD
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+  OUTPUT_VARIABLE CFCPP_GIT_REVISION
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET
+  RESULT_VARIABLE CFCPP_GIT_RESULT
+)
+if(NOT CFCPP_GIT_RESULT EQUAL 0 OR "${CFCPP_GIT_REVISION}" STREQUAL "")
+  set(CFCPP_GIT_REVISION "unknown")
+endif()
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
+set(_revision_content "#define CFCPP_REVISION \"${CFCPP_GIT_REVISION}\"\n")
+if(EXISTS "${CFCPP_REVISION_HEADER}")
+  file(READ "${CFCPP_REVISION_HEADER}" _existing_revision)
+else()
+  set(_existing_revision "")
+endif()
+if(NOT "${_existing_revision}" STREQUAL "${_revision_content}")
+  file(WRITE "${CFCPP_REVISION_HEADER}" "${_revision_content}")
+endif()
+
+file(GLOB CFCPP_BASE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/base/*.cpp")
+file(GLOB CFCPP_FRONT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/front/*.cpp")
+file(GLOB CFCPP_IR_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ir/*.cpp")
+file(GLOB CFCPP_ENGINE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/engine/*.cpp")
+file(GLOB CFCPP_BACKEND_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/backend/*.cpp")
+file(GLOB CFCPP_TOOL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/tools/*.cpp")
+
+set(CFCPP_CORE_SOURCES
+  ${CFCPP_BASE_SOURCES}
+  ${CFCPP_FRONT_SOURCES}
+  ${CFCPP_IR_SOURCES}
+  ${CFCPP_ENGINE_SOURCES}
+)
+set(CFCPP_NATIVE_SOURCES
+  ${CFCPP_BACKEND_SOURCES}
+  ${CFCPP_TOOL_SOURCES}
+)
+
+set(CFCPP_WARNINGS -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+
+add_library(cfcpp_core STATIC ${CFCPP_CORE_SOURCES})
+set_target_properties(cfcpp_core PROPERTIES
+  OUTPUT_NAME cfcpp
+  ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+  CXX_SCAN_FOR_MODULES OFF
+)
+target_include_directories(cfcpp_core PUBLIC "${CMAKE_SOURCE_DIR}/src")
+target_compile_options(cfcpp_core PRIVATE ${CFCPP_WARNINGS})
+set_source_files_properties("${CMAKE_SOURCE_DIR}/src/ir/eval.cpp"
+  PROPERTIES COMPILE_OPTIONS "-frounding-math"
+)
+set_source_files_properties("${CMAKE_SOURCE_DIR}/src/engine/protocol.cpp"
+  PROPERTIES COMPILE_OPTIONS "-include;${CFCPP_REVISION_HEADER}"
+)
+
+add_executable(cfcpp ${CFCPP_NATIVE_SOURCES})
+set_target_properties(cfcpp PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+  CXX_SCAN_FOR_MODULES OFF
+)
+target_compile_options(cfcpp PRIVATE ${CFCPP_WARNINGS})
+target_link_libraries(cfcpp PRIVATE cfcpp_core)
+
+set(CFCPP_TOOL_SYMLINKS cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check)
+foreach(_tool ${CFCPP_TOOL_SYMLINKS})
+  add_custom_command(TARGET cfcpp POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E create_symlink cfcpp "$<TARGET_FILE_DIR:cfcpp>/${_tool}"
+  )
+endforeach()
+add_custom_command(TARGET cfcpp POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/scripts/sysroot.py" "$<TARGET_FILE_DIR:cfcpp>/cfcpp-sysroot"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/scripts/verify.py" "$<TARGET_FILE_DIR:cfcpp>/cfcpp-verify"
+  COMMAND chmod 755 "$<TARGET_FILE_DIR:cfcpp>/cfcpp-sysroot" "$<TARGET_FILE_DIR:cfcpp>/cfcpp-verify"
+)
+
+add_executable(embedding tests/embedding.cpp)
+set_target_properties(embedding PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+target_compile_options(embedding PRIVATE ${CFCPP_WARNINGS})
+target_link_libraries(embedding PRIVATE cfcpp_core)
+
+add_executable(providers tests/providers.cpp src/tools/files.cpp)
+set_target_properties(providers PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+target_compile_options(providers PRIVATE ${CFCPP_WARNINGS})
+target_link_libraries(providers PRIVATE cfcpp_core)
+
+add_executable(wire tests/wire.c)
+target_link_libraries(wire PRIVATE cfcpp_core Threads::Threads)
+
+if(CFCPP_BUILD_MODULES)
+  add_library(cfcpp_modules STATIC)
+  target_sources(cfcpp_modules
+    PUBLIC
+      FILE_SET CXX_MODULES FILES
+        src/base/cfcpp.base.cppm
+        src/ir/cfcpp.ir.cppm
+        src/engine/cfcpp.cppm
+  )
+  target_compile_options(cfcpp_modules PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(cfcpp_modules PUBLIC cfcpp_core)
+
+  add_executable(embedding_module tests/embedding_module.cpp)
+  target_compile_options(embedding_module PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(embedding_module PRIVATE cfcpp_modules)
+endif()
+
+enable_testing()
+add_test(NAME embedding COMMAND embedding)
+if(CFCPP_BUILD_MODULES)
+  add_test(NAME embedding_module COMMAND embedding_module)
+endif()
+if(Python3_Interpreter_FOUND)
+  add_test(
+    NAME protocol
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/protocol.py"
+      --bin "$<TARGET_FILE_DIR:cfcpp>"
+      --consumer "$<TARGET_FILE:wire>"
+  )
+  add_test(
+    NAME modules
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run.py"
+      "$<TARGET_FILE_DIR:cfcpp>" Modules
+  )
+  add_test(
+    NAME incremental
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run.py"
+      "$<TARGET_FILE_DIR:cfcpp>" Incremental
+  )
+endif()

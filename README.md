@@ -19,6 +19,14 @@ cfcpp -std=c++23 -O2 examples/records.cpp -o build/records
 cfcpp --run --json examples/records.cpp
 ~~~
 
+An optional [CMakeLists.txt](CMakeLists.txt) build using CMake 3.28+ and Ninja is also available. With upstream Clang or GCC (providing P1689 dependency scanning), it builds the C++23 named module interfaces `cfcpp.base`, `cfcpp.ir`, and `cfcpp` and verifies module-only embedding:
+
+~~~sh
+cmake -S . -B build-cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++
+cmake --build build-cmake
+ctest --test-dir build-cmake --output-on-failure -R "embedding|protocol"
+~~~
+
 [records.cpp](examples/records.cpp) sorts records by priority and uses the label to break ties. The native program prints the following output.
 
 ~~~text
