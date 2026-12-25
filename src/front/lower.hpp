@@ -177,7 +177,7 @@ struct Lower {
   void init(int p, Ty type, Expr e, bool as_base = false);
   void init_field(int base, int dest, Variable *field, Expr e);
   void transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
-                bool const_source, bool as_base = false);
+                bool const_source, bool as_base = false, Expr use = nullptr);
   void destroy(int p, Ty type, bool as_base = false);
   void link_bases(int p, Record *r);
   void zero_base(int p, Record *r);

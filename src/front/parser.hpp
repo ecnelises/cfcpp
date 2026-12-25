@@ -334,7 +334,7 @@ class Parser {
   void function_body(Function *f);
   void require_body(Function *f, const Loc &use);
   void require_transfer_parts(Ty type, bool assignment, const Transfer &plan,
-                              const Loc &loc);
+                              const Loc &loc, Expr use);
   Expr statement(bool scoped = false);
   Expr try_block(bool function = false);
   Expr throw_expression(Loc loc);
@@ -417,6 +417,9 @@ class Parser {
   Expr invoke(Function *function, Args args, Expr object, Loc loc,
               const BlockFunctions *block = nullptr,
               Record *constructed = nullptr, Record *lookup = nullptr);
+  Expr form_call(Function *f, Args args, Expr object, Loc loc,
+                 const BlockFunctions *block = nullptr,
+                 Record *lookup = nullptr);
   Expr construct(Ty type, Args args, Loc loc, bool implicit = false);
   Expr default_initialize(Ty type, const Loc &loc, bool zero = false);
   void prepare_transfer(Ty type, bool assignment, bool rvalue,

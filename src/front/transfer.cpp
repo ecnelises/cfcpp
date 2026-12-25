@@ -3,11 +3,16 @@
 
 namespace cf::front {
 bool transfer_member(const Function &f) {
-  if (!f.owner || f.function_template ||
-      f.non_object_parameters().size() != 1 ||
-      (!f.ctor && !f.name.ends_with("::operator=")))
+  auto params = f.non_object_parameters();
+  if (!f.owner || f.function_template || params.empty() ||
+      (!f.ctor && (params.size() != 1 || !f.name.ends_with("::operator="))))
     return false;
-  auto param = f.non_object_parameters().front()->type;
+  // [class.copy.ctor] Every parameter after the first must have a
+  // default. A deferred default counts without instantiating it.
+  for (auto p : params.subspan(1))
+    if (!p->has_initializer())
+      return false;
+  auto param = params.front()->type;
   return param->ref() && param->elem->plain == f.owner->type;
 }
 
@@ -73,6 +78,9 @@ Transfer select_transfer(Ty type, bool assignment, bool rvalue,
       result.method = selected;
       result.trivial = false;
       result.no_throw = selected->no_throw;
+      if (result.no_throw && result.needs_arguments())
+        for (auto p : selected->non_object_parameters().subspan(1))
+          result.no_throw &= !default_argument_throws(p->init);
       return result;
     }
   } else if (!result.move) {
@@ -206,7 +214,7 @@ bool implicit_operation_throws(Expr e, Ty result) {
 }
 
 void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
-                     bool const_source, bool as_base) {
+                     bool const_source, bool as_base, Expr use) {
   auto plan = transfer_for(type, assignment, rvalue, const_source);
   if (plan.deleted)
     fail(b.loc,
@@ -218,6 +226,18 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
       (plan.selected->defaulted_late || plan.selected->contracts) &&
       plan.selected != source)
     method = plan.selected;
+  if (plan.needs_arguments()) {
+    auto it = ctx.transfer_calls.find(use);
+    if (it != ctx.transfer_calls.end())
+      for (auto prepared : it->second)
+        if (prepared->fn == method) {
+          bound[prepared->arg()] = src;
+          call(prepared, dest, nullptr, as_base);
+          bound.erase(prepared->arg());
+          return;
+        }
+    fail(b.loc, "missing copy constructor arguments", "E.copy.arguments");
+  }
   if (method) {
     auto name = method->symbol;
     if (!assignment && as_base && !type->record->virtual_bases.empty())
@@ -242,9 +262,13 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
   size_t start = rollback.size();
   auto member = [&](int target, int source, Ty part, bool base,
                     bool immutable) {
-    transfer(target, source, part, assignment, plan.move, immutable, base);
+    auto keep = temps.size();
+    transfer(target, source, part, assignment, plan.move, immutable, base, use);
     if (!assignment)
       completed_part(target, part, base);
+    // [class.temporary] Default-argument temporaries in an array copy
+    // are destroyed before the next element is initialized.
+    finish_temps(keep);
   };
   if (type->array()) {
     for (int i = 0; i < type->count; ++i) {

@@ -100,7 +100,7 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
       (e->lvalue || e->xvalue)) {
     auto src = place(e);
     b.loc = e->loc;
-    transfer(p, src, type, false, e->xvalue, e->type->is_const, as_base);
+    transfer(p, src, type, false, e->xvalue, e->type->is_const, as_base, e);
     return;
   }
   if (e->kind == N::Binary && e->text == "," && type->indirect_value()) {
@@ -869,7 +869,8 @@ void Lower::function(Function &f, bool as_base) {
     if (f.explicit_object())
       object = locals.at(f.params.front());
     transfer(object, locals.at(param), f.owner->type, !f.ctor,
-             param->type->k == K::RRef, param->type->elem->is_const, as_base);
+             param->type->k == K::RRef, param->type->elem->is_const, as_base,
+             f.body);
     if (!f.ctor) {
       postconditions(object);
       normal_return(object, f.loc);

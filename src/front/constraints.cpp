@@ -399,11 +399,13 @@ bool Parser::constraint_expression(const Tokens &source) {
   };
   return evaluate(evaluate, ConstraintForm::parse(source));
 }
-bool Parser::can_throw(Expr e) const {
+namespace {
+template <class Complete>
+bool potentially_throwing(Expr e, const Complete &complete) {
   if (!e)
     return false;
   if (!e->lvalue && !e->xvalue)
-    complete_class(e->type, e->loc);
+    complete(e);
   if (implicit_operation_throws(e) || e->kind == N::Throw ||
       (e->kind == N::New && !e->arg(2)) ||
       (e->kind == N::Indirect &&
@@ -421,10 +423,23 @@ bool Parser::can_throw(Expr e) const {
       !e->fn->no_throw)
     return true;
   for (auto child : e->children)
-    if (can_throw(child))
+    if (potentially_throwing(child, complete))
       return true;
   return false;
 }
+} // namespace
+
+bool Parser::can_throw(Expr e) const {
+  return potentially_throwing(
+      e, [this](Expr node) { complete_class(node->type, node->loc); });
+}
+
+bool default_argument_throws(Expr e) {
+  // Transfer selection is also used outside the parser. Do not instantiate
+  // a deferred default just to classify an unused member.
+  return !e || potentially_throwing(e, [](Expr) {});
+}
+
 bool Parser::requirements() {
   if (take("(")) {
     bool variadic = false;

@@ -1710,8 +1710,19 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
           continue;
         diagnostic(d.loc, "duplicate default argument");
       }
-      if (now->has_initializer())
+      if (now->has_initializer()) {
+        // [dcl.fct.default] A definition outside the class cannot turn
+        // a constructor into a default, copy or move constructor.
+        if (current.ctor && !current.function_template) {
+          auto first = d.params.front()->type;
+          if (i == 0 || (i == 1 && first->ref() &&
+                         first->elem->plain == current.owner->type))
+            diagnostic(now->loc,
+                       "default argument would introduce a special member",
+                       "E.param.default");
+        }
         std::swap(old, now);
+      }
       now->init = old->init;
       if (old->pending_default) {
         now->pending_default = true;
@@ -1837,13 +1848,25 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         need(")");
       }
     } else if (take("default")) {
+      if (std::ranges::any_of(f->params,
+                              [](auto p) { return p->has_initializer(); }))
+        diagnostic(d.loc, "defaulted function cannot have default arguments",
+                   "E.member.defaulted");
       f->defaulted = true;
       f->defaulted_late = redeclared;
       if (f->name.ends_with("operator<=>") || f->name.ends_with("operator=="))
         declare_comparison(f);
       else if (!ctor && !dtor && !transfer_member(*f))
         diagnostic(d.loc, "unsupported defaulted member");
-      else if (transfer_member(*f)) {
+      else if (f->variadic) {
+        // [dcl.fct.def.default] The extra ellipsis changes the function
+        // type. A special member defaulted on its first declaration is
+        // defined as deleted under N4861, N4950 and N5050.
+        if (redeclared || !ctor || (!f->params.empty() && !transfer_member(*f)))
+          diagnostic(d.loc, "variadic function cannot be defaulted here",
+                     "E.member.defaulted");
+        f->is_deleted = true;
+      } else if (transfer_member(*f)) {
         if (f->defaulted_late) {
           auto param = f->non_object_parameters().front()->type;
           auto plan =
@@ -1948,7 +1971,7 @@ void Parser::require_body(Function *f, const Loc &use) {
                                     param->k == K::RRef, param->elem->is_const);
       f->body = ctx.make(N::Block, f->loc);
       if (!plan.trivial)
-        require_transfer_parts(f->owner->type, !f->ctor, plan, use);
+        require_transfer_parts(f->owner->type, !f->ctor, plan, use, f->body);
     }
     return;
   }

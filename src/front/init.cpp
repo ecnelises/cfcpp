@@ -502,6 +502,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
                         "reference");
       result->lvalue = true;
     }
+    if (!plan.deleted && plan.needs_arguments())
+      return invoke(plan.method, {result}, nullptr, loc);
     prepare_transfer(type, false, result->xvalue, result->type->is_const, loc,
                      result);
   }

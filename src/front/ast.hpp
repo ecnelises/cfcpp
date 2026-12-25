@@ -454,6 +454,10 @@ struct Transfer {
   bool move = false;
   bool const_source = false;
   bool bind_copy = false;
+  bool needs_arguments() const {
+    return method && method->ctor &&
+           (method->params.size() > 1 || method->variadic);
+  }
   bool const_subobject(const Variable *field, Ty part) const {
     return part->is_const || (const_source && !field->mutable_field);
   }
@@ -461,6 +465,7 @@ struct Transfer {
 void complete_copy_parameters(Record &r);
 Transfer declared_transfer(Ty type, bool assignment, bool move, bool is_const);
 bool implicit_operation_throws(Expr e, Ty result = nullptr);
+bool default_argument_throws(Expr e);
 Transfer implicit_transfer(Ty type, bool rvalue, bool const_source);
 bool transfer_member(const Function &f);
 Transfer transfer_for(Ty type, bool assignment, bool rvalue, bool const_source);
@@ -721,6 +726,9 @@ struct Context {
   std::unordered_map<Expr, Args> used_defaults;
   std::unordered_map<Expr, vector<TemplateDefault>> used_template_defaults;
   std::unordered_map<Expr, TransferUse> used_transfers;
+  // One bound call per use and selected subobject constructor. The source
+  // address varies for every base, member or array element.
+  std::unordered_map<Expr, Args> transfer_calls;
   std::unordered_map<Variable *, StaticDefinition> static_definitions;
   Map<Ty> type_instances;
   std::unordered_map<Ty, ClassBinding> pending_classes;

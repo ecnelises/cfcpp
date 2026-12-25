@@ -1022,6 +1022,11 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
   }
   if (f->source_location)
     return source_location(f->result, loc, fn ? unqualified(fn->name) : "");
+  return form_call(f, std::move(args), object, loc, block, lookup);
+}
+
+Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
+                       const BlockFunctions *block, Record *lookup) {
   if (!unevaluated || f->result->placeholder())
     require_body(f, loc);
   if (f->result->placeholder())
@@ -1228,25 +1233,52 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
                assignment ? "E.assign.deleted" : "E.copy.deleted");
   if (plan.selected)
     require_access(*plan.selected, loc, type->record);
-  if (unevaluated)
-    return;
-  if (use && !assignment && !plan.method && ctx.opt.inputs.size() > 1)
+  if (!unevaluated && use && !assignment && !plan.method &&
+      ctx.opt.inputs.size() > 1)
     ctx.used_transfers.try_emplace(
         use, TransferUse{type, loc, plan.move, plan.const_source});
   if (plan.trivial)
     return;
-  require_transfer_parts(type, assignment, plan, loc);
+  require_transfer_parts(type, assignment, plan, loc, use);
 }
 
 void Parser::require_transfer_parts(Ty type, bool assignment,
-                                    const Transfer &plan, const Loc &loc) {
+                                    const Transfer &plan, const Loc &loc,
+                                    Expr use) {
   // transfer_for has already checked each subobject in the context of
   // the enclosing special member. Only the outer call is made from the
   // use site. Requiring a delayed body must not recheck access there.
   auto materialize = [&](auto &&visit, Ty t, const Transfer &step) -> void {
-    if (step.method)
-      return require_body(step.method, loc);
-    if (step.selected && step.selected->contracts && !step.selected->body)
+    if (step.needs_arguments()) {
+      auto method = step.method;
+      if (unevaluated) {
+        for (auto p : method->non_object_parameters().subspan(1))
+          parameter_default(p, loc);
+        return;
+      }
+      auto &calls = ctx.transfer_calls[use];
+      for (auto call : calls)
+        if (call->fn == method)
+          return;
+      // [class.copy.ctor] A subobject can need a constructor with
+      // trailing default arguments. Bind its first parameter to the
+      // source subobject at lowering time. All other arguments use
+      // normal call initialization in the declaration's context.
+      auto first = method->params.front()->type;
+      auto arg = ctx.make(N::Empty, loc, first->elem);
+      arg->lvalue = first->k == K::Ref;
+      arg->xvalue = !arg->lvalue;
+      is_noexcept(method);
+      calls.push_back(form_call(method, {arg}, nullptr, loc));
+      return;
+    }
+    if (step.method) {
+      if (!unevaluated)
+        require_body(step.method, loc);
+      return;
+    }
+    if (!unevaluated && step.selected && step.selected->contracts &&
+        !step.selected->body)
       return require_body(step.selected, loc);
     for (auto field : t->record->fields) {
       if (!assignment && t->record->abstract && field->is_virtual_base)
@@ -1313,7 +1345,7 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
                    "E.copy.deleted");
       if (!plan.method) {
         auto init = ctx.make(N::Construct, loc, t, {arg}, "memberwise");
-        prepare_transfer(t, false, arg->xvalue, arg->type->is_const, loc, init);
+        prepare_transfer(t, false, arg->xvalue, arg->type->is_const, loc, arg);
         return init;
       }
       return invoke(plan.method, std::move(args), nullptr, loc);

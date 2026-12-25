@@ -264,7 +264,8 @@ void Parser::complete_coroutine(Function *f) {
     copies.push_back(deref(ctx.use(self, loc), loc));
   for (auto param : f->params) {
     if (param->type->object()) {
-      prepare_transfer(param->type, false, true, param->type->is_const, loc);
+      prepare_transfer(param->type, false, true, param->type->is_const, loc,
+                       f->body);
       require_destructor(param->type, loc);
     }
     copies.push_back(ctx.use(param, loc));

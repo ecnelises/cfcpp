@@ -303,7 +303,7 @@ void Lower::outline_coroutine(Function &f) {
     if (checked && param->indeterminate)
       external("__cf_indeterminate", ir::Void, {dst});
     if (type->object())
-      transfer(dst, value, type, false, true, type->is_const);
+      transfer(dst, value, type, false, true, type->is_const, false, info.body);
     else
       store(dst, value, type);
     live.push_back({dst, type});

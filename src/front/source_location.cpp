@@ -60,6 +60,11 @@ Expr Parser::default_at(Expr init, const Loc &loc, string_view function) {
       if (it != ctx.used_transfers.end())
         ctx.used_transfers.emplace(result, it->second);
     }
+    if (result != expr && !ctx.transfer_calls.empty()) {
+      auto it = ctx.transfer_calls.find(expr);
+      if (it != ctx.transfer_calls.end())
+        ctx.transfer_calls.emplace(result, it->second);
+    }
     seen.emplace(expr, result);
     return result;
   };

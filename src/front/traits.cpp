@@ -34,8 +34,7 @@ bool trivially_copyable(Ty type) {
       continue;
     auto param = fn->non_object_parameters().front()->type;
     if (fn->ctor) {
-      if (!param->ref() ||
-          (fn->params.size() > 1 && !fn->params[1]->has_initializer()))
+      if (!transfer_member(*fn))
         continue;
     } else if (fn->non_object_parameters().size() != 1 ||
                !fn->name.ends_with("::operator="))

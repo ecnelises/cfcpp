@@ -39,7 +39,7 @@ Expr Parser::throw_expression(Loc loc) {
           require_access(*copy.selected, loc);
       }
       if (unrelated && !unevaluated && !copy.trivial)
-        require_transfer_parts(type, false, copy, loc);
+        require_transfer_parts(type, false, copy, loc, result);
     }
     require_destructor(type, loc);
     type->needs_info = true;
