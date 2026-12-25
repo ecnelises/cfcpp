@@ -1124,6 +1124,43 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_pack_class(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_pack_class.cppm",
+                         "semantic-pack-class.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_pack_class.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_pack_class.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_pack_class.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_pack_class.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_pack_class.cfmi",
+                        "semantic-pack-class.cpp")
+            self.fixture("semantic_pack_class.cppm")
+            self.invoke("", "-c", "semantic_pack_class.cppm", "-o",
+                        "spc.o", "--module-semantic-only",
+                        "--module-output=spc.cfmi")
+            (self.path / "semantic_pack_class.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=spc.cfmi",
+                        "semantic-pack-class.cpp", "spc.o", "-o", "spc-app")
+            self.assertEqual(
+                subprocess.run([self.path / "spc-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_pack_class;")
+            def non_trailing_pack(d):
+                t = next(x for x in d["templates"] if x["name"] == "Split")
+                t["parameters"][0]["pack"] = True
+            image = copy.deepcopy(saved)
+            non_trailing_pack(image["units"][0]["declarations"])
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_members(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_members.cppm",

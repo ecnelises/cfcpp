@@ -12,12 +12,16 @@ DependentClass::parse(Context &ctx, const Template &def) {
       body.size() < 5 || !body.back().is(";") ||
       !body[body.size() - 2].is("}") ||
       !(body[0].is("struct") || body[0].is("class") || body[0].is("union")) ||
-      !body[1].is(unqualified(def.name)) ||
-      std::ranges::any_of(def.params, [](const auto &param) {
-        return param.pack || param.template_params ||
-               (!param.type && !DependentValue::supported(param));
-      }))
+      !body[1].is(unqualified(def.name)))
     return {};
+  for (size_t pi = 0; pi < def.params.size(); ++pi) {
+    const auto &param = def.params[pi];
+    bool pack_ok =
+        param.pack && pi + 1 == def.params.size() && !param.has_default();
+    if ((param.pack && !pack_ok) || param.template_params ||
+        (!param.type && !DependentValue::supported(param)))
+      return {};
+  }
   auto result = std::make_shared<DependentClass>();
   result->loc = body.front().loc;
   result->is_class = body[0].is("class");

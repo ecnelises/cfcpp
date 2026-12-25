@@ -124,8 +124,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     }
     for (size_t pi = 0; pi < def->params.size(); ++pi) {
       auto &param = def->params[pi];
-      bool pack_ok = param.pack && def->alias_type &&
-                     pi + 1 == def->params.size() && !param.has_default();
+      bool pack_ok =
+          param.pack && pi + 1 == def->params.size() && !param.has_default();
       if ((param.pack && !pack_ok) || param.template_params ||
           (!param.type && !DependentValue::supported(param)) ||
           (param.has_default() && !param.default_type && !param.default_value))
@@ -241,8 +241,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.alias = !def.record;
     for (size_t pi = 0; pi < entry.parameters.size(); ++pi) {
       auto &item = entry.parameters[pi];
-      if (item.is_pack && (entry.record || pi + 1 != entry.parameters.size() ||
-                           item.fallback || item.default_value))
+      if (item.is_pack && (pi + 1 != entry.parameters.size() || item.fallback ||
+                           item.default_value))
         invalid(entry.location, "invalid template parameter pack");
       auto &param = def.params.emplace_back();
       param.name = item.name;

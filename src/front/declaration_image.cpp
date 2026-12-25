@@ -1633,7 +1633,6 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                        row.at("exported").boolean()};
     FileSet seen;
     bool defaults = false;
-    bool is_record = !row.get("record").null();
     for (size_t pi = 0; pi < params.size(); ++pi) {
       auto &p = params[pi];
       auto &id = p.at("name").str();
@@ -1665,8 +1664,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         item.default_value =
             read_value(p.at("default_value"), entry.parameters);
       }
-      require(!item.is_pack || (!is_record && pi + 1 == params.size() &&
-                                !item.fallback && !item.default_value));
+      require(!item.is_pack || (pi + 1 == params.size() && !item.fallback &&
+                                !item.default_value));
       if (item.fallback || item.default_value)
         defaults = true;
       else

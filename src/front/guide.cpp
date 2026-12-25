@@ -481,8 +481,10 @@ void DeductionGuide::gather(Parser &use, const Template &target,
   if (def.class_pattern && def.body.empty()) {
     // A declaration-only class has no body to scan. Project just the
     // parameter forms needed by the fictional function.
-    if (std::ranges::all_of(def.class_pattern->fields,
-                            [](auto &f) { return f.access == Access::Public; }))
+    if (std::ranges::all_of(
+            def.class_pattern->fields,
+            [](auto &f) { return f.access == Access::Public; }) &&
+        std::ranges::none_of(def.params, &TemplateParam::pack))
       for (auto &field : def.class_pattern->fields) {
         auto form = TemplateMatch::project(field.type, def, &field);
         if (!form)
@@ -665,6 +667,7 @@ void DeductionGuide::gather(Parser &use, const Template &target,
         if (tdef.class_pattern && tdef.body.empty()) {
           result.is_class = tdef.class_pattern->is_class;
           if (tdef.class_pattern->is_union ||
+              std::ranges::any_of(tdef.params, &TemplateParam::pack) ||
               std::ranges::any_of(tdef.class_pattern->fields, [](auto &f) {
                 return f.access != Access::Public;
               }))
