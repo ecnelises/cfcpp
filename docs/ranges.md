@@ -73,6 +73,23 @@ version can borrow from the underlying range. In C++26 both adaptors
 can [round a reserve hint up](../tests/conformance/cases/library/view-chunk-hint.cpp)
 without adding an exact size.
 
+## Sliding windows
+
+Starting in C++23, [`views::slide`](../lib/c++/include/__cf/range_slide)
+advances one element at a time and yields only complete windows.
+[Overlapping windows](../tests/conformance/cases/library/view-slide-overlap.cpp)
+share the base elements. A width larger than the range produces no
+windows.
+
+The [three traversal strategies](https://timsong-cpp.github.io/cppwp/n4950/range.slide)
+depend on the base. Sized random-access ranges locate the end directly.
+Bidirectional common ranges cache the adjusted end. Other forward ranges
+cache the trailing position of the first window. Later windows advance
+both positions, comparing the trailing position with the base end.
+[Copying a view](../tests/conformance/cases/library/view-slide-copy.cpp)
+leaves its cache empty. In C++26 an approximate size gives an estimate of
+the number of complete windows.
+
 ## Input streams
 
 [`views::istream<T>`](../lib/c++/include/__cf/range_istream) accepts an
@@ -101,7 +118,7 @@ can also consume the stream in one pass.
 ## Re-test
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk)-|/ranges-to-"'
+make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk|slide)-|/ranges-to-"'
 ~~~
 
 The `cf-test` marker for each test case lists the applicable version, clause, and expected result. External implementation comparisons additionally include `--reference g++`, and configurations where version macros or library feature macros have not yet reached the target value are reported as skipped. The individual tests constrain only specific observable behaviors and do not yet exhaustively constrain degradation, iterator combinations, exception paths, or complexity upper bounds.

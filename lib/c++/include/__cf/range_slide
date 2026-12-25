@@ -1,0 +1,287 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_step>
+
+namespace std::__cf_ranges {
+// [range.slide.view] Only a sized random-access base can find both
+// endpoints in constant time without modifying the view.
+template <class V>
+concept SlideDirect = ranges::random_access_range<V> && ranges::sized_range<V>;
+template <class V>
+concept SlideLast = !SlideDirect<V> && ranges::bidirectional_range<V> &&
+                    ranges::common_range<V>;
+template <class V>
+concept SlideFirst = !SlideDirect<V> && !SlideLast<V>;
+
+template <class D> constexpr make_unsigned_t<D> window_count(D n, D width) {
+  return n < width ? 0 : static_cast<make_unsigned_t<D>>(n - width + 1);
+}
+
+template <class V, bool Const> struct SlideIterator {
+  using Base = Qualified<Const, V>;
+  using I = ranges::iterator_t<Base>;
+  using iterator_concept = ViewTag<Base>;
+  using iterator_category = input_iterator_tag;
+  using difference_type = ranges::range_difference_t<Base>;
+  using value_type = decltype(ranges::views::counted(
+      declval<I &>(), declval<difference_type>()));
+
+  I current = I();
+  [[no_unique_address]] conditional_t<SlideFirst<Base>, I, NoCache> tail{};
+  difference_type width = 0;
+
+  SlideIterator() = default;
+  constexpr SlideIterator(I first, difference_type n)
+    requires(!SlideFirst<Base>)
+      : current(std::move(first)), width(n) {}
+  constexpr SlideIterator(I first, I last, difference_type n)
+    requires SlideFirst<Base>
+      : current(std::move(first)), tail(std::move(last)), width(n) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, I>)
+  constexpr SlideIterator(SlideIterator<V, C> i)
+      : current(std::move(i.current)), width(i.width) {}
+
+  // A forward range can run out before a full first window exists.
+  // In that case its trailing iterator already compares equal to end.
+  constexpr const I &position() const {
+    if constexpr (SlideFirst<Base>)
+      return tail;
+    else
+      return current;
+  }
+  constexpr auto operator*() const {
+    return ranges::views::counted(current, width);
+  }
+  constexpr SlideIterator &operator++() {
+    ++current;
+    if constexpr (SlideFirst<Base>)
+      ++tail;
+    return *this;
+  }
+  constexpr SlideIterator operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr SlideIterator &operator--()
+    requires ranges::bidirectional_range<Base>
+  {
+    --current;
+    if constexpr (SlideFirst<Base>)
+      --tail;
+    return *this;
+  }
+  constexpr SlideIterator operator--(int)
+    requires ranges::bidirectional_range<Base>
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr SlideIterator &operator+=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    current += n;
+    if constexpr (SlideFirst<Base>)
+      tail += n;
+    return *this;
+  }
+  constexpr SlideIterator &operator-=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    current -= n;
+    if constexpr (SlideFirst<Base>)
+      tail -= n;
+    return *this;
+  }
+  constexpr value_type operator[](difference_type n) const
+    requires ranges::random_access_range<Base>
+  {
+    return ranges::views::counted(current + n, width);
+  }
+  friend constexpr bool operator==(const SlideIterator &a,
+                                   const SlideIterator &b) {
+    return a.position() == b.position();
+  }
+  friend constexpr bool operator<(const SlideIterator &a,
+                                  const SlideIterator &b)
+    requires ranges::random_access_range<Base>
+  {
+    return a.current < b.current;
+  }
+  friend constexpr bool operator>(const SlideIterator &a,
+                                  const SlideIterator &b)
+    requires ranges::random_access_range<Base>
+  {
+    return b < a;
+  }
+  friend constexpr bool operator<=(const SlideIterator &a,
+                                   const SlideIterator &b)
+    requires ranges::random_access_range<Base>
+  {
+    return !(b < a);
+  }
+  friend constexpr bool operator>=(const SlideIterator &a,
+                                   const SlideIterator &b)
+    requires ranges::random_access_range<Base>
+  {
+    return !(a < b);
+  }
+  friend constexpr auto operator<=>(const SlideIterator &a,
+                                    const SlideIterator &b)
+    requires ranges::random_access_range<Base> && three_way_comparable<I>
+  {
+    return a.current <=> b.current;
+  }
+  friend constexpr SlideIterator operator+(SlideIterator i, difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    i += n;
+    return i;
+  }
+  friend constexpr SlideIterator operator+(difference_type n, SlideIterator i)
+    requires ranges::random_access_range<Base>
+  {
+    i += n;
+    return i;
+  }
+  friend constexpr SlideIterator operator-(SlideIterator i, difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    i -= n;
+    return i;
+  }
+  friend constexpr difference_type operator-(const SlideIterator &a,
+                                             const SlideIterator &b)
+    requires sized_sentinel_for<I, I>
+  {
+    return a.position() - b.position();
+  }
+};
+
+template <class V> struct SlideSentinel {
+  using It = SlideIterator<V, false>;
+  using S = ranges::sentinel_t<V>;
+  S end = S();
+
+  SlideSentinel() = default;
+  constexpr explicit SlideSentinel(S s) : end(std::move(s)) {}
+  friend constexpr bool operator==(const It &it, const SlideSentinel &s) {
+    return it.tail == s.end;
+  }
+  friend constexpr auto operator-(const SlideSentinel &s, const It &it)
+    requires sized_sentinel_for<S, ranges::iterator_t<V>>
+  {
+    return s.end - it.tail;
+  }
+  friend constexpr auto operator-(const It &it, const SlideSentinel &s)
+    requires sized_sentinel_for<S, ranges::iterator_t<V>>
+  {
+    return it.tail - s.end;
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <forward_range V>
+  requires view<V>
+class slide_view : public view_interface<slide_view<V>> {
+  using D = range_difference_t<V>;
+  using I = iterator_t<V>;
+  V source;
+  D width;
+  [[no_unique_address]] conditional_t<__cf_ranges::SlideDirect<V>,
+                                      __cf_ranges::NoCache,
+                                      __cf_ranges::Cache<I>> cache;
+  template <bool C> using Iter = __cf_ranges::SlideIterator<V, C>;
+
+public:
+  constexpr explicit slide_view(V base, D n)
+      : source(std::move(base)), width(n) {
+    __builtin_cfcpp_precondition(n > 0);
+  }
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+
+  constexpr auto begin()
+    requires(!(__cf_ranges::SimpleView<V> && __cf_ranges::SlideDirect<const V>))
+  {
+    auto first = ranges::begin(source);
+    if constexpr (__cf_ranges::SlideFirst<V>) {
+      if (!cache.value)
+        cache.value.emplace(
+            ranges::next(first, width - 1, ranges::end(source)));
+      return Iter<false>(first, *cache.value, width);
+    } else
+      return Iter<false>(first, width);
+  }
+  constexpr auto begin() const
+    requires __cf_ranges::SlideDirect<const V>
+  {
+    return Iter<true>(ranges::begin(source), width);
+  }
+  constexpr auto end()
+    requires(!(__cf_ranges::SimpleView<V> && __cf_ranges::SlideDirect<const V>))
+  {
+    if constexpr (__cf_ranges::SlideDirect<V>)
+      return Iter<false>(ranges::begin(source) + static_cast<D>(size()), width);
+    else if constexpr (__cf_ranges::SlideLast<V>) {
+      if (!cache.value)
+        cache.value.emplace(ranges::prev(ranges::end(source), width - 1,
+                                         ranges::begin(source)));
+      return Iter<false>(*cache.value, width);
+    } else if constexpr (common_range<V>) {
+      auto end = ranges::end(source);
+      return Iter<false>(end, end, width);
+    } else
+      return __cf_ranges::SlideSentinel<V>(ranges::end(source));
+  }
+  constexpr auto end() const
+    requires __cf_ranges::SlideDirect<const V>
+  {
+    return begin() + static_cast<range_difference_t<const V>>(size());
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return __cf_ranges::window_count(ranges::distance(source), width);
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    using Diff = range_difference_t<const V>;
+    return __cf_ranges::window_count(ranges::distance(source),
+                                     static_cast<Diff>(width));
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires approximately_sized_range<V>
+  {
+    return __cf_ranges::window_count(
+        static_cast<D>(ranges::reserve_hint(source)), width);
+  }
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<const V>
+  {
+    using Diff = range_difference_t<const V>;
+    return __cf_ranges::window_count(
+        static_cast<Diff>(ranges::reserve_hint(source)),
+        static_cast<Diff>(width));
+  }
+#endif
+};
+template <class R>
+slide_view(R &&, range_difference_t<R>) -> slide_view<views::all_t<R>>;
+template <class V>
+inline constexpr bool enable_borrowed_range<slide_view<V>> =
+    enable_borrowed_range<V>;
+namespace views {
+inline constexpr __cf_ranges::StepAdaptor<slide_view, true> slide{};
+}
+} // namespace std::ranges
+#endif

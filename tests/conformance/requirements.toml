@@ -632,10 +632,41 @@ boundary = ["templates/arity-before-constraints-default", "templates/arity-befor
 
 [slide-windows]
 clause = "range.slide.overview"
-claim = "Expose all contiguous width-two subranges of a forward range."
-support = "unimplemented"
+claim = "Expose every complete window of positive width on a forward range, preserving writable references."
+support = "implemented"
 years = [23, 26]
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::slide(a, 2);\n", code = "E.lookup.name", line = 3 }
+positive = ["library/view-slide-overlap", "library/view-slide-random", "library/view-slide-matrix"]
+negative = ["diagnostics/view-slide-input", "vm/view-slide-zero", "vm/view-slide-negative"]
+boundary = ["library/view-slide-limits", "library/view-slide-noncontiguous", "library/view-slide-const"]
+
+[slide-cache]
+clause = "range.slide.view"
+claim = "Cache the first window's trailing position or the adjusted end according to base capabilities and recompute iterators after a copy."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-slide-first", "library/view-slide-last"]
+boundary = ["library/view-slide-too-short", "library/view-slide-copy", "library/view-slide-last-short"]
+
+[slide-non-common]
+clause = "range.slide.sentinel"
+claim = "Compare the trailing position with a non-common sentinel and propagate sized sentinel differences."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-slide-sentinel"]
+boundary = ["library/view-slide-unsized-random"]
+
+[slide-width-hint]
+clause = "range.slide.view"
+claim = "Clamp the estimated count of complete windows at zero."
+support = "implemented"
+years = [26]
+boundary = ["library/view-slide-hint"]
+
+[slide-availability]
+clause = "ranges.syn"
+claim = "Expose the slide adaptor starting in C++23."
+support = "implemented"
+difference = ["library/view-slide-version"]
 
 [chunk-fixed-size]
 clause = "range.chunk.overview"
