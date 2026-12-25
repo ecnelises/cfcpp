@@ -11,10 +11,61 @@ namespace {
   fail(loc, std::move(what), "E.cpp.macro");
 }
 bool special(string_view s) {
-  constexpr string_view names[] = {
-      "__FILE__",    "__LINE__",      "__DATE__",           "__TIME__",
-      "__COUNTER__", "__has_include", "__has_cpp_attribute"};
+  constexpr string_view names[] = {"__FILE__",
+                                   "__LINE__",
+                                   "__DATE__",
+                                   "__TIME__",
+                                   "__COUNTER__",
+                                   "__has_include",
+                                   "__has_cpp_attribute",
+                                   "__has_feature",
+                                   "__has_extension"};
   return std::ranges::find(names, s) != std::end(names);
+}
+// Compatibility with feature probes used by portable C++ headers.
+// These C++11/14 facilities are enabled in every supported dialect.
+// A direct operand is an identifier, not a macro-expanded expression.
+bool language_feature(string_view name) {
+  if (name.size() > 4 && name.starts_with("__") && name.ends_with("__"))
+    name = name.substr(2, name.size() - 4);
+  constexpr string_view features[] = {"cxx_alias_templates",
+                                      "cxx_alignas",
+                                      "cxx_alignof",
+                                      "cxx_attributes",
+                                      "cxx_auto_type",
+                                      "cxx_binary_literals",
+                                      "cxx_constexpr",
+                                      "cxx_decltype",
+                                      "cxx_decltype_auto",
+                                      "cxx_defaulted_functions",
+                                      "cxx_delegating_constructors",
+                                      "cxx_deleted_functions",
+                                      "cxx_exceptions",
+                                      "cxx_explicit_conversions",
+                                      "cxx_generic_lambdas",
+                                      "cxx_inheriting_constructors",
+                                      "cxx_inline_namespaces",
+                                      "cxx_lambdas",
+                                      "cxx_noexcept",
+                                      "cxx_nonstatic_member_init",
+                                      "cxx_nullptr",
+                                      "cxx_override_control",
+                                      "cxx_range_for",
+                                      "cxx_raw_string_literals",
+                                      "cxx_reference_qualified_functions",
+                                      "cxx_relaxed_constexpr",
+                                      "cxx_return_type_deduction",
+                                      "cxx_rtti",
+                                      "cxx_rvalue_references",
+                                      "cxx_static_assert",
+                                      "cxx_strong_enums",
+                                      "cxx_thread_local",
+                                      "cxx_trailing_return",
+                                      "cxx_unicode_literals",
+                                      "cxx_user_literals",
+                                      "cxx_variable_templates",
+                                      "cxx_variadic_templates"};
+  return std::ranges::find(features, name) != std::end(features);
 }
 Tokens fragment(string_view text, const Loc &loc, Dialect d) {
   auto tokens = lex(text, loc.file, d);
@@ -37,7 +88,21 @@ void Preprocessor::define(const Tokens &line) {
   size_t p = 1;
   auto has = [&](string_view s) { return p < line.size() && line[p].is(s); };
   def.function = has("(") && !line[p].space;
-  check_macro_name(origin, opt.dialect.year, !def.function);
+  // A target C implementation can provide its reserved feature macros
+  // in a sysroot header. Use the physical include stack, never #line.
+  auto system_feature = [&] {
+    if (!name.starts_with("__STDC_") || opt.sysroot.empty() || files.size() < 2)
+      return false;
+    auto path = files.back().lexically_normal();
+    for (auto dir : {opt.sysroot / "usr/include", opt.sysroot / "include"}) {
+      auto relative = path.lexically_relative(dir.lexically_normal());
+      if (!relative.empty() && *relative.begin() != "..")
+        return true;
+    }
+    return false;
+  };
+  if (!system_feature())
+    check_macro_name(origin, opt.dialect.year, !def.function);
   if (special(name))
     bad(origin.loc, "invalid macro name '" + name + "'");
   if (def.function) {
@@ -90,25 +155,42 @@ void Preprocessor::define(const Tokens &line) {
     definitions[name].active.insert(std::make_shared<Macro>(def));
   macros[name] = std::move(def);
 }
-Tokens Preprocessor::substitute(const Token &origin, const Macro &macro,
-                                const vector<Tokens> &args, int depth) {
+// The disabled-name chain belongs to a token while it is being
+// rescanned. A name actually suppressed by [cpp.rescan] stays unavailable
+// when the expanded argument is substituted into another replacement.
+struct Preprocessor::ScanToken : Token {
+  struct Hide {
+    string name;
+    std::shared_ptr<const Hide> parent;
+    int depth;
+  };
+  std::shared_ptr<const Hide> hide;
+  bool unavailable = false;
+  ScanToken(Token token) : Token(std::move(token)) {}
+};
+
+Preprocessor::Replacement
+Preprocessor::substitute(const Token &origin, const Macro &macro,
+                         const vector<Replacement> &args, int depth) {
   auto count = macro.params.size();
   if (args.size() < count || (!macro.variadic && args.size() > count))
     bad(origin.loc, "wrong argument count for macro '" + origin.text + "'");
-  std::unordered_map<string, Tokens> raw, expanded;
+  std::unordered_map<string, Replacement> raw, expanded;
   for (size_t i = 0; i < count; ++i)
     raw.emplace(macro.params[i], args[i]);
   if (macro.variadic) {
     auto &rest = raw["__VA_ARGS__"];
     for (size_t i = count; i < args.size(); ++i) {
       if (i != count)
-        rest.push_back({Kind::Punct, ",", origin.loc});
+        rest.push_back(Token{Kind::Punct, ",", origin.loc});
       rest.insert(rest.end(), args[i].begin(), args[i].end());
     }
   }
-  auto prescan = [&](const string &name) -> const Tokens & {
-    if (!expanded.contains(name))
-      expanded[name] = expand(raw.at(name), depth + 1);
+  auto prescan = [&](const string &name) -> const Replacement & {
+    if (!expanded.contains(name)) {
+      auto &arg = raw.at(name);
+      expanded[name] = rescan({arg.begin(), arg.end()}, depth + 1);
+    }
     return expanded.at(name);
   };
   auto &body = macro.body;
@@ -138,7 +220,7 @@ Tokens Preprocessor::substitute(const Token &origin, const Macro &macro,
       sequence.insert(sequence.end(), body.begin() + start + 1,
                       body.begin() + i);
   }
-  Tokens result;
+  Replacement result;
   bool paste = false;
   for (size_t i = 0; i < sequence.size(); ++i) {
     Token t = sequence[i];
@@ -149,19 +231,20 @@ Tokens Preprocessor::substitute(const Token &origin, const Macro &macro,
       paste = true;
       continue;
     }
-    Tokens part;
+    Replacement part;
     if (macro.function && t.is("#")) {
       if (++i == sequence.size() || !raw.contains(sequence[i].text))
         bad(origin.loc, "invalid stringification");
       t.kind = Kind::String;
-      t.text = string_literal(render(raw.at(sequence[i].text), true));
+      auto &arg = raw.at(sequence[i].text);
+      t.text = string_literal(render(Tokens(arg.begin(), arg.end()), true));
       part.push_back(t);
     } else if (raw.contains(t.text)) {
       bool join =
           paste || (i + 1 < sequence.size() && sequence[i + 1].is("##"));
       part = join ? raw.at(t.text) : prescan(t.text);
       if (part.empty() && join)
-        part.push_back({Kind::Empty, "", t.loc});
+        part.push_back(Token{Kind::Empty, "", t.loc});
       if (!part.empty())
         part[0].space = t.space;
     } else
@@ -169,7 +252,7 @@ Tokens Preprocessor::substitute(const Token &origin, const Macro &macro,
     if (paste) {
       if (result.empty() || part.empty())
         bad(t.loc, "missing token paste operand");
-      Token left = result.back();
+      auto left = std::move(result.back());
       result.pop_back();
       auto &right = part.front();
       if (right.kind == Kind::Empty)
@@ -193,36 +276,35 @@ Tokens Preprocessor::substitute(const Token &origin, const Macro &macro,
   return result;
 }
 Tokens Preprocessor::expand(const Tokens &input, int depth) {
-  if (depth > 128)
-    bad(input.empty() ? Loc{} : input.front().loc,
-        "macro argument recursion limit exceeded");
-  // Rescan replacements together with the remainder of the input. The
-  // disabled-name chain belongs to the token, not to the whole output line.
-  struct Hide {
-    string name;
-    std::shared_ptr<const Hide> parent;
-    int depth;
-  };
-  struct Item {
-    Token token;
-    std::shared_ptr<const Hide> hide;
-  };
-  std::deque<Item> todo;
-  for (auto &t : input)
-    todo.push_back({t, {}});
   Tokens out;
+  rescan({input.begin(), input.end()}, depth, &out);
+  return out;
+}
+
+Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
+                                               int depth, Tokens *output) {
+  if (depth > 128)
+    bad(todo.empty() ? Loc{} : todo.front().loc,
+        "macro argument recursion limit exceeded");
+  Replacement out;
+  auto emit = [&](ScanToken &token) {
+    if (output)
+      output->push_back(std::move(token));
+    else
+      out.push_back(std::move(token));
+  };
   bool space = false;
   while (!todo.empty()) {
     poll(opt.cancel, "preprocess");
-    auto [t, hide] = std::move(todo.front());
+    auto t = std::move(todo.front());
+    auto hide = std::move(t.hide);
     todo.pop_front();
     t.space |= space;
     space = false;
-    bool blocked = false;
-    if (t.id())
+    if (t.id() && !t.unavailable)
       for (auto h = hide; h; h = h->parent)
         if (h->name == t.text) {
-          blocked = true;
+          t.unavailable = true;
           break;
         }
     auto it = macros.find(t.text);
@@ -231,8 +313,8 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
       bad(t.loc, "macro '" + t.text + "' in __has_embed");
     bool builtin =
         special(t.text) || (t.is("__has_embed") && opt.dialect.year >= 26);
-    if (!t.id() || blocked || (it == macros.end() && !builtin)) {
-      out.push_back(std::move(t));
+    if (!t.id() || t.unavailable || (it == macros.end() && !builtin)) {
+      emit(t);
       continue;
     }
     if (++expansions > 2000000)
@@ -248,31 +330,32 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
         t.kind = Kind::Number;
         t.text = to_string(t.is("__LINE__") ? t.loc.line : counter++);
       }
-      out.push_back(std::move(t));
+      emit(t);
       continue;
     }
-    if (builtin && (!in_condition || in_embed_query))
+    bool feature = t.is("__has_feature") || t.is("__has_extension");
+    if (builtin && !feature && (!in_condition || in_embed_query))
       bad(t.loc, "'" + t.text + "' outside a conditional inclusion expression");
-    vector<Tokens> args;
+    vector<Replacement> args;
     if (builtin || it->second.function) {
       auto open = std::find_if(todo.begin(), todo.end(), [](auto &item) {
-        return item.token.kind != Kind::Newline;
+        return item.kind != Kind::Newline;
       });
-      if (open == todo.end() || !open->token.is("(")) {
+      if (open == todo.end() || !open->is("(")) {
         if (builtin)
           bad(t.loc, "expected '(' after '" + t.text + "'");
-        out.push_back(std::move(t));
+        emit(t);
         continue;
       }
       auto prefix = std::distance(todo.begin(), open) + 1;
       while (prefix--)
         todo.pop_front();
-      Tokens current;
+      Replacement current;
       int n = 0;
       bool closed = false;
       bool newline = false;
       while (!todo.empty()) {
-        auto a = std::move(todo.front().token);
+        auto a = std::move(todo.front());
         todo.pop_front();
         if (a.kind == Kind::Newline) {
           newline = true;
@@ -286,6 +369,11 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
             args.push_back(std::move(current));
           current.clear();
           if (a.is(")")) {
+            // [cpp.rescan] An invocation may start in a replacement
+            // list and end in the following source. Only expansions
+            // enclosing both ends still disable their macro names.
+            while (hide && hide != a.hide)
+              hide = hide->parent;
             closed = true;
             break;
           }
@@ -303,11 +391,23 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
     if (builtin) {
       if (args.size() != 1)
         bad(t.loc, "expected one argument to '" + t.text + "'");
+      auto argument = [&](bool expand) {
+        auto &raw = args[0];
+        if (!expand)
+          return Tokens(raw.begin(), raw.end());
+        Tokens result;
+        rescan({raw.begin(), raw.end()}, depth + 1, &result);
+        return result;
+      };
       int value = 0;
-      if (t.is("__has_embed"))
-        value = resource(std::move(args[0]), t.loc, true, depth + 1);
+      if (feature) {
+        if (args[0].size() != 1 || !args[0].front().id())
+          bad(t.loc, "expected a feature identifier in " + t.text);
+        value = language_feature(args[0].front().text);
+      } else if (t.is("__has_embed"))
+        value = resource(argument(false), t.loc, true, depth + 1);
       else if (t.is("__has_cpp_attribute")) {
-        auto tokens = expand(args[0], depth + 1);
+        auto tokens = argument(true);
         if (tokens.size() == 1 && tokens[0].id())
           value = attribute_version(tokens[0].text, opt.dialect.year);
         else if (tokens.size() != 3 || !tokens[0].id() || !tokens[1].is("::") ||
@@ -316,10 +416,10 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
         else if (tokens[0].is("cfcpp") && tokens[2].is("literal_max"))
           value = 1;
       } else {
-        auto tokens = std::move(args[0]);
+        auto tokens = argument(false);
         if (!tokens.empty() && !tokens[0].is("<") &&
             tokens[0].kind != Kind::String)
-          tokens = expand(tokens, depth + 1);
+          tokens = argument(true);
         auto h = header(tokens, t.loc);
         if (h.count != tokens.size())
           bad(t.loc, "trailing tokens in __has_include");
@@ -328,7 +428,7 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
       t.kind = Kind::Number;
       bool date = t.is("__has_cpp_attribute") && value > 1;
       t.text = to_string(value) + (date ? "L" : "");
-      out.push_back(std::move(t));
+      emit(t);
       continue;
     }
     if (conflicts.contains(t.text))
@@ -339,11 +439,15 @@ Tokens Preprocessor::expand(const Tokens &input, int depth) {
       continue;
     }
     int count = hide ? hide->depth + 1 : 1;
-    if (count > 512 || list.size() + todo.size() + out.size() > 4000000)
+    if (count > 512 ||
+        list.size() + todo.size() + (output ? output->size() : out.size()) >
+            4000000)
       bad(t.loc, "macro rescan limit exceeded");
-    auto disabled = std::make_shared<Hide>(t.text, hide, count);
-    for (auto i = list.rbegin(); i != list.rend(); ++i)
-      todo.push_front({std::move(*i), disabled});
+    auto disabled = std::make_shared<ScanToken::Hide>(t.text, hide, count);
+    for (auto i = list.rbegin(); i != list.rend(); ++i) {
+      i->hide = disabled;
+      todo.push_front(std::move(*i));
+    }
   }
   return out;
 }

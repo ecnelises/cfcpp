@@ -80,6 +80,55 @@ PLUS()
                 self.assertEqual([e["system"] for e in rule["includes"]], [True, True, False])
                 self.assertTrue(all(e["embedded"] for e in rule["includes"]))
 
+        def test_sysroot_implementation_macros(self):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                include = root / "usr/include"
+                include.mkdir(parents=True)
+                name = "__STDC_ISO_10646__"
+                header = include / "features.h"
+                header.write_text(f"#define {name} 201706L\n")
+                opts = ("--target=x86_64-linux", f"--sysroot={root}")
+                output = tool("", *opts, "-E", "-", input=f"#include <features.h>\n{name}\n")
+                self.assertEqual(output.strip(), "201706L")
+                # Logical locations must not give user macros the privileges
+                # of the target C implementation.
+                fake = f'#line 1 "{header}"\n#define {name} 0\n'
+                for program in (fake, "#define template(x) x\n"):
+                    error = tool("", *opts, "--json", "-E", "-", input=program, ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
+                header.write_text("#define template(x) x\n")
+                error = tool("", *opts, "--json", "-E", "-",
+                             input="#include <features.h>\n", ok=False)
+                self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
+
+        def test_feature_queries(self):
+            source = """#if !defined(__has_feature) || !defined(__has_extension)
+#error feature probes unavailable
+#endif
+#define F cxx_relaxed_constexpr
+#define FEATURE(id) __has_feature(id)
+#if !FEATURE(F) || __has_feature(F) || !__has_extension(__cxx_relaxed_constexpr__)
+#error feature probe expansion
+#endif
+#if __has_feature(cxx_runtime_array) || __has_extension(no_such_feature)
+#error unsupported feature
+#endif
+static_assert(__has_feature(cxx_exceptions) && __has_feature(cxx_rtti));
+constexpr int compute(int n) {
+  int v = 0;
+  for (int i = 0; i < n; ++i) v += 2;
+  return v;
+}
+static_assert(compute(21) == 42);
+"""
+            report = json.loads(tool("check", "--matrix", "-", input=source))
+            self.assertEqual([m["status"] for m in report["sources"][0]["modes"]],
+                             ["accepted"] * 3)
+            for expr in ("__has_feature(1)", "__has_extension()", "__has_feature(a,b)"):
+                error = tool("", "-E", "--json", "-", input=expr, ok=False)
+                self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
+
         def test_dependencies(self):
             with tempfile.TemporaryDirectory() as d:
                 f = Path(d)

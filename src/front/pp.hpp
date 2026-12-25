@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/options.hpp"
 #include "front/token.hpp"
+#include <deque>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -59,8 +60,12 @@ class Preprocessor {
   void file(const fs::path &path, string_view source);
   void define(const Tokens &line);
   Tokens expand(const Tokens &input, int depth = 0);
-  Tokens substitute(const Token &origin, const Macro &macro,
-                    const vector<Tokens> &args, int depth);
+  struct ScanToken;
+  using Replacement = vector<ScanToken>;
+  Replacement rescan(std::deque<ScanToken> input, int depth,
+                     Tokens *output = nullptr);
+  Replacement substitute(const Token &origin, const Macro &macro,
+                         const vector<Replacement> &args, int depth);
   bool condition(Tokens input, const Loc &loc);
   struct Header {
     string name;

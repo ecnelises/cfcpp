@@ -1,4 +1,5 @@
 #include "front/pp.hpp"
+#include "base/services.hpp"
 #include "front/predefined.hpp"
 #include <algorithm>
 #include <charconv>
@@ -22,6 +23,8 @@ void check_macro_name(const Token &origin, int year, bool object_like) {
   if (!object_like && (name == "likely" || name == "unlikely"))
     return;
   auto reserved = [&] {
+    if (name == "__CFCPP_FUTURE__" || name.starts_with("__CFCPP_PROPOSAL_"))
+      return true;
     if (keyword(name) || alternative(name) != name ||
         attribute_version(name, year))
       return true;
@@ -32,6 +35,8 @@ void check_macro_name(const Token &origin, int year, bool object_like) {
                                      "defined",
                                      "__has_include",
                                      "__has_cpp_attribute",
+                                     "__has_feature",
+                                     "__has_extension",
                                      "__cplusplus",
                                      "__DATE__",
                                      "__TIME__",
@@ -89,10 +94,10 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
       search(header_search(opt)) {
   if (!opt.epoch)
     fail("invalid SOURCE_DATE_EPOCH");
-  std::time_t stamp = *opt.epoch;
-  std::tm tm{};
-  if (!gmtime_r(&stamp, &tm))
+  GuestServices::Calendar date_time;
+  if (!GuestServices::fixed().local_time(*opt.epoch, date_time))
     fail("time outside supported range");
+  const auto &tm = date_time.fields;
   char buf[64];
   constexpr string_view months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -179,6 +184,9 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
   }
   for (auto &[op, arg] : opt.defines) {
     if (op == 'U') {
+      if (arg == "__CFCPP_FUTURE__" || arg.starts_with("__CFCPP_PROPOSAL_"))
+        fail({}, "cannot undefine language profile macro '" + arg + "'",
+             "E.cpp.macro");
       macros.erase(arg);
       continue;
     }
