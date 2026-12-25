@@ -104,6 +104,7 @@ Expr Parser::lambda() {
   ctx.names[closure.name] = closure.type;
   Args values;
   bool predicate_only = false;
+  std::unordered_map<string, vector<string>> capture_packs;
   auto capture = [&](const Token &name, Ty t, Expr e) {
     if (predicate_only)
       diagnostic(name.loc,
@@ -115,6 +116,7 @@ Expr Parser::lambda() {
       diagnostic(name.loc, "duplicate lambda capture '" + name.text + "'",
                  "E.lambda.capture");
     auto field = ctx.variable(name.text, t, name.loc, Storage::Field);
+    field->owner = &closure;
     int align = t->ref() ? 8 : t->align();
     field->offset = int(align_up(closure.size, align));
     closure.size = field->offset + (t->ref() ? 8 : t->size());
@@ -176,7 +178,104 @@ Expr Parser::lambda() {
         continue;
       }
       bool ref = take("&");
+      bool pack_init = take("...");
       auto name = identifier();
+      if (pack_init) {
+        since(20, name.loc, "pack expansion in lambda init-capture");
+        if (!is("=") && !is("{") && !is("("))
+          diagnostic(name.loc, "expected initializer for pack capture",
+                     "E.lambda.capture");
+        if (closure.field(name.text) || capture_packs.contains(name.text))
+          diagnostic(name.loc, "duplicate lambda capture '" + name.text + "'",
+                     "E.lambda.capture");
+        Tokens raw;
+        bool is_braced = false;
+        if (take("=")) {
+          is_braced = is("{");
+          int paren = 0, bracket = 0, brace = 0;
+          while (!done()) {
+            const auto &t = peek();
+            if (!paren && !bracket && !brace && (t.is(",") || t.is("]")))
+              break;
+            if (t.is("("))
+              ++paren;
+            else if (t.is(")"))
+              --paren;
+            else if (t.is("["))
+              ++bracket;
+            else if (t.is("]"))
+              --bracket;
+            else if (t.is("{"))
+              ++brace;
+            else if (t.is("}"))
+              --brace;
+            raw.push_back(pop());
+          }
+        } else if (is("{")) {
+          is_braced = true;
+          raw = group("{", "}", true);
+        } else {
+          raw = group("(", ")", false);
+        }
+        int n = -1;
+        for (const auto &t : raw) {
+          if (!t.id())
+            continue;
+          auto *p = pack(t.text);
+          if (!p)
+            continue;
+          if (n >= 0 && int(p->size()) != n)
+            diagnostic(t.loc, "parameter packs have unequal lengths",
+                       "E.template.pack");
+          n = int(p->size());
+        }
+        if (n < 0)
+          diagnostic(name.loc,
+                     "pack capture initializer contains no parameter pack",
+                     "E.template.pack");
+        auto &expanded = capture_packs[name.text];
+        size_t base_index = expanded.size();
+        for (int k = 0; k < n; ++k) {
+          Tokens inst;
+          inst.reserve(raw.size());
+          for (auto t : raw) {
+            if (t.id())
+              if (auto *p = pack(t.text))
+                t.text = p->at(k);
+            inst.push_back(std::move(t));
+          }
+          Parser sub(ctx, std::move(inst));
+          sub.ns = ns;
+          sub.owner = owner;
+          sub.fn = fn;
+          sub.self = self;
+          sub.friend_class = friend_class;
+          sub.template_depth = template_depth;
+          sub.scopes = scopes;
+          sub.in_contract = in_contract;
+          sub.unevaluated = unevaluated;
+          sub.specialization = specialization;
+          sub.local_specialization = local_specialization;
+          sub.member_access = member_access;
+          Expr init = is_braced ? sub.braced() : sub.expression(2);
+          if (!sub.done())
+            diagnostic(sub.peek().loc,
+                       "unexpected token in pack capture initializer",
+                       "E.lambda.capture");
+          if (init->kind == N::Init && !init->type) {
+            if (init->children.size() != 1)
+              diagnostic(name.loc, "expected one initializer for capture");
+            init = init->arg();
+          }
+          auto type = ref ? ty.ref(init->type) : ty.decay(init->type);
+          Token elem_tok = name;
+          elem_tok.text =
+              "__cf_cap_" + name.text + "_" + to_string(base_index + k);
+          capture(elem_tok, type, initialize(type, init));
+          expanded.push_back(elem_tok.text);
+        }
+        continue;
+      }
       if (is("=") || is("{") || is("(")) {
         Expr init;
         if (take("="))
@@ -304,8 +403,8 @@ Expr Parser::lambda() {
     for (size_t i = 1; i < refs.size(); ++i) {
       predicate_only = scan && i >= scan->predicate_start;
       auto &t = refs[i];
-      if (!t.id() || closure.field(t.text) || refs[i - 1].is(".") ||
-          refs[i - 1].is("->"))
+      if (!t.id() || closure.field(t.text) || capture_packs.contains(t.text) ||
+          refs[i - 1].is(".") || refs[i - 1].is("->"))
         continue;
       if (refs[i - 1].is("::")) {
         if (host && !closure.field("__cf_host") && i >= 2 && refs[i - 2].id() &&
@@ -355,6 +454,8 @@ Expr Parser::lambda() {
              v->storage == Storage::Local || v->storage == Storage::Field;
     });
   }
+  for (auto &[pname, names] : capture_packs)
+    def.environment.back().packs[pname] = {names, false};
   auto &dst = def.body;
   auto word = [&](string s) { dst.push_back({Kind::Id, std::move(s), loc}); };
   auto punct = [&](string s) {
@@ -394,6 +495,8 @@ Expr Parser::lambda() {
     p.owner = &closure;
     p.template_depth = template_depth;
     p.scopes = std::move(def.environment);
+    if (!capture_packs.empty())
+      p.expand_packs();
     p.translation_unit();
   }
   auto e = ctx.make(N::Init, loc, closure.type, std::move(values), "lambda");

@@ -2047,8 +2047,10 @@ void Parser::require_body(Function *f, const Loc &use) {
       f->name.starts_with(module_scope->prefix + "::"))
     p.module_scope = module_scope;
   try {
-    if (f->pattern &&
-        std::ranges::any_of(f->pattern->params, &TemplateParam::pack))
+    if ((f->pattern &&
+         std::ranges::any_of(f->pattern->params, &TemplateParam::pack)) ||
+        std::ranges::any_of(p.scopes,
+                            [](const auto &s) { return !s.packs.empty(); }))
       p.expand_packs();
     p.function_body(f);
     if (!p.done())

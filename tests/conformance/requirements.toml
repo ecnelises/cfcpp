@@ -2933,3 +2933,9 @@ claim = "Reflection queries report implicit, defaulted, deleted, user-declared, 
 support = "partial"
 years = [26]
 positive = ["library/reflect-implicit-special-members", "modules/reflect-semantic-special-members"]
+
+[lambda-init-capture-pack]
+clause = "expr.prim.lambda.capture"
+claim = "Pack expansions in lambda init-captures support by-value, by-reference, expression, direct-init, brace-init, empty packs, generic lambdas, and C++26 pack indexing."
+support = "partial"
+positive = ["language/lambda-init-capture-pack"]
