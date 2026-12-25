@@ -85,6 +85,9 @@ struct ModuleDeclarations {
     string name;
     Loc location;
     Type type;
+    bool has_default = false;
+    string default_bytes;
+    ValuePattern default_expr;
   };
   struct Signature {
     string name;
@@ -256,6 +259,13 @@ struct ModuleDeclarations {
                                      const ValuePattern &pattern,
                                      Variable *self, Record &owner,
                                      const Loc &loc, unsigned depth = 0);
+  static bool capture_default(Context &ctx, const ModuleScope &scope,
+                              const Variable &param, string &bytes,
+                              ValuePattern &expr);
+  static Expr restore_default(Context &ctx, Parser &parser,
+                              const ModuleScope &scope, Ty target,
+                              const string &bytes, const ValuePattern &expr,
+                              const Loc &loc);
   void restore_record_initializers(Context &ctx,
                                    const ModuleScope &scope) const;
   static ModuleDeclarations capture(Context &ctx, const ModuleUnit &unit,

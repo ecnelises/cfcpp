@@ -463,11 +463,17 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     entry.no_return = m->no_return;
     entry.ref_qualifier = m->ref_qualifier;
     for (auto *param : m->params) {
-      if (param->has_initializer() || param->indeterminate)
-        unsupported(param->loc, "default arguments or attributed parameters");
-      entry.parameters.push_back(
-          {param->name, param->loc,
-           Type::capture(ctx, scope, param->type, param->loc)});
+      if (param->indeterminate)
+        unsupported(param->loc, "attributed parameters");
+      Parameter item{param->name, param->loc,
+                     Type::capture(ctx, scope, param->type, param->loc)};
+      if (param->has_initializer()) {
+        if (!capture_default(ctx, scope, *param, item.default_bytes,
+                             item.default_expr))
+          unsupported(param->loc, "default arguments");
+        item.has_default = true;
+      }
+      entry.parameters.push_back(std::move(item));
     }
     if (m->ctor && !m->defaulted) {
       if (!m->constant || !m->body || m->body->kind != N::Block)
@@ -816,6 +822,76 @@ void ModuleDeclarations::define_records(Context &ctx,
     define(define, name, entry);
 }
 
+bool ModuleDeclarations::capture_default(Context &ctx, const ModuleScope &scope,
+                                         const Variable &v, string &bytes,
+                                         ValuePattern &expr_out) {
+  if (!v.init || v.pending_default || v.type->ref() || v.type->is_volatile ||
+      v.type->incomplete())
+    return false;
+  const Record empty_record{"", {}};
+  const FileSet empty_fields;
+  if (v.type->scalar()) {
+    auto c = try_constant(ctx, v.init);
+    if (c && v.type->size() <= 8) {
+      auto encoded = encode_bits(c->bits, v.type->size());
+      if (Object::valid_value(v.type, encoded)) {
+        bytes = std::move(encoded);
+        return true;
+      }
+    }
+    auto ex = extract_field_expr(ctx, scope, v.init, nullptr, empty_record,
+                                 empty_fields);
+    if (!ex)
+      return false;
+    expr_out = std::move(ex);
+    return true;
+  }
+  if (size_t(v.type->size()) <= Object::max_bytes && no_bit_fields(v.type)) {
+    Variable temp{v.name, ctx.types.qualify(v.type, true), v.loc,
+                  Storage::Global};
+    temp.constant = true;
+    temp.inline_storage = true;
+    temp.init = v.init;
+    bool ok = false;
+    try {
+      static_initialize(ctx, temp, false);
+      ok = temp.image && temp.image->fixups.empty() &&
+           temp.image->active.empty() && temp.image->inactive.empty() &&
+           Object::valid_value(v.type, temp.image->bytes);
+    } catch (const Error &) {
+      ok = false;
+    }
+    if (ok) {
+      bytes = std::move(temp.image->bytes);
+      return true;
+    }
+  }
+  if (v.type->array() || (v.type->object() && !v.type->record->is_union &&
+                          v.type->record->aggregate())) {
+    if (auto ex = extract_field_expr(ctx, scope, v.init, nullptr, empty_record,
+                                     empty_fields)) {
+      expr_out = std::move(ex);
+      return true;
+    }
+  }
+  return false;
+}
+
+Expr ModuleDeclarations::restore_default(Context &ctx, Parser &parser,
+                                         const ModuleScope &scope, Ty target,
+                                         const string &bytes,
+                                         const ValuePattern &expr,
+                                         const Loc &loc) {
+  Record empty_record{scope.prefix + "::", loc};
+  if (expr)
+    return reconstruct_field_init(ctx, parser, scope, target, expr, nullptr,
+                                  empty_record, loc);
+  if (bytes.size() > Object::max_bytes || !Object::valid_value(target, bytes) ||
+      !no_bit_fields(target))
+    fail(loc, "invalid default argument in module interface", "E.module.image");
+  return reconstruct_constant(ctx, target, bytes, loc);
+}
+
 void ModuleDeclarations::restore_record_initializers(
     Context &ctx, const ModuleScope &scope) const {
   Parser parser(ctx, {});
@@ -870,6 +946,58 @@ void ModuleDeclarations::restore_record_initializers(
     for (auto &f : def.record->fields)
       if (f.default_value)
         validate_pattern(validate_pattern, f.default_value, f.init_location);
+  }
+  for (auto &sig : functions) {
+    auto it = ctx.overloads.find(scope.prefix + "::" + sig.name);
+    if (it == ctx.overloads.end())
+      continue;
+    for (auto *f : it->second) {
+      if (f->params.size() != sig.parameters.size())
+        continue;
+      bool match = true;
+      for (size_t i = 0; i < f->params.size(); ++i)
+        if (f->params[i]->type != sig.parameters[i].type.intern(
+                                      ctx, scope, sig.parameters[i].location)) {
+          match = false;
+          break;
+        }
+      if (!match)
+        continue;
+      for (size_t i = 0; i < sig.parameters.size(); ++i)
+        if (sig.parameters[i].has_default)
+          f->params[i]->init = restore_default(
+              ctx, parser, scope, f->params[i]->type,
+              sig.parameters[i].default_bytes, sig.parameters[i].default_expr,
+              sig.parameters[i].location);
+      break;
+    }
+  }
+  for (auto &[name, entry] : records) {
+    auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
+    for (auto &msig : entry.methods) {
+      for (auto *m : r.methods) {
+        if (unqualified(m->name) != msig.name ||
+            m->params.size() != msig.parameters.size())
+          continue;
+        bool match = true;
+        for (size_t i = 0; i < m->params.size(); ++i)
+          if (m->params[i]->type !=
+              msig.parameters[i].type.intern(ctx, scope,
+                                             msig.parameters[i].location)) {
+            match = false;
+            break;
+          }
+        if (!match)
+          continue;
+        for (size_t i = 0; i < msig.parameters.size(); ++i)
+          if (msig.parameters[i].has_default)
+            m->params[i]->init = restore_default(
+                ctx, parser, scope, m->params[i]->type,
+                msig.parameters[i].default_bytes,
+                msig.parameters[i].default_expr, msig.parameters[i].location);
+        break;
+      }
+    }
   }
 }
 } // namespace cf::front

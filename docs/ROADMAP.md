@@ -85,7 +85,8 @@ library requirement with a reproducible example.
    (including named global object pointer/reference and structural
    aggregate class/union bindings, public non-virtual base classes,
    and non-aggregate structural classes with `constexpr` constructors
-   and out-of-line member functions),
+   and out-of-line member functions), inline namespaces, namespace
+   aliases, default function arguments on free functions and methods,
    scoped, unscoped and opaque fixed-base enumerations, dependent array
    bounds, aggregate deduction and re-exported dependencies. Extend this
    representation to remaining member declarations and non-scalar

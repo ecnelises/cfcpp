@@ -887,6 +887,51 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_default_args(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_default_args.cppm",
+                         "semantic-default-args.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_default_args.cppm", "--module-semantic-only",
+                        "-o", "semantic_default_args.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_default_args.cfmi").read_text())
+            (self.path / "semantic_default_args.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_default_args.cfmi",
+                        "semantic-default-args.cpp")
+            for std_flag in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("semantic_default_args.cppm")
+                self.invoke("", std_flag, "-c", "semantic_default_args.cppm",
+                            "-o", f"defargs_{tag}.o", "--module-semantic-only",
+                            f"--module-output=defargs_{tag}.cfmi")
+                (self.path / "semantic_default_args.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=defargs_{tag}.cfmi",
+                            "semantic-default-args.cpp", f"defargs_{tag}.o",
+                            "-o", f"defargs_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"defargs_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_default_args;")
+            for corrupt in (
+                    lambda d: next(
+                        f for f in d["functions"]
+                        if f["name"] == "add_defaults")["parameters"][2].pop(
+                            "default_expression"),
+                    lambda d: next(
+                        f for f in d["functions"]
+                        if f["name"] == "add_defaults")["parameters"][3][
+                            "default_expression"].update(callee="missing")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_namespaces(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_namespaces.cppm", "semantic-namespaces.cpp"):
@@ -1779,7 +1824,7 @@ int detail(int x);
                          "inline int g(){return 7;}", 'extern "C" int g();',
                          "namespace n {} using namespace n;",
                          'export int operator""_val(unsigned long long);',
-                         "int f(int x = 3);", "int f(int (*p)(int));"):
+                         "int f(int (*p)(int));"):
                 with self.subTest(decl=decl):
                     self.write("api.cppm", "export module api;\n" + decl)
                     self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",

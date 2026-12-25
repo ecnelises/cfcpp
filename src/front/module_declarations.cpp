@@ -334,11 +334,17 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         f.explicit_noexcept,
                         f.no_return};
     for (auto param : f.params) {
-      if (param->has_initializer() || param->indeterminate)
-        unsupported(param->loc, "default arguments or attributed parameters");
-      signature.parameters.push_back(
-          {param->name, param->loc,
-           Type::capture(ctx, scope, param->type, param->loc)});
+      if (param->indeterminate)
+        unsupported(param->loc, "attributed parameters");
+      Parameter item{param->name, param->loc,
+                     Type::capture(ctx, scope, param->type, param->loc)};
+      if (param->has_initializer()) {
+        if (!capture_default(ctx, scope, *param, item.default_bytes,
+                             item.default_expr))
+          unsupported(param->loc, "default arguments");
+        item.has_default = true;
+      }
+      signature.parameters.push_back(std::move(item));
     }
     result.functions.push_back(std::move(signature));
   }

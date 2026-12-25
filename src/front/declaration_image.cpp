@@ -571,10 +571,16 @@ Json ModuleDeclarations::json() const {
     }
     for (auto &m : r.methods) {
       Json::Array params, inits;
-      for (auto &p : m.parameters)
-        params.emplace_back(Json{{"name", p.name},
-                                 {"location", site(p.location)},
-                                 {"type", describe(p.type)}});
+      for (auto &p : m.parameters) {
+        Json prows{{"name", p.name},
+                   {"location", site(p.location)},
+                   {"type", describe(p.type)}};
+        if (p.default_expr)
+          prows["default_expression"] = p.default_expr->json();
+        else if (p.has_default)
+          prows["default_initializer"] = hex_bytes(p.default_bytes);
+        params.push_back(std::move(prows));
+      }
       for (auto &in : m.initializers)
         inits.emplace_back(Json{{"target", in.target},
                                 {"base", in.is_base},
@@ -649,10 +655,16 @@ Json ModuleDeclarations::json() const {
   }
   for (auto &f : functions) {
     Json::Array params;
-    for (auto &p : f.parameters)
-      params.emplace_back(Json{{"name", p.name},
-                               {"location", site(p.location)},
-                               {"type", describe(p.type)}});
+    for (auto &p : f.parameters) {
+      Json prow{{"name", p.name},
+                {"location", site(p.location)},
+                {"type", describe(p.type)}};
+      if (p.default_expr)
+        prow["default_expression"] = p.default_expr->json();
+      else if (p.has_default)
+        prow["default_initializer"] = hex_bytes(p.default_bytes);
+      params.push_back(std::move(prow));
+    }
     declarations.emplace_back(Json{{"name", f.name},
                                    {"location", site(f.location)},
                                    {"result", describe(f.result)},
@@ -944,6 +956,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         }
         Parameters visible_params;
         FileSet pnames;
+        bool saw_default = false;
         for (auto &p : mrow.at("parameters").array()) {
           auto &pid = p.at("name").str();
           if (!pid.empty()) {
@@ -954,7 +967,24 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           TemplateParameter tp{pid};
           tp.value_type = "int";
           visible_params.push_back(std::move(tp));
-          m.parameters.push_back({pid, site(p), std::move(ptype)});
+          Parameter item{pid, site(p), std::move(ptype)};
+          if (!p.get("default_expression").null()) {
+            require(p.get("default_initializer").null());
+            item.has_default = true;
+            item.default_expr = read_value(p.at("default_expression"), {});
+          } else if (!p.get("default_initializer").null()) {
+            auto &text = p.at("default_initializer").str();
+            require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
+                    text.size() % 2 == 0 &&
+                    text.find_first_not_of("0123456789abcdef") == string::npos);
+            item.has_default = true;
+            item.default_bytes = unhex(text);
+          }
+          if (item.has_default)
+            saw_default = true;
+          else
+            require(!saw_default);
+          m.parameters.push_back(std::move(item));
         }
         if (!mrow.get("initializers").null()) {
           require(m.is_ctor && m.is_constexpr && !m.is_defaulted);
@@ -1111,13 +1141,31 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 row.at("noreturn").boolean()};
     require(!f.no_throw || f.explicit_noexcept);
     FileSet names;
+    bool saw_default = false;
     for (auto &p : row.at("parameters").array()) {
       auto &id = p.at("name").str();
       if (!id.empty()) {
         identifier(id, dialect);
         require(names.insert(id).second);
       }
-      f.parameters.push_back({id, site(p), type(p.at("type"))});
+      Parameter item{id, site(p), type(p.at("type"))};
+      if (!p.get("default_expression").null()) {
+        require(p.get("default_initializer").null());
+        item.has_default = true;
+        item.default_expr = read_value(p.at("default_expression"), {});
+      } else if (!p.get("default_initializer").null()) {
+        auto &text = p.at("default_initializer").str();
+        require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
+                text.size() % 2 == 0 &&
+                text.find_first_not_of("0123456789abcdef") == string::npos);
+        item.has_default = true;
+        item.default_bytes = unhex(text);
+      }
+      if (item.has_default)
+        saw_default = true;
+      else
+        require(!saw_default);
+      f.parameters.push_back(std::move(item));
     }
     result.functions.push_back(std::move(f));
   }

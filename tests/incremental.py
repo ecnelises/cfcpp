@@ -250,6 +250,29 @@ export struct Agg { int x = 12; int arr[2] = {x, bump(x)}; Pair p = {g, arr[0]};
             report = self.build(*flags, result=42)
             self.assertEqual(self.compiled(report), {"nca_api.cppm", "main.cpp"})
 
+        def test_semantic_default_args(self):
+            code = """export module defargs_api;
+export int g = 10;
+export int step() { return 2; }
+export int sum(int a, int b = 30, int c = step()) { return a + b + c; }
+"""
+            self.write("defargs_api.cppm", code)
+            self.write("main.cpp",
+                       "import defargs_api;\nint main(){return sum(10);}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=defargs_api", "defargs_api.cppm",
+                     "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("defargs_api.cppm", code.replace("return 2;", "return 1;"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"defargs_api.cppm"})
+            self.write("defargs_api.cppm",
+                       code.replace("return 2;", "return 1;").replace(
+                           "b = 30", "b = 31"))
+            report = self.build(*flags, result=42)
+            self.assertEqual(self.compiled(report),
+                             {"defargs_api.cppm", "main.cpp"})
+
         def test_semantic_namespaces(self):
             code = """export module sns_api;
 export namespace api {

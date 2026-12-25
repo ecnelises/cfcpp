@@ -335,18 +335,19 @@ and unambiguous module functions. Aggregate class templates can carry
 value-initializers (`{}` or `= {}`) and dependent scalar/expression
 initializers (`= expr` or `{expr}`), which are instantiated lazily on
 use per `[temp.inst]` and preserve narrowing checks and reflection
-queries.
+queries. Inline namespaces, namespace aliases, and default function
+arguments (constants and expressions referencing module entities) on
+free functions and class methods are also supported.
 
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for explicit or partial
 class template specializations in exported signatures, recursive class
-templates, function templates, constraints, packs, default function
-arguments, private/protected/virtual bases, virtual or in-class inline
-member functions, user-provided destructors, non-scalar template member
-initializers, inline functions, inline variables without a supported
-constant value, objects with internal linkage, rvalue references,
-constants containing volatile fields, addresses of temporaries, strings
-or functions, header units and partitions.
+templates, function templates, constraints, packs, private/protected/virtual
+bases, virtual or in-class inline member functions, user-provided
+destructors, non-scalar template member initializers, inline functions,
+inline variables without a supported constant value, objects with internal
+linkage, rvalue references, constants containing volatile fields, addresses
+of temporaries, strings or functions, header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
 

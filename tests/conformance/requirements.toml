@@ -2899,3 +2899,9 @@ clause = "namespace.alias"
 claim = "Inline namespaces and namespace aliases round-trip through semantic module interfaces preserving qualified, unqualified, and alias lookup."
 support = "partial"
 positive = ["modules/semantic-namespaces"]
+
+[semantic-default-args]
+clause = "dcl.fct.default"
+claim = "Constant, enum, aggregate, global-variable, and function-call default arguments on free functions and class methods round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-default-args"]
