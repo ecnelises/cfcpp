@@ -669,7 +669,7 @@ int main() { return 41 + sizeof(Item); }
     assert published["size"] == published["alignment"] == 1
     assert published["location"] == staged["location"]
     queries = [e for e in events if e["kind"] == "reflection.substitute"]
-    failed, typed, constrained, value, fallback = queries
+    failed, typed, constrained, value, function = queries
     assert failed["operation"] == "can_substitute" and failed["tentative"]
     assert failed["outcome"] == "substitution-failed"
     assert failed["reason"]["code"] == "E.type.reference"
@@ -687,7 +687,10 @@ int main() { return 41 + sizeof(Item); }
                for e in events)
     assert value["binding"] == "arguments" and value["tentative"]
     assert value["argument_count"] == 1 and value["outcome"] == "substituted"
-    assert fallback["binding"] == "syntax" and fallback["tentative"]
+    assert function["binding"] == "types" and function["tentative"]
+    selected, = [e for e in events if e.get("parent") == function["id"]
+                 and e["kind"] == "template.function"]
+    assert selected["entity_id"] == function["entity_id"] and selected["template"] == "probe"
     for limit in [1, 2, failed["id"], typed["id"], len(events)]:
         short = submit(dict(request, limits={"trace_events": limit}))
         assert validate_semantics(short) == events[:limit]
@@ -702,6 +705,38 @@ int main() { return 41 + sizeof(Item); }
     events = [e for e in validate_semantics(rejected) if e["kind"].startswith("reflection.")]
     assert [e["outcome"] for e in events] == ["staged", "failed"]
     assert events[1]["previous"] == events[0]["id"]
+
+    # A reflected declaration is fixed even when a later overload has
+    # the same name. Only the original participates, even on cache hits.
+    bound = source.split("struct Item;")[0] + """template<int N, int M = N + 1>
+constexpr int read() { return N + M + 1; }
+constexpr auto chosen = ^^read;
+template<int N> constexpr int read(int*) { return N; }
+constexpr int count = 20;
+static_assert(std::meta::can_substitute(chosen, ^^count));
+constexpr auto r = std::meta::substitute(chosen, ^^count);
+int main() { return [:r:](); }
+"""
+    request = job(bound, profile={"edition": "c++26"})
+    plain = submit(request)
+    observed = submit(dict(request, observe=["semantics"]))
+    assert observed["execution"] == plain["execution"]
+    assert observed["execution"]["return"]["decimal"] == "42"
+    events = validate_semantics(observed)
+    queries = [e for e in events if e["kind"] == "reflection.substitute"]
+    assert [q["tentative"] for q in queries] == [True, False]
+    assert queries[0]["entity_id"] == queries[1]["entity_id"]
+    for q, outcome in zip(queries, ("declared", "cached")):
+        assert q["outcome"] == "substituted" and q["binding"] == "arguments"
+        nested, = [e for e in events if e.get("parent") == q["id"]
+                   and e["kind"] == "template.function"]
+        assert nested["entity_id"] == q["entity_id"] and nested["outcome"] == outcome
+        assert nested["template"] == "read" and nested["explicit_arguments"] == 1
+        assert [b["origin"] for b in nested["bindings"]] == ["explicit", "default"]
+    for limit in (1, queries[1]["id"]):
+        short = submit(dict(request, observe=["semantics"], limits={"trace_events": limit}))
+        assert validate_semantics(short) == events[:limit]
+        assert short["execution"] == plain["execution"]
 
     # Forming a nested definition is a hard error even in a probe.
     # Both diagnostics and locations are independent of trace limits.

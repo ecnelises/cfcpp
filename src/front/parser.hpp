@@ -66,6 +66,14 @@ struct TemplateArguments {
   size_t size() const { return syntax.size() + resolved.size(); }
 };
 
+// A written function template-id can produce several candidates. A
+// reflected template handle already identifies its declaration. In either
+// case retain the arguments from the binding that actually succeeded.
+struct ReflectedFunctions {
+  const Template *target = nullptr;
+  std::unordered_map<Function *, TemplateInstance> instances;
+};
+
 struct ModuleScope;
 struct Reflection;
 class DefinitionIndex;
@@ -379,6 +387,13 @@ class Parser {
                            const Token *qualified = nullptr);
   Expr primary();
   Expr reflect_expression(Loc loc);
+  Function *reflect_function(const string &name, Overloads functions,
+                             const Loc &loc);
+  uint64_t reflect_template_function(const string &name,
+                                     TemplateArguments arguments,
+                                     const Loc &loc,
+                                     const Template *target = nullptr,
+                                     SemanticEvent *event = nullptr);
   uint64_t splice();
   Ty splice_type();
   Expr splice_expression(Expr object = nullptr, bool arrow = false,
@@ -563,14 +578,15 @@ class Parser {
   vector<Tokens> template_args();
   bool fixed_explicit(const Template &def) const;
   void instantiate_function(const Template &def);
-  Overloads specialize(const string &name, const vector<Tokens> &explicit_args,
+  Overloads specialize(const string &name, TemplateArguments explicit_args,
                        const Args &args, Loc loc,
                        const AssociatedClasses *associated = nullptr,
                        Expr object = nullptr, Ty address_target = nullptr,
                        bool implicit = false, unsigned limit = 0,
                        OverloadProbe *probe = nullptr,
                        TemplateLookup lookup = TemplateLookup::Ordinary,
-                       CandidateDefaults *defaults = nullptr);
+                       CandidateDefaults *defaults = nullptr,
+                       ReflectedFunctions *reflected = nullptr);
 
 public:
   Parser(Context &c, Tokens tokens);

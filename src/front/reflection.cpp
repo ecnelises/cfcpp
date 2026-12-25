@@ -104,8 +104,17 @@ uint64_t ReflectionStore::pattern(const Template *t) {
   Reflection r{Entity::Template, t->name, nullptr, t->loc};
   r.pattern = t;
   r.owner = t->owner;
-  if (!t->alias && !t->record && !t->variable && !t->is_concept)
-    r.key = t->name + ":" + render(t->body);
+  if (t->kind() == TemplateKind::Function) {
+    // The body changes when a forward declaration is completed and can
+    // be identical for overloads with different template-head constraints.
+    // Use the same normalized signature as the specialization key.
+    auto signature = template_identity(*t);
+    r.key = t->name + ":" +
+            (signature ? *signature
+                       : render(t->constraint) + ":" + render(t->body));
+    if (t->friend_class)
+      r.key += "@" + t->friend_class->name;
+  }
   return intern(std::move(r));
 }
 uint64_t ReflectionStore::variable(Variable *v, Function *fn) {

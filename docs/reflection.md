@@ -121,7 +121,8 @@ designate [the same target](../tests/conformance/cases/library/reflect-typed-ali
 [Reflection substitution](../src/front/reflection_substitute.cpp)
 passes the type, value, object, function or template represented by each
 argument to the [ordinary binder](../src/front/template.cpp) for primary
-non-member class, alias and variable templates and concepts. It checks
+class, alias, variable and function templates, including member templates,
+and for concepts. It checks
 constraints, performs [pack conversions](../tests/conformance/cases/library/reflect-mixed-pack.cpp)
 and applies omitted defaults in declaration order. A constrained alias
 can use a [generated record across a re-export](../tests/conformance/cases/modules/reflect-mixed-import.cpp).
@@ -133,8 +134,26 @@ or [function](../tests/conformance/cases/library/reflect-mixed-function.cpp)
 it designates. This preserves a subobject's displacement without reading
 a mutable object. A class argument designates its template parameter object.
 
-Member and function template queries still use splice syntax. Resolving
-arguments does not remove the need to parse more complex definitions.
+## Reflect a function specialization
+
+Saving a reflection fixes the [function template declaration](../tests/conformance/cases/library/reflect-bound-overload.cpp).
+An overload added later cannot make a substitution ambiguous or satisfy
+the request when the original constraints fail. The selected declaration
+uses the same normalized signature that distinguishes ordinary overloads.
+A later definition can [rename parameters](../tests/conformance/cases/library/reflect-bound-rebind.cpp)
+while preserving its identity.
+
+A written function template-id and a substitution both capture the
+[successful binding](../tests/conformance/cases/library/reflect-bound-written.cpp),
+including on a cache hit. Forming a signature normally leaves the body
+uninstantiated. A placeholder result can require its definition, and
+[a failing assertion in that definition](../tests/conformance/cases/diagnostics/reflect-bound-hard.cpp)
+is a diagnostic even inside `can_substitute`.
+
+The [module test](../tests/conformance/cases/modules/reflect-bound-import.cpp)
+substitutes a generated type and a converted value into the function
+selected by an exported reflection. The [image test](../tests/modules.py)
+repeats this after removing both interface sources.
 The [semantic log](protocol.md#semantic-observations) reports the binding
 path, failed probes and when generated classes become visible.
 

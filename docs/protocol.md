@@ -289,6 +289,9 @@ available. `binding` describes how the arguments reached the template.
 `arguments` includes at least one resolved constant, declaration or
 template. `syntax` uses splice-based substitution. This field describes
 argument binding. A definition can still require token replay.
+A successful function substitution shares its `entity_id` with the
+nested `template.function` event. The nested event records whether the
+specialization was declared or cached and how each argument was bound.
 `can_substitute` marks nested operations
 tentative. Follow `previous` from a publication to the staged definition.
 An unsuccessful constant evaluation may stage a class without publishing

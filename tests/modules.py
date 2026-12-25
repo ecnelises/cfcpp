@@ -306,6 +306,30 @@ int answer() noexcept {return 42;}
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=changed.cfmi", consumer)
 
+        def test_reflected_function_image(self):
+            flags = ("-std=c++26", "--target=vm")
+            consumer = "reflect-bound-import.cpp"
+            for source in ("generated.cppm", "bound_bridge.cppm", consumer):
+                self.fixture(source)
+            self.invoke("", *flags, "--precompile", "generated.cppm", "-o", "generated.cfmi")
+            self.invoke("", *flags, "--precompile", "--module-file=generated.cfmi",
+                        "bound_bridge.cppm", "-o", "bound_bridge.cfmi")
+            image = json.loads((self.path / "bound_bridge.cfmi").read_text())
+            entries = {e["name"]: e for e in image["exports"]}
+            first, second = entries["read"]["patterns"]
+            self.assertEqual([p["kind"] for p in (first, second)], ["function", "function"])
+            self.assertIn(">", first["constraint"])
+            self.assertNotIn("constraint", second)
+            self.assertIn("reader", entries)
+            for source in ("generated.cppm", "bound_bridge.cppm"):
+                (self.path / source).unlink()
+            self.check_result(*flags, consumer, "bound_bridge.cfmi", "generated.cfmi")
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=bound_bridge.cfmi", consumer)
+            entries["read"]["patterns"].reverse()
+            self.write("reordered.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=reordered.cfmi", consumer)
+
         def test_mixed_template_image(self):
             consumer = "reflect-mixed-import.cpp"
             flags = ("-std=c++26", "--target=vm")

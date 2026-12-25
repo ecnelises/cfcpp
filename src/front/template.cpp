@@ -1695,12 +1695,12 @@ void Parser::instantiate_function(const Template &def) {
 }
 
 Overloads Parser::specialize(const string &name,
-                             const vector<Tokens> &explicit_args,
-                             const Args &args, Loc loc,
-                             const AssociatedClasses *associated, Expr object,
-                             Ty address_target, bool implicit, unsigned limit,
-                             OverloadProbe *probe, TemplateLookup lookup,
-                             CandidateDefaults *defaults) {
+                             TemplateArguments explicit_args, const Args &args,
+                             Loc loc, const AssociatedClasses *associated,
+                             Expr object, Ty address_target, bool implicit,
+                             unsigned limit, OverloadProbe *probe,
+                             TemplateLookup lookup, CandidateDefaults *defaults,
+                             ReflectedFunctions *reflected) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
@@ -1714,6 +1714,8 @@ Overloads Parser::specialize(const string &name,
                                                      : 0};
   for (size_t i = 0; i < patterns.size(); ++i) {
     auto def = patterns[i];
+    if (reflected && reflected->target && def != reflected->target)
+      continue;
     if (later_member(def) ||
         context.later(name, def, limit, excluded.limit ? &excluded : nullptr)) {
       if (probe && !excluded.excluded.empty()) {
@@ -1785,6 +1787,9 @@ Overloads Parser::specialize(const string &name,
           key += "@" + to_string(def->first_declaration) + "." + to_string(i);
         if (def->friend_class)
           key += "@" + def->friend_class->name;
+        std::optional<TemplateInstance> instance;
+        if (reflected)
+          instance = template_instance(*def, p.scopes.back());
         bool cached = ctx.instantiated.contains(key);
         if (!cached) {
           p.ns = def->scope;
@@ -1814,6 +1819,8 @@ Overloads Parser::specialize(const string &name,
           deduction.entity(f);
           if (!implicit || !f->explicit_ctor) {
             result.push_back(f);
+            if (reflected)
+              reflected->instances.try_emplace(f, std::move(*instance));
             if (defaults && !used.empty() && def->linkage_pattern)
               defaults->try_emplace(f, std::move(used));
             deduction.finish(cached ? "cached" : "declared");

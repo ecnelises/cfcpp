@@ -163,20 +163,24 @@ Expr Parser::reflect_expression(Loc loc) {
     return result(store.variable(var, fn));
   }
 
-  auto functions = candidates(name);
-  vector<Tokens> arguments;
   if (is("<")) {
-    arguments = template_args();
-    functions.clear();
+    auto arguments = template_args();
     for (auto &path : paths_found)
-      if (ctx.generic.contains(path)) {
-        functions =
-            specialize(path, arguments, {}, loc, nullptr, nullptr, nullptr,
-                       false, 0, nullptr, TemplateLookup::Reference);
-        break;
-      }
-  } else
-    std::erase_if(functions, [](auto f) { return f->function_template; });
+      if (ctx.generic.contains(path))
+        return result(reflect_template_function(path, arguments, loc));
+    diagnostic(loc, "cannot reflect '" + name + "'", "E.reflect.name");
+  }
+  auto functions = candidates(name);
+  std::erase_if(functions, [](auto f) { return f->function_template; });
+  auto f = reflect_function(name, std::move(functions), loc);
+  if (f->pattern)
+    return result(
+        store.application(*this, *f->pattern, {}, loc, store.function(f)));
+  return result(store.function(f));
+}
+
+Function *Parser::reflect_function(const string &name, Overloads functions,
+                                   const Loc &loc) {
   std::erase_if(functions, [&](auto f) { return !eligible(f); });
   if (functions.empty())
     diagnostic(loc, "cannot reflect '" + name + "'", "E.reflect.name");
@@ -190,10 +194,25 @@ Expr Parser::reflect_expression(Loc loc) {
     require_body(f, loc);
   if (f->result->placeholder())
     diagnostic(loc, "undeduced function result", "E.reflect.placeholder");
-  if (f->pattern)
-    return result(store.application(*this, *f->pattern, arguments, loc,
-                                    store.function(f)));
-  return result(store.function(f));
+  return f;
+}
+
+uint64_t Parser::reflect_template_function(const string &name,
+                                           TemplateArguments arguments,
+                                           const Loc &loc,
+                                           const Template *target,
+                                           SemanticEvent *event) {
+  ReflectedFunctions selected{target};
+  auto functions =
+      specialize(name, arguments, {}, loc, nullptr, nullptr, nullptr, false, 0,
+                 nullptr, TemplateLookup::Reference, nullptr, &selected);
+  auto f = reflect_function(name, std::move(functions), loc);
+  if (event)
+    event->entity(f);
+  auto &store = reflections(ctx);
+  auto id = store.function(f);
+  store.arguments.try_emplace(id, std::move(selected.instances.at(f)));
+  return id;
 }
 
 void Parser::immediate_block() {

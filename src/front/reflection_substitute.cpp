@@ -36,7 +36,7 @@ uint64_t ReflectionStore::substitute(const Reflection &r, Operands args,
     fail(loc, "expected a template", "E.reflect.exception");
   const auto &def = *r.pattern;
   try {
-    if (!def.owner && !def.partial && def.kind() != TemplateKind::Function)
+    if (!def.partial)
       return substitute_resolved(def, args, loc, event);
     if (event)
       event.row()["binding"] = "syntax";
@@ -92,6 +92,10 @@ uint64_t ReflectionStore::substitute_resolved(const Template &def,
   }
   if (event)
     event.row()["binding"] = types ? "types" : "arguments";
+
+  if (def.kind() == TemplateKind::Function)
+    return source.reflect_template_function(
+        def.name, TemplateArguments(resolved), loc, &def, &event);
 
   if (def.variable || def.is_concept) {
     TemplateInstance instance;

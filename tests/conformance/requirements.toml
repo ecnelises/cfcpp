@@ -2154,3 +2154,52 @@ support = "partial"
 positive = ["templates/dependent-value-redecl", "templates/dependent-value-reordered"]
 negative = ["diagnostics/dependent-value-conflict", "diagnostics/dependent-value-operand"]
 boundary = ["templates/dependent-value-fixed-redecl", "templates/dependent-value-folded-redecl"]
+
+[reflect-template-declaration]
+clause = "meta.reflection.substitute"
+claim = "Use the function template identified by the reflection even after additional overloads become visible."
+support = "partial"
+years = [26]
+positive = ["library/reflect-bound-overload", "library/reflect-bound-member-overload", "library/reflect-bound-heads"]
+boundary = ["library/reflect-bound-poison", "library/reflect-bound-reject", "modules/reflect-bound-import"]
+
+[reflect-template-redeclaration]
+clause = "temp.over.link"
+claim = "Keep the same reflected template when the definition renames its parameters and distinguish different constraints on identical bodies."
+support = "partial"
+years = [26]
+positive = ["library/reflect-bound-rebind"]
+boundary = ["library/reflect-bound-heads"]
+
+[reflect-function-bindings]
+clause = "meta.reflection.queries"
+claim = "Retain a function specialization's converted, packed and defaulted arguments for template_of and template_arguments_of."
+support = "partial"
+years = [26]
+positive = ["library/reflect-bound-defaults", "library/reflect-bound-written", "library/reflect-bound-pack", "library/reflect-bound-template"]
+boundary = ["library/reflect-bound-address", "library/reflect-bound-function", "library/reflect-bound-member-owner"]
+
+[reflect-function-probe]
+clause = "meta.reflection.substitute"
+claim = "Distinguish invalid substitution and an undeduced result from failures in a required function body."
+support = "partial"
+years = [26]
+positive = ["library/reflect-bound-immediate", "library/reflect-bound-constraint", "library/reflect-bound-forward"]
+negative = ["diagnostics/reflect-bound-hard"]
+boundary = ["library/reflect-bound-body", "library/reflect-bound-reject", "library/reflect-substitute-undeduced"]
+
+[reflect-member-binding]
+clause = "meta.reflection.substitute"
+claim = "Apply a member template in its owner's scope and recover its specialization."
+support = "partial"
+years = [26]
+positive = ["library/reflect-bound-member", "library/reflect-bound-member-object", "library/reflect-bound-member-alias", "library/reflect-bound-member-class", "library/reflect-bound-member-variable"]
+boundary = ["library/reflect-bound-member-owner", "library/reflect-bound-member-overload"]
+
+[reflect-function-import]
+clause = "module.reach"
+claim = "Use an exported function template reflection with a generated type, a converted argument and a dependent default after a re-export."
+support = "partial"
+years = [26]
+positive = ["modules/reflect-bound-import"]
+boundary = ["modules/reflect-mixed-import"]

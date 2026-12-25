@@ -47,8 +47,9 @@ library requirement with a reproducible example.
    [integer expressions](../src/front/dependent_value.cpp) in mixed
    applications and defaults.
    Reflection shares the binder for types, values, templates and
-   constraints on primary class, alias, variable and concept templates.
-   Extend resolved binding to member and function template queries.
+   constraints on primary class, alias, variable and function templates,
+   including members, and on concepts. A [saved function template](reflection.md#reflect-a-function-specialization)
+   remains distinct from overloads added later.
    A reverse index now links a forward declaration to pending class
    and function instantiations. Extend dependency tracking to changes in
    lookup results before reusing instantiations across translations.
