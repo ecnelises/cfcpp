@@ -319,7 +319,7 @@ void Parser::define_comparison(Record &record, Function &f) {
         throw;
     }
     if (cmp)
-      return deduced ? cmp : convert(cmp, f.result, true);
+      return deduced ? cmp : convert(cmp, f.result, Conversion::Explicit);
     // [class.spaceship] Only an explicitly specified comparison category
     // can synthesize an ordering from equality and strict less-than.
     auto greater = category_value("greater");

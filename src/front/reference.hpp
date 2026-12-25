@@ -2,6 +2,26 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+inline bool includes_cv(Ty target, Ty source) {
+  return (!source->is_const || target->is_const) &&
+         (!source->is_volatile || target->is_volatile);
+}
+inline bool qualification_conversion(Ty from, Ty to) {
+  if (!includes_cv(to, from))
+    return false;
+  if (from->plain == to->plain)
+    return true;
+  // [conv.qual] A difference at a deeper level requires const on
+  // every intervening pointer, preventing writes of a more qualified
+  // pointer through an alias such as const int**.
+  if ((from->ptr() && to->ptr()) ||
+      (from->member() && to->member() && from->record == to->record))
+    return to->is_const && qualification_conversion(from->elem, to->elem);
+  if (from->array() && to->array() && (from->count == to->count || !to->count))
+    return qualification_conversion(from->elem, to->elem);
+  return false;
+}
+
 // [conv.qual] Similar types have matching qualification decompositions.
 // An unknown array bound can match a known one at the same level.
 // Pointer-to-member components must name the same class.

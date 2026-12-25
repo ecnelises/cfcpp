@@ -368,7 +368,7 @@ Expr Parser::prefix() {
       require_destructor(type, t.loc);
       if (type->object())
         return construct(type, {prefix()}, t.loc);
-      return convert(prefix(), type, true);
+      return convert(prefix(), type, Conversion::Explicit);
     }
     --pos;
   }
@@ -679,7 +679,7 @@ Expr Parser::primary() {
       type = deduce(type, args[0], t.loc);
       require_destructor(type, t.loc);
       if (!type->object())
-        return convert(args[0], type, true);
+        return convert(args[0], type, Conversion::Explicit);
       if (braces) {
         auto init = direct_list(type, braces);
         if (!init->lvalue && !init->xvalue)
@@ -715,7 +715,7 @@ Expr Parser::primary() {
         return ctx.literal(t.loc, type, 0);
       if (args.size() != 1)
         diagnostic(t.loc, "expected a single expression");
-      return convert(args[0], type, true);
+      return convert(args[0], type, Conversion::Explicit);
     }
     error("expected a functional cast or braced initialization");
   }

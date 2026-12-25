@@ -7,25 +7,6 @@
 
 namespace cf::front {
 namespace {
-bool includes_cv(Ty target, Ty source) {
-  return (!source->is_const || target->is_const) &&
-         (!source->is_volatile || target->is_volatile);
-}
-bool qualification_conversion(Ty from, Ty to) {
-  if (!includes_cv(to, from))
-    return false;
-  if (from->plain == to->plain)
-    return true;
-  // [conv.qual] A difference at a deeper level requires const on
-  // every intervening pointer, preventing writes of a more qualified
-  // pointer through an alias such as const int**.
-  if ((from->ptr() && to->ptr()) ||
-      (from->member() && to->member() && from->record == to->record))
-    return to->is_const && qualification_conversion(from->elem, to->elem);
-  if (from->array() && to->array() && (from->count == to->count || !to->count))
-    return qualification_conversion(from->elem, to->elem);
-  return false;
-}
 bool compatible_ptr(Ty a, Ty b) {
   if (!a->ptr() || !b->ptr())
     return false;
@@ -477,134 +458,6 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   }
   return 99;
 }
-Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
-  Depth guard(*this);
-  if (!e || !to)
-    error("missing operand or type");
-  if (e->kind == N::Init && !e->type) {
-    auto init = initialize(to, e, true);
-    if (!explicit_cast && init->kind == N::Construct && init->fn &&
-        init->fn->explicit_ctor)
-      diagnostic(e->loc, "explicit constructor in copy-list-initialization",
-                 "E.init.explicit");
-    return init;
-  }
-  if (!e->type && (e->kind == N::Function || e->kind == N::Address ||
-                   e->kind == N::MemberAddress)) {
-    auto f = select_address(e, to);
-    if (!f) {
-      if (e->kind == N::MemberAddress && !(to->ref() ? to->elem : to)->ptr())
-        diagnostic(e->loc, "cannot select an overloaded member function",
-                   "E.member.address");
-      diagnostic(e->loc, "target type does not select a unique function",
-                 "E.overload.address");
-    }
-    e = resolved_address(e, f);
-  }
-  if (!e->type)
-    diagnostic(e->loc, "cannot convert an unresolved expression");
-  auto loc = e->loc;
-  if (to->k == K::Void && explicit_cast)
-    return ctx.make(N::Cast, loc, to, {e});
-  if (e->type->object())
-    if (auto f = conversion_function(e, to, explicit_cast))
-      return convert(invoke(f, {}, e, loc), to);
-  if (to->ref()) {
-    Ty t = to->elem;
-    if (rank(e, to) >= 99 && !explicit_cast)
-      diagnostic(loc,
-                 "cannot bind '" + to->name + "' to '" + e->type->name + "'",
-                 "E.type.reference");
-    if (e->bit_field()) {
-      if (to->k == K::Ref && (!t->is_const || t->is_volatile))
-        diagnostic(loc, "cannot bind a mutable reference to a bit-field",
-                   "E.bitfield.reference");
-      // A const reference observes a temporary copy of the field.
-      e = ctx.make(N::Cast, loc, e->type->plain, {e}, "value");
-    }
-    // C++20 allows a known-bound array to bind to a reference to an
-    // unknown-bound array. Keep the bound for temporary materialization.
-    if (t->array() && !t->count && e->type->array())
-      t = ty.array(t->elem, e->type->count, loc);
-    // A qualification adjustment can bind to the original pointer
-    // object. Materializing a pointer copy would lose later writes.
-    if ((e->lvalue || e->xvalue) && e->type->plain != t->plain &&
-        similar_types(e->type, t) && qualification_conversion(e->type, t)) {
-      auto qualified = ctx.make(N::Cast, loc, t, {e}, "reference");
-      qualified->lvalue = e->lvalue;
-      qualified->xvalue = e->xvalue;
-      e = qualified;
-    } else if (e->type->plain != t->plain)
-      e = convert(e, t, explicit_cast);
-    if (!e->lvalue && !e->xvalue) {
-      // [conv.rval] The conversion may itself produce the prvalue.
-      require_destructor(t, loc);
-      e = ctx.make(N::Construct, loc, t, {e}, "temporary");
-      e->xvalue = true;
-    }
-    if (explicit_cast) {
-      auto n = ctx.make(N::Cast, loc, t, {e}, "reference");
-      n->lvalue = to->k == K::Ref;
-      n->xvalue = !n->lvalue;
-      return n;
-    }
-    return e;
-  }
-  // Constructor overload resolution can bind a reference to the source
-  // array or function. Parameter conversion performs decay when needed.
-  if (!to->object())
-    e = decay(e);
-  Ty from = e->type;
-  bool pointer_pair = to->ptr() && from->ptr();
-  Ty src = pointer_pair ? from->elem : from;
-  Ty dst = pointer_pair ? to->elem : to;
-  if (src->object() && dst->object() && src->plain != dst->plain) {
-    // Determine the subobject displacement before falling back to
-    // conversion ranking. A later viable conversion alone would lose it.
-    complete_class(src, loc);
-    if (explicit_cast)
-      complete_class(dst, loc);
-    int delta = base_offset(src->record, dst->record);
-    if (delta >= 0 && (!pointer_pair || !src->is_const || dst->is_const))
-      return base_cast(e, to, delta);
-    if (explicit_cast) {
-      int down = base_offset(dst->record, src->record);
-      if (down >= 0 && dst->record->virtual_at(down))
-        diagnostic(loc, "static downcast through a virtual base",
-                   "E.cast.virtual-base");
-      if (down >= 0)
-        return base_cast(e, to, -down);
-    }
-    if (delta < -1)
-      diagnostic(loc, "ambiguous or inaccessible base '" + dst->name + "'",
-                 "E.class.conversion");
-  }
-  if (to->object() && from->plain == to->plain)
-    return e;
-  if (from->object() && from->record->captureless && to->ptr() &&
-      to->elem->k == K::Fn)
-    return lambda_pointer(e, to);
-  if (to->object())
-    return construct(to, {e}, loc, !explicit_cast);
-  if (from->member() || to->member())
-    return convert_member(e, to, explicit_cast);
-  if (rank(e, to) >= 99 &&
-      !(explicit_cast && from->scalar() && to->scalar() && from->k != K::Info &&
-        to->k != K::Info &&
-        !((from->real() && to->ptr()) || (from->ptr() && to->real()))))
-    diagnostic(loc, "cannot convert '" + from->name + "' to '" + to->name + "'",
-               "E.type.conversion");
-  if (from == to && !explicit_cast)
-    return e;
-  if (e->kind == N::Literal &&
-      !ir::floating_effect(ir::Cast, from->ir_type(), to->ir_type())) {
-    auto n = ir::evaluate(ir::Cast, from->ir_type(), to->ir_type(), e->bits);
-    if (n)
-      return ctx.literal(loc, to->plain, *n);
-  }
-  return ctx.make(N::Cast, loc, to->plain, {e},
-                  explicit_cast ? "explicit" : "implicit");
-}
 void Parser::modifiable(Expr value, Loc loc) {
   if (!value->type || !value->lvalue || value->type->array() ||
       value->type->is_const || value->type->k == K::Fn)
@@ -706,8 +559,8 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
     return ctx.make(N::Binary, loc, ty[K::Bool], {a, b}, op);
   if (op == "<=>") {
     if (x->k == K::Enum && x->plain == y->plain)
-      return binary(op, convert(a, x->elem, true), convert(b, y->elem, true),
-                    loc);
+      return binary(op, convert(a, x->elem, Conversion::Explicit),
+                    convert(b, y->elem, Conversion::Explicit), loc);
     if ((x->k == K::Bool) != (y->k == K::Bool))
       diagnostic(loc, "three-way comparison mixes bool and another type",
                  "E.compare.operands");

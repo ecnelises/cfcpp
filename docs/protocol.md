@@ -51,7 +51,7 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `diagnostics[].behavior` | `ill-formed-no-diagnostic-required` for a detected [conflict between definitions](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units). See the related note for the previous source site. |
 | `overloads` | Optional [named call observations](#overload-observations) with candidate source ranges and rejection reasons. |
 | `specializations` | Optional [template selection log](future.md#comparing-specialization-decisions) on accepted and rejected translations. |
-| `semantics` | Optional [semantic events](#semantic-observations) for template instantiations and constraints. |
+| `semantics` | Optional [semantic events](#semantic-observations) for lookup, templates, constraints, reflection and implicit conversions. |
 | `analysis` | Optional [argument orders](#argument-order-analysis) or [thread schedules](#thread-schedule-analysis) with an execution per observed path. |
 | `evidence` | Number of observed paths and the trace truncation flag. No exhaustive claim. |
 
@@ -264,6 +264,29 @@ the declaration sequence at definition and at instantiation.
 | `constraint.order` | Subsumption in both directions when both comparisons are available |
 | `reflection.substitute` | Query name, argument count, binding path and the result of a substitution or probe |
 | `reflection.inject`, `reflection.publish` | Staged definition, publication, member count, size and alignment |
+| `conversion.implicit` | Source category, target type, context, conversion steps and success or failure |
+
+Use the [conversion example](../examples/conversions.cpp) in the same
+command to follow a user-defined conversion and a promotion. Each
+`conversion.implicit` event describes a request to convert an expression.
+`source_category` distinguishes lvalues, xvalues, prvalues, braced lists
+and unresolved overload sets. The last two can lack a `source_type`.
+`target_type` includes any reference. `contextual_bool` marks a boolean
+context such as an `if` condition. `unevaluated` describes the enclosing
+operand. `folded` marks a literal folded by the conversion.
+
+Follow `steps` in order. Each step has a `kind` and a clause in `rule`.
+A selected function can supply `function` and `declaration`. A base
+adjustment gives its byte `offset`. Follow `parent` to associate the
+promotion of a conversion function's result with the original request.
+A failed request keeps the steps reached before its diagnostic.
+Nested requests can succeed even when their parent fails.
+
+The log covers conversions applied through the frontend converter. It
+omits explicit casts themselves, requests for the same type, loads
+introduced only during lowering and rank queries for candidate viability.
+Use the overload log for the candidate comparison. A conversion in a
+tentative context can be discarded along with its enclosing probe.
 When the parser abandons a parenthesized type-id, events from that
 interpretation have `tentative: true`. A subsequent expression can
 reuse the same specialization and point to the earlier event.

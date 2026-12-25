@@ -53,7 +53,7 @@ Expr Parser::named_cast(const Token &op, Expr value, Ty target) {
     // through a decltype(auto) return.
     if (target->object())
       return construct(target, {value}, loc);
-    return convert(value, target, true);
+    return convert(value, target, Conversion::Explicit);
   }
 
   bool qualify = op.is("const_cast");

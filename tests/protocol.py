@@ -533,32 +533,186 @@ int main() { return pick(40, 2); }
     assert len({e["entity_id"] for e in boxes}) == 2
 
 
+def conversion_tests():
+    def conversions(report):
+        return [e for e in validate_semantics(report) if e["kind"] == "conversion.implicit"]
+
+    def kinds(e):
+        return [step["kind"] for step in e["steps"]]
+
+    source = (ROOT / "examples/conversions.cpp").read_text()
+    request = job(source, observe=["semantics"])
+    result = submit(request)
+    replay(result)
+    plain = submit(job(source))
+    assert result["execution"] == plain["execution"]
+    assert result["execution"]["return"]["decimal"] == "42"
+    events = validate_semantics(result)
+    assert all(e["outcome"] != "interrupted" for e in events)
+    observed = conversions(result)
+    assert all(e["outcome"] == "converted" and not e["unevaluated"] for e in observed)
+    assert all(e["rule"] and all(step["rule"] for step in e["steps"]) for e in observed)
+    contextual, = [e for e in observed if e["contextual_bool"]]
+    assert contextual["target_type"] == "bool" and contextual["source_category"] == "lvalue"
+    selected, = contextual["steps"]
+    assert selected["kind"] == "conversion-function"
+    assert selected["function"].endswith("operator bool")
+    assert selected["declaration"]["line"] == 5
+    outer, = [e for e in observed if e.get("source_type") == "Number" and e["target_type"] == "int"]
+    assert kinds(outer) == ["conversion-function"]
+    nested, = [e for e in observed if e.get("parent") == outer["id"] and "integral-promotion" in kinds(e)]
+    assert nested["source_type"] == "short" and nested["target_type"] == "int"
+    assert any(kinds(e) == ["qualification"] for e in observed)
+    assert any(kinds(e) == ["materialization", "reference-binding"] for e in observed)
+    checked = submit(dict(request, operation="check"))
+    assert checked["semantics"] == result["semantics"]
+    for count in (0, 1, outer["id"], nested["id"], len(events)):
+        short = submit(dict(request, limits={"trace_events": count}))
+        assert short["execution"] == plain["execution"]
+        assert validate_semantics(short) == events[:count]
+        assert short["semantics"]["truncated"] == (count < len(events))
+
+    source = """#define PASS(x) x
+struct A { int x; };
+struct Base { int y; };
+struct D : A, Base {};
+struct Int { Int(int); };
+struct Bits { unsigned int field: 3; };
+int f(int) noexcept;
+int f(double);
+int add(int) noexcept;
+void test(int n, int* p, float x, D* d, Bits bits) {
+  const int* cp = p;
+  void* vp = p;
+  bool b = p;
+  long l = PASS(n);
+  unsigned char c = 12;
+  double y = x;
+  float z = y;
+  double t = n;
+  int v = y;
+  int* np = nullptr;
+  int Base::* mp = nullptr;
+  int D::* dp = mp;
+  int array[3] = {};
+  const int* q = array;
+  Base* base = d;
+  Int i = n;
+  const unsigned int& ref = bits.field;
+  int (*selected)(int) = f;
+  int (*fn)(int) = add;
+  int (*ptr)(int) = [](int x) { return x; };
+  int explicit_only = static_cast<int>(y);
+}
+"""
+    details = submit(job(source, operation="check", observe=["semantics"]))
+    assert not details["diagnostics"]
+    events = conversions(details)
+    assert all(e["outcome"] == "converted" for e in events)
+
+    def line(fragment):
+        n, = [i for i, text in enumerate(source.splitlines(), 1) if fragment in text]
+        return [e for e in events if e["location"]["line"] == n]
+
+    for fragment, expected in [
+        ("cp =", ["lvalue-to-rvalue", "qualification"]),
+        ("vp =", ["lvalue-to-rvalue", "pointer-to-void"]),
+        ("b =", ["lvalue-to-rvalue", "boolean"]),
+        ("y = x", ["lvalue-to-rvalue", "floating-promotion"]),
+        ("z = y", ["lvalue-to-rvalue", "floating-conversion"]),
+        ("t = n", ["lvalue-to-rvalue", "floating-integral"]),
+        ("v = y", ["lvalue-to-rvalue", "floating-integral"]),
+        ("np =", ["null-pointer"]), ("mp =", ["null-member-pointer"]),
+        ("dp =", ["lvalue-to-rvalue", "member-pointer"]),
+        ("q =", ["array-to-pointer", "qualification"]),
+        ("Int i =", ["converting-constructor"]),
+        ("ref =", ["bit-field-copy", "materialization", "reference-binding"]),
+        ("(*fn)", ["function-to-pointer", "function-pointer"]),
+        ("(*ptr)", ["lambda-to-pointer"]),
+    ]:
+        assert any(kinds(e) == expected for e in line(fragment)), (fragment, line(fragment))
+    assert not line("explicit_only")
+    assert line("c = 12")[0]["folded"]
+    assert line("base = d")[0]["steps"][-1]["offset"] == 4
+    assert line("(*selected)")[0]["steps"][0]["kind"] == "overload-selection"
+    macro, = line("l = PASS")
+    assert "integral-conversion" in kinds(macro)
+    assert "span" in macro["location"]
+    replay(details)
+
+    trial = """void accept(int);
+template<class T> concept Accepts = requires(T x) { accept(x); };
+template<class T> requires Accepts<T>
+int twice(T x){return x+x;}
+static_assert(Accepts<short> && !Accepts<void*>);
+using S = decltype(accept(short(2)));
+int main() {return twice(short(21));}
+"""
+    request = job(trial, observe=["semantics"])
+    instantiated = submit(request)
+    assert instantiated["execution"] == submit(job(trial))["execution"]
+    events = validate_semantics(instantiated)
+    selected, inspected, first, second = conversions(instantiated)
+    assert selected["unevaluated"] and selected["tentative"]
+    assert events[selected["parent"] - 1]["kind"] == "constraint.requires"
+    assert inspected["unevaluated"] and not inspected["tentative"]
+    assert kinds(inspected) == ["integral-promotion"]
+    for operand in (first, second):
+        assert not operand["unevaluated"] and not operand["tentative"]
+        assert kinds(operand) == ["lvalue-to-rvalue", "integral-promotion"]
+        assert events[operand["parent"] - 1]["kind"] == "template.body"
+    replay(instantiated)
+
+    for source, code in [("int* p = 1;", "E.type.conversion"),
+                         ("const int n = 0; int& r = n;", "E.type.reference")]:
+        request = job(source, operation="check", observe=["semantics"])
+        rejected = submit(request)
+        assert rejected["translation"]["status"] == "rejected"
+        event, = [e for e in conversions(rejected) if e["outcome"] == "failed"]
+        assert event["reason"]["code"] == rejected["diagnostics"][0]["code"] == code
+        assert event["reason"]["location"]["span"]["file"] == "m.cpp"
+        assert submit(job(source, operation="check"))["diagnostics"] == rejected["diagnostics"]
+        replay(rejected)
+
+
 def probe_events():
     # A complete function parameter-clause may never form. A valid
     # template-id encountered on the way survives in the class cache.
-    source = """template<class T> struct Box { int n; };
+    for source in ["""template<class T> struct Box { int n; };
 int main() {
   int n = 42;
   return (Box<int>{n}.n);
 }
-"""
-    request = job(source, observe=["semantics"])
-    traced = submit(request)
-    plain = submit(job(source))
-    assert not traced["diagnostics"]
-    assert traced["execution"] == plain["execution"]
-    assert traced["execution"]["return"]["decimal"] == "42"
-    events = validate_semantics(traced)
-    first, defined, reused = events
-    assert first["outcome"] == "pending" and defined["outcome"] == "complete"
-    assert first["tentative"] and defined["tentative"]
-    assert not reused["tentative"] and reused["outcome"] == "cached"
-    assert first["entity_id"] == defined["entity_id"] == reused["entity_id"]
-    replay(traced)
-    for limit in (0, 1, 2):
-        short = submit(dict(request, limits={"trace_events": limit}))
-        assert validate_semantics(short) == events[:limit] and short["semantics"]["truncated"]
-        assert short["execution"] == plain["execution"]
+""", """int narrow(int n){return n;}
+int main() {
+  short n = 42;
+  return (decltype(narrow(n))(n));
+}
+"""]:
+        request = job(source, observe=["semantics"])
+        traced = submit(request)
+        plain = submit(job(source))
+        assert not traced["diagnostics"]
+        assert traced["execution"] == plain["execution"]
+        assert traced["execution"]["return"]["decimal"] == "42"
+        events = validate_semantics(traced)
+        if "Box" in source:
+            first, defined, reused = events
+            assert first["outcome"] == "pending" and defined["outcome"] == "complete"
+            assert first["tentative"] and defined["tentative"]
+            assert not reused["tentative"] and reused["outcome"] == "cached"
+            assert first["entity_id"] == defined["entity_id"] == reused["entity_id"]
+        else:
+            initial, trial, repeated = events
+            assert not initial["tentative"] and trial["tentative"] and not repeated["tentative"]
+            assert trial["kind"] == repeated["kind"] == "conversion.implicit"
+            assert trial["unevaluated"] and repeated["unevaluated"]
+            assert trial["location"] == repeated["location"]
+        replay(traced)
+        for limit in (0, 1, 2):
+            short = submit(dict(request, limits={"trace_events": limit}))
+            assert validate_semantics(short) == events[:limit] and short["semantics"]["truncated"]
+            assert short["execution"] == plain["execution"]
 
 
 def template_bindings():
@@ -689,7 +843,7 @@ int main() { return 41 + sizeof(Item); }
     result = submit(request)
     assert result["execution"]["return"]["decimal"] == "42"
     events = validate_semantics(result)
-    staged, published = events[:2]
+    staged, published = [e for e in events if e["kind"] in {"reflection.inject", "reflection.publish"}]
     assert staged["kind"] == "reflection.inject" and staged["outcome"] == "staged"
     assert published["kind"] == "reflection.publish" and published["outcome"] == "published"
     assert published["previous"] == staged["id"]
@@ -782,12 +936,16 @@ static_assert(std::meta::can_substitute(^^Alias, ^^answer));
     assert diag["code"] == "E.static_assert"
     assert "static_assert(N" in hard.splitlines()[diag["location"]["line"] - 1]
     assert "can_substitute(^^Alias" in hard.splitlines()[diag["notes"][-1]["location"]["line"] - 1]
-    for limit in [1, 100]:
-        traced = submit(dict(request, observe=["semantics"], limits={"trace_events": limit}))
-        assert traced["diagnostics"] == rejected["diagnostics"]
-        event = validate_semantics(traced)[0]
-        assert event["kind"] == "reflection.substitute" and event["outcome"] == "failed"
-        assert event["tentative"] and event["reason"]["code"] == diag["code"]
+    traced = submit(dict(request, observe=["semantics"]))
+    assert traced["diagnostics"] == rejected["diagnostics"]
+    events = validate_semantics(traced)
+    event, = [e for e in events if e["kind"] == "reflection.substitute"]
+    assert event["outcome"] == "failed" and event["tentative"]
+    assert event["reason"]["code"] == diag["code"]
+    for limit in (1, event["id"], 100):
+        short = submit(dict(request, observe=["semantics"], limits={"trace_events": limit}))
+        assert short["diagnostics"] == rejected["diagnostics"]
+        assert validate_semantics(short) == events[:limit]
 
 
 def specialization_tests():
@@ -1160,6 +1318,7 @@ def tests():
     assert caps["experiments"]["resolutions"][0]["id"] == "CWG3189-20260519"
     resolution_tests()
     semantic_tests()
+    conversion_tests()
     probe_events()
     template_bindings()
     declarator_events()

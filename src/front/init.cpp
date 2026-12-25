@@ -110,7 +110,8 @@ Expr Parser::direct_list(Ty type, Expr value) {
     auto v = value->arg();
     if (v->type && v->type->scalar() && v->type->plain != type->plain &&
         rank(v, type->elem) < 99)
-      return convert(initialize(type->elem, v, true), type, true);
+      return convert(initialize(type->elem, v, true), type,
+                     Conversion::Explicit);
   }
   return initialize(type, value, true);
 }

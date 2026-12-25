@@ -72,11 +72,12 @@ library requirement with a reproducible example.
 
 The [Worker overload example](worker.md#inspecting-an-overload-set),
 [specialization trace](future.md#comparing-specialization-decisions),
-[template and constraint events](protocol.md#semantic-observations)
+[template, constraint and conversion events](protocol.md#semantic-observations)
 and [range lifetime trace](engine.md#range-for-lifetime-observation)
 use the job protocol. Excluded lookup results have separate events from
-overload candidates. Add conversion steps, constant evaluation, layout
-and unwinding. Event IDs belong to a single run.
+overload candidates. Follow nested implicit conversions from the
+[selected function to its result](../examples/conversions.cpp). Extend
+observations to constant evaluation, layout and unwinding. Event IDs belong to a single run.
 Keep tracing opt-in and check that it preserves observable results.
 
 The [analysis VM](ANALYSIS-VM.md) can record, replay and explore selected

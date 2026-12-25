@@ -132,7 +132,7 @@
           "required": ["kind", "id", "phase", "unit", "rule", "location", "tentative", "instantiation_epoch", "outcome"],
           "properties": {
             "kind": {"enum": [
-              "lookup.declarator", "template.class.name", "template.class.complete", "template.member.complete",
+              "conversion.implicit", "lookup.declarator", "template.class.name", "template.class.complete", "template.member.complete",
               "template.rebind", "template.alias", "template.variable", "template.function", "template.body",
               "constraint.check", "constraint.concept", "constraint.requires", "constraint.atom",
               "constraint.all", "constraint.any", "constraint.order",
@@ -184,6 +184,30 @@
                 {"properties": {"origin": {"enum": ["explicit", "deduced"]}}, "required": ["argument"]}
               ]
             }},
+            "source_category": {"enum": ["lvalue", "xvalue", "prvalue", "overload-set", "list"]},
+            "source_type": {"type": "string"},
+            "target_type": {"type": "string"},
+            "contextual_bool": {"type": "boolean"},
+            "unevaluated": {"type": "boolean"},
+            "folded": {"type": "boolean"},
+            "steps": {"type": "array", "items": {
+              "type": "object", "required": ["kind", "rule"],
+              "properties": {
+                "kind": {"enum": [
+                  "list-initialization", "overload-selection", "conversion-function", "converting-constructor",
+                  "qualification", "bit-field-copy", "materialization", "reference-binding",
+                  "lvalue-to-rvalue", "array-to-pointer", "function-to-pointer", "lambda-to-pointer",
+                  "integral-promotion", "integral-conversion", "floating-promotion", "floating-conversion",
+                  "floating-integral", "boolean", "null-pointer", "member-pointer", "null-member-pointer",
+                  "function-pointer", "pointer-to-void", "derived-to-base"
+                ]},
+                "rule": {"type": "string", "minLength": 1},
+                "function": {"type": "string"},
+                "declaration": {"type": "object", "required": ["file", "line", "column"]},
+                "offset": {"type": "integer", "minimum": 0}
+              },
+              "dependentRequired": {"function": ["declaration"]}
+            }},
             "lookup": {"enum": ["unqualified", "nominable"]},
             "qualified": {"type": "boolean"},
             "found_templates": {"type": "integer", "minimum": 0},
@@ -201,6 +225,8 @@
             "size": {"type": "integer", "minimum": 1},
             "alignment": {"type": "integer", "minimum": 1}
           },
+          "if": {"properties": {"kind": {"const": "conversion.implicit"}}},
+          "then": {"required": ["source_category", "target_type", "contextual_bool", "unevaluated", "steps"]},
           "dependentRequired": {"previous": ["entity_id"], "skipped": ["operands"], "bindings": ["binding_count"],
                                 "selection": ["selected"], "reverse_subsumes": ["subsumes"]}
         }}

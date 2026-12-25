@@ -448,7 +448,7 @@ Expr Parser::lambda_pointer(Expr e, Ty dest) {
       stub.params.push_back(param);
       auto arg = ctx.use(param, e->loc);
       if (t->k == K::RRef)
-        arg = convert(arg, t, true);
+        arg = convert(arg, t, Conversion::Explicit);
       args.push_back(arg);
     }
     auto object = ctx.make(N::Init, e->loc, rec->type, {}, "lambda");

@@ -452,10 +452,14 @@ class Parser {
   Expr address(Expr value, Loc loc);
   Expr deref(Expr value, Loc loc);
   Expr decay(Expr value);
-  Expr convert(Expr value, Ty to, bool explicit_cast = false);
+  enum class Conversion { Implicit, Explicit, Condition };
+  struct ConversionEvent;
+  Expr convert(Expr value, Ty to, Conversion mode = Conversion::Implicit);
+  Expr apply_conversion(Expr value, Ty to, Conversion mode,
+                        ConversionEvent &trace);
   Expr named_cast(const Token &op, Expr value, Ty target);
   Expr boolean(Expr value) {
-    return convert(value, ty[K::Bool], value->type && value->type->object());
+    return convert(value, ty[K::Bool], Conversion::Condition);
   }
   // Nested tests of a converting constructor admit only standard
   // conversions for its argument ([over.best.ics]).

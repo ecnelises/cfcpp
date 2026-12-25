@@ -1,0 +1,272 @@
+#include "front/parser.hpp"
+#include "front/reference.hpp"
+
+namespace cf::front {
+namespace {
+string_view category(Expr expr) {
+  if (!expr->type)
+    return expr->kind == N::Init ? "list" : "overload-set";
+  return expr->lvalue ? "lvalue" : expr->xvalue ? "xvalue" : "prvalue";
+}
+} // namespace
+
+// A conversion can decay an operand, select a function, recursively
+// convert its result and bind a reference. Keep one event for each
+// request. No observation performs lookup or computes a rank again.
+struct Parser::ConversionEvent : SemanticEvent {
+  Json::Array steps;
+
+  ConversionEvent(Context &ctx, Expr source, Ty target, Conversion mode,
+                  bool unevaluated)
+      : SemanticEvent(ctx,
+                      mode != Conversion::Explicit && source->type != target
+                          ? "conversion.implicit"
+                          : "",
+                      target->ref() ? "dcl.init.ref" : "conv", source->loc) {
+    if (*this) {
+      row()["source_category"] = category(source);
+      if (source->type)
+        row()["source_type"] = source->type->name;
+      row()["target_type"] = target->name;
+      row()["contextual_bool"] = mode == Conversion::Condition;
+      row()["unevaluated"] = unevaluated;
+    }
+  }
+
+  void step(string_view kind, string_view rule,
+            const Function *function = nullptr) {
+    if (!*this)
+      return;
+    auto &item = steps.emplace_back(Json{{"kind", kind}, {"rule", rule}});
+    if (function) {
+      item["function"] = function->name;
+      item["declaration"] = function->loc.json();
+    }
+  }
+
+  void scalar(Expr expr, Ty target, int rank) {
+    if (!*this)
+      return;
+    auto type = expr->type;
+    if (expr->lvalue || expr->xvalue)
+      step("lvalue-to-rvalue", "conv.lval");
+    if (type->plain == target->plain)
+      return;
+    if (target->k == K::Bool)
+      step("boolean", "conv.bool");
+    else if (target->member())
+      step(expr->null_constant() ? "null-member-pointer" : "member-pointer",
+           "conv.mem");
+    else if (target->ptr()) {
+      if (expr->null_constant())
+        step("null-pointer", "conv.ptr");
+      else if (type->ptr() && type->elem->k == K::Fn &&
+               target->elem->k == K::Fn)
+        step("function-pointer", "conv.fctptr");
+      else if (type->ptr() && target->elem->k == K::Void &&
+               type->elem->k != K::Void)
+        step("pointer-to-void", "conv.ptr");
+      else
+        step("qualification", "conv.qual");
+    } else if (type->number() && target->number()) {
+      if (type->real() != target->real())
+        step("floating-integral", "conv.fpint");
+      else if (target->real()) {
+        if (rank == 1)
+          step("floating-promotion", "conv.fpprom");
+        else
+          step("floating-conversion", "conv.double");
+      } else if (rank == 1)
+        step("integral-promotion", "conv.prom");
+      else
+        step("integral-conversion", "conv.integral");
+    }
+  }
+};
+
+Expr Parser::convert(Expr e, Ty to, Conversion mode) {
+  Depth guard(*this);
+  if (!e || !to)
+    error("missing operand or type");
+  ConversionEvent trace(ctx, e, to, mode, unevaluated != 0);
+  if (!trace)
+    return apply_conversion(e, to, mode, trace);
+  try {
+    auto result = apply_conversion(e, to, mode, trace);
+    trace.row()["steps"] = std::move(trace.steps);
+    trace.finish("converted");
+    return result;
+  } catch (const Error &error) {
+    trace.row()["steps"] = std::move(trace.steps);
+    trace.reject(error);
+    throw;
+  }
+}
+
+Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
+                              ConversionEvent &trace) {
+  bool explicit_cast =
+      mode == Conversion::Explicit ||
+      (mode == Conversion::Condition && e->type && e->type->object());
+  if (e->kind == N::Init && !e->type) {
+    trace.step("list-initialization", "dcl.init.list");
+    auto init = initialize(to, e, true);
+    if (!explicit_cast && init->kind == N::Construct && init->fn &&
+        init->fn->explicit_ctor)
+      diagnostic(e->loc, "explicit constructor in copy-list-initialization",
+                 "E.init.explicit");
+    return init;
+  }
+  if (!e->type && (e->kind == N::Function || e->kind == N::Address ||
+                   e->kind == N::MemberAddress)) {
+    auto f = select_address(e, to);
+    if (!f) {
+      if (e->kind == N::MemberAddress && !(to->ref() ? to->elem : to)->ptr())
+        diagnostic(e->loc, "cannot select an overloaded member function",
+                   "E.member.address");
+      diagnostic(e->loc, "target type does not select a unique function",
+                 "E.overload.address");
+    }
+    trace.step("overload-selection", "over.over", f);
+    e = resolved_address(e, f);
+  }
+  if (!e->type)
+    diagnostic(e->loc, "cannot convert an unresolved expression");
+  auto loc = e->loc;
+  if (to->k == K::Void && explicit_cast)
+    return ctx.make(N::Cast, loc, to, {e});
+  if (e->type->object())
+    if (auto f = conversion_function(e, to, explicit_cast)) {
+      trace.step("conversion-function", "class.conv.fct", f);
+      return convert(invoke(f, {}, e, loc), to);
+    }
+  if (to->ref()) {
+    Ty t = to->elem;
+    if (rank(e, to) >= 99 && !explicit_cast)
+      diagnostic(loc,
+                 "cannot bind '" + to->name + "' to '" + e->type->name + "'",
+                 "E.type.reference");
+    if (e->bit_field()) {
+      if (to->k == K::Ref && (!t->is_const || t->is_volatile))
+        diagnostic(loc, "cannot bind a mutable reference to a bit-field",
+                   "E.bitfield.reference");
+      // A const reference observes a temporary copy of the field.
+      trace.step("bit-field-copy", "dcl.init.ref");
+      e = ctx.make(N::Cast, loc, e->type->plain, {e}, "value");
+    }
+    // C++20 allows a known-bound array to bind to a reference to an
+    // unknown-bound array. Keep the bound for temporary materialization.
+    if (t->array() && !t->count && e->type->array())
+      t = ty.array(t->elem, e->type->count, loc);
+    // A qualification adjustment can bind to the original pointer
+    // object. Materializing a pointer copy would lose later writes.
+    if ((e->lvalue || e->xvalue) && e->type->plain != t->plain &&
+        similar_types(e->type, t) && qualification_conversion(e->type, t)) {
+      trace.step("qualification", "conv.qual");
+      auto qualified = ctx.make(N::Cast, loc, t, {e}, "reference");
+      qualified->lvalue = e->lvalue;
+      qualified->xvalue = e->xvalue;
+      e = qualified;
+    } else if (e->type->plain != t->plain)
+      e = convert(e, t, mode);
+    if (!e->lvalue && !e->xvalue) {
+      // [conv.rval] The conversion may itself produce the prvalue.
+      trace.step("materialization", "conv.rval");
+      require_destructor(t, loc);
+      e = ctx.make(N::Construct, loc, t, {e}, "temporary");
+      e->xvalue = true;
+    }
+    trace.step("reference-binding", "dcl.init.ref");
+    if (explicit_cast) {
+      auto n = ctx.make(N::Cast, loc, t, {e}, "reference");
+      n->lvalue = to->k == K::Ref;
+      n->xvalue = !n->lvalue;
+      return n;
+    }
+    return e;
+  }
+  // Constructor overload resolution can bind a reference to the source
+  // array or function. Parameter conversion performs decay when needed.
+  if (!to->object()) {
+    auto operand = e;
+    e = decay(e);
+    if (operand != e) {
+      if (operand->type->array())
+        trace.step("array-to-pointer", "conv.array");
+      else
+        trace.step("function-to-pointer", "conv.func", operand->fn);
+    }
+  }
+  Ty from = e->type;
+  bool pointer_pair = to->ptr() && from->ptr();
+  Ty src = pointer_pair ? from->elem : from;
+  Ty dst = pointer_pair ? to->elem : to;
+  if (src->object() && dst->object() && src->plain != dst->plain) {
+    // Determine the subobject displacement before falling back to
+    // conversion ranking. A later viable conversion alone would lose it.
+    complete_class(src, loc);
+    if (explicit_cast)
+      complete_class(dst, loc);
+    int delta = base_offset(src->record, dst->record);
+    if (delta >= 0 && (!pointer_pair || !src->is_const || dst->is_const)) {
+      if (trace) {
+        if (pointer_pair && (e->lvalue || e->xvalue))
+          trace.step("lvalue-to-rvalue", "conv.lval");
+        trace.step("derived-to-base",
+                   pointer_pair ? "conv.ptr" : "class.derived");
+        trace.steps.back()["offset"] = delta;
+      }
+      return base_cast(e, to, delta);
+    }
+    if (explicit_cast) {
+      int down = base_offset(dst->record, src->record);
+      if (down >= 0 && dst->record->virtual_at(down))
+        diagnostic(loc, "static downcast through a virtual base",
+                   "E.cast.virtual-base");
+      if (down >= 0)
+        return base_cast(e, to, -down);
+    }
+    if (delta < -1)
+      diagnostic(loc, "ambiguous or inaccessible base '" + dst->name + "'",
+                 "E.class.conversion");
+  }
+  if (to->object() && from->plain == to->plain)
+    return e;
+  if (from->object() && from->record->captureless && to->ptr() &&
+      to->elem->k == K::Fn) {
+    trace.step("lambda-to-pointer", "expr.prim.lambda.closure");
+    return lambda_pointer(e, to);
+  }
+  if (to->object()) {
+    auto result = construct(to, {e}, loc, !explicit_cast);
+    trace.step("converting-constructor", "class.conv.ctor", result->fn);
+    return result;
+  }
+  if (from->member() || to->member()) {
+    auto result = convert_member(e, to, explicit_cast);
+    trace.scalar(e, to, 2);
+    return result;
+  }
+  int cost = rank(e, to);
+  if (cost >= 99 &&
+      !(explicit_cast && from->scalar() && to->scalar() && from->k != K::Info &&
+        to->k != K::Info &&
+        !((from->real() && to->ptr()) || (from->ptr() && to->real()))))
+    diagnostic(loc, "cannot convert '" + from->name + "' to '" + to->name + "'",
+               "E.type.conversion");
+  trace.scalar(e, to, cost);
+  if (from == to && !explicit_cast)
+    return e;
+  if (e->kind == N::Literal &&
+      !ir::floating_effect(ir::Cast, from->ir_type(), to->ir_type())) {
+    auto n = ir::evaluate(ir::Cast, from->ir_type(), to->ir_type(), e->bits);
+    if (n) {
+      if (trace)
+        trace.row()["folded"] = true;
+      return ctx.literal(loc, to->plain, *n);
+    }
+  }
+  return ctx.make(N::Cast, loc, to->plain, {e},
+                  explicit_cast ? "explicit" : "implicit");
+}
+} // namespace cf::front
