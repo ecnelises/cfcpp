@@ -165,6 +165,9 @@ int Lower::variable(Variable *v) {
         b.emit(ir::Freeze, ir::Void, {p});
         if (unknown_ref || self)
           external("__cf_unknown_binding", ir::Void, {p});
+        else if (v->storage == Storage::Local ||
+                 v->storage == Storage::Parameter)
+          external("__cf_enclosing_local", ir::Void, {p});
         if (self) {
           auto slot = allocate(v->type);
           b.emit(ir::Store, ir::Void, {slot, p});
@@ -846,6 +849,13 @@ int Lower::value(Expr e) {
                      b.literal(known ? element->align() : 1, ir::U64)});
   }
   case N::StartLifetime: {
+    if (e->text == "within") {
+      auto p = e->arg();
+      auto target = p->type->elem->plain;
+      uint64_t sz = target->incomplete() ? 0 : uint64_t(target->size());
+      return external("__cf_within_lifetime$" + hex_bytes(target->name),
+                      ir::Bool, {value(p), b.literal(sz, ir::U64)});
+    }
     if (e->text == "as") {
       auto element = e->type->elem;
       int p = value(e->arg());

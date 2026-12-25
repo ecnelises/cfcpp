@@ -756,6 +756,13 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     region->unknown_bound = true;
     return 0;
   }
+  if (strict && name == "__cf_enclosing_local" && args.size() == 1) {
+    auto [region, at] = resolve(args.front(), 0);
+    if (at || region->storage != Automatic || region->writable)
+      error("invalid constant evaluation binding");
+    region->enclosing_local = true;
+    return 0;
+  }
   if (strict && name == "__cf_local_binding" && args.size() == 1) {
     auto region = resolve(args.front(), 0).first;
     if (region->storage != Automatic || region->unknown_binding)
@@ -947,6 +954,49 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     p.origin.lo = p.bits;
     p.origin.hi = p.bits + bytes;
     return p;
+  }
+  if (operation == "__cf_within_lifetime" && args.size() == 2) {
+    auto p = args[0];
+    uint64_t n = args[1].bits;
+    if (!p.bits || !p.origin.owner)
+      return 0;
+    auto it = memory.find(p.origin.owner);
+    if (it == memory.end())
+      return 0;
+    auto &r = it->second;
+    if (strict && (r.unknown_binding || r.enclosing_local))
+      error("lifetime query depends on an object outside constant evaluation");
+    if (p.bits < p.origin.owner || p.bits < p.origin.lo ||
+        p.bits >= p.origin.hi)
+      return 0;
+    size_t off = p.bits - p.origin.owner;
+    if (n > r.bytes.size() - off || n > p.origin.hi - p.bits)
+      return 0;
+    for (size_t id = p.origin.path; id; id = paths[id].parent) {
+      auto &path = paths[id];
+      auto uit = r.unions.find({path.at, path.type});
+      if (uit == r.unions.end() || uit->second.index != path.index)
+        return 0;
+    }
+    if (n && string_view(r.initialized)
+                     .substr(off, n)
+                     .find_first_of(inactive_bytes) != string_view::npos)
+      return 0;
+    if (p.origin.incarnation) {
+      auto object = r.complete_at(off);
+      while (object && object->incarnation != p.origin.incarnation) {
+        auto child = r.complete_at(off, object->incarnation);
+        if (!child)
+          break;
+        object = child;
+      }
+      if (!object || p.origin.incarnation != object->incarnation ||
+          !object->live)
+        return 0;
+    } else if (auto object = r.complete_at(off); object && !object->live) {
+      return 0;
+    }
+    return 1;
   }
   if (operation == "__cf_start_lifetime" && args.size() == 4) {
     auto p = args[0];

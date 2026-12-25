@@ -8,7 +8,7 @@ cfcpp_constexpr_error cfcpp_construct_at cfcpp_corresponding
 cfcpp_deallocate cfcpp_exception cfcpp_fenv_get cfcpp_fenv_set
 cfcpp_interconvertible cfcpp_longjmp cfcpp_offsetof cfcpp_precondition
 cfcpp_setjmp cfcpp_source_location cfcpp_start_lifetime
-cfcpp_start_lifetime_as cfcpp_string_data cfcpp_varargs
+cfcpp_start_lifetime_as cfcpp_string_data cfcpp_varargs cfcpp_within_lifetime
 """
 type = "binding_element underlying_type"
 trait = """

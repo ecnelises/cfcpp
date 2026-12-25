@@ -256,4 +256,9 @@ template <class T> constexpr add_rvalue_reference_t<T> declval() noexcept;
 constexpr bool is_constant_evaluated() noexcept {
   return __builtin_is_constant_evaluated();
 }
+#if __cplusplus >= 202603L
+template <class T> consteval bool is_within_lifetime(const T *p) noexcept {
+  return __builtin_cfcpp_within_lifetime(p);
+}
+#endif
 } // namespace std

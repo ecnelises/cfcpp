@@ -500,6 +500,16 @@ Expr Parser::primary() {
                  "E.lifetime.type");
     return ctx.make(N::StartLifetime, t.loc, ty[K::Void], {object});
   }
+  if (take("__builtin_cfcpp_within_lifetime")) {
+    since(26, t.loc, "lifetime query");
+    need("(");
+    auto p = decay(expression(2));
+    need(")");
+    if (!p->type || !p->type->ptr())
+      diagnostic(t.loc, "within_lifetime requires a pointer operand",
+                 "E.lifetime.type");
+    return ctx.make(N::StartLifetime, t.loc, ty[K::Bool], {p}, "within");
+  }
   if (take("__builtin_cfcpp_construct_at"))
     return allocation(t.loc, true);
   if (take("__builtin_cfcpp_allocate"))

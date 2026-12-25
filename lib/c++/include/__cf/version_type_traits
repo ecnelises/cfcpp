@@ -3,6 +3,7 @@
 #define __cpp_lib_apply 202506L
 #define __cpp_lib_is_virtual_base_of 202406L
 #define __cpp_lib_is_structural 202603L
+#define __cpp_lib_within_lifetime 202306L
 #endif
 #define __cpp_lib_bool_constant 201505L
 #define __cpp_lib_has_unique_object_representations 201606L

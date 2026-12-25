@@ -2945,3 +2945,10 @@ clause = "namespace.udecl"
 claim = "Namespace-scope using-declarations (types, aliases, objects, enumerators, overload sets, and type templates), using enum, and module-local using-directives round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-using"]
+
+[within-lifetime]
+clause = "meta.const.eval"
+claim = "C++26 std::is_within_lifetime reports active union members, nested unions, destroyed and reconstructed objects, null pointers, and past-the-end pointers during constant evaluation."
+support = "partial"
+years = [26]
+positive = ["library/type-traits-within-lifetime"]
