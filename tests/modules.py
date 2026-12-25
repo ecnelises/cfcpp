@@ -1124,6 +1124,35 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_builtin_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_builtin_templates.cppm",
+                         "semantic-builtin-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_builtin_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_builtin_templates.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_builtin_templates.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_builtin_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_builtin_templates.cfmi",
+                        "semantic-builtin-templates.cpp")
+            self.fixture("semantic_builtin_templates.cppm")
+            self.invoke("", "-c", "semantic_builtin_templates.cppm", "-o",
+                        "sbt.o", "--module-semantic-only",
+                        "--module-output=sbt.cfmi")
+            (self.path / "semantic_builtin_templates.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sbt.cfmi",
+                        "semantic-builtin-templates.cpp", "sbt.o", "-o",
+                        "sbt-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sbt-app"],
+                               timeout=15).returncode, 42)
+
         def test_semantic_explicit_spec(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_explicit_spec.cppm",

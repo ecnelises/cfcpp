@@ -103,11 +103,27 @@ project_type(const DependentType &type, const vector<Tokens> &args,
       }
     }
     result.push_back({Kind::Punct, ">", call.loc});
-  } else if (auto fixed = pattern->fixed)
-    result.push_back({Kind::Id,
-                      fixed->object() ? "::" + fixed->name : fixed->name,
-                      pattern->loc});
-  else
+  } else if (auto fixed = pattern->fixed) {
+    if (!fixed->object() && fixed->name.contains(' ')) {
+      size_t start = 0;
+      while (start < fixed->name.size()) {
+        auto space = fixed->name.find(' ', start);
+        auto word = space == string::npos
+                        ? fixed->name.substr(start)
+                        : fixed->name.substr(start, space - start);
+        if (start && !budget--)
+          return {};
+        result.push_back({Kind::Id, std::move(word), pattern->loc});
+        if (space == string::npos)
+          break;
+        start = space + 1;
+      }
+    } else {
+      result.push_back({Kind::Id,
+                        fixed->object() ? "::" + fixed->name : fixed->name,
+                        pattern->loc});
+    }
+  } else
     return {};
   auto qualify = [&](DependentType::Cv cv, const Loc &loc) {
     if (!result.empty() && (result.back().is("&") || result.back().is("&&")))

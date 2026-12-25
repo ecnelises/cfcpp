@@ -73,12 +73,68 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
     return {};
   auto &leaf = tokens.front();
   result.loc = leaf.loc;
+  auto is_fundamental = [](string_view w) {
+    return w == "signed" || w == "unsigned" || w == "short" || w == "long" ||
+           w == "char" || w == "int" || w == "double";
+  };
   auto param = std::ranges::find(def.params, leaf.text, &TemplateParam::name);
   if (param != def.params.end()) {
     if (!param->type || param->pack || param->template_params)
       return {};
     result.parameter = param - def.params.begin();
     tokens = tokens.subspan(1);
+  } else if (is_fundamental(leaf.text)) {
+    bool sg = false, us = false;
+    int longs = 0, shorts = 0;
+    Ty base = nullptr;
+    while (!tokens.empty()) {
+      auto &w = tokens.front();
+      if (w.is("const") || w.is("volatile")) {
+        auto &flag = w.is("const") ? result.cv.constant : result.cv.vol;
+        if (flag)
+          return {};
+        flag = true;
+      } else if (w.is("signed")) {
+        if (sg)
+          return {};
+        sg = true;
+      } else if (w.is("unsigned")) {
+        if (us)
+          return {};
+        us = true;
+      } else if (w.is("long")) {
+        ++longs;
+      } else if (w.is("short")) {
+        ++shorts;
+      } else if (w.is("char") || w.is("int") || w.is("double")) {
+        if (base)
+          return {};
+        base = ctx.types.builtins.at(w.text);
+      } else {
+        break;
+      }
+      tokens = tokens.subspan(1);
+    }
+    if (!base)
+      base = ctx.types[K::Int];
+    if ((us && sg) || longs > 2 || shorts > 1 || (longs && shorts))
+      return {};
+    if (sg || us || longs || shorts) {
+      if (base->k == K::Double && longs == 1 && !us && !sg && !shorts)
+        base = ctx.types[K::LongDouble];
+      else if (base->k == K::Char && !longs && !shorts)
+        base = ctx.types[us ? K::UChar : K::SChar];
+      else if (base->k == K::Int) {
+        base = ctx.types[longs == 2 ? K::LLong
+                         : longs    ? K::Long
+                         : shorts   ? K::Short
+                                    : K::Int];
+        if (us)
+          base = ctx.types.unsigned_of(base);
+      } else
+        return {};
+    }
+    result.fixed = base;
   } else if (auto it = ctx.types.builtins.find(leaf.text);
              it != ctx.types.builtins.end() && !it->second->placeholder()) {
     result.fixed = it->second;
