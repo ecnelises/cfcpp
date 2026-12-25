@@ -3039,3 +3039,9 @@ clause = "class.friend"
 claim = "Friend classes and non-hidden friend functions round-trip through semantic module interfaces while preserving private access checks for non-friends."
 support = "partial"
 positive = ["modules/semantic-friends"]
+
+[semantic-virtual-base]
+clause = "class.mi"
+claim = "Virtual base classes and diamond multiple inheritance round-trip through semantic module interfaces with a single shared virtual subobject."
+support = "partial"
+positive = ["modules/semantic-virtual-base"]

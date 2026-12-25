@@ -124,6 +124,7 @@ struct ModuleDeclarations {
     Type type;
     Loc location;
     Access access = Access::Public;
+    bool is_virtual = false;
   };
   struct MemberInit {
     string target;

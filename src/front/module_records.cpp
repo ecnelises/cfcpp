@@ -319,14 +319,14 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     record_access = ctx.type_access.at(r.name).second;
   }
   if (r.enclosing_function || r.lambda || r.anonymous_union ||
-      r.primary_template || !r.virtual_bases.empty() ||
-      !r.friend_templates.empty() || !r.introduced_friends.empty() ||
-      !r.imports.empty() || r.has_constructor_template)
+      r.primary_template || !r.friend_templates.empty() ||
+      !r.introduced_friends.empty() || !r.imports.empty() ||
+      r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *b : r.bases) {
-    if (b->is_virtual_base || !b->type->object() || b->type->unit_local ||
+    if (!b->type->object() || b->type->unit_local ||
         !b->type->record->complete || b->type->record->is_union)
-      unsupported(b->loc, "a virtual or unsupported base class");
+      unsupported(b->loc, "an unsupported base class");
   }
   Aggregate result{r.loc,
                    r.declared_alignment.requested,
@@ -338,8 +338,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   result.enclosing_record = std::move(enclosing_record);
   result.access = record_access;
   for (auto *b : r.bases)
-    result.bases.push_back(
-        {Type::capture(ctx, scope, b->type, b->loc), b->loc, b->access});
+    result.bases.push_back({Type::capture(ctx, scope, b->type, b->loc), b->loc,
+                            b->access, b->is_virtual_base});
   FileSet earlier;
   auto add = [&](Variable *v) {
     if (v->is_base)
@@ -761,13 +761,40 @@ void ModuleDeclarations::define_records(Context &ctx,
       base->is_base = true;
       base->owner = &r;
       base->access = base_entry.access;
-      base->is_virtual_base = false;
+      base->is_virtual_base = base_entry.is_virtual;
       r.align = std::max(r.align, btype->align());
-      base->offset = int(align_up(r.size, btype->align()));
-      r.size = base->offset + btype->record->base_size();
+      for (auto *prev : r.bases)
+        if (prev->type->plain == btype->plain)
+          invalid(base_entry.location, "duplicate direct base class");
       r.bases.push_back(base);
-      r.fields.push_back(base);
+      if (!base_entry.is_virtual) {
+        base->offset = int(align_up(r.size, btype->align()));
+        r.size = base->offset + btype->record->base_size();
+        r.fields.push_back(base);
+      }
     }
+    auto include_vbase = [&](Variable *edge) {
+      auto vtype = edge->type;
+      if (r.virtual_base(vtype->record))
+        return;
+      for (auto *direct : r.bases)
+        if (direct->is_virtual_base && direct->type == vtype) {
+          r.virtual_bases.push_back(direct);
+          return;
+        }
+      auto vbase = ctx.variable(edge->name, vtype, edge->loc, Storage::Field);
+      vbase->owner = &r;
+      vbase->is_base = vbase->is_virtual_base = true;
+      r.virtual_bases.push_back(vbase);
+    };
+    for (auto *direct : r.bases) {
+      for (auto *v : direct->type->record->virtual_bases)
+        include_vbase(v);
+      if (direct->is_virtual_base)
+        include_vbase(direct);
+    }
+    r.fields.insert(r.fields.begin(), r.virtual_bases.begin(),
+                    r.virtual_bases.end());
     size_t initialized = 0;
     for (auto &f : entry.fields) {
       auto &loc = f.location;

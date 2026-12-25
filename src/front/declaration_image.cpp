@@ -637,6 +637,8 @@ Json ModuleDeclarations::json() const {
       Json brow{{"type", describe(b.type)}, {"location", site(b.location)}};
       if (b.access != Access::Public)
         brow["access"] = access_name(b.access);
+      if (b.is_virtual)
+        brow["virtual"] = true;
       bases.push_back(std::move(brow));
     }
     for (auto &f : r.fields) {
@@ -1104,7 +1106,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       for (auto &b : row.at("bases").array()) {
         auto btype = type(b.at("type"));
         require(btype.record && btype.layers.empty());
-        record.bases.push_back({std::move(btype), site(b), read_access(b)});
+        bool is_virtual = !b.get("virtual").null() && b.at("virtual").boolean();
+        record.bases.push_back(
+            {std::move(btype), site(b), read_access(b), is_virtual});
       }
     }
     FileSet seen;
