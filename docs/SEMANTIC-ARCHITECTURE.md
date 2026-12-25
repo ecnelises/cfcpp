@@ -98,8 +98,12 @@ lambda's capture list.
 
 A specialization completed during lookahead can be reused by the
 expression. Its first observations remain in the semantic log as
-tentative. This recovery is local to the parser. Staged definitions in
-constant evaluation still use the separate reflection context.
+tentative. This recovery is local to the parser. Staged definitions in constant
+evaluation use the separate reflection context, which isolates pending
+`define_aggregate` records from layout, member, designator,
+completeness-trait and nested aggregate queries until the enclosing
+`consteval` block commits, and carries the active module name into
+reflection substitutions.
 
 ## Preserve identity at the object boundary
 

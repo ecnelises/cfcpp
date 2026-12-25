@@ -106,7 +106,7 @@ uint64_t ReflectionStore::define(EvaluationContext &evaluation, uint64_t id,
     if (spec.kind != Entity::MemberSpec)
       fail(loc, "expected a data member description", "E.constexpr");
     auto u = spec.type;
-    if (u->plain != t)
+    if (u->plain != t && !evaluation.staged(u))
       p.complete_class(u, loc);
     if (u->incomplete() || (record.is_union && u->ref()) ||
         (u->object() && u->record->abstract))

@@ -82,8 +82,11 @@ library requirement with a reproducible example.
    representation to non-integral constant arguments and non-constant
    or `this`-dependent member initializers.
 4. Extend the [reflection](reflection.md) evaluation context and staged
-   aggregate definitions to other stateful queries. Compare failed
-   probes, successful injections and visibility after import.
+   aggregate definitions to layout, member, designator, trait,
+   substitution and nested `define_aggregate` queries. Staged records
+   remain incomplete until commit, preserving rollback on failure and
+   module context during substitution. Compare failed probes, successful
+   injections and visibility after import.
 
 ## P1 · Explain and replay
 

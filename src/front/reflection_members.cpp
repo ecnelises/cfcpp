@@ -144,7 +144,8 @@ Handles ReflectionStore::list(const EvaluationContext &evaluation,
         r.kind != Base && r.kind != Field)
       expected("an annotatable declaration");
     Parser p(ctx, {});
-    if (r.kind == Type && t->object() && ctx.pending_classes.contains(t))
+    if (r.kind == Type && t->object() && !evaluation.staged(t) &&
+        ctx.pending_classes.contains(t))
       p.complete_class(t, loc);
     auto remove_const = [&](Ty t) {
       return ctx.types.qualify(t->plain, false, t->is_volatile);
@@ -155,6 +156,8 @@ Handles ReflectionStore::list(const EvaluationContext &evaluation,
       if (!u.represents_type())
         expected("a type filter");
       filter = remove_const(u.type);
+      if (evaluation.staged(filter))
+        expected("a complete type filter");
       p.complete_class(filter, loc);
       if (filter->incomplete() && filter->k != K::Fn)
         expected("a complete type filter");
@@ -227,6 +230,8 @@ Handles ReflectionStore::list(const EvaluationContext &evaluation,
   if (!space_members) {
     if (!r.represents_type() || !t->object())
       expected("a class type");
+    if (evaluation.staged(t))
+      expected("a complete class");
     p.complete_class(t, loc);
     if (!t->record->complete)
       expected("a complete class");

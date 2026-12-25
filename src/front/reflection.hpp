@@ -67,6 +67,14 @@ struct EvaluationContext {
     Loc observed_at;
   };
   vector<Injection> pending;
+  bool staged(Ty type) const {
+    if (!type || !type->plain)
+      return false;
+    for (const auto &item : pending)
+      if (item.body.type == type->plain)
+        return true;
+    return false;
+  }
   void install(Context &ctx, ir::VM &vm);
 };
 struct ReflectionStore {
@@ -113,7 +121,8 @@ struct ReflectionStore {
   Handles list(const EvaluationContext &evaluation, string_view name,
                uint64_t id, uint64_t context, Loc loc, uint64_t via = 0);
   const Handles &implicit_members(Record *record);
-  uint64_t trait(string_view name, Operands args, Loc loc);
+  uint64_t trait(const EvaluationContext &evaluation, string_view name,
+                 Operands args, Loc loc);
   uint64_t query(EvaluationContext &evaluation, ir::VM &vm, string_view name,
                  Operands args, Loc loc);
   uint64_t operation(ir::VM &vm, string_view name, Operands args, Loc loc);
@@ -121,11 +130,13 @@ struct ReflectionStore {
                        const vector<Tokens> &args, Loc loc, uint64_t entity = 0,
                        Ty alias_type = nullptr);
   const Loc &query_site(ir::VM &vm, const Loc &loc) const;
-  uint64_t substitute(const Reflection &r, Operands args, Loc loc,
-                      SemanticEvent &event);
-  uint64_t substitute_resolved(const Template &pattern, Operands args,
+  uint64_t substitute(const EvaluationContext &evaluation, const Reflection &r,
+                      Operands args, Loc loc, SemanticEvent &event);
+  uint64_t substitute_resolved(const EvaluationContext &evaluation,
+                               const Template &pattern, Operands args,
                                const Loc &loc, SemanticEvent &event);
-  uint64_t substitute_syntax(const Reflection &r, Operands args,
+  uint64_t substitute_syntax(const EvaluationContext &evaluation,
+                             const Reflection &r, Operands args,
                              const Loc &loc);
   uint64_t annotate(uint64_t target, uint64_t constant, Loc loc);
   void annotate(uint64_t target, const Args &values);

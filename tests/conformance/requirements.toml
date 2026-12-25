@@ -2732,3 +2732,11 @@ claim = "Non-dependent identifiers, qualified namespace lookups, and calls with 
 support = "partial"
 positive = ["templates/lookup-unused-adl-preserved"]
 negative = ["diagnostics/lookup-unused-qualified", "diagnostics/lookup-unused-expr", "diagnostics/lookup-unused-call-nondep"]
+
+[reflection-staged-isolation]
+clause = "expr.const.reflect"
+claim = "Staged define_aggregate classes remain incomplete to size, layout, member, designator, trait, and nested define_aggregate queries inside the same consteval block and become complete only after commit, including when substituting imported module templates."
+support = "partial"
+years = [26]
+positive = ["library/reflect-staged-queries", "modules/reflect-staged-import"]
+negative = ["library/reflect-staged-rollback"]

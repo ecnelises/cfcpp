@@ -119,10 +119,15 @@ currently assigns distinct storage to potentially overlapping members.
 An [evaluation context](../src/front/reflection.hpp) separates a probe,
 an ordinary constant expression and a declaration-producing consteval
 block. `define_aggregate` stages the record and its members in the
-block. Queries in the same evaluation still observe the incomplete
-declaration. A successful block publishes the completed definition.
-A failed block or a discarded trial cannot publish its pending definitions.
-An ordinary [constant expression](../tests/conformance/cases/diagnostics/reflect-injection-expression.cpp)
+block. Queries in the same evaluation — including `is_complete_type`,
+`is_enumerable_type`, `size_of`, `alignment_of`, `bit_size_of`,
+designator and member lists, completeness-requiring traits, and nested
+`define_aggregate` calls — still observe the incomplete declaration
+without forcing `complete_class`. A successful block publishes the
+completed definition. A failed block or a discarded trial cannot
+publish its pending definitions. Substitution also carries the
+evaluating module name into its parser context. An ordinary
+[constant expression](../tests/conformance/cases/diagnostics/reflect-injection-expression.cpp)
 cannot perform that injection. See [constant reflection evaluation](https://timsong-cpp.github.io/cppwp/n5050/expr.const.reflect).
 
 The [generated module](../tests/conformance/cases/modules/units/generated.cppm)

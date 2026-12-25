@@ -30,17 +30,18 @@ uint64_t ReflectionStore::application(Parser &source, const Template &def,
 // [meta.reflection.substitute] Preserve the category of every argument.
 // A probe may reject a substitution in the immediate context. Diagnostics
 // from instantiating a nested definition must still reach the caller.
-uint64_t ReflectionStore::substitute(const Reflection &r, Operands args,
+uint64_t ReflectionStore::substitute(const EvaluationContext &evaluation,
+                                     const Reflection &r, Operands args,
                                      Loc loc, SemanticEvent &event) {
   if (r.kind != Entity::Template)
     fail(loc, "expected a template", "E.reflect.exception");
   const auto &def = *r.pattern;
   try {
     if (!def.partial)
-      return substitute_resolved(def, args, loc, event);
+      return substitute_resolved(evaluation, def, args, loc, event);
     if (event)
       event.row()["binding"] = "syntax";
-    return substitute_syntax(r, args, loc);
+    return substitute_syntax(evaluation, r, args, loc);
   } catch (const Error &e) {
     if (invalid_signature(e) ||
         (e.notes.empty() &&
@@ -55,10 +56,13 @@ uint64_t ReflectionStore::substitute(const Reflection &r, Operands args,
   }
 }
 
-uint64_t ReflectionStore::substitute_resolved(const Template &def,
-                                              Operands args, const Loc &loc,
-                                              SemanticEvent &event) {
+uint64_t
+ReflectionStore::substitute_resolved(const EvaluationContext &evaluation,
+                                     const Template &def, Operands args,
+                                     const Loc &loc, SemanticEvent &event) {
   Parser source(ctx, {});
+  if (!evaluation.module.empty())
+    source.ns = evaluation.module;
   source.template_depth = 1;
   vector<TemplateArgument> resolved;
   resolved.reserve(args.size());
@@ -112,6 +116,8 @@ uint64_t ReflectionStore::substitute_resolved(const Template &def,
   }
 
   Parser binding(ctx, def.record || def.alias_type ? Tokens{} : def.body);
+  if (!evaluation.module.empty())
+    binding.ns = evaluation.module;
   binding.template_depth = 1;
   auto key = TemplateMatch::bind_resolved(binding, def, resolved, loc);
   if (!key) {
@@ -133,9 +139,12 @@ uint64_t ReflectionStore::substitute_resolved(const Template &def,
   return id;
 }
 
-uint64_t ReflectionStore::substitute_syntax(const Reflection &r, Operands args,
+uint64_t ReflectionStore::substitute_syntax(const EvaluationContext &evaluation,
+                                            const Reflection &r, Operands args,
                                             const Loc &loc) {
   Parser p(ctx, {});
+  if (!evaluation.module.empty())
+    p.ns = evaluation.module;
   p.template_depth = 1;
   auto token = [&](string text, Kind kind = Kind::Punct) {
     p.tokens.push_back({kind, std::move(text), loc});

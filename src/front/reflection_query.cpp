@@ -77,7 +77,7 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
     }
     name.remove_prefix(5);
     if (name.starts_with("trait_"))
-      return trait(name.substr(6), values, loc);
+      return trait(evaluation, name.substr(6), values, loc);
     if (name == "member_spec" && prefix == 7)
       return member_spec(vm, values, loc);
     bool probe = evaluation.mode == EvaluationContext::Mode::Probe;
@@ -115,7 +115,8 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
       }
       uint64_t result;
       try {
-        result = substitute(item, Operands(values).subspan(1), site, event);
+        result = substitute(evaluation, item, Operands(values).subspan(1), site,
+                            event);
       } catch (const Error &error) {
         event.reject(error);
         throw;
@@ -130,7 +131,7 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
     return invalid("unrecognized reflection range operation");
   }
   if (name.starts_with("trait_"))
-    return trait(name.substr(6), args, loc);
+    return trait(evaluation, name.substr(6), args, loc);
   auto text = [&](string data, bool utf8 = false) {
     data.push_back(0);
     auto elem = ctx.types.qualify(ctx.types[utf8 ? K::Char8 : K::Char], true);
@@ -151,6 +152,8 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
   if (name == "designator" && id) {
     if (!r.represents_type() || !r.type->object())
       return invalid("expected a class type or the null reflection");
+    if (evaluation.staged(r.type))
+      return invalid("expected a complete class");
     Parser p(ctx, {});
     p.complete_class(r.type, loc);
     if (!r.type->record->complete)
@@ -368,6 +371,8 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
   if (name == "is_complete_type" || name == "is_enumerable_type") {
     if (!r.represents_type())
       return false;
+    if (evaluation.staged(t))
+      return false;
     Parser p(ctx, {});
     p.complete_class(t, loc);
     if (name == "is_complete_type")
@@ -479,6 +484,8 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
   if (name == "size_of" || name == "alignment_of" || name == "bit_size_of") {
     if (!t || t->k == K::Fn)
       return invalid("expected an object type");
+    if (evaluation.staged(t))
+      return invalid("incomplete type");
     Parser p(ctx, {});
     p.complete_class(t, loc);
     if (t->incomplete() && !t->ref())
