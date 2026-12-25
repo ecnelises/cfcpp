@@ -25,13 +25,14 @@ class DefinitionIndex {
     bool template_default = false;
     string binding;
     bool local = false;
+    size_t token = 0;
   };
   struct Definition {
     Loc loc;
     string tokens, type;
     vector<Use> uses;
     bool attached = false;
-    vector<DefaultUse> defaults;
+    vector<DefaultUse> defaults, template_ids;
   };
   Map<Definition> definitions;
   enum class Operation { Default, Copy, Move, CopyAssign, MoveAssign };
@@ -41,11 +42,19 @@ class DefinitionIndex {
                         const Function *declaration = nullptr);
   void implicit_default(Expr init);
   static void collect(const Context &ctx, Expr root, Ty result,
-                      Definition &definition);
+                      Definition &definition, bool argument = false);
+  static bool template_default(vector<DefaultUse> &out, const Template &pattern,
+                               const TemplateDefault &used, const Loc &loc,
+                               const string &key, size_t token = 0);
+  static void collect_ids(const Context &ctx, std::span<const Token> tokens,
+                          Definition &definition, size_t offset = 0);
   static void type_use(Definition &definition, Ty type, const Loc &loc);
   void compare(const string &name, string key, Definition definition);
 
 public:
+  static void remember_template_id(Context &ctx, unsigned site, const Loc &loc,
+                                   const Template &pattern,
+                                   vector<TemplateDefault> arguments);
   static void remember_default(Context &ctx, Expr root,
                                std::span<const Token> tokens);
   void add(const Context &ctx, const Function &function, const Loc &loc,
@@ -56,8 +65,8 @@ public:
   void add(const Template &pattern, std::span<const Token> tokens,
            bool attached);
   void finish_unit(const Context &ctx);
-  void add_enum(Ty type, const Vars &members, const Loc &loc,
-                std::span<const Token> tokens, bool attached);
+  void add_enum(const Context &ctx, Ty type, const Vars &members,
+                const Loc &loc, std::span<const Token> tokens, bool attached);
   void add(const Context &ctx, const Record &record, const Loc &loc,
            std::span<const Token> tokens, bool attached);
 };

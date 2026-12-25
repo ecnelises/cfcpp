@@ -1449,6 +1449,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   SemanticEvent query(
       ctx, def.is_concept ? "constraint.concept" : "template.variable",
       def.is_concept ? "temp.constr.atomic" : "temp.inst", loc, &def);
+  auto site = peek().template_site;
   auto args = template_args();
   auto use = bound.empty() ? nullptr : parameter_arguments(bound, args, loc);
   Parser p(ctx, def.body);
@@ -1456,7 +1457,16 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   p.ns = scope_name();
   p.template_depth = template_depth + 1;
   p.push();
-  auto key = p.bind(def, args, {}, loc, use ? *use : *this);
+  vector<TemplateDefault> defaults;
+  FunctionDeduction state{false};
+  if (site)
+    state.defaults = &defaults;
+  auto key = p.bind(def, args, {}, loc, use ? *use : *this, nullptr, &state);
+  auto remember = [&] {
+    if (!defaults.empty())
+      DefinitionIndex::remember_template_id(ctx, site, loc, def,
+                                            std::move(defaults));
+  };
   if (key.empty()) {
     query.finish("deduction-failed");
     diagnostic(loc, "no matching variable template '" + def.name + "'",
@@ -1468,6 +1478,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
         existing != ctx.concept_values.end()) {
       if (query)
         query.row()["cached"] = true;
+      remember();
       return literal(loc, query.satisfied(existing->second), K::Bool);
     }
     auto binding = std::move(p.scopes.back());
@@ -1477,6 +1488,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
     p.owner = def.owner;
     bool value = p.check_constraint(&def, key);
     ctx.concept_values.emplace(key, value);
+    remember();
     return literal(loc, query.satisfied(value), K::Bool);
   }
   bool cached = ctx.globals.contains(key);
@@ -1517,6 +1529,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   if (!ctx.globals.contains(key))
     diagnostic(loc, "failed to instantiate '" + key + "'", "E.template");
   auto v = ctx.globals.at(key);
+  remember();
   query.entity(v);
   query.finish(cached ? "cached" : "instantiated");
   if (!v->inline_storage) {
@@ -1549,6 +1562,7 @@ void Parser::name_instance(const Template &def, const string &key) {
 Ty Parser::template_type(string name, Loc loc, bool name_only) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
+  auto site = peek().template_site;
   auto args = template_args();
   std::unique_ptr<Parser> use;
   if (auto type = lookup_type(name, true); type && type->k == K::Deduced) {
@@ -1568,13 +1582,21 @@ Ty Parser::template_type(string name, Loc loc, bool name_only) {
           p.scopes = scopes;
           p.ns = scope_name();
           p.push();
-          auto key = p.bind(*def, args, {}, loc, use ? *use : *this);
+          vector<TemplateDefault> defaults;
+          FunctionDeduction state{false};
+          if (site)
+            state.defaults = &defaults;
+          auto key =
+              p.bind(*def, args, {}, loc, use ? *use : *this, nullptr, &state);
           if (key.empty())
             continue;
           auto type = def->record ? p.name_class(*def, key, loc)
                                   : p.instantiate_class(*def, key, loc);
           if (!name_only || is("::"))
             complete_class(type, loc);
+          if (!defaults.empty())
+            DefinitionIndex::remember_template_id(ctx, site, loc, *def,
+                                                  std::move(defaults));
           return type;
         }
     }

@@ -1739,3 +1739,27 @@ claim = "Substitute dependent alignment operands in the selected template patter
 support = "partial"
 positive = ["templates/alignas-dependent-value", "templates/alignas-variable"]
 boundary = ["templates/alignas-name", "templates/alignas-specialization"]
+
+[odr-class-template-ids]
+clause = "basic.def.odr"
+claim = "Include the preprocessed spelling of a default consumed in a corresponding class template-id, even when the use is folded or the class remains incomplete."
+support = "partial"
+positive = ["language/odr-id-same", "language/odr-id-prior"]
+negative = ["diagnostics/odr-id-class", "diagnostics/odr-id-member", "diagnostics/odr-id-object", "diagnostics/odr-id-initializer", "diagnostics/odr-id-enum", "diagnostics/odr-id-cached", "diagnostics/odr-id-macro", "diagnostics/odr-id-renamed", "diagnostics/odr-id-second", "diagnostics/odr-id-late-site"]
+boundary = ["language/odr-id-explicit", "diagnostics/odr-id-nested", "diagnostics/odr-id-template"]
+
+[odr-type-default-bindings]
+clause = "basic.def.odr"
+claim = "Compare bindings of used defaults in class and alias template-ids even if the complete expression or aliased type loses the argument."
+support = "partial"
+positive = ["language/odr-id-spelling", "language/odr-id-constant"]
+negative = ["diagnostics/odr-id-class-bound", "diagnostics/odr-id-alias", "diagnostics/odr-id-alias-tokens", "diagnostics/odr-id-non-type", "diagnostics/odr-id-target"]
+boundary = ["language/odr-id-explicit-alias"]
+
+[odr-value-template-ids]
+clause = "basic.def.odr"
+claim = "A used default on a variable template or concept-id contributes its resolved argument even when the resulting value is the same."
+support = "partial"
+negative = ["diagnostics/odr-id-variable", "diagnostics/odr-id-concept"]
+positive = ["language/odr-id-value-same"]
+boundary = ["language/odr-id-value-supplied"]

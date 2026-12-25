@@ -53,9 +53,9 @@ library requirement with a reproducible example.
    partial specializations and re-exports. Validate the semantic index
    alongside the replay image. Extend the [cross-unit checks](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units)
    from supported template patterns, instantiated calls, used default
-   arguments, named calls with default template arguments, implicit
-   constructors and memberwise assignment to class and alias template-ids and independently
-   emitted artifacts. Exercise the
+   arguments, class and alias template-ids, variable templates,
+   concept-ids, implicit constructors and memberwise assignment to
+   nested defaults and independently emitted artifacts. Exercise the
    [incremental builder](modules.md#incremental-native-build) with
    import-only images, including private fragment edits and external
    providers. A standalone semantic import representation remains open.

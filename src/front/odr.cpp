@@ -64,8 +64,82 @@ void DefinitionIndex::remember_default(Context &ctx, Expr root,
         root, DefaultSyntax{tokens.front().loc, sequence(tokens)});
 }
 
+// The key is a source occurrence, not a type or a specialization.
+// Alias substitution can erase every argument, and a cache hit can use
+// a different set of defaults than the original application.
+void DefinitionIndex::remember_template_id(Context &ctx, unsigned site,
+                                           const Loc &loc,
+                                           const Template &pattern,
+                                           vector<TemplateDefault> arguments) {
+  auto &uses = ctx.template_id_defaults;
+  auto it = uses.find(site);
+  if (it == uses.end()) {
+    uses.emplace(site, TemplateIdDefaults{loc, &pattern, std::move(arguments)});
+    return;
+  }
+  // A type-id may be parsed more than once. Omit evidence when a pack
+  // or several instantiations give a single occurrence multiple bindings.
+  auto &prior = it->second;
+  if (!prior.pattern)
+    return;
+  bool same = prior.pattern->name == pattern.name &&
+              prior.arguments.size() == arguments.size();
+  for (size_t i = 0; same && i < arguments.size(); ++i) {
+    auto &a = prior.arguments[i];
+    auto &b = arguments[i];
+    same = a.position == b.position && a.identity == b.identity &&
+           a.local == b.local;
+  }
+  if (!same)
+    prior.pattern = nullptr;
+}
+
+bool DefinitionIndex::template_default(vector<DefaultUse> &out,
+                                       const Template &pattern,
+                                       const TemplateDefault &used,
+                                       const Loc &loc, const string &key,
+                                       size_t token) {
+  const auto &param = pattern.params.at(used.position);
+  const auto &tokens =
+      param.written_fallback ? *param.written_fallback : param.fallback;
+  if (!source_definition(tokens))
+    return false;
+  auto type = used.argument.type;
+  auto identity = type && !comparable(type) ? string{} : used.identity;
+  out.push_back({loc,
+                 key,
+                 used.position,
+                 {tokens.front().loc, sequence(tokens)},
+                 true,
+                 std::move(identity),
+                 used.local,
+                 token});
+  return true;
+}
+
+void DefinitionIndex::collect_ids(const Context &ctx,
+                                  std::span<const Token> tokens,
+                                  Definition &definition, size_t offset) {
+  if (ctx.template_id_defaults.empty())
+    return;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto site = tokens[i].template_site;
+    if (!site)
+      continue;
+    auto it = ctx.template_id_defaults.find(site);
+    if (it == ctx.template_id_defaults.end() || !it->second.pattern)
+      continue;
+    const auto &use = it->second;
+    for (const auto &arg : use.arguments)
+      if (template_default(definition.template_ids, *use.pattern, arg, use.loc,
+                           use.pattern->name, offset + i) &&
+          arg.argument.value)
+        collect(ctx, arg.argument.value, nullptr, definition, true);
+  }
+}
+
 void DefinitionIndex::collect(const Context &ctx, Expr root, Ty result,
-                              Definition &definition) {
+                              Definition &definition, bool argument) {
   std::unordered_set<Expr> visited;
   auto visit = [&](auto &&self, Expr e, Expr parent) -> void {
     if (!e || !visited.insert(e).second)
@@ -89,21 +163,9 @@ void DefinitionIndex::collect(const Context &ctx, Expr root, Ty result,
         // An otherwise identical default can resolve to a different type
         // or value, changing the specialization itself.
         auto key = def.name + "@" + *def.linkage_pattern;
-        for (const auto &used : it->second) {
-          const auto &tokens = def.params.at(used.position).fallback;
-          if (!source_definition(tokens))
-            continue;
-          auto type = used.argument.type;
-          auto identity = type && !comparable(type) ? string{} : used.identity;
-          definition.defaults.push_back({e->loc,
-                                         key,
-                                         used.position,
-                                         {tokens.front().loc, sequence(tokens)},
-                                         true,
-                                         std::move(identity),
-                                         used.local});
-          self(self, used.argument.value, e);
-        }
+        for (const auto &used : it->second)
+          if (template_default(definition.defaults, def, used, e->loc, key))
+            self(self, used.argument.value, e);
       }
     }
     if (e->fn && !ctx.used_defaults.empty()) {
@@ -131,11 +193,13 @@ void DefinitionIndex::collect(const Context &ctx, Expr root, Ty result,
       // Leave less certain uses and internal references unclassified.
       if (v.is_static && t->ref()) {
         use.identity.clear();
-      } else if (v.is_static && t->is_const && !t->is_volatile && parent &&
-                 parent->kind != N::Address &&
-                 !(parent->kind == N::Return && result && result->ref())) {
+      } else if (v.is_static && t->is_const && !t->is_volatile &&
+                 (parent ? parent->kind != N::Address &&
+                               !(parent->kind == N::Return && result &&
+                                 result->ref())
+                         : argument)) {
         use.identity.clear();
-        if ((t->integral() || t->k == K::Enum) && v.image &&
+        if ((t->integral() || t->k == K::Enum) && v.image && parent &&
             parent->kind == N::Cast && !parent->lvalue && parent->type &&
             parent->type->number() && v.image->fixups.empty()) {
           use.identity =
@@ -167,20 +231,7 @@ void DefinitionIndex::compare(const string &name, string key,
   if (prior.tokens != current.tokens)
     conflict(current.loc, prior.loc, name, "different token sequences",
              "tokens");
-  if (!prior.type.empty() && !current.type.empty() &&
-      prior.type != current.type)
-    conflict(current.loc, prior.loc, name, "different declared types", "type");
-
-  // A used default argument is treated as part of the definition,
-  // including its token sequence. Compare matching callees before
-  // checking expression counts, which the default itself can change.
-  auto count = std::min(prior.defaults.size(), current.defaults.size());
-  for (size_t i = 0; i < count; ++i) {
-    auto &a = prior.defaults[i];
-    auto &b = current.defaults[i];
-    if (a.callee != b.callee || a.parameter != b.parameter ||
-        a.template_default != b.template_default)
-      break;
+  auto check = [&](const DefaultUse &a, const DefaultUse &b) {
     if (a.syntax.tokens != b.syntax.tokens) {
       string kind = b.template_default ? "default template arguments"
                                        : "default arguments";
@@ -195,6 +246,43 @@ void DefinitionIndex::compare(const string &name, string key,
                "different bindings for default template argument " +
                    to_string(b.parameter + 1),
                "lookup", b.syntax.loc, a.syntax.loc);
+  };
+  // Template-ids in a return type, an initializer or a folded expression
+  // can disappear from the AST. Match by position in the common spelling,
+  // even if only some of the substitutions could be observed.
+  size_t j = 0;
+  for (auto &b : current.template_ids) {
+    while (j < prior.template_ids.size() &&
+           prior.template_ids[j].token < b.token)
+      ++j;
+    if (j == prior.template_ids.size())
+      break;
+    auto &a = prior.template_ids[j];
+    if (a.token != b.token)
+      continue;
+    if (a.callee != b.callee)
+      conflict(b.use, a.use, name,
+               "different templates at corresponding template-ids", "lookup",
+               b.syntax.loc, a.syntax.loc);
+    if (a.parameter == b.parameter)
+      check(a, b);
+    ++j;
+  }
+  if (!prior.type.empty() && !current.type.empty() &&
+      prior.type != current.type)
+    conflict(current.loc, prior.loc, name, "different declared types", "type");
+
+  // A used default argument is treated as part of the definition,
+  // including its token sequence. Compare matching callees before
+  // checking expression counts, which the default itself can change.
+  auto count = std::min(prior.defaults.size(), current.defaults.size());
+  for (size_t i = 0; i < count; ++i) {
+    auto &a = prior.defaults[i];
+    auto &b = current.defaults[i];
+    if (a.callee != b.callee || a.parameter != b.parameter ||
+        a.template_default != b.template_default)
+      break;
+    check(a, b);
   }
 
   // A different set of analyzed expressions can result from delayed
@@ -228,6 +316,7 @@ void DefinitionIndex::add(const Context &ctx, const Function &f, const Loc &loc,
   definition.attached = attached;
   if (comparable(f.result))
     definition.type = f.result->name;
+  collect_ids(ctx, tokens, definition);
   collect(ctx, f.body, f.result, definition);
   compare(f.name, "function:" + f.symbol, std::move(definition));
 }
@@ -245,6 +334,8 @@ void DefinitionIndex::add(const Context &ctx, const Variable &v,
   definition.attached = attached;
   if (comparable(v.type))
     definition.type = v.type->name;
+  collect_ids(ctx, specifiers, definition);
+  collect_ids(ctx, declarator, definition, specifiers.size());
   collect(ctx, v.init, v.type, definition);
   compare(v.name, "object:" + v.symbol, std::move(definition));
 }
@@ -457,17 +548,20 @@ void DefinitionIndex::finish_unit(const Context &ctx) {
     Definition definition{f.loc, {}};
     if (comparable(f.result))
       definition.type = f.result->name;
+    collect_ids(ctx, f.pattern->body, definition);
     collect(ctx, f.body, f.result, definition);
     compare(f.name, "specialization:" + f.symbol, std::move(definition));
   }
 }
 
-void DefinitionIndex::add_enum(Ty type, const Vars &members, const Loc &loc,
-                               std::span<const Token> tokens, bool attached) {
+void DefinitionIndex::add_enum(const Context &ctx, Ty type, const Vars &members,
+                               const Loc &loc, std::span<const Token> tokens,
+                               bool attached) {
   if (type->unit_local || !source_definition(tokens))
     return;
   Definition definition{loc, sequence(tokens), type->elem->name};
   definition.attached = attached;
+  collect_ids(ctx, tokens, definition);
   for (auto item : members)
     definition.uses.push_back({Use::Enumerator, item->loc, item->name,
                                to_string(item->folded->bits)});
@@ -482,6 +576,7 @@ void DefinitionIndex::add(const Context &ctx, const Record &r, const Loc &loc,
     return;
   Definition definition{loc, sequence(tokens)};
   definition.attached = attached;
+  collect_ids(ctx, tokens, definition);
   for (auto field : r.fields) {
     type_use(definition, field->type, field->loc);
     collect(ctx, field->init, field->type, definition);

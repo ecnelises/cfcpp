@@ -10,6 +10,10 @@
 
 namespace cf::front {
 void Parser::translation_unit() {
+  if (definitions)
+    for (auto &token : tokens)
+      if (!token.library_body && token.is("<") && !token.template_site)
+        token.template_site = ++ctx.template_sites;
   if (std::ranges::any_of(tokens, [](const Token &t) {
         return t.is("new") || t.is("delete") || t.is("co_return") ||
                t.is("co_await") || t.is("co_yield");

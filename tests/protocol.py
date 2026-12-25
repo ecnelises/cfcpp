@@ -985,6 +985,14 @@ def definition_tests():
                                        ("template-default-type", "default", 2, 2),
                                        ("template-default-alias", "lookup", 2, 2),
                                        ("template-default-dependent", "lookup", 2, 2),
+                                       ("id-class", "default", 1, 1),
+                                       ("id-alias", "lookup", 2, 2),
+                                       ("id-cached", "default", 1, 1),
+                                       ("id-object", "default", 1, 1),
+                                       ("id-enum", "default", 1, 1),
+                                       ("id-concept", "lookup", 2, 2),
+                                       ("id-variable", "lookup", 2, 2),
+                                       ("id-renamed", "default", 1, 1),
                                        ("default-second", "default", 1, 1)]:
         base = ROOT / "tests/conformance/cases/diagnostics"
         right = (base / f"odr-{case}.cpp").read_text().split("*/\n", 1)[1]

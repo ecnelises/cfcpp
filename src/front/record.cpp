@@ -615,7 +615,7 @@ Ty Parser::enumeration(bool define) {
   }
   if (definitions && named && !owner && !fn)
     definitions->add_enum(
-        t, members, loc,
+        ctx, t, members, loc,
         std::span(tokens).subspan(first_token, pos - first_token),
         !module_prefix().empty());
   return t;

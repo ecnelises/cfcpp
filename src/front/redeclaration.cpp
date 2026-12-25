@@ -489,6 +489,9 @@ void merge_template_defaults(Template &target, const Template &source,
            "E.template.redecl");
     to.fallback = from.fallback;
     to.default_type = from.default_type;
+    to.written_fallback = from.written_fallback;
+    if (!to.written_fallback && !renames.empty())
+      to.written_fallback = std::make_shared<Tokens>(from.fallback);
     rename_parameters(to.fallback, renames);
   }
 }

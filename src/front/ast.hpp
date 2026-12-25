@@ -590,6 +590,8 @@ struct TemplateParam {
   string template_scope;
   Record *template_owner = nullptr;
   std::shared_ptr<const DependentType> default_type;
+  // Parameter renaming on a redeclaration must not rewrite ODR evidence.
+  std::shared_ptr<const Tokens> written_fallback;
   bool accepts(Ty type) const;
 };
 struct Template {
@@ -706,6 +708,11 @@ struct TemplateDefault {
   string identity;
   bool local;
 };
+struct TemplateIdDefaults {
+  Loc loc;
+  const Template *pattern;
+  vector<TemplateDefault> arguments;
+};
 struct TransferCall {
   Expr expression, source, target;
   bool matches(const Transfer &step) const {
@@ -757,6 +764,8 @@ struct Context {
   std::unordered_map<Expr, DefaultSyntax> default_syntax;
   std::unordered_map<Expr, Args> used_defaults;
   std::unordered_map<Expr, vector<TemplateDefault>> used_template_defaults;
+  unsigned template_sites = 0;
+  std::unordered_map<unsigned, TemplateIdDefaults> template_id_defaults;
   std::unordered_map<Expr, TransferUse> used_transfers;
   // Calls prepared for memberwise transfer. The addresses vary for
   // each base, member and array element. A value parameter also needs

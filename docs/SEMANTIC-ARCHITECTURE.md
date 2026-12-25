@@ -183,16 +183,31 @@ can populate the specialization cache without consuming a default.
 The [binding trace](protocol.md#semantic-observations) reports the
 origin separately for each attempt.
 
+A class, alias, variable or concept template-id can leave no call node.
+During a multi-unit translation, the [parser](../src/front/decl.cpp)
+identifies each opening `<` in the preprocessed source, including
+[macro expansions](../tests/conformance/cases/diagnostics/odr-id-macro.cpp).
+A successful application attaches the defaults to that occurrence.
+A [previous explicit use](../tests/conformance/cases/diagnostics/odr-id-cached.cpp)
+can share the specialization without sharing the default arguments.
+The [definition index](../src/front/odr.cpp) compares corresponding
+positions in declarations, inline bodies and observed function
+specializations. It retains the spelling before parameter renaming and
+the binding before [alias erasure](../tests/conformance/cases/diagnostics/odr-id-alias.cpp)
+or constant folding. This detects differences even when a class need
+never be completed. Compare [basic.def.odr](https://timsong-cpp.github.io/cppwp/n4950/basic.def.odr).
+
 A conflict records the current location and a note for the prior one.
 Constructor selections and default arguments also point to the two
 declarations supplying the disputed behavior.
 The [job protocol](protocol.md#interpreting-a-result) marks these
 cross-unit diagnoses as ill-formed with no diagnostic required.
 Source roots in one job can be compared. Separately built objects carry
-no such index. Default template arguments on class and alias template-ids,
-assignment templates and dependent members still need more binding
-evidence.
-Missing or incomparable observations leave the rule unchecked.
+no such index. The check skips a source occurrence when repeated
+substitution gives it several incompatible bindings. Dependent members,
+nested defaults introduced outside the compared definition and assignment
+templates still need more binding evidence. Missing or incomparable
+observations leave the rule unchecked.
 
 ### Determine copy and move operations
 
