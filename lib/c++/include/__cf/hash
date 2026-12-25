@@ -2,6 +2,12 @@
 #include <bit>
 #include <type_traits>
 
+#if __cplusplus >= 202603L
+#define __CF_HASH_CX constexpr
+#else
+#define __CF_HASH_CX
+#endif
+
 namespace std {
 // [unord.hash] The primary template represents a disabled specialization.
 // Declaring a copy constructor and copy assignment suppresses both moves.
@@ -16,7 +22,7 @@ template <class T>
            (is_arithmetic_v<T> || is_enum_v<T> || is_pointer_v<T> ||
             is_null_pointer_v<T>))
 struct hash<T> {
-  size_t operator()(T value) const noexcept {
+  __CF_HASH_CX size_t operator()(T value) const noexcept {
     if constexpr (is_pointer_v<T>)
       return reinterpret_cast<size_t>(value);
     else if constexpr (is_null_pointer_v<T>)
@@ -45,7 +51,8 @@ concept Character =
 
 // Hash code units with an explicit length, including embedded nulls.
 // Owning strings and the corresponding views share this computation.
-template <class C> size_t hash_text(const C *data, size_t length) noexcept {
+template <class C>
+__CF_HASH_CX size_t hash_text(const C *data, size_t length) noexcept {
   size_t result = length;
   for (size_t i = 0; i < length; ++i)
     result = result * 65599u + static_cast<make_unsigned_t<C>>(data[i]);

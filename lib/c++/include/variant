@@ -220,7 +220,7 @@ constexpr void swap(variant<T...> &a,
 
 namespace __cf {
 struct HashAlternative {
-  template <class T> size_t operator()(const T &value) const {
+  template <class T> __CF_HASH_CX size_t operator()(const T &value) const {
     return hash<T>{}(value);
   }
 };
@@ -228,7 +228,7 @@ struct HashAlternative {
 template <class... T>
   requires(__cf::EnabledHash<remove_const_t<T>> && ...)
 struct hash<variant<T...>> {
-  size_t operator()(const variant<T...> &value) const {
+  __CF_HASH_CX size_t operator()(const variant<T...> &value) const {
     if (value.valueless_by_exception())
       return variant_npos;
     return std::visit(__cf::HashAlternative{}, value) * 65599u + value.index();

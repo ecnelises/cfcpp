@@ -22,7 +22,7 @@ namespace std {
 template <class T, class D>
   requires __cf::EnabledHash<typename unique_ptr<T, D>::pointer>
 struct hash<unique_ptr<T, D>> {
-  size_t operator()(const unique_ptr<T, D> &value) const {
+  __CF_HASH_CX size_t operator()(const unique_ptr<T, D> &value) const {
     using Pointer = typename unique_ptr<T, D>::pointer;
     return hash<Pointer>{}(value.get());
   }

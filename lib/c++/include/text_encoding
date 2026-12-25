@@ -139,7 +139,7 @@ template <>
 inline constexpr bool enable_borrowed_range<text_encoding::aliases_view> = true;
 }
 template <> struct hash<text_encoding> {
-  size_t operator()(const text_encoding &encoding) const noexcept {
+  constexpr size_t operator()(const text_encoding &encoding) const noexcept {
     if (encoding.mib() != text_encoding::other)
       return static_cast<size_t>(encoding.mib());
     __cf_encoding::Key key{encoding.name()};

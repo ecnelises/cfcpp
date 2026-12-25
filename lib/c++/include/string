@@ -957,7 +957,7 @@ constexpr u32string operator""s(const char32_t *s, size_t count) {
 
 template <__cf::Character C, class A>
 struct hash<basic_string<C, char_traits<C>, A>> {
-  size_t
+  __CF_HASH_CX size_t
   operator()(const basic_string<C, char_traits<C>, A> &value) const noexcept {
     return __cf::hash_text(value.data(), value.size());
   }

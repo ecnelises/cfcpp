@@ -454,7 +454,8 @@ public:
 };
 
 template <class Alloc> struct hash<vector<bool, Alloc>> {
-  size_t operator()(const vector<bool, Alloc> &bits) const noexcept {
+  __CF_HASH_CX size_t
+  operator()(const vector<bool, Alloc> &bits) const noexcept {
     size_t result = bits.size();
     for (bool bit : bits)
       result = result * 65599u + static_cast<size_t>(bit);

@@ -313,7 +313,8 @@ template <class C, class Traits>
 inline constexpr bool enable_view<basic_string_view<C, Traits>> = true;
 } // namespace ranges
 template <__cf::Character C> struct hash<basic_string_view<C>> {
-  size_t operator()(const basic_string_view<C> &value) const noexcept {
+  __CF_HASH_CX size_t
+  operator()(const basic_string_view<C> &value) const noexcept {
     return __cf::hash_text(value.data(), value.size());
   }
 };

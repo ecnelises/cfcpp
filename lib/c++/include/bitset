@@ -317,7 +317,7 @@ __CF_BITSET_CX bitset<N> operator^(const bitset<N> &a,
 }
 
 template <size_t N> struct hash<bitset<N>> {
-  size_t operator()(const bitset<N> &bits) const noexcept {
+  __CF_HASH_CX size_t operator()(const bitset<N> &bits) const noexcept {
     size_t h = 14695981039346656037ULL;
     for (size_t i = 0; i < N; ++i)
       h = (h ^ size_t(bits[i])) * 1099511628211ULL;

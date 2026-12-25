@@ -380,7 +380,7 @@ constexpr void swap(optional<T> &a,
 template <class T>
   requires __cf::EnabledHash<remove_const_t<T>>
 struct hash<optional<T>> {
-  size_t operator()(const optional<T> &value) const {
+  __CF_HASH_CX size_t operator()(const optional<T> &value) const {
     if (!value.has_value())
       return static_cast<size_t>(-1);
     return hash<remove_const_t<T>>{}(*value);
