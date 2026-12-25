@@ -887,6 +887,20 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_reflect_semantic_special_members(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("reflect_special_members.cppm",
+                         "reflect-semantic-special-members.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "reflect_special_members.cppm",
+                        "--module-semantic-only", "-o",
+                        "reflect_special_members.cfmi")
+            (self.path / "reflect_special_members.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=reflect_special_members.cfmi",
+                        "reflect-semantic-special-members.cpp")
+
         def test_semantic_template_aggregate_init(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("template_aggregate_init.cppm",

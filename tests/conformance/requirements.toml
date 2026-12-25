@@ -2926,3 +2926,10 @@ claim = "Contracts evaluate preconditions and postcondition result bindings on a
 support = "partial"
 years = [26]
 positive = ["language/contract-lambda-aggregate"]
+
+[reflection-implicit-special-members]
+clause = "meta.reflection.queries"
+claim = "Reflection queries report implicit, defaulted, deleted, user-declared, user-provided, explicit, and noexcept special members on aggregates, move-only types, class template specializations, and module-imported records."
+support = "partial"
+years = [26]
+positive = ["library/reflect-implicit-special-members", "modules/reflect-semantic-special-members"]
