@@ -702,7 +702,7 @@ class TestHarness(unittest.TestCase):
                 bootstrap.stage_directory(options)
             options.suite = "bootstrap"
             stage = bootstrap.stage_directory(options)
-            self.assertEqual(stage.parent, options.json.parent)
+            self.assertEqual(stage.parent, options.json.parent.resolve())
             (root / "src").mkdir()
             (root / "src/entry.cpp").write_text("int main() {}")
             with patch.object(bootstrap, "check", return_value={"status": "DIFF"}) as run:

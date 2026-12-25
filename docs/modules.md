@@ -318,12 +318,21 @@ also appear in exported function signatures, aliases, ordinary aggregate
 fields, constexpr objects and subobject addresses, including across
 re-exported semantic dependencies. Self-referential pointer wrappers
 such as `Ptr<Node>` inside `Node` are completed after template restoration
-without forcing a cycle.
+without forcing a cycle. Non-type template parameters in semantic
+interfaces also cover floating-point values (exact IEEE-754 bits),
+scoped/unscoped/fixed-base enumerations, `nullptr_t`, pointers and
+lvalue references to named global objects, structural aggregate classes
+and unions (preserving active variant identity), and non-aggregate
+structural classes with `constexpr` constructors and public non-virtual
+base classes (including EBO) and out-of-line member functions.
 
 Ordinary aggregates and unions can carry pure constant default member
 initializers (scalars, bit-fields, arrays and nested non-union aggregates
-without relocations or `this` dependence). Aggregate class templates can
-carry value-initializers (`{}` or `= {}`) and dependent integral
+without relocations or `this` dependence). Non-union aggregates can also
+carry runtime default member initializers (scalars, arrays and nested
+aggregates) referencing earlier fields, `this->field`, module globals
+and unambiguous module functions. Aggregate class templates can carry
+value-initializers (`{}` or `= {}`) and dependent scalar/expression
 initializers (`= expr` or `{expr}`), which are instantiated lazily on
 use per `[temp.inst]` and preserve narrowing checks and reflection
 queries.
@@ -331,13 +340,13 @@ queries.
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for explicit or partial
 class template specializations in exported signatures, recursive class
-templates, function templates, constraints, packs, non-integral constant
-parameters, default function arguments, bases, member functions,
-non-constant or `this`-dependent member initializers,
-inline functions, inline variables without a supported constant value,
-objects with internal linkage, rvalue references, constants containing
-unions or volatile fields, addresses of temporaries, strings or functions,
-header units and partitions.
+templates, function templates, constraints, packs, default function
+arguments, private/protected/virtual bases, virtual or in-class inline
+member functions, user-provided destructors, non-scalar template member
+initializers, inline functions, inline variables without a supported
+constant value, objects with internal linkage, rvalue references,
+constants containing volatile fields, addresses of temporaries, strings
+or functions, header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
 

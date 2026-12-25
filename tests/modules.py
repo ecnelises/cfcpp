@@ -1724,7 +1724,7 @@ int detail(int x);
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "inline int x;", "using X = int(int);",
                          "int f(); const int &ref = f();", 'constexpr auto p = "x";',
-                         "export struct X{int f();};", "static int ext(); struct X{int a = ext();};",
+                         "export struct X{virtual int f();};", "static int ext(); struct X{int a = ext();};",
                          "struct X{private: int x;};", "struct X{static int x;};",
                          "struct X{using T = int;};", "struct X{int (*f)(int);};",
                          "export template<class T> T f(T x);",
@@ -1732,7 +1732,7 @@ int detail(int x);
                          "export template<class T> struct A { int x = sizeof(T); };",
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
-                         "struct S { int x; constexpr S(int v) : x(v) {} }; export template<S V> using A = int;",
+                         "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
                          "export template<int (*F)(int)> using A = int;",
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",

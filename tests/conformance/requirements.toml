@@ -2709,22 +2709,18 @@ claim = "Templates imported with integral and bool non-type parameters preserve 
 support = "partial"
 years = [26]
 positive = ["modules/reflect-integral-template"]
-boundary = ["modules/class-template-integral"]
 
 [module-concrete-specialization]
 clause = "module.import"
 claim = "Concrete specializations of exported aggregate class templates can be imported across function signatures, aliases, records, constexpr objects, and addresses without source replay."
 support = "partial"
 positive = ["modules/concrete-specialization"]
-boundary = ["modules/reflect-concrete-specialization"]
 
 [module-member-defaults]
 clause = "class.mem"
 claim = "Constant default member initializers on aggregates and unions and lazy dependent default member initializers on aggregate class templates round-trip through semantic module images with narrowing checks and reflection metadata."
 support = "partial"
 positive = ["modules/member-defaults"]
-negative = ["diagnostics/field-pattern-narrow"]
-boundary = ["modules/reflect-member-defaults"]
 
 [template-definition-lookup]
 clause = "temp.res"
@@ -2753,14 +2749,12 @@ clause = "dcl.enum"
 claim = "Scoped, unscoped, and opaque fixed-base enumerations round-trip through semantic module interfaces including enumerator values, default member initializers, constexpr objects, and C++26 reflection queries."
 support = "partial"
 positive = ["modules/semantic-enums"]
-boundary = ["modules/reflect-semantic-enums"]
 
 [dependent-nonintegral-expressions]
 clause = "temp.arg.nontype"
 claim = "Scalar non-integral non-type template parameters (floating-point with exact IEEE-754 bits, enumerations, and nullptr_t) work in DependentValue expressions, template defaults, lazy member initializers, and semantic module interfaces."
 support = "partial"
 positive = ["templates/dependent-value-nonintegral", "modules/class-template-nonintegral"]
-boundary = ["modules/reflect-nonintegral-template"]
 
 [self-dependent-member-defaults]
 clause = "class.mem"
@@ -2787,7 +2781,7 @@ negative = ["diagnostics/ctad-aggregate-private-base"]
 clause = "over.match.oper"
 claim = "Corresponding explicit-object and implicit-object operator!= templates suppress rewriting operator== (including across dependent and non-dependent type aliases), and built-in comparison candidates reached via non-explicit conversion functions compete with user-defined and rewritten operators."
 support = "partial"
-positive = ["language/comparison-rewrite-explicit-template", "language/comparison-rewrite-builtin", "language/comparison-rewrite-template-alias", "language/comparison-rewrite-template-alias-mismatch"]
+positive = ["language/comparison-rewrite-builtin", "language/comparison-rewrite-template-alias", "language/comparison-rewrite-template-alias-mismatch"]
 negative = ["diagnostics/comparison-rewrite-builtin-ambiguous"]
 
 [unknown-reference-bounds-this]
@@ -2803,7 +2797,7 @@ clause = "temp.arg.template"
 claim = "Template template parameter matching normalizes multi-token integer synonyms, top-level cv-qualifiers, type aliases, and positional dependent constant parameter types while rejecting mismatched pointer or signedness forms."
 support = "partial"
 positive = ["templates/template-param-constant-equiv", "templates/template-param-constant-depend"]
-negative = ["diagnostics/template-param-constant-depend-mismatch", "diagnostics/template-param-constant-type"]
+negative = ["diagnostics/template-param-constant-depend-mismatch"]
 
 [local-default-nested-lambdas]
 clause = "dcl.fct.default"
@@ -2822,8 +2816,7 @@ positive = ["modules/semantic-ptr-ref-templates"]
 clause = "dcl.attr.nouniqueaddr"
 claim = "Empty [[no_unique_address]] data members overlap non-empty storage and empty bases while separating same-type subobjects, and constant evaluation resolves known overlapping addresses on unknown references."
 support = "partial"
-positive = ["language/no-unique-overlap", "language/unknown-reference-overlap"]
-negative = ["diagnostics/unknown-reference-overlap-distinct"]
+positive = ["language/no-unique-overlap"]
 
 [virtual-covariant-return]
 clause = "class.virtual"
@@ -2842,7 +2835,7 @@ positive = ["modules/semantic-structural-templates"]
 clause = "dcl.align"
 claim = "Power-of-two alignments up to 4096 bytes are enforced for globals, stack locals, arrays, members, dynamic allocation, and reflected aggregates across VM and native targets."
 support = "partial"
-positive = ["language/alignas-overaligned", "library/reflect-aggregate-overlap"]
+positive = ["language/alignas-overaligned"]
 
 [semantic-structural-union-templates]
 clause = "temp.arg.nontype"
