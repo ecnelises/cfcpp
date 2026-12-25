@@ -204,6 +204,21 @@ export int sum(const Pair<int, 2> &p) { return p.items[0] + p.items[1]; }
             report = self.build(*flags, result=43)
             self.assertEqual(self.compiled(report), {"pair_api.cppm"})
 
+        def test_semantic_structural_templates(self):
+            code = """export module st_api;
+export struct Pt { int x; int y; };
+export template<Pt P> struct Box { int d = 2; };
+export using B = Box<Pt{20, 22}>;
+"""
+            self.write("st_api.cppm", code)
+            self.write("main.cpp", "import st_api;\nint main(){B b{}; return 40 + b.d;}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=st_api", "st_api.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("st_api.cppm", code.replace("int d = 2;", "int d = 1;"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"st_api.cppm", "main.cpp"})
+
         def test_semantic_ptr_ref_templates(self):
             code = """export module pr_api;
 export int base_val = 40;

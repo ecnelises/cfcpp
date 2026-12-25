@@ -126,6 +126,10 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                param.default_value->literal_kind != K::Null))
             unsupported(def->loc, "a pointer or reference parameter default");
           item.value_type_desc = Type::capture(ctx, scope, vplain, def->loc);
+        } else if (vplain->object()) {
+          if (param.default_value)
+            unsupported(def->loc, "a structural class parameter default");
+          item.value_type_desc = Type::capture(ctx, scope, vplain, def->loc);
         } else if (vplain->k == K::Enum) {
           auto rel = ModuleVisibility::relative(vplain->name);
           auto it = ctx.names.find(scope.prefix + "::" + string(rel));
@@ -166,8 +170,28 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
     result.fixed = t;
   } else if (!application.empty()) {
     auto def = find_type_template(ctx, scope, application);
+    auto resolved_in_restore = [](const Template &t, size_t arity) {
+      if (t.owner || t.partial || !t.constraint.empty() ||
+          !t.trailing.empty() || arity > t.params.size())
+        return false;
+      for (auto &p : t.params) {
+        if (p.pack || p.template_params)
+          return false;
+        if (!p.type) {
+          bool pending_struct = p.value_type && p.value_type->plain->object() &&
+                                !p.value_type->plain->unit_local &&
+                                !p.value_type->plain->record->complete;
+          if (!pending_struct && !DependentValue::supported(p))
+            return false;
+        }
+      }
+      for (size_t i = arity; i < t.params.size(); ++i)
+        if (!t.params[i].default_type && !t.params[i].default_value)
+          return false;
+      return true;
+    };
     if (!def || def->record != class_application ||
-        !TemplateMatch::resolved_arguments(*def, arguments.size()))
+        !resolved_in_restore(*def, arguments.size()))
       invalid(location, "template-id");
     DependentApplication call{def, location};
     for (auto &arg : arguments) {
@@ -206,11 +230,20 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       if (!item.is_type()) {
         if (item.value_type_desc) {
           auto t = item.value_type_desc->intern(ctx, scope, entry.location);
-          if (t->plain != t || (t->k != K::Ptr && t->k != K::Ref) || !t->elem ||
-              t->elem->ptr() || t->elem->ref() || t->elem->array() ||
-              t->elem->k == K::Fn || (t->k == K::Ref && t->elem->k == K::Void))
-            invalid(entry.location, "pointer or reference parameter type");
-          if (item.default_value &&
+          bool is_ptr_ref =
+              t->plain == t && (t->k == K::Ptr || t->k == K::Ref) && t->elem &&
+              !t->elem->ptr() && !t->elem->ref() && !t->elem->array() &&
+              t->elem->k != K::Fn && (t->k != K::Ref || t->elem->k != K::Void);
+          bool is_struct =
+              t->plain == t && t->object() && !t->unit_local &&
+              (!t->record->complete || (t->record->aggregate() &&
+                                        !t->record->is_union && structural(t)));
+          if (!is_ptr_ref && !is_struct)
+            invalid(entry.location,
+                    "pointer, reference, or structural parameter type");
+          if (is_struct && item.default_value)
+            invalid(entry.location, "structural class parameter default");
+          if (is_ptr_ref && item.default_value &&
               (t->k != K::Ptr || item.default_value->left ||
                item.default_value->parameter ||
                item.default_value->literal_kind != K::Null))

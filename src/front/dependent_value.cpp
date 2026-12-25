@@ -173,6 +173,10 @@ bool DependentValue::supported(const TemplateParam &param) {
            base->k == K::Enum || base->object() ||
            (plain->k == K::Ptr && base->k == K::Void);
   }
+  if (plain->object() && !plain->unit_local &&
+      !plain->name.contains(".__local.") && structural(plain) &&
+      plain->record->aggregate() && !plain->record->is_union)
+    return true;
   return false;
 }
 

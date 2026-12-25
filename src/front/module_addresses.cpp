@@ -68,8 +68,9 @@ bool valid(Ty type, const Variable &target, const Address &p) {
 }
 } // namespace
 
-void ModuleDeclarations::capture_addresses(const Context &ctx,
-                                           const ModuleScope &scope) {
+vector<Address> ModuleDeclarations::Object::capture_fixups(
+    const Context &ctx, const ModuleScope &scope, Ty type,
+    const ir::Data &image, const Loc &loc) {
   auto prefix = scope.prefix + "::";
   // An imported declaration has a binding here and a symbol in its
   // origin module. Retain the binding that the importer can resolve.
@@ -77,26 +78,52 @@ void ModuleDeclarations::capture_addresses(const Context &ctx,
   for (auto &[id, v] : ctx.globals)
     if (id.starts_with(prefix) && ctx.declarations.objects.contains(id))
       targets.emplace(v->symbol, id);
+  vector<Address> addresses;
+  for (auto &fix : image.fixups) {
+    auto target = targets.find(fix.symbol);
+    if (target == targets.end() || !fix.path.empty())
+      unsupported(loc, "an address outside the named object declarations");
+    auto dest = ctx.globals.at(target->second);
+    if (fix.addend < 0 || fix.addend > INT_MAX || fix.lo < 0 ||
+        fix.lo > INT_MAX || fix.hi > INT_MAX || dest->type->incomplete())
+      unsupported(loc, "an out-of-range address");
+    Address p{fix.offset, target->second.substr(prefix.size()), int(fix.addend),
+              int(fix.lo), fix.hi < 0 ? dest->type->size() : int(fix.hi)};
+    if (!valid(type, *dest, p))
+      unsupported(loc, "an address without a matching subobject");
+    addresses.push_back(std::move(p));
+  }
+  std::ranges::sort(addresses, {}, &Address::slot);
+  return addresses;
+}
+
+void ModuleDeclarations::Object::restore_fixups(
+    const Context &ctx, const ModuleScope &scope, Ty type,
+    const vector<Address> &addresses, ir::Data &image, const Loc &loc) {
+  auto prefix = scope.prefix + "::";
+  for (auto &p : addresses) {
+    auto target = ctx.globals.find(prefix + p.target);
+    if (target == ctx.globals.end() || !valid(type, *target->second, p))
+      fail(loc, "invalid address in module interface", "E.module.image");
+    auto dest = target->second;
+    ir::Fixup fix{p.slot, dest->symbol, p.offset};
+    if (p.first || p.last != dest->type->size()) {
+      fix.lo = p.first;
+      fix.hi = p.last;
+    }
+    image.fixups.push_back(std::move(fix));
+  }
+}
+
+void ModuleDeclarations::capture_addresses(const Context &ctx,
+                                           const ModuleScope &scope) {
+  auto prefix = scope.prefix + "::";
   for (auto &[name, entry] : objects) {
     if (entry.value.empty())
       continue;
     auto v = ctx.globals.at(prefix + name);
-    for (auto &fix : v->image->fixups) {
-      auto target = targets.find(fix.symbol);
-      if (target == targets.end() || !fix.path.empty())
-        unsupported(v->loc, "an address outside the named object declarations");
-      auto dest = ctx.globals.at(target->second);
-      if (fix.addend < 0 || fix.addend > INT_MAX || fix.lo < 0 ||
-          fix.lo > INT_MAX || fix.hi > INT_MAX || dest->type->incomplete())
-        unsupported(v->loc, "an out-of-range address");
-      Address p{fix.offset, target->second.substr(prefix.size()),
-                int(fix.addend), int(fix.lo),
-                fix.hi < 0 ? dest->type->size() : int(fix.hi)};
-      if (!valid(v->type, *dest, p))
-        unsupported(v->loc, "an address without a matching subobject");
-      entry.addresses.push_back(std::move(p));
-    }
-    std::ranges::sort(entry.addresses, {}, &Address::slot);
+    entry.addresses =
+        Object::capture_fixups(ctx, scope, v->type, *v->image, v->loc);
     if (v->type->ref() && entry.addresses.size() != 1)
       unsupported(v->loc, "a reference without a named referent");
   }
@@ -109,19 +136,11 @@ void ModuleDeclarations::restore_addresses(Context &ctx,
     auto v = ctx.globals.at(prefix + name);
     if (v->type->ref() && !v->external && entry.addresses.size() != 1)
       fail(v->loc, "missing module reference binding", "E.module.image");
-    for (auto &p : entry.addresses) {
-      auto target = ctx.globals.find(prefix + p.target);
-      if (!v->image || target == ctx.globals.end() ||
-          !valid(v->type, *target->second, p))
-        fail(v->loc, "invalid address in module interface", "E.module.image");
-      auto dest = target->second;
-      ir::Fixup fix{p.slot, dest->symbol, p.offset};
-      if (p.first || p.last != dest->type->size()) {
-        fix.lo = p.first;
-        fix.hi = p.last;
-      }
-      v->image->fixups.push_back(std::move(fix));
-    }
+    if (!entry.addresses.empty() && !v->image)
+      fail(v->loc, "invalid address in module interface", "E.module.image");
+    if (v->image)
+      Object::restore_fixups(ctx, scope, v->type, entry.addresses, *v->image,
+                             v->loc);
   }
 }
 } // namespace cf::front

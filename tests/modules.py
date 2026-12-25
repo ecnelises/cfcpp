@@ -784,6 +784,53 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=cycle.cfmi", "use_cycle.cpp")
 
+        def test_semantic_structural_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("structural_templates.cppm",
+                         "semantic-structural-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "structural_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "structural_templates.cfmi")
+            saved = json.loads(
+                (self.path / "structural_templates.cfmi").read_text())
+            (self.path / "structural_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=structural_templates.cfmi",
+                        "semantic-structural-templates.cpp")
+            for std_flag in ("-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("structural_templates.cppm")
+                self.invoke("", std_flag, "-c", "structural_templates.cppm",
+                            "-o", f"structural_{tag}.o",
+                            "--module-semantic-only",
+                            f"--module-output=structural_{tag}.cfmi")
+                (self.path / "structural_templates.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=structural_{tag}.cfmi",
+                            "semantic-structural-templates.cpp",
+                            f"structural_{tag}.o", "-o",
+                            f"structural_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"structural_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            # Reject corrupted bytes and unknown address target in JSON.
+            self.write("use.cpp", "import structural_templates;")
+            for corrupt in (
+                    lambda d: next(
+                        a for a in d["aliases"] if a["name"] == "BoundBox")[
+                            "target"]["arguments"][0].update(bytes="00"),
+                    lambda d: next(
+                        a for a in d["aliases"] if a["name"] == "BoundPtrBox")[
+                            "target"]["arguments"][0]["addresses"][0].update(
+                                name="missing")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_ptr_ref_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("ptr_ref_templates.cppm", "semantic-ptr-ref-templates.cpp"):
@@ -1486,7 +1533,7 @@ int detail(int x);
                          "export template<class T> struct A { int x = sizeof(T); };",
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
-                         "struct S { int x; }; export template<S V> using A = int;",
+                         "union U { int x; }; export template<U V> using A = int;",
                          "export template<int (*F)(int)> using A = int;",
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",

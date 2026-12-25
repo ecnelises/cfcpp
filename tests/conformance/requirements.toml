@@ -2831,3 +2831,9 @@ claim = "Virtual overrides support covariant pointer and reference return types 
 support = "partial"
 positive = ["language/virtual-covariant-return"]
 negative = ["diagnostics/virtual-covariant-cv", "diagnostics/virtual-covariant-private", "diagnostics/virtual-covariant-kind"]
+
+[semantic-structural-templates]
+clause = "temp.arg.nontype"
+claim = "Structural aggregate class non-type template parameters, including pointer fields bound to named global objects, round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-structural-templates"]

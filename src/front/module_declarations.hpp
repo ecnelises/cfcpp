@@ -26,6 +26,9 @@ struct ModuleDeclarations {
       bool ref_arg = false;
       string target_object;
       int target_offset = 0;
+      bool object_arg = false;
+      string object_bytes;
+      vector<std::tuple<int, string, int, int, int>> object_addresses;
     };
     string base;
     bool constant = false, vol = false;
@@ -60,6 +63,13 @@ struct ModuleDeclarations {
     static string representation(const Variable &v);
     static uint64_t scalar_bits(string_view value);
     static bool valid_value(Ty type, string_view bytes, size_t depth = 0);
+    static vector<Address> capture_fixups(const Context &ctx,
+                                          const ModuleScope &scope, Ty type,
+                                          const ir::Data &image,
+                                          const Loc &loc);
+    static void restore_fixups(const Context &ctx, const ModuleScope &scope,
+                               Ty type, const vector<Address> &addresses,
+                               ir::Data &image, const Loc &loc);
   };
   struct Parameter {
     string name;

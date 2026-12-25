@@ -1,3 +1,4 @@
+#include "front/lower.hpp"
 #include "front/match.hpp"
 #include "front/modules.hpp"
 #include "front/reflection.hpp"
@@ -96,6 +97,26 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
               item.target_offset = int(addr->bits);
               result.arguments.push_back(std::move(item));
             }
+            continue;
+          }
+          if (param.value_type->plain->object()) {
+            if (arg.value->kind != N::Name || !arg.value->var ||
+                !arg.value->var->image)
+              unsupported(loc, "a concrete class template specialization");
+            auto &img = *arg.value->var->image;
+            if (!img.active.empty() || !img.inactive.empty() ||
+                img.bytes.size() > Object::max_bytes ||
+                !Object::valid_value(param.value_type->plain, img.bytes))
+              unsupported(loc, "a concrete class template specialization");
+            auto captured = Object::capture_fixups(
+                ctx, scope, param.value_type->plain, img, loc);
+            Argument item;
+            item.object_arg = true;
+            item.object_bytes = img.bytes;
+            for (auto &a : captured)
+              item.object_addresses.emplace_back(a.slot, a.target, a.offset,
+                                                 a.first, a.last);
+            result.arguments.push_back(std::move(item));
             continue;
           }
           if (arg.value->kind != N::Literal || !arg.value->type ||
@@ -344,6 +365,31 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
             values.push_back({param.value_type->plain, ref_expr});
           }
         }
+      } else if (arg.object_arg) {
+        if (!param.value_type || !param.value_type->plain->object() ||
+            !param.value_type->plain->record->complete ||
+            !param.value_type->plain->record->aggregate() ||
+            param.value_type->plain->record->is_union ||
+            !structural(param.value_type->plain) ||
+            arg.object_bytes.size() > Object::max_bytes ||
+            !Object::valid_value(param.value_type->plain, arg.object_bytes))
+          fail(loc, "invalid structural template argument in module interface",
+               "E.module.image");
+        Variable temp{"template parameter",
+                      types.qualify(param.value_type->plain, true), loc,
+                      Storage::Global};
+        temp.constant = true;
+        temp.inline_storage = true;
+        temp.image = static_storage(temp);
+        temp.image->bytes = arg.object_bytes;
+        vector<Object::Address> addresses;
+        addresses.reserve(arg.object_addresses.size());
+        for (auto &[slot, target_name, off, first, last] : arg.object_addresses)
+          addresses.push_back({slot, target_name, off, first, last});
+        Object::restore_fixups(ctx, scope, param.value_type->plain, addresses,
+                               *temp.image, loc);
+        auto formed_val = parameter_image(ctx, std::move(temp));
+        values.push_back({param.value_type->plain, formed_val.expression});
       } else if (arg.enum_value_type) {
         auto found = ctx.names.find(scope.prefix + "::" + arg.value_type);
         if (found == ctx.names.end() || found->second->k != K::Enum ||
@@ -539,6 +585,21 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   declare_records(ctx, scope);
   restore_templates(ctx, scope);
   define_records(ctx, scope);
+  for (auto &entry : templates) {
+    auto id = path(entry.name);
+    auto &def = *ctx.generic.at(id).front();
+    for (auto &param : def.params) {
+      if (!param.type && param.value_type &&
+          param.value_type->plain->object()) {
+        auto t = param.value_type->plain;
+        if (!t->record->complete || !t->record->aggregate() ||
+            t->record->is_union || !structural(t))
+          fail(entry.location,
+               "invalid structural parameter type in module type template",
+               "E.module.image");
+      }
+    }
+  }
   restore_objects(ctx, scope);
   for (auto &[name, alias] : aliases) {
     auto id = path(name);

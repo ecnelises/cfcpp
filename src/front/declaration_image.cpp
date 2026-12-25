@@ -52,6 +52,20 @@ Json describe(const Description &type) {
         args.emplace_back(Json{{"kind", "reference"},
                                {"target", arg.target_object},
                                {"offset", arg.target_offset}});
+      } else if (arg.object_arg) {
+        Json item{{"kind", "object"}, {"bytes", hex_bytes(arg.object_bytes)}};
+        if (!arg.object_addresses.empty()) {
+          Json::Array bindings;
+          for (auto &[slot, target_name, off, first, last] :
+               arg.object_addresses)
+            bindings.emplace_back(Json{{"slot", slot},
+                                       {"name", target_name},
+                                       {"offset", off},
+                                       {"first", first},
+                                       {"last", last}});
+          item["addresses"] = std::move(bindings);
+        }
+        args.emplace_back(std::move(item));
       } else if (arg.enum_value_type) {
         args.emplace_back(Json{{"kind", "value"},
                                {"type", arg.value_type},
@@ -208,6 +222,34 @@ Description type(const Json &row, unsigned depth = 0) {
         item.target_object = arg.at("target").str();
         item.target_offset = arg.at("offset").integer();
         require(!item.target_object.empty() && item.target_offset >= 0);
+        result.arguments.push_back(std::move(item));
+      } else if (kind == "object") {
+        Description::Argument item;
+        item.object_arg = true;
+        auto &text = arg.at("bytes").str();
+        require(!text.empty() &&
+                text.size() <= 2 * ModuleDeclarations::Object::max_bytes &&
+                text.size() % 2 == 0 &&
+                text.find_first_not_of("0123456789abcdef") == string::npos);
+        item.object_bytes = unhex(text);
+        if (!arg.get("addresses").null()) {
+          auto &bindings = arg.at("addresses").array();
+          require(!bindings.empty() &&
+                  bindings.size() <= item.object_bytes.size() / 8);
+          int next = 0;
+          for (auto &b : bindings) {
+            auto slot = b.at("slot").integer();
+            require(slot >= next &&
+                    size_t(slot) + 8 <= item.object_bytes.size() &&
+                    b.get("symbol").null());
+            next = slot + 8;
+            auto &target_name = b.at("name").str();
+            require(!target_name.empty());
+            item.object_addresses.emplace_back(
+                slot, target_name, b.at("offset").integer(),
+                b.at("first").integer(), b.at("last").integer());
+          }
+        }
         result.arguments.push_back(std::move(item));
       } else {
         require(kind == "value");
