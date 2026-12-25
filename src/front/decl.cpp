@@ -1090,39 +1090,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         if (auto c = try_constant(ctx, v->init, false); c && c->address.empty())
           pure_const = true;
       }
-      if (!pure_const) {
-        auto walk = [&](auto &&self_fn, Expr e, bool addr_of) -> void {
-          if (!e)
-            return;
-          if (e->kind == N::Address) {
-            for (auto child : e->children)
-              self_fn(self_fn, child, true);
-            return;
-          }
-          if (e->kind == N::Name && e->var &&
-              e->var->storage == Storage::Global && !e->var->owner &&
-              e->var->is_static) {
-            bool const_usable =
-                !addr_of && e->var->type->is_const &&
-                (e->var->type->integral() || e->var->type->k == K::Enum) &&
-                e->var->folded;
-            if (!const_usable)
-              diagnostic(d.loc,
-                         "declaration in module interface exposes "
-                         "translation-unit-local entity",
-                         "E.module.exposure");
-          }
-          if ((e->kind == N::Name || e->kind == N::Call) && e->fn &&
-              e->fn->local)
-            diagnostic(d.loc,
-                       "declaration in module interface exposes "
-                       "translation-unit-local entity",
-                       "E.module.exposure");
-          for (auto child : e->children)
-            self_fn(self_fn, child, false);
-        };
-        walk(walk, v->init, v->type->ref());
-      }
+      if (!pure_const)
+        check_body_exposure(d.loc, v->init, v->type->ref(), nullptr);
     }
     if (storage == Storage::Global && ctx.reflections &&
         ctx.reflections->active && !v->constant && consteval_only(type))
@@ -2071,6 +2040,10 @@ void Parser::require_body(Function *f, const Loc &use) {
   p.owner = saved.owner;
   p.scopes = std::move(saved.scopes);
   p.template_depth = std::max(saved.depth, template_depth);
+  if (!f->instantiated && module_scope && module_scope->interface &&
+      !module_scope->private_fragment &&
+      f->name.starts_with(module_scope->prefix + "::"))
+    p.module_scope = module_scope;
   try {
     if (f->pattern &&
         std::ranges::any_of(f->pattern->params, &TemplateParam::pack))
@@ -2263,6 +2236,15 @@ void Parser::function_body(Function *f) {
   }
   check_contracts(*f);
   resolve_immediate(ctx, f->body, f);
+  if (module_scope && module_scope->interface &&
+      !module_scope->private_fragment && !f->local && !f->instantiated &&
+      !f->name.contains("__anonymous") &&
+      f->name.starts_with(module_scope->prefix + "::")) {
+    bool is_inline =
+        f->inline_decl || f->constant || f->immediate || (f->owner && f->weak);
+    if (is_inline && !(f->owner && f->owner->type->unit_local))
+      check_body_exposure(f->loc, f->body, false, f);
+  }
   leave();
   ns = std::move(enclosing_ns);
   fn = old_fn;

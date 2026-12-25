@@ -89,6 +89,9 @@ class Parser {
                Function *function = nullptr, Template *definition = nullptr);
   void check_exposure(const Loc &loc, Ty type, bool is_alias = false,
                       const Record *target_record = nullptr) const;
+  void check_body_exposure(const Loc &loc, Expr root,
+                           bool initial_addr_of = false,
+                           const Function *enclosing_fn = nullptr) const;
   friend struct TemplateMatch;
   friend struct DependentValue;
   friend struct DeductionGuide;

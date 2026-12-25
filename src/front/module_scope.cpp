@@ -113,6 +113,68 @@ void Parser::check_exposure(const Loc &loc, Ty type, bool is_alias,
       "E.module.exposure");
 }
 
+void Parser::check_body_exposure(const Loc &loc, Expr root,
+                                 bool initial_addr_of,
+                                 const Function *enclosing_fn) const {
+  if (!root || !module_scope || !module_scope->interface ||
+      module_scope->private_fragment)
+    return;
+  auto check_type = [&](Ty t) {
+    if (!t || !t->unit_local)
+      return;
+    while (t->ptr() || t->ref() || t->array())
+      t = t->elem;
+    auto base = t->plain;
+    if (!base->unit_local)
+      return;
+    if (enclosing_fn && base->object() && base->record &&
+        base->record->enclosing_function == enclosing_fn)
+      return;
+    diagnostic(
+        loc,
+        "declaration in module interface exposes translation-unit-local entity",
+        "E.module.exposure");
+  };
+  auto walk = [&](auto &&self_fn, Expr e, bool addr_of) -> void {
+    if (!e)
+      return;
+    if (e->kind == N::Address) {
+      for (auto child : e->children)
+        self_fn(self_fn, child, true);
+      return;
+    }
+    if (e->kind == N::Decl && e->var) {
+      check_type(e->var->type);
+      bool ref_init = e->var->type && e->var->type->ref();
+      for (auto child : e->children)
+        self_fn(self_fn, child, ref_init);
+      return;
+    }
+    check_type(e->type);
+    if (e->kind == N::Name && e->var && e->var->storage == Storage::Global &&
+        !e->var->owner && !e->var->block_static &&
+        (e->var->is_static || e->var->name.contains("__anonymous"))) {
+      bool const_usable =
+          !addr_of && e->var->type->is_const &&
+          (e->var->type->integral() || e->var->type->k == K::Enum) &&
+          e->var->folded;
+      if (!const_usable)
+        diagnostic(loc,
+                   "declaration in module interface exposes "
+                   "translation-unit-local entity",
+                   "E.module.exposure");
+    }
+    if ((e->kind == N::Name || e->kind == N::Call) && e->fn && e->fn->local)
+      diagnostic(loc,
+                 "declaration in module interface exposes "
+                 "translation-unit-local entity",
+                 "E.module.exposure");
+    for (auto child : e->children)
+      self_fn(self_fn, child, false);
+  };
+  walk(walk, root, initial_addr_of);
+}
+
 void Parser::publish(const string &name, Ty type, Variable *value,
                      Function *function, Template *definition) {
   if (owner || fn || friend_class)

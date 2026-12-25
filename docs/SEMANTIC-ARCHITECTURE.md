@@ -124,10 +124,12 @@ one counter. Module interfaces also reject non-local declarations
 outside `module :private;` that expose translation-unit-local types
 (`E.module.exposure`) in function signatures, variables, exported
 aliases, base classes, data members, template parameter defaults,
-or `constexpr`/`inline` variable initializers, while keeping unnamed
-namespaces, `static` helpers, non-exported aliases, and non-inline
-variable initializers exempt.
-Full exposure checks across inline definitions and templates under
+or `constexpr`/`inline` variable initializers and `inline`,
+`constexpr`, `consteval`, or in-class-defined member function bodies,
+while keeping unnamed namespaces, `static` helpers, non-exported
+aliases, non-inline definitions, local classes inside inline functions,
+and usable integral constant values exempt.
+Full exposure checks across instantiated templates under
 [basic.link](https://timsong-cpp.github.io/cppwp/n4950/basic.link)
 remain open.
 
