@@ -3103,3 +3103,9 @@ clause = "expr.sizeof"
 claim = "sizeof(T) and alignof(T) on type parameters in alias and aggregate class template bounds, defaults, and member initializers round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-sizeof-templates"]
+
+[semantic-inline-var]
+clause = "dcl.inline"
+claim = "Inline namespace variables and inline static data members with constant or zero initializers share a single writable entity across semantic module providers and importers."
+support = "partial"
+positive = ["modules/semantic-inline-var"]

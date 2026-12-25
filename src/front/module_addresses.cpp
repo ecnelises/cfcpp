@@ -257,6 +257,8 @@ void ModuleDeclarations::capture_addresses(const Context &ctx,
     if (entry.value.empty())
       continue;
     auto v = ctx.globals.at(prefix + name);
+    if (!v->image)
+      continue;
     entry.addresses =
         Object::capture_fixups(ctx, scope, v->type, *v->image, v->loc);
     if (v->type->ref() && entry.addresses.size() != 1)

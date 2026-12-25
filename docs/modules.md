@@ -349,6 +349,8 @@ enumerators, overload sets, and type templates), `using enum`,
 module-local `using`-directives, function types and function pointers
 (including `noexcept`, variadic, struct fields, and `nullptr` constants),
 `extern "C"` free functions (retaining unmangled C symbol linkage),
+`inline` variables and `inline static` data members with constant or
+zero initializers,
 user-defined literal operators,
 deleted functions and methods (including C++26 `= delete("reason")` messages),
 conversion operators, pointers to data and function members (including `nullptr` constants),

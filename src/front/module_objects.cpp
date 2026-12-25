@@ -113,8 +113,10 @@ bool usable(const Variable &v, string_view bytes) {
   if (v.type->k == K::Ref)
     return !v.external && bytes.size() == 8 &&
            !ModuleDeclarations::Object::scalar_bits(bytes);
-  return !v.external && const_object(v.type) &&
-         (v.constant || v.type->integral() || v.type->k == K::Enum) &&
+  bool const_usable =
+      const_object(v.type) &&
+      (v.constant || v.type->integral() || v.type->k == K::Enum);
+  return !v.external && (const_usable || v.inline_storage) &&
          bytes.size() <= ModuleDeclarations::Object::max_bytes &&
          ModuleDeclarations::Object::valid_value(v.type, bytes);
 }
@@ -126,8 +128,16 @@ bool usable(const Variable &v, string_view bytes) {
 
 string ModuleDeclarations::Object::representation(const Variable &v) {
   if (v.image && v.image->active.empty() && v.image->inactive.empty() &&
-      (v.constant || v.folded || v.type->ref()) && usable(v, v.image->bytes))
+      (v.constant || v.folded || v.inline_storage || v.type->ref()) &&
+      usable(v, v.image->bytes))
     return v.image->bytes;
+  if (!v.image && !v.external && v.inline_storage && !v.has_initializer() &&
+      !v.type->ref() && !v.type->incomplete() &&
+      size_t(v.type->size()) <= max_bytes) {
+    string zeros(v.type->size(), '\0');
+    if (usable(v, zeros))
+      return zeros;
+  }
   return {};
 }
 
@@ -218,7 +228,8 @@ void ModuleDeclarations::restore_objects(Context &ctx,
         invalid(loc, "invalid object initializer");
       v->image = static_storage(*v);
       v->image->bytes = entry.value;
-      if (type->scalar() && entry.addresses.empty()) {
+      if (type->scalar() && entry.addresses.empty() && const_object(type) &&
+          (v->constant || type->integral() || type->k == K::Enum)) {
         v->folded =
             ctx.literal(loc, type->plain, Object::scalar_bits(entry.value));
         v->init = v->folded;
@@ -280,7 +291,8 @@ void ModuleDeclarations::restore_objects(Context &ctx,
           invalid(loc, "invalid static member initializer");
         v->image = static_storage(*v);
         v->image->bytes = sf.value;
-        if (type->scalar() && sf.addresses.empty()) {
+        if (type->scalar() && sf.addresses.empty() && const_object(type) &&
+            (v->constant || type->integral() || type->k == K::Enum)) {
           v->folded =
               ctx.literal(loc, type->plain, Object::scalar_bits(sf.value));
           v->init = v->folded;

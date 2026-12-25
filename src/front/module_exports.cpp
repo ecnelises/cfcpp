@@ -161,7 +161,7 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
         auto value = ModuleDeclarations::Object::representation(*v);
         if (!value.empty()) {
           entry["value"] = hex_bytes(value);
-          if (!v->image->fixups.empty()) {
+          if (v->image && !v->image->fixups.empty()) {
             Json::Object bindings;
             for (auto &fix : v->image->fixups) {
               Json binding{

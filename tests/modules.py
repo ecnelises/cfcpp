@@ -898,6 +898,42 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_inline_var(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_inline_var.cppm",
+                         "semantic-inline-var.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_inline_var.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_inline_var.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_inline_var.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_inline_var.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_inline_var.cfmi",
+                        "semantic-inline-var.cpp")
+            self.fixture("semantic_inline_var.cppm")
+            self.invoke("", "-c", "semantic_inline_var.cppm", "-o",
+                        "siv.o", "--module-semantic-only",
+                        "--module-output=siv.cfmi")
+            (self.path / "semantic_inline_var.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=siv.cfmi",
+                        "semantic-inline-var.cpp", "siv.o", "-o", "siv-app")
+            self.assertEqual(
+                subprocess.run([self.path / "siv-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_inline_var;")
+            image = copy.deepcopy(saved)
+            obj = next(x for x in image["units"][0]["declarations"]["objects"]
+                       if x["name"] == "counter")
+            del obj["value"]
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_sizeof_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_sizeof_templates.cppm",
@@ -2777,7 +2813,7 @@ int detail(int x);
             self.diagnostic("E.module.target", "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
 
         def test_semantic_unsupported(self):
-            for decl in ("static int x;", "inline int x;",
+            for decl in ("static int x;", "int f(); inline int x = f();",
                          "int f(); const int &ref = f();",
                          "static int ext(); struct X{int a = ext();};",
                          "export template<class T> T f(T x);",
