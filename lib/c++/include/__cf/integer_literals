@@ -1,0 +1,38 @@
+#pragma once
+#if defined(__CFCPP_PROPOSAL_P1280R0__) ||                                     \
+    defined(__CFCPP_PROPOSAL_P1280R1__) || defined(__CFCPP_PROPOSAL_P1280R2__)
+namespace std {
+inline namespace literals {
+inline namespace integer_literals {
+#if defined(__CFCPP_PROPOSAL_P1280R2__)
+#define __CF_LITERAL_SPEC consteval
+#else
+#define __CF_LITERAL_SPEC constexpr
+#endif
+#define __CF_WIDTH_LITERAL(name, type, limit)                                  \
+  __CF_LITERAL_SPEC type name(unsigned long long n)                            \
+      [[cfcpp::literal_max(limit)]] {                                          \
+    if (n > limit)                                                             \
+      throw "integer literal out of range";                                    \
+    return static_cast<type>(n);                                               \
+  }
+#if defined(__CFCPP_PROPOSAL_P1280R0__)
+#define __CF_INTEGER_PAIR(positive, natural, bits)                             \
+  __CF_WIDTH_LITERAL(positive, int##bits##_t, INT##bits##_MAX)                 \
+  __CF_WIDTH_LITERAL(natural, uint##bits##_t, UINT##bits##_MAX)
+#else
+#define __CF_INTEGER_PAIR(positive, natural, bits)                             \
+  __CF_WIDTH_LITERAL(positive, int_least##bits##_t, INT_LEAST##bits##_MAX)     \
+  __CF_WIDTH_LITERAL(natural, uint_least##bits##_t, UINT_LEAST##bits##_MAX)
+#endif
+__CF_INTEGER_PAIR(operator"" i8, operator"" u8, 8)
+__CF_INTEGER_PAIR(operator"" i16, operator"" u16, 16)
+__CF_INTEGER_PAIR(operator"" i32, operator"" u32, 32)
+__CF_INTEGER_PAIR(operator"" i64, operator"" u64, 64)
+#undef __CF_INTEGER_PAIR
+#undef __CF_WIDTH_LITERAL
+#undef __CF_LITERAL_SPEC
+} // namespace integer_literals
+} // namespace literals
+} // namespace std
+#endif

@@ -1,6 +1,6 @@
 # Experimental dialect `future`
 
-Use `-std=future` to select the experimental dialect. The current baseline is the [C++26 working draft N5050](https://timsong-cpp.github.io/cppwp/n5050/). It inherits the current compiler's scope of support and limitations for C++26. The proposal registry is currently empty, so selecting this mode does not automatically enable any proposals. The default language mode remains C++23.
+Use `-std=future` to select the experimental dialect. The current baseline is the [C++26 working draft N5050](https://timsong-cpp.github.io/cppwp/n5050/). It inherits the current compiler's scope of support and limitations for C++26. All proposal revisions are off by default. The default language mode remains C++23.
 
 ```sh
 cfcpp --list-proposals --pretty
@@ -11,10 +11,48 @@ cfcpp-check --matrix -std=future example.cpp
 
 ## Selection and Identification
 
-* Once proposals are available, specify `--proposal=PnnnnRn` more than once to select explicit WG21 paper revisions. Proposal selection is independent of option order. The last `-std=` option selects the language mode. The CLI accepts lowercase IDs and deduplicates them. A proposal in a standard mode, an unknown revision, or an empty name produces `E.driver.proposal`.
-* `__cplusplus` remains the baseline `202603L`. `__CFCPP_FUTURE__` is predefined only in experimental mode. Each enabled proposal has its own `__CFCPP_PROPOSAL_PnnnnRn__`. Defining macros yourself does not change the parser's feature switches.
-* The JSON description of `--list-proposals` is available in the manuscript. The `--format=full` for the frontend tree, CFIR, and dependency scans, as well as the `proposals` in compatibility reports, analysis results, and VM results, list the actually enabled numbers. P1689 output retains its original format.
+* Specify `--proposal=PnnnnRn` more than once to select explicit WG21 paper revisions. Proposal selection is independent of option order. The last `-std=` option selects the language mode. The CLI accepts lowercase IDs and deduplicates them. A proposal in a standard mode, an unknown revision, or an empty name produces `E.driver.proposal`.
+* `__cplusplus` remains the baseline `202603L`. `__CFCPP_FUTURE__` is predefined only in experimental mode. Each enabled proposal has its own `__CFCPP_PROPOSAL_PnnnnRn__`. The preprocessor rejects attempts to define or undefine either kind of profile macro.
+* `--list-proposals` reports the registered revisions, summaries, dependencies and conflicts. The frontend tree, CFIR, full dependency scans, compatibility reports and VM results identify the effective configuration. P1689 output retains its original format.
 * `cfcpp-check --matrix` compares the three standard modes by default. Adding `-std=future` adds a fourth row to test the experimental configuration independently. In experimental mode, `--headers` checks the baseline header inventory.
+
+## Integer width literals
+
+Include `<cstdint>` and use `std::literals::integer_literals` for
+`i8`, `i16`, `i32`, `i64` and their unsigned counterparts.
+The following example compiles in any of the three profiles.
+
+```cpp
+#include <cstdint>
+using namespace std::literals::integer_literals;
+static_assert(255u8 == 255);
+int main() { return 42i16; }
+```
+
+```sh
+cfcpp -std=future --proposal=P1280R2 --run --json width.cpp
+```
+
+| Revision | Declaration | Signed result for `i16` | Feature macro |
+|---|---|---|---|
+| [P1280R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p1280r0.html) | `constexpr` | `int16_t` | `201810L` |
+| [P1280R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1280r1.html) | `constexpr` | `int_least16_t` | `201810L` |
+| [P1280R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1280r2.html) | `consteval` | `int_least16_t` | `201906L` |
+
+The papers leave the value of `__cpp_lib_integer_literals` open.
+cfcpp uses the month on each cover in `<version>` and `<cstdint>`.
+Exact and least-width typedefs can denote the same target type. To
+distinguish R2 from R1, try an explicit call of `operator"" i16` with a
+non-constant argument. Literal syntax checks the positive magnitude
+against the result type's maximum, including in unevaluated operands.
+The unary minus in `-128i8` applies after the literal is formed.
+
+The [registry](../src/base/future.cpp) resolves transitive dependencies
+before publishing a sorted profile. A missing dependency, a cycle, a
+conflict in either direction or competing revisions of one paper reject
+the whole addition. Today's entries are independent revisions of a
+single paper. [Embedding tests](../tests/embedding.cpp) also exercise
+dependency graphs with synthetic entries.
 
 ## Replay and Linking
 

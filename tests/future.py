@@ -21,8 +21,17 @@ def make_future(tool):
             self.assertEqual({k: data[k] for k in META}, META)
 
         def test_registry(self):
-            self.assertEqual(json.loads(tool("", "--list-proposals")),
-                             {"format": "cfcpp.proposals/1", **META})
+            catalog = json.loads(tool("", "--list-proposals"))
+            papers = catalog.pop("proposals")
+            self.assertEqual(catalog, {"format": "cfcpp.proposals/1",
+                                       **{k: META[k] for k in META if k != "proposals"}})
+            ids = [paper["paper"] for paper in papers]
+            self.assertEqual(ids, ["P1280R0", "P1280R1", "P1280R2"])
+            for paper in papers:
+                self.assertEqual(paper["dependencies"], [])
+                self.assertEqual(paper["conflicts"], [p for p in ids if p != paper["paper"]])
+                self.assertTrue(paper["scope"])
+                self.assertTrue(Path(paper["evidence"]).is_file())
             for args in (("--proposal=P9999R0",), ("--proposal", "p9999r0", MODE),
                          (MODE, "--proposal=P9999R0", "-std=c++26"), (MODE, "--proposal=")):
                 with self.subTest(args=args):
@@ -30,6 +39,89 @@ def make_future(tool):
                     self.assertEqual(err["code"], "E.driver.proposal")
                     self.assertIn("unavailable" if args[-1] == MODE or args[-1] == "--proposal="
                                   else "require", err["message"])
+
+        def test_integer_literals(self):
+            for revision in range(3):
+                paper = f"P1280R{revision}"
+                flags = (f"--proposal={paper.lower()}", MODE, "--proposal", paper)
+                version = 201906 if revision == 2 else 201810
+                source = f"""#include <version>
+#if !defined(__CFCPP_PROPOSAL_{paper}__) || __cpp_lib_integer_literals != {version}L
+#error proposal metadata missing
+#endif
+#include <cstdint>
+#include <type_traits>
+using namespace std::literals::integer_literals;
+"""
+                for width in (8, 16, 32, 64):
+                    for sign, prefix, bits in (("i", "", width - 1), ("u", "u", width)):
+                        least = "_least" if revision else ""
+                        ty = f"std::{prefix}int{least}{width}_t"
+                        suffix = f"{sign}{width}"
+                        top = (1 << bits) - 1
+                        source += f"static_assert(std::is_same_v<decltype(0{suffix}), {ty}>);\n"
+                        source += f"static_assert({top}{suffix} == {top}ULL);\n"
+                        if bits == 64:
+                            continue
+                        failure = ("#include <cstdint>\nusing namespace std::integer_literals;\n"
+                                   f"using T = decltype({top + 1}{suffix});\n")
+                        error = json.loads(tool("", *flags, "--json", "--run", "-",
+                                                input=failure, ok=False))
+                        self.assertEqual(error["code"], "E.literal.range")
+                        self.assertEqual(error["location"]["line"], 3)
+                source += "int main(){ return 0b1'010u8 + 0x10i16 + 020u32; }\n"
+                with self.subTest(revision=revision):
+                    result = json.loads(tool("", *flags, "--json", "--run", "-", input=source))
+                    self.assertEqual(result["proposals"], [paper])
+                    self.assertEqual(result["result"], 42)
+                    explicit = """#include <cstdint>
+using namespace std::literals;
+int f(int n){ return operator""i8(n); }
+int main(){ return f(42); }
+"""
+                    result = json.loads(tool("", *flags, "--json", "--run", "-",
+                                             input=explicit, ok=revision != 2))
+                    if revision == 2:
+                        self.assertEqual(result["code"], "E.constexpr")
+                    else:
+                        self.assertEqual(result["result"], 42)
+
+        def test_proposal_isolation(self):
+            flags = (MODE, "--proposal=P1280R2")
+            source = """#include <cstdint>
+#if !defined(__cpp_lib_integer_literals)
+#error missing feature
+#endif
+using namespace std;
+int main() { return 42i8; }
+"""
+            rows = json.loads(tool("check", "--matrix", *flags, "-", input=source))["sources"][0]["modes"]
+            self.assertEqual([r["status"] for r in rows], ["rejected"] * 3 + ["accepted"])
+            self.assertEqual(rows[-1]["proposals"], ["P1280R2"])
+            no_using = '#include <cstdint>\nint main(){return 1u8;}'
+            result = json.loads(tool("", *flags, "--run", "--json", "-", input=no_using, ok=False))
+            self.assertEqual(result["code"], "E.literal.suffix")
+            for mode in ("-std=c++20", "-std=c++23", "-std=c++26", MODE):
+                result = json.loads(tool("", mode, "--run", "--json", "-",
+                                         input=no_using.replace("int main", "using namespace std; int main"),
+                                         ok=False))
+                self.assertEqual(result["code"], "E.literal.suffix")
+            for macro in ("__CFCPP_PROPOSAL_P1280R0__", "__CFCPP_FUTURE__"):
+                for opt, code in ((["-D" + macro], ""), (["-U" + macro], ""),
+                                  ([], f"#define {macro} 1\n"), ([], f"#undef {macro}\n")):
+                    result = json.loads(tool("", *flags, "--run", "--json", *opt, "-",
+                                             input=code + source, ok=False))
+                    self.assertEqual(result["code"], "E.cpp.macro")
+            for extra, message in (("--proposal=P1280R1", "conflicts"),
+                                   ("--proposal=P1280R3", "unavailable")):
+                error = json.loads(tool("", *flags, extra, "--json", "-", input="", ok=False))
+                self.assertIn(message, error["message"])
+            ir = tool("fe", *flags, "--target=vm", "-", input=source)
+            image = tool("codegen", "--link", "-o", "-", "-", input=tool("opt", "-O2", input=ir))
+            result = json.loads(tool("vm", *flags, input=image))
+            self.assertEqual((result["proposals"], result["result"]), (["P1280R2"], 42))
+            error = tool("vm", MODE, "--proposal=P1280R1", "--json", input=image, ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.ir.dialect")
 
         def test_modes(self):
             modes = json.loads(tool("check", "--matrix", MODE, "-", input=SOURCE))["sources"][0]
@@ -110,6 +202,9 @@ X<int*, int*> object;
             ir = tool("fe", MODE, "--target=vm", "-", input=SOURCE)
             for key, value in (("standard", "c++26"), ("base_draft", "n4950"),
                                ("proposals", ["P9999R0"]), ("proposals", None),
+                               ("proposals", ["p1280r1"]),
+                               ("proposals", ["P1280R0", "P1280R1"]),
+                               ("proposals", ["P1280R2", "P1280R2"]),
                                ("base_standard", "c++20"), ("base_draft", None)):
                 module = json.loads(ir)
                 if value is None:

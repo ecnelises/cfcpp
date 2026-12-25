@@ -1,34 +1,91 @@
-#include "base/base.hpp"
+#include "base/proposals.hpp"
 #include <algorithm>
-#include <array>
 
 namespace cf {
 namespace {
-struct Proposal {
-  string_view paper;
-  string_view title;
+using experimental::Proposal;
+// Only implemented, revision-pinned papers belong here. All entries
+// target the future dialect's base draft. Selection is always explicit.
+constexpr Proposal registry[] = {{"P1280R0",
+                                  "Integer Width Literals",
+                                  {},
+                                  {},
+                                  "constexpr exact-width integers",
+                                  "tests/future.py"},
+                                 {"P1280R1",
+                                  "Integer Width Literals",
+                                  {},
+                                  {},
+                                  "constexpr least-width integers",
+                                  "tests/future.py"},
+                                 {"P1280R2",
+                                  "Integer Width Literals",
+                                  {},
+                                  {},
+                                  "consteval least-width integers",
+                                  "tests/future.py"}};
+
+bool incompatible(const Proposal &a, const Proposal &b) {
+  if (a.paper == b.paper)
+    return false;
+  return a.paper.substr(0, a.paper.find('R')) ==
+             b.paper.substr(0, b.paper.find('R')) ||
+         std::ranges::find(a.conflicts, b.paper) != a.conflicts.end() ||
+         std::ranges::find(b.conflicts, a.paper) != b.conflicts.end();
+}
+
+struct Selection {
+  std::span<const Proposal> catalog;
+  vector<string> active;
+  vector<string_view> resolving;
+
+  Result<void> add(string_view paper) {
+    auto it = std::ranges::find(catalog, paper, &Proposal::paper);
+    if (it == catalog.end())
+      return failure("unavailable proposal '" + string(paper) +
+                         "' (see --list-proposals)",
+                     "E.driver.proposal");
+    if (std::ranges::find(active, paper) != active.end())
+      return {};
+    if (std::ranges::find(resolving, paper) != resolving.end())
+      return failure("cyclic dependency on " + string(paper),
+                     "E.driver.proposal");
+    resolving.push_back(paper);
+    for (auto dependency : it->dependencies)
+      if (auto result = add(dependency); !result)
+        return result;
+    resolving.pop_back();
+    for (auto &id : active) {
+      auto other = std::ranges::find(catalog, id, &Proposal::paper);
+      if (other == catalog.end() || incompatible(*it, *other))
+        return failure(string(paper) + " conflicts with " + id,
+                       "E.driver.proposal");
+    }
+    active.insert(std::ranges::lower_bound(active, paper), string(paper));
+    return {};
+  }
 };
-// Only implemented, revision-pinned papers belong here. Registering a paper
-// does not enable it. Each language or library extension tests its own gate.
-constexpr std::array<Proposal, 0> registry{};
 } // namespace
 
+Result<vector<string>> experimental::resolve(std::span<const Proposal> catalog,
+                                             vector<string> active,
+                                             string_view paper) {
+  Selection selection{catalog, std::move(active)};
+  if (auto status = selection.add(paper); !status)
+    return std::unexpected(std::move(status).error());
+  return std::move(selection.active);
+}
+
 Result<void> Dialect::enable(string paper) {
-  auto invalid = [](string why) {
-    return failure(std::move(why), "E.driver.proposal");
-  };
   if (!future)
-    return invalid("proposals require -std=future");
+    return failure("proposals require -std=future", "E.driver.proposal");
   for (auto &c : paper)
     if (c >= 'a' && c <= 'z')
       c = char(c - 'a' + 'A');
-  if (paper.empty() ||
-      std::ranges::find(registry, paper, &Proposal::paper) == registry.end())
-    return invalid("unavailable proposal '" + paper +
-                   "' (see --list-proposals)");
-  auto pos = std::ranges::lower_bound(proposals, paper);
-  if (pos == proposals.end() || *pos != paper)
-    proposals.insert(pos, std::move(paper));
+  auto resolved = experimental::resolve(registry, proposals, paper);
+  if (!resolved)
+    return std::unexpected(std::move(resolved).error());
+  proposals = std::move(*resolved);
   return {};
 }
 bool Dialect::enabled(string_view paper) const {
@@ -36,10 +93,21 @@ bool Dialect::enabled(string_view paper) const {
 }
 Json Dialect::available() {
   Json::Array proposals;
-  for (const auto &p : registry)
+  for (const auto &p : registry) {
+    Json::Array dependencies, conflicts;
+    for (auto id : p.dependencies)
+      dependencies.emplace_back(id);
+    for (auto &other : registry)
+      if (incompatible(p, other))
+        conflicts.emplace_back(other.paper);
     proposals.push_back({{"paper", p.paper},
                          {"title", p.title},
-                         {"url", "https://wg21.link/" + string(p.paper)}});
+                         {"url", "https://wg21.link/" + string(p.paper)},
+                         {"dependencies", std::move(dependencies)},
+                         {"conflicts", std::move(conflicts)},
+                         {"scope", p.scope},
+                         {"evidence", p.evidence}});
+  }
   const Dialect mode{26, true};
   return {{"format", "cfcpp.proposals/1"},
           {"standard", mode.name()},
@@ -88,15 +156,17 @@ Result<Dialect> Dialect::from_ir(const Json &module) {
   if (!base || !draft || !active || *base != mode.base() ||
       *draft != mode.draft())
     return invalid("incompatible or incomplete future language metadata");
+  vector<string> requested;
   for (const auto &value : *active) {
     auto id = std::get_if<string>(&value.data);
-    if (!id || (!mode.proposals.empty() && *id <= mode.proposals.back()))
+    if (!id || (!requested.empty() && *id <= requested.back()))
       return invalid("expected unique proposals in canonical order");
+    requested.push_back(*id);
     if (auto status = mode.enable(*id); !status)
       return invalid(status.error().what());
-    if (mode.proposals.back() != *id)
-      return invalid("expected a canonical paper identifier");
   }
+  if (requested != mode.proposals)
+    return invalid("expected canonical proposal identifiers and dependencies");
   return mode;
 }
 } // namespace cf

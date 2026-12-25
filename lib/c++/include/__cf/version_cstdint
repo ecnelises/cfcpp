@@ -1,0 +1,8 @@
+#pragma once
+// P1280 names the macro but leaves its value unspecified. Use the
+// publication month on the cover of each experimental revision.
+#if defined(__CFCPP_PROPOSAL_P1280R2__)
+#define __cpp_lib_integer_literals 201906L
+#elif defined(__CFCPP_PROPOSAL_P1280R0__) || defined(__CFCPP_PROPOSAL_P1280R1__)
+#define __cpp_lib_integer_literals 201810L
+#endif

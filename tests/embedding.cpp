@@ -1,4 +1,5 @@
 // Standalone consumer. No CLI objects, host provider or target library.
+#include "base/proposals.hpp"
 #include "engine/engine.hpp"
 #include <limits>
 #include <stdexcept>
@@ -23,6 +24,34 @@ struct FixtureServices final : GuestServices {
     return true;
   }
 };
+
+void proposal_selection() {
+  using namespace experimental;
+  constexpr string_view left[]{"P5R0"}, right[]{"P1R0", "P2R0"};
+  constexpr string_view cycle[]{"P4R0"}, missing[]{"P8R0"};
+  const Proposal catalog[]{{"P1R0", "first", left},
+                           {"P2R0", "second", left},
+                           {"P3R0", "both", right},
+                           {"P4R0", "cyclic", cycle},
+                           {"P5R0", "common"},
+                           {"P5R1", "revision"},
+                           {"P6R0", "exclusive", {}, right},
+                           {"P7R0", "missing", missing}};
+  auto selected = resolve(catalog, {}, "P3R0");
+  expect(selected &&
+             *selected == vector<string>{"P1R0", "P2R0", "P3R0", "P5R0"},
+         "dependency closure must be sorted and unique");
+  expect(!resolve(catalog, {}, "P4R0") && !resolve(catalog, {}, "P7R0"),
+         "invalid dependencies must fail");
+  expect(!resolve(catalog, {"P6R0"}, "P3R0") &&
+             !resolve(catalog, *selected, "P6R0") &&
+             !resolve(catalog, {"P5R1"}, "P3R0"),
+         "conflicts must apply in both orders and through dependencies");
+  Dialect dialect{26, true};
+  expect(dialect.enable("p1280r1") && !dialect.enable("P1280R2") &&
+             dialect.proposals == vector<string>{"P1280R1"},
+         "conflict must leave the active profile unchanged");
+}
 
 void fixed_calendar() {
   auto &clock = GuestServices::fixed();
@@ -171,6 +200,7 @@ int main(){ putchar(getchar()); return value + ++count; }
 int main() {
   using namespace cf;
   Engine engine;
+  proposal_selection();
   fixed_calendar();
   guest_services(engine);
   observe_source(engine);

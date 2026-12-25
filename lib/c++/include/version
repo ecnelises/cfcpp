@@ -19,6 +19,9 @@
 #include <__cf/version_contracts>
 #include <__cf/version_coroutine>
 #include <__cf/version_cstddef>
+#ifdef __CFCPP_FUTURE__
+#include <__cf/version_cstdint>
+#endif
 #include <__cf/version_cstdlib>
 #include <__cf/version_debugging>
 #include <__cf/version_deque>

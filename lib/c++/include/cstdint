@@ -184,3 +184,8 @@ using ::uintptr_t;
 #define WINT_WIDTH 32
 #endif
 #endif
+
+#ifdef __CFCPP_FUTURE__
+#include <__cf/integer_literals>
+#include <__cf/version_cstdint>
+#endif
