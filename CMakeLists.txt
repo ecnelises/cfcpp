@@ -47,41 +47,56 @@ file(GLOB CFCPP_ENGINE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/engine
 file(GLOB CFCPP_BACKEND_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/backend/*.cpp")
 file(GLOB CFCPP_TOOL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/tools/*.cpp")
 
-set(CFCPP_CORE_SOURCES
-  ${CFCPP_BASE_SOURCES}
-  ${CFCPP_FRONT_SOURCES}
-  ${CFCPP_IR_SOURCES}
-  ${CFCPP_ENGINE_SOURCES}
-)
-set(CFCPP_NATIVE_SOURCES
-  ${CFCPP_BACKEND_SOURCES}
-  ${CFCPP_TOOL_SOURCES}
-)
-
 set(CFCPP_WARNINGS -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
-add_library(cfcpp_core STATIC ${CFCPP_CORE_SOURCES})
+function(cfcpp_layer target)
+  set_target_properties(${target} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+  target_include_directories(${target} PUBLIC "${CMAKE_SOURCE_DIR}/src")
+  target_compile_options(${target} PRIVATE ${CFCPP_WARNINGS})
+endfunction()
+
+add_library(cfcpp_base OBJECT ${CFCPP_BASE_SOURCES})
+cfcpp_layer(cfcpp_base)
+
+add_library(cfcpp_ir OBJECT ${CFCPP_IR_SOURCES})
+cfcpp_layer(cfcpp_ir)
+set_source_files_properties("${CMAKE_SOURCE_DIR}/src/ir/eval.cpp"
+  PROPERTIES COMPILE_OPTIONS "-frounding-math"
+)
+
+add_library(cfcpp_front OBJECT ${CFCPP_FRONT_SOURCES})
+cfcpp_layer(cfcpp_front)
+
+add_library(cfcpp_engine OBJECT ${CFCPP_ENGINE_SOURCES})
+cfcpp_layer(cfcpp_engine)
+set_source_files_properties("${CMAKE_SOURCE_DIR}/src/engine/protocol.cpp"
+  PROPERTIES COMPILE_OPTIONS "-include;${CFCPP_REVISION_HEADER}"
+)
+
+add_library(cfcpp_core STATIC
+  $<TARGET_OBJECTS:cfcpp_base>
+  $<TARGET_OBJECTS:cfcpp_ir>
+  $<TARGET_OBJECTS:cfcpp_front>
+  $<TARGET_OBJECTS:cfcpp_engine>
+)
 set_target_properties(cfcpp_core PROPERTIES
   OUTPUT_NAME cfcpp
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
   CXX_SCAN_FOR_MODULES OFF
 )
 target_include_directories(cfcpp_core PUBLIC "${CMAKE_SOURCE_DIR}/src")
-target_compile_options(cfcpp_core PRIVATE ${CFCPP_WARNINGS})
-set_source_files_properties("${CMAKE_SOURCE_DIR}/src/ir/eval.cpp"
-  PROPERTIES COMPILE_OPTIONS "-frounding-math"
-)
-set_source_files_properties("${CMAKE_SOURCE_DIR}/src/engine/protocol.cpp"
-  PROPERTIES COMPILE_OPTIONS "-include;${CFCPP_REVISION_HEADER}"
-)
 
-add_executable(cfcpp ${CFCPP_NATIVE_SOURCES})
+add_library(cfcpp_backend STATIC ${CFCPP_BACKEND_SOURCES})
+cfcpp_layer(cfcpp_backend)
+target_link_libraries(cfcpp_backend PUBLIC cfcpp_core)
+
+add_executable(cfcpp ${CFCPP_TOOL_SOURCES})
 set_target_properties(cfcpp PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
   CXX_SCAN_FOR_MODULES OFF
 )
 target_compile_options(cfcpp PRIVATE ${CFCPP_WARNINGS})
-target_link_libraries(cfcpp PRIVATE cfcpp_core)
+target_link_libraries(cfcpp PRIVATE cfcpp_backend cfcpp_core)
 
 set(CFCPP_TOOL_SYMLINKS cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check)
 foreach(_tool ${CFCPP_TOOL_SYMLINKS})
@@ -113,22 +128,32 @@ if(CFCPP_BUILD_MODULES)
   target_sources(cfcpp_modules
     PUBLIC
       FILE_SET CXX_MODULES FILES
+        src/base/cfcpp.base-core.cppm
+        src/base/cfcpp.base-project.cppm
+        src/base/cfcpp.base-observe.cppm
         src/base/cfcpp.base.cppm
         src/ir/cfcpp.ir.cppm
+        src/front/cfcpp.front.cppm
+        src/backend/cfcpp.backend.cppm
         src/engine/cfcpp.cppm
   )
   target_compile_options(cfcpp_modules PRIVATE ${CFCPP_WARNINGS})
-  target_link_libraries(cfcpp_modules PUBLIC cfcpp_core)
+  target_link_libraries(cfcpp_modules PUBLIC cfcpp_backend cfcpp_core)
 
   add_executable(embedding_module tests/embedding_module.cpp)
   target_compile_options(embedding_module PRIVATE ${CFCPP_WARNINGS})
   target_link_libraries(embedding_module PRIVATE cfcpp_modules)
+
+  add_executable(pipeline_module tests/pipeline_module.cpp)
+  target_compile_options(pipeline_module PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(pipeline_module PRIVATE cfcpp_modules)
 endif()
 
 enable_testing()
 add_test(NAME embedding COMMAND embedding)
 if(CFCPP_BUILD_MODULES)
   add_test(NAME embedding_module COMMAND embedding_module)
+  add_test(NAME pipeline_module COMMAND pipeline_module)
 endif()
 if(Python3_Interpreter_FOUND)
   add_test(

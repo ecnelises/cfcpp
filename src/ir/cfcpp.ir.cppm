@@ -28,6 +28,7 @@ using ::cf::ir::Function;
 using ::cf::ir::LifetimeEffect;
 using ::cf::ir::MemoryAccess;
 using ::cf::ir::Module;
+using ::cf::ir::optimize;
 using ::cf::ir::RaceDetector;
 using ::cf::ir::RaceReport;
 using ::cf::ir::Type;
