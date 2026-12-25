@@ -1,5 +1,6 @@
 #include "backend/backend.hpp"
 #include <algorithm>
+#include <bit>
 
 namespace cf::backend {
 using namespace ir;
@@ -34,7 +35,10 @@ string macho(const Image &im) {
   Bytes out, symbols, strings;
   int count = im.section_count();
   uint32_t segment = 72 + count * 80, commands = segment + 24 + 24 + 80;
-  uint32_t fileoff = align_up(32 + commands, 16);
+  uint32_t max_sec_align = 16;
+  for (int i = 0; i < count; ++i)
+    max_sec_align = std::max(max_sec_align, im.seg[i].max_align);
+  uint32_t fileoff = align_up(32 + commands, max_sec_align);
   out.u32(0xfeedfacf);
   out.u32(0x0100000c);
   out.u32(0);
@@ -46,7 +50,7 @@ string macho(const Image &im) {
   out.pad(fileoff - 32);
   uint32_t start[Undefined], reloc[Undefined] = {};
   for (int i = 0; i < count; ++i) {
-    out.align(16);
+    out.align(std::max<uint32_t>(16, im.seg[i].max_align));
     start[i] = out.pos();
     out.data += im.seg[i].data;
   }
@@ -105,7 +109,8 @@ string macho(const Image &im) {
     c.u64(start[i] - fileoff);
     c.u64(im.seg[i].pos());
     c.u32(start[i]);
-    c.u32(i == InitArray || i == FiniArray || i == ThreadVars ? 3 : 4);
+    uint32_t p2 = std::countr_zero(std::max<uint32_t>(16, im.seg[i].max_align));
+    c.u32(i == InitArray || i == FiniArray || i == ThreadVars ? 3 : p2);
     c.u32(reloc[i]);
     c.u32(im.seg[i].refs.size());
     c.u32(i == Text         ? 0x80000400

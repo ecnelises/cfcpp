@@ -40,7 +40,7 @@ uint64_t ReflectionStore::member_spec(ir::VM &vm, Operands args, Loc loc) {
   if (args[4] != absent) {
     Parser p(ctx, {});
     p.complete_class(t, loc);
-    if (args[4] > 16 || !std::has_single_bit(args[4]) ||
+    if (args[4] > 4096 || !std::has_single_bit(args[4]) ||
         int(args[4]) < (t->ref() ? 8 : t->align()))
       invalid("invalid member alignment");
     options.alignment = int(args[4]);
@@ -101,6 +101,7 @@ uint64_t ReflectionStore::define(EvaluationContext &evaluation, uint64_t id,
   EvaluationContext::Injection injection{record, loc};
   auto &body = injection.body;
   std::unordered_set<string> names;
+  injection.fields.reserve(members.size());
   for (auto member : members) {
     auto &spec = get(member, loc);
     if (spec.kind != Entity::MemberSpec)
@@ -126,7 +127,13 @@ uint64_t ReflectionStore::define(EvaluationContext &evaluation, uint64_t id,
     v->bit_width = options.width;
     v->no_unique_address = options.no_unique_address;
     place_field(body, *v);
+    if (v->name.empty())
+      body.padding.emplace_back(body.fields.size(), v);
+    else
+      body.fields.push_back(v);
   }
+  body.fields.clear();
+  body.padding.clear();
   body.size = int(align_up(std::max(1, body.size), body.align));
   body.complete = true;
   evaluation.pending.push_back(std::move(injection));

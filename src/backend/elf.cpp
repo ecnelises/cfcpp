@@ -111,6 +111,8 @@ string elf(const Image &im) {
   for (int i = 0; i < Undefined; ++i) {
     if (!index_of[i])
       continue;
+    if (i == RoData || i == Writable || i == ThreadData)
+      parts[index_of[i]].align = std::max<uint64_t>(16, im.seg[i].max_align);
     parts[index_of[i]].content.data = im.seg[i].data;
     auto &rela = parts[index_of[i] + count].content;
     for (auto &r : im.seg[i].refs) {

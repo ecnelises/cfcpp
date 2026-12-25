@@ -63,7 +63,7 @@ int Parser::alignment_specifier(const Loc &loc) {
     alignment = constant(ctx, operand);
   }
   need(")");
-  if (alignment && (!std::has_single_bit(alignment) || alignment > 16))
+  if (alignment && (!std::has_single_bit(alignment) || alignment > 4096))
     diagnostic(loc, "unsupported alignment");
   return int(alignment);
 }

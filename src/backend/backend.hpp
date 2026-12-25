@@ -88,6 +88,7 @@ struct Symbol {
 struct Segment : Bytes {
   vector<Reference> refs;
   std::map<uint32_t, string> notes;
+  uint32_t max_align = 16;
   void ref(Reloc kind, string symbol, int64_t addend = 0) {
     refs.push_back({pos(), kind, std::move(symbol), addend});
   }

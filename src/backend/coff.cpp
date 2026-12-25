@@ -1,5 +1,6 @@
 #include "backend/backend.hpp"
 #include <algorithm>
+#include <bit>
 
 namespace cf::backend {
 using namespace ir;
@@ -36,6 +37,7 @@ struct Part {
   Section section;
   Segment segment;
   bool comdat = false;
+  uint32_t align = 16;
 };
 struct Location {
   int section = 0;
@@ -53,8 +55,9 @@ struct Layout {
       auto &source = im.seg[section];
       if (k >= InitArray && source.data.empty())
         continue;
+      uint32_t sec_align = std::max<uint32_t>(16, source.max_align);
       int primary = int(parts.size());
-      parts.push_back({section});
+      parts.push_back({section, {}, false, sec_align});
       vector<const Symbol *> items;
       for (auto &sym : im.symbols)
         if (sym.section == section)
@@ -73,10 +76,10 @@ struct Layout {
         int index = primary;
         if (sym->weak) {
           index = int(parts.size());
-          parts.push_back({section, {}, true});
+          parts.push_back({section, {}, true, sec_align});
         }
         auto &dst = parts[index].segment;
-        dst.align(16);
+        dst.align(parts[index].align);
         auto at = dst.pos();
         locations[sym->name] = {index + 1, at};
         dst.data.append(source.data, sym->offset, sym->size);
@@ -163,7 +166,7 @@ string coff(const Image &im) {
   for (int i = 0; i < count; ++i) {
     auto &part = layout.parts[i];
     auto &s = part.segment;
-    out.align(16);
+    out.align(part.align);
     uint32_t start = out.pos();
     out.data += s.data;
     uint32_t reloc = out.pos();
@@ -191,9 +194,10 @@ string coff(const Image &im) {
     hdr.u32(0);
     hdr.u16(overflow ? 0xffff : s.refs.size());
     hdr.u16(0);
-    uint32_t flags = part.section == Text     ? 0x60500020
-                     : part.section == RoData ? 0x40500040
-                                              : 0xc0500040;
+    uint32_t align_bits = (std::countr_zero(part.align) + 1u) << 20;
+    uint32_t flags = part.section == Text     ? (0x60000020 | align_bits)
+                     : part.section == RoData ? (0x40000040 | align_bits)
+                                              : (0xc0000040 | align_bits);
     if (part.section == InitArray || part.section == FiniArray)
       flags = 0x40400040;
     if (part.comdat)

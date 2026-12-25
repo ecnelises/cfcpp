@@ -260,12 +260,14 @@ const Loc &VM::observation_location() const {
 [[noreturn]] void VM::ub(string reason, string message) const {
   error(std::move(message), "E.vm.ub." + reason);
 }
-VM::Value VM::alloc(size_t n, Storage storage, bool init, bool writable) {
+VM::Value VM::alloc(size_t n, Storage storage, bool init, bool writable,
+                    size_t alignment) {
   if (file_bytes + used > memory_limit ||
       n > memory_limit - used - file_bytes || memory.size() >= 1000000)
     error("evaluation memory limit exceeded", "E.vm.limit");
-  uint64_t p = next;
-  next += align_up(n, 16) + 16;
+  uint64_t a = std::max<size_t>(16, alignment);
+  uint64_t p = align_up(next, a);
+  next = p + align_up(n, 16) + 16;
   used += n;
   auto initial = mod.dialect.year >= 26 && storage == Automatic ? Erroneous
                                                                 : Uninitialized;
@@ -505,7 +507,8 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes,
     relocate(d, address(d.name));
 }
 uint64_t VM::template_data(const Data &d) {
-  auto p = alloc(d.bytes.size(), Static, true, !d.readonly).bits;
+  auto p =
+      alloc(d.bytes.size(), Static, true, !d.readonly, size_t(d.align)).bits;
   auto &region = memory.at(p);
   region.bytes = d.bytes;
   region.mutable_bits = d.mutable_bits;
@@ -1091,7 +1094,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       error("placement new in constant evaluation requires C++26");
     auto p = args[0];
     auto n = args[1].bits, align = args[2].bits;
-    if (!align || (align & (align - 1)) || align > 16)
+    if (!align || (align & (align - 1)) || align > 4096)
       error("invalid object alignment");
     auto [r, off] = resolve(p, n, true, align, true);
     // A non-allocating scalar new-expression may occupy storage from
@@ -1599,7 +1602,7 @@ void VM::execute_frame() {
     case Alloc:
       if (slots[x.dst] && memory.contains(slots[x.dst]))
         release(slots[x.dst]);
-      v = alloc(x.imm, Automatic);
+      v = alloc(x.imm, Automatic, false, true, size_t(x.extra));
       if (!x.symbol.empty()) {
         auto &region = memory.at(v.bits);
         region.complete = {x.symbol, 1, false, true, 0, region.bytes.size()};

@@ -10,7 +10,7 @@ struct FrameLayout {
   int reserve(int size, int alignment) {
     auto offset = align_up(bytes, alignment);
     bytes = offset + size;
-    if (size <= 0 || alignment > 16 || bytes > INT_MAX / 2)
+    if (size <= 0 || alignment > 4096 || bytes > INT_MAX / 2)
       fail(Loc{}, "unsupported coroutine frame size or alignment",
            "E.coroutine.frame");
     return int(offset);

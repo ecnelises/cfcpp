@@ -27,7 +27,7 @@ enumeration type. See [dcl.align](https://timsong-cpp.github.io/cppwp/n4950/dcl.
 [expr.alignof](https://timsong-cpp.github.io/cppwp/n4950/expr.alignof) and
 [expr.const](https://timsong-cpp.github.io/cppwp/n4950/expr.const).
 
-The implemented targets support requests of 1, 2, 4, 8 or 16 bytes.
+The implemented targets support power-of-two requests up to 4096 bytes.
 Zero adds no alignment. The strictest nonzero request must be at
 least as strong as the natural alignment. The frontend keeps track
 of an explicit zero when checking the declaration site and matching

@@ -2837,3 +2837,9 @@ clause = "temp.arg.nontype"
 claim = "Structural aggregate class non-type template parameters, including pointer fields bound to named global objects, round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-structural-templates"]
+
+[over-aligned-storage]
+clause = "dcl.align"
+claim = "Power-of-two alignments up to 4096 bytes are enforced for globals, stack locals, arrays, members, dynamic allocation, and reflected aggregates across VM and native targets."
+support = "partial"
+positive = ["language/alignas-overaligned", "library/reflect-aggregate-overlap"]

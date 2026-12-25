@@ -212,7 +212,8 @@ void Module::verify() const {
       reject("invalid mutable bit mask");
     if (d.local && d.weak)
       reject("a local data definition cannot be weak");
-    if (d.align < 1 || d.align > 16 || !std::has_single_bit(unsigned(d.align)))
+    if (d.align < 1 || d.align > 4096 ||
+        !std::has_single_bit(unsigned(d.align)))
       reject("invalid data alignment");
     std::set<std::pair<int, string_view>> members;
     for (auto &state : d.active) {
@@ -312,10 +313,10 @@ void Module::verify() const {
       if (!x.variadic_types.empty() && x.op != Call && x.op != Indirect)
         bad("variadic types require a call");
       if (x.op == Alloc) {
-        if (x.imm <= 0 || x.imm > INT_MAX || x.extra < 1 || x.extra > 16 ||
+        if (x.imm <= 0 || x.imm > INT_MAX || x.extra < 1 || x.extra > 4096 ||
             !std::has_single_bit(unsigned(x.extra)))
           bad("invalid allocation");
-        frame += align_up(x.imm, 16);
+        frame += align_up(x.imm, 16) + (x.extra > 16 ? x.extra - 16 : 0);
       }
       if ((x.op == Copy || x.op == Fill) && (x.imm <= 0 || x.imm > INT_MAX))
         bad("invalid memory span");

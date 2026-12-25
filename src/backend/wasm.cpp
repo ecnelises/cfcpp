@@ -211,8 +211,12 @@ struct Body : Buffer {
         break;
       case Alloc:
         indexed(0x20, base);
-        literal(Ptr, offsets.at(x.dst));
+        literal(Ptr, offsets.at(x.dst) + (x.extra > 16 ? x.extra - 16 : 0));
         byte(0x7c);
+        if (x.extra > 16) {
+          literal(Ptr, ~uint64_t(x.extra - 1));
+          byte(0x83); // i64.and
+        }
         break;
       case Load:
       case AtomicLoad:
@@ -342,7 +346,7 @@ struct Body : Buffer {
     for (auto &x : fn.code)
       if (x.op == Alloc) {
         offsets[x.dst] = frame;
-        frame += align_up(x.imm, 16);
+        frame += align_up(x.imm + (x.extra > 16 ? x.extra - 16 : 0), 16);
       }
     if (frame > stack_size)
       unsupported("WebAssembly stack frame exceeds 1 MiB");

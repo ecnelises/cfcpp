@@ -240,7 +240,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
 
 namespace {
 bool alignment(int n) {
-  return n > 0 && n <= 16 && std::has_single_bit(unsigned(n));
+  return n > 0 && n <= 4096 && std::has_single_bit(unsigned(n));
 }
 [[noreturn]] void invalid(const Loc &loc, string message) {
   fail(loc, std::move(message) + " in module interface", "E.module.image");

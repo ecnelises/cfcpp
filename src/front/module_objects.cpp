@@ -134,7 +134,7 @@ void ModuleDeclarations::restore_objects(Context &ctx,
         (entry.defined && type->incomplete()))
       invalid(loc, "invalid object type");
     auto align = entry.alignment;
-    if (align < -1 || align > 16 ||
+    if (align < -1 || align > 4096 ||
         (align > 0 && (!std::has_single_bit(unsigned(align)) ||
                        (!type->incomplete() && align < type->align()))))
       invalid(loc, "invalid object alignment");

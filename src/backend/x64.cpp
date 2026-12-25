@@ -554,11 +554,17 @@ struct X64 : Encoder {
         literal(normalize(x.imm, x.type));
         save(x.dst);
         break;
-      case Alloc:
+      case Alloc: {
+        int offset = frame.object[x.dst] + (x.extra > 16 ? x.extra - 16 : 0);
         bytes({0x48, 0x8d});
-        memory(ax, sp, frame.object[x.dst]);
+        memory(ax, sp, offset);
+        if (x.extra > 16) {
+          bytes({0x48, 0x81, 0xe0});
+          out.u32(uint32_t(~uint32_t(x.extra - 1)));
+        }
         save(x.dst);
         break;
+      }
       case ThreadAddr:
       case Addr:
         if (x.op == Addr) {

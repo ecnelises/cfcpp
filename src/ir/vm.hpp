@@ -247,7 +247,7 @@ class VM {
   [[noreturn]] void error(string message, string code = "E.vm") const;
   [[noreturn]] void ub(string reason, string message) const;
   Value alloc(size_t n, Storage storage, bool initialized = false,
-              bool writable = true);
+              bool writable = true, size_t alignment = 16);
   Value pointer(uint64_t addr) const;
   void release(uint64_t p);
   std::pair<Region *, size_t> resolve(Value p, size_t n, bool writing = false,

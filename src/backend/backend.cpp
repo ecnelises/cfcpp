@@ -125,9 +125,15 @@ Frame::Frame(const Function &f, Target t)
   }
   for (auto &x : f.code)
     if (x.op == Alloc) {
-      bytes = align_up(bytes, x.extra);
-      object[x.dst] = bytes;
-      bytes += int(x.imm);
+      if (x.extra > 16) {
+        bytes = align_up(bytes, 16);
+        object[x.dst] = bytes;
+        bytes += int(x.imm) + x.extra - 16;
+      } else {
+        bytes = align_up(bytes, x.extra);
+        object[x.dst] = bytes;
+        bytes += int(x.imm);
+      }
     }
   bytes = align_up(bytes, 8);
   // Keep incoming arguments and values crossing a block boundary in dedicated
@@ -247,6 +253,7 @@ Image generate(const Module &m, bool listing) {
     auto k = d.thread_storage ? ThreadData : d.readonly ? RoData : Writable;
     auto &s = im.seg[k];
     s.align(d.align);
+    s.max_align = std::max(s.max_align, uint32_t(d.align));
     bool descriptor = d.thread_storage && m.target.os == Target::Darwin;
     if (descriptor)
       darwin_tlv(im, d);

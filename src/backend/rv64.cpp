@@ -449,10 +449,16 @@ struct RV64 : Encoder {
         literal(a, normalize(x.imm, x.type));
         save(x.dst);
         break;
-      case Alloc:
-        add_offset(a, sp, frame.object[x.dst]);
+      case Alloc: {
+        int offset = frame.object[x.dst] + (x.extra > 16 ? x.extra - 16 : 0);
+        add_offset(a, sp, offset);
+        if (x.extra > 16) {
+          literal(b, ~uint64_t(x.extra - 1));
+          r(a, a, b, 7); // and a, a, b
+        }
         save(x.dst);
         break;
+      }
       case ThreadAddr:
       case Addr: {
         if (x.op == ThreadAddr) {
