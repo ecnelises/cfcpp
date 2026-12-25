@@ -77,10 +77,13 @@ where an alias or inherited member is introduced.
 
 The overload log can contain a `lookup.excluded` event for a later
 declaration or introduction, even if ADL subsequently finds the same
-entity. This evidence is local to one compilation. Remaining work
-includes moving direct parser table reads behind these queries,
-checking more non-dependent expressions in unused definitions and
-recording complete lookup paths for qualified names.
+entity. This evidence is local to one compilation. Definition-time checks in
+`Parser::check_definition_names` now scan multi-statement template
+bodies with block-scoped local declaration tracking, diagnose missing
+qualified namespace names (where ADL never applies), and diagnose
+missing unqualified calls whose arguments are strictly non-dependent.
+Remaining work includes moving direct parser table reads behind these
+queries and recording complete lookup paths for qualified names.
 
 ## Retry a parenthesized expression
 

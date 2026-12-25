@@ -2725,3 +2725,10 @@ support = "partial"
 positive = ["modules/member-defaults"]
 negative = ["diagnostics/field-pattern-narrow"]
 boundary = ["modules/reflect-member-defaults"]
+
+[template-definition-lookup]
+clause = "temp.res"
+claim = "Non-dependent identifiers, qualified namespace lookups, and calls with strictly non-dependent arguments are diagnosed at template definition time while preserving ADL, locals, and block using-directives."
+support = "partial"
+positive = ["templates/lookup-unused-adl-preserved"]
+negative = ["diagnostics/lookup-unused-qualified", "diagnostics/lookup-unused-expr", "diagnostics/lookup-unused-call-nondep"]

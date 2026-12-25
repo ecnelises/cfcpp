@@ -41,7 +41,9 @@ library requirement with a reproducible example.
    Out-of-class definitions bind renamed parameters by position.
    Template arguments carry translation-unit identity
    into object emission. Continue moving parser table reads behind
-   shared queries and checking non-dependent names at definition time.
+   shared queries. Definition-time non-dependent checks now cover
+   multi-statement function templates, simple locals, qualified
+   namespace names and calls with strictly non-dependent arguments.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
    covers nested aliases, class template-ids, type defaults and
    [integer expressions](../src/front/dependent_value.cpp) in mixed

@@ -396,45 +396,671 @@ void Parser::template_parameters(Template &def) {
     def.params.push_back(std::move(param));
   }
 }
-// [temp.res] Check simple non-dependent name uses at the definition,
-// without forming the template's signature or instantiating its body.
-// This first expression subset has no local declarations or class context.
-// Calls with possible associated namespaces still need dependent lookup.
+// [temp.res] Check non-dependent name uses at the definition, without forming
+// the template's signature or instantiating its body. Handles multi-statement
+// bodies, simple local declarations, qualified namespace names (no ADL), and
+// calls whose arguments are strictly non-dependent.
 void Parser::check_definition_names(const Template &def,
                                     const vector<Tokens> &forms,
                                     size_t body) const {
   if (def.owner || def.friend_class || fn || owner || def.guide ||
-      def.body.size() < body + 4 || !def.body[body].is("{") ||
-      !def.body.back().is("}") || !def.body[def.body.size() - 2].is(";"))
+      body >= def.body.size() || !def.body[body].is("{"))
     return;
-  auto expr = std::span(def.body).subspan(body + 1, def.body.size() - body - 3);
-  if (expr.front().is("return"))
-    expr = expr.subspan(1);
-  if (expr.empty() || !expr.front().id())
-    return;
-  auto &name = expr.front();
-  if (keyword(name.text) || name.template_parameter ||
-      name.text.starts_with("__") || name.is(unqualified(def.name)) ||
-      std::ranges::any_of(def.params, [&](auto &p) { return name.is(p.name); }))
-    return;
-  for (auto &form : forms)
-    if (std::ranges::find(form, name.text, &Token::text) != form.end())
-      return;
-  if (expr.size() > 1) {
-    if (!expr[1].is("(") || !expr.back().is(")"))
-      return;
-    for (auto &arg : expr.subspan(2, expr.size() - 3))
-      if (!arg.is(",") && !arg.is("true") && !arg.is("false") &&
-          !arg.is("nullptr") &&
-          (arg.kind != Kind::Number ||
-           arg.text.find_first_not_of("0123456789") != string::npos))
-        return;
+  size_t close = body + 1;
+  for (int depth = 1; close < def.body.size() && depth; ++close) {
+    if (def.body[close].is("{"))
+      ++depth;
+    else if (def.body[close].is("}"))
+      --depth;
   }
-  if (!lookup(name.text, &name.loc) &&
-      !lookup_type(name.text, true, &name.loc) &&
-      function_paths(name.text).empty())
-    diagnostic(name.loc, "use of undeclared identifier '" + name.text + "'",
-               "E.lookup.name");
+  if (close == body + 1 || !def.body[close - 1].is("}"))
+    return;
+  auto body_end = close - 1;
+
+  auto is_tparam = [&](string_view name) {
+    return std::ranges::any_of(def.params,
+                               [&](const auto &p) { return p.name == name; });
+  };
+  auto is_builtin_type = [](string_view word) {
+    return word == "bool" || word == "char" || word == "char8_t" ||
+           word == "char16_t" || word == "char32_t" || word == "wchar_t" ||
+           word == "short" || word == "int" || word == "long" ||
+           word == "signed" || word == "unsigned" || word == "float" ||
+           word == "double" || word == "void";
+  };
+  auto is_qualifier = [](string_view word) {
+    return word == "const" || word == "volatile" || word == "constexpr" ||
+           word == "consteval" || word == "constinit" || word == "static" ||
+           word == "inline" || word == "mutable" || word == "register" ||
+           word == "extern" || word == "thread_local";
+  };
+
+  FileSet all_params, nondep_params;
+  for (auto &form : forms) {
+    auto eq = std::find_if(form.begin(), form.end(),
+                           [](const Token &t) { return t.is("="); });
+    auto decl = std::span(form.begin(), eq);
+    if (decl.empty())
+      continue;
+    bool dependent = false;
+    bool has_builtin = false;
+    bool has_other_type = false;
+    for (auto &t : decl) {
+      if (t.is("auto") || t.is("...") || t.is("decltype") ||
+          (t.id() && is_tparam(t.text)))
+        dependent = true;
+      else if (is_builtin_type(t.text))
+        has_builtin = true;
+      else if (!is_qualifier(t.text) && !t.is("*") && !t.is("&") &&
+               !t.is("&&") && &t != &decl.back())
+        has_other_type = true;
+    }
+    if (decl.back().id() && !keyword(decl.back().text)) {
+      all_params.insert(decl.back().text);
+      if (!dependent && has_builtin && !has_other_type)
+        nondep_params.insert(decl.back().text);
+    } else if (decl.back().is("]") || decl.back().is(")")) {
+      // Extract names from array (`T data[]`, `T (&a)[N]`) and function
+      // pointer (`U (*fn)(int)`) parameter declarators.
+      size_t idx = decl.size();
+      while (idx > 0 && (decl[idx - 1].is("]") || decl[idx - 1].is(")"))) {
+        string_view close_tok = decl[idx - 1].text;
+        string_view open_tok = close_tok == "]" ? "[" : "(";
+        int depth = 1;
+        --idx;
+        while (idx > 0 && depth) {
+          --idx;
+          if (decl[idx].is(close_tok))
+            ++depth;
+          else if (decl[idx].is(open_tok))
+            --depth;
+        }
+        if (idx > 0 && decl[idx].is("(") && close_tok == ")") {
+          // If this paren group wraps a declarator name like `(*fn)`, check it.
+          for (size_t j = idx + 1; j < decl.size() && !decl[j].is(")"); ++j) {
+            if (decl[j].id() && !keyword(decl[j].text) &&
+                (decl[j - 1].is("*") || decl[j - 1].is("&") ||
+                 decl[j - 1].is("&&") || decl[j - 1].is("("))) {
+              all_params.insert(decl[j].text);
+              idx = 0;
+              break;
+            }
+          }
+          if (!idx)
+            break;
+        }
+      }
+      if (idx > 0 && decl[idx - 1].is(")") && idx >= 2 && decl[idx - 2].id() &&
+          !keyword(decl[idx - 2].text))
+        all_params.insert(decl[idx - 2].text);
+      else if (idx > 0 && decl[idx - 1].id() && !keyword(decl[idx - 1].text))
+        all_params.insert(decl[idx - 1].text);
+    }
+  }
+
+  auto resolve_ns = [&](const string &id) -> string {
+    if (id == "::")
+      return "::";
+    auto check = [&](const string &candidate) -> string {
+      if (ctx.namespaces.contains(candidate))
+        return candidate;
+      if (auto it = ctx.namespace_alias.find(candidate);
+          it != ctx.namespace_alias.end())
+        return it->second;
+      return {};
+    };
+    if (id.starts_with("::"))
+      return check(id.substr(2));
+    for (auto &p : paths(id)) {
+      if (auto found = check(p); !found.empty())
+        return found;
+    }
+    return {};
+  };
+
+  auto exists_name = [&](const string &name, const Loc &loc) {
+    if (lookup(name, &loc) || lookup_type(name, true, &loc) ||
+        !function_paths(name).empty())
+      return true;
+    for (auto &p : paths(name))
+      if (ctx.namespaces.contains(p) || ctx.namespace_alias.contains(p) ||
+          ctx.generic.contains(p))
+        return true;
+    return false;
+  };
+
+  auto is_type_template = [&](string_view name) {
+    for (auto &p : paths(string(name))) {
+      if (auto it = ctx.generic.find(p); it != ctx.generic.end()) {
+        for (auto *t : it->second)
+          if (t && (t->record || t->alias))
+            return true;
+      }
+    }
+    return false;
+  };
+
+  auto skip_angles = [&](size_t open) -> size_t {
+    int angles = 1;
+    size_t a = open + 1;
+    for (; a < body_end && angles; ++a) {
+      if (def.body[a].is("<"))
+        ++angles;
+      else if (def.body[a].is(">"))
+        --angles;
+      else if (def.body[a].is(">>"))
+        angles -= 2;
+      else if (def.body[a].is(";"))
+        break;
+    }
+    return angles == 0 ? a : open;
+  };
+
+  auto skip_nested_type_tail = [&](size_t k) -> size_t {
+    while (k + 1 < body_end && def.body[k].is("::")) {
+      size_t n = k + 1;
+      if (n < body_end && def.body[n].is("template"))
+        ++n;
+      if (n >= body_end || !def.body[n].id() || keyword(def.body[n].text))
+        break;
+      ++n;
+      if (n < body_end && def.body[n].is("<")) {
+        size_t after = skip_angles(n);
+        if (after == n)
+          break;
+        n = after;
+      }
+      k = n;
+    }
+    return k;
+  };
+
+  auto exists_qualified = [&](const string &full, const Loc &loc) {
+    string trimmed = full.starts_with("::") ? full.substr(2) : full;
+    if (trimmed == def.name || full == def.name || lookup(full, &loc) ||
+        lookup_type(full, true, &loc) || !function_paths(full).empty() ||
+        ctx.namespaces.contains(trimmed) ||
+        ctx.namespace_alias.contains(trimmed) ||
+        ctx.generic.contains(trimmed) || ctx.globals.contains(trimmed) ||
+        ctx.names.contains(trimmed) || ctx.overloads.contains(trimmed))
+      return true;
+    if (full.starts_with("::")) {
+      if (ctx.generic.contains(full) || ctx.globals.contains(full) ||
+          ctx.names.contains(full) || ctx.overloads.contains(full))
+        return true;
+    }
+    return false;
+  };
+
+  auto nondep_args = [&](size_t lparen, size_t rparen) {
+    for (size_t k = lparen + 1; k < rparen; ++k) {
+      auto &t = def.body[k];
+      if (t.is(",") || t.is("(") || t.is(")") || t.is("true") ||
+          t.is("false") || t.is("nullptr") || t.kind == Kind::Number ||
+          t.kind == Kind::Character || t.kind == Kind::String)
+        continue;
+      if (t.id() && nondep_params.contains(t.text))
+        continue;
+      if (t.kind == Kind::Punct &&
+          (t.is("+") || t.is("-") || t.is("*") || t.is("/") || t.is("%") ||
+           t.is("~") || t.is("!") || t.is("&") || t.is("|") || t.is("^") ||
+           t.is("<<") || t.is(">>") || t.is("<") || t.is("<=") || t.is(">") ||
+           t.is(">=") || t.is("==") || t.is("!=") || t.is("&&") || t.is("||")))
+        continue;
+      return false;
+    }
+    return true;
+  };
+
+  auto match_delim = [&](size_t open, string_view l, string_view r) -> size_t {
+    int depth = 1;
+    for (size_t k = open + 1; k < body_end && depth; ++k) {
+      if (def.body[k].is(l))
+        ++depth;
+      else if (def.body[k].is(r)) {
+        if (--depth == 0)
+          return k;
+      }
+    }
+    return body_end;
+  };
+
+  vector<FileSet> local_scopes(1);
+  vector<bool> opaque_scopes(1, false);
+  auto is_local = [&](string_view name) {
+    if (all_params.contains(string(name)))
+      return true;
+    for (auto &scope : local_scopes)
+      if (scope.contains(string(name)))
+        return true;
+    return false;
+  };
+  auto is_opaque = [&]() {
+    return std::ranges::any_of(opaque_scopes, [](bool b) { return b; });
+  };
+  auto skip_member_prev = [&](size_t i) {
+    if (i <= body)
+      return false;
+    auto &prev = def.body[i - 1];
+    return prev.is(".") || prev.is("->") || prev.is(".*") || prev.is("->*") ||
+           prev.is("::") || prev.is("template") || prev.is("~") ||
+           prev.is("operator") || prev.is("goto") || prev.is("struct") ||
+           prev.is("class") || prev.is("union") || prev.is("enum") ||
+           prev.is("typename") || prev.is("namespace");
+  };
+  auto is_stmt_boundary = [&](size_t i) {
+    if (i <= body + 1)
+      return true;
+    auto &prev = def.body[i - 1];
+    return prev.is("{") || prev.is("}") || prev.is(";") ||
+           (prev.is("(") && i >= body + 2 &&
+            (def.body[i - 2].is("for") || def.body[i - 2].is("if") ||
+             def.body[i - 2].is("while") || def.body[i - 2].is("switch")));
+  };
+  auto looks_like_lambda = [&](size_t rbracket) {
+    if (rbracket + 1 >= body_end)
+      return false;
+    auto &next = def.body[rbracket + 1];
+    return next.is("(") || next.is("{") || next.is("<") || next.is("mutable") ||
+           next.is("constexpr") || next.is("consteval") || next.is("->") ||
+           next.is("noexcept") || next.is("static") || next.is("requires") ||
+           next.is("[[");
+  };
+
+  for (size_t i = body + 1; i < body_end; ++i) {
+    auto &tok = def.body[i];
+    if (tok.is("{")) {
+      local_scopes.emplace_back();
+      opaque_scopes.push_back(false);
+      continue;
+    }
+    if (tok.is("}")) {
+      if (local_scopes.size() > 1) {
+        local_scopes.pop_back();
+        opaque_scopes.pop_back();
+      }
+      continue;
+    }
+    if (tok.is("[") && i + 1 < body_end && def.body[i + 1].is("[")) {
+      auto end = specifier_end(def.body, i);
+      if (end > i)
+        i = end - 1;
+      continue;
+    }
+    if (tok.is("requires")) {
+      size_t k = i + 1;
+      if (k < body_end && def.body[k].is("("))
+        k = match_delim(k, "(", ")") + 1;
+      if (k < body_end && def.body[k].is("{"))
+        i = match_delim(k, "{", "}");
+      continue;
+    }
+    if (tok.is("using") || tok.is("typedef")) {
+      opaque_scopes.back() = true;
+      while (i < body_end && !def.body[i].is(";"))
+        ++i;
+      continue;
+    }
+    if (tok.is("struct") || tok.is("class") || tok.is("union") ||
+        tok.is("enum")) {
+      if (is_stmt_boundary(i))
+        opaque_scopes.back() = true;
+      continue;
+    }
+    if (tok.is("catch") && i + 1 < body_end && def.body[i + 1].is("(")) {
+      auto rp = match_delim(i + 1, "(", ")");
+      if (rp < body_end && rp > i + 2 && def.body[rp - 1].id() &&
+          !keyword(def.body[rp - 1].text)) {
+        if (rp + 1 < body_end && def.body[rp + 1].is("{")) {
+          // Record the exception parameter inside the handler's own scope.
+          local_scopes.emplace_back();
+          opaque_scopes.push_back(false);
+          local_scopes.back().insert(def.body[rp - 1].text);
+          i = rp + 1;
+          continue;
+        }
+      }
+      i = rp;
+      continue;
+    }
+    if (tok.is("[") && !skip_member_prev(i)) {
+      auto rb = match_delim(i, "[", "]");
+      if (rb < body_end && looks_like_lambda(rb)) {
+        size_t k = rb + 1;
+        while (k < body_end && !def.body[k].is("{") && !def.body[k].is(";")) {
+          if (def.body[k].is("("))
+            k = match_delim(k, "(", ")");
+          ++k;
+        }
+        if (k < body_end && def.body[k].is("{"))
+          i = match_delim(k, "{", "}");
+        continue;
+      }
+    }
+    // Simple local variable declarations (auto, builtin types, known types,
+    // class/alias templates, template type parameters, `typename ...::type`,
+    // qualified types, or structured bindings).
+    auto is_decl_start = [&]() {
+      if (!is_stmt_boundary(i))
+        return false;
+      if (tok.is("auto") || tok.is("typename") || tok.is("decltype") ||
+          is_qualifier(tok.text) || is_builtin_type(tok.text))
+        return true;
+      if (tok.is("::") && i + 1 < body_end && def.body[i + 1].id())
+        return true;
+      if (!tok.id() || keyword(tok.text))
+        return false;
+      if (is_tparam(tok.text) || lookup_type(tok.text, false) ||
+          is_type_template(tok.text))
+        return true;
+      return i + 1 < body_end && def.body[i + 1].is("::") &&
+             !is_local(tok.text);
+    };
+    if (is_decl_start()) {
+      size_t k = i;
+      bool saw_auto = false, saw_type = false;
+      while (k < body_end && is_qualifier(def.body[k].text))
+        ++k;
+      if (k < body_end && def.body[k].is("decltype") && k + 1 < body_end &&
+          def.body[k + 1].is("(")) {
+        k = match_delim(k + 1, "(", ")");
+        if (k < body_end)
+          ++k;
+        saw_type = true;
+      } else if (k < body_end && def.body[k].is("typename")) {
+        ++k;
+        if (k < body_end && def.body[k].is("::"))
+          ++k;
+        if (k < body_end && def.body[k].id() && !keyword(def.body[k].text)) {
+          ++k;
+          if (k < body_end && def.body[k].is("<")) {
+            size_t after = skip_angles(k);
+            if (after != k)
+              k = after;
+          }
+          k = skip_nested_type_tail(k);
+          saw_type = true;
+        }
+      } else if (k < body_end &&
+                 (def.body[k].is("::") ||
+                  (def.body[k].id() && !keyword(def.body[k].text) &&
+                   k + 1 < body_end && def.body[k + 1].is("::")))) {
+        size_t qstart = k;
+        string ns_path;
+        bool invalid_ns = false;
+        bool valid_ns = false;
+        if (def.body[k].is("::")) {
+          ns_path = "::";
+          ++k;
+          valid_ns = true;
+        } else {
+          auto resolved = resolve_ns(def.body[k].text);
+          if (!resolved.empty()) {
+            ns_path = std::move(resolved);
+            k += 2;
+            valid_ns = true;
+          }
+        }
+        if (valid_ns) {
+          while (k < body_end && def.body[k].id() &&
+                 !keyword(def.body[k].text)) {
+            auto &seg = def.body[k];
+            if (seg.is("template") || seg.is("operator"))
+              break;
+            string full =
+                ns_path == "::" ? "::" + seg.text : ns_path + "::" + seg.text;
+            if (k + 1 < body_end && def.body[k + 1].is("::")) {
+              auto nested = resolve_ns(full);
+              if (!nested.empty()) {
+                ns_path = std::move(nested);
+                k += 2;
+                continue;
+              }
+              if (!exists_qualified(full, seg.loc)) {
+                diagnostic(seg.loc,
+                           "use of undeclared identifier '" + full + "'",
+                           "E.lookup.name");
+                invalid_ns = true;
+              }
+              ++k;
+              if (k < body_end && def.body[k].is("<")) {
+                size_t after = skip_angles(k);
+                if (after != k)
+                  k = after;
+              }
+              k = skip_nested_type_tail(k);
+              saw_type = !invalid_ns;
+              break;
+            }
+            if (!exists_qualified(full, seg.loc)) {
+              // Defer non-type lookups only if not a namespace-qualified error.
+              diagnostic(seg.loc, "use of undeclared identifier '" + full + "'",
+                         "E.lookup.name");
+              invalid_ns = true;
+              break;
+            }
+            ++k;
+            if (k < body_end && def.body[k].is("<")) {
+              size_t after = skip_angles(k);
+              if (after != k)
+                k = after;
+            }
+            k = skip_nested_type_tail(k);
+            saw_type = !invalid_ns &&
+                       (lookup_type(full, true, &seg.loc) != nullptr ||
+                        is_type_template(full) || def.body[k - 1].is(">") ||
+                        def.body[k - 1].is(">>"));
+            break;
+          }
+          if (!saw_type && !invalid_ns)
+            k = qstart;
+        } else {
+          // Dependent or class-qualified type name such as `T::type x;`.
+          ++k;
+          k = skip_nested_type_tail(k);
+          saw_type = k > qstart + 1;
+        }
+      } else {
+        while (k < body_end &&
+               (is_qualifier(def.body[k].text) ||
+                is_builtin_type(def.body[k].text) || def.body[k].is("auto") ||
+                (def.body[k].id() && !keyword(def.body[k].text) &&
+                 (is_tparam(def.body[k].text) ||
+                  (!saw_type && (lookup_type(def.body[k].text, false) ||
+                                 is_type_template(def.body[k].text))))))) {
+          saw_auto |= def.body[k].is("auto");
+          saw_type |= is_builtin_type(def.body[k].text) ||
+                      (def.body[k].id() && !keyword(def.body[k].text) &&
+                       (is_tparam(def.body[k].text) ||
+                        lookup_type(def.body[k].text, false) != nullptr ||
+                        is_type_template(def.body[k].text)));
+          ++k;
+        }
+        if (saw_type && k < body_end && def.body[k].is("<")) {
+          size_t after = skip_angles(k);
+          if (after != k)
+            k = after;
+        }
+        if (saw_type)
+          k = skip_nested_type_tail(k);
+      }
+      if (saw_auto || saw_type) {
+        while (k < body_end &&
+               (def.body[k].is("*") || def.body[k].is("&") ||
+                def.body[k].is("&&") || is_qualifier(def.body[k].text)))
+          ++k;
+        if (saw_auto && k < body_end && def.body[k].is("[")) {
+          auto rb = match_delim(k, "[", "]");
+          for (size_t b = k + 1; b < rb; ++b)
+            if (def.body[b].id() && !keyword(def.body[b].text))
+              local_scopes.back().insert(def.body[b].text);
+          i = rb;
+          continue;
+        }
+        // Parenthesized pointer/reference declarator such as `int (*p)(T) =
+        // ...`.
+        if (k + 3 < body_end && def.body[k].is("(") &&
+            (def.body[k + 1].is("*") || def.body[k + 1].is("&") ||
+             def.body[k + 1].is("&&")) &&
+            def.body[k + 2].id() && !keyword(def.body[k + 2].text) &&
+            def.body[k + 3].is(")")) {
+          local_scopes.back().insert(def.body[k + 2].text);
+          i = k + 3;
+          continue;
+        }
+        if (k < body_end && def.body[k].id() && !keyword(def.body[k].text) &&
+            (k + 1 >= body_end || def.body[k + 1].is("=") ||
+             def.body[k + 1].is(";") || def.body[k + 1].is(",") ||
+             def.body[k + 1].is("{") || def.body[k + 1].is("(") ||
+             def.body[k + 1].is(":") || def.body[k + 1].is(")") ||
+             def.body[k + 1].is("["))) {
+          size_t first_name = k;
+          // Record every declarator in comma-separated declarations such as
+          // `bool dot = false, any = false, sticky = false;`.
+          while (k < body_end) {
+            while (k < body_end &&
+                   (def.body[k].is("*") || def.body[k].is("&") ||
+                    def.body[k].is("&&") || is_qualifier(def.body[k].text)))
+              ++k;
+            if (k < body_end && def.body[k].id() && !keyword(def.body[k].text))
+              local_scopes.back().insert(def.body[k].text);
+            else
+              break;
+            ++k;
+            int parens = 0, brackets = 0, braces = 0;
+            while (k < body_end) {
+              auto &cur = def.body[k];
+              if (cur.is("("))
+                ++parens;
+              else if (cur.is(")") && parens)
+                --parens;
+              else if (cur.is("["))
+                ++brackets;
+              else if (cur.is("]") && brackets)
+                --brackets;
+              else if (cur.is("{"))
+                ++braces;
+              else if (cur.is("}") && braces)
+                --braces;
+              else if (!parens && !brackets && !braces &&
+                       (cur.is(",") || cur.is(";") || cur.is(":") ||
+                        cur.is(")")))
+                break;
+              ++k;
+            }
+            if (k >= body_end || !def.body[k].is(","))
+              break;
+            ++k;
+          }
+          // Skip past the first declarator name only so initializers are
+          // checked.
+          i = first_name;
+          continue;
+        }
+      }
+    }
+    if (skip_member_prev(i))
+      continue;
+    // Label: `id:` (single colon, not `::`).
+    if (is_stmt_boundary(i) && tok.id() && !keyword(tok.text) &&
+        i + 1 < body_end && def.body[i + 1].is(":")) {
+      ++i;
+      continue;
+    }
+    // Qualified namespace name (ADL never applies to qualified names).
+    if ((tok.is("::") &&
+         !(i > body && (def.body[i - 1].is(">") || def.body[i - 1].is(">>") ||
+                        def.body[i - 1].is(")") || def.body[i - 1].is("]") ||
+                        def.body[i - 1].id()))) ||
+        (tok.id() && !keyword(tok.text) && !is_tparam(tok.text) &&
+         !is_local(tok.text) && i + 1 < body_end && def.body[i + 1].is("::"))) {
+      string ns_path;
+      size_t k = i;
+      if (tok.is("::")) {
+        ns_path = "::";
+        k = i + 1;
+      } else {
+        auto resolved = resolve_ns(tok.text);
+        if (resolved.empty()) {
+          // Class or dependent qualifier: skip the entire chain.
+          k = i;
+          while (k + 1 < body_end && def.body[k + 1].is("::")) {
+            k += 2;
+            if (k < body_end && def.body[k].is("template"))
+              ++k;
+          }
+          i = k;
+          continue;
+        }
+        ns_path = std::move(resolved);
+        k = i + 2;
+      }
+      while (k < body_end && def.body[k].id() && !keyword(def.body[k].text)) {
+        auto &seg = def.body[k];
+        if (seg.is("template") || seg.is("operator"))
+          break;
+        string full =
+            ns_path == "::" ? "::" + seg.text : ns_path + "::" + seg.text;
+        if (k + 1 < body_end && def.body[k + 1].is("::")) {
+          auto nested = resolve_ns(full);
+          if (!nested.empty()) {
+            ns_path = std::move(nested);
+            k += 2;
+            continue;
+          }
+          if (!exists_qualified(full, seg.loc))
+            diagnostic(seg.loc, "use of undeclared identifier '" + full + "'",
+                       "E.lookup.name");
+          k += 2;
+          // Skip the rest of a class/dependent nested-name chain.
+          while (k < body_end && (def.body[k].id() || def.body[k].is("::") ||
+                                  def.body[k].is("template")))
+            ++k;
+          if (k > i)
+            k -= 1;
+          break;
+        }
+        if (!exists_qualified(full, seg.loc))
+          diagnostic(seg.loc, "use of undeclared identifier '" + full + "'",
+                     "E.lookup.name");
+        break;
+      }
+      i = k;
+      continue;
+    }
+    if (!tok.id() || keyword(tok.text) || tok.template_parameter ||
+        tok.text.starts_with("__") || tok.is("true") || tok.is("false") ||
+        tok.is("nullptr") || tok.is("this") || tok.is(unqualified(def.name)) ||
+        is_tparam(tok.text) || is_local(tok.text) || is_opaque())
+      continue;
+    // Skip C++20 unqualified template-id calls (P0846R0 ADL template calls).
+    if (i + 1 < body_end && def.body[i + 1].is("<")) {
+      int angles = 1;
+      size_t k = i + 2;
+      for (; k < body_end && angles; ++k) {
+        if (def.body[k].is("<"))
+          ++angles;
+        else if (def.body[k].is(">"))
+          --angles;
+        else if (def.body[k].is(">>"))
+          angles -= 2;
+        else if (def.body[k].is(";"))
+          break;
+      }
+      if (angles == 0 && k < body_end && def.body[k].is("("))
+        continue;
+      if (angles == 0)
+        continue;
+    }
+    if (i + 1 < body_end && def.body[i + 1].is("(")) {
+      auto rp = match_delim(i + 1, "(", ")");
+      if (rp == body_end || !nondep_args(i + 1, rp))
+        continue;
+    }
+    if (!exists_name(tok.text, tok.loc))
+      diagnostic(tok.loc, "use of undeclared identifier '" + tok.text + "'",
+                 "E.lookup.name");
+  }
 }
 
 void Parser::invent_parameters(Template &def) {
