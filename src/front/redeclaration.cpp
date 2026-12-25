@@ -176,6 +176,9 @@ bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
 struct Signature {
   string value, constant, exception;
   string constraint_key, conversion_key, tail_key;
+  string trailing_requires_key;
+  Tokens result_tokens;
+  vector<Tokens> param_tokens;
   vector<string> param_keys;
   Tokens object_param;
   bool is_const = false, is_volatile = false;
@@ -281,6 +284,7 @@ std::optional<Signature> signature(const Template &def, Names mapping,
     i = next;
   }
   auto result_type = key(leading_type, names);
+  result.result_tokens = leading_type;
   auto open = i + width;
   if (open >= body.size())
     return {};
@@ -317,6 +321,7 @@ std::optional<Signature> signature(const Template &def, Names mapping,
     if (skip_object && pi == 0)
       result.object_param = param;
     else {
+      result.param_tokens.push_back(param);
       result.param_keys.push_back(pkey);
       result.value += "|" + pkey;
     }
@@ -390,12 +395,256 @@ std::optional<Signature> signature(const Template &def, Names mapping,
       nesting += int(token.is("(") || token.is("[") || token.is("{")) -
                  int(token.is(")") || token.is("]") || token.is("}"));
     }
-    result_type = key(body.subspan(first, suffix - first), names);
+    result.result_tokens.assign(body.begin() + first, body.begin() + suffix);
+    result_type = key(result.result_tokens, names);
   }
-  result.tail_key = ")" + key(body.subspan(suffix, stop - suffix), names) +
-                    "$R " + result_type;
+  result.trailing_requires_key =
+      key(body.subspan(suffix, stop - suffix), names);
+  result.tail_key = ")" + result.trailing_requires_key + "$R " + result_type;
   result.value += result.tail_key;
   return result;
+}
+
+void replace_tokens(Tokens &target, const Map<Tokens> &replacements) {
+  Tokens out;
+  bool qualified = false;
+  for (auto &token : target) {
+    if (!qualified && token.id()) {
+      if (auto it = replacements.find(token.text); it != replacements.end()) {
+        out.insert(out.end(), it->second.begin(), it->second.end());
+        qualified = false;
+        continue;
+      }
+    }
+    out.push_back(token);
+    qualified = selector(token) || (qualified && token.is("template"));
+  }
+  target = std::move(out);
+}
+
+Tokens type_to_tokens(Ty type, const Loc &loc) {
+  Tokens out;
+  if (!type)
+    return out;
+  if (type->array()) {
+    out = type_to_tokens(type->elem, loc);
+    out.push_back({Kind::Punct, "[", loc});
+    if (type->count > 0)
+      out.push_back({Kind::Number, to_string(type->count), loc});
+    out.push_back({Kind::Punct, "]", loc});
+    return out;
+  }
+  if (type->ptr()) {
+    out = type_to_tokens(type->elem, loc);
+    out.push_back({Kind::Punct, "*", loc});
+    if (type->is_const)
+      out.push_back({Kind::Id, "const", loc});
+    if (type->is_volatile)
+      out.push_back({Kind::Id, "volatile", loc});
+    return out;
+  }
+  if (type->ref()) {
+    out = type_to_tokens(type->elem, loc);
+    out.push_back({Kind::Punct, type->k == K::RRef ? "&&" : "&", loc});
+    return out;
+  }
+  if (type->is_const)
+    out.push_back({Kind::Id, "const", loc});
+  if (type->is_volatile)
+    out.push_back({Kind::Id, "volatile", loc});
+  auto name = string_view(type->plain->name);
+  size_t pos = 0;
+  while (pos < name.size()) {
+    while (pos < name.size() && name[pos] == ' ')
+      ++pos;
+    if (pos >= name.size())
+      break;
+    if (name.substr(pos, 2) == "::") {
+      out.push_back({Kind::Punct, "::", loc});
+      pos += 2;
+      continue;
+    }
+    size_t start = pos;
+    while (pos < name.size() && name[pos] != ' ' && name.substr(pos, 2) != "::")
+      ++pos;
+    out.push_back({Kind::Id, string(name.substr(start, pos - start)), loc});
+  }
+  return out;
+}
+
+Tokens apply_cv(Tokens tokens, bool add_c, bool add_v, const Loc &loc) {
+  if ((!add_c && !add_v) || tokens.empty())
+    return tokens;
+  if (tokens.back().is("&") || tokens.back().is("&&"))
+    return tokens;
+  int angle = 0, paren = 0;
+  bool has_top_star = false;
+  bool top_c = false, top_v = false;
+  size_t last_star = tokens.size();
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto &t = tokens[i];
+    if (t.is("<"))
+      ++angle;
+    else if (t.is(">") && angle > 0)
+      --angle;
+    else if (t.is(">>") && angle > 0)
+      angle = std::max(0, angle - 2);
+    else if (t.is("("))
+      ++paren;
+    else if (t.is(")") && paren > 0)
+      --paren;
+    else if (!angle && !paren && t.is("*")) {
+      has_top_star = true;
+      last_star = i;
+      top_c = top_v = false;
+    } else if (!angle && !paren && t.is("const"))
+      top_c = true;
+    else if (!angle && !paren && t.is("volatile"))
+      top_v = true;
+  }
+  if (has_top_star) {
+    size_t insert_at = last_star + 1;
+    while (insert_at < tokens.size() &&
+           (tokens[insert_at].is("const") || tokens[insert_at].is("volatile")))
+      ++insert_at;
+    if (add_v && !top_v)
+      tokens.insert(tokens.begin() + insert_at,
+                    Token{Kind::Id, "volatile", loc});
+    if (add_c && !top_c)
+      tokens.insert(tokens.begin() + insert_at, Token{Kind::Id, "const", loc});
+  } else {
+    if (add_v && !top_v)
+      tokens.insert(tokens.begin(), Token{Kind::Id, "volatile", loc});
+    if (add_c && !top_c)
+      tokens.insert(tokens.begin(), Token{Kind::Id, "const", loc});
+  }
+  return tokens;
+}
+
+Tokens collapse_refs_and_cv(Tokens tokens) {
+  if (tokens.empty())
+    return tokens;
+  Tokens collapsed;
+  for (auto &t : tokens) {
+    if ((t.is("&") || t.is("&&")) && !collapsed.empty() &&
+        (collapsed.back().is("&") || collapsed.back().is("&&"))) {
+      bool either_lref = collapsed.back().is("&") || t.is("&");
+      collapsed.back().text = either_lref ? "&" : "&&";
+      continue;
+    }
+    collapsed.push_back(std::move(t));
+  }
+  int angle = 0, paren = 0;
+  bool has_top_star = false;
+  bool lead_c = false, lead_v = false;
+  for (size_t i = 0; i < collapsed.size(); ++i) {
+    auto &t = collapsed[i];
+    if (t.is("<"))
+      ++angle;
+    else if (t.is(">") && angle > 0)
+      --angle;
+    else if (t.is(">>") && angle > 0)
+      angle = std::max(0, angle - 2);
+    else if (t.is("("))
+      ++paren;
+    else if (t.is(")") && paren > 0)
+      --paren;
+    else if (!angle && !paren && (t.is("*") || t.is("[")))
+      has_top_star = true;
+  }
+  if (!has_top_star) {
+    Tokens body;
+    angle = paren = 0;
+    for (auto &t : collapsed) {
+      if (t.is("<"))
+        ++angle;
+      else if (t.is(">") && angle > 0)
+        --angle;
+      else if (t.is(">>") && angle > 0)
+        angle = std::max(0, angle - 2);
+      else if (t.is("("))
+        ++paren;
+      else if (t.is(")") && paren > 0)
+        --paren;
+      if (!angle && !paren && t.is("const"))
+        lead_c = true;
+      else if (!angle && !paren && t.is("volatile"))
+        lead_v = true;
+      else
+        body.push_back(std::move(t));
+    }
+    if (!body.empty()) {
+      Tokens result;
+      if (lead_c)
+        result.push_back({Kind::Id, "const", body.front().loc});
+      if (lead_v)
+        result.push_back({Kind::Id, "volatile", body.front().loc});
+      result.insert(result.end(), body.begin(), body.end());
+      return result;
+    }
+  }
+  return collapsed;
+}
+
+bool match_owner_type(const Tokens &raw_obj, const Record *owner, bool &out_c,
+                      bool &out_v, string &out_ref) {
+  auto obj = raw_obj;
+  if (obj.empty() || !obj.front().is("this"))
+    return false;
+  obj.erase(obj.begin());
+  out_ref.clear();
+  if (!obj.empty() && (obj.back().is("&") || obj.back().is("&&"))) {
+    out_ref = obj.back().text;
+    obj.pop_back();
+  }
+  out_c = out_v = false;
+  Tokens base;
+  int angle = 0, paren = 0;
+  for (auto &t : obj) {
+    if (t.is("<"))
+      ++angle;
+    else if (t.is(">") && angle > 0)
+      --angle;
+    else if (t.is(">>") && angle > 0)
+      angle = std::max(0, angle - 2);
+    else if (t.is("("))
+      ++paren;
+    else if (t.is(")") && paren > 0)
+      --paren;
+    if (!angle && !paren && t.is("const"))
+      out_c = true;
+    else if (!angle && !paren && t.is("volatile"))
+      out_v = true;
+    else
+      base.push_back(t);
+  }
+  if (base.empty())
+    return false;
+  size_t last_sep = base.size();
+  angle = 0;
+  for (size_t i = 0; i < base.size(); ++i) {
+    if (base[i].is("<"))
+      ++angle;
+    else if (base[i].is(">") && angle > 0)
+      --angle;
+    else if (base[i].is(">>") && angle > 0)
+      angle = std::max(0, angle - 2);
+    else if (!angle && base[i].is("::"))
+      last_sep = i;
+  }
+  Tokens type_name(last_sep == base.size() ? base.begin()
+                                           : base.begin() + last_sep + 1,
+                   base.end());
+  if (type_name.empty())
+    return false;
+  auto owner_name = unqualified(owner->name);
+  auto lt = owner_name.find('<');
+  string_view owner_base = lt == string::npos
+                               ? string_view(owner_name)
+                               : string_view(owner_name).substr(0, lt);
+  return type_name.front().text == owner_base ||
+         (owner->primary_template &&
+          type_name.front().text == unqualified(owner->primary_template->name));
 }
 } // namespace
 
@@ -455,93 +704,249 @@ std::optional<string> template_identity(const Template &def) {
   return out;
 }
 
+Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
+                                       unsigned depth) const {
+  if (depth >= 16 || tokens.empty())
+    return tokens;
+  Parser lexical(ctx, std::move(tokens));
+  lexical.scopes = def.environment;
+  lexical.ns = def.scope;
+  lexical.owner = def.owner;
+  Tokens out;
+  auto emit_id = [&](const string &id, const Loc &loc) {
+    size_t p = 0;
+    while (p < id.size()) {
+      if (id.substr(p, 2) == "::") {
+        out.push_back({Kind::Punct, "::", loc});
+        p += 2;
+      } else {
+        size_t s = p;
+        while (p < id.size() && id.substr(p, 2) != "::")
+          ++p;
+        out.push_back({Kind::Id, id.substr(s, p - s), loc});
+      }
+    }
+  };
+  while (!lexical.done()) {
+    bool pending_c = false, pending_v = false;
+    while (lexical.is("const") || lexical.is("volatile")) {
+      if (lexical.take("const"))
+        pending_c = true;
+      else if (lexical.take("volatile"))
+        pending_v = true;
+    }
+    auto emit_pending = [&](const Loc &loc) {
+      if (pending_c)
+        out.push_back({Kind::Id, "const", loc});
+      if (pending_v)
+        out.push_back({Kind::Id, "volatile", loc});
+      pending_c = pending_v = false;
+    };
+    if (lexical.done()) {
+      emit_pending(lexical.tokens.back().loc);
+      break;
+    }
+    if (lexical.is("typename")) {
+      lexical.pop();
+      if (lexical.done())
+        break;
+    }
+    if (!lexical.is("::") && !lexical.peek().id()) {
+      emit_pending(lexical.peek().loc);
+      out.push_back(lexical.pop());
+      continue;
+    }
+    if (keyword(lexical.peek().text)) {
+      emit_pending(lexical.peek().loc);
+      out.push_back(lexical.pop());
+      continue;
+    }
+    auto start_loc = lexical.peek().loc;
+    string id = lexical.take("::") ? "::" : "";
+    while (lexical.peek().id()) {
+      id += lexical.pop().text;
+      if (!lexical.take("::"))
+        break;
+      id += "::";
+      lexical.take("template");
+    }
+    bool is_param = !id.contains("::") &&
+                    std::ranges::find(def.params, id, &TemplateParam::name) !=
+                        def.params.end();
+    if (lexical.is("<")) {
+      auto actual = lexical.template_args();
+      const Template *alias_def = nullptr;
+      if (!is_param) {
+        for (auto &path : lexical.paths(id)) {
+          auto it = ctx.generic.find(path);
+          if (it == ctx.generic.end())
+            continue;
+          for (auto d : it->second)
+            if (d->alias) {
+              alias_def = d;
+              break;
+            }
+          break;
+        }
+      }
+      if (alias_def) {
+        bool ok = true;
+        Map<Tokens> replacements;
+        size_t index = 0;
+        for (auto &param : alias_def->params) {
+          if (param.pack) {
+            ok = false;
+            break;
+          }
+          Tokens value;
+          if (index < actual.size())
+            value = normalize_template_type(def, std::move(actual[index++]),
+                                            depth + 1);
+          else if (!param.fallback.empty()) {
+            value = param.fallback;
+            replace_tokens(value, replacements);
+            value = normalize_template_type(*alias_def, std::move(value),
+                                            depth + 1);
+          } else {
+            ok = false;
+            break;
+          }
+          replacements.emplace(param.name, std::move(value));
+        }
+        if (ok && index == actual.size()) {
+          Tokens rhs;
+          auto eq = std::ranges::find(alias_def->body, "=", &Token::text);
+          if (eq != alias_def->body.end() && !alias_def->body.empty() &&
+              alias_def->body.back().is(";"))
+            rhs.assign(eq + 1, alias_def->body.end() - 1);
+          else if (alias_def->alias_type) {
+            if (auto projected =
+                    TemplateMatch::project(*alias_def->alias_type, *alias_def))
+              rhs = std::move(*projected);
+            else
+              ok = false;
+          } else
+            ok = false;
+          if (ok) {
+            replace_tokens(rhs, replacements);
+            rhs =
+                normalize_template_type(*alias_def, std::move(rhs), depth + 1);
+            bool trail_c = false, trail_v = false;
+            while (lexical.is("const") || lexical.is("volatile")) {
+              if (lexical.take("const"))
+                trail_c = true;
+              else if (lexical.take("volatile"))
+                trail_v = true;
+            }
+            rhs = apply_cv(std::move(rhs), pending_c || trail_c,
+                           pending_v || trail_v, start_loc);
+            out.insert(out.end(), rhs.begin(), rhs.end());
+            continue;
+          }
+        }
+      }
+      emit_pending(start_loc);
+      emit_id(id, start_loc);
+      out.push_back({Kind::Punct, "<", start_loc});
+      for (size_t ai = 0; ai < actual.size(); ++ai) {
+        if (ai)
+          out.push_back({Kind::Punct, ",", start_loc});
+        auto part =
+            normalize_template_type(def, std::move(actual[ai]), depth + 1);
+        out.insert(out.end(), part.begin(), part.end());
+      }
+      out.push_back({Kind::Punct, ">", start_loc});
+      continue;
+    }
+    if (!is_param) {
+      if (auto resolved = lexical.lookup_type(id, false)) {
+        auto expanded = type_to_tokens(resolved, start_loc);
+        bool trail_c = false, trail_v = false;
+        while (lexical.is("const") || lexical.is("volatile")) {
+          if (lexical.take("const"))
+            trail_c = true;
+          else if (lexical.take("volatile"))
+            trail_v = true;
+        }
+        expanded = apply_cv(std::move(expanded), pending_c || trail_c,
+                            pending_v || trail_v, start_loc);
+        out.insert(out.end(), expanded.begin(), expanded.end());
+        continue;
+      }
+    }
+    emit_pending(start_loc);
+    emit_id(id, start_loc);
+  }
+  return collapse_refs_and_cv(std::move(out));
+}
+
 // [basic.scope.scope] Compare the declarations as if they shared a name.
 // The exception specification does not participate in correspondence.
-bool corresponding_templates(const Template &a, const Template &b) {
+bool corresponding_templates(Context &ctx, const Template &a,
+                             const Template &b) {
   auto left = enclosing_parameters(a), right = enclosing_parameters(b);
   if (!equivalent(a.params, b.params, left, right))
     return false;
-  if (a.explicit_object == b.explicit_object) {
-    auto x = signature(a, std::move(left));
-    auto y = signature(b, std::move(right));
-    return x && y && x->value == y->value && x->ends.size() == y->ends.size();
-  }
-  if (!a.owner || !b.owner || a.owner != b.owner)
+  auto compare_raw = [&](const Signature &x, const Signature &y) {
+    if (a.explicit_object == b.explicit_object)
+      return x.value == y.value && x.ends.size() == y.ends.size();
+    if (!a.owner || !b.owner || a.owner != b.owner)
+      return false;
+    if (x.constraint_key != y.constraint_key ||
+        x.conversion_key != y.conversion_key || x.tail_key != y.tail_key ||
+        x.param_keys != y.param_keys)
+      return false;
+    bool exp_c = false, exp_v = false;
+    string exp_ref;
+    if (!match_owner_type(y.object_param, a.owner, exp_c, exp_v, exp_ref))
+      return false;
+    return x.is_const == exp_c && x.is_volatile == exp_v &&
+           (x.ref_qual.empty() || x.ref_qual == exp_ref);
+  };
+  bool mixed = a.explicit_object != b.explicit_object;
+  const Template &first = a.explicit_object && !b.explicit_object ? b : a;
+  const Template &second = a.explicit_object && !b.explicit_object ? a : b;
+  auto first_names = a.explicit_object && !b.explicit_object ? right : left;
+  auto second_names = a.explicit_object && !b.explicit_object ? left : right;
+  auto x = signature(first, std::move(first_names), false);
+  auto y = signature(second, std::move(second_names), mixed);
+  if (!x || !y)
     return false;
-  const Template &imp = a.explicit_object ? b : a;
-  const Template &exp = a.explicit_object ? a : b;
-  auto x = signature(imp, std::move(a.explicit_object ? right : left), false);
-  auto y = signature(exp, std::move(a.explicit_object ? left : right), true);
-  if (!x || !y || x->constraint_key != y->constraint_key ||
-      x->conversion_key != y->conversion_key || x->tail_key != y->tail_key ||
-      x->param_keys != y->param_keys)
+  if (compare_raw(*x, *y))
+    return true;
+  if (x->param_tokens.size() != y->param_tokens.size() ||
+      x->constraint_key != y->constraint_key ||
+      x->conversion_key != y->conversion_key ||
+      x->trailing_requires_key != y->trailing_requires_key)
     return false;
-  auto obj = y->object_param;
-  if (obj.empty() || !obj.front().is("this"))
+  if (mixed && (!a.owner || !b.owner || a.owner != b.owner))
     return false;
-  obj.erase(obj.begin());
+  Parser normalizer(ctx, {});
+  auto norm_key = [&](const Template &def, const Tokens &toks,
+                      const Names &names) {
+    return key(normalizer.normalize_template_type(def, toks), names);
+  };
+  if (norm_key(first, x->result_tokens, x->names) !=
+      norm_key(second, y->result_tokens, y->names))
+    return false;
+  for (size_t i = 0; i < x->param_tokens.size(); ++i)
+    if (norm_key(first, x->param_tokens[i], x->names) !=
+        norm_key(second, y->param_tokens[i], y->names))
+      return false;
+  if (!mixed)
+    return x->is_const == y->is_const && x->is_volatile == y->is_volatile &&
+           x->ref_qual == y->ref_qual;
+  if (y->object_param.empty() || !y->object_param.front().is("this"))
+    return false;
+  Tokens obj_tail(y->object_param.begin() + 1, y->object_param.end());
+  obj_tail = normalizer.normalize_template_type(second, std::move(obj_tail));
+  obj_tail.insert(obj_tail.begin(), y->object_param.front());
+  bool exp_c = false, exp_v = false;
   string exp_ref;
-  if (!obj.empty() && (obj.back().is("&") || obj.back().is("&&"))) {
-    exp_ref = obj.back().text;
-    obj.pop_back();
-  }
-  bool exp_const = false, exp_vol = false;
-  Tokens base;
-  int angle = 0, paren = 0;
-  for (auto &t : obj) {
-    if (t.is("<"))
-      ++angle;
-    else if (t.is(">") && angle > 0)
-      --angle;
-    else if (t.is(">>") && angle > 0)
-      angle = std::max(0, angle - 2);
-    else if (t.is("("))
-      ++paren;
-    else if (t.is(")") && paren > 0)
-      --paren;
-    if (!angle && !paren && t.is("const"))
-      exp_const = true;
-    else if (!angle && !paren && t.is("volatile"))
-      exp_vol = true;
-    else
-      base.push_back(t);
-  }
-  if (base.empty())
+  if (!match_owner_type(obj_tail, a.owner, exp_c, exp_v, exp_ref))
     return false;
-  // Strip leading namespace qualifiers when matching the owning class name.
-  size_t last_sep = base.size();
-  angle = 0;
-  for (size_t i = 0; i < base.size(); ++i) {
-    if (base[i].is("<"))
-      ++angle;
-    else if (base[i].is(">") && angle > 0)
-      --angle;
-    else if (base[i].is(">>") && angle > 0)
-      angle = std::max(0, angle - 2);
-    else if (!angle && base[i].is("::"))
-      last_sep = i;
-  }
-  Tokens type_name(last_sep == base.size() ? base.begin()
-                                           : base.begin() + last_sep + 1,
-                   base.end());
-  if (type_name.empty())
-    return false;
-  auto owner_name = unqualified(exp.owner->name);
-  auto lt = owner_name.find('<');
-  string_view owner_base = lt == string::npos
-                               ? string_view(owner_name)
-                               : string_view(owner_name).substr(0, lt);
-  if (type_name.front().text != owner_base &&
-      (!exp.owner->primary_template ||
-       type_name.front().text !=
-           unqualified(exp.owner->primary_template->name)))
-    return false;
-  // [basic.scope.scope] An implicit object parameter without a ref-qualifier
-  // corresponds to an explicit object parameter with &, &&, or by-value of
-  // the same cv-qualified class type.
-  if (x->is_const != exp_const || x->is_volatile != exp_vol)
-    return false;
-  return x->ref_qual.empty() || x->ref_qual == exp_ref;
+  return x->is_const == exp_c && x->is_volatile == exp_v &&
+         (x->ref_qual.empty() || x->ref_qual == exp_ref);
 }
 
 bool equivalent_parameters(const vector<TemplateParam> &a,

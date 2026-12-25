@@ -614,5 +614,7 @@ class Parser {
 public:
   Parser(Context &c, Tokens tokens);
   void translation_unit();
+  Tokens normalize_template_type(const Template &def, Tokens tokens,
+                                 unsigned depth = 0) const;
 };
 } // namespace cf::front

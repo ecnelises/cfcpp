@@ -10,7 +10,8 @@ void adjust_array_parameter(Tokens &form);
 Tokens::iterator parameter_default(Tokens &form);
 Loc strip_parameter_attributes(Tokens &form);
 size_t specifier_end(std::span<const Token> body, size_t start);
-bool corresponding_templates(const Template &a, const Template &b);
+bool corresponding_templates(Context &ctx, const Template &a,
+                             const Template &b);
 std::optional<string> template_identity(const Template &def);
 bool equivalent_parameters(const vector<TemplateParam> &a,
                            const vector<TemplateParam> &b);

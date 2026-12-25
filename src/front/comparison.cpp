@@ -24,7 +24,7 @@ bool Parser::rewrite_target(Function *equal, Expr object, const Loc &loc) {
       return true;
     for (auto def : it->second)
       if (!later_member(def) && bool(def->owner) == bool(equal->owner) &&
-          corresponding_templates(*equal->pattern, *def))
+          corresponding_templates(ctx, *equal->pattern, *def))
         return false;
     return true;
   }
