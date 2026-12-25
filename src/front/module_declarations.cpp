@@ -66,6 +66,41 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
               Argument item;
               item.ptr_arg = true;
               result.arguments.push_back(std::move(item));
+            } else if (vkind == K::Ptr &&
+                       param.value_type->plain->elem->k == K::Fn) {
+              if (arg.value->kind != N::ConstantAddress || arg.value->bits != 0)
+                unsupported(loc, "a concrete class template specialization");
+              auto prefix = scope.prefix + "::";
+              string found_rel;
+              for (auto &fn : ctx.functions) {
+                if (!fn.name.starts_with(prefix) || fn.owner || fn.local ||
+                    fn.is_deleted || fn.symbol != arg.value->text)
+                  continue;
+                auto expected = param.value_type->plain->elem;
+                bool same_sig = fn.result == expected->elem &&
+                                fn.variadic == expected->variadic &&
+                                fn.no_throw == expected->no_throw &&
+                                !expected->function_const &&
+                                !expected->function_volatile &&
+                                expected->function_ref == K::Void &&
+                                fn.params.size() == expected->params.size();
+                if (same_sig)
+                  for (size_t pi = 0; pi < fn.params.size(); ++pi)
+                    if (fn.params[pi]->type->plain != expected->params[pi]) {
+                      same_sig = false;
+                      break;
+                    }
+                if (!same_sig)
+                  unsupported(loc, "a mismatched function template argument");
+                found_rel = fn.name.substr(prefix.size());
+                break;
+              }
+              if (found_rel.empty())
+                unsupported(loc, "an unbound template function argument");
+              Argument item;
+              item.fn_arg = true;
+              item.target_object = std::move(found_rel);
+              result.arguments.push_back(std::move(item));
             } else {
               Expr addr = vkind == K::Ptr ? arg.value
                           : (arg.value->kind == N::Deref &&
@@ -477,7 +512,37 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
              "E.module.image");
       if (arg.type)
         values.push_back({arg.type->intern(ctx, scope, loc, depth + 1)});
-      else if (arg.ptr_arg || arg.ref_arg) {
+      else if (arg.fn_arg) {
+        if (!param.value_type || param.value_type->plain->k != K::Ptr ||
+            !param.value_type->plain->elem ||
+            param.value_type->plain->elem->k != K::Fn ||
+            arg.target_object.empty())
+          fail(loc, "invalid function template argument in module interface",
+               "E.module.image");
+        auto ov = ctx.overloads.find(scope.prefix + "::" + arg.target_object);
+        if (ov == ctx.overloads.end())
+          fail(loc, "unknown template function argument in module interface",
+               "E.module.image");
+        Function *matched = nullptr;
+        for (auto *fn : ov->second) {
+          if (fn->owner || fn->local || fn->is_deleted)
+            continue;
+          if (fn->type(ctx.types) == param.value_type->plain->elem) {
+            if (matched)
+              fail(loc,
+                   "ambiguous template function argument in module interface",
+                   "E.module.image");
+            matched = fn;
+          }
+        }
+        if (!matched)
+          fail(loc, "unmatched template function argument in module interface",
+               "E.module.image");
+        auto expr = ctx.make(N::ConstantAddress, loc, param.value_type->plain,
+                             {}, matched->symbol);
+        expr->bits = 0;
+        values.push_back({param.value_type->plain, expr});
+      } else if (arg.ptr_arg || arg.ref_arg) {
         if (!param.value_type ||
             (arg.ptr_arg && param.value_type->plain->k != K::Ptr) ||
             (arg.ref_arg && param.value_type->plain->k != K::Ref))
@@ -831,30 +896,27 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       }
     }
   }
-  restore_objects(ctx, scope);
-  for (auto &[name, alias] : aliases) {
-    auto id = path(name);
-    auto type = alias.target.intern(ctx, scope, alias.location);
-    if (alias.target.specialization && alias.target.complete &&
-        alias.target.layers.empty() && type->object() &&
-        !type->record->complete) {
-      try {
-        Parser(ctx, {}).complete_class(type, alias.location);
-      } catch (const Error &e) {
-        fail(alias.location, e.what(), "E.module.image");
-      }
-    }
-    if (ctx.namespaces.contains(id) || ctx.overloads.contains(id) ||
-        !ctx.names.emplace(id, type).second)
-      fail(alias.location, "conflicting module alias", "E.module.image");
-    ctx.declarations.bind(ctx.declarations.types, id, alias.location);
-    if (ctx.opt.dialect.year >= 26)
-      reflections(ctx).locations.try_emplace(id, alias.location);
-    if (alias.exported)
-      scope.publish_type(ctx, id, type);
-  }
+  auto type_uses_fn_arg = [](auto &&self, const Type &t) -> bool {
+    if (t.fn_result && self(self, *t.fn_result))
+      return true;
+    for (auto &p : t.fn_params)
+      if (self(self, p))
+        return true;
+    for (auto &a : t.arguments)
+      if (a.fn_arg || (a.type && self(self, *a.type)))
+        return true;
+    return false;
+  };
+  auto sig_uses_fn_arg = [&](const Signature &sig) {
+    if (type_uses_fn_arg(type_uses_fn_arg, sig.result))
+      return true;
+    for (auto &p : sig.parameters)
+      if (type_uses_fn_arg(type_uses_fn_arg, p.type))
+        return true;
+    return false;
+  };
   std::unordered_set<string> symbols;
-  for (auto &signature : functions) {
+  auto restore_fn = [&](const Signature &signature) {
     auto &loc = signature.location;
     Function f;
     f.name = path(signature.name);
@@ -887,7 +949,35 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     auto entry = ctx.introduce_function(std::move(f));
     if (signature.exported)
       scope.publish_function(ctx, entry->name, *entry);
+  };
+  for (auto &signature : functions)
+    if (!sig_uses_fn_arg(signature))
+      restore_fn(signature);
+  restore_objects(ctx, scope);
+  for (auto &[name, alias] : aliases) {
+    auto id = path(name);
+    auto type = alias.target.intern(ctx, scope, alias.location);
+    if (alias.target.specialization && alias.target.complete &&
+        alias.target.layers.empty() && type->object() &&
+        !type->record->complete) {
+      try {
+        Parser(ctx, {}).complete_class(type, alias.location);
+      } catch (const Error &e) {
+        fail(alias.location, e.what(), "E.module.image");
+      }
+    }
+    if (ctx.namespaces.contains(id) || ctx.overloads.contains(id) ||
+        !ctx.names.emplace(id, type).second)
+      fail(alias.location, "conflicting module alias", "E.module.image");
+    ctx.declarations.bind(ctx.declarations.types, id, alias.location);
+    if (ctx.opt.dialect.year >= 26)
+      reflections(ctx).locations.try_emplace(id, alias.location);
+    if (alias.exported)
+      scope.publish_type(ctx, id, type);
   }
+  for (auto &signature : functions)
+    if (sig_uses_fn_arg(signature))
+      restore_fn(signature);
   restore_record_initializers(ctx, scope);
   for (auto &d : using_directives) {
     auto sp = d.space.empty() ? scope.prefix : path(d.space);

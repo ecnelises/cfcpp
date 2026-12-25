@@ -58,7 +58,10 @@ Json describe(const Description &type) {
       if (arg.type)
         args.emplace_back(
             Json{{"kind", "type"}, {"type", describe(*arg.type)}});
-      else if (arg.ptr_arg) {
+      else if (arg.fn_arg) {
+        args.emplace_back(
+            Json{{"kind", "function"}, {"target", arg.target_object}});
+      } else if (arg.ptr_arg) {
         if (arg.target_object.empty())
           args.emplace_back(Json{{"kind", "pointer"}, {"null", true}});
         else
@@ -229,6 +232,12 @@ Description type(const Json &row, unsigned depth = 0) {
       if (kind == "type") {
         result.arguments.push_back(
             {std::make_shared<Description>(type(arg.at("type"), depth + 1))});
+      } else if (kind == "function") {
+        Description::Argument item;
+        item.fn_arg = true;
+        item.target_object = arg.at("target").str();
+        require(!item.target_object.empty());
+        result.arguments.push_back(std::move(item));
       } else if (kind == "pointer") {
         Description::Argument item;
         item.ptr_arg = true;

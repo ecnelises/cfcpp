@@ -311,6 +311,31 @@ void Parser::template_parameters(Template &def) {
           tokens_copy.pop_back();
         if (tokens_copy.empty())
           return nullptr;
+        bool has_fn_ptr = false;
+        for (size_t ti = 0; ti + 2 < tokens_copy.size(); ++ti)
+          if (tokens_copy[ti].is("(") && tokens_copy[ti + 1].is("*") &&
+              tokens_copy[ti + 2].is(")"))
+            has_fn_ptr = true;
+        if (has_fn_ptr && !param.pack &&
+            std::ranges::none_of(tokens_copy, [&](const auto &tok) {
+              return tok.id() && std::ranges::find(def.params, tok.text,
+                                                   &TemplateParam::name) !=
+                                     def.params.end();
+            })) {
+          try {
+            Parser probe(ctx, tokens_copy);
+            probe.ns = ns;
+            probe.scopes = scopes;
+            probe.owner = owner;
+            probe.template_depth = template_depth;
+            Ty parsed = probe.type_id();
+            if (probe.done() && parsed && parsed->plain->k == K::Ptr &&
+                parsed->plain->elem && parsed->plain->elem->k == K::Fn)
+              return parsed->plain;
+          } catch (const Error &) {
+          }
+          return nullptr;
+        }
         K indirection = K::Void;
         if (tokens_copy.back().is("*") || tokens_copy.back().is("&")) {
           indirection = tokens_copy.back().is("*") ? K::Ptr : K::Ref;

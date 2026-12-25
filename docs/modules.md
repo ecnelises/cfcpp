@@ -322,7 +322,8 @@ re-exported semantic dependencies. Self-referential pointer wrappers
 such as `Ptr<Node>` inside `Node` are completed after template restoration
 without forcing a cycle. Non-type template parameters in semantic
 interfaces also cover floating-point values (exact IEEE-754 bits),
-scoped/unscoped/fixed-base enumerations, `nullptr_t`, pointers and
+scoped/unscoped/fixed-base enumerations, `nullptr_t`, pointers to
+free functions, pointers and
 lvalue references to named global objects, structural aggregate classes
 and unions (preserving active variant identity), and non-aggregate
 structural classes with `constexpr` constructors and public non-virtual

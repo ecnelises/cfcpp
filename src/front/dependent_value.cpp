@@ -167,9 +167,30 @@ bool DependentValue::operation(string_view op, bool unary) {
          op == "||";
 }
 
+namespace {
+bool supported_fn_param_type(Ty t, unsigned depth = 0) {
+  if (!t || depth >= 32)
+    return false;
+  while (t->ptr() || t->ref() || t->array())
+    t = t->elem;
+  if (!t || t->unit_local || t->name.contains(".__local."))
+    return false;
+  if (t->k == K::Fn) {
+    if (t->function_const || t->function_volatile || t->function_ref != K::Void)
+      return false;
+    if (!supported_fn_param_type(t->elem, depth + 1))
+      return false;
+    return std::ranges::all_of(
+        t->params, [&](Ty p) { return supported_fn_param_type(p, depth + 1); });
+  }
+  return t->k <= K::Null || t->k == K::Enum || t->object();
+}
+} // namespace
+
 // Support scalar constant template parameters (integral, floating-point,
-// nullptr_t, and non-local enumerations) as well as simple pointers and
-// lvalue references to non-local scalars, enums, records, or void (for ptr).
+// nullptr_t, and non-local enumerations) as well as simple pointers (to
+// objects, void, or ordinary free functions), lvalue references to non-local
+// scalars/enums/records, and structural aggregate/class types.
 bool DependentValue::supported(const TemplateParam &param) {
   if (param.type || !param.value_type)
     return false;
@@ -177,6 +198,8 @@ bool DependentValue::supported(const TemplateParam &param) {
   if (plain->integral() || plain->real() || plain->k == K::Null ||
       (plain->k == K::Enum && !plain->unit_local))
     return true;
+  if (plain->k == K::Ptr && plain->elem && plain->elem->k == K::Fn)
+    return supported_fn_param_type(plain->elem);
   if (plain->k == K::Ptr || plain->k == K::Ref) {
     auto elem = plain->elem;
     if (!elem || elem->unit_local || elem->ptr() || elem->ref() ||

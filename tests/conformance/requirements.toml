@@ -3003,3 +3003,9 @@ clause = "over.literal"
 claim = "Exported user-defined literal operators round-trip through semantic module interfaces including namespace-scoped literal operators."
 support = "partial"
 positive = ["modules/semantic-udl"]
+
+[semantic-fn-ptr-templates]
+clause = "temp.arg.nontype"
+claim = "Function-pointer non-type template parameters, overloaded function disambiguation, and null defaults round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-fn-ptr-templates"]

@@ -243,7 +243,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           bool is_ptr_ref =
               t->plain == t && (t->k == K::Ptr || t->k == K::Ref) && t->elem &&
               !t->elem->ptr() && !t->elem->ref() && !t->elem->array() &&
-              t->elem->k != K::Fn && (t->k != K::Ref || t->elem->k != K::Void);
+              (t->elem->k != K::Fn || t->k == K::Ptr) &&
+              (t->k != K::Ref || t->elem->k != K::Void);
           bool is_struct = t->plain == t && t->object() && !t->unit_local &&
                            (!t->record->complete || structural(t));
           if (!is_ptr_ref && !is_struct)

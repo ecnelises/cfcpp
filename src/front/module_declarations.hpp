@@ -25,6 +25,7 @@ struct ModuleDeclarations {
       uint64_t bits = 0;
       bool ptr_arg = false;
       bool ref_arg = false;
+      bool fn_arg = false;
       string target_object;
       int target_offset = 0;
       bool object_arg = false;

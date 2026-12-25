@@ -898,6 +898,47 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_fn_ptr_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_fn_ptr_templates.cppm",
+                         "semantic-fn-ptr-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_fn_ptr_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_fn_ptr_templates.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_fn_ptr_templates.cfmi").read_text())
+            (self.path / "semantic_fn_ptr_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_fn_ptr_templates.cfmi",
+                        "semantic-fn-ptr-templates.cpp")
+            self.fixture("semantic_fn_ptr_templates.cppm")
+            self.invoke("", "-c", "semantic_fn_ptr_templates.cppm", "-o",
+                        "sfpt.o", "--module-semantic-only",
+                        "--module-output=sfpt.cfmi")
+            (self.path / "semantic_fn_ptr_templates.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sfpt.cfmi",
+                        "semantic-fn-ptr-templates.cpp", "sfpt.o", "-o",
+                        "sfpt-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sfpt-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_fn_ptr_templates;")
+            def bad_target(d):
+                a = next(x for x in d["aliases"] if x["name"] == "TwiceCaller")
+                a["target"]["arguments"][0]["target"] = "missing"
+            def empty_target(d):
+                a = next(x for x in d["aliases"] if x["name"] == "TwiceCaller")
+                a["target"]["arguments"][0]["target"] = ""
+            for corrupt in (bad_target, empty_target):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_udl(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_udl.cppm", "semantic-udl.cpp"):
@@ -2168,7 +2209,6 @@ int detail(int x);
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
                          "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
-                         "export template<int (*F)(int)> using A = int;",
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
