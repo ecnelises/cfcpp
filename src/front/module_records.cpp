@@ -305,7 +305,20 @@ Expr ModuleDeclarations::reconstruct_field_init(
 ModuleDeclarations::Aggregate
 ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                        const Record &r) {
-  if (r.enclosing || r.enclosing_function || r.lambda || r.anonymous_union ||
+  auto prefix = scope.prefix + "::";
+  string enclosing_record;
+  Access record_access = Access::Public;
+  if (r.enclosing) {
+    if (r.enclosing_function || r.lambda || r.anonymous_union ||
+        r.primary_template || r.type->unit_local ||
+        !r.enclosing->name.starts_with(prefix) ||
+        r.name != r.enclosing->name + "::" + unqualified(r.name) ||
+        !ctx.type_access.contains(r.name))
+      unsupported(r.loc, "a local or unsupported nested class");
+    enclosing_record = r.enclosing->name.substr(prefix.size());
+    record_access = ctx.type_access.at(r.name).second;
+  }
+  if (r.enclosing_function || r.lambda || r.anonymous_union ||
       r.primary_template || !r.virtual_bases.empty() ||
       !r.friend_classes.empty() || !r.friend_functions.empty() ||
       !r.friend_templates.empty() || !r.introduced_friends.empty() ||
@@ -323,6 +336,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                    r.is_class,
                    r.is_union,
                    r.is_final};
+  result.enclosing_record = std::move(enclosing_record);
+  result.access = record_access;
   for (auto *b : r.bases)
     result.bases.push_back(
         {Type::capture(ctx, scope, b->type, b->loc), b->loc, b->access});
@@ -439,14 +454,24 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   for (auto &[full, decl_at] : r.declared_types)
     ordered_types.emplace_back(decl_at, full);
   std::ranges::sort(ordered_types);
+  size_t nested_type_count = 0;
   for (auto &[decl_at, full] : ordered_types) {
     (void)decl_at;
     auto found = ctx.names.find(full);
     auto ait = ctx.type_access.find(full);
     if (found == ctx.names.end() || ait == ctx.type_access.end() ||
-        ait->second.first != &r || !found->second ||
-        found->second->name == full)
-      unsupported(r.loc, "a nested class or enumeration");
+        ait->second.first != &r || !found->second)
+      unsupported(r.loc, "an unsupported nested type");
+    if (found->second->name == full) {
+      bool ok_record = found->second->object() &&
+                       found->second->record->enclosing == &r &&
+                       !found->second->unit_local;
+      bool ok_enum = found->second->k == K::Enum && !found->second->unit_local;
+      if (!ok_record && !ok_enum)
+        unsupported(r.loc, "an unsupported nested type");
+      ++nested_type_count;
+      continue;
+    }
     Loc loc = r.loc;
     if (ctx.reflections) {
       if (auto sit = ctx.reflections->locations.find(full);
@@ -496,7 +521,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   }
   if (r.declaration_count != data_count + r.padding.size() + r.methods.size() +
                                  result.static_fields.size() +
-                                 result.nested_aliases.size())
+                                 result.nested_aliases.size() +
+                                 nested_type_count)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *m : r.methods) {
     if (m->is_deleted || m->function_template || m->contracts || m->coroutine ||
@@ -627,8 +653,32 @@ void ModuleDeclarations::declare_records(Context &ctx,
     r.declared_alignment.requested = entry.alignment;
     ctx.names.emplace(id, r.type);
     ctx.declarations.bind(ctx.declarations.types, id, entry.location);
-    if (entry.exported)
+    if (entry.exported && entry.enclosing_record.empty())
       scope.publish_type(ctx, id, r.type);
+  }
+  for (auto &[name, entry] : records) {
+    if (entry.enclosing_record.empty())
+      continue;
+    auto id = path(name);
+    if (scope_of(name) != entry.enclosing_record)
+      invalid(entry.location, "mismatched enclosing record");
+    auto eit = ctx.names.find(path(entry.enclosing_record));
+    if (eit == ctx.names.end() || !eit->second->object())
+      invalid(entry.location, "unknown enclosing record");
+    auto *r = ctx.names.at(id)->record;
+    auto *enclosing = eit->second->record;
+    r->enclosing = enclosing;
+    ctx.type_access[id] = {enclosing, entry.access};
+    enclosing->declared_types.try_emplace(id, ++enclosing->declaration_count);
+  }
+  for (auto &[name, entry] : records) {
+    if (entry.enclosing_record.empty())
+      continue;
+    auto *r = ctx.names.at(path(name))->record;
+    size_t steps = 0;
+    for (auto *cur = r->enclosing; cur; cur = cur->enclosing)
+      if (cur == r || ++steps > max_layers)
+        invalid(entry.location, "cyclic enclosing record");
   }
 }
 

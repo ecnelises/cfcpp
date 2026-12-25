@@ -743,6 +743,11 @@ Json ModuleDeclarations::json() const {
       rec["aliases"] = std::move(nested_aliases);
     if (!static_fields.empty())
       rec["static_fields"] = std::move(static_fields);
+    if (!r.enclosing_record.empty()) {
+      rec["enclosing"] = r.enclosing_record;
+      if (r.access != Access::Public)
+        rec["access"] = access_name(r.access);
+    }
     aggregates.push_back(std::move(rec));
   }
   for (auto &[name, alias] : aliases)
@@ -870,14 +875,20 @@ Json ModuleDeclarations::json() const {
       items.emplace_back(Json{
           {"name", e.name}, {"location", site(e.location)}, {"value", val}});
     }
-    enum_list.emplace_back(Json{{"name", name},
-                                {"location", site(entry.location)},
-                                {"underlying", entry.underlying},
-                                {"exported", entry.exported},
-                                {"defined", entry.defined},
-                                {"scoped", entry.scoped},
-                                {"fixed_base", entry.fixed_base},
-                                {"enumerators", std::move(items)}});
+    Json erow{{"name", name},
+              {"location", site(entry.location)},
+              {"underlying", entry.underlying},
+              {"exported", entry.exported},
+              {"defined", entry.defined},
+              {"scoped", entry.scoped},
+              {"fixed_base", entry.fixed_base},
+              {"enumerators", std::move(items)}};
+    if (!entry.enclosing_record.empty()) {
+      erow["enclosing"] = entry.enclosing_record;
+      if (entry.access != Access::Public)
+        erow["access"] = access_name(entry.access);
+    }
+    enum_list.push_back(std::move(erow));
   }
   Json result{{"format", "cfcpp.declarations/1"},
               {"location", site(location)},
@@ -969,9 +980,20 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                               row.at("exported").boolean()})
                   .second);
     }
+  auto nested_qualified = [&](const Json &row, const string &enclosing) {
+    auto &id = row.at("name").str();
+    require(!enclosing.empty() && scope_of(id) == enclosing);
+    identifier(unqualified(id), dialect);
+    return id;
+  };
   if (!stored.get("enums").null())
     for (auto &row : stored.at("enums").array()) {
-      auto id = qualified(row);
+      string enclosing;
+      if (!row.get("enclosing").null())
+        enclosing = row.at("enclosing").str();
+      require(row.get("access").null() || !enclosing.empty());
+      auto id =
+          enclosing.empty() ? qualified(row) : nested_qualified(row, enclosing);
       auto &underlying = row.at("underlying").str();
       auto parsed_kind = DependentValue::integral_kind(underlying);
       require(parsed_kind.has_value());
@@ -980,7 +1002,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                  row.at("exported").boolean(),
                  row.at("defined").boolean(),
                  row.at("scoped").boolean(),
-                 row.at("fixed_base").boolean()};
+                 row.at("fixed_base").boolean(),
+                 {},
+                 std::move(enclosing),
+                 read_access(row)};
       require(entry.defined || entry.fixed_base);
       FileSet seen;
       for (auto &e : row.at("enumerators").array()) {
@@ -1015,7 +1040,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       require(result.enums.emplace(id, std::move(entry)).second);
     }
   for (auto &row : stored.at("records").array()) {
-    auto id = qualified(row);
+    string enclosing;
+    if (!row.get("enclosing").null())
+      enclosing = row.at("enclosing").str();
+    require(row.get("access").null() || !enclosing.empty());
+    auto id =
+        enclosing.empty() ? qualified(row) : nested_qualified(row, enclosing);
     auto &key = row.at("key").str();
     require(key == "struct" || key == "class" || key == "union");
     Aggregate record{site(row),
@@ -1025,6 +1055,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                      key == "class",
                      key == "union",
                      row.at("final").boolean()};
+    record.enclosing_record = std::move(enclosing);
+    record.access = read_access(row);
     require(record.complete ||
             (!record.is_final && row.at("fields").array().empty()));
     if (!row.get("bases").null()) {
@@ -1219,6 +1251,22 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       }
     }
     require(result.records.emplace(id, std::move(record)).second);
+  }
+  for (auto &[rname, rec] : result.records) {
+    if (rec.enclosing_record.empty())
+      continue;
+    require(result.records.contains(rec.enclosing_record));
+    size_t steps = 0;
+    for (string cur = rec.enclosing_record; !cur.empty();) {
+      require(cur != rname && ++steps <= ModuleDeclarations::max_layers &&
+              result.records.contains(cur));
+      cur = result.records.at(cur).enclosing_record;
+    }
+  }
+  for (auto &[ename, en] : result.enums) {
+    (void)ename;
+    if (!en.enclosing_record.empty())
+      require(result.records.contains(en.enclosing_record));
   }
   for (auto &row : stored.at("aliases").array()) {
     auto id = qualified(row);

@@ -898,6 +898,61 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_nested_types(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_nested_types.cppm",
+                         "semantic-nested-types.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_nested_types.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_nested_types.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_nested_types.cfmi").read_text())
+            (self.path / "semantic_nested_types.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_nested_types.cfmi",
+                        "semantic-nested-types.cpp")
+            for expr in (
+                    "Outer::PrivInner x;",
+                    "Outer::PrivMode m = Outer::PrivMode::Hidden;",
+                    "Outer::ProtInner p;"):
+                with self.subTest(expr=expr):
+                    self.write("bad_nest.cpp",
+                               "import semantic_nested_types;\n"
+                               "void f(){" + expr + "}")
+                    self.diagnostic("E.member.access", *flags, "-fsyntax-only",
+                                    "--module-file=semantic_nested_types.cfmi",
+                                    "bad_nest.cpp")
+            self.fixture("semantic_nested_types.cppm")
+            self.invoke("", "-c", "semantic_nested_types.cppm", "-o",
+                        "snt.o", "--module-semantic-only",
+                        "--module-output=snt.cfmi")
+            (self.path / "semantic_nested_types.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=snt.cfmi",
+                        "semantic-nested-types.cpp", "snt.o", "-o", "snt-app")
+            self.assertEqual(
+                subprocess.run([self.path / "snt-app"], timeout=15).returncode,
+                42)
+            self.write("use.cpp", "import semantic_nested_types;")
+            def bad_enclosing(d):
+                r = next(x for x in d["records"] if x["name"] == "Outer::Inner")
+                r["enclosing"] = "Missing"
+            def bad_access(d):
+                r = next(x for x in d["records"] if x["name"] == "Outer::Inner")
+                r["access"] = "friend"
+            def access_without_enclosing(d):
+                r = next(x for x in d["records"] if x["name"] == "Outer")
+                r["access"] = "private"
+            for corrupt in (bad_enclosing, bad_access,
+                            access_without_enclosing):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_virtual(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_virtual.cppm", "semantic-virtual.cpp"):

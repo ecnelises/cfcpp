@@ -3015,3 +3015,9 @@ clause = "class.virtual"
 claim = "Virtual methods, pure virtual abstract classes, override/final specifiers, dynamic_cast, and typeid round-trip across semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-virtual"]
+
+[semantic-nested-types]
+clause = "class.nest"
+claim = "Nested records (including multi-level nesting) and nested scoped/unscoped enumerations with access specifiers round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-nested-types"]

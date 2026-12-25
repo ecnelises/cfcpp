@@ -363,20 +363,42 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       continue;
     if (using_type_names.contains(name.substr(prefix.size())))
       continue;
-    if (auto ait = ctx.type_access.find(name);
-        ait != ctx.type_access.end() && ait->second.first &&
-        ait->second.first->name.starts_with(prefix) &&
-        index.types.contains(ait->second.first->name))
-      continue;
     auto found = ctx.names.find(name);
     if (found == ctx.names.end() || !point.epoch)
       unsupported(point.site, "a type declaration");
     auto target = found->second;
+    if (target->name != name)
+      if (auto ait = ctx.type_access.find(name);
+          ait != ctx.type_access.end() && ait->second.first &&
+          ait->second.first->name.starts_with(prefix) &&
+          index.types.contains(ait->second.first->name))
+        continue;
     if (target->k == K::Enum && target->name == name)
       continue;
     if (target->object() && target->name == name) {
+      auto capture_nested = [&](auto &&self, const Record &owner) -> void {
+        vector<std::pair<size_t, string>> ordered;
+        for (auto &[full, decl_at] : owner.declared_types)
+          ordered.emplace_back(decl_at, full);
+        std::ranges::sort(ordered);
+        for (auto &[decl_at, full] : ordered) {
+          (void)decl_at;
+          auto it = ctx.names.find(full);
+          if (it == ctx.names.end() || !it->second ||
+              it->second->name != full || !it->second->object())
+            continue;
+          if (!full.starts_with(prefix))
+            continue;
+          auto rel = full.substr(prefix.size());
+          if (!result.records.contains(rel))
+            result.records.emplace(
+                rel, Aggregate::capture(ctx, scope, *it->second->record));
+          self(self, *it->second->record);
+        }
+      };
       result.records.emplace(name.substr(prefix.size()),
                              Aggregate::capture(ctx, scope, *target->record));
+      capture_nested(capture_nested, *target->record);
       continue;
     }
     auto location = point.site;
@@ -736,21 +758,34 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
 void ModuleDeclarations::capture_enums(const Context &ctx,
                                        const ModuleScope &scope) {
   auto prefix = scope.prefix + "::";
-  for (auto &[name, point] : ctx.declarations.types) {
-    if (!name.starts_with(prefix) || point.imported)
-      continue;
+  auto add_enum = [&](const string &name, const Loc &fallback_loc,
+                      bool imported) {
+    if (!name.starts_with(prefix) || imported)
+      return;
+    if (enums.contains(name.substr(prefix.size())))
+      return;
     auto found = ctx.names.find(name);
     if (found == ctx.names.end())
-      continue;
+      return;
     auto t = found->second;
     if (t->k != K::Enum || t->name != name)
-      continue;
-    if (t->unit_local || t->name.contains(".__local.") ||
-        ctx.type_access.contains(name))
-      unsupported(point.site, "a local or nested enumeration");
+      return;
+    if (t->unit_local || t->name.contains(".__local."))
+      unsupported(fallback_loc, "a local enumeration");
+    string enclosing_record;
+    Access enum_access = Access::Public;
+    if (auto ait = ctx.type_access.find(name); ait != ctx.type_access.end()) {
+      auto *enclosing = ait->second.first;
+      if (!enclosing || !enclosing->name.starts_with(prefix) ||
+          !records.contains(enclosing->name.substr(prefix.size())) ||
+          name != enclosing->name + "::" + unqualified(name))
+        unsupported(fallback_loc, "a nested enumeration");
+      enclosing_record = enclosing->name.substr(prefix.size());
+      enum_access = ait->second.second;
+    }
     if (!t->elem || !t->elem->plain->integral())
-      unsupported(point.site, "an enumeration without an integral base");
-    auto location = point.site;
+      unsupported(fallback_loc, "an enumeration without an integral base");
+    auto location = fallback_loc;
     if (ctx.opt.dialect.year >= 26 && ctx.reflections) {
       if (auto site = ctx.reflections->enum_locations.find(t);
           site != ctx.reflections->enum_locations.end())
@@ -761,7 +796,10 @@ void ModuleDeclarations::capture_enums(const Context &ctx,
                ctx.modules->exported_names.contains(name),
                ctx.enumerators.contains(t),
                t->scoped,
-               t->fixed_base};
+               t->fixed_base,
+               {},
+               std::move(enclosing_record),
+               enum_access};
     if (entry.defined) {
       for (auto *v : ctx.enumerators.at(t)) {
         if (!v->folded)
@@ -770,6 +808,15 @@ void ModuleDeclarations::capture_enums(const Context &ctx,
       }
     }
     enums.emplace(name.substr(prefix.size()), std::move(entry));
+  };
+  for (auto &[name, point] : ctx.declarations.types)
+    add_enum(name, point.site, point.imported);
+  for (auto &[rname, rentry] : records) {
+    auto r = ctx.names.at(prefix + rname)->record;
+    for (auto &[full, decl_at] : r->declared_types) {
+      (void)decl_at;
+      add_enum(full, rentry.location, false);
+    }
   }
 }
 
@@ -792,9 +839,21 @@ void ModuleDeclarations::restore_enums(Context &ctx, ModuleScope &scope) const {
     t->fixed_base = entry.fixed_base;
     ctx.names.emplace(id, t);
     ctx.declarations.bind(ctx.declarations.types, id, entry.location);
+    Record *enclosing = nullptr;
+    if (!entry.enclosing_record.empty()) {
+      auto eit = ctx.names.find(scope.prefix + "::" + entry.enclosing_record);
+      if (scope_of(name) != entry.enclosing_record || eit == ctx.names.end() ||
+          !eit->second->object())
+        fail(entry.location,
+             "unknown enclosing record for enumeration in module interface",
+             "E.module.image");
+      enclosing = eit->second->record;
+      ctx.type_access[id] = {enclosing, entry.access};
+      enclosing->declared_types.try_emplace(id, ++enclosing->declaration_count);
+    }
     if (ctx.opt.dialect.year >= 26)
       reflections(ctx).enum_locations.try_emplace(t, entry.location, nullptr);
-    if (entry.exported)
+    if (entry.exported && !enclosing)
       scope.publish_type(ctx, id, t);
     if (entry.defined) {
       auto &members = ctx.enumerators[t];
@@ -807,14 +866,16 @@ void ModuleDeclarations::restore_enums(Context &ctx, ModuleScope &scope) const {
                "E.module.image");
         members.push_back(v);
         if (!entry.scoped) {
-          auto encl_rel =
-              scope_of(name).empty() ? e.name : scope_of(name) + "::" + e.name;
-          auto encl_id = scope.prefix + "::" + encl_rel;
+          auto encl_id = enclosing ? enclosing->name + "::" + e.name
+                                   : scope.prefix + "::" +
+                                         (scope_of(name).empty()
+                                              ? e.name
+                                              : scope_of(name) + "::" + e.name);
           if (!ctx.globals.emplace(encl_id, v).second)
             fail(e.location, "conflicting enumerator in module interface",
                  "E.module.image");
           ctx.declarations.bind(ctx.declarations.objects, encl_id, e.location);
-          if (entry.exported)
+          if (entry.exported && !enclosing)
             scope.publish_object(ctx, encl_id, *v);
         }
       }
@@ -877,8 +938,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       scope.binding(id).namespace_alias = target_id;
     }
   }
-  restore_enums(ctx, scope);
   declare_records(ctx, scope);
+  restore_enums(ctx, scope);
   restore_templates(ctx, scope);
   define_records(ctx, scope);
   restore_nested_aliases(ctx, scope);

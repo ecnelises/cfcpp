@@ -180,6 +180,8 @@ struct ModuleDeclarations {
     vector<Method> methods;
     vector<NestedAlias> nested_aliases;
     vector<StaticField> static_fields;
+    string enclosing_record;
+    Access access = Access::Public;
     static Aggregate capture(Context &ctx, const ModuleScope &scope,
                              const Record &r);
   };
@@ -250,6 +252,8 @@ struct ModuleDeclarations {
     string underlying;
     bool exported, defined, scoped, fixed_base;
     vector<Enumerator> enumerators;
+    string enclosing_record;
+    Access access = Access::Public;
   };
   struct Import {
     string name;
