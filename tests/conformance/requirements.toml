@@ -3091,3 +3091,9 @@ clause = "expr.const"
 claim = "Constexpr function pointers (including overloaded functions, inline constexpr variables, structs, and arrays) round-trip through semantic module interfaces with signature validation."
 support = "partial"
 positive = ["modules/semantic-fn-ptr-const"]
+
+[semantic-defaulted-eq]
+clause = "class.eq"
+claim = "Defaulted operator== and synthesized operator!= on classes with bases, nested records, and arrays round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-defaulted-eq"]

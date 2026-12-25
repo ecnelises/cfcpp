@@ -898,6 +898,44 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_defaulted_eq(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_defaulted_eq.cppm",
+                         "semantic-defaulted-eq.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_defaulted_eq.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_defaulted_eq.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_defaulted_eq.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_defaulted_eq.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_defaulted_eq.cfmi",
+                        "semantic-defaulted-eq.cpp")
+            self.fixture("semantic_defaulted_eq.cppm")
+            self.invoke("", "-c", "semantic_defaulted_eq.cppm", "-o",
+                        "sde.o", "--module-semantic-only",
+                        "--module-output=sde.cfmi")
+            (self.path / "semantic_defaulted_eq.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sde.cfmi",
+                        "semantic-defaulted-eq.cpp", "sde.o", "-o", "sde-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sde-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_defaulted_eq;")
+            def bad_defaulted_name(d):
+                r = next(x for x in d["records"] if x["name"] == "BaseTag")
+                m = next(x for x in r["methods"] if x["name"] == "operator==")
+                m["name"] = "operator!="
+            image = copy.deepcopy(saved)
+            bad_defaulted_name(image["units"][0]["declarations"])
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_fn_ptr_const(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_fn_ptr_const.cppm",

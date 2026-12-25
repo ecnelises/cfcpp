@@ -1223,6 +1223,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 (!m.is_virtual && !m.is_override && !m.is_final && !m.is_pure));
         require(!m.is_ctor ||
                 (!m.is_virtual && !m.is_override && !m.is_final && !m.is_pure));
+        if (!m.is_ctor && !m.is_dtor && m.is_defaulted)
+          require(m.name == "operator==" && m.is_constexpr && !m.is_deleted &&
+                  !m.is_virtual && !m.is_static && !m.variadic &&
+                  !m.is_conversion);
         m.variadic = mrow.at("variadic").boolean();
         m.no_throw = mrow.at("noexcept").boolean();
         m.explicit_noexcept = mrow.at("explicit_noexcept").boolean();

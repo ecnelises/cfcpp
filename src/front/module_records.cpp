@@ -641,9 +641,15 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
         }
       }
     } else if (!m->ctor && !m->dtor && m->constant && !m->is_deleted) {
-      unsupported(m->loc, "a constexpr member function");
+      bool defaulted_eq = m->defaulted && m->name.ends_with("::operator==") &&
+                          m->result->k == K::Bool;
+      if (!defaulted_eq)
+        unsupported(m->loc, "a constexpr member function");
     } else if (!m->ctor && !m->dtor && m->weak && !m->pure && !m->is_deleted) {
-      unsupported(m->loc, "an inline member function");
+      bool defaulted_eq = m->defaulted && m->name.ends_with("::operator==") &&
+                          m->result->k == K::Bool;
+      if (!defaulted_eq)
+        unsupported(m->loc, "an inline member function");
     }
     result.methods.push_back(std::move(entry));
   }
@@ -931,11 +937,21 @@ void ModuleDeclarations::define_records(Context &ctx,
       f.explicit_noexcept = m.explicit_noexcept;
       f.no_return = m.no_return;
       f.ref_qualifier = m.ref_qualifier;
+      bool defaulted_eq = !m.is_ctor && !m.is_dtor && m.is_defaulted &&
+                          !m.is_deleted && m.name == "operator==";
+      if (defaulted_eq && (!m.is_constexpr || m.is_static || m.is_virtual ||
+                           m.is_pure || m.variadic || f.result->k != K::Bool))
+        invalid(m.location, "invalid defaulted equality operator");
       bool synthetic_dtor = m.is_dtor && m.is_defaulted && !m.is_deleted;
       if (m.is_deleted) {
         f.imported = true;
         f.weak = true;
         f.inline_decl = false;
+        f.defined = true;
+      } else if (defaulted_eq) {
+        f.imported = false;
+        f.weak = true;
+        f.inline_decl = true;
         f.defined = true;
       } else {
         f.imported = !(m.is_ctor && m.is_constexpr && !m.is_defaulted) &&
@@ -1108,6 +1124,30 @@ void ModuleDeclarations::define_records(Context &ctx,
       } else if (entry_fn->dtor && entry_fn->defaulted &&
                  !entry_fn->is_deleted && !entry_fn->body) {
         entry_fn->body = ctx.make(N::Block, entry_fn->loc, nullptr, {});
+      } else if (!entry_fn->ctor && !entry_fn->dtor && entry_fn->defaulted &&
+                 !entry_fn->is_deleted &&
+                 entry_fn->name == r.name + "::operator==") {
+        auto expected_params = entry_fn->implicit_object() ? 1u : 2u;
+        if (entry_fn->params.size() != expected_params ||
+            (entry_fn->implicit_object() &&
+             (!entry_fn->is_const || entry_fn->is_volatile ||
+              entry_fn->ref_qualifier == K::RRef)))
+          invalid(m.location, "invalid defaulted equality operator");
+        auto param = entry_fn->params.front()->type;
+        auto ptype = param->ref() ? param->elem : param;
+        if (!ptype->object() || ptype->record != &r ||
+            (param->ref() && (param->k != K::Ref || !ptype->is_const)) ||
+            (entry_fn->implicit_object() && !param->ref()) ||
+            entry_fn->params.back()->type != param)
+          invalid(m.location, "invalid defaulted equality operator");
+        r.comparisons.push_back(entry_fn);
+      }
+    }
+    if (!r.comparisons.empty()) {
+      try {
+        parser.define_comparisons(r);
+      } catch (const Error &e) {
+        invalid(r.loc, e.what());
       }
     }
     observe_layout(ctx, r, "module");

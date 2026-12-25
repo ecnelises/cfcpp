@@ -357,6 +357,7 @@ constexpr string-literal pointers (including `inline constexpr` variables,
 aggregates, arrays, nonzero offsets, and wide/UTF character literals),
 constexpr function pointers (including overloaded functions,
 `inline constexpr` variables, aggregates, and arrays),
+defaulted `operator==` on classes,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 
