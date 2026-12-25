@@ -4,22 +4,17 @@
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
-#include <bit>
 
 namespace cf::front {
 Ty Parser::record(bool define) {
   auto first_token = pos;
   auto key = pop();
   attributes();
+  bool aligned = is("alignas");
   int alignment = 0;
-  while (take("alignas")) {
-    need("(");
-    uint64_t n =
-        type_start() ? type_id()->align() : constant(ctx, expression());
-    if (n && (!std::has_single_bit(n) || n > 16))
-      diagnostic(key.loc, "unsupported alignment");
-    alignment = std::max(alignment, int(n));
-    need(")");
+  while (is("alignas")) {
+    auto at = pop().loc;
+    alignment = std::max(alignment, alignment_specifier(at));
     attributes();
   }
   bool unnamed = !peek().id();
@@ -44,8 +39,11 @@ Ty Parser::record(bool define) {
       !ctx.modules->exported_names.contains(full))
     diagnostic(key.loc, "export follows non-exported class declaration",
                "E.module.redeclaration");
-  bool declares = define && !name.contains("::") &&
-                  (is("{") || is("final") || is(":") || is(";"));
+  bool class_head = define && (is("{") || is("final") || is(":") || is(";"));
+  bool declares = class_head && !name.contains("::");
+  if (aligned && !class_head)
+    diagnostic(key.loc, "alignment requires a class declaration",
+               "E.align.target");
   // A block declaration can hide an outer class with the same spelling.
   // An elaborated type in an object declaration still finds that class.
   if (!t || (declares &&
@@ -80,7 +78,15 @@ Ty Parser::record(bool define) {
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
   attach_annotations(values, nullptr, nullptr, t);
-  t->record->align = std::max(t->record->align, alignment);
+  if (class_head) {
+    bool defining = !is(";");
+    auto r = t->record;
+    r->declared_alignment.merge(aligned ? alignment : -1,
+                                r->complete ? r->align : 0, r->complete,
+                                defining, key.loc);
+    if (defining)
+      r->align = std::max(r->align, alignment);
+  }
   if (define)
     publish(full, t);
   if (take("final"))

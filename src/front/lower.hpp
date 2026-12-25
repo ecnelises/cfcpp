@@ -197,7 +197,7 @@ struct Lower {
   void finalize_all();
   void switch_statement(Expr e);
   void loop(Expr e);
-  int allocate(Ty t);
+  int allocate(Ty t, int alignment = 0);
   void protect(int address, Ty type);
   void guard(int reason, Loc loc);
   void check_sequencing(Expr a, Expr other, const Loc &loc);

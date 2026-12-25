@@ -34,6 +34,40 @@ Ty Parser::decltype_specifier() {
   return t;
 }
 
+int Parser::alignment_specifier(const Loc &loc) {
+  // [dcl.align] A template-id at the start of the operand does not
+  // distinguish a nested type from a static member or a function call.
+  need("(");
+  uint64_t alignment;
+  if (auto type = enclosed_type()) {
+    if (type->ref())
+      type = type->elem;
+    while (type->array())
+      type = type->elem;
+    complete_class(type, loc);
+    if (type->incomplete())
+      diagnostic(loc, "alignas requires a complete object type",
+                 "E.align.operand");
+    alignment = type->align();
+  } else {
+    auto operand = expression(3);
+    if (operand->type && operand->type->object())
+      if (auto method = conversion_function(operand, nullptr, false,
+                                            IntegralContext::Alignment))
+        operand = invoke(method, {}, operand, operand->loc);
+    auto result = operand->type;
+    if (!result ||
+        (!result->integral() && !(result->k == K::Enum && !result->scoped)))
+      diagnostic(loc, "alignas requires an integral constant expression",
+                 "E.align.operand");
+    alignment = constant(ctx, operand);
+  }
+  need(")");
+  if (alignment && (!std::has_single_bit(alignment) || alignment > 16))
+    diagnostic(loc, "unsupported alignment");
+  return int(alignment);
+}
+
 Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
   Depth guard(*this);
   bool c = false, v = false, sg = false, us = false;
@@ -105,14 +139,12 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
       }
       continue;
     }
-    if (take("alignas")) {
-      need("(");
-      uint64_t align =
-          type_start() ? type_id()->align() : constant(ctx, expression());
-      if (align && (!std::has_single_bit(align) || align > 16))
-        diagnostic(loc, "unsupported alignment");
-      spec.align = std::max(spec.align, int(align));
-      need(")");
+    if (spec.aligned && is("typedef"))
+      diagnostic(loc, "alignas cannot apply to a typedef", "E.align.target");
+    if (is("alignas")) {
+      spec.aligned = true;
+      auto at = pop().loc;
+      spec.align = std::max(spec.align, alignment_specifier(at));
       continue;
     }
     if (take("signed")) {
@@ -259,6 +291,8 @@ Ty Parser::type_id(bool name_only) {
   Spec spec;
   auto loc = peek().loc;
   auto type = declarator(specifiers(spec, false, true), false, true).type;
+  if (spec.aligned)
+    diagnostic(loc, "alignas cannot apply to a type-id", "E.align.target");
   if (spec.mutable_field)
     diagnostic(loc, "mutable in a type-id", "E.decl.mutable");
   if (!name_only)
@@ -298,6 +332,9 @@ Vars Parser::parameters(bool &variadic) {
     }
     Ty base = specifiers(spec, false, true);
     auto d = declarator(base, true);
+    if (spec.aligned)
+      diagnostic(start, "alignas cannot apply to a function parameter",
+                 "E.align.target");
     if (spec.mutable_field)
       diagnostic(start, "mutable parameter", "E.decl.mutable");
     if (object && (is("=") || is("...")))
@@ -413,7 +450,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         owner = scope->record;
     ++pos;
     auto parameter_clause = [&] {
-      if (is("mutable") || is("thread_local") || (is("[") && is("[", 1)))
+      if (is("mutable") || is("thread_local") || is("alignas") ||
+          (is("[") && is("[", 1)))
         return true;
       if (is("this")) {
         ++pos;
@@ -429,8 +467,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
       auto parameter_start = [&](size_t offset) {
         auto saved = pos;
         pos += offset;
-        bool possible =
-            type_start() || is("...") || is("this") || (is("[") && is("[", 1));
+        bool possible = type_start() || is("...") || is("this") ||
+                        is("alignas") || (is("[") && is("[", 1));
         pos = saved;
         return possible;
       };
@@ -456,10 +494,10 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
           placeholder = true;
         if (t.is("(")) {
           if (!nested)
-            conversion = !angles && !brackets && i &&
-                         !peek(i - 1).is("decltype") &&
-                         !peek(i - 1).is("noexcept") &&
-                         !peek(i - 1).is("__builtin_cfcpp_type");
+            conversion =
+                !angles && !brackets && i && !peek(i - 1).is("decltype") &&
+                !peek(i - 1).is("alignas") && !peek(i - 1).is("noexcept") &&
+                !peek(i - 1).is("__builtin_cfcpp_type");
           if (!nested && conversion) {
             const auto &next = peek(i + 1);
             // T(a,b) can declare a parameter of function type only

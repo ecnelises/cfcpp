@@ -230,6 +230,22 @@ void Parser::expand_packs() {
     Tokens result;
     if (size_t(n) * pattern.size() > 1000000)
       diagnostic(dots.loc, "pack expansion size limit exceeded");
+    // [temp.variadic] Each element yields a separate alignment
+    // specifier. Expanding an empty pack removes the whole specifier.
+    if (start >= 2 && tokens[start - 2].is("alignas") &&
+        tokens[start - 1].is("(") && after.is(")")) {
+      for (int k = 0; k < n; ++k) {
+        result.push_back(tokens[start - 2]);
+        result.push_back(tokens[start - 1]);
+        instantiate(result, pattern, k);
+        result.push_back(after);
+      }
+      replace(start - 2, end + 1, result);
+      i = start - 2 + result.size();
+      if (i)
+        --i;
+      continue;
+    }
     for (int k = 0; k < n; ++k) {
       if (k)
         result.push_back({Kind::Punct, ",", dots.loc});

@@ -271,6 +271,11 @@ Expr Parser::prefix() {
     }
     if (type && type->ref())
       type = type->elem;
+    // [expr.alignof] An array can have unknown bound. Its element
+    // type must still be a complete object type.
+    if (t.is("alignof"))
+      while (type && type->array())
+        type = type->elem;
     complete_class(type, t.loc);
     if (!type || type->incomplete())
       diagnostic(t.loc, t.text + " requires a complete type");

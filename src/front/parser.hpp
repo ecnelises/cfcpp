@@ -15,7 +15,7 @@ struct Spec {
        is_static = false, external = false;
   bool friend_decl = false, mutable_field = false, init = false,
        explicit_ctor = false;
-  bool is_virtual = false;
+  bool is_virtual = false, aligned = false;
   int align = 0;
   bool thread_storage = false;
   Tokens type_constraint;
@@ -273,6 +273,7 @@ class Parser {
                 bool name_only = false);
   Ty type_id(bool name_only = false);
   Ty enclosed_type();
+  int alignment_specifier(const Loc &loc);
   bool starts_member_pointer(size_t offset = 0) const;
   Ty pointer_ops(Ty type);
   Ty member_address_type(const Function &function) const;
@@ -438,8 +439,10 @@ class Parser {
   }
   // Nested tests of a converting constructor admit only standard
   // conversions for its argument ([over.best.ics]).
-  Function *conversion_function(Expr object, Ty target,
-                                bool explicit_cast = false);
+  enum class IntegralContext { None, Alignment, Switch };
+  Function *
+  conversion_function(Expr object, Ty target, bool explicit_cast = false,
+                      IntegralContext integral = IntegralContext::None);
   Function *direct_conversion(Ty target, const Args &args,
                               const Overloads &constructors);
   Overloads initializer_list_candidates(const string &name, Expr list);
@@ -539,6 +542,7 @@ class Parser {
   select_specialization(const Template &primary,
                         const TemplateInstance &instance, const string &key,
                         Loc loc);
+  void name_instance(const Template &def, const string &key);
   Ty instantiate_class(const Template &def, const string &key, Loc loc);
   Ty deduce_class(Ty placeholder, Expr init, Loc loc, bool copy = false);
   bool deduction_guide();

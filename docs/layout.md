@@ -15,6 +15,33 @@ Each named member has a size in bytes `offset`. Bit-fields additionally have a d
 * The empty base class subobject of a standard-layout class shares its starting address with the first non-static data member. When checking for type conflicts between the base class and the first member, the check recursively examines nested classes, array elements, and each alternative member of a union.
 * `is_standard_layout`, `is_layout_compatible`, `is_pointer_interconvertible_base_of`, `is_corresponding_member`, and `is_pointer_interconvertible_with_class` use the same [layout to compute](../src/front/layout.cpp).
 
+## Declared alignment
+
+The [declarator parser](../src/front/declarator.cpp) distinguishes
+a type-id in `alignas` from an integral constant expression, including a
+[qualified member](../tests/conformance/cases/templates/alignas-qualified-value.cpp).
+A reference denotes its referred-to type. An array with unknown bound
+uses the alignment of its complete element type. Expression operands
+can use an unambiguous implicit conversion to an integral or unscoped
+enumeration type. See [dcl.align](https://timsong-cpp.github.io/cppwp/n4950/dcl.align),
+[expr.alignof](https://timsong-cpp.github.io/cppwp/n4950/expr.alignof) and
+[expr.const](https://timsong-cpp.github.io/cppwp/n4950/expr.const).
+
+The implemented targets support requests of 1, 2, 4, 8 or 16 bytes.
+Zero adds no alignment. The strictest nonzero request must be at
+least as strong as the natural alignment. The frontend keeps track
+of an explicit zero when checking the declaration site and matching
+definitions with [earlier declarations](../tests/conformance/cases/language/alignas-redeclarations.cpp)
+in the same translation unit. These checks cover named classes and
+ordinary variables. They do not cover all template redeclarations
+or declarations compiled in isolation.
+
+A stronger alignment on an object leaves its type unchanged.
+[Lowering](../src/front/lower.hpp) passes the requirement on an
+automatic object to the CFIR allocation. The [IR regression](../tests/run.py)
+checks the emitted requests for the VM, x86-64, AArch64, RISC-V and
+WebAssembly.
+
 ## Implementation-defined choice for bit-field
 
 All current targets use little-endian byte order. Allocation units utilize the storage size and alignment of the declared type, with enumerations using their underlying type. Adjacent non-zero-width bit-fields within the same structure share a single unit if their sizes are consistent and sufficient remaining bits are available, placed from least significant to most significant bits. A single field does not span across units. An anonymous zero-width field terminates the current unit and aligns the subsequent starting position to the type of that field. Bits exceeding the capacity of the declared type serve as padding. During writes, the storable low-order bits are preserved, and signed integer fields are read out as two's complement.

@@ -115,21 +115,10 @@ Expr Parser::condition(Expr &trial, bool integral) {
   } else
     operand = expression();
   auto value = integral ? operand : boolean(operand);
-  if (integral && value->type->object()) {
-    Ty target = nullptr;
-    for (auto method : value->type->record->methods)
-      if (!method->explicit_ctor && method->params.empty() &&
-          (method->result->integral() || method->result->k == K::Enum) &&
-          method->name.ends_with("::operator " + method->result->name) &&
-          eligible(method)) {
-        if (target && target != method->result)
-          diagnostic(loc, "ambiguous conversion of switch condition",
-                     "E.condition.switch");
-        target = method->result;
-      }
-    if (target)
-      value = convert(operand, target);
-  }
+  if (integral && value->type->object())
+    if (auto method =
+            conversion_function(value, nullptr, false, IntegralContext::Switch))
+      value = invoke(method, {}, value, loc);
   if (integral && !value->type->integral() && value->type->k != K::Enum)
     diagnostic(loc, "switch condition must be integral or enum",
                "E.condition.switch");

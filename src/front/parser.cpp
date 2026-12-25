@@ -693,8 +693,15 @@ void Parser::declare(Variable *v, bool injected) {
     if (v->storage == Storage::Global && !injected && !previous->binding &&
         previous->name == v->name && (prior == v->type || compatible_array) &&
         (previous->external || v->external)) {
-      if (v->external && it != table.end())
-        return;
+      previous->declared_alignment.merge(
+          v->declared_alignment.requested,
+          prior->incomplete() ? 0 : prior->align(), !previous->external,
+          !v->external, v->loc);
+      if (v->external) {
+        if (it != table.end())
+          return;
+        v->declared_alignment = previous->declared_alignment;
+      }
       if (!previous->owner && previous->external && !previous->is_static)
         v->is_static = false;
       v->declared_at = previous->declared_at;
@@ -704,6 +711,20 @@ void Parser::declare(Variable *v, bool injected) {
                  "E.decl.redefinition");
   }
   table[v->name] = v;
+}
+void DeclaredAlignment::merge(int next, int natural, bool defined,
+                              bool defining, const Loc &loc) {
+  if ((defined && requested < 0 && next >= 0) ||
+      (defining && requested >= 0 && next < 0))
+    fail(loc, "definition must repeat a declared alignment",
+         "E.align.redeclaration");
+  // Resolve a zero operand using the type when it is complete.
+  auto resolve = [natural](int n) { return n ? n : natural; };
+  if (requested >= 0 && next >= 0 && resolve(requested) && resolve(next) &&
+      resolve(requested) != resolve(next))
+    fail(loc, "conflicting alignment requirements", "E.align.redeclaration");
+  if (defining || (requested < 0 && next >= 0))
+    requested = next;
 }
 void Parser::alias(string name, Ty t, Loc loc) {
   // The enclosing function stays active while parsing a local class.

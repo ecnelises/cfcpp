@@ -240,6 +240,13 @@ struct Node {
 enum class Access { Public, Protected, Private };
 string_view access_name(Access access);
 enum class Storage { Local, Parameter, Global, Field, Enumerator };
+// [dcl.align] Even alignas(0) is written explicitly. Keep its presence
+// separate from the final ABI alignment of the definition.
+struct DeclaredAlignment {
+  int requested = -1;
+  void merge(int next, int natural, bool defined, bool defining,
+             const Loc &loc);
+};
 struct Variable {
   string name;
   Ty type;
@@ -247,6 +254,7 @@ struct Variable {
   Storage storage = Storage::Local;
   string symbol;
   int offset = 0, alignment = 0;
+  DeclaredAlignment declared_alignment;
   // [class.bit] Width and placement belong to the declarator, not its type.
   int bit_width = -1, bit_shift = 0;
   bool is_bit_field() const { return bit_width >= 0; }
@@ -385,6 +393,7 @@ struct Record {
   Loc loc;
   Ty type = nullptr;
   int size = 0, align = 1;
+  DeclaredAlignment declared_alignment;
   bool complete = false, is_union = false, is_class = false;
   bool anonymous_union = false;
   bool lambda = false, captureless = false, contract_scope = false;

@@ -554,6 +554,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     diagnostic(loc, "invalid storage class for an anonymous union",
                "E.union.storage");
   if (!anonymous && take(";")) {
+    if (spec.aligned)
+      diagnostic(loc, "class alignment must follow the class key",
+                 "E.align.target");
     check_access(nullptr);
     spec.attrs.check();
     if (!prefix_annotations.empty())
@@ -614,6 +617,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     }
     spec.attrs.check(target);
     d.attrs.check(target);
+    if (spec.aligned && (d.function || typedef_decl))
+      diagnostic(loc, "alignas cannot apply to a function or typedef",
+                 "E.align.target");
     auto values = prefix_annotations;
     values.insert(values.end(), annotations.begin(), annotations.end());
     annotations.clear();
@@ -756,10 +762,14 @@ Expr Parser::declaration(bool global, bool field, bool decision,
           if (type != prev->type)
             diagnostic(d.loc, "conflicting declaration of '" + name + "'",
                        "E.decl.redefinition");
+          prev->declared_alignment.merge(spec.aligned ? spec.align : -1,
+                                         type->align(), prev->constant,
+                                         !prev->constant, d.loc);
           if (!prev->constant) {
             prev->is_static = unit_local || prev->owner->type->unit_local;
             prev->inline_storage = external_member && !prev->is_static;
             if (prev->image) {
+              prev->image->align = std::max(prev->image->align, spec.align);
               prev->image->local = prev->is_static;
               prev->image->weak = prev->inline_storage;
             }
@@ -796,6 +806,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     v->anonymous_union = anonymous;
     v->thread_storage = spec.thread_storage;
     v->alignment = spec.align;
+    if (spec.aligned)
+      v->declared_alignment.requested = spec.align;
     v->block_static = spec.is_static && !global;
     v->mutable_field = spec.mutable_field;
     v->is_static = spec.is_static ||
@@ -837,7 +849,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         v->symbol = "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";
     }
     if (field && take(":")) {
-      if (!member || spec.constant || spec.align)
+      if (!member || spec.constant || spec.aligned)
         diagnostic(
             d.loc,
             "bit-field cannot be static, constexpr or explicitly aligned",
@@ -925,6 +937,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                 binding->type->elem == v->type->elem))
             diagnostic(d.loc, "conflicting declaration of '" + name + "'",
                        "E.decl.redefinition");
+          binding->declared_alignment.merge(
+              v->declared_alignment.requested,
+              v->type->incomplete() ? 0 : v->type->align(), !binding->external,
+              false, v->loc);
           v->symbol = binding->symbol;
         }
         bindings[d.name] = binding;

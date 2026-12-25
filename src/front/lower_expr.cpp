@@ -109,10 +109,10 @@ int Lower::offset(int p, int64_t n) {
     return p;
   return b.emit(ir::Add, ir::Ptr, {p, b.literal(n, ir::I64)});
 }
-int Lower::allocate(Ty type) {
+int Lower::allocate(Ty type, int alignment) {
   if (type->incomplete() || type->size() <= 0)
     fail(b.loc, "cannot allocate '" + type->name + "'", "E.lower");
-  return b.alloc(type->size(), type->align());
+  return b.alloc(type->size(), std::max(type->align(), alignment));
 }
 int Lower::variable(Variable *v) {
   if (v->binding)
@@ -141,7 +141,7 @@ int Lower::variable(Variable *v) {
       extend(v->init, start);
       return p;
     }
-    int p = allocate(v->type);
+    int p = allocate(v->type, v->alignment);
     locals[v] = p;
     init(p, v->type, v->init);
     if (checked)

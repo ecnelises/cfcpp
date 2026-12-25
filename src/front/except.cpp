@@ -71,6 +71,9 @@ Expr Parser::try_block(bool function) {
       attributes(&spec.attrs);
       spec.attrs.check(DeclTarget::Automatic);
       auto base = specifiers(spec);
+      if (spec.aligned)
+        diagnostic(at, "alignas cannot apply to an exception declaration",
+                   "E.align.target");
       auto decl = declarator(base, true);
       auto t = decl.type;
       if (t->array() || t->k == K::Fn)

@@ -400,6 +400,15 @@ request consumes that pending definition and any saved out-of-class
 members. This lets a [nested cursor](../tests/conformance/cases/templates/member-class-crtp.cpp)
 derive from a class that is incomplete when its enclosing base is formed.
 
+The [class-head parser](../src/front/template.cpp) keeps a dependent
+alignment with the pattern. [Pack expansion](../src/front/pack.cpp)
+repeats the entire specifier, including its delimiters. The selected
+specialization then checks each operand using its own bindings.
+A [qualified name](../tests/conformance/cases/templates/alignas-name.cpp)
+inside the operand keeps its meaning even if its last component has
+the same spelling as the template. [Layout and storage](layout.md#declared-alignment)
+use the combined result.
+
 The [selection log](protocol.md#template-specialization-observations)
 records competing patterns in each selection attempt. The
 [semantic log](protocol.md#semantic-observations) follows a single entity

@@ -52,6 +52,8 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
   holder->init = type->array() ? init : initialize(type, init);
   holder->constant = spec.constant;
   holder->thread_storage = spec.thread_storage;
+  if (spec.align && spec.align < type->align())
+    diagnostic(loc, "alignas weakens natural alignment");
   holder->alignment = spec.align;
   holder->block_static = spec.is_static && !global;
   if (storage == Storage::Global) {

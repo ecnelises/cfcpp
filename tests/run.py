@@ -399,6 +399,32 @@ int main() { return counts(42u); }"""
                      input="int f() { return __builtin_cfcpp_sqrt(9); }")
         self.assertIn("E.sqrt.type", error)
 
+    def test_declared_alignment(self):
+        # Inspect the actual requests. A coincidentally aligned stack
+        # address can hide a dropped alignment on an automatic variable.
+        source = """
+template<class T> struct Shape { static constexpr int value = 8; };
+alignas(Shape<int>::value * 2) char global[3];
+int main(){
+    alignas(16) char a[3];
+    alignas(Shape<char>::value) char b;
+    alignas(0) int plain;
+    return sizeof(a) + sizeof(b) + sizeof(plain) + sizeof(global);
+}"""
+        for target in ("vm", "x86_64-linux", "aarch64-linux", "riscv64-linux", "wasm64"):
+            with self.subTest(target=target):
+                raw = tool("fe", "--target=" + target, "-", input=source)
+                module = json.loads(raw)
+                global_ = next(x for x in module["data"] if x["name"] == "global")
+                self.assertEqual(global_["align"], 16)
+                code = next(f["code"] for f in module["functions"] if f["name"] == "main")
+                slots = [(x["imm"], x["extra"]) for x in code if x["op"] == "alloc"]
+                self.assertIn((3, 16), slots)
+                self.assertIn((1, 8), slots)
+                self.assertIn((4, 4), slots)
+                if target == "vm":
+                    self.assertEqual(json.loads(tool("vm", "-", input=raw))["result"], 11)
+
     def test_atomic_orders(self):
         source = """
 int main() {

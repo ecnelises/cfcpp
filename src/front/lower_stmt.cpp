@@ -411,7 +411,7 @@ void Lower::declare(Variable *v) {
     }
     return;
   }
-  int p = allocate(v->type);
+  int p = allocate(v->type, v->alignment);
   locals[v] = p;
   if (checked && !v->type->array() && !v->type->ref())
     out.code.back().symbol = describe_type(module, v->type);

@@ -289,11 +289,7 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
     alias.finish("substituted");
     return ctx.type_instances[key] = t;
   }
-  for (auto &token : tokens)
-    if (token.is(unqualified(def.name))) {
-      token.text = label;
-      break;
-    }
+  name_instance(def, key);
   // The ordinary members of an explicitly specialized class share
   // their symbols and definition rules with out-of-class definitions.
   if (def.record && def.partial && def.params.empty())

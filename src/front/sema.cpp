@@ -153,7 +153,8 @@ Expr Parser::deref(Expr e, Loc loc) {
 // object. In particular, operator T&() can bind a reference without
 // creating a temporary, even when the wrapper itself is a prvalue.
 Function *Parser::conversion_function(Expr object, Ty target,
-                                      bool explicit_cast) {
+                                      bool explicit_cast,
+                                      IntegralContext integral) {
   auto from = object->type;
   if (!from->object())
     return nullptr;
@@ -197,6 +198,7 @@ Function *Parser::conversion_function(Expr object, Ty target,
   };
   collect(collect, from->record, {});
   Overloads choices;
+  Ty integer_type = nullptr;
   for (auto method : methods) {
     if (method->explicit_ctor && !explicit_cast)
       continue;
@@ -216,6 +218,21 @@ Function *Parser::conversion_function(Expr object, Ty target,
     }
     if (!target && !type->scalar())
       continue;
+    if (integral != IntegralContext::None) {
+      // [conv.general] The permitted non-explicit conversion functions
+      // must identify one target type before choosing an overload.
+      bool alignment = integral == IntegralContext::Alignment;
+      if ((!type->integral() &&
+           !(type->k == K::Enum && (!type->scoped || !alignment))) ||
+          !eligible(method))
+        continue;
+      if (integer_type && integer_type != type->plain)
+        diagnostic(object->loc,
+                   alignment ? "ambiguous conversion of alignment"
+                             : "ambiguous conversion of switch condition",
+                   alignment ? "E.align.operand" : "E.condition.switch");
+      integer_type = type->plain;
+    }
     choices.push_back(method);
   }
   if (choices.empty())

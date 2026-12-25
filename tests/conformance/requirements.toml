@@ -1656,6 +1656,13 @@ positive = ["library/atomic-compare", "library/atomic-dynamic-order"]
 negative = ["vm/atomic-compare-order", "vm/atomic-load-order", "vm/atomic-store-release"]
 boundary = ["library/atomic-release-sequence"]
 
+[atomic-ref-failure-order]
+clause = "atomics.ref.generic"
+claim = "Derive failure ordering from a single success order on atomic_ref. Reject release and acquire-release as explicit failure orders."
+support = "partial"
+positive = ["library/atomic-ref-order"]
+negative = ["vm/atomic-ref-compare-order"]
+
 [atomic-flag-orders]
 clause = "atomics.flag"
 claim = "Test observes a flag and clear writes it. Each operation checks that the supplied order is valid for its direction."
@@ -1685,3 +1692,50 @@ support = "partial"
 positive = ["language/bit-field-intervening", "language/bit-field-enclosing", "language/bit-field-zero-boundary", "language/bit-field-separate"]
 negative = ["vm/bit-field-sequence", "vm/bit-field-unit", "vm/bit-field-padding", "vm/bit-field-unsequenced-mixed"]
 boundary = ["language/bit-field-mixed-thread", "language/bit-field-comma"]
+
+[alignment-target]
+clause = "dcl.align"
+claim = "Apply an alignment-specifier to every variable or class member in its declaration and to a class at its class key. Reject excluded targets even for a zero operand."
+support = "partial"
+positive = ["language/alignas-multiple", "templates/alignas-qualified-value"]
+negative = ["diagnostics/alignas-function", "diagnostics/alignas-typedef", "diagnostics/alignas-parameter", "diagnostics/alignas-later-parameter", "diagnostics/alignas-catch", "diagnostics/alignas-class-position", "diagnostics/alignas-elaborated"]
+boundary = ["diagnostics/alignas-zero-function", "diagnostics/alignas-zero-bitfield"]
+
+[alignment-operand]
+clause = "dcl.align"
+claim = "Distinguish a type-id from an integral constant expression, including qualified operands and unambiguous non-explicit conversions to integral or unscoped enumeration types."
+support = "partial"
+positive = ["templates/alignas-qualified-type", "templates/alignas-dependent-value", "language/alignas-user-conversion", "language/alignas-conversion-base"]
+negative = ["diagnostics/alignas-void", "diagnostics/alignas-incomplete", "diagnostics/alignas-function-type", "diagnostics/alignas-floating", "diagnostics/alignas-null", "diagnostics/alignas-scoped", "diagnostics/alignas-explicit", "diagnostics/alignas-ambiguous", "diagnostics/alignas-comma"]
+boundary = ["language/alignas-type-ref", "language/alignas-function-cast"]
+
+[alignment-combination]
+clause = "dcl.align"
+claim = "Choose the strictest supported nonzero request without weakening the natural alignment of a class or an object."
+support = "partial"
+positive = ["language/alignas-strictest", "templates/alignas-variable", "language/alignas-decomposition"]
+negative = ["diagnostics/alignas-weaken-class", "diagnostics/alignas-weaken-object", "diagnostics/alignas-not-power", "diagnostics/alignas-weaken-binding"]
+boundary = ["templates/alignas-class-pack", "templates/alignas-member-pack"]
+
+[alignment-redeclaration]
+clause = "dcl.align"
+claim = "Within a translation unit, a definition must specify an equivalent alignment if a declaration of the same entity specifies one. Other declarations may omit the specifier."
+support = "partial"
+positive = ["language/alignas-redeclarations", "language/alignas-qualified-class"]
+negative = ["diagnostics/alignas-forward", "diagnostics/alignas-forward-conflict", "diagnostics/alignas-after-class", "diagnostics/alignas-after-variable", "diagnostics/alignas-extern", "diagnostics/alignas-block-extern", "diagnostics/alignas-static-member", "diagnostics/alignas-static-constant"]
+boundary = ["diagnostics/alignas-forward-zero"]
+
+[alignment-expansion]
+clause = "temp.variadic"
+claim = "Expand an alignment-specifier into a sequence of specifiers, preserving a separate operand for each element and no specifier for the empty pack."
+support = "partial"
+positive = ["templates/alignas-class-pack", "templates/alignas-pack-expression"]
+negative = ["diagnostics/alignas-invalid-pack"]
+boundary = ["templates/alignas-member-pack", "templates/alignas-variable-pack"]
+
+[alignment-instantiation]
+clause = "dcl.align"
+claim = "Substitute dependent alignment operands in the selected template pattern while preserving the spelling and bindings of qualified names."
+support = "partial"
+positive = ["templates/alignas-dependent-value", "templates/alignas-variable"]
+boundary = ["templates/alignas-name", "templates/alignas-specialization"]

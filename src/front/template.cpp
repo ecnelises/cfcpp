@@ -664,6 +664,12 @@ void Parser::template_decl(bool external) {
   if (def.record || def.alias) {
     pop();
     skip_attributes();
+    // Leave dependent alignment operands in the captured class-head.
+    // They are checked with the bindings of the selected specialization.
+    while (def.record && take("alignas")) {
+      group("(", ")");
+      skip_attributes();
+    }
     auto first = pos;
     auto name = qualified_id();
     def.name = qualify(name);
@@ -689,6 +695,10 @@ void Parser::template_decl(bool external) {
     size_t last_open = 0, last_end = 0;
     vector<Tokens> last_args;
     while (!is(";") && !is("{") && !is("=")) {
+      if (take("alignas")) {
+        group("(", ")");
+        continue;
+      }
       if (is("[") && is("[", 1)) {
         before_attributes = pos;
         skip_attributes();
@@ -1495,11 +1505,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
       p.tokens = selected.body;
       p.expand_packs();
     }
-    for (auto &t : p.tokens)
-      if (t.is(unqualified(def.name))) {
-        t.text += key.substr(def.name.size());
-        break;
-      }
+    p.name_instance(def, key);
     try {
       p.translation_unit();
     } catch (Error &error) {
@@ -1520,6 +1526,26 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   }
   return ctx.use(v, loc);
 }
+// Expansion can move the declarator. A name in an attribute or an
+// alignment operand can have exactly the same spelling as the template.
+void Parser::name_instance(const Template &def, const string &key) {
+  auto name = unqualified(def.name);
+  auto saved = pos;
+  pos = 0;
+  while (!done()) {
+    if (take("alignas"))
+      group("(", ")");
+    else if (is("[") && is("[", 1))
+      group("[", "]");
+    else if (is(name)) {
+      tokens[pos].text += key.substr(def.name.size());
+      break;
+    } else
+      ++pos;
+  }
+  pos = saved;
+}
+
 Ty Parser::template_type(string name, Loc loc, bool name_only) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
