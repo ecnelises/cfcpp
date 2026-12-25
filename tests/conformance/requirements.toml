@@ -2991,3 +2991,9 @@ clause = "class.access"
 claim = "Private, protected, and public access specifiers on bases, fields, and methods round-trip and remain enforced across semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-access-control"]
+
+[semantic-class-members]
+clause = "class.static.data"
+claim = "Static data members (out-of-class, inline, constexpr, and in-class const integral) and nested type aliases with access specifiers round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-class-members"]

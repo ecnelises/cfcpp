@@ -271,7 +271,8 @@ two names denoting the same underlying type. Each occurrence of a provider
 in one build must agree on its representation.
 
 Class entries can describe forward declarations, structs, classes and
-unions with public, protected or private bases, data members and
+unions with public, protected or private bases, data members,
+static data members, nested type aliases and
 non-inline member functions. The [importer](../src/front/module_records.cpp)
 resolves mutually recursive pointers and recomputes field offsets and
 implicit special members. The table preserves array bounds, including

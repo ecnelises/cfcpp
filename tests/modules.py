@@ -898,6 +898,59 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_class_members(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_class_members.cppm",
+                         "semantic-class-members.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_class_members.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_class_members.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_class_members.cfmi").read_text())
+            (self.path / "semantic_class_members.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_class_members.cfmi",
+                        "semantic-class-members.cpp")
+            for expr in (
+                    "using X = Box::Secret;",
+                    "int f(){return Box::hidden;}"):
+                with self.subTest(expr=expr):
+                    self.write("bad_member.cpp",
+                               "import semantic_class_members;\n" + expr)
+                    self.diagnostic("E.member.access", *flags, "-fsyntax-only",
+                                    "--module-file=semantic_class_members.cfmi",
+                                    "bad_member.cpp")
+            self.fixture("semantic_class_members.cppm")
+            self.invoke("", "-c", "semantic_class_members.cppm", "-o",
+                        "scm.o", "--module-semantic-only",
+                        "--module-output=scm.cfmi")
+            (self.path / "semantic_class_members.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scm.cfmi",
+                        "semantic-class-members.cpp", "scm.o", "-o", "scm-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scm-app"], timeout=15).returncode,
+                42)
+            self.write("use.cpp", "import semantic_class_members;")
+            def bad_alias_access(d):
+                r = next(x for x in d["records"] if x["name"] == "Box")
+                r["aliases"][0]["access"] = "friend"
+            def bad_static_symbol(d):
+                r = next(x for x in d["records"] if x["name"] == "Box")
+                r["static_fields"][0]["symbol"] = "spoof"
+            def dup_static_name(d):
+                r = next(x for x in d["records"] if x["name"] == "Box")
+                r["static_fields"].append(copy.deepcopy(r["static_fields"][0]))
+            for corrupt in (bad_alias_access, bad_static_symbol,
+                            dup_static_name):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_access_control(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_access_control.cppm",
@@ -2069,8 +2122,6 @@ int detail(int x);
             for decl in ("static int x;", "inline int x;",
                          "int f(); const int &ref = f();", 'constexpr auto p = "x";',
                          "export struct X{virtual int f();};", "static int ext(); struct X{int a = ext();};",
-                         "struct X{static int x;};",
-                         "struct X{using T = int;};",
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
                          "export template<class T> struct A { int x = sizeof(T); };",

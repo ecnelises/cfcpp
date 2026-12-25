@@ -141,6 +141,9 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
     auto &v = *found->second;
     if (v.storage == Storage::Enumerator)
       continue;
+    if (v.owner && v.owner->name.starts_with(prefix) &&
+        records.contains(v.owner->name.substr(prefix.size())))
+      continue;
     auto rel = id.substr(prefix.size());
     if (std::ranges::any_of(using_declarations, [&](const auto &u) {
           return u.kind == "object" && u.name == rel;
@@ -226,7 +229,84 @@ void ModuleDeclarations::restore_objects(Context &ctx,
     if (entry.exported)
       scope.publish_object(ctx, id, *v);
   }
+  for (auto &[rname, rentry] : records) {
+    if (rentry.static_fields.empty())
+      continue;
+    auto &r = *ctx.names.at(scope.prefix + "::" + rname)->record;
+    for (auto &sf : rentry.static_fields) {
+      auto &loc = sf.location;
+      auto id = r.name + "::" + sf.name;
+      auto type = sf.type.intern(ctx, scope, loc);
+      if (sf.defined) {
+        auto elem = type;
+        while (elem->array())
+          elem = elem->elem;
+        if (elem->object() && !elem->record->complete) {
+          try {
+            Parser(ctx, {}).complete_class(elem, loc);
+          } catch (const Error &e) {
+            invalid(loc, e.what());
+          }
+        }
+      }
+      if (type->k == K::RRef || type->k == K::Void ||
+          (sf.defined && type->incomplete()))
+        invalid(loc, "invalid static member type");
+      auto align = sf.alignment;
+      if (align < -1 || align > 4096 ||
+          (align > 0 && (!std::has_single_bit(unsigned(align)) ||
+                         (!type->incomplete() && align < type->align()))))
+        invalid(loc, "invalid static member alignment");
+      if (ctx.namespaces.contains(id) || ctx.names.contains(id) ||
+          ctx.overloads.contains(id) || ctx.generic.contains(id) ||
+          ctx.globals.contains(id))
+        invalid(loc, "conflicting static member declaration");
+      auto v = ctx.variable(id, type, loc, Storage::Global);
+      v->owner = &r;
+      v->access = sf.access;
+      v->declared_at = ++r.declaration_count;
+      v->declared_alignment.requested = align;
+      v->alignment = std::max(align, 0);
+      v->symbol = v->object_symbol();
+      v->external = !sf.defined;
+      v->constant = sf.constant;
+      v->thread_storage = sf.thread_storage;
+      v->inline_storage = sf.inline_storage;
+      v->imported = !v->inline_storage;
+      if (!sf.value.empty()) {
+        if (!usable(*v, sf.value))
+          invalid(loc, "invalid static member initializer");
+        v->image = static_storage(*v);
+        v->image->bytes = sf.value;
+        if (type->scalar() && sf.addresses.empty()) {
+          v->folded =
+              ctx.literal(loc, type->plain, Object::scalar_bits(sf.value));
+          v->init = v->folded;
+        }
+      } else if (v->constant || v->inline_storage ||
+                 (type->ref() && sf.defined))
+        invalid(loc, "missing static member initializer");
+      ctx.globals.emplace(id, v);
+      ctx.declarations.bind(ctx.declarations.objects, id, loc);
+    }
+  }
   // Every object has an identity before we resolve even a self-reference.
   restore_addresses(ctx, scope);
+  for (auto &[rname, rentry] : records) {
+    if (rentry.static_fields.empty())
+      continue;
+    auto &r = *ctx.names.at(scope.prefix + "::" + rname)->record;
+    for (auto &sf : rentry.static_fields) {
+      auto v = ctx.globals.at(r.name + "::" + sf.name);
+      if (v->type->ref() && !v->external && sf.addresses.size() != 1)
+        fail(sf.location, "missing static reference binding", "E.module.image");
+      if (!sf.addresses.empty() && !v->image)
+        fail(sf.location, "invalid address in module interface",
+             "E.module.image");
+      if (v->image)
+        Object::restore_fixups(ctx, scope, v->type, sf.addresses, *v->image,
+                               sf.location);
+    }
+  }
 }
 } // namespace cf::front

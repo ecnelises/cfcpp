@@ -328,6 +328,11 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       continue;
     if (using_type_names.contains(name.substr(prefix.size())))
       continue;
+    if (auto ait = ctx.type_access.find(name);
+        ait != ctx.type_access.end() && ait->second.first &&
+        ait->second.first->name.starts_with(prefix) &&
+        index.types.contains(ait->second.first->name))
+      continue;
     auto found = ctx.names.find(name);
     if (found == ctx.names.end() || !point.epoch)
       unsupported(point.site, "a type declaration");
@@ -811,6 +816,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   declare_records(ctx, scope);
   restore_templates(ctx, scope);
   define_records(ctx, scope);
+  restore_nested_aliases(ctx, scope);
   for (auto &entry : templates) {
     auto id = path(entry.name);
     auto &def = *ctx.generic.at(id).front();

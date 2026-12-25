@@ -687,7 +687,9 @@ int Lower::value(Expr e) {
       return it->second;
   }
   if (e->kind == N::Name && e->var->folded &&
-      (eval || e->var->storage == Storage::Enumerator) &&
+      (eval || e->var->storage == Storage::Enumerator ||
+       (e->var->owner && e->var->storage == Storage::Global &&
+        !e->var->inline_storage)) &&
       !e->type->is_volatile) {
     if (!e->children.empty())
       discard(e->arg());

@@ -676,10 +676,48 @@ Json ModuleDeclarations::json() const {
              {"alignment", r.alignment},
              {"final", r.is_final},
              {"fields", std::move(fields)}};
+    Json::Array nested_aliases, static_fields;
+    for (auto &a : r.nested_aliases) {
+      Json arow{{"name", a.name},
+                {"location", site(a.location)},
+                {"target", describe(a.target)}};
+      if (a.access != Access::Public)
+        arow["access"] = access_name(a.access);
+      nested_aliases.push_back(std::move(arow));
+    }
+    for (auto &sf : r.static_fields) {
+      Json srow{{"name", sf.name},
+                {"location", site(sf.location)},
+                {"type", describe(sf.type)},
+                {"alignment", sf.alignment},
+                {"defined", sf.defined},
+                {"constexpr", sf.constant},
+                {"inline", sf.inline_storage},
+                {"thread_local", sf.thread_storage}};
+      if (sf.access != Access::Public)
+        srow["access"] = access_name(sf.access);
+      if (!sf.value.empty())
+        srow["value"] = hex_bytes(sf.value);
+      if (!sf.addresses.empty()) {
+        Json::Array bindings;
+        for (auto &p : sf.addresses)
+          bindings.emplace_back(Json{{"slot", p.slot},
+                                     {"name", p.target},
+                                     {"offset", p.offset},
+                                     {"first", p.first},
+                                     {"last", p.last}});
+        srow["addresses"] = std::move(bindings);
+      }
+      static_fields.push_back(std::move(srow));
+    }
     if (!bases.empty())
       rec["bases"] = std::move(bases);
     if (!methods.empty())
       rec["methods"] = std::move(methods);
+    if (!nested_aliases.empty())
+      rec["aliases"] = std::move(nested_aliases);
+    if (!static_fields.empty())
+      rec["static_fields"] = std::move(static_fields);
     aggregates.push_back(std::move(rec));
   }
   for (auto &[name, alias] : aliases)
@@ -1087,6 +1125,58 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           }
         }
         record.methods.push_back(std::move(m));
+      }
+    }
+    if (!row.get("aliases").null()) {
+      require(record.complete);
+      FileSet alias_names;
+      for (auto &arow : row.at("aliases").array()) {
+        auto &aname = arow.at("name").str();
+        identifier(aname, dialect);
+        require(alias_names.insert(aname).second && !seen.contains(aname));
+        record.nested_aliases.push_back(
+            {aname, site(arow), type(arow.at("target")), read_access(arow)});
+      }
+    }
+    if (!row.get("static_fields").null()) {
+      require(record.complete);
+      FileSet static_names;
+      for (auto &srow : row.at("static_fields").array()) {
+        auto &sname = srow.at("name").str();
+        identifier(sname, dialect);
+        require(static_names.insert(sname).second && !seen.contains(sname));
+        require(srow.get("symbol").null());
+        Aggregate::StaticField sf{sname,
+                                  site(srow),
+                                  type(srow.at("type")),
+                                  read_access(srow),
+                                  srow.at("alignment").integer(),
+                                  srow.at("defined").boolean(),
+                                  srow.at("constexpr").boolean(),
+                                  srow.at("inline").boolean(),
+                                  srow.at("thread_local").boolean()};
+        if (!srow.get("value").null()) {
+          auto &text = srow.at("value").str();
+          require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
+                  text.size() % 2 == 0 &&
+                  text.find_first_not_of("0123456789abcdef") == string::npos);
+          sf.value = unhex(text);
+        }
+        if (!srow.get("addresses").null()) {
+          auto &bindings = srow.at("addresses").array();
+          require(!bindings.empty() && bindings.size() <= sf.value.size() / 8);
+          int next = 0;
+          for (auto &item : bindings) {
+            auto slot = item.at("slot").integer();
+            require(slot >= next && size_t(slot) + 8 <= sf.value.size() &&
+                    item.get("symbol").null());
+            next = slot + 8;
+            sf.addresses.push_back(
+                {slot, qualified(item), item.at("offset").integer(),
+                 item.at("first").integer(), item.at("last").integer()});
+          }
+        }
+        record.static_fields.push_back(std::move(sf));
       }
     }
     require(result.records.emplace(id, std::move(record)).second);

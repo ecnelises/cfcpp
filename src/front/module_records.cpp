@@ -2,6 +2,7 @@
 #include "front/lower.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 #include <bit>
 
@@ -306,10 +307,9 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                        const Record &r) {
   if (r.enclosing || r.enclosing_function || r.lambda || r.anonymous_union ||
       r.primary_template || !r.virtual_bases.empty() || r.polymorphic() ||
-      !r.declared_types.empty() || !r.friend_classes.empty() ||
-      !r.friend_functions.empty() || !r.friend_templates.empty() ||
-      !r.introduced_friends.empty() || !r.imports.empty() ||
-      r.has_constructor_template)
+      !r.friend_classes.empty() || !r.friend_functions.empty() ||
+      !r.friend_templates.empty() || !r.introduced_friends.empty() ||
+      !r.imports.empty() || r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *b : r.bases) {
     if (b->is_virtual_base || !b->type->object() || b->type->unit_local ||
@@ -435,7 +435,68 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   for (auto *v : r.fields)
     if (!v->is_base)
       ++data_count;
-  if (r.declaration_count != data_count + r.padding.size() + r.methods.size())
+  vector<std::pair<size_t, string>> ordered_types;
+  for (auto &[full, decl_at] : r.declared_types)
+    ordered_types.emplace_back(decl_at, full);
+  std::ranges::sort(ordered_types);
+  for (auto &[decl_at, full] : ordered_types) {
+    (void)decl_at;
+    auto found = ctx.names.find(full);
+    auto ait = ctx.type_access.find(full);
+    if (found == ctx.names.end() || ait == ctx.type_access.end() ||
+        ait->second.first != &r || !found->second ||
+        found->second->name == full)
+      unsupported(r.loc, "a nested class or enumeration");
+    Loc loc = r.loc;
+    if (ctx.reflections) {
+      if (auto sit = ctx.reflections->locations.find(full);
+          sit != ctx.reflections->locations.end())
+        loc = sit->second;
+    } else if (auto dit = ctx.declarations.types.find(full);
+               dit != ctx.declarations.types.end()) {
+      loc = dit->second.site;
+    }
+    result.nested_aliases.push_back(
+        {unqualified(full), loc, Type::capture(ctx, scope, found->second, loc),
+         ait->second.second});
+  }
+  vector<Variable *> ordered_statics;
+  for (auto &[id, v] : ctx.globals)
+    if (v->owner == &r && v->storage == Storage::Global && v->name == id)
+      ordered_statics.push_back(v);
+  std::ranges::sort(ordered_statics, {}, &Variable::declared_at);
+  for (auto *v : ordered_statics) {
+    if (v->binding || v->block_static || v->anonymous_union ||
+        v->indeterminate || v->no_unique_address || v->type->k == K::RRef ||
+        v->symbol != v->object_symbol() ||
+        v->name != r.name + "::" + unqualified(v->name))
+      unsupported(v->loc, "static member '" + unqualified(v->name) + "'");
+    auto value = Object::representation(*v);
+    if (value.empty() && !v->external && v->folded && v->type->scalar() &&
+        const_object(v->type) &&
+        (v->type->integral() || v->type->k == K::Enum) &&
+        v->type->size() <= 8) {
+      value = encode_bits(v->folded->bits, v->type->size());
+    }
+    if ((v->constant || v->inline_storage ||
+         (v->type->ref() && !v->external)) &&
+        value.empty())
+      unsupported(v->loc, "the initializer of static member '" +
+                              unqualified(v->name) + "'");
+    vector<Object::Address> addresses;
+    if (!value.empty() && v->image && !v->image->fixups.empty())
+      addresses =
+          Object::capture_fixups(ctx, scope, v->type, *v->image, v->loc);
+    result.static_fields.push_back({unqualified(v->name), v->loc,
+                                    Type::capture(ctx, scope, v->type, v->loc),
+                                    v->access, v->declared_alignment.requested,
+                                    !v->external, v->constant,
+                                    v->inline_storage, v->thread_storage,
+                                    std::move(value), std::move(addresses)});
+  }
+  if (r.declaration_count != data_count + r.padding.size() + r.methods.size() +
+                                 result.static_fields.size() +
+                                 result.nested_aliases.size())
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *m : r.methods) {
     if (m->is_virtual || m->is_deleted || m->function_template ||
@@ -825,6 +886,36 @@ void ModuleDeclarations::define_records(Context &ctx,
   };
   for (auto &[name, entry] : records)
     define(define, name, entry);
+}
+
+void ModuleDeclarations::restore_nested_aliases(
+    Context &ctx, const ModuleScope &scope) const {
+  for (auto &[name, entry] : records) {
+    if (entry.nested_aliases.empty())
+      continue;
+    auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
+    for (auto &a : entry.nested_aliases) {
+      auto id = r.name + "::" + a.name;
+      auto target = a.target.intern(ctx, scope, a.location);
+      if (a.target.specialization && a.target.complete &&
+          a.target.layers.empty() && target->object() &&
+          !target->record->complete) {
+        try {
+          Parser(ctx, {}).complete_class(target, a.location);
+        } catch (const Error &e) {
+          invalid(a.location, e.what());
+        }
+      }
+      if (ctx.namespaces.contains(id) || ctx.overloads.contains(id) ||
+          !ctx.names.emplace(id, target).second)
+        invalid(a.location, "conflicting nested alias");
+      ctx.type_access[id] = {&r, a.access};
+      r.declared_types.try_emplace(id, ++r.declaration_count);
+      ctx.declarations.bind(ctx.declarations.types, id, a.location);
+      if (ctx.opt.dialect.year >= 26)
+        reflections(ctx).locations.try_emplace(id, a.location);
+    }
+  }
 }
 
 bool ModuleDeclarations::capture_default(Context &ctx, const ModuleScope &scope,

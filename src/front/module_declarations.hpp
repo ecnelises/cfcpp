@@ -148,12 +148,33 @@ struct ModuleDeclarations {
     Access access = Access::Public;
   };
   struct Aggregate {
+    struct NestedAlias {
+      string name;
+      Loc location;
+      Type target;
+      Access access = Access::Public;
+    };
+    struct StaticField {
+      string name;
+      Loc location;
+      Type type;
+      Access access = Access::Public;
+      int alignment = -1;
+      bool defined = false;
+      bool constant = false;
+      bool inline_storage = false;
+      bool thread_storage = false;
+      string value;
+      vector<Object::Address> addresses;
+    };
     Loc location;
     int alignment;
     bool exported, complete, is_class, is_union, is_final;
     vector<Base> bases;
     vector<Field> fields;
     vector<Method> methods;
+    vector<NestedAlias> nested_aliases;
+    vector<StaticField> static_fields;
     static Aggregate capture(Context &ctx, const ModuleScope &scope,
                              const Record &r);
   };
@@ -281,6 +302,7 @@ struct ModuleDeclarations {
   void restore_addresses(Context &ctx, const ModuleScope &scope) const;
   void capture_objects(const Context &ctx, const ModuleScope &scope);
   void restore_objects(Context &ctx, ModuleScope &scope) const;
+  void restore_nested_aliases(Context &ctx, const ModuleScope &scope) const;
   void capture_templates(const Context &ctx, const ModuleScope &scope);
   void restore_templates(Context &ctx, ModuleScope &scope) const;
   void capture_enums(const Context &ctx, const ModuleScope &scope);
