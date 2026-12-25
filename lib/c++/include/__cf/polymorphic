@@ -1,0 +1,338 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/allocator>
+#include <__cf/allocator_tag>
+#include <__cf/pmr_fwd>
+#include <__cf/utility_base>
+#include <concepts>
+#include <initializer_list>
+#include <type_traits>
+
+namespace std {
+template <class T, class Allocator> class polymorphic;
+
+namespace __cf {
+template <class T> inline constexpr bool is_polymorphic_wrapper_v = false;
+template <class T, class A>
+inline constexpr bool is_polymorphic_wrapper_v<polymorphic<T, A>> = true;
+
+template <class T> inline constexpr bool is_poly_in_place_type_v = false;
+template <class T>
+inline constexpr bool is_poly_in_place_type_v<in_place_type_t<T>> = true;
+
+template <class T, class Allocator> struct poly_cb {
+  constexpr virtual ~poly_cb() = default;
+  constexpr virtual T *get() noexcept = 0;
+  constexpr virtual const T *get() const noexcept = 0;
+  constexpr virtual poly_cb *clone(Allocator &alloc) const = 0;
+  constexpr virtual void destroy(Allocator &alloc) noexcept = 0;
+};
+
+template <class U, class T, class Allocator>
+struct poly_node final : poly_cb<T, Allocator> {
+  U value;
+
+  template <class... Args>
+  constexpr explicit poly_node(Args &&...args)
+      : value(std::forward<Args>(args)...) {}
+
+  constexpr ~poly_node() override = default;
+
+  constexpr T *get() noexcept override { return std::addressof(value); }
+  constexpr const T *get() const noexcept override {
+    return std::addressof(value);
+  }
+
+  constexpr poly_cb<T, Allocator> *clone(Allocator &alloc) const override {
+    using NodeAlloc =
+        typename allocator_traits<Allocator>::template rebind_alloc<poly_node>;
+    using NodeTraits = allocator_traits<NodeAlloc>;
+    NodeAlloc na(alloc);
+    poly_node *p = NodeTraits::allocate(na, 1);
+    try {
+      NodeTraits::construct(na, p, value);
+    } catch (...) {
+      NodeTraits::deallocate(na, p, 1);
+      throw;
+    }
+    return p;
+  }
+
+  constexpr void destroy(Allocator &alloc) noexcept override {
+    using NodeAlloc =
+        typename allocator_traits<Allocator>::template rebind_alloc<poly_node>;
+    using NodeTraits = allocator_traits<NodeAlloc>;
+    NodeAlloc na(alloc);
+    poly_node *self = this;
+    NodeTraits::destroy(na, self);
+    NodeTraits::deallocate(na, self, 1);
+  }
+};
+
+template <class U, class T, class Allocator, class... Args>
+constexpr poly_cb<T, Allocator> *poly_make(Allocator &alloc, Args &&...args) {
+  using Node = poly_node<U, T, Allocator>;
+  using NodeAlloc =
+      typename allocator_traits<Allocator>::template rebind_alloc<Node>;
+  using NodeTraits = allocator_traits<NodeAlloc>;
+  NodeAlloc na(alloc);
+  Node *p = NodeTraits::allocate(na, 1);
+  try {
+    NodeTraits::construct(na, p, std::forward<Args>(args)...);
+  } catch (...) {
+    NodeTraits::deallocate(na, p, 1);
+    throw;
+  }
+  return p;
+}
+
+template <class A> constexpr void poly_swap_alloc(A &a, A &b) noexcept {
+  using std::swap;
+  swap(a, b);
+}
+} // namespace __cf
+
+template <class T, class Allocator = allocator<T>> class polymorphic {
+  static_assert(is_object_v<T>, "polymorphic requires an object type");
+  static_assert(!is_array_v<T>, "polymorphic does not support array types");
+  static_assert(!is_same_v<remove_cv_t<T>, in_place_t>,
+                "polymorphic value_type cannot be in_place_t");
+  static_assert(!__cf::is_poly_in_place_type_v<remove_cv_t<T>>,
+                "polymorphic value_type cannot be a specialization of "
+                "in_place_type_t");
+  static_assert(is_same_v<typename allocator_traits<Allocator>::value_type, T>,
+                "polymorphic allocator value_type must match T");
+
+  using AT = allocator_traits<Allocator>;
+  using CB = __cf::poly_cb<T, Allocator>;
+
+public:
+  using value_type = T;
+  using allocator_type = Allocator;
+  using pointer = T *;
+  using const_pointer = const T *;
+
+private:
+  T *__ptr = nullptr;
+  CB *__cb = nullptr;
+  [[no_unique_address]] Allocator __alloc{};
+
+  constexpr void __reset() noexcept {
+    if (__cb) {
+      CB *old = std::exchange(__cb, nullptr);
+      __ptr = nullptr;
+      old->destroy(__alloc);
+    }
+  }
+
+public:
+  constexpr explicit polymorphic()
+    requires(is_default_constructible_v<Allocator> &&
+             is_default_constructible_v<T> && is_copy_constructible_v<T>)
+      : __alloc() {
+    __cb = __cf::poly_make<T, T>(__alloc);
+    __ptr = __cb->get();
+  }
+
+  constexpr explicit polymorphic(allocator_arg_t, const Allocator &a)
+    requires(is_default_constructible_v<T> && is_copy_constructible_v<T>)
+      : __alloc(a) {
+    __cb = __cf::poly_make<T, T>(__alloc);
+    __ptr = __cb->get();
+  }
+
+  template <class U = T>
+    requires(!is_same_v<remove_cvref_t<U>, polymorphic> &&
+             !__cf::is_poly_in_place_type_v<remove_cvref_t<U>> &&
+             !is_same_v<remove_cvref_t<U>, allocator_arg_t> &&
+             derived_from<remove_cvref_t<U>, T> &&
+             is_copy_constructible_v<remove_cvref_t<U>> &&
+             is_constructible_v<remove_cvref_t<U>, U> &&
+             is_default_constructible_v<Allocator>)
+  constexpr explicit(!is_convertible_v<U, T>) polymorphic(U &&u) : __alloc() {
+    using V = remove_cvref_t<U>;
+    __cb = __cf::poly_make<V, T>(__alloc, std::forward<U>(u));
+    __ptr = __cb->get();
+  }
+
+  template <class U = T>
+    requires(!is_same_v<remove_cvref_t<U>, polymorphic> &&
+             !__cf::is_poly_in_place_type_v<remove_cvref_t<U>> &&
+             !is_same_v<remove_cvref_t<U>, allocator_arg_t> &&
+             derived_from<remove_cvref_t<U>, T> &&
+             is_copy_constructible_v<remove_cvref_t<U>> &&
+             is_constructible_v<remove_cvref_t<U>, U>)
+  constexpr explicit(!is_convertible_v<U, T>)
+      polymorphic(allocator_arg_t, const Allocator &a, U &&u)
+      : __alloc(a) {
+    using V = remove_cvref_t<U>;
+    __cb = __cf::poly_make<V, T>(__alloc, std::forward<U>(u));
+    __ptr = __cb->get();
+  }
+
+  template <class U, class... Ts>
+    requires(same_as<remove_cvref_t<U>, U> && derived_from<U, T> &&
+             is_constructible_v<U, Ts...> && is_copy_constructible_v<U> &&
+             is_default_constructible_v<Allocator>)
+  constexpr explicit polymorphic(in_place_type_t<U>, Ts &&...ts) : __alloc() {
+    __cb = __cf::poly_make<U, T>(__alloc, std::forward<Ts>(ts)...);
+    __ptr = __cb->get();
+  }
+
+  template <class U, class... Ts>
+    requires(same_as<remove_cvref_t<U>, U> && derived_from<U, T> &&
+             is_constructible_v<U, Ts...> && is_copy_constructible_v<U>)
+  constexpr explicit polymorphic(allocator_arg_t, const Allocator &a,
+                                 in_place_type_t<U>, Ts &&...ts)
+      : __alloc(a) {
+    __cb = __cf::poly_make<U, T>(__alloc, std::forward<Ts>(ts)...);
+    __ptr = __cb->get();
+  }
+
+  template <class U, class I, class... Ts>
+    requires(same_as<remove_cvref_t<U>, U> && derived_from<U, T> &&
+             is_constructible_v<U, initializer_list<I> &, Ts...> &&
+             is_copy_constructible_v<U> &&
+             is_default_constructible_v<Allocator>)
+  constexpr explicit polymorphic(in_place_type_t<U>, initializer_list<I> il,
+                                 Ts &&...ts)
+      : __alloc() {
+    __cb = __cf::poly_make<U, T>(__alloc, il, std::forward<Ts>(ts)...);
+    __ptr = __cb->get();
+  }
+
+  template <class U, class I, class... Ts>
+    requires(same_as<remove_cvref_t<U>, U> && derived_from<U, T> &&
+             is_constructible_v<U, initializer_list<I> &, Ts...> &&
+             is_copy_constructible_v<U>)
+  constexpr explicit polymorphic(allocator_arg_t, const Allocator &a,
+                                 in_place_type_t<U>, initializer_list<I> il,
+                                 Ts &&...ts)
+      : __alloc(a) {
+    __cb = __cf::poly_make<U, T>(__alloc, il, std::forward<Ts>(ts)...);
+    __ptr = __cb->get();
+  }
+
+  constexpr polymorphic(const polymorphic &other)
+      : __alloc(AT::select_on_container_copy_construction(other.__alloc)) {
+    if (other.__cb) {
+      __cb = other.__cb->clone(__alloc);
+      __ptr = __cb->get();
+    }
+  }
+
+  constexpr polymorphic(allocator_arg_t, const Allocator &a,
+                        const polymorphic &other)
+      : __alloc(a) {
+    if (other.__cb) {
+      __cb = other.__cb->clone(__alloc);
+      __ptr = __cb->get();
+    }
+  }
+
+  constexpr polymorphic(polymorphic &&other) noexcept
+      : __ptr(std::exchange(other.__ptr, nullptr)),
+        __cb(std::exchange(other.__cb, nullptr)),
+        __alloc(std::move(other.__alloc)) {}
+
+  constexpr polymorphic(allocator_arg_t, const Allocator &a,
+                        polymorphic &&other) noexcept(AT::is_always_equal::value)
+      : __alloc(a) {
+    if (__alloc == other.__alloc) {
+      __ptr = std::exchange(other.__ptr, nullptr);
+      __cb = std::exchange(other.__cb, nullptr);
+    } else if (other.__cb) {
+      __cb = other.__cb->clone(__alloc);
+      __ptr = __cb->get();
+    }
+  }
+
+  constexpr ~polymorphic() { __reset(); }
+
+  constexpr polymorphic &operator=(const polymorphic &other) {
+    if (this == &other)
+      return *this;
+    constexpr bool pocca = AT::propagate_on_container_copy_assignment::value;
+    if (!other.__cb) {
+      __reset();
+      if constexpr (pocca)
+        __alloc = other.__alloc;
+      return *this;
+    }
+    if constexpr (pocca) {
+      Allocator next = other.__alloc;
+      CB *next_cb = other.__cb->clone(next);
+      __reset();
+      __alloc = std::move(next);
+      __cb = next_cb;
+      __ptr = __cb->get();
+    } else {
+      CB *next_cb = other.__cb->clone(__alloc);
+      __reset();
+      __cb = next_cb;
+      __ptr = __cb->get();
+    }
+    return *this;
+  }
+
+  constexpr polymorphic &operator=(polymorphic &&other) noexcept(
+      AT::propagate_on_container_move_assignment::value ||
+      AT::is_always_equal::value) {
+    if (this == &other)
+      return *this;
+    constexpr bool pocma = AT::propagate_on_container_move_assignment::value;
+    if (!other.__cb) {
+      __reset();
+      if constexpr (pocma)
+        __alloc = std::move(other.__alloc);
+      return *this;
+    }
+    if constexpr (pocma) {
+      __reset();
+      __alloc = std::move(other.__alloc);
+      __cb = std::exchange(other.__cb, nullptr);
+      __ptr = std::exchange(other.__ptr, nullptr);
+    } else if (__alloc == other.__alloc) {
+      __reset();
+      __cb = std::exchange(other.__cb, nullptr);
+      __ptr = std::exchange(other.__ptr, nullptr);
+    } else {
+      CB *next_cb = other.__cb->clone(__alloc);
+      __reset();
+      __cb = next_cb;
+      __ptr = __cb->get();
+    }
+    return *this;
+  }
+
+  constexpr const T &operator*() const noexcept { return *__ptr; }
+  constexpr T &operator*() noexcept { return *__ptr; }
+  constexpr const T *operator->() const noexcept { return __ptr; }
+  constexpr T *operator->() noexcept { return __ptr; }
+
+  constexpr bool valueless_after_move() const noexcept {
+    return __cb == nullptr;
+  }
+  constexpr allocator_type get_allocator() const noexcept { return __alloc; }
+
+  constexpr void swap(polymorphic &other) noexcept(
+      AT::propagate_on_container_swap::value || AT::is_always_equal::value) {
+    using std::swap;
+    swap(__ptr, other.__ptr);
+    swap(__cb, other.__cb);
+    if constexpr (AT::propagate_on_container_swap::value)
+      __cf::poly_swap_alloc(__alloc, other.__alloc);
+  }
+
+  friend constexpr void
+  swap(polymorphic &lhs, polymorphic &rhs) noexcept(noexcept(lhs.swap(rhs))) {
+    lhs.swap(rhs);
+  }
+};
+
+namespace pmr {
+template <class T>
+using polymorphic = std::polymorphic<T, polymorphic_allocator<T>>;
+} // namespace pmr
+} // namespace std
+#endif

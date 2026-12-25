@@ -15,6 +15,7 @@
 #endif
 #if __cplusplus >= 202603L
 #include <__cf/indirect>
+#include <__cf/polymorphic>
 #endif
 
 namespace std {

@@ -3059,3 +3059,10 @@ years = [26]
 claim = "C++26 std::indirect provides value-semantic indirect storage with allocator propagation, valueless-after-move tracking, comparisons, hashing, deduction guides, and std::pmr::indirect."
 support = "partial"
 positive = ["library/memory-indirect"]
+
+[memory-polymorphic]
+clause = "polymorphic"
+years = [26]
+claim = "C++26 std::polymorphic provides value-semantic polymorphic storage preserving dynamic type on copy, with constexpr evaluation, stateful allocator propagation, and std::pmr::polymorphic."
+support = "partial"
+positive = ["library/memory-polymorphic"]
