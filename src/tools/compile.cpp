@@ -10,10 +10,33 @@ Result<int> compile(const Options &opt) {
   if (opt.inputs.size() != 1 && opt.action != Link && opt.action != Check &&
       opt.action != Vm && opt.action != EmitIR && opt.action != Analyze)
     return failure("expected one source for this output mode");
-  if (!opt.module_output.empty() &&
-      (opt.inputs.size() != 1 || opt.action == EmitBMI ||
-       opt.module_output == opt.output))
-    return failure("use distinct object and module outputs with one source");
+  if (!opt.module_output.empty() || opt.export_definitions) {
+    auto output =
+        opt.action == Object ? native_output(opt, opt.target) : opt.output;
+    // Compare both existing files (including hard links) and paths for
+    // outputs that do not yet exist.
+    auto same = [&](const string &a, const string &b) {
+      if (a.empty() || b.empty())
+        return false;
+      if (a == "-" || b == "-")
+        return a == b;
+      std::error_code ec;
+      return fs::equivalent(a, b, ec) ||
+             opt.project.identity(fs::absolute(a)) ==
+                 opt.project.identity(fs::absolute(b));
+    };
+    if (!opt.module_output.empty() &&
+        (opt.inputs.size() != 1 || opt.action == EmitBMI ||
+         same(opt.module_output, output) ||
+         (opt.inputs.front() != "-" &&
+          same(opt.module_output, opt.inputs.front()))))
+      return failure("use distinct object and module outputs with one source");
+    if (opt.export_definitions &&
+        (opt.inputs.size() != 1 || same(opt.odr_output, opt.module_output) ||
+         same(opt.odr_output, output) ||
+         same(opt.odr_output, opt.inputs.front())))
+      return failure("use distinct outputs with one source for --odr-output");
+  }
   vector<ir::Module> units;
   CompileRequest request = opt;
   request.inputs.clear();
@@ -25,6 +48,12 @@ Result<int> compile(const Options &opt) {
       if (opt.action != Link)
         return failure("object input requires linking");
       objects.push_back(path);
+      continue;
+    }
+    if (path.ends_with(".cfodr")) {
+      if (opt.action != Check && opt.action != Link)
+        return failure("a definition index requires checking or linking");
+      request.definition_files.push_back(path);
       continue;
     }
     if (path.ends_with(".cfvm") || path.ends_with(".cfir")) {
@@ -45,11 +74,24 @@ Result<int> compile(const Options &opt) {
     }
     request.inputs.push_back(path);
   }
-  if (!request.inputs.empty()) {
-    Product product = opt.action == Check     ? Product::Check
-                      : opt.action == EmitAST ? Product::Tree
-                      : opt.action == EmitBMI ? Product::Interface
-                                              : Product::IR;
+  Json index;
+  auto finish = [&](Result<int> status) -> Result<int> {
+    if (status && *status == 0 && opt.export_definitions) {
+      auto data = index.dump(opt.pretty);
+      if (auto written = write_file(opt.odr_output, data + "\n"); !written)
+        return std::unexpected(std::move(written).error());
+    }
+    return status;
+  };
+  bool sources = !request.inputs.empty();
+  if (!sources && (opt.export_definitions || !opt.module_output.empty() ||
+                   opt.action == EmitBMI))
+    return failure("module or definition output requires a C++ source file");
+  if (sources || !request.definition_files.empty()) {
+    Product product = !sources || opt.action == Check ? Product::Check
+                      : opt.action == EmitAST         ? Product::Tree
+                      : opt.action == EmitBMI         ? Product::Interface
+                                                      : Product::IR;
     auto output = opt.import_only              ? ModuleOutput::ImportOnly
                   : !opt.module_output.empty() ? ModuleOutput::Replay
                                                : ModuleOutput::None;
@@ -65,12 +107,14 @@ Result<int> compile(const Options &opt) {
       if (auto status = write_file(opt.module_output, data + "\n"); !status)
         return std::unexpected(std::move(status).error());
     }
+    if (opt.export_definitions)
+      index = std::move(compiled->definition_image);
     if (opt.action == EmitAST || opt.action == Check)
-      return opt.action == Check && !opt.json ? Result<int>(0)
-                                              : opt.send_json(compiled->report);
-    units.push_back(std::move(*compiled->module));
-  } else if (opt.action == EmitBMI || !opt.module_output.empty()) {
-    return failure("module output requires a C++ source file");
+      return finish(opt.action == Check && !opt.json
+                        ? Result<int>(0)
+                        : opt.send_json(compiled->report));
+    if (sources)
+      units.push_back(std::move(*compiled->module));
   } else if (opt.action == Check) {
     if (!opt.json)
       return 0;
@@ -96,6 +140,6 @@ Result<int> compile(const Options &opt) {
       return failure("execution needs one module");
     return execute_vm(opt, units.front(), entry_name, opt.json);
   }
-  return emit_native(opt, std::move(units), objects);
+  return finish(emit_native(opt, std::move(units), objects));
 }
 } // namespace cf

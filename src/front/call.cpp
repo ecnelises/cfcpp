@@ -1082,7 +1082,7 @@ Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
   auto e = ctx.make(f->ctor ? N::Construct : N::Call, loc, nullptr,
                     std::move(args), f->name);
   e->fn = f;
-  if (supplied < f->params.size() && ctx.opt.inputs.size() > 1) {
+  if (supplied < f->params.size() && ctx.opt.track_definitions()) {
     auto &used = ctx.used_defaults[e];
     for (size_t i = supplied; i < f->params.size(); ++i)
       used.push_back(defaults[i]->init);
@@ -1138,7 +1138,7 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     }
     auto probe = observation ? &*observation : nullptr;
     CandidateDefaults used;
-    auto defaults = ctx.opt.inputs.size() > 1 ? &used : nullptr;
+    auto defaults = ctx.opt.track_definitions() ? &used : nullptr;
     bool ordinary = unqualified_calls.contains(callee);
     auto limit = definition_epoch();
     auto candidates = [&](const string &path) {
@@ -1236,7 +1236,7 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
   if (plan.selected)
     require_access(*plan.selected, loc, type->record);
   if (!unevaluated && use && !assignment && !plan.method &&
-      ctx.opt.inputs.size() > 1)
+      ctx.opt.track_definitions())
     ctx.used_transfers.try_emplace(
         use, TransferUse{type, loc, plan.move, plan.const_source});
   if (plan.trivial)

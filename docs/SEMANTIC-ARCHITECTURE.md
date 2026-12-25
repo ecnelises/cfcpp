@@ -230,8 +230,9 @@ Constructor selections and default arguments also point to the two
 declarations supplying the disputed behavior.
 The [job protocol](protocol.md#interpreting-a-result) marks these
 cross-unit diagnoses as ill-formed with no diagnostic required.
-Source roots in one job can be compared. Separately built objects carry
-no such index. The check skips a source occurrence when repeated
+The same comparisons apply to a source graph and to
+[definition indexes saved during independent compilation](modules.md#compare-independently-compiled-definitions).
+The check skips a source occurrence when repeated
 substitution gives it several incompatible bindings. Dependent members
 and assignment templates still need more binding evidence. Missing or incomparable
 observations leave the rule unchecked.

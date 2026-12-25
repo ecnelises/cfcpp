@@ -155,7 +155,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
   observed_exports.clear();
   if (root.directives.empty()) {
     Parser parser(ctx, root.tokens);
-    if (roots.size() > 1)
+    if (opt.track_definitions())
       parser.definitions = &definitions;
     parser.translation_unit();
     if (parser.definitions)
@@ -173,7 +173,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
     Parser parser(ctx, {});
     bool imported = &unit != &root;
     // Replaying an import is not another definition of the provider.
-    if (!imported && roots.size() > 1)
+    if (!imported && opt.track_definitions())
       parser.definitions = &definitions;
     auto domain = unit.name.empty() || unit.header
                       ? string{}
@@ -306,7 +306,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
     return views.emplace(&unit, std::move(scope.published)).first->second;
   };
   parse(parse, root);
-  if (roots.size() > 1)
+  if (opt.track_definitions())
     definitions.finish_unit(ctx);
 }
 } // namespace cf::front

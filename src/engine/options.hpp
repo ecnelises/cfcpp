@@ -33,5 +33,10 @@ struct CompileRequest {
   OverloadTrace *overloads = nullptr;
   ir::ChoicePlan *choice_plan = nullptr;
   SemanticTrace *semantics = nullptr;
+  vector<string> definition_files;
+  bool export_definitions = false;
+  bool track_definitions() const {
+    return inputs.size() > 1 || export_definitions || !definition_files.empty();
+  }
 };
 } // namespace cf

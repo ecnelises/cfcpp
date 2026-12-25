@@ -16,8 +16,8 @@ cfcpp-fe --target=vm "$d"/*.cpp "$d"/*.cppm |
 ## Incremental native build
 
 The [incremental builder](../scripts/build_modules.py) scans the source
-set, compiles providers before importers and keeps reusable objects and
-interfaces under the build directory. Run the command twice to see
+set, compiles providers before importers and keeps reusable objects,
+definition indexes and interfaces under the build directory. Run the command twice to see
 which units can be reused. With unchanged inputs, the second invocation
 of the builder links the same four objects.
 
@@ -30,8 +30,8 @@ build/incremental/triangle
 Use `--json` for per-unit actions, reasons and output paths. Use
 `--module-file NAME=PATH` to supply an existing interface when the
 provider is outside the source set. An external provider must supply
-its own link definitions where needed. Omit `-o` to stop at objects and
-interfaces. The default dialect is C++23. The driver accepts the target,
+its own link definitions where needed. Omit `-o` to check and publish
+the build artifacts without linking. The default dialect is C++23. The driver accepts the target,
 sysroot, resource directory, language profile, optimization level and
 preprocessing options listed by `--help`.
 
@@ -56,6 +56,14 @@ consumer. A private definition change rebuilds one object. A change in a
 leaf's public token sequence rebuilds the leaf, its four ancestors and
 the consumer. Both edits affect the linked result.
 
+For each local unit, the builder saves a [definition index](#compare-independently-compiled-definitions)
+beside its object and reports its path in `definitions`. It compares
+changed and reused units together, including on builds without a link.
+A [conflict](../tests/incremental.py) leaves the previous objects,
+indexes, interfaces, manifest and executable in place. If an index is
+missing or changed, the builder regenerates the affected unit. External
+interfaces provide no such index to the builder.
+
 Compilation is serial. A temporary directory holds changed artifacts
 until compilation, any requested link and the second input scan succeed.
 The tool publishes each file by replacement and writes the manifest last.
@@ -63,6 +71,45 @@ On POSIX hosts a lock serializes writers to the same directory. Keep a
 build directory per configuration for reuse across switches. This
 builder handles a local source set with one flag set. It always runs a
 requested link because it does not track external linker inputs.
+
+## Compare independently compiled definitions
+
+`--odr-output=FILE.cfodr` records the source locations, token spellings,
+resolved names, default arguments and subobject selections used by the
+[definition index](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units).
+The output is optional with `-c` and `-fsyntax-only`. For example, these
+two files have the same inline definition but disagree on the spelling
+of a nested default.
+
+~~~sh
+d=tests/conformance/cases/diagnostics
+cfcpp -std=c++23 -fsyntax-only "$d/units/odr-nested-chain.cc" --odr-output=first.cfodr
+cfcpp -std=c++23 -fsyntax-only "$d/odr-nested-chain.cpp" --odr-output=second.cfodr
+cfcpp -std=c++23 -fsyntax-only first.cfodr second.cfodr
+~~~
+
+The last command reports `E.odr.ifndr.default` at the inner template-id
+and refers to both declarations supplying its default. The files can
+also be checked alongside new C++ sources or passed to the driver with
+objects at link time. The driver reads the indexes first and keeps them
+out of the linker's inputs. Object files alone supply no ODR evidence.
+Use the same target, language profile, freestanding setting and contract
+mode when checking the indexes. `E.odr.image` reports malformed evidence,
+`E.odr.target` a target mismatch and `E.odr.dialect` a configuration
+mismatch.
+
+The [JSON format](../src/front/odr_image.cpp) `cfcpp.odr/1` is a local
+build artifact. It contains source fragments and paths. Keep each index
+with the object from the same compilation and regenerate both when
+inputs or the compiler change. The reader checks the structure of the
+evidence, including the edges between nested defaults. It cannot
+establish that an arbitrary index came from the supplied object.
+The index neither provides declarations for import nor requires source
+replay. In the [engine API](../tests/embedding.cpp), set
+`CompileRequest::export_definitions` for one source and save
+`Compilation::definition_image`. A later request can set
+`definition_files` to project paths and run `Engine::check` without
+any source inputs.
 
 ## Step-by-step build
 

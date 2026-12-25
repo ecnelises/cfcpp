@@ -1,0 +1,207 @@
+#include "front/odr.hpp"
+#include <climits>
+
+namespace cf::front {
+namespace {
+// Source-map site numbers are local to a compiler invocation.
+Json location(const Loc &loc) {
+  return {{"file", loc.file}, {"line", loc.line}, {"column", loc.column}};
+}
+
+int natural(const Json &value) {
+  int n = value.integer();
+  if (n < 0)
+    throw std::runtime_error("negative index in definition evidence");
+  return n;
+}
+
+unsigned occurrence(const Json &value) {
+  auto n = value.number();
+  if (n <= 0 || n > UINT_MAX)
+    throw std::runtime_error("invalid template-id occurrence");
+  return unsigned(n);
+}
+
+Loc location(const Json &value) {
+  return {value.at("file").str(), natural(value.at("line")),
+          natural(value.at("column"))};
+}
+} // namespace
+
+Json DefinitionIndex::image(const CompileRequest &request) const {
+  Json::Object records, choices;
+  for (const auto &[key, d] : definitions) {
+    // Persist only observed bindings. A '<' could also be a comparison.
+    auto sites = [&](const DefaultSyntax::Sites &list) {
+      Json::Array result;
+      for (auto [position, id] : list)
+        if (d.arguments.contains(id))
+          result.emplace_back(Json::Array{int64_t(position), id});
+      return result;
+    };
+    auto defaults = [&](const vector<DefaultUse> &list) {
+      Json::Array result;
+      for (const auto &use : list)
+        result.emplace_back(Json{{"use", location(use.use)},
+                                 {"callee", use.callee},
+                                 {"parameter", int64_t(use.parameter)},
+                                 {"default", location(use.syntax.loc)},
+                                 {"tokens", use.syntax.tokens},
+                                 {"sites", sites(use.syntax.sites)},
+                                 {"template", use.template_default},
+                                 {"binding", use.binding},
+                                 {"local", use.local}});
+      return result;
+    };
+    Json::Array arguments, uses;
+    for (const auto &[id, list] : d.arguments)
+      arguments.emplace_back(Json{{"id", id}, {"defaults", defaults(list)}});
+    for (const auto &use : d.uses)
+      uses.emplace_back(Json{{"kind", int(use.kind)},
+                             {"location", location(use.loc)},
+                             {"name", use.name},
+                             {"identity", use.identity},
+                             {"local", use.local}});
+    records.emplace(key, Json{{"name", d.name},
+                              {"location", location(d.loc)},
+                              {"tokens", d.tokens},
+                              {"type", d.type},
+                              {"attached", d.attached},
+                              {"uses", std::move(uses)},
+                              {"defaults", defaults(d.defaults)},
+                              {"sites", sites(d.sites)},
+                              {"arguments", std::move(arguments)}});
+  }
+  for (const auto &[key, s] : selections)
+    choices.emplace(key, Json{{"use", location(s.use)},
+                              {"declaration", location(s.declaration)},
+                              {"symbol", s.symbol},
+                              {"local", s.local},
+                              {"owner", s.owner},
+                              {"subobject", s.subobject},
+                              {"operation", int(s.operation)},
+                              {"declared", s.declared}});
+  return request.dialect.describe({{"format", "cfcpp.odr/1"},
+                                   {"target", request.target.name()},
+                                   {"freestanding", request.freestanding},
+                                   {"contracts", int(request.contracts)},
+                                   {"source", request.inputs.front()},
+                                   {"definitions", std::move(records)},
+                                   {"selections", std::move(choices)}});
+}
+
+void DefinitionIndex::read(const CompileRequest &request, const string &path) {
+  Loc loc{path, 1, 1};
+  auto data = request.project.json(path);
+  if (!data)
+    fail(loc, data.error().what(), "E.odr.image");
+  try {
+    const auto &image = *data;
+    if (image.at("format").str() != "cfcpp.odr/1")
+      fail(loc, "unsupported definition index format", "E.odr.image");
+    if (image.at("target").str() != request.target.name())
+      fail(loc, "definition index target mismatch", "E.odr.target");
+    auto dialect = Dialect::from_ir(image);
+    if (!dialect || *dialect != request.dialect ||
+        image.get("standard").null() ||
+        image.at("freestanding").boolean() != request.freestanding ||
+        image.at("contracts").integer() != int(request.contracts))
+      fail(loc, "incompatible definition index language mode", "E.odr.dialect");
+    if (image.at("source").str().empty())
+      fail(loc, "missing source in definition index", "E.odr.image");
+    for (const auto &[key, value] : image.at("definitions").object()) {
+      Definition d;
+      d.name = value.at("name").str();
+      d.loc = location(value.at("location"));
+      d.tokens = value.at("tokens").str();
+      d.type = value.at("type").str();
+      d.attached = value.at("attached").boolean();
+      if (key.empty() || d.name.empty())
+        fail(loc, "unnamed definition in index", "E.odr.image");
+      for (const auto &use : value.at("uses").array()) {
+        int kind = natural(use.at("kind"));
+        if (kind > Use::Enumerator)
+          fail(loc, "unknown name use in index", "E.odr.image");
+        d.uses.push_back({Use::Kind(kind), location(use.at("location")),
+                          use.at("name").str(), use.at("identity").str(),
+                          use.at("local").boolean()});
+      }
+      auto sites = [&](const Json &item) {
+        DefaultSyntax::Sites result;
+        for (const auto &entry : item.at("sites").array()) {
+          auto &pair = entry.array();
+          if (pair.size() != 2)
+            fail(loc, "invalid occurrence in index", "E.odr.image");
+          auto position = size_t(natural(pair[0]));
+          if (!result.empty() && position <= result.back().first)
+            fail(loc, "unordered occurrences in index", "E.odr.image");
+          result.emplace_back(position, occurrence(pair[1]));
+        }
+        return result;
+      };
+      auto defaults = [&](const Json &item, bool nested) {
+        vector<DefaultUse> result;
+        for (const auto &use : item.at("defaults").array()) {
+          auto position = size_t(natural(use.at("parameter")));
+          bool pattern = use.at("template").boolean();
+          if (nested && (!pattern || (!result.empty() &&
+                                      result.back().parameter >= position)))
+            fail(loc, "invalid template default in index", "E.odr.image");
+          result.push_back({location(use.at("use")),
+                            use.at("callee").str(),
+                            position,
+                            {location(use.at("default")),
+                             use.at("tokens").str(), sites(use)},
+                            pattern,
+                            use.at("binding").str(),
+                            use.at("local").boolean()});
+        }
+        return result;
+      };
+      d.sites = sites(value);
+      d.defaults = defaults(value, false);
+      for (auto &entry : value.at("arguments").array()) {
+        auto id = occurrence(entry.at("id"));
+        if (!d.arguments.try_emplace(id, defaults(entry, true)).second)
+          fail(loc, "duplicate occurrence in index", "E.odr.image");
+      }
+      // Walk the edges once. Do not expand shared defaults into trees.
+      vector<unsigned> pending;
+      auto enqueue = [&](const DefaultSyntax::Sites &list) {
+        for (auto &item : list)
+          pending.push_back(item.second);
+      };
+      enqueue(d.sites);
+      for (auto &use : d.defaults)
+        enqueue(use.syntax.sites);
+      std::unordered_set<unsigned> seen;
+      for (size_t i = 0; i < pending.size(); ++i) {
+        auto id = pending[i];
+        if (!seen.insert(id).second)
+          continue;
+        auto it = d.arguments.find(id);
+        if (it == d.arguments.end())
+          fail(loc, "missing template-id in index", "E.odr.image");
+        for (auto &use : it->second)
+          enqueue(use.syntax.sites);
+      }
+      if (seen.size() != d.arguments.size())
+        fail(loc, "unused template-id in index", "E.odr.image");
+      merge(key, std::move(d));
+    }
+    for (const auto &[key, s] : image.at("selections").object()) {
+      auto op = natural(s.at("operation"));
+      if (key.empty() || op > int(Operation::MoveAssign))
+        fail(loc, "invalid subobject selection in index", "E.odr.image");
+      merge(key, Selection{location(s.at("use")), location(s.at("declaration")),
+                           s.at("symbol").str(), s.at("local").boolean(),
+                           s.at("owner").str(), s.at("subobject").str(),
+                           Operation(op), s.at("declared").boolean()});
+    }
+  } catch (const Error &) {
+    throw;
+  } catch (const std::runtime_error &error) {
+    fail(loc, error.what(), "E.odr.image");
+  }
+}
+} // namespace cf::front

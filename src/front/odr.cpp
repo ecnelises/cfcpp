@@ -243,11 +243,17 @@ void DefinitionIndex::collect(const Context &ctx, Expr root, Ty result,
 void DefinitionIndex::compare(const Context &ctx, const string &name,
                               string key, Definition current) {
   collect_ids(ctx, current);
+  current.name = name;
+  merge(std::move(key), std::move(current));
+}
+
+void DefinitionIndex::merge(string key, Definition current) {
   auto [it, inserted] =
       definitions.try_emplace(std::move(key), std::move(current));
   if (inserted)
     return;
   const auto &prior = it->second;
+  const auto &name = current.name;
   if (prior.attached || current.attached)
     conflict(current.loc, prior.loc, name,
              "multiple definitions attached to a named module", "module");
@@ -418,6 +424,25 @@ void DefinitionIndex::select_subobject(const Record &record,
                                        const Function *declaration) {
   // A class can have more than one explicitly defaulted overload. Match
   // corresponding definitions, not all uses of the class in the program.
+  next.owner = record.name;
+  next.operation = operation;
+  next.declared = declaration != nullptr;
+  next.subobject = field.is_base ? "base '" + field.type->name + "'"
+                                 : "member '" + field.name + "'";
+  auto key = record.name + ":" + to_string(int(operation)) + ":" +
+             (declaration ? declaration->symbol : string{}) + ":" +
+             (record.is_union ? field.name : to_string(index));
+  merge(std::move(key), std::move(next));
+}
+
+void DefinitionIndex::merge(string key, Selection next) {
+  auto [it, inserted] = selections.try_emplace(std::move(key), std::move(next));
+  if (inserted)
+    return;
+  auto &previous = it->second;
+  if (!next.local && !previous.local && previous.symbol == next.symbol)
+    return;
+  auto operation = next.operation;
   bool assign =
       operation == Operation::CopyAssign || operation == Operation::MoveAssign;
   bool move =
@@ -426,21 +451,10 @@ void DefinitionIndex::select_subobject(const Record &record,
                 : move                          ? "move"
                                                 : "copy";
   string member = assign ? "assignment operator" : "constructor";
-  auto key = record.name + ":" + kind + ":" + member + ":" +
-             (declaration ? declaration->symbol : string{}) + ":" +
-             (record.is_union ? field.name : to_string(index));
-  auto [it, inserted] = selections.try_emplace(key, std::move(next));
-  if (inserted)
-    return;
-  auto &previous = it->second;
-  if (!next.local && !previous.local && previous.symbol == next.symbol)
-    return;
-  auto subobject = field.is_base ? "base '" + field.type->name + "'"
-                                 : "member '" + field.name + "'";
-  string origin = declaration ? "defaulted " : "implicit ";
-  conflict(next.use, previous.use, record.name,
+  string origin = next.declared ? "defaulted " : "implicit ";
+  conflict(next.use, previous.use, next.owner,
            origin + kind + " " + member + " selects different " + member +
-               "s for " + subobject,
+               "s for " + next.subobject,
            assign ? "assignment" : "constructor", next.declaration,
            previous.declaration);
 }

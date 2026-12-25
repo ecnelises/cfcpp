@@ -35,6 +35,122 @@ def module_suite(tool):
             self.assertEqual((result["result"], result["stdout"], result["stderr"]),
                              (expected, "", ""))
 
+        def test_definition_index(self):
+            # Compare diagnoses for one job, a cached dependency and a
+            # merge which no longer has access to either C++ source.
+            base = self.sources.parent / "diagnostics"
+            flags = ("--target=vm", "-std=c++23", "-fsyntax-only")
+            for case, rule in [
+                    ("different-class", "tokens"), ("different-return", "type"),
+                    ("enum-value", "value"), ("constant-value", "lookup"),
+                    ("template-dependent-call", "lookup"),
+                    ("default-binding", "default"), ("default-third", "default"),
+                    ("template-default-dependent", "lookup"),
+                    ("nested-binding", "lookup"), ("nested-chain", "default"),
+                    ("nested-function", "default"), ("nested-rename", "default"),
+                    ("ctor-base", "constructor"), ("copy-member", "constructor"),
+                    ("move-array", "constructor"), ("assign-named", "assignment")]:
+                with self.subTest(case=case):
+                    code = "E.odr.ifndr." + rule
+                    self.write("one.cpp", (base / "units" / f"odr-{case}.cc").read_text())
+                    self.write("two.cpp", (base / f"odr-{case}.cpp").read_text())
+                    direct = self.diagnostic(code, *flags, "one.cpp", "two.cpp")
+                    for name in ("one", "two"):
+                        self.invoke("", *flags, f"{name}.cpp", "--odr-output", f"{name}.cfodr")
+                    (self.path / "one.cpp").unlink()
+                    mixed = self.diagnostic(code, *flags, "one.cfodr", "two.cpp")
+                    (self.path / "two.cpp").unlink()
+                    cached = self.diagnostic(code, *flags, "one.cfodr", "two.cfodr")
+                    self.assertEqual(direct, mixed)
+                    self.assertEqual(direct, cached)
+
+        def test_named_module_definition_index(self):
+            self.write("m.cppm", "export module M; export inline int id(){return 1;}")
+            self.write("a.cpp", "module M; inline int local(){return id();}")
+            self.write("b.cpp", "module M; inline int local(){return id();}")
+            flags = ("-std=c++23", "-c")
+            self.invoke("", *flags, "m.cppm", "--module-output=m.cfmi", "--module-import-only",
+                        "-o", "m.o", "--odr-output=m.cfodr")
+            for name in ("a", "b"):
+                self.invoke("", *flags, f"{name}.cpp", "--module-file=M=m.cfmi",
+                            "-o", f"{name}.o", f"--odr-output={name}.cfodr")
+            # Importing id() does not give it a new definition.
+            for name in ("m.cppm", "m.cfmi", "a.cpp", "b.cpp"):
+                (self.path / name).unlink()
+            self.invoke("", "-std=c++23", "-fsyntax-only", "m.cfodr", "a.cfodr")
+            error = self.diagnostic("E.odr.ifndr.module", "-std=c++23", "-fsyntax-only",
+                                    "m.cfodr", "a.cfodr", "b.cfodr")
+            self.assertIn("local", error["message"])
+
+        def test_definition_output_aliases(self):
+            self.write("a.cpp", "inline int id(){return 42;}")
+            self.write("out.cfodr", "preserve")
+            target = self.path / "out.cfodr"
+            options = ("-c", "a.cpp", "--odr-output=out.cfodr")
+            self.diagnostic("E.driver", *options, "-o", "./out.cfodr")
+            self.diagnostic("E.driver", *options, "-o", "missing/file.o")
+            self.assertEqual(target.read_text(), "preserve\n")
+            try:
+                (self.path / "alias.o").hardlink_to(target)
+                (self.path / "a.o").symlink_to(target)
+            except OSError:
+                self.skipTest("file links unavailable")
+            self.diagnostic("E.driver", *options, "-o", "alias.o")
+            self.diagnostic("E.driver", *options)
+            self.assertEqual(target.read_text(), "preserve\n")
+
+        def test_definition_index_validation(self):
+            self.write("a.cpp", """template<class T = int> struct Inner;
+template<class T = Inner<>> struct Box;
+inline int size() {return sizeof(Box<>*);}""")
+            flags = ("-std=c++23", "--target=vm", "-fsyntax-only")
+            output = self.path / "out.cfodr"
+            self.invoke("", *flags, "a.cpp", "--odr-output=out.cfodr")
+            saved = output.read_bytes()
+            self.invoke("", *flags, "a.cpp", "--odr-output", "out.cfodr")
+            self.assertEqual(output.read_bytes(), saved)
+            original = json.loads(saved)
+            self.assertEqual(original["format"], "cfcpp.odr/1")
+            self.assertEqual(original["source"], "a.cpp")
+            self.invoke("", *flags, "out.cfodr")
+            self.diagnostic("E.odr.dialect", *flags, "-std=c++20", "out.cfodr")
+            self.diagnostic("E.odr.dialect", *flags, "-fcontracts=ignore", "out.cfodr")
+            self.diagnostic("E.odr.target", *flags, "--target=x86_64-linux", "out.cfodr")
+            self.diagnostic("E.driver", *flags, "out.cfodr", "--odr-output=out.cfodr")
+            self.diagnostic("E.driver", *flags, "a.cpp", "a.cpp", "--odr-output=out.cfodr")
+            self.diagnostic("E.driver", *flags, "a.cpp", "-o", "out.cfodr", "--odr-output=out.cfodr")
+            self.assertEqual(output.read_bytes(), saved)
+            for damage in ("format", "location", "occurrence", "empty", "duplicate", "unused",
+                           "position", "missing", "kind", "operation"):
+                with self.subTest(damage=damage):
+                    value = copy.deepcopy(original)
+                    entry = next(iter(value["definitions"].values()))
+                    args = entry["arguments"]
+                    self.assertEqual(len(args), 2)
+                    if damage == "format":
+                        value["format"] = "cfcpp.odr/9"
+                    elif damage == "location":
+                        entry["location"]["line"] = -1
+                    elif damage == "occurrence":
+                        args[0]["id"] = 2**32
+                    elif damage == "empty":
+                        entry["sites"][0] = []
+                    elif damage == "duplicate":
+                        args[1]["id"] = args[0]["id"]
+                    elif damage == "unused":
+                        entry["sites"].clear()
+                    elif damage == "position":
+                        args[0]["defaults"][0]["parameter"] = -1
+                    elif damage == "missing":
+                        args.pop()
+                    elif damage == "kind":
+                        entry["uses"].append(dict(kind=50))
+                    else:
+                        value["selections"]["invalid"] = dict(operation=10)
+                    self.write("bad.cfodr", json.dumps(value))
+                    error = self.diagnostic("E.odr.image", *flags, "bad.cfodr")
+                    self.assertEqual(error["location"]["file"], "bad.cfodr")
+
         def test_issue_resolution(self):
             self.write("unions.cppm", """export module unions;
 export union Number {

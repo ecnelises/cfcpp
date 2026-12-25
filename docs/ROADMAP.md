@@ -55,11 +55,12 @@ library requirement with a reproducible example.
    lookup results before reusing instantiations across translations.
 3. Exercise the [module boundary](modules.md) with generated declarations,
    partial specializations and re-exports. Validate the semantic index
-   alongside the replay image. Extend the [cross-unit checks](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units)
-   from supported template patterns, instantiated calls, used default
+   alongside the replay image. The [cross-unit checks](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units)
+   cover supported template patterns, instantiated calls, used default
    arguments, class and alias template-ids, variable templates,
    concept-ids, nested defaults, implicit constructors and memberwise
-   assignment to independently emitted artifacts. Exercise the
+   assignment. [Saved definition indexes](modules.md#compare-independently-compiled-definitions)
+   apply the same checks to independent compilations. Exercise the
    [incremental builder](modules.md#incremental-native-build) with
    import-only images, including private fragment edits and external
    providers. A standalone semantic import representation remains open.

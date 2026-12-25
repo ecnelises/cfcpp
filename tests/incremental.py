@@ -75,6 +75,44 @@ def incremental_suite(binary, timeout):
             self.assertEqual(repaired["a/mod.cppm"]["reasons"], ["interface"])
             self.assertEqual(self.compiled(self.build("-O2", *sources, result=43)), set(sources))
 
+        def test_definition_indexes(self):
+            header = "template<class T = int> struct Inner;\n" \
+                     "template<class U = Inner<>> struct Box;\n" \
+                     "inline int read(){return sizeof(Box<>*) ? 21 : 0;}\n"
+            self.write("main.cpp", header + "int other(); int main(){return read()+other();}")
+            other = header + "int other(){return read();}"
+            source = self.write("other.cpp", other)
+            sources = ["main.cpp", "other.cpp"]
+            first = self.build(*sources, result=42)
+            self.assertEqual(self.compiled(first), set(sources))
+            paths = [self.root / "cache/units.json", self.root / "app"]
+            for unit in first.values():
+                paths.extend([Path(unit["definitions"]), Path(unit["object"])])
+            saved = [p.read_bytes() for p in paths]
+            self.assertFalse(self.compiled(self.build(*sources)))
+            source.write_text(other.replace("T = int", "T = signed int") + "\n")
+            # Both a compile-only build and a requested link must compare
+            # against the unchanged unit and leave the last good set intact.
+            for result in (None, 42):
+                self.build(*sources, result=result, failure="E.odr.ifndr.default")
+                self.assertEqual([p.read_bytes() for p in paths], saved)
+            source.write_text(other + "\n")
+            self.assertFalse(self.compiled(self.build(*sources, result=42)))
+            summary = Path(first["other.cpp"]["definitions"])
+            summary.write_text("{}")
+            repaired = self.build(*sources, result=42)
+            self.assertEqual(self.compiled(repaired), {"other.cpp"})
+            self.assertEqual(repaired["other.cpp"]["reasons"], ["definitions"])
+            self.assertEqual(summary.read_bytes(), saved[paths.index(summary)])
+
+        def test_definitions_across_implementation_units(self):
+            self.write("lib.cppm", "export module lib; export inline int value(){return 21;}")
+            self.write("one.cpp", "module lib; inline int duplicate(){return value();}")
+            self.write("two.cpp", "module lib; inline int duplicate(){return value();}")
+            self.build("lib.cppm", "one.cpp")
+            self.build("lib.cppm", "one.cpp", "two.cpp", failure="E.odr.ifndr.module")
+            self.assertFalse(self.compiled(self.build("lib.cppm", "one.cpp")))
+
         def test_module_tree(self):
             # Four edges from a leaf to the root. A private definition
             # changes the linked program without changing any importer.
@@ -207,7 +245,8 @@ def incremental_suite(binary, timeout):
                                     ("cache/units.json", "manifest"),
                                     ("cache/.lock", "overwrite the build lock"),
                                     ("cache", "expected an executable file path"),
-                                    (first["object"], "overwrite another file")):
+                                    (first["object"], "overwrite another file"),
+                                    (first["definitions"], "overwrite another file")):
                 with self.subTest(output=output):
                     self.build("main.cpp", "-o", output, failure=message)
             self.assertEqual(source.read_text(), "int main(){return 42;}\n")

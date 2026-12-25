@@ -34,8 +34,12 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
     if (request.lifetime)
       return failure("lifetime observations require checked VM lowering");
   }
-  if (request.inputs.empty())
+  if (request.inputs.empty() &&
+      (request.definition_files.empty() || product != Product::Check))
     return failure("expected a C++ source file");
+  if (request.export_definitions &&
+      (request.inputs.size() != 1 || !request.definition_files.empty()))
+    return failure("a definition index requires a single source");
   if (request.inputs.size() > 1 &&
       (product == Product::Tree || product == Product::Interface ||
        emit_interface))
@@ -67,6 +71,10 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
   try {
     poll(request.cancel, "preprocess");
     front::ModuleGraph graph(request);
+    for (auto &path : request.definition_files) {
+      poll(request.cancel, "definitions");
+      graph.import_definitions(path);
+    }
     for (auto &path : request.inputs)
       graph.add(path);
     vector<ir::Module> units;
@@ -111,6 +119,8 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
                                     {"sources", std::move(checked)}});
     if (product == Product::IR)
       result.module = ir::merge(std::move(units));
+    if (request.export_definitions)
+      result.definition_image = graph.definition_image();
     poll(request.cancel, "compile");
   } catch (const Cancelled &c) {
     return failure(string(c.stage), "E.cancelled");

@@ -231,7 +231,7 @@ Expr Parser::parameter_default(Variable *v, const Loc &use) {
     // [dcl.fct.default] sizeof and decltype have already discarded
     // their operands. A remaining use of a parameter is evaluated.
     check_default(ctx, value, parameter_use(v->type));
-    if (ctx.opt.inputs.size() > 1)
+    if (ctx.opt.track_definitions())
       DefinitionIndex::remember_default(
           ctx, value,
           std::span(parser.tokens).subspan(start, parser.pos - start));

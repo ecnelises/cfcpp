@@ -86,5 +86,7 @@ public:
   const vector<ModuleUnit *> &plan(ModuleUnit *only = nullptr);
   void translate(Context &ctx, const ModuleUnit &root, bool capture = false);
   Json image(const ModuleUnit &root, bool import_only = false) const;
+  void import_definitions(const string &path) { definitions.read(opt, path); }
+  Json definition_image() const { return definitions.image(opt); }
 };
 } // namespace cf::front

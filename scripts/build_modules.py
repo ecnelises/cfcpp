@@ -154,7 +154,7 @@ class Build:
         rules, base, external = snapshot
         order = schedule(rules, self.external)
         interfaces = {n: (path, external[n]) for n, path in self.external.items()}
-        entries, reports, objects, pending = {}, [], {}, []
+        entries, reports, objects, indexes, pending = {}, [], {}, {}, []
         protected = {Path(f).resolve() for rule in rules.values() for f in rule["files"]}
         protected.update([self.compiler, *self.external.values()])
         if self.options.output:
@@ -172,7 +172,8 @@ class Build:
             name = supplied[0]["logical-name"] if supplied else None
             unit = Path(source).stem[:72] + "-" + fingerprint(source)[:16]
             suffix = Path(rule["primary-output"]).suffix
-            final = {"object": self.directory / (unit + suffix)}
+            final = {"object": self.directory / (unit + suffix),
+                     "definitions": self.directory / (unit + ".cfodr")}
             if name:
                 final["interface"] = self.directory / (unit + ".cfmi")
             if any(p.resolve() in protected for p in final.values()):
@@ -186,20 +187,25 @@ class Build:
                 flags = [f"--module-file={n}={p}" for n, (p, _) in imports.items()]
                 if name:
                     flags.extend(["--module-output", outputs["interface"], "--module-import-only"])
-                self.run(*flags, "-c", source, "-o", outputs["object"])
+                self.run(*flags, "--odr-output", outputs["definitions"],
+                         "-c", source, "-o", outputs["object"])
                 pending.extend((outputs[k], path) for k, path in final.items())
             hashes = {k: digest(p) for k, p in outputs.items()}
             objects[source] = outputs["object"]
+            indexes[source] = outputs["definitions"]
             if name:
                 interfaces[name] = outputs["interface"], hashes["interface"]
             entries[source] = dict(inputs=inputs, artifacts=hashes)
             reports.append(dict(source=source, module=name, action="built" if reasons else "reused",
                                 reasons=reasons, **{k: str(p) for k, p in final.items()}))
 
-        # An external linker can read inputs outside the C++ import graph.
-        # Always honor an explicit link request, even on a warm build.
+        # Compare the staged definitions with all reused units before
+        # publication. A requested native link checks them in the same job.
+        evidence = [indexes[s] for s in self.sources]
         if link_output:
-            self.run(*(objects[s] for s in self.sources), "-o", link_output)
+            self.run(*(objects[s] for s in self.sources), *evidence, "-o", link_output)
+        else:
+            self.run("-fsyntax-only", *evidence)
         if (pending or link_output) and self.scan() != snapshot:
             raise BuildError("inputs changed during the build, discarding staged artifacts")
         if pending or previous != entries:

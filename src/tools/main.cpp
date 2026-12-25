@@ -37,6 +37,8 @@ string usage() {
   -fcontracts=ignore|observe|enforce|quick-enforce  (default enforce)
   --precompile [-o name.cfmi]  --module-file=[name=]file.cfmi
   --module-path=dir  --module-output=name.cfmi  --module-import-only
+  --odr-output=file.cfodr  write definition index with -c or -fsyntax-only
+  -fsyntax-only a.cfodr b.cfodr  compare previously compiled definitions
   --target=wasm64  emit a freestanding WebAssembly Memory64 module
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
@@ -84,7 +86,8 @@ Result<void> Options::parse(int argc, char **argv) {
     if (a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-L" ||
         a == "-l" || a == "--entry" || a == "--proposal" ||
         a == "--resolution" || a == "--target" || a == "--module-file" ||
-        a == "--module-path" || a == "--module-output" || a == "-target") {
+        a == "--module-path" || a == "--module-output" || a == "--odr-output" ||
+        a == "-target") {
       if (++i >= argc)
         return failure("missing argument to '" + a + "'");
       if (a == "-target")
@@ -172,6 +175,11 @@ Result<void> Options::parse(int argc, char **argv) {
       if (value().empty())
         return failure("missing module output path");
       module_output = value();
+    } else if (a.starts_with("--odr-output=")) {
+      if (!value().ends_with(".cfodr"))
+        return failure("expected a .cfodr output file");
+      odr_output = value();
+      export_definitions = true;
     } else if (a == "--emit-ir" || a == "-emit-ir")
       action = Action::EmitIR;
     else if (a == "--emit-ast")
@@ -273,6 +281,8 @@ Result<void> Options::parse(int argc, char **argv) {
   for (auto &id : resolutions)
     if (auto result = dialect.apply_resolution(std::move(id)); !result)
       return result;
+  if (export_definitions && action != Action::Check && action != Action::Object)
+    return failure("--odr-output requires -c or -fsyntax-only");
   if (import_only && action != Action::EmitBMI && module_output.empty())
     return failure(
         "--module-import-only requires --precompile or --module-output");

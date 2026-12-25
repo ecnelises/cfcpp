@@ -236,6 +236,41 @@ int main() { return digits(next(), next()); }
   expect(!engine.run(request, options, &explore), "aggregate step cap ignored");
 }
 
+void definition_index(const Engine &engine) {
+  auto compile = [&](const string &path, const string &argument) {
+    MemoryProject source(
+        {{path, "template<class T = " + argument +
+                    "> struct Box;\n"
+                    "inline int read(){return sizeof(Box<>*);}"}});
+    CompileRequest request{source, {path}};
+    request.export_definitions = true;
+    auto result = require_input(engine.compile(request, Product::IR));
+    expect(!result.rejection && result.module &&
+               result.definition_image.at("format").str() == "cfcpp.odr/1",
+           "definition evidence missing from translation");
+    return result.definition_image.dump();
+  };
+  MemoryProject saved({{"a.cfodr", compile("one.cpp", "int")},
+                       {"b.cfodr", compile("two.cpp", "signed int")},
+                       {"c.cfodr", compile("three.cpp", "int")}});
+  CompileRequest compare{saved};
+  compare.definition_files = {"a.cfodr", "b.cfodr"};
+  auto bad = require_input(engine.check(compare));
+  expect(bad.rejection && bad.rejection->code == "E.odr.ifndr.default" &&
+             bad.rejection->loc.file == "two.cpp" &&
+             bad.rejection->notes.front().first.file == "one.cpp",
+         "lost definitions after releasing the two source projects");
+  compare.definition_files.back() = "c.cfodr";
+  CancelCheck stop = [](string_view stage) { return stage == "definitions"; };
+  compare.cancel = &stop;
+  auto stopped = engine.check(compare);
+  expect(!stopped && stopped.error().code == "E.cancelled",
+         "definition import ignored cancellation");
+  compare.cancel = nullptr;
+  auto good = require_input(engine.check(compare));
+  expect(!good.rejection && good.definition_image.null() && !good.module,
+         "evidence leaked into next comparison");
+}
 void observe_semantics(const Engine &engine) {
   MemoryProject files({{"main.cpp", R"(
 template<class T> struct Value;
@@ -413,6 +448,7 @@ int main() {
   thread_schedules(engine);
   observe_source(engine);
   observe_semantics(engine);
+  definition_index(engine);
   cancel_stages(engine);
   auto first = valid(engine);
   MemoryProject invalid(

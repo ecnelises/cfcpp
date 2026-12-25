@@ -2,9 +2,8 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
-// One source graph can compare definitions while their individual
-// translation units still have ASTs. Nothing retained here points into
-// a Context, whose lifetime ends before the next unit is parsed.
+// The same comparison handles a source graph and independently compiled
+// units. The evidence owns its data after the AST and Context are gone.
 class DefinitionIndex {
   struct Use {
     enum Kind { Function, Object, Type, Enumerator } kind;
@@ -12,10 +11,14 @@ class DefinitionIndex {
     string name, identity;
     bool local = false;
   };
+  enum class Operation { Default, Copy, Move, CopyAssign, MoveAssign };
   struct Selection {
     Loc use, declaration;
     string symbol;
     bool local;
+    string owner, subobject;
+    Operation operation = Operation::Default;
+    bool declared = false;
   };
   struct DefaultUse {
     Loc use;
@@ -33,10 +36,10 @@ class DefinitionIndex {
     bool attached = false;
     vector<DefaultUse> defaults;
     DefaultSyntax::Sites sites;
-    std::unordered_map<unsigned, vector<DefaultUse>> arguments;
+    std::map<unsigned, vector<DefaultUse>> arguments;
+    string name;
   };
   Map<Definition> definitions;
-  enum class Operation { Default, Copy, Move, CopyAssign, MoveAssign };
   Map<Selection> selections;
   void select_subobject(const Record &record, Operation operation,
                         const Variable &field, size_t index, Selection next,
@@ -52,7 +55,12 @@ class DefinitionIndex {
   void compare(const Context &ctx, const string &name, string key,
                Definition definition);
 
+  void merge(string key, Definition current);
+  void merge(string key, Selection next);
+
 public:
+  Json image(const CompileRequest &request) const;
+  void read(const CompileRequest &request, const string &path);
   static void remember_template_id(Context &ctx, unsigned site, const Loc &loc,
                                    const Template &pattern,
                                    vector<TemplateDefault> arguments);

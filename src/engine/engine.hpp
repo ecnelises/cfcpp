@@ -11,7 +11,7 @@ enum class ModuleOutput { None, Replay, ImportOnly };
 struct Compilation {
   vector<Json> warnings;
   std::optional<Error> rejection;
-  Json report, interface_image;
+  Json report, interface_image, definition_image;
   std::optional<ir::Module> module;
 };
 

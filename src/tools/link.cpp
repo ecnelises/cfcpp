@@ -41,18 +41,6 @@ struct Temporary {
     });
   }
 };
-string default_output(const Options &opt, Target t) {
-  if (!opt.output.empty())
-    return opt.output;
-  if (opt.action == Action::Link)
-    return t.os == Target::Windows ? "a.exe" : "a.out";
-  auto stem = opt.inputs.empty() || opt.inputs[0] == "-"
-                  ? "a"
-                  : fs::path(opt.inputs[0]).stem().string();
-  return stem + (opt.action == Action::Assembly ? ".s"
-                 : t.os == Target::Windows      ? ".obj"
-                                                : ".o");
-}
 // The UCRT DLL performs its own process initialization. A no-SDK PE
 // entry point prepares argv if needed and exits through the CRT so that
 // buffered I/O and registered exit callbacks are processed.
@@ -127,10 +115,26 @@ string triple(Target t) {
   return arch + "-linux-gnu";
 }
 } // namespace
+string native_output(const Options &opt, Target t) {
+  if (!opt.output.empty())
+    return opt.output;
+  if (t.arch == Target::VM)
+    return "a.cfvm";
+  if (t.arch == Target::Wasm64)
+    return "a.wasm";
+  if (opt.action == Action::Link)
+    return t.os == Target::Windows ? "a.exe" : "a.out";
+  auto stem = opt.inputs.empty() || opt.inputs[0] == "-"
+                  ? "a"
+                  : fs::path(opt.inputs[0]).stem().string();
+  return stem + (opt.action == Action::Assembly ? ".s"
+                 : t.os == Target::Windows      ? ".obj"
+                                                : ".o");
+}
 Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
                         const vector<string> &objects) {
   Target t = modules.empty() ? opt.target : modules.front().target;
-  auto path = default_output(opt, t);
+  auto path = native_output(opt, t);
   if (t.arch == Target::Wasm64) {
     if (modules.size() != 1 || !objects.empty() || !opt.link.empty() ||
         !opt.linker.empty() || opt.action == Action::Assembly ||
@@ -138,8 +142,6 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
       return failure(
           "wasm64 emits a complete module, without -c, -S or external linking",
           "E.wasm.output");
-    if (opt.output.empty())
-      path = "a.wasm";
     return write_file(path,
                       backend::wasm(std::move(modules.front()), opt.entry))
         .transform([] { return 0; });
@@ -147,8 +149,6 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
   if (t.arch == Target::VM) {
     if (!objects.empty() || modules.size() != 1)
       return failure("expected one VM translation unit");
-    if (opt.output.empty())
-      path = "a.cfvm";
     return write_file(path, ir::vm_image(modules.front(),
                                          opt.entry.empty() ? "main" : opt.entry)
                                     .dump(opt.pretty) +
