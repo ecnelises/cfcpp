@@ -348,6 +348,7 @@ module-local `using`-directives, function types and function pointers
 (including `noexcept`, variadic, struct fields, and `nullptr` constants),
 `extern "C"` free functions (retaining unmangled C symbol linkage),
 user-defined literal operators,
+deleted functions and methods (including C++26 `= delete("reason")` messages),
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 

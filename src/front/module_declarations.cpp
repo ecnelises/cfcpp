@@ -437,8 +437,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         continue;
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     }
-    if (f.weak || f.local || f.block_only || f.inline_decl || f.constant ||
-        f.is_deleted || f.instantiated || f.contracts || f.coroutine ||
+    if ((f.weak && !f.is_deleted) || f.local || f.block_only || f.inline_decl ||
+        f.constant || f.instantiated || f.contracts || f.coroutine ||
         f.return_pattern || f.literal_max || f.constrained ||
         !f.return_constraint.empty() || f.name.contains("::operator ") ||
         f.symbol != ctx.mangle(f))
@@ -453,7 +453,9 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         f.no_throw,
                         f.explicit_noexcept,
                         f.no_return,
-                        f.c_link};
+                        f.c_link,
+                        f.is_deleted,
+                        f.deletion_message};
     for (auto param : f.params) {
       if (param->indeterminate)
         unsupported(param->loc, "attributed parameters");
@@ -993,6 +995,10 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     f.explicit_noexcept = signature.explicit_noexcept;
     f.no_return = signature.no_return;
     f.c_link = signature.c_link;
+    f.is_deleted = signature.is_deleted;
+    f.deletion_message = signature.deletion_message;
+    if (f.is_deleted)
+      f.weak = true;
     for (auto &p : signature.parameters) {
       auto type = p.type.intern(ctx, scope, p.location);
       if (type->k == K::Void || type->array())

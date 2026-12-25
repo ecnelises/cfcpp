@@ -685,6 +685,10 @@ Json ModuleDeclarations::json() const {
         mrow["final"] = true;
       if (m.is_pure)
         mrow["pure"] = true;
+      if (m.is_deleted)
+        mrow["deleted"] = true;
+      if (!m.deletion_message.empty())
+        mrow["deletion_message"] = m.deletion_message;
       if (m.ref_qualifier != K::Void)
         mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
       if (!inits.empty())
@@ -804,6 +808,10 @@ Json ModuleDeclarations::json() const {
               {"noreturn", f.no_return}};
     if (f.c_link)
       frow["c_link"] = true;
+    if (f.is_deleted)
+      frow["deleted"] = true;
+    if (!f.deletion_message.empty())
+      frow["deletion_message"] = f.deletion_message;
     declarations.push_back(std::move(frow));
   }
   Json::Array patterns;
@@ -1126,7 +1134,14 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           m.is_final = mrow.at("final").boolean();
         if (!mrow.get("pure").null())
           m.is_pure = mrow.at("pure").boolean();
+        if (!mrow.get("deleted").null())
+          m.is_deleted = mrow.at("deleted").boolean();
+        if (!mrow.get("deletion_message").null()) {
+          m.deletion_message = mrow.at("deletion_message").str();
+          require(m.is_deleted && dialect.year >= 26);
+        }
         require(!m.is_pure || m.is_virtual);
+        require(!m.is_deleted || (!m.is_defaulted && !m.is_pure));
         require(!m.is_static ||
                 (!m.is_virtual && !m.is_override && !m.is_final && !m.is_pure));
         require(!m.is_ctor ||
@@ -1135,9 +1150,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         m.no_throw = mrow.at("noexcept").boolean();
         m.explicit_noexcept = mrow.at("explicit_noexcept").boolean();
         m.no_return = mrow.at("noreturn").boolean();
-        require(!m.no_throw || m.explicit_noexcept ||
-                (m.is_dtor && m.is_defaulted));
-        require(!m.is_dtor || m.is_defaulted);
+        require(!m.no_throw || m.explicit_noexcept || m.is_defaulted);
+        require(!m.is_dtor || m.is_defaulted || m.is_deleted);
         if (m.is_dtor) {
           require(m.name.starts_with("~"));
           identifier(m.name.substr(1), dialect);
@@ -1396,6 +1410,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
   }
   for (auto &row : stored.at("functions").array()) {
     bool c_link = !row.get("c_link").null() && row.at("c_link").boolean();
+    bool is_deleted = !row.get("deleted").null() && row.at("deleted").boolean();
+    string deletion_message;
+    if (!row.get("deletion_message").null()) {
+      deletion_message = row.at("deletion_message").str();
+      require(is_deleted && dialect.year >= 26);
+    }
     Signature f{qualified(row, !c_link),
                 site(row),
                 type(row.at("result")),
@@ -1406,7 +1426,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 row.at("noexcept").boolean(),
                 row.at("explicit_noexcept").boolean(),
                 row.at("noreturn").boolean(),
-                c_link};
+                c_link,
+                is_deleted,
+                std::move(deletion_message)};
+    require(!f.is_deleted || f.defined);
     require(!f.no_throw || f.explicit_noexcept);
     FileSet names;
     bool saw_default = false;

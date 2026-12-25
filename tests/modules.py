@@ -898,6 +898,62 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_deleted(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_deleted.cppm", "semantic-deleted.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_deleted.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_deleted.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_deleted.cfmi").read_text())
+            (self.path / "semantic_deleted.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_deleted.cfmi",
+                        "semantic-deleted.cpp")
+            for stmt, code in (
+                    ("int f(){return accept(1.5);}", "E.overload.deleted"),
+                    ("MoveOnly f(const MoveOnly &a){return a;}",
+                     "E.copy.deleted"),
+                    ("void f(){forbidden();}", "E.overload.deleted")):
+                with self.subTest(stmt=stmt):
+                    self.write("bad_del.cpp",
+                               "import semantic_deleted;\n" + stmt)
+                    problem = self.diagnostic(
+                        code, *flags, "-fsyntax-only",
+                        "--module-file=semantic_deleted.cfmi", "bad_del.cpp")
+                    if "forbidden" in stmt:
+                        self.assertIn("do not call", problem["message"])
+            self.fixture("semantic_deleted.cppm")
+            self.invoke("", "-std=c++26", "-c", "semantic_deleted.cppm", "-o",
+                        "sdel.o", "--module-semantic-only",
+                        "--module-output=sdel.cfmi")
+            (self.path / "semantic_deleted.cppm").unlink()
+            self.invoke("", "-std=c++26", "-O2", "--module-file=sdel.cfmi",
+                        "semantic-deleted.cpp", "sdel.o", "-o", "sdel-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sdel-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_deleted;")
+            def msg_not_deleted(d):
+                f = next(x for x in d["functions"]
+                         if x["name"] == "accept" and not x.get("deleted"))
+                f["deletion_message"] = "nope"
+            def deleted_not_defined(d):
+                f = next(x for x in d["functions"]
+                         if x["name"] == "forbidden")
+                f["defined"] = False
+            for corrupt in (msg_not_deleted, deleted_not_defined):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+            self.diagnostic("E.module.dialect", "--target=vm", "-std=c++23",
+                            "-fsyntax-only",
+                            "--module-file=semantic_deleted.cfmi", "use.cpp")
+
         def test_semantic_nested_types(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_nested_types.cppm",

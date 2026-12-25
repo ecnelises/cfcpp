@@ -105,6 +105,8 @@ struct ModuleDeclarations {
     vector<Parameter> parameters;
     bool exported, defined, variadic, no_throw, explicit_noexcept, no_return;
     bool c_link = false;
+    bool is_deleted = false;
+    string deletion_message;
   };
   struct Field {
     string name;
@@ -144,6 +146,8 @@ struct ModuleDeclarations {
     bool is_override = false;
     bool is_final = false;
     bool is_pure = false;
+    bool is_deleted = false;
+    string deletion_message;
     bool variadic = false;
     bool no_throw = false;
     bool explicit_noexcept = false;

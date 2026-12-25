@@ -3021,3 +3021,9 @@ clause = "class.nest"
 claim = "Nested records (including multi-level nesting) and nested scoped/unscoped enumerations with access specifiers round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-nested-types"]
+
+[semantic-deleted]
+clause = "dcl.fct.def.delete"
+claim = "Deleted free functions, deleted special members, and C++26 deletion messages round-trip and remain enforced across semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-deleted"]

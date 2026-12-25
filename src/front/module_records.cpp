@@ -525,10 +525,10 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                  nested_type_count)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *m : r.methods) {
-    if (m->is_deleted || m->function_template || m->contracts || m->coroutine ||
-        m->conversion || m->name.ends_with("::operator") || m->immediate)
+    if (m->function_template || m->contracts || m->coroutine || m->conversion ||
+        m->name.ends_with("::operator") || m->immediate)
       unsupported(m->loc, "an unsupported member");
-    if (m->dtor && !m->defaulted)
+    if (m->dtor && !m->defaulted && !m->is_deleted)
       unsupported(m->loc, "a user-provided destructor");
     Method entry;
     entry.name = unqualified(m->name);
@@ -547,6 +547,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     entry.is_override = m->is_override;
     entry.is_final = m->is_final;
     entry.is_pure = m->pure;
+    entry.is_deleted = m->is_deleted;
+    entry.deletion_message = m->deletion_message;
     entry.variadic = m->variadic;
     entry.no_throw = m->no_throw;
     entry.explicit_noexcept = m->explicit_noexcept;
@@ -565,7 +567,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       }
       entry.parameters.push_back(std::move(item));
     }
-    if (m->ctor && !m->defaulted) {
+    if (m->ctor && !m->defaulted && !m->is_deleted) {
       if (!m->constant || !m->body || m->body->kind != N::Block)
         unsupported(m->loc, "a non-constexpr or unsupported constructor");
       for (auto stmt : m->body->children) {
@@ -612,9 +614,9 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                         stmt->var->is_base, std::move(ex)});
         }
       }
-    } else if (!m->ctor && !m->dtor && m->constant) {
+    } else if (!m->ctor && !m->dtor && m->constant && !m->is_deleted) {
       unsupported(m->loc, "a constexpr member function");
-    } else if (!m->ctor && !m->dtor && m->weak && !m->pure) {
+    } else if (!m->ctor && !m->dtor && m->weak && !m->pure && !m->is_deleted) {
       unsupported(m->loc, "an inline member function");
     }
     result.methods.push_back(std::move(entry));
@@ -847,19 +849,28 @@ void ModuleDeclarations::define_records(Context &ctx,
       f.is_override = m.is_override;
       f.is_final = m.is_final;
       f.pure = m.is_pure;
+      f.is_deleted = m.is_deleted;
+      f.deletion_message = m.deletion_message;
       f.variadic = m.variadic;
       f.no_throw = m.no_throw;
       f.explicit_noexcept = m.explicit_noexcept;
       f.no_return = m.no_return;
       f.ref_qualifier = m.ref_qualifier;
-      bool synthetic_dtor = m.is_dtor && m.is_defaulted;
-      f.imported =
-          !(m.is_ctor && m.is_constexpr && !m.is_defaulted) && !synthetic_dtor;
-      f.weak =
-          (m.is_ctor && m.is_constexpr && !m.is_defaulted) || synthetic_dtor;
-      f.inline_decl = f.weak;
-      f.defined =
-          !m.is_pure && (m.is_defaulted || (m.is_ctor && m.is_constexpr));
+      bool synthetic_dtor = m.is_dtor && m.is_defaulted && !m.is_deleted;
+      if (m.is_deleted) {
+        f.imported = true;
+        f.weak = true;
+        f.inline_decl = false;
+        f.defined = true;
+      } else {
+        f.imported = !(m.is_ctor && m.is_constexpr && !m.is_defaulted) &&
+                     !synthetic_dtor;
+        f.weak =
+            (m.is_ctor && m.is_constexpr && !m.is_defaulted) || synthetic_dtor;
+        f.inline_decl = f.weak;
+        f.defined =
+            !m.is_pure && (m.is_defaulted || (m.is_ctor && m.is_constexpr));
+      }
       for (auto &p : m.parameters) {
         auto ptype = p.type.intern(ctx, scope, p.location);
         if (ptype->k == K::Void || ptype->array())
@@ -887,7 +898,8 @@ void ModuleDeclarations::define_records(Context &ctx,
     for (size_t mi = 0; mi < entry.methods.size(); ++mi) {
       auto &m = entry.methods[mi];
       auto *entry_fn = r.methods[mi];
-      if (entry_fn->ctor && entry_fn->constant && !entry_fn->defaulted) {
+      if (entry_fn->ctor && entry_fn->constant && !entry_fn->defaulted &&
+          !entry_fn->is_deleted) {
         vector<TemplateArgument> param_bindings;
         param_bindings.reserve(entry_fn->params.size());
         for (auto *p : entry_fn->params)
@@ -967,7 +979,8 @@ void ModuleDeclarations::define_records(Context &ctx,
           stmts.push_back(ctx.make(N::SetDynamic, entry_fn->loc));
         entry_fn->body =
             ctx.make(N::Block, entry_fn->loc, nullptr, std::move(stmts));
-      } else if (entry_fn->dtor && entry_fn->defaulted && !entry_fn->body) {
+      } else if (entry_fn->dtor && entry_fn->defaulted &&
+                 !entry_fn->is_deleted && !entry_fn->body) {
         entry_fn->body = ctx.make(N::Block, entry_fn->loc, nullptr, {});
       }
     }
