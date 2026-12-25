@@ -263,6 +263,16 @@ Json ModuleDeclarations::json() const {
              {"thread_local", v.thread_storage}};
     if (!v.value.empty())
       row["value"] = hex_bytes(v.value);
+    if (!v.addresses.empty()) {
+      Json::Array bindings;
+      for (auto &p : v.addresses)
+        bindings.emplace_back(Json{{"slot", p.slot},
+                                   {"name", p.target},
+                                   {"offset", p.offset},
+                                   {"first", p.first},
+                                   {"last", p.last}});
+      row["addresses"] = std::move(bindings);
+    }
     variables.push_back(std::move(row));
   }
   for (auto &f : functions) {
@@ -408,6 +418,20 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 text.size() % 2 == 0 &&
                 text.find_first_not_of("0123456789abcdef") == string::npos);
         v.value = unhex(text);
+      }
+      if (!row.get("addresses").null()) {
+        auto &bindings = row.at("addresses").array();
+        require(!bindings.empty() && bindings.size() <= v.value.size() / 8);
+        int next = 0;
+        for (auto &item : bindings) {
+          auto slot = item.at("slot").integer();
+          require(slot >= next && size_t(slot) + 8 <= v.value.size() &&
+                  item.get("symbol").null());
+          next = slot + 8;
+          v.addresses.push_back(
+              {slot, qualified(item), item.at("offset").integer(),
+               item.at("first").integer(), item.at("last").integer()});
+        }
       }
       require(result.objects.emplace(id, std::move(v)).second);
     }

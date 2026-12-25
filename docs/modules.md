@@ -251,6 +251,19 @@ uses one imported element as a class template argument and takes
 the address of another through two translation units. A mutable field
 remains writable at run time and cannot supply a constant value.
 
+[Address entries](../src/front/module_addresses.cpp) bind a constant
+pointer or lvalue reference to a named object. A record can hold
+several pointers, and one can designate the record itself. The
+referent may be a hidden variable or an object in a dependency of
+the provider. A hidden name stays outside lookup in the consumer.
+
+The [address example](../tests/conformance/cases/modules/object-addresses.cpp)
+imports a pointer to an array element and a pointer to one of its
+members. The latter retains the narrower member range. An attempt
+to read the next member through that pointer fails constant evaluation,
+as does dereferencing a pointer one past the array. A reference can
+bind to a mutable object even when its value cannot be read at compile time.
+
 The alias entry contains a target type, declaration location and export
 flag. Re-exporting a name preserves the original module's type binding.
 [Alias reflection](https://eel.is/c++draft/expr.reflect) can then distinguish
@@ -294,9 +307,9 @@ A provider with an unsupported declaration or dependency reports
 templates, constrained aliases, packs, constant parameters of other types,
 default function arguments, bases, member functions, member initializers,
 inline functions, inline variables without a supported constant value,
-objects with internal linkage, reference variables, constants containing
-unions or volatile fields, constants requiring relocations, header units
-and partitions.
+objects with internal linkage, rvalue references, constants containing
+unions or volatile fields, addresses of temporaries, strings or functions,
+header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
 

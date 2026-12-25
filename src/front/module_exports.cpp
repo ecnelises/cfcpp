@@ -154,8 +154,19 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic) const {
         entry["alignment"] = v->declared_alignment.requested;
         entry["inline"] = v->inline_storage;
         auto value = ModuleDeclarations::Object::representation(*v);
-        if (!value.empty())
+        if (!value.empty()) {
           entry["value"] = hex_bytes(value);
+          if (!v->image->fixups.empty()) {
+            Json::Object bindings;
+            for (auto &fix : v->image->fixups)
+              bindings.emplace(to_string(fix.offset),
+                               Json{{"symbol", fix.symbol},
+                                    {"addend", fix.addend},
+                                    {"lo", fix.lo},
+                                    {"hi", fix.hi}});
+            entry["addresses"] = std::move(bindings);
+          }
+        }
       }
     }
     if (binding.is_namespace)

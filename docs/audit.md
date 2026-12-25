@@ -177,6 +177,27 @@ make differential DIFFERENTIAL_FLAGS="--filter '/probe-local-|/init-null-|/init-
   passes its result to a function so the C++26 check on returning a
   reference to a temporary cannot hide acceptance of the cast.
 
+### Array addresses and imported references
+
+~~~sh
+make differential DIFFERENTIAL_FLAGS="--filter 'argument-array-end|value-one-past' --reference-draft --libcxx --edg-gnu -j1"
+~~~
+
+* GCC 14 rejects the [typed](../tests/conformance/cases/templates/argument-array-end.cpp)
+  and [deduced](../tests/conformance/cases/templates/value-one-past.cpp)
+  one-past template arguments in all three modes. Clang 19, EDG 7 in
+  both profiles and cfcpp accept both. The arrays have static storage.
+  Each expression uses the address to reach the last element. See
+  [constant template arguments](https://timsong-cpp.github.io/cppwp/n4950/temp.arg.nontype#3).
+* In separate C++23 module compilations, GCC 14 and Clang 19 both
+  return 42 for the [address program](../tests/conformance/cases/modules/object-addresses.cpp).
+  GCC 14 rejects [constant reference bindings](../tests/conformance/cases/modules/object-address-reference.cpp)
+  when the declarations come from an import and accepts the same
+  bindings locally. Clang 19 accepts both. This difference persists
+  without a template argument. A [reachable declaration](https://timsong-cpp.github.io/cppwp/n4950/module.reach)
+  can supply a [constant-initialized reference](https://timsong-cpp.github.io/cppwp/n4950/expr.const#4)
+  even when the referent's own name is hidden.
+
 ### Read a library difference
 
 ~~~sh

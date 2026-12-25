@@ -145,6 +145,24 @@ int main(){return size;}""")
             self.assertEqual(self.compiled(report), {"table.cppm", "main.cpp"})
             self.assertIn("imports", report["main.cpp"]["reasons"])
 
+        def test_semantic_address(self):
+            code = """export module storage;
+export int left = 20;
+export int right = 20;
+export constexpr int *selected = &left;
+"""
+            self.write("storage.cppm", code)
+            self.write("main.cpp", """import storage;
+constexpr int extra = selected == &left ? 22 : 21;
+int main(){return *selected + extra;}""")
+            self.write("other.cpp", "int unrelated(){return 1;}")
+            flags = ("--semantic-module=storage", "storage.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("storage.cppm", code.replace("&left", "&right"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"storage.cppm", "main.cpp"})
+            self.assertEqual(self.compiled(self.build(*flags, result=41)), set())
+
         def test_semantic_layout(self):
             code = """export module schema;
 export struct Row { int key; int value; };

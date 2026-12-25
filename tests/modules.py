@@ -575,6 +575,76 @@ static_assert(sizeof(typename [:p:]) == 42);""")
                     self.write("bad.cfmi", json.dumps(image))
                     self.diagnostic("E.module.image", *flags, "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_addresses(self):
+            self.check_semantic_program("addresses", "object-addresses")
+            flags = ("-std=c++26", "--target=vm", "-fsyntax-only", "--module-file=api.cfmi")
+            for case in ("object-address-argument", "object-address-reference"):
+                self.fixture(case + ".cpp")
+                self.invoke("", *flags, case + ".cpp")
+            for case in ("member", "mutable", "past", "hidden"):
+                source = "object-address-" + case + ".cpp"
+                self.fixture(source)
+                self.diagnostic("E.lookup.name" if case == "hidden" else "E.constexpr",
+                                *flags, source)
+            self.check_semantic_program("addresses", "reflect-object-address", (26,))
+
+        def test_semantic_address_validation(self):
+            self.fixture("addresses.cppm")
+            flags = ("--target=vm", "-std=c++26")
+            saved = self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                "addresses.cppm")
+            (self.path / "addresses.cppm").unlink()
+            self.write("use.cpp", "import addresses;")
+            for name, change in (
+                    ("field", {"name": "missing"}), ("field", {"name": "state"}),
+                    ("field", {"symbol": "main"}), ("field", {"offset": 9}),
+                    ("field", {"last": 16}), ("item", {"offset": 3}),
+                    ("item", {"offset": 0}), ("item", {"first": 1}),
+                    ("start", {"offset": 12}), ("start", {"offset": -1}),
+                    ("head", {"name": "current"}), ("head", {"name": "counter"}),
+                    ("past", {"last": 9}), ("past", {"last": 2147483647}),
+                    ("tail", {"slot": -1}), ("tail", {"slot": 1}),
+                    ("tail", {"slot": 8}), ("tail", {"slot": 2147483647})):
+                with self.subTest(name=name, change=change):
+                    image = json.loads(saved)
+                    objects = image["units"][0]["declarations"]["objects"]
+                    target = next(v for v in objects if v["name"] == name)
+                    target["addresses"][0].update(change)
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+            image = json.loads(saved)
+            objects = {e["name"]: e for e in image["units"][0]["declarations"]["objects"]}
+            self.assertEqual(objects["field"]["addresses"],
+                             [{"slot": 0, "name": "points", "offset": 8, "first": 8, "last": 12}])
+            self.assertEqual(objects["length"]["addresses"][0]["name"], "distance")
+            del objects["length"]["addresses"]
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_address_dependency(self):
+            self.write("leaf.cppm", """export module leaf;
+export namespace numbers { constexpr int table[] = {40, 2}; }""")
+            self.write("api.cppm", """export module api;
+import leaf;
+export constexpr const int *second = &numbers::table[1];
+export const int &first = numbers::table[0];""")
+            flags = ("--target=vm", "-std=c++23")
+            for name in ("leaf", "api"):
+                self.invoke("", *flags, "--module-semantic-only", "--module-path=.",
+                            "--module-output=" + name + ".cfmi", "--emit-ir", name + ".cppm",
+                            "-o", name + ".cfir")
+                (self.path / (name + ".cppm")).unlink()
+            (self.path / "leaf.cfmi").unlink()
+            self.write("use.cpp", """import api;
+static_assert(first == 40 && *second == 2 && &first + 1 == second);
+int main(){return first + *second;}""")
+            self.invoke("", *flags, "--module-path=.", "--emit-ir", "use.cpp", "-o", "use.cfir")
+            self.check_result(*flags, "leaf.cfir", "api.cfir", "use.cfir")
+            self.write("bad.cpp", "import api;\nint x = numbers::table[0];")
+            self.invoke("", *flags, "--module-path=.", "-fsyntax-only", "bad.cpp", ok=False)
+
         def test_semantic_arrays(self):
             self.write("layout.cppm", """export module layout;
 export struct ZItem { int n; };
@@ -1058,7 +1128,7 @@ int detail(int x);
 
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "inline int x;", "using X = int(int);",
-                         "int x; int &ref = x;", "int n; constexpr int* p = &n;",
+                         "int f(); const int &ref = f();", 'constexpr auto p = "x";',
                          "export struct X{int f();};", "struct X{int x = 1;};",
                          "struct X{private: int x;};", "struct X{static int x;};",
                          "struct X{using T = int;};", "struct X{int (*f)(int);};",

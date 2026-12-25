@@ -571,6 +571,17 @@ weak definition and thread storage rules. This separates
 the value used for constant evaluation from the storage selected by
 an address expression.
 
+[Address resolution](../src/front/module_addresses.cpp) runs after
+every namespace object has an identity. Each binding records a pointer
+slot, the name by which the provider knows the target, an offset and a
+half-open range within the target. The importer finds the target through
+its local bindings, checks the slot and range against the two types and
+reconstructs the symbolic relocation. The end of the range can represent
+a one-past pointer. A reference requires a position inside the range.
+The export index separately checks the resolved symbol and bounds.
+Changing only a target name can therefore invalidate a consumer even
+if both referents have the same type and value.
+
 The [class importer](../src/front/module_records.cpp) creates identities
 before it visits the fields. Only by-value containment requires a
 definition at this point. For an array field, follow all dimensions to

@@ -50,6 +50,8 @@ bool valid_value(Ty type, string_view bytes, size_t depth = 0) {
 }
 
 bool usable(const Variable &v, string_view bytes) {
+  if (v.type->k == K::Ref)
+    return !v.external && bytes.size() == 8 && !scalar_bits(bytes);
   return !v.external && const_object(v.type) &&
          (v.constant || v.type->integral()) &&
          bytes.size() <= ModuleDeclarations::Object::max_bytes &&
@@ -62,9 +64,8 @@ bool usable(const Variable &v, string_view bytes) {
 } // namespace
 
 string ModuleDeclarations::Object::representation(const Variable &v) {
-  if (v.image && v.image->fixups.empty() && v.image->active.empty() &&
-      v.image->inactive.empty() && (v.constant || v.folded) &&
-      usable(v, v.image->bytes))
+  if (v.image && v.image->active.empty() && v.image->inactive.empty() &&
+      (v.constant || v.folded || v.type->ref()) && usable(v, v.image->bytes))
     return v.image->bytes;
   return {};
 }
@@ -81,13 +82,15 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
     auto &v = *found->second;
     if (v.storage != Storage::Global || v.owner || v.name != id || v.binding ||
         v.block_static || v.is_static || v.anonymous_union || v.indeterminate ||
-        v.no_unique_address || v.type->ref() || v.symbol != v.object_symbol() ||
-        ctx.names.contains(id) || ctx.namespaces.contains(id) ||
-        ctx.overloads.contains(id) || ctx.generic.contains(id))
+        v.no_unique_address || v.type->k == K::RRef ||
+        v.symbol != v.object_symbol() || ctx.names.contains(id) ||
+        ctx.namespaces.contains(id) || ctx.overloads.contains(id) ||
+        ctx.generic.contains(id))
       unsupported(v.loc, "object '" + unqualified(id) + "'");
     auto value = Object::representation(v);
     // Inline definitions need a full initializer in each importing unit.
-    if ((v.constant || v.inline_storage) && value.empty())
+    if ((v.constant || v.inline_storage || (v.type->ref() && !v.external)) &&
+        value.empty())
       unsupported(v.loc, "the initializer of '" + unqualified(id) + "'");
     objects.emplace(id.substr(prefix.size()),
                     Object{v.loc, Type::capture(ctx, scope, v.type, v.loc),
@@ -96,6 +99,7 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
                            !v.external, v.constant, v.inline_storage,
                            v.thread_storage, std::move(value)});
   }
+  capture_addresses(ctx, scope);
 }
 
 void ModuleDeclarations::restore_objects(Context &ctx,
@@ -104,7 +108,7 @@ void ModuleDeclarations::restore_objects(Context &ctx,
     auto &loc = entry.location;
     auto id = scope.prefix + "::" + name;
     auto type = entry.type.intern(ctx, scope, loc);
-    if (type->ref() || type->k == K::Void ||
+    if (type->k == K::RRef || type->k == K::Void ||
         (entry.defined && type->incomplete()))
       invalid(loc, "invalid object type");
     auto align = entry.alignment;
@@ -131,16 +135,19 @@ void ModuleDeclarations::restore_objects(Context &ctx,
         invalid(loc, "invalid object initializer");
       v->image = static_storage(*v);
       v->image->bytes = entry.value;
-      if (type->scalar()) {
+      if (type->scalar() && entry.addresses.empty()) {
         v->folded = ctx.literal(loc, type->plain, scalar_bits(entry.value));
         v->init = v->folded;
       }
-    } else if (v->constant || v->inline_storage)
+    } else if (v->constant || v->inline_storage ||
+               (type->ref() && entry.defined))
       invalid(loc, "missing object initializer");
     ctx.globals.emplace(id, v);
     ctx.declarations.bind(ctx.declarations.objects, id, loc);
     if (entry.exported)
       scope.publish_object(ctx, id, *v);
   }
+  // Every object has an identity before we resolve even a self-reference.
+  restore_addresses(ctx, scope);
 }
 } // namespace cf::front

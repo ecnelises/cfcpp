@@ -27,6 +27,13 @@ struct ModuleDeclarations {
   };
   struct Object {
     static constexpr size_t max_bytes = 65536;
+    // A slot holds a pointer or reference to a named object, possibly
+    // to an element or subobject of it. All offsets are byte offsets.
+    struct Address {
+      int slot;
+      string target;
+      int offset, first, last;
+    };
     Loc location;
     Type type;
     int alignment;
@@ -34,6 +41,7 @@ struct ModuleDeclarations {
     // Bytes of a value usable in constant expressions. All other
     // initializers belong to the provider object file.
     string value;
+    vector<Address> addresses;
     static string representation(const Variable &v);
   };
   struct Parameter {
@@ -117,6 +125,8 @@ struct ModuleDeclarations {
   vector<AliasTemplate> templates;
 
   [[noreturn]] static void unsupported(const Loc &loc, string feature);
+  void capture_addresses(const Context &ctx, const ModuleScope &scope);
+  void restore_addresses(Context &ctx, const ModuleScope &scope) const;
   void capture_objects(const Context &ctx, const ModuleScope &scope);
   void restore_objects(Context &ctx, ModuleScope &scope) const;
   void capture_templates(const Context &ctx, const ModuleScope &scope);

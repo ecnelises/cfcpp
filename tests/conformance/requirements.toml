@@ -439,7 +439,7 @@ clause = "temp.arg.nontype"
 claim = "A pointer to an element in a named static array, including its past-the-end address, can be a constant template argument."
 support = "implemented"
 positive = ["templates/value-array-offset"]
-boundary = ["templates/value-one-past"]
+boundary = ["templates/value-one-past", "templates/argument-array-end", "modules/object-address-argument"]
 
 [loop-condition-lifetime]
 clause = "stmt.for"
@@ -2623,3 +2623,35 @@ support = "partial"
 positive = ["modules/object-aggregate"]
 negative = ["modules/object-aggregate-mutable"]
 boundary = ["modules/object-binding"]
+
+[module-address-value]
+clause = "module.reach"
+claim = "A constant pointer retains the containing array or member bound through an import. It can designate a one-past position, which cannot itself be read."
+support = "partial"
+positive = ["modules/object-addresses"]
+negative = ["modules/object-address-member", "modules/object-address-past"]
+boundary = ["modules/object-address-argument"]
+
+[module-reference-binding]
+clause = "expr.const"
+claim = "An imported constant-initialized reference can supply the address of its referent. Reading through it separately requires a permitted value."
+support = "partial"
+positive = ["modules/object-address-reference"]
+negative = ["modules/object-address-mutable"]
+boundary = ["modules/object-addresses"]
+
+[module-reference-visibility]
+clause = "basic.link"
+claim = "A reference exported from a named module can designate a variable with module linkage without exporting that variable's name."
+support = "partial"
+positive = ["modules/object-addresses"]
+negative = ["modules/object-address-hidden"]
+boundary = ["modules/object-address-reference"]
+
+[module-reflect-reference]
+clause = "meta.reflection.extract"
+claim = "Extract a reference and the value of a referenced constant after import."
+support = "partial"
+years = [26]
+positive = ["modules/reflect-object-address"]
+boundary = ["modules/reflect-object-binding"]

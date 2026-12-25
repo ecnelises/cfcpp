@@ -66,7 +66,8 @@ library requirement with a reproducible example.
    import-only images, including private fragment edits and external
    providers. [Standalone declarations](modules.md#declaration-only-interfaces)
    cover ordinary functions, namespace variables, scalar and aggregate
-   constants, aliases, simple aggregates (including
+   constants, named object addresses, lvalue reference bindings, aliases,
+   simple aggregates (including
    reflection-generated fields), alias templates with type and `int`
    parameters, dependent defaults, array bounds and re-exported
    dependencies. Extend this representation to other constant arguments
