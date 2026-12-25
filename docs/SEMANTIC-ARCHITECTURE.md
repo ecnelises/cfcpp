@@ -82,6 +82,22 @@ includes moving direct parser table reads behind these queries,
 checking more non-dependent expressions in unused definitions and
 recording complete lookup paths for qualified names.
 
+## Retry a parenthesized expression
+
+A type name after `(` can start either a type-id or an expression. In
+`(int(x) + 1)`, probing the first interpretation can open a parameter
+scope before the parser discovers that `x` names an object. The
+[type-id probe](../src/front/expr.cpp) restores the outer scope depth,
+class context, annotations, access checks and unevaluated-operand state
+before retrying. The [tuple example](../tests/conformance/cases/language/probe-local-tuple.cpp)
+checks that even a hidden binding from a previous member stays out of a
+lambda's capture list.
+
+A specialization completed during lookahead can be reused by the
+expression. Its first observations remain in the semantic log as
+tentative. This recovery is local to the parser. Staged definitions in
+constant evaluation still use the separate reflection context.
+
 ## Preserve identity at the object boundary
 
 An unnamed namespace can contain a class with the same spelling in

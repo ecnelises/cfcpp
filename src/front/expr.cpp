@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace cf::front {
 Args Parser::list(string_view end, bool trailing) {
@@ -184,11 +185,25 @@ Expr Parser::string_value() {
 Ty Parser::enclosed_type() {
   if (!type_start())
     return nullptr;
-  size_t saved = pos;
+  // A functional conversion such as (int(n) + 1) first looks like a
+  // function type. A failed parameter-clause can leave one or more
+  // scopes open. Popping only the innermost scope at the end of the
+  // function would expose its locals to subsequent declarations.
+  auto saved = pos;
+  auto outer = scopes.size();
+  auto enclosing = owner;
+  auto operand = unevaluated;
+  auto spliced = spliced_access;
+  auto accesses = specifier_access ? specifier_access->size() : 0;
+  auto prefix = std::exchange(annotations, {});
+  auto trace = ctx.opt.semantics;
+  auto first = trace ? trace->checkpoint() : 0;
   try {
     auto type = type_id();
-    if (is(")"))
+    if (is(")")) {
+      annotations = std::move(prefix);
       return type;
+    }
   } catch (const Error &ex) {
     // In (bool(ns::f<I>())) the speculative function type would
     // require f to name a class template. Retry as an expression if
@@ -198,6 +213,16 @@ Ty Parser::enclosed_type() {
       throw;
   }
   pos = saved;
+  while (scopes.size() > outer)
+    leave();
+  owner = enclosing;
+  unevaluated = operand;
+  spliced_access = spliced;
+  annotations = std::move(prefix);
+  if (specifier_access)
+    specifier_access->resize(accesses);
+  if (trace)
+    trace->abandon(first);
   return nullptr;
 }
 Expr Parser::prefix() {

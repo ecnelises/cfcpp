@@ -2203,3 +2203,19 @@ support = "partial"
 years = [26]
 positive = ["modules/reflect-bound-import"]
 boundary = ["modules/reflect-mixed-import"]
+
+[enclosed-type-block]
+clause = "basic.scope.block"
+claim = "Retrying a parenthesized type-id as an expression preserves the innermost block and ends local bindings at its closing brace."
+support = "partial"
+positive = ["language/probe-local-nested", "language/probe-local-parameter"]
+negative = ["diagnostics/probe-local-block", "diagnostics/probe-local-leak", "diagnostics/probe-local-redeclaration"]
+boundary = ["language/probe-local-template", "language/probe-local-align", "language/probe-local-lambda", "language/probe-local-tuple", "diagnostics/probe-local-template"]
+
+[enclosed-type-parameter]
+clause = "basic.scope.param"
+claim = "Parameter names remain available in a function type's exception specification. An abandoned parameter-clause cannot hide a redeclaration in the surrounding function."
+support = "partial"
+positive = ["language/probe-valid-parameter"]
+negative = ["diagnostics/probe-local-sizeof"]
+boundary = ["language/probe-local-parameter", "diagnostics/probe-local-redeclaration"]

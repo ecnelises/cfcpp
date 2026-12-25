@@ -264,6 +264,9 @@ the declaration sequence at definition and at instantiation.
 | `constraint.order` | Subsumption in both directions when both comparisons are available |
 | `reflection.substitute` | Query name, argument count, binding path and the result of a substitution or probe |
 | `reflection.inject`, `reflection.publish` | Staged definition, publication, member count, size and alignment |
+When the parser abandons a parenthesized type-id, events from that
+interpretation have `tentative: true`. A subsequent expression can
+reuse the same specialization and point to the earlier event.
 
 On a `template.function` event, `bindings` reports the first 32 bound
 parameters in declaration order. `binding_count` includes later

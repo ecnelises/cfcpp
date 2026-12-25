@@ -107,6 +107,8 @@ class SemanticTrace : public EventLog {
 public:
   using EventLog::EventLog;
   Json &at(unsigned id) { return events.at(id - 1); }
+  size_t checkpoint() const { return events.size(); }
+  void abandon(size_t first);
   Json json(const Dialect &dialect) const;
 };
 } // namespace cf

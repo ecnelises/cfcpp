@@ -121,6 +121,12 @@ void SpecializationTrace::finish(unsigned attempt, string_view outcome,
     event["location"] = where.json();
   events.push_back(std::move(event));
 }
+void SemanticTrace::abandon(size_t first) {
+  // A retry can reuse a specialization formed by this probe. Preserve
+  // identity and parent links, but distinguish its provisional uses.
+  for (size_t i = first; i < events.size(); ++i)
+    events[i]["tentative"] = true;
+}
 Json SemanticTrace::json(const Dialect &dialect) const {
   auto result = describe(dialect, "cfcpp.semantics/1");
   // The result of a query can become known only after nested queries on

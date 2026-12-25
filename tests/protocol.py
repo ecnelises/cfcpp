@@ -533,6 +533,34 @@ int main() { return pick(40, 2); }
     assert len({e["entity_id"] for e in boxes}) == 2
 
 
+def probe_events():
+    # A complete function parameter-clause may never form. A valid
+    # template-id encountered on the way survives in the class cache.
+    source = """template<class T> struct Box { int n; };
+int main() {
+  int n = 42;
+  return (Box<int>{n}.n);
+}
+"""
+    request = job(source, observe=["semantics"])
+    traced = submit(request)
+    plain = submit(job(source))
+    assert not traced["diagnostics"]
+    assert traced["execution"] == plain["execution"]
+    assert traced["execution"]["return"]["decimal"] == "42"
+    events = validate_semantics(traced)
+    first, defined, reused = events
+    assert first["outcome"] == "pending" and defined["outcome"] == "complete"
+    assert first["tentative"] and defined["tentative"]
+    assert not reused["tentative"] and reused["outcome"] == "cached"
+    assert first["entity_id"] == defined["entity_id"] == reused["entity_id"]
+    replay(traced)
+    for limit in (0, 1, 2):
+        short = submit(dict(request, limits={"trace_events": limit}))
+        assert validate_semantics(short) == events[:limit] and short["semantics"]["truncated"]
+        assert short["execution"] == plain["execution"]
+
+
 def template_bindings():
     source = """template<class T, class U = T, int N = 21>
 int value(T x) { return U(x) + N; }
@@ -1124,6 +1152,7 @@ def tests():
     assert caps["experiments"]["resolutions"][0]["id"] == "CWG3189-20260519"
     resolution_tests()
     semantic_tests()
+    probe_events()
     template_bindings()
     declarator_events()
     reflection_events()
