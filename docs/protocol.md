@@ -222,6 +222,12 @@ the declaration sequence at definition and at instantiation.
 | `reflection.substitute` | Query name, argument count, binding path and the result of a substitution or probe |
 | `reflection.inject`, `reflection.publish` | Staged definition, publication, member count, size and alignment |
 
+When deduction fails, `template.function` can record a `rejection` of
+`too-few-arguments`, `too-many-arguments`, `deduction` or `constraints`.
+A mismatched argument count can exclude a template before constraint
+evaluation. The overload log gives the same rejection for that candidate.
+A targetless address or a reflection query has no call argument list.
+
 A reflection query points to the caller of the library wrapper when
 available. `binding` is `types` for resolved type arguments and `syntax`
 for splice-based substitution. `can_substitute` marks nested operations

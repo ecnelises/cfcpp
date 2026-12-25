@@ -487,6 +487,22 @@ def semantic_tests():
                for e in by_kind("constraint.order"))
     checked = submit(dict(request, operation="check"))
     assert checked["semantics"] == run["semantics"]
+    arity = """template<class T> struct Trap { static_assert(sizeof(T) == 0); };
+template<class T> requires (sizeof(Trap<T>) > 0) int pick(T, int, int);
+template<class T> requires (sizeof(Trap<T>) > 0) int pick(T);
+template<class T> requires (sizeof(T) > 8) int pick(T, int);
+int pick(int n, int extra) { return n + extra; }
+int main() { return pick(40, 2); }
+"""
+    selected = submit(job(arity, observe=["semantics", "overloads"], overload_name="pick"))
+    assert selected["execution"]["return"]["decimal"] == "42"
+    trace = validate_semantics(selected)
+    failures = {e["rejection"] for e in trace if e["kind"] == "template.function"
+                and e["template"] == "pick" and "rejection" in e}
+    assert failures == {"too-few-arguments", "too-many-arguments", "constraints"}
+    assert not any(e.get("template") == "Trap" for e in trace)
+    assert {e["reason"] for e in selected["overloads"]["events"] if "reason" in e} == failures
+    replay(selected)
     for bound in (0, 1, 2, forward["id"], demand[-1]["id"], len(events) - 1, len(events)):
         limited = submit(dict(request, limits={"trace_events": bound}))
         assert validate_semantics(limited) == events[:bound]

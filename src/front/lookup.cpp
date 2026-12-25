@@ -369,7 +369,7 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list,
                             const AssociatedClasses *associated, Expr object,
                             Ty address_target, bool implicit, unsigned limit,
-                            OverloadProbe *probe) {
+                            OverloadProbe *probe, TemplateLookup lookup) {
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
@@ -398,7 +398,7 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   if (generic) {
     auto selected = specialize(
         name, explicit_list ? *explicit_list : vector<Tokens>{}, args, loc,
-        associated, object, address_target, implicit, limit, probe);
+        associated, object, address_target, implicit, limit, probe, lookup);
     result.insert(result.end(), selected.begin(), selected.end());
   }
   if (!args.empty() && !ctx.inheriting.empty()) {
@@ -474,11 +474,13 @@ Function *Parser::select_address(Expr e, Ty target) {
   auto set = block_calls.contains(e)
                  ? block_calls.at(e).functions
                  : functions(e->text, args, e->loc, list, nullptr, nullptr,
-                             target, false, definition_epoch());
+                             target, false, definition_epoch(), nullptr,
+                             TemplateLookup::Reference);
   if (auto extra = additional_sets.find(e); extra != additional_sets.end())
     for (auto &path : extra->second) {
-      auto more = functions(path, args, e->loc, list, nullptr, nullptr, target,
-                            false, definition_epoch());
+      auto more =
+          functions(path, args, e->loc, list, nullptr, nullptr, target, false,
+                    definition_epoch(), nullptr, TemplateLookup::Reference);
       set.insert(set.end(), more.begin(), more.end());
     }
   Overloads selected;

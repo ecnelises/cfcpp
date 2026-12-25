@@ -170,7 +170,9 @@ Expr Parser::reflect_expression(Loc loc) {
     functions.clear();
     for (auto &path : paths_found)
       if (ctx.generic.contains(path)) {
-        functions = specialize(path, arguments, {}, loc);
+        functions =
+            specialize(path, arguments, {}, loc, nullptr, nullptr, nullptr,
+                       false, 0, nullptr, TemplateLookup::Reference);
         break;
       }
   } else

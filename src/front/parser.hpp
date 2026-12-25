@@ -230,12 +230,14 @@ class Parser {
                         LookupBuffer *buffer = nullptr) const;
   Overloads visible_functions(const string &path, unsigned limit = 0,
                               LookupBuffer *buffer = nullptr) const;
+  enum class TemplateLookup { Ordinary, Declarator, Reference };
   Overloads functions(const string &name, const Args &args, Loc loc,
                       const vector<Tokens> *explicit_list = nullptr,
                       const AssociatedClasses *associated = nullptr,
                       Expr object = nullptr, Ty address_target = nullptr,
                       bool implicit = false, unsigned limit = 0,
-                      OverloadProbe *probe = nullptr);
+                      OverloadProbe *probe = nullptr,
+                      TemplateLookup lookup = TemplateLookup::Ordinary);
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list = nullptr,
                             Overloads initial = {},
@@ -505,9 +507,13 @@ class Parser {
   Expr requires_expression();
   bool requirements();
   bool can_throw(Expr e) const;
+  struct FunctionDeduction {
+    bool call;
+    string_view rejection = "deduction";
+  };
   string bind(const Template &def, TemplateArguments args,
               const Args &call_args, Loc loc, const Parser &use,
-              Ty address_target = nullptr, bool *unsatisfied = nullptr);
+              Ty address_target = nullptr, FunctionDeduction *state = nullptr);
   Ty template_type(string name, Loc loc, bool name_only = false);
   Ty name_class(const Template &def, const string &key, Loc loc);
   void complete_class(Ty type, const Loc &loc) const;
@@ -527,7 +533,6 @@ class Parser {
   vector<Tokens> template_args();
   bool fixed_explicit(const Template &def) const;
   void instantiate_function(const Template &def);
-  enum class TemplateLookup { Ordinary, Declarator };
   Overloads specialize(const string &name, const vector<Tokens> &explicit_args,
                        const Args &args, Loc loc,
                        const AssociatedClasses *associated = nullptr,

@@ -1048,9 +1048,37 @@ void Parser::expand_signature(const Template &def) {
   expand_packs();
   tokens.insert(tokens.end(), body.begin(), body.end());
 }
+
+namespace {
+// [over.match.viable] A missing required argument excludes a candidate
+// before its constraints can depend on the validity of the same call.
+// Defer uncertain pack lengths to deduction and the substituted signature.
+string_view arity_failure(vector<Tokens> &forms, size_t supplied,
+                          bool expanding) {
+  if (forms.size() == 1 && forms.front().size() == 1 &&
+      forms.front().front().is("void"))
+    return supplied ? "too-many-arguments" : "";
+  if (!expanding && supplied > forms.size())
+    return "too-many-arguments";
+  auto fixed = forms.size() - size_t(expanding);
+  if (supplied >= fixed)
+    return {};
+  for (size_t i = 0; i < fixed; ++i)
+    if (std::ranges::any_of(forms[i],
+                            [](const auto &t) { return t.is("..."); }))
+      return {};
+  for (size_t i = supplied; i < fixed; ++i) {
+    auto &form = forms[i];
+    if (parameter_default(form) == form.end())
+      return "too-few-arguments";
+  }
+  return {};
+}
+} // namespace
+
 string Parser::bind(const Template &def, TemplateArguments args,
                     const Args &arguments, Loc loc, const Parser &use,
-                    Ty address_target, bool *unsatisfied) {
+                    Ty address_target, FunctionDeduction *state) {
   auto call_args = std::span(arguments);
   // Preserve name lookup and the implicit object of the enclosing
   // function. A constant template argument needs its own evaluation
@@ -1087,12 +1115,28 @@ string Parser::bind(const Template &def, TemplateArguments args,
       return {};
     template_order = 2 * deduction.order;
   }
-  if ((def.conversion_type.empty() || def.explicit_object) && !def.record &&
-      !def.alias && !def.variable &&
-      (variadic || args.size() < def.params.size())) {
-    Tokens result;
-    bool match_result = address_target && def.conversion_type.empty();
-    auto parsed = parameter_forms(def, match_result ? &result : nullptr);
+  bool call = state && state->call && def.conversion_type.empty();
+  bool deduce = (def.conversion_type.empty() || def.explicit_object) &&
+                !def.record && !def.alias && !def.variable &&
+                (variadic || args.size() < def.params.size());
+  Tokens result;
+  bool match_result = address_target && def.conversion_type.empty();
+  std::optional<vector<Tokens>> parsed;
+  bool expanding = false;
+  if (deduce || call) {
+    parsed = parameter_forms(def, match_result ? &result : nullptr);
+    if (parsed)
+      expanding = expands_parameter_list(*parsed);
+    // Even a fully explicit template-id can have the wrong arity.
+    if (call && parsed) {
+      auto reason = arity_failure(*parsed, call_args.size(), expanding);
+      if (!reason.empty()) {
+        state->rejection = reason;
+        return {};
+      }
+    }
+  }
+  if (deduce) {
     if (!parsed)
       return {};
     auto &forms = *parsed;
@@ -1106,10 +1150,6 @@ string Parser::bind(const Template &def, TemplateArguments args,
     }
     if (def.explicit_object && !forms.empty() && !forms.front().empty())
       forms.front().erase(forms.front().begin());
-    bool expanding = expands_parameter_list(forms);
-    // Reject an arity mismatch before substituting a dependent return
-    // type. In particular, unary and binary operator templates may share
-    // a name but have unrelated expression requirements.
     if (!expanding && call_args.size() > forms.size())
       return {};
     auto fixed_count = forms.size() - size_t(expanding);
@@ -1356,8 +1396,8 @@ string Parser::bind(const Template &def, TemplateArguments args,
   key += ">";
   if (!def.constraint.empty()) {
     if (!satisfies(def, key)) {
-      if (unsatisfied)
-        *unsatisfied = true;
+      if (state)
+        state->rejection = "constraints";
       return {};
     }
     constrained = true;
@@ -1599,14 +1639,19 @@ Overloads Parser::specialize(const string &name,
           augmented.push_back(object);
           augmented.insert(augmented.end(), args.begin(), args.end());
         }
-        bool unsatisfied = false;
+        FunctionDeduction state{lookup == TemplateLookup::Ordinary &&
+                                !address_target};
         auto key =
             p.bind(*def, explicit_args, augmented.empty() ? args : augmented,
-                   loc, *this, address_target, &unsatisfied);
+                   loc, *this, address_target, &state);
         if (key.empty()) {
-          deduction.finish(unsatisfied ? "unsatisfied" : "deduction-failed");
+          if (deduction)
+            deduction.row()["rejection"] = string(state.rejection);
+          deduction.finish(state.rejection == "constraints"
+                               ? "unsatisfied"
+                               : "deduction-failed");
           if (probe)
-            probe->reject(*def, unsatisfied ? "constraints" : "deduction");
+            probe->reject(*def, state.rejection);
           continue;
         }
         if (deduction)
