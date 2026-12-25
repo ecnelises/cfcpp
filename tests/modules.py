@@ -898,6 +898,56 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_class_using(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_class_using.cppm",
+                         "semantic-class-using.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_class_using.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_class_using.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_class_using.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_class_using.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_class_using.cfmi",
+                        "semantic-class-using.cpp")
+            self.write("bad_access.cpp",
+                       "import semantic_class_using;\n"
+                       "int f(Derived &d){return d.secret;}")
+            self.diagnostic("E.member.access", *flags, "-fsyntax-only",
+                            "--module-file=semantic_class_using.cfmi",
+                            "bad_access.cpp")
+            self.fixture("semantic_class_using.cppm")
+            self.invoke("", "-c", "semantic_class_using.cppm", "-o",
+                        "scu.o", "--module-semantic-only",
+                        "--module-output=scu.cfmi")
+            (self.path / "semantic_class_using.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scu.cfmi",
+                        "semantic-class-using.cpp", "scu.o", "-o", "scu-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scu-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_class_using;")
+            def bad_inherited_base(d):
+                r = next(x for x in d["records"] if x["name"] == "Derived")
+                r["inherited_bases"] = ["Missing"]
+            def bad_member_using(d):
+                r = next(x for x in d["records"] if x["name"] == "Base")
+                r["member_usings"] = [
+                    {"name": "x", "declaring": "Derived", "access": "public"}
+                ]
+            for corrupt in (bad_inherited_base, bad_member_using):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_explicit_object(self):
             flags = ("--target=vm", "-std=c++23")
             for name in ("semantic_explicit_object.cppm",

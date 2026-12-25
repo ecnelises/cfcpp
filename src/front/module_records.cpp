@@ -320,8 +320,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   }
   if (r.enclosing_function || r.lambda || r.anonymous_union ||
       r.primary_template || !r.friend_templates.empty() ||
-      !r.introduced_friends.empty() || !r.imports.empty() ||
-      r.has_constructor_template)
+      !r.introduced_friends.empty() || r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *b : r.bases) {
     if (!b->type->object() || b->type->unit_local ||
@@ -337,6 +336,27 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                    r.is_final};
   result.enclosing_record = std::move(enclosing_record);
   result.access = record_access;
+  for (auto &[id, entries] : r.imports) {
+    for (auto &imp : entries) {
+      if (!imp.declaring || imp.declaring->type->unit_local)
+        unsupported(r.loc, "an unsupported member using-declaration");
+      auto rel = string(ModuleVisibility::relative(imp.declaring->name));
+      auto it = ctx.names.find(scope.prefix + "::" + rel);
+      if (it == ctx.names.end() || it->second != imp.declaring->type->plain)
+        unsupported(r.loc, "an unbound member using-declaration");
+      result.member_usings.push_back({id, std::move(rel), imp.access});
+    }
+  }
+  std::ranges::sort(result.member_usings, [](const auto &a, const auto &b) {
+    return std::tuple(a.name, a.declaring, int(a.access)) <
+           std::tuple(b.name, b.declaring, int(b.access));
+  });
+  for (auto *edge : r.inherited_bases) {
+    if (!edge || std::ranges::find(r.bases, edge) == r.bases.end())
+      unsupported(r.loc, "an unsupported inherited constructor base");
+    result.inherited_bases.push_back(
+        string(ModuleVisibility::relative(edge->type->plain->name)));
+  }
   for (auto *b : r.bases)
     result.bases.push_back({Type::capture(ctx, scope, b->type, b->loc), b->loc,
                             b->access, b->is_virtual_base});
@@ -957,6 +977,50 @@ void ModuleDeclarations::define_records(Context &ctx,
     place_empty_bases(r);
     r.size = int(align_up(std::max(1, r.size), r.align));
     r.complete = true;
+    FileSet seen_inherited;
+    for (auto &base_rel : entry.inherited_bases) {
+      if (!seen_inherited.insert(base_rel).second)
+        invalid(r.loc, "duplicate inherited constructor base");
+      auto bname = scope.prefix + "::" + base_rel;
+      auto it = std::ranges::find_if(
+          r.bases, [&](auto *b) { return b->type->plain->name == bname; });
+      if (it == r.bases.end())
+        invalid(r.loc, "unknown inherited constructor base");
+      r.inherited_bases.push_back(*it);
+    }
+    if (!r.inherited_bases.empty())
+      ctx.inheriting[r.name + "::" + unqualified(r.name)] = &r;
+    for (auto &mu : entry.member_usings) {
+      auto it = ctx.names.find(scope.prefix + "::" + mu.declaring);
+      if (it == ctx.names.end() || !it->second->object() ||
+          !it->second->record->complete ||
+          r.offset_to(it->second->record, false) < 0)
+        invalid(r.loc, "invalid member using-declaration");
+      auto *declaring = it->second->record;
+      r.imports[mu.name].push_back({declaring, mu.access});
+      auto source = declaring->name + "::" + mu.name;
+      auto dest = r.name + "::" + mu.name;
+      if (auto found = ctx.overloads.find(source);
+          found != ctx.overloads.end()) {
+        auto &set = ctx.overloads[dest];
+        for (auto *method : found->second) {
+          auto hides = [&](Function *decl) {
+            if (method == decl)
+              return true;
+            return decl->owner == &r && method->is_const == decl->is_const &&
+                   method->is_volatile == decl->is_volatile &&
+                   method->variadic == decl->variadic &&
+                   method->ref_qualifier == decl->ref_qualifier &&
+                   std::ranges::equal(method->params, decl->params,
+                                      [](auto a, auto b) {
+                                        return a->type->plain == b->type->plain;
+                                      });
+          };
+          if (std::ranges::none_of(set, hides))
+            set.push_back(method);
+        }
+      }
+    }
     for (size_t mi = 0; mi < entry.methods.size(); ++mi) {
       auto &m = entry.methods[mi];
       auto *entry_fn = r.methods[mi];

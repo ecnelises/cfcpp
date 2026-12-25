@@ -185,6 +185,11 @@ struct ModuleDeclarations {
       vector<Type> parameters;
       bool variadic = false;
     };
+    struct MemberUsing {
+      string name;
+      string declaring;
+      Access access = Access::Public;
+    };
     Loc location;
     int alignment;
     bool exported, complete, is_class, is_union, is_final;
@@ -195,6 +200,8 @@ struct ModuleDeclarations {
     vector<StaticField> static_fields;
     vector<string> friend_classes;
     vector<FriendFunction> friend_functions;
+    vector<MemberUsing> member_usings;
+    vector<string> inherited_bases;
     string enclosing_record;
     Access access = Access::Public;
     static Aggregate capture(Context &ctx, const ModuleScope &scope,

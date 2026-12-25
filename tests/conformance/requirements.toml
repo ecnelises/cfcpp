@@ -3073,3 +3073,9 @@ years = [23, 26]
 claim = "Explicit object parameters on class methods (including lvalue, const lvalue, rvalue, and by-value forms and function pointer addresses) round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-explicit-object"]
+
+[semantic-class-using]
+clause = "class.inhctor.init"
+claim = "Inherited constructors and member using-declarations round-trip through semantic module interfaces while preserving access checks for unexposed protected members."
+support = "partial"
+positive = ["modules/semantic-class-using"]

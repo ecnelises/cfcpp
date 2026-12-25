@@ -783,6 +783,20 @@ Json ModuleDeclarations::json() const {
       }
       rec["friend_functions"] = std::move(ffs);
     }
+    if (!r.member_usings.empty()) {
+      Json::Array mus;
+      for (auto &mu : r.member_usings)
+        mus.emplace_back(Json{{"name", mu.name},
+                              {"declaring", mu.declaring},
+                              {"access", access_name(mu.access)}});
+      rec["member_usings"] = std::move(mus);
+    }
+    if (!r.inherited_bases.empty()) {
+      Json::Array ibs;
+      for (auto &ib : r.inherited_bases)
+        ibs.emplace_back(ib);
+      rec["inherited_bases"] = std::move(ibs);
+    }
     if (!r.enclosing_record.empty()) {
       rec["enclosing"] = r.enclosing_record;
       if (r.access != Access::Public)
@@ -1330,6 +1344,21 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           entry.parameters.push_back(type(p));
         entry.variadic = ff.at("variadic").boolean();
         record.friend_functions.push_back(std::move(entry));
+      }
+    }
+    if (!row.get("member_usings").null()) {
+      for (auto &mu : row.at("member_usings").array()) {
+        auto &name = mu.at("name").str();
+        auto &declaring = mu.at("declaring").str();
+        require(!name.empty() && !declaring.empty());
+        record.member_usings.push_back({name, declaring, read_access(mu)});
+      }
+    }
+    if (!row.get("inherited_bases").null()) {
+      for (auto &ib : row.at("inherited_bases").array()) {
+        auto &base_name = ib.str();
+        require(!base_name.empty());
+        record.inherited_bases.push_back(base_name);
       }
     }
     require(result.records.emplace(id, std::move(record)).second);
