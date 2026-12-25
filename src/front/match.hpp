@@ -32,6 +32,12 @@ bool equivalent_values(Context &ctx, Expr left, Expr right);
 // Ordinary call parameters permit implicit conversions. The arguments
 // inside a deduced template-id must match the corresponding specialization.
 struct TemplateMatch {
+  // The guide matcher still consumes declarator tokens. Project only
+  // the bound type it needs, independently of a source template body.
+  static std::optional<Tokens>
+  project(const DependentType &type, const Template &def,
+          const DependentClass::Field *field = nullptr);
+
   Parser &parser;
   const Template &def;
   size_t explicit_count = 0;

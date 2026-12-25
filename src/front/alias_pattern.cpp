@@ -50,15 +50,39 @@ bool project_bound(Tokens &result, const DependentValue &value,
 
 // Leave dependent arguments in the caller's scope, even when the alias
 // itself arrived in a declaration table with no source tokens.
-std::optional<Tokens> projected(Context &ctx, const Template &alias,
-                                const vector<Tokens> &args) {
-  auto pattern = alias.alias_type->projection(ctx, alias, args.size());
-  if (!pattern || pattern->nested)
+std::optional<Tokens>
+project_type(const DependentType &type, const vector<Tokens> &args,
+             unsigned &budget, const DependentClass::Field *field = nullptr) {
+  if (!budget || type.layers.size() >= budget)
     return {};
+  budget -= unsigned(type.layers.size()) + 1;
+  auto pattern = &type;
   Tokens result;
-  if (pattern->parameter)
-    result = args.at(*pattern->parameter);
-  else if (auto fixed = pattern->fixed)
+  if (pattern->parameter) {
+    auto &part = args.at(*pattern->parameter);
+    if (part.size() > budget)
+      return {};
+    budget -= unsigned(part.size());
+    result = part;
+  } else if (pattern->nested) {
+    auto &call = *pattern->nested;
+    result.push_back({Kind::Id, "::" + call.pattern->name, call.loc});
+    result.push_back({Kind::Punct, "<", call.loc});
+    for (size_t i = 0; i < call.arguments.size(); ++i) {
+      if (i)
+        result.push_back({Kind::Punct, ",", call.loc});
+      if (auto bound = call.value_argument(i)) {
+        if (!project_bound(result, *bound, args, budget))
+          return {};
+      } else {
+        auto inner = project_type(call.type_argument(i), args, budget);
+        if (!inner)
+          return {};
+        result.insert(result.end(), inner->begin(), inner->end());
+      }
+    }
+    result.push_back({Kind::Punct, ">", call.loc});
+  } else if (auto fixed = pattern->fixed)
     result.push_back({Kind::Id,
                       fixed->object() ? "::" + fixed->name : fixed->name,
                       pattern->loc});
@@ -73,7 +97,6 @@ std::optional<Tokens> projected(Context &ctx, const Template &alias,
       result.push_back({Kind::Id, "volatile", loc});
   };
   qualify(pattern->cv, pattern->loc);
-  unsigned budget = 4096;
   Tokens dimensions;
   for (size_t i = 0; i < pattern->layers.size(); ++i) {
     auto &layer = pattern->layers[i];
@@ -105,6 +128,8 @@ std::optional<Tokens> projected(Context &ctx, const Template &alias,
     result.push_back({Kind::Punct, op, layer.loc});
     qualify(layer.cv, layer.loc);
   }
+  if (field)
+    result.push_back({Kind::Id, field->name, field->loc});
   if (!dimensions.empty()) {
     if (pattern->layers.back().kind != K::Array)
       result.push_back({Kind::Punct, ")", pattern->loc});
@@ -155,9 +180,14 @@ void compose(Tokens &type, std::span<const Token> prefix,
 // A forwarded pack may itself be a single unexpanded argument pack.
 std::optional<Tokens> substitute_alias(Context &ctx, const Template &alias,
                                        const vector<Tokens> &args) {
-  if (alias.alias_type)
-    if (auto form = projected(ctx, alias, args))
-      return form;
+  if (alias.alias_type) {
+    auto shape = alias.alias_type->projection(ctx, alias, args.size());
+    if (shape && (!shape->nested || alias.body.empty())) {
+      unsigned budget = 4096;
+      if (auto form = project_type(*shape, args, budget))
+        return form;
+    }
+  }
   size_t index = 0;
   Map<Tokens> replacements;
   string pack;
@@ -222,6 +252,16 @@ std::optional<Tokens> substitute_alias(Context &ctx, const Template &alias,
   return type;
 }
 } // namespace
+
+std::optional<Tokens>
+TemplateMatch::project(const DependentType &type, const Template &def,
+                       const DependentClass::Field *field) {
+  vector<Tokens> args;
+  for (auto &param : def.params)
+    args.push_back(Tokens{{Kind::Id, param.name, def.loc}});
+  unsigned budget = 4096;
+  return project_type(type, args, budget, field);
+}
 
 // Use the lexical context of the template-id for both pattern deduction
 // and the alias nodes retained for substitution.

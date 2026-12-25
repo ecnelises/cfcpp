@@ -132,6 +132,9 @@ void DeductionGuide::gather(Parser &use, const Template &target,
     auto eq = std::ranges::find(def.body, "=", &Token::text);
     if (eq != def.body.end() && def.body.back().is(";"))
       follow(Tokens(eq + 1, def.body.end() - 1), false);
+    else if (def.alias_type)
+      if (auto projected = TemplateMatch::project(*def.alias_type, def))
+        follow(std::move(*projected), false);
     path.pop_back();
     return;
   }
@@ -237,7 +240,22 @@ void DeductionGuide::gather(Parser &use, const Template &target,
   Tokens fields{{Kind::Id, name, loc}, {Kind::Punct, "(", loc}};
   size_t supplied_fields = 0;
   bool has_ctor = false;
-  if (scan.take("{")) {
+  if (def.class_pattern && def.body.empty()) {
+    // A declaration-only class has no body to scan. Project just the
+    // parameter forms needed by the fictional function.
+    for (auto &field : def.class_pattern->fields) {
+      if (supplied_fields == args.size())
+        break;
+      if (designated && field.name != args[supplied_fields]->text)
+        continue;
+      auto form = TemplateMatch::project(field.type, def, &field);
+      if (!form)
+        break;
+      if (supplied_fields++)
+        fields.push_back({Kind::Punct, ",", loc});
+      fields.insert(fields.end(), form->begin(), form->end());
+    }
+  } else if (scan.take("{")) {
     while (!scan.done() && !scan.is("}")) {
       if (scan.take(";"))
         continue;

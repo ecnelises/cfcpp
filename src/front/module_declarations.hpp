@@ -80,6 +80,7 @@ struct ModuleDeclarations {
     std::optional<size_t> parameter;
     std::optional<Type> fixed;
     string application;
+    bool class_application = false;
     vector<Pattern> arguments;
     // Only a template-id argument may be an integer expression.
     ValuePattern value;
@@ -87,18 +88,29 @@ struct ModuleDeclarations {
                            const DependentType &type, unsigned depth = 0);
     DependentType intern(Context &ctx, const ModuleScope &scope) const;
   };
-  struct AliasParameter {
+  struct TemplateParameter {
     string name;
     bool type = true;
     std::optional<Pattern> fallback;
     ValuePattern default_value;
   };
-  struct AliasTemplate {
+  struct ClassTemplate {
+    struct Member {
+      string name;
+      Loc location;
+      bool mutable_field;
+      Pattern type;
+    };
+    bool is_class, is_union, is_final;
+    vector<Member> fields;
+  };
+  struct TypeTemplate {
     string name;
     Loc location, declaration;
     bool exported;
-    Pattern target;
-    vector<AliasParameter> parameters;
+    std::optional<Pattern> target;
+    std::optional<ClassTemplate> record;
+    vector<TemplateParameter> parameters;
   };
   struct Alias {
     Loc location;
@@ -122,7 +134,7 @@ struct ModuleDeclarations {
   std::map<string, Alias> aliases;
   std::map<string, Object> objects;
   vector<Signature> functions;
-  vector<AliasTemplate> templates;
+  vector<TypeTemplate> templates;
 
   [[noreturn]] static void unsupported(const Loc &loc, string feature);
   void capture_addresses(const Context &ctx, const ModuleScope &scope);

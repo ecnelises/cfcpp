@@ -2671,3 +2671,27 @@ support = "partial"
 positive = ["templates/field-pattern-array"]
 negative = ["diagnostics/field-pattern-zero"]
 boundary = ["templates/field-pattern-delay"]
+
+[module-class-template]
+clause = "module.reach"
+claim = "A class template may use fixed and dependent declarations from its owning module in its member types without introducing those names to an importer."
+support = "partial"
+positive = ["modules/class-template-fields", "modules/class-template-reexport"]
+negative = ["modules/class-template-hidden"]
+boundary = ["modules/object-hidden"]
+
+[module-class-deduction]
+clause = "module.import"
+claim = "The implicit aggregate deduction candidate uses the member types of an imported class or alias template, including a nested template-id."
+support = "partial"
+positive = ["modules/class-template-deduction"]
+negative = ["modules/class-template-hidden"]
+boundary = ["modules/class-template-fields"]
+
+[module-imported-template-reflection]
+clause = "meta.reflection.substitute"
+claim = "A class template imported through a module can substitute a generated type as the default argument and retain the resulting specialization identity."
+support = "partial"
+years = [26]
+positive = ["modules/reflect-class-template-generated"]
+boundary = ["modules/reflect-substitute-binding"]

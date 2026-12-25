@@ -615,6 +615,16 @@ and completes implicit special members. Named and unnamed bit-fields
 keep their positions. A completed reflected aggregate goes through
 the same process as a handwritten definition.
 
+The [template importer](../src/front/module_templates.cpp) rebinds
+public field types in declaration order before publishing a class
+template. Each field retains its location and mutability. The
+[image reader](../src/front/declaration_image.cpp) checks field names,
+parameter positions and references to earlier templates. With no
+token body, [aggregate deduction](../src/front/guide.cpp) derives the
+fictional parameter types from these same patterns. Completing the
+specialization [substitutes each field](../src/front/dependent_class.cpp)
+and uses the ordinary checks and layout rules.
+
 An [alias template](../src/front/module_templates.cpp) owns its
 parameter positions, defaults, cv and declarator layers. The defining
 module determines the entities referenced by a fixed type or an earlier

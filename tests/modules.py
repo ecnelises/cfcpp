@@ -645,6 +645,49 @@ int main(){return first + *second;}""")
             self.write("bad.cpp", "import api;\nint x = numbers::table[0];")
             self.invoke("", *flags, "--module-path=.", "-fsyntax-only", "bad.cpp", ok=False)
 
+        def test_semantic_class_templates(self):
+            for case in ("class-template-fields", "class-template-deduction"):
+                self.check_semantic_program("parcels", case)
+            flags = ("--target=vm", "-std=c++26")
+            self.fixture("class-template-hidden.cpp")
+            self.diagnostic("E.template", *flags, "--module-file=api.cfmi", "-fsyntax-only",
+                            "class-template-hidden.cpp")
+            self.fixture("parcel_api.cppm")
+            self.fixture("class-template-reexport.cpp")
+            for options in ((), ("--module-semantic-only",)):
+                self.invoke("", *flags, "--precompile", "--module-file=api.cfmi", *options,
+                            "parcel_api.cppm", "-o", "bridge.cfmi")
+                self.check_result(*flags, "--module-file=bridge.cfmi", "class-template-reexport.cpp")
+            self.fixture("parcel_row.cppm")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "--module-file=bridge.cfmi", "parcel_row.cppm", "-o", "row.cfmi")
+            (self.path / "parcel_row.cppm").unlink()
+            (self.path / "parcel_api.cppm").unlink()
+            self.fixture("reflect-class-template-generated.cpp")
+            self.check_result(*flags, "--module-file=row.cfmi", "reflect-class-template-generated.cpp")
+
+        def test_semantic_class_template_validation(self):
+            self.fixture("parcels.cppm")
+            flags = ("--target=vm", "-std=c++26")
+            saved = self.invoke("", *flags, "--precompile", "--module-semantic-only", "parcels.cppm")
+            self.write("use.cpp", "import parcels;")
+            for change in (lambda r, f: r.update(key="enum"), lambda r, f: r.update(final=False),
+                           lambda r, f: f[0].update(name="T"), lambda r, f: f.append(f[1]),
+                           lambda r, f: f[1]["type"].update(kind="alias"),
+                           lambda r, f: f[1]["type"].update(name="parcel::Packet"),
+                           lambda r, f: f[2]["type"]["arguments"][0].update(index=4),
+                           lambda r, f: f[3].update(mutable=False)):
+                with self.subTest(line=change.__code__.co_firstlineno):
+                    image = json.loads(saved)
+                    patterns = image["units"][0]["declarations"]["templates"]
+                    packet = next(t for t in patterns if t["name"] == "parcel::Packet")
+                    record = packet["record"]
+                    self.assertEqual(record["fields"][1]["type"]["name"], "detail::Item")
+                    change(record, record["fields"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_arrays(self):
             self.write("layout.cppm", """export module layout;
 export struct ZItem { int n; };
@@ -1133,6 +1176,9 @@ int detail(int x);
                          "struct X{private: int x;};", "struct X{static int x;};",
                          "struct X{using T = int;};", "struct X{int (*f)(int);};",
                          "export template<class T> T f(T x);",
+                         "export template<class T> struct A { T f(); };",
+                         "export template<class T> struct A { T v{}; };",
+                         "template<class T> struct A { T v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
                          "export template<long N> using A = int;",
                          "export template<class T> using A = T[sizeof(T)];",

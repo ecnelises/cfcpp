@@ -96,7 +96,7 @@ Json describe(const Pattern &p) {
     row["kind"] = "type";
     row["type"] = describe(*p.fixed);
   } else {
-    row["kind"] = "alias";
+    row["kind"] = p.class_application ? "class" : "alias";
     row["name"] = p.application;
     Json::Array arguments;
     for (auto &arg : p.arguments)
@@ -110,7 +110,7 @@ Json describe(const Pattern &p) {
   return row;
 }
 
-using Parameters = vector<ModuleDeclarations::AliasParameter>;
+using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 
 // A value expression can refer only to earlier integer parameters. Read
 // just the operators admitted by the source binder. The source grammar
@@ -158,7 +158,8 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
   } else if (kind == "type")
     result.fixed = type(row.at("type"));
   else {
-    require(kind == "alias");
+    require(kind == "alias" || kind == "class");
+    result.class_application = kind == "class";
     result.application = row.at("name").str();
     require(!result.application.empty());
     for (auto &arg : row.at("arguments").array())
@@ -305,12 +306,27 @@ Json ModuleDeclarations::json() const {
         item["default_type"] = describe(*param.fallback);
       params.push_back(std::move(item));
     }
-    patterns.emplace_back(Json{{"name", def.name},
-                               {"location", site(def.location)},
-                               {"declaration", site(def.declaration)},
-                               {"exported", def.exported},
-                               {"parameters", std::move(params)},
-                               {"target", describe(def.target)}});
+    Json row{{"name", def.name},
+             {"location", site(def.location)},
+             {"declaration", site(def.declaration)},
+             {"exported", def.exported},
+             {"parameters", std::move(params)}};
+    if (def.record) {
+      auto &r = *def.record;
+      Json::Array fields;
+      for (auto &f : r.fields)
+        fields.emplace_back(Json{{"name", f.name},
+                                 {"location", site(f.location)},
+                                 {"mutable", f.mutable_field},
+                                 {"type", describe(f.type)}});
+      row["record"] = Json{{"key", r.is_union   ? "union"
+                                   : r.is_class ? "class"
+                                                : "struct"},
+                           {"final", r.is_final},
+                           {"fields", std::move(fields)}};
+    } else
+      row["target"] = describe(*def.target);
+    patterns.push_back(std::move(row));
   }
   Json result{{"format", "cfcpp.declarations/1"},
               {"location", site(location)},
@@ -438,15 +454,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
   for (auto &row : stored.at("templates").array()) {
     auto &params = row.at("parameters").array();
     require(!params.empty());
-    AliasTemplate entry{qualified(row), site(row), site(row, "declaration"),
-                        row.at("exported").boolean()};
+    TypeTemplate entry{qualified(row), site(row), site(row, "declaration"),
+                       row.at("exported").boolean()};
     FileSet seen;
     bool defaults = false;
     for (auto &p : params) {
       auto &id = p.at("name").str();
       identifier(id, dialect);
       require(seen.insert(id).second);
-      AliasParameter item{id};
+      TemplateParameter item{id};
       if (!p.get("value_type").null()) {
         require(p.at("value_type").str() == "int");
         item.type = false;
@@ -466,7 +482,26 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(!defaults);
       entry.parameters.push_back(std::move(item));
     }
-    entry.target = read_pattern(row.at("target"), entry.parameters);
+    if (!row.get("record").null()) {
+      require(row.get("target").null());
+      auto &record = row.at("record");
+      auto &key = record.at("key").str();
+      require(key == "struct" || key == "class" || key == "union");
+      ClassTemplate body{key == "class", key == "union",
+                         record.at("final").boolean()};
+      FileSet fields;
+      for (auto &field : record.at("fields").array()) {
+        auto &id = field.at("name").str();
+        identifier(id, dialect);
+        require(!seen.contains(id) && ((id == "_" && dialect.year >= 26) ||
+                                       fields.insert(id).second));
+        body.fields.push_back(
+            {id, site(field), field.at("mutable").boolean(),
+             read_pattern(field.at("type"), entry.parameters)});
+      }
+      entry.record = std::move(body);
+    } else
+      entry.target = read_pattern(row.at("target"), entry.parameters);
     result.templates.push_back(std::move(entry));
   }
   for (auto &row : stored.at("functions").array()) {

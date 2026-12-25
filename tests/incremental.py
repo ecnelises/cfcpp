@@ -163,6 +163,19 @@ int main(){return *selected + extra;}""")
             self.assertEqual(self.compiled(report), {"storage.cppm", "main.cpp"})
             self.assertEqual(self.compiled(self.build(*flags, result=41)), set())
 
+        def test_semantic_class_template(self):
+            code = """export module boxes;
+export template<class T, int N> struct Box { T cells[N + 1]; };
+"""
+            self.write("boxes.cppm", code)
+            self.write("main.cpp", "import boxes;\nint main(){return sizeof(Box<char, 41>);}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=boxes", "boxes.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("boxes.cppm", code.replace("N + 1", "N + 2"))
+            report = self.build(*flags, result=43)
+            self.assertEqual(self.compiled(report), {"boxes.cppm", "main.cpp"})
+
         def test_semantic_layout(self):
             code = """export module schema;
 export struct Row { int key; int value; };

@@ -6,18 +6,19 @@ namespace cf::front {
 namespace {
 // Imported template bindings retain their original owner. Look up a
 // reference relative to this provider, including its own import edges.
-const Template *find_alias(const Context &ctx, const ModuleScope &scope,
-                           const string &name) {
+const Template *find_type_template(const Context &ctx, const ModuleScope &scope,
+                                   const string &name) {
   auto it = ctx.generic.find(scope.prefix + "::" + name);
   if (it == ctx.generic.end() || it->second.size() != 1)
     return nullptr;
   auto def = it->second.front();
-  return def->alias_type && ModuleVisibility::relative(def->name) == name
+  return (def->alias_type || def->class_pattern) &&
+                 ModuleVisibility::relative(def->name) == name
              ? def
              : nullptr;
 }
 [[noreturn]] void invalid(const Loc &loc, string feature) {
-  fail(loc, "invalid " + std::move(feature) + " in module alias template",
+  fail(loc, "invalid " + std::move(feature) + " in module type template",
        "E.module.image");
 }
 } // namespace
@@ -26,14 +27,15 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     const Context &ctx, const ModuleScope &scope, const DependentType &type,
     unsigned depth) {
   if (depth >= 96 || type.layers.size() > max_layers)
-    unsupported(type.loc, "a deeply nested alias template pattern");
+    unsupported(type.loc, "a deeply nested template pattern");
   Pattern p{type.loc, type.cv, type.layers, type.parameter};
   if (type.fixed)
     p.fixed = Type::capture(ctx, scope, type.fixed, type.loc);
   else if (type.nested) {
     auto &use = *type.nested;
     p.application = ModuleVisibility::relative(use.pattern->name);
-    if (find_alias(ctx, scope, p.application) != use.pattern)
+    p.class_application = use.pattern->record;
+    if (find_type_template(ctx, scope, p.application) != use.pattern)
       unsupported(type.loc, "an unbound template-id");
     for (auto &arg : use.arguments) {
       if (auto item = std::get_if<DependentType>(&arg))
@@ -48,7 +50,7 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
 void ModuleDeclarations::capture_templates(const Context &ctx,
                                            const ModuleScope &scope) {
   // Serialize declarations in formation order. Only previously bound
-  // aliases can occur in a pattern, including in a default argument.
+  // templates can occur in a pattern, including in a default argument.
   auto prefix = scope.prefix + "::";
   vector<const Template *> ordered;
   for (auto &[id, items] : ctx.generic) {
@@ -57,11 +59,13 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     for (auto def : items) {
       if (!def->name.starts_with(prefix))
         continue;
-      if (def->name != id || !def->alias || !def->alias_type || def->owner ||
-          def->unit_local || def->partial || def->params.empty() ||
-          !def->constraint.empty() || !def->trailing.empty() ||
-          items.size() != 1)
-        unsupported(def->loc, "a template other than an unconstrained alias");
+      if (def->name != id || (!def->alias_type && !def->class_pattern) ||
+          def->owner || def->unit_local || def->partial ||
+          def->params.empty() || !def->constraint.empty() ||
+          !def->trailing.empty() || items.size() != 1)
+        unsupported(
+            def->loc,
+            "a template other than an unconstrained alias or aggregate");
       ordered.push_back(def);
     }
   }
@@ -69,15 +73,30 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     return a->first_declaration < b->first_declaration;
   });
   for (auto def : ordered) {
-    AliasTemplate entry{def->name.substr(prefix.size()), def->loc,
-                        def->alias_location, def->exported,
-                        Pattern::capture(ctx, scope, *def->alias_type)};
+    TypeTemplate entry{def->name.substr(prefix.size()), def->loc,
+                       def->alias_location, def->exported};
+    if (def->alias_type)
+      entry.target = Pattern::capture(ctx, scope, *def->alias_type);
+    else {
+      auto &pattern = *def->class_pattern;
+      entry.declaration = pattern.loc;
+      ClassTemplate body{pattern.is_class, pattern.is_union, pattern.is_final};
+      FileSet seen;
+      for (auto &field : pattern.fields) {
+        if (!seen.insert(field.name).second &&
+            (ctx.opt.dialect.year < 26 || field.name != "_"))
+          unsupported(field.loc, "duplicate template fields");
+        body.fields.push_back({field.name, field.loc, field.mutable_field,
+                               Pattern::capture(ctx, scope, field.type)});
+      }
+      entry.record = std::move(body);
+    }
     for (auto &param : def->params) {
       if (param.pack || param.template_params ||
           (!param.type && !DependentValue::supported(param)) ||
           (param.has_default() && !param.default_type && !param.default_value))
-        unsupported(def->loc, "an alias template parameter or default");
-      AliasParameter item{param.name, param.type};
+        unsupported(def->loc, "a type template parameter or default");
+      TemplateParameter item{param.name, param.type};
       item.default_value = param.default_value;
       if (param.default_type)
         item.fallback = Pattern::capture(ctx, scope, *param.default_type);
@@ -101,8 +120,9 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
       invalid(location, "fixed type");
     result.fixed = t;
   } else if (!application.empty()) {
-    auto def = find_alias(ctx, scope, application);
-    if (!def || !TemplateMatch::resolved_arguments(*def, arguments.size()))
+    auto def = find_type_template(ctx, scope, application);
+    if (!def || def->record != class_application ||
+        !TemplateMatch::resolved_arguments(*def, arguments.size()))
       invalid(location, "template-id");
     DependentApplication call{def, location};
     for (auto &arg : arguments) {
@@ -132,8 +152,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.name = id;
     def.scope = scope_of(id);
     def.first_declaration = ++ctx.declarations.epoch;
-    def.alias = true;
-    def.alias_location = entry.declaration;
+    def.record = entry.record.has_value();
+    def.alias = !def.record;
     for (auto &item : entry.parameters) {
       auto &param = def.params.emplace_back();
       param.name = item.name;
@@ -146,8 +166,23 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         param.default_type =
             std::make_shared<DependentType>(item.fallback->intern(ctx, scope));
     }
-    def.alias_type =
-        std::make_shared<DependentType>(entry.target.intern(ctx, scope));
+    if (entry.record) {
+      auto &body = *entry.record;
+      auto pattern = std::make_shared<DependentClass>();
+      pattern->loc = entry.declaration;
+      pattern->is_class = body.is_class;
+      pattern->is_union = body.is_union;
+      pattern->is_final = body.is_final;
+      for (auto &field : body.fields)
+        pattern->fields.push_back({field.name, field.location,
+                                   field.mutable_field,
+                                   field.type.intern(ctx, scope)});
+      def.class_pattern = std::move(pattern);
+    } else {
+      def.alias_location = entry.declaration;
+      def.alias_type =
+          std::make_shared<DependentType>(entry.target->intern(ctx, scope));
+    }
     ctx.generic[id].push_back(&def);
     if (entry.exported)
       scope.publish_template(ctx, id, def);

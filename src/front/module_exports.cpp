@@ -208,6 +208,21 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic) const {
                      {"parameters", parameters(t->params, domains, semantic)}};
         if (t->alias_type)
           pattern["target"] = type_pattern(*t->alias_type, domains);
+        if (t->class_pattern && (semantic || t->body.empty())) {
+          auto &r = *t->class_pattern;
+          Json::Array fields;
+          for (auto &f : r.fields)
+            fields.emplace_back(Json{{"name", f.name},
+                                     {"location", location(f.loc)},
+                                     {"mutable", f.mutable_field},
+                                     {"type", type_pattern(f.type, domains)}});
+          pattern["record"] = Json{{"key", r.is_union   ? "union"
+                                           : r.is_class ? "class"
+                                                        : "struct"},
+                                   {"location", location(r.loc)},
+                                   {"final", r.is_final},
+                                   {"fields", std::move(fields)}};
+        }
         if (!t->constraint.empty())
           pattern["constraint"] = spell(t->constraint);
         if (!t->trailing.empty())

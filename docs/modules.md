@@ -302,9 +302,18 @@ and checks argument positions and declaration order. A hidden
 `template<class T> using Ptr = T*;` can supply the target of a public
 alias without adding `Ptr` to the consumer's lookup scope.
 
+A class template can use the same parameter and default forms. The
+image stores public data members of a `struct`, `class` or `union` in
+declaration order. Each field has its own type pattern and may use an
+earlier alias or class template. The importer can instantiate the class,
+deduce arguments from aggregate initialization and reflect on the result
+[after the provider sources have been removed](../tests/modules.py).
+
 A provider with an unsupported declaration or dependency reports
-`E.module.semantic`. Use the replay formats for class and function
-templates, constrained aliases, packs, constant parameters of other types,
+`E.module.semantic`. Use the replay formats for concrete class template
+specializations in exported object types, function signatures or ordinary
+aliases, recursive class templates, function templates, constraints,
+packs, constant parameters of other types,
 default function arguments, bases, member functions, member initializers,
 inline functions, inline variables without a supported constant value,
 objects with internal linkage, rvalue references, constants containing

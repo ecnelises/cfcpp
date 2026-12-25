@@ -24,6 +24,8 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
     type = type->elem;
   }
   if (type->object()) {
+    if (type->record->primary_template)
+      unsupported(loc, "a concrete class template specialization");
     result.record = true;
     result.base = ModuleVisibility::relative(type->plain->name);
     auto it = ctx.names.find(scope.prefix + "::" + result.base);
