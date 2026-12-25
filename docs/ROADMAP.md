@@ -72,12 +72,19 @@ library requirement with a reproducible example.
    cover ordinary functions, namespace variables, scalar and aggregate
    constants, named object addresses, lvalue reference bindings, aliases,
    simple aggregates (including
-   reflection-generated fields), alias and aggregate class templates
-   with type, scalar (integral, `bool`, floating-point with exact
+   reflection-generated fields, anonymous union member initializers,
+   defaulted assignment operators, friend defaulted `operator==`, and
+   class-scope `using enum`), alias and class templates
+   with type, multi-token fundamental, scalar (integral, `bool`, floating-point with exact
    IEEE-754 bits, enumerations and `nullptr_t`, plus arithmetic,
    comparison and logical defaults), pointer (including `nullptr`
    defaults), lvalue-reference and structural aggregate class
-   parameters, constant, earlier-field, `this`-dependent, global-object
+   parameters, trailing parameter packs and `sizeof...(P)`, simple
+   `requires`-clauses, member access specifiers, `alignas`, bit-fields,
+   `[[no_unique_address]]`, base classes (including dependent, multiple,
+   private and virtual bases), nested type aliases, `static constexpr`
+   data members, class-scope `using enum`, explicit class template
+   specializations, constant, earlier-field, `this`-dependent, global-object
    and function-call scalar and non-scalar array/aggregate runtime
    default member initializers on ordinary aggregates and braced
    array/aggregate initializers on aggregate class templates, concrete

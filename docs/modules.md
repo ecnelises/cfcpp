@@ -271,12 +271,13 @@ two names denoting the same underlying type. Each occurrence of a provider
 in one build must agree on its representation.
 
 Class entries can describe forward declarations, structs, classes and
-unions (including anonymous union members) with public, protected or private bases (including virtual bases), data members,
+unions (including anonymous union members and their initializers) with public, protected or private bases (including virtual bases), data members,
 static data members, nested records, nested enumerations,
-nested type aliases, friend classes and non-hidden friend functions,
+nested type aliases, class-scope `using enum`, friend classes and
+friend functions (including friend defaulted `operator==`),
 virtual and pure virtual
 methods (including `override`, `final`, and defaulted virtual destructors),
-and non-inline member functions. The [importer](../src/front/module_records.cpp)
+defaulted assignment operators, and non-inline member functions. The [importer](../src/front/module_records.cpp)
 resolves mutually recursive pointers and recomputes field offsets and
 implicit special members. The table preserves array bounds, including
 a missing outer bound in an alias, and the element qualifiers. Fields
@@ -290,12 +291,14 @@ the generator, while downstream code can reflect directly on its result.
 An alias template may use plain type parameters, fundamental integral
 parameters (including `bool`, signed and unsigned integer types, and
 non-dependent integral aliases), earlier aliases, fixed fundamental
-types and named classes. Supported declarators include
+types (including multi-token builtin specifiers such as `unsigned long long`,
+`signed char`, `short int`, and `long double`) and named classes. Supported declarators include
 cv-qualification, pointers, references and arrays.
 [Parameter defaults](../tests/modules.py) can refer to earlier parameters.
 Array bounds and integer arguments can use those integral parameters,
 `sizeof(T)` and `alignof(T)` on type parameters,
-trailing parameter packs and `sizeof...(P)` in alias templates,
+trailing parameter packs and `sizeof...(P)` in alias and class templates,
+simple `requires`-clauses representable as `DependentValue` trees,
 `true`/`false`, standard integer literals (decimal, octal, hex, binary
 with suffixes and digit separators) and built-in arithmetic, bitwise,
 comparison and logical operators.
@@ -313,10 +316,16 @@ and checks argument positions and declaration order. A hidden
 `template<class T> using Ptr = T*;` can supply the target of a public
 alias without adding `Ptr` to the consumer's lookup scope.
 
-A class template can use the same parameter and default forms. The
-image stores public data members of a `struct`, `class` or `union` in
-declaration order. Each field has its own type pattern and may use an
-earlier alias or class template. The importer can instantiate the class,
+A class template can use the same parameter, constraint, pack and default forms. The
+image stores data members of a `struct`, `class` or `union` in
+declaration order (preserving access specifiers, `alignas`, bit-fields,
+and `[[no_unique_address]]`), along with concrete, dependent,
+template-id, multiple, private and virtual base classes, nested type
+aliases, `static constexpr` data members, and class-scope `using enum`.
+Each field has its own type pattern and may use an
+earlier alias or class template. Explicit class template specializations
+(with custom layouts, bases, constructors, methods, defaulted equality,
+nested aliases, and class-scope `using enum`) are also preserved. The importer can instantiate the class,
 deduce arguments from aggregate initialization and reflect on the result
 [after the provider sources have been removed](../tests/modules.py).
 
@@ -366,9 +375,10 @@ and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 
 A provider with an unsupported declaration or dependency reports
-`E.module.semantic`. Use the replay formats for explicit or partial
-class template specializations in exported signatures, recursive class
-templates, function templates, constraints, packs, in-class inline member functions, user-provided
+`E.module.semantic`. Use the replay formats for partial
+class template specializations, recursive class
+templates, function templates, `requires`-expressions or non-`DependentValue`
+constraints, non-trailing packs, in-class inline member functions, user-provided
 destructors, inline functions, inline variables without a supported
 constant value, objects with internal linkage, rvalue references,
 constants containing volatile fields, addresses of temporaries,
