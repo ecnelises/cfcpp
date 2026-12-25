@@ -2782,3 +2782,10 @@ claim = "Aggregate class template argument deduction covers direct public non-vi
 support = "partial"
 positive = ["language/ctad-aggregate-attribute", "language/ctad-aggregate-designated", "language/ctad-aggregate-omitted", "language/ctad-aggregate-array", "language/ctad-aggregate-base", "language/ctad-aggregate-elision"]
 negative = ["diagnostics/ctad-aggregate-private-base"]
+
+[comparison-rewrite-ranking]
+clause = "over.match.oper"
+claim = "Corresponding explicit-object and implicit-object operator!= templates suppress rewriting operator==, and built-in comparison candidates reached via non-explicit conversion functions compete with user-defined and rewritten operators."
+support = "partial"
+positive = ["language/comparison-rewrite-explicit-template", "language/comparison-rewrite-builtin"]
+negative = ["diagnostics/comparison-rewrite-builtin-ambiguous"]

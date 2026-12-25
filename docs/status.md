@@ -113,9 +113,11 @@ The frontend applies the [C++23 rewrite target rule](https://timsong-cpp.github.
 as a defect correction in C++20 as well. A corresponding `operator!=`
 disables equality rewriting. Template comparisons use the declarations,
 including [return types](../tests/conformance/cases/language/comparison-rewrite-template-result.cpp)
-and constraints, before substitution. Cases involving dependent aliases,
-mixed explicit and implicit object parameters in templates, and ranking
-against built-in operators still need work.
+and constraints, before substitution, and match
+[mixed explicit and implicit object parameters](../tests/conformance/cases/language/comparison-rewrite-explicit-template.cpp).
+Class operands with non-explicit conversion functions also compete against
+[built-in comparison operators](../tests/conformance/cases/language/comparison-rewrite-builtin.cpp).
+Cases involving dependent aliases still need work.
 
 ## Deducing nested template arguments
 

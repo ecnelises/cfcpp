@@ -1,5 +1,6 @@
 #include "front/match.hpp"
 #include <algorithm>
+#include <deque>
 #include <functional>
 
 namespace cf::front {
@@ -137,25 +138,133 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
   bool rewritten = !rewrites.forward.empty() || !rewrites.reverse.empty();
   if (set.empty() && !rewritten)
     return nullptr;
-  // [over.built] The exact (E, E) comparison competes with
-  // conversions to a class and with generic operators. A non-template
-  // declaration with the same parameter list suppresses this candidate.
-  Function builtin;
-  Variable lhs{}, rhs{};
-  if ((equality || ordering) && first->type && first->type->k == K::Enum &&
-      second && second->type && first->type->plain == second->type->plain) {
-    auto type = first->type->plain;
-    auto replaces = [type](Function *f) {
+  // [over.built] Built-in comparison candidates compete with user-defined
+  // and rewritten operators. A non-template declaration with the same
+  // parameter list suppresses the exact (E, E) enum candidate.
+  std::deque<Function> builtins;
+  std::deque<Variable> builtin_vars;
+  vector<std::pair<Ty, Ty>> added_pairs;
+  auto add_builtin = [&](Ty left, Ty right) {
+    for (auto &[l, r] : added_pairs)
+      if (l == left && r == right)
+        return;
+    added_pairs.emplace_back(left, right);
+    auto &lv = builtin_vars.emplace_back();
+    auto &rv = builtin_vars.emplace_back();
+    lv.type = left;
+    rv.type = right;
+    auto &fn = builtins.emplace_back();
+    fn.params = {&lv, &rv};
+    set.push_back(&fn);
+  };
+  if (second && (equality || ordering)) {
+    auto replaces_enum = [](Function *f, Ty type) {
       return !f->owner && !f->function_template && f->params.size() == 2 &&
              f->params[0]->type->plain == type &&
              f->params[1]->type->plain == type;
     };
-    if (!std::ranges::any_of(set, replaces) &&
-        !std::ranges::any_of(rewrites.forward, replaces) &&
-        !std::ranges::any_of(rewrites.reverse, replaces)) {
-      lhs.type = rhs.type = type;
-      builtin.params = {&lhs, &rhs};
-      set.push_back(&builtin);
+    auto enum_suppressed = [&](Ty type) {
+      return std::ranges::any_of(
+                 set, [&](auto f) { return replaces_enum(f, type); }) ||
+             std::ranges::any_of(
+                 rewrites.forward,
+                 [&](auto f) { return replaces_enum(f, type); }) ||
+             std::ranges::any_of(rewrites.reverse, [&](auto f) {
+               return replaces_enum(f, type);
+             });
+    };
+    auto promote_arithmetic = [&](Ty t) -> Ty {
+      t = t->plain;
+      if (t->k == K::Enum && !t->scoped)
+        return ty[K::Int];
+      if (!t->number())
+        return nullptr;
+      if (!t->real() && t->size() < ty[K::Int]->size())
+        return ty[K::Int];
+      return t;
+    };
+    auto collect_operand_types = [&](Expr op) {
+      vector<Ty> types;
+      auto push_unique = [&](Ty t) {
+        if (!t)
+          return;
+        t = t->plain;
+        if (std::ranges::find(types, t) == types.end())
+          types.push_back(t);
+      };
+      if (!op->type)
+        return types;
+      if (!op->type->object()) {
+        push_unique(op->type);
+        return types;
+      }
+      auto collect = [&](auto &&visit, Record *r, vector<Ty> hidden) -> void {
+        auto first_idx = types.size();
+        for (auto method : r->methods) {
+          if (!method->method() || !method->non_object_parameters().empty() ||
+              method->ctor || method->dtor || method->explicit_ctor ||
+              method->is_deleted || !method->name.contains("::operator ") ||
+              !method->name.ends_with("::operator " + method->result->name) ||
+              (method->pattern && !method->pattern->conversion_type.empty()) ||
+              !method->accepts_implicit_object(op) || !eligible(method))
+            continue;
+          if (std::ranges::find(hidden, method->result) != hidden.end())
+            continue;
+          auto res = method->result;
+          auto t = (res->ref() ? res->elem : res)->plain;
+          if (t->number() || t->k == K::Enum || t->ptr() || t->k == K::Null)
+            push_unique(t);
+        }
+        for (auto i = first_idx; i < types.size(); ++i)
+          hidden.push_back(types[i]);
+        for (auto base : r->bases)
+          visit(visit, base->type->record, hidden);
+      };
+      collect(collect, op->type->record, {});
+      return types;
+    };
+    bool has_class_operand = (first->type && first->type->object()) ||
+                             (second->type && second->type->object());
+    if (!has_class_operand) {
+      if (first->type && first->type->k == K::Enum && second->type &&
+          first->type->plain == second->type->plain &&
+          !enum_suppressed(first->type->plain))
+        add_builtin(first->type->plain, first->type->plain);
+    } else {
+      auto left_types = collect_operand_types(first);
+      auto right_types = collect_operand_types(second);
+      for (auto lt : left_types) {
+        for (auto rt : right_types) {
+          if (lt->k == K::Enum && lt == rt && !enum_suppressed(lt))
+            add_builtin(lt, rt);
+          auto la = promote_arithmetic(lt);
+          auto ra = promote_arithmetic(rt);
+          if (la && ra) {
+            auto common = ty.common(la, ra);
+            add_builtin(common, common);
+            continue;
+          }
+          if (lt->ptr() && rt->ptr()) {
+            if (lt->elem->plain == rt->elem->plain) {
+              bool c = lt->elem->is_const || rt->elem->is_const;
+              bool v = lt->elem->is_volatile || rt->elem->is_volatile;
+              auto p = ty.ptr(ty.qualify(lt->elem->plain, c, v));
+              add_builtin(p, p);
+            } else if (lt->elem->k == K::Void || rt->elem->k == K::Void) {
+              bool c = lt->elem->is_const || rt->elem->is_const;
+              bool v = lt->elem->is_volatile || rt->elem->is_volatile;
+              auto p = ty.ptr(ty.qualify(ty[K::Void], c, v));
+              add_builtin(p, p);
+            }
+          } else if (equality && lt->ptr() && rt->k == K::Null) {
+            add_builtin(lt, lt);
+          } else if (equality && lt->k == K::Null && rt->ptr()) {
+            add_builtin(rt, rt);
+          } else if (equality && lt->k == K::Null && rt->k == K::Null) {
+            add_builtin(lt, rt);
+          }
+        }
+      }
     }
   }
   Args rest;
@@ -173,7 +282,8 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
     diagnostic(loc, failure.deleted->deleted_diagnostic(name),
                "E.overload.deleted");
   }
-  if (*selected == &builtin)
+  if (std::ranges::any_of(builtins,
+                          [&](const Function &b) { return *selected == &b; }))
     return nullptr;
   if (rewrites.reversed)
     std::swap(first, second);
