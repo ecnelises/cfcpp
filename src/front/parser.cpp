@@ -507,9 +507,30 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
   }
   return name;
 }
+// [temp.local] A class template's non-dependent bases precede its
+// template parameter scope. Wait until lookup actually reaches that
+// scope so that function parameters and block declarations still hide
+// inherited names. In a member definition the leading return type
+// can precede the class lookup context.
+Record *Parser::parameter_member(const Scope &scope, const string &name,
+                                 const Loc *use, bool as_template) const {
+  if (!scope.parameter_owner || !owner ||
+      (!scope.names.contains(name) && !scope.vars.contains(name)))
+    return nullptr;
+  for (auto enclosing = owner; enclosing; enclosing = enclosing->enclosing)
+    if (enclosing == scope.parameter_owner)
+      return member_owner(enclosing, name, use ? *use : peek().loc, as_template,
+                          true);
+  return nullptr;
+}
+
 Ty Parser::lookup_type(const string &name, bool as_template,
                        const Loc *use) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+    if (auto base = parameter_member(*it, name, use, as_template)) {
+      auto found = ctx.names.find(member_path(ctx, base, name, as_template));
+      return found == ctx.names.end() ? nullptr : found->second;
+    }
     if (auto t = it->names.find(name); t != it->names.end()) {
       if (!as_template && t->second->deduction &&
           t->second->deduction->variable)
@@ -584,6 +605,12 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
     if (owner && owner->enclosing_function && it->class_scope == owner)
       if (auto field = member())
         return field;
+    if (auto base = parameter_member(*it, name, use)) {
+      if (auto field = base->field(name); field && !field->is_base)
+        return field;
+      auto found = ctx.globals.find(base->name + "::" + name);
+      return found == ctx.globals.end() ? nullptr : found->second;
+    }
     if (auto v = it->vars.find(name); v != it->vars.end()) {
       if (use && it->ambiguous_placeholder && name == "_")
         diagnostic(*use, "ambiguous reference to '_'", "E.lookup.ambiguous");
@@ -660,8 +687,10 @@ void Parser::declare(Variable *v, bool injected) {
     bool compatible_array = prior->array() && v->type->array() &&
                             (!prior->count || !v->type->count) &&
                             prior->elem == v->type->elem;
-    if (v->storage == Storage::Global && previous->name == v->name &&
-        (prior == v->type || compatible_array) &&
+    // An injected anonymous union member denotes a subobject, even
+    // when an extern declaration has the same name and type.
+    if (v->storage == Storage::Global && !injected && !previous->binding &&
+        previous->name == v->name && (prior == v->type || compatible_array) &&
         (previous->external || v->external)) {
       if (v->external && it != table.end())
         return;
@@ -742,6 +771,13 @@ bool Parser::type_start() const {
     if (owner && owner->enclosing_function && it->class_scope == owner &&
         implicit_field(name, is("<", i)))
       return false;
+    if (auto base = parameter_member(*it, name, nullptr, is("<", i))) {
+      auto path = member_path(ctx, base, name, is("<", i));
+      if (auto found = ctx.generic.find(path); found != ctx.generic.end())
+        return std::ranges::any_of(
+            found->second, [&](auto def) { return introduces_type(*def); });
+      return ctx.names.contains(path);
+    }
     if (auto t = it->names.find(name); t != it->names.end())
       return !t->second->deduction || introduces_type(*t->second->deduction);
     if (it->vars.contains(name) || it->block_functions.contains(name) ||

@@ -92,7 +92,20 @@ New images set `export_format` to `cfcpp.exports/1`. The root
 `exports` and the individual named dependencies' export lists keep a
 [semantic index](../src/front/module_exports.cpp). It includes ownership,
 type and object descriptions, record layout, function signatures,
-template heads and constraints. The producer captures the public
+template heads and constraints. A supported alias pattern also has a
+`target`. Parameter indices start at zero. A template application
+references the target's name, module, declaration and explicit arguments.
+A parameter's optional `default_type` holds its typed default. A use
+records the count of omitted arguments in `defaults`. This keeps default
+subtrees on their declarations, including defaults that refer to earlier
+parameters.
+Declarator layers are stored from the innermost to the outermost,
+each with a source location and qualifiers. The
+[round-trip test](../tests/modules.py) checks a re-exported generated
+record across an alias application, reflection and an ordinary type-id.
+It also changes one parameter index and checks for `E.module.image`.
+
+The producer captures the public
 boundary before a private fragment, including re-exports. Import checks
 the stored providers and compares the index to the declarations rebuilt
 from tokens. Legacy images without the format marker still use token

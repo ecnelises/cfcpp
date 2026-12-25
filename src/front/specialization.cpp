@@ -46,9 +46,10 @@ Function *Parser::specialization_target(const Function &current,
             compatible(method) && eligible(method))
           matches.push_back(method);
     }
-  } else if (ctx.generic.contains(name)) {
-    auto candidates = specialize(name, declaration.pattern, args, loc, nullptr,
-                                 nullptr, signature);
+  } else {
+    auto candidates =
+        specialize(name, declaration.pattern, args, loc, nullptr, nullptr,
+                   signature, false, 0, nullptr, TemplateLookup::Declarator);
     for (auto f : candidates) {
       if (f->owner || !compatible(f))
         continue;

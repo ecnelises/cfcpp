@@ -270,6 +270,7 @@ struct Variable {
   bool indeterminate = false, no_unique_address = false;
   bool imported = false;
   bool is_base = false, is_virtual_base = false;
+  bool dependent_base = false;
   int link_offset = 0;
   Record *owner = nullptr;
   Access access = Access::Public;
@@ -458,6 +459,9 @@ struct Scope {
   // A local class can hide enclosing automatic variables. Retain its
   // position relative to function parameters and intervening blocks.
   Record *class_scope = nullptr;
+  // Owner of a class template's parameter bindings. Kept separately
+  // from class_scope because a definition may be out of class.
+  Record *parameter_owner = nullptr;
   Map<Variable *> vars;
   // A second name-independent declaration makes lookup ambiguous only
   // from that point and only in this scope.
@@ -538,6 +542,7 @@ struct TemplateParam {
   Tokens template_constraint;
   string template_scope;
   Record *template_owner = nullptr;
+  std::shared_ptr<const DependentType> default_type;
   bool accepts(Ty type) const;
 };
 struct Template {
@@ -583,7 +588,8 @@ struct MemberDefinition {
   size_t qualifier, member;
   bool templated, variable = false;
   size_t nested = 0;
-  vector<TemplateParam> template_heads;
+  const Template *primary = nullptr;
+  const Template *head = nullptr;
 };
 struct StaticDefinition {
   DelayedBody declaration;

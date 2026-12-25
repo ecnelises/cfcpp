@@ -443,6 +443,86 @@ def specialization_tests():
     reason = events[1]["reason"]
     assert reason["code"] == "E.type.reference"
     assert reason["location"]["span"]["begin"] == source.index("&")
+    failed = events[1]["last_substitution"]
+    assert failed["method"] == "dependent-type" and failed["alias"] == "Discard"
+    assert failed["arguments"] == 1 and "type" not in failed
+    assert failed["location"]["span"]["begin"] == source.index("Discard<T")
+    formed = events[4]["last_substitution"]
+    assert formed["type"] == formed["expected_type"] == "void"
+    chain = (source.replace("Discard<T &>", "Checked<T>")
+             .replace("template <class T, class = void>",
+                      "template<class T> using Ref = T &;\n"
+                      "template<class T> using Checked = Discard<Ref<T>>;\n"
+                      "template <class T, class = void>"))
+    traced = submit(job(chain, observe=["specializations"]))
+    assert traced["execution"]["return"]["decimal"] == "42"
+    chain_events = traced["specializations"]["events"]
+    bad = chain_events[1]
+    assert bad["outcome"] == "substitution-failed"
+    assert bad["reason"]["location"]["span"]["begin"] == chain.index("&")
+    for event in (bad, chain_events[4]):
+        expansion = event["last_substitution"]["expansions"]
+        assert [e["alias"] for e in expansion] == ["Checked", "Discard", "Ref"]
+        assert expansion[-1]["location"]["span"]["begin"] == chain.index("Ref<T>")
+        assert expansion[-1]["definition"]["span"]["begin"] == chain.index("template<class T>")
+        if event is bad:
+            assert all("type" not in e for e in expansion)
+        else:
+            assert expansion[0]["type"] == expansion[1]["type"] == "void"
+            assert expansion[-1]["type"] == "int&"
+    replay(traced)
+    aliases = ("template<class T> using R0 = T&;\n" +
+               "".join(f"template<class T> using R{i} = R{i-1}<T>;\n" for i in range(1, 67)))
+    deep = aliases + source.replace("Discard<T &>", "Discard<R66<T>>")
+    limited = submit(job(deep, observe=["specializations"]))
+    assert limited["execution"]["return"]["decimal"] == "42"
+    entry = limited["specializations"]["events"][4]["last_substitution"]
+    assert len(entry["expansions"]) == 64 and entry["expansions_truncated"]
+    assert entry["type"] == "void"
+    boxed = ("template<class T> struct Box;\n" +
+             source.replace("Discard<T &>", "Discard<Box<T &>>"))
+    bound = submit(job(boxed, observe=["specializations"]))
+    assert bound["execution"]["return"]["decimal"] == "42"
+    box_events = bound["specializations"]["events"]
+    failed = box_events[1]["last_substitution"]["expansions"]
+    assert failed[0]["alias"] == "Discard" and failed[1]["class"] == "Box"
+    assert all("type" not in e for e in failed)
+    formed = box_events[4]["last_substitution"]["expansions"]
+    assert formed[1]["class"] == "Box" and formed[1]["type"] == "Box<int&>"
+    replay(bound)
+    defaulted = (source.replace("template <class...> using Discard",
+                                "template<class X, class Y = X, class Z = Y &> using Discard")
+                 .replace("Discard<T &>", "Discard<T>"))
+    filled = submit(job(defaulted, observe=["specializations"]))
+    assert filled["execution"]["return"]["decimal"] == "42"
+    alternatives = filled["specializations"]["events"]
+    for choice in (alternatives[1], alternatives[4]):
+        use = choice["last_substitution"]
+        assert use["method"] == "dependent-type" and use["arguments"] == 1
+        step, = use["expansions"]
+        assert step["alias"] == "Discard" and step["arguments"] == 1
+        a, b = step["defaults"]
+        assert [a["position"], b["position"]] == [2, 3]
+        assert a["location"]["span"]["begin"] == defaulted.index("X, class Z")
+        assert b["location"]["span"]["begin"] == defaulted.index("Y &")
+        if choice is alternatives[1]:
+            assert choice["outcome"] == "substitution-failed"
+            assert choice["reason"]["location"]["span"]["begin"] == defaulted.index("&")
+            assert a["type"] == "void" and b["failed"] and "type" not in step
+        else:
+            assert a["type"] == "int" and b["type"] == "int&"
+            assert step["type"] == "void"
+    replay(filled)
+    many = "template<class T" + "".join(f", class A{i} = T" for i in range(70))
+    wide = defaulted.replace("template<class X, class Y = X, class Z = Y &>", many + ">")
+    capped = submit(job(wide, operation="check", observe=["specializations"]))
+    use = capped["specializations"]["events"][1]["last_substitution"]
+    assert use["defaults_truncated"] and len(use["expansions"][0]["defaults"]) == 64
+    nested = source.replace("Discard<T &>", "Discard<typename T::type>")
+    deferred = submit(job(nested, operation="check", observe=["specializations"]))
+    attempted = deferred["specializations"]["events"][1]
+    assert attempted["outcome"] == "substitution-failed"
+    assert attempted["last_substitution"]["method"] == "token-replay"
     check = submit(dict(request, operation="check"))
     assert check["specializations"] == report and "execution" not in check
     plain = submit(dict(request, observe=[]))

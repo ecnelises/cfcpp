@@ -127,6 +127,44 @@ vector<string> Parser::function_paths(const string &name, bool nonmember,
   return namespace_paths(start, unqualified(name), qualified, visible, limit);
 }
 
+vector<string> Parser::inline_namespace_set(const string &root) const {
+  vector<string> scopes{root};
+  for (size_t i = 0; i < scopes.size(); ++i) {
+    auto found = ctx.inline_namespaces.find(scopes[i]);
+    if (found != ctx.inline_namespaces.end())
+      scopes.insert(scopes.end(), found->second.begin(), found->second.end());
+  }
+  return scopes;
+}
+
+// [dcl.meaning] Lookup for an explicit instantiation or specialization
+// considers only templates nominable in the target namespace. A using
+// declaration can introduce another template into the same lookup table.
+// Ignore module storage prefixes when comparing namespace membership.
+vector<Template *> Parser::nominable_templates(const string &name) const {
+  auto bare = [&](string_view path) {
+    if (ctx.modules && path.starts_with("__cf_module_")) {
+      auto end = path.find("::");
+      if (end != string_view::npos)
+        path.remove_prefix(end + 2);
+    }
+    return path;
+  };
+  vector<Template *> result;
+  auto id = unqualified(name);
+  for (const auto &scope : inline_namespace_set(scope_of(name))) {
+    auto path = scope.empty() ? id : scope + "::" + id;
+    auto it = ctx.generic.find(path);
+    if (it == ctx.generic.end() || hidden_header_name(path))
+      continue;
+    for (auto primary : it->second)
+      if (bare(primary->name) == bare(path) &&
+          std::ranges::find(result, primary) == result.end())
+        result.push_back(primary);
+  }
+  return result;
+}
+
 vector<string>
 Parser::namespace_paths(const string &start, const string &id, bool qualified,
                         const std::function<bool(const string &)> &visible,
@@ -169,9 +207,7 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
     auto context = semantic_context();
     vector<string> pending{start};
     for (size_t i = 0; i < pending.size(); ++i) {
-      vector<string> direct{pending[i]};
-      for (size_t j = 0; j < direct.size(); ++j)
-        extend(direct, ctx.inline_namespaces, direct[j]);
+      auto direct = inline_namespace_set(pending[i]);
       bool found = false;
       for (auto &scope : direct) {
         auto path = scope.empty() ? id : scope + "::" + id;
@@ -445,6 +481,7 @@ struct Associations {
   std::function<void(Ty)> complete;
   std::unordered_set<Record *> classes;
   std::unordered_set<Ty> visited;
+  std::unordered_set<Record *> expanded_bases;
   vector<string> namespaces;
 
   void add_namespace(const string &scope) {
@@ -457,7 +494,7 @@ struct Associations {
         add_namespace(child);
   }
 
-  void enclose(const string &name) {
+  void enclose(const string &name, bool include_owner = true) {
     auto scope = scope_of(name);
     // A local class has a distinct internal scope for template identity,
     // but its associated namespace is still the enclosing namespace.
@@ -465,7 +502,8 @@ struct Associations {
       scope = scope_of(scope);
     if (auto it = ctx.names.find(scope);
         it != ctx.names.end() && it->second->object()) {
-      classes.insert(it->second->record);
+      if (include_owner)
+        classes.insert(it->second->record);
       while (ctx.names.contains(scope) && ctx.names.at(scope)->object())
         scope = scope_of(scope);
     }
@@ -478,6 +516,22 @@ struct Associations {
       scope = std::move(parent);
     }
     add_namespace(scope);
+  }
+
+  // [basic.lookup.argdep] Associate direct and indirect bases as
+  // entities. Only argument types contribute their template arguments.
+  // Treating a base as a fresh argument can instantiate an unbounded
+  // series of pending specializations. A base may also occur later as
+  // a real argument, so keep this traversal separate from visited.
+  void bases(Record *record) {
+    if (!record->complete || !expanded_bases.insert(record).second)
+      return;
+    for (auto base : record->bases) {
+      auto parent = base->type->record;
+      classes.insert(parent);
+      enclose(parent->name, false);
+      bases(parent);
+    }
   }
 
   void add(Ty t) {
@@ -503,9 +557,7 @@ struct Associations {
     auto record = t->record;
     classes.insert(record);
     enclose(record->name);
-    if (record->complete)
-      for (auto base : record->bases)
-        add(base->type);
+    bases(record);
     if (auto it = ctx.instances.find(t); it != ctx.instances.end())
       for (auto &arg : it->second.args)
         if (!arg.value)

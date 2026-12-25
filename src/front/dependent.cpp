@@ -101,8 +101,9 @@ std::optional<DependentType> canonical(const DependentType &type,
   if (type.nested) {
     const auto &call = *type.nested;
     PatternArgs args;
-    for (const auto &arg : call.arguments) {
-      auto value = canonical(arg, bindings, remaining);
+    for (size_t i = 0; i < call.arity(); ++i) {
+      auto source = i < call.arguments.size() ? bindings : &args;
+      auto value = canonical(call.argument(i), source, remaining);
       if (!value)
         return {};
       args.push_back(std::move(*value));
@@ -157,7 +158,7 @@ struct Substitution {
   const Scope &scope;
   Json *trace = nullptr;
   Json::Array expansions;
-  size_t remaining = 100000;
+  size_t remaining = 100000, recorded_defaults = 0;
 
   Result<Ty> type(const DependentType &node, const vector<Ty> *arguments,
                   unsigned depth) {
@@ -194,9 +195,26 @@ struct Substitution {
     else if (trace)
       (*trace)["expansions_truncated"] = true;
     vector<Ty> values;
-    values.reserve(use.arguments.size());
-    for (const auto &arg : use.arguments) {
-      auto value = type(arg, bindings, depth + 1);
+    values.reserve(use.arity());
+    Json::Array defaults;
+    for (size_t i = 0; i < use.arity(); ++i) {
+      const auto &arg = use.argument(i);
+      bool omitted = i >= use.arguments.size();
+      auto value = type(arg, omitted ? &values : bindings, depth + 1);
+      if (omitted && trace && entry < expansions.size()) {
+        if (recorded_defaults < 64) {
+          ++recorded_defaults;
+          Json item{{"position", int(i + 1)}, {"location", arg.loc.json()}};
+          if (value)
+            item["type"] = (*value)->name;
+          else
+            item["failed"] = true;
+          defaults.push_back(std::move(item));
+        } else
+          (*trace)["defaults_truncated"] = true;
+        if (!defaults.empty() && (!value || i + 1 == use.arity()))
+          expansions[entry]["defaults"] = std::move(defaults);
+      }
       if (!value)
         return value;
       values.push_back(*value);
@@ -229,6 +247,20 @@ bool DependentType::equivalent(const DependentType &other) const {
   return same(*a, *b, seen);
 }
 
+size_t DependentApplication::arity() const {
+  auto count = pattern->params.size();
+  if (count && pattern->params.back().pack)
+    --count;
+  return std::max(count, arguments.size());
+}
+
+const DependentType &DependentApplication::argument(size_t index) const {
+  if (index < arguments.size())
+    return arguments[index];
+  // type_arguments validated every omitted argument at the use site.
+  return *pattern->params[index].default_type;
+}
+
 std::optional<DependentApplication>
 DependentApplication::bind(Context &ctx, const Template &def,
                            const Template &alias, Loc loc,
@@ -251,7 +283,8 @@ Result<Ty> DependentApplication::substitute(Context &ctx, const Template &def,
                                             Json *trace) const {
   Substitution substitution{ctx, def, scope, trace};
   auto result = substitution.call(*this, nullptr, 0);
-  if (trace && substitution.expansions.size() > 1)
+  if (trace &&
+      (substitution.expansions.size() > 1 || substitution.recorded_defaults))
     (*trace)["expansions"] = std::move(substitution.expansions);
   return result;
 }

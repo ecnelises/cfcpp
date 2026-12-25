@@ -174,7 +174,10 @@ class Parser {
   // member-specification supplies the active declaration scope.
   bool block_scope() const { return fn && !scopes.back().class_scope; }
   Record *member_owner(Record *record, const string &name, Loc loc,
-                       bool as_template = false) const;
+                       bool as_template = false,
+                       bool fixed_bases = false) const;
+  Record *parameter_member(const Scope &scope, const string &name,
+                           const Loc *use, bool as_template = false) const;
   bool friend_type(Record &record, bool pattern);
   void require_access(Record *declaring, Access access, string_view name,
                       const Loc &where, Record *through = nullptr,
@@ -202,6 +205,8 @@ class Parser {
   bool accessible(Record *declaring, Access access,
                   Record *through = nullptr) const;
   vector<string> paths(const string &name, bool as_template = false) const;
+  vector<string> inline_namespace_set(const string &root) const;
+  vector<Template *> nominable_templates(const string &name) const;
   vector<string>
   namespace_paths(const string &start, const string &id, bool qualified,
                   const std::function<bool(const string &)> &visible,
@@ -513,12 +518,14 @@ class Parser {
   vector<Tokens> template_args();
   bool fixed_explicit(const Template &def) const;
   void instantiate_function(const Template &def);
+  enum class TemplateLookup { Ordinary, Declarator };
   Overloads specialize(const string &name, const vector<Tokens> &explicit_args,
                        const Args &args, Loc loc,
                        const AssociatedClasses *associated = nullptr,
                        Expr object = nullptr, Ty address_target = nullptr,
                        bool implicit = false, unsigned limit = 0,
-                       OverloadProbe *probe = nullptr);
+                       OverloadProbe *probe = nullptr,
+                       TemplateLookup lookup = TemplateLookup::Ordinary);
 
 public:
   Parser(Context &c, Tokens tokens);

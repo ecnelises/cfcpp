@@ -35,7 +35,11 @@ struct DependentType {
 struct DependentApplication {
   const Template *pattern;
   Loc loc;
+  // Only the explicit arguments belong to the enclosing template. Refer to
+  // each omitted argument through its parameter, preserving a shared graph.
   vector<DependentType> arguments;
+  size_t arity() const;
+  const DependentType &argument(size_t index) const;
   static std::optional<DependentApplication>
   bind(Context &ctx, const Template &def, const Template &alias, Loc loc,
        const vector<Tokens> &args, unsigned depth = 0);

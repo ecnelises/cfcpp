@@ -32,7 +32,7 @@ bool evaluate_object(Expr object, const Variable *self) {
 }
 } // namespace
 Record *Parser::member_owner(Record *r, const string &name, Loc loc,
-                             bool as_template) const {
+                             bool as_template, bool fixed_bases) const {
   // [temp.local] The injected name of a base specialization is
   // available through the derived class even without a nested alias.
   if (r->name == name || r->name.ends_with("::" + name) ||
@@ -53,6 +53,8 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc,
     return it->second.front().declaring;
   Record *result = nullptr;
   for (auto base : r->bases) {
+    if (fixed_bases && base->dependent_base)
+      continue;
     auto found = member_owner(base->type->record, name, loc, as_template);
     if (!found)
       continue;

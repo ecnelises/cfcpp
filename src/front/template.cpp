@@ -308,6 +308,9 @@ void Parser::template_parameters(Template &def) {
         diagnostic(part[end].loc,
                    "a template parameter pack cannot have a default",
                    "E.template.parameter");
+      if (end + 1 == part.size())
+        diagnostic(part[end].loc, "missing default template argument",
+                   "E.template.parameter");
       param.fallback = Tokens(part.begin() + end + 1, part.end());
     }
     def.params.push_back(std::move(param));
@@ -611,6 +614,16 @@ void Parser::template_decl(bool external) {
                      "E.template.scope");
         def.name = path;
         def.scope = primary->scope;
+        if (!def.variable && !def.record && def.params.empty()) {
+          // Keep the written lookup context. An initial path through a
+          // using-declaration or an inline namespace cannot select the
+          // winning function template before deduction.
+          auto written = scope_of(name);
+          def.scope =
+              written.empty()
+                  ? module_prefix()
+                  : namespace_target(written, loc).value_or(scope_of(path));
+        }
         qualifier = first - start;
         qualifier_size = last - first;
         return;
@@ -942,6 +955,25 @@ void Parser::template_decl(bool external) {
     }
   }
   invent_parameters(def);
+  if (!def.owner && !def.partial && !def.friend_class) {
+    // Default arguments are separate type-ids. A later redeclaration may
+    // rename these parameters, so retain positions and declaration sites.
+    for (size_t i = 0; i < def.params.size(); ++i) {
+      auto &param = def.params[i];
+      if (!param.type || param.pack || param.template_params ||
+          param.fallback.empty())
+        continue;
+      auto hidden = std::span(def.params).subspan(i);
+      if (std::ranges::any_of(param.fallback, [&](const auto &token) {
+            return token.id() &&
+                   std::ranges::find(hidden, token.text,
+                                     &TemplateParam::name) != hidden.end();
+          }))
+        continue;
+      if (auto type = DependentType::parse(ctx, def, param.fallback))
+        param.default_type = std::make_shared<DependentType>(std::move(*type));
+    }
+  }
   // Keep the written body for deduction and unsupported type-id forms.
   // Attributes and more complex heads still use declaration replay.
   if (def.alias && !def.owner && def.body.size() >= 5 &&
@@ -1269,8 +1301,12 @@ string Parser::bind(const Template &def, TemplateArguments args,
       }
       continue;
     }
-    if (i < explicit_count && !args.types.empty()) {
-      auto type = args.types[i];
+    bool typed_default = i >= explicit_count && param.default_type &&
+                         !deduced.contains(param.name);
+    if (typed_default || (i < explicit_count && !args.types.empty())) {
+      auto type = typed_default ? require_input(param.default_type->substitute(
+                                      ctx, def, scopes.back()))
+                                : args.types[i];
       if (!param.type || !accepts_argument(def, param, type))
         return {};
       if (i)
@@ -1522,13 +1558,15 @@ Overloads Parser::specialize(const string &name,
                              const Args &args, Loc loc,
                              const AssociatedClasses *associated, Expr object,
                              Ty address_target, bool implicit, unsigned limit,
-                             OverloadProbe *probe) {
+                             OverloadProbe *probe, TemplateLookup lookup) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
   bool foreign =
       associated && (foreign_module(name) || hidden_header_name(name));
-  auto patterns = ctx.generic.at(name);
+  auto patterns = lookup == TemplateLookup::Declarator
+                      ? nominable_templates(name)
+                      : ctx.generic.at(name);
   auto context = semantic_context();
   LookupBuffer excluded{probe && associated && limit ? probe->log.remaining()
                                                      : 0};

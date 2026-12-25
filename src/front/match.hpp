@@ -13,6 +13,8 @@ bool equivalent_parameters(const vector<TemplateParam> &a,
                            const vector<TemplateParam> &b);
 bool equivalent_heads(const Template &a, const Template &b);
 void merge_template_defaults(Template &target, const Template &source, Loc loc);
+void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
+                       const vector<TemplateParam> &to);
 
 struct TemplateValue {
   Expr expression;

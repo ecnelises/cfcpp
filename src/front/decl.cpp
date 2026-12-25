@@ -1495,6 +1495,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       instantiate_definition(*target, action, d.loc);
       return target;
     }
+    current.name = target->name;
     current.symbol = target->symbol;
     current.pattern = target->pattern;
     current.explicit_specialization = true;

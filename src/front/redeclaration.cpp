@@ -403,6 +403,24 @@ bool equivalent_heads(const Template &a, const Template &b) {
          key(a.constraint, left) == key(b.constraint, right);
 }
 
+// [temp.param] A default can come from a previous declaration. Check
+// the trailing parameters after merging the entire visible set.
+void check_defaults(const Template &def, const Loc &loc) {
+  bool seen = false;
+  for (const auto &param : def.params) {
+    if (!param.fallback.empty()) {
+      if (def.partial)
+        fail(param.fallback.front().loc,
+             "a partial specialization cannot introduce a default template "
+             "argument",
+             "E.template.parameter");
+      seen = true;
+    } else if (seen && !param.pack)
+      fail(loc, "missing default template argument for '" + param.name + "'",
+           "E.template.parameter");
+  }
+}
+
 void merge_template_defaults(Template &target, const Template &source,
                              Loc loc) {
   for (size_t i = 0; i < target.params.size(); ++i) {
@@ -416,6 +434,7 @@ void merge_template_defaults(Template &target, const Template &source,
       fail(loc, "redefinition of default template argument",
            "E.template.redecl");
     to.fallback = from.fallback;
+    to.default_type = from.default_type;
     for (auto &token : to.fallback)
       for (size_t j = 0; j < i; ++j)
         if (token.is(source.params[j].name)) {
@@ -425,7 +444,6 @@ void merge_template_defaults(Template &target, const Template &source,
   }
 }
 
-namespace {
 // Parameter names can be permuted or supplied only on the definition.
 // Rename all maps from the original binding, including template-template
 // parameters. The generated names of individual pack elements stay valid.
@@ -447,6 +465,7 @@ void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
   rename(scope.template_heads);
 }
 
+namespace {
 bool merge_function_template(Template &previous, Template &def) {
   auto &kept = def.forward ? previous : def;
   auto &other = def.forward ? def : previous;
@@ -602,10 +621,13 @@ bool Parser::merge_redeclaration(Template &def,
         def.exported = previous->exported;
         *previous = std::move(def);
       }
+      check_defaults(*previous, loc);
       publish(previous->name, nullptr, nullptr, nullptr, previous);
       return true;
     }
   }
+  if (def.record || def.alias || (def.variable && !def.is_concept))
+    check_defaults(def, loc);
   if (def.record && def.partial) {
     for (auto previous : declarations) {
       if (!previous->record || !previous->partial ||

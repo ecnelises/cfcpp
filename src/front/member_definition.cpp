@@ -17,24 +17,12 @@ void rename_parameters(Tokens &tokens, const Renames &names) {
     selector = t.is("::") || t.is(".") || t.is("->");
   }
 }
-void rename_head(TemplateParam &param, Renames names) {
-  rename_parameters(param.declared, names);
-  rename_parameters(param.fallback, names);
-  if (param.template_params)
-    for (auto &inner : *param.template_params) {
-      names.erase(inner.name);
-      rename_head(inner, names);
-    }
-  rename_parameters(param.template_constraint, names);
-}
-
-std::optional<Renames> match_class_head(const Template &record,
-                                        const Template &head,
-                                        vector<Tokens> args) {
+bool match_class_head(const Template &record, const Template &head,
+                      vector<Tokens> args) {
   if (!record.record || !equivalent_heads(record, head) ||
       (record.partial ? record.pattern.size() : record.params.size()) !=
           args.size())
-    return {};
+    return false;
   Renames names;
   for (size_t i = 0; i < head.params.size(); ++i) {
     auto &a = record.params[i];
@@ -47,15 +35,15 @@ std::optional<Renames> match_class_head(const Template &record,
     if (record.partial) {
       if (!std::ranges::equal(arg, record.pattern[i], {}, &Token::text,
                               &Token::text))
-        return {};
+        return false;
     } else {
       auto &p = record.params[i];
       if (arg.size() != (p.pack ? 2u : 1u) || !arg.front().is(p.name) ||
           (p.pack && !arg.back().is("...")))
-        return {};
+        return false;
     }
   }
-  return names;
+  return true;
 }
 } // namespace
 
@@ -173,8 +161,7 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
     if (it == ctx.generic.end())
       continue;
     for (auto record : it->second) {
-      auto names = match_class_head(*record, head, args);
-      if (!names)
+      if (!match_class_head(*record, head, args))
         continue;
       in_scope(record->scope);
       // A non-dependent member name must be declared in the class.
@@ -187,18 +174,9 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
                    "no member named '" + id + "' in '" + record->name + "'",
                    "E.member.definition");
       auto &members = ctx.class_members[record];
-      auto &def = members.definitions.emplace_back(
-          MemberDefinition{body, start, member, body.front().is("template"),
-                           head.variable, (member - 1 - last) / 2});
-      rename_parameters(def.tokens, *names);
-      // [temp.param] The nested defaults in this definition apply only
-      // here, independently of the class declaration's defaults.
-      for (auto &param : head.params)
-        if (param.template_params) {
-          auto &local = def.template_heads.emplace_back(param);
-          local.name = names->at(param.name);
-          rename_head(local, *names);
-        }
+      auto &def = members.definitions.emplace_back(MemberDefinition{
+          body, start, member, body.front().is("template"), head.variable,
+          (member - 1 - last) / 2, record, &head});
       // A specialization may already exist when its definition is read.
       // New specializations see this definition via register_class_members.
       auto count = members.specializations.size();
@@ -223,15 +201,9 @@ void Parser::register_class_members(const Template &def, Ty type) {
 }
 void Parser::define_member(const MemberDefinition &def, Ty type,
                            Scope binding) {
-  for (auto &param : def.template_heads) {
-    auto local = std::make_shared<TemplateParam>(param);
-    if (param.pack) {
-      for (auto &id : binding.packs.at(param.name).names)
-        binding.template_heads[id] = local;
-    } else
-      binding.template_heads[param.name] = local;
-  }
   auto outer = type;
+  if (!outer->record->bases.empty())
+    binding.parameter_owner = outer->record;
   Scope current;
   for (auto i = def.member - 2 * def.nested; i < def.member; i += 2) {
     auto label = unqualified(type->name);
@@ -250,6 +222,25 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
     if (pending != ctx.pending_member_classes.end()) {
       pending->second.members.push_back({&def, outer, std::move(binding)});
       return;
+    }
+  }
+  if (def.head) {
+    // Match the declarator by position but keep the definition's written
+    // names. Rewriting a token can turn a reference to a base member
+    // into a template parameter or change an unrelated name. A deferred
+    // nested member reaches this point only once its owner is complete.
+    rebind_parameters(binding, def.primary->params, def.head->params);
+    for (const auto &param : def.head->params) {
+      if (!param.template_params)
+        continue;
+      // [temp.param] A template template parameter uses the nested
+      // defaults from this definition.
+      auto local = std::make_shared<TemplateParam>(param);
+      if (param.pack) {
+        for (auto &id : binding.packs.at(param.name).names)
+          binding.template_heads[id] = local;
+      } else
+        binding.template_heads[param.name] = local;
     }
   }
   auto label = unqualified(type->name);

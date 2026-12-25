@@ -270,6 +270,8 @@ void Parser::record_body(Record *r) {
   auto contracts_start = class_contracts.size();
   owner = r;
   need("{");
+  if (r->primary_template && !r->bases.empty() && !scopes.empty())
+    scopes.back().parameter_owner = r;
   push();
   scopes.back().class_scope = r;
   // The injected class name is visible in nested template arguments and

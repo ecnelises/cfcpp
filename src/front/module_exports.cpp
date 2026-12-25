@@ -22,7 +22,10 @@ Json spell(const Tokens &tokens) {
   return words;
 }
 
-Json parameters(const vector<TemplateParam> &params) {
+Json type_pattern(const DependentType &type, const Map<string> &domains);
+
+Json parameters(const vector<TemplateParam> &params,
+                const Map<string> &domains) {
   Json::Array result;
   for (auto &p : params) {
     Json param{{"name", p.name},
@@ -31,13 +34,15 @@ Json parameters(const vector<TemplateParam> &params) {
                                           : "value"},
                {"pack", p.pack}};
     if (p.template_params)
-      param["parameters"] = parameters(*p.template_params);
+      param["parameters"] = parameters(*p.template_params, domains);
     if (!p.declared.empty())
       param["declaration"] = spell(p.declared);
     if (!p.template_constraint.empty())
       param["constraint"] = spell(p.template_constraint);
     if (!p.fallback.empty())
       param["default"] = spell(p.fallback);
+    if (p.default_type)
+      param["default_type"] = type_pattern(*p.default_type, domains);
     result.push_back(std::move(param));
   }
   return result;
@@ -75,6 +80,9 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
     for (const auto &arg : application.arguments)
       arguments.push_back(type_pattern(arg, domains));
     result["arguments"] = std::move(arguments);
+    if (application.arguments.size() < application.arity())
+      result["defaults"] =
+          int(application.arity() - application.arguments.size());
   }
   Json::Array layers;
   for (const auto &layer : type.layers) {
@@ -161,7 +169,7 @@ Json ModuleGraph::export_index(const PublicNames &names) const {
                      {"owner", owner(t->name)},
                      {"location", location(t->loc)},
                      {"forward", t->forward},
-                     {"parameters", parameters(t->params)}};
+                     {"parameters", parameters(t->params, domains)}};
         if (t->alias_type)
           pattern["target"] = type_pattern(*t->alias_type, domains);
         if (!t->constraint.empty())

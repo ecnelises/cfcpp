@@ -1,4 +1,5 @@
 #include "front/match.hpp"
+#include "front/diagnostic.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -69,7 +70,14 @@ bool TemplateMatch::type_arguments(const Template &def, size_t arity) {
       }))
     return false;
   auto count = def.params.size();
-  return count && def.params.back().pack ? arity >= count - 1 : arity == count;
+  if (count && def.params.back().pack)
+    --count;
+  else if (arity > count)
+    return false;
+  for (size_t i = arity; i < count; ++i)
+    if (!def.params[i].default_type)
+      return false;
+  return true;
 }
 
 // [temp.inst] Naming a class specialization creates a pending binding.
@@ -80,7 +88,16 @@ Result<Ty> TemplateMatch::name_record(Context &ctx, const Template &def,
   Parser binding(ctx, {});
   binding.ns = def.scope;
   binding.push();
-  auto key = binding.bind(def, TemplateArguments(arguments), {}, loc, binding);
+  string key;
+  try {
+    key = binding.bind(def, TemplateArguments(arguments), {}, loc, binding);
+  } catch (const Error &error) {
+    // A probe can fail while forming an omitted type. Preserve the
+    // operator location and propagate errors in required definitions.
+    if (invalid_signature(error))
+      return std::unexpected(error);
+    throw;
+  }
   if (key.empty())
     return failure("invalid specialization of '" + def.name + "'", "E.template",
                    loc);
@@ -278,7 +295,7 @@ bool TemplateMatch::default_arguments(const Template &primary,
     if (i >= count) {
       if (param.fallback.empty())
         return false;
-      Parser value(parser.ctx, param.fallback);
+      Parser value(parser.ctx, param.default_type ? Tokens{} : param.fallback);
       value.ns = primary.scope;
       value.owner = primary.owner;
       value.scopes = primary.environment;
@@ -286,7 +303,11 @@ bool TemplateMatch::default_arguments(const Template &primary,
       value.template_depth = parser.template_depth;
       try {
         if (param.type) {
-          if (value.template_argument(param) != arg.type)
+          auto type = param.default_type
+                          ? require_input(param.default_type->substitute(
+                                parser.ctx, primary, bound))
+                          : value.template_argument(param);
+          if (type != arg.type)
             return false;
         } else {
           if (!arg.value)

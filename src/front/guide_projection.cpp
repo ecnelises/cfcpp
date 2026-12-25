@@ -197,6 +197,8 @@ void DeductionGuide::transform(Parser &use, const Template &target,
     auto &added = params.emplace_back(p);
     added.name = name;
     added.class_parameter = !pattern.guide;
+    // Projection changes parameter positions. Reuse the rewritten syntax.
+    added.default_type.reset();
     substitute(added.fallback, renamed);
     substitute(added.declared, renamed);
     remember(added.fallback);
@@ -207,6 +209,7 @@ void DeductionGuide::transform(Parser &use, const Template &target,
     if (values.contains(p.name))
       continue;
     auto &added = params.emplace_back(p);
+    added.default_type.reset();
     substitute(added.fallback, values);
     substitute(added.declared, values);
   }

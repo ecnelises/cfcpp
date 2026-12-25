@@ -164,8 +164,21 @@ The request adapter annotates available source sites with byte and editor spans.
 | `specialization.end` | The same `attempt` and the selected declaration for `primary`, `partial` or `explicit`. An `ambiguous` decision has no winner. |
 
 A failed deferred substitution can carry a `reason` with its original
-diagnostic code, message and location. The frontend records what it
-actually checked, including tentative queries. It does not force cached
+diagnostic code, message and location. The optional `last_substitution`
+records a deferred alias check, its argument types and location, and
+whether `dependent-type` substitution or `token-replay` ran. For nested
+alias and class template-ids, `expansions` lists applications in entry order with
+definition and use sites, explicit argument count and resulting type when
+formed. A use of typed defaults records an expansion even on a single
+call. Its `defaults` list gives each omitted argument's one-based
+`position`, source `location` and either the resulting `type` or
+`failed: true`. At most 64 default arguments are retained per check.
+The `defaults_truncated` flag marks further omissions.
+The first 64 calls are retained per check. An `expansions_truncated` flag
+marks a longer chain. Evaluation continues beyond the reporting limit.
+
+The frontend records what it actually checked, including tentative
+queries. It does not force cached
 instances to run again. An error or a trace limit can interrupt a
 decision. The display name is compiler-specific. This trace omits
 function overloads and the individual steps of constraint evaluation.

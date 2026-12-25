@@ -28,6 +28,7 @@ void Parser::base_clause(Record *r) {
                : label.is("protected") ? Access::Protected
                                        : Access::Private;
     }
+    auto first = pos;
     Spec spec;
     Ty t = specifiers(spec);
     if (!t->object() || t->incomplete() || t->record->is_union)
@@ -42,6 +43,9 @@ void Parser::base_clause(Record *r) {
                    "E.class.base");
     auto base = ctx.variable(unqualified(t->name), t, loc, Storage::Field);
     base->is_base = true;
+    base->dependent_base =
+        std::ranges::any_of(std::span(tokens).subspan(first, pos - first),
+                            &Token::template_parameter);
     base->owner = r;
     base->access = access;
     base->is_virtual_base = is_virtual;

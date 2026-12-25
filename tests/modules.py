@@ -263,6 +263,49 @@ int answer() noexcept {return 42;}
                                      "--module-path=.", "member.cpp")
             self.assertEqual(direct["location"], replay["location"])
 
+        def test_typed_alias_image(self):
+            for source in ("generated.cppm", "typed_bridge.cppm", "reflect-substitute-binding.cpp"):
+                self.fixture(source)
+            flags = ("-std=c++26", "--target=vm")
+            consumer = "reflect-substitute-binding.cpp"
+            self.check_result(*flags, consumer, "typed_bridge.cppm", "generated.cppm")
+            self.invoke("", *flags, "--precompile", "generated.cppm", "-o", "generated.cfmi")
+            self.invoke("", *flags, "--precompile", "--module-file=generated.cfmi",
+                        "typed_bridge.cppm", "-o", "typed_bridge.cfmi")
+            image = json.loads((self.path / "typed_bridge.cfmi").read_text())
+            entries = {e["name"]: e for e in image["exports"]}
+            packet = entries["Packet"]["patterns"][0]["target"]
+            self.assertEqual((packet["kind"], packet["owner"], packet["name"]),
+                             ("class", "typed_bridge", "Envelope"))
+            self.assertEqual(packet["arguments"][0]["index"], 0)
+            default = entries["Transfer"]["patterns"][0]["parameters"][1]["default_type"]
+            self.assertEqual((default["kind"], default["owner"], default["name"]),
+                             ("alias", "typed_bridge", "Packet"))
+            self.assertEqual(default["arguments"][0]["index"], 0)
+            use = entries["Defaulted"]["patterns"][0]["target"]
+            self.assertEqual((use["name"], use["defaults"], len(use["arguments"])),
+                             ("Transfer", 1, 1))
+            slot = entries["Slot"]["patterns"][0]["target"]
+            self.assertEqual((slot["kind"], slot["owner"], slot["name"]),
+                             ("alias", "typed_bridge", "Packet"))
+            self.assertTrue(slot["arguments"][0]["const"])
+            self.assertEqual([(layer["kind"], layer["const"]) for layer in slot["layers"]],
+                             [("pointer", True), ("lvalue-reference", False)])
+            for source in ("generated.cppm", "typed_bridge.cppm"):
+                (self.path / source).unlink()
+            self.check_result(*flags, consumer, "typed_bridge.cfmi", "generated.cfmi")
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=typed_bridge.cfmi", consumer)
+            # Corrupt the argument position without changing the replay tokens.
+            default["arguments"][0]["index"] = 1
+            self.write("stale.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=stale.cfmi", consumer)
+            default["arguments"][0]["index"] = 0
+            packet["arguments"][0]["index"] = 1
+            self.write("changed.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=changed.cfmi", consumer)
+
         def test_incompatible_interfaces(self):
             self.fixture("entities.cppm")
             self.write("input.cpp", "import entities;")
