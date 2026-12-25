@@ -542,30 +542,49 @@ void Lower::try_block(Expr e) {
       b.mark(hit);
     } else
       catch_all = true;
+    int dest = 0;
+    if (var) {
+      if (var->type->ref())
+        locals[var] = matched;
+      else {
+        dest = allocate(var->type);
+        locals[var] = dest;
+        if (checked && var->indeterminate)
+          external("__cf_indeterminate", ir::Void, {dest});
+        if (var->type->object()) {
+          // [except.terminate] A failure during parameter initialization
+          // cannot reach a surrounding handler. Keep the original
+          // exception uncaught until initialization succeeds.
+          int failed = b.label(), ready = b.label();
+          auto keep = temps.size();
+          auto outer = std::move(rollback);
+          rollback.clear();
+          handlers.push_back({failed, start});
+          bound[handler->arg(2)] = matched;
+          init(dest, var->type, handler->arg(3));
+          bound.erase(handler->arg(2));
+          completed_part(dest, var->type);
+          finish_temps(keep);
+          handlers.pop_back();
+          rollback = std::move(outer);
+          b.jump(ready);
+          b.mark(failed);
+          int pending = b.emit(ir::Load, ir::Ptr, {state});
+          b.emit(ir::Store, ir::Void, {state, b.literal(0, ir::Ptr)});
+          terminate_exception(pending);
+          b.mark(ready);
+        } else
+          store(dest, load(matched, var->type), var->type);
+      }
+    }
+    // [except.handle] Activate the handler after its parameter is ready.
     auto link = offset(state, active);
     int old = b.emit(ir::Load, ir::Ptr, {link});
     b.emit(ir::Store, ir::Void, {link, frame});
     adjust_count(*this, offset(state, uncaught), -1);
     live.push_back({frame, nullptr, nullptr, false, old});
-    if (var) {
-      if (var->type->ref())
-        locals[var] = matched;
-      else {
-        auto dest = allocate(var->type);
-        locals[var] = dest;
-        if (checked && var->indeterminate)
-          external("__cf_indeterminate", ir::Void, {dest});
-        if (var->type->object()) {
-          Node expression{N::Unresolved, var->loc, var->type};
-          expression.lvalue = true;
-          bound[&expression] = matched;
-          init(dest, var->type, &expression);
-          bound.erase(&expression);
-        } else
-          store(dest, load(matched, var->type), var->type);
-        live.push_back({dest, var->type});
-      }
-    }
+    if (dest)
+      live.push_back({dest, var->type});
     // An exception that escapes the promise's handler suspends the
     // coroutine at its final suspend point. Keep the promise and parameter
     // copies alive until the owner destroys the frame.

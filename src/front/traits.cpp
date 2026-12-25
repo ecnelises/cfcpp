@@ -240,6 +240,24 @@ Expr Parser::trait() {
   auto available = [](Function *method) {
     return !method || (method->access == Access::Public && !method->is_deleted);
   };
+  auto transfer = [&](Ty type, bool rvalue, bool is_const, bool implicit) {
+    auto select = [&] {
+      return implicit ? implicit_transfer(type, rvalue, is_const)
+                      : transfer_for(type, false, rvalue, is_const);
+    };
+    auto plan = select();
+    if (!plan.deleted && !plan.no_throw && available(plan.selected) &&
+        (op == "is_nothrow_constructible" || op == "is_nothrow_convertible")) {
+      // A pending parameter default and a dependent noexcept-specifier
+      // can change the result. Resolve them without requiring a body.
+      Parser probe(ctx, {});
+      probe.unevaluated = 1;
+      probe.template_depth = template_depth;
+      probe.require_transfer_parts(type, false, plan, loc, nullptr);
+      plan = select();
+    }
+    return plan;
+  };
   auto test = [&]() -> bool {
     if (op == "is_from_primary") {
       // [iterator.assoc.types] Selecting an iterator_traits specialization
@@ -384,8 +402,7 @@ Expr Parser::trait() {
       if (dest->array() || dest->k == K::Fn || rank(expr, dest) >= 99)
         return false;
       if (dest->object() && dest->plain == expr->type->plain) {
-        auto plan =
-            implicit_transfer(dest, !expr->lvalue, expr->type->is_const);
+        auto plan = transfer(dest, !expr->lvalue, expr->type->is_const, true);
         return !plan.deleted && available(plan.selected) &&
                available(destruction_of(dest).method) &&
                !destruction_of(dest).deleted &&
@@ -454,8 +471,7 @@ Expr Parser::trait() {
       if (rest.size() == 1 && t->object() &&
           arg(rest.front())->type->plain == t->plain) {
         auto input = arg(rest.front());
-        auto plan =
-            transfer_for(t, false, !input->lvalue, input->type->is_const);
+        auto plan = transfer(t, !input->lvalue, input->type->is_const, false);
         return !plan.deleted && available(plan.selected) &&
                (op != "is_trivially_constructible" || plan.trivial) &&
                (op != "is_nothrow_constructible" || plan.no_throw);
@@ -476,8 +492,8 @@ Expr Parser::trait() {
           return false;
         if (!method->result->ref())
           return true;
-        auto plan = transfer_for(t, false, method->result->k == K::RRef,
-                                 method->result->elem->is_const);
+        auto plan = transfer(t, method->result->k == K::RRef,
+                             method->result->elem->is_const, false);
         return !plan.deleted && available(plan.selected) &&
                (op != "is_nothrow_constructible" || plan.no_throw);
       }

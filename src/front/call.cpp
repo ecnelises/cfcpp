@@ -1251,6 +1251,7 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
   auto materialize = [&](auto &&visit, Ty t, const Transfer &step) -> void {
     if (step.needs_arguments()) {
       auto method = step.method;
+      is_noexcept(method);
       if (unevaluated) {
         for (auto p : method->non_object_parameters().subspan(1))
           parameter_default(p, loc);
@@ -1268,12 +1269,13 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
       auto arg = ctx.make(N::Empty, loc, first->elem);
       arg->lvalue = first->k == K::Ref;
       arg->xvalue = !arg->lvalue;
-      is_noexcept(method);
       calls.push_back(form_call(method, {arg}, nullptr, loc));
       return;
     }
     if (step.method) {
-      if (!unevaluated)
+      if (unevaluated)
+        is_noexcept(step.method);
+      else
         require_body(step.method, loc);
       return;
     }

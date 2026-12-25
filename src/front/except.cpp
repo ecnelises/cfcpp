@@ -92,6 +92,15 @@ Expr Parser::try_block(bool function) {
       Quoted q;
       q.bytes = type->plain->name;
       handler->children.push_back(ctx.string_node({Kind::String, "", at}, q));
+      if (t->object()) {
+        // [except.handle] The matched object (or its base subobject)
+        // supplies an lvalue for copy-initialization. Bind the address
+        // only after runtime matching succeeds.
+        auto source = ctx.make(N::Unresolved, at, t->plain);
+        source->lvalue = true;
+        handler->children.push_back(source);
+        handler->children.push_back(initialize(t, source));
+      }
     }
     need(")");
     ++handler_depth;
