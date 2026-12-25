@@ -134,6 +134,30 @@ class VM {
     bool pending = false, aborting = false;
     vector<std::pair<uint64_t, Value>> bindings;
   };
+  // Runtime calls can reach several disjoint pieces of guest storage.
+  // Preserve the guest call site for exactly the accesses they perform.
+  struct Service {
+    const Inst *instruction = nullptr;
+    string_view name;
+    uint64_t thread = 0;
+  };
+  struct ServiceScope {
+    Service &site;
+    Service previous;
+    ServiceScope(Service &target, Service next)
+        : site(target), previous(target) {
+      site = next;
+    }
+    ~ServiceScope() { site = previous; }
+  };
+  Service service;
+  void service_access(uint64_t address, size_t bytes, bool write,
+                      LifetimeEffect effect = LifetimeEffect::None) {
+    if (service.instruction)
+      race_detector()->access(*service.instruction, steps, service.thread,
+                              address, bytes, write, MemoryOrder::SeqCst,
+                              service.name, effect);
+  }
   struct Thread {
     uint64_t id = 1;
     uint64_t environment = 0;
@@ -141,6 +165,7 @@ class VM {
     vector<std::pair<Loc, string>> trace;
     std::unordered_map<string, uint64_t> locals;
     Value result, exception_state, error_buffer, join_result;
+    Service join_site;
     uint64_t waiting_for = 0, joined_by = 0, wake = 0, wait_address = 0;
     bool detached = false, finished = false, finalizing = false;
   };

@@ -320,15 +320,21 @@ Json schedule_result(const AnalysisPath &path) {
     result["limit"] = report.limit;
   if (report.race) {
     auto access = [](const ir::MemoryAccess &entry) {
-      return Json{{"location", entry.location.json()},
-                  {"thread", int(entry.thread)},
-                  {"step", int(entry.step)},
-                  {"epoch", to_string(entry.epoch)},
-                  {"operation", ir::name(entry.operation)},
-                  {"atomic", ir::atomic(entry.operation)},
-                  {"write", entry.write},
-                  {"address", to_string(entry.address)},
-                  {"bytes", to_string(entry.bytes)}};
+      Json item{{"location", entry.location.json()},
+                {"thread", int(entry.thread)},
+                {"step", int(entry.step)},
+                {"epoch", to_string(entry.epoch)},
+                {"operation", ir::name(entry.operation)},
+                {"atomic", ir::atomic(entry.operation)},
+                {"write", entry.write},
+                {"address", to_string(entry.address)},
+                {"bytes", to_string(entry.bytes)}};
+      if (!entry.service.empty())
+        item["service"] = entry.service;
+      if (entry.lifetime != ir::LifetimeEffect::None)
+        item["lifetime"] =
+            entry.lifetime == ir::LifetimeEffect::Begin ? "begin" : "end";
+      return item;
     };
     auto &race = *report.race;
     result["race"] = Json{{"rule", "intro.races"},

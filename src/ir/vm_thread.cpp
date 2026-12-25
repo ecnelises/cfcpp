@@ -54,6 +54,9 @@ VM::Value VM::invoke(const string &name, vector<Value> args) {
 
 void VM::join_result(Thread &thread, Value value) {
   if (thread.join_result.bits) {
+    // The child may complete a blocked join. The result store belongs
+    // to the joiner after it has acquired the child's clock.
+    ServiceScope scope(service, thread.join_site);
     resolve(thread.join_result, 8, true, 8);
     put(thread.join_result, pack(value.bits, 8), value.origin);
     thread.join_result = {};
@@ -253,6 +256,7 @@ std::optional<VM::Value> VM::thread_call(const string &name,
     if (id == current->id)
       return 35;
     current->join_result = args[1];
+    current->join_site = service;
     if (other.finished) {
       if (auto detector = race_detector())
         detector->join(current->id, id);

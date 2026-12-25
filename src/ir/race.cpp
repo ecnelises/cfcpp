@@ -75,8 +75,16 @@ const RaceDetector::Clock *RaceDetector::read_from(uint64_t address,
 }
 
 MemoryAccess RaceDetector::Epoch::evidence() const {
-  return {instruction->loc, instruction->op, thread, tick, step,
-          address,          bytes,           write};
+  return {instruction->loc,
+          instruction->op,
+          thread,
+          tick,
+          step,
+          address,
+          bytes,
+          write,
+          string(service),
+          lifetime};
 }
 
 [[noreturn]] void RaceDetector::conflict(const Epoch &first,
@@ -84,8 +92,14 @@ MemoryAccess RaceDetector::Epoch::evidence() const {
                                          uint64_t visible) {
   report.race = DataRace{first.evidence(), second.evidence(), overlap, visible};
   auto action = [](const Epoch &entry) {
-    return string(entry.write ? "write" : "read") + " by thread " +
-           to_string(entry.thread);
+    auto kind = entry.lifetime == LifetimeEffect::Begin ? "lifetime start"
+                : entry.lifetime == LifetimeEffect::End ? "lifetime end"
+                : entry.write                           ? "write"
+                                                        : "read";
+    string description = kind;
+    if (!entry.service.empty())
+      description += " in " + string(entry.service);
+    return description + " by thread " + to_string(entry.thread);
   };
   Error error(second.instruction->loc,
               action(second) + " conflicts with an unordered " + action(first),
@@ -96,11 +110,13 @@ MemoryAccess RaceDetector::Epoch::evidence() const {
 
 void RaceDetector::access(const Inst &instruction, uint64_t step,
                           uint64_t thread, uint64_t address, uint64_t bytes,
-                          bool write, MemoryOrder order) {
+                          bool write, MemoryOrder order, string_view service,
+                          LifetimeEffect lifetime) {
   if (!active() || !bytes)
     return;
   if (bytes > max_bytes)
     return stop("byte-bound");
+  write |= lifetime != LifetimeEffect::None;
   auto &state = threads[thread - 1];
   auto &clock = state.current;
   bool synchronized = atomic(instruction.op);
@@ -114,8 +130,9 @@ void RaceDetector::access(const Inst &instruction, uint64_t step,
     }
   }
   ++report.accesses;
-  Epoch current{&instruction, thread, clock.ticks[thread - 1], step, address,
-                bytes,        write};
+  Epoch current{&instruction, thread,  clock.ticks[thread - 1],
+                step,         address, bytes,
+                write,        service, lifetime};
   for (uint64_t offset = 0; offset < bytes; ++offset) {
     auto at = address + offset;
     if (history.size() == max_bytes && !history.contains(at))

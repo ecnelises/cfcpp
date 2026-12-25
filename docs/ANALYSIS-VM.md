@@ -112,6 +112,17 @@ for each guest. An epoch pairs a thread with its local clock value.
   current clock entry is a [race](https://timsong-cpp.github.io/cppwp/n4950/intro.races)
   when at least one access writes and at least one is non-atomic.
   `E.vm.ub.data-race` terminates that path and identifies both accesses.
+* Runtime byte reads, writes and copies use the guest call site. This
+  covers memory functions such as `memmove`, the bytes actually examined
+  by `strlen` (including the terminator) and guest buffers reached through
+  the same helpers. A blocked join's result store belongs to the joining
+  thread after synchronization with the child.
+* [Lifetime transitions](https://timsong-cpp.github.io/cppwp/n5050/intro.races#2)
+  from placement new, explicit lifetime operations, destruction and
+  release of storage participate as conflicting writes. Two placement
+  constructions can race without writing any bits. The checker applies
+  [CWG 1953](https://cplusplus.github.io/CWG/issues/1953.html) to earlier
+  editions as well.
 
 The detector caps each path at 128 distinct thread IDs, 32,768 tracked
 bytes, 65,536 history entries, 4,096 atomic addresses and 4,194,304
@@ -123,8 +134,9 @@ at a normal return also makes the analysis incomplete.
 This model uses one modification order per interleaving. It treats
 consume as acquire and observes any stronger locking used by library
 fallbacks. Results cover instrumented checked CFIR accesses. They omit
-other weak-memory outcomes, effects internal to VM services, independent
-lifetime start and end conflicts, and competing argument orders.
+other weak-memory outcomes, runtime state outside guest storage, direct
+provider operations that bypass the byte helpers, uninstrumented implicit
+lifetime transitions and competing argument orders.
 A clean path alone establishes no race-freedom guarantee.
 [Scheduling tests](../tests/scheduling.py) compare replay, three-way
 choices, synchronization, overlapping accesses and resource bounds through

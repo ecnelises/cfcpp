@@ -278,6 +278,7 @@ void VM::release(uint64_t p) {
   auto it = memory.find(p);
   if (it == memory.end())
     ub("lifetime", "storage lifetime already ended");
+  service_access(p, it->second.bytes.size(), true, LifetimeEffect::End);
   used -= it->second.bytes.size();
   if (!continuations.empty())
     continuations.erase(continuations.lower_bound(p),
@@ -409,6 +410,7 @@ string VM::read_bytes(Value p, size_t n) {
     uninitialized(Uninitialized);
   if (state.contains(Erroneous))
     uninitialized(Erroneous);
+  service_access(p.bits, n, false);
   return r->bytes.substr(o, n);
 }
 void VM::check_terminator(Value p, string_view bytes) const {
@@ -423,6 +425,7 @@ void VM::check_terminator(Value p, string_view bytes) const {
 void VM::put(Value p, string_view bytes, Provenance origin, bool vol) {
   auto [r, o] = resolve(p, bytes.size(), true);
   check_terminator(p, bytes);
+  service_access(p.bits, bytes.size(), true);
   if (!vol && !bytes.empty())
     r->last_write = generation;
   r->bytes.replace(o, bytes.size(), bytes);
@@ -907,6 +910,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     auto [r, off] = resolve(p, bytes, true, alignment, true);
     // [obj.lifetime] No load, store or initialization takes place. Keep
     // known bytes, bit masks and pointer provenance across the transition.
+    service_access(p.bits, bytes, true, LifetimeEffect::Begin);
     forget_members(*r, p, bytes);
     r->begin_object(off, bytes, object_type);
     bool array = args.size() == 8 ? args[6].bits : count > 1 || !args[4].bits;
@@ -964,6 +968,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     resolve(p, n, true, align, true);
     if (member)
       activate(p, 1, true);
+    service_access(p.bits, n, true, LifetimeEffect::Begin);
     forget_members(*r, p, n);
     r->begin_object(off, n, object_type);
     r->forget(off, n);
@@ -981,6 +986,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     auto &blocks = region->allocator_blocks;
     if (blocks.contains(offset))
       ub("lifetime", "overlapping active allocator storage");
+    service_access(p.bits, bytes, true, LifetimeEffect::Begin);
     blocks.emplace(offset, Region::NewObject{count, object_type, true});
     region->forget(offset, bytes);
     region->initialized.replace(offset, bytes, bytes, Inactive);
@@ -1003,6 +1009,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     if (!stride || it->second.size > (region.bytes.size() - offset) / stride)
       error("invalid allocator element layout");
     auto size = it->second.size * stride;
+    service_access(p.bits, size, true, LifetimeEffect::End);
     region.allocator_blocks.erase(it);
     region.initialized.replace(offset, size, size, Inactive);
     return 0;
@@ -1016,6 +1023,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     if (!std::has_single_bit(alignment))
       error("invalid allocation alignment");
     auto [region, offset] = resolve(p, size, true, alignment, true);
+    service_access(p.bits, size, true, LifetimeEffect::Begin);
     region->new_objects[offset].push_back(
         {size, object_type, bool(args[3].bits)});
     forget_members(*region, p, size);
@@ -1052,6 +1060,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       if (!args[2].bits && object_type != object.type)
         ub("deallocation", "type differs from the dynamically allocated type");
     } else {
+      service_access(p.bits, object.size, true, LifetimeEffect::End);
       region.end_object(offset, object.size, object.type);
       region.initialized.replace(offset, object.size, object.size, Inactive);
     }
@@ -1063,6 +1072,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   if (operation == "__cf_retire" && args.size() == 2) {
     auto size = args[1].bits;
     auto [region, offset] = resolve(args[0], size, false, 1, true);
+    service_access(args[0].bits, size, true, LifetimeEffect::End);
     region->initialized.replace(offset, size, size, Inactive);
     region->forget(offset, size);
     return 0;
@@ -1085,6 +1095,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       r->new_objects[off].push_back({n, object_type, false});
     if (p.origin.path && !paths[p.origin.path].subobject)
       activate(p, 1, true);
+    service_access(p.bits, n, true, LifetimeEffect::Begin);
     forget_members(*r, p, n);
     r->begin_object(off, n, object_type);
     if (args.size() == 6) {
@@ -1105,6 +1116,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   if (operation == "__cf_object_begin" && args.size() == 2) {
     auto n = args[1].bits;
     auto [r, off] = resolve(args[0], n, false, 1, true);
+    service_access(args[0].bits, n, true, LifetimeEffect::Begin);
     r->begin_object(off, n, object_type);
     return 0;
   }
@@ -1114,6 +1126,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     check_incarnation(*r, args[0]);
     if (!r->end_object(off, n, object_type))
       resolve(args[0], n);
+    service_access(args[0].bits, n, true, LifetimeEffect::End);
     auto p = args[0];
     if (!off && n == r->bytes.size() && r->complete.type == object_type &&
         !p.origin.path && !p.origin.subobject) {
@@ -1815,7 +1828,14 @@ void VM::execute_frame() {
         }
         return;
       }
-      v = builtin(callee, params, x.variadic_types);
+      if (detector) {
+        // A direct symbol or an indirect function name belongs to the IR.
+        // Keep the operation name without a lifetime type suffix.
+        auto name = string_view(callee).substr(0, callee.find('$'));
+        ServiceScope scope(service, {&x, name, current->id});
+        v = builtin(callee, params, x.variadic_types);
+      } else
+        v = builtin(callee, params, x.variadic_types);
       break;
     }
     case Jump:

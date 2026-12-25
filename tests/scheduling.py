@@ -122,6 +122,80 @@ def atomic_order_tests(explore):
     message(sent + " shared = 42;", load, False)
 
 
+def runtime_schedules(explore, run):
+    memory = """extern "C" void* memset(void*, int, unsigned long);
+extern "C" void* memcpy(void*, const void*, unsigned long);
+extern "C" void* memmove(void*, const void*, unsigned long);
+extern "C" int memcmp(const void*, const void*, unsigned long);
+extern "C" unsigned long strlen(const char*);
+char data[8], other[8];"""
+
+    def effects(path):
+        race = path["scheduling"]["race"]
+        return [race["first"], race["second"]]
+
+    for name, call, write in [
+            ("memset", "memset(data, 0, 3);", True),
+            ("memcpy", "memcpy(other, data, 3);", False),
+            ("memcpy", "memcpy(data, other, 3);", True),
+            ("memmove", "memmove(data + 2, data, 3);", False),
+            ("memcmp", "(void)memcmp(other, data, 3);", False),
+            ("strlen", "(void)strlen(data);", False)]:
+        paths = explore(program(call, "data[0] = 1;", "42", memory), [None, None])
+        for path in paths:
+            access, = [a for a in effects(path) if a["thread"] == 2]
+            assert access["service"] == name and access["write"] == write
+            assert access["bytes"] == ("1" if name == "strlen" else "3")
+            assert "lifetime" not in access and not access["atomic"]
+    # No conflict on an empty range, after the range, past a terminator
+    # or between reads. A call through a pointer keeps its original site.
+    for child, parent in [("memset(data, 1, 0);", "data[0] = 1;"),
+                          ("memset(data, 1, 3);", "data[3] = 1;"),
+                          ("(void)strlen(data);", "data[1] = 1;"),
+                          ("memcpy(other, data, 4);", "(void)strlen(data);")]:
+        explore(program(child, parent, "42", memory), [42, 42])
+    paths = explore(program("auto fn = &memset; fn(data, 1, 3);",
+                            "data[2] = 1;", "42", memory), [None, None])
+    for path in paths:
+        access, = [a for a in effects(path) if a["thread"] == 2]
+        assert access["operation"] == "indirect" and access["service"] == "memset"
+
+    # [intro.races] A placement new can start a lifetime without
+    # modifying any bits. The two transitions themselves conflict.
+    cells = """void* operator new(decltype(sizeof(0)), void*) noexcept;
+struct Cell { int n; }; Cell cells[2]{{42}, {0}};"""
+    start = "::new (&cells[0]) Cell;"
+    paths = explore(program(start, start, "42", cells), [None, None])
+    for path in paths:
+        for entry in effects(path):
+            assert entry["service"] == "__cf_placement"
+            assert entry["lifetime"] == "begin" and entry["bytes"] == "4"
+    explore(program(start, "::new (&cells[1]) Cell;", "42", cells), [42, 42])
+    explore(program(start, result="42", globals_=cells, after="pthread_join(id,nullptr); " + start),
+            [42, 42])
+    destroy = program("cells[0].~Cell();", "int n = cells[0].n; (void)n;", "42", cells)
+    read_first, destroy_first = run(destroy)["analysis"]["paths"]
+    effect = effects(read_first)[1]
+    assert effect["service"] == "__cf_object_end" and effect["lifetime"] == "end"
+    assert destroy_first["diagnostics"][0]["code"] == "E.vm.ub.lifetime"
+    for path in (read_first, destroy_first):
+        assert run(destroy, "replay", choices=path["choices"])["analysis"]["paths"] == [path]
+
+    # The join result belongs to thread 1 even when a blocked join
+    # completes on thread 2. Thread 3 performs an unordered store.
+    join = program("if(arg) shared = arg;",
+                   "Id other; pthread_create(&other, nullptr, work, &shared);"
+                   "pthread_join(id, &shared);", "42", "void *shared;",
+                   after="pthread_join(other, nullptr);")
+    tree = run(join)["analysis"]
+    assert tree["modeled_orders_exhausted"] and len(tree["paths"]) >= 3
+    for path in tree["paths"]:
+        a, b = sorted(effects(path), key=lambda v: v["thread"])
+        assert a["thread"] == 1 and b["thread"] == 3
+        assert a["service"] == "pthread_join" and a["bytes"] == "8"
+        assert run(join, "replay", choices=path["choices"])["analysis"]["paths"] == [path]
+
+
 def schedule_tests(job, submit, replay):
     def run(source, mode="explore", status="completed", **options):
         if mode == "explore":
@@ -224,6 +298,7 @@ def schedule_tests(job, submit, replay):
                       "n", "int shared, ready;")
     explore(publish, [1, 42])
     atomic_order_tests(explore)
+    runtime_schedules(explore, run)
 
     # Nested join merges the grandchild's clock before the child's
     # increment. Every route back to the parent must propagate both.

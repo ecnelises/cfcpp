@@ -4,11 +4,16 @@
 #include <unordered_map>
 
 namespace cf::ir {
+// Lifetime transitions conflict like writes even when no byte changes.
+enum class LifetimeEffect { None, Begin, End };
+
 struct MemoryAccess {
   Loc location;
   Op operation;
   uint64_t thread, epoch, step, address, bytes;
   bool write;
+  string service;
+  LifetimeEffect lifetime;
 };
 struct DataRace {
   MemoryAccess first, second;
@@ -33,7 +38,8 @@ public:
   void fence(uint64_t thread, MemoryOrder order);
   void access(const Inst &instruction, uint64_t step, uint64_t thread,
               uint64_t address, uint64_t bytes, bool write,
-              MemoryOrder order = MemoryOrder::SeqCst);
+              MemoryOrder order = MemoryOrder::SeqCst, string_view service = {},
+              LifetimeEffect lifetime = LifetimeEffect::None);
 
 private:
   struct Clock {
@@ -44,6 +50,8 @@ private:
     const Inst *instruction;
     uint64_t thread, tick, step, address, bytes;
     bool write;
+    string_view service;
+    LifetimeEffect lifetime;
     MemoryAccess evidence() const;
   };
   struct ThreadState {

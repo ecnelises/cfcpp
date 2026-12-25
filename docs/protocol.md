@@ -141,7 +141,11 @@ to the choices. It counts created and finished workers and tracked memory
 operations. A `race` gives both source locations, thread IDs, steps,
 operations, addresses, byte counts, access epochs, the first overlapping
 byte and the clock value visible to the second thread. Address and epoch
-fields are decimal strings. A `limit` is also listed in `limits_hit` even
+fields are decimal strings. A service access also identifies the
+`service` at the guest call site. The optional `lifetime` field
+distinguishes `begin` from `end`. Both set `write` for conflict
+detection, even when the representation stays unchanged.
+A `limit` is also listed in `limits_hit` even
 when the guest returned successfully. The [model and bounds](ANALYSIS-VM.md#thread-schedules)
 explain what `modeled_orders_exhausted` covers.
 
