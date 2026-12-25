@@ -353,6 +353,86 @@ static_assert(dealias(substitute(^^api::Any, {^^void})) == ^^const api::Item &);
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_dependent_arrays(self):
+            provider = """export module shapes;
+namespace impl {
+  template<class T, int N> using Row = T[N];
+}
+export namespace api {
+  template<class T, int N = 6, int M = N + 1>
+  using Grid = impl::Row<T, N>[M];
+  template<class T, int N> using Pair = impl::Row<T, N * 2>;
+  template<int N, class U = impl::Row<char, N>> using Data = U;
+  template<class T> using Open = T[][2];
+  int size(Grid<char> &a) {return sizeof(a);}
+}"""
+            self.write("use.cpp", """import shapes;
+static_assert(sizeof(api::Pair<int, 2>) == 4*sizeof(int));
+static_assert(sizeof(api::Data<42>) == 42);
+static_assert(sizeof(api::Data<0, char>) == 1);
+template<template<class, int> class A> int test(){return sizeof(A<char, 21>);}
+int main() {
+  api::Grid<char> x{};
+  api::Open<int> y = {{0, 1}, {2, 3}};
+  return test<api::Pair>() == 42 && y[1][1] == 3 ? api::size(x) : 0;
+}""")
+            for year in (20, 23, 26):
+                self.write("shapes.cppm", provider)
+                flags = (f"-std=c++{year}",)
+                self.invoke("", *flags, "-c", "shapes.cppm", "-o", "shapes.o",
+                            "--module-semantic-only", "--module-output=shapes.cfmi")
+                (self.path / "shapes.cppm").unlink()
+                self.invoke("", *flags, "-O2", "--module-file=shapes.cfmi", "use.cpp",
+                            "shapes.o", "-o", "app")
+                self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+            saved = json.loads((self.path / "shapes.cfmi").read_text())
+            self.assertNotIn("tokens", saved["units"][0])
+            public = {e["name"]: e for e in saved["exports"]}
+            self.assertNotIn("impl::Row", public)
+            params = public["api::Grid"]["patterns"][0]["parameters"]
+            self.assertEqual(params[1]["value_type"], "int")
+            self.assertEqual(params[2]["default_value"]["operator"], "+")
+            self.assertNotIn("declaration", params[2])
+            self.assertNotIn("default", params[2])
+            self.write("reflect.cpp", """#include <meta>
+import shapes;
+using namespace std::meta;
+static_assert(!can_substitute(^^api::Grid, {^^int, reflect_constant(0)}));
+static_assert(!can_substitute(^^api::Grid, {^^void}));
+static_assert(!can_substitute(^^api::Pair, {^^int, reflect_constant(-1)}));
+constexpr auto p = substitute(^^api::Grid, {^^char, reflect_constant(6u)});
+static_assert(template_of(p) == ^^api::Grid);
+static_assert(template_arguments_of(p)[1] == reflect_constant(6));
+static_assert(template_arguments_of(p)[2] == reflect_constant(7));
+static_assert(sizeof(typename [:p:]) == 42);""")
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=shapes.cfmi", "reflect.cpp")
+            self.write("bad.cpp", "import shapes;\napi::Data<0> invalid;")
+            problem = self.diagnostic("E.type.array", *flags, "-fsyntax-only",
+                                      "--module-file=shapes.cfmi", "bad.cpp")
+            self.assertTrue(problem["location"]["file"].endswith("shapes.cppm"))
+            for corrupt in (
+                    lambda t: t["api::Grid"]["parameters"][1].update(value_type="short"),
+                    lambda t: t["api::Grid"]["parameters"][2]["default_value"]
+                    ["left"].update(index=2),
+                    lambda t: t["api::Grid"]["parameters"][2]["default_value"]
+                    ["left"].update(index=0),
+                    lambda t: t["api::Grid"]["parameters"][2]["default_value"]
+                    .update(operator="="),
+                    lambda t: t["api::Grid"]["target"]["arguments"].reverse(),
+                    lambda t: t["api::Grid"]["target"]["arguments"][1]
+                    ["expression"].update(index=0),
+                    lambda t: t["impl::Row"]["target"].update(index=1),
+                    lambda t: t["impl::Row"]["target"]["layers"][0]["bound"].update(index=42),
+                    lambda t: t["api::Open"]["target"]["layers"][0].pop("bound"),
+                    lambda t: t["api::Open"]["target"]["layers"][1].update(kind="pointer")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    data = copy.deepcopy(saved)
+                    fields = data["units"][0]["declarations"]["templates"]
+                    corrupt({d["name"]: d for d in fields})
+                    self.write("bad.cfmi", json.dumps(data))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_arrays(self):
             self.write("layout.cppm", """export module layout;
 export struct ZItem { int n; };
@@ -480,12 +560,14 @@ consteval {
   });
 }
 export template<class T = Row> using RowPtr = T *;
+export template<class T, int N> using Rows = T[N];
 export int delta(Row r) {return r.key - r.value;}
 """)
             self.write("box.cppm", """export module box;
 export import generated_row;
 export struct Box { Row row; };
 export template<class T, class U = RowPtr<T>> using Path = U;
+export template<class T = Row, int N = 1> using Pairs = Rows<T, N * 2>;
 export int read(const Box &b){return delta(b.row);}""")
             self.write("bridge.cppm", """export module bridge;
 export import box;
@@ -503,6 +585,11 @@ constexpr auto path = substitute(^^Path, {^^Row});
 static_assert(template_of(path) == ^^Path);
 static_assert(template_arguments_of(path)[1] == ^^Row *);
 static_assert(dealias(path) == dealias(^^RowPtr<>));
+static_assert(!can_substitute(^^Pairs, {^^Row, reflect_constant(0)}));
+constexpr auto pair_type = substitute(^^Pairs, {});
+static_assert(template_arguments_of(pair_type)[0] == ^^Row);
+static_assert(template_arguments_of(pair_type)[1] == reflect_constant(1));
+static_assert(sizeof(typename [:pair_type:]) == 2*sizeof(Row));
 int main(){
   Box b{{21, 19}};
   return read(b) + sum(b.row);
@@ -834,8 +921,8 @@ int detail(int x);
                          "struct X{using T = int;};", "struct X{int (*f)(int);};",
                          "export template<class T> T f(T x);",
                          "export template<class... T> using A = int;",
-                         "export template<int N> using A = int;",
-                         "export template<class T> using A = T[3];",
+                         "export template<long N> using A = int;",
+                         "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}", 'extern "C" int g();',

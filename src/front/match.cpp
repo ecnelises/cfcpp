@@ -18,10 +18,18 @@ bool accepts_parameters(const vector<TemplateParam> &expected,
       if (arg.template_params &&
           !accepts_parameters(*param.template_params, *arg.template_params))
         return false;
-      if (!arg.type && param.declared.size() == 1 && arg.declared.size() == 1 &&
-          !param.declared[0].is("auto") && !arg.declared[0].is("auto") &&
-          !param.declared[0].is(arg.declared[0].text))
-        return false;
+      if (!arg.type) {
+        auto simple = [](const TemplateParam &p) -> string_view {
+          if (p.value_type)
+            return p.value_type->name;
+          if (p.declared.size() == 1 && !p.declared.front().is("auto"))
+            return p.declared.front().text;
+          return {};
+        };
+        auto a = simple(param), b = simple(arg);
+        if (!a.empty() && !b.empty() && a != b)
+          return false;
+      }
       if (arg.pack)
         break;
       ++index;

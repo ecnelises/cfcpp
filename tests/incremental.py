@@ -150,6 +150,28 @@ export int offset(){return 34;}"""
             self.assertNotEqual(before["units"], after["units"])
             self.assertEqual(self.compiled(self.build(*flags, result=42)), set())
 
+        def test_semantic_array_bound(self):
+            source = """export module grid;
+template<class T, int N, int M = N + 1> using Buffer = T[M];
+export template<int N> using Batch = Buffer<char, N>;"""
+            self.write("grid.cppm", source)
+            self.write("layout.cppm", "export module layout;\nexport import grid;\n"
+                       "export template<int N = 20> using View = Batch<N * 2>;")
+            self.write("main.cpp", "import layout;\nint main(){return sizeof(View<>);}")
+            self.write("other.cpp", "void unrelated(){}")
+            sources = ("grid.cppm", "layout.cppm", "main.cpp", "other.cpp")
+            flags = ("--semantic-module=grid", "--semantic-module=layout", *sources)
+            first = self.build(*flags, result=41)
+            grid = Path(first["grid.cppm"]["interface"])
+            before = json.loads(grid.read_text())
+            self.write("grid.cppm", source.replace("N + 1", "N + 2"))
+            self.assertEqual(self.compiled(self.build(*flags, result=42)),
+                             set(sources) - {"other.cpp"})
+            after = json.loads(grid.read_text())
+            self.assertEqual(before["exports"], after["exports"])
+            self.assertNotEqual(before["units"], after["units"])
+            self.assertEqual(self.compiled(self.build(*flags, result=42)), set())
+
         def test_definition_indexes(self):
             header = "template<class T = int> struct Inner;\n" \
                      "template<class U = Inner<>> struct Box;\n" \

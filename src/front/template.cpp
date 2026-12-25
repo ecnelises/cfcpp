@@ -303,6 +303,8 @@ void Parser::template_parameters(Template &def) {
         param.declared.erase(param.declared.begin() + name_index);
       if (param.pack)
         param.declared.erase(param.declared.begin() + name_index - 1);
+      if (param.declared.size() == 1 && param.declared.front().is("int"))
+        param.value_type = ty[K::Int];
     }
     if (end < part.size()) {
       if (param.pack)
@@ -1248,10 +1250,10 @@ string Parser::bind(const Template &def, TemplateArguments args,
                         Expr expr) {
     bool deduced_type = std::ranges::any_of(
         param.declared, [](const Token &token) { return token.is("auto"); });
-    Ty declared = nullptr;
-    if (!param.declared.empty() &&
-        !(param.declared.size() == 1 && deduced_type)) {
-      Parser type(ctx, param.declared);
+    Ty declared = param.value_type;
+    if (declared || (!param.declared.empty() &&
+                     !(param.declared.size() == 1 && deduced_type))) {
+      Parser type(ctx, declared ? Tokens{} : param.declared);
       type.ns = def.scope;
       type.owner = def.friend_class ? def.friend_class : def.owner;
       type.scopes = def.environment;
@@ -1259,9 +1261,11 @@ string Parser::bind(const Template &def, TemplateArguments args,
       type.template_depth = template_depth;
       // A template parameter following a deduced pack may expand it
       // in its type, independently of any expansion in the signature.
-      if (!scopes.back().packs.empty())
-        type.expand_packs();
-      declared = type.type_id();
+      if (!declared) {
+        if (!scopes.back().packs.empty())
+          type.expand_packs();
+        declared = type.type_id();
+      }
       // [temp.arg.nontype] A placeholder for a deduced class type uses
       // deduction guides before the invented declaration is initialized.
       // The deduced type participates in specialization identity even for

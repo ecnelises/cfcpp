@@ -5,11 +5,38 @@
 #include <charconv>
 
 namespace cf::front {
+Json DependentValue::json() const {
+  auto site = loc;
+  site.site = 0;
+  Json result{{"location", site.json()}};
+  if (parameter) {
+    result["kind"] = "value-parameter";
+    result["index"] = int(*parameter);
+  } else if (!left) {
+    result["kind"] = "integer";
+    result["value"] = literal;
+  } else {
+    result["kind"] = right ? "binary" : "unary";
+    result["operator"] = op;
+    result["left"] = left->json();
+    if (right)
+      result["right"] = right->json();
+  }
+  return result;
+}
+
+bool DependentValue::operation(string_view op, bool unary) {
+  if (op == "+" || op == "-")
+    return true;
+  return unary ? op == "~"
+               : op == "*" || op == "/" || op == "%" || op == "^" ||
+                     op == "|" || op == "&" || op == "<<" || op == ">>";
+}
+
 // Stay within a domain where every operand has type int. In particular,
 // never discard a user-defined conversion, overload or lookup obligation.
 bool DependentValue::supported(const TemplateParam &param) {
-  return !param.type && param.declared.size() == 1 &&
-         param.declared.front().is("int");
+  return !param.type && param.value_type && param.value_type->k == K::Int;
 }
 
 namespace {
@@ -37,7 +64,7 @@ struct ValueReader {
     }
     auto node = std::make_shared<DependentValue>();
     node->loc = token.loc;
-    if (token.is("+") || token.is("-") || token.is("~")) {
+    if (DependentValue::operation(token.text, true)) {
       node->op = token.text;
       node->left = primary(depth + 1);
       if (!node->left)
@@ -66,10 +93,7 @@ struct ValueReader {
     while (left && !input.empty()) {
       const auto &op = input.front();
       int prec = precedence(op.text);
-      if (prec < min ||
-          !(op.is("+") || op.is("-") || op.is("*") || op.is("/") ||
-            op.is("%") || op.is("^") || op.is("|") || op.is("&") ||
-            op.is("<<") || op.is(">>")))
+      if (prec < min || !DependentValue::operation(op.text, false))
         break;
       next();
       auto right = expression(prec + 1, depth + 1);

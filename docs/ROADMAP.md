@@ -66,9 +66,10 @@ library requirement with a reproducible example.
    import-only images, including private fragment edits and external
    providers. [Standalone declarations](modules.md#declaration-only-interfaces)
    cover ordinary functions, aliases, simple aggregates (including
-   reflection-generated fields), type-only alias templates with defaults
-   and re-exported dependencies. Extend this representation to non-type
-   arguments and classes with members that require instantiation.
+   reflection-generated fields), alias templates with type and `int`
+   parameters, dependent defaults, array bounds and re-exported
+   dependencies. Extend this representation to other constant arguments
+   and classes with members that require instantiation.
 4. Extend the [reflection](reflection.md) evaluation context and staged
    aggregate definitions to other stateful queries. Compare failed
    probes, successful injections and visibility after import.

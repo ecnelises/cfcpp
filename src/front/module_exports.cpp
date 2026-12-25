@@ -26,24 +26,6 @@ Json spell(const Tokens &tokens) {
 
 Json type_pattern(const DependentType &type, const Map<string> &domains);
 
-Json value_pattern(const DependentValue &value) {
-  Json result{{"location", location(value.loc)}};
-  if (value.parameter) {
-    result["kind"] = "value-parameter";
-    result["index"] = int(*value.parameter);
-  } else if (!value.left) {
-    result["kind"] = "integer";
-    result["value"] = value.literal;
-  } else {
-    result["kind"] = value.right ? "binary" : "unary";
-    result["operator"] = value.op;
-    result["left"] = value_pattern(*value.left);
-    if (value.right)
-      result["right"] = value_pattern(*value.right);
-  }
-  return result;
-}
-
 Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
                 bool semantic) {
   Json::Array result;
@@ -55,7 +37,10 @@ Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
                {"pack", p.pack}};
     if (p.template_params)
       param["parameters"] = parameters(*p.template_params, domains, semantic);
-    if (!p.declared.empty())
+    // A replay interface may re-export a declaration-only dependency.
+    if (p.value_type && (semantic || p.declared.empty()))
+      param["value_type"] = p.value_type->name;
+    else if (!p.declared.empty())
       param["declaration"] = spell(p.declared);
     if (!p.template_constraint.empty())
       param["constraint"] = spell(p.template_constraint);
@@ -64,7 +49,7 @@ Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
     if (p.default_type)
       param["default_type"] = type_pattern(*p.default_type, domains);
     if (p.default_value)
-      param["default_value"] = value_pattern(*p.default_value);
+      param["default_value"] = p.default_value->json();
     result.push_back(std::move(param));
   }
   return result;
@@ -103,7 +88,7 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
       if (auto type = std::get_if<DependentType>(&arg))
         arguments.push_back(type_pattern(*type, domains));
       else
-        arguments.push_back(value_pattern(*std::get<ValuePattern>(arg)));
+        arguments.push_back(std::get<ValuePattern>(arg)->json());
     }
     result["arguments"] = std::move(arguments);
     if (application.arguments.size() < application.arity())
@@ -121,7 +106,7 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
                              {"const", layer.cv.constant},
                              {"volatile", layer.cv.vol}});
     if (layer.bound)
-      layers.back()["bound"] = value_pattern(*layer.bound);
+      layers.back()["bound"] = layer.bound->json();
   }
   result["layers"] = std::move(layers);
   return result;

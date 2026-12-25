@@ -43,6 +43,8 @@ struct DependentValue {
   string op;
   ValuePattern left, right;
 
+  Json json() const;
+  static bool operation(string_view op, bool unary);
   static bool supported(const TemplateParam &param);
   static ValuePattern parse(const Template &def, std::span<const Token> tokens);
   Result<Expr>

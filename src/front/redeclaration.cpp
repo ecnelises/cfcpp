@@ -144,6 +144,10 @@ string key(std::span<const Token> tokens, const Names &names) {
   }
   return value;
 }
+string parameter_key(const TemplateParam &p, const Names &names) {
+  return p.value_type ? p.value_type->name + " " : key(p.declared, names);
+}
+
 bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
                 Names &left, Names &right) {
   if (a.size() != b.size())
@@ -154,7 +158,7 @@ bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
     if (x.pack != y.pack || x.type != y.type ||
         x.template_kind != y.template_kind ||
         bool(x.template_params) != bool(y.template_params) ||
-        key(x.declared, left) != key(y.declared, right))
+        parameter_key(x, left) != parameter_key(y, right))
       return false;
     if (x.template_params) {
       auto nested_left = left, nested_right = right;
@@ -398,7 +402,7 @@ std::optional<string> template_identity(const Template &def) {
       out += p.type ? 'T' : 'V';
       if (p.pack)
         out += '*';
-      add(key(p.declared, names));
+      add(parameter_key(p, names));
       if (p.template_params) {
         out += to_string(int(p.template_kind));
         auto inner = names;

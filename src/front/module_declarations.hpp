@@ -62,20 +62,24 @@ struct ModuleDeclarations {
     std::optional<Type> fixed;
     string application;
     vector<Pattern> arguments;
+    // Only a template-id argument may be an integer expression.
+    ValuePattern value;
     static Pattern capture(const Context &ctx, const ModuleScope &scope,
                            const DependentType &type, unsigned depth = 0);
     DependentType intern(Context &ctx, const ModuleScope &scope) const;
   };
-  struct TypeParameter {
+  struct AliasParameter {
     string name;
+    bool type = true;
     std::optional<Pattern> fallback;
+    ValuePattern default_value;
   };
   struct AliasTemplate {
     string name;
     Loc location, declaration;
     bool exported;
     Pattern target;
-    vector<TypeParameter> parameters;
+    vector<AliasParameter> parameters;
   };
   struct Alias {
     Loc location;

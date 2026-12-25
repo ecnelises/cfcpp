@@ -196,7 +196,7 @@ rebuild test exercises this distinction.
 ## Declaration-only interfaces
 
 For a named module containing ordinary non-inline free functions,
-simple aggregates, aliases or type-only alias templates, use
+simple aggregates, aliases or unconstrained alias templates, use
 `--module-semantic-only` with `--precompile` or `--module-output`.
 The engine equivalent is `cf::ModuleOutput::Semantic`. The import path
 and the requirement to link the provider object are the same as for
@@ -243,11 +243,21 @@ layout on every target. They also import the result of a C++26
 template, after deleting the original source files. The producer needs
 the generator, while downstream code can reflect directly on its result.
 
-A type-only alias template may use plain type parameters, an earlier
-alias template, a fixed fundamental type or a named class. Supported
-declarators include cv-qualification, pointers and references.
-[Parameter defaults](../tests/modules.py) can refer to earlier
-parameters. An application contains the original binding and its
+An alias template may use plain type parameters, `int` parameters,
+earlier aliases, fixed fundamental types and named classes. Supported
+declarators include cv-qualification, pointers, references and arrays.
+[Parameter defaults](../tests/modules.py) can refer to earlier parameters.
+Array bounds and integer arguments can use those integer parameters,
+decimal literals and built-in integer arithmetic or bitwise operators.
+For example, a provider can publish both of these declarations.
+
+```cpp
+export template<class T, int N> using Row = T[N];
+export template<class T, int N, int M = N + 1> using Grid = Row<T, N>[M];
+```
+
+An importer can form `Grid<char, 6>` or reflect on its three arguments
+without loading the original source. An application contains the original binding and its
 explicit arguments. The importer resolves that binding before use
 and checks argument positions and declaration order. A hidden
 `template<class T> using Ptr = T*;` can supply the target of a public
@@ -255,7 +265,7 @@ alias without adding `Ptr` to the consumer's lookup scope.
 
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for class and function
-templates, constrained aliases, packs, constant template parameters,
+templates, constrained aliases, packs, constant parameters of other types,
 default function arguments, bases, member functions, member initializers,
 inline definitions, header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.

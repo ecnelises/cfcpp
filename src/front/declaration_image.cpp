@@ -77,11 +77,14 @@ using Pattern = ModuleDeclarations::Pattern;
 
 Json describe(const Pattern &p) {
   Json::Array layers;
-  for (auto &layer : p.layers)
+  for (auto &layer : p.layers) {
     layers.emplace_back(Json{{"kind", kind_name(layer.kind)},
                              {"location", site(layer.loc)},
                              {"const", layer.cv.constant},
                              {"volatile", layer.cv.vol}});
+    if (layer.bound)
+      layers.back()["bound"] = layer.bound->json();
+  }
   Json row{{"location", site(p.location)},
            {"const", p.cv.constant},
            {"volatile", p.cv.vol},
@@ -97,20 +100,60 @@ Json describe(const Pattern &p) {
     row["name"] = p.application;
     Json::Array arguments;
     for (auto &arg : p.arguments)
-      arguments.push_back(describe(arg));
+      if (arg.value)
+        arguments.emplace_back(
+            Json{{"kind", "value"}, {"expression", arg.value->json()}});
+      else
+        arguments.push_back(describe(arg));
     row["arguments"] = std::move(arguments);
   }
   return row;
 }
 
-Pattern read_pattern(const Json &row, size_t visible, unsigned depth = 0) {
+using Parameters = vector<ModuleDeclarations::AliasParameter>;
+
+// A value expression can refer only to earlier integer parameters. Read
+// just the operators admitted by the source binder. The source grammar
+// limits an expression to 64 primaries and at most 63 binary operators.
+ValuePattern read_value(const Json &row, const Parameters &visible) {
+  unsigned remaining = 127;
+  auto read = [&](auto &&self, const Json &part,
+                  unsigned depth) -> ValuePattern {
+    require(depth < 64 && remaining != 0);
+    --remaining;
+    auto node = std::make_shared<DependentValue>();
+    node->loc = site(part);
+    auto &kind = part.at("kind").str();
+    if (kind == "integer") {
+      node->literal = part.at("value").integer();
+      require(node->literal >= 0);
+    } else if (kind == "value-parameter") {
+      auto i = part.at("index").integer();
+      require(i >= 0 && size_t(i) < visible.size() && !visible[i].type);
+      node->parameter = size_t(i);
+    } else {
+      require(kind == "binary" || kind == "unary");
+      node->op = part.at("operator").str();
+      require(DependentValue::operation(node->op, kind == "unary"));
+      node->left = self(self, part.at("left"), depth + 1);
+      if (kind == "binary")
+        node->right = self(self, part.at("right"), depth + 1);
+    }
+    return node;
+  };
+  return read(read, row, 0);
+}
+
+Pattern read_pattern(const Json &row, const Parameters &visible,
+                     unsigned depth = 0) {
   require(depth < 96);
   Pattern result{site(row),
                  {row.at("const").boolean(), row.at("volatile").boolean()}};
   auto &kind = row.at("kind").str();
   if (kind == "parameter") {
     auto index = row.at("index").integer();
-    require(index >= 0 && size_t(index) < visible);
+    require(index >= 0 && size_t(index) < visible.size() &&
+            visible[index].type);
     result.parameter = size_t(index);
   } else if (kind == "type")
     result.fixed = type(row.at("type"));
@@ -119,17 +162,32 @@ Pattern read_pattern(const Json &row, size_t visible, unsigned depth = 0) {
     result.application = row.at("name").str();
     require(!result.application.empty());
     for (auto &arg : row.at("arguments").array())
-      result.arguments.push_back(read_pattern(arg, visible, depth + 1));
+      if (arg.at("kind").str() == "value")
+        result.arguments.emplace_back().value =
+            read_value(arg.at("expression"), visible);
+      else
+        result.arguments.push_back(read_pattern(arg, visible, depth + 1));
   }
   auto &layers = row.at("layers").array();
   require(layers.size() <= ModuleDeclarations::max_layers);
   for (auto &layer : layers) {
     DependentType::Cv cv{layer.at("const").boolean(),
                          layer.at("volatile").boolean()};
-    auto op = layer_kind(layer);
-    require(op == K::Ptr ||
-            (&layer == &layers.back() && !cv.constant && !cv.vol));
-    result.layers.push_back({op, site(layer), cv});
+    auto &bound = layer.get("bound");
+    if (layer.at("kind").str() == "array") {
+      require(!cv.constant && !cv.vol);
+      require(!bound.null() || &layer == &layers.back());
+      result.layers.push_back(
+          {K::Array, site(layer), cv,
+           bound.null() ? nullptr : read_value(bound, visible)});
+    } else {
+      require(bound.null() &&
+              (result.layers.empty() || result.layers.back().kind != K::Array));
+      auto op = layer_kind(layer);
+      require(op == K::Ptr ||
+              (&layer == &layers.back() && !cv.constant && !cv.vol));
+      result.layers.push_back({op, site(layer), cv});
+    }
   }
   return result;
 }
@@ -214,6 +272,10 @@ Json ModuleDeclarations::json() const {
     Json::Array params;
     for (auto &param : def.parameters) {
       Json item{{"name", param.name}};
+      if (!param.type)
+        item["value_type"] = "int";
+      if (param.default_value)
+        item["default_value"] = param.default_value->json();
       if (param.fallback)
         item["default_type"] = describe(*param.fallback);
       params.push_back(std::move(item));
@@ -314,23 +376,34 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     auto &params = row.at("parameters").array();
     require(!params.empty());
     AliasTemplate entry{qualified(row), site(row), site(row, "declaration"),
-                        row.at("exported").boolean(),
-                        read_pattern(row.at("target"), params.size())};
+                        row.at("exported").boolean()};
     FileSet seen;
     bool defaults = false;
     for (auto &p : params) {
       auto &id = p.at("name").str();
       identifier(id, dialect);
       require(seen.insert(id).second);
-      TypeParameter item{id};
+      AliasParameter item{id};
+      if (!p.get("value_type").null()) {
+        require(p.at("value_type").str() == "int");
+        item.type = false;
+      }
       if (!p.get("default_type").null()) {
-        item.fallback =
-            read_pattern(p.at("default_type"), entry.parameters.size());
+        require(item.type);
+        item.fallback = read_pattern(p.at("default_type"), entry.parameters);
+      }
+      if (!p.get("default_value").null()) {
+        require(!item.type);
+        item.default_value =
+            read_value(p.at("default_value"), entry.parameters);
+      }
+      if (item.fallback || item.default_value)
         defaults = true;
-      } else
+      else
         require(!defaults);
       entry.parameters.push_back(std::move(item));
     }
+    entry.target = read_pattern(row.at("target"), entry.parameters);
     result.templates.push_back(std::move(entry));
   }
   for (auto &row : stored.at("functions").array()) {

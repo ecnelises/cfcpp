@@ -595,6 +595,9 @@ struct TemplateParam {
   ValuePattern default_value;
   // Parameter renaming on a redeclaration must not rewrite ODR evidence.
   std::shared_ptr<const Tokens> written_fallback;
+  // A known constant parameter type needs no declaration replay. Keep the
+  // source declarator separately when one was supplied by the parser.
+  Ty value_type = nullptr;
   bool has_default() const {
     return default_type || default_value || !fallback.empty();
   }

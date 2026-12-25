@@ -27,9 +27,6 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     unsigned depth) {
   if (depth >= 96 || type.layers.size() > max_layers)
     unsupported(type.loc, "a deeply nested alias template pattern");
-  for (auto &layer : type.layers)
-    if (layer.kind == K::Array)
-      unsupported(layer.loc, "a dependent array bound");
   Pattern p{type.loc, type.cv, type.layers, type.parameter};
   if (type.fixed)
     p.fixed = Type::capture(ctx, scope, type.fixed, type.loc);
@@ -39,10 +36,10 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     if (find_alias(ctx, scope, p.application) != use.pattern)
       unsupported(type.loc, "an unbound template-id");
     for (auto &arg : use.arguments) {
-      auto item = std::get_if<DependentType>(&arg);
-      if (!item)
-        unsupported(type.loc, "a non-type template argument");
-      p.arguments.push_back(capture(ctx, scope, *item, depth + 1));
+      if (auto item = std::get_if<DependentType>(&arg))
+        p.arguments.push_back(capture(ctx, scope, *item, depth + 1));
+      else
+        p.arguments.emplace_back().value = std::get<ValuePattern>(arg);
     }
   }
   return p;
@@ -64,7 +61,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           def->unit_local || def->partial || def->params.empty() ||
           !def->constraint.empty() || !def->trailing.empty() ||
           items.size() != 1)
-        unsupported(def->loc, "a template other than a type-only alias");
+        unsupported(def->loc, "a template other than an unconstrained alias");
       ordered.push_back(def);
     }
   }
@@ -76,10 +73,12 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                         def->alias_location, def->exported,
                         Pattern::capture(ctx, scope, *def->alias_type)};
     for (auto &param : def->params) {
-      if (!param.type || param.pack || param.template_params ||
-          (param.has_default() && !param.default_type))
+      if (param.pack || param.template_params ||
+          (!param.type && !DependentValue::supported(param)) ||
+          (param.has_default() && !param.default_type && !param.default_value))
         unsupported(def->loc, "an alias template parameter or default");
-      TypeParameter item{param.name};
+      AliasParameter item{param.name, param.type};
+      item.default_value = param.default_value;
       if (param.default_type)
         item.fallback = Pattern::capture(ctx, scope, *param.default_type);
       entry.parameters.push_back(std::move(item));
@@ -106,8 +105,15 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
     if (!def || !TemplateMatch::resolved_arguments(*def, arguments.size()))
       invalid(location, "template-id");
     DependentApplication call{def, location};
-    for (auto &arg : arguments)
-      call.arguments.emplace_back(arg.intern(ctx, scope));
+    for (auto &arg : arguments) {
+      auto &param = def->params[call.arguments.size()];
+      if (param.type == bool(arg.value))
+        invalid(location, "template argument kind");
+      if (arg.value)
+        call.arguments.emplace_back(arg.value);
+      else
+        call.arguments.emplace_back(arg.intern(ctx, scope));
+    }
     result.nested = std::make_shared<DependentApplication>(std::move(call));
   }
   return result;
@@ -131,6 +137,11 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     for (auto &item : entry.parameters) {
       auto &param = def.params.emplace_back();
       param.name = item.name;
+      param.type = item.type;
+      if (!item.type) {
+        param.value_type = ctx.types[K::Int];
+        param.default_value = item.default_value;
+      }
       if (item.fallback)
         param.default_type =
             std::make_shared<DependentType>(item.fallback->intern(ctx, scope));
