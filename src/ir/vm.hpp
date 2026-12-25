@@ -34,6 +34,9 @@ class VM {
     // Width of a zero character at the end of an exposed string buffer.
     // The library's private capacity pointers keep the original bounds.
     uint8_t terminator = 0;
+    bool subobject = false;
+    // Zero is a storage pointer without a tracked complete object.
+    uint32_t incarnation = 0;
     bool operator==(const Provenance &) const = default;
   };
   enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew, Allocator };
@@ -83,6 +86,15 @@ class VM {
     // Byte states still reject accesses to destroyed members. Track their
     // enclosing placement objects independently, even at the same offset.
     std::map<size_t, vector<Placement>> active;
+    // Track explicit complete objects spanning one storage region. A
+    // member at offset zero must not displace its enclosing identity.
+    struct Complete {
+      string_view type;
+      uint32_t incarnation = 0;
+      bool immutable = false, live = false;
+    } complete;
+    string_view array_element;
+    size_t stride = 0;
     struct ActiveMember {
       int extent, index;
     };
@@ -173,6 +185,8 @@ class VM {
   std::map<uint64_t, Region> memory;
   uint32_t rand_state = 1;
   uint64_t next = 0x10000, used = 0, registers = 0;
+  size_t library_caller() const;
+  const Loc &observation_location() const;
   [[noreturn]] void error(string message, string code = "E.vm") const;
   [[noreturn]] void ub(string reason, string message) const;
   Value alloc(size_t n, Storage storage, bool initialized = false,
@@ -184,6 +198,13 @@ class VM {
                                       bool storage_only = false,
                                       int bit_end = 0, int bit_begin = 0);
   Value project(Value p, const Inst &inst, uint64_t index);
+  void begin_complete(Region &region, Value &p, size_t n, string_view type,
+                      bool immutable, LifetimeTrace::Action action);
+  void check_incarnation(const Region &region, Value p) const;
+  Value launder(Value p, size_t n, size_t alignment, string_view type);
+  bool can_designate(string_view actual, string_view requested) const;
+  bool array_element(const Region &region, Value p, size_t n,
+                     string_view type) const;
   void activate(Value p, size_t count, bool explicit_init);
   void check_members(const Region &r, Value p, size_t n, bool writing,
                      int bit_end = 0) const;

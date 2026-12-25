@@ -2,6 +2,7 @@
 #include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/reflection.hpp"
+#include "front/union.hpp"
 #include <algorithm>
 #include <functional>
 
@@ -412,6 +413,13 @@ void Lower::declare(Variable *v) {
   }
   int p = allocate(v->type);
   locals[v] = p;
+  if (checked && !v->type->array() && !v->type->ref())
+    out.code.back().symbol = describe_type(module, v->type);
+  if (checked && v->type->array() &&
+      (ctx.opt.dialect.year >= 26 || v->type->elem->array()))
+    external("__cf_array_object$" + similar_type_id(v->type->elem), ir::Void,
+             {p, b.literal(v->type->size(), ir::U64),
+              b.literal(v->type->elem->size(), ir::U64)});
   if (checked && v->indeterminate)
     external("__cf_indeterminate", ir::Void, {p});
   if (v->init) {

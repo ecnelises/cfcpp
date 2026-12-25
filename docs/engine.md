@@ -61,6 +61,34 @@ Override just the services you need and assign the provider to `RunOptions::serv
 
 The engine still uses host floating-point facilities and UTC calendar conversion. VM limits do not bound all frontend work. Run untrusted jobs in an isolated environment.
 
+## Object lifetime observation
+
+The [object replacement example](../examples/launder.cpp) uses
+`--trace-lifetime` on the checked VM. The equivalent request uses
+`"observe": ["lifetime"]`. Within `cfcpp.lifetime/1`, each `id` identifies
+an event in this run. A `cause` refers back to an earlier event.
+
+| Event | What to inspect |
+|---|---|
+| `object.begin` | The operation and type, plus the previous type and `transparent` for a replacement |
+| `object.end` | An observed explicit destruction of the complete object |
+| `pointer.launder` | The input pointer generation, when tracked, and the generation of the result |
+| `pointer.stale` | The generation rejected by the access and the current generation |
+
+Each row has a source location and VM step. `storage` is a run-local
+ordinal. `offset` and `bytes` are decimal strings. The `generation`
+identifies pointers that can continue to designate a tracked complete
+object in this storage. Zero indicates an untracked binding. Transparent
+replacement starts a new lifetime while preserving this generation.
+Compiler-created locals may already have a generation at the first
+observed operation. An event with `previous_generation` can identify
+that earlier binding even when no event created it.
+
+This is a bounded log of [selected transitions](vm.md#explicit-replacement-and-laundering).
+The [protocol tests](../tests/protocol.py) compare enabled, disabled,
+truncated and replayed logs. For an exploration the log belongs to the
+first path. Replay another path's choices to inspect its history.
+
 ## Range-for lifetime observation
 
 Run the [same source](../examples/range-lifetime.cpp) under two editions.

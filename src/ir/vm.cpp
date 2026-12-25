@@ -209,24 +209,36 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   active.erase(active.upper_bound(at), active.lower_bound(at + n));
   return true;
 }
-[[noreturn]] void VM::error(string s, string code) const {
-  // Anchor a failure inside the target library at its user call. Stop
-  // at a callback written by the user, even if another library wrapper
-  // appears further up the stack. Keep the failing instruction as a note.
-  auto &trace = current->trace;
-  size_t frames = trace.size();
+size_t VM::library_caller() const {
+  // Stop at a callback written by the user, even if another library
+  // wrapper appears further up the stack.
+  const auto &trace = current->trace;
   auto library = [&](size_t i) { return fns.at(trace[i].second)->library; };
+  size_t frames = trace.size();
+  if (!frames || !trace.back().first || !library(frames - 1))
+    return 0;
+  while (frames > 1 && library(frames - 2) && trace[frames - 2].first)
+    --frames;
+  return frames;
+}
+
+const Loc &VM::observation_location() const {
+  if (auto caller = library_caller())
+    return current->trace[caller - 1].first;
+  return loc;
+}
+
+[[noreturn]] void VM::error(string s, string code) const {
+  // Anchor a failure inside the target library at its user call and
+  // keep the failing instruction as a note.
+  auto &trace = current->trace;
   bool precondition = code == "E.vm.ub.precondition";
   bool checked = code.starts_with("E.vm.ub.") ||
                  code.starts_with("E.vm.erroneous.") ||
                  code == "E.vm.terminate" || code == "E.vm.breakpoint" ||
                  code == "E.vm.contract";
-  bool at_call = checked && frames && trace.back().first && library(frames - 1);
-  if (at_call) {
-    while (frames > 1 && library(frames - 1) && library(frames - 2) &&
-           trace[frames - 2].first)
-      --frames;
-  }
+  auto at_call = checked ? library_caller() : 0;
+  size_t frames = at_call ? at_call : trace.size();
   Error ex(at_call ? trace[frames - 1].first : loc, std::move(s),
            strict ? "E.constexpr" : std::move(code));
   if (at_call) {
@@ -304,6 +316,8 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
       n > p.origin.hi - p.bits || off > r.bytes.size() ||
       n > r.bytes.size() - off)
     ub("bounds", "out-of-bounds access");
+  if (!storage_only && n)
+    check_incarnation(r, p);
   if (!storage_only && n &&
       string_view(r.initialized).substr(off, n).find_first_of(inactive_bytes) !=
           string_view::npos)
@@ -857,7 +871,27 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   auto object_type = separator == string::npos
                          ? string_view{}
                          : string_view(name).substr(separator + 1);
-  if (!strict && operation == "__cf_start_lifetime_as" && args.size() == 6) {
+  if (operation == "__cf_launder" && args.size() == 3) {
+    auto p = launder(args[0], args[1].bits, args[2].bits, object_type);
+    if (lifetime)
+      lifetime->observe(
+          observation_location(), steps, p.origin.owner, object_type,
+          {LifetimeTrace::Action::Launder, args[0].origin.incarnation,
+           p.origin.incarnation, p.bits - p.origin.owner, args[1].bits});
+    return p;
+  }
+  if (operation == "__cf_array_object" && args.size() == 3) {
+    auto p = args[0];
+    auto [region, off] = resolve(p, args[1].bits, false, 1, true);
+    if (!off && !p.origin.path && !p.origin.subobject &&
+        args[1].bits == region->bytes.size() && !region->stride) {
+      region->array_element = object_type;
+      region->stride = args[2].bits;
+    }
+    return 0;
+  }
+  if (!strict && operation == "__cf_start_lifetime_as" &&
+      (args.size() == 6 || args.size() == 8)) {
     auto p = args[0];
     auto count = args[1].bits, stride = args[2].bits, alignment = args[3].bits;
     if (!stride || !std::has_single_bit(alignment))
@@ -875,6 +909,14 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     // known bytes, bit masks and pointer provenance across the transition.
     forget_members(*r, p, bytes);
     r->begin_object(off, bytes, object_type);
+    bool array = args.size() == 8 ? args[6].bits : count > 1 || !args[4].bits;
+    if (!array && args.size() == 8) {
+      begin_complete(*r, p, bytes, object_type, args[7].bits,
+                     LifetimeTrace::Action::Start);
+    } else if (!off && bytes == r->bytes.size() && array) {
+      r->array_element = object_type;
+      r->stride = stride;
+    }
     for (auto i = off; i < off + bytes; ++i) {
       char &state = r->initialized[i];
       if (!args[4].bits)
@@ -967,7 +1009,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   }
   if (strict && operation == "__cf_nonconstant_allocation")
     error("non-replaceable allocation in a constant expression");
-  if (operation == "__cf_new_object" && args.size() == 4) {
+  if (operation == "__cf_new_object" &&
+      (args.size() == 4 || args.size() == 6)) {
     auto p = args[0];
     auto size = args[1].bits, alignment = args[2].bits;
     if (!std::has_single_bit(alignment))
@@ -977,6 +1020,15 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
         {size, object_type, bool(args[3].bits)});
     forget_members(*region, p, size);
     region->begin_object(offset, size, object_type);
+    if (args.size() == 6) {
+      if (!args[3].bits)
+        begin_complete(*region, p, size, object_type, args[4].bits,
+                       LifetimeTrace::Action::New);
+      else if (!offset && size == region->bytes.size()) {
+        region->array_element = object_type;
+        region->stride = args[5].bits;
+      }
+    }
     region->forget(offset, size);
     region->initialized.replace(offset, size, size, Uninitialized);
     return p;
@@ -994,6 +1046,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       ub("deallocation", "pointer does not designate a dynamic object");
     auto object = it->second.back();
     if (operation == "__cf_delete_object") {
+      check_incarnation(region, p);
       if (object.array != bool(args[1].bits))
         ub("deallocation", "array and scalar new/delete mismatch");
       if (!args[2].bits && object_type != object.type)
@@ -1015,7 +1068,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     return 0;
   }
   if ((operation == "__cf_construct_at" || operation == "__cf_placement") &&
-      (args.size() == 3 || args.size() == 4)) {
+      (args.size() == 3 || args.size() == 4 || args.size() == 6)) {
     if (strict && mod.dialect.year < 26 && operation == "__cf_placement")
       error("placement new in constant evaluation requires C++26");
     auto p = args[0];
@@ -1025,7 +1078,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     auto [r, off] = resolve(p, n, true, align, true);
     // A non-allocating scalar new-expression may occupy storage from
     // a direct call to the corresponding global allocation function.
-    if (operation == "__cf_placement" && args.size() == 4 && !args[3].bits &&
+    if (operation == "__cf_placement" && args.size() >= 4 && !args[3].bits &&
         off == 0 && r->storage == ScalarNew && !p.origin.allocation &&
         r->allocator_blocks.empty() && n == r->bytes.size() &&
         !r->new_objects.contains(off))
@@ -1034,6 +1087,17 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       activate(p, 1, true);
     forget_members(*r, p, n);
     r->begin_object(off, n, object_type);
+    if (args.size() == 6) {
+      if (!args[3].bits)
+        begin_complete(*r, p, n, object_type, args[4].bits,
+                       operation == "__cf_placement"
+                           ? LifetimeTrace::Action::Placement
+                           : LifetimeTrace::Action::Construct);
+      else if (!off && n == r->bytes.size()) {
+        r->array_element = object_type;
+        r->stride = args[5].bits;
+      }
+    }
     r->forget(off, n);
     r->initialized.replace(off, n, n, r->initial);
     return p;
@@ -1047,9 +1111,18 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   if (operation == "__cf_object_end" && args.size() == 2) {
     auto n = args[1].bits;
     auto [r, off] = resolve(args[0], n, false, 1, true);
+    check_incarnation(*r, args[0]);
     if (!r->end_object(off, n, object_type))
       resolve(args[0], n);
     auto p = args[0];
+    if (!off && n == r->bytes.size() && r->complete.type == object_type &&
+        !p.origin.path && !p.origin.subobject) {
+      r->complete.live = false;
+      if (lifetime)
+        lifetime->observe(
+            observation_location(), steps, p.origin.owner, object_type,
+            {LifetimeTrace::Action::Destroy, 0, r->complete.incarnation, 0, n});
+    }
     if (p.origin.path) {
       check_members(*r, p, n, false);
       auto &member = paths[p.origin.path];
@@ -1428,6 +1501,11 @@ void VM::execute_frame() {
       if (slots[x.dst] && memory.contains(slots[x.dst]))
         release(slots[x.dst]);
       v = alloc(x.imm, Automatic);
+      if (!x.symbol.empty()) {
+        auto &region = memory.at(v.bits);
+        region.complete = {x.symbol, 1, false, true};
+        v.origin.incarnation = 1;
+      }
       slots[x.dst] = v.bits;
       break;
     case End:
@@ -1456,6 +1534,10 @@ void VM::execute_frame() {
       if (uint64_t(x.imm) > a.origin.hi - a.bits)
         ub("bounds", "subobject extends past its enclosing object");
       v = a;
+      if (x.extra == 1 && a.origin.lo == a.bits &&
+          a.origin.hi == a.bits + uint64_t(x.imm))
+        break;
+      v.origin.subobject = true;
       v.origin.lo = a.bits;
       v.origin.hi = a.bits + uint64_t(x.imm);
       if (v.origin.hi != a.origin.hi)

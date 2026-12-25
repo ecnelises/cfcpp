@@ -305,6 +305,75 @@ int main(){
     assert counted["paths"][0]["excluded_calls"] == "132" and counted["unlisted_executions"] == "4"
 
 
+def object_events():
+    source = """void* operator new(decltype(sizeof(0)), void*) noexcept;
+struct X { int n; };
+int main() {
+    const X* old = new const X{7};
+    new (const_cast<X*>(old)) const X{42};
+    const X* current = __builtin_launder(old);
+    int result = current->n;
+    delete current;
+    return result;
+}
+
+extern "C" void* malloc(decltype(sizeof(0)));
+extern "C" void free(void*);
+void* operator new(decltype(sizeof(0)) n) { return malloc(n); }
+void operator delete(void* p) noexcept { free(p); }
+void* operator new(decltype(sizeof(0)), void* p) noexcept { return p; }
+void operator delete(void* p, decltype(sizeof(0))) noexcept { free(p); }
+"""
+
+    def observed(program):
+        normal = submit(job(program))
+        checked = submit(job(program, observe=["lifetime"]))
+        assert normal["execution"] == checked["execution"]
+        assert normal["diagnostics"] == checked["diagnostics"]
+        replay(checked)
+        log = checked["lifetime"]
+        assert not log["truncated"]
+        assert [e["id"] for e in log["events"]] == list(range(1, len(log["events"]) + 1))
+        return checked, [e for e in log["events"] if "storage" in e]
+
+    good, events = observed(source)
+    assert good["execution"]["return"]["decimal"] == "42"
+    first, changed, used = events[:3]
+    assert [e["kind"] for e in events[:3]] == ["object.begin", "object.begin", "pointer.launder"]
+    assert [e["operation"] for e in events[:3]] == ["new", "placement-new", "launder"]
+    assert [e["location"]["line"] for e in events[:3]] == [4, 5, 6]
+    assert {e["type"] for e in events} == {"X"}
+    assert {e["storage"] for e in events} == {1}
+    assert all(e["offset"] == "0" and e["bytes"] == "4" for e in events)
+    assert "cause" not in first and first["generation"] == 1
+    assert not changed["transparent"] and changed["cause"] == first["id"]
+    assert changed["previous_type"] == "X"
+    assert used["cause"] == changed["id"] and used["previous_generation"] == 1
+    assert used["generation"] == changed["generation"] == 2
+
+    bad, events = observed(source.replace("__builtin_launder(old)", "old"))
+    assert bad["execution"]["behavior"] == "undefined"
+    assert bad["diagnostics"][0]["code"] == "E.vm.ub.lifetime"
+    stale = events[-1]
+    assert stale["kind"] == "pointer.stale" and stale["cause"] == changed["id"]
+    assert stale["location"]["line"] == 7
+    assert (stale["previous_generation"], stale["generation"]) == (1, 2)
+
+    code = source.replace("const X", "X").replace("const_cast<X*>(old)", "old")
+    code = code.replace("    new (old)", "    old->~X();\n    new (old)")
+    transparent, events = observed(code)
+    assert transparent["execution"]["return"]["decimal"] == "42"
+    assert events[1]["kind"] == "object.end" and events[1]["cause"] == events[0]["id"]
+    assert events[2]["transparent"] and events[2]["cause"] == events[1]["id"]
+    assert {e["generation"] for e in events} == {1}
+
+    for bound in (0, 1, 2):
+        limited = submit(job(source, limits={"trace_events": bound}, observe=["lifetime"]))
+        assert limited["execution"] == good["execution"]
+        assert limited["lifetime"]["truncated"] and limited["evidence"]["trace_truncated"]
+        assert limited["lifetime"]["events"] == good["lifetime"]["events"][:bound]
+
+
 def proposal_tests():
     source = """#include <cstdint>
 using namespace std::integer_literals;
@@ -457,6 +526,7 @@ def tests():
     argument_orders()
     nested_orders()
     order_boundaries()
+    object_events()
     proposal_tests()
     assert caps["experiments"]["resolutions"][0]["id"] == "CWG3189-20260519"
     resolution_tests()

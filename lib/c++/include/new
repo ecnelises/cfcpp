@@ -28,9 +28,9 @@ public:
     return "std::bad_array_new_length";
   }
 };
-template <class T> constexpr T *launder(T *p) noexcept {
+template <class T> [[nodiscard]] constexpr T *launder(T *p) noexcept {
   static_assert(!is_void_v<T> && !is_function_v<T>);
-  return p;
+  return __builtin_launder(p);
 }
 
 using new_handler = void (*)();

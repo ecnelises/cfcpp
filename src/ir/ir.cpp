@@ -252,6 +252,16 @@ Json Module::json() const {
                                   {"target", target.name()},
                                   {"data", std::move(objects)},
                                   {"functions", std::move(fns)}});
+  if (!occupants.empty()) {
+    Json::Array types;
+    for (const auto &[key, ids] : occupants) {
+      Json::Array names;
+      for (const auto &id : ids)
+        names.emplace_back(id);
+      types.emplace_back(Json{{"type", key}, {"at_start", std::move(names)}});
+    }
+    result["occupants"] = std::move(types);
+  }
   if (!unions.empty()) {
     Json::Array layouts;
     for (auto &[type, layout] : unions) {
@@ -264,6 +274,10 @@ Json Module::json() const {
                                  {"size", f.size},
                                  {"implicit", f.implicit},
                                  {"common", std::move(common)}});
+        if (!f.type.empty())
+          fields.back()["type"] = f.type;
+        if (!f.element_type.empty())
+          fields.back()["element_type"] = f.element_type;
         if (f.element_size)
           fields.back()["element_size"] = f.element_size;
         if (!f.common_tail.empty()) {
@@ -287,6 +301,14 @@ Module Module::parse(const Json &j) {
   Module m;
   m.target = require_input(Target::parse(j.at("target").str()));
   m.dialect = require_input(Dialect::from_ir(j));
+  if (!j.get("occupants").null())
+    for (auto &v : j.at("occupants").array()) {
+      auto [pos, inserted] = m.occupants.try_emplace(v.at("type").str());
+      if (!inserted)
+        fail({}, "duplicate object type", "E.ir.verify");
+      for (auto &id : v.at("at_start").array())
+        pos->second.push_back(id.str());
+    }
   if (!j.get("unions").null())
     for (auto &v : j.at("unions").array()) {
       auto [pos, inserted] = m.unions.try_emplace(v.at("type").str());
@@ -299,6 +321,10 @@ Module Module::parse(const Json &j) {
                                  f.at("implicit").boolean()};
         for (auto &size : f.at("common").array())
           field.common.push_back(size.integer());
+        if (!f.get("type").null())
+          field.type = f.at("type").str();
+        if (!f.get("element_type").null())
+          field.element_type = f.at("element_type").str();
         if (!f.get("element_size").null())
           field.element_size = f.at("element_size").integer();
         if (!f.get("common_tail").null())

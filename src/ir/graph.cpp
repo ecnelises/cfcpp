@@ -94,6 +94,10 @@ void symbol(const string &s) {
 }
 } // namespace
 void Module::verify() const {
+  for (const auto &[type, ids] : occupants)
+    if (target.arch != Target::VM || type.empty() || ids.empty() ||
+        std::ranges::any_of(ids, [](auto &id) { return id.empty(); }))
+      reject("invalid object type metadata");
   for (auto &[type, layout] : unions) {
     if (target.arch != Target::VM || type.empty() || layout.size <= 0 ||
         layout.fields.empty())
@@ -103,6 +107,9 @@ void Module::verify() const {
           (!field.common.empty() &&
            field.common.size() != layout.fields.size()))
         reject("invalid union field layout");
+      if ((!field.type.empty() && !occupants.contains(field.type)) ||
+          (!field.element_type.empty() && !field.element_size))
+        reject("invalid union member type");
       if (field.element_size < 0 ||
           (field.element_size && field.size % field.element_size))
         reject("invalid union array stride");
@@ -253,7 +260,8 @@ void Module::verify() const {
         symbol(x.symbol);
         if (tls.contains(x.symbol) != (x.op == ThreadAddr))
           bad("inconsistent thread storage for '" + x.symbol + "'");
-      } else if (x.op != UnionField && x.op != VaArg && !x.symbol.empty())
+      } else if (x.op != UnionField && x.op != VaArg && x.op != Alloc &&
+                 !x.symbol.empty())
         bad("unexpected symbol");
       if (!x.variadic_types.empty() && x.op != Call && x.op != Indirect)
         bad("variadic types require a call");
@@ -322,7 +330,9 @@ void Module::verify() const {
         break;
       case Bounds:
         arity(1);
-        check(t == Ptr && arg(0) == Ptr && x.imm > 0, "expected byte extent");
+        check(t == Ptr && arg(0) == Ptr && x.imm > 0 &&
+                  (x.extra == 0 || x.extra == 1),
+              "expected byte extent");
         break;
       case UnionField: {
         if (x.args.size() == 2)
@@ -363,6 +373,9 @@ void Module::verify() const {
               "parameter mismatch");
         break;
       case Alloc:
+        check(x.symbol.empty() || occupants.contains(x.symbol),
+              "unknown automatic object type");
+        [[fallthrough]];
       case Addr:
       case ThreadAddr:
         arity(0);

@@ -70,6 +70,15 @@ Module merge(vector<Module> modules) {
   for (size_t unit = 0; unit < modules.size(); ++unit) {
     auto &m = modules[unit];
     privatize(m, used, unit);
+    for (auto &[name, ids] : m.occupants) {
+      auto [pos, fresh] = out.occupants.try_emplace(name, std::move(ids));
+      // Unrelated translation-unit-local classes may share a spelling.
+      // Preserve all possibilities before ruling out a matching type.
+      if (!fresh && pos->second != ids)
+        for (auto &id : ids)
+          if (std::ranges::find(pos->second, id) == pos->second.end())
+            pos->second.push_back(std::move(id));
+    }
     for (auto &[name, layout] : m.unions) {
       auto [pos, fresh] = out.unions.try_emplace(name, std::move(layout));
       if (!fresh && pos->second != layout)

@@ -1,12 +1,29 @@
 #pragma once
 #include "base/base.hpp"
+#include <map>
 
 namespace cf {
 // One checked source run. A static decision may have zero or many dynamic
 // observations. IDs refer only to this log, never to compiler addresses.
 class LifetimeTrace {
 public:
-  enum class Kind { FullExpression, RangeScope, End, ReturnRead };
+  enum class Kind { FullExpression, RangeScope, End, ReturnRead, Object };
+  enum class Action {
+    New,
+    Placement,
+    Construct,
+    Start,
+    Destroy,
+    Launder,
+    Stale
+  };
+  struct Object {
+    Action action;
+    uint32_t previous, current;
+    uint64_t offset, bytes;
+    uint32_t storage = 0;
+    string previous_type;
+  };
   struct Event {
     Kind kind;
     Loc loc;
@@ -14,11 +31,14 @@ public:
     uint32_t cause = 0;
     uint64_t step = 0;
     int32_t value = 0;
+    Object object{};
   };
   explicit LifetimeTrace(uint32_t limit = 1000) : limit(limit) {}
   void reset();
   uint32_t schedule(const Loc &loc, const string &type, bool extended);
   void ended(uint32_t site, uint64_t step);
+  void observe(const Loc &loc, uint64_t step, uint64_t owner, string_view type,
+               Object object, string_view previous_type = {});
   void return_read(const Loc &loc, uint64_t step, int32_t value);
   const auto &events() const { return log; }
   bool truncated() const { return overflow; }
@@ -28,6 +48,10 @@ private:
   uint32_t limit;
   bool overflow = false;
   vector<Event> log;
+  struct Storage {
+    uint32_t id, last = 0;
+  };
+  std::map<uint64_t, Storage> storage;
   bool full();
 };
 } // namespace cf

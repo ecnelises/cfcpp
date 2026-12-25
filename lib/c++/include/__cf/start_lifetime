@@ -6,45 +6,49 @@ namespace std {
 template <class T> T *start_lifetime_as(void *p) noexcept {
   static_assert(requires { sizeof(T); });
   static_assert(is_object_v<T> && is_implicit_lifetime_v<T>);
-  return __builtin_cfcpp_start_lifetime_as(static_cast<T *>(p), 1, true);
+  return __builtin_cfcpp_start_lifetime_as(static_cast<T *>(p), 1, true, false,
+                                           is_const_v<T>);
 }
 template <class T> const T *start_lifetime_as(const void *p) noexcept {
   static_assert(requires { sizeof(T); });
   static_assert(is_object_v<T> && is_implicit_lifetime_v<T>);
-  return __builtin_cfcpp_start_lifetime_as(static_cast<const T *>(p), 1, true);
+  return __builtin_cfcpp_start_lifetime_as(static_cast<const T *>(p), 1, true,
+                                           false, is_const_v<T>);
 }
 template <class T> volatile T *start_lifetime_as(volatile void *p) noexcept {
   static_assert(requires { sizeof(T); });
   static_assert(is_object_v<T> && is_implicit_lifetime_v<T>);
   return __builtin_cfcpp_start_lifetime_as(static_cast<volatile T *>(p), 1,
-                                           true);
+                                           true, false, is_const_v<T>);
 }
 template <class T>
 const volatile T *start_lifetime_as(const volatile void *p) noexcept {
   static_assert(requires { sizeof(T); });
   static_assert(is_object_v<T> && is_implicit_lifetime_v<T>);
   return __builtin_cfcpp_start_lifetime_as(static_cast<const volatile T *>(p),
-                                           1, true);
+                                           1, true, false, is_const_v<T>);
 }
 template <class T> T *start_lifetime_as_array(void *p, size_t n) noexcept {
   static_assert(requires { sizeof(T); });
   static_assert(is_object_v<T>);
-  return __builtin_cfcpp_start_lifetime_as(static_cast<T *>(p), n,
-                                           is_implicit_lifetime_v<T>);
+  return __builtin_cfcpp_start_lifetime_as(
+      static_cast<T *>(p), n, is_implicit_lifetime_v<T>, true, is_const_v<T>);
 }
 template <class T>
 const T *start_lifetime_as_array(const void *p, size_t n) noexcept {
   static_assert(requires { sizeof(T); });
   static_assert(is_object_v<T>);
   return __builtin_cfcpp_start_lifetime_as(static_cast<const T *>(p), n,
-                                           is_implicit_lifetime_v<T>);
+                                           is_implicit_lifetime_v<T>, true,
+                                           is_const_v<T>);
 }
 template <class T>
 volatile T *start_lifetime_as_array(volatile void *p, size_t n) noexcept {
   static_assert(requires { sizeof(T); });
   static_assert(is_object_v<T>);
   return __builtin_cfcpp_start_lifetime_as(static_cast<volatile T *>(p), n,
-                                           is_implicit_lifetime_v<T>);
+                                           is_implicit_lifetime_v<T>, true,
+                                           is_const_v<T>);
 }
 template <class T>
 const volatile T *start_lifetime_as_array(const volatile void *p,
@@ -52,7 +56,8 @@ const volatile T *start_lifetime_as_array(const volatile void *p,
   static_assert(requires { sizeof(T); });
   static_assert(is_object_v<T>);
   return __builtin_cfcpp_start_lifetime_as(static_cast<const volatile T *>(p),
-                                           n, is_implicit_lifetime_v<T>);
+                                           n, is_implicit_lifetime_v<T>, true,
+                                           is_const_v<T>);
 }
 #if __cplusplus >= 202603L
 template <class T> constexpr void start_lifetime(T &r) noexcept {

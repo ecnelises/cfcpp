@@ -237,6 +237,56 @@ class IR(unittest.TestCase):
             error = tool("vm", "--json", "--entry=" + name, "--arg=0", "-", input=checked, ok=False)
             self.assertEqual(json.loads(error)["code"], "E.vm.ub.division")
 
+    def test_launder_ir(self):
+        source = """#include <new>
+union U { int a; int b; float f; };
+int main() {
+    U u{40};
+    int a[2][2]{{1,2},{3,4}};
+    return *std::launder(&u.b) + a[0][1];
+}
+"""
+        raw = tool("fe", "--target=vm", "-", input=source)
+        original = json.loads(raw)
+        field = original["unions"][0]["fields"][0]
+        self.assertIn(field["type"], {t["type"] for t in original["occupants"]})
+        self.assertIn("__cf_launder$", raw)
+        for level in ("-O0", "-O1", "-O2"):
+            ir = tool("opt", level, "-", input=raw)
+            self.assertEqual(json.loads(ir)["occupants"], original["occupants"])
+            self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+        native = tool("fe", "--target=x86_64-linux", "-", input=source)
+        self.assertNotIn("__cf_launder$", native)
+        self.assertNotIn("occupants", json.loads(native))
+        for change in ("absent", "empty", "duplicate", "stride", "automatic", "bounds"):
+            bad = copy.deepcopy(original)
+            if change == "absent":
+                del bad["occupants"]
+            elif change == "empty":
+                bad["occupants"][0]["at_start"] = []
+            elif change == "duplicate":
+                bad["occupants"].append(bad["occupants"][0])
+            elif change == "stride":
+                bad["unions"][0]["fields"][0]["element_type"] = field["type"]
+            elif change == "automatic":
+                allocation = next(x for f in bad["functions"] for x in f["code"]
+                                  if x["op"] == "alloc" and x.get("symbol"))
+                allocation["symbol"] = "616273656e74"
+            else:
+                bound = next(x for f in bad["functions"] for x in f["code"] if x["op"] == "bounds")
+                bound["extra"] = 2
+            error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+        # Older images omitted both the table and the references to it.
+        del original["occupants"]
+        for function in original["functions"]:
+            for inst in function["code"]:
+                if inst["op"] == "alloc":
+                    inst.pop("symbol", None)
+        for member in original["unions"][0]["fields"]:
+            del member["type"]
+        self.assertTrue(json.loads(tool("opt", "--verify", "-", input=json.dumps(original)))["valid"])
+
     def test_byte_transfer_ir(self):
         source = """struct C { unsigned char bits:3; int n; };
 extern "C" int pick(C x [[indeterminate]], int index, C y [[indeterminate]]) {

@@ -53,7 +53,44 @@
         {"if": {"properties": {"status": {"const": "returned"}}}, "then": {"required": ["return"], "properties": {"behavior": false}}, "else": {"properties": {"return": false}}}
       ]
     },
-    "lifetime": {"type": "object", "required": ["format", "standard", "draft", "truncated", "events"]},
+    "lifetime": {
+      "type": "object", "required": ["format", "standard", "draft", "truncated", "events"],
+      "properties": {
+        "format": {"const": "cfcpp.lifetime/1"},
+        "truncated": {"type": "boolean"},
+        "events": {"type": "array", "items": {
+          "type": "object", "required": ["kind", "id", "phase", "location", "type"],
+          "properties": {
+            "id": {"type": "integer", "minimum": 1},
+            "cause": {"type": "integer", "minimum": 1},
+            "type": {"type": "string"},
+            "location": {"type": "object"},
+            "phase": {"enum": ["lower", "vm"]},
+            "step": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+            "storage": {"type": "integer", "minimum": 1},
+            "bytes": {"type": "string", "pattern": "^[0-9]+$"},
+            "offset": {"type": "string", "pattern": "^[0-9]+$"},
+            "generation": {"type": "integer", "minimum": 0},
+            "previous_generation": {"type": "integer", "minimum": 1},
+            "previous_type": {"type": "string"},
+            "transparent": {"type": "boolean"},
+            "operation": {"enum": ["new", "placement-new", "construct-at", "start-lifetime-as",
+                                   "destroy", "launder", "access"]}
+          },
+          "if": {"properties": {"phase": {"const": "vm"}}},
+          "then": {"required": ["step"]},
+          "oneOf": [
+            {"properties": {"kind": {"const": "range.temporary"}, "phase": {"const": "lower"}},
+             "required": ["rule", "cleanup"]},
+            {"properties": {"kind": {"const": "lifetime.end"}, "phase": {"const": "vm"}}, "required": ["cause"]},
+            {"properties": {"kind": {"const": "return.read"}, "phase": {"const": "vm"}}, "required": ["decimal"]},
+            {"properties": {"kind": {"enum": ["object.begin", "object.end", "pointer.launder", "pointer.stale"]},
+                            "phase": {"const": "vm"}},
+             "required": ["storage", "offset", "bytes", "operation", "rule", "generation"]}
+          ]
+        }}
+      }
+    },
     "overloads": {
       "type": "object", "required": ["format", "standard", "draft", "truncated", "events"],
       "properties": {

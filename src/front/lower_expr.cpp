@@ -778,8 +778,15 @@ int Lower::value(Expr e) {
     if (e->var->folded)
       return value(e->var->folded);
     return load(variable(e->var), e->type);
-  case N::Address:
-    return place(e->arg());
+  case N::Address: {
+    int p = place(e->arg());
+    auto type = e->arg()->type;
+    // [conv.array], [expr.add] A row decays to a pointer into that
+    // row. Taking the address of the row keeps the outer array bounds.
+    if (checked && e->text == "decay" && type->array() && type->size() > 0)
+      p = b.emit(ir::Bounds, ir::Ptr, {p}, type->size(), 1);
+    return p;
+  }
   case N::ConstantAddress:
     return offset(b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->text),
                   int64_t(e->bits));
@@ -832,19 +839,43 @@ int Lower::value(Expr e) {
     return new_expression(e);
   case N::Delete:
     return delete_expression(e);
+  case N::Launder: {
+    auto element = e->type->elem;
+    int p = value(e->arg());
+    if (!checked)
+      return p;
+    bool known = !element->incomplete();
+    b.loc = e->loc;
+    return external("__cf_launder$" + describe_type(module, element), ir::Ptr,
+                    {p, b.literal(known ? element->size() : 0, ir::U64),
+                     b.literal(known ? element->align() : 1, ir::U64)});
+  }
   case N::StartLifetime: {
     if (e->text == "as") {
       auto element = e->type->elem;
       int p = value(e->arg());
       int count = value(e->arg(1));
       int implicit = value(e->arg(2));
+      int array = 0, immutable = 0;
+      if (e->children.size() == 5) {
+        array = value(e->arg(3));
+        immutable = value(e->arg(4));
+      }
       if (!checked)
         return p;
-      return external(
-          "__cf_start_lifetime_as$" + hex_bytes(element->plain->name), ir::Ptr,
-          {p, count, b.literal(element->size(), ir::U64),
-           b.literal(element->align(), ir::U64), implicit,
-           b.literal(element->k == K::Bool, ir::Bool)});
+      vector<int> args{p,
+                       count,
+                       b.literal(element->size(), ir::U64),
+                       b.literal(element->align(), ir::U64),
+                       implicit,
+                       b.literal(element->k == K::Bool, ir::Bool)};
+      if (array) {
+        args.push_back(array);
+        args.push_back(immutable);
+      }
+      return external("__cf_start_lifetime_as$" +
+                          describe_type(module, element),
+                      ir::Ptr, std::move(args));
     }
     auto type = e->arg()->type;
     int p = place(e->arg());

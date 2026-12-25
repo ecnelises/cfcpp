@@ -324,6 +324,59 @@ ignored by `mktime`, and copies each zone abbreviation to read-only
 storage with guest pointer provenance. The [time header](chrono.md)
 implements UTC conversion, normalization and formatting in target code.
 
+## Explicit replacement and laundering
+
+The [replacement example](../examples/launder.cpp) creates two complete
+const objects in the same dynamic storage. The first pointer still
+represents the address. Reading the replacement through that pointer
+would access an object whose lifetime has ended.
+[`std::launder`](https://timsong-cpp.github.io/cppwp/n4950/ptr.launder)
+obtains a pointer to the current object. Run the two cases separately.
+
+~~~sh
+build/bin/cfcpp --run --json --trace-lifetime examples/launder.cpp
+build/bin/cfcpp --run --json --trace-lifetime tests/conformance/cases/vm/launder-stale-const.cpp
+~~~
+
+The first program returns 42. The second reports `E.vm.ub.lifetime`.
+The [lifetime log](engine.md#object-lifetime-observation) links a stale
+access or a successful laundering operation to the replacement.
+
+* [Complete objects](../src/ir/vm_lifetime.cpp) have a pointer generation
+  within a storage region. A named local's `alloc` instruction can identify
+  its type. A scalar new-expression, placement new, `construct_at` or
+  `start_lifetime_as` records a complete object when it spans one region.
+  An exact replacement of a non-const object by the same type, ignoring
+  top-level cv, keeps the generation under
+  [basic.life](https://timsong-cpp.github.io/cppwp/n5050/basic.life).
+  Replacing a complete const object or changing type increments it.
+  A stored pointer keeps its generation through guest memory transfers.
+* The optional `occupants` table in checked CFIR lists each described
+  type and possible subobjects at its starting address. A union field can
+  reference a type in the table. The VM checks the active member when
+  it resolves a member path. A same-type member at the address of an
+  inactive member can therefore be recovered. Earlier CFIR images can
+  omit the table and use the existing byte and member checks.
+* [Array decay](https://timsong-cpp.github.io/cppwp/n4950/conv.array)
+  narrows pointer arithmetic to the current row. A `bounds` instruction
+  with `extra` equal to 1 preserves metadata on an already exact range.
+  Taking the address of an entire row preserves the enclosing array.
+  [Rebinding an element pointer](../tests/conformance/cases/vm/launder-row-expansion.cpp)
+  must not make another row reachable.
+* The [C++26 wording](https://timsong-cpp.github.io/cppwp/n5050/ptr.launder)
+  also allows a pointer to an element of a live array before that
+  element's lifetime starts. See [allocator storage](../tests/conformance/cases/library/launder-allocator.cpp)
+  and the corresponding [read without construction](../tests/conformance/cases/vm/launder-allocator-no-read.cpp).
+  Laundering performs no initialization or activation. It leaves all
+  byte states unchanged.
+
+These checks cover tracked types, complete replacements, selected array
+regions and direct union projections. The model has no general search
+for implicitly created objects. Partial or overlapping reuse, nested bases,
+all pointer-interconvertible paths and arbitrary casts can still exceed
+its type and reachability information. A successful execution alone does
+not establish lifetime correctness.
+
 ## Lifetime of union members
 
 The checked frontend records the beginning of an enclosing class object's

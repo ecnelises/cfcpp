@@ -347,6 +347,16 @@ Expr Parser::prefix() {
     pop();
   if (take("new"))
     return allocation(t.loc, false, global_storage);
+  if (take("__builtin_launder")) {
+    need("(");
+    auto p = decay(expression(2));
+    need(")");
+    if (!p->type->ptr() || p->type->elem->k == K::Void ||
+        p->type->elem->k == K::Fn)
+      diagnostic(t.loc, "launder requires a pointer to an object",
+                 "E.lifetime.type");
+    return ctx.make(N::Launder, t.loc, p->type, {p});
+  }
   if (take("__builtin_cfcpp_start_lifetime_as")) {
     since(23, t.loc, "explicit object creation in storage");
     need("(");
@@ -358,9 +368,14 @@ Expr Parser::prefix() {
     need(",");
     auto count = convert(expression(2), ty.size_type());
     need(",");
-    auto implicit = boolean(expression(2));
+    Args arguments{p, count, boolean(expression(2))};
+    if (take(",")) {
+      arguments.push_back(boolean(expression(2)));
+      need(",");
+      arguments.push_back(boolean(expression(2)));
+    }
     need(")");
-    return ctx.make(N::StartLifetime, t.loc, p->type, {p, count, implicit},
+    return ctx.make(N::StartLifetime, t.loc, p->type, std::move(arguments),
                     "as");
   }
   if (take("__builtin_cfcpp_start_lifetime")) {

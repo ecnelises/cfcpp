@@ -174,6 +174,8 @@ struct UnionLayout {
     // Array members can contain independently live elements in C++26.
     // A nested array uses the stride of its innermost elements.
     int element_size = 0;
+    // Optional on older images. Types are keys in Module::occupants.
+    string type, element_type;
     bool operator==(const Field &) const = default;
   };
   int size;
@@ -211,6 +213,9 @@ struct Module {
   vector<Function> functions;
   vector<Data> data;
   std::map<string, UnionLayout, std::less<>> unions;
+  // Type identity followed by the possible subobject types at offset
+  // zero, all ignoring cv-qualifiers as required by [ptr.launder].
+  std::map<string, vector<string>, std::less<>> occupants;
   Json json() const;
   static Module parse(const Json &);
   void verify() const;

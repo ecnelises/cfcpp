@@ -1,6 +1,7 @@
 #include "front/allocation.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
+#include "front/union.hpp"
 #include <climits>
 #include <limits>
 
@@ -239,9 +240,11 @@ int Lower::new_expression(Expr e) {
     if (checked) {
       string op =
           e->text == "construct_at" ? "__cf_construct_at$" : "__cf_placement$";
-      p = external(op + hex_bytes(type->plain->name), ir::Ptr,
+      p = external(op + describe_type(module, type), ir::Ptr,
                    {p, n, b.literal(type->align(), ir::U64),
-                    b.literal(array, ir::Bool)});
+                    b.literal(array, ir::Bool),
+                    b.literal(type->is_const, ir::Bool),
+                    b.literal(type->size(), ir::U64)});
     }
   } else {
     if (cookie)
@@ -275,15 +278,17 @@ int Lower::new_expression(Expr e) {
     }
     if (checked && raw && !eval) {
       b.loc = e->loc;
-      p = external("__cf_allocator_start$" + hex_bytes(type->plain->name),
+      p = external("__cf_allocator_start$" + describe_type(module, type),
                    ir::Ptr,
                    {p, count, b.literal(type->size(), ir::U64),
                     b.literal(type->align(), ir::U64)});
     } else if (checked && !raw) {
       b.loc = e->loc;
-      p = external("__cf_new_object$" + hex_bytes(type->plain->name), ir::Ptr,
+      p = external("__cf_new_object$" + describe_type(module, type), ir::Ptr,
                    {p, n, b.literal(type->align(), ir::U64),
-                    b.literal(array, ir::Bool)});
+                    b.literal(array, ir::Bool),
+                    b.literal(type->is_const, ir::Bool),
+                    b.literal(type->size(), ir::U64)});
     }
   }
   auto repeated = e->arg(1);

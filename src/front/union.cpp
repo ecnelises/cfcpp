@@ -4,19 +4,60 @@
 #include <algorithm>
 
 namespace cf::front {
+string similar_type_id(Ty type) {
+  if (type->ptr())
+    return "p" + similar_type_id(type->elem);
+  if (type->member())
+    return "m" + hex_bytes(type->record->name) + "." +
+           similar_type_id(type->elem);
+  if (type->array())
+    return "a" + to_string(type->count) + "." + similar_type_id(type->elem);
+  return hex_bytes(type->plain->name);
+}
+
 namespace {
-ir::UnionLayout layout_of(Record &record, const Dialect &dialect) {
+void occupants(Ty type, vector<string> &ids) {
+  auto id = similar_type_id(type);
+  if (std::ranges::find(ids, id) != ids.end())
+    return;
+  ids.push_back(std::move(id));
+  if (type->array())
+    occupants(type->elem, ids);
+  else if (type->object()) {
+    for (auto field : type->record->fields)
+      if (!field->offset && !field->is_bit_field() && !field->type->ref())
+        occupants(field->type, ids);
+    for (auto base : type->record->virtual_bases)
+      if (!base->offset)
+        occupants(base->type, ids);
+  }
+}
+} // namespace
+
+string describe_type(ir::Module &module, Ty type) {
+  auto name = hex_bytes(type->plain->name);
+  auto [it, inserted] = module.occupants.try_emplace(name);
+  if (inserted)
+    occupants(type, it->second);
+  return name;
+}
+
+namespace {
+ir::UnionLayout layout_of(Record &record, ir::Module &module) {
+  const auto &dialect = module.dialect;
   ir::UnionLayout layout{record.size};
   bool standard = standard_layout(record.type);
   for (auto field : record.fields) {
     auto ctor = default_construction_of(field->type);
     ir::UnionLayout::Field candidate{field->name, field->type->size(),
                                      ctor.trivial && !ctor.deleted};
+    candidate.type = describe_type(module, field->type);
     if (field->type->array()) {
       Ty item = field->type->elem;
       while (item->array())
         item = item->elem;
       candidate.element_size = item->size();
+      candidate.element_type = similar_type_id(item);
     }
     if (standard && field->type->object() && !field->type->record->is_union)
       for (auto other : record.fields) {
@@ -35,7 +76,7 @@ ir::UnionLayout layout_of(Record &record, const Dialect &dialect) {
 
 void describe_union(ir::Module &module, Record &record) {
   if (!module.unions.contains(record.name))
-    module.unions.emplace(record.name, layout_of(record, module.dialect));
+    module.unions.emplace(record.name, layout_of(record, module));
 }
 
 int Lower::union_field(int p, Variable *field, bool initialize) {

@@ -61,6 +61,7 @@ string_view node_name(N n) {
                                           "varargs",
                                           "bit_cast",
                                           "string_data",
+                                          "launder",
                                           "start_lifetime",
                                           "contract",
                                           "trap"};

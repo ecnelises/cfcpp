@@ -9,6 +9,11 @@ inline constexpr int anonymous_shift = 33;
 inline constexpr int64_t displacement_mask =
     (int64_t{1} << anonymous_shift) - 1;
 
+// Similarity ignores cv-qualifiers throughout a pointer chain.
+// Record possible same-address subobjects for checked lifetime queries.
+string similar_type_id(Ty type);
+string describe_type(ir::Module &module, Ty type);
+
 // Record the layout once for both fixed member accesses and dynamically
 // selected data members denoted by a pointer to member.
 void describe_union(ir::Module &module, Record &record);
