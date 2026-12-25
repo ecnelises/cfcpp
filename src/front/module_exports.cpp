@@ -220,6 +220,13 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                      {"parameters", parameters(t->params, domains, semantic)}};
         if (t->alias_type)
           pattern["target"] = type_pattern(*t->alias_type, domains);
+        if (t->var_pattern && (semantic || t->body.empty())) {
+          auto &vp = *t->var_pattern;
+          pattern["variable"] = Json{{"location", location(vp.loc)},
+                                     {"inline", vp.is_inline},
+                                     {"type", type_pattern(vp.type, domains)},
+                                     {"value", vp.value->json()}};
+        }
         if (t->class_pattern && (semantic || t->body.empty())) {
           auto &r = *t->class_pattern;
           Json::Array fields;

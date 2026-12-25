@@ -304,12 +304,18 @@ struct ModuleDeclarations {
     vector<Aggregate::ClassUsingEnum> using_enums;
     vector<Member> fields;
   };
+  struct VariableTemplate {
+    Pattern type;
+    ValuePattern value;
+    bool is_inline = false;
+  };
   struct TypeTemplate {
     string name;
     Loc location, declaration;
     bool exported;
     std::optional<Pattern> target;
     std::optional<ClassTemplate> record;
+    std::optional<VariableTemplate> variable;
     ValuePattern constraint;
     vector<TemplateParameter> parameters;
   };

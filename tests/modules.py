@@ -1124,6 +1124,59 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_var_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_var_templates.cppm",
+                         "semantic-var-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_var_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_var_templates.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_var_templates.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"variable"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_var_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_var_templates.cfmi",
+                        "semantic-var-templates.cpp")
+            self.write("bad_constraint.cpp",
+                       "import semantic_var_templates;\n"
+                       "constexpr int x = pos_v<0>;\n")
+            self.diagnostic("E.template", *flags, "-fsyntax-only",
+                            "--module-file=semantic_var_templates.cfmi",
+                            "bad_constraint.cpp")
+            self.fixture("semantic_var_templates.cppm")
+            self.invoke("", "-c", "semantic_var_templates.cppm", "-o",
+                        "svt.o", "--module-semantic-only",
+                        "--module-output=svt.cfmi")
+            (self.path / "semantic_var_templates.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=svt.cfmi",
+                        "semantic-var-templates.cpp", "svt.o", "-o",
+                        "svt-app")
+            self.assertEqual(
+                subprocess.run([self.path / "svt-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_var_templates;")
+            def bad_var_param(d):
+                t = next(x for x in d["templates"] if x["name"] == "doubled_v")
+                t["variable"]["value"]["left"]["index"] = 99
+            def var_and_target(d):
+                t = next(x for x in d["templates"] if x["name"] == "doubled_v")
+                t["target"] = {"kind": "type", "base": "int",
+                               "const": False, "volatile": False,
+                               "record": False, "layers": []}
+            for corrupt in (bad_var_param, var_and_target):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_using_enum(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_using_enum.cppm",

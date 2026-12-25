@@ -1911,6 +1911,8 @@ void Parser::template_decl(bool external) {
   }
   if (def.record)
     def.class_pattern = DependentClass::parse(ctx, def);
+  if (def.variable && !def.is_concept)
+    def.var_pattern = DependentVariable::parse(ctx, def);
   // Keep the written body for deduction and unsupported type-id forms.
   // Attributes and more complex heads still use declaration replay.
   if (def.alias && !def.owner && def.body.size() >= 5 &&
@@ -1925,8 +1927,8 @@ void Parser::template_decl(bool external) {
       def.alias_type = std::make_shared<DependentType>(std::move(*type));
     }
   }
-  if ((def.class_pattern || def.alias_type) && !def.owner && !def.partial &&
-      !def.constraint.empty() && def.trailing.empty())
+  if ((def.class_pattern || def.alias_type || def.var_pattern) && !def.owner &&
+      !def.partial && !def.constraint.empty() && def.trailing.empty())
     def.constraint_expr = DependentValue::parse(ctx, def, def.constraint);
   if (def.partial && def.name == "std::type_order" &&
       ctx.opt.dialect.year >= 26)
@@ -2486,17 +2488,54 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
     p.owner = selected.owner;
     p.member_access = selected.access;
     p.specialization = key;
-    if (choice) {
-      p.tokens = selected.body;
-      p.expand_packs();
-    }
-    p.name_instance(def, key);
-    try {
-      p.translation_unit();
-    } catch (Error &error) {
-      query.reject(error);
-      note_instantiation(error, ctx.opt, loc, key);
-      throw;
+    if (selected.var_pattern) {
+      try {
+        auto &vp = *selected.var_pattern;
+        auto type =
+            require_input(vp.type.substitute(ctx, selected, p.scopes.back()));
+        if (!type->ref())
+          type = ctx.types.qualify(type, true, type->is_volatile);
+        if (type->k == K::Void || type->k == K::RRef)
+          p.diagnostic(vp.loc, "invalid variable template type");
+        p.complete_class(type, vp.loc);
+        if (type->incomplete())
+          p.diagnostic(vp.loc, "incomplete object type '" + type->name + "'");
+        auto expr =
+            require_input(vp.value->substitute(ctx, selected, p.scopes.back()));
+        expr = p.convert(expr, type);
+        auto v = ctx.variable(key, type, vp.loc, Storage::Global);
+        bool unit_local =
+            selected.scope.contains("__anonymous") || p.local_specialization;
+        v->constant = true;
+        v->inline_storage = vp.is_inline && !unit_local;
+        v->is_static = !v->inline_storage;
+        v->symbol = v->object_symbol();
+        v->init = expr;
+        if (type->scalar() && !type->member_function()) {
+          if (auto c = try_constant(ctx, v->init, true);
+              c && c->address.empty())
+            v->folded = ctx.literal(vp.loc, type->plain, c->bits);
+        }
+        static_initialize(ctx, *v, true);
+        ctx.globals.emplace(key, v);
+      } catch (Error &error) {
+        query.reject(error);
+        note_instantiation(error, ctx.opt, loc, key);
+        throw;
+      }
+    } else {
+      if (choice) {
+        p.tokens = selected.body;
+        p.expand_packs();
+      }
+      p.name_instance(def, key);
+      try {
+        p.translation_unit();
+      } catch (Error &error) {
+        query.reject(error);
+        note_instantiation(error, ctx.opt, loc, key);
+        throw;
+      }
     }
   }
   if (!ctx.globals.contains(key))

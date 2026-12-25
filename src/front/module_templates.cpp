@@ -95,7 +95,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       if (def->name == id && def->record && def->params.empty() &&
           def->partial && !def->owner && !def->unit_local)
         continue;
-      if (def->name != id || (!def->alias_type && !def->class_pattern) ||
+      if (def->name != id ||
+          (!def->alias_type && !def->class_pattern && !def->var_pattern) ||
           def->owner || def->unit_local || def->partial ||
           def->params.empty() ||
           (!def->constraint.empty() && !def->constraint_expr) ||
@@ -125,7 +126,12 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     entry.constraint = def->constraint_expr;
     if (def->alias_type)
       entry.target = Pattern::capture(ctx, scope, *def->alias_type);
-    else {
+    else if (def->var_pattern) {
+      auto &vp = *def->var_pattern;
+      entry.declaration = vp.loc;
+      entry.variable = VariableTemplate{Pattern::capture(ctx, scope, vp.type),
+                                        vp.value, vp.is_inline};
+    } else {
       auto &pattern = *def->class_pattern;
       entry.declaration = pattern.loc;
       ClassTemplate body{pattern.is_class, pattern.is_union, pattern.is_final};
@@ -284,7 +290,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.scope = scope_of(id);
     def.first_declaration = ++ctx.declarations.epoch;
     def.record = entry.record.has_value();
-    def.alias = !def.record;
+    def.variable = entry.variable.has_value();
+    def.alias = !def.record && !def.variable;
     def.constraint_expr = rebind_enums(entry.constraint, ctx, scope);
     for (size_t pi = 0; pi < entry.parameters.size(); ++pi) {
       auto &item = entry.parameters[pi];
@@ -380,6 +387,14 @@ void ModuleDeclarations::restore_templates(Context &ctx,
              rebind_enums(field.bit_width, ctx, scope),
              rebind_enums(field.alignment_expr, ctx, scope)});
       def.class_pattern = std::move(pattern);
+    } else if (entry.variable) {
+      auto vt = entry.variable->type.intern(ctx, scope);
+      if (!vt.layers.empty())
+        invalid(entry.declaration, "variable template type");
+      def.var_pattern = std::make_shared<DependentVariable>(
+          DependentVariable{entry.declaration, std::move(vt),
+                            rebind_enums(entry.variable->value, ctx, scope),
+                            entry.variable->is_inline});
     } else {
       def.alias_location = entry.declaration;
       def.alias_type =

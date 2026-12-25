@@ -556,4 +556,52 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       request_destruction(record, record.loc, true);
   }
 }
+
+std::shared_ptr<const DependentVariable>
+DependentVariable::parse(Context &ctx, const Template &def) {
+  auto body = std::span(def.body);
+  if (!def.variable || def.is_concept || def.forward || def.partial ||
+      def.owner || def.params.empty() || body.size() < 5 ||
+      !body.back().is(";"))
+    return {};
+  for (size_t pi = 0; pi < def.params.size(); ++pi) {
+    const auto &param = def.params[pi];
+    bool pack_ok =
+        param.pack && pi + 1 == def.params.size() && !param.has_default();
+    if ((param.pack && !pack_ok) || param.template_params ||
+        (!param.type && !DependentValue::supported(param)))
+      return {};
+  }
+  bool saw_constexpr = false, saw_inline = false;
+  size_t s = 0;
+  while (s < body.size() && (body[s].is("constexpr") || body[s].is("inline"))) {
+    bool &flag = body[s].is("constexpr") ? saw_constexpr : saw_inline;
+    if (flag)
+      return {};
+    flag = true;
+    ++s;
+  }
+  if (!saw_constexpr || s >= body.size() - 1)
+    return {};
+  auto spec_end = body.begin() + s;
+  auto end = body.end() - 1;
+  auto eq = std::find_if(spec_end, end, [](auto &w) { return w.is("="); });
+  if (eq == end || eq - spec_end < 2 || eq + 1 == end)
+    return {};
+  if (std::any_of(spec_end, eq, [](auto &w) { return w.is("(") || w.is("["); }))
+    return {};
+  auto &name_tok = *(eq - 1);
+  if (!name_tok.id() || !name_tok.is(unqualified(def.name)))
+    return {};
+  auto type_toks = std::span(&*spec_end, size_t((eq - 1) - spec_end));
+  auto pattern = DependentType::parse(ctx, def, type_toks);
+  if (!pattern || !pattern->layers.empty())
+    return {};
+  auto init_toks = std::span(&*(eq + 1), size_t(end - (eq + 1)));
+  auto val = DependentValue::parse(ctx, def, init_toks);
+  if (!val)
+    return {};
+  return std::make_shared<DependentVariable>(DependentVariable{
+      name_tok.loc, std::move(*pattern), std::move(val), saw_inline});
+}
 } // namespace cf::front

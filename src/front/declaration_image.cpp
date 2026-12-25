@@ -1086,6 +1086,11 @@ Json ModuleDeclarations::json() const {
         rec["using_enums"] = std::move(ues);
       }
       row["record"] = std::move(rec);
+    } else if (def.variable) {
+      auto &vp = *def.variable;
+      row["variable"] = Json{{"inline", vp.is_inline},
+                             {"type", describe(vp.type)},
+                             {"value", vp.value->json()}};
     } else
       row["target"] = describe(*def.target);
     patterns.push_back(std::move(row));
@@ -1869,6 +1874,14 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         body.fields.push_back(std::move(item));
       }
       entry.record = std::move(body);
+    } else if (!row.get("variable").null()) {
+      require(row.get("target").null());
+      auto &vrow = row.at("variable");
+      auto vt = read_pattern(vrow.at("type"), entry.parameters);
+      require(vt.layers.empty());
+      entry.variable = VariableTemplate{
+          std::move(vt), read_value(vrow.at("value"), entry.parameters),
+          vrow.at("inline").boolean()};
     } else
       entry.target = read_pattern(row.at("target"), entry.parameters);
     result.templates.push_back(std::move(entry));

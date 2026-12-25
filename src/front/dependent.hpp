@@ -88,6 +88,16 @@ struct DependentClass {
                                                      const Template &def);
 };
 
+struct DependentVariable {
+  Loc loc;
+  DependentType type;
+  ValuePattern value;
+  bool is_inline = false;
+
+  static std::shared_ptr<const DependentVariable> parse(Context &ctx,
+                                                        const Template &def);
+};
+
 // [temp.arg.nontype] Positional integral expressions can be formed without
 // repeating name lookup. The ordinary operators and constant evaluator
 // still determine their types, value and validity at substitution time.
