@@ -19,7 +19,7 @@ cfcpp -std=c++23 -O2 examples/records.cpp -o build/records
 cfcpp --run --json examples/records.cpp
 ~~~
 
-An optional [CMakeLists.txt](CMakeLists.txt) build using CMake 3.28+ and Ninja is also available. It splits the compiler into layered library targets (`cfcpp_base`, `cfcpp_ir`, `cfcpp_front`, `cfcpp_engine`, `cfcpp_backend`) and, with upstream Clang or GCC (providing P1689 dependency scanning), builds the C++23 named modules `cfcpp.base` (`:core`, `:project`, `:observe` partitions), `cfcpp.ir`, `cfcpp.front`, `cfcpp.backend`, and `cfcpp`:
+An optional [CMakeLists.txt](CMakeLists.txt) build using CMake 3.28+ and Ninja is also available. It splits the compiler into layered library targets (`cfcpp_base`, `cfcpp_ir`, `cfcpp_front`, `cfcpp_engine`, `cfcpp_backend`) and, with upstream Clang or GCC (providing P1689 dependency scanning), builds the C++23 named modules `cfcpp.base` (`:core`, `:project`, `:observe`), `cfcpp.ir` (`:model`, `:analysis`, `:vm`), `cfcpp.front` (`:ast`, `:modules`, `:lower`), `cfcpp.backend`, and `cfcpp`:
 
 ~~~sh
 cmake -S . -B build-cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++

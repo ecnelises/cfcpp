@@ -132,7 +132,13 @@ if(CFCPP_BUILD_MODULES)
         src/base/cfcpp.base-project.cppm
         src/base/cfcpp.base-observe.cppm
         src/base/cfcpp.base.cppm
+        src/ir/cfcpp.ir-model.cppm
+        src/ir/cfcpp.ir-analysis.cppm
+        src/ir/cfcpp.ir-vm.cppm
         src/ir/cfcpp.ir.cppm
+        src/front/cfcpp.front-ast.cppm
+        src/front/cfcpp.front-modules.cppm
+        src/front/cfcpp.front-lower.cppm
         src/front/cfcpp.front.cppm
         src/backend/cfcpp.backend.cppm
         src/engine/cfcpp.cppm
