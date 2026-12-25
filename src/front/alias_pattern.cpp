@@ -3,15 +3,57 @@
 
 namespace cf::front {
 namespace {
-// The matcher consumes declarator shapes. A type-only alias can supply
-// its shape from the bound tree even if no declaration tokens survived
-// the module boundary. Leave dependent arguments in the caller's scope.
+// The matcher needs just the declarator shape. Preserve a single
+// parameter as deducible. Compound expressions are non-deduced contexts
+// and must keep their grouping for delayed comparisons. Limit the size
+// of the projection when a chain of aliases duplicates a shared node.
+bool project_bound(Tokens &result, const DependentValue &value,
+                   const vector<Tokens> &args, unsigned &budget) {
+  if (!budget)
+    return false;
+  --budget;
+  auto punct = [&](string op) {
+    result.push_back({Kind::Punct, std::move(op), value.loc});
+  };
+  if (value.parameter) {
+    if (*value.parameter >= args.size())
+      return false;
+    auto &arg = args[*value.parameter];
+    if (arg.empty() || arg.size() > budget)
+      return false;
+    budget -= unsigned(arg.size());
+    if (arg.size() > 1)
+      punct("(");
+    result.insert(result.end(), arg.begin(), arg.end());
+    if (arg.size() > 1)
+      punct(")");
+  } else if (!value.left) {
+    int64_t n = value.literal;
+    if (n < 0)
+      punct("-");
+    result.push_back({Kind::Number, to_string(n < 0 ? -n : n), value.loc});
+  } else {
+    punct("(");
+    if (!value.right)
+      punct(value.op);
+    if (!project_bound(result, *value.left, args, budget))
+      return false;
+    if (value.right) {
+      punct(value.op);
+      if (!project_bound(result, *value.right, args, budget))
+        return false;
+    }
+    punct(")");
+  }
+  return true;
+}
+
+// Leave dependent arguments in the caller's scope, even when the alias
+// itself arrived in a declaration table with no source tokens.
 std::optional<Tokens> projected(Context &ctx, const Template &alias,
                                 const vector<Tokens> &args) {
   auto pattern = alias.alias_type->projection(ctx, alias, args.size());
-  if (!pattern || pattern->nested ||
-      std::ranges::any_of(pattern->layers,
-                          [](auto &layer) { return layer.kind == K::Array; }))
+  if (!pattern || pattern->nested)
     return {};
   Tokens result;
   if (pattern->parameter)
@@ -31,7 +73,28 @@ std::optional<Tokens> projected(Context &ctx, const Template &alias,
       result.push_back({Kind::Id, "volatile", loc});
   };
   qualify(pattern->cv, pattern->loc);
-  for (auto &layer : pattern->layers) {
+  unsigned budget = 4096;
+  Tokens dimensions;
+  for (size_t i = 0; i < pattern->layers.size(); ++i) {
+    auto &layer = pattern->layers[i];
+    if (layer.kind == K::Array) {
+      if (!dimensions.empty())
+        return {};
+      auto first = i;
+      while (i + 1 < pattern->layers.size() &&
+             pattern->layers[i + 1].kind == K::Array)
+        ++i;
+      for (auto j = i + 1; j > first; --j) {
+        auto &dim = pattern->layers[j - 1];
+        dimensions.push_back({Kind::Punct, "[", dim.loc});
+        if (dim.bound && !project_bound(dimensions, *dim.bound, args, budget))
+          return {};
+        dimensions.push_back({Kind::Punct, "]", dim.loc});
+      }
+      if (i + 1 < pattern->layers.size())
+        result.push_back({Kind::Punct, "(", layer.loc});
+      continue;
+    }
     if (layer.kind != K::Ptr && !result.empty() &&
         (result.back().is("&") || result.back().is("&&"))) {
       if (layer.kind == K::Ref)
@@ -42,7 +105,49 @@ std::optional<Tokens> projected(Context &ctx, const Template &alias,
     result.push_back({Kind::Punct, op, layer.loc});
     qualify(layer.cv, layer.loc);
   }
+  if (!dimensions.empty()) {
+    if (pattern->layers.back().kind != K::Array)
+      result.push_back({Kind::Punct, ")", pattern->loc});
+    result.insert(result.end(), dimensions.begin(), dimensions.end());
+  }
   return result;
+}
+
+// In Row<T,N> &a, the reference binds outside the array. Put the
+// declarator before the bounds so ordinary parameter adjustment, partial
+// ordering and deduction all see T (&a)[N].
+void compose(Tokens &type, std::span<const Token> prefix,
+             std::span<const Token> tail) {
+  if (type.back().is("]")) {
+    auto dims = std::ranges::find(type, "[", &Token::text);
+    auto loc = type.back().loc;
+    Tokens suffix;
+    auto rest = tail.begin();
+    for (; rest != tail.end() && !rest->is("="); ++rest)
+      suffix.push_back(*rest);
+    if (dims != type.end() && dims != type.begin() && (dims - 1)->is(")")) {
+      type.insert(dims - 1, suffix.begin(), suffix.end());
+    } else {
+      Tokens decl;
+      for (auto &t : prefix)
+        if (!t.is("typename"))
+          decl.push_back(t);
+      auto pointer = [](const Token &t) {
+        return t.is("*") || t.is("&") || t.is("&&");
+      };
+      bool indirect = std::ranges::any_of(suffix, pointer);
+      if (indirect)
+        decl.push_back({Kind::Punct, "(", loc});
+      decl.insert(decl.end(), suffix.begin(), suffix.end());
+      if (indirect)
+        decl.push_back({Kind::Punct, ")", loc});
+      type.insert(dims, decl.begin(), decl.end());
+    }
+    type.insert(type.end(), rest, tail.end());
+    return;
+  }
+  type.insert(type.begin(), prefix.begin(), prefix.end());
+  type.insert(type.end(), tail.begin(), tail.end());
 }
 
 // [temp.alias] The type-id of an alias, not the alias name, supplies
@@ -214,9 +319,8 @@ const Template *TemplateMatch::expand_alias(Tokens &form,
     auto type = substitute_alias(parser.ctx, *alias, args);
     if (!type || type->empty())
       return nullptr;
-    // Preserve the original cv-qualifiers, references and declarator.
-    type->insert(type->begin(), form.begin(), form.begin() + start);
-    type->insert(type->end(), p.tokens.begin() + p.pos, p.tokens.end());
+    compose(*type, std::span(form).first(start),
+            std::span(p.tokens).subspan(p.pos));
     if (written && !depth) {
       if (start == 0 && p.done())
         written->alias = DependentApplication::bind(parser.ctx, def, *alias,

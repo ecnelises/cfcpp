@@ -485,9 +485,23 @@ std::optional<DependentType> DependentType::projection(Context &ctx,
   PatternArgs args;
   for (size_t i = 0; i < def.params.size(); ++i) {
     auto &param = def.params[i];
-    if (!param.type || param.pack || param.template_params)
+    if (param.pack || param.template_params)
       return {};
-    if (i < arity) {
+    if (!param.type) {
+      if (!DependentValue::supported(param))
+        return {};
+      ValuePattern arg;
+      if (i < arity) {
+        auto position = std::make_shared<DependentValue>();
+        position->loc = def.loc;
+        position->parameter = i;
+        arg = std::move(position);
+      } else if (param.default_value)
+        arg = canonical(param.default_value, &args, state);
+      if (!arg)
+        return {};
+      args.emplace_back(std::move(arg));
+    } else if (i < arity) {
       DependentType position;
       position.parameter = i;
       args.emplace_back(std::move(position));

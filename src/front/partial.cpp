@@ -184,6 +184,8 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
   if (depth > 64 || form.empty())
     return {};
   auto primary = match.expand_alias(form);
+  if (outer)
+    adjust_array_parameter(form);
   if (auto fn = FunctionPattern::parse(form))
     return function_type(match, std::move(*fn), index, outer, depth);
   // A member pointer binds its class separately from its member type.

@@ -507,6 +507,8 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   // form a valid type in the immediate context of a specialization.
   PendingArgument written{{}, arg, pack_position};
   auto declared = expand_alias(form, def.partial ? &written : nullptr);
+  if (call)
+    adjust_array_parameter(form);
   if (!written.pattern.empty())
     pending_arguments.push_back(std::move(written));
   if (!any(form))

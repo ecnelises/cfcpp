@@ -370,7 +370,7 @@ for invalid bounds and element types serves immediate substitution
 contexts and [reflection](../tests/conformance/cases/library/reflect-array-substitute.cpp).
 Errors inside a required class definition can still escape the probe.
 
-For a type-only alias the same projection supplies the shape for
+For a bound alias the same projection supplies the shape for
 [deduction](../tests/conformance/cases/templates/alias-shape-partial.cpp).
 For example, applying `const` to a substituted pointer produces
 `T* const`. It leaves the pointed-to type unchanged. This step can
@@ -484,7 +484,14 @@ into unrelated sequences. Deduction tracks the length separately,
 including an [empty sequence](../tests/conformance/cases/templates/partial-nested-empty.cpp).
 By-value array parameters lose only the first bound. Deduction and
 ordering both use the resulting [pointer to an array](../tests/conformance/cases/templates/adjust-array-matrix.cpp).
-An array reference retains every bound.
+An array reference retains every bound. When an
+[alias supplies the dimensions](../tests/conformance/cases/templates/alias-axis-default.cpp),
+the matcher projects the selected arguments and defaults onto the
+caller's declarator. A single bound parameter can be deduced. An
+[expression containing that parameter](../tests/conformance/cases/templates/alias-axis-nondeduced.cpp)
+must wait for substitution. The projection has a fixed expansion budget.
+The original application still checks even
+[discarded defaults](../tests/conformance/cases/templates/alias-axis-skip.cpp).
 
 [Call deduction](../src/front/template.cpp) checks the argument count
 before satisfying constraints for candidates with a known parameter

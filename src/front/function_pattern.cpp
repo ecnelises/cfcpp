@@ -3,7 +3,6 @@
 #include <algorithm>
 
 namespace cf::front {
-namespace {
 // [dcl.fct] Only the first bound of an array parameter disappears.
 // T a[][N] and T (*a)[N] both deduce N from the pointed-to array, while
 // a reference to an array retains all of its dimensions.
@@ -46,7 +45,6 @@ void adjust_array_parameter(Tokens &form) {
              2 * int(t.is(">>"));
   }
 }
-} // namespace
 
 // An expansion within the signature of a function pointer or within a
 // template-id cannot supply additional parameters to an enclosing call.

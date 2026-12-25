@@ -2498,3 +2498,23 @@ claim = "Substitute array bounds and defaults during a reflection probe while ke
 support = "partial"
 years = [26]
 positive = ["library/reflect-array-substitute"]
+
+[alias-array-deduction]
+clause = "temp.deduct.type"
+claim = "Match an aliased array by its element type and its deducible bounds. Retain a reference or pointer outside the dimensions and check non-deduced bounds after substitution."
+support = "partial"
+positive = ["templates/alias-axis-ref", "templates/alias-axis-pointer", "templates/alias-axis-default", "templates/alias-axis-layer"]
+boundary = ["templates/alias-axis-partial", "templates/alias-axis-const", "templates/alias-axis-skip", "templates/alias-axis-nondeduced"]
+
+[alias-array-adjustment]
+clause = "dcl.fct"
+claim = "Apply parameter adjustment to the outer bound of an array introduced by an alias, preserving all dimensions for reference parameters."
+support = "partial"
+positive = ["templates/alias-axis-adjust"]
+boundary = ["templates/alias-axis-ref", "templates/alias-axis-default"]
+
+[alias-array-ordering]
+clause = "temp.deduct.partial"
+claim = "Order an array alias overload with a fixed bound ahead of a deduced bound when both match."
+support = "partial"
+positive = ["templates/alias-axis-order"]

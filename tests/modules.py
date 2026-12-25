@@ -371,8 +371,13 @@ static_assert(sizeof(api::Pair<int, 2>) == 4*sizeof(int));
 static_assert(sizeof(api::Data<42>) == 42);
 static_assert(sizeof(api::Data<0, char>) == 1);
 template<template<class, int> class A> int test(){return sizeof(A<char, 21>);}
+template<class T, int N> int count(api::Grid<T, N>& v) {return N;}
+template<class T> struct Size { static constexpr int n = -1; };
+template<class T, int N> struct Size<api::Grid<T, N>> {static constexpr int n = N;};
+static_assert(Size<int[3][2]>::n == 2 && Size<int[2][3]>::n == -1);
 int main() {
   api::Grid<char> x{};
+  if (count(x) != 6) return 1;
   api::Open<int> y = {{0, 1}, {2, 3}};
   return test<api::Pair>() == 42 && y[1][1] == 3 ? api::size(x) : 0;
 }""")
