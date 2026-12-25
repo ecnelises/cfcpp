@@ -650,6 +650,11 @@ static_assert(!std::meta::can_substitute(^^Ref, ^^void));
 constexpr auto p = std::meta::substitute(^^Packet, ^^Item);
 static_assert(p == ^^Packet<Item>);
 static_assert(std::meta::can_substitute(^^Checked, ^^int));
+template<int N> struct Sized { int values[N]; };
+constexpr int width = 42;
+static_assert(std::meta::can_substitute(^^Sized, ^^width));
+template<class T> constexpr T probe(T value) { return value; }
+static_assert(std::meta::can_substitute(^^probe, ^^int));
 int main() { return 41 + sizeof(Item); }
 """
     request = job(source, profile={"edition": "c++26"}, observe=["semantics"])
@@ -664,7 +669,7 @@ int main() { return 41 + sizeof(Item); }
     assert published["size"] == published["alignment"] == 1
     assert published["location"] == staged["location"]
     queries = [e for e in events if e["kind"] == "reflection.substitute"]
-    failed, typed, fallback = queries
+    failed, typed, constrained, value, fallback = queries
     assert failed["operation"] == "can_substitute" and failed["tentative"]
     assert failed["outcome"] == "substitution-failed"
     assert failed["reason"]["code"] == "E.type.reference"
@@ -677,9 +682,12 @@ int main() { return 41 + sizeof(Item); }
                e["entity_id"] == typed["entity_id"] for e in events)
     assert any(e.get("entity_id") == typed["entity_id"] and e["outcome"] == "cached"
                for e in events)
-    assert fallback["binding"] == "syntax" and fallback["tentative"]
-    assert any(e["kind"] == "constraint.check" and e.get("parent") == fallback["id"]
+    assert constrained["binding"] == "types" and constrained["tentative"]
+    assert any(e["kind"] == "constraint.check" and e.get("parent") == constrained["id"]
                for e in events)
+    assert value["binding"] == "arguments" and value["tentative"]
+    assert value["argument_count"] == 1 and value["outcome"] == "substituted"
+    assert fallback["binding"] == "syntax" and fallback["tentative"]
     for limit in [1, 2, failed["id"], typed["id"], len(events)]:
         short = submit(dict(request, limits={"trace_events": limit}))
         assert validate_semantics(short) == events[:limit]
@@ -694,6 +702,29 @@ int main() { return 41 + sizeof(Item); }
     events = [e for e in validate_semantics(rejected) if e["kind"].startswith("reflection.")]
     assert [e["outcome"] for e in events] == ["staged", "failed"]
     assert events[1]["previous"] == events[0]["id"]
+
+    # Forming a nested definition is a hard error even in a probe.
+    # Both diagnostics and locations are independent of trace limits.
+    hard = source.split("struct Item;")[0] + """template<int N> struct Inner {
+  static_assert(N != 42);
+  using type = int;
+};
+template<int N> using Alias = typename Inner<N>::type;
+constexpr int answer = 42;
+static_assert(std::meta::can_substitute(^^Alias, ^^answer));
+"""
+    request = job(hard, operation="check", profile={"edition": "c++26"})
+    rejected = submit(request)
+    diag, = rejected["diagnostics"]
+    assert diag["code"] == "E.static_assert"
+    assert "static_assert(N" in hard.splitlines()[diag["location"]["line"] - 1]
+    assert "can_substitute(^^Alias" in hard.splitlines()[diag["notes"][-1]["location"]["line"] - 1]
+    for limit in [1, 100]:
+        traced = submit(dict(request, observe=["semantics"], limits={"trace_events": limit}))
+        assert traced["diagnostics"] == rejected["diagnostics"]
+        event = validate_semantics(traced)[0]
+        assert event["kind"] == "reflection.substitute" and event["outcome"] == "failed"
+        assert event["tentative"] and event["reason"]["code"] == diag["code"]
 
 
 def specialization_tests():

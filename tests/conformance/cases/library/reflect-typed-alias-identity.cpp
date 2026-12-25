@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Unrelated alias templates for the same type have distinct reflected identities."
-clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.member.queries"]
+clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Keep the alias template and its defaulted arguments after reflecting a scalar target."
-clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.member.queries"]
+clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

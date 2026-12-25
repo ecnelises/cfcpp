@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "An alias template preserves expanded argument identity and order even for unused packs."
-clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.member.queries"]
+clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

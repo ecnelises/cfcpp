@@ -164,7 +164,7 @@
             "subsumes": {"type": "boolean"},
             "reverse_subsumes": {"type": "boolean"},
             "operation": {"enum": ["can_substitute", "substitute"]},
-            "binding": {"enum": ["types", "syntax"]},
+            "binding": {"enum": ["types", "arguments", "syntax"]},
             "binding_count": {"type": "integer", "minimum": 1},
             "bindings": {"type": "array", "maxItems": 32, "items": {
               "type": "object", "required": ["position", "parameter", "kind", "origin"],

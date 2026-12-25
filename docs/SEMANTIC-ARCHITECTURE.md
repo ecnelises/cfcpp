@@ -293,10 +293,14 @@ then evaluates the alias with its own bindings. Redeclaration matching
 can follow just the selected argument while preserving
 [the layer a qualifier applies to](../tests/conformance/cases/diagnostics/alias-nested-bad-redecl.cpp).
 
-When the arguments are already types, the [binder](../src/front/template.cpp)
-accepts them directly. [Reflection substitution](../src/front/reflection_substitute.cpp)
-and dependent type substitution share the same position checks, pack
-names and pending class bindings. A [later partial specialization](../tests/conformance/cases/library/reflect-substitute-pending.cpp)
+The [binder](../src/front/template.cpp) borrows explicit syntax or a
+sequence of resolved type and value arguments. A [reflection query](../src/front/reflection_substitute.cpp)
+can supply the template declaration itself, a type, a constant expression
+or an lvalue. It shares conversion, parameter kind checks, pack expansion,
+constraint evaluation and pending class bindings with written applications.
+Variable specializations return the binding for the primary, including on
+a cache hit. This keeps the order of the supplied and defaulted arguments
+even if a partial specialization rearranges them. A [later partial specialization](../tests/conformance/cases/library/reflect-substitute-pending.cpp)
 can still apply when the class is completed. An exported alias with a
 retained target contributes its type structure to the [module index](modules.md).
 
@@ -309,8 +313,9 @@ retains the original operator locations and parameter positions even if
 Deduction, specialization checks, reflection and ordinary binding can
 share these type-ids. An override skips the default completely.
 
-Member templates, constraints, mixed arguments, projections that change
-parameter positions and pack expansions can still use token replay. Check the `last_substitution` field on a candidate to
+Dependent type patterns involving constraints, mixed arguments, member
+templates or pack expansions can still use token replay. Check the
+`last_substitution` field on a candidate to
 distinguish the two paths and inspect nested [expansion sites](protocol.md).
 
 Each class template parameter scope records its owner. When lookup

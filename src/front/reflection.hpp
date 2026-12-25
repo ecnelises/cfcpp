@@ -121,6 +121,10 @@ struct ReflectionStore {
   const Loc &query_site(ir::VM &vm, const Loc &loc) const;
   uint64_t substitute(const Reflection &r, Operands args, Loc loc,
                       SemanticEvent &event);
+  uint64_t substitute_resolved(const Template &pattern, Operands args,
+                               const Loc &loc, SemanticEvent &event);
+  uint64_t substitute_syntax(const Reflection &r, Operands args,
+                             const Loc &loc);
   uint64_t annotate(uint64_t target, uint64_t constant, Loc loc);
   void annotate(uint64_t target, const Args &values);
   uint64_t member_spec(ir::VM &vm, Operands args, Loc loc);

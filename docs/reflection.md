@@ -118,13 +118,25 @@ arguments](../tests/conformance/cases/library/reflect-typed-alias-default.cpp).
 Use `dealias` to inspect the target. Two different argument lists may
 designate [the same target](../tests/conformance/cases/library/reflect-typed-alias-ignored.cpp).
 
-Class templates and supported alias patterns share the [type binder](../src/front/match.cpp).
-The binder accepts type identities, evaluates dependent defaults and
-keeps the alias arguments separate from the target's arguments. This
-also works for an [injected class reached through a module re-export](../tests/conformance/cases/modules/reflect-typed-alias-import.cpp).
-Constraints, mixed arguments and more complex alias bodies still use
-the ordinary splice and token path. The [semantic log](protocol.md#semantic-observations)
-reports the path, failed probes and when generated classes become visible.
+[Reflection substitution](../src/front/reflection_substitute.cpp)
+passes the type, value, object, function or template represented by each
+argument to the [ordinary binder](../src/front/template.cpp) for primary
+non-member class, alias and variable templates and concepts. It checks
+constraints, performs [pack conversions](../tests/conformance/cases/library/reflect-mixed-pack.cpp)
+and applies omitted defaults in declaration order. A constrained alias
+can use a [generated record across a re-export](../tests/conformance/cases/modules/reflect-mixed-import.cpp).
+The alias keeps its own arguments even if the target discards them.
+
+For [`template_arguments_of`](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.queries)
+a reference argument reflects the [object](../tests/conformance/cases/library/reflect-mixed-reference.cpp)
+or [function](../tests/conformance/cases/library/reflect-mixed-function.cpp)
+it designates. This preserves a subobject's displacement without reading
+a mutable object. A class argument designates its template parameter object.
+
+Member and function template queries still use splice syntax. Resolving
+arguments does not remove the need to parse more complex definitions.
+The [semantic log](protocol.md#semantic-observations) reports the binding
+path, failed probes and when generated classes become visible.
 
 ## Verification and limits
 

@@ -53,8 +53,8 @@ struct QueryFailure {
 } // namespace
 
 const Loc &ReflectionStore::query_site(ir::VM &vm, const Loc &loc) const {
-  if (!ctx.opt.semantics || ctx.opt.semantics->full())
-    return loc;
+  // This is also the point of instantiation in a substitution diagnostic.
+  // The trace budget must never change it.
   return *QueryOrigin(ctx, vm, loc).site;
 }
 

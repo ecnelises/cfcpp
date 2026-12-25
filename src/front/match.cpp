@@ -80,12 +80,13 @@ bool TemplateMatch::type_arguments(const Template &def, size_t arity) {
   return true;
 }
 
-// Preserve resolved type identity, including an omitted argument formed
-// in the scope of an earlier parameter. Consumers of an alias also need
-// the original bindings after the aliased type has been substituted.
-Result<string> TemplateMatch::bind_types(Parser &binding, const Template &def,
-                                         const vector<Ty> &arguments,
-                                         const Loc &loc) {
+// Keep the original type and value bindings for an alias even if its
+// target discards arguments. Defaults and constraints use the template's
+// own context, just as they would in a written template-id.
+Result<string>
+TemplateMatch::bind_resolved(Parser &binding, const Template &def,
+                             const vector<TemplateArgument> &arguments,
+                             const Loc &loc) {
   binding.ns = def.scope;
   binding.push();
   string key;
@@ -107,10 +108,10 @@ Result<string> TemplateMatch::bind_types(Parser &binding, const Template &def,
 // [temp.inst] Naming a class specialization creates a pending binding.
 // The first completeness query selects its partial specialization.
 Result<Ty> TemplateMatch::name_record(Context &ctx, const Template &def,
-                                      const vector<Ty> &arguments,
+                                      const vector<TemplateArgument> &arguments,
                                       const Loc &loc) {
   Parser binding(ctx, {});
-  auto key = bind_types(binding, def, arguments, loc);
+  auto key = bind_resolved(binding, def, arguments, loc);
   if (!key)
     return std::unexpected(key.error());
   return binding.name_class(def, *key, loc);

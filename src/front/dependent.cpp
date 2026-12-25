@@ -160,8 +160,8 @@ struct Substitution {
   Json::Array expansions;
   size_t remaining = 100000, recorded_defaults = 0;
 
-  Result<Ty> type(const DependentType &node, const vector<Ty> *arguments,
-                  unsigned depth) {
+  Result<Ty> type(const DependentType &node,
+                  const vector<TemplateArgument> *arguments, unsigned depth) {
     Ty input = nullptr;
     if (node.nested) {
       auto result = call(*node.nested, arguments, depth);
@@ -175,13 +175,13 @@ struct Substitution {
         if (it != scope.names.end())
           input = it->second;
       } else if (index < arguments->size())
-        input = (*arguments)[index];
+        input = (*arguments)[index].type;
     }
     return node.apply(ctx.types, input);
   }
 
-  Result<Ty> call(const DependentApplication &use, const vector<Ty> *bindings,
-                  unsigned depth) {
+  Result<Ty> call(const DependentApplication &use,
+                  const vector<TemplateArgument> *bindings, unsigned depth) {
     if (!remaining || depth >= 96)
       fail(use.loc, "template substitution limit exceeded", "E.template");
     --remaining;
@@ -194,7 +194,7 @@ struct Substitution {
                {"arguments", int(use.arguments.size())}});
     else if (trace)
       (*trace)["expansions_truncated"] = true;
-    vector<Ty> values;
+    vector<TemplateArgument> values;
     values.reserve(use.arity());
     Json::Array defaults;
     for (size_t i = 0; i < use.arity(); ++i) {
@@ -217,7 +217,7 @@ struct Substitution {
       }
       if (!value)
         return value;
-      values.push_back(*value);
+      values.push_back({*value});
     }
     auto value =
         use.pattern->record

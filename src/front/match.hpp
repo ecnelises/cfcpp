@@ -57,10 +57,12 @@ struct TemplateMatch {
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
   static bool type_arguments(const Template &def, size_t arity);
-  static Result<string> bind_types(Parser &binding, const Template &def,
-                                   const vector<Ty> &arguments, const Loc &loc);
+  static Result<string> bind_resolved(Parser &binding, const Template &def,
+                                      const vector<TemplateArgument> &arguments,
+                                      const Loc &loc);
   static Result<Ty> name_record(Context &ctx, const Template &def,
-                                const vector<Ty> &arguments, const Loc &loc);
+                                const vector<TemplateArgument> &arguments,
+                                const Loc &loc);
   static const Template *primary(Parser &scope, std::span<const Token> name);
   static std::shared_ptr<const DependentApplication>
   nested_application(Context &ctx, const Template &def,

@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "A reflection, an alias application and an ordinary class template-id share the primary and ordered type arguments."
-clauses = ["meta.reflection.substitute", "meta.reflection.result", "temp.alias", "temp.inst"]
+clauses = ["meta.reflection.substitute", "meta.reflection.queries", "meta.reflection.result", "temp.alias", "temp.inst"]
 mode = "run"
 result = 42
 years = [26]

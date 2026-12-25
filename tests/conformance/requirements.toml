@@ -1813,3 +1813,44 @@ support = "partial"
 negative = ["diagnostics/odr-id-variable", "diagnostics/odr-id-concept"]
 positive = ["language/odr-id-value-same"]
 boundary = ["language/odr-id-value-supplied"]
+
+[reflect-mixed-arguments]
+clause = "meta.reflection.substitute"
+claim = "Bind supplied types, templates and converted constant arguments, including non-type packs and omitted arguments."
+support = "partial"
+years = [26]
+positive = ["library/reflect-mixed-pack", "library/reflect-mixed-template", "library/reflect-mixed-defaults", "library/reflect-mixed-classes"]
+boundary = ["library/reflect-mixed-pack-kinds", "library/reflect-mixed-pointers", "library/reflect-mixed-probe"]
+
+[reflect-reference-argument]
+clause = "meta.reflection.queries"
+claim = "Recover a reference argument as its object or function, retaining subobject identity and mutable storage."
+support = "partial"
+years = [26]
+positive = ["library/reflect-mixed-reference", "library/reflect-mixed-function"]
+boundary = ["library/reflect-mixed-subobject"]
+
+[reflect-variable-arguments]
+clause = "meta.reflection.queries"
+claim = "Expose the primary template arguments after default binding, cache reuse and partial specialization selection."
+support = "partial"
+years = [26]
+positive = ["library/reflect-variable-arguments", "library/reflect-mixed-variable"]
+boundary = ["library/reflect-mixed-partial", "library/reflect-mixed-defaults"]
+
+[reflect-constrained-probe]
+clause = "meta.reflection.substitute"
+claim = "Distinguish an unsatisfied concept, an invalid template-id and an error in a nested definition."
+support = "partial"
+years = [26]
+positive = ["library/reflect-mixed-concept", "library/reflect-mixed-exception"]
+negative = ["library/reflect-mixed-hard"]
+boundary = ["library/reflect-mixed-probe", "library/reflect-mixed-defaults"]
+
+[reflect-import-arguments]
+clause = "module.reach"
+claim = "Use a generated record through a module re-export in both a defaulted constrained alias and a variable template."
+support = "partial"
+years = [26]
+positive = ["modules/reflect-mixed-import"]
+boundary = ["modules/reflect-typed-alias-import", "modules/reflect-substitute-binding"]

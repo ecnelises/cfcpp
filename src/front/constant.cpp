@@ -268,6 +268,10 @@ bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0,
 }
 [[noreturn]] void constant_failure(const Error &cause, const Loc &use,
                                    string message) {
+  // Reflection can require a nested definition while evaluating a query.
+  // Keep its failed assertion and instantiation chain as the diagnostic.
+  if (cause.code == "E.static_assert")
+    throw cause;
   bool outer = !cause.loc || (use && use.file != cause.loc.file);
   Error error(outer ? use : cause.loc, std::move(message) + cause.what(),
               "E.constexpr");

@@ -54,18 +54,20 @@ struct OverloadProbe {
   void finish(string_view outcome, unsigned selected = 0);
 };
 // Explicit arguments are borrowed for the duration of bind(). A set of
-// already formed types uses the same parameter checks, pack layout and
-// specialization key as a written list.
+// resolved arguments uses the same parameter checks, pack layout,
+// conversions and specialization key as a written list.
 struct TemplateArguments {
   std::span<const Tokens> syntax;
-  std::span<Ty const> types;
+  std::span<const TemplateArgument> resolved;
   TemplateArguments() = default;
   TemplateArguments(const vector<Tokens> &input) : syntax(input) {}
-  explicit TemplateArguments(const vector<Ty> &input) : types(input) {}
-  size_t size() const { return syntax.size() + types.size(); }
+  explicit TemplateArguments(const vector<TemplateArgument> &input)
+      : resolved(input) {}
+  size_t size() const { return syntax.size() + resolved.size(); }
 };
 
 struct ModuleScope;
+struct Reflection;
 class DefinitionIndex;
 class Parser {
   friend class ModuleGraph;
@@ -380,6 +382,8 @@ class Parser {
   Ty splice_type();
   Expr splice_expression(Expr object = nullptr, bool arrow = false,
                          bool address = false);
+  Expr reflected_expression(const Reflection &r, const Loc &loc,
+                            Expr object = nullptr, bool address_of = false);
   void immediate_block();
   void read_annotation();
   void attach_annotations(const Args &values, Variable *v = nullptr,
@@ -547,6 +551,9 @@ class Parser {
   Ty deduce_class(Ty placeholder, Expr init, Loc loc, bool copy = false);
   bool deduction_guide();
   Expr template_variable(Template &def, Loc loc, const string &bound = {});
+  Expr apply_variable(const Template &def, Loc loc, TemplateArguments args,
+                      const Parser &use, unsigned site,
+                      TemplateInstance *instance = nullptr);
   Ty decltype_specifier();
   size_t following_scope(size_t first) const;
   bool followed_by_scope() const { return following_scope(0) != 0; }

@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Probe an invalid default of an alias and retry with a supplied argument."
-clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.member.queries"]
+clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

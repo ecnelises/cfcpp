@@ -306,6 +306,33 @@ int answer() noexcept {return 42;}
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=changed.cfmi", consumer)
 
+        def test_mixed_template_image(self):
+            consumer = "reflect-mixed-import.cpp"
+            flags = ("-std=c++26", "--target=vm")
+            for source in ("generated.cppm", "mixed_bridge.cppm", consumer):
+                self.fixture(source)
+            self.check_result(*flags, consumer, "mixed_bridge.cppm", "generated.cppm")
+            self.invoke("", *flags, "--precompile", "generated.cppm", "-o", "generated.cfmi")
+            self.invoke("", *flags, "--precompile", "--module-file=generated.cfmi",
+                        "mixed_bridge.cppm", "-o", "mixed_bridge.cfmi")
+            image = json.loads((self.path / "mixed_bridge.cfmi").read_text())
+            entries = {e["name"]: e for e in image["exports"]}
+            packet = entries["Packet"]["patterns"][0]
+            self.assertEqual(packet["owner"], "mixed_bridge")
+            self.assertEqual([p["kind"] for p in packet["parameters"]], ["type", "value", "value"])
+            self.assertEqual(packet["parameters"][2]["default"], ["N", "+", "1"])
+            self.assertIn(">", packet["constraint"])
+            self.assertEqual(entries["width"]["patterns"][0]["kind"], "variable")
+            for source in ("generated.cppm", "mixed_bridge.cppm"):
+                (self.path / source).unlink()
+            self.check_result(*flags, consumer, "mixed_bridge.cfmi", "generated.cfmi")
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=mixed_bridge.cfmi", consumer)
+            # Even a stale default with matching source tokens must fail validation.
+            packet["parameters"][2]["default"][-1] = "2"
+            self.write("stale.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=stale.cfmi", consumer)
+
         def test_incompatible_interfaces(self):
             self.fixture("entities.cppm")
             self.write("input.cpp", "import entities;")

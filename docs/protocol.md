@@ -281,8 +281,12 @@ evaluation. The overload log gives the same rejection for that candidate.
 A targetless address or a reflection query has no call argument list.
 
 A reflection query points to the caller of the library wrapper when
-available. `binding` is `types` for resolved type arguments and `syntax`
-for splice-based substitution. `can_substitute` marks nested operations
+available. `binding` describes how the arguments reached the template.
+`types` means only type identities were supplied, including an empty list.
+`arguments` includes at least one resolved constant, declaration or
+template. `syntax` uses splice-based substitution. This field describes
+argument binding. A definition can still require token replay.
+`can_substitute` marks nested operations
 tentative. Follow `previous` from a publication to the staged definition.
 An unsuccessful constant evaluation may stage a class without publishing
 it.

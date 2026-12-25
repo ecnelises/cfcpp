@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Recover a variable template and its arguments"
-clauses = ["meta.reflection.member.queries"]
+clauses = ["meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

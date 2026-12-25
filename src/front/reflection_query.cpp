@@ -105,16 +105,17 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
     if ((name == "substitute" || name == "can_substitute") && prefix == 1) {
       auto &item = get(values.front(), loc);
       bool test = name == "can_substitute";
+      Loc site = query_site(vm, loc);
       SemanticEvent event(ctx, "reflection.substitute",
-                          "meta.reflection.substitute", query_site(vm, loc),
-                          item.pattern, probe || test);
+                          "meta.reflection.substitute", site, item.pattern,
+                          probe || test);
       if (event) {
         event.row()["operation"] = name;
         event.row()["argument_count"] = int(count);
       }
       uint64_t result;
       try {
-        result = substitute(item, Operands(values).subspan(1), loc, event);
+        result = substitute(item, Operands(values).subspan(1), site, event);
       } catch (const Error &error) {
         event.reject(error);
         throw;

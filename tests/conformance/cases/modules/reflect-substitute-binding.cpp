@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Share an injected type and a template specialization across an alias, a module re-export and reflection."
-clauses = ["module.import", "module.reach", "meta.reflection.substitute", "meta.reflection.define.aggregate", "temp.alias", "temp.inst"]
+clauses = ["module.import", "module.reach", "meta.reflection.substitute", "meta.reflection.queries", "meta.reflection.define.aggregate", "temp.alias", "temp.inst"]
 mode = "run"
 result = 42
 years = [26]

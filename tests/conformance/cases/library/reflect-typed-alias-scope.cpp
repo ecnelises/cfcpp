@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "The defaulted argument belongs to the alias even when only its target uses a different parameter order."
-clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.member.queries"]
+clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

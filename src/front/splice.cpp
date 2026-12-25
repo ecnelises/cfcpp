@@ -75,6 +75,14 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
       return finish(member(object, key, loc, false));
     return finish(named(key, loc));
   }
+  return reflected_expression(r, loc, object, address_of);
+}
+
+// A resolved argument and a splice must agree about lvalues, visible
+// objects, and which declaration an overloaded function denotes.
+Expr Parser::reflected_expression(const Reflection &r, const Loc &loc,
+                                  Expr object, bool address_of) {
+  auto finish = [&](Expr e) { return address_of ? unary("&", e, loc) : e; };
   if (object) {
     if (!object->type || !object->type->object() || !r.owner ||
         object->type->record->offset_to(r.owner, false) < 0)
@@ -172,6 +180,6 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
       e->children.push_back(object);
     return finish(e);
   }
-  return finish(store.expression(r, loc));
+  return finish(reflections(ctx).expression(r, loc));
 }
 } // namespace cf::front

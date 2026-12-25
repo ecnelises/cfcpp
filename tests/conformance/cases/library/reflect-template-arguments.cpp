@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Recover defaulted constant template arguments"
-clauses = ["meta.reflection.member.queries", "expr.prim.splice"]
+clauses = ["meta.reflection.queries", "expr.prim.splice"]
 mode = "run"
 result = 42
 years = [26]

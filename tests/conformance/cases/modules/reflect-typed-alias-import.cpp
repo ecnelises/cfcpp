@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Reflect aliases of a generated record through a re-export without losing their defining template or defaulted arguments."
-clauses = ["module.import", "module.reach", "meta.reflection.substitute", "meta.reflection.define.aggregate", "temp.alias", "temp.inst"]
+clauses = ["module.import", "module.reach", "meta.reflection.substitute", "meta.reflection.queries", "meta.reflection.define.aggregate", "temp.alias", "temp.inst"]
 mode = "run"
 result = 42
 years = [26]

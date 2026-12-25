@@ -185,7 +185,25 @@ Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
     if (!instance)
       expected("a template specialization");
     for (auto &argument : instance->args) {
-      if (argument.value)
+      if (argument.value && argument.type && argument.type->ref()) {
+        // [meta.reflection.queries] A reference denotes its referent, even
+        // for mutable storage. Loading its value loses subobject identity.
+        Parser p(ctx, {});
+        auto address = try_constant(ctx, p.address(argument.value, loc), true);
+        if (!address || address->address.empty())
+          expected("a reference to a static object or function");
+        auto target = argument.type->elem;
+        if (target->k == K::Fn) {
+          auto found = std::ranges::find_if(ctx.functions, [&](auto &fn) {
+            return fn.symbol == address->address;
+          });
+          if (found == ctx.functions.end() || address->offset)
+            expected("a reference to a function");
+          result.push_back(function(&*found));
+        } else
+          result.push_back(
+              object(target, address->address, address->offset, loc));
+      } else if (argument.value)
         result.push_back(constant(argument.value));
       else if (argument.type && argument.type->deduction)
         result.push_back(pattern(argument.type->deduction));

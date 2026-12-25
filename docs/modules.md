@@ -104,6 +104,10 @@ each with a source location and qualifiers. The
 [round-trip test](../tests/modules.py) checks a re-exported generated
 record across an alias application, reflection and an ordinary type-id.
 It also changes one parameter index and checks for `E.module.image`.
+A [second consumer](../tests/conformance/cases/modules/reflect-mixed-import.cpp)
+imports a generated type through a re-export, passes a constant requiring
+conversion and omits a default in a constrained alias. Import checks
+the default spellings against replay before using the specialization.
 
 The producer captures the public
 boundary before a private fragment, including re-exports. Import checks

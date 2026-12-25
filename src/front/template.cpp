@@ -1297,26 +1297,32 @@ string Parser::bind(const Template &def, TemplateArguments args,
         names.push_back(name);
         if (j)
           key += ",";
-        Parser input(ctx, j < supplied && args.types.empty()
-                              ? args.syntax[i + j]
-                              : Tokens{});
-        if (!input.done())
+        TemplateArgument argument;
+        if (j < supplied && !args.resolved.empty())
+          argument = args.resolved[i + j];
+        else if (j < supplied) {
+          Parser input(ctx, args.syntax[i + j]);
           use_context(input);
-        input.template_depth = template_depth;
+          input.template_depth = template_depth;
+          if (param.type)
+            argument.type = input.template_argument(param);
+          else
+            argument.value = input.expression();
+          if (!input.done())
+            input.error("unexpected tokens in template pack argument");
+        } else
+          argument = elements.at(j);
         if (param.type) {
-          auto type = j < supplied && !args.types.empty() ? args.types[i + j]
-                      : !input.done() ? input.template_argument(param)
-                                      : elements.at(j).type;
+          auto type = argument.type;
           if (!accepts_argument(def, param, type))
             return {};
           scopes.back().bind_type(param, name, type);
           key += type->name;
         } else {
-          auto expr = input.done() ? elements.at(j).value : input.expression();
-          bind_value(param, name, expr);
+          if (!argument.value)
+            return {};
+          bind_value(param, name, argument.value);
         }
-        if (!input.done())
-          input.error("unexpected tokens in template pack argument");
       }
       if (state && state->trace)
         state->trace->binding(param, i, "pack", {}, supplied, count);
@@ -1346,17 +1352,28 @@ string Parser::bind(const Template &def, TemplateArguments args,
     };
     bool typed_default = i >= explicit_count && param.default_type &&
                          !deduced.contains(param.name);
-    if (typed_default || (i < explicit_count && !args.types.empty())) {
-      auto type = typed_default ? require_input(param.default_type->substitute(
-                                      ctx, def, scopes.back()))
-                                : args.types[i];
-      if (!param.type || !accepts_argument(def, param, type))
-        return {};
+    if (typed_default || (i < explicit_count && !args.resolved.empty())) {
+      TemplateArgument argument;
+      if (typed_default)
+        argument.type = require_input(
+            param.default_type->substitute(ctx, def, scopes.back()));
+      else
+        argument = args.resolved[i];
       if (i)
         key += ",";
-      scopes.back().bind_type(param, param.name, type);
-      key += type->name;
-      bound(type, nullptr, type->unit_local);
+      if (param.type) {
+        auto type = argument.type;
+        if (!accepts_argument(def, param, type))
+          return {};
+        scopes.back().bind_type(param, param.name, type);
+        key += type->name;
+        bound(type, nullptr, type->unit_local);
+      } else {
+        if (!argument.value)
+          return {};
+        auto local = bind_value(param, param.name, argument.value);
+        bound(nullptr, argument.value, local);
+      }
       continue;
     }
     auto input = i < explicit_count ? args.syntax[i] : param.fallback;
@@ -1444,14 +1461,20 @@ string Parser::bind(const Template &def, TemplateArguments args,
   return key;
 }
 Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
+  auto site = peek().template_site;
+  auto args = template_args();
+  auto use = bound.empty() ? nullptr : parameter_arguments(bound, args, loc);
+  return apply_variable(def, loc, args, use ? *use : *this, site);
+}
+
+Expr Parser::apply_variable(const Template &def, Loc loc,
+                            TemplateArguments args, const Parser &use,
+                            unsigned site, TemplateInstance *instance) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   SemanticEvent query(
       ctx, def.is_concept ? "constraint.concept" : "template.variable",
       def.is_concept ? "temp.constr.atomic" : "temp.inst", loc, &def);
-  auto site = peek().template_site;
-  auto args = template_args();
-  auto use = bound.empty() ? nullptr : parameter_arguments(bound, args, loc);
   Parser p(ctx, def.body);
   p.scopes = scopes;
   p.ns = scope_name();
@@ -1461,7 +1484,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   FunctionDeduction state{false};
   if (site)
     state.defaults = &defaults;
-  auto key = p.bind(def, args, {}, loc, use ? *use : *this, nullptr, &state);
+  auto key = p.bind(def, args, {}, loc, use, nullptr, &state);
   auto remember = [&] {
     if (!defaults.empty())
       DefinitionIndex::remember_template_id(ctx, site, loc, def,
@@ -1492,12 +1515,15 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
     return literal(loc, query.satisfied(value), K::Bool);
   }
   bool cached = ctx.globals.contains(key);
+  TemplateInstance local;
+  if (!cached || instance)
+    (instance ? *instance : local) = template_instance(def, p.scopes.back());
   if (query)
     query.row()["instance"] = key;
   if (!cached) {
     p.local_specialization = p.scopes.back().local_arguments;
-    auto instance = template_instance(def, p.scopes.back());
-    auto choice = p.select_specialization(def, instance, key, loc);
+    auto choice =
+        p.select_specialization(def, instance ? *instance : local, key, loc);
     auto &selected = choice ? *choice->first : def;
     if (query) {
       query.row()["selected"] = selected.loc.json();

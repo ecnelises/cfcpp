@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Reflection completes the defaulted arguments left to right and exposes each type in the full list."
-clauses = ["meta.reflection.substitute", "meta.reflection.result", "temp.arg", "temp.param"]
+clauses = ["meta.reflection.substitute", "meta.reflection.queries", "meta.reflection.result", "temp.arg", "temp.param"]
 mode = "run"
 result = 42
 years = [26]

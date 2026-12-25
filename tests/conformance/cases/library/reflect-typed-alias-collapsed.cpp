@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "A substituted alias collapses references after binding a prior type argument."
-clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.member.queries"]
+clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

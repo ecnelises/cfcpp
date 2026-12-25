@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Distinct arguments identify specializations of an alias whose result ignores its first parameter."
-clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.member.queries"]
+clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

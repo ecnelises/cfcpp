@@ -44,9 +44,10 @@ library requirement with a reproducible example.
    shared queries and checking non-dependent names at definition time.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
    covers nested aliases, class template-ids and default type arguments.
-   Direct reflection of these specializations shares ordinary binding
-   and deferred class completion. Migrate mixed arguments and constraints
-   next. A reverse index now links a forward declaration to pending class
+   Reflection shares the binder for types, values, templates and
+   constraints on primary class, alias, variable and concept templates.
+   Extend resolved binding to member and function template queries.
+   A reverse index now links a forward declaration to pending class
    and function instantiations. Extend dependency tracking to changes in
    lookup results before reusing instantiations across translations.
 3. Exercise the [module boundary](modules.md) with generated declarations,

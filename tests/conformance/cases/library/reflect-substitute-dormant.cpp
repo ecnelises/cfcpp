@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Checking if a class template accepts a type does not instantiate a dormant ill-formed definition."
-clauses = ["meta.reflection.substitute", "temp.inst"]
+clauses = ["meta.reflection.substitute", "meta.reflection.queries", "temp.inst"]
 mode = "run"
 result = 42
 years = [26]

@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Canonicalize type arguments of alias specializations"
-clauses = ["meta.reflection.member.queries"]
+clauses = ["meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

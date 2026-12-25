@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Class constants identify their template parameter objects"
-clauses = ["meta.reflection.result", "meta.reflection.member.queries"]
+clauses = ["meta.reflection.result", "meta.reflection.queries"]
 mode = "run"
 result = 42
 years = [26]

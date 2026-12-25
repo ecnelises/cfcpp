@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "An alias template whose default refers to a generated type survives an ordinary splice."
-clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.member.queries", "meta.reflection.define.aggregate"]
+clauses = ["meta.reflection.substitute", "temp.alias", "meta.reflection.queries", "meta.reflection.define.aggregate"]
 mode = "run"
 result = 42
 years = [26]
