@@ -118,6 +118,16 @@ or `different-file`, with a basename and line for inspection.
 An unavailable reference or an abnormal compiler exit has its own
 status and provides no diagnostic match.
 
+Each measured reference profile and edition reports a `differences`
+histogram. The four kinds of negative-test mismatch above count
+separately. `build` covers other translation or link failures.
+`execution` covers an unexpected result from a program that ran.
+Only `FAIL` observations enter this histogram. Skips and tool failures
+stay in the status counts. Inventory checks the breakdown against
+the individual records and reconstructs it for older reports.
+Use the *Evidence* filter in the offline review to inspect a single
+kind for the selected edition.
+
 VM-only
 traps cannot be reproduced by running a native binary. EDG observations
 cover translation. A discrepancy can arise from the frontend, headers,
@@ -176,7 +186,17 @@ Compare the [version test](../tests/conformance/cases/library/view-join-version.
 and [arrow result](../tests/conformance/cases/library/view-join-arrow-type.cpp)
 to the selected draft.
 
+The [default constructor](../tests/conformance/cases/library/view-while-default.cpp)
+and [borrowing](../tests/conformance/cases/library/view-while-borrowed.cpp)
+examples encode the [edition changes](ranges.md#predicate-prefixes) in
+their exit values. A C++20 build that returns the C++23 value appears in
+`execution`. Check the library used by the reference before attributing
+the result to its frontend.
+
 A failed negative can also indicate a difference in diagnostic location.
+For [inconsistent alignment](../tests/conformance/cases/diagnostics/alignas-after-class.cpp),
+a reference may point to the first class definition and mention the later
+declaration in a note. This counts as `different-line`.
 Some EDG configurations diagnose [a deleted assignment](../tests/conformance/cases/diagnostics/defaulted-late-assignment.cpp)
 at the class declaration, while the marker points to the out-of-class
 definition where the assignment is explicitly defaulted.

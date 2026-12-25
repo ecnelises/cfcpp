@@ -11,7 +11,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory, mkdtemp
 
-from evidence import roles
+from evidence import difference_counts, roles
 from inventory import reviewed_cases, selected_cases
 from run import arguments, counts, execute, reference_mode, write
 from runner.plan import BASE, DRAFTS, VM_MODES, load_cases, load_gaps, require
@@ -185,12 +185,14 @@ def main():
             require(data["reference_sha256"] == before, f"{name}: compiler changed")
             metadata.update({k: v for k, v in data.items() if k.startswith(("reference", "edg_"))
                              and k != "references"})
-            metadata.update(status="measured", counts=data["counts"], editions={})
+            metadata.update(status="measured", counts=data["counts"], editions={},
+                            differences=difference_counts(data["results"]))
             for year in years:
                 features = data["reference_features"][str(year)]
                 group = [r for r in data["results"] if r["standard"] == f"c++{year}"]
                 metadata["editions"][f"c++{year}"] = {"mode": reference_mode(year, features),
-                                                       "counts": counts(group)}
+                                                       "counts": counts(group),
+                                                       "differences": difference_counts(group)}
             compilers[name] = metadata
             failed |= bool(data["counts"]["ERROR"] or
                            (options.strict and (code or data["counts"]["SKIP"])))

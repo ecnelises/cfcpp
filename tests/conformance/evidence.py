@@ -172,6 +172,40 @@ def roles(claims):
     return linked
 
 
+# A diagnostic at a different location is still a rejection. Keep it
+# distinct from accepting the input and from an execution discrepancy.
+DIFFERENCES = {"accepted": "Accepted negative case", "different-line": "Different line",
+               "different-file": "Different file", "no-location": "No diagnostic location",
+               "build": "Translation or link", "execution": "Execution result"}
+
+
+def reference_difference(result):
+    if result["status"] != "FAIL":
+        return None
+    if diagnostic := result.get("reference_diagnostic"):
+        require(isinstance(diagnostic, dict) and diagnostic.get("match") in
+                ("accepted", "different-line", "different-file", "no-location"),
+                "invalid reference diagnostic difference")
+        return diagnostic["match"]
+    return "execution" if result.get("phase") == "reference-execute" else "build"
+
+
+def difference_counts(results):
+    return dict(sorted(Counter(kind for item in results
+                               if (kind := reference_difference(item))).items()))
+
+
+def check_differences(record, observed, label):
+    # Also accept reports produced before the breakdown was stored.
+    if "differences" in record:
+        totals = record["differences"]
+        require(isinstance(totals, dict) and
+                all(key in DIFFERENCES and type(n) is int and n > 0 for key, n in totals.items())
+                and totals == dict(observed), f"{label}: inconsistent difference counts")
+    elif observed:
+        record["differences"] = dict(sorted(observed.items()))
+
+
 def differential(path, cases, claims, hashes, manifest, measured):
     """Match a complete comparison subset, preserving reference-only outcomes."""
     report, fingerprint = read(path, "differential", hashes, manifest)
@@ -193,6 +227,7 @@ def differential(path, cases, claims, hashes, manifest, measured):
                if (pattern.search(c.id) if pattern else (c.id, f"c++{c.year}") in linked)}
     observations = {}
     totals, editions = defaultdict(Counter), defaultdict(Counter)
+    differences = defaultdict(Counter)
     standards = {key[1] for key in pending}
     for row in report["results"]:
         key = row["id"], row["standard"]
@@ -216,6 +251,9 @@ def differential(path, cases, claims, hashes, manifest, measured):
                         f"{path}: contradictory VM observation for {key}")
             else:
                 editions[profile, key[1]][status] += 1
+                if kind := reference_difference(result):
+                    differences[profile, key[1]][kind] += 1
+                    differences[profile, None][kind] += 1
                 mode = profiles[profile]["editions"][key[1]]["mode"]
                 require(result.get("reference_mode") == mode,
                         f"{path}: unexpected reference mode for {key}")
@@ -229,7 +267,9 @@ def differential(path, cases, claims, hashes, manifest, measured):
     for name in references:
         years = profiles[name]["editions"]
         require(years.keys() == standards, f"{path}: inconsistent editions for {name}")
+        check_differences(profiles[name], differences[name, None], f"{path}: {name}")
         for standard, info in years.items():
+            check_differences(info, differences[name, standard], f"{path}: {name} {standard}")
             require(editions[name, standard] == Counter(info["counts"]),
                     f"{path}: inconsistent {standard} totals for {name}")
     for rule in claims.values():

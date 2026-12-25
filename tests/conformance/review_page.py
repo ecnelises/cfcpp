@@ -4,6 +4,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
+from evidence import DIFFERENCES, reference_difference
 from runner.plan import DRAFTS
 
 REVIEWS = {"implemented": "Implemented", "partial": "Partial", "unimplemented": "Unimplemented",
@@ -12,6 +13,7 @@ ROLES = {"positive": "Positive", "negative": "Negative", "boundary": "Boundary",
          "difference": "Edition difference"}
 FILTERS = {"attention": "Needs attention", "difference": "Edition differences",
            "failure": "Local failures", "reference": "Reference differences",
+           **{"ref-" + key: "Reference · " + label for key, label in DIFFERENCES.items()},
            "upstream": "Pinned examples", "probe": "Feature probes",
            "unmeasured": "Missing local results"}
 BAD = {"ERROR", "FAIL", "XPASS", "DIFF"}
@@ -53,6 +55,8 @@ def flags(edition):
         for profile, obs in case.get("comparison", {}).items():
             if obs["status"] in BAD:
                 found.update(("attention", "failure" if profile == "cfcpp" else "reference"))
+                if profile != "cfcpp" and (kind := reference_difference(obs)):
+                    found.add("ref-" + kind)
     if edition.get("upstream"):
         found.add("upstream")
         if any(item["status"] in BAD for item in edition["upstream"]):
@@ -92,6 +96,8 @@ def comparison(profiles):
         diagnostic = item.get("reference_diagnostic") or {}
         if status in BAD:
             cause = diagnostic.get("match") or item.get("code")
+            if not cause and profile != "cfcpp":
+                cause = DIFFERENCES.get(reference_difference(item))
             if cause:
                 note = " · " + cause
         grouped.setdefault((status, note), []).append(profile)
@@ -354,7 +360,10 @@ def metadata(report):
                     features = profile.get("reference_features", {}).get(str(year), {})
                     version = features.get("__cplusplus")
                     macro = f" · {int(version)}L" if version else ""
-                    by_year[year] = (f'{audit_counts(counts)}'
+                    breakdown = data.get("differences", {})
+                    reasons = "".join(f"<small>{label} · {breakdown[kind]:,}</small>"
+                                      for kind, label in DIFFERENCES.items() if kind in breakdown)
+                    by_year[year] = (f'{audit_counts(counts)}{reasons}'
                                      f'<small>{escape(data.get("mode", ""))}{macro}</small>')
                 else:
                     by_year[year] = ("Unmeasured" if profile["status"] == "measured"

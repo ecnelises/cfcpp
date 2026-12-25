@@ -245,7 +245,8 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(review_page.flags(record), ["unmeasured"])
         refs = {"ref": {"status": "FAIL", "reference_diagnostic": {"match": "different-line"}}}
         record["evidence"][0]["comparison"] = refs
-        self.assertEqual(review_page.flags(record), ["attention", "reference", "unmeasured"])
+        self.assertEqual(review_page.flags(record),
+                         ["attention", "ref-different-line", "reference", "unmeasured"])
         record["upstream"] = [dict(suite="gcc", profile="original", id="input.C",
                                   status="PASS", expected={"check": True})]
         info = {}
@@ -459,6 +460,25 @@ class TestHarness(unittest.TestCase):
             self.assertEqual(fixture["editions"]["c++20"]["comparison"], row["observations"])
             with self.assertRaisesRegex(ValueError, "contradictory"):
                 evidence.differential(path, [case], claims, hashes, "m", {(case.id, "n4861"): "FAIL"})
+            for scope in ("profile", "edition"):
+                current = json.loads(json.dumps(record))
+                profile = current["profiles"]["ref"]
+                edition = profile["editions"]["c++20"]
+                profile["counts"] = edition["counts"] = {"FAIL": 1}
+                profile["differences"] = {"accepted": 1}
+                edition["differences"] = {"accepted": 1}
+                edition["mode"] = "advertised"
+                current["results"][0]["observations"]["ref"] = dict(
+                    status="FAIL", phase="reference", reference_mode="advertised",
+                    reference_diagnostic={"match": "accepted", "expected_line": 7})
+                path.write_text(json.dumps(current))
+                summary, linked = evidence.differential(path, [case], claims, hashes, "m", measured)
+                self.assertEqual(summary["profiles"]["ref"]["differences"], {"accepted": 1})
+                changed = edition if scope == "edition" else profile
+                changed["differences"] = {"different-line": 1}
+                path.write_text(json.dumps(current))
+                with self.assertRaisesRegex(ValueError, "difference counts"):
+                    evidence.differential(path, [case], claims, hashes, "m", measured)
             bad = {"c++20": {"mode": "unavailable", "counts": {"PASS": 1}}}
             for diff in [dict(profiles=dict(profiles, ref=dict(profiles["ref"], editions=bad))),
                          dict(results=[row, row]), dict(results=[dict(row, requirements={})]),
@@ -469,6 +489,36 @@ class TestHarness(unittest.TestCase):
                 path.write_text(json.dumps(dict(record, **diff)))
                 with self.assertRaises(ValueError):
                     evidence.differential(path, [case], claims, hashes, "m", measured)
+
+    def test_difference_counts(self):
+        rows = [dict(status="FAIL", reference_diagnostic={"match": reason})
+                for reason in ("different-line", "different-file", "accepted", "no-location")]
+        rows.extend([dict(status="FAIL", phase="reference"),
+                     dict(status="FAIL", phase="reference-translate"),
+                     dict(status="FAIL", phase="reference-execute"),
+                     dict(status="SKIP"), dict(status="ERROR"),
+                     dict(status="PASS", reference_diagnostic={"match": "expected-line"})])
+        counts = evidence.difference_counts(rows)
+        self.assertEqual(set(counts), set(evidence.DIFFERENCES))
+        self.assertEqual(sum(counts.values()), 7)
+        self.assertEqual(counts["build"], 2)
+        with self.assertRaisesRegex(ValueError, "invalid reference diagnostic"):
+            evidence.difference_counts([dict(status="FAIL",
+                                             reference_diagnostic={"match": "expected-line"})])
+        for changed in ({"build": 7}, {"other": 1}, {"accepted": True}, [], None):
+            with self.assertRaisesRegex(ValueError, "difference counts"):
+                evidence.check_differences({"differences": changed}, counts, "profile")
+        old = {}
+        evidence.check_differences(old, counts, "legacy")
+        self.assertEqual(old["differences"], counts)
+        for item in rows[:7]:
+            reason = evidence.reference_difference(item)
+            result = dict(role="positive", vm_O0="PASS", comparison={"gcc": item})
+            flags = review_page.flags(dict(review="partial", evidence=[result]))
+            self.assertEqual(flags, sorted(["reference", "attention", "ref-" + reason]))
+        self.assertNotIn("ref-build", review_page.flags(dict(
+            review="partial", evidence=[dict(role="positive", vm_O0="PASS",
+                                              comparison={"cfcpp": rows[4]})])))
 
     def test_upstream_manifest(self):
         pins = tomllib.loads((DATA / "manifest.toml").read_text())
