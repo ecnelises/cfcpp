@@ -1,0 +1,119 @@
+#pragma once
+#include <__cf/range_project>
+#include <tuple>
+
+namespace std::__cf_ranges {
+template <class T, size_t N>
+concept HasElement =
+#if __cplusplus >= 202302L
+    __cf::tuple_like<remove_cv_t<T>> && (N < tuple_size_v<T>);
+#else
+    requires(T t) {
+      typename tuple_size<T>::type;
+      requires N < tuple_size_v<T>;
+      typename tuple_element_t<N, T>;
+      { get<N>(t) } -> convertible_to<const tuple_element_t<N, T> &>;
+    };
+#endif
+
+template <class V, size_t N>
+concept Projectable =
+    ranges::input_range<V> && ranges::view<V> &&
+    HasElement<ranges::range_value_t<V>, N> &&
+    HasElement<remove_reference_t<ranges::range_reference_t<V>>, N>
+#if __cplusplus >= 202302L
+    && (is_reference_v<ranges::range_reference_t<V>> ||
+        move_constructible<tuple_element_t<N, ranges::range_reference_t<V>>>)
+#endif
+    ;
+
+template <size_t N> struct Element {
+  static constexpr bool indexed = false;
+};
+template <class Base, size_t N, bool Forward = ranges::forward_range<Base>>
+struct ProjectCategory {};
+template <class Base, size_t N> struct ProjectCategory<Base, N, true> {
+  using Category =
+      typename iterator_traits<ranges::iterator_t<Base>>::iterator_category;
+  using Result = decltype(__cf::tuple_get<N>(
+      *declval<const ranges::iterator_t<Base> &>()));
+  using iterator_category = conditional_t<
+      is_lvalue_reference_v<Result>,
+      conditional_t<derived_from<Category, random_access_iterator_tag>,
+                    random_access_iterator_tag, Category>,
+      input_iterator_tag>;
+};
+
+template <class Base, size_t N>
+struct ProjectTraits<Base, Element<N>>
+#if __cplusplus >= 202302L
+    : ProjectCategory<Base, N> {
+  using iterator_concept = ViewTag<Base>;
+#else
+{
+  using iterator_category =
+      typename iterator_traits<ranges::iterator_t<Base>>::iterator_category;
+#endif
+  using value_type =
+      remove_cvref_t<tuple_element_t<N, ranges::range_value_t<Base>>>;
+  static constexpr decltype(auto) read(const ranges::iterator_t<Base> &it) {
+#if __cplusplus >= 202302L
+    using Ref = ranges::range_reference_t<Base>;
+    if constexpr (is_reference_v<Ref>)
+      return __cf::tuple_get<N>(*it);
+    else {
+      // Materialize the member before the temporary tuple expires.
+      using E = remove_cv_t<tuple_element_t<N, Ref>>;
+      return static_cast<E>(__cf::tuple_get<N>(*it));
+    }
+#else
+    return get<N>(*it);
+#endif
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class V, size_t N>
+  requires __cf_ranges::Projectable<V, N>
+class elements_view : public __cf_ranges::ProjectView<elements_view<V, N>, V,
+                                                      __cf_ranges::Element<N>> {
+  using Parent =
+      __cf_ranges::ProjectView<elements_view<V, N>, V, __cf_ranges::Element<N>>;
+
+public:
+  elements_view()
+#if __cplusplus >= 202302L
+    requires default_initializable<V>
+#endif
+  = default;
+  constexpr explicit elements_view(V v) : Parent(std::move(v)) {}
+};
+#if __cplusplus >= 202302L
+template <class V, size_t N>
+inline constexpr bool enable_borrowed_range<elements_view<V, N>> =
+    enable_borrowed_range<V>;
+template <class R> using keys_view = elements_view<R, 0>;
+template <class R> using values_view = elements_view<R, 1>;
+#else
+template <class R> using keys_view = elements_view<views::all_t<R>, 0>;
+template <class R> using values_view = elements_view<views::all_t<R>, 1>;
+#endif
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+template <size_t N> struct Elements : Closure<Elements<N>> {
+  template <class R>
+    requires ranges::viewable_range<R> &&
+             Projectable<ranges::views::all_t<R>, N>
+  constexpr auto operator()(R &&r) const {
+    return ranges::elements_view<ranges::views::all_t<R>, N>(
+        ranges::views::all(std::forward<R>(r)));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+template <size_t N> inline constexpr __cf_ranges::Elements<N> elements{};
+inline constexpr auto keys = elements<0>;
+inline constexpr auto values = elements<1>;
+} // namespace std::ranges::views

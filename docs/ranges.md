@@ -90,6 +90,28 @@ both positions, comparing the trailing position with the base end.
 leaves its cache empty. In C++26 an approximate size gives an estimate of
 the number of complete windows.
 
+## Projecting and numbering elements
+
+[`views::elements<N>`](../lib/c++/include/__cf/range_elements) selects
+one member from each tuple. `keys` and `values` select members zero and
+one. When the base produces references, assigning to a projected member
+writes through to the original object. The [original C++20 iterator](https://timsong-cpp.github.io/cppwp/n4861/range.elements.iterator)
+returns the result of `get` directly. In a range of temporary tuples this
+can dangle. The [C++23 iterator](https://timsong-cpp.github.io/cppwp/n4950/range.elements.iterator)
+materializes a [value member](../tests/conformance/cases/library/view-elements-temporary.cpp)
+and still preserves a [reference member](../tests/conformance/cases/library/view-elements-reference.cpp).
+
+[`views::enumerate`](../lib/c++/include/__cf/range_enumerate) pairs a
+zero-based index with each element starting in C++23. The position travels
+with the iterator. [Moving an element](../tests/conformance/cases/library/view-enumerate-move.cpp)
+uses the underlying iterator's move customization. To get back the
+original references, pipe the result through [`values`](../tests/conformance/cases/library/view-enumerate-values.cpp).
+
+A common, sized base lets the end iterator carry the count. The
+[C++26 end condition](https://timsong-cpp.github.io/cppwp/n5050/range.enumerate.view)
+also requires forward traversal. The [single-pass test](../tests/conformance/cases/library/view-enumerate-common.cpp)
+records which editions return a sentinel here.
+
 ## Input streams
 
 [`views::istream<T>`](../lib/c++/include/__cf/range_istream) accepts an
@@ -118,7 +140,7 @@ can also consume the stream in one pass.
 ## Re-test
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk|slide)-|/ranges-to-"'
+make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk|slide|elements|enumerate)-|/ranges-to-"'
 ~~~
 
 The `cf-test` marker for each test case lists the applicable version, clause, and expected result. External implementation comparisons additionally include `--reference g++`, and configurations where version macros or library feature macros have not yet reached the target value are reported as skipped. The individual tests constrain only specific observable behaviors and do not yet exhaustively constrain degradation, iterator combinations, exception paths, or complexity upper bounds.

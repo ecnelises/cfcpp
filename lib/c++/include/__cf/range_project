@@ -1,0 +1,304 @@
+#pragma once
+#include <__cf/range_transform>
+
+namespace std::__cf_ranges {
+// An element projection stores only the underlying iterator. Enumeration
+// also tracks an index, even when the base is single-pass or unsized.
+template <class Base, class Op> struct ProjectTraits;
+
+template <class V, class Op, bool Const>
+struct ProjectIterator : ProjectTraits<Qualified<Const, V>, Op> {
+  using Base = Qualified<Const, V>;
+  using I = ranges::iterator_t<Base>;
+  using Traits = ProjectTraits<Base, Op>;
+  using difference_type = ranges::range_difference_t<Base>;
+  I __current = I();
+
+  ProjectIterator()
+#if __cplusplus >= 202302L
+    requires default_initializable<I>
+#endif
+  = default;
+  constexpr explicit ProjectIterator(I it, difference_type n = 0)
+      : __current(std::move(it)) {
+    if constexpr (Op::indexed)
+      this->position = n;
+  }
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, I>)
+  constexpr ProjectIterator(ProjectIterator<V, Op, C> x)
+      : __current(std::move(x.__current)) {
+    if constexpr (Op::indexed)
+      this->position = x.index();
+  }
+#if __cplusplus >= 202302L
+  constexpr const I &base() const & noexcept { return __current; }
+#else
+  constexpr I base() const &
+    requires copyable<I>
+  {
+    return __current;
+  }
+#endif
+  constexpr I base() && { return std::move(__current); }
+  constexpr decltype(auto) operator*() const { return this->read(__current); }
+  constexpr ProjectIterator &operator++() {
+    ++__current;
+    if constexpr (Op::indexed)
+      ++this->position;
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (ranges::forward_range<Base>) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  constexpr ProjectIterator &operator--()
+    requires ranges::bidirectional_range<Base>
+  {
+    --__current;
+    if constexpr (Op::indexed)
+      --this->position;
+    return *this;
+  }
+  constexpr ProjectIterator operator--(int)
+    requires ranges::bidirectional_range<Base>
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr ProjectIterator &operator+=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    __current += n;
+    if constexpr (Op::indexed)
+      this->position += n;
+    return *this;
+  }
+  constexpr ProjectIterator &operator-=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    __current -= n;
+    if constexpr (Op::indexed)
+      this->position -= n;
+    return *this;
+  }
+  constexpr decltype(auto) operator[](difference_type n) const
+    requires ranges::random_access_range<Base>
+  {
+    if constexpr (Op::indexed)
+      return this->at(__current, n);
+    else
+      return this->read(__current + n);
+  }
+  friend constexpr bool
+  operator==(const ProjectIterator &x,
+             const ProjectIterator &y) noexcept(Op::indexed)
+    requires(Op::indexed || equality_comparable<I>)
+  {
+    if constexpr (Op::indexed)
+      return x.index() == y.index();
+    else
+      return x.__current == y.__current;
+  }
+  friend constexpr bool operator<(const ProjectIterator &x,
+                                  const ProjectIterator &y)
+    requires(!Op::indexed && ranges::random_access_range<Base>)
+  {
+    return x.__current < y.__current;
+  }
+  friend constexpr bool operator>(const ProjectIterator &x,
+                                  const ProjectIterator &y)
+    requires(!Op::indexed && ranges::random_access_range<Base>)
+  {
+    return x.__current > y.__current;
+  }
+  friend constexpr bool operator<=(const ProjectIterator &x,
+                                   const ProjectIterator &y)
+    requires(!Op::indexed && ranges::random_access_range<Base>)
+  {
+    return x.__current <= y.__current;
+  }
+  friend constexpr bool operator>=(const ProjectIterator &x,
+                                   const ProjectIterator &y)
+    requires(!Op::indexed && ranges::random_access_range<Base>)
+  {
+    return x.__current >= y.__current;
+  }
+
+  friend constexpr auto
+  operator<=>(const ProjectIterator &x,
+              const ProjectIterator &y) noexcept(Op::indexed)
+    requires(Op::indexed ||
+             (ranges::random_access_range<Base> && three_way_comparable<I>))
+  {
+    if constexpr (Op::indexed)
+      return x.index() <=> y.index();
+    else
+      return x.__current <=> y.__current;
+  }
+  friend constexpr ProjectIterator operator+(ProjectIterator it,
+                                             difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    it += n;
+    return it;
+  }
+  friend constexpr ProjectIterator operator+(difference_type n,
+                                             ProjectIterator it)
+    requires ranges::random_access_range<Base>
+  {
+    it += n;
+    return it;
+  }
+  friend constexpr ProjectIterator operator-(ProjectIterator it,
+                                             difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    it -= n;
+    return it;
+  }
+  friend constexpr difference_type operator-(const ProjectIterator &x,
+                                             const ProjectIterator &y)
+#if __cplusplus >= 202603L
+      noexcept(Op::indexed)
+#endif
+    requires(Op::indexed || sized_sentinel_for<I, I>)
+  {
+    if constexpr (Op::indexed)
+      return x.index() - y.index();
+    else
+      return x.__current - y.__current;
+  }
+#if __cplusplus >= 202302L
+  friend constexpr auto iter_move(const ProjectIterator &x) noexcept(
+      noexcept(ranges::iter_move(x.__current)) &&
+      is_nothrow_move_constructible_v<ranges::range_rvalue_reference_t<Base>>)
+    requires Op::indexed
+  {
+    return Traits::move_at(x.__current, x.index());
+  }
+#endif
+};
+
+template <class V, class Op, bool Const> class ProjectSentinel {
+  using S = ranges::sentinel_t<Qualified<Const, V>>;
+  S last = S();
+
+public:
+  ProjectSentinel() = default;
+  constexpr explicit ProjectSentinel(S end) : last(std::move(end)) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::sentinel_t<V>, S>)
+  constexpr ProjectSentinel(ProjectSentinel<V, Op, C> other)
+      : last(other.base()) {}
+  constexpr S base() const { return last; }
+  template <bool C>
+    requires sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr bool operator==(const ProjectIterator<V, Op, C> &it,
+                                   const ProjectSentinel &s) {
+    return it.__current == s.last;
+  }
+  template <bool C>
+    requires sized_sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr auto operator-(const ProjectIterator<V, Op, C> &it,
+                                  const ProjectSentinel &s) {
+    return it.__current - s.last;
+  }
+  template <bool C>
+    requires sized_sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr auto operator-(const ProjectSentinel &s,
+                                  const ProjectIterator<V, Op, C> &it) {
+    return s.last - it.__current;
+  }
+};
+template <class R>
+concept MovableReferences =
+    ranges::input_range<R> &&
+    move_constructible<ranges::range_reference_t<R>> &&
+    move_constructible<ranges::range_rvalue_reference_t<R>>;
+
+template <class Derived, class V, class Op>
+class ProjectView : public ranges::view_interface<Derived> {
+  V source = V();
+
+  template <bool C> static constexpr auto last(Qualified<C, V> &r) {
+    using R = Qualified<C, V>;
+    using It = ProjectIterator<V, Op, C>;
+    if constexpr (ranges::common_range<R> && !Op::indexed)
+      return It(ranges::end(r));
+    else if constexpr (ranges::common_range<R> && ranges::sized_range<R>
+#if __cplusplus >= 202603L
+                       && ranges::forward_range<R>
+#endif
+    )
+      return It(ranges::end(r), ranges::distance(r));
+    else
+      return ProjectSentinel<V, Op, C>(ranges::end(r));
+  }
+
+protected:
+  ProjectView() = default;
+  constexpr explicit ProjectView(V &&v) : source(std::move(v)) {}
+
+public:
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr auto begin()
+    requires(!SimpleView<V>)
+  {
+    return ProjectIterator<V, Op, false>(ranges::begin(source));
+  }
+  constexpr auto begin() const
+#if __cplusplus >= 202302L
+    requires(ranges::range<const V> &&
+             (!Op::indexed || MovableReferences<const V>))
+#else
+    requires SimpleView<V>
+#endif
+  {
+    return ProjectIterator<V, Op, true>(ranges::begin(source));
+  }
+  constexpr auto end()
+    requires(!SimpleView<V>)
+  {
+    return last<false>(source);
+  }
+  constexpr auto end() const
+    requires(ranges::range<const V> &&
+             (!Op::indexed || MovableReferences<const V>))
+  {
+    return last<true>(source);
+  }
+  constexpr auto size()
+    requires ranges::sized_range<V>
+  {
+    return ranges::size(source);
+  }
+  constexpr auto size() const
+    requires ranges::sized_range<const V>
+  {
+    return ranges::size(source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires ranges::approximately_sized_range<V>
+  {
+    return ranges::reserve_hint(source);
+  }
+  constexpr auto reserve_hint() const
+    requires ranges::approximately_sized_range<const V>
+  {
+    return ranges::reserve_hint(source);
+  }
+#endif
+};
+} // namespace std::__cf_ranges

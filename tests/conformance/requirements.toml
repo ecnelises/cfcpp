@@ -818,16 +818,92 @@ probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::l
 
 [enumerate-indices]
 clause = "range.enumerate.overview"
-claim = "Pair the zero-based position of each element with its reference."
-support = "unimplemented"
+claim = "Pair the zero-based position of each element with its reference and preserve the borrowing of the base."
+support = "implemented"
 years = [23, 26]
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::enumerate(a);\n", code = "E.lookup.name", line = 3 }
+positive = ["library/view-enumerate-index", "library/view-enumerate-type", "library/view-enumerate-random", "library/view-enumerate-values"]
+negative = ["diagnostics/view-enumerate-invalid"]
+boundary = ["library/view-enumerate-empty", "library/view-enumerate-owning"]
+
+[enumerate-iterator]
+clause = "range.enumerate.iterator"
+claim = "Keep the signed index synchronized with traversal and use the base iterator's move customization."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-enumerate-matrix", "library/view-enumerate-random", "library/view-enumerate-move"]
+boundary = ["library/view-enumerate-input", "library/view-enumerate-const"]
+
+[enumerate-end]
+clause = "range.enumerate.sentinel"
+claim = "Use a sentinel for a non-common or unsized base, also covering a single-pass common base in C++26."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-enumerate-sentinel", "library/view-enumerate-unsized"]
+boundary = ["library/view-enumerate-input"]
+difference = ["library/view-enumerate-common"]
+
+[enumerate-hint]
+clause = "range.enumerate.view"
+claim = "Forward the base reserve hint without changing the size category."
+support = "implemented"
+years = [26]
+boundary = ["library/view-enumerate-hint"]
+
+[enumerate-availability]
+clause = "ranges.syn"
+claim = "Make the enumerate adaptor available starting in C++23."
+support = "implemented"
+difference = ["library/view-enumerate-version"]
 
 [project-elements]
 clause = "range.elements.overview"
-claim = "Project a range of pairs onto references to its first members."
-support = "unimplemented"
-probe = { source = "#include <ranges>\n#include <utility>\nstd::pair<int, int> a[]{{1, 2}, {3, 4}};\nauto v = std::views::elements<0>(a);\n", code = "E.lookup.name", line = 4 }
+claim = "Project tuple elements by index, with keys and values selecting the first and second positions."
+support = "implemented"
+positive = ["library/view-elements-pairs", "library/view-elements-tuple", "library/view-elements-array", "library/view-elements-alias"]
+negative = ["diagnostics/view-elements-invalid", "diagnostics/view-elements-scalar"]
+difference = ["library/view-elements-custom"]
+
+[project-traversal]
+clause = "range.elements.iterator"
+claim = "Propagate access to the selected element through iterator arithmetic and indirect operations."
+support = "implemented"
+positive = ["library/view-elements-random", "library/view-elements-swap"]
+boundary = ["library/view-elements-reference"]
+difference = ["library/view-elements-base", "library/view-elements-temporary"]
+
+[project-sentinel]
+clause = "range.elements.sentinel"
+claim = "Propagate non-common sized sentinel comparisons and differences."
+support = "implemented"
+positive = ["library/view-elements-sentinel"]
+
+[project-const-borrow]
+clause = "range.elements.view"
+claim = "Enable borrowing and const iteration on non-simple const ranges from C++23."
+support = "implemented"
+difference = ["library/view-elements-const", "library/view-elements-borrow"]
+
+[project-values]
+clause = "range.elements.iterator"
+claim = "Materialize projected values of temporary tuples while retaining reference elements."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-elements-temporary", "library/view-elements-zip"]
+boundary = ["library/view-elements-subrange", "library/view-elements-rvalue", "library/view-elements-reference"]
+
+[project-complex]
+clause = "complex.tuple"
+claim = "Project writable real and imaginary components of a complex number."
+support = "implemented"
+years = [26]
+positive = ["library/view-elements-complex"]
+
+[project-hint]
+clause = "range.elements.view"
+claim = "Propagate an approximate size through elements_view."
+support = "implemented"
+years = [26]
+boundary = ["library/view-elements-hint"]
 
 [concat-ranges]
 clause = "range.concat.overview"

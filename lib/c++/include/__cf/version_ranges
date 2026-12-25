@@ -8,6 +8,7 @@
 #define __cpp_lib_ranges_stride 202207L
 #define __cpp_lib_ranges_chunk 202202L
 #define __cpp_lib_ranges_slide 202202L
+#define __cpp_lib_ranges_enumerate 202302L
 #define __cpp_lib_ranges_repeat 202207L
 #define __cpp_lib_ranges_as_rvalue 202207L
 #if __cplusplus >= 202603L

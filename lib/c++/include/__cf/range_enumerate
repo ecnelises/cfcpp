@@ -1,0 +1,63 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_project>
+#include <tuple>
+namespace std::__cf_ranges {
+struct Enumerated {
+  static constexpr bool indexed = true;
+};
+
+template <class Base> struct ProjectTraits<Base, Enumerated> {
+  using iterator_category = input_iterator_tag;
+  using iterator_concept = ViewTag<Base>;
+  using D = ranges::range_difference_t<Base>;
+  using I = ranges::iterator_t<Base>;
+  using value_type = tuple<D, ranges::range_value_t<Base>>;
+  using Reference = tuple<D, ranges::range_reference_t<Base>>;
+  D position = 0;
+  constexpr D index() const noexcept { return position; }
+  constexpr auto read(const I &it) const { return Reference(position, *it); }
+  constexpr auto at(const I &it, D n) const {
+    return Reference(position + n, it[n]);
+  }
+  static constexpr auto move_at(const I &it, D n) {
+    return tuple<D, ranges::range_rvalue_reference_t<Base>>(
+        n, ranges::iter_move(it));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges {
+template <class V>
+  requires view<V> && __cf_ranges::MovableReferences<V>
+class enumerate_view
+    : public __cf_ranges::ProjectView<enumerate_view<V>, V,
+                                      __cf_ranges::Enumerated> {
+  using Parent =
+      __cf_ranges::ProjectView<enumerate_view<V>, V, __cf_ranges::Enumerated>;
+
+public:
+  enumerate_view()
+    requires default_initializable<V>
+  = default;
+  constexpr explicit enumerate_view(V v) : Parent(std::move(v)) {}
+};
+template <class R> enumerate_view(R &&) -> enumerate_view<views::all_t<R>>;
+template <class V>
+inline constexpr bool enable_borrowed_range<enumerate_view<V>> =
+    enable_borrowed_range<V>;
+} // namespace std::ranges
+namespace std::__cf_ranges {
+struct Enumerate : Closure<Enumerate> {
+  template <class R>
+    requires ranges::viewable_range<R> &&
+             MovableReferences<ranges::views::all_t<R>>
+  constexpr auto operator()(R &&r) const {
+    return ranges::enumerate_view<ranges::views::all_t<R>>(
+        ranges::views::all(std::forward<R>(r)));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+inline constexpr __cf_ranges::Enumerate enumerate{};
+} // namespace std::ranges::views
+#endif
