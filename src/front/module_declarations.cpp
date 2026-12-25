@@ -957,22 +957,23 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       }
     }
   }
-  auto type_uses_fn_arg = [](auto &&self, const Type &t) -> bool {
+  auto type_uses_late_arg = [](auto &&self, const Type &t) -> bool {
     if (t.fn_result && self(self, *t.fn_result))
       return true;
     for (auto &p : t.fn_params)
       if (self(self, p))
         return true;
     for (auto &a : t.arguments)
-      if (a.fn_arg || (a.type && self(self, *a.type)))
+      if (a.fn_arg || a.ptr_arg || a.ref_arg || a.object_arg ||
+          (a.type && self(self, *a.type)))
         return true;
     return false;
   };
-  auto sig_uses_fn_arg = [&](const Signature &sig) {
-    if (type_uses_fn_arg(type_uses_fn_arg, sig.result))
+  auto sig_uses_late_arg = [&](const Signature &sig) {
+    if (type_uses_late_arg(type_uses_late_arg, sig.result))
       return true;
     for (auto &p : sig.parameters)
-      if (type_uses_fn_arg(type_uses_fn_arg, p.type))
+      if (type_uses_late_arg(type_uses_late_arg, p.type))
         return true;
     return false;
   };
@@ -1012,7 +1013,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       scope.publish_function(ctx, entry->name, *entry);
   };
   for (auto &signature : functions)
-    if (!sig_uses_fn_arg(signature))
+    if (!sig_uses_late_arg(signature))
       restore_fn(signature);
   restore_objects(ctx, scope);
   for (auto &[name, alias] : aliases) {
@@ -1037,7 +1038,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       scope.publish_type(ctx, id, type);
   }
   for (auto &signature : functions)
-    if (sig_uses_fn_arg(signature))
+    if (sig_uses_late_arg(signature))
       restore_fn(signature);
   restore_record_initializers(ctx, scope);
   for (auto &d : using_directives) {
