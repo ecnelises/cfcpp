@@ -1,0 +1,118 @@
+#pragma once
+#include <__cf/range_adaptor>
+#include <__cf/reverse_iterator>
+
+namespace std {
+namespace ranges {
+template <class V>
+  requires view<V> && bidirectional_range<V>
+class reverse_view : public view_interface<reverse_view<V>> {
+  V source = V();
+  conditional_t<common_range<V>, __cf_ranges::NoCache,
+                __cf_ranges::Cache<iterator_t<V>>>
+      cache;
+
+public:
+  reverse_view()
+    requires default_initializable<V>
+  = default;
+  constexpr explicit reverse_view(V base) : source(std::move(base)) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+
+  constexpr reverse_iterator<iterator_t<V>> begin() {
+    if constexpr (common_range<V>)
+      return std::make_reverse_iterator(ranges::end(source));
+    else {
+      // A distinct sentinel cannot be decremented. Find its iterator
+      // once for this base object and discard it on copy or move.
+      if (!cache.value)
+        cache.value.emplace(
+            ranges::next(ranges::begin(source), ranges::end(source)));
+      return std::make_reverse_iterator(*cache.value);
+    }
+  }
+  constexpr auto begin() const
+    requires common_range<const V>
+  {
+    return std::make_reverse_iterator(ranges::end(source));
+  }
+  constexpr reverse_iterator<iterator_t<V>> end() {
+    return std::make_reverse_iterator(ranges::begin(source));
+  }
+  constexpr auto end() const
+    requires common_range<const V>
+  {
+    return std::make_reverse_iterator(ranges::begin(source));
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return ranges::size(source);
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    return ranges::size(source);
+  }
+#if __cplusplus >= 202603L
+  constexpr auto reserve_hint()
+    requires approximately_sized_range<V>
+  {
+    return ranges::reserve_hint(source);
+  }
+  constexpr auto reserve_hint() const
+    requires approximately_sized_range<const V>
+  {
+    return ranges::reserve_hint(source);
+  }
+#endif
+};
+template <class R> reverse_view(R &&) -> reverse_view<views::all_t<R>>;
+#if __cplusplus >= 202302L
+template <class V>
+inline constexpr bool enable_borrowed_range<reverse_view<V>> =
+    enable_borrowed_range<V>;
+#endif
+} // namespace ranges
+
+namespace __cf_ranges {
+template <class R> inline constexpr bool reversed = false;
+template <class V>
+inline constexpr bool reversed<ranges::reverse_view<V>> = true;
+
+template <class T> struct ReverseInterval {};
+template <class I, ranges::subrange_kind K>
+struct ReverseInterval<
+    ranges::subrange<reverse_iterator<I>, reverse_iterator<I>, K>> {
+  using type = ranges::subrange<I, I, K>;
+  static constexpr bool sized = K == ranges::subrange_kind::sized;
+};
+
+struct Reverse : Closure<Reverse> {
+  template <class R>
+    requires ranges::viewable_range<R> && ranges::bidirectional_range<R>
+  constexpr auto operator()(R &&r) const {
+    using T = remove_cvref_t<R>;
+    if constexpr (reversed<T>)
+      return std::forward<R>(r).base();
+    else if constexpr (requires { typename ReverseInterval<T>::type; }) {
+      using Result = typename ReverseInterval<T>::type;
+      if constexpr (ReverseInterval<T>::sized)
+        return Result(r.end().base(), r.begin().base(), r.size());
+      else
+        return Result(r.end().base(), r.begin().base());
+    } else
+      return ranges::reverse_view<ranges::views::all_t<R>>(
+          ranges::views::all(std::forward<R>(r)));
+  }
+};
+} // namespace __cf_ranges
+namespace ranges::views {
+inline constexpr __cf_ranges::Reverse reverse{};
+}
+} // namespace std

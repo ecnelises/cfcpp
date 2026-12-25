@@ -11,6 +11,7 @@ concept SimpleView =
     same_as<ranges::iterator_t<V>, ranges::iterator_t<const V>> &&
     same_as<ranges::sentinel_t<V>, ranges::sentinel_t<const V>>;
 
+struct NoCache {};
 // A cached iterator belongs to one base object. Neither copying nor
 // moving a view may reuse an iterator into its previous base.
 template <class T> struct Cache {
