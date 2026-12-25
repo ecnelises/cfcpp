@@ -190,6 +190,20 @@ struct Bucket { T cells[N + Extra]; };
             report = self.build(*flags, result=41)
             self.assertEqual(self.compiled(report), {"flags.cppm", "main.cpp"})
 
+        def test_semantic_concrete_specialization(self):
+            code = """export module pair_api;
+export template<class T, int N = 2> struct Pair { T items[N]; };
+export int sum(const Pair<int, 2> &p) { return p.items[0] + p.items[1]; }
+"""
+            self.write("pair_api.cppm", code)
+            self.write("main.cpp", "import pair_api;\nint main(){return sum({{20, 22}});}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=pair_api", "pair_api.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("pair_api.cppm", code.replace("p.items[0] + p.items[1]", "p.items[0] + p.items[1] + 1"))
+            report = self.build(*flags, result=43)
+            self.assertEqual(self.compiled(report), {"pair_api.cppm"})
+
         def test_semantic_layout(self):
             code = """export module schema;
 export struct Row { int key; int value; };

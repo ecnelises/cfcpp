@@ -17,13 +17,22 @@ struct ModuleDeclarations {
       bool constant, vol;
       int count = 0;
     };
+    struct Argument {
+      std::shared_ptr<const Type> type;
+      string value_type;
+      uint64_t bits = 0;
+    };
     string base;
     bool constant = false, vol = false;
     vector<Layer> layers;
     bool record = false;
+    bool specialization = false;
+    bool complete = false;
+    vector<Argument> arguments;
     static Type capture(const Context &ctx, const ModuleScope &scope, Ty type,
-                        const Loc &loc);
-    Ty intern(Context &ctx, const ModuleScope &scope, const Loc &loc) const;
+                        const Loc &loc, unsigned depth = 0);
+    Ty intern(Context &ctx, const ModuleScope &scope, const Loc &loc,
+              unsigned depth = 0) const;
   };
   struct Object {
     static constexpr size_t max_bytes = 65536;
@@ -140,13 +149,17 @@ struct ModuleDeclarations {
   vector<TypeTemplate> templates;
 
   [[noreturn]] static void unsupported(const Loc &loc, string feature);
+  static const Template *find_type_template(const Context &ctx,
+                                            const ModuleScope &scope,
+                                            const string &name);
   void capture_addresses(const Context &ctx, const ModuleScope &scope);
   void restore_addresses(Context &ctx, const ModuleScope &scope) const;
   void capture_objects(const Context &ctx, const ModuleScope &scope);
   void restore_objects(Context &ctx, ModuleScope &scope) const;
   void capture_templates(const Context &ctx, const ModuleScope &scope);
   void restore_templates(Context &ctx, ModuleScope &scope) const;
-  void restore_records(Context &ctx, ModuleScope &scope) const;
+  void declare_records(Context &ctx, ModuleScope &scope) const;
+  void define_records(Context &ctx, ModuleScope &scope) const;
   static ModuleDeclarations capture(const Context &ctx, const ModuleUnit &unit,
                                     const ModuleScope &scope);
   void restore(Context &ctx, ModuleScope &scope) const;

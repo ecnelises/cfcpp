@@ -711,6 +711,79 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_concrete_specializations(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("concrete.cppm", "concrete_bridge.cppm",
+                         "concrete-specialization.cpp",
+                         "reflect-concrete-specialization.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "concrete.cppm",
+                        "--module-semantic-only", "-o", "concrete.cfmi")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "--module-file=concrete.cfmi", "concrete_bridge.cppm",
+                        "-o", "concrete_bridge.cfmi")
+            saved = json.loads((self.path / "concrete.cfmi").read_text())
+            self.invoke("", *flags, "--emit-ir", "concrete.cppm", "-o", "concrete.cfir")
+            self.invoke("", *flags, "--emit-ir", "--module-file=concrete.cfmi",
+                        "concrete_bridge.cppm", "-o", "concrete_bridge.cfir")
+            (self.path / "concrete.cppm").unlink()
+            (self.path / "concrete_bridge.cppm").unlink()
+            self.invoke("", *flags, "--emit-ir",
+                        "--module-file=concrete_bridge.cfmi",
+                        "concrete-specialization.cpp", "-o", "use.cfir")
+            # Run VM via combined source check first (with imported semantic interfaces)
+            # and verify reflection consumer without producer sources.
+            self.check_result(*flags, "--module-file=concrete.cfmi",
+                              "reflect-concrete-specialization.cpp")
+            # Native link across separate semantic modules (sources deleted).
+            self.fixture("concrete.cppm")
+            self.fixture("concrete_bridge.cppm")
+            self.invoke("", "-std=c++23", "-c", "concrete.cppm", "-o", "concrete-nat.o",
+                        "--module-semantic-only", "--module-output=concrete-nat.cfmi")
+            self.invoke("", "-std=c++23", "-c", "concrete_bridge.cppm", "-o",
+                        "concrete_bridge-nat.o", "--module-semantic-only",
+                        "--module-file=concrete-nat.cfmi",
+                        "--module-output=concrete_bridge-nat.cfmi")
+            (self.path / "concrete.cppm").unlink()
+            (self.path / "concrete_bridge.cppm").unlink()
+            self.invoke("", "-std=c++23", "-O2",
+                        "--module-file=concrete_bridge-nat.cfmi",
+                        "concrete-specialization.cpp", "concrete-nat.o",
+                        "concrete_bridge-nat.o", "-o", "concrete-app")
+            self.assertEqual(subprocess.run([self.path / "concrete-app"], timeout=15).returncode, 42)
+            self.write("use.cpp", "import concrete;")
+            for corrupt in (
+                    lambda d: next(a for a in d["aliases"] if a["name"] == "api::IntPair")[
+                        "target"]["arguments"].pop(),
+                    lambda d: next(a for a in d["aliases"] if a["name"] == "api::IntPair")[
+                        "target"].update(base="api::Missing"),
+                    lambda d: next(a for a in d["aliases"] if a["name"] == "api::IntPair")[
+                        "target"]["arguments"][0].update(kind="value", type="int", value="1"),
+                    lambda d: next(a for a in d["aliases"] if a["name"] == "api::IntPair")[
+                        "target"]["arguments"][1].update(type="unsigned", value="2")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+            # Cyclic by-value specialization must be rejected cleanly.
+            self.write("cycle.cppm",
+                       "export module cycle;\n"
+                       "export template<class T> struct Wrap { T v; };\n"
+                       "export struct Self { Wrap<int> ok; };\n")
+            cyclic = json.loads(self.invoke("", *flags, "--precompile",
+                                            "--module-semantic-only", "cycle.cppm"))
+            self_rec = next(r for r in cyclic["units"][0]["declarations"]["records"]
+                            if r["name"] == "Self")
+            self_rec["fields"][0]["type"]["arguments"][0]["type"] = {
+                "base": "Self", "record": True, "const": False,
+                "volatile": False, "layers": []}
+            self.write("cycle.cfmi", json.dumps(cyclic))
+            self.write("use_cycle.cpp", "import cycle;")
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=cycle.cfmi", "use_cycle.cpp")
+
         def test_semantic_arrays(self):
             self.write("layout.cppm", """export module layout;
 export struct ZItem { int n; };
@@ -1201,7 +1274,7 @@ int detail(int x);
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
                          "export template<class T> struct A { T v{}; };",
-                         "template<class T> struct A { T v; }; using B = A<int>;",
+                         "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
                          "export template<double N> using A = int;",
                          "export template<int *P> using A = int;",

@@ -1,3 +1,4 @@
+#include "front/match.hpp"
 #include "front/modules.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
@@ -11,7 +12,9 @@ namespace cf::front {
 
 ModuleDeclarations::Type
 ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
-                                  Ty type, const Loc &loc) {
+                                  Ty type, const Loc &loc, unsigned depth) {
+  if (depth >= 96)
+    unsupported(loc, "a deeply nested type");
   ModuleDeclarations::Type result;
   while (type->ptr() || type->ref() || type->array()) {
     if (result.layers.size() >= ModuleDeclarations::max_layers)
@@ -24,13 +27,49 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
     type = type->elem;
   }
   if (type->object()) {
-    if (type->record->primary_template)
-      unsupported(loc, "a concrete class template specialization");
-    result.record = true;
-    result.base = ModuleVisibility::relative(type->plain->name);
-    auto it = ctx.names.find(scope.prefix + "::" + result.base);
-    if (it == ctx.names.end() || it->second != type->plain)
-      unsupported(loc, "an unbound class type");
+    if (type->record->primary_template) {
+      auto primary = type->record->primary_template;
+      if (type->unit_local || primary->owner || primary->unit_local ||
+          primary->partial || !primary->class_pattern)
+        unsupported(loc, "a concrete class template specialization");
+      auto inst = ctx.instances.find(type->plain);
+      if (inst == ctx.instances.end() || !inst->second.from_primary ||
+          inst->second.explicit_specialization || inst->second.explicit_class ||
+          inst->second.args.size() != primary->params.size())
+        unsupported(loc, "a concrete class template specialization");
+      auto rel = ModuleVisibility::relative(primary->name);
+      if (find_type_template(ctx, scope, string(rel)) != primary)
+        unsupported(loc, "an unbound class template specialization");
+      result.record = true;
+      result.specialization = true;
+      result.complete = type->record->complete;
+      result.base = rel;
+      for (size_t i = 0; i < primary->params.size(); ++i) {
+        auto &param = primary->params[i];
+        auto &arg = inst->second.args[i];
+        if (param.pack || param.template_params)
+          unsupported(loc, "a concrete class template specialization");
+        if (param.type) {
+          if (!arg.type)
+            unsupported(loc, "a concrete class template specialization");
+          result.arguments.push_back({std::make_shared<Type>(
+              capture(ctx, scope, arg.type, loc, depth + 1))});
+        } else {
+          if (!DependentValue::supported(param) || !arg.value ||
+              arg.value->kind != N::Literal || !arg.value->type ||
+              !arg.value->type->plain->integral())
+            unsupported(loc, "a concrete class template specialization");
+          result.arguments.push_back(
+              {nullptr, param.value_type->plain->name, arg.value->bits});
+        }
+      }
+    } else {
+      result.record = true;
+      result.base = ModuleVisibility::relative(type->plain->name);
+      auto it = ctx.names.find(scope.prefix + "::" + result.base);
+      if (it == ctx.names.end() || it->second != type->plain)
+        unsupported(loc, "an unbound class type");
+    }
   } else {
     if (type->k > K::Null)
       unsupported(loc, "type '" + type->name + "'");
@@ -166,10 +205,46 @@ ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
 }
 
 Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
-                                    const Loc &loc) const {
+                                    const Loc &loc, unsigned depth) const {
+  if (depth >= 96)
+    fail(loc, "deeply nested type in module interface", "E.module.image");
   auto &types = ctx.types;
   Ty target;
-  if (record) {
+  if (specialization) {
+    auto def = find_type_template(ctx, scope, base);
+    if (!def || !def->record || def->params.size() != arguments.size())
+      fail(loc, "unknown class template specialization in module interface",
+           "E.module.image");
+    vector<TemplateArgument> values;
+    values.reserve(arguments.size());
+    for (size_t i = 0; i < arguments.size(); ++i) {
+      auto &param = def->params[i];
+      auto &arg = arguments[i];
+      if (param.pack || param.template_params || param.type != bool(arg.type))
+        fail(loc, "invalid template argument in module interface",
+             "E.module.image");
+      if (arg.type)
+        values.push_back({arg.type->intern(ctx, scope, loc, depth + 1)});
+      else {
+        auto found = types.builtins.find(arg.value_type);
+        if (found == types.builtins.end() || !found->second->integral() ||
+            !param.value_type ||
+            found->second->plain != param.value_type->plain)
+          fail(loc, "invalid constant template argument in module interface",
+               "E.module.image");
+        if (found->second->k == K::Bool && arg.bits > 1)
+          fail(loc, "invalid bool template argument in module interface",
+               "E.module.image");
+        auto expr = ctx.literal(loc, found->second->plain, arg.bits);
+        expr->integer_literal = found->second->k != K::Bool;
+        values.push_back({found->second->plain, expr});
+      }
+    }
+    auto formed = TemplateMatch::name_record(ctx, *def, values, loc);
+    if (!formed)
+      fail(loc, formed.error().what(), "E.module.image");
+    target = *formed;
+  } else if (record) {
     auto found = ctx.names.find(scope.prefix + "::" + base);
     if (found == ctx.names.end() || !found->second->object() ||
         ModuleVisibility::relative(found->second->name) != base)
@@ -229,10 +304,21 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       scope.binding(id).is_namespace = true;
     }
   }
-  restore_records(ctx, scope);
+  declare_records(ctx, scope);
+  restore_templates(ctx, scope);
+  define_records(ctx, scope);
   for (auto &[name, alias] : aliases) {
     auto id = path(name);
     auto type = alias.target.intern(ctx, scope, alias.location);
+    if (alias.target.specialization && alias.target.complete &&
+        alias.target.layers.empty() && type->object() &&
+        !type->record->complete) {
+      try {
+        Parser(ctx, {}).complete_class(type, alias.location);
+      } catch (const Error &e) {
+        fail(alias.location, e.what(), "E.module.image");
+      }
+    }
     if (ctx.namespaces.contains(id) || ctx.overloads.contains(id) ||
         !ctx.names.emplace(id, type).second)
       fail(alias.location, "conflicting module alias", "E.module.image");
@@ -243,7 +329,6 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       scope.publish_type(ctx, id, type);
   }
   restore_objects(ctx, scope);
-  restore_templates(ctx, scope);
   std::unordered_set<string> symbols;
   for (auto &signature : functions) {
     auto &loc = signature.location;

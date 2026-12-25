@@ -2710,3 +2710,10 @@ support = "partial"
 years = [26]
 positive = ["modules/reflect-integral-template"]
 boundary = ["modules/class-template-integral"]
+
+[module-concrete-specialization]
+clause = "module.import"
+claim = "Concrete specializations of exported aggregate class templates can be imported across function signatures, aliases, records, constexpr objects, and addresses without source replay."
+support = "partial"
+positive = ["modules/concrete-specialization"]
+boundary = ["modules/reflect-concrete-specialization"]

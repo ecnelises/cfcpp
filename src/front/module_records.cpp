@@ -51,13 +51,14 @@ bool alignment(int n) {
 }
 } // namespace
 
-void ModuleDeclarations::restore_records(Context &ctx,
+void ModuleDeclarations::declare_records(Context &ctx,
                                          ModuleScope &scope) const {
   if (records.empty())
     return;
   auto path = [&](const string &name) { return scope.prefix + "::" + name; };
-  // Allocate identities before resolving any field. Pointers may be
-  // cyclic and declaration order need not match definition order.
+  // Allocate identities before restoring templates or resolving any field.
+  // Pointers may be cyclic and declaration order need not match definition
+  // order.
   for (auto &[name, entry] : records) {
     auto id = path(name);
     if (ctx.namespaces.contains(id) || ctx.names.contains(id))
@@ -75,11 +76,33 @@ void ModuleDeclarations::restore_records(Context &ctx,
     if (entry.exported)
       scope.publish_type(ctx, id, r.type);
   }
+}
 
+void ModuleDeclarations::define_records(Context &ctx,
+                                        ModuleScope &scope) const {
+  if (records.empty())
+    return;
+  auto path = [&](const string &name) { return scope.prefix + "::" + name; };
   // A by-value edge requires a complete type. Use the ordinary layout and
   // special-member services. No byte offset comes from the interface.
   Parser parser(ctx, {});
   FileSet visiting;
+  auto prepare_value_types = [&](auto &&visit, auto &&prepare, const Type &t,
+                                 bool in_argument) -> void {
+    if (t.record && (in_argument || t.layers.empty() ||
+                     t.layers.front().kind == K::Array)) {
+      if (t.specialization) {
+        for (auto &arg : t.arguments)
+          if (arg.type)
+            prepare(visit, prepare, *arg.type, true);
+      } else {
+        auto nested = records.find(t.base);
+        if (nested != records.end() &&
+            !(in_argument && visiting.contains(nested->first)))
+          visit(visit, nested->first, nested->second);
+      }
+    }
+  };
   auto define = [&](auto &&visit, const string &name,
                     const Aggregate &entry) -> void {
     auto &r = *ctx.names.at(path(name))->record;
@@ -90,15 +113,24 @@ void ModuleDeclarations::restore_records(Context &ctx,
     r.align = std::max(r.align, entry.alignment);
     for (auto &f : entry.fields) {
       auto &loc = f.location;
-      // Forming an array needs its complete element even inside a
-      // pointer to array. An array of pointers can remain recursive.
-      if (f.type.record &&
-          (f.type.layers.empty() || f.type.layers.front().kind == K::Array)) {
-        auto nested = records.find(f.type.base);
-        if (nested != records.end())
-          visit(visit, nested->first, nested->second);
-      }
+      // Forming an array or a by-value specialization needs its complete
+      // element or referenced records first. An argument pointing back to
+      // a record currently being defined can remain incomplete (e.g.
+      // Ptr<Node>).
+      prepare_value_types(visit, prepare_value_types, f.type, false);
       auto type = f.type.intern(ctx, scope, loc);
+      if (type->object() || type->array()) {
+        auto elem = type;
+        while (elem->array())
+          elem = elem->elem;
+        if (elem->object() && !elem->record->complete) {
+          try {
+            parser.complete_class(elem, loc);
+          } catch (const Error &e) {
+            invalid(loc, e.what());
+          }
+        }
+      }
       if (type->incomplete() || (r.is_union && type->ref()) ||
           (f.mutable_field && (type->ref() || type->is_const)))
         invalid(loc, "invalid field type");

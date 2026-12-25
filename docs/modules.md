@@ -313,12 +313,19 @@ earlier alias or class template. The importer can instantiate the class,
 deduce arguments from aggregate initialization and reflect on the result
 [after the provider sources have been removed](../tests/modules.py).
 
+Concrete specializations of those primary aggregate class templates can
+also appear in exported function signatures, aliases, ordinary aggregate
+fields, constexpr objects and subobject addresses, including across
+re-exported semantic dependencies. Self-referential pointer wrappers
+such as `Ptr<Node>` inside `Node` are completed after template restoration
+without forcing a cycle.
+
 A provider with an unsupported declaration or dependency reports
-`E.module.semantic`. Use the replay formats for concrete class template
-specializations in exported object types, function signatures or ordinary
-aliases, recursive class templates, function templates, constraints,
-packs, non-integral constant parameters,
-default function arguments, bases, member functions, member initializers,
+`E.module.semantic`. Use the replay formats for explicit or partial
+class template specializations in exported signatures, recursive class
+templates, function templates, constraints, packs, non-integral constant
+parameters, default function arguments, bases, member functions, member
+initializers,
 inline functions, inline variables without a supported constant value,
 objects with internal linkage, rvalue references, constants containing
 unions or volatile fields, addresses of temporaries, strings or functions,

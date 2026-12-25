@@ -606,12 +606,17 @@ The export index separately checks the resolved symbol and bounds.
 Changing only a target name can therefore invalidate a consumer even
 if both referents have the same type and value.
 
-The [class importer](../src/front/module_records.cpp) creates identities
-before it visits the fields. Only by-value containment requires a
-definition at this point. For an array field, follow all dimensions to
-the element before deciding if its class must be complete. Array bounds
-are stored from the innermost layer out. The importer checks each layer
-and rebuilds the array through the ordinary type system.
+The [class importer](../src/front/module_records.cpp) splits identity
+declaration from field definition so templates are restored between the
+two phases. Fields, aliases, objects and function signatures can then
+reference concrete specializations of primary aggregate class templates.
+Only by-value containment requires a definition during field layout. For
+an array field, follow all dimensions to the element before deciding if
+its class must be complete. Template arguments referencing a record that
+is currently being defined (such as `Ptr<Node>` inside `Node`) remain
+incomplete until the enclosing record finishes. Array bounds are stored
+from the innermost layer out. The importer checks each layer and rebuilds
+the array through the ordinary type system.
 The walk detects cycles, computes the target
 layout with the same field placement routine as a source definition
 and completes implicit special members. Named and unnamed bit-fields

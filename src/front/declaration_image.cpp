@@ -27,11 +27,35 @@ Json describe(const Description &type) {
     if (layer.kind == K::Array)
       layers.back()["count"] = layer.count;
   }
-  return {{"base", type.base},
-          {"record", type.record},
-          {"const", type.constant},
-          {"volatile", type.vol},
-          {"layers", std::move(layers)}};
+  Json result{{"base", type.base},
+              {"record", type.record},
+              {"const", type.constant},
+              {"volatile", type.vol},
+              {"layers", std::move(layers)}};
+  if (type.specialization) {
+    Json::Array args;
+    for (auto &arg : type.arguments) {
+      if (arg.type)
+        args.emplace_back(
+            Json{{"kind", "type"}, {"type", describe(*arg.type)}});
+      else {
+        auto parsed_kind = DependentValue::integral_kind(arg.value_type);
+        Json val;
+        if (parsed_kind && *parsed_kind == K::Bool)
+          val = arg.bits != 0;
+        else if (parsed_kind && DependentValue::signed_kind(*parsed_kind))
+          val = to_string(int64_t(arg.bits));
+        else
+          val = to_string(arg.bits);
+        args.emplace_back(
+            Json{{"kind", "value"}, {"type", arg.value_type}, {"value", val}});
+      }
+    }
+    result["specialization"] = true;
+    result["complete"] = type.complete;
+    result["arguments"] = std::move(args);
+  }
+  return result;
 }
 
 void require(bool valid) {
@@ -57,10 +81,90 @@ K layer_kind(const Json &layer) {
                                       : K::RRef;
 }
 
-Description type(const Json &row) {
+bool in_range(K kind, int64_t v) {
+  switch (kind) {
+  case K::SChar:
+    return v >= -128 && v <= 127;
+  case K::Short:
+    return v >= -32768 && v <= 32767;
+  case K::Int:
+    return v >= -2147483648LL && v <= 2147483647LL;
+  default:
+    return true;
+  }
+}
+
+bool in_range(K kind, uint64_t v) {
+  switch (kind) {
+  case K::UChar:
+  case K::Char8:
+    return v <= 255;
+  case K::UShort:
+  case K::Char16:
+    return v <= 65535;
+  case K::UInt:
+  case K::Char32:
+    return v <= 4294967295ULL;
+  default:
+    return true;
+  }
+}
+
+uint64_t read_integral_value(K kind, const Json &value) {
+  if (kind == K::Bool)
+    return value.boolean() ? 1 : 0;
+  if (value.data.index() == 3) {
+    const auto &s = value.str();
+    require(!s.empty());
+    if (DependentValue::signed_kind(kind)) {
+      int64_t v = 0;
+      auto parsed = std::from_chars(s.data(), s.data() + s.size(), v);
+      require(parsed.ec == std::errc{} && parsed.ptr == s.data() + s.size() &&
+              in_range(kind, v));
+      return uint64_t(v);
+    }
+    uint64_t v = 0;
+    auto parsed = std::from_chars(s.data(), s.data() + s.size(), v);
+    require(parsed.ec == std::errc{} && parsed.ptr == s.data() + s.size() &&
+            in_range(kind, v));
+    return v;
+  }
+  auto v = value.number();
+  if (DependentValue::signed_kind(kind))
+    require(in_range(kind, v));
+  else
+    require(v >= 0 && in_range(kind, uint64_t(v)));
+  return uint64_t(v);
+}
+
+Description type(const Json &row, unsigned depth = 0) {
+  require(depth < 96);
   Description result{row.at("base").str(), row.at("const").boolean(),
                      row.at("volatile").boolean()};
   result.record = row.at("record").boolean();
+  if (!row.get("specialization").null()) {
+    result.specialization = row.at("specialization").boolean();
+    require(result.specialization && result.record);
+    if (!row.get("complete").null())
+      result.complete = row.at("complete").boolean();
+    auto &args = row.at("arguments").array();
+    require(!args.empty());
+    for (auto &arg : args) {
+      auto &kind = arg.at("kind").str();
+      if (kind == "type") {
+        result.arguments.push_back(
+            {std::make_shared<Description>(type(arg.at("type"), depth + 1))});
+      } else {
+        require(kind == "value");
+        auto &vname = arg.at("type").str();
+        auto parsed_kind = DependentValue::integral_kind(vname);
+        require(parsed_kind.has_value());
+        result.arguments.push_back(
+            {nullptr, vname,
+             read_integral_value(*parsed_kind, arg.at("value"))});
+      }
+    }
+  }
   auto &layers = row.at("layers").array();
   require(layers.size() <= ModuleDeclarations::max_layers);
   for (auto &layer : layers) {
@@ -116,35 +220,6 @@ using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 // A value expression can refer only to earlier integral parameters. Read
 // just the operators admitted by the source binder. The source grammar
 // limits an expression to 64 primaries and at most 63 binary operators.
-bool in_range(K kind, int64_t v) {
-  switch (kind) {
-  case K::SChar:
-    return v >= -128 && v <= 127;
-  case K::Short:
-    return v >= -32768 && v <= 32767;
-  case K::Int:
-    return v >= -2147483648LL && v <= 2147483647LL;
-  default:
-    return true;
-  }
-}
-
-bool in_range(K kind, uint64_t v) {
-  switch (kind) {
-  case K::UChar:
-  case K::Char8:
-    return v <= 255;
-  case K::UShort:
-  case K::Char16:
-    return v <= 65535;
-  case K::UInt:
-  case K::Char32:
-    return v <= 4294967295ULL;
-  default:
-    return true;
-  }
-}
-
 ValuePattern read_value(const Json &row, const Parameters &visible) {
   unsigned remaining = 127;
   auto read = [&](auto &&self, const Json &part,
@@ -168,33 +243,8 @@ ValuePattern read_value(const Json &row, const Parameters &visible) {
         auto parsed_kind = DependentValue::integral_kind(type_field.str());
         require(parsed_kind.has_value() && *parsed_kind != K::Bool);
         node->literal_kind = *parsed_kind;
-        auto &value = part.at("value");
-        if (value.data.index() == 3) {
-          const auto &s = value.str();
-          require(!s.empty());
-          if (DependentValue::signed_kind(node->literal_kind)) {
-            int64_t v = 0;
-            auto parsed = std::from_chars(s.data(), s.data() + s.size(), v);
-            require(parsed.ec == std::errc{} &&
-                    parsed.ptr == s.data() + s.size() &&
-                    in_range(node->literal_kind, v));
-            node->literal = uint64_t(v);
-          } else {
-            uint64_t v = 0;
-            auto parsed = std::from_chars(s.data(), s.data() + s.size(), v);
-            require(parsed.ec == std::errc{} &&
-                    parsed.ptr == s.data() + s.size() &&
-                    in_range(node->literal_kind, v));
-            node->literal = v;
-          }
-        } else {
-          auto v = value.number();
-          if (DependentValue::signed_kind(node->literal_kind))
-            require(in_range(node->literal_kind, v));
-          else
-            require(v >= 0 && in_range(node->literal_kind, uint64_t(v)));
-          node->literal = uint64_t(v);
-        }
+        node->literal =
+            read_integral_value(node->literal_kind, part.at("value"));
       }
     } else if (kind == "value-parameter") {
       auto i = part.at("index").integer();

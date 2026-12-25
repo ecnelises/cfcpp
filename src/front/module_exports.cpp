@@ -113,7 +113,8 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
 }
 
 Json layout(const Record &r) {
-  Json info{{"location", location(r.loc)},
+  Json info{{"location",
+             location(r.primary_template ? r.primary_template->loc : r.loc)},
             {"complete", r.complete},
             {"union", r.is_union}};
   if (r.complete) {

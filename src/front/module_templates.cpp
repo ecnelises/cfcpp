@@ -3,11 +3,11 @@
 #include <algorithm>
 
 namespace cf::front {
-namespace {
-// Imported template bindings retain their original owner. Look up a
-// reference relative to this provider, including its own import edges.
-const Template *find_type_template(const Context &ctx, const ModuleScope &scope,
-                                   const string &name) {
+const Template *ModuleDeclarations::find_type_template(const Context &ctx,
+                                                       const ModuleScope &scope,
+                                                       const string &name) {
+  // Imported template bindings retain their original owner. Look up a
+  // reference relative to this provider, including its own import edges.
   auto it = ctx.generic.find(scope.prefix + "::" + name);
   if (it == ctx.generic.end() || it->second.size() != 1)
     return nullptr;
@@ -17,6 +17,7 @@ const Template *find_type_template(const Context &ctx, const ModuleScope &scope,
              ? def
              : nullptr;
 }
+namespace {
 [[noreturn]] void invalid(const Loc &loc, string feature) {
   fail(loc, "invalid " + std::move(feature) + " in module type template",
        "E.module.image");

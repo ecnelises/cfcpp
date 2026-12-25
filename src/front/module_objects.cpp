@@ -1,5 +1,6 @@
 #include "front/lower.hpp"
 #include "front/modules.hpp"
+#include "front/parser.hpp"
 #include <algorithm>
 #include <bit>
 
@@ -108,6 +109,18 @@ void ModuleDeclarations::restore_objects(Context &ctx,
     auto &loc = entry.location;
     auto id = scope.prefix + "::" + name;
     auto type = entry.type.intern(ctx, scope, loc);
+    if (entry.defined) {
+      auto elem = type;
+      while (elem->array())
+        elem = elem->elem;
+      if (elem->object() && !elem->record->complete) {
+        try {
+          Parser(ctx, {}).complete_class(elem, loc);
+        } catch (const Error &e) {
+          invalid(loc, e.what());
+        }
+      }
+    }
     if (type->k == K::RRef || type->k == K::Void ||
         (entry.defined && type->incomplete()))
       invalid(loc, "invalid object type");
