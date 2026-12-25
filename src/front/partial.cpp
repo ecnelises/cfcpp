@@ -143,7 +143,10 @@ std::optional<Pattern> function_type(const TemplateMatch &match,
     type.trailing_pack = tokens.back().is("...");
     if (type.trailing_pack)
       tokens.pop_back();
-    auto arg = read(std::move(tokens), true);
+    // The innermost expansion owns the pack index. In particular,
+    // F<R(A...)> at two different parameter positions names one pack.
+    auto arg = read_type(match, std::move(tokens),
+                         type.trailing_pack ? 0 : index, true, depth + 1);
     if (!arg)
       return {};
     // Parameter types in a function type lose their top-level cv.
@@ -270,7 +273,13 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
       if (level != 0)
         return {};
       for (auto &arg : split_arguments(nested)) {
-        auto item = read_type(match, std::move(arg), index, false, depth + 1);
+        if (type.trailing_pack || arg.empty())
+          return {};
+        type.trailing_pack = arg.back().is("...");
+        if (type.trailing_pack)
+          arg.pop_back();
+        auto item = read_type(match, std::move(arg),
+                              type.trailing_pack ? 0 : index, false, depth + 1);
         if (!item)
           return {};
         type.arguments.push_back(std::move(*item));
@@ -336,7 +345,8 @@ std::optional<Signature> signature(Parser &parser, const Template &def,
     result.params.push_back(std::move(*type));
   }
   for (size_t i = 0; i < count; ++i) {
-    auto type = read_type(match, forms[std::min(i, forms.size() - 1)], i, true);
+    auto slot = std::min(i, forms.size() - 1);
+    auto type = read_type(match, forms[slot], i - slot, true);
     if (!type)
       return {};
     result.params.push_back(std::move(*type));
@@ -344,10 +354,43 @@ std::optional<Signature> signature(Parser &parser, const Template &def,
   return result;
 }
 
+struct PatternBindings {
+  Map<Pattern> types;
+  Map<size_t> lengths;
+
+  // An empty trailing expansion still deduces a pack. Record the length
+  // independently of its elements so a later occurrence cannot extend
+  // or shorten it. Nested expansions have their own lengths.
+  bool expansion(const Pattern &p, size_t count) {
+    if (p.nondeduced)
+      return true;
+    if (p.parameter && p.name.contains('#')) {
+      auto [it, added] = lengths.try_emplace(p.name, count);
+      return added || it->second == count;
+    }
+    auto fixed = p.arguments.size() - size_t(p.trailing_pack);
+    for (size_t i = 0; i < fixed; ++i)
+      if (!expansion(p.arguments[i], count))
+        return false;
+    return true;
+  }
+  bool bound(const Pattern &p) const {
+    if (p.parameter) {
+      auto empty = lengths.find(p.name);
+      return types.contains(p.name) ||
+             (empty != lengths.end() && !empty->second);
+    }
+    for (auto &arg : p.arguments)
+      if (!bound(arg))
+        return false;
+    return true;
+  }
+};
+
 // Deduce parameter from argument. Repeated occurrences in one signature
 // must agree. The invented types of a transformed argument are never bound.
-bool deduce(const Pattern &parameter, Pattern argument, Map<Pattern> &bindings,
-            size_t element = 0) {
+bool deduce(const Pattern &parameter, Pattern argument,
+            PatternBindings &bindings, size_t element = 0) {
   // Within a template-id a bare type parameter can bind a reference
   // type. An explicitly written reference is matched and stripped, so
   // both occurrences of T in Pair<T &, T> agree on the same binding.
@@ -370,8 +413,8 @@ bool deduce(const Pattern &parameter, Pattern argument, Map<Pattern> &bindings,
     argument.cv.back() &= ~required;
     auto name = parameter.name;
     if (element && name.contains('#'))
-      name += "." + to_string(element);
-    auto [it, inserted] = bindings.try_emplace(name, argument);
+      name = name.substr(0, name.find('#') + 1) + to_string(element);
+    auto [it, inserted] = bindings.types.try_emplace(name, argument);
     return inserted || it->second == argument;
   }
   if (parameter.nondeduced)
@@ -392,6 +435,10 @@ bool deduce(const Pattern &parameter, Pattern argument, Map<Pattern> &bindings,
     if (!deduce(parameter.arguments[i], std::move(argument.arguments[i]),
                 bindings, element))
       return false;
+  if (parameter.trailing_pack &&
+      !bindings.expansion(parameter.arguments.back(),
+                          argument.arguments.size() - fixed))
+    return false;
   for (size_t i = fixed; i < argument.arguments.size(); ++i)
     if (!deduce(parameter.arguments.back(), std::move(argument.arguments[i]),
                 bindings, i - fixed))
@@ -400,7 +447,7 @@ bool deduce(const Pattern &parameter, Pattern argument, Map<Pattern> &bindings,
 }
 
 bool accepts(const Signature &parameters, const Signature &arguments) {
-  Map<Pattern> bindings;
+  PatternBindings bindings;
   for (size_t i = 0; i < parameters.params.size(); ++i) {
     auto p = parameters.params[i], a = arguments.params[i];
     if (a.expansion && !p.expansion)
@@ -414,7 +461,7 @@ bool accepts(const Signature &parameters, const Signature &arguments) {
       return false;
     if (pr == K::Void || ar == K::Void)
       continue;
-    Map<Pattern> reverse;
+    PatternBindings reverse;
     if (deduce(a, p, reverse)) {
       if (pr != ar) {
         if (pr == K::Ref)
@@ -425,16 +472,8 @@ bool accepts(const Signature &parameters, const Signature &arguments) {
   }
   // [temp.deduct.partial] Even a parameter used only in a non-deduced
   // context is used. It must have obtained a binding elsewhere.
-  auto bound = [&](auto &&visit, const Pattern &p) -> bool {
-    if (p.parameter)
-      return bindings.contains(p.name);
-    for (auto &arg : p.arguments)
-      if (!visit(visit, arg))
-        return false;
-    return true;
-  };
   for (auto &p : parameters.params)
-    if (!bound(bound, p))
+    if (!bindings.bound(p))
       return false;
   return true;
 }
@@ -560,8 +599,8 @@ struct Arguments {
     auto tokens = def.pattern[std::min(i, fixed)];
     if (i >= fixed)
       tokens.pop_back();
-    auto type =
-        read_type(TemplateMatch{parser, def}, std::move(tokens), i, false);
+    auto type = read_type(TemplateMatch{parser, def}, std::move(tokens),
+                          i >= fixed ? i - fixed : 0, false);
     if (!type)
       return {};
     auto dependent = [](auto &&visit, const Pattern &p) -> bool {
@@ -583,7 +622,7 @@ std::optional<bool> accepts(Parser &parser, Arguments p, Arguments a) {
   // An extra expansion in A without a corresponding parameter is ignored.
   if (p.fixed > a.fixed || (!p.pack && p.fixed < a.fixed))
     return false;
-  Map<Pattern> bindings;
+  PatternBindings bindings;
   auto count = a.fixed + size_t(p.pack && a.pack);
   for (size_t i = 0; i < count; ++i) {
     auto param = p.at(parser, i);
