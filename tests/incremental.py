@@ -104,6 +104,30 @@ def incremental_suite(binary, timeout):
                 self.assertEqual(self.compiled(switched), chain)
                 self.assertEqual(switched["api.cppm"]["reasons"], ["image"])
 
+        def test_semantic_objects(self):
+            source = """export module config;
+export constinit int state = 40;
+export constexpr int amount = 2;
+"""
+            self.write("config.cppm", source)
+            self.write("bridge.cppm", "export module bridge;\nexport import config;")
+            self.write("main.cpp", "import bridge;\nconstexpr int n=amount; int main(){return state+n;}")
+            self.write("other.cpp", "int unrelated(){return 1;}")
+            sources = ("main.cpp", "other.cpp", "bridge.cppm", "config.cppm")
+            flags = ("--semantic-module=config", "--semantic-module=bridge", *sources)
+            first = self.build(*flags, result=42)
+            api = Path(first["config.cppm"]["interface"])
+            saved = api.read_bytes()
+            source = source.replace("40", "41")
+            self.write("config.cppm", source)
+            self.assertEqual(self.compiled(self.build(*flags, result=43)), {"config.cppm"})
+            self.assertEqual(api.read_bytes(), saved)
+            self.write("config.cppm", source.replace("= 2", "= 3"))
+            changed = self.build(*flags, result=44)
+            self.assertEqual(self.compiled(changed), set(sources) - {"other.cpp"})
+            self.assertNotEqual(api.read_bytes(), saved)
+            self.assertEqual(self.compiled(self.build(*flags, result=44)), set())
+
         def test_semantic_layout(self):
             code = """export module schema;
 export struct Row { int key; int value; };

@@ -68,6 +68,7 @@ struct ModuleScope {
   void publish_function(Context &ctx, const string &name, Function &function);
   void publish_template(Context &ctx, const string &name, Template &pattern);
   void publish_type(Context &ctx, const string &name, Ty type);
+  void publish_object(Context &ctx, const string &name, Variable &object);
   void expose(Context &ctx, const PublicNames &names, bool reexport, Loc loc);
 };
 

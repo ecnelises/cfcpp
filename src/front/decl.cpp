@@ -851,13 +851,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       } else if (v->inline_storage)
         v->is_static = false;
       v->symbol = global || block_extern
-                      ? (c_link ? unqualified(name) : name)
+                      ? (c_link ? unqualified(name) : v->object_symbol())
                       : ".Lcf.local." + to_string(ctx.unique++);
       if (v->block_static && v->inline_storage)
         v->symbol = "__cf_static_" + hex_bytes(fn->symbol) + "_" +
                     to_string(local_static_index++);
-      if (v->symbol.contains("::") || v->symbol.contains("<"))
-        v->symbol = "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";
       if (module_scope && v->is_static && !v->owner && !v->block_static)
         v->symbol += module_scope->local_suffix;
     }

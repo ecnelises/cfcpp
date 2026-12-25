@@ -49,6 +49,12 @@ void ModuleScope::publish_type(Context &ctx, const string &name, Ty type) {
   dest.type_domain = prefix;
 }
 
+void ModuleScope::publish_object(Context &ctx, const string &name,
+                                 Variable &object) {
+  ctx.modules->exported_names.insert(name);
+  binding(name).value = &object;
+}
+
 string Parser::module_prefix() const {
   if (!ctx.modules)
     return {};
@@ -106,7 +112,21 @@ void Parser::publish(const string &name, Ty type, Variable *value,
     if (ctx.modules->headers.contains(file))
       ctx.modules->origins[name].insert(file);
   }
-  if (!exporting || !module_scope)
+  if (!module_scope)
+    return;
+  if (value) {
+    // An extern redeclaration can retain the old binding. Conversely
+    // a definition after an exported extern can complete its type.
+    if (exporting || (!module_scope->private_fragment &&
+                      ctx.modules->exported_names.contains(name))) {
+      auto found = ctx.globals.find(name);
+      if (found != ctx.globals.end() && value->name == name)
+        value = found->second;
+      module_scope->publish_object(ctx, name, *value);
+    }
+    return;
+  }
+  if (!exporting)
     return;
   if (function)
     return module_scope->publish_function(ctx, name, *function);
@@ -115,11 +135,7 @@ void Parser::publish(const string &name, Ty type, Variable *value,
   if (definition)
     return module_scope->publish_template(ctx, name, *definition);
   ctx.modules->exported_names.insert(name);
-  auto &dest = module_scope->binding(name);
-  if (value)
-    dest.value = value;
-  else
-    dest.is_namespace = true;
+  module_scope->binding(name).is_namespace = true;
 }
 
 // Add aliases to the importing scope, retaining the canonical entity and
@@ -218,7 +234,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       auto stored = expected_exports.find(&unit);
       if (!capture && stored == expected_exports.end())
         return;
-      auto index = export_index(scope.published, semantic && !imported);
+      auto index = export_index(scope.published,
+                                unit.declarations || (semantic && !imported));
       if (stored != expected_exports.end() &&
           stored->second.dump() != index.dump())
         fail(unit.location,

@@ -25,6 +25,16 @@ struct ModuleDeclarations {
                         const Loc &loc);
     Ty intern(Context &ctx, const ModuleScope &scope, const Loc &loc) const;
   };
+  struct Object {
+    Loc location;
+    Type type;
+    int alignment;
+    bool exported, defined, constant, inline_storage, thread_storage;
+    // Bytes of a value usable in constant expressions. All other
+    // initializers belong to the provider object file.
+    string value;
+    static string representation(const Variable &v);
+  };
   struct Parameter {
     string name;
     Loc location;
@@ -101,10 +111,13 @@ struct ModuleDeclarations {
   std::map<string, Space> spaces;
   std::map<string, Aggregate> records;
   std::map<string, Alias> aliases;
+  std::map<string, Object> objects;
   vector<Signature> functions;
   vector<AliasTemplate> templates;
 
   [[noreturn]] static void unsupported(const Loc &loc, string feature);
+  void capture_objects(const Context &ctx, const ModuleScope &scope);
+  void restore_objects(Context &ctx, ModuleScope &scope) const;
   void capture_templates(const Context &ctx, const ModuleScope &scope);
   void restore_templates(Context &ctx, ModuleScope &scope) const;
   void restore_records(Context &ctx, ModuleScope &scope) const;

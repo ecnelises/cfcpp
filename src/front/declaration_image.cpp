@@ -250,6 +250,21 @@ Json ModuleDeclarations::json() const {
                             {"location", site(alias.location)},
                             {"target", describe(alias.target)},
                             {"exported", alias.exported}});
+  Json::Array variables;
+  for (auto &[name, v] : objects) {
+    Json row{{"name", name},
+             {"location", site(v.location)},
+             {"type", describe(v.type)},
+             {"alignment", v.alignment},
+             {"exported", v.exported},
+             {"defined", v.defined},
+             {"constexpr", v.constant},
+             {"inline", v.inline_storage},
+             {"thread_local", v.thread_storage}};
+    if (!v.value.empty())
+      row["value"] = hex_bytes(v.value);
+    variables.push_back(std::move(row));
+  }
   for (auto &f : functions) {
     Json::Array params;
     for (auto &p : f.parameters)
@@ -287,14 +302,17 @@ Json ModuleDeclarations::json() const {
                                {"parameters", std::move(params)},
                                {"target", describe(def.target)}});
   }
-  return {{"format", "cfcpp.declarations/1"},
-          {"location", site(location)},
-          {"imports", std::move(dependencies)},
-          {"namespaces", std::move(namespaces)},
-          {"records", std::move(aggregates)},
-          {"aliases", std::move(types)},
-          {"templates", std::move(patterns)},
-          {"functions", std::move(declarations)}};
+  Json result{{"format", "cfcpp.declarations/1"},
+              {"location", site(location)},
+              {"imports", std::move(dependencies)},
+              {"namespaces", std::move(namespaces)},
+              {"records", std::move(aggregates)},
+              {"aliases", std::move(types)},
+              {"templates", std::move(patterns)},
+              {"functions", std::move(declarations)}};
+  if (!variables.empty())
+    result["objects"] = std::move(variables);
+  return result;
 }
 
 ModuleDeclarations ModuleDeclarations::read(const Json &stored,
@@ -372,6 +390,26 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                    row.at("exported").boolean()})
                 .second);
   }
+  if (!stored.get("objects").null())
+    for (auto &row : stored.at("objects").array()) {
+      auto id = qualified(row);
+      Object v{site(row),
+               type(row.at("type")),
+               row.at("alignment").integer(),
+               row.at("exported").boolean(),
+               row.at("defined").boolean(),
+               row.at("constexpr").boolean(),
+               row.at("inline").boolean(),
+               row.at("thread_local").boolean()};
+      require(row.get("symbol").null());
+      if (!row.get("value").null()) {
+        auto &text = row.at("value").str();
+        require(!text.empty() && text.size() <= 16 && text.size() % 2 == 0 &&
+                text.find_first_not_of("0123456789abcdef") == string::npos);
+        v.value = unhex(text);
+      }
+      require(result.objects.emplace(id, std::move(v)).second);
+    }
   for (auto &row : stored.at("templates").array()) {
     auto &params = row.at("parameters").array();
     require(!params.empty());

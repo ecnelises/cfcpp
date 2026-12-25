@@ -196,7 +196,8 @@ rebuild test exercises this distinction.
 ## Declaration-only interfaces
 
 For a named module containing ordinary non-inline free functions,
-simple aggregates, aliases or unconstrained alias templates, use
+namespace variables, simple aggregates, aliases or unconstrained alias
+templates, use
 `--module-semantic-only` with `--precompile` or `--module-output`.
 The engine equivalent is `cf::ModuleOutput::Semantic`. The import path
 and the requirement to link the provider object are the same as for
@@ -224,6 +225,24 @@ restores dependencies first and reuses the provider identity across
 a diamond. The graph checks their names and re-export flags against
 the declaration table. Imports confined to the private fragment are
 omitted and may use either format.
+
+[Namespace variables](../src/front/module_objects.cpp) carry a type,
+source location, declared alignment, storage duration and definition
+status. An exported declaration such as `extern int queue[];` can gain
+its bound from a later definition. A consumer can use the final bound.
+An implementation unit can also use non-exported names with
+[module linkage](https://timsong-cpp.github.io/cppwp/n5050/basic.link).
+The [object tests](../tests/modules.py) delete the sources and link
+the provider, implementation and consumer independently as CFIR and
+as native objects.
+
+A scalar usable in [constant expressions](https://timsong-cpp.github.io/cppwp/n5050/expr.const.init)
+can carry a value. This includes a non-volatile const integer, a
+constexpr floating value and a null pointer declared constexpr. A
+writable `constinit` object has storage in the provider. Changing only
+its initializer can leave the semantic interface unchanged. The
+[incremental tests](../tests/incremental.py) also change an exported
+constant and check recompilation through a re-export.
 
 The alias entry contains a target type, declaration location and export
 flag. Re-exporting a name preserves the original module's type binding.
@@ -267,7 +286,9 @@ A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for class and function
 templates, constrained aliases, packs, constant parameters of other types,
 default function arguments, bases, member functions, member initializers,
-inline definitions, header units and partitions.
+inline functions, inline variables without a supported constant value,
+objects with internal linkage, reference variables, constants requiring
+relocations, header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
 

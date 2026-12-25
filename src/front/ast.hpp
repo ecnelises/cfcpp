@@ -261,6 +261,7 @@ struct Variable {
   int bit_width = -1, bit_shift = 0;
   bool is_bit_field() const { return bit_width >= 0; }
   int value_bits() const;
+  string object_symbol() const;
   Expr init = nullptr;
   Expr folded = nullptr;
   Expr binding = nullptr;

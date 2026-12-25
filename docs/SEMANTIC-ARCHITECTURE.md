@@ -558,6 +558,17 @@ declarations from locally declared aliases and namespace extensions.
 resolves the owning declaration before interning a handle. The canonical
 type alone cannot identify the alias.
 
+The [object importer](../src/front/module_objects.cpp) interns the
+type and computes a symbol from the qualified name in the owning
+module. The declaration index points to the same object through
+multiple import paths. The export binding follows the definition
+when it replaces an earlier extern declaration. Ordinary definitions
+stay in the provider. The importer emits an inline constant with
+the same weak symbol. It checks each constant's byte count and scalar
+representation before reconstructing its initializer. This separates
+the value used for constant evaluation from the storage selected by
+an address expression.
+
 The [class importer](../src/front/module_records.cpp) creates identities
 before it visits the fields. Only by-value containment requires a
 definition at this point. For an array field, follow all dimensions to

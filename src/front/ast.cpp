@@ -344,6 +344,13 @@ Variable *Node::bit_field() const {
     return nullptr;
   }
 }
+// Namespace objects in a named module carry the module domain in name.
+// Recompute this symbol for imported declarations as well.
+string Variable::object_symbol() const {
+  if (name.contains("::") || name.contains("<"))
+    return "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";
+  return name;
+}
 Json Variable::json() const {
   Json obj{{"name", name}, {"type", type->name}, {"location", loc.json()}};
   if (!symbol.empty())

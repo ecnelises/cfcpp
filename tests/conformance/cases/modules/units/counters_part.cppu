@@ -1,0 +1,6 @@
+module counters;
+namespace meter {
+  alignas(16) int delta = 2;
+  int adjust() { return private_count + bias + delta; }
+  int *same() { return &count; }
+}

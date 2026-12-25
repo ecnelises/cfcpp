@@ -2591,3 +2591,27 @@ support = "partial"
 positive = ["language/constinit-integral-read"]
 negative = ["diagnostics/constinit-not-static-init", "diagnostics/constinit-double-read", "diagnostics/constinit-mutable-read", "diagnostics/constinit-local"]
 boundary = ["language/constinit-address-read"]
+
+[module-object-completion]
+clause = "module.import"
+claim = "Import the definition completing an exported extern object, preserving its array bound, owner and declared alignment."
+support = "partial"
+positive = ["modules/object-binding"]
+negative = ["modules/object-alignment", "modules/object-hidden"]
+boundary = ["modules/object-constinit"]
+
+[module-object-constant]
+clause = "module.reach"
+claim = "A reachable initializing declaration can supply a constant value across an import and a re-export if the variable is usable in constant expressions."
+support = "partial"
+positive = ["modules/object-binding"]
+negative = ["modules/object-constinit"]
+boundary = ["modules/object-hidden"]
+
+[module-object-reflection]
+clause = "meta.reflection.extract"
+claim = "Use the same imported variable for value extraction and type queries through both direct and transitive imports."
+support = "partial"
+years = [26]
+positive = ["modules/reflect-object-binding"]
+boundary = ["library/reflect-constant"]

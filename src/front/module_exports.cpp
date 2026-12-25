@@ -148,6 +148,15 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic) const {
       item["variable"] = v->type->name;
       item["object"] = object(*v);
       item["object"]["owner"] = owner(v->name);
+      if (semantic) {
+        auto &entry = item["object"];
+        entry["defined"] = !v->external;
+        entry["alignment"] = v->declared_alignment.requested;
+        entry["inline"] = v->inline_storage;
+        auto value = ModuleDeclarations::Object::representation(*v);
+        if (!value.empty())
+          entry["value"] = hex_bytes(value);
+      }
     }
     if (binding.is_namespace)
       item["namespace"] = true;

@@ -125,13 +125,11 @@ ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
         Alias{location, Type::capture(ctx, scope, found->second, location),
               ctx.modules->exported_names.contains(name)});
   }
-  for (auto &[name, point] : index.objects)
-    if (belongs(name))
-      unsupported(point.site, "an object declaration");
+  result.capture_objects(ctx, scope);
   result.capture_templates(ctx, scope);
   for (auto &[name, entry] : scope.published)
-    if (entry.value || !entry.namespace_alias.empty())
-      unsupported(unit.location, "exported variables or namespace aliases");
+    if (!entry.namespace_alias.empty())
+      unsupported(unit.location, "namespace aliases");
 
   for (auto &f : ctx.functions) {
     if (!f.name.starts_with(prefix))
@@ -242,6 +240,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     if (alias.exported)
       scope.publish_type(ctx, id, type);
   }
+  restore_objects(ctx, scope);
   restore_templates(ctx, scope);
   std::unordered_set<string> symbols;
   for (auto &signature : functions) {
@@ -270,7 +269,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     // it using the same canonical types and owner as a source declaration.
     f.symbol = ctx.mangle(f);
     if (!symbols.insert(f.symbol).second || ctx.generic.contains(f.name) ||
-        ctx.namespaces.contains(f.name) || ctx.names.contains(f.name))
+        ctx.namespaces.contains(f.name) || ctx.names.contains(f.name) ||
+        ctx.globals.contains(f.name))
       fail(loc, "conflicting module declarations", "E.module.image");
     auto entry = ctx.introduce_function(std::move(f));
     if (signature.exported)

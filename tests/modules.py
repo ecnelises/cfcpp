@@ -438,6 +438,98 @@ static_assert(sizeof(typename [:p:]) == 42);""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_objects(self):
+            for year in (20, 23, 26):
+                for vm in (False, True):
+                    with self.subTest(year=year, vm=vm):
+                        common = (f"-std=c++{year}",)
+                        emit = ("--target=vm", "--emit-ir") if vm else ("-c",)
+                        suffix = ".cfir" if vm else ".o"
+                        flags = (*common, *emit, "-O2")
+                        names = ("counters", "counters_api")
+                        for name in names:
+                            self.fixture(name + ".cppm")
+                            self.invoke("", *flags, "--module-semantic-only", "--module-path=.",
+                                        "--module-output=" + name + ".cfmi", name + ".cppm",
+                                        "-o", name + suffix)
+                            (self.path / (name + ".cppm")).unlink()
+                        saved = json.loads((self.path / "counters_api.cfmi").read_text())
+                        provider, bridge = saved["units"]
+                        self.assertNotIn("objects", bridge["declarations"])
+                        objects = {e["name"]: e for e in provider["declarations"]["objects"]}
+                        self.assertFalse(objects["private_count"]["exported"])
+                        self.assertNotIn("value", objects["meter::count"])
+                        self.assertEqual(objects["meter::limit"]["value"], "2a000000")
+                        self.assertTrue(objects["meter::queue"]["defined"])
+                        self.assertTrue(objects["meter::lane"]["thread_local"])
+                        self.assertFalse(objects["meter::delta"]["defined"])
+                        self.assertEqual(objects["meter::delta"]["alignment"], 16)
+                        entries = {e["name"]: e["object"] for e in saved["exports"] if "object" in e}
+                        self.assertNotIn("bias", entries)
+                        self.assertEqual(entries["meter::mask"]["owner"], "counters")
+                        self.assertEqual(entries["meter::mask"]["value"], "ff" * 8)
+                        self.fixture("counters_part.cppu")
+                        self.invoke("", *flags, "--module-path=.", "counters_part.cppu",
+                                    "-o", "part" + suffix)
+                        if vm and year == 26:
+                            self.fixture("reflect-object-binding.cpp")
+                            self.invoke("", *flags, "--module-path=.", "reflect-object-binding.cpp",
+                                        "-o", "reflect.cfir")
+                            self.check_result(*common, "reflect.cfir", "counters.cfir",
+                                              "counters_api.cfir", "part.cfir")
+                        (self.path / "counters.cfmi").unlink()
+                        self.fixture("object-binding.cpp")
+                        self.invoke("", *flags, "--module-path=.", "object-binding.cpp",
+                                    "-o", "main" + suffix)
+                        parts = [n + suffix for n in (*names, "part", "main")]
+                        if vm:
+                            self.check_result(*common, *parts)
+                        else:
+                            self.invoke("", *parts, "-o", "app")
+                            self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+
+        def test_semantic_object_lookup(self):
+            self.fixture("counters.cppm")
+            self.fixture("counters_api.cppm")
+            flags = ("--target=vm", "-std=c++26", "--module-path=.")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "counters.cppm", "-o", "counters.cfmi")
+            (self.path / "counters.cppm").unlink()
+            for option in ((), ("--module-semantic-only",)):
+                self.invoke("", *flags, "--precompile", *option, "counters_api.cppm",
+                            "-o", "counters_api.cfmi")
+                for case, code in (("object-hidden", "E.lookup.name"),
+                                   ("object-constinit", "E.constexpr"),
+                                   ("object-alignment", "E.align.redeclaration")):
+                    self.fixture(case + ".cpp")
+                    self.diagnostic(code, *flags, "-fsyntax-only", case + ".cpp")
+                self.fixture("reflect-object-binding.cpp")
+                self.invoke("", *flags, "-fsyntax-only", "reflect-object-binding.cpp")
+
+        def test_semantic_object_validation(self):
+            self.fixture("counters.cppm")
+            flags = ("--target=vm", "-std=c++26")
+            saved = self.invoke("", *flags, "--precompile", "--module-semantic-only", "counters.cppm")
+            self.write("use.cpp", "import counters;\nint main(){return meter::limit;}")
+            for name, change in (
+                    ("limit", {"value": "29000000"}), ("limit", {"value": "0"}),
+                    ("limit", {"value": "not-data"}), ("limit", {"value": "00"}),
+                    ("count", {"value": "2a000000"}), ("count", {"alignment": 2}),
+                    ("count", {"symbol": "main"}), ("count", {"name": "meter::adjust"}),
+                    ("count", {"name": "meter::ticks"}), ("count", {"name": "meter::Pair"}),
+                    ("count", {"inline": True}), ("count", {"constexpr": True}),
+                    ("count", {"thread_local": True}), ("lane", {"exported": False}),
+                    ("delta", {"alignment": 5}), ("delta", {"value": "01000000"}),
+                    ("mask", {"defined": False}), ("ready", {"value": "02"}),
+                    ("none", {"value": "01" + "00" * 7})):
+                with self.subTest(name=name, change=change):
+                    data = json.loads(saved)
+                    objects = data["units"][0]["declarations"]["objects"]
+                    next(v for v in objects if v["name"] == "meter::" + name).update(change)
+                    self.write("bad.cfmi", json.dumps(data))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_arrays(self):
             self.write("layout.cppm", """export module layout;
 export struct ZItem { int n; };
@@ -920,7 +1012,8 @@ int detail(int x);
             self.diagnostic("E.module.target", "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
 
         def test_semantic_unsupported(self):
-            for decl in ("int x;", "using X = int(int);",
+            for decl in ("static int x;", "inline int x;", "using X = int(int);",
+                         "int x; int &ref = x;", "int n; constexpr int* p = &n;",
                          "export struct X{int f();};", "struct X{int x = 1;};",
                          "struct X{private: int x;};", "struct X{static int x;};",
                          "struct X{using T = int;};", "struct X{int (*f)(int);};",
