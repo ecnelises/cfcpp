@@ -204,6 +204,26 @@ export int sum(const Pair<int, 2> &p) { return p.items[0] + p.items[1]; }
             report = self.build(*flags, result=43)
             self.assertEqual(self.compiled(report), {"pair_api.cppm"})
 
+        def test_semantic_nonconst_member_init(self):
+            code = """export module nc_api;
+export int base_v = 40;
+export int step() { return 2; }
+export struct Cfg { int total = base_v + step(); };
+"""
+            self.write("nc_api.cppm", code)
+            self.write("main.cpp", "import nc_api;\nint main(){Cfg c{}; return c.total;}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=nc_api", "nc_api.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("nc_api.cppm", code.replace("return 2;", "return 1;"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"nc_api.cppm"})
+            self.write("nc_api.cppm",
+                       code.replace("return 2;", "return 1;").replace(
+                           "base_v + step();", "base_v + step() + 1;"))
+            report = self.build(*flags, result=42)
+            self.assertEqual(self.compiled(report), {"nc_api.cppm", "main.cpp"})
+
         def test_semantic_structural_union_templates(self):
             code = """export module stu_api;
 export union Val { int i; double d; };

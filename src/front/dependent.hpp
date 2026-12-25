@@ -67,6 +67,9 @@ struct DependentValue {
   Ty enum_type = nullptr;
   string enum_name;
   string field_name;
+  string object_name;
+  string callee_name;
+  vector<ValuePattern> call_args;
   string op;
   ValuePattern left, right;
 
@@ -81,6 +84,12 @@ struct DependentValue {
   static bool supported(const TemplateParam &param);
   static Variable *lookup_enumerator(Context &ctx, const Template &def,
                                      const string &spelling, const Loc &loc);
+  static Variable *lookup_object(Context &ctx, const Template &def,
+                                 string_view mod_prefix, const string &spelling,
+                                 const Loc &loc);
+  static Function *lookup_function(Context &ctx, const Template &def,
+                                   string_view mod_prefix,
+                                   const string &spelling, size_t arity);
   static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens,

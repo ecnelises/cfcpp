@@ -34,6 +34,8 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
       invalid(node->loc, "enumeration constant");
     node->enum_type = found->second->plain;
   }
+  for (auto &a : node->call_args)
+    a = rebind_enums(a, ctx, scope);
   node->left = rebind_enums(node->left, ctx, scope);
   node->right = rebind_enums(node->right, ctx, scope);
   return node;

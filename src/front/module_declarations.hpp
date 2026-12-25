@@ -212,6 +212,8 @@ struct ModuleDeclarations {
   void restore_enums(Context &ctx, ModuleScope &scope) const;
   void declare_records(Context &ctx, ModuleScope &scope) const;
   void define_records(Context &ctx, ModuleScope &scope) const;
+  void restore_record_initializers(Context &ctx,
+                                   const ModuleScope &scope) const;
   static ModuleDeclarations capture(Context &ctx, const ModuleUnit &unit,
                                     const ModuleScope &scope);
   void restore(Context &ctx, ModuleScope &scope) const;

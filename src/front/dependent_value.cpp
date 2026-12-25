@@ -102,6 +102,16 @@ Json DependentValue::json() const {
   } else if (!field_name.empty()) {
     result["kind"] = "field";
     result["name"] = field_name;
+  } else if (!object_name.empty()) {
+    result["kind"] = "object";
+    result["name"] = object_name;
+  } else if (!callee_name.empty()) {
+    Json::Array args;
+    for (auto &a : call_args)
+      args.push_back(a->json());
+    result["kind"] = "call";
+    result["callee"] = callee_name;
+    result["arguments"] = std::move(args);
   } else if (!left) {
     if (literal_kind == K::Bool) {
       result["kind"] = "bool";
@@ -192,6 +202,59 @@ Variable *DependentValue::lookup_enumerator(Context &ctx, const Template &def,
   return v;
 }
 
+Variable *DependentValue::lookup_object(Context &ctx, const Template &def,
+                                        string_view mod_prefix,
+                                        const string &spelling,
+                                        const Loc &loc) {
+  if (mod_prefix.empty())
+    return nullptr;
+  Parser parser(ctx, {});
+  parser.ns = def.scope;
+  auto *g = parser.lookup(spelling, &loc);
+  if (!g || g->storage != Storage::Global || g->owner || g->is_static ||
+      g->type->ref() || !g->type->scalar() ||
+      !g->name.starts_with(string(mod_prefix) + "::"))
+    return nullptr;
+  return g;
+}
+
+Function *DependentValue::lookup_function(Context &ctx, const Template &def,
+                                          string_view mod_prefix,
+                                          const string &spelling,
+                                          size_t arity) {
+  if (mod_prefix.empty())
+    return nullptr;
+  Parser parser(ctx, {});
+  parser.ns = def.scope;
+  Function *callee = nullptr;
+  for (auto &path : parser.paths(spelling)) {
+    if (!path.starts_with(string(mod_prefix) + "::"))
+      continue;
+    auto it = ctx.overloads.find(path);
+    if (it == ctx.overloads.end() || it->second.size() != 1)
+      continue;
+    auto *f = it->second.front();
+    if (f->owner || f->local || f->variadic || f->is_deleted || !f->result ||
+        !f->result->scalar() || f->params.size() != arity)
+      continue;
+    bool ok_params = true;
+    for (auto *param : f->params) {
+      if (!param->type ||
+          !(param->type->scalar() ||
+            (param->type->k == K::Ref && param->type->elem->scalar()))) {
+        ok_params = false;
+        break;
+      }
+    }
+    if (!ok_params)
+      continue;
+    if (callee && callee != f)
+      return nullptr;
+    callee = f;
+  }
+  return callee;
+}
+
 Expr DependentValue::parse_float(Context &ctx, const Token &token) {
   Parser parser(ctx, {});
   auto expr = parser.number(token);
@@ -257,15 +320,52 @@ struct ValueReader {
           next();
           spelling += "::" + next().text;
         }
-        auto *v =
-            DependentValue::lookup_enumerator(ctx, def, spelling, token.loc);
-        if (!v)
-          return {};
-        node->literal_kind = K::Enum;
-        node->enum_type = v->type->plain;
-        node->enum_name =
-            string(ModuleVisibility::relative(v->type->plain->name));
-        node->literal = v->folded->bits;
+        auto module_prefix_of = [](string_view path) -> string_view {
+          if (!path.starts_with("__cf_module_"))
+            return {};
+          auto end = path.find("::");
+          return end == string_view::npos ? string_view{} : path.substr(0, end);
+        };
+        auto mod_prefix = module_prefix_of(def.name);
+        if (!input.empty() && input.front().is("(") && !mod_prefix.empty()) {
+          next();
+          vector<ValuePattern> parsed_args;
+          if (!input.empty() && !input.front().is(")")) {
+            for (;;) {
+              if (parsed_args.size() >= 16)
+                return {};
+              auto arg = expression(1, depth + 1);
+              if (!arg)
+                return {};
+              parsed_args.push_back(std::move(arg));
+              if (input.empty() || !input.front().is(","))
+                break;
+              next();
+            }
+          }
+          if (input.empty() || !next().is(")"))
+            return {};
+          auto *callee = DependentValue::lookup_function(
+              ctx, def, mod_prefix, spelling, parsed_args.size());
+          if (!callee)
+            return {};
+          node->callee_name = callee->name.substr(mod_prefix.size() + 2);
+          node->call_args = std::move(parsed_args);
+        } else {
+          auto *v =
+              DependentValue::lookup_enumerator(ctx, def, spelling, token.loc);
+          if (v) {
+            node->literal_kind = K::Enum;
+            node->enum_type = v->type->plain;
+            node->enum_name =
+                string(ModuleVisibility::relative(v->type->plain->name));
+            node->literal = v->folded->bits;
+          } else if (auto *g = DependentValue::lookup_object(
+                         ctx, def, mod_prefix, spelling, token.loc)) {
+            node->object_name = g->name.substr(mod_prefix.size() + 2);
+          } else
+            return {};
+        }
       }
     } else if (token.kind == Kind::Number) {
       bool hex = token.text.starts_with("0x") || token.text.starts_with("0X");
@@ -340,6 +440,15 @@ DependentValue::substitute(Context &ctx, const Template &def,
   Parser p(ctx, {});
   p.owner = owner;
   p.self = self;
+  auto module_prefix_of = [](string_view path) -> string_view {
+    if (!path.starts_with("__cf_module_"))
+      return {};
+    auto end = path.find("::");
+    return end == string_view::npos ? string_view{} : path.substr(0, end);
+  };
+  auto mod_prefix = module_prefix_of(!def.name.empty() ? string_view(def.name)
+                                     : owner ? string_view(owner->name)
+                                             : string_view{});
   auto form = [&](auto &&self_fn, const DependentValue &node) -> Result<Expr> {
     if (!node.field_name.empty()) {
       if (!self || !owner || !owner->field(node.field_name))
@@ -348,6 +457,45 @@ DependentValue::substitute(Context &ctx, const Template &def,
                        "E.init.member", node.loc);
       return p.member(p.unary("*", ctx.use(self, node.loc), node.loc),
                       node.field_name, node.loc, false);
+    }
+    if (!node.object_name.empty()) {
+      if (mod_prefix.empty())
+        return failure("unresolved module object '" + node.object_name + "'",
+                       "E.init.member", node.loc);
+      auto full = string(mod_prefix) + "::" + node.object_name;
+      auto it = ctx.globals.find(full);
+      if (it == ctx.globals.end() || it->second->storage != Storage::Global ||
+          it->second->is_static || it->second->owner)
+        return failure("unresolved module object '" + node.object_name + "'",
+                       "E.init.member", node.loc);
+      return ctx.use(it->second, node.loc);
+    }
+    if (!node.callee_name.empty()) {
+      if (mod_prefix.empty())
+        return failure("unresolved module function '" + node.callee_name + "'",
+                       "E.init.member", node.loc);
+      auto full = string(mod_prefix) + "::" + node.callee_name;
+      auto it = ctx.overloads.find(full);
+      if (it == ctx.overloads.end() || it->second.size() != 1)
+        return failure("unresolved module function '" + node.callee_name + "'",
+                       "E.init.member", node.loc);
+      auto *f = it->second.front();
+      if (f->owner || f->local || f->variadic || f->is_deleted)
+        return failure("invalid module function '" + node.callee_name + "'",
+                       "E.init.member", node.loc);
+      Args eval_args;
+      eval_args.reserve(node.call_args.size());
+      for (auto &a : node.call_args) {
+        auto formed_arg = self_fn(self_fn, *a);
+        if (!formed_arg)
+          return formed_arg;
+        eval_args.push_back(*formed_arg);
+      }
+      if (f->params.size() != eval_args.size())
+        return failure("argument count mismatch calling '" + node.callee_name +
+                           "'",
+                       "E.init.member", node.loc);
+      return p.invoke(f, std::move(eval_args), nullptr, node.loc);
     }
     if (node.parameter) {
       auto index = *node.parameter;

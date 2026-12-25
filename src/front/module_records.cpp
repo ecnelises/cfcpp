@@ -18,14 +18,16 @@ bool uses_self(Expr e, const Variable *self) {
       e->children, [&](Expr child) { return uses_self(child, self); });
 }
 
-ValuePattern extract_field_expr(Expr e, const Variable *self, const Record &r,
+ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
+                                Expr e, const Variable *self, const Record &r,
                                 const FileSet &earlier, unsigned depth = 0) {
   if (!e || depth >= 64)
     return {};
   if (e->kind == N::Cast && e->children.size() == 1 && e->type &&
       e->type->scalar() && e->arg()->type && e->arg()->type->scalar() &&
       e->text.empty())
-    return extract_field_expr(e->arg(), self, r, earlier, depth + 1);
+    return extract_field_expr(ctx, scope, e->arg(), self, r, earlier,
+                              depth + 1);
   if (e->kind == N::Literal && e->type && e->type->scalar()) {
     auto node = std::make_shared<DependentValue>();
     node->loc = e->loc;
@@ -39,6 +41,38 @@ ValuePattern extract_field_expr(Expr e, const Variable *self, const Record &r,
           string(ModuleVisibility::relative(e->type->plain->name));
     }
     return node;
+  }
+  auto prefix = scope.prefix + "::";
+  if (e->kind == N::Name && e->var && e->var->storage == Storage::Global &&
+      !e->var->owner && !e->var->is_static && !e->var->type->ref() &&
+      e->var->type->scalar() && e->var->name.starts_with(prefix) &&
+      ctx.declarations.objects.contains(e->var->name)) {
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->object_name = e->var->name.substr(prefix.size());
+    return node;
+  }
+  if (e->kind == N::Call && e->fn && !e->fn->owner && !e->fn->local &&
+      !e->fn->variadic && !e->fn->is_deleted && e->fn->result &&
+      e->fn->result->scalar() && e->fn->name.starts_with(prefix)) {
+    auto it = ctx.overloads.find(e->fn->name);
+    if (it != ctx.overloads.end() && it->second.size() == 1 &&
+        e->children.size() == e->fn->params.size()) {
+      vector<ValuePattern> args;
+      args.reserve(e->children.size());
+      for (auto child : e->children) {
+        auto parsed =
+            extract_field_expr(ctx, scope, child, self, r, earlier, depth + 1);
+        if (!parsed)
+          return {};
+        args.push_back(std::move(parsed));
+      }
+      auto node = std::make_shared<DependentValue>();
+      node->loc = e->loc;
+      node->callee_name = e->fn->name.substr(prefix.size());
+      node->call_args = std::move(args);
+      return node;
+    }
   }
   if (e->kind == N::Field && e->var && e->var->owner == &r &&
       earlier.contains(e->var->name) && e->children.size() == 1) {
@@ -56,7 +90,8 @@ ValuePattern extract_field_expr(Expr e, const Variable *self, const Record &r,
   }
   if (e->kind == N::Unary && e->children.size() == 1 &&
       DependentValue::operation(e->text, true)) {
-    auto left = extract_field_expr(e->arg(), self, r, earlier, depth + 1);
+    auto left =
+        extract_field_expr(ctx, scope, e->arg(), self, r, earlier, depth + 1);
     if (!left)
       return {};
     auto node = std::make_shared<DependentValue>();
@@ -67,8 +102,10 @@ ValuePattern extract_field_expr(Expr e, const Variable *self, const Record &r,
   }
   if (e->kind == N::Binary && e->children.size() == 2 &&
       DependentValue::operation(e->text, false)) {
-    auto left = extract_field_expr(e->arg(0), self, r, earlier, depth + 1);
-    auto right = extract_field_expr(e->arg(1), self, r, earlier, depth + 1);
+    auto left =
+        extract_field_expr(ctx, scope, e->arg(0), self, r, earlier, depth + 1);
+    auto right =
+        extract_field_expr(ctx, scope, e->arg(1), self, r, earlier, depth + 1);
     if (!left || !right)
       return {};
     auto node = std::make_shared<DependentValue>();
@@ -79,6 +116,17 @@ ValuePattern extract_field_expr(Expr e, const Variable *self, const Record &r,
     return node;
   }
   return {};
+}
+
+bool needs_module_entities(const ValuePattern &pattern) {
+  if (!pattern)
+    return false;
+  if (!pattern->object_name.empty() || !pattern->callee_name.empty())
+    return true;
+  if (needs_module_entities(pattern->left) ||
+      needs_module_entities(pattern->right))
+    return true;
+  return std::ranges::any_of(pattern->call_args, needs_module_entities);
 }
 
 ValuePattern rebind_record_enums(const ValuePattern &pattern,
@@ -94,6 +142,22 @@ ValuePattern rebind_record_enums(const ValuePattern &pattern,
            "E.module.image");
     node->enum_type = found->second->plain;
   }
+  if (!node->object_name.empty()) {
+    auto found = ctx.globals.find(scope.prefix + "::" + node->object_name);
+    if (found == ctx.globals.end() ||
+        found->second->storage != Storage::Global || found->second->is_static ||
+        found->second->owner)
+      fail(loc, "unknown module object in member initializer",
+           "E.module.image");
+  }
+  if (!node->callee_name.empty()) {
+    auto found = ctx.overloads.find(scope.prefix + "::" + node->callee_name);
+    if (found == ctx.overloads.end() || found->second.size() != 1)
+      fail(loc, "unknown module function in member initializer",
+           "E.module.image");
+  }
+  for (auto &a : node->call_args)
+    a = rebind_record_enums(a, ctx, scope, loc);
   node->left = rebind_record_enums(node->left, ctx, scope, loc);
   node->right = rebind_record_enums(node->right, ctx, scope, loc);
   return node;
@@ -185,21 +249,30 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       if (uses_self(v->init, v->initializer_self)) {
         if (r.is_union || (!v->type->scalar() && !v->is_bit_field()))
           unsupported(v->loc, "a non-constant member initializer");
-        auto expr =
-            extract_field_expr(v->init, v->initializer_self, r, earlier);
+        auto expr = extract_field_expr(ctx, scope, v->init, v->initializer_self,
+                                       r, earlier);
         if (!expr)
           unsupported(v->loc, "a non-constant member initializer");
         field.has_initializer = true;
         field.expression = std::move(expr);
       } else if (v->type->scalar() || v->is_bit_field()) {
         auto c = try_constant(ctx, v->init);
-        if (!c || v->type->size() > 8)
-          unsupported(v->loc, "a non-constant member initializer");
-        auto bytes = encode_bits(c->bits, v->type->size());
-        if (!v->is_bit_field() && !Object::valid_value(v->type, bytes))
-          unsupported(v->loc, "a non-constant member initializer");
-        field.has_initializer = true;
-        field.initializer = std::move(bytes);
+        if (!c || v->type->size() > 8) {
+          auto expr = r.is_union
+                          ? ValuePattern{}
+                          : extract_field_expr(ctx, scope, v->init,
+                                               v->initializer_self, r, earlier);
+          if (!expr)
+            unsupported(v->loc, "a non-constant member initializer");
+          field.has_initializer = true;
+          field.expression = std::move(expr);
+        } else {
+          auto bytes = encode_bits(c->bits, v->type->size());
+          if (!v->is_bit_field() && !Object::valid_value(v->type, bytes))
+            unsupported(v->loc, "a non-constant member initializer");
+          field.has_initializer = true;
+          field.initializer = std::move(bytes);
+        }
       } else {
         if (size_t(v->type->size()) > Object::max_bytes ||
             !no_bit_fields(v->type))
@@ -354,19 +427,21 @@ void ModuleDeclarations::define_records(Context &ctx,
         if (f.expression) {
           if (r.is_union || (!type->scalar() && !v->is_bit_field()))
             invalid(loc, "invalid field initializer expression");
-          auto expr = rebind_record_enums(f.expression, ctx, scope, loc);
-          auto self = ctx.variable("this", ctx.types.ptr(r.type), loc,
-                                   Storage::Parameter);
-          auto formed =
-              expr->substitute(ctx, Template{}, Scope{}, nullptr, self, &r);
-          if (!formed)
-            invalid(loc, formed.error().what());
-          try {
-            v->init = parser.initialize(type, *formed);
-          } catch (const Error &e) {
-            invalid(loc, e.what());
+          if (!needs_module_entities(f.expression)) {
+            auto expr = rebind_record_enums(f.expression, ctx, scope, loc);
+            auto self = ctx.variable("this", ctx.types.ptr(r.type), loc,
+                                     Storage::Parameter);
+            auto formed =
+                expr->substitute(ctx, Template{}, Scope{}, nullptr, self, &r);
+            if (!formed)
+              invalid(loc, formed.error().what());
+            try {
+              v->init = parser.initialize(type, *formed);
+            } catch (const Error &e) {
+              invalid(loc, e.what());
+            }
+            v->initializer_self = self;
           }
-          v->initializer_self = self;
         } else if (f.initializer.size() > Object::max_bytes) {
           invalid(loc, "invalid field initializer");
         } else if (v->is_bit_field()) {
@@ -404,5 +479,68 @@ void ModuleDeclarations::define_records(Context &ctx,
   };
   for (auto &[name, entry] : records)
     define(define, name, entry);
+}
+
+void ModuleDeclarations::restore_record_initializers(
+    Context &ctx, const ModuleScope &scope) const {
+  Parser parser(ctx, {});
+  auto validate_pattern = [&](auto &&self_fn, const ValuePattern &pattern,
+                              const Loc &loc) -> void {
+    if (!pattern)
+      return;
+    if (!pattern->object_name.empty()) {
+      auto found = ctx.globals.find(scope.prefix + "::" + pattern->object_name);
+      if (found == ctx.globals.end() ||
+          found->second->storage != Storage::Global ||
+          found->second->is_static || found->second->owner)
+        fail(loc, "unknown module object in template member initializer",
+             "E.module.image");
+    }
+    if (!pattern->callee_name.empty()) {
+      auto found =
+          ctx.overloads.find(scope.prefix + "::" + pattern->callee_name);
+      if (found == ctx.overloads.end() || found->second.size() != 1)
+        fail(loc, "unknown module function in template member initializer",
+             "E.module.image");
+    }
+    for (auto &a : pattern->call_args)
+      self_fn(self_fn, a, loc);
+    self_fn(self_fn, pattern->left, loc);
+    self_fn(self_fn, pattern->right, loc);
+  };
+  for (auto &[name, entry] : records) {
+    bool updated = false;
+    auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
+    for (auto &f : entry.fields) {
+      if (!f.expression || !needs_module_entities(f.expression))
+        continue;
+      auto *v = r.field(f.name);
+      if (!v)
+        invalid(f.location, "missing field for deferred initializer");
+      auto expr = rebind_record_enums(f.expression, ctx, scope, f.location);
+      auto self = ctx.variable("this", ctx.types.ptr(r.type), f.location,
+                               Storage::Parameter);
+      auto formed =
+          expr->substitute(ctx, Template{}, Scope{}, nullptr, self, &r);
+      if (!formed)
+        invalid(f.location, formed.error().what());
+      try {
+        v->init = parser.initialize(v->type, *formed);
+      } catch (const Error &e) {
+        invalid(f.location, e.what());
+      }
+      v->initializer_self = self;
+      updated = true;
+    }
+    if (updated)
+      parser.complete_special_members(r);
+  }
+  for (auto &def : templates) {
+    if (!def.record)
+      continue;
+    for (auto &f : def.record->fields)
+      if (f.default_value)
+        validate_pattern(validate_pattern, f.default_value, f.init_location);
+  }
 }
 } // namespace cf::front

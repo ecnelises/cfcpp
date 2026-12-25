@@ -424,6 +424,18 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto &fname = part.at("name").str();
       require(std::ranges::find(fields, fname) != fields.end());
       node->field_name = fname;
+    } else if (kind == "object") {
+      auto &oname = part.at("name").str();
+      require(!oname.empty());
+      node->object_name = oname;
+    } else if (kind == "call") {
+      auto &cname = part.at("callee").str();
+      require(!cname.empty());
+      node->callee_name = cname;
+      auto &args = part.at("arguments").array();
+      require(args.size() <= 16);
+      for (auto &a : args)
+        node->call_args.push_back(self(self, a, depth + 1));
     } else if (kind == "value-parameter") {
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < visible.size() && !visible[i].is_type());

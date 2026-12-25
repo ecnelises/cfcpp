@@ -784,6 +784,56 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=cycle.cfmi", "use_cycle.cpp")
 
+        def test_semantic_nonconst_member_init(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("nonconst_member_init.cppm",
+                         "semantic-nonconst-member-init.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "nonconst_member_init.cppm",
+                        "--module-semantic-only", "-o",
+                        "nonconst_member_init.cfmi")
+            saved = json.loads(
+                (self.path / "nonconst_member_init.cfmi").read_text())
+            (self.path / "nonconst_member_init.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=nonconst_member_init.cfmi",
+                        "semantic-nonconst-member-init.cpp")
+            for std_flag in ("-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("nonconst_member_init.cppm")
+                self.invoke("", std_flag, "-c", "nonconst_member_init.cppm",
+                            "-o", f"nonconst_{tag}.o",
+                            "--module-semantic-only",
+                            f"--module-output=nonconst_{tag}.cfmi")
+                (self.path / "nonconst_member_init.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=nonconst_{tag}.cfmi",
+                            "semantic-nonconst-member-init.cpp",
+                            f"nonconst_{tag}.o", "-o", f"nonconst_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"nonconst_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import nonconst_member_init;")
+            for corrupt in (
+                    lambda d: next(
+                        f for f in next(
+                            r for r in d["records"]
+                            if r["name"] == "RuntimeCfg")["fields"]
+                        if f["name"] == "a")["expression"].update(
+                            callee="missing"),
+                    lambda d: next(
+                        f for f in next(
+                            r for r in d["records"]
+                            if r["name"] == "RuntimeCfg")["fields"]
+                        if f["name"] == "b")["expression"]["right"].update(
+                            name="missing")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_structural_union_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("structural_union_templates.cppm",
@@ -1572,7 +1622,7 @@ int detail(int x);
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "inline int x;", "using X = int(int);",
                          "int f(); const int &ref = f();", 'constexpr auto p = "x";',
-                         "export struct X{int f();};", "int ext(); struct X{int a = ext();};",
+                         "export struct X{int f();};", "static int ext(); struct X{int a = ext();};",
                          "struct X{private: int x;};", "struct X{static int x;};",
                          "struct X{using T = int;};", "struct X{int (*f)(int);};",
                          "export template<class T> T f(T x);",

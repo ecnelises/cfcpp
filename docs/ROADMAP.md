@@ -77,16 +77,16 @@ library requirement with a reproducible example.
    IEEE-754 bits, enumerations and `nullptr_t`, plus arithmetic,
    comparison and logical defaults), pointer (including `nullptr`
    defaults), lvalue-reference and structural aggregate class
-   parameters, constant, earlier-field
-   and `this`-dependent scalar default member initializers on ordinary
+   parameters, constant, earlier-field, `this`-dependent, global-object
+   and function-call scalar default member initializers on ordinary
    aggregates and aggregate class templates, concrete class template
    specializations in exported signatures, aliases, records and objects
    (including named global object pointer/reference and structural
    aggregate class/union bindings),
    scoped, unscoped and opaque fixed-base enumerations, dependent array
    bounds, aggregate deduction and re-exported dependencies. Extend this
-   representation to non-constant member initializers and non-aggregate
-   structural classes.
+   representation to non-aggregate structural classes and non-scalar
+   runtime member initializers.
 4. Extend the [reflection](reflection.md) evaluation context and staged
    aggregate definitions to layout, member, designator, trait,
    substitution and nested `define_aggregate` queries. Staged records

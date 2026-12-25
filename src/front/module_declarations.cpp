@@ -691,5 +691,6 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     if (signature.exported)
       scope.publish_function(ctx, entry->name, *entry);
   }
+  restore_record_initializers(ctx, scope);
 }
 } // namespace cf::front
