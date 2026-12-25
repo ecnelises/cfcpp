@@ -27,7 +27,8 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
     return {};
   if (e->kind == N::Cast && e->children.size() == 1 && e->type &&
       e->type->scalar() && e->arg()->type && e->arg()->type->scalar() &&
-      e->text.empty())
+      (e->text.empty() ||
+       (e->text == "implicit" && e->type->plain == e->arg()->type->plain)))
     return extract_field_expr(ctx, scope, e->arg(), self, r, earlier, depth + 1,
                               params);
   if (e->kind == N::Init && e->type &&
@@ -582,6 +583,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       unsupported(m->loc, "an unsupported member");
     if (m->dtor && !m->defaulted && !m->is_deleted)
       unsupported(m->loc, "a user-provided destructor");
+    if (m->defaulted_late)
+      unsupported(m->loc, "an out-of-line defaulted special member");
     Method entry;
     auto unqual = unqualified(m->name);
     if (unqual.starts_with("operator ")) {
@@ -676,12 +679,16 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     } else if (!m->ctor && !m->dtor && m->constant && !m->is_deleted) {
       bool defaulted_eq = m->defaulted && m->name.ends_with("::operator==") &&
                           m->result->k == K::Bool;
-      if (!defaulted_eq)
+      bool defaulted_assign = m->defaulted && transfer_member(*m) &&
+                              m->name.ends_with("::operator=");
+      if (!defaulted_eq && !defaulted_assign)
         unsupported(m->loc, "a constexpr member function");
     } else if (!m->ctor && !m->dtor && m->weak && !m->pure && !m->is_deleted) {
       bool defaulted_eq = m->defaulted && m->name.ends_with("::operator==") &&
                           m->result->k == K::Bool;
-      if (!defaulted_eq)
+      bool defaulted_assign = m->defaulted && transfer_member(*m) &&
+                              m->name.ends_with("::operator=");
+      if (!defaulted_eq && !defaulted_assign)
         unsupported(m->loc, "an inline member function");
     }
     result.methods.push_back(std::move(entry));
@@ -716,6 +723,43 @@ bool alignment(int n) {
 }
 [[noreturn]] void invalid(const Loc &loc, string message) {
   fail(loc, std::move(message) + " in module interface", "E.module.image");
+}
+
+template <class InitFn>
+void build_defaulted_ctor(Context &ctx, InitFn &&default_init, Record &r,
+                          Function &f) {
+  Args stmts;
+  bool set_dynamic = r.polymorphic();
+  for (auto *field : r.fields) {
+    if (r.abstract && field->is_virtual_base)
+      continue;
+    if (set_dynamic && !field->is_base) {
+      stmts.push_back(ctx.make(N::SetDynamic, f.loc));
+      set_dynamic = false;
+    }
+    Expr value = field->init;
+    if (r.is_union && !value)
+      continue;
+    if (!value && field->anonymous_union &&
+        std::ranges::none_of(field->type->record->fields,
+                             [](auto part) { return part->has_initializer(); }))
+      continue;
+    if (!value && field->type->aggregate()) {
+      try {
+        value = default_init(field->type, field->loc);
+      } catch (const Error &e) {
+        invalid(f.loc, e.what());
+      }
+    }
+    if (value) {
+      auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
+      n->var = field;
+      stmts.push_back(n);
+    }
+  }
+  if (set_dynamic)
+    stmts.push_back(ctx.make(N::SetDynamic, f.loc));
+  f.body = ctx.make(N::Block, f.loc, nullptr, std::move(stmts));
 }
 } // namespace
 
@@ -1038,7 +1082,14 @@ void ModuleDeclarations::define_records(Context &ctx,
       if (defaulted_eq && (!m.is_constexpr || m.is_static || m.is_virtual ||
                            m.is_pure || m.variadic || f.result->k != K::Bool))
         invalid(m.location, "invalid defaulted equality operator");
+      bool defaulted_assign =
+          !m.is_ctor && !m.is_dtor && m.is_defaulted && m.name == "operator=";
+      if (defaulted_assign && (m.is_static || m.is_virtual || m.is_pure ||
+                               m.variadic || m.is_conversion))
+        invalid(m.location, "invalid defaulted assignment operator");
       bool synthetic_dtor = m.is_dtor && m.is_defaulted && !m.is_deleted;
+      bool synthetic_default_ctor =
+          m.is_ctor && m.is_defaulted && !m.is_deleted && m.parameters.empty();
       if (m.is_deleted) {
         f.imported = true;
         f.weak = true;
@@ -1051,9 +1102,9 @@ void ModuleDeclarations::define_records(Context &ctx,
         f.defined = true;
       } else {
         f.imported = !(m.is_ctor && m.is_constexpr && !m.is_defaulted) &&
-                     !synthetic_dtor;
-        f.weak =
-            (m.is_ctor && m.is_constexpr && !m.is_defaulted) || synthetic_dtor;
+                     !synthetic_dtor && !synthetic_default_ctor;
+        f.weak = (m.is_ctor && m.is_constexpr && !m.is_defaulted) ||
+                 synthetic_dtor || synthetic_default_ctor;
         f.inline_decl = f.weak;
         f.defined =
             !m.is_pure && (m.is_defaulted || (m.is_ctor && m.is_constexpr));
@@ -1071,6 +1122,25 @@ void ModuleDeclarations::define_records(Context &ctx,
             ctx.variable(p.name, ptype, p.location, Storage::Parameter);
         param->object_parameter = p.is_object_param;
         f.params.push_back(param);
+      }
+      if (defaulted_assign) {
+        if (!transfer_member(f) ||
+            !f.non_object_parameters().front()->type->ref() ||
+            !(f.result->k == K::Void ||
+              (f.result->ref() && f.result->elem->plain == r.type)))
+          invalid(m.location, "invalid defaulted assignment operator");
+        if (!m.is_deleted) {
+          f.imported = false;
+          f.weak = true;
+          f.inline_decl = true;
+          f.defined = true;
+        }
+      } else if (m.is_ctor && m.is_defaulted && !m.is_deleted &&
+                 transfer_member(f)) {
+        f.imported = false;
+        f.weak = true;
+        f.inline_decl = true;
+        f.defined = true;
       }
       if (f.implicit_object()) {
         f.self = ctx.variable(
@@ -1220,6 +1290,17 @@ void ModuleDeclarations::define_records(Context &ctx,
       } else if (entry_fn->dtor && entry_fn->defaulted &&
                  !entry_fn->is_deleted && !entry_fn->body) {
         entry_fn->body = ctx.make(N::Block, entry_fn->loc, nullptr, {});
+      } else if (entry_fn->ctor && entry_fn->defaulted &&
+                 !entry_fn->is_deleted && entry_fn->params.empty()) {
+        build_defaulted_ctor(
+            ctx,
+            [&](Ty type, const Loc &loc) {
+              return parser.default_initialize(type, loc);
+            },
+            r, *entry_fn);
+      } else if (entry_fn->defaulted && !entry_fn->is_deleted &&
+                 transfer_member(*entry_fn)) {
+        entry_fn->body = ctx.make(N::Block, entry_fn->loc, nullptr, {});
       } else if (!entry_fn->ctor && !entry_fn->dtor && entry_fn->defaulted &&
                  !entry_fn->is_deleted &&
                  entry_fn->name == r.name + "::operator==") {
@@ -1248,6 +1329,16 @@ void ModuleDeclarations::define_records(Context &ctx,
     }
     observe_layout(ctx, r, "module");
     parser.complete_special_members(r);
+    for (auto method : r.methods) {
+      if (!method->defaulted || !transfer_member(*method))
+        continue;
+      auto plan = declared_transfer(*method);
+      method->is_deleted = plan.deleted;
+      if (!method->explicit_noexcept)
+        method->no_throw = plan.no_throw;
+      if (plan.deleted)
+        method->body = nullptr;
+    }
     visiting.erase(name);
   };
   for (auto &[name, entry] : records)
@@ -1448,8 +1539,17 @@ void ModuleDeclarations::restore_record_initializers(
       v->initializer_self = self;
       updated = true;
     }
-    if (updated)
+    if (updated) {
       parser.complete_special_members(r);
+      for (auto *m : r.methods)
+        if (m->ctor && m->defaulted && !m->is_deleted && m->params.empty())
+          build_defaulted_ctor(
+              ctx,
+              [&](Ty type, const Loc &loc) {
+                return parser.default_initialize(type, loc);
+              },
+              r, *m);
+    }
   }
   for (auto &def : templates) {
     if (!def.record)

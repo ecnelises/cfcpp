@@ -1078,6 +1078,52 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_defaulted_assign(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_defaulted_assign.cppm",
+                         "semantic-defaulted-assign.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_defaulted_assign.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_defaulted_assign.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_defaulted_assign.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_defaulted_assign.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_defaulted_assign.cfmi",
+                        "semantic-defaulted-assign.cpp")
+            self.fixture("semantic_defaulted_assign.cppm")
+            self.invoke("", "-c", "semantic_defaulted_assign.cppm", "-o",
+                        "sda.o", "--module-semantic-only",
+                        "--module-output=sda.cfmi")
+            (self.path / "semantic_defaulted_assign.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sda.cfmi",
+                        "semantic-defaulted-assign.cpp", "sda.o", "-o",
+                        "sda-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sda-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_defaulted_assign;")
+            def bad_nonref_param(d):
+                r = next(x for x in d["records"] if x["name"] == "Base")
+                m = next(x for x in r["methods"]
+                         if x["name"] == "operator=" and x["defaulted"])
+                m["parameters"][0]["type"]["layers"] = []
+            def bad_op_name(d):
+                r = next(x for x in d["records"] if x["name"] == "Base")
+                m = next(x for x in r["methods"]
+                         if x["name"] == "operator=" and x["defaulted"])
+                m["name"] = "operator+"
+            for corrupt in (bad_nonref_param, bad_op_name):
+                image = copy.deepcopy(saved)
+                corrupt(image["units"][0]["declarations"])
+                self.write("bad.cfmi", json.dumps(image))
+                self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_defaulted_eq(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_defaulted_eq.cppm",
