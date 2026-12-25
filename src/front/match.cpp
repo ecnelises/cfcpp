@@ -29,7 +29,7 @@ bool accepts_parameters(const vector<TemplateParam> &expected,
   }
   return std::all_of(
       provided.begin() + index, provided.end(),
-      [](const auto &param) { return param.pack || !param.fallback.empty(); });
+      [](const auto &param) { return param.pack || param.has_default(); });
 }
 } // namespace
 
@@ -307,7 +307,7 @@ bool TemplateMatch::default_arguments(const Template &primary,
     auto &param = primary.params[i];
     auto &arg = args[i];
     if (i >= count) {
-      if (param.fallback.empty())
+      if (!param.has_default())
         return false;
       Parser value(parser.ctx, param.default_type ? Tokens{} : param.fallback);
       value.ns = primary.scope;

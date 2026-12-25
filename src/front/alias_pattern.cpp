@@ -3,12 +3,54 @@
 
 namespace cf::front {
 namespace {
+// The matcher consumes declarator shapes. A type-only alias can supply
+// its shape from the bound tree even if no declaration tokens survived
+// the module boundary. Leave dependent arguments in the caller's scope.
+std::optional<Tokens> projected(Context &ctx, const Template &alias,
+                                const vector<Tokens> &args) {
+  auto pattern = alias.alias_type->projection(ctx, alias, args.size());
+  if (!pattern || pattern->nested)
+    return {};
+  Tokens result;
+  if (pattern->parameter)
+    result = args.at(*pattern->parameter);
+  else if (auto fixed = pattern->fixed)
+    result.push_back({Kind::Id,
+                      fixed->object() ? "::" + fixed->name : fixed->name,
+                      pattern->loc});
+  else
+    return {};
+  auto qualify = [&](DependentType::Cv cv, const Loc &loc) {
+    if (!result.empty() && (result.back().is("&") || result.back().is("&&")))
+      return;
+    if (cv.constant)
+      result.push_back({Kind::Id, "const", loc});
+    if (cv.vol)
+      result.push_back({Kind::Id, "volatile", loc});
+  };
+  qualify(pattern->cv, pattern->loc);
+  for (auto &layer : pattern->layers) {
+    if (layer.kind != K::Ptr && !result.empty() &&
+        (result.back().is("&") || result.back().is("&&"))) {
+      if (layer.kind == K::Ref)
+        result.back().text = "&";
+      continue;
+    }
+    auto op = layer.kind == K::Ptr ? "*" : layer.kind == K::Ref ? "&" : "&&";
+    result.push_back({Kind::Punct, op, layer.loc});
+    qualify(layer.cv, layer.loc);
+  }
+  return result;
+}
+
 // [temp.alias] The type-id of an alias, not the alias name, supplies
 // the pattern. Preserve the enclosing function's still-dependent tokens.
 // A forwarded pack may itself be a single unexpanded argument pack.
-std::optional<Tokens> substitute_alias(const Context &ctx,
-                                       const Template &alias,
+std::optional<Tokens> substitute_alias(Context &ctx, const Template &alias,
                                        const vector<Tokens> &args) {
+  if (alias.alias_type)
+    if (auto form = projected(ctx, alias, args))
+      return form;
   size_t index = 0;
   Map<Tokens> replacements;
   string pack;

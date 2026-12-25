@@ -283,7 +283,7 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
     if (!result)
       alias.reject(result.error(), "substitution-failed");
     auto t = require_input(std::move(result));
-    declare_alias(label, t, def.body.front().loc, {});
+    declare_alias(label, t, def.alias_location, {});
     if (alias)
       alias.row()["type"] = t->name;
     alias.finish("substituted");

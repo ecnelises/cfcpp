@@ -1010,8 +1010,10 @@ void Parser::template_decl(bool external) {
                (param.type || DependentValue::supported(param));
       })) {
     auto rhs = std::span(def.body).subspan(3, def.body.size() - 4);
-    if (auto type = DependentType::parse(ctx, def, rhs))
+    if (auto type = DependentType::parse(ctx, def, rhs)) {
+      def.alias_location = def.body.front().loc;
       def.alias_type = std::make_shared<DependentType>(std::move(*type));
+    }
   }
   if (def.partial && def.name == "std::type_order" &&
       ctx.opt.dialect.year >= 26)
@@ -1350,7 +1352,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
       if (!state || (!state->trace && !state->defaults))
         return;
       bool supplied = i < explicit_count;
-      bool fallback = !supplied && !param.fallback.empty() &&
+      bool fallback = !supplied && param.has_default() &&
                       !(param.type ? deduced.contains(param.name)
                                    : deduction.values.contains(param.name));
       string_view identity = string_view(key).substr(start);

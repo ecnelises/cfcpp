@@ -456,9 +456,9 @@ bool equivalent_heads(const Template &a, const Template &b) {
 void check_defaults(const Template &def, const Loc &loc) {
   bool seen = false;
   for (const auto &param : def.params) {
-    if (!param.fallback.empty()) {
+    if (param.has_default()) {
       if (def.partial)
-        fail(param.fallback.front().loc,
+        fail(param.default_site(),
              "a partial specialization cannot introduce a default template "
              "argument",
              "E.template.parameter");
@@ -482,16 +482,16 @@ void merge_template_defaults(Template &target, const Template &source,
     auto &from = source.params[i];
     if (to.type != from.type || to.pack != from.pack)
       fail(loc, "inconsistent template parameter kind", "E.template.redecl");
-    if (from.fallback.empty())
+    if (!from.has_default())
       continue;
-    if (!to.fallback.empty())
+    if (to.has_default())
       fail(loc, "redefinition of default template argument",
            "E.template.redecl");
     to.fallback = from.fallback;
     to.default_type = from.default_type;
     to.default_value = from.default_value;
     to.written_fallback = from.written_fallback;
-    if (!to.written_fallback && !renames.empty())
+    if (!to.written_fallback && !renames.empty() && !from.fallback.empty())
       to.written_fallback = std::make_shared<Tokens>(from.fallback);
     rename_parameters(to.fallback, renames);
   }

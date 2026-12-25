@@ -56,6 +56,8 @@ struct TemplateMatch {
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
+  static Ty fixed_class(Context &ctx, const Template &def,
+                        std::span<const Token> &tokens);
   static bool resolved_arguments(const Template &def, size_t arity);
   static Result<string> bind_resolved(Parser &binding, const Template &def,
                                       const vector<TemplateArgument> &arguments,

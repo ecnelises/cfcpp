@@ -70,7 +70,7 @@ void SemanticEvent::binding(const TemplateParam &param, size_t index,
   } else {
     item["argument"] = argument;
     if (origin == "default")
-      item["default_site"] = param.fallback.front().loc.json();
+      item["default_site"] = param.default_site().json();
   }
   if (!index)
     event["bindings"] = Json::Array{};

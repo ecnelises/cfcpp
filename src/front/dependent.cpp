@@ -3,6 +3,46 @@
 #include <algorithm>
 
 namespace cf::front {
+const Loc &TemplateParam::default_site() const {
+  if (!fallback.empty())
+    return fallback.front().loc;
+  return default_type ? default_type->loc : default_value->loc;
+}
+
+// Bind a non-dependent class name before the importing context can
+// introduce a different declaration with that spelling. An unbound or
+// dependent nested-name-specifier still requires the full type parser.
+Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
+                              std::span<const Token> &tokens) {
+  if (!def.alias || def.owner)
+    return nullptr;
+  size_t end = tokens.front().is("::") ? 1 : 0;
+  for (;;) {
+    if (end == tokens.size() || !tokens[end].id() ||
+        keyword(tokens[end].text) ||
+        std::ranges::find(def.params, tokens[end].text, &TemplateParam::name) !=
+            def.params.end())
+      return nullptr;
+    ++end;
+    if (end == tokens.size() || !tokens[end].is("::"))
+      break;
+    ++end;
+  }
+  if (end != tokens.size() && tokens[end].is("<"))
+    return nullptr;
+  Parser lexical(ctx, Tokens(tokens.begin(), tokens.begin() + end));
+  lexical.ns = def.scope;
+  lexical.scopes = def.environment;
+  auto name = lexical.qualified_id();
+  auto t = lexical.lookup_type(name, false, &tokens.front().loc);
+  if (!t || t != t->plain || !t->object() || t->record->primary_template ||
+      t->record->enclosing || t->record->enclosing_function ||
+      t->record->lambda)
+    return nullptr;
+  tokens = tokens.subspan(end);
+  return t;
+}
+
 std::optional<DependentType> DependentType::parse(Context &ctx,
                                                   const Template &def,
                                                   std::span<const Token> tokens,
@@ -36,8 +76,11 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
     tokens = tokens.subspan(1);
   } else {
     result.nested = TemplateMatch::nested_application(ctx, def, tokens, depth);
-    if (!result.nested)
-      return {};
+    if (!result.nested) {
+      result.fixed = TemplateMatch::fixed_class(ctx, def, tokens);
+      if (!result.fixed)
+        return {};
+    }
   }
   if (!qualifiers(result.cv))
     return {};
@@ -145,8 +188,8 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
 
 std::optional<DependentType> canonical(const DependentType &type,
                                        const PatternArgs *bindings,
-                                       Comparison &state) {
-  if (!state.remaining)
+                                       Comparison &state, unsigned depth = 0) {
+  if (!state.remaining || depth >= 96)
     return {};
   --state.remaining;
   DependentType result;
@@ -161,7 +204,7 @@ std::optional<DependentType> canonical(const DependentType &type,
           return {};
         args.emplace_back(std::move(value));
       } else {
-        auto value = canonical(call.type_argument(i), source, state);
+        auto value = canonical(call.type_argument(i), source, state, depth + 1);
         if (!value)
           return {};
         args.emplace_back(std::move(*value));
@@ -171,7 +214,8 @@ std::optional<DependentType> canonical(const DependentType &type,
       result.nested = std::make_shared<DependentApplication>(
           DependentApplication{call.pattern, call.loc, std::move(args)});
     } else {
-      auto value = canonical(*call.pattern->alias_type, &args, state);
+      auto value =
+          canonical(*call.pattern->alias_type, &args, state, depth + 1);
       if (!value)
         return {};
       result = std::move(*value);
@@ -354,6 +398,35 @@ struct Substitution {
 Result<Ty> DependentType::substitute(Context &ctx, const Template &def,
                                      const Scope &scope) const {
   return Substitution{ctx, def, scope}.type(*this, nullptr, 0);
+}
+
+// Project only the shape needed by deduction. The unmodified application
+// still checks every supplied argument, even when the alias ignores it.
+std::optional<DependentType> DependentType::projection(Context &ctx,
+                                                       const Template &def,
+                                                       size_t arity) const {
+  if (arity > def.params.size())
+    return {};
+  Comparison state{ctx};
+  PatternArgs args;
+  for (size_t i = 0; i < def.params.size(); ++i) {
+    auto &param = def.params[i];
+    if (!param.type || param.pack || param.template_params)
+      return {};
+    if (i < arity) {
+      DependentType position;
+      position.parameter = i;
+      args.emplace_back(std::move(position));
+    } else {
+      if (!param.default_type)
+        return {};
+      auto type = canonical(*param.default_type, &args, state);
+      if (!type)
+        return {};
+      args.emplace_back(std::move(*type));
+    }
+  }
+  return canonical(*this, &args, state);
 }
 
 bool DependentType::equivalent(Context &ctx, const DependentType &other) const {

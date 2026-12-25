@@ -362,6 +362,15 @@ then evaluates the alias with its own bindings. Redeclaration matching
 can follow just the selected argument while preserving
 [the layer a qualifier applies to](../tests/conformance/cases/diagnostics/alias-nested-bad-redecl.cpp).
 
+For a type-only alias the same projection supplies the shape for
+[deduction](../tests/conformance/cases/templates/alias-shape-partial.cpp).
+For example, applying `const` to a substituted pointer produces
+`T* const`. It leaves the pointed-to type unchanged. This step can
+also [collapse references](../tests/conformance/cases/templates/alias-shape-default.cpp)
+introduced by defaults. Matching retains the original application for
+the subsequent substitution checks. A [fixed class](../tests/conformance/cases/templates/alias-fixed-name.cpp)
+can be bound at the alias declaration even before its definition.
+
 The [binder](../src/front/template.cpp) borrows explicit syntax or a
 sequence of resolved type and value arguments. A [reflection query](../src/front/reflection_substitute.cpp)
 can supply the template declaration itself, a type, a constant expression

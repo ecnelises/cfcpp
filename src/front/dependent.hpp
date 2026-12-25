@@ -28,6 +28,8 @@ struct DependentType {
   Result<Ty> apply(TypeSystem &types, Ty argument) const;
   Result<Ty> substitute(Context &ctx, const Template &def,
                         const Scope &scope) const;
+  std::optional<DependentType> projection(Context &ctx, const Template &def,
+                                          size_t arity) const;
   bool equivalent(Context &ctx, const DependentType &other) const;
 };
 

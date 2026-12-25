@@ -2462,3 +2462,17 @@ support = "partial"
 years = [26]
 positive = ["modules/unit-local-reflection"]
 boundary = ["modules/reflect-namespace-hidden"]
+
+[alias-shape-deduction]
+clause = "temp.deduct.type"
+claim = "Deduce against a type alias after selecting its dependent defaults. Apply cv-qualification to the selected layer and collapse references before matching."
+support = "partial"
+positive = ["templates/alias-shape-cv", "templates/alias-shape-partial"]
+boundary = ["templates/alias-shape-default", "templates/alias-shape-ref"]
+
+[alias-fixed-identity]
+clause = "temp.alias"
+claim = "Bind a non-dependent class name in an alias template at its declaration. Distinguish that class from other declarations and positional parameters."
+support = "partial"
+positive = ["templates/alias-fixed-name"]
+negative = ["diagnostics/alias-fixed-redecl", "diagnostics/alias-fixed-parameter"]

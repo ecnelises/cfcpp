@@ -595,6 +595,10 @@ struct TemplateParam {
   ValuePattern default_value;
   // Parameter renaming on a redeclaration must not rewrite ODR evidence.
   std::shared_ptr<const Tokens> written_fallback;
+  bool has_default() const {
+    return default_type || default_value || !fallback.empty();
+  }
+  const Loc &default_site() const;
   bool accepts(Ty type) const;
 };
 struct Template {
@@ -608,6 +612,7 @@ struct Template {
   vector<Tokens> pattern;
   Ty template_name = nullptr;
   std::shared_ptr<const DependentType> alias_type;
+  Loc alias_location;
   std::optional<string> linkage_pattern;
   Ty placeholder(TypeSystem &types);
   bool partial = false, forward = false, unit_local = false;
