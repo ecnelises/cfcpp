@@ -74,12 +74,51 @@ bool infer(const Template &guide, const Tokens &form, const Tokens &arg,
     return false;
   auto x = split_arguments(Tokens(left + 1, form.end() - 1));
   auto y = split_arguments(Tokens(right + 1, arg.end() - 1));
-  if (x.size() != y.size())
+  bool trailing_pack =
+      !x.empty() && !x.back().empty() && x.back().back().is("...");
+  if (!trailing_pack) {
+    if (x.size() != y.size())
+      return false;
+    for (size_t i = 0; i < x.size(); ++i)
+      if (!infer(guide, x[i], y[i], values))
+        return false;
+    return true;
+  }
+  size_t fixed = x.size() - 1;
+  if (y.size() < fixed)
     return false;
-  for (size_t i = 0; i < x.size(); ++i)
+  for (size_t i = 0; i < fixed; ++i)
     if (!infer(guide, x[i], y[i], values))
       return false;
-  return true;
+  Tokens elem_pattern(x.back().begin(), x.back().end() - 1);
+  if (elem_pattern.empty())
+    return false;
+  Tokens pack_name;
+  for (auto &t : elem_pattern)
+    if (t.id()) {
+      auto p = std::ranges::find(guide.params, t.text, &TemplateParam::name);
+      if (p != guide.params.end() && p->pack) {
+        pack_name = {t};
+        break;
+      }
+    }
+  if (pack_name.empty())
+    return false;
+  Tokens pack_elements;
+  for (size_t j = fixed; j < y.size(); ++j) {
+    Map<Tokens> elem_values;
+    if (!infer(guide, elem_pattern, y[j], elem_values))
+      return false;
+    auto it = elem_values.find(pack_name.front().text);
+    if (it == elem_values.end())
+      return false;
+    if (!pack_elements.empty())
+      pack_elements.push_back({Kind::Punct, ",", y[j].front().loc});
+    pack_elements.insert(pack_elements.end(), it->second.begin(),
+                         it->second.end());
+  }
+  auto [it, added] = values.emplace(pack_name.front().text, pack_elements);
+  return added || same_form(it->second, pack_elements);
 }
 } // namespace
 
@@ -157,17 +196,58 @@ void DeductionGuide::transform(Parser &use, const Template &target,
   Map<Tokens> values;
   for (size_t i = 0; i < forms.size(); ++i) {
     auto &f = forms[i];
-    if (f.size() == 2 && f.back().is("...") &&
-        std::ranges::find(pattern.params, f.front().text,
-                          &TemplateParam::name) != pattern.params.end()) {
-      Tokens pack;
-      for (size_t j = i; j < actual.size(); ++j) {
-        if (!pack.empty())
-          pack.push_back({Kind::Punct, ",", loc});
-        pack.insert(pack.end(), actual[j].begin(), actual[j].end());
+    if (!f.empty() && f.back().is("...")) {
+      Tokens elem_pattern(f.begin(), f.end() - 1);
+      if (elem_pattern.size() == 1) {
+        auto p = std::ranges::find(pattern.params, elem_pattern.front().text,
+                                   &TemplateParam::name);
+        if (p != pattern.params.end() && p->pack) {
+          Tokens pack;
+          for (size_t j = i; j < actual.size(); ++j) {
+            if (!pack.empty())
+              pack.push_back({Kind::Punct, ",", loc});
+            pack.insert(pack.end(), actual[j].begin(), actual[j].end());
+          }
+          values[elem_pattern.front().text] = std::move(pack);
+          break;
+        }
+      } else {
+        string pack_name;
+        for (auto &t : elem_pattern)
+          if (t.id()) {
+            auto p =
+                std::ranges::find(pattern.params, t.text, &TemplateParam::name);
+            if (p != pattern.params.end() && p->pack) {
+              pack_name = t.text;
+              break;
+            }
+          }
+        if (!pack_name.empty()) {
+          Tokens pack;
+          bool ok = true;
+          for (size_t j = i; j < actual.size(); ++j) {
+            Map<Tokens> elem_values;
+            if (!infer(pattern, elem_pattern, actual[j], elem_values)) {
+              ok = false;
+              break;
+            }
+            auto it = elem_values.find(pack_name);
+            if (it == elem_values.end()) {
+              ok = false;
+              break;
+            }
+            if (!pack.empty())
+              pack.push_back({Kind::Punct, ",", loc});
+            pack.insert(pack.end(), it->second.begin(), it->second.end());
+          }
+          if (ok) {
+            values[pack_name] = std::move(pack);
+            break;
+          }
+          values.clear();
+          break;
+        }
       }
-      values[f.front().text] = std::move(pack);
-      break;
     }
     if (i >= actual.size())
       break;

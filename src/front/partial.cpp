@@ -288,10 +288,38 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
         type.trailing_pack = arg.back().is("...");
         if (type.trailing_pack)
           arg.pop_back();
-        auto item = read_type(match, std::move(arg),
-                              type.trailing_pack ? 0 : index, false, depth + 1);
-        if (!item)
-          return {};
+        auto item = read_type(match, arg, type.trailing_pack ? 0 : index, false,
+                              depth + 1);
+        if (!item) {
+          // Dependent non-type expressions such as `N + 1` or `2 * N`
+          // preserve operator tokens and positional parameter bindings.
+          if (arg.size() < 2)
+            return {};
+          Pattern expr;
+          expr.nondeduced = true;
+          for (auto &tok : arg) {
+            if (auto param = match.parameter(tok)) {
+              if (param->type || param->template_params)
+                return {};
+              Pattern ref;
+              ref.parameter = true;
+              ref.name = tok.text;
+              if (param->pack)
+                ref.name += "#" + to_string(index);
+              expr.arguments.push_back(std::move(ref));
+              expr.name += "$ ";
+            } else if (tok.kind == Kind::Number || tok.text == "+" ||
+                       tok.text == "-" || tok.text == "*" || tok.text == "/" ||
+                       tok.text == "%" || tok.text == "&" || tok.text == "|" ||
+                       tok.text == "^" || tok.text == "<<" ||
+                       tok.text == ">>" || tok.text == "(" || tok.text == ")") {
+              expr.name += tok.text + " ";
+            } else {
+              return {};
+            }
+          }
+          item = std::move(expr);
+        }
         type.arguments.push_back(std::move(*item));
       }
     } else if (token.is("::")) {
@@ -500,7 +528,8 @@ struct Correspondence {
   bool same(const Pattern &a, const Pattern &b, bool outer = false) {
     if (a.reference != b.reference || a.cv.size() != b.cv.size() ||
         a.expansion != b.expansion || a.parameter != b.parameter ||
-        a.function != b.function || a.trailing_pack != b.trailing_pack ||
+        a.nondeduced != b.nondeduced || a.function != b.function ||
+        a.trailing_pack != b.trailing_pack ||
         a.arguments.size() != b.arguments.size())
       return false;
     for (size_t i = 0; i < a.cv.size(); ++i)

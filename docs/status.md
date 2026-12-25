@@ -276,9 +276,10 @@ cases use inherited guides which GCC 14 omits from its candidate lists.
 The feature-test values follow [N4950](https://timsong-cpp.github.io/cppwp/n4950/cpp.predefined)
 and [N5050](https://timsong-cpp.github.io/cppwp/n5050/cpp.predefined).
 The former still gives `201907L` for `__cpp_deduction_guides` and the latter
-gives `202207L`. Projection of nontrivial pack expansions, lookup through
-dependent nested types and partial ordering of transformed constraints
-remain incomplete.
+gives `202207L`. Projection now covers nontrivial trailing pack
+expansions such as `Ts*...` and `Box<Ts>...` as well as dependent
+nested types in alias guides; partial ordering of transformed
+constraints still has limits.
 
 ## Expansion statements
 

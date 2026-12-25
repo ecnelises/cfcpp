@@ -2881,3 +2881,15 @@ claim = "template [:r:] splices pin call resolution to the reflected function te
 support = "partial"
 years = [26]
 positive = ["library/reflect-splice-template-overload"]
+
+[ctad-alias-pack-nested]
+clause = "over.match.class.deduct"
+claim = "Alias CTAD projects nontrivial pack expansions (Ts*..., Box<Ts>...) and dependent nested types into deduction guides."
+support = "partial"
+positive = ["templates/guide-alias-pack-pattern", "templates/guide-alias-nested-type"]
+
+[partial-order-dependent-nontype]
+clause = "temp.deduct.partial"
+claim = "Partial ordering and constraint correspondence structurally compare function-pointer declarators and dependent non-type template argument expressions across renamed parameters."
+support = "partial"
+positive = ["templates/partial-order-fn-declarator"]
