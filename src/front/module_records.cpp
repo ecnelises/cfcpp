@@ -582,6 +582,14 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     if (v->owner == &r && v->storage == Storage::Global && v->name == id)
       ordered_statics.push_back(v);
   std::ranges::sort(ordered_statics, {}, &Variable::declared_at);
+  for (auto &ue : r.using_enums) {
+    if (!ue.type || ue.type->k != K::Enum || ue.type->unit_local ||
+        !ue.type->name.starts_with(prefix) ||
+        !ctx.names.contains(ue.type->name))
+      unsupported(ue.loc, "an unsupported class-scope using enum");
+    result.using_enums.push_back(
+        {ue.type->name.substr(prefix.size()), ue.loc, ue.access});
+  }
   for (auto *v : ordered_statics) {
     if (v->binding || v->block_static || v->anonymous_union ||
         v->indeterminate || v->no_unique_address || v->type->k == K::RRef ||
@@ -1260,6 +1268,20 @@ void ModuleDeclarations::define_records(
     place_empty_bases(r);
     r.size = int(align_up(std::max(1, r.size), r.align));
     r.complete = true;
+    for (auto &ue : entry.using_enums) {
+      auto it = ctx.names.find(scope.prefix + "::" + ue.enum_name);
+      if (it == ctx.names.end() || it->second->k != K::Enum ||
+          !ctx.enumerators.contains(it->second->plain))
+        invalid(ue.location, "unknown enumeration in class-scope using enum");
+      auto et = it->second->plain;
+      for (auto *member : ctx.enumerators.at(et)) {
+        auto [ins, added] =
+            ctx.globals.emplace(r.name + "::" + member->name, member);
+        if (!added && ins->second != member)
+          invalid(ue.location, "conflicting class-scope using enum");
+      }
+      r.using_enums.push_back({et, ue.location, ue.access});
+    }
     FileSet seen_inherited;
     for (auto &base_rel : entry.inherited_bases) {
       if (!seen_inherited.insert(base_rel).second)

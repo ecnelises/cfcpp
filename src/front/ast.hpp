@@ -427,7 +427,13 @@ struct Record {
     Record *declaring;
     Access access;
   };
+  struct EnumImport {
+    Ty type;
+    Loc loc;
+    Access access = Access::Public;
+  };
   Map<vector<Import>> imports;
+  vector<EnumImport> using_enums;
   size_t declaration_count = 0;
   Map<size_t> declared_types;
   const Import *introduced(Record *base, const string &id) const;

@@ -155,6 +155,11 @@ void Parser::using_decl() {
         diagnostic(loc, "conflicting using enum declaration",
                    "E.enum.conflict");
     }
+    if (owner && !fn &&
+        std::ranges::none_of(owner->using_enums, [&](const auto &e) {
+          return e.type == type->plain;
+        }))
+      owner->using_enums.push_back({type->plain, loc, member_access});
     if (module_scope && !fn && !owner)
       module_scope->using_enums.push_back(
           {ns, type->plain->name, loc, exporting});

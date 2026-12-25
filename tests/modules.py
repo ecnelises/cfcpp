@@ -1124,6 +1124,45 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_class_using_enum(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_class_using_enum.cppm",
+                         "semantic-class-using-enum.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_class_using_enum.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_class_using_enum.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_class_using_enum.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"using_enums"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_class_using_enum.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_class_using_enum.cfmi",
+                        "semantic-class-using-enum.cpp")
+            self.fixture("semantic_class_using_enum.cppm")
+            self.invoke("", "-c", "semantic_class_using_enum.cppm", "-o",
+                        "scue.o", "--module-semantic-only",
+                        "--module-output=scue.cfmi")
+            (self.path / "semantic_class_using_enum.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scue.cfmi",
+                        "semantic-class-using-enum.cpp", "scue.o", "-o",
+                        "scue-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scue-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_class_using_enum;")
+            image = copy.deepcopy(saved)
+            rec = next(x for x in image["units"][0]["declarations"]["records"]
+                       if x["name"] == "Holder")
+            rec["using_enums"][0]["enum"] = "NoSuchEnum"
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_constrained_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_constrained_templates.cppm",

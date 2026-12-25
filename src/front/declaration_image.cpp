@@ -866,6 +866,16 @@ Json ModuleDeclarations::json() const {
                               {"access", access_name(mu.access)}});
       rec["member_usings"] = std::move(mus);
     }
+    if (!r.using_enums.empty()) {
+      Json::Array ues;
+      for (auto &ue : r.using_enums) {
+        Json urow{{"enum", ue.enum_name}, {"location", site(ue.location)}};
+        if (ue.access != Access::Public)
+          urow["access"] = access_name(ue.access);
+        ues.push_back(std::move(urow));
+      }
+      rec["using_enums"] = std::move(ues);
+    }
     if (!r.inherited_bases.empty()) {
       Json::Array ibs;
       for (auto &ib : r.inherited_bases)
@@ -1561,6 +1571,14 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         auto &declaring = mu.at("declaring").str();
         require(!name.empty() && !declaring.empty());
         record.member_usings.push_back({name, declaring, read_access(mu)});
+      }
+    }
+    if (!row.get("using_enums").null()) {
+      require(record.complete);
+      for (auto &ue : row.at("using_enums").array()) {
+        auto &ename = ue.at("enum").str();
+        require(!ename.empty());
+        record.using_enums.push_back({ename, site(ue), read_access(ue)});
       }
     }
     if (!row.get("inherited_bases").null()) {

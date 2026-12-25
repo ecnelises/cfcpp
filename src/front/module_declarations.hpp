@@ -209,6 +209,11 @@ struct ModuleDeclarations {
       string declaring;
       Access access = Access::Public;
     };
+    struct ClassUsingEnum {
+      string enum_name;
+      Loc location;
+      Access access = Access::Public;
+    };
     Loc location;
     int alignment;
     bool exported, complete, is_class, is_union, is_final;
@@ -220,6 +225,7 @@ struct ModuleDeclarations {
     vector<string> friend_classes;
     vector<FriendFunction> friend_functions;
     vector<MemberUsing> member_usings;
+    vector<ClassUsingEnum> using_enums;
     vector<string> inherited_bases;
     string enclosing_record;
     Access access = Access::Public;
