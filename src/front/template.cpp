@@ -1008,7 +1008,7 @@ void Parser::expand_signature(const Template &def) {
   expand_packs();
   tokens.insert(tokens.end(), body.begin(), body.end());
 }
-string Parser::bind(const Template &def, vector<Tokens> args,
+string Parser::bind(const Template &def, TemplateArguments args,
                     const Args &arguments, Loc loc, const Parser &use,
                     Ty address_target, bool *unsatisfied) {
   auto call_args = std::span(arguments);
@@ -1246,13 +1246,16 @@ string Parser::bind(const Template &def, vector<Tokens> args,
         names.push_back(name);
         if (j)
           key += ",";
-        Parser input(ctx, j < supplied ? args[i + j] : Tokens{});
+        Parser input(ctx, j < supplied && args.types.empty()
+                              ? args.syntax[i + j]
+                              : Tokens{});
         if (!input.done())
           use_context(input);
         input.template_depth = template_depth;
         if (param.type) {
-          auto type = !input.done() ? input.template_argument(param)
-                                    : elements.at(j).type;
+          auto type = j < supplied && !args.types.empty() ? args.types[i + j]
+                      : !input.done() ? input.template_argument(param)
+                                      : elements.at(j).type;
           if (!accepts_argument(def, param, type))
             return {};
           scopes.back().bind_type(param, name, type);
@@ -1266,7 +1269,17 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       }
       continue;
     }
-    auto input = i < explicit_count ? args[i] : param.fallback;
+    if (i < explicit_count && !args.types.empty()) {
+      auto type = args.types[i];
+      if (!param.type || !accepts_argument(def, param, type))
+        return {};
+      if (i)
+        key += ",";
+      scopes.back().bind_type(param, param.name, type);
+      key += type->name;
+      continue;
+    }
+    auto input = i < explicit_count ? args.syntax[i] : param.fallback;
     if (i)
       key += ",";
     Parser value(ctx, std::move(input));

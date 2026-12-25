@@ -9,22 +9,27 @@ struct Scan {
   bool full;
   Json::Array rules;
   void unit(string path, string object) {
-    auto pp = Preprocessor(opt).run(path);
+    HeaderCache headers;
+    auto pp = Preprocessor(opt, &headers).run(path);
     auto ts = pp.parser_tokens();
-    Json::Array supplies, needs, files, edges;
+    Json::Array supplies, needs, files, edges, queries;
     std::set<string> seen, imports;
-    files.emplace_back(path);
-    seen.insert(path);
-    for (auto &f : pp.includes) {
-      if (seen.insert(f.path).second)
-        files.emplace_back(f.path);
-      edges.push_back({{"from", f.from},
-                       {"to", f.path},
-                       {"location", f.loc.json()},
-                       {"system", f.system},
-                       {"embedded", f.embedded}});
-    }
-    auto require = [&](const ModuleDirective &d) {
+    auto collect = [&](const string &file, const Preprocessed &source) {
+      if (seen.insert(file).second)
+        files.emplace_back(file);
+      for (auto &f : source.includes) {
+        if (seen.insert(f.path).second)
+          files.emplace_back(f.path);
+        edges.push_back({{"from", f.from},
+                         {"to", f.path},
+                         {"location", f.loc.json()},
+                         {"system", f.system},
+                         {"embedded", f.embedded}});
+      }
+      queries.insert(queries.end(), source.queries.begin(),
+                     source.queries.end());
+    };
+    auto require = [&](const ModuleDirective &d, const string &via = {}) {
       if (!imports.insert(d.name).second)
         return;
       Json req{{"logical-name", d.name}};
@@ -38,6 +43,8 @@ struct Scan {
       if (full) {
         req["location"] = d.loc.json();
         req["reexport"] = d.exported;
+        if (!via.empty())
+          req["via-header"] = via;
       }
       needs.push_back(std::move(req));
     };
@@ -57,15 +64,35 @@ struct Scan {
     Json rule{{"primary-output", object}};
     if (!supplies.empty())
       rule["provides"] = std::move(supplies);
-    if (!needs.empty())
-      rule["requires"] = std::move(needs);
     if (full) {
+      collect(path, pp);
+      // Header units own separate preprocessing runs. Include the
+      // transitive file and probe inputs in a stable order, even when
+      // several imports share the same header.
+      vector<string> units;
+      for (const auto &[name, source] : headers.sources)
+        units.push_back(name);
+      std::ranges::sort(units);
+      Json::Array imported;
+      for (const auto &file : units) {
+        auto &header = headers.sources.at(file);
+        auto &source = header.source;
+        collect(header.path, source);
+        imported.emplace_back(file);
+        for (const auto &d : module_directives(source.parser_tokens(), false))
+          if (d.kind == ModuleDirective::Import)
+            require(d, file);
+      }
       rule["source"] = path;
+      rule["header-units"] = std::move(imported);
+      rule["queries"] = std::move(queries);
       rule["files"] = std::move(files);
       rule["includes"] = std::move(edges);
       rule["target"] = opt.target.name();
       rule = opt.dialect.describe(std::move(rule));
     }
+    if (!needs.empty())
+      rule["requires"] = std::move(needs);
     rules.push_back(std::move(rule));
   }
 };
@@ -86,8 +113,10 @@ Json scan(const CompileRequest &opt, string_view format) {
   }
   Json report{
       {"version", 1}, {"revision", 0}, {"rules", std::move(context.rules)}};
-  if (context.full)
+  if (context.full) {
     report["format"] = "cfcpp.deps/1";
+    report["resource-dir"] = opt.resources.string();
+  }
   return report;
 }
 } // namespace cf::front

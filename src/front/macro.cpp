@@ -325,7 +325,11 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
         t.text = string_literal(t.loc.file);
       } else if (t.is("__DATE__") || t.is("__TIME__")) {
         t.kind = Kind::String;
-        t.text = string_literal(t.is("__DATE__") ? date : time);
+        auto &value = t.is("__DATE__") ? date : time;
+        if (opt.scanning)
+          result.queries.push_back(
+              {{"kind", t.text}, {"value", value}, {"location", t.loc.json()}});
+        t.text = string_literal(value);
       } else {
         t.kind = Kind::Number;
         t.text = to_string(t.is("__LINE__") ? t.loc.line : counter++);
@@ -425,6 +429,9 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
           bad(t.loc, "trailing tokens in __has_include");
         value = !find(h).empty();
       }
+      if (opt.scanning && (t.is("__has_include") || t.is("__has_embed")))
+        result.queries.push_back(
+            {{"kind", t.text}, {"value", value}, {"location", t.loc.json()}});
       t.kind = Kind::Number;
       bool date = t.is("__has_cpp_attribute") && value > 1;
       t.text = to_string(value) + (date ? "L" : "");

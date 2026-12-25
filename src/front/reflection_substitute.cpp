@@ -34,6 +34,24 @@ uint64_t ReflectionStore::substitute(uint64_t templ, Operands args, Loc loc) {
   auto &r = get(templ, loc);
   if (r.kind != Entity::Template)
     fail(loc, "expected a template", "E.reflect.exception");
+  // Resolved types carry declaration identity, including local and
+  // generated types with no usable source spelling. Share ordinary
+  // specialization binding and defer completion until a query needs it.
+  auto &def = *r.pattern;
+  if (def.record && TemplateMatch::type_arguments(def, args.size())) {
+    vector<Ty> types;
+    types.reserve(args.size());
+    for (auto id : args) {
+      auto &arg = get(id, loc);
+      if (!arg.represents_type())
+        break;
+      types.push_back(arg.type);
+    }
+    if (types.size() == args.size()) {
+      auto formed = TemplateMatch::name_record(ctx, def, types, loc);
+      return formed ? type(*formed) : 0;
+    }
+  }
   Parser p(ctx, {});
   p.template_depth = 1;
   auto token = [&](string text, Kind kind = Kind::Punct) {

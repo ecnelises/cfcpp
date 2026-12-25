@@ -53,6 +53,18 @@ struct OverloadProbe {
                      const vector<int> *ranks = nullptr);
   void finish(string_view outcome, unsigned selected = 0);
 };
+// Explicit arguments are borrowed for the duration of bind(). A set of
+// already formed types uses the same parameter checks, pack layout and
+// specialization key as a written list.
+struct TemplateArguments {
+  std::span<const Tokens> syntax;
+  std::span<Ty const> types;
+  TemplateArguments() = default;
+  TemplateArguments(const vector<Tokens> &input) : syntax(input) {}
+  explicit TemplateArguments(const vector<Ty> &input) : types(input) {}
+  size_t size() const { return syntax.size() + types.size(); }
+};
+
 struct ModuleScope;
 class DefinitionIndex;
 class Parser {
@@ -480,9 +492,9 @@ class Parser {
   Expr requires_expression();
   bool requirements();
   bool can_throw(Expr e) const;
-  string bind(const Template &def, vector<Tokens> args, const Args &call_args,
-              Loc loc, const Parser &use, Ty address_target = nullptr,
-              bool *unsatisfied = nullptr);
+  string bind(const Template &def, TemplateArguments args,
+              const Args &call_args, Loc loc, const Parser &use,
+              Ty address_target = nullptr, bool *unsatisfied = nullptr);
   Ty template_type(string name, Loc loc, bool name_only = false);
   Ty name_class(const Template &def, const string &key, Loc loc);
   void complete_class(Ty type, const Loc &loc) const;

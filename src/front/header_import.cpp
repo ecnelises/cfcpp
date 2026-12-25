@@ -84,8 +84,9 @@ bool Preprocessor::import_header(const Tokens &tokens, size_t begin,
     Preprocessor child(opt, &headers);
     auto unit = child.run(path);
     it = headers.sources
-             .emplace(key, HeaderSource{std::move(unit),
-                                        std::move(child.definitions)})
+             .emplace(key,
+                      HeaderSource{std::move(unit),
+                                   std::move(child.definitions), path.string()})
              .first;
   }
   headers.active.erase(key);

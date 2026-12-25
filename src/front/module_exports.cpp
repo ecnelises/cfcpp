@@ -1,3 +1,4 @@
+#include "front/dependent.hpp"
 #include "front/modules.hpp"
 
 namespace cf::front {
@@ -42,6 +43,53 @@ Json parameters(const vector<TemplateParam> &params) {
   return result;
 }
 
+string module_owner(const Map<string> &domains, const string &name) {
+  auto it = domains.find(name.substr(0, name.find("::")));
+  return it == domains.end() ? string{} : it->second;
+}
+
+// Record the application as written, including arguments discarded by an
+// alias. Its target is an entity reference. Following that target's body
+// would duplicate declarations and expand the graph unnecessarily.
+Json type_pattern(const DependentType &type, const Map<string> &domains) {
+  Json result{{"location", location(type.loc)},
+              {"const", type.cv.constant},
+              {"volatile", type.cv.vol}};
+  if (type.parameter) {
+    result["kind"] = "parameter";
+    result["index"] = int(*type.parameter);
+  } else if (type.fixed) {
+    result["kind"] = "type";
+    result["name"] = type.fixed->name;
+  } else {
+    const auto &application = *type.nested;
+    auto &pattern = *application.pattern;
+    auto owner = module_owner(domains, pattern.name);
+    result["kind"] = pattern.record ? "class" : "alias";
+    result["owner"] = owner;
+    result["name"] = owner.empty()
+                         ? pattern.name
+                         : pattern.name.substr(pattern.name.find("::") + 2);
+    result["declaration"] = location(pattern.loc);
+    Json::Array arguments;
+    for (const auto &arg : application.arguments)
+      arguments.push_back(type_pattern(arg, domains));
+    result["arguments"] = std::move(arguments);
+  }
+  Json::Array layers;
+  for (const auto &layer : type.layers) {
+    auto kind = layer.kind == K::Ptr   ? "pointer"
+                : layer.kind == K::Ref ? "lvalue-reference"
+                                       : "rvalue-reference";
+    layers.emplace_back(Json{{"kind", kind},
+                             {"location", location(layer.loc)},
+                             {"const", layer.cv.constant},
+                             {"volatile", layer.cv.vol}});
+  }
+  result["layers"] = std::move(layers);
+  return result;
+}
+
 Json layout(const Record &r) {
   Json info{{"location", location(r.loc)},
             {"complete", r.complete},
@@ -62,11 +110,7 @@ Json layout(const Record &r) {
 // This index belongs to the module boundary. It contains no Context-local
 // pointers, declaration epochs, or ids allocated by the lookup tracer.
 Json ModuleGraph::export_index(const PublicNames &names) const {
-  auto owner = [&](const string &name) -> string {
-    auto prefix = name.substr(0, name.find("::"));
-    auto it = domains.find(prefix);
-    return it == domains.end() ? string{} : it->second;
-  };
+  auto owner = [&](const string &name) { return module_owner(domains, name); };
   Json::Array visible;
   for (auto &[name, binding] : names) {
     Json item{{"name", name}};
@@ -118,6 +162,8 @@ Json ModuleGraph::export_index(const PublicNames &names) const {
                      {"location", location(t->loc)},
                      {"forward", t->forward},
                      {"parameters", parameters(t->params)}};
+        if (t->alias_type)
+          pattern["target"] = type_pattern(*t->alias_type, domains);
         if (!t->constraint.empty())
           pattern["constraint"] = spell(t->constraint);
         if (!t->trailing.empty())

@@ -42,7 +42,7 @@ struct TemplateMatch {
     Tokens pattern;
     TemplateArgument actual;
     size_t index;
-    std::optional<DependentAlias> alias;
+    std::optional<DependentApplication> alias;
   };
   Json *last_substitution = nullptr;
   vector<PendingArgument> pending_arguments;
@@ -51,10 +51,13 @@ struct TemplateMatch {
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
+  static bool type_arguments(const Template &def, size_t arity);
+  static Result<Ty> name_record(Context &ctx, const Template &def,
+                                const vector<Ty> &arguments, const Loc &loc);
   static const Template *primary(Parser &scope, std::span<const Token> name);
-  static std::shared_ptr<const DependentAlias>
-  nested_alias(Context &ctx, const Template &def,
-               std::span<const Token> &tokens, unsigned depth);
+  static std::shared_ptr<const DependentApplication>
+  nested_application(Context &ctx, const Template &def,
+                     std::span<const Token> &tokens, unsigned depth);
   const Template *expand_alias(Tokens &form,
                                PendingArgument *written = nullptr) const;
   std::optional<bool> function_pattern(const Tokens &form, Ty actual,

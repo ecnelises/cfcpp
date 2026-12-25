@@ -2,9 +2,9 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
-struct DependentAlias;
+struct DependentApplication;
 // A type-id starts with a fixed type, a positional parameter or a bound
-// alias application. Each declarator operator retains its own source site.
+// template-id. Each declarator operator retains its own source site.
 struct DependentType {
   struct Cv {
     bool constant = false, vol = false;
@@ -18,29 +18,28 @@ struct DependentType {
   Loc loc;
   Ty fixed = nullptr;
   std::optional<size_t> parameter;
-  std::shared_ptr<const DependentAlias> nested;
+  std::shared_ptr<const DependentApplication> nested;
   Cv cv;
   vector<Layer> layers;
   static std::optional<DependentType> parse(Context &ctx, const Template &def,
                                             std::span<const Token> tokens,
                                             unsigned depth = 0);
   Result<Ty> apply(TypeSystem &types, Ty argument) const;
-  Result<Ty> substitute(TypeSystem &types, const Template &def,
+  Result<Ty> substitute(Context &ctx, const Template &def,
                         const Scope &scope) const;
   bool equivalent(const DependentType &other) const;
 };
 
-// Retain the alias entity selected by definition-time lookup, even when
-// deduction only sees the type to which the alias expands.
-struct DependentAlias {
+// Retain the entity selected by definition-time lookup even if deduction
+// only sees the type to which an alias expands.
+struct DependentApplication {
   const Template *pattern;
   Loc loc;
   vector<DependentType> arguments;
-  static std::optional<DependentAlias> bind(Context &ctx, const Template &def,
-                                            const Template &alias, Loc loc,
-                                            const vector<Tokens> &args,
-                                            unsigned depth = 0);
-  Result<Ty> substitute(TypeSystem &types, const Template &def,
-                        const Scope &scope, Json *trace = nullptr) const;
+  static std::optional<DependentApplication>
+  bind(Context &ctx, const Template &def, const Template &alias, Loc loc,
+       const vector<Tokens> &args, unsigned depth = 0);
+  Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
+                        Json *trace = nullptr) const;
 };
 } // namespace cf::front

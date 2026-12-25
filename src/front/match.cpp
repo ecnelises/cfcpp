@@ -61,6 +61,32 @@ bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
   return more_constrained(head, *argument->deduction, false);
 }
 
+bool TemplateMatch::type_arguments(const Template &def, size_t arity) {
+  if (def.owner || def.partial || !def.constraint.empty() ||
+      !def.trailing.empty() ||
+      !std::ranges::all_of(def.params, [](const auto &p) {
+        return p.type && !p.template_params;
+      }))
+    return false;
+  auto count = def.params.size();
+  return count && def.params.back().pack ? arity >= count - 1 : arity == count;
+}
+
+// [temp.inst] Naming a class specialization creates a pending binding.
+// The first completeness query selects its partial specialization.
+Result<Ty> TemplateMatch::name_record(Context &ctx, const Template &def,
+                                      const vector<Ty> &arguments,
+                                      const Loc &loc) {
+  Parser binding(ctx, {});
+  binding.ns = def.scope;
+  binding.push();
+  auto key = binding.bind(def, TemplateArguments(arguments), {}, loc, binding);
+  if (key.empty())
+    return failure("invalid specialization of '" + def.name + "'", "E.template",
+                   loc);
+  return binding.name_class(def, key, loc);
+}
+
 void Scope::bind_type(const TemplateParam &param, const string &id, Ty type) {
   names[id] = type;
   local_arguments |= type->unit_local;
@@ -346,7 +372,7 @@ bool TemplateMatch::check_arguments(const Scope &binding,
     if (check.alias) {
       auto &alias = *check.alias;
       auto formed =
-          alias.substitute(parser.ty, def, binding, last_substitution);
+          alias.substitute(parser.ctx, def, binding, last_substitution);
       if (last_substitution) {
         (*last_substitution)["alias"] = alias.pattern->name;
         (*last_substitution)["location"] = alias.loc.json();

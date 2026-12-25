@@ -208,7 +208,7 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   auto label = unqualified(def.name) + key.substr(def.name.size());
   if (def.alias_type) {
     auto &type = *def.alias_type;
-    auto t = require_input(type.substitute(ty, def, scopes.back()));
+    auto t = require_input(type.substitute(ctx, def, scopes.back()));
     declare_alias(label, t, def.body.front().loc, {});
     return ctx.type_instances[key] = t;
   }

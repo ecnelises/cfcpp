@@ -34,7 +34,7 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
     result.fixed = it->second;
     tokens = tokens.subspan(1);
   } else {
-    result.nested = TemplateMatch::nested_alias(ctx, def, tokens, depth);
+    result.nested = TemplateMatch::nested_application(ctx, def, tokens, depth);
     if (!result.nested)
       return {};
   }
@@ -89,37 +89,77 @@ void append(DependentType &base, const DependentType &outer) {
   }
 }
 
+using PatternArgs = vector<DependentType>;
+
 std::optional<DependentType> canonical(const DependentType &type,
+                                       const PatternArgs *bindings,
                                        unsigned &remaining) {
-  if (!type.nested)
-    return type;
   if (!remaining)
     return {};
   --remaining;
-  auto &call = *type.nested;
-  auto target = canonical(*call.pattern->alias_type, remaining);
-  if (!target)
-    return {};
-  if (target->parameter) {
-    auto selected = canonical(call.arguments[*target->parameter], remaining);
-    if (!selected)
+  DependentType result;
+  if (type.nested) {
+    const auto &call = *type.nested;
+    PatternArgs args;
+    for (const auto &arg : call.arguments) {
+      auto value = canonical(arg, bindings, remaining);
+      if (!value)
+        return {};
+      args.push_back(std::move(*value));
+    }
+    if (call.pattern->record) {
+      result.nested = std::make_shared<DependentApplication>(
+          DependentApplication{call.pattern, call.loc, std::move(args)});
+    } else {
+      auto value = canonical(*call.pattern->alias_type, &args, remaining);
+      if (!value)
+        return {};
+      result = std::move(*value);
+    }
+  } else if (type.parameter && bindings) {
+    if (*type.parameter >= bindings->size())
       return {};
-    append(*selected, *target);
-    target = std::move(selected);
+    result = (*bindings)[*type.parameter];
+  } else {
+    return type;
   }
-  append(*target, type);
-  return target;
+  append(result, type);
+  return result;
+}
+
+// Class template arguments can share entire subtrees after substitution.
+// Compare a shared pair once, even if the alias duplicates it many times.
+using Visited =
+    std::unordered_map<const DependentApplication *,
+                       std::unordered_set<const DependentApplication *>>;
+bool same(const DependentType &a, const DependentType &b, Visited &seen) {
+  if (a.parameter != b.parameter || a.fixed != b.fixed || a.cv != b.cv ||
+      !std::ranges::equal(a.layers, b.layers, [](auto &x, auto &y) {
+        return x.kind == y.kind && x.cv == y.cv;
+      }))
+    return false;
+  if (!a.nested || !b.nested)
+    return !a.nested && !b.nested;
+  if (a.nested->pattern != b.nested->pattern ||
+      a.nested->arguments.size() != b.nested->arguments.size())
+    return false;
+  if (!seen[a.nested.get()].insert(b.nested.get()).second)
+    return true;
+  for (size_t i = 0; i < a.nested->arguments.size(); ++i)
+    if (!same(a.nested->arguments[i], b.nested->arguments[i], seen))
+      return false;
+  return true;
 }
 
 struct Substitution {
-  TypeSystem &types;
+  Context &ctx;
   const Template &def;
   const Scope &scope;
   Json *trace = nullptr;
   Json::Array expansions;
   size_t remaining = 100000;
 
-  Result<Ty> type(const DependentType &node, std::span<Ty const> arguments,
+  Result<Ty> type(const DependentType &node, const vector<Ty> *arguments,
                   unsigned depth) {
     Ty input = nullptr;
     if (node.nested) {
@@ -129,37 +169,42 @@ struct Substitution {
       input = *result;
     } else if (node.parameter) {
       auto index = *node.parameter;
-      if (!depth) {
+      if (!arguments) {
         auto it = scope.names.find(def.params[index].name);
         if (it != scope.names.end())
           input = it->second;
-      } else if (index < arguments.size())
-        input = arguments[index];
+      } else if (index < arguments->size())
+        input = (*arguments)[index];
     }
-    return node.apply(types, input);
+    return node.apply(ctx.types, input);
   }
 
-  Result<Ty> call(const DependentAlias &alias, std::span<Ty const> bindings,
+  Result<Ty> call(const DependentApplication &use, const vector<Ty> *bindings,
                   unsigned depth) {
-    if (!remaining-- || depth >= 96)
-      fail(alias.loc, "alias substitution limit exceeded", "E.template");
+    if (!remaining || depth >= 96)
+      fail(use.loc, "template substitution limit exceeded", "E.template");
+    --remaining;
     size_t entry = expansions.size();
     if (trace && entry < 64)
-      expansions.emplace_back(Json{{"alias", alias.pattern->name},
-                                   {"definition", alias.pattern->loc.json()},
-                                   {"location", alias.loc.json()},
-                                   {"arguments", int(alias.arguments.size())}});
+      expansions.emplace_back(
+          Json{{use.pattern->record ? "class" : "alias", use.pattern->name},
+               {"definition", use.pattern->loc.json()},
+               {"location", use.loc.json()},
+               {"arguments", int(use.arguments.size())}});
     else if (trace)
       (*trace)["expansions_truncated"] = true;
     vector<Ty> values;
-    values.reserve(alias.arguments.size());
-    for (const auto &arg : alias.arguments) {
-      auto value = type(arg, bindings, depth);
+    values.reserve(use.arguments.size());
+    for (const auto &arg : use.arguments) {
+      auto value = type(arg, bindings, depth + 1);
       if (!value)
         return value;
       values.push_back(*value);
     }
-    auto value = type(*alias.pattern->alias_type, values, depth + 1);
+    auto value =
+        use.pattern->record
+            ? TemplateMatch::name_record(ctx, *use.pattern, values, use.loc)
+            : type(*use.pattern->alias_type, &values, depth + 1);
     if (value && trace && entry < expansions.size())
       expansions[entry]["type"] = (*value)->name;
     return value;
@@ -167,39 +212,31 @@ struct Substitution {
 };
 } // namespace
 
-Result<Ty> DependentType::substitute(TypeSystem &types, const Template &def,
+Result<Ty> DependentType::substitute(Context &ctx, const Template &def,
                                      const Scope &scope) const {
-  return Substitution{types, def, scope}.type(*this, {}, 0);
+  return Substitution{ctx, def, scope}.type(*this, nullptr, 0);
 }
 
 bool DependentType::equivalent(const DependentType &other) const {
-  unsigned remaining = 192;
-  auto a = canonical(*this, remaining), b = canonical(other, remaining);
+  unsigned remaining = 4096;
+  auto a = canonical(*this, nullptr, remaining);
+  auto b = canonical(other, nullptr, remaining);
+  // A comparison that exceeds its structural budget cannot establish
+  // that two declarations conflict.
   if (!a || !b)
     return true;
-  return a->parameter == b->parameter && a->fixed == b->fixed &&
-         a->cv == b->cv &&
-         std::ranges::equal(a->layers, b->layers, [](auto &x, auto &y) {
-           return x.kind == y.kind && x.cv == y.cv;
-         });
+  Visited seen;
+  return same(*a, *b, seen);
 }
 
-std::optional<DependentAlias>
-DependentAlias::bind(Context &ctx, const Template &def, const Template &alias,
-                     Loc loc, const vector<Tokens> &args, unsigned depth) {
-  // Defaults, transformed packs, member access and constraints still need
-  // the full binding path. A trailing unused type pack accepts zero or
-  // more individual arguments, each of which must be well-formed.
-  if (!alias.alias_type || alias.owner || !alias.constraint.empty() ||
-      !alias.trailing.empty())
+std::optional<DependentApplication>
+DependentApplication::bind(Context &ctx, const Template &def,
+                           const Template &alias, Loc loc,
+                           const vector<Tokens> &args, unsigned depth) {
+  if ((!alias.record && !alias.alias_type) ||
+      !TemplateMatch::type_arguments(alias, args.size()))
     return {};
-  size_t fixed = alias.params.size();
-  bool pack = fixed && alias.params.back().pack;
-  if (pack)
-    --fixed;
-  if (args.size() < fixed || (!pack && args.size() != fixed))
-    return {};
-  DependentAlias result{&alias, std::move(loc)};
+  DependentApplication result{&alias, std::move(loc)};
   for (auto &arg : args) {
     auto type = DependentType::parse(ctx, def, arg, depth);
     if (!type)
@@ -209,12 +246,13 @@ DependentAlias::bind(Context &ctx, const Template &def, const Template &alias,
   return result;
 }
 
-Result<Ty> DependentAlias::substitute(TypeSystem &types, const Template &def,
-                                      const Scope &scope, Json *trace) const {
-  Substitution ctx{types, def, scope, trace};
-  auto result = ctx.call(*this, {}, 0);
-  if (trace && ctx.expansions.size() > 1)
-    (*trace)["expansions"] = std::move(ctx.expansions);
+Result<Ty> DependentApplication::substitute(Context &ctx, const Template &def,
+                                            const Scope &scope,
+                                            Json *trace) const {
+  Substitution substitution{ctx, def, scope, trace};
+  auto result = substitution.call(*this, nullptr, 0);
+  if (trace && substitution.expansions.size() > 1)
+    (*trace)["expansions"] = std::move(substitution.expansions);
   return result;
 }
 } // namespace cf::front

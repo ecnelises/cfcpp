@@ -101,9 +101,10 @@ const Template *TemplateMatch::primary(Parser &scope,
   return nullptr;
 }
 
-std::shared_ptr<const DependentAlias>
-TemplateMatch::nested_alias(Context &ctx, const Template &def,
-                            std::span<const Token> &tokens, unsigned depth) {
+std::shared_ptr<const DependentApplication>
+TemplateMatch::nested_application(Context &ctx, const Template &def,
+                                  std::span<const Token> &tokens,
+                                  unsigned depth) {
   size_t end = tokens.front().is("::") ? 1 : 0;
   while (end < tokens.size() && tokens[end].id()) {
     if (std::ranges::find(def.params, tokens[end].text, &TemplateParam::name) !=
@@ -122,15 +123,15 @@ TemplateMatch::nested_alias(Context &ctx, const Template &def,
   p.owner = def.owner;
   p.scopes = def.environment;
   auto alias = primary(p, tokens.first(end));
-  if (!alias || !alias->alias_type)
+  if (!alias || (!alias->record && !alias->alias_type))
     return {};
   auto args = p.template_args();
-  auto use = DependentAlias::bind(ctx, def, *alias, tokens[end - 1].loc, args,
-                                  depth + 1);
+  auto use = DependentApplication::bind(ctx, def, *alias, tokens[end - 1].loc,
+                                        args, depth + 1);
   if (!use)
     return {};
   tokens = tokens.last(p.tokens.size() - p.pos);
-  return std::make_shared<DependentAlias>(std::move(*use));
+  return std::make_shared<DependentApplication>(std::move(*use));
 }
 
 const Template *TemplateMatch::expand_alias(Tokens &form,
@@ -173,8 +174,8 @@ const Template *TemplateMatch::expand_alias(Tokens &form,
     type->insert(type->end(), p.tokens.begin() + p.pos, p.tokens.end());
     if (written && !depth) {
       if (start == 0 && p.done())
-        written->alias = DependentAlias::bind(parser.ctx, def, *alias,
-                                              form[end - 1].loc, args);
+        written->alias = DependentApplication::bind(parser.ctx, def, *alias,
+                                                    form[end - 1].loc, args);
       written->pattern = std::move(form);
     }
     form = std::move(*type);
