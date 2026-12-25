@@ -1,0 +1,328 @@
+#pragma once
+#include <__cf/range_split_base>
+
+namespace std::__cf_ranges {
+template <class V, class P> struct LazySplitState : SplitState<V, P> {
+  // Only the single-pass case shares traversal between fields.
+  conditional_t<ranges::forward_range<V>, NoCache, Cache<ranges::iterator_t<V>>>
+      shared;
+};
+
+template <class V, class P, bool C> class LazyField;
+template <bool Forward> struct OuterCategory {};
+template <> struct OuterCategory<true> {
+  using iterator_category = input_iterator_tag;
+};
+
+template <class V, class P, bool C>
+struct LazyOuter : OuterCategory<
+#if __cplusplus >= 202302L
+                       ranges::forward_range<Qualified<C, V>>
+#else
+                       true
+#endif
+                       > {
+  using Base = Qualified<C, V>;
+  using Parent = Qualified<C, LazySplitState<V, P>>;
+  using I = ranges::iterator_t<Base>;
+  static constexpr bool forward = ranges::forward_range<Base>;
+  using iterator_concept =
+      conditional_t<forward, forward_iterator_tag, input_iterator_tag>;
+  using value_type = LazyField<V, P, C>;
+  using difference_type = ranges::range_difference_t<Base>;
+
+  Parent *parent = nullptr;
+  conditional_t<forward, I, NoCache> cursor{};
+  bool trailing = false;
+  LazyOuter() = default;
+  constexpr explicit LazyOuter(Parent &s)
+    requires(!forward)
+      : parent(std::addressof(s)) {}
+  constexpr LazyOuter(Parent &s, I it)
+    requires forward
+      : parent(std::addressof(s)), cursor(std::move(it)) {}
+  template <bool Mutable>
+    requires(C && !Mutable && convertible_to<ranges::iterator_t<V>, I>)
+  constexpr LazyOuter(LazyOuter<V, P, Mutable> it)
+      : parent(it.parent), cursor(std::move(it.cursor)), trailing(it.trailing) {
+  }
+  constexpr I &current() {
+    if constexpr (forward)
+      return cursor;
+    else
+      return *parent->shared.value;
+  }
+  constexpr const I &current() const {
+    if constexpr (forward)
+      return cursor;
+    else
+      return *parent->shared.value;
+  }
+  constexpr value_type operator*() const { return value_type(*this); }
+  constexpr LazyOuter &operator++() {
+    auto &it = current();
+    auto end = ranges::end(parent->source);
+    if (it == end) {
+      trailing = false;
+      return *this;
+    }
+    auto p = ranges::begin(parent->pattern);
+    auto stop = ranges::end(parent->pattern);
+    if (p == stop) {
+      ++it;
+      return *this;
+    }
+    if constexpr (TinyPattern<P>) {
+      while (it != end && !ranges::equal_to{}(*it, *p))
+        ++it;
+      if (it != end) {
+        ++it;
+#if __cplusplus >= 202302L
+        trailing = it == end;
+#endif
+      }
+    } else {
+      while (it != end) {
+#if __cplusplus >= 202302L
+        auto next = it;
+        if (match_delimiter(next, end, p, stop)) {
+          it = std::move(next);
+          trailing = it == end;
+          break;
+        }
+#else
+        // The original C++20 outer iterator resumes at the mismatch.
+        if (match_delimiter(it, end, p, stop) || it == end)
+          break;
+#endif
+        ++it;
+      }
+    }
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (forward) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  friend constexpr bool operator==(const LazyOuter &x, const LazyOuter &y)
+    requires forward
+  {
+    return x.current() == y.current() && x.trailing == y.trailing;
+  }
+  friend constexpr bool operator==(const LazyOuter &x, default_sentinel_t) {
+    return !x.trailing && x.current() == ranges::end(x.parent->source);
+  }
+};
+
+template <class R, bool Forward = ranges::forward_range<R>>
+struct InnerCategory {
+#if __cplusplus < 202302L
+  using iterator_category = input_iterator_tag;
+#endif
+};
+template <class R> struct InnerCategory<R, true> {
+  using Underlying =
+      typename iterator_traits<ranges::iterator_t<R>>::iterator_category;
+  using iterator_category =
+      conditional_t<derived_from<Underlying, forward_iterator_tag>,
+                    forward_iterator_tag, Underlying>;
+};
+template <class V, class P, bool C>
+class LazyInner : public InnerCategory<Qualified<C, V>> {
+  using Outer = LazyOuter<V, P, C>;
+  using Base = Qualified<C, V>;
+  using I = ranges::iterator_t<Base>;
+  Outer field;
+  bool advanced = false;
+  constexpr bool done() const {
+    auto &state = *field.parent;
+    const auto &it = field.current();
+    auto end = ranges::end(state.source);
+    if (it == end)
+      return true;
+    auto p = ranges::begin(state.pattern);
+    auto stop = ranges::end(state.pattern);
+    if (p == stop)
+      return advanced;
+    if constexpr (TinyPattern<P>)
+      return ranges::equal_to{}(*it, *p);
+    else {
+      auto next = it;
+      return match_delimiter<false>(next, end, p, stop);
+    }
+  }
+
+public:
+  using iterator_concept = typename Outer::iterator_concept;
+  using value_type = ranges::range_value_t<Base>;
+  using difference_type = ranges::range_difference_t<Base>;
+  LazyInner() = default;
+  constexpr explicit LazyInner(Outer it) : field(std::move(it)) {}
+#if __cplusplus >= 202302L
+  constexpr const I &base() const & noexcept { return field.current(); }
+  constexpr I base() &&
+    requires ranges::forward_range<V>
+  {
+    return std::move(field.current());
+  }
+#endif
+  constexpr decltype(auto) operator*() const { return *field.current(); }
+  constexpr LazyInner &operator++() {
+    advanced = true;
+    if constexpr (!ranges::forward_range<Base>) {
+      // The outer iterator consumes the element for an empty delimiter.
+      if constexpr (P::size() == 0)
+        return *this;
+    }
+    ++field.current();
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (ranges::forward_range<Base>) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  friend constexpr bool operator==(const LazyInner &x, const LazyInner &y)
+    requires ranges::forward_range<Base>
+  {
+    return x.field.current() == y.field.current();
+  }
+  friend constexpr bool operator==(const LazyInner &x, default_sentinel_t) {
+    return x.done();
+  }
+  friend constexpr decltype(auto) iter_move(const LazyInner &x) noexcept(
+      noexcept(ranges::iter_move(declval<const I &>()))) {
+    return ranges::iter_move(x.field.current());
+  }
+  friend constexpr void
+  iter_swap(const LazyInner &x, const LazyInner &y) noexcept(
+      noexcept(ranges::iter_swap(declval<const I &>(), declval<const I &>())))
+    requires indirectly_swappable<I>
+  {
+    ranges::iter_swap(x.field.current(), y.field.current());
+  }
+};
+
+template <class V, class P, bool C>
+class LazyField : public ranges::view_interface<LazyField<V, P, C>> {
+  LazyOuter<V, P, C> start;
+
+public:
+  LazyField() = default;
+  constexpr explicit LazyField(LazyOuter<V, P, C> i) : start(std::move(i)) {}
+  constexpr auto begin() const { return LazyInner<V, P, C>(start); }
+  constexpr default_sentinel_t end() const { return {}; }
+};
+
+template <class Derived, class V, class P>
+class LazySplitBase : public ranges::view_interface<Derived> {
+  LazySplitState<V, P> state;
+  static constexpr bool simple = SimpleView<V>
+#if __cplusplus >= 202302L
+                                 && SimpleView<P>
+#endif
+      ;
+  static constexpr bool readable = ranges::forward_range<V> &&
+                                   ranges::forward_range<const V>
+#if __cplusplus >= 202603L
+                                   && ranges::forward_range<const P>
+#endif
+      ;
+protected:
+  LazySplitBase() = default;
+  constexpr LazySplitBase(V &&v, P &&p)
+      : state{{std::move(v), std::move(p)}, {}} {}
+
+public:
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return state.source;
+  }
+  constexpr V base() && { return std::move(state.source); }
+  constexpr auto begin() {
+    if constexpr (ranges::forward_range<V>)
+      return LazyOuter<V, P, simple>(state, ranges::begin(state.source));
+    else {
+      state.shared.value.emplace(ranges::begin(state.source));
+      return LazyOuter<V, P, false>(state);
+    }
+  }
+  constexpr auto begin() const
+    requires readable
+  {
+    return LazyOuter<V, P, true>(state, ranges::begin(state.source));
+  }
+  constexpr auto end()
+    requires(ranges::forward_range<V> && ranges::common_range<V>)
+  {
+    return LazyOuter<V, P, simple>(state, ranges::end(state.source));
+  }
+  constexpr auto end() const {
+    if constexpr (readable && ranges::common_range<const V>)
+      return LazyOuter<V, P, true>(state, ranges::end(state.source));
+    else
+      return default_sentinel;
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges {
+#if __cplusplus >= 202302L
+template <class V, class Pattern>
+  requires __cf_ranges::CanSplit<V, Pattern, true>
+class lazy_split_view
+    : public __cf_ranges::LazySplitBase<lazy_split_view<V, Pattern>, V,
+                                        Pattern> {
+  using Parent =
+      __cf_ranges::LazySplitBase<lazy_split_view<V, Pattern>, V, Pattern>;
+
+public:
+  lazy_split_view()
+    requires default_initializable<V> && default_initializable<Pattern>
+  = default;
+  constexpr explicit lazy_split_view(V v, Pattern p)
+      : Parent(std::move(v), std::move(p)) {}
+  template <input_range R>
+    requires constructible_from<V, views::all_t<R>> &&
+             constructible_from<Pattern, single_view<range_value_t<R>>>
+  constexpr explicit lazy_split_view(R &&r, range_value_t<R> e)
+      : lazy_split_view(views::all(std::forward<R>(r)),
+                        views::single(std::move(e))) {}
+};
+template <class R, class P>
+lazy_split_view(R &&, P &&)
+    -> lazy_split_view<views::all_t<R>, views::all_t<P>>;
+template <input_range R>
+lazy_split_view(R &&, range_value_t<R>)
+    -> lazy_split_view<views::all_t<R>, single_view<range_value_t<R>>>;
+#else
+template <class V, class Pattern>
+  requires __cf_ranges::CanSplit<V, Pattern, true>
+class split_view
+    : public __cf_ranges::LazySplitBase<split_view<V, Pattern>, V, Pattern> {
+  using Parent = __cf_ranges::LazySplitBase<split_view<V, Pattern>, V, Pattern>;
+
+public:
+  split_view() = default;
+  constexpr split_view(V v, Pattern p) : Parent(std::move(v), std::move(p)) {}
+  template <input_range R>
+    requires constructible_from<V, views::all_t<R>> &&
+             constructible_from<Pattern, single_view<range_value_t<R>>>
+  constexpr split_view(R &&r, range_value_t<R> e)
+      : split_view(views::all(std::forward<R>(r)),
+                   views::single(std::move(e))) {}
+};
+template <class R, class P>
+split_view(R &&, P &&) -> split_view<views::all_t<R>, views::all_t<P>>;
+template <input_range R>
+split_view(R &&, range_value_t<R>)
+    -> split_view<views::all_t<R>, single_view<range_value_t<R>>>;
+#endif
+} // namespace std::ranges

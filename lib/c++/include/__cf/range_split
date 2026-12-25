@@ -1,0 +1,184 @@
+#pragma once
+#include <__cf/range_lazy_split>
+
+#if __cplusplus >= 202302L
+namespace std::__cf_ranges {
+template <class V, class P> struct SplitSearch : SplitState<V, P> {
+  using I = ranges::iterator_t<V>;
+  using Span = ranges::subrange<I>;
+
+  constexpr Span find(I first) {
+    auto end = ranges::end(this->source);
+    auto p = ranges::begin(this->pattern);
+    auto stop = ranges::end(this->pattern);
+    if (p == stop) {
+      if (first != end)
+        ++first;
+      return {first, first};
+    }
+    while (first != end) {
+      auto next = first;
+      if (match_delimiter(next, end, p, stop))
+        return {first, next};
+      ++first;
+    }
+    return {first, first};
+  }
+};
+template <class V, class P> struct SplitIterator {
+  using Parent = SplitSearch<V, P>;
+  using I = ranges::iterator_t<V>;
+  using iterator_concept = forward_iterator_tag;
+  using iterator_category = input_iterator_tag;
+  using value_type = ranges::subrange<I>;
+  using difference_type = ranges::range_difference_t<V>;
+
+  Parent *parent = nullptr;
+  I first = I();
+  value_type delimiter{};
+  bool trailing = false;
+  SplitIterator() = default;
+  constexpr SplitIterator(Parent &s, I it, value_type d)
+      : parent(std::addressof(s)), first(std::move(it)),
+        delimiter(std::move(d)) {}
+  constexpr I base() const { return first; }
+  constexpr value_type operator*() const { return {first, delimiter.begin()}; }
+  constexpr SplitIterator &operator++() {
+    auto end = ranges::end(parent->source);
+    first = delimiter.begin();
+    if (first == end)
+      trailing = false;
+    else {
+      first = delimiter.end();
+      trailing = first == end;
+      delimiter = trailing ? value_type(first, first) : parent->find(first);
+    }
+    return *this;
+  }
+  constexpr SplitIterator operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  friend constexpr bool operator==(const SplitIterator &x,
+                                   const SplitIterator &y) {
+    return x.first == y.first && x.trailing == y.trailing;
+  }
+};
+template <class V, class P> class SplitSentinel {
+  ranges::sentinel_t<V> last{};
+
+public:
+  SplitSentinel() = default;
+  constexpr explicit SplitSentinel(ranges::sentinel_t<V> s)
+      : last(std::move(s)) {}
+  friend constexpr bool operator==(const SplitIterator<V, P> &x,
+                                   const SplitSentinel &y) {
+    return !x.trailing && x.first == y.last;
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges {
+template <class V, class Pattern>
+  requires __cf_ranges::CanSplit<V, Pattern, false>
+class split_view : public view_interface<split_view<V, Pattern>> {
+  using Iterator = __cf_ranges::SplitIterator<V, Pattern>;
+  __cf_ranges::SplitSearch<V, Pattern> state;
+  __cf_ranges::Cache<subrange<iterator_t<V>>> first_match;
+
+public:
+  split_view()
+    requires default_initializable<V> && default_initializable<Pattern>
+  = default;
+  constexpr explicit split_view(V v, Pattern p)
+      : state{{std::move(v), std::move(p)}} {}
+  template <forward_range R>
+    requires constructible_from<V, views::all_t<R>> &&
+             constructible_from<Pattern, single_view<range_value_t<R>>>
+  constexpr explicit split_view(R &&r, range_value_t<R> e)
+      : split_view(views::all(std::forward<R>(r)),
+                   views::single(std::move(e))) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return state.source;
+  }
+  constexpr V base() && { return std::move(state.source); }
+  constexpr auto begin() {
+    auto it = ranges::begin(state.source);
+    if (!first_match.value)
+      first_match.value.emplace(state.find(it));
+    return Iterator(state, it, *first_match.value);
+  }
+  constexpr auto end() {
+    if constexpr (common_range<V>) {
+      auto it = ranges::end(state.source);
+      return Iterator(state, it, {it, it});
+    } else
+      return __cf_ranges::SplitSentinel<V, Pattern>(ranges::end(state.source));
+  }
+};
+template <class R, class P>
+split_view(R &&, P &&) -> split_view<views::all_t<R>, views::all_t<P>>;
+template <forward_range R>
+split_view(R &&, range_value_t<R>)
+    -> split_view<views::all_t<R>, single_view<range_value_t<R>>>;
+} // namespace std::ranges
+#endif
+
+namespace std::__cf_ranges {
+template <class R, class P, bool Lazy>
+concept PatternSplit =
+    ranges::viewable_range<P> &&
+    CanSplit<ranges::views::all_t<R>, ranges::views::all_t<P>, Lazy>;
+template <class R, class P, bool Lazy>
+concept ElementSplit =
+    convertible_to<P, ranges::range_value_t<R>> &&
+    CanSplit<ranges::views::all_t<R>,
+             ranges::single_view<ranges::range_value_t<R>>, Lazy>;
+
+template <bool Lazy> struct SplitAdaptor {
+  template <class R, class P>
+    requires ranges::viewable_range<R> &&
+             (PatternSplit<R, P, Lazy> || ElementSplit<R, P, Lazy>)
+  constexpr auto operator()(R &&r, P &&p) const {
+    using V = ranges::views::all_t<R>;
+    if constexpr (PatternSplit<R, P, Lazy>) {
+      using Pattern = ranges::views::all_t<P>;
+#if __cplusplus >= 202302L
+      if constexpr (Lazy)
+        return ranges::lazy_split_view<V, Pattern>(
+            ranges::views::all(std::forward<R>(r)),
+            ranges::views::all(std::forward<P>(p)));
+      else
+#endif
+        return ranges::split_view<V, Pattern>(
+            ranges::views::all(std::forward<R>(r)),
+            ranges::views::all(std::forward<P>(p)));
+    } else {
+      using Pattern = ranges::single_view<ranges::range_value_t<R>>;
+#if __cplusplus >= 202302L
+      if constexpr (Lazy)
+        return ranges::lazy_split_view<V, Pattern>(std::forward<R>(r),
+                                                   std::forward<P>(p));
+      else
+#endif
+        return ranges::split_view<V, Pattern>(std::forward<R>(r),
+                                              std::forward<P>(p));
+    }
+  }
+  template <class P>
+    requires constructible_from<decay_t<P>, P>
+  constexpr auto operator()(P &&p) const {
+    return Bound<SplitAdaptor, decay_t<P>>(std::forward<P>(p));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+#if __cplusplus >= 202302L
+inline constexpr __cf_ranges::SplitAdaptor<true> lazy_split{};
+inline constexpr __cf_ranges::SplitAdaptor<false> split{};
+#else
+inline constexpr __cf_ranges::SplitAdaptor<true> split{};
+#endif
+} // namespace std::ranges::views

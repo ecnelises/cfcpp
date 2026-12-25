@@ -112,6 +112,35 @@ A common, sized base lets the end iterator carry the count. The
 also requires forward traversal. The [single-pass test](../tests/conformance/cases/library/view-enumerate-common.cpp)
 records which editions return a sentinel here.
 
+## Splitting a range into fields
+
+[`views::split`](../lib/c++/include/__cf/range_split) accepts a delimiter
+element or a range of delimiters forming one pattern. Consecutive matches
+produce empty fields. An empty pattern splits a nonempty input into
+one-element fields.
+
+* The [C++20 outer iterator](https://timsong-cpp.github.io/cppwp/n4861/range.split.outer)
+  scans lazily, resumes at a mismatch and omits the empty field after a
+  final delimiter. Single-pass input needs a statically known pattern
+  size of zero or one.
+* The [C++23 split view](https://timsong-cpp.github.io/cppwp/n4950/range.split.view)
+  accepts forward ranges. It caches the first match and produces
+  subranges of the underlying iterators, preserving contiguous access.
+  [Copying a view](../tests/conformance/cases/library/view-split-cache.cpp)
+  invalidates the cached match in the copy.
+* [`views::lazy_split`](../lib/c++/include/__cf/range_lazy_split) provides
+  lazy fields in C++23 and later. On input streams a field shares the
+  cursor with the outer iterator. Advancing to the next field
+  [skips any remaining elements](../tests/conformance/cases/library/view-lazy-split-input.cpp).
+
+Both C++23 adaptors handle [overlapping candidates](../tests/conformance/cases/library/view-split-overlap.cpp)
+and keep a [trailing empty field](../tests/conformance/cases/library/view-split-sentinel.cpp).
+The [prefix tests](../tests/conformance/cases/library/view-split-matrix.cpp)
+compare the positions and lengths of the fields with a separate index scan.
+In [C++26](https://timsong-cpp.github.io/cppwp/n5050/range.lazy.split.view)
+the const `begin()` member of `lazy_split_view` also requires a pattern
+that supports forward traversal through a const object.
+
 ## Input streams
 
 [`views::istream<T>`](../lib/c++/include/__cf/range_istream) accepts an
@@ -140,7 +169,7 @@ can also consume the stream in one pass.
 ## Re-test
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk|slide|elements|enumerate)-|/ranges-to-"'
+make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk|slide|elements|enumerate|split|lazy-split)-|/ranges-to-"'
 ~~~
 
 The `cf-test` marker for each test case lists the applicable version, clause, and expected result. External implementation comparisons additionally include `--reference g++`, and configurations where version macros or library feature macros have not yet reached the target value are reported as skipped. The individual tests constrain only specific observable behaviors and do not yet exhaustively constrain degradation, iterator combinations, exception paths, or complexity upper bounds.

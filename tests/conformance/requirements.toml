@@ -805,16 +805,80 @@ boundary = ["library/view-while-generator"]
 
 [split-delimiter]
 clause = "range.split.overview"
-claim = "Split a sequence of integers at a single-element delimiter."
-support = "unimplemented"
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::split(a, 2);\n", code = "E.lookup.name", line = 3 }
+claim = "Separate elements on a single delimiter or a multi-element pattern, preserving element references."
+support = "implemented"
+positive = ["library/view-split-basic", "library/view-split-adjacent", "library/view-split-pattern"]
+negative = ["diagnostics/view-split-bad"]
+boundary = ["library/view-split-empty", "library/view-split-singleton"]
+difference = ["library/view-split-trailing", "library/view-split-overlap"]
+
+[split-redesign]
+clause = "range.split.view"
+claim = "Switch from lazy fields on input ranges to subranges on forward ranges in C++23 and cache the first match."
+support = "implemented"
+difference = ["library/view-split-input", "library/view-split-type", "library/view-split-const"]
+
+[split-input]
+clause = "range.split.outer"
+claim = "Share an input cursor across fields and limit input patterns to a statically known width of at most one."
+support = "implemented"
+years = [20]
+positive = ["library/view-split-skip"]
+negative = ["diagnostics/view-split-tiny"]
+
+[split-subranges]
+clause = "range.split.iterator"
+claim = "Return the subrange to the next delimiter and distinguish a pending trailing field from the end."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-split-single", "library/view-split-common", "library/view-split-join", "library/view-split-matrix"]
+negative = ["diagnostics/view-split-stream"]
+boundary = ["library/view-split-partial", "library/view-split-cache"]
+
+[split-sentinel]
+clause = "range.split.sentinel"
+claim = "Delay equality with a non-common end until after the final empty field."
+support = "implemented"
+years = [23, 26]
+boundary = ["library/view-split-sentinel"]
 
 [split-lazy-delimiter]
 clause = "range.lazy.split.overview"
-claim = "Expose the lazy split adaptor for a single-element delimiter."
-support = "unimplemented"
+claim = "Traverse fields lazily using a single element or a delimiter range."
+support = "implemented"
 years = [23, 26]
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::lazy_split(a, 2);\n", code = "E.lookup.name", line = 3 }
+positive = ["library/view-lazy-split-basic", "library/view-lazy-split-pattern", "library/view-lazy-split-adjacent"]
+boundary = ["library/view-lazy-split-empty", "library/view-lazy-split-singleton", "library/view-lazy-split-trailing", "library/view-lazy-split-overlap", "library/view-lazy-split-partial"]
+
+[split-lazy-input]
+clause = "range.lazy.split.outer"
+claim = "Allow single-pass input only with a statically tiny pattern and share the cursor with the current field."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-lazy-split-input", "library/view-lazy-split-shared"]
+negative = ["diagnostics/view-lazy-split-tiny", "diagnostics/view-lazy-split-dynamic"]
+boundary = ["library/view-lazy-split-input-empty"]
+
+[split-lazy-inner]
+clause = "range.lazy.split.inner"
+claim = "Preserve underlying references and stop testing at the last matched delimiter element."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-lazy-split-inner", "library/view-lazy-split-move"]
+boundary = ["library/view-lazy-split-probe", "library/view-split-matrix"]
+
+[split-lazy-const]
+clause = "range.lazy.split.view"
+claim = "Require a const forward pattern for the const begin member starting in C++26."
+support = "implemented"
+years = [23, 26]
+difference = ["library/view-lazy-split-mutable"]
+
+[split-lazy-availability]
+clause = "ranges.syn"
+claim = "Introduce lazy_split in C++23."
+support = "implemented"
+difference = ["library/view-lazy-split-version"]
 
 [enumerate-indices]
 clause = "range.enumerate.overview"

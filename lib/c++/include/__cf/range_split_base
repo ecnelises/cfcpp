@@ -1,0 +1,43 @@
+#pragma once
+#include <__cf/indirect_callable>
+#include <__cf/range_adaptor>
+#include <__cf/range_single>
+#include <__cf/subrange>
+
+namespace std::__cf_ranges {
+template <size_t> struct ConstantWidth {};
+template <class P>
+concept TinyPattern = ranges::sized_range<P> && requires {
+  typename ConstantWidth<P::size()>;
+} && (P::size() <= 1);
+
+template <class V, class P, bool Lazy>
+concept CanSplit =
+    ranges::view<V> && ranges::view<P> && ranges::input_range<V> &&
+    ranges::forward_range<P> &&
+    (ranges::forward_range<V> || (Lazy && TinyPattern<P>)) &&
+    indirectly_comparable<ranges::iterator_t<V>, ranges::iterator_t<P>,
+                          ranges::equal_to>;
+
+// Advance a trial cursor only through the matching prefix. Multi-element
+// patterns require a forward base so the next search can restart one
+// element after the original candidate.
+template <bool Consume = true, class I, class S, class J, class T>
+constexpr bool match_delimiter(I &it, S end, J p, T stop) {
+  while (p != stop) {
+    if (it == end || !ranges::equal_to{}(*it, *p))
+      return false;
+    ++p;
+    // A lazy inner sentinel tests a delimiter without stepping past it.
+    if constexpr (!Consume)
+      if (p == stop)
+        return true;
+    ++it;
+  }
+  return true;
+}
+template <class V, class P> struct SplitState {
+  V source = V();
+  P pattern = P();
+};
+} // namespace std::__cf_ranges

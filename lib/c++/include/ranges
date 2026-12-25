@@ -22,6 +22,7 @@
 #include <__cf/range_single>
 #include <__cf/range_slice>
 #include <__cf/range_slide>
+#include <__cf/range_split>
 #include <__cf/range_stride>
 #include <__cf/range_take>
 #include <__cf/range_to>
