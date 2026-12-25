@@ -32,6 +32,8 @@ Json describe(const Description &type) {
               {"const", type.constant},
               {"volatile", type.vol},
               {"layers", std::move(layers)}};
+  if (type.is_enum)
+    result["enum"] = true;
   if (type.specialization) {
     Json::Array args;
     for (auto &arg : type.arguments) {
@@ -142,6 +144,10 @@ Description type(const Json &row, unsigned depth = 0) {
   Description result{row.at("base").str(), row.at("const").boolean(),
                      row.at("volatile").boolean()};
   result.record = row.at("record").boolean();
+  if (!row.get("enum").null()) {
+    result.is_enum = row.at("enum").boolean();
+    require(!(result.record && result.is_enum));
+  }
   if (!row.get("specialization").null()) {
     result.specialization = row.at("specialization").boolean();
     require(result.specialization && result.record);
@@ -462,6 +468,31 @@ Json ModuleDeclarations::json() const {
       row["target"] = describe(*def.target);
     patterns.push_back(std::move(row));
   }
+  Json::Array enum_list;
+  for (auto &[name, entry] : enums) {
+    Json::Array items;
+    auto parsed_kind = DependentValue::integral_kind(entry.underlying);
+    bool is_signed = parsed_kind && DependentValue::signed_kind(*parsed_kind);
+    for (auto &e : entry.enumerators) {
+      Json val;
+      if (parsed_kind && *parsed_kind == K::Bool)
+        val = e.bits != 0;
+      else if (is_signed)
+        val = to_string(int64_t(e.bits));
+      else
+        val = to_string(e.bits);
+      items.emplace_back(Json{
+          {"name", e.name}, {"location", site(e.location)}, {"value", val}});
+    }
+    enum_list.emplace_back(Json{{"name", name},
+                                {"location", site(entry.location)},
+                                {"underlying", entry.underlying},
+                                {"exported", entry.exported},
+                                {"defined", entry.defined},
+                                {"scoped", entry.scoped},
+                                {"fixed_base", entry.fixed_base},
+                                {"enumerators", std::move(items)}});
+  }
   Json result{{"format", "cfcpp.declarations/1"},
               {"location", site(location)},
               {"imports", std::move(dependencies)},
@@ -470,6 +501,8 @@ Json ModuleDeclarations::json() const {
               {"aliases", std::move(types)},
               {"templates", std::move(patterns)},
               {"functions", std::move(declarations)}};
+  if (!enum_list.empty())
+    result["enums"] = std::move(enum_list);
   if (!variables.empty())
     result["objects"] = std::move(variables);
   return result;
@@ -514,6 +547,51 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                    row.at("imported").boolean()})
                 .second);
   }
+  if (!stored.get("enums").null())
+    for (auto &row : stored.at("enums").array()) {
+      auto id = qualified(row);
+      auto &underlying = row.at("underlying").str();
+      auto parsed_kind = DependentValue::integral_kind(underlying);
+      require(parsed_kind.has_value());
+      Enum entry{site(row),
+                 underlying,
+                 row.at("exported").boolean(),
+                 row.at("defined").boolean(),
+                 row.at("scoped").boolean(),
+                 row.at("fixed_base").boolean()};
+      require(entry.defined || entry.fixed_base);
+      FileSet seen;
+      for (auto &e : row.at("enumerators").array()) {
+        require(entry.defined);
+        auto &ename = e.at("name").str();
+        identifier(ename, dialect);
+        require(seen.insert(ename).second);
+        uint64_t bits = 0;
+        if (*parsed_kind == K::Bool)
+          bits = e.at("value").boolean() ? 1 : 0;
+        else if (*parsed_kind == K::Char) {
+          auto &val = e.at("value");
+          if (val.data.index() == 3) {
+            const auto &s = val.str();
+            int64_t signed_val = 0;
+            auto parsed =
+                std::from_chars(s.data(), s.data() + s.size(), signed_val);
+            if (parsed.ec == std::errc{} && parsed.ptr == s.data() + s.size()) {
+              require(signed_val >= -128 && signed_val <= 255);
+              bits = uint64_t(signed_val) & 0xffu;
+            } else
+              require(false);
+          } else {
+            auto n = val.number();
+            require(n >= -128 && n <= 255);
+            bits = uint64_t(n) & 0xffu;
+          }
+        } else
+          bits = read_integral_value(*parsed_kind, e.at("value"));
+        entry.enumerators.push_back({ename, site(e), bits});
+      }
+      require(result.enums.emplace(id, std::move(entry)).second);
+    }
   for (auto &row : stored.at("records").array()) {
     auto id = qualified(row);
     auto &key = row.at("key").str();

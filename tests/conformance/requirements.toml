@@ -2747,3 +2747,10 @@ claim = "Non-local declarations in a module interface outside its private fragme
 support = "partial"
 positive = ["modules/module-exposure-private"]
 negative = ["diagnostics/module-exposure-function", "diagnostics/module-exposure-alias", "diagnostics/module-exposure-member"]
+
+[module-enums]
+clause = "dcl.enum"
+claim = "Scoped, unscoped, and opaque fixed-base enumerations round-trip through semantic module interfaces including enumerator values, default member initializers, constexpr objects, and C++26 reflection queries."
+support = "partial"
+positive = ["modules/semantic-enums"]
+boundary = ["modules/reflect-semantic-enums"]

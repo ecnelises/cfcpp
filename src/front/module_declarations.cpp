@@ -70,6 +70,15 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
       if (it == ctx.names.end() || it->second != type->plain)
         unsupported(loc, "an unbound class type");
     }
+  } else if (type->k == K::Enum) {
+    if (type->unit_local || type->plain->name.contains(".__local."))
+      unsupported(loc, "a local enumeration type");
+    auto rel = ModuleVisibility::relative(type->plain->name);
+    auto it = ctx.names.find(scope.prefix + "::" + string(rel));
+    if (it == ctx.names.end() || it->second != type->plain)
+      unsupported(loc, "an unbound enumeration type");
+    result.is_enum = true;
+    result.base = rel;
   } else {
     if (type->k > K::Null)
       unsupported(loc, "type '" + type->name + "'");
@@ -150,6 +159,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     if (found == ctx.names.end() || !point.epoch)
       unsupported(point.site, "a type declaration");
     auto target = found->second;
+    if (target->k == K::Enum && target->name == name)
+      continue;
     if (target->object() && target->name == name) {
       result.records.emplace(name.substr(prefix.size()),
                              Aggregate::capture(ctx, scope, *target->record));
@@ -166,6 +177,7 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         Alias{location, Type::capture(ctx, scope, found->second, location),
               ctx.modules->exported_names.contains(name)});
   }
+  result.capture_enums(ctx, scope);
   result.capture_objects(ctx, scope);
   result.capture_templates(ctx, scope);
   for (auto &[name, entry] : scope.published)
@@ -244,6 +256,13 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
     if (!formed)
       fail(loc, formed.error().what(), "E.module.image");
     target = *formed;
+  } else if (is_enum) {
+    auto found = ctx.names.find(scope.prefix + "::" + base);
+    if (found == ctx.names.end() || found->second->k != K::Enum ||
+        ModuleVisibility::relative(found->second->name) != base)
+      fail(loc, "unknown enumeration type in module interface",
+           "E.module.image");
+    target = found->second;
   } else if (record) {
     auto found = ctx.names.find(scope.prefix + "::" + base);
     if (found == ctx.names.end() || !found->second->object() ||
@@ -278,6 +297,95 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
   return type;
 }
 
+void ModuleDeclarations::capture_enums(const Context &ctx,
+                                       const ModuleScope &scope) {
+  auto prefix = scope.prefix + "::";
+  for (auto &[name, point] : ctx.declarations.types) {
+    if (!name.starts_with(prefix) || point.imported)
+      continue;
+    auto found = ctx.names.find(name);
+    if (found == ctx.names.end())
+      continue;
+    auto t = found->second;
+    if (t->k != K::Enum || t->name != name)
+      continue;
+    if (t->unit_local || t->name.contains(".__local.") ||
+        ctx.type_access.contains(name))
+      unsupported(point.site, "a local or nested enumeration");
+    if (!t->elem || !t->elem->plain->integral())
+      unsupported(point.site, "an enumeration without an integral base");
+    auto location = point.site;
+    if (ctx.opt.dialect.year >= 26 && ctx.reflections) {
+      if (auto site = ctx.reflections->enum_locations.find(t);
+          site != ctx.reflections->enum_locations.end())
+        location = site->second.first;
+    }
+    Enum entry{location,
+               t->elem->plain->name,
+               ctx.modules->exported_names.contains(name),
+               ctx.enumerators.contains(t),
+               t->scoped,
+               t->fixed_base};
+    if (entry.defined) {
+      for (auto *v : ctx.enumerators.at(t)) {
+        if (!v->folded)
+          unsupported(v->loc, "an enumerator without a constant value");
+        entry.enumerators.push_back({v->name, v->loc, v->folded->bits});
+      }
+    }
+    enums.emplace(name.substr(prefix.size()), std::move(entry));
+  }
+}
+
+void ModuleDeclarations::restore_enums(Context &ctx, ModuleScope &scope) const {
+  for (auto &[name, entry] : enums) {
+    auto id = scope.prefix + "::" + name;
+    if (ctx.namespaces.contains(id) || ctx.names.contains(id) ||
+        ctx.overloads.contains(id) || ctx.generic.contains(id) ||
+        ctx.globals.contains(id))
+      fail(entry.location, "conflicting enumeration in module interface",
+           "E.module.image");
+    auto base_it = ctx.types.builtins.find(entry.underlying);
+    if (base_it == ctx.types.builtins.end() || !base_it->second->integral())
+      fail(entry.location, "invalid enumeration base in module interface",
+           "E.module.image");
+    auto base = base_it->second;
+    auto t = ctx.types.add({K::Enum, id, base->size(), base->align()});
+    t->elem = base;
+    t->scoped = entry.scoped;
+    t->fixed_base = entry.fixed_base;
+    ctx.names.emplace(id, t);
+    ctx.declarations.bind(ctx.declarations.types, id, entry.location);
+    if (ctx.opt.dialect.year >= 26)
+      reflections(ctx).enum_locations.try_emplace(t, entry.location, nullptr);
+    if (entry.exported)
+      scope.publish_type(ctx, id, t);
+    if (entry.defined) {
+      auto &members = ctx.enumerators[t];
+      for (auto &e : entry.enumerators) {
+        auto v = ctx.variable(e.name, t, e.location, Storage::Enumerator);
+        v->constant = true;
+        v->folded = ctx.literal(e.location, t, e.bits);
+        if (!ctx.globals.emplace(id + "::" + e.name, v).second)
+          fail(e.location, "duplicate enumerator in module interface",
+               "E.module.image");
+        members.push_back(v);
+        if (!entry.scoped) {
+          auto encl_rel =
+              scope_of(name).empty() ? e.name : scope_of(name) + "::" + e.name;
+          auto encl_id = scope.prefix + "::" + encl_rel;
+          if (!ctx.globals.emplace(encl_id, v).second)
+            fail(e.location, "conflicting enumerator in module interface",
+                 "E.module.image");
+          ctx.declarations.bind(ctx.declarations.objects, encl_id, e.location);
+          if (entry.exported)
+            scope.publish_object(ctx, encl_id, *v);
+        }
+      }
+    }
+  }
+}
+
 void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   auto path = [&](const string &name) { return scope.prefix + "::" + name; };
   for (auto &[name, space] : spaces) {
@@ -304,6 +412,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       scope.binding(id).is_namespace = true;
     }
   }
+  restore_enums(ctx, scope);
   declare_records(ctx, scope);
   restore_templates(ctx, scope);
   define_records(ctx, scope);

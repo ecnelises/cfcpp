@@ -26,6 +26,7 @@ struct ModuleDeclarations {
     bool constant = false, vol = false;
     vector<Layer> layers;
     bool record = false;
+    bool is_enum = false;
     bool specialization = false;
     bool complete = false;
     vector<Argument> arguments;
@@ -138,6 +139,17 @@ struct ModuleDeclarations {
     Type target;
     bool exported;
   };
+  struct Enum {
+    struct Enumerator {
+      string name;
+      Loc location;
+      uint64_t bits;
+    };
+    Loc location;
+    string underlying;
+    bool exported, defined, scoped, fixed_base;
+    vector<Enumerator> enumerators;
+  };
   struct Import {
     string name;
     Loc location;
@@ -151,6 +163,7 @@ struct ModuleDeclarations {
   Loc location;
   vector<Import> imports;
   std::map<string, Space> spaces;
+  std::map<string, Enum> enums;
   std::map<string, Aggregate> records;
   std::map<string, Alias> aliases;
   std::map<string, Object> objects;
@@ -167,6 +180,8 @@ struct ModuleDeclarations {
   void restore_objects(Context &ctx, ModuleScope &scope) const;
   void capture_templates(const Context &ctx, const ModuleScope &scope);
   void restore_templates(Context &ctx, ModuleScope &scope) const;
+  void capture_enums(const Context &ctx, const ModuleScope &scope);
+  void restore_enums(Context &ctx, ModuleScope &scope) const;
   void declare_records(Context &ctx, ModuleScope &scope) const;
   void define_records(Context &ctx, ModuleScope &scope) const;
   static ModuleDeclarations capture(Context &ctx, const ModuleUnit &unit,

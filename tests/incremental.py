@@ -204,6 +204,20 @@ export int sum(const Pair<int, 2> &p) { return p.items[0] + p.items[1]; }
             report = self.build(*flags, result=43)
             self.assertEqual(self.compiled(report), {"pair_api.cppm"})
 
+        def test_semantic_enums(self):
+            code = """export module enum_api;
+export enum class Color : unsigned char { Red = 1, Blue = 41 };
+export int get(Color c){return static_cast<int>(c);}
+"""
+            self.write("enum_api.cppm", code)
+            self.write("main.cpp", "import enum_api;\nint main(){return get(Color::Red) + get(Color::Blue);}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=enum_api", "enum_api.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("enum_api.cppm", code.replace("Blue = 41", "Blue = 40"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"enum_api.cppm", "main.cpp"})
+
         def test_semantic_member_defaults(self):
             code = """export module cfg_defaults;
 export struct Settings { int value = 42; };

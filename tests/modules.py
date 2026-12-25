@@ -784,6 +784,57 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=cycle.cfmi", "use_cycle.cpp")
 
+        def test_semantic_enums(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("enums.cppm", "semantic-enums.cpp",
+                         "reflect-semantic-enums.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "enums.cppm",
+                        "--module-semantic-only", "-o", "enums.cfmi")
+            saved = json.loads((self.path / "enums.cfmi").read_text())
+            (self.path / "enums.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=enums.cfmi", "semantic-enums.cpp")
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=enums.cfmi",
+                        "reflect-semantic-enums.cpp")
+            # Native build & execute with sources deleted.
+            self.fixture("enums.cppm")
+            self.invoke("", "-std=c++23", "-c", "enums.cppm", "-o", "enums.o",
+                        "--module-semantic-only",
+                        "--module-output=enums-nat.cfmi")
+            (self.path / "enums.cppm").unlink()
+            self.invoke("", "-std=c++23", "-O2",
+                        "--module-file=enums-nat.cfmi", "semantic-enums.cpp",
+                        "enums.o", "-o", "enums-app")
+            self.assertEqual(subprocess.run([self.path / "enums-app"], timeout=15).returncode, 42)
+            # C++26 native build & execute with reflection assertions & sources deleted.
+            self.fixture("enums.cppm")
+            self.invoke("", "-std=c++26", "-c", "enums.cppm", "-o", "enums26.o",
+                        "--module-semantic-only",
+                        "--module-output=enums26-nat.cfmi")
+            (self.path / "enums.cppm").unlink()
+            self.invoke("", "-std=c++26", "-O2",
+                        "--module-file=enums26-nat.cfmi",
+                        "reflect-semantic-enums.cpp", "enums26.o", "-o",
+                        "enums26-app")
+            self.assertEqual(subprocess.run([self.path / "enums26-app"], timeout=15).returncode, 42)
+            # Corrupt enum JSON cases.
+            self.write("use.cpp", "import enums;")
+            for corrupt in (
+                    lambda d: next(e for e in d["enums"] if e["name"] == "Code").update(
+                        fixed_base=False),
+                    lambda d: next(e for e in d["enums"] if e["name"] == "Color")[
+                        "enumerators"][0].update(value="999"),
+                    lambda d: next(e for e in d["enums"] if e["name"] == "Mode")[
+                        "enumerators"].append({"name": "Fast", "location": {"file": "enums.cppm", "line": 4, "column": 1}, "value": "1"})):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_member_defaults(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("defaults.cppm", "member-defaults.cpp",

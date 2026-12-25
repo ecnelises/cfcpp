@@ -43,6 +43,11 @@ bool ModuleDeclarations::Object::valid_value(Ty type, string_view bytes,
     }
     return true;
   }
+  if (type->k == K::Enum) {
+    if (type->elem->k == K::Bool)
+      return scalar_bits(bytes) <= 1;
+    return true;
+  }
   if (!type->scalar() || bytes.size() > 8)
     return false;
   if (type->k == K::Bool)
@@ -56,7 +61,7 @@ bool usable(const Variable &v, string_view bytes) {
     return !v.external && bytes.size() == 8 &&
            !ModuleDeclarations::Object::scalar_bits(bytes);
   return !v.external && const_object(v.type) &&
-         (v.constant || v.type->integral()) &&
+         (v.constant || v.type->integral() || v.type->k == K::Enum) &&
          bytes.size() <= ModuleDeclarations::Object::max_bytes &&
          ModuleDeclarations::Object::valid_value(v.type, bytes);
 }
@@ -83,6 +88,8 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
     if (found == ctx.globals.end() || !point.epoch)
       unsupported(point.site, "an object declaration");
     auto &v = *found->second;
+    if (v.storage == Storage::Enumerator)
+      continue;
     if (v.storage != Storage::Global || v.owner || v.name != id || v.binding ||
         v.block_static || v.is_static || v.anonymous_union || v.indeterminate ||
         v.no_unique_address || v.type->k == K::RRef ||

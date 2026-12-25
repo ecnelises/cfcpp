@@ -77,7 +77,8 @@ library requirement with a reproducible example.
    logical defaults), constant default member initializers on ordinary
    aggregates and lazy default member initializers on aggregate class
    templates, concrete class template specializations in exported
-   signatures, aliases, records and objects, dependent array bounds,
+   signatures, aliases, records and objects, scoped, unscoped and
+   opaque fixed-base enumerations, dependent array bounds,
    aggregate deduction and re-exported dependencies. Extend this
    representation to non-integral constant arguments and non-constant
    or `this`-dependent member initializers.
