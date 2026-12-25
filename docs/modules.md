@@ -244,6 +244,13 @@ its initializer can leave the semantic interface unchanged. The
 [incremental tests](../tests/incremental.py) also change an exported
 constant and check recompilation through a re-export.
 
+A constexpr array or aggregate can carry up to 64 KiB of target data.
+The importer checks embedded booleans and null pointers recursively
+against the reconstructed layout. [This example](../tests/conformance/cases/modules/object-aggregate.cpp)
+uses one imported element as a class template argument and takes
+the address of another through two translation units. A mutable field
+remains writable at run time and cannot supply a constant value.
+
 The alias entry contains a target type, declaration location and export
 flag. Re-exporting a name preserves the original module's type binding.
 [Alias reflection](https://eel.is/c++draft/expr.reflect) can then distinguish
@@ -287,8 +294,9 @@ A provider with an unsupported declaration or dependency reports
 templates, constrained aliases, packs, constant parameters of other types,
 default function arguments, bases, member functions, member initializers,
 inline functions, inline variables without a supported constant value,
-objects with internal linkage, reference variables, constants requiring
-relocations, header units and partitions.
+objects with internal linkage, reference variables, constants containing
+unions or volatile fields, constants requiring relocations, header units
+and partitions.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
 

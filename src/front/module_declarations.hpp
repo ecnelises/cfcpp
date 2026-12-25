@@ -26,6 +26,7 @@ struct ModuleDeclarations {
     Ty intern(Context &ctx, const ModuleScope &scope, const Loc &loc) const;
   };
   struct Object {
+    static constexpr size_t max_bytes = 65536;
     Loc location;
     Type type;
     int alignment;

@@ -530,6 +530,51 @@ static_assert(sizeof(typename [:p:]) == 42);""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def check_semantic_program(self, module, case, years=(20, 23, 26)):
+            """Link the provider and consumer after discarding the provider source."""
+            self.fixture(case + ".cpp")
+            for year in years:
+                for vm in (False, True):
+                    with self.subTest(year=year, vm=vm):
+                        self.fixture(module + ".cppm")
+                        common = (f"-std=c++{year}",)
+                        emit = ("--target=vm", "--emit-ir") if vm else ("-c",)
+                        flags = (*common, *emit, "-O2")
+                        parts = [name + (".cfir" if vm else ".o") for name in ("api", "main")]
+                        self.invoke("", *flags, module + ".cppm", "-o", parts[0],
+                                    "--module-output=api.cfmi", "--module-semantic-only")
+                        (self.path / (module + ".cppm")).unlink()
+                        self.invoke("", *flags, "--module-file=api.cfmi", case + ".cpp",
+                                    "-o", parts[1])
+                        if vm:
+                            self.check_result(*common, *parts)
+                        else:
+                            self.invoke("", *parts, "-o", "app")
+                            self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+
+        def test_semantic_aggregate_constants(self):
+            self.check_semantic_program("readings", "object-aggregate")
+            self.fixture("object-aggregate-mutable.cpp")
+            flags = ("-std=c++26", "--target=vm", "-fsyntax-only")
+            self.diagnostic("E.constexpr", *flags, "--module-file=api.cfmi",
+                            "object-aggregate-mutable.cpp")
+            saved = (self.path / "api.cfmi").read_text()
+            self.write("use.cpp", "import readings;")
+            for at, byte in ((4, 2), (12, 7), (16, 1), (23, 1), (24, 0)):
+                # Keep the public index consistent with the damaged definition.
+                # The importer must still validate its contents against the type.
+                with self.subTest(at=at):
+                    image = json.loads(saved)
+                    objects = image["units"][0]["declarations"]["objects"]
+                    frame = next(v for v in objects if v["name"] == "frame")
+                    data = bytearray.fromhex(frame["value"])
+                    data[at:at + 1] = bytes([byte])
+                    frame["value"] = data.hex()
+                    entry = next(v for v in image["exports"] if v["name"] == "frame")
+                    entry["object"]["value"] = frame["value"]
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_arrays(self):
             self.write("layout.cppm", """export module layout;
 export struct ZItem { int n; };

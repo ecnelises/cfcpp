@@ -565,7 +565,9 @@ multiple import paths. The export binding follows the definition
 when it replaces an earlier extern declaration. Ordinary definitions
 stay in the provider. The importer emits an inline constant with
 the same weak symbol. It checks each constant's byte count and scalar
-representation before reconstructing its initializer. This separates
+representation against the layout, including nested arrays and fields.
+It uses the ordinary static storage builder, including its alignment,
+weak definition and thread storage rules. This separates
 the value used for constant evaluation from the storage selected by
 an address expression.
 

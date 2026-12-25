@@ -1,12 +1,59 @@
+#include "front/lower.hpp"
 #include "front/modules.hpp"
 #include <algorithm>
 #include <bit>
 
 namespace cf::front {
 namespace {
-bool usable(Ty type, bool constant) {
-  return type->scalar() && type->is_const && !type->is_volatile &&
-         (constant || type->integral());
+uint64_t scalar_bits(string_view value) {
+  uint64_t bits = 0;
+  for (size_t i = value.size(); i; --i)
+    bits = (bits << 8) | uint8_t(value[i - 1]);
+  return bits;
+}
+
+// Validate the target representation against the layout computed by
+// the importer. An aggregate can contain a bool or a pointer at any
+// depth. Never interpret serialized integers as object addresses.
+bool valid_value(Ty type, string_view bytes, size_t depth = 0) {
+  if (depth >= ModuleDeclarations::max_layers || type->ref() ||
+      type->is_volatile || bytes.size() != size_t(type->size()))
+    return false;
+  if (type->array()) {
+    auto stride = type->elem->size();
+    for (int i = 0; i < type->count; ++i)
+      if (!valid_value(type->elem, bytes.substr(i * stride, stride), depth + 1))
+        return false;
+    return true;
+  }
+  if (type->object()) {
+    auto &record = *type->record;
+    if (record.is_union || !record.aggregate())
+      return false;
+    for (auto field : record.fields) {
+      auto part = field->type;
+      if (part->ref() || part->is_volatile)
+        return false;
+      if (field->is_bit_field())
+        continue;
+      if (!valid_value(part, bytes.substr(field->offset, part->size()),
+                       depth + 1))
+        return false;
+    }
+    return true;
+  }
+  if (!type->scalar() || bytes.size() > 8)
+    return false;
+  if (type->k == K::Bool)
+    return scalar_bits(bytes) <= 1;
+  return !(type->ptr() || type->k == K::Null) || scalar_bits(bytes) == 0;
+}
+
+bool usable(const Variable &v, string_view bytes) {
+  return !v.external && const_object(v.type) &&
+         (v.constant || v.type->integral()) &&
+         bytes.size() <= ModuleDeclarations::Object::max_bytes &&
+         valid_value(v.type, bytes);
 }
 
 [[noreturn]] void invalid(const Loc &loc, string message) {
@@ -15,8 +62,9 @@ bool usable(Ty type, bool constant) {
 } // namespace
 
 string ModuleDeclarations::Object::representation(const Variable &v) {
-  if (!v.external && usable(v.type, v.constant) && v.folded && v.image &&
-      v.image->fixups.empty())
+  if (v.image && v.image->fixups.empty() && v.image->active.empty() &&
+      v.image->inactive.empty() && (v.constant || v.folded) &&
+      usable(v, v.image->bytes))
     return v.image->bytes;
   return {};
 }
@@ -79,20 +127,14 @@ void ModuleDeclarations::restore_objects(Context &ctx,
     // As for a replay import, only inline definitions emit storage.
     v->imported = !v->inline_storage;
     if (!entry.value.empty()) {
-      if (v->external || !usable(type, v->constant) ||
-          entry.value.size() != size_t(type->size()))
+      if (!usable(*v, entry.value))
         invalid(loc, "invalid object initializer");
-      uint64_t bits = 0;
-      for (auto i = entry.value.size(); i; --i)
-        bits = (bits << 8) | uint8_t(entry.value[i - 1]);
-      if ((type->k == K::Bool && bits > 1) ||
-          ((type->ptr() || type->k == K::Null) && bits))
-        invalid(loc, "invalid scalar representation");
-      v->folded = ctx.literal(loc, type->plain, bits);
-      v->init = v->folded;
-      static_initialize(ctx, *v, true);
-      if (Object::representation(*v) != entry.value)
-        invalid(loc, "inconsistent scalar initialization");
+      v->image = static_storage(*v);
+      v->image->bytes = entry.value;
+      if (type->scalar()) {
+        v->folded = ctx.literal(loc, type->plain, scalar_bits(entry.value));
+        v->init = v->folded;
+      }
     } else if (v->constant || v->inline_storage)
       invalid(loc, "missing object initializer");
     ctx.globals.emplace(id, v);

@@ -11,6 +11,7 @@ ir::Op unary_operation(string_view op);
 ir::Op operation(const string &op);
 bool needs_destruction(Ty type);
 bool const_object(Ty type);
+ir::Data static_storage(const Variable &var);
 bool has_mutable(Ty type);
 string mutable_mask(Ty type);
 bool discarded_read(Expr e);

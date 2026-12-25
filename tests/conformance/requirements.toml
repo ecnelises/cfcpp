@@ -2615,3 +2615,11 @@ support = "partial"
 years = [26]
 positive = ["modules/reflect-object-binding"]
 boundary = ["library/reflect-constant"]
+
+[module-aggregate-constant]
+clause = "module.reach"
+claim = "A reachable constexpr aggregate supplies its non-mutable subobject values to constant evaluation in an importing unit, including class template arguments."
+support = "partial"
+positive = ["modules/object-aggregate"]
+negative = ["modules/object-aggregate-mutable"]
+boundary = ["modules/object-binding"]

@@ -128,6 +128,23 @@ export constexpr int amount = 2;
             self.assertNotEqual(api.read_bytes(), saved)
             self.assertEqual(self.compiled(self.build(*flags, result=44)), set())
 
+        def test_semantic_aggregate_constant(self):
+            code = """export module table;
+export struct Cell { int count; bool valid; };
+export constexpr Cell rows[] = {{2, true}, {40, false}};
+"""
+            self.write("table.cppm", code)
+            self.write("main.cpp", """import table;
+constexpr int size = rows[0].count + rows[1].count;
+int main(){return size;}""")
+            self.write("other.cpp", "int unrelated(){return 1;}")
+            flags = ("--semantic-module=table", "table.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("table.cppm", code.replace("{40,", "{39,"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"table.cppm", "main.cpp"})
+            self.assertIn("imports", report["main.cpp"]["reasons"])
+
         def test_semantic_layout(self):
             code = """export module schema;
 export struct Row { int key; int value; };

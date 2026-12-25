@@ -404,7 +404,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       require(row.get("symbol").null());
       if (!row.get("value").null()) {
         auto &text = row.at("value").str();
-        require(!text.empty() && text.size() <= 16 && text.size() % 2 == 0 &&
+        require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
+                text.size() % 2 == 0 &&
                 text.find_first_not_of("0123456789abcdef") == string::npos);
         v.value = unhex(text);
       }

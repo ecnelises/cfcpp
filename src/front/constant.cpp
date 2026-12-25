@@ -158,7 +158,9 @@ bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
     d.bytes.at(pos + i) = char(value->bits >> (8 * i));
   return true;
 }
-ir::Data storage(const Variable &v) {
+} // namespace
+
+ir::Data static_storage(const Variable &v) {
   auto t = v.type;
   ir::Data data{v.symbol, string(t->ref() ? 8 : t->size(), '\0'),
                 std::max(t->ref() ? 8 : t->align(), v.alignment), v.is_static,
@@ -167,6 +169,8 @@ ir::Data storage(const Variable &v) {
   data.thread_storage = v.thread_storage;
   return data;
 }
+
+namespace {
 void add_globals(Context &ctx, ir::Module &module, bool complete) {
   module.data = ctx.strings;
   emit_exceptions(ctx, module, !complete);
@@ -212,7 +216,7 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
           d.readonly = false;
       }
     } else if (complete) {
-      auto &d = module.data.emplace_back(storage(v));
+      auto &d = module.data.emplace_back(static_storage(v));
       if (v.init) {
         d.readonly = false;
       }
@@ -220,7 +224,7 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
                !v.symbol.empty()) {
       // Addresses of static objects may participate in constant expressions
       // even when their values are not usable in constant expressions.
-      module.data.emplace_back(storage(v)).readonly = false;
+      module.data.emplace_back(static_storage(v)).readonly = false;
     }
   }
 }
@@ -439,7 +443,7 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
     event.row()["required"] = required;
     event.row()["method"] = "data";
   }
-  auto d = storage(var);
+  auto d = static_storage(var);
   try {
     if (!data_init(ctx, d, 0, var.type, init)) {
       if (event)
