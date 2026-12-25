@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/options.hpp"
+#include "front/observation.hpp"
 #include "front/token.hpp"
 #include "ir/ir.hpp"
 #include <deque>
@@ -462,6 +463,7 @@ struct Scope {
   // Owner of a class template's parameter bindings. Kept separately
   // from class_scope because a definition may be out of class.
   Record *parameter_owner = nullptr;
+  const Template *parameter_head = nullptr;
   Map<Variable *> vars;
   // A second name-independent declaration makes lookup ambiguous only
   // from that point and only in this scope.
@@ -531,6 +533,8 @@ struct TemplateInstance {
   vector<TemplateArgument> args;
   bool from_primary = true, explicit_specialization = false;
   Instantiation instantiation = Instantiation::Implicit;
+  // Full class specializations bind to the primary's canonical type.
+  Template *explicit_class = nullptr;
 };
 enum class TemplateKind { Type, Variable, Concept, Function };
 struct TemplateParam {
@@ -617,6 +621,13 @@ struct PendingMemberClass {
   };
   vector<Member> members;
 };
+// Reverse dependencies on incomplete primaries. Only pending uses need
+// rebinding when a definition arrives. Completed specializations and
+// overloads of the same name belong to separate cache entries.
+struct DefinitionWaiters {
+  std::unordered_map<const Template *, vector<Ty>> classes;
+  std::unordered_map<const Template *, vector<string>> functions;
+};
 struct ActiveConstraint {
   std::pair<const Template *, string_view> identity;
   Loc loc;
@@ -647,6 +658,8 @@ struct Context {
   std::deque<Node> nodes;
   std::deque<Variable> variables;
   DeclarationIndex declarations;
+  Observations observations;
+  DefinitionWaiters waiting;
   std::deque<Function> functions;
   std::deque<ContractSet> contracts;
   std::deque<Record> records;

@@ -32,5 +32,6 @@ struct CompileRequest {
   SpecializationTrace *specializations = nullptr;
   OverloadTrace *overloads = nullptr;
   ir::ChoicePlan *choice_plan = nullptr;
+  SemanticTrace *semantics = nullptr;
 };
 } // namespace cf

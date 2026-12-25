@@ -29,7 +29,7 @@ Add each header, module image or embedded file with `--file path`. The `-I` and 
 ## Operations
 
 * `capabilities` lists operations, profiles, observations, version and size limits.
-* `profile.resolve` expands aliases and checks draft, target, execution and proposal selections. Defaults are C++23, the LP64 checked VM and the implementation's defect resolutions. `as-written` adds an explicit unresolved deviation. Historical defect reports cannot be switched individually. Coverage is partial.
+* `profile.resolve` expands aliases and checks draft, target, execution and proposal selections. Defaults are C++23, the LP64 checked VM and the implementation's defect resolutions. `as-written` adds an explicit unresolved deviation. A `future` request can also set `profile.resolutions` to a list of [dated issue IDs](future.md#dated-issue-resolutions). The resolved profile records canonical IDs. An `as-written` request cannot include an explicit resolution. The registry is available as `capabilities.experiments`. Coverage is partial.
 * `check` takes a project with ordered roots and up to 4,096 files. Each relative path has either `utf8` or `hex` content. Include search paths, module paths, standard headers and library resources all refer to this snapshot. See [project layout](engine.md#inputs). The guest starts with its own filesystem.
 * `run` also accepts an entry (default `main`), raw integer arguments as decimal strings, a 32-bit decimal seed for `rand` (default `"1"`) and either `stdin_utf8` or `stdin_hex`. Request `"lifetime"` in `observe` to collect the range-for log. Diagnostics and the outcome are always included.
 
@@ -48,9 +48,12 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `execution.return` | CFIR type and a decimal integer string or exact floating-point bits in hexadecimal. Void has only a type. |
 | `execution.steps` | Decimal string. Each output stream uses a UTF-8 string when valid and hex otherwise, preserving NULs. |
 | `diagnostics` | Codes, severity, message, locations and any related notes. See [source spans](engine.md#source-locations-and-cancellation). |
+| `diagnostics[].behavior` | `ill-formed-no-diagnostic-required` for a detected [conflict between definitions](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units). See the related note for the previous source site. |
 | `overloads` | Optional [named call observations](#overload-observations) with candidate source ranges and rejection reasons. |
 | `specializations` | Optional [template selection log](future.md#comparing-specialization-decisions) on accepted and rejected translations. |
-| `evidence` | One observed path and the trace truncation flag. No exhaustive claim. |
+| `semantics` | Optional [semantic events](#semantic-observations) for template instantiations and constraints. |
+| `analysis` | Optional [argument orders](#argument-order-analysis) with choices and an execution per observed path. |
+| `evidence` | Number of observed paths and the trace truncation flag. No exhaustive claim. |
 
 The manifest embeds the **entire request, including sources and stdin**. Treat a saved result as private project data. It records the resolved profile, provider, Git revision at build time, resource path, limits, fixed UTC clock, zero epoch, unavailable entropy, entry and seed. The Git revision falls back to `unknown` outside a checkout and does not identify local edits or host libraries.
 
@@ -120,6 +123,7 @@ editions. Repeated calls to the same overload can have different outcomes.
 | Kind | Fields for a viewer |
 |---|---|
 | `overload.begin` | `id`, call `location`, `name`, argument type names in `arguments`, and an `object` flag |
+| `lookup.excluded` | A declaration or using-declaration too late for definition-time lookup. `entity_id`, `path`, `search`, `reason`, `definition_epoch`, `visible_from`, declaration `location` and optional `introduced_at` describe the exclusion. |
 | `overload.candidate` | `attempt` links to the begin event. `location` identifies the declaration. `start` and `end` locate its source when available. Formed functions include parameter types, `variadic`, `deleted`, `defined` and `added_by_adl`. |
 | `overload.end` | `attempt` and `outcome`. For `selected` or `deleted`, `selected` identifies the winning candidate event. Other outcomes are `no-match`, `ambiguous` and `not-found`. |
 
@@ -142,8 +146,11 @@ Use the individual locations for macro expansions or unavailable ranges.
   `selected` can still lead to a deleted-function or access diagnostic.
 
 These observations cover named calls reaching the frontend call resolver.
-They do not enumerate unused functions, names excluded by lookup, implicit
-constructors, operator rewrites or address selection. Input diagnostics
+An exclusion describes one search. A later ordinary declaration can
+still participate through argument-dependent lookup. Count only
+`overload.candidate` events as participating candidates. The log omits
+other paths, unused functions, implicit constructors, operator rewrites
+and address selection. Input diagnostics
 or `limits.trace_events` can interrupt an attempt. Check `truncated` before
 interpreting missing rows. C++ clients attach an `OverloadTrace` through
 `CompileRequest::overloads`. No frontend pointer escapes the request.
@@ -182,6 +189,53 @@ queries. It does not force cached
 instances to run again. An error or a trace limit can interrupt a
 decision. The display name is compiler-specific. This trace omits
 function overloads and the individual steps of constraint evaluation.
+
+## Semantic observations
+
+Include `"semantics"` in `observe` for check or run. The
+[example](../examples/instantiations.cpp) calls a template before its
+definition and tests a constraint with a failed requirement.
+
+```sh
+python3 scripts/request.py --trace-semantics examples/instantiations.cpp \
+  | build/bin/cfcpp --request
+```
+
+`cfcpp.semantics/1` assigns event IDs starting at one in entry order.
+`parent` points to an enclosing operation. When an event identifies
+an entity, `entity_id` gives its first event and `previous` links to
+the most recent earlier observation of it. Use these links within one
+response. Equal instance text can refer to different source units.
+`declaration_id` identifies a recorded declaration within a unit.
+`location`, `declaration` and `definition` distinguish the use, the
+declaration and the defining source when available. Epochs describe
+the declaration sequence at definition and at instantiation.
+
+| Event | Evidence |
+| --- | --- |
+| `template.class.name`, `template.class.complete`, `template.member.complete` | Pending and cached types, deferred completion and the selected primary, partial or explicit specialization |
+| `template.function`, `template.body`, `template.rebind` | Signature requests, body demand and the definition that resumes pending work |
+| `template.alias`, `template.variable` | Substitution and reuse of a bound template-id |
+| `constraint.check`, `constraint.atom`, `constraint.requires`, `constraint.concept` | Satisfaction, failed substitution and concept cache hits |
+| `constraint.all`, `constraint.any` | Evaluation of a conjunction or disjunction and the count of skipped operands |
+| `constraint.order` | Subsumption in both directions when both comparisons are available |
+| `reflection.substitute` | Query name, argument count, binding path and the result of a substitution or probe |
+| `reflection.inject`, `reflection.publish` | Staged definition, publication, member count, size and alignment |
+
+A reflection query points to the caller of the library wrapper when
+available. `binding` is `types` for resolved type arguments and `syntax`
+for splice-based substitution. `can_substitute` marks nested operations
+tentative. Follow `previous` from a publication to the staged definition.
+An unsuccessful constant evaluation may stage a class without publishing
+it.
+
+`rule` gives a clause label. `tentative` includes nested operations in a
+trial. A substitution failure can explain an unsatisfied constraint
+even when the program compiles. A captured `reason` carries a diagnostic
+code, location and message. An interrupted event has no final decision.
+The trace records the operations the implementation performed. It omits
+unevaluated alternatives and further entries after `limits.trace_events`
+is reached. Check `truncated` before drawing conclusions from an absence.
 
 ## Budgets
 

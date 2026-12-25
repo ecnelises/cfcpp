@@ -80,12 +80,12 @@ bool TemplateMatch::type_arguments(const Template &def, size_t arity) {
   return true;
 }
 
-// [temp.inst] Naming a class specialization creates a pending binding.
-// The first completeness query selects its partial specialization.
-Result<Ty> TemplateMatch::name_record(Context &ctx, const Template &def,
-                                      const vector<Ty> &arguments,
-                                      const Loc &loc) {
-  Parser binding(ctx, {});
+// Preserve resolved type identity, including an omitted argument formed
+// in the scope of an earlier parameter. Consumers of an alias also need
+// the original bindings after the aliased type has been substituted.
+Result<string> TemplateMatch::bind_types(Parser &binding, const Template &def,
+                                         const vector<Ty> &arguments,
+                                         const Loc &loc) {
   binding.ns = def.scope;
   binding.push();
   string key;
@@ -101,7 +101,19 @@ Result<Ty> TemplateMatch::name_record(Context &ctx, const Template &def,
   if (key.empty())
     return failure("invalid specialization of '" + def.name + "'", "E.template",
                    loc);
-  return binding.name_class(def, key, loc);
+  return key;
+}
+
+// [temp.inst] Naming a class specialization creates a pending binding.
+// The first completeness query selects its partial specialization.
+Result<Ty> TemplateMatch::name_record(Context &ctx, const Template &def,
+                                      const vector<Ty> &arguments,
+                                      const Loc &loc) {
+  Parser binding(ctx, {});
+  auto key = bind_types(binding, def, arguments, loc);
+  if (!key)
+    return std::unexpected(key.error());
+  return binding.name_class(def, *key, loc);
 }
 
 void Scope::bind_type(const TemplateParam &param, const string &id, Ty type) {
@@ -492,43 +504,16 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   if (auto matched = function_pattern(form, arg.type, call))
     return *matched;
 
-  // M C::* deduces both the member type and its declaring class.
-  // For R (C::*)(Args...) match the result and parameter list separately.
+  // Non-parenthesized M C::* can also bind M to a function type.
   for (size_t i = 1; i + 2 < form.size(); ++i) {
     if (!form[i].id() || !form[i + 1].is("::") || !form[i + 2].is("*"))
       continue;
-    bool function = form[i - 1].is("(");
     auto actual = arg.type;
-    if (!actual->member())
+    if (form[i - 1].is("(") || !actual->member())
       return false;
     ++order;
-    if (!argument({form[i]}, {actual->record->type}))
-      return false;
-    if (!function)
-      return argument(Tokens(form.begin(), form.begin() + i), {actual->elem});
-    if (!actual->member_function())
-      return false;
-    auto signature = actual->elem;
-    size_t start = i + 3;
-    while (start < form.size() && !form[start].is(")"))
-      ++start;
-    if (++start >= form.size() || !form[start].is("("))
-      return false;
-    Parser p(parser.ctx, Tokens(form.begin() + start, form.end()));
-    auto params = split_arguments(p.group("(", ")"));
-    vector<TemplateArgument> arguments;
-    for (auto param : signature->params)
-      arguments.push_back({param});
-    auto c = p.take("const"), v = p.take("volatile");
-    auto ref = p.take("&") ? K::Ref : p.take("&&") ? K::RRef : K::Void;
-    auto no_throw = p.take("noexcept");
-    if (c != signature->function_const || v != signature->function_volatile ||
-        ref != signature->function_ref ||
-        (no_throw != signature->no_throw && (no_throw || def.partial)))
-      return false;
-    return argument(Tokens(form.begin(), form.begin() + i - 1),
-                    {signature->elem}) &&
-           list(params, arguments);
+    return argument({form[i]}, {actual->record->type}) &&
+           argument(Tokens(form.begin(), form.begin() + i), {actual->elem});
   }
 
   // Parse only the declarator layers that participate in deduction. The

@@ -900,7 +900,10 @@ void Parser::template_decl(bool external) {
                                                           : DeclTarget::Other);
   def.no_return = prefix_attrs.no_return;
   def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
-  def.capture_lookup(ctx.declarations.epoch);
+  bool full_class =
+      def.record && def.partial && !def.owner && def.params.empty();
+  if (!full_class)
+    def.capture_lookup(ctx.declarations.epoch);
   if (def.record && ctx.opt.dialect.year < 26)
     for (size_t i = 0; i < def.body.size(); ++i)
       if (def.body[i].is("friend"))
@@ -1003,6 +1006,10 @@ void Parser::template_decl(bool external) {
   if (definitions && !owner && !fn)
     definitions->add(def, std::span(tokens).subspan(prefix, pos - prefix),
                      !module_prefix().empty());
+  if (full_class) {
+    register_explicit_class(def);
+    return;
+  }
   auto &declarations = ctx.generic[def.name];
   if (merge_redeclaration(def, declarations))
     return;
@@ -1082,38 +1089,14 @@ string Parser::bind(const Template &def, TemplateArguments args,
   if ((def.conversion_type.empty() || def.explicit_object) && !def.record &&
       !def.alias && !def.variable &&
       (variadic || args.size() < def.params.size())) {
-    Parser pattern(ctx, def.body);
-    while (!pattern.done() &&
-           !(pattern.is(unqualified(def.name)) &&
-             pattern.is("(", 1 + def.conversion_type.size())))
-      pattern.pop();
-    if (pattern.done())
+    Tokens result;
+    bool match_result = address_target && def.conversion_type.empty();
+    auto parsed = parameter_forms(def, match_result ? &result : nullptr);
+    if (!parsed)
       return {};
-    auto name_position = pattern.pos;
-    pattern.pos += 1 + def.conversion_type.size();
-    auto forms = split_arguments(pattern.group("(", ")"));
-    for (auto &form : forms)
-      strip_parameter_attributes(form);
-    // [temp.deduct.funcaddr] Match the whole function type. Ordinary
-    // calls do not deduce from a return type. A placeholder result is
-    // determined later, when the selected specialization is instantiated.
-    if (address_target && def.conversion_type.empty()) {
-      Tokens result(def.body.begin(), def.body.begin() + name_position);
-      if (pattern.take("noexcept") && pattern.is("("))
-        pattern.group("(", ")");
-      if (pattern.take("->")) {
-        result.clear();
-        while (!pattern.done() && !pattern.is("{") && !pattern.is(";") &&
-               !pattern.is("requires") && !pattern.is("=")) {
-          if (pattern.is("(")) {
-            auto start = pattern.pos;
-            pattern.group("(", ")");
-            result.insert(result.end(), pattern.tokens.begin() + start,
-                          pattern.tokens.begin() + pattern.pos);
-          } else
-            result.push_back(pattern.pop());
-        }
-      }
+    auto &forms = *parsed;
+    if (match_result) {
+      // A placeholder result is determined by instantiating its body.
       auto placeholder = std::ranges::any_of(
           result, [](const Token &t) { return t.is("auto"); });
       if (!placeholder && deduction.any(result) &&
@@ -1400,6 +1383,9 @@ string Parser::bind(const Template &def, TemplateArguments args,
 Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
+  SemanticEvent query(
+      ctx, def.is_concept ? "constraint.concept" : "template.variable",
+      def.is_concept ? "temp.constr.atomic" : "temp.inst", loc, &def);
   auto args = template_args();
   auto use = bound.empty() ? nullptr : parameter_arguments(bound, args, loc);
   Parser p(ctx, def.body);
@@ -1408,13 +1394,19 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   p.template_depth = template_depth + 1;
   p.push();
   auto key = p.bind(def, args, {}, loc, use ? *use : *this);
-  if (key.empty())
+  if (key.empty()) {
+    query.finish("deduction-failed");
     diagnostic(loc, "no matching variable template '" + def.name + "'",
                "E.template");
+  }
   if (def.is_concept) {
+    query.application(key);
     if (auto existing = ctx.concept_values.find(key);
-        existing != ctx.concept_values.end())
-      return literal(loc, existing->second, K::Bool);
+        existing != ctx.concept_values.end()) {
+      if (query)
+        query.row()["cached"] = true;
+      return literal(loc, query.satisfied(existing->second), K::Bool);
+    }
     auto binding = std::move(p.scopes.back());
     p.scopes = def.environment;
     p.scopes.push_back(std::move(binding));
@@ -1422,13 +1414,22 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
     p.owner = def.owner;
     bool value = p.check_constraint(&def, key);
     ctx.concept_values.emplace(key, value);
-    return literal(loc, value, K::Bool);
+    return literal(loc, query.satisfied(value), K::Bool);
   }
-  if (!ctx.globals.contains(key)) {
+  bool cached = ctx.globals.contains(key);
+  if (query)
+    query.row()["instance"] = key;
+  if (!cached) {
     p.local_specialization = p.scopes.back().local_arguments;
     auto instance = template_instance(def, p.scopes.back());
     auto choice = p.select_specialization(def, instance, key, loc);
     auto &selected = choice ? *choice->first : def;
+    if (query) {
+      query.row()["selected"] = selected.loc.json();
+      query.row()["selection"] = !choice                   ? "primary"
+                                 : selected.params.empty() ? "explicit"
+                                                           : "partial";
+    }
     auto binding =
         choice ? std::move(choice->second) : std::move(p.scopes.back());
     p.scopes = selected.environment;
@@ -1449,6 +1450,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
     try {
       p.translation_unit();
     } catch (Error &error) {
+      query.reject(error);
       note_instantiation(error, ctx.opt, loc, key);
       throw;
     }
@@ -1456,6 +1458,8 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
   if (!ctx.globals.contains(key))
     diagnostic(loc, "failed to instantiate '" + key + "'", "E.template");
   auto v = ctx.globals.at(key);
+  query.entity(v);
+  query.finish(cached ? "cached" : "instantiated");
   if (!v->inline_storage) {
     v->is_static = true;
     if (v->image)
@@ -1593,6 +1597,15 @@ Overloads Parser::specialize(const string &name,
       p.scopes = scopes;
       p.ns = scope_name();
       p.push();
+      SemanticEvent deduction(ctx, "template.function",
+                              address_target ? "temp.deduct.funcaddr"
+                                             : "temp.deduct",
+                              loc, def, true);
+      if (deduction) {
+        deduction.row()["explicit_arguments"] = unsigned(explicit_args.size());
+        if (address_target)
+          deduction.row()["target"] = address_target->name;
+      }
       // Only the immediate substitution context participates here.
       // Bodies are instantiated by require_body after overload selection.
       try {
@@ -1607,10 +1620,13 @@ Overloads Parser::specialize(const string &name,
             p.bind(*def, explicit_args, augmented.empty() ? args : augmented,
                    loc, *this, address_target, &unsatisfied);
         if (key.empty()) {
+          deduction.finish(unsatisfied ? "unsatisfied" : "deduction-failed");
           if (probe)
             probe->reject(*def, unsatisfied ? "constraints" : "deduction");
           continue;
         }
+        if (deduction)
+          deduction.row()["instance"] = key;
         // Distinguish overloads even if substitution gives them the same
         // function type. A source coordinate is not stable across units.
         if (!def->linkage_pattern)
@@ -1621,7 +1637,8 @@ Overloads Parser::specialize(const string &name,
           key += "@" + to_string(def->first_declaration) + "." + to_string(i);
         if (def->friend_class)
           key += "@" + def->friend_class->name;
-        if (!ctx.instantiated.contains(key)) {
+        bool cached = ctx.instantiated.contains(key);
+        if (!cached) {
           p.ns = def->scope;
           p.owner = def->owner;
           p.friend_class = def->friend_class;
@@ -1640,22 +1657,32 @@ Overloads Parser::specialize(const string &name,
             f->no_return |= bool(def->no_return);
           f->first_declaration = def->first_declaration;
           if (!f->explicit_specialization && def->forward && !f->defined &&
-              !ctx.delayed.contains(f))
+              !ctx.delayed.contains(f)) {
             ctx.delayed.emplace(
                 f, DelayedBody{
                        {}, p.scopes, def->scope, def->owner, p.template_depth});
-          if (!implicit || !f->explicit_ctor)
+            ctx.waiting.functions[def].push_back(key);
+          }
+          deduction.entity(f);
+          if (!implicit || !f->explicit_ctor) {
             result.push_back(f);
-        } else if (probe) {
+            deduction.finish(cached ? "cached" : "declared");
+          } else
+            deduction.finish("explicit");
+        } else {
           // A failed trailing requires-clause skips registration.
-          probe->reject(*def, "constraints");
+          deduction.finish("unsatisfied");
+          if (probe)
+            probe->reject(*def, "constraints");
         }
       } catch (Error &e) {
         if (invalid_signature(e)) {
+          deduction.reject(e, "substitution-failed");
           if (probe)
             probe->reject(*def, "substitution", &e);
           continue;
         }
+        deduction.reject(e);
         // A constraint can instantiate a nested body to deduce its
         // return type. Preserve the requesting call for failed mandates.
         if (e.code == "E.static_assert")

@@ -145,6 +145,14 @@ void ReflectionStore::commit(EvaluationContext &evaluation) {
   for (auto &item : pending) {
     auto &body = item.body;
     auto t = body.type;
+    SemanticEvent event(ctx, "reflection.publish",
+                        "meta.reflection.define.aggregate", item.observed_at);
+    event.entity(t);
+    if (event) {
+      event.row()["member_count"] = int(item.fields.size());
+      event.row()["size"] = body.size;
+      event.row()["alignment"] = body.align;
+    }
     for (auto &[field, member] : item.fields) {
       auto v = &ctx.variables.emplace_back(std::move(field));
       if (v->name.empty()) {
@@ -161,6 +169,7 @@ void ReflectionStore::commit(EvaluationContext &evaluation) {
     if (auto it = ctx.instances.find(t); it != ctx.instances.end())
       it->second.from_primary = false;
     p.complete_special_members(record);
+    event.finish("published");
   }
   pending.clear();
 }

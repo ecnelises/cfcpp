@@ -1,4 +1,5 @@
 #include "front/partial.hpp"
+#include "front/function_pattern.hpp"
 #include "front/match.hpp"
 #include <algorithm>
 
@@ -40,6 +41,8 @@ struct Pattern {
   K reference = K::Void;
   bool expansion = false;
   bool nondeduced = false;
+  FunctionQualifiers function;
+  bool trailing_pack = false;
   bool operator==(const Pattern &) const = default;
 };
 
@@ -112,10 +115,82 @@ size_t dependent_type(const TemplateMatch &match, const Tokens &form,
 }
 
 std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
-                                 size_t index, bool outer, int depth = 0) {
+                                 size_t index, bool outer, int depth = 0);
+
+std::optional<Pattern> function_type(const TemplateMatch &match,
+                                     FunctionPattern fn, size_t index,
+                                     bool outer, int depth) {
+  auto read = [&](Tokens tokens, bool parameter = false) {
+    return read_type(match, std::move(tokens), index, parameter, depth + 1);
+  };
+  Pattern type{"()"};
+  type.function = fn.qualifiers;
+  auto result = read(std::move(fn.result));
+  if (!result)
+    return {};
+  type.arguments.push_back(std::move(*result));
+  if (fn.exception.empty())
+    type.arguments.push_back(Pattern{fn.no_throw ? "true" : "false"});
+  else {
+    auto test = read(std::move(fn.exception));
+    if (!test)
+      return {};
+    type.arguments.push_back(std::move(*test));
+  }
+  for (auto &tokens : fn.parameters) {
+    if (type.trailing_pack)
+      return {};
+    type.trailing_pack = tokens.back().is("...");
+    if (type.trailing_pack)
+      tokens.pop_back();
+    auto arg = read(std::move(tokens), true);
+    if (!arg)
+      return {};
+    // Parameter types in a function type lose their top-level cv.
+    if (arg->reference == K::Void)
+      arg->cv.back() = 0;
+    type.arguments.push_back(std::move(*arg));
+  }
+  if (fn.indirection == K::Member) {
+    auto owner = read(std::move(fn.owner));
+    if (!owner)
+      return {};
+    Pattern pointer{"::*"};
+    pointer.arguments.push_back(std::move(*owner));
+    pointer.arguments.push_back(std::move(type));
+    pointer.cv.front() = fn.pointer_cv;
+    return pointer;
+  }
+  if (fn.indirection == K::Ptr || (outer && fn.indirection == K::Void))
+    type.cv.push_back(fn.pointer_cv);
+  else
+    type.reference = fn.indirection;
+  return type;
+}
+
+std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
+                                 size_t index, bool outer, int depth) {
   if (depth > 64 || form.empty())
     return {};
   auto primary = match.expand_alias(form);
+  if (auto fn = FunctionPattern::parse(form))
+    return function_type(match, std::move(*fn), index, outer, depth);
+  // A member pointer binds its class separately from its member type.
+  // M is a possible function type, as in the general pattern M C::*.
+  for (size_t i = 1; i + 2 < form.size(); ++i)
+    if (form[i].id() && form[i + 1].is("::") && form[i + 2].is("*") &&
+        (i + 3 == form.size() ||
+         (outer && i + 4 == form.size() && form.back().id()))) {
+      auto owner = read_type(match, {form[i]}, index, false, depth + 1);
+      auto member = read_type(match, Tokens(form.begin(), form.begin() + i),
+                              index, false, depth + 1);
+      if (!owner || !member)
+        return {};
+      Pattern pointer{"::*"};
+      pointer.arguments.push_back(std::move(*owner));
+      pointer.arguments.push_back(std::move(*member));
+      return pointer;
+    }
   Pattern type;
   for (size_t i = 0; i < form.size(); ++i) {
     auto &token = form[i];
@@ -229,33 +304,8 @@ struct Signature {
   bool pack = false;
 };
 
-std::optional<vector<Tokens>> parameter_forms(const Template &def) {
-  auto name = unqualified(def.name);
-  auto begin = def.body.begin(), end = def.body.end();
-  auto width = 1 + def.conversion_type.size();
-  while (begin != end && !(begin->is(name) && size_t(end - begin) > width &&
-                           (begin + width)->is("(")))
-    ++begin;
-  if (begin == end)
-    return {};
-  begin += width + 1;
-  int depth = 1;
-  auto last = begin;
-  for (; last != end; ++last) {
-    depth += int(last->is("(")) - int(last->is(")"));
-    if (!depth)
-      break;
-  }
-  if (last == end)
-    return {};
-  auto forms = split_arguments(Tokens(begin, last));
-  for (auto &form : forms)
-    strip_parameter_attributes(form);
-  return forms;
-}
-
 std::optional<Signature> signature(Parser &parser, const Template &def,
-                                   size_t count) {
+                                   size_t count, bool address) {
   if (!def.conversion_type.empty()) {
     // [temp.deduct.partial] For conversion function templates it is the
     // conversion-type-id that determines which pattern is more specialized.
@@ -265,17 +315,31 @@ std::optional<Signature> signature(Parser &parser, const Template &def,
       return {};
     return Signature{{std::move(*type)}};
   }
-  auto parsed = parameter_forms(def);
+  Tokens result_form;
+  auto parsed = parameter_forms(def, address ? &result_form : nullptr);
   if (!parsed)
     return {};
   auto &forms = *parsed;
   Signature result;
-  if (!forms.empty())
-    result.pack = std::ranges::any_of(
-        forms.back(), [](auto &token) { return token.is("..."); });
+  if (!forms.empty()) {
+    int depth = 0;
+    for (auto &token : forms.back()) {
+      if (!depth && token.is("..."))
+        result.pack = true;
+      depth += int(token.is("(") || token.is("<") || token.is("[")) -
+               int(token.is(")") || token.is(">") || token.is("]")) -
+               2 * int(token.is(">>"));
+    }
+  }
   if (!result.pack && count > forms.size())
     return {};
   TemplateMatch match{parser, def};
+  if (address) {
+    auto type = read_type(match, std::move(result_form), 0, true);
+    if (!type)
+      return {};
+    result.params.push_back(std::move(*type));
+  }
   for (size_t i = 0; i < count; ++i) {
     auto type = read_type(match, forms[std::min(i, forms.size() - 1)], i, true);
     if (!type)
@@ -287,8 +351,8 @@ std::optional<Signature> signature(Parser &parser, const Template &def,
 
 // Deduce parameter from argument. Repeated occurrences in one signature
 // must agree. The invented types of a transformed argument are never bound.
-bool deduce(const Pattern &parameter, Pattern argument,
-            Map<Pattern> &bindings) {
+bool deduce(const Pattern &parameter, Pattern argument, Map<Pattern> &bindings,
+            size_t element = 0) {
   // Within a template-id a bare type parameter can bind a reference
   // type. An explicitly written reference is matched and stripped, so
   // both occurrences of T in Pair<T &, T> agree on the same binding.
@@ -309,17 +373,33 @@ bool deduce(const Pattern &parameter, Pattern argument,
     if ((argument.cv.back() & required) != required)
       return false;
     argument.cv.back() &= ~required;
-    auto [it, inserted] = bindings.try_emplace(parameter.name, argument);
+    auto name = parameter.name;
+    if (element && name.contains('#'))
+      name += "." + to_string(element);
+    auto [it, inserted] = bindings.try_emplace(name, argument);
     return inserted || it->second == argument;
   }
   if (parameter.nondeduced)
     return true;
   if (argument.parameter || parameter.name != argument.name ||
       argument.cv.size() != 1 || argument.cv.front() != parameter.cv.front() ||
-      argument.arguments.size() != parameter.arguments.size())
+      argument.function != parameter.function)
     return false;
-  for (size_t i = 0; i < parameter.arguments.size(); ++i)
-    if (!deduce(parameter.arguments[i], argument.arguments[i], bindings))
+  auto fixed = parameter.arguments.size() - size_t(parameter.trailing_pack);
+  auto supplied = argument.arguments.size() - size_t(argument.trailing_pack);
+  // [temp.deduct.type] A fixed parameter cannot consume the invented
+  // pack of the transformed argument, even when the eventual call has
+  // exactly the right arity. Each pack element has an independent type.
+  if (fixed > supplied || (!parameter.trailing_pack &&
+                           (argument.trailing_pack || fixed < supplied)))
+    return false;
+  for (size_t i = 0; i < fixed; ++i)
+    if (!deduce(parameter.arguments[i], std::move(argument.arguments[i]),
+                bindings, element))
+      return false;
+  for (size_t i = fixed; i < argument.arguments.size(); ++i)
+    if (!deduce(parameter.arguments.back(), std::move(argument.arguments[i]),
+                bindings, i - fixed))
       return false;
   return true;
 }
@@ -376,6 +456,7 @@ struct Correspondence {
   bool same(const Pattern &a, const Pattern &b, bool outer = false) {
     if (a.reference != b.reference || a.cv.size() != b.cv.size() ||
         a.expansion != b.expansion || a.parameter != b.parameter ||
+        a.function != b.function || a.trailing_pack != b.trailing_pack ||
         a.arguments.size() != b.arguments.size())
       return false;
     for (size_t i = 0; i < a.cv.size(); ++i)
@@ -544,9 +625,10 @@ order_specializations(Parser &parser, const Template &first,
 
 std::optional<std::partial_ordering>
 order_call_templates(Parser &parser, const Template &first,
-                     const Template &second, size_t arguments, bool reverse) {
-  auto a = signature(parser, first, arguments);
-  auto b = signature(parser, second, arguments);
+                     const Template &second, size_t arguments, bool reverse,
+                     bool address) {
+  auto a = signature(parser, first, arguments, address);
+  auto b = signature(parser, second, arguments, address);
   if (!a || !b)
     return {};
   if (reverse)

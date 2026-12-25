@@ -32,14 +32,12 @@ bool Parser::starts_member_pointer(size_t index) const {
   return false;
 }
 
-namespace {
-Ty address_type(TypeSystem &types, const Function &function) {
-  auto signature = types.signature(function.type(types), function.is_const,
-                                   function.is_volatile, function.ref_qualifier,
-                                   function.no_throw);
-  return types.member(function.owner, signature);
+Ty Parser::member_address_type(const Function &function) const {
+  auto signature =
+      ty.signature(function.type(ty), function.is_const, function.is_volatile,
+                   function.ref_qualifier, function.no_throw);
+  return ty.member(function.owner, signature);
 }
-} // namespace
 
 // [meta.member] The library supplies its by-value parameters here.
 // Derive the admissible range from the class layout at instantiation.
@@ -181,6 +179,22 @@ Expr Parser::member_address(Loc loc) {
         }
         return e;
       }
+      // Cached specializations in the overload table never stand in for
+      // the primary templates. The target supplies any missing arguments.
+      if (visible_template(key, definition_epoch()) &&
+          std::ranges::any_of(ctx.generic.at(key), [](auto def) {
+            return def->kind() == TemplateKind::Function;
+          })) {
+        auto e = ctx.make(N::MemberAddress, loc, nullptr, {}, key);
+        e->access_through = type->record;
+        if (is("<")) {
+          explicit_template_args[e] = template_args();
+          if (explicit_address(e))
+            if (auto selected = select_address(e))
+              return resolved_address(e, selected);
+        }
+        return e;
+      }
       auto set = candidates(key);
       if (!set.empty()) {
         std::erase_if(set, [&](Function *m) { return !eligible(m); });
@@ -199,8 +213,8 @@ Expr Parser::member_address(Loc loc) {
         is_noexcept(method);
         if (!unevaluated || method->result->placeholder())
           require_body(method, loc);
-        auto e =
-            ctx.make(N::MemberAddress, loc, address_type(ty, *method), {}, key);
+        auto e = ctx.make(N::MemberAddress, loc, member_address_type(*method),
+                          {}, key);
         e->fn = method;
         return e;
       }
@@ -216,35 +230,32 @@ Expr Parser::member_address(Loc loc) {
   return nullptr;
 }
 
-Expr Parser::select_member(Expr expression, Ty target) {
-  if (target->ref())
-    target = target->elem;
-  if (!target->member_function())
-    return nullptr;
-  Function *chosen = nullptr;
-  int rank = 2;
-  for (auto method : candidates(expression->text)) {
-    if (!method->implicit_object() || method->ctor || method->dtor ||
-        !eligible(method))
-      continue;
-    is_noexcept(method);
-    auto actual = address_type(ty, *method);
-    if (!member_delta(actual, target))
-      continue;
-    int quality = int(actual->elem != target->elem);
-    if (quality < rank) {
-      chosen = method;
-      rank = quality;
-    } else if (quality == rank)
-      chosen = nullptr;
+// Only the selected address can require access, deletion checks or a
+// function body. Trying a conversion for a losing overload is harmless.
+Expr Parser::resolved_address(Expr expression, Function *function) {
+  auto loc = expression->loc;
+  if (function->implicit_object()) {
+    require_access(*function, loc, expression->access_through);
+    if (function->is_deleted)
+      diagnostic(loc, function->deleted_diagnostic(expression->text),
+                 "E.member.address");
+    if (!unevaluated)
+      require_body(function, loc);
+    auto result =
+        ctx.make(N::MemberAddress, loc, member_address_type(*function), {},
+                 expression->text);
+    result->fn = function;
+    return result;
   }
-  if (!chosen)
-    return nullptr;
-  require_access(*chosen, expression->loc, expression->access_through);
-  auto e = ctx.make(N::MemberAddress, expression->loc,
-                    address_type(ty, *chosen), {}, expression->text);
-  e->fn = chosen;
-  return e;
+  if (function->is_deleted)
+    diagnostic(loc, function->deleted_diagnostic(function->name),
+               "E.overload.deleted");
+  auto result =
+      ctx.make(N::Function, loc, function->type(ty), {}, function->name);
+  result->fn = function;
+  result->access_through = expression->access_through;
+  result->lvalue = true;
+  return expression->kind == N::Function ? result : address(result, loc);
 }
 
 std::optional<int> Parser::member_delta(Ty from, Ty to,

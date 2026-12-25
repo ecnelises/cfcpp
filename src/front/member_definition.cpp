@@ -7,23 +7,13 @@ namespace {
 // Identify the class pattern named by the out-of-class definition. The
 // declarator may use fresh parameter names, including in partial
 // specializations.
-using Renames = Map<string>;
-void rename_parameters(Tokens &tokens, const Renames &names) {
-  bool selector = false;
-  for (auto &t : tokens) {
-    if (t.id() && !selector)
-      if (auto it = names.find(t.text); it != names.end())
-        t.text = it->second;
-    selector = t.is("::") || t.is(".") || t.is("->");
-  }
-}
 bool match_class_head(const Template &record, const Template &head,
                       vector<Tokens> args) {
   if (!record.record || !equivalent_heads(record, head) ||
       (record.partial ? record.pattern.size() : record.params.size()) !=
           args.size())
     return false;
-  Renames names;
+  Map<string> names;
   for (size_t i = 0; i < head.params.size(); ++i) {
     auto &a = record.params[i];
     auto &b = head.params[i];
@@ -117,11 +107,33 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
       diagnostic(head.loc, "member definition outside an enclosing namespace",
                  "E.template.scope");
   };
-  if (!dependent) {
+  // The only template-head of X<int>::f may belong to f. A concrete
+  // qualifier denotes an already specialized class in that case.
+  Ty exact = nullptr;
+  if (dependent && !body.front().is("template") &&
+      std::ranges::none_of(head.params, [&](const auto &param) {
+        auto args = std::span(body).subspan(base + 1, last - base - 1);
+        return std::ranges::find(args, param.name, &Token::text) != args.end();
+      })) {
+    Parser qualifier(ctx, Tokens(body.begin() + base + 1, body.begin() + last));
+    qualifier.scopes = scopes;
+    qualifier.ns = ns;
+    auto type = qualifier.template_type(name, body[base].loc, true);
+    auto specialization = ctx.instances.find(type);
+    if (specialization != ctx.instances.end() &&
+        specialization->second.explicit_class) {
+      if (!type->record->complete)
+        diagnostic(head.loc,
+                   "member definition of an incomplete specialization",
+                   "E.member.definition");
+      exact = type;
+    }
+  }
+  if (!dependent || exact) {
     // A member template of a non-template class uses its only template
     // head for the member. Retain that head for ordinary redeclaration
     // matching in the member's own scope.
-    auto type = lookup_type(name);
+    auto type = exact ? exact : lookup_type(name);
     auto space = type ? std::optional<string>{} : namespace_target(name);
     if (!space && (!type || !type->object()))
       diagnostic(body[start].loc,
@@ -149,7 +161,8 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
     }
     size_t offset = full.size();
     full.insert(full.end(), body.begin(), body.end());
-    define_member({std::move(full), offset + start, offset + member, true},
+    define_member({std::move(full), offset + start, offset + member, true,
+                   false, (member - 1 - last) / 2},
                   type->plain, {});
     return true;
   }
@@ -230,6 +243,7 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
     // into a template parameter or change an unrelated name. A deferred
     // nested member reaches this point only once its owner is complete.
     rebind_parameters(binding, def.primary->params, def.head->params);
+    binding.parameter_head = def.head;
     for (const auto &param : def.head->params) {
       if (!param.template_params)
         continue;

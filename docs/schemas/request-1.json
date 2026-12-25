@@ -93,7 +93,7 @@
       }
     },
     "overload_name": {"type": "string"},
-    "observe": {"type": "array", "items": {"enum": ["diagnostics", "lifetime", "result", "specializations", "overloads"]}}
+    "observe": {"type": "array", "items": {"enum": ["diagnostics", "lifetime", "result", "specializations", "overloads", "semantics"]}}
   },
   "$defs": {
     "hex": {"type": "string", "pattern": "^([0-9a-fA-F]{2})*$"},
@@ -116,6 +116,6 @@
     {"if": {"properties": {"operation": {"const": "capabilities"}}},
      "then": {"properties": {"profile": false}}},
     {"if": {"properties": {"operation": {"const": "run"}}},
-     "else": {"properties": {"run": false, "analysis": false, "observe": {"items": {"enum": ["diagnostics", "result", "specializations", "overloads"]}}}}}
+     "else": {"properties": {"run": false, "analysis": false, "observe": {"items": {"enum": ["diagnostics", "result", "specializations", "overloads", "semantics"]}}}}}
   ]
 }

@@ -80,13 +80,47 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
       return trait(name.substr(6), values, loc);
     if (name == "member_spec" && prefix == 7)
       return member_spec(vm, values, loc);
-    if (name == "define_aggregate" && prefix == 1)
-      return define(evaluation, values.front(), Operands(values).subspan(1),
-                    loc);
+    bool probe = evaluation.mode == EvaluationContext::Mode::Probe;
+    if (name == "define_aggregate" && prefix == 1) {
+      Loc site = query_site(vm, loc);
+      SemanticEvent event(ctx, "reflection.inject",
+                          "meta.reflection.define.aggregate", site, nullptr,
+                          probe);
+      auto &item = get(values.front(), loc);
+      event.entity(item.type);
+      if (event)
+        event.row()["member_count"] = int(count);
+      try {
+        auto result = define(evaluation, values.front(),
+                             Operands(values).subspan(1), loc);
+        if (event)
+          evaluation.pending.back().observed_at = std::move(site);
+        event.finish("staged");
+        return result;
+      } catch (const Error &error) {
+        event.reject(error);
+        throw;
+      }
+    }
     if ((name == "substitute" || name == "can_substitute") && prefix == 1) {
-      auto result =
-          substitute(values.front(), Operands(values).subspan(1), loc);
-      if (name == "can_substitute")
+      auto &item = get(values.front(), loc);
+      bool test = name == "can_substitute";
+      SemanticEvent event(ctx, "reflection.substitute",
+                          "meta.reflection.substitute", query_site(vm, loc),
+                          item.pattern, probe || test);
+      if (event) {
+        event.row()["operation"] = name;
+        event.row()["argument_count"] = int(count);
+      }
+      uint64_t result;
+      try {
+        result = substitute(item, Operands(values).subspan(1), loc, event);
+      } catch (const Error &error) {
+        event.reject(error);
+        throw;
+      }
+      event.finish(result ? "substituted" : "substitution-failed");
+      if (test)
         return result != 0;
       if (!result)
         return invalid("invalid template specialization");

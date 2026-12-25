@@ -407,30 +407,31 @@ string Parser::operator_id(Ty *conversion) {
 }
 // Recognize a template-id or decltype-specifier in a nested-name-specifier
 // before deciding whether its final component names a type or a value.
-bool Parser::followed_by_scope() const {
+size_t Parser::following_scope(size_t first) const {
   int depth = 0, parens = 0;
-  for (size_t i = is("decltype") ? 1 : 0; pos + i < tokens.size(); ++i) {
+  for (size_t i = first + size_t(is("decltype", first));
+       pos + i < tokens.size(); ++i) {
     if (is("(", i) || is("{", i) || is("[", i) || is("[:", i))
       ++parens;
     if (is(")", i) || is("}", i) || is("]", i) || is(":]", i))
       --parens;
     if (parens < 0)
-      return false;
+      return 0;
     if (parens > 0)
       continue;
-    if (is("<", i) &&
-        (!i || template_opener(std::span(tokens).subspan(pos, i))))
+    if (is("<", i) && (i == first || template_opener(std::span(tokens).subspan(
+                                         pos + first, i - first))))
       ++depth;
     else if (is(">", i))
       --depth;
     else if (is(">>", i))
       depth -= 2;
     if (depth <= 0)
-      return depth == 0 && is("::", i + 1);
+      return depth == 0 && is("::", i + 1) ? i + 1 : 0;
     if (is(";", i))
-      return false;
+      return 0;
   }
-  return false;
+  return 0;
 }
 // [basic.lookup.qual] Resolve each nested-name-specifier before looking
 // up its next component. A using-directive may have introduced the first
@@ -446,7 +447,7 @@ void Parser::resolve_qualifier(string &name, const Loc &loc) const {
   }
 }
 string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
-                            string *qualifier) {
+                            string *qualifier, size_t stop) {
   string name = take("::") ? "::" : "";
   if (is("[:")) {
     auto where = peek().loc;
@@ -495,7 +496,7 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
       auto type = template_type(name, part.loc);
       name = type->plain->name;
     }
-    if ((is("::") && is("*", 1)) || !take("::"))
+    if (pos == stop || (is("::") && is("*", 1)) || !take("::"))
       break;
     // A using-declarator can inherit a constructor through an alias
     // template. Keep the terminal identifier before canonicalization.

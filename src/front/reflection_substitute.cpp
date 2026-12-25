@@ -30,15 +30,16 @@ uint64_t ReflectionStore::application(Parser &source, const Template &def,
 // [meta.reflection.substitute] Feed each argument through the ordinary
 // template machinery. A value argument is a splice, so an object stays an
 // lvalue and a scalar stays a prvalue even for placeholder parameters.
-uint64_t ReflectionStore::substitute(uint64_t templ, Operands args, Loc loc) {
-  auto &r = get(templ, loc);
+uint64_t ReflectionStore::substitute(const Reflection &r, Operands args,
+                                     Loc loc, SemanticEvent &event) {
   if (r.kind != Entity::Template)
     fail(loc, "expected a template", "E.reflect.exception");
   // Resolved types carry declaration identity, including local and
   // generated types with no usable source spelling. Share ordinary
   // specialization binding and defer completion until a query needs it.
   auto &def = *r.pattern;
-  if (def.record && TemplateMatch::type_arguments(def, args.size())) {
+  if ((def.record || def.alias_type) &&
+      TemplateMatch::type_arguments(def, args.size())) {
     vector<Ty> types;
     types.reserve(args.size());
     for (auto id : args) {
@@ -48,10 +49,39 @@ uint64_t ReflectionStore::substitute(uint64_t templ, Operands args, Loc loc) {
       types.push_back(arg.type);
     }
     if (types.size() == args.size()) {
-      auto formed = TemplateMatch::name_record(ctx, def, types, loc);
-      return formed ? type(*formed) : 0;
+      if (event)
+        event.row()["binding"] = "types";
+      Parser binding(ctx, {});
+      auto key = TemplateMatch::bind_types(binding, def, types, loc);
+      if (!key) {
+        event.reject(key.error(), "substitution-failed");
+        return 0;
+      }
+      if (def.record) {
+        auto t = binding.name_class(def, *key, loc);
+        event.entity(t);
+        return type(t);
+      }
+      // [meta.reflection.substitute] The result reflects the written
+      // alias specialization. Its template arguments belong to the alias
+      // even when its target is an unrelated specialization or a scalar.
+      event.application(*key);
+      auto instance = template_instance(def, binding.scopes.back());
+      try {
+        auto target = binding.instantiate_class(def, *key, loc);
+        auto id = alias(*key, target, def.loc, &def);
+        arguments.try_emplace(id, std::move(instance));
+        return id;
+      } catch (const Error &e) {
+        if (!invalid_signature(e))
+          throw;
+        event.reject(e, "substitution-failed");
+        return 0;
+      }
     }
   }
+  if (event)
+    event.row()["binding"] = "syntax";
   Parser p(ctx, {});
   p.template_depth = 1;
   auto token = [&](string text, Kind kind = Kind::Punct) {
@@ -103,8 +133,10 @@ uint64_t ReflectionStore::substitute(uint64_t templ, Operands args, Loc loc) {
          (e.code == "E.parse" || e.code == "E.splice.type" ||
           e.code == "E.reflect.name" || e.code == "E.reflect.overload" ||
           e.code == "E.reflect.placeholder" || e.code == "E.template.address" ||
-          e.code == "E.constexpr")))
+          e.code == "E.constexpr"))) {
+      event.reject(e, "substitution-failed");
       return 0;
+    }
     throw;
   }
 }

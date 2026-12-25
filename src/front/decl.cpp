@@ -369,37 +369,44 @@ void Parser::item() {
       spec.constant |= token.is("constexpr");
       spec.immediate |= token.is("consteval");
     }
-    size_t i = 0;
-    while (peek(i).id() && is("::", i + 1) && is("::", i + 3))
-      i += 2;
-    if (peek(i).id() && is("::", i + 1) && is("operator", i + 2) &&
-        (peek(i + 3).id() || is("::", i + 3))) {
-      string class_name;
-      for (size_t j = 0; j <= i; ++j)
-        class_name += pop().text;
-      need("::");
-      auto type = lookup_type(class_name);
-      if (!type || !type->object() || !type->record->complete)
-        diagnostic(peek().loc, "expected a complete class",
-                   "E.member.definition");
-      owner = type->record;
-      conversion_declaration(spec, start);
-      owner = nullptr;
-      return;
-    }
-    bool dtor = is("~", i + 2);
-    if (peek(i).id() && is("::", i + 1) && is("(", i + 3 + dtor) &&
-        peek(i).text == peek(i + 2 + dtor).text) {
+    // Find the terminal qualifier without instantiating a return type
+    // in an ordinary declaration. A specialization such as A<int>::A
+    // uses the injected name, without repeating the template arguments.
+    for (size_t i = size_t(is("::")); peek(i).id();) {
+      auto sep = is("<", i + 1)    ? following_scope(i + 1)
+                 : is("::", i + 1) ? i + 1
+                                   : 0;
+      if (!sep)
+        break;
+      bool dtor = is("~", sep + 1);
+      bool conversion =
+          is("operator", sep + 1) && (peek(sep + 2).id() || is("::", sep + 2));
+      if (!conversion && !(is("(", sep + 2 + dtor) &&
+                           peek(i).text == peek(sep + 1 + dtor).text)) {
+        i = sep + 1;
+        continue;
+      }
       auto loc = peek().loc;
-      auto name = qualified_id(true);
-      auto scope = lookup_type(scope_of(name));
+      auto qualifier =
+          qualified_id(false, nullptr, nullptr, nullptr, pos + sep);
+      need("::");
+      auto scope = lookup_type(qualifier);
       if (!scope || !scope->object() || !scope->record->complete)
         diagnostic(loc, "expected a complete class", "E.member.definition");
       owner = scope->record;
-      need("(");
-      Declarator d{ty[K::Void], name, loc};
-      d.params = parameters(d.variadic);
-      function(d, spec, !dtor, dtor);
+      if (conversion)
+        conversion_declaration(spec, start);
+      else {
+        if (dtor)
+          need("~");
+        pop();
+        need("(");
+        auto name =
+            owner->name + (dtor ? "::~" : "::") + unqualified(owner->name);
+        Declarator d{ty[K::Void], name, loc};
+        d.params = parameters(d.variadic);
+        function(d, spec, !dtor, dtor);
+      }
       owner = nullptr;
       return;
     }
@@ -1931,7 +1938,15 @@ void Parser::require_body(Function *f, const Loc &use) {
       request();
     return;
   }
+  SemanticEvent demand(ctx, f->instantiated ? "template.body" : "", "temp.inst",
+                       use, f->pattern);
+  if (demand) {
+    demand.entity(f);
+    demand.row()["function"] = f->name;
+    demand.row()["declaration"] = f->loc.json();
+  }
   if (ctx.delayed.at(f).tokens.empty()) {
+    demand.finish("deferred");
     request();
     return;
   }
@@ -1949,7 +1964,9 @@ void Parser::require_body(Function *f, const Loc &use) {
     p.function_body(f);
     if (!p.done())
       p.error("trailing tokens after function definition");
+    demand.finish("instantiated");
   } catch (Error &ex) {
+    demand.reject(ex);
     if (f->instantiated)
       note_instantiation(ex, ctx.opt, use, f->name);
     throw;

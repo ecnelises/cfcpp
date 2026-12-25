@@ -214,7 +214,8 @@ class Parser {
   vector<string> ordinary_paths(const string &name, const Loc *use,
                                 bool as_template = false) const;
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
-                      Ty *conversion = nullptr, string *qualifier = nullptr);
+                      Ty *conversion = nullptr, string *qualifier = nullptr,
+                      size_t stop = 0);
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false,
                  const Loc *use = nullptr) const;
@@ -264,11 +265,17 @@ class Parser {
   Ty enclosed_type();
   bool starts_member_pointer(size_t offset = 0) const;
   Ty pointer_ops(Ty type);
+  Ty member_address_type(const Function &function) const;
   Expr member_address(Loc loc);
   Expr parse_offsetof(Loc loc);
   Expr member_relationship(Loc loc, bool pair);
+  enum class FunctionOrder { Call, Reversed, Address };
+  std::optional<bool> prefer_function(Function *a, Function *b, size_t count,
+                                      FunctionOrder order, string_view &loss);
   Function *select_address(Expr expression, Ty target = nullptr);
-  Expr select_member(Expr expression, Ty target);
+  Expr resolved_address(Expr expression, Function *function);
+  bool explicit_address(Expr expression) const;
+  Expr undeduced_address(Expr expression);
   Expr bind_member(Expr object, Expr pointer, bool arrow, Loc loc);
   Expr convert_member(Expr value, Ty to, bool explicit_cast);
   std::optional<int> member_delta(Ty from, Ty to,
@@ -448,6 +455,7 @@ class Parser {
                     Loc loc, string name, const BlockFunctions *block = nullptr,
                     OverloadProbe *probe = nullptr);
   void template_decl(bool external = false);
+  void register_explicit_class(Template &def);
   void instantiate_record(Instantiation kind, Loc loc);
   void instantiate_definition(Function &target, Instantiation kind, Loc loc);
   Instantiation written_instantiation = Instantiation::Implicit;
@@ -512,7 +520,8 @@ class Parser {
   bool deduction_guide();
   Expr template_variable(Template &def, Loc loc, const string &bound = {});
   Ty decltype_specifier();
-  bool followed_by_scope() const;
+  size_t following_scope(size_t first) const;
+  bool followed_by_scope() const { return following_scope(0) != 0; }
   Ty transform();
   Expr trait();
   vector<Tokens> template_args();

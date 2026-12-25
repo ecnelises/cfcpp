@@ -2,6 +2,68 @@
 #include <algorithm>
 
 namespace cf::front {
+// [temp.expl.spec] A full class specialization declares a class, not
+// a pattern to deduce at each use. Bind the primary's arguments here,
+// including defaults. Equivalent type-ids must reach the same class.
+void Parser::register_explicit_class(Template &def) {
+  const Template *primary = nullptr;
+  for (auto candidate : nominable_templates(def.name)) {
+    if (!candidate->record || candidate->partial || candidate->owner)
+      continue;
+    if (primary)
+      diagnostic(def.loc, "ambiguous class template '" + def.name + "'",
+                 "E.template.specialization");
+    primary = candidate;
+  }
+  if (!primary)
+    diagnostic(def.loc, "no primary class template for '" + def.name + "'",
+               "E.template.specialization");
+  def.name = primary->name;
+  def.scope = primary->scope;
+  Parser binding(ctx, {});
+  binding.ns = scope_name();
+  binding.scopes = scopes;
+  binding.push();
+  binding.template_depth = template_depth + 1;
+  auto key = binding.bind(*primary, def.pattern, {}, def.loc, *this);
+  if (key.empty())
+    diagnostic(def.loc,
+               "invalid arguments for specialization of '" + def.name + "'",
+               "E.template.specialization");
+  auto type = binding.name_class(*primary, key, def.loc);
+  auto found = ctx.instances.find(type);
+  if (found == ctx.instances.end() || !type->record ||
+      type->record->primary_template != primary)
+    diagnostic(def.loc,
+               "specialization does not name a class template instance",
+               "E.template.specialization");
+  auto &info = found->second;
+  auto &exact = info.explicit_class;
+  if (exact) {
+    if (def.forward)
+      return;
+    if (!exact->forward)
+      diagnostic(def.loc, "redefinition of class specialization '" + key + "'",
+                 "E.template.redecl");
+    def.first_declaration = exact->first_declaration;
+    *exact = def;
+  } else {
+    if (type->record->complete || !ctx.pending_classes.contains(type))
+      diagnostic(def.loc,
+                 "explicit specialization of '" + key + "' after instantiation",
+                 "E.template.specialization");
+    exact = &def;
+    info.explicit_specialization = true;
+    info.from_primary = false;
+    ctx.generic[def.name].push_back(exact);
+  }
+  publish(def.name, nullptr, nullptr, nullptr, exact);
+  // Check ordinary members, default arguments and assertions immediately.
+  // A declaration alone continues to suppress implicit instantiation.
+  if (!def.forward)
+    complete_class(type, def.loc);
+}
+
 // [temp.deduct.decl] Deduce against the entire declared function type.
 // The winning specialization has the primary's cache entry and linkage
 // name. It must not become a separate non-template overload.

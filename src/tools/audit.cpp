@@ -111,6 +111,9 @@ Result<int> audit(const Options &opt) {
     Options opts = opt;
     opts.dialect = dialect;
     SpecializationTrace trace;
+    SemanticTrace semantics;
+    if (opt.trace_semantics)
+      opts.semantics = &semantics;
     if (opt.trace_specializations)
       opts.specializations = &trace;
     front::ModuleGraph graph(opts);
@@ -119,6 +122,10 @@ Result<int> audit(const Options &opt) {
       if (opts.specializations) {
         info["specializations"] = trace.json(dialect);
         trace.reset();
+      }
+      if (opts.semantics) {
+        info["semantics"] = semantics.json(dialect);
+        semantics.reset();
       }
       info["draft"] = dialect.draft();
       results[index].push_back(dialect.describe(std::move(info)));

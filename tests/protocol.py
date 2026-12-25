@@ -421,6 +421,176 @@ def resolution_tests():
         submit(dict(BASE, operation="profile.resolve", profile=invalid), "failed")
 
 
+def validate_semantics(report):
+    log = report["semantics"]
+    assert log["format"] == "cfcpp.semantics/1"
+    events = log["events"]
+    last = {}
+    for i, e in enumerate(events, 1):
+        assert e["id"] == i and e["phase"] == "frontend" and e["rule"]
+        assert "site_id" not in e["location"] or "span" in e["location"]
+        if "parent" in e:
+            assert 0 < e["parent"] < i
+            parent = events[e["parent"] - 1]
+            assert parent["unit"] == e["unit"]
+            if parent["tentative"]:
+                assert e["tentative"]
+        if "entity_id" in e:
+            entity = e["entity_id"]
+            assert 0 < entity <= i
+            assert events[entity - 1]["unit"] == e["unit"]
+            assert e.get("previous") == last.get(entity)
+            last[entity] = i
+        else:
+            assert "previous" not in e
+    return events
+
+
+def semantic_tests():
+    example = "examples/instantiations.cpp"
+    source = (ROOT / example).read_text()
+    request = json.loads(subprocess.check_output(
+        ["python3", "scripts/request.py", "--trace-semantics", example], cwd=ROOT))
+    assert request["observe"] == ["semantics"]
+    run = submit(request)
+    replay(run)
+    plain = submit(dict(request, observe=[]))
+    assert run["execution"] == plain["execution"] and "semantics" not in plain
+    assert run["execution"]["return"]["decimal"] == "42" and not run["diagnostics"]
+    assert not run["semantics"]["truncated"] and not run["evidence"]["trace_truncated"]
+    events = validate_semantics(run)
+    assert all(e["outcome"] != "interrupted" for e in events)
+
+    def by_kind(kind):
+        return [e for e in events if e["kind"] == kind]
+
+    named = next(e for e in by_kind("template.class.name") if e["template"] == "Cell")
+    assert named["location"]["span"]["begin"] == source.index("Cell<int>")
+    assert named["outcome"] == "pending"
+    updated = [e for e in by_kind("template.rebind") if e["entity_id"] == named["id"]]
+    assert len(updated) == 1 and updated[0]["definition"]["line"] > named["declaration"]["line"]
+    completed = next(e for e in by_kind("template.class.complete") if e["entity_id"] == named["id"])
+    assert completed["selection"] == "primary" and completed["outcome"] == "complete"
+    assert completed["instantiation_epoch"] >= completed["definition_epoch"]
+    assert any(e["outcome"] == "substituted" for e in by_kind("template.alias"))
+    forward = next(e for e in by_kind("template.function") if e["template"] == "twice")
+    demand = [e for e in by_kind("template.body") if e["entity_id"] == forward["id"]]
+    assert [e["outcome"] for e in demand] == ["deferred", "instantiated"]
+    assert events[demand[-1]["parent"] - 1]["kind"] == "template.rebind"
+    assert any(e["outcome"] == "cached" and e["template"] == "read"
+               for e in by_kind("template.function"))
+    assert any(e.get("cached") for e in by_kind("constraint.concept"))
+    assert any(e.get("skipped") == 1 for e in by_kind("constraint.any"))
+    assert any(e["outcome"] == "substitution-failed" and "reason" in e
+               for e in by_kind("constraint.requires"))
+    assert any(e.get("subsumes") and e.get("reverse_subsumes") is False
+               for e in by_kind("constraint.order"))
+    checked = submit(dict(request, operation="check"))
+    assert checked["semantics"] == run["semantics"]
+    for bound in (0, 1, 2, forward["id"], demand[-1]["id"], len(events) - 1, len(events)):
+        limited = submit(dict(request, limits={"trace_events": bound}))
+        assert validate_semantics(limited) == events[:bound]
+        assert limited["semantics"]["truncated"] == (bound < len(events))
+        assert limited["evidence"]["trace_truncated"] == (bound < len(events))
+        assert limited["execution"] == plain["execution"]
+    failed = submit(job("template<class T> int f(T){static_assert(sizeof(T)==0);return 0;}\n"
+                        "int main(){return f(0);}", operation="check", observe=["semantics"]))
+    event = next(e for e in validate_semantics(failed) if e["kind"] == "template.body")
+    assert event["outcome"] == "failed" and event["reason"]["code"] == "E.static_assert"
+    assert event["reason"]["location"]["line"] == 1 and event["location"]["line"] == 2
+    replay(failed)
+    partial = submit(job((ROOT / "examples/specializations.cpp").read_text(),
+                         observe=["semantics", "specializations", "overloads"]))
+    assert partial["execution"]["return"]["decimal"] == "42"
+    assert {e["selection"] for e in validate_semantics(partial) if "selection" in e} == {
+        "primary", "partial"}
+    assert partial["specializations"]["events"][1]["outcome"] == "substitution-failed"
+    same = "template<class T> struct Box { T value; };\n"
+    paired = job(same + "Box<int> left;", operation="check", observe=["semantics"])
+    paired["project"]["roots"].append("peer.cpp")
+    paired["project"]["files"].append(dict(path="peer.cpp", utf8=same + "Box<int> right;"))
+    units = validate_semantics(submit(paired))
+    boxes = [e for e in units if e["kind"] == "template.class.name"]
+    assert {e["unit"] for e in boxes} == {1, 2}
+    assert len({e["entity_id"] for e in boxes}) == 2
+
+
+def reflection_events():
+    # Exercise the same intrinsics as <meta> without spending thousands
+    # of trace entries on the supporting headers.
+    source = """namespace std::meta {
+using info = decltype(^^::);
+extern "C" {
+consteval bool __cf_meta_pack_can_substitute(info, const info *, unsigned long);
+consteval info __cf_meta_pack_substitute(info, const info *, unsigned long);
+consteval info __cf_meta_pack_define_aggregate(info, const info *, unsigned long);
+}
+consteval bool can_substitute(info t, info x) {
+  return __cf_meta_pack_can_substitute(t, &x, 1);
+}
+consteval info substitute(info t, info x) {
+  return __cf_meta_pack_substitute(t, &x, 1);
+}
+consteval void define_aggregate(info t) {
+  __cf_meta_pack_define_aggregate(t, nullptr, 0);
+}
+}
+struct Item;
+consteval { std::meta::define_aggregate(^^Item); }
+template<class T> using Ref = T &;
+template<class T> struct Box { T item; };
+template<class T, class U = Box<T>> using Packet = U;
+template<class T> requires (sizeof(T) > 0) using Checked = T;
+static_assert(!std::meta::can_substitute(^^Ref, ^^void));
+constexpr auto p = std::meta::substitute(^^Packet, ^^Item);
+static_assert(p == ^^Packet<Item>);
+static_assert(std::meta::can_substitute(^^Checked, ^^int));
+int main() { return 41 + sizeof(Item); }
+"""
+    request = job(source, profile={"edition": "c++26"}, observe=["semantics"])
+    result = submit(request)
+    assert result["execution"]["return"]["decimal"] == "42"
+    events = validate_semantics(result)
+    staged, published = events[:2]
+    assert staged["kind"] == "reflection.inject" and staged["outcome"] == "staged"
+    assert published["kind"] == "reflection.publish" and published["outcome"] == "published"
+    assert published["previous"] == staged["id"]
+    assert published["member_count"] == staged["member_count"] == 0
+    assert published["size"] == published["alignment"] == 1
+    assert published["location"] == staged["location"]
+    queries = [e for e in events if e["kind"] == "reflection.substitute"]
+    failed, typed, fallback = queries
+    assert failed["operation"] == "can_substitute" and failed["tentative"]
+    assert failed["outcome"] == "substitution-failed"
+    assert failed["reason"]["code"] == "E.type.reference"
+    assert typed["operation"] == "substitute" and not typed["tentative"]
+    assert typed["binding"] == "types" and typed["argument_count"] == 1
+    assert typed["outcome"] == "substituted"
+    line = source.splitlines()[typed["location"]["line"] - 1]
+    assert "std::meta::substitute(^^Packet" in line
+    assert any(e["kind"] == "template.alias" and e.get("parent") == typed["id"] and
+               e["entity_id"] == typed["entity_id"] for e in events)
+    assert any(e.get("entity_id") == typed["entity_id"] and e["outcome"] == "cached"
+               for e in events)
+    assert fallback["binding"] == "syntax" and fallback["tentative"]
+    assert any(e["kind"] == "constraint.check" and e.get("parent") == fallback["id"]
+               for e in events)
+    for limit in [1, 2, failed["id"], typed["id"], len(events)]:
+        short = submit(dict(request, limits={"trace_events": limit}))
+        assert validate_semantics(short) == events[:limit]
+        assert short["execution"] == result["execution"]
+        assert short["semantics"]["truncated"] == (limit < len(events))
+    # A failed evaluation must never publish any staged definition.
+    broken = source.replace("std::meta::define_aggregate(^^Item);",
+                            "std::meta::define_aggregate(^^Item); " * 2)
+    request["project"]["files"][0]["utf8"] = broken
+    rejected = submit(request)
+    assert rejected["diagnostics"] and "execution" not in rejected
+    events = [e for e in validate_semantics(rejected) if e["kind"].startswith("reflection.")]
+    assert [e["outcome"] for e in events] == ["staged", "failed"]
+    assert events[1]["previous"] == events[0]["id"]
+
+
 def specialization_tests():
     source = (ROOT / "examples/specializations.cpp").read_text()
     packed = subprocess.check_output(["python3", "scripts/request.py", "--std", "future",
@@ -597,20 +767,76 @@ def overload_tests():
         replay(rejected)
 
 
+def lookup_tests():
+    source = ("struct X {}; int pick(...){return 0;}\n"
+              "template<class T> int call(T t){return pick(t);}\n"
+              "int pick(X){return 42;}\n"
+              "int main(){return call(X{});}")
+    request = job(source, observe=["overloads"], overload_name="pick")
+    result = submit(request)
+    plain = submit(job(source))
+    replay(result)
+    assert plain["execution"] == result["execution"] and plain["diagnostics"] == result["diagnostics"]
+    events = result["overloads"]["events"]
+    begin, excluded, *candidates, end = events
+    assert excluded["kind"] == "lookup.excluded" and excluded["search"] == "ordinary"
+    assert excluded["reason"] == "declared-after-definition" and excluded["path"] == "pick"
+    assert excluded["location"]["line"] == 3 and excluded["attempt"] == begin["id"]
+    assert begin["definition_epoch"] < excluded["visible_from"] <= begin["instantiation_epoch"]
+    assert excluded["definition_epoch"] == begin["definition_epoch"]
+    assert all(row["kind"] == "overload.candidate" for row in candidates)
+    winner = events[end["selected"] - 1]
+    assert winner["added_by_adl"] and winner["entity_id"] == excluded["entity_id"]
+    assert result["execution"]["return"]["decimal"] == "42"
+    for limit in (0, 1, 2, len(events)):
+        limited = submit(dict(request, limits={"trace_events": limit}))
+        assert limited["overloads"]["events"] == events[:limit]
+        assert limited["evidence"]["trace_truncated"] == (limit < len(events))
+    introduced = ("namespace N {template<class T> int pick(T){return 0;}}\n"
+                  "int pick(long){return 42;}\n"
+                  "template<class T> int f(T x){return pick(x);}\n"
+                  "using N::pick;\n"
+                  "int main(){return f(0);}")
+    using = submit(job(introduced, observe=["overloads"], overload_name="pick"))
+    row = using["overloads"]["events"][1]
+    assert row["kind"] == "lookup.excluded" and row["reason"] == "introduced-after-definition"
+    assert row["template"] and row["location"]["line"] == 1 and row["introduced_at"]["line"] == 4
+    assert using["execution"]["return"]["decimal"] == "42"
+    concrete = ("namespace N {struct X {};} int pick(...){return 42;}\n"
+                "template<class T> int f(T, N::X x){return pick(x);}\n"
+                "namespace N {int pick(X){return 0;}} int main(){return f(0,N::X{});}")
+    fixed = submit(job(concrete, observe=["overloads"], overload_name="pick"))
+    row = fixed["overloads"]["events"][1]
+    assert row["kind"] == "lookup.excluded" and row["search"] == "argument-dependent"
+    assert row["path"] == "N::pick" and fixed["execution"]["return"]["decimal"] == "42"
+    missing = ("template<class T> int f(T x){return late(x);}\n"
+               "int late(int); int main(){return f(0);}")
+    observed = submit(job(missing, operation="check", observe=["overloads"], overload_name="late"))
+    unobserved = submit(job(missing, operation="check"))
+    assert observed["diagnostics"] == unobserved["diagnostics"]
+    assert observed["translation"]["status"] == "rejected"
+    begin, excluded, end = observed["overloads"]["events"]
+    assert excluded["kind"] == "lookup.excluded" and end["outcome"] == "not-found"
+    replay(observed)
+
+
 def tests():
     caps = submit(dict(BASE, operation="capabilities"))["capabilities"]
     assert len(caps["profiles"]) == 4 and caps["revision"]
     assert "specializations" in caps["observations"]
-    assert "overloads" in caps["observations"]
+    assert "overloads" in caps["observations"] and "semantics" in caps["observations"]
     assert caps["analysis"]["modes"] == ["record", "replay", "explore"]
     argument_orders()
     nested_orders()
     order_boundaries()
     object_events()
+    overload_tests()
+    lookup_tests()
     proposal_tests()
     assert caps["experiments"]["resolutions"][0]["id"] == "CWG3189-20260519"
     resolution_tests()
-    overload_tests()
+    semantic_tests()
+    reflection_events()
     specialization_tests()
     assert submit(dict(BASE, operation="profile.resolve", profile={"edition": "c++2c"}))["profile"]["draft"] == "n5050"
     sample = json.loads(SAMPLE.read_text())

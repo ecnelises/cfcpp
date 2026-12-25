@@ -4,23 +4,34 @@
 #include <algorithm>
 
 namespace cf {
+namespace {
+// Validation can reject a job before the frontend starts. In particular,
+// a caller reusing an observer after an invalid analysis request must
+// never see data from an earlier successful translation.
+void reset_observers(const CompileRequest &request) {
+  if (request.semantics)
+    request.semantics->reset();
+  if (request.overloads)
+    request.overloads->reset();
+  if (request.specializations)
+    request.specializations->reset();
+  if (request.lifetime)
+    request.lifetime->reset();
+  if (request.sites)
+    *request.sites = {};
+  if (request.choice_plan)
+    *request.choice_plan = {};
+}
+} // namespace
+
 Result<Compilation> Engine::compile(CompileRequest request, Product product,
                                     ModuleOutput output) const {
   bool emit_interface = output != ModuleOutput::None;
-  if (request.overloads)
-    request.overloads->reset();
-  if (request.sites)
-    *request.sites = {};
-  if (request.specializations)
-    request.specializations->reset();
-  if (request.choice_plan) {
-    *request.choice_plan = {};
-    if (request.target.arch != Target::VM || product != Product::IR)
+  reset_observers(request);
+  if (request.target.arch != Target::VM || product != Product::IR) {
+    if (request.choice_plan)
       return failure("argument order observations require checked VM lowering");
-  }
-  if (request.lifetime) {
-    request.lifetime->reset();
-    if (request.target.arch != Target::VM || product != Product::IR)
+    if (request.lifetime)
       return failure("lifetime observations require checked VM lowering");
   }
   if (request.inputs.empty())
@@ -60,8 +71,10 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
       graph.add(path);
     vector<ir::Module> units;
     Json::Array checked;
+    unsigned unit = 0;
     for (auto source : graph.plan()) {
       front::Context ctx(request);
+      ctx.observations.unit = ++unit;
       bool capture = product == Product::Interface || emit_interface;
       graph.translate(ctx, *source, capture);
       poll(request.cancel, "parse");
@@ -167,15 +180,10 @@ Result<Execution> Engine::execute_path(const ir::Module &module,
 
 Result<RunReport> Engine::run(CompileRequest request, RunOptions options,
                               const AnalysisOptions *analysis) const {
-  if (request.target != Target{Target::VM, Target::Virtual}) {
-    if (request.overloads)
-      request.overloads->reset();
-    if (request.specializations)
-      request.specializations->reset();
-    if (request.lifetime)
-      request.lifetime->reset();
+  if (analysis || request.target != Target{Target::VM, Target::Virtual})
+    reset_observers(request);
+  if (request.target != Target{Target::VM, Target::Virtual})
     return failure("checked runs require the vm target");
-  }
   if (!options.program_name && !request.inputs.empty())
     options.program_name = request.inputs.front();
   if (options.entry.empty())

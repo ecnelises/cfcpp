@@ -63,6 +63,7 @@ struct EvaluationContext {
     Record body;
     Loc loc;
     vector<std::pair<Variable, uint64_t>> fields;
+    Loc observed_at;
   };
   vector<Injection> pending;
   void install(Context &ctx, ir::VM &vm);
@@ -117,7 +118,9 @@ struct ReflectionStore {
   uint64_t application(Parser &source, const Template &def,
                        const vector<Tokens> &args, Loc loc, uint64_t entity = 0,
                        Ty alias_type = nullptr);
-  uint64_t substitute(uint64_t templ, Operands args, Loc loc);
+  const Loc &query_site(ir::VM &vm, const Loc &loc) const;
+  uint64_t substitute(const Reflection &r, Operands args, Loc loc,
+                      SemanticEvent &event);
   uint64_t annotate(uint64_t target, uint64_t constant, Loc loc);
   void annotate(uint64_t target, const Args &values);
   uint64_t member_spec(ir::VM &vm, Operands args, Loc loc);

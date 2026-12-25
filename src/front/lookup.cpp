@@ -408,6 +408,36 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   return result;
 }
 
+// A template-id can already designate a specialization without a target.
+// If any pattern still permits deduction, wait for the destination
+// before committing to a function or instantiating its body.
+bool Parser::explicit_address(Expr e) const {
+  auto list = explicit_template_args.find(e);
+  if (list == explicit_template_args.end() || additional_sets.contains(e))
+    return false;
+  auto patterns = ctx.generic.find(e->text);
+  if (patterns == ctx.generic.end())
+    return false;
+  return std::ranges::all_of(patterns->second, [&](auto def) {
+    return def->params.size() <= list->second.size() &&
+           !std::ranges::any_of(def->params, &TemplateParam::pack);
+  });
+}
+
+// In a placeholder or decltype context a specialization may be
+// determined entirely by explicit and default template arguments.
+Expr Parser::undeduced_address(Expr e) {
+  if (!e || e->type ||
+      (e->kind != N::Function && e->kind != N::Address &&
+       e->kind != N::MemberAddress))
+    return e;
+  auto name = e->kind == N::Address ? e->arg() : e;
+  if (explicit_template_args.contains(name))
+    if (auto f = select_address(e))
+      return resolved_address(e, f);
+  return e;
+}
+
 // [over.over] Match the target function type, allowing the function
 // pointer conversion that discards noexcept. There are no conversions
 // of individual arguments as there would be for a call expression.
@@ -418,11 +448,15 @@ Function *Parser::select_address(Expr e, Ty target) {
   if (e->kind != N::Function && e->kind != N::MemberAddress)
     return nullptr;
   address_of |= e->kind == N::MemberAddress;
+  bool member = false;
   Args args;
   if (target) {
     if (target->ref())
       target = target->elem;
-    if (target->ptr())
+    member = target->member_function();
+    if (member && e->kind != N::MemberAddress)
+      return nullptr;
+    if (target->ptr() || member)
       target = target->elem;
     else if (address_of)
       return nullptr;
@@ -447,29 +481,44 @@ Function *Parser::select_address(Expr e, Ty target) {
                             false, definition_epoch());
       set.insert(set.end(), more.begin(), more.end());
     }
-  Function *chosen = nullptr;
-  int best = -1;
-  bool tied = false;
+  Overloads selected;
   for (auto f : set) {
-    if (f->implicit_object() || f == chosen || !eligible(f))
+    if (f->ctor || f->dtor ||
+        (f->implicit_object() && e->kind != N::MemberAddress) ||
+        (target && member != f->implicit_object()) ||
+        std::ranges::find(selected, f) != selected.end() || !eligible(f))
       continue;
     if (f->result->placeholder())
       require_body(f, e->loc);
     is_noexcept(f);
-    auto actual = f->type(ty);
+    auto actual = member ? member_address_type(*f)->elem : f->type(ty);
     if (target && actual != target &&
-        (!f->no_throw ||
-         ty.signature(actual, false, false, K::Void, false) != target))
+        (!f->no_throw || target->no_throw ||
+         ty.signature(target, target->function_const, target->function_volatile,
+                      target->function_ref, true) != actual))
       continue;
-    int rank = f->function_template ? 0 : 1;
-    if (rank > best) {
-      chosen = f;
-      best = rank;
-      tied = false;
-    } else if (rank == best)
-      tied = true;
+    selected.push_back(f);
   }
-  return tied ? nullptr : chosen;
+  // A non-template removes all template specializations only after
+  // matching the target. The declaring class is immaterial here. A
+  // pointer-to-member conversion is checked separately after selection.
+  if (std::ranges::any_of(selected,
+                          [](auto f) { return !f->function_template; }))
+    std::erase_if(selected, [](auto f) { return f->function_template; });
+  Function *chosen = nullptr;
+  string_view reason;
+  for (auto f : selected) {
+    if (std::ranges::any_of(selected, [&](auto other) {
+          return other != f && prefer_function(other, f, other->params.size(),
+                                               FunctionOrder::Address, reason)
+                                   .value_or(false);
+        }))
+      continue;
+    if (chosen)
+      return nullptr;
+    chosen = f;
+  }
+  return chosen;
 }
 
 namespace {

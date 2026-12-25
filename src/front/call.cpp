@@ -248,7 +248,7 @@ Expr Parser::named(string name, Loc loc) {
     }
     if ((generic || unqualified_id) && is("<"))
       explicit_template_args[e] = template_args();
-    if (generic && !is("(") && explicit_template_args.contains(e)) {
+    if (generic && !is("(") && explicit_address(e)) {
       // With a complete explicit argument list even an undeduced target
       // can denote a single specialization (e.g. auto p = &f<int>).
       if (auto chosen = select_address(e)) {
@@ -531,6 +531,79 @@ void OverloadProbe::finish(string_view outcome, unsigned selected) {
   if (selected)
     event["selected"] = selected;
   log.record(std::move(event));
+}
+
+// [over.match.best] and [over.over] share the ordering of corresponding
+// functions. An address compares the entire function type. A call uses
+// only the parameter types supplied by its arguments.
+std::optional<bool> Parser::prefer_function(Function *a, Function *b,
+                                            size_t count, FunctionOrder use,
+                                            string_view &loss) {
+  bool reverse = use == FunctionOrder::Reversed;
+  loss = "constraint-order";
+  if (!a->function_template) {
+    // [over.match.best] Constraints only order corresponding ordinary
+    // declarations. Reversal does not change their declared signatures.
+    if ((a->constrained || b->constrained) && a->variadic == b->variadic &&
+        std::ranges::equal(a->params, b->params, [](auto x, auto y) {
+          return x->type->plain == y->type->plain;
+        })) {
+      if (a->constrained != b->constrained)
+        return a->constrained;
+      auto pattern = [&](Function *f) {
+        Template def;
+        const auto &clause = ctx.member_constraints.at(f).clause;
+        def.loc = f->loc;
+        def.scope = clause.ns;
+        def.owner = clause.owner;
+        def.trailing = clause.tokens;
+        return def;
+      };
+      if (ctx.member_constraints.contains(a) &&
+          ctx.member_constraints.contains(b)) {
+        if (more_constrained(pattern(a), pattern(b)))
+          return true;
+        if (more_constrained(pattern(b), pattern(a)))
+          return false;
+      }
+    }
+  } else {
+    loss = "template-order";
+    bool comparable = true;
+    if (a->pattern && b->pattern) {
+      auto order = order_call_templates(*this, *a->pattern, *b->pattern, count,
+                                        reverse, use == FunctionOrder::Address);
+      if (order) {
+        if (*order > 0 || *order < 0)
+          return *order > 0;
+        comparable = *order == 0;
+      } else if (a->template_order != b->template_order)
+        return a->template_order > b->template_order;
+    }
+    loss = "constraint-order";
+    vector<size_t> reorder;
+    if (comparable && (a->constrained || b->constrained) && a->pattern &&
+        b->pattern)
+      comparable = constraint_parameters(*this, *a->pattern, *b->pattern,
+                                         reverse ? &reorder : nullptr);
+    if (comparable && a->constrained != b->constrained)
+      return a->constrained;
+    if (comparable && a->constrained && a->pattern && b->pattern) {
+      const Template *other = b->pattern;
+      std::optional<Template> adjusted;
+      if (!reorder.empty()) {
+        adjusted = *other;
+        for (size_t i = 0; i < reorder.size(); ++i)
+          adjusted->params[i] = other->params[reorder[i]];
+        other = &*adjusted;
+      }
+      if (more_constrained(*a->pattern, *other))
+        return true;
+      if (more_constrained(*other, *a->pattern))
+        return false;
+    }
+  }
+  return {};
 }
 
 Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
@@ -834,73 +907,12 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       if (corresponding && b.fn->owner->offset_to(a.fn->owner, false) != -1)
         return false;
     }
-    b.loss = "constraint-order";
-    if (!a.fn->function_template) {
-      // [over.match.best] Constraints only order corresponding ordinary
-      // declarations. Reversal does not change their declared signatures.
-      if ((a.fn->constrained || b.fn->constrained) &&
-          a.fn->variadic == b.fn->variadic &&
-          std::ranges::equal(a.fn->params, b.fn->params, [](auto x, auto y) {
-            return x->type->plain == y->type->plain;
-          })) {
-        if (a.fn->constrained != b.fn->constrained)
-          return a.fn->constrained;
-        auto pattern = [&](Function *f) {
-          Template def;
-          const auto &clause = ctx.member_constraints.at(f).clause;
-          def.loc = f->loc;
-          def.scope = clause.ns;
-          def.owner = clause.owner;
-          def.trailing = clause.tokens;
-          return def;
-        };
-        if (ctx.member_constraints.contains(a.fn) &&
-            ctx.member_constraints.contains(b.fn)) {
-          if (more_constrained(pattern(a.fn), pattern(b.fn)))
-            return true;
-          if (more_constrained(pattern(b.fn), pattern(a.fn)))
-            return false;
-        }
-      }
-    } else {
-      b.loss = "template-order";
-      bool comparable = true;
-      if (a.fn->pattern && b.fn->pattern) {
-        auto order = order_call_templates(
-            *this, *a.fn->pattern, *b.fn->pattern,
-            args.size() + size_t(free_operator(a.fn) && free_operator(b.fn)),
-            a.reversed != b.reversed);
-        if (order) {
-          if (*order > 0 || *order < 0)
-            return *order > 0;
-          comparable = *order == 0;
-        } else if (a.fn->template_order != b.fn->template_order)
-          return a.fn->template_order > b.fn->template_order;
-      }
-      b.loss = "constraint-order";
-      vector<size_t> reorder;
-      if (comparable && (a.fn->constrained || b.fn->constrained) &&
-          a.fn->pattern && b.fn->pattern)
-        comparable = constraint_parameters(
-            *this, *a.fn->pattern, *b.fn->pattern,
-            a.reversed != b.reversed ? &reorder : nullptr);
-      if (comparable && a.fn->constrained != b.fn->constrained)
-        return a.fn->constrained;
-      if (comparable && a.fn->constrained && a.fn->pattern && b.fn->pattern) {
-        const Template *other = b.fn->pattern;
-        std::optional<Template> adjusted;
-        if (!reorder.empty()) {
-          adjusted = *other;
-          for (size_t i = 0; i < reorder.size(); ++i)
-            adjusted->params[i] = other->params[reorder[i]];
-          other = &*adjusted;
-        }
-        if (more_constrained(*a.fn->pattern, *other))
-          return true;
-        if (more_constrained(*other, *a.fn->pattern))
-          return false;
-      }
-    }
+    auto order = a.reversed != b.reversed ? FunctionOrder::Reversed
+                                          : FunctionOrder::Call;
+    auto count =
+        args.size() + size_t(free_operator(a.fn) && free_operator(b.fn));
+    if (auto preference = prefer_function(a.fn, b.fn, count, order, b.loss))
+      return *preference;
     if (a.rewritten != b.rewritten)
       return !a.rewritten;
     return !a.reversed && b.reversed;

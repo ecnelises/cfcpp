@@ -470,7 +470,7 @@ struct Job {
         invalid("analysis requires a run job");
       analysis = analysis_options(input.at("analysis"));
     }
-    bool trace = false, selections = false, calls = false;
+    bool trace = false, selections = false, calls = false, semantic = false;
     if (has(input, "observe"))
       for (auto &item : input.at("observe").array()) {
         auto &kind = item.str();
@@ -480,6 +480,8 @@ struct Job {
           calls = true;
         else if (kind == "specializations")
           selections = true;
+        else if (kind == "semantics")
+          semantic = true;
         else if (kind != "diagnostics" && kind != "result")
           invalid("unsupported observation '" + kind + "'");
       }
@@ -500,6 +502,7 @@ struct Job {
       invalid("overload_name requires the overloads observation");
     overloads.name = text(input, "overload_name");
     SpecializationTrace specializations(events);
+    SemanticTrace semantics(events);
     request.dialect = dialect;
     request.sites = &sites;
     request.cancel = cancel;
@@ -509,6 +512,8 @@ struct Job {
       request.overloads = &overloads;
     if (selections)
       request.specializations = &specializations;
+    if (semantic)
+      request.semantics = &semantics;
     report["manifest"] =
         manifest(input, std::move(resolved), request, run, events);
     RunReport outcome;
@@ -520,20 +525,19 @@ struct Job {
       outcome = require_input(
           engine.run(request, std::move(run), analysis ? &*analysis : nullptr));
     render(report, outcome, sites, dialect, trace ? &log : nullptr);
-    if (calls) {
-      auto decisions = overloads.json(dialect);
+    auto observe = [&](string name, auto &log) {
+      auto decisions = log.json(dialect);
       sites.annotate(decisions);
-      report["overloads"] = std::move(decisions);
-      if (outcome.execution && overloads.truncated())
+      report[std::move(name)] = std::move(decisions);
+      if (outcome.execution && log.truncated())
         report["evidence"]["trace_truncated"] = true;
-    }
-    if (selections) {
-      auto decisions = specializations.json(dialect);
-      sites.annotate(decisions);
-      report["specializations"] = std::move(decisions);
-      if (outcome.execution && specializations.truncated())
-        report["evidence"]["trace_truncated"] = true;
-    }
+    };
+    if (calls)
+      observe("overloads", overloads);
+    if (selections)
+      observe("specializations", specializations);
+    if (semantic)
+      observe("semantics", semantics);
     return report;
   }
 };
@@ -558,7 +562,7 @@ Json capabilities() {
       {"profiles", std::move(profiles)},
       {"experiments", Dialect::available()},
       {"observations", Array{"diagnostics", "result", "lifetime",
-                             "specializations", "overloads"}},
+                             "specializations", "overloads", "semantics"}},
       {"analysis",
        Json{{"model", "scalar-call-order/1"},
             {"modes", Array{"record", "replay", "explore"}},

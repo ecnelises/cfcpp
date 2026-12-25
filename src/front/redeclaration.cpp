@@ -99,12 +99,48 @@ namespace {
 // which happen to substitute to the same function type are still distinct.
 // Names of template and function parameters denote positions in the list.
 using Names = Map<string>;
+
+// A member template has two or more template heads. Compare and mangle
+// the enclosing parameters by depth and position, even when their types
+// coincide. Keep their spellings for lookup in each declaration.
+Names enclosing_parameters(const Template &def) {
+  Names names;
+  size_t depth = 0;
+  for (const auto &scope : def.environment) {
+    if (!scope.parameter_head)
+      continue;
+    const auto &params = scope.parameter_head->params;
+    auto prefix = "$C" + to_string(depth++) + ".";
+    for (size_t i = 0; i < params.size(); ++i)
+      names[params[i].name] = prefix + to_string(i);
+  }
+  return names;
+}
+
+Names renamed(const Names &from, const Names &to) {
+  Names result;
+  for (auto &[name, index] : from)
+    for (auto &[id, position] : to)
+      if (position == index) {
+        result[name] = id;
+        break;
+      }
+  return result;
+}
+
+// A name selected through a qualifier is not a template parameter.
+bool selector(const Token &token) {
+  return token.is("::") || token.is(".") || token.is("->");
+}
+
 string key(std::span<const Token> tokens, const Names &names) {
   string value;
+  bool qualified = false;
   for (auto &token : tokens) {
     auto it = names.find(token.text);
-    value += it == names.end() ? token.text : it->second;
+    value += qualified || it == names.end() ? token.text : it->second;
     value += ' ';
+    qualified = selector(token) || (qualified && token.is("template"));
   }
   return value;
 }
@@ -216,7 +252,7 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
   result.names = std::move(mapping);
   auto &names = result.names;
   result.value = key(def.constraint, names) + "|";
-  string result_type;
+  Tokens leading_type;
   size_t i = 0;
   while (i + width < body.size() &&
          !(body[i].is(name) && body[i + width].is("("))) {
@@ -229,9 +265,11 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
                                       body.begin() + i, body.begin() + next);
     else if (!t.is("inline") && !t.is("extern") && !t.is("friend") &&
              !(next > i + 1 && t.is("[")))
-      result_type += key(body.subspan(i, next - i), names);
+      leading_type.insert(leading_type.end(), body.begin() + i,
+                          body.begin() + next);
     i = next;
   }
+  auto result_type = key(leading_type, names);
   auto open = i + width;
   if (open >= body.size())
     return {};
@@ -334,6 +372,16 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
 }
 } // namespace
 
+void rename_parameters(Tokens &tokens, const Map<string> &renames) {
+  bool qualified = false;
+  for (auto &token : tokens) {
+    if (!qualified && token.id())
+      if (auto it = renames.find(token.text); it != renames.end())
+        token.text = it->second;
+    qualified = selector(token) || (qualified && token.is("template"));
+  }
+}
+
 // [temp.over.link] Use the same positional names and declarator as
 // redeclaration matching. Parameter names, defaults, definition order
 // and file coordinates must not participate in external linkage.
@@ -361,7 +409,7 @@ std::optional<string> template_identity(const Template &def) {
     }
     out += '>';
   };
-  Names names;
+  auto names = enclosing_parameters(def);
   head(head, def.params, names);
   if (def.kind() != TemplateKind::Function) {
     // Primary class and variable templates cannot be overloaded. A
@@ -383,7 +431,7 @@ std::optional<string> template_identity(const Template &def) {
 // [basic.scope.scope] Compare the declarations as if they shared a name.
 // The exception specification does not participate in correspondence.
 bool corresponding_templates(const Template &a, const Template &b) {
-  Names left, right;
+  auto left = enclosing_parameters(a), right = enclosing_parameters(b);
   if (!equivalent(a.params, b.params, left, right))
     return false;
   auto x = signature(a, std::move(left));
@@ -423,7 +471,13 @@ void check_defaults(const Template &def, const Loc &loc) {
 
 void merge_template_defaults(Template &target, const Template &source,
                              Loc loc) {
+  Names renames;
+  if (source.owner)
+    renames =
+        renamed(enclosing_parameters(source), enclosing_parameters(target));
   for (size_t i = 0; i < target.params.size(); ++i) {
+    if (i)
+      renames[source.params[i - 1].name] = target.params[i - 1].name;
     auto &to = target.params[i];
     auto &from = source.params[i];
     if (to.type != from.type || to.pack != from.pack)
@@ -435,12 +489,7 @@ void merge_template_defaults(Template &target, const Template &source,
            "E.template.redecl");
     to.fallback = from.fallback;
     to.default_type = from.default_type;
-    for (auto &token : to.fallback)
-      for (size_t j = 0; j < i; ++j)
-        if (token.is(source.params[j].name)) {
-          token.text = target.params[j].name;
-          break;
-        }
+    rename_parameters(to.fallback, renames);
   }
 }
 
@@ -470,7 +519,7 @@ bool merge_function_template(Template &previous, Template &def) {
   auto &kept = def.forward ? previous : def;
   auto &other = def.forward ? def : previous;
   const auto &loc = def.loc;
-  Names a, b;
+  auto a = enclosing_parameters(kept), b = enclosing_parameters(other);
   if (!equivalent(kept.params, other.params, a, b))
     return false;
   auto left = signature(kept, std::move(a));
@@ -528,15 +577,7 @@ bool merge_function_template(Template &previous, Template &def) {
     }
   }
   merge_template_defaults(kept, other, loc);
-  auto rename = [&](Tokens &tokens) {
-    for (auto &t : tokens)
-      if (auto it = right->names.find(t.text); it != right->names.end())
-        for (auto &[id, canonical] : left->names)
-          if (canonical == it->second) {
-            t.text = id;
-            break;
-          }
-  };
+  auto names = renamed(right->names, left->names);
   // Insert from right to left so saved indices remain valid.
   for (size_t i = left->ends.size(); i--;) {
     const auto &later = def.forward ? right : left;
@@ -549,7 +590,7 @@ bool merge_function_template(Template &previous, Template &def) {
     if (auto it = unnamed.find("$A" + to_string(i + 1)); it != unnamed.end())
       args.insert(args.begin(), it->second);
     if (!args.empty()) {
-      rename(args);
+      rename_parameters(args, names);
       kept.body.insert(kept.body.begin() + left->ends[i], args.begin(),
                        args.end());
     }
@@ -568,7 +609,7 @@ bool merge_function_template(Template &previous, Template &def) {
     // An out-of-class definition omits static and explicit. Restore
     // the original condition using the definition's template names.
     auto &specs = right->member_specifiers;
-    rename(specs);
+    rename_parameters(specs, names);
     size_t first = 0;
     while (first + 1 < kept.body.size() && kept.body[first].is("[") &&
            kept.body[first + 1].is("["))
@@ -612,9 +653,22 @@ bool Parser::merge_redeclaration(Template &def,
         merge_template_defaults(def, *previous, loc);
         // Update the original entity in place. Using-declarations, module
         // bindings and template-template arguments all retain its address.
-        for (auto &[type, binding] : ctx.pending_classes)
-          if (binding.pattern == previous)
-            rebind_parameters(binding.scope, previous->params, def.params);
+        if (auto pending = ctx.waiting.classes.extract(previous))
+          for (auto type : pending.mapped()) {
+            auto it = ctx.pending_classes.find(type);
+            if (it == ctx.pending_classes.end() ||
+                it->second.pattern != previous)
+              continue;
+            SemanticEvent update(ctx, "template.rebind", "temp.inst", loc,
+                                 previous);
+            update.entity(type);
+            if (update) {
+              update.row()["instance"] = type->name;
+              update.row()["definition"] = def.loc.json();
+            }
+            rebind_parameters(it->second.scope, previous->params, def.params);
+            update.finish("pending");
+          }
         def.first_declaration = previous->first_declaration;
         def.declared_at = previous->declared_at;
         def.template_name = previous->template_name;
@@ -686,33 +740,41 @@ bool Parser::merge_redeclaration(Template &def,
         def.first_declaration = previous->first_declaration;
         def.exported = previous->exported;
         *previous = def;
-        vector<std::pair<string, Function *>> pending;
-        for (auto &[id, f] : ctx.instantiated)
-          if (f->pattern == previous && !f->explicit_specialization &&
-              !f->defined && ctx.delayed.contains(f))
-            pending.emplace_back(id, f);
-        for (auto &[id, f] : pending) {
-          auto saved = std::move(ctx.delayed.at(f));
-          ctx.delayed.erase(f);
-          rebind_parameters(saved.scopes.back(), old_params, def.params);
-          Parser p(ctx, def.body);
-          p.scopes = std::move(saved.scopes);
-          p.ns = def.scope;
-          p.owner = def.owner;
-          p.member_access = def.access;
-          p.template_depth = saved.depth;
-          p.template_order = f->template_order;
-          p.specialization = id;
-          p.constrained = f->constrained;
-          if (std::ranges::any_of(def.params, &TemplateParam::pack))
-            p.expand_signature(def);
-          bool requested = f->body_requested();
-          p.instantiate_function(def);
-          f->pattern = previous;
-          f->first_declaration = previous->first_declaration;
-          if (requested)
-            require_body(f, f->loc);
-        }
+        // A forward use may have been explicitly specialized meanwhile.
+        // Detach this batch before instantiating any requested bodies.
+        auto pending = ctx.waiting.functions.extract(previous);
+        if (pending)
+          for (auto &id : pending.mapped()) {
+            auto f = ctx.instantiated.at(id);
+            if (f->pattern != previous || f->explicit_specialization ||
+                f->defined || !ctx.delayed.contains(f))
+              continue;
+            SemanticEvent update(ctx, "template.rebind", "temp.inst", loc,
+                                 previous);
+            update.entity(f);
+            auto saved = std::move(ctx.delayed.at(f));
+            ctx.delayed.erase(f);
+            rebind_parameters(saved.scopes.back(), old_params, def.params);
+            Parser p(ctx, def.body);
+            p.scopes = def.environment;
+            p.scopes.push_back(std::move(saved.scopes.back()));
+            p.ns = def.scope;
+            p.owner = def.owner;
+            p.member_access = def.access;
+            p.template_depth = saved.depth;
+            p.template_order = f->template_order;
+            p.specialization = id;
+            p.constrained = f->constrained;
+            if (std::ranges::any_of(def.params, &TemplateParam::pack))
+              p.expand_signature(def);
+            bool requested = f->body_requested();
+            p.instantiate_function(def);
+            f->pattern = previous;
+            f->first_declaration = previous->first_declaration;
+            if (requested)
+              require_body(f, f->loc);
+            update.finish(requested ? "requested" : "pending");
+          }
       }
       publish(previous->name, nullptr, nullptr, nullptr, previous);
       return true;

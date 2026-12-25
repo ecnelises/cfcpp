@@ -1,12 +1,115 @@
+#include "front/function_pattern.hpp"
 #include "front/match.hpp"
 #include <algorithm>
 
 namespace cf::front {
-// [temp.deduct.type] A function's return type, parameter types and exception
-// specification are independently deducible. Return nullopt for declarators
-// handled by the array, member pointer and ordinary type matchers.
-std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
-                                                    Ty actual, bool call) {
+// Keep the saved declaration intact for binding and partial ordering.
+// [temp.deduct.funcaddr] An address target also supplies the return
+// type. Ordinary calls only use the parameter types for deduction.
+std::optional<vector<Tokens>> parameter_forms(const Template &def,
+                                              Tokens *result) {
+  auto name = unqualified(def.name);
+  auto &body = def.body;
+  size_t pos = 0;
+  auto width = 1 + def.conversion_type.size();
+  while (pos + width < body.size() &&
+         !(body[pos].is(name) && body[pos + width].is("(")))
+    ++pos;
+  if (pos + width >= body.size())
+    return {};
+  auto begin = pos + width + 1;
+  auto end = begin;
+  int depth = 1;
+  for (; end < body.size(); ++end) {
+    depth += int(body[end].is("(")) - int(body[end].is(")"));
+    if (!depth)
+      break;
+  }
+  if (end == body.size())
+    return {};
+  auto forms =
+      split_arguments(Tokens(body.begin() + begin, body.begin() + end));
+  for (auto &form : forms)
+    strip_parameter_attributes(form);
+  if (!result)
+    return forms;
+
+  result->clear();
+  auto i = end + 1;
+  while (i < body.size() && (body[i].is("const") || body[i].is("volatile") ||
+                             body[i].is("&") || body[i].is("&&")))
+    ++i;
+  if (i < body.size() && body[i].is("noexcept")) {
+    ++i;
+    if (i < body.size() && body[i].is("(")) {
+      int nesting = 0;
+      do {
+        nesting += int(body[i].is("(")) - int(body[i].is(")"));
+        ++i;
+      } while (i < body.size() && nesting);
+    }
+  }
+  while (i + 1 < body.size() && body[i].is("[") && body[i + 1].is("["))
+    i = specifier_end(body, i);
+  if (i < body.size() && body[i].is("->")) {
+    // Stop at the trailing requires-clause, body or end of declaration.
+    int nesting = 0;
+    for (++i; i < body.size(); ++i) {
+      const auto &t = body[i];
+      if (!nesting && (t.is("{") || t.is(";") || t.is("requires") || t.is("=")))
+        break;
+      nesting += int(t.is("(")) - int(t.is(")"));
+      result->push_back(t);
+    }
+  } else {
+    for (size_t j = 0; j < pos;) {
+      const auto &t = body[j];
+      auto next = specifier_end(body, j);
+      if (!t.is("inline") && !t.is("constexpr") && !t.is("consteval") &&
+          !t.is("extern") && !t.is("friend") && !t.is("static") &&
+          !(t.is("[") && next > j + 1))
+        result->insert(result->end(), body.begin() + j, body.begin() + next);
+      j = next;
+    }
+  }
+  return forms;
+}
+
+namespace {
+unsigned cv_qualifiers(const Tokens &form, size_t &pos) {
+  unsigned cv = 0;
+  while (pos < form.size()) {
+    if (form[pos].is("const"))
+      cv |= 1;
+    else if (form[pos].is("volatile"))
+      cv |= 2;
+    else
+      break;
+    ++pos;
+  }
+  return cv;
+}
+
+// A declarator may be only a tentative interpretation of these tokens.
+// Leave incomplete groups and other forms to the ordinary parser.
+bool parentheses(const Tokens &form, size_t &pos, Tokens &body) {
+  if (pos == form.size() || !form[pos].is("("))
+    return false;
+  auto start = ++pos;
+  int depth = 1;
+  while (pos < form.size()) {
+    auto &t = form[pos++];
+    depth += int(t.is("(")) - int(t.is(")"));
+    if (!depth) {
+      body.assign(form.begin() + start, form.begin() + pos - 1);
+      return true;
+    }
+  }
+  return false;
+}
+} // namespace
+
+std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
   int nested = 0;
   size_t i = 0;
   for (; i < form.size(); ++i) {
@@ -27,82 +130,124 @@ std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
   }
   if (!i || i == form.size())
     return {};
-  Parser pattern(parser.ctx, Tokens(form.begin() + i, form.end()));
-  auto args = pattern.group("(", ")");
-  if (pattern.is("(")) {
-    // Parenthesized declarator for a function pointer/reference. A
-    // pointer-to-member function also deduces the enclosing class.
-    if (args.empty() || !(args.front().is("*") || args.front().is("&") ||
-                          args.front().is("&&")))
+  FunctionPattern fn;
+  fn.result.assign(form.begin(), form.begin() + i);
+  auto at = [&](string_view token) {
+    return i < form.size() && form[i].is(token);
+  };
+  Tokens args;
+  if (!parentheses(form, i, args))
+    return {};
+  if (at("(")) {
+    // The group before the parameter list is (*p), (&f) or (C::*m).
+    if (args.empty())
       return {};
-    auto &op = args.front();
-    if (op.is("*")) {
-      if (call)
-        actual = parser.ty.decay(actual);
-      if (!actual->ptr())
-        return false;
-      actual = actual->elem;
-    } else if (!call) {
-      if (!actual->ref() || op.is("&&") != (actual->k == K::RRef))
+    size_t j = 1;
+    if (args[0].is("*"))
+      fn.indirection = K::Ptr;
+    else if (args[0].is("&") || args[0].is("&&"))
+      fn.indirection = args[0].is("&") ? K::Ref : K::RRef;
+    else {
+      while (j + 1 < args.size() && !(args[j].is("::") && args[j + 1].is("*")))
+        ++j;
+      if (j + 1 >= args.size())
+        return {};
+      fn.owner.assign(args.begin(), args.begin() + j);
+      fn.indirection = K::Member;
+      j += 2;
+    }
+    fn.pointer_cv = cv_qualifiers(args, j);
+    if (j < args.size() && args[j].id())
+      ++j;
+    if (j != args.size() || !parentheses(form, i, args))
+      return {};
+  } else if (at("["))
+    return {};
+  fn.qualifiers.cv = cv_qualifiers(form, i);
+  if (at("&") || at("&&"))
+    fn.qualifiers.reference = form[i++].is("&") ? K::Ref : K::RRef;
+  if (at("noexcept")) {
+    ++i;
+    fn.no_throw = true;
+    if (at("(") &&
+        (!parentheses(form, i, fn.exception) || fn.exception.empty()))
+      return {};
+  }
+  if (i != form.size() && !at("="))
+    return {};
+  auto &params = fn.parameters;
+  params = split_arguments(args);
+  if (params.size() == 1 && params.front().size() == 1 &&
+      params.front()[0].is("void"))
+    params.clear();
+  if (!params.empty() && params.back().size() == 1 &&
+      params.back().front().is("...")) {
+    fn.qualifiers.variadic = true;
+    params.pop_back();
+  }
+  for (auto &param : params) {
+    if (auto id = parameter_id(param); id < param.size())
+      param.erase(param.begin() + id);
+    if (param.empty())
+      return {};
+  }
+  return fn;
+}
+
+// [temp.deduct.type] Class, result, parameter types and exception
+// specification contribute distinct deductions to the same binding.
+std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
+                                                    Ty actual, bool call) {
+  auto fn = FunctionPattern::parse(form);
+  if (!fn)
+    return {};
+  if (fn->indirection == K::Ptr || fn->indirection == K::Member) {
+    if (call)
+      actual = parser.ty.decay(actual);
+    if (actual->k != fn->indirection)
+      return false;
+    unsigned cv =
+        unsigned(actual->is_const) | (unsigned(actual->is_volatile) << 1);
+    if (!call && cv != fn->pointer_cv)
+      return false;
+    if (actual->member() &&
+        !argument(std::move(fn->owner), {actual->record->type}))
+      return false;
+    actual = actual->elem;
+    ++order;
+  } else if (fn->indirection != K::Void) {
+    if (!call) {
+      if (actual->k != fn->indirection)
         return false;
       actual = actual->elem;
     }
-    args = pattern.group("(", ")");
     ++order;
-  } else if (pattern.is("[")) {
-    return {};
   } else if (call && actual->ptr())
     actual = actual->elem;
   if (actual->k != K::Fn)
     return false;
-
-  bool c = false, v = false;
-  while (pattern.is("const") || pattern.is("volatile")) {
-    if (pattern.pop().is("const"))
-      c = true;
-    else
-      v = true;
-  }
-  auto ref = pattern.take("&")    ? K::Ref
-             : pattern.take("&&") ? K::RRef
-                                  : K::Void;
-  if (actual->function_const != c || actual->function_volatile != v ||
-      actual->function_ref != ref)
+  unsigned cv = unsigned(actual->function_const) |
+                (unsigned(actual->function_volatile) << 1);
+  if (fn->qualifiers !=
+      FunctionQualifiers{cv, actual->function_ref, actual->variadic})
     return false;
-  if (pattern.take("noexcept")) {
-    if (pattern.is("(")) {
-      auto condition = pattern.group("(", ")");
-      auto value =
-          parser.ctx.literal(form[i].loc, parser.ty[K::Bool], actual->no_throw);
-      if (!argument(std::move(condition), {value->type, value}))
+  if (fn->no_throw) {
+    if (!fn->exception.empty()) {
+      auto value = parser.ctx.literal(form.front().loc, parser.ty[K::Bool],
+                                      actual->no_throw);
+      if (!argument(std::move(fn->exception), {value->type, value}))
         return false;
     } else if (!actual->no_throw)
       return false;
     ++order;
   } else if (actual->no_throw && !call)
     return false;
-  if (!pattern.done() && !pattern.is("="))
-    return false;
-  auto params = split_arguments(args);
-  if (params.size() == 1 && params.front().size() == 1 &&
-      params.front()[0].is("void"))
-    params.clear();
-  bool variadic = !params.empty() && params.back().size() == 1 &&
-                  params.back().front().is("...");
-  if (variadic != actual->variadic)
-    return false;
-  if (variadic)
-    params.pop_back();
-  bool expanding = !params.empty() && !params.back().empty() &&
-                   params.back().back().is("...");
-  if (!expanding && params.size() != actual->params.size())
-    return false;
   ++order;
-  if (!argument(Tokens(form.begin(), form.begin() + i), {actual->elem}))
+  if (!argument(std::move(fn->result), {actual->elem}))
     return false;
   vector<TemplateArgument> parameters;
   for (auto type : actual->params)
     parameters.push_back({type});
-  return list(params, parameters);
+  return list(fn->parameters, parameters);
 }
 } // namespace cf::front

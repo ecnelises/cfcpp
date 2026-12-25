@@ -59,6 +59,8 @@ def snapshot(options):
     observations = ["lifetime"] if options.trace_lifetime else []
     if options.trace_specializations:
         observations.append("specializations")
+    if options.trace_semantics:
+        observations.append("semantics")
     profile = {"edition": options.std}
     if options.proposal:
         profile["proposals"] = options.proposal
@@ -100,6 +102,7 @@ def main():
     parser.add_argument("--proposal", action="append", help="explicit paper revision for the future dialect")
     parser.add_argument("--resolution", action="append", help="dated issue resolution for the future dialect")
     parser.add_argument("--trace-specializations", action="store_true")
+    parser.add_argument("--trace-semantics", action="store_true")
     analysis = parser.add_mutually_exclusive_group()
     analysis.add_argument("--record-choices", action="store_true", help="record argument order")
     analysis.add_argument("--explore", type=int, choices=range(1, 17), metavar="PATHS",

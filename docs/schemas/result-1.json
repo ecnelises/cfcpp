@@ -101,13 +101,108 @@
           "properties": {
             "id": {"type": "integer", "minimum": 1},
             "attempt": {"type": "integer", "minimum": 1},
-            "kind": {"enum": ["overload.begin", "overload.candidate", "overload.end"]}
+            "entity_id": {"type": "integer", "minimum": 0},
+            "definition_epoch": {"type": "integer", "minimum": 1},
+            "instantiation_epoch": {"type": "integer", "minimum": 1},
+            "kind": {"enum": ["overload.begin", "lookup.excluded", "overload.candidate", "overload.end"]}
           },
           "oneOf": [
             {"properties": {"kind": {"const": "overload.begin"}}, "required": ["location", "name", "arguments", "object"]},
+            {"properties": {
+              "kind": {"const": "lookup.excluded"},
+              "search": {"enum": ["ordinary", "argument-dependent"]},
+              "path": {"type": "string"},
+              "visible_from": {"type": "integer", "minimum": 1},
+              "template": {"type": "boolean"},
+              "reason": {"enum": ["declared-after-definition", "introduced-after-definition"]}
+            }, "required": ["location", "attempt", "search", "path", "entity_id", "template", "definition_epoch", "visible_from", "reason"]},
             {"properties": {"kind": {"const": "overload.candidate"}}, "required": ["location", "attempt", "outcome"]},
             {"properties": {"kind": {"const": "overload.end"}}, "required": ["attempt", "outcome"]}
           ]
+        }}
+      }
+    },
+    "semantics": {
+      "type": "object", "required": ["format", "standard", "draft", "truncated", "events"],
+      "properties": {
+        "format": {"const": "cfcpp.semantics/1"},
+        "truncated": {"type": "boolean"},
+        "events": {"type": "array", "items": {
+          "type": "object",
+          "required": ["kind", "id", "phase", "unit", "rule", "location", "tentative", "instantiation_epoch", "outcome"],
+          "properties": {
+            "kind": {"enum": [
+              "lookup.declarator", "template.class.name", "template.class.complete", "template.member.complete",
+              "template.rebind", "template.alias", "template.variable", "template.function", "template.body",
+              "constraint.check", "constraint.concept", "constraint.requires", "constraint.atom",
+              "constraint.all", "constraint.any", "constraint.order",
+              "reflection.substitute", "reflection.inject", "reflection.publish"
+            ]},
+            "id": {"type": "integer", "minimum": 1},
+            "unit": {"type": "integer", "minimum": 1},
+            "phase": {"const": "frontend"},
+            "parent": {"type": "integer", "minimum": 1},
+            "entity_id": {"type": "integer", "minimum": 1},
+            "previous": {"type": "integer", "minimum": 1},
+            "rule": {"type": "string", "minLength": 1},
+            "template": {"type": "string"},
+            "instance": {"type": "string"},
+            "location": {"type": "object", "required": ["file", "line", "column"]},
+            "declaration": {"type": "object", "required": ["file", "line", "column"]},
+            "declaration_id": {"type": "integer", "minimum": 1},
+            "definition_epoch": {"type": "integer", "minimum": 1},
+            "instantiation_epoch": {"type": "integer", "minimum": 1},
+            "tentative": {"type": "boolean"},
+            "outcome": {"type": "string", "minLength": 1},
+            "reason": {"type": "object", "required": ["code", "message", "location"]},
+            "rejection": {"enum": ["constraints", "deduction", "too-few-arguments", "too-many-arguments"]},
+            "selection": {"enum": ["primary", "partial", "explicit"]},
+            "cached": {"type": "boolean"},
+            "skipped": {"type": "integer", "minimum": 1},
+            "operands": {"type": "integer", "minimum": 1},
+            "strict": {"type": "boolean"},
+            "subsumes": {"type": "boolean"},
+            "reverse_subsumes": {"type": "boolean"},
+            "operation": {"enum": ["can_substitute", "substitute"]},
+            "binding": {"enum": ["types", "syntax"]},
+            "binding_count": {"type": "integer", "minimum": 1},
+            "bindings": {"type": "array", "maxItems": 32, "items": {
+              "type": "object", "required": ["position", "parameter", "kind", "origin"],
+              "properties": {
+                "position": {"type": "integer", "minimum": 0},
+                "parameter": {"type": "string"},
+                "kind": {"enum": ["type", "value", "template"]},
+                "origin": {"enum": ["explicit", "deduced", "default", "pack"]},
+                "argument": {"type": "string"},
+                "default_site": {"type": "object", "required": ["file", "line", "column"]},
+                "elements": {"type": "integer", "minimum": 0},
+                "explicit_elements": {"type": "integer", "minimum": 0}
+              },
+              "oneOf": [
+                {"properties": {"origin": {"const": "pack"}}, "required": ["elements", "explicit_elements"]},
+                {"properties": {"origin": {"const": "default"}}, "required": ["argument", "default_site"]},
+                {"properties": {"origin": {"enum": ["explicit", "deduced"]}}, "required": ["argument"]}
+              ]
+            }},
+            "lookup": {"enum": ["unqualified", "nominable"]},
+            "qualified": {"type": "boolean"},
+            "found_templates": {"type": "integer", "minimum": 0},
+            "path_count": {"type": "integer", "minimum": 0},
+            "paths": {"type": "array", "maxItems": 32, "items": {"type": "string"}},
+            "excluded_count": {"type": "integer", "minimum": 0},
+            "excluded": {"type": "array", "maxItems": 32, "items": {
+              "type": "object", "required": ["name", "location", "reason"],
+              "properties": {"name": {"type": "string"}, "reason": {"const": "not-nominable"},
+                             "location": {"type": "object", "required": ["file", "line", "column"]}}
+            }},
+            "candidate_count": {"type": "integer", "minimum": 0},
+            "argument_count": {"type": "integer", "minimum": 0},
+            "member_count": {"type": "integer", "minimum": 0},
+            "size": {"type": "integer", "minimum": 1},
+            "alignment": {"type": "integer", "minimum": 1}
+          },
+          "dependentRequired": {"previous": ["entity_id"], "skipped": ["operands"], "bindings": ["binding_count"],
+                                "selection": ["selected"], "reverse_subsumes": ["subsumes"]}
         }}
       }
     },

@@ -1,0 +1,23 @@
+#pragma once
+#include "front/ast.hpp"
+
+namespace cf::front {
+struct FunctionQualifiers {
+  unsigned cv = 0;
+  K reference = K::Void;
+  bool variadic = false;
+  bool operator==(const FunctionQualifiers &) const = default;
+};
+
+// One decomposition for deduction against a concrete function type and
+// for the symbolic comparison of two transformed function types.
+struct FunctionPattern {
+  Tokens result, owner, exception;
+  K indirection = K::Void;
+  unsigned pointer_cv = 0;
+  bool no_throw = false;
+  FunctionQualifiers qualifiers;
+  vector<Tokens> parameters;
+  static std::optional<FunctionPattern> parse(const Tokens &form);
+};
+} // namespace cf::front

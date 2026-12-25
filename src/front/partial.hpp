@@ -49,5 +49,5 @@ order_specializations(Parser &parser, const Template &first,
 std::optional<std::partial_ordering>
 order_call_templates(Parser &parser, const Template &first,
                      const Template &second, size_t arguments,
-                     bool reverse = false);
+                     bool reverse = false, bool address = false);
 } // namespace cf::front

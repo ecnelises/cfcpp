@@ -73,15 +73,11 @@ void SourceMap::annotate(Json &report) const {
       report["macro_spellings"] = std::move(expansions);
   }
 }
-void SpecializationTrace::reset() {
-  events.clear();
-  overflow = false;
-}
-bool SpecializationTrace::full() {
-  if (events.size() < limit)
-    return false;
-  overflow = true;
-  return true;
+Json EventLog::describe(const Dialect &dialect, string_view format) const {
+  return dialect.describe({{"format", format},
+                           {"draft", dialect.draft()},
+                           {"truncated", overflow},
+                           {"events", events}});
 }
 unsigned SpecializationTrace::begin(const Loc &use, string_view instance,
                                     bool variable) {
@@ -125,10 +121,27 @@ void SpecializationTrace::finish(unsigned attempt, string_view outcome,
     event["location"] = where.json();
   events.push_back(std::move(event));
 }
-Json SpecializationTrace::json(const Dialect &dialect) const {
-  return dialect.describe({{"format", "cfcpp.specializations/1"},
-                           {"draft", dialect.draft()},
-                           {"truncated", overflow},
-                           {"events", events}});
+Json SemanticTrace::json(const Dialect &dialect) const {
+  auto result = describe(dialect, "cfcpp.semantics/1");
+  // The result of a query can become known only after nested queries on
+  // the same entity. Number identities in entry order so that truncating
+  // the log never changes the retained prefix or creates a forward link.
+  struct History {
+    unsigned first = 0, last = 0;
+  };
+  std::map<int, History> history;
+  for (auto &row : std::get<Json::Array>(result["events"].data)) {
+    if (row.get("entity_id").null())
+      continue;
+    auto &seen = history[row.at("entity_id").integer()];
+    auto id = unsigned(row.at("id").integer());
+    if (!seen.first)
+      seen.first = id;
+    row["entity_id"] = seen.first;
+    if (seen.last)
+      row["previous"] = seen.last;
+    seen.last = id;
+  }
+  return result;
 }
 } // namespace cf

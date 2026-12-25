@@ -15,7 +15,7 @@ Ty Parser::decltype_specifier() {
     t = ty.decltype_auto;
   } else {
     ++unevaluated;
-    Expr e = expression();
+    Expr e = undeduced_address(expression());
     --unevaluated;
     if (!e->parenthesized &&
         ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
@@ -588,6 +588,7 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
   if (pattern != ty.decltype_auto && base->plain == ty.decltype_auto)
     diagnostic(loc, "decltype(auto) must be the entire declared type",
                "E.deduction.decltype");
+  init = undeduced_address(init);
   if (pattern == ty.decltype_auto) {
     if (!init || !init->type)
       diagnostic(loc, "decltype(auto) requires an expression",

@@ -133,7 +133,7 @@ Expr Parser::address(Expr e, Loc loc) {
                "E.bitfield.address");
   if (e->kind == N::Function && e->fn) {
     if (e->bits != 2)
-      require_access(*e->fn, loc);
+      require_access(*e->fn, loc, e->access_through);
     if (!unevaluated)
       require_body(e->fn, loc);
   }
@@ -246,11 +246,19 @@ bool Parser::better_standard_conversion(Expr arg, Ty first, Ty second) const {
 
 int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (!e->type) {
-    if (e->kind == N::MemberAddress && !(to->ref() ? to->elem : to)->ptr())
-      return select_member(e, to) ? 0 : 99;
     if (e->kind == N::Function || e->kind == N::Address ||
-        e->kind == N::MemberAddress)
-      return select_address(e, to) ? 0 : 99;
+        e->kind == N::MemberAddress) {
+      auto selected = select_address(e, to);
+      if (!selected)
+        return 99;
+      if (!selected->implicit_object())
+        return 0;
+      auto actual = member_address_type(*selected);
+      auto target = to->ref() ? to->elem : to;
+      return actual == target->plain        ? 0
+             : member_delta(actual, target) ? 1
+                                            : 99;
+    }
     if (e->kind != N::Init)
       return 99;
     auto target = to->ref() ? to->elem : to;
@@ -464,31 +472,17 @@ Expr Parser::convert(Expr e, Ty to, bool explicit_cast) {
                  "E.init.explicit");
     return init;
   }
-  if (!e->type &&
-      (e->kind == N::Function || e->kind == N::Address ||
-       (e->kind == N::MemberAddress && (to->ref() ? to->elem : to)->ptr()))) {
+  if (!e->type && (e->kind == N::Function || e->kind == N::Address ||
+                   e->kind == N::MemberAddress)) {
     auto f = select_address(e, to);
-    if (!f)
+    if (!f) {
+      if (e->kind == N::MemberAddress && !(to->ref() ? to->elem : to)->ptr())
+        diagnostic(e->loc, "cannot select an overloaded member function",
+                   "E.member.address");
       diagnostic(e->loc, "target type does not select a unique function",
                  "E.overload.address");
-    if (f->is_deleted)
-      diagnostic(e->loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
-    auto selected = ctx.make(N::Function, e->loc, f->type(ty), {}, f->name);
-    selected->fn = f;
-    selected->lvalue = true;
-    e = e->kind != N::Function ? address(selected, e->loc) : selected;
-  }
-  if (!e->type && e->kind == N::MemberAddress) {
-    auto selected = select_member(e, to);
-    if (!selected)
-      diagnostic(e->loc, "cannot select an overloaded member function",
-                 "E.member.address");
-    if (selected->fn->is_deleted)
-      diagnostic(e->loc, selected->fn->deleted_diagnostic(e->text),
-                 "E.member.address");
-    e = selected;
-    if (!unevaluated)
-      require_body(e->fn, e->loc);
+    }
+    e = resolved_address(e, f);
   }
   if (!e->type)
     diagnostic(e->loc, "cannot convert an unresolved expression");

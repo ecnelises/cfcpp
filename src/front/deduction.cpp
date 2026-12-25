@@ -18,13 +18,24 @@ Parser::select_specialization(const Template &primary,
   auto choices = ctx.generic.at(instance.name);
   auto trace = ctx.opt.specializations;
   unsigned attempt = 0;
+  if (auto exact = instance.explicit_class) {
+    if (trace) {
+      attempt = trace->begin(loc, key, false);
+      trace->candidate(attempt, exact->loc, "viable");
+      trace->finish(attempt, "explicit", exact->loc);
+    }
+    return std::pair{exact, Scope{}};
+  }
   for (auto candidate : choices) {
     if (!candidate->partial)
       continue;
     if (trace && !attempt)
       attempt = trace->begin(loc, key, primary.variable);
+    // A full class specialization for another argument list cannot
+    // participate in deduction or constrain the ordinary primary.
     TemplateMatch match{*this, *candidate};
-    if (!match.template_id(candidate->pattern, instance)) {
+    if ((candidate->record && !candidate->owner && candidate->params.empty()) ||
+        !match.template_id(candidate->pattern, instance)) {
       if (attempt)
         trace->candidate(attempt, candidate->loc, "pattern-mismatch");
       continue;
@@ -93,8 +104,14 @@ Parser::select_specialization(const Template &primary,
 // are separate operations. Retain the canonical type and primary arguments
 // for deduction, even before a matching partial specialization is declared.
 Ty Parser::name_class(const Template &def, const string &key, Loc loc) {
-  if (auto existing = ctx.names.find(key); existing != ctx.names.end())
+  SemanticEvent event(ctx, "template.class.name", "temp.inst", loc, &def);
+  if (event)
+    event.row()["instance"] = key;
+  if (auto existing = ctx.names.find(key); existing != ctx.names.end()) {
+    event.entity(existing->second);
+    event.finish("cached");
     return existing->second;
+  }
   auto &r = ctx.records.emplace_back(key, loc);
   auto type = ty.add({K::Record, key});
   r.type = type;
@@ -116,6 +133,10 @@ Ty Parser::name_class(const Template &def, const string &key, Loc loc) {
   ctx.type_instances.emplace(key, type);
   ctx.pending_classes.emplace(type,
                               ClassBinding{&def, std::move(scopes.back())});
+  if (def.forward)
+    ctx.waiting.classes[&def].push_back(type);
+  event.entity(type);
+  event.finish("pending");
   return type;
 }
 
@@ -124,6 +145,12 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
     return;
   type = type->plain;
   if (auto pending = ctx.pending_member_classes.extract(type)) {
+    SemanticEvent event(ctx, "template.member.complete", "temp.inst", loc);
+    event.entity(type);
+    if (event) {
+      event.row()["instance"] = type->name;
+      event.row()["declaration"] = type->record->loc.json();
+    }
     auto &member = pending.mapped();
     auto &body = member.definition;
     Parser p(ctx, std::move(body.tokens));
@@ -138,7 +165,9 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
       for (auto &definition : member.members)
         p.define_member(*definition.definition, definition.outer,
                         std::move(definition.binding));
+      event.finish("complete");
     } catch (Error &error) {
+      event.reject(error);
       note_instantiation(error, ctx.opt, loc, type->name);
       throw;
     }
@@ -148,8 +177,14 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   if (it == ctx.pending_classes.end())
     return;
   const auto *def = it->second.pattern;
-  if (def->forward && ctx.generic.at(def->name).size() == 1)
+  SemanticEvent event(ctx, "template.class.complete", "temp.inst", loc, def);
+  event.entity(type);
+  if (event)
+    event.row()["instance"] = type->name;
+  if (def->forward && ctx.generic.at(def->name).size() == 1) {
+    event.finish("deferred");
     return;
+  }
   if (template_depth > 96)
     fail(loc, "template instantiation depth exceeded", "E.template");
   // Remove the binding while resolving this specialization so recursive
@@ -162,14 +197,35 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   p.template_depth = template_depth + 1;
   p.ns = def->scope;
   p.owner = def->owner;
-  auto choice =
-      p.select_specialization(*def, ctx.instances.at(type), type->name, loc);
+  // Failure during selection has not started the class definition. A
+  // discarded probe must not consume the pending primary binding.
+  auto index = p.scopes.size() - 1;
+  auto choose = [&] {
+    try {
+      return p.select_specialization(*def, ctx.instances.at(type), type->name,
+                                     loc);
+    } catch (const Error &error) {
+      binding = std::move(p.scopes[index]);
+      ctx.pending_classes.insert(std::move(entry));
+      event.reject(error);
+      throw;
+    }
+  };
+  auto choice = choose();
+  if (event) {
+    auto selected = choice ? choice->first : def;
+    event.row()["selected"] = selected->loc.json();
+    event.row()["selection"] = !choice                    ? "primary"
+                               : selected->params.empty() ? "explicit"
+                                                          : "partial";
+  }
   if (choice ? choice->first->forward : def->forward) {
     // A completeness query (for example inside a requires expression)
     // can precede the definition. Keep the primary arguments available.
     entry.mapped().pattern = def;
     binding = std::move(p.scopes.back());
     ctx.pending_classes.insert(std::move(entry));
+    event.finish("deferred");
     return;
   }
   auto &instance = ctx.instances.at(type);
@@ -186,14 +242,27 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   p.tokens = def->body;
   if (std::ranges::any_of(def->params, &TemplateParam::pack))
     p.expand_packs();
-  p.instantiate_class(*def, type->name, loc);
+  try {
+    p.instantiate_class(*def, type->name, loc);
+    event.finish("complete");
+  } catch (const Error &error) {
+    event.reject(error);
+    throw;
+  }
 }
 
 Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
+  SemanticEvent alias(ctx, def.alias ? "template.alias" : "", "temp.alias", loc,
+                      &def);
   if (def.alias) {
+    alias.application(key);
     if (auto cached = ctx.type_instances.find(key);
-        cached != ctx.type_instances.end())
+        cached != ctx.type_instances.end()) {
+      if (alias)
+        alias.row()["type"] = cached->second->name;
+      alias.finish("cached");
       return cached->second;
+    }
   }
   ns = def.scope;
   owner = def.owner;
@@ -205,11 +274,19 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   auto bindings = std::move(scopes.back());
   scopes = def.environment;
   scopes.push_back(std::move(bindings));
+  if (def.record)
+    scopes.back().parameter_head = &def;
   auto label = unqualified(def.name) + key.substr(def.name.size());
   if (def.alias_type) {
     auto &type = *def.alias_type;
-    auto t = require_input(type.substitute(ctx, def, scopes.back()));
+    auto result = type.substitute(ctx, def, scopes.back());
+    if (!result)
+      alias.reject(result.error(), "substitution-failed");
+    auto t = require_input(std::move(result));
     declare_alias(label, t, def.body.front().loc, {});
+    if (alias)
+      alias.row()["type"] = t->name;
+    alias.finish("substituted");
     return ctx.type_instances[key] = t;
   }
   for (auto &token : tokens)
@@ -217,10 +294,16 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
       token.text = label;
       break;
     }
-  specialization = key;
+  // The ordinary members of an explicitly specialized class share
+  // their symbols and definition rules with out-of-class definitions.
+  if (def.record && def.partial && def.params.empty())
+    specialization.clear();
+  else
+    specialization = key;
   try {
     translation_unit();
   } catch (Error &error) {
+    alias.reject(error, "substitution-failed");
     if (error.code == "E.static_assert" ||
         (def.record && invalid_signature(error)))
       note_instantiation(error, ctx.opt, loc, key);
@@ -231,6 +314,10 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   auto t = ctx.names.at(key);
   if (def.record && t->object() && t->record->complete)
     register_class_members(def, t);
+  if (alias) {
+    alias.row()["type"] = t->name;
+    alias.finish("replayed");
+  }
   return ctx.type_instances[key] = t;
 }
 

@@ -42,10 +42,9 @@ public:
 
 // Observations of the actual selection pass, including tentative queries.
 // A nested match can append events between a candidate and its decision.
-class OverloadTrace {
+class EventLog {
 public:
-  explicit OverloadTrace(unsigned limit = 1000) : limit(limit) {}
-  string name;
+  explicit EventLog(unsigned limit = 1000) : limit(limit) {}
   void reset() {
     events.clear();
     overflow = false;
@@ -57,6 +56,7 @@ public:
     return true;
   }
   size_t remaining() const { return limit - events.size(); }
+  bool truncated() const { return overflow; }
   unsigned record(Json event) {
     if (full())
       return 0;
@@ -65,42 +65,48 @@ public:
     events.push_back(std::move(event));
     return id;
   }
+
+protected:
+  unsigned limit;
+  bool overflow = false;
+  Json::Array events;
+  Json describe(const Dialect &dialect, string_view format) const;
+};
+
+class OverloadTrace : public EventLog {
+public:
+  using EventLog::EventLog;
+  string name;
   void definition(unsigned id, unsigned begin, unsigned end) {
     auto &row = events.at(id - 1);
     row["defined"] = true;
     row["start"] = Json{{"site_id", begin}};
     row["end"] = Json{{"site_id", end}};
   }
-  bool truncated() const { return overflow; }
   Json json(const Dialect &dialect) const {
-    return dialect.describe({{"format", "cfcpp.overloads/1"},
-                             {"draft", dialect.draft()},
-                             {"truncated", overflow},
-                             {"events", events}});
+    return describe(dialect, "cfcpp.overloads/1");
   }
-
-private:
-  unsigned limit;
-  bool overflow = false;
-  Json::Array events;
 };
 
-class SpecializationTrace {
+class SpecializationTrace : public EventLog {
 public:
-  explicit SpecializationTrace(unsigned limit = 1000) : limit(limit) {}
-  void reset();
+  using EventLog::EventLog;
   unsigned begin(const Loc &use, string_view instance, bool variable);
   void candidate(unsigned attempt, const Loc &where, string_view outcome,
                  const Error *reason = nullptr,
                  const Json *substitution = nullptr);
   void finish(unsigned attempt, string_view outcome, const Loc &where = {});
-  Json json(const Dialect &dialect) const;
-  bool truncated() const { return overflow; }
+  Json json(const Dialect &dialect) const {
+    return describe(dialect, "cfcpp.specializations/1");
+  }
+};
 
-private:
-  unsigned limit;
-  bool overflow = false;
-  Json::Array events;
-  bool full();
+// Only owned data crosses the request boundary. Nested observations can
+// append events, so refer to an unfinished decision by ID until it closes.
+class SemanticTrace : public EventLog {
+public:
+  using EventLog::EventLog;
+  Json &at(unsigned id) { return events.at(id - 1); }
+  Json json(const Dialect &dialect) const;
 };
 } // namespace cf

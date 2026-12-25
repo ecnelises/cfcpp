@@ -88,11 +88,17 @@ struct Subsumption {
 
 bool Parser::more_constrained(const Template &a, const Template &b,
                               bool strict) const {
+  SemanticEvent comparison(ctx, "constraint.order", "temp.constr.order", a.loc);
+  if (comparison) {
+    comparison.row()["other"] = b.loc.json();
+    comparison.row()["strict"] = strict;
+  }
   auto unconstrained = [](const Template &t) {
     return t.constraint.empty() && t.trailing.empty();
   };
   if (unconstrained(a) || unconstrained(b))
-    return unconstrained(b) && (!strict || !unconstrained(a));
+    return comparison.satisfied(unconstrained(b) &&
+                                (!strict || !unconstrained(a)));
   size_t count = 0;
   auto normalize = [&](auto &&visit, const Template &def,
                        const ConstraintForm &form, const Mapping &arguments,
@@ -183,7 +189,16 @@ bool Parser::more_constrained(const Template &a, const Template &b,
   };
   auto left = normalized(a), right = normalized(b);
   Subsumption test{.loc = a.loc};
-  return test.implies({&left}, {&right}) &&
-         (!strict || !test.implies({&right}, {&left}));
+  bool forward = test.implies({&left}, {&right});
+  if (comparison) {
+    comparison.row()["normalized_nodes"] = unsigned(count);
+    comparison.row()["subsumes"] = forward;
+  }
+  if (!forward || !strict)
+    return comparison.satisfied(forward);
+  bool reverse = test.implies({&right}, {&left});
+  if (comparison)
+    comparison.row()["reverse_subsumes"] = reverse;
+  return comparison.satisfied(!reverse);
 }
 } // namespace cf::front

@@ -236,6 +236,31 @@ int main() { return digits(next(), next()); }
   expect(!engine.run(request, options, &explore), "aggregate step cap ignored");
 }
 
+void observe_semantics(const Engine &engine) {
+  MemoryProject files({{"main.cpp", R"(
+template<class T> struct Value;
+Value<int>* ptr;
+template<class U> struct Value { U n; };
+int main(){ Value<int> v{42}; ptr = &v; return ptr->n; }
+)"}});
+  CompileRequest request{files, {"main.cpp"}};
+  SemanticTrace trace(3);
+  request.semantics = &trace;
+  auto run = require_input(engine.run(request));
+  auto saved = trace.json(request.dialect);
+  expect(run.execution && run.execution->value == 42 && trace.truncated() &&
+             saved.at("events").array().size() == 3,
+         "limited semantic observation changed the result");
+  AnalysisOptions invalid{AnalysisOptions::Mode::Explore, 0};
+  expect(!engine.run(request, {}, &invalid) &&
+             trace.json(request.dialect).at("events").array().empty() &&
+             !trace.truncated(),
+         "rejected analysis retained prior evidence");
+  auto checked = require_input(engine.check(request));
+  expect(!checked.rejection &&
+             trace.json(request.dialect).dump() == saved.dump(),
+         "semantic identities leaked across independent requests");
+}
 void observe_source(const Engine &engine) {
   string original = "\xef\xbb\xbf#define BAD )\r\n#line 80 \"generated\"\r\n/* "
                     "🐈 */ int x = BAD;\r\n";
@@ -315,6 +340,7 @@ int main() {
   verify_orders();
   argument_orders(engine);
   observe_source(engine);
+  observe_semantics(engine);
   cancel_stages(engine);
   auto first = valid(engine);
   MemoryProject invalid(

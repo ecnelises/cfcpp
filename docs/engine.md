@@ -28,6 +28,32 @@ int main() {
 }
 ```
 
+## Explore parameter initializations
+
+Use the optional third argument of `Engine::run` to request
+[argument-order analysis](ANALYSIS-VM.md#argument-order-model).
+The engine compiles once and uses fresh fixed guest services and VM
+state for each path. The ordinary execution is the first path. A replay
+can use the choices of any fully recorded path.
+
+~~~cpp
+cf::AnalysisOptions options{cf::AnalysisOptions::Mode::Explore, 8};
+auto run = engine.run(request, {}, &options);
+if (run && run->analysis) {
+  const auto &path = run->analysis->paths.back();
+  if (!path.unrecorded) {
+    cf::AnalysisOptions replay{cf::AnalysisOptions::Mode::Replay, 1, 64,
+                               path.choices};
+    auto again = engine.run(request, {}, &replay);
+    // Check again->execution after checking the request and translation.
+  }
+}
+~~~
+
+[Embedding tests](../tests/embedding.cpp) cover validation, isolation,
+replay and malformed CFIR metadata. The [wire protocol](protocol.md#argument-order-analysis)
+provides the same controls without requiring a C++ client.
+
 ## Ownership and results
 
 Keep the project and any optional observers alive until the synchronous call returns. The engine copies the settings, creates a module graph for the request and a semantic context per unit, then returns owned data. A new VM starts for each execution. Its guest files are separate from the compiler input tree. Pass bytes including NULs through `RunOptions::input`. Set `steps`, `memory`, `depth` and `output_limit` to change VM limits. The last limit covers combined stdout and stderr bytes.
@@ -60,6 +86,25 @@ For execution, [GuestServices](../src/base/services.hpp) defaults to fixed realt
 Override just the services you need and assign the provider to `RunOptions::services`. Keep it alive through the synchronous call. [The embedding test](../tests/embedding.cpp) runs the same module with fixed, overridden and fixed services in succession. The CLI supplies [system clocks, local time and entropy](../src/tools/services.cpp). These inputs can vary between runs.
 
 The engine still uses host floating-point facilities and UTC calendar conversion. VM limits do not bound all frontend work. Run untrusted jobs in an isolated environment.
+
+## Template and constraint observation
+
+Attach a `cf::SemanticTrace` to the compile request before a check or
+checked run. To inspect a rejected translation, keep the observer alive
+through error handling. Each request resets the observer, including a
+request rejected during validation.
+
+```cpp
+cf::SemanticTrace trace(200);
+request.semantics = &trace;
+auto checked = engine.check(request);
+auto evidence = trace.json(request.dialect);
+```
+
+The [wire format](protocol.md#semantic-observations) keeps the same
+prefix at smaller budgets. The observer tracks entity reuse and nested
+requests in each source unit. The in-process
+[test](../tests/embedding.cpp) covers reuse and failed validation.
 
 ## Object lifetime observation
 

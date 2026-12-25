@@ -3,6 +3,8 @@
 #include "front/parser.hpp"
 
 namespace cf::front {
+std::optional<vector<Tokens>> parameter_forms(const Template &def,
+                                              Tokens *result = nullptr);
 size_t parameter_id(const Tokens &form);
 Tokens::iterator parameter_default(Tokens &form);
 Loc strip_parameter_attributes(Tokens &form);
@@ -12,6 +14,7 @@ std::optional<string> template_identity(const Template &def);
 bool equivalent_parameters(const vector<TemplateParam> &a,
                            const vector<TemplateParam> &b);
 bool equivalent_heads(const Template &a, const Template &b);
+void rename_parameters(Tokens &tokens, const Map<string> &renames);
 void merge_template_defaults(Template &target, const Template &source, Loc loc);
 void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
                        const vector<TemplateParam> &to);
@@ -54,6 +57,8 @@ struct TemplateMatch {
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
   static bool type_arguments(const Template &def, size_t arity);
+  static Result<string> bind_types(Parser &binding, const Template &def,
+                                   const vector<Ty> &arguments, const Loc &loc);
   static Result<Ty> name_record(Context &ctx, const Template &def,
                                 const vector<Ty> &arguments, const Loc &loc);
   static const Template *primary(Parser &scope, std::span<const Token> name);

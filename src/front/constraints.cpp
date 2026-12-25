@@ -221,6 +221,8 @@ void Parser::add_constraint(Template &def, Tokens predicate) {
 // discovered while substituting a requirement. Include the template
 // identity so overloads and distinct specializations can call each other.
 bool Parser::check_constraint(const Template *pattern, string_view key) {
+  SemanticEvent decision(ctx, "constraint.check", "temp.constr.decl",
+                         peek().loc, pattern, true);
   auto &stack = ctx.active_constraints;
   auto item = std::pair{pattern, key};
   // add_constraint groups each part with synthetic parentheses.
@@ -238,6 +240,7 @@ bool Parser::check_constraint(const Template *pattern, string_view key) {
       e.notes.emplace_back(it->loc, "while checking constraints of '" +
                                         string(name) + "'");
     }
+    decision.reject(e);
     throw e;
   }
   stack.push_back({item, peek(first).loc});
@@ -245,7 +248,12 @@ bool Parser::check_constraint(const Template *pattern, string_view key) {
     Context &ctx;
     ~Leave() { ctx.active_constraints.pop_back(); }
   } leave{ctx};
-  return constraint_expression(tokens);
+  try {
+    return decision.satisfied(constraint_expression(tokens));
+  } catch (const Error &error) {
+    decision.reject(error);
+    throw;
+  }
 }
 bool Parser::satisfies(const Template &def, string_view key) {
   Parser p(ctx, def.constraint);
@@ -340,12 +348,28 @@ ConstraintForm ConstraintForm::parse(std::span<const Token> source, int depth) {
 // tokens in a branch whose satisfaction cannot affect the result.
 bool Parser::constraint_expression(const Tokens &source) {
   auto evaluate = [&](auto &&visit, const ConstraintForm &form) -> bool {
-    if (form.kind != ConstraintForm::Atom) {
-      bool all = form.kind == ConstraintForm::All;
-      for (auto &child : form.operands)
-        if (visit(visit, child) != all)
-          return !all;
-      return all;
+    bool all = form.kind == ConstraintForm::All;
+    bool atom = form.kind == ConstraintForm::Atom;
+    SemanticEvent part(ctx,
+                       atom  ? "constraint.atom"
+                       : all ? "constraint.all"
+                             : "constraint.any",
+                       atom ? "temp.constr.atomic" : "temp.constr.op",
+                       form.tokens.empty() ? peek().loc
+                                           : form.tokens.front().loc);
+    if (!atom) {
+      if (part)
+        part.row()["operands"] = unsigned(form.operands.size());
+      unsigned skipped = unsigned(form.operands.size());
+      for (auto &child : form.operands) {
+        --skipped;
+        if (visit(visit, child) != all) {
+          if (part && skipped)
+            part.row()["skipped"] = skipped;
+          return part.satisfied(!all);
+        }
+      }
+      return part.satisfied(all);
     }
     Parser p(ctx, Tokens(form.tokens.begin(), form.tokens.end()));
     p.scopes = scopes;
@@ -363,10 +387,13 @@ bool Parser::constraint_expression(const Tokens &source) {
       if (!value->type || value->type->k != K::Bool)
         diagnostic(value->loc, "constraint expression must be of type bool",
                    "E.constraint.type");
-      return constant(ctx, value);
+      return part.satisfied(constant(ctx, value));
     } catch (const Error &e) {
-      if (template_depth && substitution_failure(e))
+      if (template_depth && substitution_failure(e)) {
+        part.reject(e, "substitution-failed");
         return false;
+      }
+      part.reject(e);
       throw;
     }
   };
@@ -469,6 +496,8 @@ bool Parser::requirements() {
 }
 Expr Parser::requires_expression() {
   auto loc = need("requires").loc;
+  SemanticEvent query(ctx, "constraint.requires", "expr.prim.req", loc, nullptr,
+                      true);
   auto begin = pos;
   if (is("("))
     group("(", ")");
@@ -483,10 +512,13 @@ Expr Parser::requires_expression() {
   p.owner = friend_class ? friend_class : owner;
   p.template_depth = template_depth;
   try {
-    return literal(loc, p.requirements(), K::Bool);
+    return literal(loc, query.satisfied(p.requirements()), K::Bool);
   } catch (const Error &e) {
-    if (template_depth && substitution_failure(e))
+    if (template_depth && substitution_failure(e)) {
+      query.reject(e, "substitution-failed");
       return literal(loc, 0, K::Bool);
+    }
+    query.reject(e);
     throw;
   }
 }

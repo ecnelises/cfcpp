@@ -5,6 +5,31 @@
 
 namespace cf::front {
 namespace {
+// Report a public query at the caller of the outermost std::meta wrapper.
+// Looking up a site for tracing must not itself create reflection handles.
+struct QueryOrigin {
+  const Loc *site;
+  Function *from = nullptr;
+  Function *caller = nullptr;
+
+  QueryOrigin(Context &ctx, ir::VM &vm, const Loc &loc) : site(&loc) {
+    auto &functions = ctx.functions;
+    auto &trace = vm.call_trace();
+    for (size_t i = trace.size(); i--;) {
+      auto &[where, symbol] = trace[i];
+      auto f = std::ranges::find(functions, symbol, &Function::symbol);
+      if (f == functions.end())
+        break;
+      if (!f->name.starts_with("std::meta::")) {
+        caller = &*f;
+        break;
+      }
+      site = &where;
+      from = &*f;
+    }
+  }
+};
+
 // Only a library-specified exception is catchable by the evaluated program.
 // Invalid evaluations, resource limits and errors in a nested instantiation
 // remain compiler diagnostics.
@@ -16,29 +41,22 @@ struct QueryFailure {
 
   void capture(ReflectionStore &store, ir::VM &vm, const Error &e) {
     message = e.what();
-    where = e.loc;
-    from = 0;
-    caller.clear();
-    auto &functions = store.ctx.functions;
-    auto &trace = vm.call_trace();
-    for (size_t i = trace.size(); i--;) {
-      auto &[site, symbol] = trace[i];
-      auto f = std::ranges::find(functions, symbol, &Function::symbol);
-      if (f == functions.end())
-        break;
-      if (!f->name.starts_with("std::meta::")) {
-        caller = unqualified(f->name);
-        break;
-      }
-      where = site;
-      from = store.function(&*f);
-    }
+    QueryOrigin origin(store.ctx, vm, e.loc);
+    where = *origin.site;
+    from = origin.from ? store.function(origin.from) : 0;
+    caller = origin.caller ? unqualified(origin.caller->name) : "";
     if (from)
       if (auto end = message.find(": "); end != string::npos)
         message.replace(0, end, unqualified(store.get(from, where).name));
   }
 };
 } // namespace
+
+const Loc &ReflectionStore::query_site(ir::VM &vm, const Loc &loc) const {
+  if (!ctx.opt.semantics || ctx.opt.semantics->full())
+    return loc;
+  return *QueryOrigin(ctx, vm, loc).site;
+}
 
 void EvaluationContext::install(Context &ctx, ir::VM &vm) {
   if (!ctx.reflections || !ctx.reflections->active)
