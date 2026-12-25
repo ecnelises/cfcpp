@@ -761,6 +761,24 @@ Json ModuleDeclarations::json() const {
       rec["aliases"] = std::move(nested_aliases);
     if (!static_fields.empty())
       rec["static_fields"] = std::move(static_fields);
+    if (!r.friend_classes.empty()) {
+      Json::Array fcs;
+      for (auto &fc : r.friend_classes)
+        fcs.emplace_back(fc);
+      rec["friend_classes"] = std::move(fcs);
+    }
+    if (!r.friend_functions.empty()) {
+      Json::Array ffs;
+      for (auto &ff : r.friend_functions) {
+        Json::Array params;
+        for (auto &p : ff.parameters)
+          params.push_back(describe(p));
+        ffs.emplace_back(Json{{"name", ff.name},
+                              {"parameters", std::move(params)},
+                              {"variadic", ff.variadic}});
+      }
+      rec["friend_functions"] = std::move(ffs);
+    }
     if (!r.enclosing_record.empty()) {
       rec["enclosing"] = r.enclosing_record;
       if (r.access != Access::Public)
@@ -1281,6 +1299,24 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           }
         }
         record.static_fields.push_back(std::move(sf));
+      }
+    }
+    if (!row.get("friend_classes").null()) {
+      for (auto &fc : row.at("friend_classes").array()) {
+        auto &fc_name = fc.str();
+        require(!fc_name.empty());
+        record.friend_classes.push_back(fc_name);
+      }
+    }
+    if (!row.get("friend_functions").null()) {
+      for (auto &ff : row.at("friend_functions").array()) {
+        Aggregate::FriendFunction entry;
+        entry.name = ff.at("name").str();
+        require(!entry.name.empty());
+        for (auto &p : ff.at("parameters").array())
+          entry.parameters.push_back(type(p));
+        entry.variadic = ff.at("variadic").boolean();
+        record.friend_functions.push_back(std::move(entry));
       }
     }
     require(result.records.emplace(id, std::move(record)).second);

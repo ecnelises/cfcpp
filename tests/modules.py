@@ -898,6 +898,49 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_friends(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_friends.cppm", "semantic-friends.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_friends.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_friends.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_friends.cfmi").read_text())
+            (self.path / "semantic_friends.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_friends.cfmi",
+                        "semantic-friends.cpp")
+            self.write("bad_access.cpp",
+                       "import semantic_friends;\n"
+                       "int f(const Vault &v){return v.secret;}")
+            self.diagnostic("E.member.access", *flags, "-fsyntax-only",
+                            "--module-file=semantic_friends.cfmi",
+                            "bad_access.cpp")
+            self.fixture("semantic_friends.cppm")
+            self.invoke("", "-c", "semantic_friends.cppm", "-o", "sfr.o",
+                        "--module-semantic-only", "--module-output=sfr.cfmi")
+            (self.path / "semantic_friends.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sfr.cfmi",
+                        "semantic-friends.cpp", "sfr.o", "-o", "sfr-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sfr-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_friends;")
+            def bad_friend_class(d):
+                r = next(x for x in d["records"] if x["name"] == "Vault")
+                r["friend_classes"] = ["Missing"]
+            def bad_friend_fn(d):
+                r = next(x for x in d["records"] if x["name"] == "Vault")
+                r["friend_functions"][0]["name"] = "missing"
+            for corrupt in (bad_friend_class, bad_friend_fn):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_conv_member_ptr(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_conv_member_ptr.cppm",

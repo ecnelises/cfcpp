@@ -178,6 +178,11 @@ struct ModuleDeclarations {
       string value;
       vector<Object::Address> addresses;
     };
+    struct FriendFunction {
+      string name;
+      vector<Type> parameters;
+      bool variadic = false;
+    };
     Loc location;
     int alignment;
     bool exported, complete, is_class, is_union, is_final;
@@ -186,6 +191,8 @@ struct ModuleDeclarations {
     vector<Method> methods;
     vector<NestedAlias> nested_aliases;
     vector<StaticField> static_fields;
+    vector<string> friend_classes;
+    vector<FriendFunction> friend_functions;
     string enclosing_record;
     Access access = Access::Public;
     static Aggregate capture(Context &ctx, const ModuleScope &scope,
@@ -318,6 +325,7 @@ struct ModuleDeclarations {
   void capture_objects(const Context &ctx, const ModuleScope &scope);
   void restore_objects(Context &ctx, ModuleScope &scope) const;
   void restore_nested_aliases(Context &ctx, const ModuleScope &scope) const;
+  void restore_friends(Context &ctx, const ModuleScope &scope) const;
   void capture_templates(const Context &ctx, const ModuleScope &scope);
   void restore_templates(Context &ctx, ModuleScope &scope) const;
   void capture_enums(const Context &ctx, const ModuleScope &scope);

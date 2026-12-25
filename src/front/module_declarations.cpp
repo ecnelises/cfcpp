@@ -1068,6 +1068,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   for (auto &signature : functions)
     if (sig_uses_late_arg(signature))
       restore_fn(signature);
+  restore_friends(ctx, scope);
   restore_record_initializers(ctx, scope);
   for (auto &d : using_directives) {
     auto sp = d.space.empty() ? scope.prefix : path(d.space);

@@ -320,7 +320,6 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   }
   if (r.enclosing_function || r.lambda || r.anonymous_union ||
       r.primary_template || !r.virtual_bases.empty() ||
-      !r.friend_classes.empty() || !r.friend_functions.empty() ||
       !r.friend_templates.empty() || !r.introduced_friends.empty() ||
       !r.imports.empty() || r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
@@ -627,6 +626,27 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     }
     result.methods.push_back(std::move(entry));
   }
+  for (auto *fc : r.friend_classes) {
+    if (!fc || fc->type->unit_local || !fc->name.starts_with(prefix) ||
+        !ctx.names.contains(fc->name))
+      unsupported(r.loc, "an unsupported friend class");
+    result.friend_classes.push_back(fc->name.substr(prefix.size()));
+  }
+  std::ranges::sort(result.friend_classes);
+  for (auto *ff : r.friend_functions) {
+    if (!ff || ff->owner || ff->local || ff->is_deleted ||
+        !ff->hidden_in.empty() || !ff->name.starts_with(prefix))
+      unsupported(r.loc, "an unsupported friend function");
+    FriendFunction entry{ff->name.substr(prefix.size()), {}, ff->variadic};
+    for (auto *p : ff->params)
+      entry.parameters.push_back(
+          Type::capture(ctx, scope, p->type->plain, ff->loc));
+    result.friend_functions.push_back(std::move(entry));
+  }
+  std::ranges::sort(result.friend_functions, [](const auto &a, const auto &b) {
+    return std::tuple(a.name, a.parameters.size(), a.variadic) <
+           std::tuple(b.name, b.parameters.size(), b.variadic);
+  });
   return result;
 }
 
@@ -1025,6 +1045,55 @@ void ModuleDeclarations::restore_nested_aliases(
       ctx.declarations.bind(ctx.declarations.types, id, a.location);
       if (ctx.opt.dialect.year >= 26)
         reflections(ctx).locations.try_emplace(id, a.location);
+    }
+  }
+}
+
+void ModuleDeclarations::restore_friends(Context &ctx,
+                                         const ModuleScope &scope) const {
+  for (auto &[name, entry] : records) {
+    if (entry.friend_classes.empty() && entry.friend_functions.empty())
+      continue;
+    auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
+    for (auto &fc_name : entry.friend_classes) {
+      auto it = ctx.names.find(scope.prefix + "::" + fc_name);
+      if (it == ctx.names.end() || !it->second->object())
+        fail(entry.location, "unknown friend class in module interface",
+             "E.module.image");
+      r.friend_classes.insert(it->second->record);
+    }
+    for (auto &ff : entry.friend_functions) {
+      auto ov = ctx.overloads.find(scope.prefix + "::" + ff.name);
+      if (ov == ctx.overloads.end())
+        fail(entry.location, "unknown friend function in module interface",
+             "E.module.image");
+      Types params;
+      params.reserve(ff.parameters.size());
+      for (auto &p : ff.parameters)
+        params.push_back(p.intern(ctx, scope, entry.location)->plain);
+      Function *matched = nullptr;
+      for (auto *cand : ov->second) {
+        if (cand->owner || cand->variadic != ff.variadic ||
+            cand->params.size() != params.size())
+          continue;
+        bool ok = true;
+        for (size_t i = 0; i < params.size(); ++i)
+          if (cand->params[i]->type->plain != params[i]) {
+            ok = false;
+            break;
+          }
+        if (ok) {
+          if (matched)
+            fail(entry.location,
+                 "ambiguous friend function in module interface",
+                 "E.module.image");
+          matched = cand;
+        }
+      }
+      if (!matched)
+        fail(entry.location, "unmatched friend function in module interface",
+             "E.module.image");
+      r.friend_functions.insert(matched);
     }
   }
 }

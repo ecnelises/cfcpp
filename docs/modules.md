@@ -273,7 +273,8 @@ in one build must agree on its representation.
 Class entries can describe forward declarations, structs, classes and
 unions with public, protected or private bases, data members,
 static data members, nested records, nested enumerations,
-nested type aliases, virtual and pure virtual
+nested type aliases, friend classes and non-hidden friend functions,
+virtual and pure virtual
 methods (including `override`, `final`, and defaulted virtual destructors),
 and non-inline member functions. The [importer](../src/front/module_records.cpp)
 resolves mutually recursive pointers and recomputes field offsets and

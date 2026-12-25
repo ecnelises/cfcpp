@@ -3033,3 +3033,9 @@ clause = "class.conv.fct"
 claim = "Conversion operators (including explicit) and data/function member pointers (including nullptr constants) round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-conv-member-ptr"]
+
+[semantic-friends]
+clause = "class.friend"
+claim = "Friend classes and non-hidden friend functions round-trip through semantic module interfaces while preserving private access checks for non-friends."
+support = "partial"
+positive = ["modules/semantic-friends"]
