@@ -250,6 +250,26 @@ export struct Agg { int x = 12; int arr[2] = {x, bump(x)}; Pair p = {g, arr[0]};
             report = self.build(*flags, result=42)
             self.assertEqual(self.compiled(report), {"nca_api.cppm", "main.cpp"})
 
+        def test_semantic_namespaces(self):
+            code = """export module sns_api;
+export namespace api {
+inline namespace v2 {
+int compute(int x) { return x + 22; }
+}
+}
+export namespace current = api::v2;
+"""
+            self.write("sns_api.cppm", code)
+            self.write("main.cpp",
+                       "import sns_api;\nint main(){return current::compute(20);}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=sns_api", "sns_api.cppm", "main.cpp",
+                     "other.cpp")
+            self.build(*flags, result=42)
+            self.write("sns_api.cppm", code.replace("x + 22", "x + 21"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"sns_api.cppm"})
+
         def test_semantic_structural_nonagg(self):
             code = """export module snonagg_api;
 export struct Empty {};

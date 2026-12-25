@@ -434,8 +434,15 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
       index.introduce(id, f->first_declaration, loc, point);
     for (auto def : entry.templates)
       index.introduce(id, def->first_declaration, loc, point);
-    if (entry.is_namespace)
+    if (entry.is_namespace) {
       ctx.namespaces.insert(id);
+      if (entry.is_inline) {
+        auto parent = scope_of(id);
+        auto &children = ctx.inline_namespaces[parent];
+        if (std::ranges::find(children, id) == children.end())
+          children.push_back(id);
+      }
+    }
     if (!entry.namespace_alias.empty())
       ctx.namespace_alias[id] = entry.namespace_alias;
     auto bind = [&](auto &table, auto entity) {
@@ -464,6 +471,7 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
       if (entry.value)
         dest.value = entry.value;
       dest.is_namespace |= entry.is_namespace;
+      dest.is_inline |= entry.is_inline;
       if (!entry.namespace_alias.empty())
         dest.namespace_alias = entry.namespace_alias;
       extend(dest.functions, entry.functions);

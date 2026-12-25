@@ -49,6 +49,7 @@ struct ModuleBinding {
   Overloads functions;
   vector<Template *> templates;
   bool is_namespace = false;
+  bool is_inline = false;
   string namespace_alias, type_domain;
 };
 using PublicNames = std::map<string, ModuleBinding, std::less<>>;

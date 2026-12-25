@@ -535,11 +535,21 @@ Json ModuleDeclarations::json() const {
     dependencies.emplace_back(Json{{"name", edge.name},
                                    {"location", site(edge.location)},
                                    {"reexport", edge.reexport}});
-  for (auto &[name, space] : spaces)
-    namespaces.emplace_back(Json{{"name", name},
-                                 {"location", site(space.location)},
-                                 {"exported", space.exported},
-                                 {"imported", space.imported}});
+  for (auto &[name, space] : spaces) {
+    Json item{{"name", name},
+              {"location", site(space.location)},
+              {"exported", space.exported},
+              {"imported", space.imported}};
+    if (space.is_inline)
+      item["inline"] = true;
+    namespaces.push_back(std::move(item));
+  }
+  Json::Array ns_aliases;
+  for (auto &[name, alias] : namespace_aliases)
+    ns_aliases.emplace_back(Json{{"name", name},
+                                 {"location", site(alias.location)},
+                                 {"target", alias.target},
+                                 {"exported", alias.exported}});
   for (auto &[name, r] : records) {
     Json::Array bases, fields, methods;
     for (auto &b : r.bases)
@@ -740,6 +750,8 @@ Json ModuleDeclarations::json() const {
               {"aliases", std::move(types)},
               {"templates", std::move(patterns)},
               {"functions", std::move(declarations)}};
+  if (!ns_aliases.empty())
+    result["namespace_aliases"] = std::move(ns_aliases);
   if (!enum_list.empty())
     result["enums"] = std::move(enum_list);
   if (!variables.empty())
@@ -781,11 +793,23 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
   };
   for (auto &row : stored.at("namespaces").array()) {
     auto id = qualified(row);
+    bool is_inline = !row.get("inline").null() && row.at("inline").boolean();
     require(result.spaces
                 .emplace(id, Space{site(row), row.at("exported").boolean(),
-                                   row.at("imported").boolean()})
+                                   row.at("imported").boolean(), is_inline})
                 .second);
   }
+  if (!stored.get("namespace_aliases").null())
+    for (auto &row : stored.at("namespace_aliases").array()) {
+      auto id = qualified(row);
+      auto &target = row.at("target").str();
+      require(!target.empty() && target != id && !result.spaces.contains(id) &&
+              result.spaces.contains(target));
+      require(result.namespace_aliases
+                  .emplace(id, NamespaceAlias{site(row), target,
+                                              row.at("exported").boolean()})
+                  .second);
+    }
   if (!stored.get("enums").null())
     for (auto &row : stored.at("enums").array()) {
       auto id = qualified(row);

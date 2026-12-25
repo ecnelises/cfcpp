@@ -109,6 +109,8 @@ void Parser::namespace_decl(bool inlined) {
     ctx.namespaces.insert(ns);
     ctx.declarations.bind(ctx.declarations.spaces, ns, loc);
     publish(ns);
+    if (is_inline && exporting && module_scope)
+      module_scope->binding(ns).is_inline = true;
   }
   if (!annotations.empty()) {
     auto &store = reflections(ctx);

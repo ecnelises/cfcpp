@@ -226,19 +226,39 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     return name == scope.prefix || name.starts_with(prefix);
   };
   auto &index = ctx.declarations;
+  auto is_inline_ns = [&](const string &full_name) {
+    auto parent = scope_of(full_name);
+    if (parent.empty())
+      parent = scope.prefix;
+    auto it = ctx.inline_namespaces.find(parent);
+    if (it == ctx.inline_namespaces.end())
+      return false;
+    return std::ranges::find(it->second, full_name) != it->second.end();
+  };
   for (auto &[name, point] : index.spaces) {
     if (!name.starts_with(prefix))
       continue;
-    if (ctx.namespace_alias.contains(name))
-      unsupported(point.site, "namespace aliases");
+    if (auto ait = ctx.namespace_alias.find(name);
+        ait != ctx.namespace_alias.end()) {
+      if (!ait->second.starts_with(prefix) ||
+          !ctx.namespaces.contains(ait->second))
+        unsupported(point.site, "external namespace aliases");
+      result.namespace_aliases.emplace(
+          name.substr(prefix.size()),
+          NamespaceAlias{point.site, ait->second.substr(prefix.size()),
+                         ctx.modules->exported_names.contains(name)});
+      continue;
+    }
     result.spaces.emplace(name.substr(prefix.size()),
                           Space{point.site,
                                 ctx.modules->exported_names.contains(name),
-                                point.imported});
+                                point.imported, is_inline_ns(name)});
   }
   for (auto &[name, nested] : ctx.inline_namespaces)
-    if (belongs(name) && !nested.empty())
-      unsupported(unit.location, "inline namespaces");
+    if (belongs(name))
+      for (auto &child : nested)
+        if (!child.starts_with(prefix))
+          unsupported(unit.location, "inline namespaces");
   for (auto &[name, uses] : ctx.namespace_uses)
     if (belongs(name) && !uses.empty())
       unsupported(unit.location, "using-directives");
@@ -276,8 +296,18 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   result.capture_objects(ctx, scope);
   result.capture_templates(ctx, scope);
   for (auto &[name, entry] : scope.published)
-    if (!entry.namespace_alias.empty())
-      unsupported(unit.location, "namespace aliases");
+    if (!entry.namespace_alias.empty()) {
+      if (!result.namespace_aliases.contains(name))
+        result.namespace_aliases.emplace(
+            name,
+            NamespaceAlias{unit.location,
+                           entry.namespace_alias.starts_with(prefix)
+                               ? entry.namespace_alias.substr(prefix.size())
+                               : entry.namespace_alias,
+                           true});
+      else
+        result.namespace_aliases.at(name).exported = true;
+    }
 
   for (auto &f : ctx.functions) {
     if (!f.name.starts_with(prefix))
@@ -618,6 +648,35 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     if (space.exported) {
       ctx.modules->exported_names.insert(id);
       scope.binding(id).is_namespace = true;
+    }
+    if (space.is_inline) {
+      auto parent = scope_of(id);
+      if (parent.empty())
+        parent = scope.prefix;
+      auto &children = ctx.inline_namespaces[parent];
+      if (std::ranges::find(children, id) == children.end())
+        children.push_back(id);
+      if (space.exported)
+        scope.binding(id).is_inline = true;
+    }
+  }
+  for (auto &[name, alias] : namespace_aliases) {
+    auto id = path(name);
+    auto target_id = path(alias.target);
+    if (!ctx.namespaces.contains(target_id))
+      fail(alias.location, "unknown namespace alias target in module interface",
+           "E.module.image");
+    if (ctx.namespaces.contains(id) || ctx.names.contains(id) ||
+        ctx.globals.contains(id) || ctx.overloads.contains(id))
+      fail(alias.location, "conflicting namespace alias in module interface",
+           "E.module.image");
+    ctx.namespace_alias[id] = target_id;
+    ctx.declarations.bind(ctx.declarations.spaces, id, alias.location);
+    if (ctx.opt.dialect.year >= 26)
+      reflections(ctx).locations.try_emplace(id, alias.location);
+    if (alias.exported) {
+      ctx.modules->exported_names.insert(id);
+      scope.binding(id).namespace_alias = target_id;
     }
   }
   restore_enums(ctx, scope);

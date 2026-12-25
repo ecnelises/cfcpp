@@ -887,6 +887,45 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_namespaces(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_namespaces.cppm", "semantic-namespaces.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_namespaces.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_namespaces.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_namespaces.cfmi").read_text())
+            (self.path / "semantic_namespaces.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_namespaces.cfmi",
+                        "semantic-namespaces.cpp")
+            for std_flag in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("semantic_namespaces.cppm")
+                self.invoke("", std_flag, "-c", "semantic_namespaces.cppm",
+                            "-o", f"ns_{tag}.o", "--module-semantic-only",
+                            f"--module-output=ns_{tag}.cfmi")
+                (self.path / "semantic_namespaces.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=ns_{tag}.cfmi",
+                            "semantic-namespaces.cpp", f"ns_{tag}.o", "-o",
+                            f"ns_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"ns_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_namespaces;")
+            for corrupt in (
+                    lambda d: d["namespace_aliases"][0].update(
+                        target="missing"),
+                    lambda d: d["namespace_aliases"][0].update(name="api")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_structural_nonagg(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("structural_nonagg_templates.cppm",
@@ -1738,7 +1777,6 @@ int detail(int x);
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}", 'extern "C" int g();',
-                         "namespace n {} namespace m = n;",
                          "namespace n {} using namespace n;",
                          'export int operator""_val(unsigned long long);',
                          "int f(int x = 3);", "int f(int (*p)(int));"):

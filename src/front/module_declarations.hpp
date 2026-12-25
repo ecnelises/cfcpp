@@ -218,11 +218,18 @@ struct ModuleDeclarations {
   struct Space {
     Loc location;
     bool exported, imported;
+    bool is_inline = false;
+  };
+  struct NamespaceAlias {
+    Loc location;
+    string target;
+    bool exported = false;
   };
 
   Loc location;
   vector<Import> imports;
   std::map<string, Space> spaces;
+  std::map<string, NamespaceAlias> namespace_aliases;
   std::map<string, Enum> enums;
   std::map<string, Aggregate> records;
   std::map<string, Alias> aliases;
