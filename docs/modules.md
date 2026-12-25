@@ -295,6 +295,7 @@ cv-qualification, pointers, references and arrays.
 [Parameter defaults](../tests/modules.py) can refer to earlier parameters.
 Array bounds and integer arguments can use those integral parameters,
 `sizeof(T)` and `alignof(T)` on type parameters,
+trailing parameter packs and `sizeof...(P)` in alias templates,
 `true`/`false`, standard integer literals (decimal, octal, hex, binary
 with suffixes and digit separators) and built-in arithmetic, bitwise,
 comparison and logical operators.

@@ -238,6 +238,7 @@ struct ModuleDeclarations {
     // value_type_desc for pointer/lvalue-reference parameters.
     string value_type;
     bool enum_value_type = false;
+    bool is_pack = false;
     std::optional<Type> value_type_desc;
     bool is_type() const { return value_type.empty() && !value_type_desc; }
     std::optional<Pattern> fallback;

@@ -63,6 +63,7 @@ struct DependentValue {
   Loc loc;
   std::optional<size_t> parameter;
   std::optional<size_t> type_query_param;
+  std::optional<size_t> pack_size_param;
   uint64_t literal = 0;
   K literal_kind = K::Int;
   Ty enum_type = nullptr;

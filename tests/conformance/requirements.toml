@@ -3115,3 +3115,9 @@ clause = "class.union.anon"
 claim = "Anonymous union members inside structs round-trip through semantic module interfaces with proper layout and member access."
 support = "partial"
 positive = ["modules/semantic-anon-union"]
+
+[semantic-pack-alias]
+clause = "temp.variadic"
+claim = "Trailing type and value parameter packs and sizeof... expressions in alias templates round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-pack-alias"]

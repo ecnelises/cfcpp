@@ -120,13 +120,17 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       }
       entry.record = std::move(body);
     }
-    for (auto &param : def->params) {
-      if (param.pack || param.template_params ||
+    for (size_t pi = 0; pi < def->params.size(); ++pi) {
+      auto &param = def->params[pi];
+      bool pack_ok = param.pack && def->alias_type &&
+                     pi + 1 == def->params.size() && !param.has_default();
+      if ((param.pack && !pack_ok) || param.template_params ||
           (!param.type && !DependentValue::supported(param)) ||
           (param.has_default() && !param.default_type && !param.default_value))
         unsupported(def->loc, "a type template parameter or default");
       TemplateParameter item;
       item.name = param.name;
+      item.is_pack = param.pack;
       if (!param.type) {
         auto vplain = param.value_type->plain;
         if (vplain->k == K::Ptr || vplain->k == K::Ref) {
@@ -233,10 +237,15 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.first_declaration = ++ctx.declarations.epoch;
     def.record = entry.record.has_value();
     def.alias = !def.record;
-    for (auto &item : entry.parameters) {
+    for (size_t pi = 0; pi < entry.parameters.size(); ++pi) {
+      auto &item = entry.parameters[pi];
+      if (item.is_pack && (entry.record || pi + 1 != entry.parameters.size() ||
+                           item.fallback || item.default_value))
+        invalid(entry.location, "invalid template parameter pack");
       auto &param = def.params.emplace_back();
       param.name = item.name;
       param.type = item.is_type();
+      param.pack = item.is_pack;
       if (!item.is_type()) {
         if (item.value_type_desc) {
           auto t = item.value_type_desc->intern(ctx, scope, entry.location);

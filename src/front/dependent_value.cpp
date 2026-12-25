@@ -102,6 +102,9 @@ Json DependentValue::json() const {
   } else if (type_query_param) {
     result["kind"] = op;
     result["index"] = int(*type_query_param);
+  } else if (pack_size_param) {
+    result["kind"] = "sizeof...";
+    result["index"] = int(*pack_size_param);
   } else if (!field_name.empty()) {
     result["kind"] = "field";
     result["name"] = field_name;
@@ -331,6 +334,18 @@ struct ValueReader {
     } else if (token.is("nullptr")) {
       node->literal_kind = K::Null;
       node->literal = 0;
+    } else if (token.is("sizeof") && input.size() >= 4 && input[0].is("...") &&
+               input[1].is("(") && input[2].id() && input[3].is(")")) {
+      auto p =
+          std::ranges::find(def.params, input[2].text, &TemplateParam::name);
+      if (p == def.params.end() || !p->pack)
+        return {};
+      next();
+      next();
+      next();
+      next();
+      node->op = "sizeof...";
+      node->pack_size_param = p - def.params.begin();
     } else if ((token.is("sizeof") || token.is("alignof")) &&
                input.size() >= 3 && input[0].is("(") && input[1].id() &&
                input[2].is(")")) {
@@ -580,6 +595,18 @@ DependentValue::substitute(Context &ctx, const Template &def,
                            "'",
                        "E.init.member", node.loc);
       return p.invoke(f, std::move(eval_args), nullptr, node.loc);
+    }
+    if (node.pack_size_param) {
+      auto index = *node.pack_size_param;
+      if (index >= def.params.size())
+        return failure("unbound parameter pack", "E.template.pack", node.loc);
+      auto it = scope.packs.find(def.params[index].name);
+      if (it == scope.packs.end())
+        return failure("unbound parameter pack", "E.template.pack", node.loc);
+      auto e =
+          ctx.literal(node.loc, ctx.types.size_type(), it->second.names.size());
+      e->integer_literal = false;
+      return e;
     }
     if (node.type_query_param) {
       auto index = *node.type_query_param;

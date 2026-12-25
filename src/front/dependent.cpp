@@ -205,6 +205,8 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
         return *p;
     return {};
   }
+  if (value->pack_size_param)
+    return !bindings ? value : ValuePattern{};
   if (value->type_query_param) {
     if (!bindings)
       return value;
@@ -249,7 +251,8 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
   // [temp.type] Fixed operands may arise after remapping an alias.
   // Fold from the leaves so shared argument graphs stay bounded.
   auto number = [](const ValuePattern &p) {
-    return !p || (!p->parameter && !p->type_query_param && !p->left);
+    return !p || (!p->parameter && !p->type_query_param &&
+                  !p->pack_size_param && !p->left);
   };
   if (number(result->left) && number(result->right)) {
     auto formed = result->substitute(state.ctx, {}, {});
@@ -338,6 +341,7 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
     return true;
   return a->parameter == b->parameter &&
          a->type_query_param == b->type_query_param &&
+         a->pack_size_param == b->pack_size_param &&
          a->literal_kind == b->literal_kind && a->literal == b->literal &&
          a->op == b->op && same(a->left, b->left, seen) &&
          same(a->right, b->right, seen);

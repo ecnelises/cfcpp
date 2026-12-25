@@ -507,13 +507,20 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         node->call_args.push_back(self(self, a, depth + 1));
     } else if (kind == "value-parameter") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < visible.size() && !visible[i].is_type());
+      require(i >= 0 && size_t(i) < visible.size() && !visible[i].is_type() &&
+              !visible[i].is_pack);
       node->parameter = size_t(i);
     } else if (kind == "sizeof" || kind == "alignof") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type());
+      require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type() &&
+              !visible[i].is_pack);
       node->op = kind;
       node->type_query_param = size_t(i);
+    } else if (kind == "sizeof...") {
+      auto i = part.at("index").integer();
+      require(i >= 0 && size_t(i) < visible.size() && visible[i].is_pack);
+      node->op = kind;
+      node->pack_size_param = size_t(i);
     } else {
       require(kind == "binary" || kind == "unary");
       node->op = part.at("operator").str();
@@ -921,6 +928,8 @@ Json ModuleDeclarations::json() const {
     Json::Array params;
     for (auto &param : def.parameters) {
       Json item{{"name", param.name}};
+      if (param.is_pack)
+        item["pack"] = true;
       if (!param.is_type()) {
         if (param.value_type_desc)
           item["type_desc"] = describe(*param.value_type_desc);
@@ -1576,11 +1585,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                        row.at("exported").boolean()};
     FileSet seen;
     bool defaults = false;
-    for (auto &p : params) {
+    bool is_record = !row.get("record").null();
+    for (size_t pi = 0; pi < params.size(); ++pi) {
+      auto &p = params[pi];
       auto &id = p.at("name").str();
       identifier(id, dialect);
       require(seen.insert(id).second);
       TemplateParameter item{id};
+      if (!p.get("pack").null())
+        item.is_pack = p.at("pack").boolean();
       if (!p.get("type_desc").null()) {
         require(p.get("value_type").null());
         item.value_type_desc = type(p.at("type_desc"));
@@ -1604,6 +1617,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         item.default_value =
             read_value(p.at("default_value"), entry.parameters);
       }
+      require(!item.is_pack || (!is_record && pi + 1 == params.size() &&
+                                !item.fallback && !item.default_value));
       if (item.fallback || item.default_value)
         defaults = true;
       else

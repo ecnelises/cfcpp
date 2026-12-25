@@ -898,6 +898,62 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_pack_alias(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_pack_alias.cppm",
+                         "semantic-pack-alias.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_pack_alias.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_pack_alias.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_pack_alias.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_pack_alias.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_pack_alias.cfmi",
+                        "semantic-pack-alias.cpp")
+            self.fixture("semantic_pack_alias.cppm")
+            self.invoke("", "-c", "semantic_pack_alias.cppm", "-o",
+                        "spa.o", "--module-semantic-only",
+                        "--module-output=spa.cfmi")
+            (self.path / "semantic_pack_alias.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=spa.cfmi",
+                        "semantic-pack-alias.cpp", "spa.o", "-o", "spa-app")
+            self.assertEqual(
+                subprocess.run([self.path / "spa-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_pack_alias;")
+            def pack_not_last(d):
+                t = next(x for x in d["templates"] if x["name"] == "First")
+                t["parameters"][0]["pack"] = True
+            def pack_on_class(d):
+                t = next(x for x in d["templates"] if x["name"] == "AlwaysInt")
+                t["record"] = {"key": "struct", "final": False, "fields": []}
+                del t["target"]
+            def sizeof_pack_on_nonpack(d):
+                t = next(x for x in d["templates"] if x["name"] == "First")
+                t["target"] = {
+                    "cv": {"const": False, "volatile": False},
+                    "layers": [{
+                        "kind": "array",
+                        "location": t["location"],
+                        "bound": {"kind": "sizeof...", "index": 0,
+                                  "location": t["location"]}
+                    }],
+                    "base": "char"
+                }
+            for corrupt in (pack_not_last, pack_on_class,
+                            sizeof_pack_on_nonpack):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_anon_union(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_anon_union.cppm",
@@ -2861,7 +2917,6 @@ int detail(int x);
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
-                         "export template<class... T> using A = int;",
                          "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
