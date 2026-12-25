@@ -19,12 +19,12 @@ cfcpp -std=c++23 -O2 examples/records.cpp -o build/records
 cfcpp --run --json examples/records.cpp
 ~~~
 
-An optional [CMakeLists.txt](CMakeLists.txt) build using CMake 3.28+ and Ninja is also available. It splits the compiler into layered library targets (`cfcpp_base`, `cfcpp_ir`, `cfcpp_front`, `cfcpp_engine`, `cfcpp_backend`) and, with upstream Clang or GCC (providing P1689 dependency scanning), builds layered C++23 named module libraries (`cfcpp_base_modules`, `cfcpp_ir_modules`, `cfcpp_front_modules`, `cfcpp_backend_modules`, `cfcpp_engine_modules`, `cfcpp_tools_modules`, and the `cfcpp_modules` umbrella) exporting `cfcpp.base` (`:core`, `:project`, `:observe`), `cfcpp.ir` (`:model`, `:analysis`, `:vm`), `cfcpp.front` (`:pp`, `:ast`, `:modules`, `:lower`), `cfcpp.backend` (`:object`, `:codegen`), `cfcpp` (`:engine`, `:protocol`), and `cfcpp.tools`:
+An optional [CMakeLists.txt](CMakeLists.txt) build using CMake 3.28+ and Ninja is also available. It splits the compiler into layered library targets (`cfcpp_base`, `cfcpp_ir`, `cfcpp_front`, `cfcpp_engine`, `cfcpp_backend`) and, with upstream Clang or GCC (providing P1689 dependency scanning), builds layered C++23 named module libraries (`cfcpp_base_modules`, `cfcpp_ir_modules`, `cfcpp_front_modules`, `cfcpp_backend_modules`, `cfcpp_engine_modules`, `cfcpp_tools_modules`, and the `cfcpp_modules` umbrella) exporting `cfcpp.base` (`:core`, `:project`, `:observe`), `cfcpp.ir` (`:model`, `:analysis`, `:vm`), `cfcpp.front` (`:pp`, `:ast`, `:odr`, `:modules`, `:lower`), `cfcpp.backend` (`:object`, `:codegen`), `cfcpp` (`:engine`, `:protocol`), and `cfcpp.tools`:
 
 ~~~sh
 cmake -S . -B build-cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++
 cmake --build build-cmake
-ctest --test-dir build-cmake --output-on-failure -R "embedding|backend_module|frontend_module|pipeline_module|protocol"
+ctest --test-dir build-cmake --output-on-failure -R "embedding|backend_module|frontend_module|providers_module|pipeline_module|protocol"
 ~~~
 
 [records.cpp](examples/records.cpp) sorts records by priority and uses the label to break ties. The native program prints the following output.
