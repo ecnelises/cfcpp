@@ -898,6 +898,52 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_fn_ptr_const(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_fn_ptr_const.cppm",
+                         "semantic-fn-ptr-const.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_fn_ptr_const.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_fn_ptr_const.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_fn_ptr_const.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_fn_ptr_const.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_fn_ptr_const.cfmi",
+                        "semantic-fn-ptr-const.cpp")
+            self.fixture("semantic_fn_ptr_const.cppm")
+            self.invoke("", "-c", "semantic_fn_ptr_const.cppm", "-o",
+                        "sfpc.o", "--module-semantic-only",
+                        "--module-output=sfpc.cfmi")
+            (self.path / "semantic_fn_ptr_const.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sfpc.cfmi",
+                        "semantic-fn-ptr-const.cpp", "sfpc.o", "-o",
+                        "sfpc-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sfpc-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_fn_ptr_const;")
+            def unknown_fn(d):
+                v = next(x for x in d["objects"] if x["name"] == "inc_ptr")
+                v["addresses"][0]["function"] = "missing"
+            def wrong_sig(d):
+                v = next(x for x in d["objects"] if x["name"] == "inc_ptr")
+                v["addresses"][0]["function"] = "add"
+            def both_fn_and_name(d):
+                v = next(x for x in d["objects"] if x["name"] == "inc_ptr")
+                v["addresses"][0]["name"] = "inc_ptr"
+            for corrupt in (unknown_fn, wrong_sig, both_fn_and_name):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_string_const(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_string_const.cppm",

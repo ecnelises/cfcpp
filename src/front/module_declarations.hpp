@@ -71,6 +71,7 @@ struct ModuleDeclarations {
       bool is_string = false;
       string string_bytes;
       int string_align = 1;
+      bool is_function = false;
     };
     Loc location;
     Type type;

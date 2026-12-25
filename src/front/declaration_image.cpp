@@ -748,6 +748,11 @@ Json ModuleDeclarations::json() const {
       if (!sf.addresses.empty()) {
         Json::Array bindings;
         for (auto &p : sf.addresses) {
+          if (p.is_function) {
+            bindings.emplace_back(
+                Json{{"slot", p.slot}, {"function", p.target}});
+            continue;
+          }
           Json arow{{"slot", p.slot},
                     {"offset", p.offset},
                     {"first", p.first},
@@ -832,6 +837,10 @@ Json ModuleDeclarations::json() const {
     if (!v.addresses.empty()) {
       Json::Array bindings;
       for (auto &p : v.addresses) {
+        if (p.is_function) {
+          bindings.emplace_back(Json{{"slot", p.slot}, {"function", p.target}});
+          continue;
+        }
         Json arow{{"slot", p.slot},
                   {"offset", p.offset},
                   {"first", p.first},
@@ -1334,7 +1343,19 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             require(slot >= next && size_t(slot) + 8 <= sf.value.size() &&
                     item.get("symbol").null());
             next = slot + 8;
-            if (!item.get("string").null()) {
+            if (!item.get("function").null()) {
+              require(item.get("name").null() && item.get("string").null());
+              auto &fname = item.at("function").str();
+              auto split = fname.rfind("::");
+              if (split == string::npos)
+                identifier(fname, dialect, true);
+              else {
+                require(result.spaces.contains(fname.substr(0, split)));
+                identifier(fname.substr(split + 2), dialect, true);
+              }
+              sf.addresses.push_back(
+                  {slot, fname, 0, 0, 0, false, {}, 1, true});
+            } else if (!item.get("string").null()) {
               require(item.get("name").null());
               auto &shex = item.at("string").str();
               require(!shex.empty() && shex.size() <= 2 * Object::max_bytes &&
@@ -1448,7 +1469,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           require(slot >= next && size_t(slot) + 8 <= v.value.size() &&
                   item.get("symbol").null());
           next = slot + 8;
-          if (!item.get("string").null()) {
+          if (!item.get("function").null()) {
+            require(item.get("name").null() && item.get("string").null());
+            auto &fname = item.at("function").str();
+            auto split = fname.rfind("::");
+            if (split == string::npos)
+              identifier(fname, dialect, true);
+            else {
+              require(result.spaces.contains(fname.substr(0, split)));
+              identifier(fname.substr(split + 2), dialect, true);
+            }
+            v.addresses.push_back({slot, fname, 0, 0, 0, false, {}, 1, true});
+          } else if (!item.get("string").null()) {
             require(item.get("name").null());
             auto &shex = item.at("string").str();
             require(!shex.empty() && shex.size() <= 2 * Object::max_bytes &&

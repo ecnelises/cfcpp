@@ -355,6 +355,8 @@ C++23 explicit object parameters on methods,
 member `using`-declarations, inherited constructors,
 constexpr string-literal pointers (including `inline constexpr` variables,
 aggregates, arrays, nonzero offsets, and wide/UTF character literals),
+constexpr function pointers (including overloaded functions,
+`inline constexpr` variables, aggregates, and arrays),
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 
@@ -364,8 +366,8 @@ class template specializations in exported signatures, recursive class
 templates, function templates, constraints, packs, in-class inline member functions, user-provided
 destructors, inline functions, inline variables without a supported
 constant value, objects with internal linkage, rvalue references,
-constants containing volatile fields, addresses of temporaries
-or functions, header units and partitions.
+constants containing volatile fields, addresses of temporaries,
+header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
 

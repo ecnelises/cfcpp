@@ -70,6 +70,19 @@ bool valid_string_slot(Ty slot, int align) {
   return false;
 }
 
+bool fn_matches_slot(const Function &fn, Ty expected) {
+  if (!expected || expected->k != K::Fn || fn.result != expected->elem ||
+      fn.variadic != expected->variadic || fn.no_throw != expected->no_throw ||
+      expected->function_const || expected->function_volatile ||
+      expected->function_ref != K::Void ||
+      fn.params.size() != expected->params.size())
+    return false;
+  for (size_t i = 0; i < fn.params.size(); ++i)
+    if (fn.params[i]->type->plain != expected->params[i])
+      return false;
+  return true;
+}
+
 bool valid(Ty type, const Variable &target, const Address &p) {
   if (target.storage != Storage::Global || target.is_static ||
       target.thread_storage || target.type->ref() || target.external ||
@@ -93,6 +106,10 @@ vector<Address> ModuleDeclarations::Object::capture_fixups(
   std::unordered_map<string_view, const ir::Data *> strings;
   for (auto &s : ctx.strings)
     strings.emplace(s.name, &s);
+  std::unordered_map<string_view, const Function *> functions;
+  for (auto &fn : ctx.functions)
+    if (fn.name.starts_with(prefix) && !fn.owner && !fn.local && !fn.is_deleted)
+      functions.emplace(fn.symbol, &fn);
   vector<Address> addresses;
   for (auto &fix : image.fixups) {
     if (!fix.path.empty())
@@ -100,29 +117,48 @@ vector<Address> ModuleDeclarations::Object::capture_fixups(
     auto target = targets.find(fix.symbol);
     if (target == targets.end()) {
       auto sit = strings.find(fix.symbol);
-      if (sit == strings.end())
-        unsupported(loc, "an address outside the named object declarations");
-      auto *str = sit->second;
-      if (fix.addend < 0 || fix.addend > INT_MAX || fix.lo < 0 ||
-          fix.lo > INT_MAX || fix.hi > INT_MAX)
-        unsupported(loc, "an out-of-range string address");
-      int len = int(str->bytes.size());
-      int hi = fix.hi < 0 ? len : int(fix.hi);
-      if (len <= 0 || size_t(len) > Object::max_bytes || fix.lo > fix.addend ||
-          fix.addend > hi || hi > len ||
-          !(str->align == 1 || str->align == 2 || str->align == 4) ||
-          len % str->align != 0 ||
-          !valid_string_slot(pointer_slot(type, fix.offset), str->align))
-        unsupported(loc, "an unsupported string literal address");
-      addresses.push_back({fix.offset,
-                           {},
-                           int(fix.addend),
-                           int(fix.lo),
-                           hi,
-                           true,
-                           str->bytes,
-                           str->align});
-      continue;
+      if (sit != strings.end()) {
+        auto *str = sit->second;
+        if (fix.addend < 0 || fix.addend > INT_MAX || fix.lo < 0 ||
+            fix.lo > INT_MAX || fix.hi > INT_MAX)
+          unsupported(loc, "an out-of-range string address");
+        int len = int(str->bytes.size());
+        int hi = fix.hi < 0 ? len : int(fix.hi);
+        if (len <= 0 || size_t(len) > Object::max_bytes ||
+            fix.lo > fix.addend || fix.addend > hi || hi > len ||
+            !(str->align == 1 || str->align == 2 || str->align == 4) ||
+            len % str->align != 0 ||
+            !valid_string_slot(pointer_slot(type, fix.offset), str->align))
+          unsupported(loc, "an unsupported string literal address");
+        addresses.push_back({fix.offset,
+                             {},
+                             int(fix.addend),
+                             int(fix.lo),
+                             hi,
+                             true,
+                             str->bytes,
+                             str->align});
+        continue;
+      }
+      auto fit = functions.find(fix.symbol);
+      if (fit != functions.end()) {
+        auto *fn = fit->second;
+        auto slot = pointer_slot(type, fix.offset);
+        if (fix.addend != 0 || fix.lo != 0 || fix.hi >= 0 || !slot ||
+            !slot->ptr() || !fn_matches_slot(*fn, slot->elem))
+          unsupported(loc, "an unsupported function pointer address");
+        addresses.push_back({fix.offset,
+                             fn->name.substr(prefix.size()),
+                             0,
+                             0,
+                             0,
+                             false,
+                             {},
+                             1,
+                             true});
+        continue;
+      }
+      unsupported(loc, "an address outside the named object declarations");
     }
     auto dest = ctx.globals.at(target->second);
     if (fix.addend < 0 || fix.addend > INT_MAX || fix.lo < 0 ||
@@ -143,6 +179,33 @@ void ModuleDeclarations::Object::restore_fixups(
     const vector<Address> &addresses, ir::Data &image, const Loc &loc) {
   auto prefix = scope.prefix + "::";
   for (auto &p : addresses) {
+    if (p.is_function) {
+      auto slot = pointer_slot(type, p.slot);
+      if (p.is_string || p.target.empty() || p.offset != 0 || p.first != 0 ||
+          p.last != 0 || !slot || !slot->ptr() || slot->elem->k != K::Fn)
+        fail(loc, "invalid function address in module interface",
+             "E.module.image");
+      auto oit = ctx.overloads.find(prefix + p.target);
+      if (oit == ctx.overloads.end())
+        fail(loc, "unknown function address in module interface",
+             "E.module.image");
+      Function *matched = nullptr;
+      for (auto *fn : oit->second) {
+        if (fn->owner || fn->local || fn->is_deleted)
+          continue;
+        if (fn_matches_slot(*fn, slot->elem)) {
+          if (matched)
+            fail(loc, "ambiguous function address in module interface",
+                 "E.module.image");
+          matched = fn;
+        }
+      }
+      if (!matched)
+        fail(loc, "mismatched function address in module interface",
+             "E.module.image");
+      image.fixups.push_back(ir::Fixup{p.slot, matched->symbol, 0});
+      continue;
+    }
     if (p.is_string) {
       int len = int(p.string_bytes.size());
       bool nul_ok =

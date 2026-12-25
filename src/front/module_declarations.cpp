@@ -161,8 +161,9 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
             item.object_arg = true;
             item.object_bytes = img.bytes;
             for (auto &a : captured) {
-              if (a.is_string)
-                unsupported(loc, "a string literal in a template argument");
+              if (a.is_string || a.is_function)
+                unsupported(loc, "a string or function pointer in a template "
+                                 "argument");
               item.object_addresses.emplace_back(a.slot, a.target, a.offset,
                                                  a.first, a.last);
             }

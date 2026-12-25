@@ -3085,3 +3085,9 @@ clause = "expr.const"
 claim = "Constexpr string-literal pointers (including inline constexpr variables, offsets, aggregates, arrays, and UTF-16 literals) round-trip through semantic module interfaces with layout and null-termination checks."
 support = "partial"
 positive = ["modules/semantic-string-const"]
+
+[semantic-fn-ptr-const]
+clause = "expr.const"
+claim = "Constexpr function pointers (including overloaded functions, inline constexpr variables, structs, and arrays) round-trip through semantic module interfaces with signature validation."
+support = "partial"
+positive = ["modules/semantic-fn-ptr-const"]
