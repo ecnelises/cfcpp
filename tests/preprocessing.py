@@ -1,7 +1,9 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 def make_pp(tool):
@@ -101,6 +103,42 @@ PLUS()
                 error = tool("", *opts, "--json", "-E", "-",
                              input="#include <features.h>\n", ok=False)
                 self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
+
+        def test_conditional_scan(self):
+            with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, SOURCE_DATE_EPOCH="9425"):
+                root = Path(folder)
+                (root / "test.cpp").write_text('import "outer.hpp";\n'
+                                               'auto day = __DATE__; auto hour = __TIME__;\n')
+                (root / "outer.hpp").write_text('import "inner.hpp";\n')
+                (root / "inner.hpp").write_text('import calc;\n#include "check.h"\n')
+                (root / "check.h").write_text('#if __has_include("opt.h")\n#endif\n'
+                                              '#if __has_embed("data")\n#endif\n')
+                def scan(style):
+                    return json.loads(tool("scan-deps", "-std=c++26", "--format=" + style,
+                                           "test.cpp", cwd=root))["rules"][0]
+
+                basic = scan("p1689")
+                self.assertEqual(set(basic), {"primary-output", "requires"})
+                self.assertEqual([r["logical-name"] for r in basic["requires"]], ['"outer.hpp"'])
+                full = scan("full")
+                self.assertEqual(full, scan("full"))
+                self.assertEqual([Path(x).name for x in full["header-units"]], ["inner.hpp", "outer.hpp"])
+                self.assertEqual(set(full["files"]), {"test.cpp", "outer.hpp", "inner.hpp", "check.h"})
+                calc = next(r for r in full["requires"] if r["logical-name"] == "calc")
+                self.assertEqual(Path(calc["via-header"]).name, "inner.hpp")
+                def values(report):
+                    return {q["kind"]: q["value"] for q in report["queries"]}
+
+                self.assertEqual(values(full), {"__DATE__": "Jan  1 1970", "__TIME__": "02:37:05",
+                                                "__has_include": 0, "__has_embed": 0})
+                (root / "opt.h").touch()
+                (root / "data").touch()
+                changed = scan("full")
+                self.assertEqual(values(changed)["__has_include"], 1)
+                self.assertEqual(values(changed)["__has_embed"], 2)
+                (root / "data").write_bytes(b"x")
+                self.assertEqual(values(scan("full"))["__has_embed"], 1)
+                self.assertEqual(basic, scan("p1689"))
 
         def test_feature_queries(self):
             source = """#if !defined(__has_feature) || !defined(__has_extension)

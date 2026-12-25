@@ -269,6 +269,26 @@ X<int*, int*> object;
             err = tool("check", "--trace-specializations", "-", input="", ok=False)
             self.assertIn("requires --matrix", err)
 
+        def test_semantic_matrix(self):
+            source = ("template<class T> struct Cell; Cell<int> *p;\n"
+                      "template<class U> struct Cell { U n; }; Cell<int> v;\n")
+            plain = json.loads(tool("check", "--matrix", MODE, "-", input=source))
+            result = json.loads(tool("check", "--matrix", MODE, "--trace-semantics",
+                                     "-", input=source))
+            for row in result["sources"][0]["modes"]:
+                log = row.pop("semantics")
+                self.assertEqual(log["standard"], row["standard"])
+                self.assertEqual(log["draft"], row["draft"])
+                self.assertFalse(log["truncated"])
+                self.assertEqual(log["events"][0]["id"], 1)
+                self.assertTrue(any(e["kind"] == "template.rebind" and
+                                    e["entity_id"] == 1 for e in log["events"]))
+                if row["standard"] == "future":
+                    self.meta(log)
+            self.assertEqual(result, plain)
+            err = tool("check", "--trace-semantics", "-", input="", ok=False)
+            self.assertIn("requires --matrix", err)
+
         def test_roundtrip(self):
             ir = tool("fe", MODE, "--target=vm", "-", input=SOURCE)
             self.meta(json.loads(ir))

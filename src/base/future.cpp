@@ -30,7 +30,8 @@ struct Resolution {
   string_view id, title, url, scope;
 };
 constexpr Resolution issues[] = {
-    {"CWG3189-20260519", "Implicitly deleted destructors for union-like classes",
+    {"CWG3189-20260519",
+     "Implicitly deleted destructors for union-like classes",
      "https://cplusplus.github.io/CWG/issues/3189.html",
      "variant subobjects and deletion of defaulted destructors"}};
 
@@ -110,8 +111,7 @@ Result<void> Dialect::apply_resolution(string id) {
                    "E.driver.resolution");
   uppercase(id);
   if (std::ranges::find(issues, id, &Resolution::id) == std::end(issues))
-    return failure("unavailable resolution '" + id +
-                       "' (see --list-proposals)",
+    return failure("unavailable resolution '" + id + "' (see --list-proposals)",
                    "E.driver.resolution");
   auto position = std::ranges::lower_bound(resolutions, id);
   if (position == resolutions.end() || *position != id)
@@ -190,8 +190,7 @@ Result<Dialect> Dialect::from_ir(const Json &module) {
   }
   if (!mode.future) {
     if (fields.contains("proposals") || fields.contains("resolutions") ||
-        fields.contains("base_standard") ||
-        fields.contains("base_draft"))
+        fields.contains("base_standard") || fields.contains("base_draft"))
       return invalid("experimental metadata requires the future language mode");
     return mode;
   }

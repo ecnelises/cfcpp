@@ -2,7 +2,7 @@
 # dispatchers the unit of review is the operation, not the entry point.
 [semantic]
 __builtin = """
-addressof is_constant_evaluated trap unreachable
+addressof is_constant_evaluated launder trap unreachable
 cfcpp_allocate cfcpp_atomic cfcpp_bit_cast cfcpp_breakpoint
 cfcpp_constexpr_error cfcpp_construct_at cfcpp_corresponding
 cfcpp_deallocate cfcpp_exception cfcpp_fenv_get cfcpp_fenv_set

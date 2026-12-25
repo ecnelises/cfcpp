@@ -12,20 +12,22 @@ header use in any edition.
 
 | Role | C++20 | C++23 | C++26 | Distinct across editions |
 |---|---:|---:|---:|---:|
-| Semantic | 44 | 48 | 56 | 56 |
+| Semantic | 45 | 49 | 57 | 57 |
 | Optimization | 4 | 4 | 4 | 4 |
 | Convenience | 18 | 19 | 19 | 19 |
-| Total | 66 | 71 | 79 | 79 |
+| Total | 67 | 72 | 80 | 80 |
 
-There are 31 builtin spellings. Two of them dispatch on a name. Counting
+There are 32 builtin spellings. Two of them dispatch on a name. Counting
 each selector of `__builtin_cfcpp_type` (4) and `__builtin_cfcpp_trait`
-(46) separately gives 29 + 4 + 46 operations. Atomic, exception and
+(46) separately gives 30 + 4 + 46 operations. Atomic, exception and
 variadic operations each count as one interface.
 
 * **Semantic** operations currently need compiler or runtime information,
   including object layout, source locations, lifetime transitions,
   constant evaluation, ABI support and the checked VM's precondition
-  diagnostics. This group is open to review. For example, changing
+  diagnostics. In particular, `__builtin_launder` uses live object and
+  pointer information in the checked VM. Native lowering preserves
+  the pointer value. This group is open to review. For example, changing
   `is_trivially_copyable` must preserve the compiler's special member rules.
 * **Optimization** operations have a computation that can be compared
   against another implementation. Three bit counts have a portable path.
