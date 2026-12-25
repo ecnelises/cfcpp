@@ -115,10 +115,20 @@ void Parser::check_exposure(const Loc &loc, Ty type, bool is_alias,
 
 void Parser::check_body_exposure(const Loc &loc, Expr root,
                                  bool initial_addr_of,
-                                 const Function *enclosing_fn) const {
-  if (!root || !module_scope || !module_scope->interface ||
-      module_scope->private_fragment)
+                                 const Function *enclosing_fn,
+                                 string_view owner_module_prefix) const {
+  if (!root)
     return;
+  if (owner_module_prefix.empty() &&
+      (!module_scope || !module_scope->interface ||
+       module_scope->private_fragment))
+    return;
+  string owner_prefix;
+  if (!owner_module_prefix.empty())
+    owner_prefix = string(owner_module_prefix) + "::";
+  auto in_owner = [&](const string &name) {
+    return owner_prefix.empty() || name.starts_with(owner_prefix);
+  };
   auto check_type = [&](Ty t) {
     if (!t || !t->unit_local)
       return;
@@ -126,6 +136,8 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
       t = t->elem;
     auto base = t->plain;
     if (!base->unit_local)
+      return;
+    if (!in_owner(base->name))
       return;
     if (enclosing_fn && base->object() && base->record &&
         base->record->enclosing_function == enclosing_fn)
@@ -153,7 +165,8 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
     check_type(e->type);
     if (e->kind == N::Name && e->var && e->var->storage == Storage::Global &&
         !e->var->owner && !e->var->block_static &&
-        (e->var->is_static || e->var->name.contains("__anonymous"))) {
+        (e->var->is_static || e->var->name.contains("__anonymous")) &&
+        in_owner(e->var->name)) {
       bool const_usable =
           !addr_of && e->var->type->is_const &&
           (e->var->type->integral() || e->var->type->k == K::Enum) &&
@@ -164,7 +177,8 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
                    "translation-unit-local entity",
                    "E.module.exposure");
     }
-    if ((e->kind == N::Name || e->kind == N::Call) && e->fn && e->fn->local)
+    if ((e->kind == N::Name || e->kind == N::Call) && e->fn && e->fn->local &&
+        in_owner(e->fn->name))
       diagnostic(loc,
                  "declaration in module interface exposes "
                  "translation-unit-local entity",
@@ -173,6 +187,189 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
       self_fn(self_fn, child, false);
   };
   walk(walk, root, initial_addr_of);
+}
+
+void Parser::check_template_body_exposure(Template &def) const {
+  if (!module_scope || !module_scope->interface ||
+      module_scope->private_fragment || def.unit_local ||
+      def.scope.contains("__anonymous") ||
+      (def.owner && def.owner->type->unit_local))
+    return;
+  def.interface_template = true;
+  if (def.record || def.alias || def.variable || def.guide ||
+      def.friend_class || def.forward || def.body.empty())
+    return;
+  if (ctx.modules && ctx.modules->headers.contains(def.loc.file))
+    return;
+  string prefix = module_scope->prefix + "::";
+  if (!def.name.starts_with(prefix))
+    return;
+  const auto &body = def.body;
+  size_t body_open = body.size();
+  std::unordered_set<string> locals;
+  for (auto &p : def.params)
+    if (!p.name.empty())
+      locals.insert(p.name);
+  // Locate the function parameter list (...) and opening '{' of the body.
+  size_t open_paren = body.size();
+  for (size_t i = 0; i < body.size(); ++i) {
+    if (body[i].is("(")) {
+      open_paren = i;
+      break;
+    }
+  }
+  if (open_paren < body.size()) {
+    int depth = 1;
+    size_t close_paren = open_paren + 1;
+    for (; close_paren < body.size() && depth; ++close_paren) {
+      if (body[close_paren].is("("))
+        ++depth;
+      else if (body[close_paren].is(")"))
+        --depth;
+      else if (depth == 1 && body[close_paren].id() &&
+               !keyword(body[close_paren].text) &&
+               (close_paren + 1 < body.size()) &&
+               (body[close_paren + 1].is(",") ||
+                body[close_paren + 1].is(")") ||
+                body[close_paren + 1].is("="))) {
+        locals.insert(body[close_paren].text);
+      }
+    }
+    for (size_t i = close_paren; i < body.size(); ++i) {
+      if (body[i].is("{")) {
+        body_open = i;
+        break;
+      }
+    }
+  }
+  if (body_open >= body.size())
+    return;
+  auto match_brace = [&](size_t open) -> size_t {
+    int d = 1;
+    for (size_t i = open + 1; i < body.size() && d; ++i) {
+      if (body[i].is("{"))
+        ++d;
+      else if (body[i].is("}") && --d == 0)
+        return i;
+    }
+    return body.size();
+  };
+  size_t body_close = match_brace(body_open);
+  auto check_key = [&](const string &key, const Loc &loc, bool addr_of) {
+    if (!key.starts_with(prefix))
+      return false;
+    if (auto it = ctx.names.find(key); it != ctx.names.end()) {
+      auto t = it->second->plain;
+      if (t->unit_local && t->name.starts_with(prefix))
+        diagnostic(loc,
+                   "declaration in module interface exposes "
+                   "translation-unit-local entity",
+                   "E.module.exposure");
+      return true;
+    }
+    if (auto it = ctx.globals.find(key); it != ctx.globals.end()) {
+      auto v = it->second;
+      if (v->storage == Storage::Global && !v->owner && !v->block_static &&
+          (v->is_static || v->name.contains("__anonymous")) &&
+          v->name.starts_with(prefix)) {
+        bool const_usable = !addr_of && v->type->is_const &&
+                            (v->type->integral() || v->type->k == K::Enum) &&
+                            v->folded;
+        if (!const_usable)
+          diagnostic(loc,
+                     "declaration in module interface exposes "
+                     "translation-unit-local entity",
+                     "E.module.exposure");
+      }
+      return true;
+    }
+    if (auto it = ctx.overloads.find(key); it != ctx.overloads.end()) {
+      bool any_local = false, any_nonlocal = false;
+      for (auto f : it->second) {
+        if (!f->name.starts_with(prefix))
+          continue;
+        if (f->local)
+          any_local = true;
+        else
+          any_nonlocal = true;
+      }
+      if (any_local && !any_nonlocal)
+        diagnostic(loc,
+                   "declaration in module interface exposes "
+                   "translation-unit-local entity",
+                   "E.module.exposure");
+      return true;
+    }
+    return false;
+  };
+  auto check_scope = [&](const string &scope, const string &name,
+                         const Loc &loc, bool addr_of) {
+    if (check_key(scope + "::" + name, loc, addr_of))
+      return true;
+    // Also inspect unnamed namespaces attached to this scope.
+    if (auto uses = ctx.namespace_uses.find(scope);
+        uses != ctx.namespace_uses.end()) {
+      for (auto &use : uses->second) {
+        if (use.contains("__anonymous") &&
+            check_key(use + "::" + name, loc, addr_of))
+          return true;
+      }
+    }
+    return false;
+  };
+  for (size_t i = body_open + 1; i < body_close; ++i) {
+    auto &tok = body[i];
+    if (i > body_open + 1 &&
+        (body[i - 1].is(".") || body[i - 1].is("->") || body[i - 1].is("::")))
+      continue;
+    if (!tok.id() || keyword(tok.text))
+      continue;
+    // Skip simple local variable names declared immediately after a type/param.
+    if (i > body_open + 1 &&
+        (body[i - 1].id() || body[i - 1].is("*") || body[i - 1].is("&") ||
+         body[i - 1].is(">")) &&
+        i + 1 < body_close &&
+        (body[i + 1].is("=") || body[i + 1].is("{") || body[i + 1].is(";") ||
+         body[i + 1].is(","))) {
+      locals.insert(tok.text);
+      continue;
+    }
+    if (locals.contains(tok.text))
+      continue;
+    bool addr_of = i > body_open + 1 && body[i - 1].is("&");
+    if (i + 1 < body_close && body[i + 1].is("::")) {
+      string q = tok.text;
+      size_t k = i;
+      while (k + 2 < body_close && body[k + 1].is("::") && body[k + 2].id()) {
+        q += "::" + body[k + 2].text;
+        k += 2;
+      }
+      string cur = def.scope;
+      while (cur.starts_with(module_scope->prefix)) {
+        if (check_scope(cur, q, tok.loc, addr_of))
+          break;
+        if (cur == module_scope->prefix)
+          break;
+        auto next = scope_of(cur);
+        if (next.size() < module_scope->prefix.size())
+          break;
+        cur = std::move(next);
+      }
+      i = k;
+      continue;
+    }
+    string cur = def.scope;
+    while (cur.starts_with(module_scope->prefix)) {
+      if (check_scope(cur, tok.text, tok.loc, addr_of))
+        break;
+      if (cur == module_scope->prefix)
+        break;
+      auto next = scope_of(cur);
+      if (next.size() < module_scope->prefix.size())
+        break;
+      cur = std::move(next);
+    }
+  }
 }
 
 void Parser::publish(const string &name, Ty type, Variable *value,

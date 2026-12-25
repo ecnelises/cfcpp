@@ -1187,6 +1187,7 @@ bool Parser::merge_redeclaration(Template &def,
         def.declared_at = previous->declared_at;
         def.template_name = previous->template_name;
         def.exported = previous->exported;
+        def.interface_template |= previous->interface_template;
         *previous = std::move(def);
       }
       check_defaults(*previous, loc);
@@ -1253,6 +1254,7 @@ bool Parser::merge_redeclaration(Template &def,
         def.declared_at = previous->declared_at;
         def.first_declaration = previous->first_declaration;
         def.exported = previous->exported;
+        def.interface_template |= previous->interface_template;
         *previous = def;
         // A forward use may have been explicitly specialized meanwhile.
         // Detach this batch before instantiating any requested bodies.

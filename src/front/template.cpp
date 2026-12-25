@@ -1755,6 +1755,8 @@ void Parser::template_decl(bool external) {
     if (exporting && def.alias_type && def.alias_type->fixed)
       check_exposure(def.alias_location, def.alias_type->fixed, true);
   }
+  if (module_scope)
+    check_template_body_exposure(def);
   if (definitions && !owner && !fn)
     definitions->add(ctx, def, std::span(tokens).subspan(prefix, pos - prefix),
                      !module_prefix().empty());

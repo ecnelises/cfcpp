@@ -91,7 +91,9 @@ class Parser {
                       const Record *target_record = nullptr) const;
   void check_body_exposure(const Loc &loc, Expr root,
                            bool initial_addr_of = false,
-                           const Function *enclosing_fn = nullptr) const;
+                           const Function *enclosing_fn = nullptr,
+                           string_view owner_module_prefix = {}) const;
+  void check_template_body_exposure(Template &def) const;
   friend struct TemplateMatch;
   friend struct DependentValue;
   friend struct DeductionGuide;

@@ -2236,10 +2236,16 @@ void Parser::function_body(Function *f) {
   }
   check_contracts(*f);
   resolve_immediate(ctx, f->body, f);
-  if (module_scope && module_scope->interface &&
-      !module_scope->private_fragment && !f->local && !f->instantiated &&
-      !f->name.contains("__anonymous") &&
-      f->name.starts_with(module_scope->prefix + "::")) {
+  if (f->instantiated && f->pattern && f->pattern->interface_template &&
+      f->pattern->name.starts_with("__cf_module_")) {
+    auto sep = f->pattern->name.find("::");
+    if (sep != string::npos)
+      check_body_exposure(f->loc, f->body, false, f,
+                          string_view(f->pattern->name).substr(0, sep));
+  } else if (module_scope && module_scope->interface &&
+             !module_scope->private_fragment && !f->local && !f->instantiated &&
+             !f->name.contains("__anonymous") &&
+             f->name.starts_with(module_scope->prefix + "::")) {
     bool is_inline =
         f->inline_decl || f->constant || f->immediate || (f->owner && f->weak);
     if (is_inline && !(f->owner && f->owner->type->unit_local))

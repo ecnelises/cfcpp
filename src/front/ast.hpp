@@ -624,6 +624,7 @@ struct Template {
   bool partial = false, forward = false, unit_local = false;
   bool is_concept = false, guide = false, constructor = false;
   bool explicit_object = false;
+  bool interface_template = false;
   bool exported = false;
   bool record = false, alias = false, variable = false;
   TemplateKind kind() const {
