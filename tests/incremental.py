@@ -224,6 +224,32 @@ export struct Cfg { int total = base_v + step(); };
             report = self.build(*flags, result=42)
             self.assertEqual(self.compiled(report), {"nc_api.cppm", "main.cpp"})
 
+        def test_semantic_nonconst_aggregate_init(self):
+            code = """export module nca_api;
+export int g = 10;
+export int bump(int v) { return v + g; }
+export struct Pair { int a; int b; };
+export struct Agg { int x = 12; int arr[2] = {x, bump(x)}; Pair p = {g, arr[0]}; };
+"""
+            code = code.replace("arr[0]", "x")
+            self.write("nca_api.cppm", code)
+            self.write(
+                "main.cpp",
+                "import nca_api;\nint main(){Agg a{}; return a.arr[1] + a.p.a - 2;}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=nca_api", "nca_api.cppm", "main.cpp",
+                     "other.cpp")
+            self.build(*flags, result=30)
+            self.write("nca_api.cppm", code.replace("v + g", "v + g + 12"))
+            report = self.build(*flags, result=42)
+            self.assertEqual(self.compiled(report), {"nca_api.cppm"})
+            self.write(
+                "nca_api.cppm",
+                code.replace("v + g", "v + g + 12").replace(
+                    "{x, bump(x)}", "{x + 1, bump(x)}"))
+            report = self.build(*flags, result=42)
+            self.assertEqual(self.compiled(report), {"nca_api.cppm", "main.cpp"})
+
         def test_semantic_structural_union_templates(self):
             code = """export module stu_api;
 export union Val { int i; double d; };

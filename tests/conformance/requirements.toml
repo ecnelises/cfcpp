@@ -2855,3 +2855,9 @@ clause = "class.mem"
 claim = "Non-constant scalar default member initializers referencing module globals and unambiguous module functions round-trip through semantic module interfaces for ordinary and template aggregates."
 support = "partial"
 positive = ["modules/semantic-nonconst-member-init"]
+
+[semantic-nonconst-aggregate-init]
+clause = "class.mem"
+claim = "Non-scalar array and nested aggregate runtime default member initializers referencing earlier fields, this, module globals, and unambiguous module functions round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-nonconst-aggregate-init"]

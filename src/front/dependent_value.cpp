@@ -105,6 +105,12 @@ Json DependentValue::json() const {
   } else if (!object_name.empty()) {
     result["kind"] = "object";
     result["name"] = object_name;
+  } else if (is_init) {
+    Json::Array elems;
+    for (auto &e : elements)
+      elems.push_back(e->json());
+    result["kind"] = "init";
+    result["elements"] = std::move(elems);
   } else if (!callee_name.empty()) {
     Json::Array args;
     for (auto &a : call_args)
@@ -450,6 +456,9 @@ DependentValue::substitute(Context &ctx, const Template &def,
                                      : owner ? string_view(owner->name)
                                              : string_view{});
   auto form = [&](auto &&self_fn, const DependentValue &node) -> Result<Expr> {
+    if (node.is_init)
+      return failure("aggregate initializer requires a target type",
+                     "E.init.member", node.loc);
     if (!node.field_name.empty()) {
       if (!self || !owner || !owner->field(node.field_name))
         return failure("unresolved member '" + node.field_name +

@@ -834,6 +834,59 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_nonconst_aggregate_init(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("nonconst_aggregate_init.cppm",
+                         "semantic-nonconst-aggregate-init.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "nonconst_aggregate_init.cppm",
+                        "--module-semantic-only", "-o",
+                        "nonconst_aggregate_init.cfmi")
+            saved = json.loads(
+                (self.path / "nonconst_aggregate_init.cfmi").read_text())
+            (self.path / "nonconst_aggregate_init.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=nonconst_aggregate_init.cfmi",
+                        "semantic-nonconst-aggregate-init.cpp")
+            for std_flag in ("-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("nonconst_aggregate_init.cppm")
+                self.invoke("", std_flag, "-c", "nonconst_aggregate_init.cppm",
+                            "-o", f"nonconst_agg_{tag}.o",
+                            "--module-semantic-only",
+                            f"--module-output=nonconst_agg_{tag}.cfmi")
+                (self.path / "nonconst_aggregate_init.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=nonconst_agg_{tag}.cfmi",
+                            "semantic-nonconst-aggregate-init.cpp",
+                            f"nonconst_agg_{tag}.o", "-o",
+                            f"nonconst_agg_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"nonconst_agg_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import nonconst_aggregate_init;")
+            for corrupt in (
+                    lambda d: next(
+                        f for f in next(
+                            r for r in d["records"]
+                            if r["name"] == "RuntimeAgg")["fields"]
+                        if f["name"] == "arr")["expression"]["elements"].append(
+                            {"kind": "integer", "value": 1,
+                             "location": {"file": "x", "line": 1, "column": 1}}),
+                    lambda d: next(
+                        f for f in next(
+                            r for r in d["records"]
+                            if r["name"] == "RuntimeAgg")["fields"]
+                        if f["name"] == "p")["expression"]["elements"][1].update(
+                            callee="missing")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_structural_union_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("structural_union_templates.cppm",

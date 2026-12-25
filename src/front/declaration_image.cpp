@@ -428,6 +428,12 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto &oname = part.at("name").str();
       require(!oname.empty());
       node->object_name = oname;
+    } else if (kind == "init") {
+      auto &elems = part.at("elements").array();
+      require(elems.size() <= 256);
+      node->is_init = true;
+      for (auto &el : elems)
+        node->elements.push_back(self(self, el, depth + 1));
     } else if (kind == "call") {
       auto &cname = part.at("callee").str();
       require(!cname.empty());

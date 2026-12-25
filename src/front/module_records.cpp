@@ -28,6 +28,32 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
       e->text.empty())
     return extract_field_expr(ctx, scope, e->arg(), self, r, earlier,
                               depth + 1);
+  if (e->kind == N::Init && e->type &&
+      (e->type->array() || (e->type->object() && !e->type->record->is_union &&
+                            e->type->record->aggregate()))) {
+    if (e->text == "default" || e->text == "value") {
+      auto node = std::make_shared<DependentValue>();
+      node->loc = e->loc;
+      node->is_init = true;
+      return node;
+    }
+    if (!e->text.empty() || e->children.size() > 256)
+      return {};
+    vector<ValuePattern> elems;
+    elems.reserve(e->children.size());
+    for (auto child : e->children) {
+      auto parsed =
+          extract_field_expr(ctx, scope, child, self, r, earlier, depth + 1);
+      if (!parsed)
+        return {};
+      elems.push_back(std::move(parsed));
+    }
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->is_init = true;
+    node->elements = std::move(elems);
+    return node;
+  }
   if (e->kind == N::Literal && e->type && e->type->scalar()) {
     auto node = std::make_shared<DependentValue>();
     node->loc = e->loc;
@@ -126,6 +152,8 @@ bool needs_module_entities(const ValuePattern &pattern) {
   if (needs_module_entities(pattern->left) ||
       needs_module_entities(pattern->right))
     return true;
+  if (std::ranges::any_of(pattern->elements, needs_module_entities))
+    return true;
   return std::ranges::any_of(pattern->call_args, needs_module_entities);
 }
 
@@ -158,6 +186,8 @@ ValuePattern rebind_record_enums(const ValuePattern &pattern,
   }
   for (auto &a : node->call_args)
     a = rebind_record_enums(a, ctx, scope, loc);
+  for (auto &el : node->elements)
+    el = rebind_record_enums(el, ctx, scope, loc);
   node->left = rebind_record_enums(node->left, ctx, scope, loc);
   node->right = rebind_record_enums(node->right, ctx, scope, loc);
   return node;
@@ -212,6 +242,53 @@ Expr reconstruct_constant(Context &ctx, Ty type, string_view bytes,
 }
 } // namespace
 
+Expr ModuleDeclarations::reconstruct_field_init(
+    Context &ctx, Parser &parser, const ModuleScope &scope, Ty target,
+    const ValuePattern &pattern, Variable *self, Record &owner, const Loc &loc,
+    unsigned depth) {
+  if (depth >= 64)
+    fail(loc, "deeply nested initializer in module interface",
+         "E.module.image");
+  if (pattern->is_init) {
+    bool is_arr = target->array();
+    bool is_agg = target->object() && !target->record->is_union &&
+                  target->record->aggregate();
+    if (!is_arr && !is_agg)
+      fail(loc, "invalid aggregate initializer in module interface",
+           "E.module.image");
+    size_t max_count =
+        is_arr ? size_t(target->count) : target->record->fields.size();
+    if (pattern->elements.size() > max_count)
+      fail(loc, "too many elements in module member initializer",
+           "E.module.image");
+    Args items;
+    items.reserve(pattern->elements.size());
+    for (size_t i = 0; i < pattern->elements.size(); ++i) {
+      Ty elem_type = is_arr ? target->elem : target->record->fields[i]->type;
+      items.push_back(reconstruct_field_init(ctx, parser, scope, elem_type,
+                                             pattern->elements[i], self, owner,
+                                             loc, depth + 1));
+    }
+    auto list = ctx.make(N::Init, pattern->loc, nullptr, std::move(items));
+    try {
+      return parser.initialize(target, list, true);
+    } catch (const Error &e) {
+      fail(loc, string(e.what()) + " in module interface", "E.module.image");
+    }
+  }
+  auto expr = rebind_record_enums(pattern, ctx, scope, loc);
+  auto formed =
+      expr->substitute(ctx, Template{}, Scope{}, nullptr, self, &owner);
+  if (!formed)
+    fail(loc, string(formed.error().what()) + " in module interface",
+         "E.module.image");
+  try {
+    return parser.initialize(target, *formed);
+  } catch (const Error &e) {
+    fail(loc, string(e.what()) + " in module interface", "E.module.image");
+  }
+}
+
 ModuleDeclarations::Aggregate
 ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                        const Record &r) {
@@ -247,7 +324,11 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
           v->type->is_volatile || v->type->incomplete())
         unsupported(v->loc, "a non-constant member initializer");
       if (uses_self(v->init, v->initializer_self)) {
-        if (r.is_union || (!v->type->scalar() && !v->is_bit_field()))
+        bool supported_type =
+            v->type->scalar() || v->is_bit_field() || v->type->array() ||
+            (v->type->object() && !v->type->record->is_union &&
+             v->type->record->aggregate());
+        if (r.is_union || !supported_type)
           unsupported(v->loc, "a non-constant member initializer");
         auto expr = extract_field_expr(ctx, scope, v->init, v->initializer_self,
                                        r, earlier);
@@ -274,25 +355,46 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
           field.initializer = std::move(bytes);
         }
       } else {
+        auto try_expr = [&] {
+          bool supported_type =
+              v->type->array() ||
+              (v->type->object() && !v->type->record->is_union &&
+               v->type->record->aggregate());
+          if (!r.is_union && supported_type)
+            if (auto expr = extract_field_expr(
+                    ctx, scope, v->init, v->initializer_self, r, earlier)) {
+              field.has_initializer = true;
+              field.expression = std::move(expr);
+              return true;
+            }
+          return false;
+        };
         if (size_t(v->type->size()) > Object::max_bytes ||
-            !no_bit_fields(v->type))
-          unsupported(v->loc, "a non-constant member initializer");
-        Variable temp{v->name, ctx.types.qualify(v->type, true), v->loc,
-                      Storage::Global};
-        temp.constant = true;
-        temp.inline_storage = true;
-        temp.init = v->init;
-        try {
-          static_initialize(ctx, temp, false);
-        } catch (const Error &) {
-          unsupported(v->loc, "a non-constant member initializer");
+            !no_bit_fields(v->type)) {
+          if (!try_expr())
+            unsupported(v->loc, "a non-constant member initializer");
+        } else {
+          Variable temp{v->name, ctx.types.qualify(v->type, true), v->loc,
+                        Storage::Global};
+          temp.constant = true;
+          temp.inline_storage = true;
+          temp.init = v->init;
+          bool ok = false;
+          try {
+            static_initialize(ctx, temp, false);
+            ok = temp.image && temp.image->fixups.empty() &&
+                 temp.image->active.empty() && temp.image->inactive.empty() &&
+                 Object::valid_value(v->type, temp.image->bytes);
+          } catch (const Error &) {
+            ok = false;
+          }
+          if (ok) {
+            field.has_initializer = true;
+            field.initializer = std::move(temp.image->bytes);
+          } else if (!try_expr()) {
+            unsupported(v->loc, "a non-constant member initializer");
+          }
         }
-        if (!temp.image || !temp.image->fixups.empty() ||
-            !temp.image->active.empty() || !temp.image->inactive.empty() ||
-            !Object::valid_value(v->type, temp.image->bytes))
-          unsupported(v->loc, "a non-constant member initializer");
-        field.has_initializer = true;
-        field.initializer = std::move(temp.image->bytes);
       }
     }
     if (!r.is_union && !v->name.empty())
@@ -425,21 +527,17 @@ void ModuleDeclarations::define_records(Context &ctx,
             type->ref() || type->is_volatile)
           invalid(loc, "invalid field initializer");
         if (f.expression) {
-          if (r.is_union || (!type->scalar() && !v->is_bit_field()))
+          bool supported_type = type->scalar() || v->is_bit_field() ||
+                                type->array() ||
+                                (type->object() && !type->record->is_union &&
+                                 type->record->aggregate());
+          if (r.is_union || !supported_type)
             invalid(loc, "invalid field initializer expression");
           if (!needs_module_entities(f.expression)) {
-            auto expr = rebind_record_enums(f.expression, ctx, scope, loc);
             auto self = ctx.variable("this", ctx.types.ptr(r.type), loc,
                                      Storage::Parameter);
-            auto formed =
-                expr->substitute(ctx, Template{}, Scope{}, nullptr, self, &r);
-            if (!formed)
-              invalid(loc, formed.error().what());
-            try {
-              v->init = parser.initialize(type, *formed);
-            } catch (const Error &e) {
-              invalid(loc, e.what());
-            }
+            v->init = reconstruct_field_init(ctx, parser, scope, type,
+                                             f.expression, self, r, loc);
             v->initializer_self = self;
           }
         } else if (f.initializer.size() > Object::max_bytes) {
@@ -505,6 +603,8 @@ void ModuleDeclarations::restore_record_initializers(
     }
     for (auto &a : pattern->call_args)
       self_fn(self_fn, a, loc);
+    for (auto &el : pattern->elements)
+      self_fn(self_fn, el, loc);
     self_fn(self_fn, pattern->left, loc);
     self_fn(self_fn, pattern->right, loc);
   };
@@ -517,18 +617,10 @@ void ModuleDeclarations::restore_record_initializers(
       auto *v = r.field(f.name);
       if (!v)
         invalid(f.location, "missing field for deferred initializer");
-      auto expr = rebind_record_enums(f.expression, ctx, scope, f.location);
       auto self = ctx.variable("this", ctx.types.ptr(r.type), f.location,
                                Storage::Parameter);
-      auto formed =
-          expr->substitute(ctx, Template{}, Scope{}, nullptr, self, &r);
-      if (!formed)
-        invalid(f.location, formed.error().what());
-      try {
-        v->init = parser.initialize(v->type, *formed);
-      } catch (const Error &e) {
-        invalid(f.location, e.what());
-      }
+      v->init = reconstruct_field_init(ctx, parser, scope, v->type,
+                                       f.expression, self, r, f.location);
       v->initializer_self = self;
       updated = true;
     }

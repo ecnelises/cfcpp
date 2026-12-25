@@ -70,6 +70,8 @@ struct DependentValue {
   string object_name;
   string callee_name;
   vector<ValuePattern> call_args;
+  bool is_init = false;
+  vector<ValuePattern> elements;
   string op;
   ValuePattern left, right;
 

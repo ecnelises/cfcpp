@@ -5,6 +5,7 @@
 namespace cf::front {
 struct ModuleScope;
 struct ModuleUnit;
+class Parser;
 
 // Owned declarations at a module boundary. Names are relative to the
 // owning module. Types contain neither source tokens nor addresses in the
@@ -212,6 +213,11 @@ struct ModuleDeclarations {
   void restore_enums(Context &ctx, ModuleScope &scope) const;
   void declare_records(Context &ctx, ModuleScope &scope) const;
   void define_records(Context &ctx, ModuleScope &scope) const;
+  static Expr reconstruct_field_init(Context &ctx, Parser &parser,
+                                     const ModuleScope &scope, Ty target,
+                                     const ValuePattern &pattern,
+                                     Variable *self, Record &owner,
+                                     const Loc &loc, unsigned depth = 0);
   void restore_record_initializers(Context &ctx,
                                    const ModuleScope &scope) const;
   static ModuleDeclarations capture(Context &ctx, const ModuleUnit &unit,
