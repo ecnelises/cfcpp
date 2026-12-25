@@ -12,28 +12,46 @@ class DefinitionIndex {
     string name, identity;
     bool local = false;
   };
+  struct Selection {
+    Loc use, declaration;
+    string symbol;
+    bool local;
+  };
+  struct DefaultUse {
+    Loc use;
+    string callee;
+    size_t parameter;
+    DefaultSyntax syntax;
+  };
   struct Definition {
     Loc loc;
     string tokens, type;
     vector<Use> uses;
     bool attached = false;
+    vector<DefaultUse> defaults;
   };
   Map<Definition> definitions;
-  static void collect(Expr root, Ty result, Definition &definition);
+  Map<Selection> constructors;
+  void implicit_default(Expr init);
+  static void collect(const Context &ctx, Expr root, Ty result,
+                      Definition &definition);
   static void type_use(Definition &definition, Ty type, const Loc &loc);
   void compare(const string &name, string key, Definition definition);
 
 public:
-  void add(const Function &function, const Loc &loc,
+  static void remember_default(Context &ctx, Expr root,
+                               std::span<const Token> tokens);
+  void add(const Context &ctx, const Function &function, const Loc &loc,
            std::span<const Token> tokens, bool attached);
-  void add(const Variable &variable, std::span<const Token> specifiers,
-           std::span<const Token> declarator, bool attached);
+  void add(const Context &ctx, const Variable &variable,
+           std::span<const Token> specifiers, std::span<const Token> declarator,
+           bool attached);
   void add(const Template &pattern, std::span<const Token> tokens,
            bool attached);
-  void specializations(const Context &ctx);
+  void finish_unit(const Context &ctx);
   void add_enum(Ty type, const Vars &members, const Loc &loc,
                 std::span<const Token> tokens, bool attached);
-  void add(const Record &record, const Loc &loc, std::span<const Token> tokens,
-           bool attached);
+  void add(const Context &ctx, const Record &record, const Loc &loc,
+           std::span<const Token> tokens, bool attached);
 };
 } // namespace cf::front

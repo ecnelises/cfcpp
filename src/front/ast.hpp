@@ -656,6 +656,12 @@ struct DeclarationIndex {
 struct ReflectionStore;
 bool structural(Ty type);
 bool consteval_only(Ty type);
+// The spelling that supplied a default argument can come from an
+// earlier declaration than the one that is visible at a call.
+struct DefaultSyntax {
+  Loc loc;
+  string tokens;
+};
 struct Context {
   const CompileRequest &opt;
   std::optional<ModuleVisibility> modules;
@@ -690,6 +696,9 @@ struct Context {
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;
+  // Only populated when comparing definitions across translation units.
+  std::unordered_map<Expr, DefaultSyntax> default_syntax;
+  std::unordered_map<Expr, Args> used_defaults;
   std::unordered_map<Variable *, StaticDefinition> static_definitions;
   Map<Ty> type_instances;
   std::unordered_map<Ty, ClassBinding> pending_classes;

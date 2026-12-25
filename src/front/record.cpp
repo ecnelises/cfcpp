@@ -124,7 +124,8 @@ Ty Parser::record(bool define) {
   if (definitions && define && !unnamed && !fn && !owner &&
       t->record->complete) {
     auto source = std::span(tokens).subspan(first_token, pos - first_token);
-    definitions->add(*t->record, key.loc, source, !module_prefix().empty());
+    definitions->add(ctx, *t->record, key.loc, source,
+                     !module_prefix().empty());
   }
   return t;
 }

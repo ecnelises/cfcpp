@@ -1,5 +1,6 @@
 #include "front/odr.hpp"
 #include "front/match.hpp"
+#include <algorithm>
 
 namespace cf::front {
 namespace {
@@ -30,11 +31,20 @@ bool comparable(Ty type) {
 
 [[noreturn]] void conflict(const Loc &where, const Loc &previous,
                            const string &name, const string &reason,
-                           const string &category) {
+                           const string &category, const Loc &origin = {},
+                           const Loc &earlier = {}) {
   Error error(where, "conflicting definitions of '" + name + "': " + reason,
               "E.odr.ifndr." + category);
   error.notes.emplace_back(
       previous, "corresponding declaration or use in the previous definition");
+  if (origin && earlier) {
+    auto label =
+        category == "constructor" ? "selected constructor" : "default argument";
+    error.notes.emplace_back(origin,
+                             string(label) + " in this translation unit");
+    error.notes.emplace_back(earlier, string(label) +
+                                          " in the previous translation unit");
+  }
   throw error;
 }
 } // namespace
@@ -46,7 +56,15 @@ void DefinitionIndex::type_use(Definition &definition, Ty type,
         {Use::Type, loc, type->name, type->name, type->unit_local});
 }
 
-void DefinitionIndex::collect(Expr root, Ty result, Definition &definition) {
+void DefinitionIndex::remember_default(Context &ctx, Expr root,
+                                       std::span<const Token> tokens) {
+  if (root && source_definition(tokens))
+    ctx.default_syntax.try_emplace(
+        root, DefaultSyntax{tokens.front().loc, sequence(tokens)});
+}
+
+void DefinitionIndex::collect(const Context &ctx, Expr root, Ty result,
+                              Definition &definition) {
   std::unordered_set<Expr> visited;
   auto visit = [&](auto &&self, Expr e, Expr parent) -> void {
     if (!e || !visited.insert(e).second)
@@ -59,6 +77,20 @@ void DefinitionIndex::collect(Expr root, Ty result, Definition &definition) {
       auto &f = *e->fn;
       definition.uses.push_back(
           {Use::Function, e->loc, f.name, f.symbol, f.local});
+    }
+    // Only used defaults participate. The syntax can be absent for a
+    // library declaration or a compiler-generated default argument.
+    if (e->fn && !ctx.used_defaults.empty()) {
+      if (auto it = ctx.used_defaults.find(e); it != ctx.used_defaults.end()) {
+        auto index = e->fn->params.size() - it->second.size();
+        for (auto arg : it->second) {
+          auto stored = ctx.default_syntax.find(arg);
+          if (stored != ctx.default_syntax.end())
+            definition.defaults.push_back(
+                {e->loc, e->fn->symbol, index, stored->second});
+          ++index;
+        }
+      }
     }
     if (e->kind == N::Name && e->var && e->var->storage == Storage::Global &&
         !e->var->block_static && !e->var->owner &&
@@ -110,6 +142,22 @@ void DefinitionIndex::compare(const string &name, string key,
       prior.type != current.type)
     conflict(current.loc, prior.loc, name, "different declared types", "type");
 
+  // A used default argument is treated as part of the definition,
+  // including its token sequence. Compare matching callees before
+  // checking expression counts, which the default itself can change.
+  auto count = std::min(prior.defaults.size(), current.defaults.size());
+  for (size_t i = 0; i < count; ++i) {
+    auto &a = prior.defaults[i];
+    auto &b = current.defaults[i];
+    if (a.callee != b.callee || a.parameter != b.parameter)
+      break;
+    if (a.syntax.tokens != b.syntax.tokens)
+      conflict(b.use, a.use, name,
+               "different default arguments for parameter " +
+                   to_string(b.parameter + 1),
+               "default", b.syntax.loc, a.syntax.loc);
+  }
+
   // A different set of analyzed expressions can result from delayed
   // instantiation. Only compare corresponding observations.
   if (prior.uses.size() != current.uses.size())
@@ -132,7 +180,7 @@ void DefinitionIndex::compare(const string &name, string key,
   }
 }
 
-void DefinitionIndex::add(const Function &f, const Loc &loc,
+void DefinitionIndex::add(const Context &ctx, const Function &f, const Loc &loc,
                           std::span<const Token> tokens, bool attached) {
   if (f.local || !f.body || f.instantiated || !f.inline_decl ||
       f.symbol.empty() || !source_definition(tokens) || !tokens.back().is("}"))
@@ -141,11 +189,12 @@ void DefinitionIndex::add(const Function &f, const Loc &loc,
   definition.attached = attached;
   if (comparable(f.result))
     definition.type = f.result->name;
-  collect(f.body, f.result, definition);
+  collect(ctx, f.body, f.result, definition);
   compare(f.name, "function:" + f.symbol, std::move(definition));
 }
 
-void DefinitionIndex::add(const Variable &v, std::span<const Token> specifiers,
+void DefinitionIndex::add(const Context &ctx, const Variable &v,
+                          std::span<const Token> specifiers,
                           std::span<const Token> declarator, bool attached) {
   if (!v.inline_storage || v.external || v.is_static || v.block_static ||
       v.owner || v.symbol.empty() || !source_definition(specifiers) ||
@@ -157,7 +206,7 @@ void DefinitionIndex::add(const Variable &v, std::span<const Token> specifiers,
   definition.attached = attached;
   if (comparable(v.type))
     definition.type = v.type->name;
-  collect(v.init, v.type, definition);
+  collect(ctx, v.init, v.type, definition);
   compare(v.name, "object:" + v.symbol, std::move(definition));
 }
 
@@ -187,14 +236,81 @@ void DefinitionIndex::add(const Template &pattern,
           std::move(definition));
 }
 
-void DefinitionIndex::specializations(const Context &ctx) {
+// [basic.def.odr] An implicitly defined default constructor must select
+// the same constructor for each corresponding subobject. Match by
+// construction slot even when default arguments add different numbers
+// of expressions to the two calls.
+void DefinitionIndex::implicit_default(Expr init) {
+  const auto &record = *init->type->record;
+  if (record.default_ctor.method || record.enclosing_function ||
+      record.type->unit_local || !comparable(record.type) ||
+      (record.primary_template &&
+       !source_definition(record.primary_template->body)))
+    return;
+  for (size_t i = 0; i < init->children.size(); ++i) {
+    auto part = init->children[i];
+    while (part && part->kind == N::Init && part->type && part->type->array() &&
+           part->text == "default" && part->children.size() == 1)
+      part = part->arg();
+    if (!part || part->kind != N::Construct || !part->fn || !part->fn->ctor ||
+        part->fn->symbol.empty())
+      continue;
+    auto field = record.is_union ? init->var : record.fields.at(i);
+    if (!field)
+      continue;
+    auto &fn = *part->fn;
+    auto key =
+        record.name + ":" + (record.is_union ? field->name : to_string(i));
+    auto [it, inserted] = constructors.try_emplace(
+        key, Selection{init->loc, fn.loc, fn.symbol, fn.local});
+    auto &previous = it->second;
+    if (!inserted &&
+        (fn.local || previous.local || previous.symbol != fn.symbol)) {
+      auto subobject = field->is_base ? "base '" + field->type->name + "'"
+                                      : "member '" + field->name + "'";
+      conflict(
+          init->loc, previous.use, record.name,
+          "implicit default constructor selects different constructors for " +
+              subobject,
+          "constructor", fn.loc, previous.declaration);
+    }
+  }
+}
+
+void DefinitionIndex::finish_unit(const Context &ctx) {
   // A definition can be identical while a dependent call selects a
   // different entity at a point of instantiation. Compare only bodies
   // actually required in both units. Do not instantiate extra templates.
   std::unordered_set<const Function *> live;
   for (const auto &[key, f] : ctx.instantiated)
     live.insert(f);
+  // Walk retained definitions rather than the node arena. An abandoned
+  // substitution, an unevaluated operand or a discarded statement can
+  // also build a complete initialization tree.
+  std::unordered_set<Expr> visited;
+  std::unordered_set<const Record *> compared;
+  auto visit = [&](auto &&self, Expr e) -> void {
+    if (!e || e->children.empty() || !visited.insert(e).second)
+      return;
+    if (e->kind == N::Init && e->type && e->type->object() &&
+        (e->text == "default" || e->text == "value") &&
+        compared.insert(e->type->record).second)
+      implicit_default(e);
+    if (e->kind == N::Construct && e->text == "inherited") {
+      // The second child describes the inherited constructor's layout.
+      // Its outer object does not invoke the implicit default constructor.
+      self(self, e->arg());
+      return;
+    }
+    for (auto child : e->children)
+      self(self, child);
+  };
+  for (const auto &v : ctx.variables)
+    if (v.storage == Storage::Global && !v.external)
+      visit(visit, v.init);
   for (const auto &f : ctx.functions) {
+    if (!f.instantiated || f.owner || live.contains(&f))
+      visit(visit, f.body);
     if (!live.contains(&f) || f.local || f.owner || !f.body || !f.pattern ||
         f.explicit_specialization || f.symbol.empty() ||
         !source_definition(f.pattern->body))
@@ -202,7 +318,7 @@ void DefinitionIndex::specializations(const Context &ctx) {
     Definition definition{f.loc, {}};
     if (comparable(f.result))
       definition.type = f.result->name;
-    collect(f.body, f.result, definition);
+    collect(ctx, f.body, f.result, definition);
     compare(f.name, "specialization:" + f.symbol, std::move(definition));
   }
 }
@@ -219,7 +335,7 @@ void DefinitionIndex::add_enum(Ty type, const Vars &members, const Loc &loc,
   compare(type->name, "type:" + type->name, std::move(definition));
 }
 
-void DefinitionIndex::add(const Record &r, const Loc &loc,
+void DefinitionIndex::add(const Context &ctx, const Record &r, const Loc &loc,
                           std::span<const Token> tokens, bool attached) {
   if (r.type->unit_local || r.enclosing || r.enclosing_function ||
       r.primary_template || !source_definition(tokens) ||
@@ -229,7 +345,7 @@ void DefinitionIndex::add(const Record &r, const Loc &loc,
   definition.attached = attached;
   for (auto field : r.fields) {
     type_use(definition, field->type, field->loc);
-    collect(field->init, field->type, definition);
+    collect(ctx, field->init, field->type, definition);
   }
   for (auto method : r.methods) {
     if (!method->declared_at || method->instantiated)
@@ -237,7 +353,7 @@ void DefinitionIndex::add(const Record &r, const Loc &loc,
     type_use(definition, method->result, method->loc);
     for (auto param : method->non_object_parameters())
       type_use(definition, param->type, param->loc);
-    collect(method->body, method->result, definition);
+    collect(ctx, method->body, method->result, definition);
   }
   compare(r.name, "type:" + r.name, std::move(definition));
 }

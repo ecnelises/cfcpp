@@ -1039,6 +1039,7 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
   const auto &defaults = block && block->parameters.contains(f)
                              ? block->parameters.at(f)
                              : f->params;
+  auto supplied = args.size();
   while (args.size() < f->params.size()) {
     auto init = parameter_default(defaults[args.size()], loc);
     args.push_back(
@@ -1071,6 +1072,11 @@ Expr Parser::invoke(Function *f, Args args, Expr object, Loc loc,
   auto e = ctx.make(f->ctor ? N::Construct : N::Call, loc, nullptr,
                     std::move(args), f->name);
   e->fn = f;
+  if (supplied < f->params.size() && ctx.opt.inputs.size() > 1) {
+    auto &used = ctx.used_defaults[e];
+    for (size_t i = supplied; i < f->params.size(); ++i)
+      used.push_back(defaults[i]->init);
+  }
   call_result(*e, f->ctor ? f->owner->type : f->result);
   return e;
 }

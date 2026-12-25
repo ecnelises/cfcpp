@@ -680,7 +680,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         if (definitions && f && f->defined && !previous && !fn) {
           auto source = std::span(tokens).subspan(declaration_start,
                                                   pos - declaration_start);
-          definitions->add(*f, d.loc, source, !module_prefix().empty());
+          definitions->add(ctx, *f, d.loc, source, !module_prefix().empty());
         }
         if (ctx.opt.overloads && f && f->loc.site &&
             f->loc.site == d.loc.site) {
@@ -1165,7 +1165,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     owner = previous_owner;
     if (definitions && global && !field && !fn && !owner && v->inline_storage) {
       auto input = std::span(tokens);
-      definitions->add(*v,
+      definitions->add(ctx, *v,
                        input.subspan(declaration_start,
                                      first_declarator - declaration_start),
                        input.subspan(declarator_start, pos - declarator_start),

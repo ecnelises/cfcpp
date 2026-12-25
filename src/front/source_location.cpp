@@ -45,6 +45,11 @@ Expr Parser::default_at(Expr init, const Loc &loc, string_view function) {
         result->children[i] = next;
       }
     }
+    if (result != expr && !ctx.used_defaults.empty()) {
+      auto it = ctx.used_defaults.find(expr);
+      if (it != ctx.used_defaults.end())
+        ctx.used_defaults.emplace(result, it->second);
+    }
     seen.emplace(expr, result);
     return result;
   };

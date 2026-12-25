@@ -1,5 +1,6 @@
 #include "front/diagnostic.hpp"
 #include "front/lower.hpp"
+#include "front/odr.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -224,11 +225,16 @@ Expr Parser::parameter_default(Variable *v, const Loc &use) {
   if (v->init)
     return v->init;
   auto parse = [&](Parser &parser) {
+    auto start = parser.pos;
     auto value = parser.initialize(
         v->type, parser.is("{") ? parser.braced() : parser.expression(2));
     // [dcl.fct.default] sizeof and decltype have already discarded
     // their operands. A remaining use of a parameter is evaluated.
     check_default(ctx, value, parameter_use(v->type));
+    if (ctx.opt.inputs.size() > 1)
+      DefinitionIndex::remember_default(
+          ctx, value,
+          std::span(parser.tokens).subspan(start, parser.pos - start));
     return value;
   };
   if (!v->pending_default)
