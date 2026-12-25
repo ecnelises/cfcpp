@@ -207,6 +207,10 @@ query runs. Evaluation contexts spanning module imports, default member
 initializers, template instantiation and repeated evaluations can require
 different visibility or injection timing. The staging mechanism covers
 aggregate definitions. Other speculative parser state and nested
-instantiations can still require rollback. Gaps include overload sets in template
-splices, reachability of implicit special members, and some pointer
-qualification and closure conversions during extraction.
+instantiations can still require rollback. `std::meta::extract` now
+handles multi-level qualification conversions, base-to-derived
+data/member-function pointer adjustments, `noexcept` function-pointer
+drops, and captureless lambda-to-function-pointer conversions, and
+`template [:r:]` pins function template splices to the reflected
+overload. Gaps include reachability of implicit special members and
+non-template overload sets in splices.

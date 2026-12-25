@@ -153,6 +153,7 @@ class Parser {
   void predicate(Expr assertion);
   Expr assertion_statement();
   std::unordered_map<Expr, vector<Tokens>> explicit_template_args;
+  std::unordered_map<Expr, const Template *> pinned_templates;
   std::unordered_set<Expr> unqualified_calls;
   std::unordered_map<Expr, BlockFunctions> block_calls;
   std::unordered_map<Expr, vector<string>> additional_sets;

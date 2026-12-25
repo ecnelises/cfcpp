@@ -1141,7 +1141,15 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto defaults = ctx.opt.track_definitions() ? &used : nullptr;
     bool ordinary = unqualified_calls.contains(callee);
     auto limit = definition_epoch();
+    auto pinned = pinned_templates.find(callee);
     auto candidates = [&](const string &path) {
+      if (pinned != pinned_templates.end() && pinned->second) {
+        ReflectedFunctions rf{pinned->second};
+        return specialize(path,
+                          explicit_list ? *explicit_list : TemplateArguments{},
+                          args, loc, nullptr, object, nullptr, false, limit,
+                          probe, TemplateLookup::Ordinary, defaults, &rf);
+      }
       return functions(path, args, loc, explicit_list, nullptr, object, nullptr,
                        false, limit, probe, TemplateLookup::Ordinary, defaults);
     };

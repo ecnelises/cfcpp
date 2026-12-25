@@ -56,9 +56,12 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
       return finish(named(key, loc));
     }
     if (!r.pattern->is_concept && !r.pattern->constructor) {
-      if (object)
-        return finish(member(object, r.name, loc, false));
-      return finish(named("::" + r.name, loc));
+      Expr e = object ? member(object, unqualified(r.name), loc, false)
+                      : named("::" + r.name, loc);
+      pinned_templates[e] = r.pattern;
+      if (!explicit_template_args.contains(e) && is("<"))
+        explicit_template_args[e] = template_args();
+      return finish(e);
     }
   }
   if (templated)

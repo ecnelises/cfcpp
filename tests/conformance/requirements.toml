@@ -2867,3 +2867,17 @@ clause = "temp.arg.nontype"
 claim = "Public non-virtual base classes (including EBO) and non-aggregate structural classes with constexpr constructors and out-of-line member functions round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-structural-nonagg"]
+
+[reflection-extract-conversions]
+clause = "meta.reflection.extract"
+claim = "std::meta::extract supports multi-level qualification conversions, array decay, noexcept-dropping function pointers, base-to-derived member pointer adjustments, and captureless lambda-to-function-pointer conversions while rejecting unsafe casts and capturing closures."
+support = "partial"
+years = [26]
+positive = ["library/reflect-extract-qual", "library/reflect-extract-closure", "library/reflect-extract-member-base"]
+
+[reflection-splice-template-pinning]
+clause = "basic.splice"
+claim = "template [:r:] splices pin call resolution to the reflected function template overload instead of re-resolving the whole overload set."
+support = "partial"
+years = [26]
+positive = ["library/reflect-splice-template-overload"]

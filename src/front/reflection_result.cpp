@@ -1,4 +1,6 @@
 #include "front/match.hpp"
+#include "front/parser.hpp"
+#include "front/reference.hpp"
 #include "front/reflection.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
@@ -17,6 +19,27 @@ bool same_type(Ty actual, Ty requested) {
   return actual->plain == requested->plain &&
          (!actual->is_const || requested->is_const) &&
          (!actual->is_volatile || requested->is_volatile);
+}
+bool fn_ptr_convertible(TypeSystem &ty, Ty from_fn, Ty to_fn) {
+  if (from_fn == to_fn)
+    return true;
+  if (from_fn->k == K::Fn && to_fn->k == K::Fn && from_fn->no_throw &&
+      !to_fn->no_throw)
+    return ty.signature(from_fn, from_fn->function_const,
+                        from_fn->function_volatile, from_fn->function_ref,
+                        false) == to_fn;
+  return false;
+}
+bool ptr_convertible(TypeSystem &ty, Ty from, Ty to) {
+  if (from->ptr() && to->ptr() && from->elem->k == K::Fn &&
+      to->elem->k == K::Fn)
+    return fn_ptr_convertible(ty, from->elem, to->elem);
+  if (from->ptr() && to->ptr() && to->elem->k == K::Void &&
+      from->elem->k != K::Fn && includes_cv(to->elem, from->elem))
+    return true;
+  if (from->ptr() && to->ptr())
+    return qualification_conversion(from->elem, to->elem);
+  return qualification_conversion(from, to);
 }
 } // namespace
 
@@ -178,34 +201,103 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
       uint64_t(dest->size()) > vm.memory_limit)
     return error("invalid extraction type");
   if (r.kind == Field) {
-    if (!dest->member() || dest->record != r.owner ||
-        !same_type(t, dest->elem) || r.var->is_bit_field() || r.type->ref())
+    if (!dest->member() || r.var->is_bit_field() || r.type->ref())
+      return error("incompatible pointer to data member");
+    int64_t base_delta = 0;
+    if (dest->record != r.owner) {
+      if (!dest->record || !dest->record->complete)
+        return error("incompatible pointer to data member");
+      base_delta = dest->record->offset_to(r.owner, false);
+      if (base_delta < 0)
+        return error("incompatible pointer to data member");
+    }
+    if (!same_type(t, dest->elem) && !ptr_convertible(ty, t, dest->elem))
       return error("incompatible pointer to data member");
     auto d = storage(dest);
-    auto delta = r.owner->is_union ? std::ranges::find(r.owner->fields, r.var) -
-                                         r.owner->fields.begin()
-                                   : r.var->offset;
+    auto delta = r.owner->is_union
+                     ? int64_t(std::ranges::find(r.owner->fields, r.var) -
+                               r.owner->fields.begin())
+                     : int64_t(r.var->offset) + base_delta;
     encode(d, 0, member_bias + delta, 8);
     return promote(vm, d, dest);
   }
   if (r.kind == Entity::Function) {
     auto f = r.fn;
     bool member = f->implicit_object();
-    if ((member ? !dest->member_function() || dest->record != r.owner
-                : !dest->ptr()) ||
-        (dest->elem != t &&
-         (!t->no_throw ||
-          ty.signature(t, t->function_const, t->function_volatile,
-                       t->function_ref, false) != dest->elem)))
+    int64_t base_delta = 0;
+    if (member) {
+      if (!dest->member_function())
+        return error("incompatible function pointer");
+      if (dest->record != r.owner) {
+        if (!dest->record || !dest->record->complete)
+          return error("incompatible function pointer");
+        base_delta = dest->record->offset_to(r.owner, false);
+        if (base_delta < 0)
+          return error("incompatible function pointer");
+      }
+    } else if (!dest->ptr()) {
+      return error("incompatible function pointer");
+    }
+    if (!fn_ptr_convertible(ty, t, dest->elem))
       return error("incompatible function pointer");
     auto d = storage(dest);
     if (f->is_virtual)
       encode(d, 12, f->vslot + 1, 4);
     else
       d.fixups.push_back({0, f->symbol});
+    if (member && base_delta)
+      encode(d, 8, uint32_t(int32_t(base_delta)), 4);
     return promote(vm, d, dest);
   }
-  if (t->array() && dest->ptr() && same_type(t->elem, dest->elem) &&
+  if (t->object() && t->record->lambda && t->record->captureless &&
+      dest->ptr() && dest->elem->k == K::Fn) {
+    auto target_sig = dest->elem;
+    cf::front::Function *invoker = nullptr;
+    for (auto *m : t->record->methods) {
+      if (m->ctor || m->dtor || unqualified(m->name) != "operator()")
+        continue;
+      auto msig = m->type(ty);
+      if (fn_ptr_convertible(ty, msig, target_sig)) {
+        if (invoker)
+          return error("ambiguous lambda-to-function conversion");
+        invoker = m;
+      }
+    }
+    if (!invoker)
+      return error("incompatible lambda function pointer");
+    if (invoker->method() && !invoker->conversion) {
+      // Synthesize the same empty-object conversion thunk as lambda_pointer.
+      auto &stub = ctx.functions.emplace_back();
+      stub.name = stub.symbol = ".Lcf.invoke." + to_string(ctx.unique++);
+      stub.loc = loc;
+      stub.local = stub.defined = true;
+      stub.constant = invoker->constant;
+      stub.immediate = invoker->immediate;
+      stub.no_throw = invoker->no_throw;
+      stub.result = invoker->result;
+      Parser p(ctx, {});
+      Args call_args;
+      for (auto pt : target_sig->params) {
+        auto param = ctx.variable("", pt, loc, Storage::Parameter);
+        stub.params.push_back(param);
+        auto arg = ctx.use(param, loc);
+        if (pt->k == K::RRef)
+          arg = p.convert(arg, pt, Parser::Conversion::Explicit);
+        call_args.push_back(arg);
+      }
+      auto dummy = ctx.make(N::Init, loc, t->plain, {}, "lambda");
+      auto res = p.invoke(invoker, std::move(call_args), dummy, loc);
+      stub.body = ctx.make(N::Return, loc, nullptr, {res});
+      invoker->conversion = &stub;
+    }
+    auto *target = invoker->method() ? invoker->conversion : invoker;
+    if (!target)
+      return error("incompatible lambda function pointer");
+    auto d = storage(dest);
+    d.fixups.push_back({0, target->symbol});
+    return promote(vm, d, dest);
+  }
+  if (t->array() && dest->ptr() && ptr_convertible(ty, ty.ptr(t->elem), dest) &&
       (r.kind == Object || r.kind == Variable)) {
     auto [symbol, offset] = vm.symbol_at(address_of());
     auto d = storage(dest);
@@ -213,7 +305,7 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     return promote(vm, d, dest);
   }
   if (t->plain != dest->plain &&
-      !(t->ptr() && dest->ptr() && same_type(t->elem, dest->elem)))
+      !(t->ptr() && dest->ptr() && ptr_convertible(ty, t, dest)))
     return error("incompatible value type");
   if (r.kind == Object || r.kind == Variable)
     return address_of();
