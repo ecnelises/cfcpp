@@ -44,6 +44,14 @@ struct ModuleDeclarations {
     bool is_enum = false;
     bool specialization = false;
     bool complete = false;
+    bool is_function = false;
+    bool fn_variadic = false;
+    bool fn_noexcept = false;
+    bool fn_const = false;
+    bool fn_volatile = false;
+    K fn_ref = K::Void;
+    std::shared_ptr<const Type> fn_result;
+    vector<Type> fn_params;
     vector<Argument> arguments;
     static Type capture(const Context &ctx, const ModuleScope &scope, Ty type,
                         const Loc &loc, unsigned depth = 0);

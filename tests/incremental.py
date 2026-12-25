@@ -250,6 +250,23 @@ export struct Agg { int x = 12; int arr[2] = {x, bump(x)}; Pair p = {g, arr[0]};
             report = self.build(*flags, result=42)
             self.assertEqual(self.compiled(report), {"nca_api.cppm", "main.cpp"})
 
+        def test_semantic_fn_types(self):
+            code = """export module sfn_api;
+export using Op = int(int);
+int step(int x) { return x + 2; }
+export int apply(Op *f, int x) { return f ? f(x) : step(x); }
+"""
+            self.write("sfn_api.cppm", code)
+            self.write("main.cpp",
+                       "import sfn_api;\nint main(){return apply(nullptr, 40);}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=sfn_api", "sfn_api.cppm", "main.cpp",
+                     "other.cpp")
+            self.build(*flags, result=42)
+            self.write("sfn_api.cppm", code.replace("x + 2", "x + 1"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"sfn_api.cppm"})
+
         def test_semantic_using(self):
             code = """export module suse_api;
 namespace detail {

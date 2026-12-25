@@ -898,6 +898,54 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_fn_types(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_fn_types.cppm", "semantic-fn-types.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_fn_types.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_fn_types.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_fn_types.cfmi").read_text())
+            (self.path / "semantic_fn_types.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_fn_types.cfmi",
+                        "semantic-fn-types.cpp")
+            for std_flag in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("semantic_fn_types.cppm")
+                self.invoke("", std_flag, "-c", "semantic_fn_types.cppm",
+                            "-o", f"sfn_{tag}.o", "--module-semantic-only",
+                            f"--module-output=sfn_{tag}.cfmi")
+                (self.path / "semantic_fn_types.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=sfn_{tag}.cfmi",
+                            "semantic-fn-types.cpp", f"sfn_{tag}.o", "-o",
+                            f"sfn_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"sfn_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_fn_types;")
+            def bad_ref(d):
+                a = next(x for x in d["aliases"] if x["name"] == "BinOp")
+                a["target"]["fn_ref"] = "bogus"
+            def missing_result(d):
+                a = next(x for x in d["aliases"] if x["name"] == "BinOp")
+                del a["target"]["result"]
+            def array_of_fn(d):
+                a = next(x for x in d["aliases"] if x["name"] == "BinOp")
+                a["target"]["layers"] = [
+                    {"kind": "array", "const": False, "volatile": False,
+                     "count": 2}
+                ]
+            for corrupt in (bad_ref, missing_result, array_of_fn):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_using(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_using.cppm", "semantic-using.cpp"):
@@ -1923,11 +1971,11 @@ int detail(int x);
             self.diagnostic("E.module.target", "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
 
         def test_semantic_unsupported(self):
-            for decl in ("static int x;", "inline int x;", "using X = int(int);",
+            for decl in ("static int x;", "inline int x;",
                          "int f(); const int &ref = f();", 'constexpr auto p = "x";',
                          "export struct X{virtual int f();};", "static int ext(); struct X{int a = ext();};",
                          "struct X{private: int x;};", "struct X{static int x;};",
-                         "struct X{using T = int;};", "struct X{int (*f)(int);};",
+                         "struct X{using T = int;};",
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
                          "export template<class T> struct A { int x = sizeof(T); };",
@@ -1939,8 +1987,7 @@ int detail(int x);
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}", 'extern "C" int g();',
-                         'export int operator""_val(unsigned long long);',
-                         "int f(int (*p)(int));"):
+                         'export int operator""_val(unsigned long long);'):
                 with self.subTest(decl=decl):
                     self.write("api.cppm", "export module api;\n" + decl)
                     self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",

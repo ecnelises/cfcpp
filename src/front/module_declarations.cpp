@@ -174,6 +174,20 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
       unsupported(loc, "an unbound enumeration type");
     result.is_enum = true;
     result.base = rel;
+  } else if (type->k == K::Fn) {
+    result.is_function = true;
+    result.fn_variadic = type->variadic;
+    result.fn_noexcept = type->no_throw;
+    result.fn_const = type->function_const;
+    result.fn_volatile = type->function_volatile;
+    result.fn_ref = type->function_ref;
+    result.fn_result =
+        std::make_shared<Type>(capture(ctx, scope, type->elem, loc, depth + 1));
+    result.fn_params.reserve(type->params.size());
+    for (auto p : type->params)
+      result.fn_params.push_back(capture(ctx, scope, p, loc, depth + 1));
+    std::ranges::reverse(result.layers);
+    return result;
   } else {
     if (type->k > K::Null)
       unsupported(loc, "type '" + type->name + "'");
@@ -585,6 +599,26 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
     if (!formed)
       fail(loc, formed.error().what(), "E.module.image");
     target = *formed;
+  } else if (is_function) {
+    if (!fn_result || constant || vol)
+      fail(loc, "invalid function type in module interface", "E.module.image");
+    auto res = fn_result->intern(ctx, scope, loc, depth + 1);
+    if (res->array() || res->k == K::Fn)
+      fail(loc, "invalid function return type in module interface",
+           "E.module.image");
+    Types params;
+    params.reserve(fn_params.size());
+    for (auto &p : fn_params) {
+      auto pt = p.intern(ctx, scope, loc, depth + 1);
+      if (pt->k == K::Void || pt->array() || pt->k == K::Fn)
+        fail(loc, "invalid function parameter type in module interface",
+             "E.module.image");
+      params.push_back(pt);
+    }
+    target = types.function(res, params, fn_variadic);
+    if (fn_const || fn_volatile || fn_ref != K::Void || fn_noexcept)
+      target =
+          types.signature(target, fn_const, fn_volatile, fn_ref, fn_noexcept);
   } else if (is_enum) {
     auto found = ctx.names.find(scope.prefix + "::" + base);
     if (found == ctx.names.end() || found->second->k != K::Enum ||
@@ -605,12 +639,14 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
            "E.module.image");
     target = found->second;
   }
-  auto type = types.qualify(target, constant, vol);
+  auto type = is_function ? target : types.qualify(target, constant, vol);
   for (auto &layer : layers) {
     if (type->ref() || (layer.kind != K::Ptr && (layer.constant || layer.vol)))
       fail(loc, "invalid reference layer in module interface",
            "E.module.image");
     if (layer.kind == K::Array) {
+      if (type->k == K::Fn)
+        fail(loc, "array of functions in module interface", "E.module.image");
       try {
         type = types.array(type, layer.count, loc);
       } catch (const Error &e) {

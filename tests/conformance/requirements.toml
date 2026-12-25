@@ -2952,3 +2952,9 @@ claim = "C++26 std::is_within_lifetime reports active union members, nested unio
 support = "partial"
 years = [26]
 positive = ["library/type-traits-within-lifetime"]
+
+[semantic-fn-types]
+clause = "dcl.fct"
+claim = "Function types, noexcept and variadic function pointers, function-pointer parameters, return types, struct fields, and null function-pointer constants round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-fn-types"]

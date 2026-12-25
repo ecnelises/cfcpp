@@ -339,9 +339,10 @@ instantiated lazily on use per `[temp.inst]` and preserve narrowing
 checks and reflection queries. Inline namespaces, namespace aliases,
 namespace-scope `using`-declarations (types, aliases, objects,
 enumerators, overload sets, and type templates), `using enum`,
-module-local `using`-directives, and default function arguments
-(constants and expressions referencing module entities) on free
-functions and class methods are also supported.
+module-local `using`-directives, function types and function pointers
+(including `noexcept`, variadic, struct fields, and `nullptr` constants),
+and default function arguments (constants and expressions referencing
+module entities) on free functions and class methods are also supported.
 
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for explicit or partial

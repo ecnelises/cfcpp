@@ -35,6 +35,23 @@ Json describe(const Description &type) {
               {"layers", std::move(layers)}};
   if (type.is_enum)
     result["enum"] = true;
+  if (type.is_function) {
+    Json::Array params;
+    params.reserve(type.fn_params.size());
+    for (auto &p : type.fn_params)
+      params.push_back(describe(p));
+    result["function"] = true;
+    result["result"] = describe(*type.fn_result);
+    result["parameters"] = std::move(params);
+    result["variadic"] = type.fn_variadic;
+    result["noexcept"] = type.fn_noexcept;
+    if (type.fn_const)
+      result["fn_const"] = true;
+    if (type.fn_volatile)
+      result["fn_volatile"] = true;
+    if (type.fn_ref != K::Void)
+      result["fn_ref"] = type.fn_ref == K::RRef ? "rvalue" : "lvalue";
+  }
   if (type.specialization) {
     Json::Array args;
     for (auto &arg : type.arguments) {
@@ -309,6 +326,29 @@ Description type(const Json &row, unsigned depth = 0) {
       }
     }
   }
+  if (!row.get("function").null() && row.at("function").boolean()) {
+    require(!result.record && !result.is_enum && !result.specialization &&
+            !result.constant && !result.vol);
+    result.is_function = true;
+    result.fn_result =
+        std::make_shared<Description>(type(row.at("result"), depth + 1));
+    auto &params = row.at("parameters").array();
+    require(params.size() <= 256);
+    result.fn_params.reserve(params.size());
+    for (auto &p : params)
+      result.fn_params.push_back(type(p, depth + 1));
+    result.fn_variadic = row.at("variadic").boolean();
+    result.fn_noexcept = row.at("noexcept").boolean();
+    if (!row.get("fn_const").null())
+      result.fn_const = row.at("fn_const").boolean();
+    if (!row.get("fn_volatile").null())
+      result.fn_volatile = row.at("fn_volatile").boolean();
+    if (!row.get("fn_ref").null()) {
+      auto &rk = row.at("fn_ref").str();
+      require(rk == "lvalue" || rk == "rvalue");
+      result.fn_ref = rk == "rvalue" ? K::RRef : K::Ref;
+    }
+  }
   auto &layers = row.at("layers").array();
   require(layers.size() <= ModuleDeclarations::max_layers);
   for (auto &layer : layers) {
@@ -319,6 +359,8 @@ Description type(const Json &row, unsigned depth = 0) {
                              layer.at("const").boolean(),
                              layer.at("volatile").boolean(), count});
   }
+  if (result.is_function && !result.layers.empty())
+    require(result.layers.front().kind != K::Array);
   return result;
 }
 
