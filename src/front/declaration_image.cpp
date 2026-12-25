@@ -1050,6 +1050,18 @@ Json ModuleDeclarations::json() const {
         }
         rec["bases"] = std::move(bases);
       }
+      if (!r.aliases.empty()) {
+        Json::Array aliases;
+        for (auto &a : r.aliases) {
+          Json arow{{"name", a.name},
+                    {"location", site(a.location)},
+                    {"type", describe(a.type)}};
+          if (a.access != Access::Public)
+            arow["access"] = access_name(a.access);
+          aliases.push_back(std::move(arow));
+        }
+        rec["aliases"] = std::move(aliases);
+      }
       row["record"] = std::move(rec);
     } else
       row["target"] = describe(*def.target);
@@ -1764,6 +1776,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         }
       }
       FileSet fields;
+      if (!record.get("aliases").null()) {
+        for (auto &a : record.at("aliases").array()) {
+          auto &id = a.at("name").str();
+          identifier(id, dialect);
+          require(!seen.contains(id) && fields.insert(id).second);
+          body.aliases.push_back({id, site(a),
+                                  read_pattern(a.at("type"), entry.parameters),
+                                  read_access(a)});
+        }
+      }
       vector<string> earlier_fields;
       size_t initialized = 0;
       for (auto &field : record.at("fields").array()) {

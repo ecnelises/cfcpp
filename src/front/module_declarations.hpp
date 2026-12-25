@@ -269,6 +269,12 @@ struct ModuleDeclarations {
       Access access = Access::Public;
       bool is_virtual = false;
     };
+    struct TemplateAlias {
+      string name;
+      Loc location;
+      Pattern type;
+      Access access = Access::Public;
+    };
     struct Member {
       string name;
       Loc location;
@@ -286,6 +292,7 @@ struct ModuleDeclarations {
     };
     bool is_class, is_union, is_final;
     vector<TemplateBase> bases;
+    vector<TemplateAlias> aliases;
     vector<Member> fields;
   };
   struct TypeTemplate {

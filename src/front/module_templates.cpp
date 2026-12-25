@@ -133,6 +133,12 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         body.bases.push_back({Pattern::capture(ctx, scope, b.type), b.loc,
                               b.access, b.is_virtual});
       FileSet seen;
+      for (auto &a : pattern.aliases) {
+        if (!seen.insert(a.name).second)
+          unsupported(a.loc, "duplicate template nested alias");
+        body.aliases.push_back(
+            {a.name, a.loc, Pattern::capture(ctx, scope, a.type), a.access});
+      }
       for (auto &field : pattern.fields) {
         if (!seen.insert(field.name).second &&
             (ctx.opt.dialect.year < 26 || field.name != "_"))
@@ -331,6 +337,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         pattern->bases.push_back(
             {std::move(bt), b.location, b.access, b.is_virtual});
       }
+      for (auto &a : body.aliases)
+        pattern->aliases.push_back(
+            {a.name, a.location, a.type.intern(ctx, scope), a.access});
       for (auto &field : body.fields)
         pattern->fields.push_back(
             {field.name, field.location, field.mutable_field,

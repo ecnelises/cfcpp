@@ -43,6 +43,12 @@ struct DependentClass {
     Access access = Access::Public;
     bool is_virtual = false;
   };
+  struct Alias {
+    string name;
+    Loc loc;
+    DependentType type;
+    Access access = Access::Public;
+  };
   struct Field {
     string name;
     Loc loc;
@@ -61,6 +67,7 @@ struct DependentClass {
   Loc loc;
   bool is_class = false, is_union = false, is_final = false;
   vector<Base> bases;
+  vector<Alias> aliases;
   vector<Field> fields;
 
   static std::shared_ptr<const DependentClass> parse(Context &ctx,

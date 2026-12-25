@@ -1124,6 +1124,51 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_aliases(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_aliases.cppm",
+                         "semantic-template-aliases.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_aliases.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_aliases.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_aliases.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"aliases"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_template_aliases.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_aliases.cfmi",
+                        "semantic-template-aliases.cpp")
+            self.write("bad_access.cpp",
+                       "import semantic_template_aliases;\n"
+                       "using X = SecretAlias<int>::hidden_t;\n")
+            self.diagnostic("E.member.access", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_aliases.cfmi",
+                            "bad_access.cpp")
+            self.fixture("semantic_template_aliases.cppm")
+            self.invoke("", "-c", "semantic_template_aliases.cppm", "-o",
+                        "sta.o", "--module-semantic-only",
+                        "--module-output=sta.cfmi")
+            (self.path / "semantic_template_aliases.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sta.cfmi",
+                        "semantic-template-aliases.cpp", "sta.o", "-o",
+                        "sta-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sta-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_aliases;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Box")
+            t["record"]["aliases"][0]["name"] = "v"
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_class_using_enum(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_class_using_enum.cppm",

@@ -1,6 +1,7 @@
 #include "front/dependent.hpp"
 #include "front/layout.hpp"
 #include "front/parser.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -120,6 +121,36 @@ DependentClass::parse(Context &ctx, const Template &def) {
                        : members[0].is("protected") ? Access::Protected
                                                     : Access::Private;
       members = members.subspan(2);
+      continue;
+    }
+    if (members.size() >= 5 && members[0].is("using") && members[1].id() &&
+        members[2].is("=")) {
+      auto end = std::ranges::find(members, ";", &Token::text);
+      if (end == members.end())
+        return {};
+      auto &aname = members[1].text;
+      if (keyword(aname) ||
+          std::ranges::find(def.params, aname, &TemplateParam::name) !=
+              def.params.end() ||
+          local.contains(aname))
+        return {};
+      auto rhs = std::span(&*(members.begin() + 3),
+                           size_t(end - (members.begin() + 3)));
+      if (rhs.empty())
+        return {};
+      for (size_t i = 0; i < rhs.size(); ++i) {
+        if (i + 1 < rhs.size() && rhs[i].is("[") && rhs[i + 1].is("["))
+          return {};
+        if (rhs[i].id() && local.contains(rhs[i].text))
+          return {};
+      }
+      auto pattern = DependentType::parse(ctx, def, rhs);
+      if (!pattern)
+        return {};
+      result->aliases.push_back(
+          {aname, members[0].loc, std::move(*pattern), current_access});
+      local.insert(aname);
+      members = members.subspan(size_t(end - members.begin()) + 1);
       continue;
     }
     bool no_unique_address = false;
@@ -334,6 +365,16 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     record.fields.insert(record.fields.begin(), record.virtual_bases.begin(),
                          record.virtual_bases.end());
+  }
+  for (auto &a : pattern.aliases) {
+    auto t = require_input(a.type.substitute(ctx, def, scopes.back()));
+    auto id = record.name + "::" + a.name;
+    ctx.names[id] = t;
+    ctx.type_access[id] = {&record, a.access};
+    record.declared_types.try_emplace(id, ++record.declaration_count);
+    ctx.declarations.bind(ctx.declarations.types, id, a.loc);
+    if (ctx.opt.dialect.year >= 26)
+      reflections(ctx).locations.try_emplace(id, a.loc);
   }
   for (auto &field : pattern.fields) {
     auto type = require_input(field.type.substitute(ctx, def, scopes.back()));
