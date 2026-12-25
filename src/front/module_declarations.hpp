@@ -103,11 +103,42 @@ struct ModuleDeclarations {
     string initializer;
     ValuePattern expression;
   };
+  struct Base {
+    Type type;
+    Loc location;
+  };
+  struct MemberInit {
+    string target;
+    bool is_base = false;
+    ValuePattern expression;
+  };
+  struct Method {
+    string name;
+    Loc location;
+    Type result;
+    vector<Parameter> parameters;
+    bool is_ctor = false;
+    bool is_dtor = false;
+    bool is_static = false;
+    bool is_const = false;
+    bool is_volatile = false;
+    bool is_constexpr = false;
+    bool is_defaulted = false;
+    bool is_explicit = false;
+    bool variadic = false;
+    bool no_throw = false;
+    bool explicit_noexcept = false;
+    bool no_return = false;
+    K ref_qualifier = K::Void;
+    vector<MemberInit> initializers;
+  };
   struct Aggregate {
     Loc location;
     int alignment;
     bool exported, complete, is_class, is_union, is_final;
+    vector<Base> bases;
     vector<Field> fields;
+    vector<Method> methods;
     static Aggregate capture(Context &ctx, const ModuleScope &scope,
                              const Record &r);
   };

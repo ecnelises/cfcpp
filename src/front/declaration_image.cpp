@@ -541,7 +541,10 @@ Json ModuleDeclarations::json() const {
                                  {"exported", space.exported},
                                  {"imported", space.imported}});
   for (auto &[name, r] : records) {
-    Json::Array fields;
+    Json::Array bases, fields, methods;
+    for (auto &b : r.bases)
+      bases.emplace_back(
+          Json{{"type", describe(b.type)}, {"location", site(b.location)}});
     for (auto &f : r.fields) {
       Json row{{"name", f.name},
                {"location", site(f.location)},
@@ -556,16 +559,53 @@ Json ModuleDeclarations::json() const {
         row["initializer"] = hex_bytes(f.initializer);
       fields.push_back(std::move(row));
     }
-    aggregates.emplace_back(Json{{"name", name},
-                                 {"location", site(r.location)},
-                                 {"exported", r.exported},
-                                 {"complete", r.complete},
-                                 {"key", r.is_class   ? "class"
-                                         : r.is_union ? "union"
-                                                      : "struct"},
-                                 {"alignment", r.alignment},
-                                 {"final", r.is_final},
-                                 {"fields", std::move(fields)}});
+    for (auto &m : r.methods) {
+      Json::Array params, inits;
+      for (auto &p : m.parameters)
+        params.emplace_back(Json{{"name", p.name},
+                                 {"location", site(p.location)},
+                                 {"type", describe(p.type)}});
+      for (auto &in : m.initializers)
+        inits.emplace_back(Json{{"target", in.target},
+                                {"base", in.is_base},
+                                {"expression", in.expression->json()}});
+      Json mrow{{"name", m.name},
+                {"location", site(m.location)},
+                {"result", describe(m.result)},
+                {"parameters", std::move(params)},
+                {"ctor", m.is_ctor},
+                {"dtor", m.is_dtor},
+                {"static", m.is_static},
+                {"const", m.is_const},
+                {"volatile", m.is_volatile},
+                {"constexpr", m.is_constexpr},
+                {"defaulted", m.is_defaulted},
+                {"explicit", m.is_explicit},
+                {"variadic", m.variadic},
+                {"noexcept", m.no_throw},
+                {"explicit_noexcept", m.explicit_noexcept},
+                {"noreturn", m.no_return}};
+      if (m.ref_qualifier != K::Void)
+        mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
+      if (!inits.empty())
+        mrow["initializers"] = std::move(inits);
+      methods.push_back(std::move(mrow));
+    }
+    Json rec{{"name", name},
+             {"location", site(r.location)},
+             {"exported", r.exported},
+             {"complete", r.complete},
+             {"key", r.is_class   ? "class"
+                     : r.is_union ? "union"
+                                  : "struct"},
+             {"alignment", r.alignment},
+             {"final", r.is_final},
+             {"fields", std::move(fields)}};
+    if (!bases.empty())
+      rec["bases"] = std::move(bases);
+    if (!methods.empty())
+      rec["methods"] = std::move(methods);
+    aggregates.push_back(std::move(rec));
   }
   for (auto &[name, alias] : aliases)
     types.emplace_back(Json{{"name", name},
@@ -804,6 +844,14 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                      row.at("final").boolean()};
     require(record.complete ||
             (!record.is_final && row.at("fields").array().empty()));
+    if (!row.get("bases").null()) {
+      require(!record.is_union && record.complete);
+      for (auto &b : row.at("bases").array()) {
+        auto btype = type(b.at("type"));
+        require(btype.record && btype.layers.empty());
+        record.bases.push_back({std::move(btype), site(b)});
+      }
+    }
     FileSet seen;
     vector<string> earlier_fields;
     for (auto &member : row.at("fields").array()) {
@@ -837,6 +885,69 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       if (!field.empty() && !record.is_union)
         earlier_fields.push_back(field);
       record.fields.push_back(std::move(item));
+    }
+    if (!row.get("methods").null()) {
+      require(record.complete);
+      for (auto &mrow : row.at("methods").array()) {
+        Method m;
+        m.name = mrow.at("name").str();
+        m.location = site(mrow);
+        m.result = type(mrow.at("result"));
+        m.is_ctor = mrow.at("ctor").boolean();
+        m.is_dtor = mrow.at("dtor").boolean();
+        m.is_static = mrow.at("static").boolean();
+        m.is_const = mrow.at("const").boolean();
+        m.is_volatile = mrow.at("volatile").boolean();
+        m.is_constexpr = mrow.at("constexpr").boolean();
+        m.is_defaulted = mrow.at("defaulted").boolean();
+        m.is_explicit = mrow.at("explicit").boolean();
+        m.variadic = mrow.at("variadic").boolean();
+        m.no_throw = mrow.at("noexcept").boolean();
+        m.explicit_noexcept = mrow.at("explicit_noexcept").boolean();
+        m.no_return = mrow.at("noreturn").boolean();
+        require(!m.no_throw || m.explicit_noexcept);
+        require(!m.is_dtor || m.is_defaulted);
+        if (m.is_dtor) {
+          require(m.name.starts_with("~"));
+          identifier(m.name.substr(1), dialect);
+        } else {
+          identifier(m.name, dialect, true);
+        }
+        if (!mrow.get("ref").null()) {
+          auto &rk = mrow.at("ref").str();
+          require(rk == "lvalue" || rk == "rvalue");
+          m.ref_qualifier = rk == "rvalue" ? K::RRef : K::Ref;
+        }
+        Parameters visible_params;
+        FileSet pnames;
+        for (auto &p : mrow.at("parameters").array()) {
+          auto &pid = p.at("name").str();
+          if (!pid.empty()) {
+            identifier(pid, dialect);
+            require(pnames.insert(pid).second);
+          }
+          auto ptype = type(p.at("type"));
+          TemplateParameter tp{pid};
+          tp.value_type = "int";
+          visible_params.push_back(std::move(tp));
+          m.parameters.push_back({pid, site(p), std::move(ptype)});
+        }
+        if (!mrow.get("initializers").null()) {
+          require(m.is_ctor && m.is_constexpr && !m.is_defaulted);
+          for (auto &in : mrow.at("initializers").array()) {
+            auto &tname = in.at("target").str();
+            bool is_base = in.at("base").boolean();
+            require(!tname.empty());
+            if (!is_base)
+              require(seen.contains(tname));
+            m.initializers.push_back(
+                {tname, is_base,
+                 read_value(in.at("expression"), visible_params,
+                            earlier_fields)});
+          }
+        }
+        record.methods.push_back(std::move(m));
+      }
     }
     require(result.records.emplace(id, std::move(record)).second);
   }

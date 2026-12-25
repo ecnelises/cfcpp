@@ -20,14 +20,15 @@ bool uses_self(Expr e, const Variable *self) {
 
 ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
                                 Expr e, const Variable *self, const Record &r,
-                                const FileSet &earlier, unsigned depth = 0) {
+                                const FileSet &earlier, unsigned depth = 0,
+                                const Vars *params = nullptr) {
   if (!e || depth >= 64)
     return {};
   if (e->kind == N::Cast && e->children.size() == 1 && e->type &&
       e->type->scalar() && e->arg()->type && e->arg()->type->scalar() &&
       e->text.empty())
-    return extract_field_expr(ctx, scope, e->arg(), self, r, earlier,
-                              depth + 1);
+    return extract_field_expr(ctx, scope, e->arg(), self, r, earlier, depth + 1,
+                              params);
   if (e->kind == N::Init && e->type &&
       (e->type->array() || (e->type->object() && !e->type->record->is_union &&
                             e->type->record->aggregate()))) {
@@ -42,8 +43,8 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
     vector<ValuePattern> elems;
     elems.reserve(e->children.size());
     for (auto child : e->children) {
-      auto parsed =
-          extract_field_expr(ctx, scope, child, self, r, earlier, depth + 1);
+      auto parsed = extract_field_expr(ctx, scope, child, self, r, earlier,
+                                       depth + 1, params);
       if (!parsed)
         return {};
       elems.push_back(std::move(parsed));
@@ -68,6 +69,17 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
     }
     return node;
   }
+  if (e->kind == N::Name && e->var && e->var->storage == Storage::Parameter) {
+    if (params) {
+      auto it = std::ranges::find(*params, e->var);
+      if (it != params->end()) {
+        auto node = std::make_shared<DependentValue>();
+        node->loc = e->loc;
+        node->parameter = size_t(it - params->begin());
+        return node;
+      }
+    }
+  }
   auto prefix = scope.prefix + "::";
   if (e->kind == N::Name && e->var && e->var->storage == Storage::Global &&
       !e->var->owner && !e->var->is_static && !e->var->type->ref() &&
@@ -87,8 +99,8 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
       vector<ValuePattern> args;
       args.reserve(e->children.size());
       for (auto child : e->children) {
-        auto parsed =
-            extract_field_expr(ctx, scope, child, self, r, earlier, depth + 1);
+        auto parsed = extract_field_expr(ctx, scope, child, self, r, earlier,
+                                         depth + 1, params);
         if (!parsed)
           return {};
         args.push_back(std::move(parsed));
@@ -116,8 +128,8 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
   }
   if (e->kind == N::Unary && e->children.size() == 1 &&
       DependentValue::operation(e->text, true)) {
-    auto left =
-        extract_field_expr(ctx, scope, e->arg(), self, r, earlier, depth + 1);
+    auto left = extract_field_expr(ctx, scope, e->arg(), self, r, earlier,
+                                   depth + 1, params);
     if (!left)
       return {};
     auto node = std::make_shared<DependentValue>();
@@ -128,10 +140,10 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
   }
   if (e->kind == N::Binary && e->children.size() == 2 &&
       DependentValue::operation(e->text, false)) {
-    auto left =
-        extract_field_expr(ctx, scope, e->arg(0), self, r, earlier, depth + 1);
-    auto right =
-        extract_field_expr(ctx, scope, e->arg(1), self, r, earlier, depth + 1);
+    auto left = extract_field_expr(ctx, scope, e->arg(0), self, r, earlier,
+                                   depth + 1, params);
+    auto right = extract_field_expr(ctx, scope, e->arg(1), self, r, earlier,
+                                    depth + 1, params);
     if (!left || !right)
       return {};
     auto node = std::make_shared<DependentValue>();
@@ -293,13 +305,18 @@ ModuleDeclarations::Aggregate
 ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                        const Record &r) {
   if (r.enclosing || r.enclosing_function || r.lambda || r.anonymous_union ||
-      r.primary_template || !r.bases.empty() || !r.methods.empty() ||
+      r.primary_template || !r.virtual_bases.empty() || r.polymorphic() ||
       !r.declared_types.empty() || !r.friend_classes.empty() ||
       !r.friend_functions.empty() || !r.friend_templates.empty() ||
       !r.introduced_friends.empty() || !r.imports.empty() ||
-      r.declaration_count != r.fields.size() + r.padding.size() ||
-      (r.complete && !r.aggregate()))
+      r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
+  for (auto *b : r.bases) {
+    if (b->is_virtual_base || b->access != Access::Public ||
+        !b->type->object() || b->type->unit_local ||
+        !b->type->record->complete || b->type->record->is_union)
+      unsupported(b->loc, "a private, protected, or virtual base class");
+  }
   Aggregate result{r.loc,
                    r.declared_alignment.requested,
                    ctx.modules->exported_names.contains(r.name),
@@ -307,8 +324,13 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                    r.is_class,
                    r.is_union,
                    r.is_final};
+  for (auto *b : r.bases)
+    result.bases.push_back(
+        {Type::capture(ctx, scope, b->type, b->loc), b->loc});
   FileSet earlier;
   auto add = [&](Variable *v) {
+    if (v->is_base)
+      return;
     if (v->access != Access::Public || v->anonymous_union || v->indeterminate ||
         v->storage != Storage::Field)
       unsupported(v->loc, "a non-public or unsupported field");
@@ -410,6 +432,88 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     if (i != r.fields.size())
       add(r.fields[i]);
   }
+  size_t data_count = 0;
+  for (auto *v : r.fields)
+    if (!v->is_base)
+      ++data_count;
+  if (r.declaration_count != data_count + r.padding.size() + r.methods.size())
+    unsupported(r.loc, "a non-aggregate class or member declaration");
+  for (auto *m : r.methods) {
+    if (m->access != Access::Public || m->is_virtual || m->is_deleted ||
+        m->function_template || m->contracts || m->coroutine || m->conversion ||
+        m->name.ends_with("::operator") || m->immediate)
+      unsupported(m->loc, "a non-public, virtual, or unsupported member");
+    if (m->dtor && !m->defaulted)
+      unsupported(m->loc, "a user-provided destructor");
+    Method entry;
+    entry.name = unqualified(m->name);
+    entry.location = m->loc;
+    entry.result = Type::capture(ctx, scope, m->result, m->loc);
+    entry.is_ctor = m->ctor;
+    entry.is_dtor = m->dtor;
+    entry.is_static = m->is_static;
+    entry.is_const = m->is_const;
+    entry.is_volatile = m->is_volatile;
+    entry.is_constexpr = m->constant;
+    entry.is_defaulted = m->defaulted;
+    entry.is_explicit = m->explicit_ctor;
+    entry.variadic = m->variadic;
+    entry.no_throw = m->no_throw;
+    entry.explicit_noexcept = m->explicit_noexcept;
+    entry.no_return = m->no_return;
+    entry.ref_qualifier = m->ref_qualifier;
+    for (auto *param : m->params) {
+      if (param->has_initializer() || param->indeterminate)
+        unsupported(param->loc, "default arguments or attributed parameters");
+      entry.parameters.push_back(
+          {param->name, param->loc,
+           Type::capture(ctx, scope, param->type, param->loc)});
+    }
+    if (m->ctor && !m->defaulted) {
+      if (!m->constant || !m->body || m->body->kind != N::Block)
+        unsupported(m->loc, "a non-constexpr or unsupported constructor");
+      for (auto stmt : m->body->children) {
+        if (stmt->kind != N::Decl || !stmt->var || stmt->var->owner != &r ||
+            stmt->children.size() != 1)
+          unsupported(m->loc, "a constructor body statement");
+        Expr val = stmt->arg();
+        if (stmt->var->is_base && val->kind == N::Construct &&
+            val->type->plain == stmt->var->type->plain) {
+          // Base constructor call or value init captured as init node.
+          vector<ValuePattern> args;
+          for (auto child : val->children) {
+            auto ex = extract_field_expr(ctx, scope, child, m->self, r, earlier,
+                                         0, &m->params);
+            if (!ex)
+              unsupported(m->loc, "an unsupported base initializer");
+            args.push_back(std::move(ex));
+          }
+          auto node = std::make_shared<DependentValue>();
+          node->loc = val->loc;
+          node->is_init = true;
+          node->elements = std::move(args);
+          entry.initializers.push_back(
+              {string(ModuleVisibility::relative(stmt->var->type->plain->name)),
+               true, std::move(node)});
+        } else {
+          auto ex = extract_field_expr(ctx, scope, val, m->self, r, earlier, 0,
+                                       &m->params);
+          if (!ex)
+            unsupported(m->loc, "an unsupported member initializer");
+          entry.initializers.push_back({stmt->var->is_base
+                                            ? string(ModuleVisibility::relative(
+                                                  stmt->var->type->plain->name))
+                                            : stmt->var->name,
+                                        stmt->var->is_base, std::move(ex)});
+        }
+      }
+    } else if (!m->ctor && !m->dtor && m->constant) {
+      unsupported(m->loc, "a constexpr member function");
+    } else if (!m->ctor && !m->dtor && m->weak) {
+      unsupported(m->loc, "an inline member function");
+    }
+    result.methods.push_back(std::move(entry));
+  }
   return result;
 }
 
@@ -482,6 +586,31 @@ void ModuleDeclarations::define_records(Context &ctx,
     if (visiting.size() >= max_layers || !visiting.insert(name).second)
       invalid(r.loc, "invalid by-value class dependency");
     r.align = std::max(r.align, entry.alignment);
+    for (auto &base_entry : entry.bases) {
+      prepare_value_types(visit, prepare_value_types, base_entry.type, false);
+      auto btype = base_entry.type.intern(ctx, scope, base_entry.location);
+      if (!btype->object() || btype->record->is_union ||
+          btype->record->is_final)
+        invalid(base_entry.location, "invalid base class");
+      if (!btype->record->complete) {
+        try {
+          parser.complete_class(btype, base_entry.location);
+        } catch (const Error &e) {
+          invalid(base_entry.location, e.what());
+        }
+      }
+      auto base = ctx.variable(unqualified(btype->name), btype,
+                               base_entry.location, Storage::Field);
+      base->is_base = true;
+      base->owner = &r;
+      base->access = Access::Public;
+      base->is_virtual_base = false;
+      r.align = std::max(r.align, btype->align());
+      base->offset = int(align_up(r.size, btype->align()));
+      r.size = base->offset + btype->record->base_size();
+      r.bases.push_back(base);
+      r.fields.push_back(base);
+    }
     size_t initialized = 0;
     for (auto &f : entry.fields) {
       auto &loc = f.location;
@@ -567,10 +696,118 @@ void ModuleDeclarations::define_records(Context &ctx,
       else
         r.fields.push_back(v);
     }
+    r.declaration_count += entry.methods.size();
     if (entry.alignment > 0 && entry.alignment < r.align)
       invalid(r.loc, "class alignment weaker than a field");
+    place_empty_bases(r);
     r.size = int(align_up(std::max(1, r.size), r.align));
     r.complete = true;
+    for (auto &m : entry.methods) {
+      Function f;
+      f.name = r.name + "::" + m.name;
+      f.loc = m.location;
+      f.owner = &r;
+      f.access = Access::Public;
+      f.result = m.result.intern(ctx, scope, m.location);
+      f.ctor = m.is_ctor;
+      f.dtor = m.is_dtor;
+      f.is_static = m.is_static;
+      f.is_const = m.is_const;
+      f.is_volatile = m.is_volatile;
+      f.constant = m.is_constexpr;
+      f.defaulted = m.is_defaulted;
+      f.explicit_ctor = m.is_explicit;
+      f.variadic = m.variadic;
+      f.no_throw = m.no_throw;
+      f.explicit_noexcept = m.explicit_noexcept;
+      f.no_return = m.no_return;
+      f.ref_qualifier = m.ref_qualifier;
+      f.imported = !(m.is_ctor && m.is_constexpr && !m.is_defaulted);
+      f.weak = m.is_ctor && m.is_constexpr && !m.is_defaulted;
+      f.inline_decl = f.weak;
+      f.defined = m.is_defaulted || (m.is_ctor && m.is_constexpr);
+      for (auto &p : m.parameters) {
+        auto ptype = p.type.intern(ctx, scope, p.location);
+        if (ptype->k == K::Void || ptype->array())
+          invalid(p.location, "invalid method parameter");
+        f.params.push_back(
+            ctx.variable(p.name, ptype, p.location, Storage::Parameter));
+      }
+      if (f.implicit_object()) {
+        f.self = ctx.variable(
+            "this",
+            ctx.types.ptr(ctx.types.qualify(r.type, f.is_const, f.is_volatile)),
+            f.loc, Storage::Parameter);
+      }
+      f.symbol = ctx.mangle(f);
+      auto *entry_fn = ctx.introduce_function(std::move(f));
+      r.methods.push_back(entry_fn);
+      if (entry_fn->ctor && entry_fn->constant && !entry_fn->defaulted) {
+        vector<TemplateArgument> param_bindings;
+        param_bindings.reserve(entry_fn->params.size());
+        for (auto *p : entry_fn->params)
+          param_bindings.push_back({nullptr, ctx.use(p, entry_fn->loc)});
+        Args stmts;
+        for (auto &init : m.initializers) {
+          Variable *target = nullptr;
+          if (init.is_base) {
+            auto bname = scope.prefix + "::" + init.target;
+            for (auto *b : r.bases)
+              if (b->type->plain->name == bname) {
+                target = b;
+                break;
+              }
+          } else {
+            target = r.field(init.target);
+          }
+          if (!target)
+            invalid(m.location, "unknown member in constructor initializer");
+          Expr value = nullptr;
+          if (init.expression->is_init) {
+            if (init.is_base && target->type->object()) {
+              Args ctor_args;
+              for (auto &el : init.expression->elements) {
+                auto re =
+                    rebind_record_enums(el, ctx, scope, init.expression->loc);
+                auto formed =
+                    re->substitute(ctx, Template{}, Scope{}, &param_bindings,
+                                   entry_fn->self, &r);
+                if (!formed)
+                  invalid(m.location, formed.error().what());
+                ctor_args.push_back(*formed);
+              }
+              try {
+                value = parser.construct(target->type, ctor_args,
+                                         init.expression->loc);
+              } catch (const Error &e) {
+                invalid(m.location, e.what());
+              }
+            } else {
+              value = reconstruct_field_init(ctx, parser, scope, target->type,
+                                             init.expression, entry_fn->self, r,
+                                             m.location);
+            }
+          } else {
+            auto re = rebind_record_enums(init.expression, ctx, scope,
+                                          init.expression->loc);
+            auto formed = re->substitute(ctx, Template{}, Scope{},
+                                         &param_bindings, entry_fn->self, &r);
+            if (!formed)
+              invalid(m.location, formed.error().what());
+            try {
+              value = parser.initialize(target->type, *formed);
+            } catch (const Error &e) {
+              invalid(m.location, e.what());
+            }
+          }
+          auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
+          n->var = target;
+          stmts.push_back(n);
+        }
+        entry_fn->body =
+            ctx.make(N::Block, entry_fn->loc, nullptr, std::move(stmts));
+      }
+    }
     observe_layout(ctx, r, "module");
     parser.complete_special_members(r);
     visiting.erase(name);

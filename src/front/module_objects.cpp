@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
@@ -29,13 +30,13 @@ bool ModuleDeclarations::Object::valid_value(Ty type, string_view bytes,
   }
   if (type->object()) {
     auto &record = *type->record;
-    if (record.is_union || !record.aggregate())
+    if (record.is_union || (!record.aggregate() && !structural(type)))
       return false;
     for (auto field : record.fields) {
       auto part = field->type;
       if (part->ref() || part->is_volatile)
         return false;
-      if (field->is_bit_field())
+      if (field->is_bit_field() || (field->is_base && empty_class(part)))
         continue;
       if (!valid_value(part, bytes.substr(field->offset, part->size()),
                        depth + 1))
@@ -71,7 +72,7 @@ bool ModuleDeclarations::Object::valid_union_value(
   }
   if (type->object()) {
     auto &record = *type->record;
-    if (!record.aggregate())
+    if (!record.aggregate() && !structural(type))
       return false;
     if (record.is_union) {
       auto it = std::ranges::find_if(active, [&](const ir::UnionState &s) {
@@ -94,7 +95,7 @@ bool ModuleDeclarations::Object::valid_union_value(
       auto part = field->type;
       if (part->ref() || part->is_volatile)
         return false;
-      if (field->is_bit_field())
+      if (field->is_bit_field() || (field->is_base && empty_class(part)))
         continue;
       if (!valid_union_value(part, bytes.substr(field->offset, part->size()),
                              active, base_offset + field->offset, depth + 1))

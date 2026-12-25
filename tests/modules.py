@@ -887,6 +887,55 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_structural_nonagg(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("structural_nonagg_templates.cppm",
+                         "semantic-structural-nonagg.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "structural_nonagg_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "structural_nonagg_templates.cfmi")
+            saved = json.loads(
+                (self.path / "structural_nonagg_templates.cfmi").read_text())
+            (self.path / "structural_nonagg_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=structural_nonagg_templates.cfmi",
+                        "semantic-structural-nonagg.cpp")
+            for std_flag in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("structural_nonagg_templates.cppm")
+                self.invoke("", std_flag, "-c",
+                            "structural_nonagg_templates.cppm", "-o",
+                            f"nonagg_{tag}.o", "--module-semantic-only",
+                            f"--module-output=nonagg_{tag}.cfmi")
+                (self.path / "structural_nonagg_templates.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=nonagg_{tag}.cfmi",
+                            "semantic-structural-nonagg.cpp",
+                            f"nonagg_{tag}.o", "-o", f"nonagg_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"nonagg_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import structural_nonagg_templates;")
+            for corrupt in (
+                    lambda d: next(
+                        r for r in d["records"]
+                        if r["name"] == "NonAgg")["bases"][0]["type"].update(
+                            base="Missing"),
+                    lambda d: next(
+                        m for m in next(
+                            r for r in d["records"]
+                            if r["name"] == "NonAgg")["methods"]
+                        if m["name"] == "NonAgg")["initializers"][0].update(
+                            target="missing")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_structural_union_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("structural_union_templates.cppm",

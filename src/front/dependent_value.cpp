@@ -190,8 +190,7 @@ bool DependentValue::supported(const TemplateParam &param) {
            (plain->k == K::Ptr && base->k == K::Void);
   }
   if (plain->object() && !plain->unit_local &&
-      !plain->name.contains(".__local.") && structural(plain) &&
-      plain->record->aggregate())
+      !plain->name.contains(".__local.") && structural(plain))
     return true;
   return false;
 }

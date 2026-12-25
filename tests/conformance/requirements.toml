@@ -2861,3 +2861,9 @@ clause = "class.mem"
 claim = "Non-scalar array and nested aggregate runtime default member initializers referencing earlier fields, this, module globals, and unambiguous module functions round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-nonconst-aggregate-init"]
+
+[semantic-structural-nonagg]
+clause = "temp.arg.nontype"
+claim = "Public non-virtual base classes (including EBO) and non-aggregate structural classes with constexpr constructors and out-of-line member functions round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-structural-nonagg"]

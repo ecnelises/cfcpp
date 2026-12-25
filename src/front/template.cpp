@@ -431,8 +431,7 @@ void Parser::template_parameters(Template &def) {
                ((indirection == K::Ptr && plain->k == K::Void) ||
                 (plain->object() && !plain->unit_local))) ||
               (indirection == K::Void && plain->object() &&
-               !plain->unit_local && structural(plain) &&
-               plain->record->aggregate()))
+               !plain->unit_local && structural(plain)))
             return finish(plain);
         }
         return nullptr;

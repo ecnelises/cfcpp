@@ -237,8 +237,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
               !t->elem->ptr() && !t->elem->ref() && !t->elem->array() &&
               t->elem->k != K::Fn && (t->k != K::Ref || t->elem->k != K::Void);
           bool is_struct = t->plain == t && t->object() && !t->unit_local &&
-                           (!t->record->complete ||
-                            (t->record->aggregate() && structural(t)));
+                           (!t->record->complete || structural(t));
           if (!is_ptr_ref && !is_struct)
             invalid(entry.location,
                     "pointer, reference, or structural parameter type");

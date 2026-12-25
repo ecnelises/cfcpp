@@ -250,6 +250,39 @@ export struct Agg { int x = 12; int arr[2] = {x, bump(x)}; Pair p = {g, arr[0]};
             report = self.build(*flags, result=42)
             self.assertEqual(self.compiled(report), {"nca_api.cppm", "main.cpp"})
 
+        def test_semantic_structural_nonagg(self):
+            code = """export module snonagg_api;
+export struct Empty {};
+export struct Base { int bx; constexpr Base(int x) : bx(x) {} };
+export struct Val : Empty, Base {
+  int y;
+  constexpr Val(int x, int y) : Base(x), y(y) {}
+  int total() const;
+};
+int Val::total() const { return bx + y; }
+export template<Val V> struct Tag { int extra = 2; };
+export using Tag40 = Tag<Val{18, 22}>;
+"""
+            self.write("snonagg_api.cppm", code)
+            self.write(
+                "main.cpp",
+                "import snonagg_api;\nint main(){Val v{18, 22}; Tag40 t{}; return v.total() + t.extra;}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=snonagg_api", "snonagg_api.cppm",
+                     "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("snonagg_api.cppm",
+                       code.replace("bx + y", "bx + y - 1"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"snonagg_api.cppm"})
+            self.write(
+                "snonagg_api.cppm",
+                code.replace("bx + y", "bx + y - 1").replace(
+                    "extra = 2", "extra = 3"))
+            report = self.build(*flags, result=42)
+            self.assertEqual(self.compiled(report),
+                             {"snonagg_api.cppm", "main.cpp"})
+
         def test_semantic_structural_union_templates(self):
             code = """export module stu_api;
 export union Val { int i; double d; };

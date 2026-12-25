@@ -282,12 +282,16 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   for (auto &f : ctx.functions) {
     if (!f.name.starts_with(prefix))
       continue;
-    if (f.owner || f.weak || f.local || f.c_link || f.block_only ||
-        f.inline_decl || f.constant || f.is_deleted || f.instantiated ||
-        f.contracts || f.coroutine || f.return_pattern || f.literal_max ||
-        f.constrained || !f.return_constraint.empty() ||
-        f.name.contains("::operator ") || f.name.contains("::operator\"\"") ||
-        f.symbol != ctx.mangle(f))
+    if (f.owner) {
+      if (result.records.contains(f.owner->name.substr(prefix.size())))
+        continue;
+      unsupported(f.loc, "function '" + unqualified(f.name) + "'");
+    }
+    if (f.weak || f.local || f.c_link || f.block_only || f.inline_decl ||
+        f.constant || f.is_deleted || f.instantiated || f.contracts ||
+        f.coroutine || f.return_pattern || f.literal_max || f.constrained ||
+        !f.return_constraint.empty() || f.name.contains("::operator ") ||
+        f.name.contains("::operator\"\"") || f.symbol != ctx.mangle(f))
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     Signature signature{f.name.substr(prefix.size()),
                         f.loc,
@@ -383,7 +387,6 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
       } else if (arg.object_arg) {
         if (!param.value_type || !param.value_type->plain->object() ||
             !param.value_type->plain->record->complete ||
-            !param.value_type->plain->record->aggregate() ||
             !structural(param.value_type->plain) ||
             arg.object_bytes.size() > Object::max_bytes)
           fail(loc, "invalid structural template argument in module interface",
@@ -628,7 +631,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       if (!param.type && param.value_type &&
           param.value_type->plain->object()) {
         auto t = param.value_type->plain;
-        if (!t->record->complete || !t->record->aggregate() || !structural(t))
+        if (!t->record->complete || !structural(t))
           fail(entry.location,
                "invalid structural parameter type in module type template",
                "E.module.image");
