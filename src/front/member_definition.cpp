@@ -244,6 +244,13 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
                      "'",
                  "E.member.definition");
     type = nested->second->plain;
+    // The enclosing class can acquire out-of-class definitions before
+    // this nested type is needed. The class template owns their tokens.
+    auto pending = ctx.pending_member_classes.find(type);
+    if (pending != ctx.pending_member_classes.end()) {
+      pending->second.members.push_back({&def, outer, std::move(binding)});
+      return;
+    }
   }
   auto label = unqualified(type->name);
   auto name = label.substr(0, label.find('<'));

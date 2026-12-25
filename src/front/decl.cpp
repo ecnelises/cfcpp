@@ -116,12 +116,13 @@ void Parser::namespace_decl(bool inlined) {
 void Parser::declare_alias(const string &name, Ty t, Loc loc,
                            const Args &values) {
   alias(name, t, loc);
-  if (ctx.opt.dialect.year < 26 || (!fn && values.empty()))
+  bool local = block_scope();
+  if (ctx.opt.dialect.year < 26 || (!local && values.empty()))
     return;
   auto &store = reflections(ctx);
-  auto id = fn ? store.local_alias(name, store.type(t), loc, fn)
-               : store.alias(qualify(name), t, loc);
-  if (fn)
+  auto id = local ? store.local_alias(name, store.type(t), loc, fn)
+                  : store.alias(qualify(name), t, loc);
+  if (local)
     id = scopes.back().alias_reflections.try_emplace(name, id).first->second;
   if (!values.empty())
     store.annotate(id, values);
@@ -155,10 +156,12 @@ void Parser::using_decl() {
         ctx.declarations.bind(ctx.declarations.directives[ns], *target, loc);
     }
   } else {
+    bool member = owner && !block_scope();
     bool first = true;
     do {
       take("typename");
-      auto name = qualified_id(true);
+      string qualifier;
+      auto name = qualified_id(true, nullptr, nullptr, &qualifier);
       attributes();
       if (first && take("=")) {
         auto values = std::exchange(annotations, {});
@@ -167,12 +170,12 @@ void Parser::using_decl() {
         break;
       }
       first = false;
-      if (owner && !fn && inherit_constructors(name, loc))
+      if (member && inherit_constructors(name, qualifier, loc))
         continue;
       if (auto t = lookup_type(name)) {
         require_type_access(name, loc);
         alias(unqualified(name), t, loc);
-      } else if (owner && !fn && import_member(name, loc)) {
+      } else if (member && import_member(name, loc)) {
         continue;
       } else if (auto v = lookup(name)) {
         require_access(*v, loc);
@@ -712,6 +715,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                                                           : nullptr);
     }
     bool member_template = global && owner && specialization == name;
+    bool unit_local =
+        global && (ns.contains("__anonymous") || local_specialization ||
+                   (owner && owner->type->unit_local));
     if (block_extern && !ns.empty())
       name = ns + "::" + name;
     // [class.static.data] An in-class integral constant keeps its
@@ -734,11 +740,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
             diagnostic(d.loc, "conflicting declaration of '" + name + "'",
                        "E.decl.redefinition");
           if (!prev->constant) {
-            prev->is_static = false;
-            prev->inline_storage = external_member;
+            prev->is_static = unit_local || prev->owner->type->unit_local;
+            prev->inline_storage = external_member && !prev->is_static;
             if (prev->image) {
-              prev->image->local = false;
-              prev->image->weak = external_member;
+              prev->image->local = prev->is_static;
+              prev->image->weak = prev->inline_storage;
             }
           }
           continue;
@@ -791,15 +797,18 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       v->is_static = spec.is_static;
     }
     if (storage == Storage::Global) {
+      unit_local |= v->owner && v->owner->type->unit_local;
       v->inline_storage = (global &&
                            (spec.inline_decl ||
                             ((field || member_template) && spec.constant)) &&
-                           (!spec.is_static || field || member_template) &&
-                           !ns.contains("__anonymous")) ||
+                           (!spec.is_static || field || member_template)) ||
                           (v->block_static && fn && fn->weak);
       if (global && !field && v->owner && external_member)
         v->inline_storage = true;
-      if (v->inline_storage)
+      if (unit_local) {
+        v->inline_storage = false;
+        v->is_static = true;
+      } else if (v->inline_storage)
         v->is_static = false;
       v->symbol = global || block_extern
                       ? (c_link ? unqualified(name) : name)
@@ -1193,7 +1202,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.access = member_access;
   if (friend_class && spec.friend_decl)
     current.hidden_in.push_back(friend_class);
-  current.local = (!owner && spec.is_static) || ns.contains("__anonymous");
+  current.local = (!owner && spec.is_static) || ns.contains("__anonymous") ||
+                  local_specialization || (owner && owner->type->unit_local) ||
+                  (friend_class && friend_class->type->unit_local);
   if (exporting && !owner && current.local)
     diagnostic(d.loc, "cannot export a function with internal linkage",
                "E.module.linkage");
@@ -1203,7 +1214,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     auto param = v->type;
     if (param->ref())
       param = param->elem;
-    if (param->object() && param->record->lambda)
+    if (param->unit_local || (param->object() && param->record->lambda))
       current.local = true;
   }
   // Class-specific allocation and deallocation functions are static
@@ -1468,10 +1479,23 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     }
     current.symbol = target->symbol;
     current.pattern = target->pattern;
-    current.function_template = current.explicit_specialization = true;
+    current.explicit_specialization = true;
+    current.function_template = target->function_template;
+    if (current.owner) {
+      current.declared_at = target->declared_at;
+      current.access = target->access;
+      current.is_static = target->is_static;
+      current.is_virtual = target->is_virtual;
+      current.is_override = target->is_override;
+      current.is_final = target->is_final;
+      current.explicit_ctor = target->explicit_ctor;
+      current.vslot = target->vslot;
+      current.weak = current.inline_decl = spec.inline_decl || current.constant;
+    }
     current.template_order = target->template_order;
     current.constrained = target->constrained;
     current.local = target->local;
+    current.weak &= !current.local;
   }
   auto &set = ctx.overloads[current.name];
   Function *f = nullptr;
@@ -1537,6 +1561,21 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         matches = false;
     if (!matches)
       continue;
+    // An out-of-class template definition may arrive after a member
+    // has been explicitly specialized. It still defines other instances.
+    if (external_member && current.instantiated &&
+        prev->explicit_specialization && prev->is_const == current.is_const &&
+        prev->is_volatile == current.is_volatile &&
+        prev->ref_qualifier == current.ref_qualifier) {
+      if (!take(";")) {
+        skip_ctor_initializers();
+        if (is("try"))
+          skip_statement();
+        else
+          group("{", "}");
+      }
+      return prev;
+    }
     if (current.owner && prev->is_static != current.is_static &&
         !(current.owner->complete && d.name.contains("::")))
       diagnostic(d.loc,
@@ -1590,8 +1629,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       current.is_override = prev->is_override;
       current.vslot = prev->vslot;
       current.explicit_ctor = prev->explicit_ctor;
-      current.weak =
-          current.constant || spec.inline_decl || current.instantiated;
+      current.weak = !current.local && (current.constant || spec.inline_decl ||
+                                        current.instantiated);
       if (dtor && !current.explicit_noexcept)
         current.no_throw = prev->no_throw;
     }
@@ -1665,7 +1704,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     merge_contracts(current, *prev);
     f = prev;
     current.exported = prev->exported;
-    current.body_requested = prev->body_requested;
+    current.body_use = prev->body_use;
     current.instantiation = prev->instantiation;
     current.inline_decl |= prev->inline_decl;
     current.declared_at = prev->declared_at;
@@ -1812,7 +1851,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     function_body(f);
   // An out-of-class definition can follow its first use. Unlike inline
   // members it is installed after record_body has processed the vtable.
-  if (external_member && (f->is_virtual || f->body_requested))
+  if (external_member && (f->is_virtual || f->body_requested()))
     require_body(f, d.loc);
   return f;
 }
@@ -1862,13 +1901,19 @@ void Parser::require_body(Function *f, const Loc &use) {
   }
   // An inline static data initializer can take a member's address
   // before record_body installs the saved definition environments.
+  auto request = [&] {
+    if (!fn || !fn->instantiated)
+      f->body_use = Function::BodyUse::Direct;
+    else if (!f->body_requested())
+      f->body_use = Function::BodyUse::InInstantiation;
+  };
   if (!ctx.delayed.contains(f)) {
     if (f->owner && (!f->owner->complete || (f->instantiated && !f->defined)))
-      f->body_requested = true;
+      request();
     return;
   }
   if (ctx.delayed.at(f).tokens.empty()) {
-    f->body_requested = true;
+    request();
     return;
   }
   auto saved = std::move(ctx.delayed.at(f));

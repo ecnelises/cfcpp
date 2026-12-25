@@ -23,15 +23,34 @@ Function *Parser::specialization_target(const Function &current,
     args.push_back(value);
   }
   Overloads matches;
-  if (ctx.generic.contains(name)) {
+  auto compatible = [&](Function *candidate) {
+    return candidate->variadic == current.variadic &&
+           candidate->result == current.result &&
+           candidate->is_const == current.is_const &&
+           candidate->is_volatile == current.is_volatile &&
+           candidate->ref_qualifier == current.ref_qualifier &&
+           candidate->explicit_object() == current.explicit_object() &&
+           std::ranges::equal(
+               candidate->params, current.params,
+               [](auto a, auto b) { return a->type->plain == b->type->plain; });
+  };
+  if (current.owner) {
+    // [temp.expl.spec] Non-template members of implicit class
+    // specializations can be specialized independently of their siblings.
+    auto instance = ctx.instances.find(current.owner->type);
+    if (instance != ctx.instances.end() &&
+        !instance->second.explicit_specialization) {
+      auto methods = current.owner->methods;
+      for (auto method : methods)
+        if (method->name == name && !method->function_template &&
+            compatible(method) && eligible(method))
+          matches.push_back(method);
+    }
+  } else if (ctx.generic.contains(name)) {
     auto candidates = specialize(name, declaration.pattern, args, loc, nullptr,
                                  nullptr, signature);
     for (auto f : candidates) {
-      if (f->owner || f->variadic != current.variadic ||
-          f->result != current.result ||
-          !std::ranges::equal(f->params, current.params, [](auto a, auto b) {
-            return a->type->plain == b->type->plain;
-          }))
+      if (f->owner || !compatible(f))
         continue;
       matches.push_back(f);
     }
@@ -56,7 +75,8 @@ Function *Parser::specialization_target(const Function &current,
                "E.template.specialization");
   if (written_instantiation == Instantiation::Implicit &&
       !target->explicit_specialization &&
-      (target->body || target->body_requested ||
+      (target->body || target->body_use == Function::BodyUse::Direct ||
+       (!target->owner && target->body_requested()) ||
        target->instantiation != Instantiation::Implicit))
     diagnostic(loc,
                "explicit specialization of '" + name + "' after instantiation",

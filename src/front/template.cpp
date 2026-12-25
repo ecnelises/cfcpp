@@ -94,6 +94,8 @@ Ty Template::placeholder(TypeSystem &types) {
   if (!template_name) {
     template_name = types.add({K::Deduced, name});
     template_name->deduction = this;
+    template_name->unit_local =
+        scope.contains("__anonymous") || (owner && owner->type->unit_local);
   }
   return template_name;
 }
@@ -867,20 +869,21 @@ void Parser::template_decl(bool external) {
   if (qualifier_size)
     def.body.erase(def.body.begin() + qualifier,
                    def.body.begin() + qualifier + qualifier_size);
-  if (action != Instantiation::Implicit &&
-      (def.alias || def.variable || qualified_member))
+  if (action != Instantiation::Implicit && (def.alias || def.variable))
     diagnostic(loc, "unsupported explicit instantiation",
                "E.template.instantiation");
-  if (qualified_member && member_definition(def, prefix))
-    return;
-  if (!owner && !qualified_member && def.params.empty() && !def.record &&
-      !def.alias && !def.variable) {
+  // A concrete class specialization supplies the declaration of an
+  // ordinary member. Bind it now, before the generic out-of-class
+  // definition path tries to match an enclosing template-head.
+  if (!owner && def.params.empty() && !def.record && !def.alias &&
+      !def.variable) {
     if (exporting)
       diagnostic(loc, "an explicit specialization cannot be exported",
                  "E.module.export");
     Parser declaration(ctx, def.body);
     declaration.ns = def.scope;
     declaration.scopes = scopes;
+    declaration.external_member = qualified_member;
     declaration.written_specialization = &def;
     declaration.written_instantiation = action;
     declaration.translation_unit();
@@ -889,6 +892,8 @@ void Parser::template_decl(bool external) {
                  "E.template.specialization");
     return;
   }
+  if (qualified_member && member_definition(def, prefix))
+    return;
   if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
     def.is_concept = true;
     auto equal = std::ranges::find(def.body, "=", &Token::text);
@@ -1129,9 +1134,11 @@ string Parser::bind(const Template &def, vector<Tokens> args,
                               call_args[i]->lvalue))
         return {};
     }
-    // A converting constructor's own candidate set is checked without
-    // further user-defined conversions by best_overload.
-    if (!address_target && !def.guide && !def.constructor)
+    // Constructors and deduction guides check conversions after their
+    // own substitutions. Projected guides can have newly named class
+    // parameters that never occurred in the original token stream.
+    if (!address_target && !def.guide && !def.constructor &&
+        !std::ranges::any_of(def.params, &TemplateParam::class_parameter))
       for (size_t i = 0; i < std::min(fixed_count, count); ++i)
         if (!deduction.convertible(forms[i], call_args[i]))
           return {};
@@ -1153,6 +1160,10 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       type.scopes = def.environment;
       type.scopes.push_back(scopes.back());
       type.template_depth = template_depth;
+      // A template parameter following a deduced pack may expand it
+      // in its type, independently of any expansion in the signature.
+      if (!scopes.back().packs.empty())
+        type.expand_packs();
       declared = type.type_id();
       // [temp.arg.nontype] A placeholder for a deduced class type uses
       // deduction guides before the invented declaration is initialized.
@@ -1182,6 +1193,7 @@ string Parser::bind(const Template &def, vector<Tokens> args,
                      loc, Storage::Enumerator);
     v->constant = true;
     v->folded = argument.expression;
+    scopes.back().local_arguments |= v->type->unit_local || argument.unit_local;
     scopes.back().vars[name] = v;
     if (deduced_type)
       key += v->type->plain->name + "=";
@@ -1235,6 +1247,10 @@ string Parser::bind(const Template &def, vector<Tokens> args,
       value.owner = def.friend_class ? def.friend_class : def.owner;
       value.scopes = def.environment;
       value.scopes.push_back(scopes.back());
+      if (!scopes.back().packs.empty() && !value.done() &&
+          !deduced.contains(param.name) &&
+          !deduction.values.contains(param.name))
+        value.expand_packs();
     }
     value.template_depth = template_depth;
     if (i < explicit_count && !def.record && !def.variable && !def.alias) {
@@ -1328,6 +1344,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
     return literal(loc, value, K::Bool);
   }
   if (!ctx.globals.contains(key)) {
+    p.local_specialization = p.scopes.back().local_arguments;
     auto instance = template_instance(def, p.scopes.back());
     auto choice = p.select_specialization(def, instance, key, loc);
     auto &selected = choice ? *choice->first : def;
@@ -1530,6 +1547,7 @@ Overloads Parser::specialize(const string &name,
           p.scopes = def->environment;
           p.scopes.push_back(std::move(bindings));
           p.specialization = key;
+          p.local_specialization = p.scopes.back().local_arguments;
           p.instantiate_function(*def);
         }
         if (ctx.instantiated.contains(key)) {

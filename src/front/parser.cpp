@@ -445,7 +445,8 @@ void Parser::resolve_qualifier(string &name, const Loc &loc) const {
       name = "::" + *target;
   }
 }
-string Parser::qualified_id(bool ops, Record *object, Ty *conversion) {
+string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
+                            string *qualifier) {
   string name = take("::") ? "::" : "";
   if (is("[:")) {
     auto where = peek().loc;
@@ -496,6 +497,10 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion) {
     }
     if ((is("::") && is("*", 1)) || !take("::"))
       break;
+    // A using-declarator can inherit a constructor through an alias
+    // template. Keep the terminal identifier before canonicalization.
+    if (qualifier)
+      *qualifier = part.text;
     resolve_qualifier(name, part.loc);
     name += "::";
     take("template");
@@ -671,16 +676,23 @@ void Parser::declare(Variable *v, bool injected) {
   table[v->name] = v;
 }
 void Parser::alias(string name, Ty t, Loc loc) {
-  auto &table = fn ? scopes.back().names : ctx.names;
-  if (!fn)
+  // The enclosing function stays active while parsing a local class.
+  // Keep a member alias available through its class after block lookup
+  // has left the class scope.
+  bool local = block_scope();
+  auto &table = local ? scopes.back().names : ctx.names;
+  if (!local)
     name = qualify(name);
   if (table.contains(name) && table.at(name) != t)
     diagnostic(loc, "conflicting type alias '" + name + "'");
   table[name] = t;
-  if (ctx.opt.dialect.year >= 26 && !fn && (name != t->name || t->k == K::Info))
+  if (fn && !local)
+    scopes.back().names[unqualified(name)] = t;
+  if (ctx.opt.dialect.year >= 26 && !local &&
+      (name != t->name || t->k == K::Info))
     reflections(ctx).locations.try_emplace(name, loc);
   publish(name, t);
-  if (owner && !fn) {
+  if (owner && !local) {
     ctx.type_access[name] = {owner, member_access};
     owner->declared_types.try_emplace(name, ++owner->declaration_count);
   }

@@ -315,6 +315,9 @@ void DeductionGuide::gather(Parser &use, const Template &target,
               out.insert(out.end(), injected.begin(), injected.end());
               out.push_back({Kind::Punct, ";", loc});
             }
+            // A delegation such as C(*it, last) supplies expressions
+            // to the chosen constructor. It cannot introduce a guide.
+            scan.skip_ctor_initializers();
           } else
             scan.group("(", ")");
           field = false;

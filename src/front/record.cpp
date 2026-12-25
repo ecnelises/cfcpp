@@ -26,6 +26,17 @@ Ty Parser::record(bool define) {
                          : "__anonymous_record_" + to_string(ctx.unique++);
   auto full = qualify(name);
   Ty t = lookup_type(name);
+  if (!fn && !owner && !name.contains("::")) {
+    auto binding = ctx.declarations.types.find(full);
+    if (binding != ctx.declarations.types.end() && !binding->second.epoch) {
+      t = ctx.names.at(full);
+      if (t->record->is_union != key.is("union"))
+        diagnostic(key.loc, "class key does not match friend declaration",
+                   "E.friend.type");
+      if (!define)
+        ctx.declarations.bind(ctx.declarations.types, full, key.loc);
+    }
+  }
   if (exporting && !owner && define && t && t->name == full &&
       (is("{") || is(";") || is(":") || is("final")) &&
       !ctx.modules->exported_names.contains(full))
@@ -41,24 +52,28 @@ Ty Parser::record(bool define) {
       diagnostic(key.loc, "unknown class '" + name + "'");
     // Template keys and member symbols use qualified type names. Keep the
     // injected name intact and distinguish even disjoint local declarations.
-    if (fn && !unnamed && !name.contains("::"))
+    bool local = block_scope();
+    if (local && !unnamed && !name.contains("::"))
       full = qualify(".__local." + to_string(ctx.unique++) + "::" + name);
     auto &r = ctx.records.emplace_back(full, key.loc);
     t = ty.add({K::Record, full});
     t->record = &r;
+    t->unit_local = ns.contains("__anonymous") || (fn && fn->local) ||
+                    (owner && owner->type->unit_local);
     r.type = t;
     r.is_union = key.is("union");
     r.is_class = key.is("class");
     r.enclosing = owner;
     r.enclosing_function = fn;
-    if (owner && !fn) {
+    if (owner && !local) {
       ctx.type_access[full] = {owner, member_access};
       owner->declared_types.try_emplace(full, ++owner->declaration_count);
     }
     if (fn)
       scopes.back().names[name] = t;
-    else
-      ctx.names[full] = t;
+    // Canonical paths for local declarations carry a unique block
+    // component. They support qualified lookup without leaking a spelling.
+    ctx.names[full] = t;
   }
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
@@ -68,6 +83,47 @@ Ty Parser::record(bool define) {
     publish(full, t);
   if (take("final"))
     t->record->is_final = true;
+  if (define && (is(":") || is("{"))) {
+    if (t->record->complete || ctx.pending_member_classes.contains(t))
+      diagnostic(key.loc, "redefinition of class '" +
+                              (fn ? name : t->record->name) + "'");
+    t->record->is_class = key.is("class");
+    // [temp.inst] An implicit instantiation declares its member classes.
+    // Even a base class can still be incomplete at this point, as in a
+    // cursor derived from the eventual CRTP view.
+    auto enclosing = owner;
+    while (enclosing && !enclosing->primary_template)
+      enclosing = enclosing->enclosing;
+    if (enclosing && !fn && !unnamed && !owner->complete &&
+        !owner->anonymous_union && !t->record->primary_template &&
+        !specialization.empty() &&
+        !ctx.instances.at(enclosing->type).explicit_specialization) {
+      auto first = pos;
+      if (take(":")) {
+        while (!done() && !is("{")) {
+          if (is("("))
+            group("(", ")");
+          else if (is("["))
+            group("[", "]");
+          else
+            pop();
+        }
+      }
+      group("{", "}");
+      DelayedBody body{Tokens(tokens.begin() + first, tokens.begin() + pos),
+                       scopes, ns, owner, template_depth};
+      ctx.pending_member_classes.emplace(
+          t, PendingMemberClass{std::move(body), specialization, member_access,
+                                alignment});
+      return t;
+    }
+  }
+  finish_record(t, key.loc, unnamed, define, alignment);
+  return t;
+}
+
+void Parser::finish_record(Ty t, const Loc &loc, bool unnamed, bool define,
+                           int alignment) {
   // Instantiating a base or a member can build a vtable in a separate
   // parser. Its overrides may depend on members of this class that have
   // not been declared yet. Share the queue across those parsers and
@@ -81,15 +137,11 @@ Ty Parser::record(bool define) {
   if (take(":"))
     base_clause(t->record);
   if (is("{") && define) {
-    if (t->record->complete)
-      diagnostic(key.loc, "redefinition of class '" +
-                              (fn ? name : t->record->name) + "'");
     if (owner && owner->anonymous_union)
-      diagnostic(key.loc, "nested type in an anonymous union",
-                 "E.union.anonymous");
+      diagnostic(loc, "nested type in an anonymous union", "E.union.anonymous");
     // [class.union.anon] An unnamed type followed by a declarator
     // declares ordinary objects, not an anonymous union object.
-    if (unnamed && key.is("union")) {
+    if (unnamed && t->record->is_union) {
       size_t depth = 0;
       for (size_t i = pos; i + 1 < tokens.size(); ++i) {
         if (tokens[i].is("{"))
@@ -100,10 +152,9 @@ Ty Parser::record(bool define) {
         }
       }
     }
-    t->record->is_class = key.is("class");
     record_body(t->record);
     if (alignment && t->record->align > alignment)
-      diagnostic(key.loc, "alignas weakens natural alignment");
+      diagnostic(loc, "alignas weakens natural alignment");
   }
   ctx.pending_bodies = pending.parent;
   for (auto f : pending.bodies) {
@@ -112,8 +163,8 @@ Ty Parser::record(bool define) {
     else
       require_body(f, f->loc);
   }
-  return t;
 }
+
 void Parser::conversion_declaration(Spec spec, size_t start) {
   auto loc = need("operator").loc;
   auto type_start = pos;
@@ -336,7 +387,8 @@ void Parser::record_body(Record *r) {
       method->body = nullptr;
   }
   for (auto method : r->methods)
-    if (method->body_requested && method->defaulted && transfer_member(*method))
+    if (method->body_requested() && method->defaulted &&
+        transfer_member(*method))
       require_body(method, method->loc);
   // Both defaults can depend on the layout of an enclosing class.
   // Check ordinary declarations even if no caller uses the default.
@@ -378,7 +430,7 @@ void Parser::record_body(Record *r) {
       if (f->instantiated && f->is_virtual)
         ctx.pending_bodies->push_back(f);
       else if ((!f->instantiated && !library_body) || f->is_virtual ||
-               f->body_requested)
+               f->body_requested())
         require_body(f, f->loc);
     }
     deferred.resize(pending_start);
@@ -433,6 +485,8 @@ Ty Parser::enumeration(bool define) {
     else {
       t = ty.add({K::Enum, full, base->size(), base->align()});
       t->elem = base;
+      t->unit_local = ns.contains("__anonymous") || (fn && fn->local) ||
+                      (owner && owner->type->unit_local);
       t->scoped = scoped;
       t->fixed_base = fixed;
     }

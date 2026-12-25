@@ -78,6 +78,9 @@ struct Type {
   Record *record = nullptr;
   Template *deduction = nullptr;
   bool needs_info = false;
+  // Specializations involving this type cannot share code or objects
+  // with a specialization in another translation unit [basic.link].
+  bool unit_local = false;
   // Function cv/ref qualification belongs to the signature, independently
   // of the top-level cv on a pointer to that function.
   bool function_const = false, function_volatile = false, no_throw = false;
@@ -304,7 +307,12 @@ struct Function {
   bool is_const = false, is_volatile = false, is_static = false, c_link = false,
        is_deleted = false, ctor = false, dtor = false;
   bool instantiated = false, defined = false, defaulted = false;
-  bool body_requested = false;
+  // An unresolved request made while instantiating another body can
+  // bind at the end of the translation unit. A direct call has already
+  // committed to the primary at its point of instantiation.
+  enum class BodyUse { None, InInstantiation, Direct };
+  BodyUse body_use = BodyUse::None;
+  bool body_requested() const { return body_use != BodyUse::None; }
   bool source_location = false;
   std::optional<uint64_t> literal_max;
   bool ordinary_return = false, no_return = false;
@@ -453,6 +461,7 @@ struct Scope {
   // from that point and only in this scope.
   bool ambiguous_placeholder = false;
   bool substatement = false;
+  bool local_arguments = false;
   Map<Ty> names;
   // A bound template keeps the argument's identity but uses the
   // parameter's template-head (including its own default arguments).
@@ -586,6 +595,20 @@ struct ClassBinding {
   const Template *pattern;
   Scope scope;
 };
+// A member class has a stable type as soon as its enclosing class is
+// instantiated. Its base-clause and body use the enclosing bindings.
+struct PendingMemberClass {
+  DelayedBody definition;
+  string specialization;
+  Access access;
+  int alignment;
+  struct Member {
+    const MemberDefinition *definition;
+    Ty outer;
+    Scope binding;
+  };
+  vector<Member> members;
+};
 struct ActiveConstraint {
   std::pair<const Template *, string_view> identity;
   Loc loc;
@@ -644,6 +667,7 @@ struct Context {
   std::unordered_map<Variable *, StaticDefinition> static_definitions;
   Map<Ty> type_instances;
   std::unordered_map<Ty, ClassBinding> pending_classes;
+  std::unordered_map<Ty, PendingMemberClass> pending_member_classes;
   std::unordered_map<const Template *, ClassMembers> class_members;
   std::unordered_map<Ty, TemplateInstance> instances;
   Map<string> namespace_alias;

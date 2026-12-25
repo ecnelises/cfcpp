@@ -674,7 +674,7 @@ bool Parser::merge_redeclaration(Template &def,
           p.constrained = f->constrained;
           if (std::ranges::any_of(def.params, &TemplateParam::pack))
             p.expand_signature(def);
-          bool requested = f->body_requested;
+          bool requested = f->body_requested();
           p.instantiate_function(def);
           f->pattern = previous;
           f->first_declaration = previous->first_declaration;

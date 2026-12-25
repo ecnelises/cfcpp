@@ -51,7 +51,8 @@ std::optional<Tokens> substitute_alias(const Context &ctx,
       if (token.id() && !alias.scope.empty() && !(it - 1)->is("::") &&
           it + 1 != alias.body.end() && !(it + 1)->is("::")) {
         auto qualified = alias.scope + "::" + token.text;
-        if (ctx.names.contains(qualified))
+        if (ctx.names.contains(qualified) ||
+            ((it + 1)->is("<") && ctx.generic.contains(qualified)))
           token.text = "::" + qualified;
       }
       continue;

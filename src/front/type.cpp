@@ -94,6 +94,10 @@ ir::Type Type::ir_type() const {
   }
 }
 Ty TypeSystem::add(Type type) {
+  if ((type.elem && type.elem->unit_local) ||
+      (type.member() && type.record->type->unit_local) ||
+      std::ranges::any_of(type.params, &Type::unit_local))
+    type.unit_local = true;
   auto &t = pool.emplace_back(std::move(type));
   if (!t.plain)
     t.plain = &t;

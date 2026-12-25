@@ -65,7 +65,8 @@ class ModuleGraph {
   Map<ModuleUnit *> providers;
   Map<string> domains;
   // The serialized names have an independent lifetime from the AST.
-  std::unordered_map<const ModuleUnit *, Json> expected_exports, observed_exports;
+  std::unordered_map<const ModuleUnit *, Json> expected_exports,
+      observed_exports;
   Json export_index(const PublicNames &names) const;
   std::unordered_set<ModuleUnit *> visiting, completed;
   vector<ModuleUnit *> roots, ordered;

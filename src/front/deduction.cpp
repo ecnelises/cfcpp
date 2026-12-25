@@ -99,6 +99,9 @@ Ty Parser::name_class(const Template &def, const string &key, Loc loc) {
   auto type = ty.add({K::Record, key});
   r.type = type;
   type->record = &r;
+  type->unit_local = def.scope.contains("__anonymous") ||
+                     (def.owner && def.owner->type->unit_local) ||
+                     scopes.back().local_arguments;
   r.enclosing = def.owner;
   r.primary_template = &def;
   for (auto &token : def.body) {
@@ -120,6 +123,27 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   if (!type || !type->object() || type->record->complete)
     return;
   type = type->plain;
+  if (auto pending = ctx.pending_member_classes.extract(type)) {
+    auto &member = pending.mapped();
+    auto &body = member.definition;
+    Parser p(ctx, std::move(body.tokens));
+    p.scopes = std::move(body.scopes);
+    p.owner = body.owner;
+    p.ns = std::move(body.ns);
+    p.template_depth = std::max(template_depth, body.depth);
+    p.specialization = std::move(member.specialization);
+    p.member_access = member.access;
+    try {
+      p.finish_record(type, type->record->loc, false, true, member.alignment);
+      for (auto &definition : member.members)
+        p.define_member(*definition.definition, definition.outer,
+                        std::move(definition.binding));
+    } catch (Error &error) {
+      note_instantiation(error, ctx.opt, loc, type->name);
+      throw;
+    }
+    return;
+  }
   auto it = ctx.pending_classes.find(type);
   if (it == ctx.pending_classes.end())
     return;

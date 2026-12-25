@@ -4,14 +4,14 @@
 namespace cf::front {
 // [class.qual], [namespace.udecl] A typedef or a template parameter in
 // using T::T may already have been resolved by qualified_id.
-bool Parser::inherit_constructors(const string &name, const Loc &loc) {
+bool Parser::inherit_constructors(const string &name, string_view qualifier,
+                                  const Loc &loc) {
   auto path = scope_of(name);
   if (path.empty())
     return false;
   auto id = unqualified(name);
   auto spelling = unqualified(path);
-  if (spelling.substr(0, spelling.find('<')) != id &&
-      !(pos >= 3 && tokens[pos - 3].text == id && tokens[pos - 2].is("::")))
+  if (qualifier != id && spelling.substr(0, spelling.find('<')) != id)
     return false;
   auto type = lookup_type(path);
   if (!type || !type->object())

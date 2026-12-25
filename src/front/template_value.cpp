@@ -111,8 +111,18 @@ TemplateValue parameter_image(Context &ctx, Variable temp) {
   });
   std::ranges::sort(data.fixups, {}, &ir::Fixup::offset);
   string key = "obj" + hex_bytes(data.bytes) + variants(data.active);
+  bool local = type->unit_local;
   for (auto &fix : data.fixups) {
     check_address(ctx, fix.symbol, loc);
+    // The key contains symbolic relocations. A static object or function
+    // in another unit can have exactly the same spelling.
+    local |= std::ranges::any_of(ctx.variables,
+                                 [&](const Variable &v) {
+                                   return v.is_static && v.symbol == fix.symbol;
+                                 }) ||
+             std::ranges::any_of(ctx.functions, [&](const Function &f) {
+               return f.local && f.symbol == fix.symbol;
+             });
     key += "_p" + to_string(fix.offset) + "_" + referent(fix);
   }
   // A plain relocation lowers directly to a symbol. A subobject also
@@ -125,11 +135,15 @@ TemplateValue parameter_image(Context &ctx, Variable temp) {
     if (fix.hi < 0 && fix.path.empty()) {
       auto result = ctx.make(N::ConstantAddress, loc, type, {}, fix.symbol);
       result->bits = uint64_t(fix.addend);
-      return {result, std::move(key)};
+      return {result, std::move(key), local};
     }
   }
   auto &canonical = ctx.parameter_objects[type->name + "=" + key];
   if (!canonical) {
+    if (local) {
+      temp.is_static = data.local = true;
+      temp.inline_storage = data.weak = false;
+    }
     temp.symbol = data.name = "_ZTA" + hex_bytes(type->name) + "_" + key;
     canonical = &ctx.variables.emplace_back(std::move(temp));
     canonical->folded = nullptr;
@@ -139,7 +153,7 @@ TemplateValue parameter_image(Context &ctx, Variable temp) {
     use->type = type;
     use->lvalue = false;
   }
-  return {use, std::move(key)};
+  return {use, std::move(key), local};
 }
 TemplateValue template_value(Context &ctx, Expr expr) {
   if (!expr->type)

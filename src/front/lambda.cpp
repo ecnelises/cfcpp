@@ -95,6 +95,8 @@ Expr Parser::lambda() {
   closure.enclosing = owner;
   closure.enclosing_function = fn;
   closure.type = ty.add({K::Record, closure.name});
+  closure.type->unit_local = ns.contains("__anonymous") || (fn && fn->local) ||
+                             (owner && owner->type->unit_local);
   closure.type->record = &closure;
   // Qualified lookup canonicalizes aliases such as decltype(lambda) to
   // the internal closure name before looking up operator().
@@ -381,6 +383,7 @@ Expr Parser::lambda() {
   dst.insert(dst.end(), body.begin(), body.end());
   invent_parameters(def);
   if (!def.params.empty()) {
+    def.capture_lookup(ctx.declarations.epoch);
     auto &saved = ctx.templates.emplace_back(std::move(def));
     ctx.generic[saved.name].push_back(&saved);
   } else {

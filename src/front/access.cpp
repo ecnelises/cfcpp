@@ -274,12 +274,21 @@ bool Parser::friend_type(Record &record, bool pattern) {
       return true;
     }
     if (!type && elaborated && !name.contains("::")) {
-      auto &r = ctx.records.emplace_back(full, loc);
-      r.is_class = key.is("class");
-      r.is_union = key.is("union");
-      type = r.type = ty.add({K::Record, full});
-      type->record = &r;
-      ctx.names[full] = type;
+      // A template can be instantiated after the friend has acquired
+      // a definition. Its visibility at the definition point is separate
+      // from the identity of the introduced namespace class.
+      if (auto known = ctx.names.find(full); known != ctx.names.end())
+        type = known->second;
+      else {
+        auto &r = ctx.records.emplace_back(full, loc);
+        r.is_class = key.is("class");
+        r.is_union = key.is("union");
+        type = r.type = ty.add({K::Record, full});
+        type->record = &r;
+        type->unit_local = ns.contains("__anonymous");
+        ctx.names[full] = type;
+        ctx.declarations.types.emplace(full, DeclarationIndex::Point{0, loc});
+      }
     }
     if (!type)
       diagnostic(loc, "unknown friend type '" + name + "'", "E.lookup.type");

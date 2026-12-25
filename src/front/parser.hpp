@@ -83,6 +83,7 @@ class Parser {
   bool c_link = false, constrained = false;
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
   string specialization;
+  bool local_specialization = false;
   bool instantiating_function = false;
   int template_order = 0;
   int local_static_index = 0;
@@ -146,6 +147,9 @@ class Parser {
   void skip_statement();
   string qualify(string_view name) const;
   string scope_name() const;
+  // A local class has an enclosing function even while its own
+  // member-specification supplies the active declaration scope.
+  bool block_scope() const { return fn && !scopes.back().class_scope; }
   Record *member_owner(Record *record, const string &name, Loc loc,
                        bool as_template = false) const;
   bool friend_type(Record &record, bool pattern);
@@ -156,7 +160,8 @@ class Parser {
   void require_access(const Variable &v, const Loc &loc,
                       Record *through = nullptr) const;
   void require_type_access(const string &name, const Loc &loc) const;
-  bool inherit_constructors(const string &name, const Loc &loc);
+  bool inherit_constructors(const string &name, string_view qualifier,
+                            const Loc &loc);
   void inherited_candidates(Overloads &result, Record &record, const Args &args,
                             const Loc &loc, bool implicit);
   Overloads converting_constructors(const string &name, const Args &args,
@@ -177,7 +182,7 @@ class Parser {
   vector<string> ordinary_paths(const string &name, const Loc *use,
                                 bool as_template = false) const;
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
-                      Ty *conversion = nullptr);
+                      Ty *conversion = nullptr, string *qualifier = nullptr);
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false,
                  const Loc *use = nullptr) const;
@@ -246,6 +251,8 @@ class Parser {
                                size_t start, Tokens conversion = {});
   void skip_ctor_initializers();
   Ty enumeration(bool define);
+  void finish_record(Ty type, const Loc &loc, bool unnamed, bool define,
+                     int alignment);
   void record_body(Record *r);
   void complete_special_members(Record &record);
   Tokens capture_initializer(const Loc &loc, bool parameter, bool equal);

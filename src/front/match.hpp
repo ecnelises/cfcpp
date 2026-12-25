@@ -17,6 +17,7 @@ void merge_template_defaults(Template &target, const Template &source, Loc loc);
 struct TemplateValue {
   Expr expression;
   string key;
+  bool unit_local = false;
 };
 TemplateValue template_value(Context &ctx, Expr expression);
 TemplateValue parameter_image(Context &ctx, Variable temp);

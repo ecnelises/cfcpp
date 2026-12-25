@@ -64,7 +64,10 @@ void Parser::publish(const string &name, Ty type, Variable *value,
                      Function *function, Template *definition) {
   if (owner || fn || friend_class)
     return;
-  if ((type || value) && !name.contains('<')) {
+  // An out-of-class definition of a nested type retains its member
+  // declaration order. It adds no namespace lookup barrier.
+  if ((type || value) && !name.contains('<') &&
+      !ctx.type_access.contains(name)) {
     auto &index = ctx.declarations;
     auto &loc = pos ? tokens[pos - 1].loc : peek().loc;
     index.bind(type ? index.types : index.objects, name, loc);
@@ -177,7 +180,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
       if (!capture && stored == expected_exports.end())
         return;
       auto index = export_index(scope.published);
-      if (stored != expected_exports.end() && stored->second.dump() != index.dump())
+      if (stored != expected_exports.end() &&
+          stored->second.dump() != index.dump())
         fail(unit.location,
              "exported declarations disagree with module interface",
              "E.module.image");

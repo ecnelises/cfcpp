@@ -5,8 +5,11 @@
 namespace cf::front {
 void DeclarationIndex::bind(Map<Point> &table, const string &path,
                             const Loc &loc, unsigned import_point) {
-  if (!table.contains(path))
-    table.emplace(path, Point{import_point ? import_point : ++epoch, loc});
+  auto [entry, added] = table.try_emplace(path);
+  // A name introduced only by friendship has an identity but no point
+  // of visibility until a matching namespace declaration is seen.
+  if (added || !entry->second.epoch)
+    entry->second = {import_point ? import_point : ++epoch, loc};
 }
 void DeclarationIndex::introduce(const string &path, unsigned entity,
                                  const Loc &loc, unsigned import_point) {
@@ -19,10 +22,9 @@ void DeclarationIndex::introduce(const string &path, unsigned entity,
 
 bool SemanticContext::visible(const Map<DeclarationIndex::Point> &bindings,
                               const string &path) const {
-  if (!definition)
-    return true;
   auto it = bindings.find(path);
-  return it == bindings.end() || it->second.epoch <= definition;
+  return it == bindings.end() ||
+         (it->second.epoch && (!definition || it->second.epoch <= definition));
 }
 
 void LookupBuffer::add(LookupExclusion item) {
@@ -285,7 +287,10 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
         return chain;
       continue;
     }
-    auto id = unqualified(name);
+    // Member lookup may already have replaced an injected class name
+    // D<T>::B with B<T>. Preserve that specialization when following
+    // namespace directives or searching an inline namespace set.
+    auto id = unqualified(path);
     auto group = namespace_paths(scope, id, qualified, visible, limit);
     if (!use || group.size() < 2)
       return group;

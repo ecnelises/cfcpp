@@ -63,6 +63,7 @@ bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
 
 void Scope::bind_type(const TemplateParam &param, const string &id, Ty type) {
   names[id] = type;
+  local_arguments |= type->unit_local;
   if (param.template_params)
     template_heads[id] = std::make_shared<TemplateParam>(param);
 }
