@@ -740,8 +740,15 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   }
   std::ranges::sort(result.friend_classes);
   for (auto *ff : r.friend_functions) {
-    if (!ff || ff->owner || ff->local || ff->is_deleted ||
-        !ff->hidden_in.empty() || !ff->name.starts_with(prefix))
+    bool defaulted_eq = ff && ff->defaulted && !ff->defaulted_late &&
+                        unqualified(ff->name) == "operator==" &&
+                        ff->result->k == K::Bool && ff->params.size() == 2 &&
+                        ff->params[0]->type == ff->params[1]->type;
+    bool hidden_ok = !ff || ff->hidden_in.empty() ||
+                     (defaulted_eq && std::ranges::find(ff->hidden_in, &r) !=
+                                          ff->hidden_in.end());
+    if (!ff || ff->owner || ff->local || (ff->is_deleted && !ff->defaulted) ||
+        !hidden_ok || !ff->name.starts_with(prefix))
       unsupported(r.loc, "an unsupported friend function");
     FriendFunction entry{ff->name.substr(prefix.size()), {}, ff->variadic};
     for (auto *p : ff->params)

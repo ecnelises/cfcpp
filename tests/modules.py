@@ -1487,6 +1487,53 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_friend_defaulted_eq(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_friend_defaulted_eq.cppm",
+                         "semantic-friend-defaulted-eq.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_friend_defaulted_eq.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_friend_defaulted_eq.cfmi")
+            text = (self.path / "semantic_friend_defaulted_eq.cfmi").read_text()
+            saved = json.loads(text)
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"defaulted":true', text)
+            self.assertIn('"hidden_in"', text)
+            (self.path / "semantic_friend_defaulted_eq.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_friend_defaulted_eq.cfmi",
+                        "semantic-friend-defaulted-eq.cpp")
+            self.fixture("semantic_friend_defaulted_eq.cppm")
+            self.invoke("", "-c", "semantic_friend_defaulted_eq.cppm", "-o",
+                        "sfde.o", "--module-semantic-only",
+                        "--module-output=sfde.cfmi")
+            (self.path / "semantic_friend_defaulted_eq.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sfde.cfmi",
+                        "semantic-friend-defaulted-eq.cpp", "sfde.o", "-o",
+                        "sfde-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sfde-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_friend_defaulted_eq;")
+            def bad_defaulted_fn_name(d):
+                f = next(x for x in d["functions"]
+                         if x["name"] == "operator==" and x.get("defaulted"))
+                f["name"] = "operator!="
+            def bad_hidden_record(d):
+                f = next(x for x in d["functions"]
+                         if x["name"] == "operator==" and x.get("defaulted"))
+                f["hidden_in"] = ["Missing"]
+            for corrupt in (bad_defaulted_fn_name, bad_hidden_record):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_friends(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_friends.cppm", "semantic-friends.cpp"):

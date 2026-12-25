@@ -938,6 +938,14 @@ Json ModuleDeclarations::json() const {
       frow["deleted"] = true;
     if (!f.deletion_message.empty())
       frow["deletion_message"] = f.deletion_message;
+    if (f.is_defaulted)
+      frow["defaulted"] = true;
+    if (!f.hidden_in.empty()) {
+      Json::Array hidden;
+      for (auto &h : f.hidden_in)
+        hidden.emplace_back(h);
+      frow["hidden_in"] = std::move(hidden);
+    }
     declarations.push_back(std::move(frow));
   }
   Json::Array patterns;
@@ -1708,6 +1716,17 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       deletion_message = row.at("deletion_message").str();
       require(is_deleted && dialect.year >= 26);
     }
+    bool is_defaulted =
+        !row.get("defaulted").null() && row.at("defaulted").boolean();
+    vector<string> hidden_in;
+    if (!row.get("hidden_in").null()) {
+      require(is_defaulted);
+      for (auto &h : row.at("hidden_in").array()) {
+        auto &hname = h.str();
+        require(!hname.empty());
+        hidden_in.push_back(hname);
+      }
+    }
     Signature f{qualified(row, !c_link),
                 site(row),
                 type(row.at("result")),
@@ -1720,9 +1739,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 row.at("noreturn").boolean(),
                 c_link,
                 is_deleted,
-                std::move(deletion_message)};
+                std::move(deletion_message),
+                is_defaulted,
+                std::move(hidden_in)};
+    if (f.is_defaulted)
+      require(unqualified(f.name) == "operator==" && !f.variadic && !f.c_link &&
+              row.at("parameters").array().size() == 2 &&
+              f.deletion_message.empty());
     require(!f.is_deleted || f.defined);
-    require(!f.no_throw || f.explicit_noexcept);
+    require(!f.no_throw || f.explicit_noexcept || f.is_defaulted);
     FileSet names;
     bool saw_default = false;
     for (auto &p : row.at("parameters").array()) {

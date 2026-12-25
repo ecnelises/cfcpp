@@ -114,6 +114,8 @@ struct ModuleDeclarations {
     bool c_link = false;
     bool is_deleted = false;
     string deletion_message;
+    bool is_defaulted = false;
+    vector<string> hidden_in;
   };
   struct Field {
     string name;

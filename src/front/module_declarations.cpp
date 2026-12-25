@@ -449,12 +449,28 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         continue;
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     }
-    if ((f.weak && !f.is_deleted) || f.local || f.block_only || f.inline_decl ||
-        f.constant || f.instantiated || f.contracts || f.coroutine ||
-        f.return_pattern || f.literal_max || f.constrained ||
-        !f.return_constraint.empty() || f.name.contains("::operator ") ||
-        f.symbol != ctx.mangle(f))
+    bool defaulted_eq = f.defaulted && !f.defaulted_late &&
+                        unqualified(f.name) == "operator==" &&
+                        f.result->k == K::Bool && f.params.size() == 2 &&
+                        f.params[0]->type == f.params[1]->type;
+    if ((f.defaulted && !defaulted_eq) ||
+        (!f.hidden_in.empty() && !defaulted_eq) ||
+        (f.weak && !f.is_deleted && !defaulted_eq) || f.local || f.block_only ||
+        (f.inline_decl && !defaulted_eq) || (f.constant && !defaulted_eq) ||
+        f.instantiated || f.contracts || f.coroutine || f.return_pattern ||
+        f.literal_max || f.constrained || !f.return_constraint.empty() ||
+        f.name.contains("::operator ") || f.symbol != ctx.mangle(f))
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
+    vector<string> hidden_in;
+    for (auto *hr : f.hidden_in) {
+      if (!hr || !hr->name.starts_with(prefix) ||
+          !result.records.contains(hr->name.substr(prefix.size())))
+        unsupported(f.loc, "an unsupported hidden friend class");
+      hidden_in.push_back(hr->name.substr(prefix.size()));
+    }
+    std::ranges::sort(hidden_in);
+    auto dup = std::ranges::unique(hidden_in);
+    hidden_in.erase(dup.begin(), dup.end());
     Signature signature{f.name.substr(prefix.size()),
                         f.loc,
                         Type::capture(ctx, scope, f.result, f.loc),
@@ -467,7 +483,9 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         f.no_return,
                         f.c_link,
                         f.is_deleted,
-                        f.deletion_message};
+                        f.deletion_message,
+                        defaulted_eq,
+                        std::move(hidden_in)};
     for (auto param : f.params) {
       if (param->indeterminate)
         unsupported(param->loc, "attributed parameters");
@@ -1001,6 +1019,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     return false;
   };
   std::unordered_set<string> symbols;
+  vector<std::pair<Record *, Function *>> friend_comparisons;
   auto restore_fn = [&](const Signature &signature) {
     auto &loc = signature.location;
     Function f;
@@ -1018,6 +1037,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     f.c_link = signature.c_link;
     f.is_deleted = signature.is_deleted;
     f.deletion_message = signature.deletion_message;
+    f.defaulted = signature.is_defaulted;
     if (f.is_deleted)
       f.weak = true;
     for (auto &p : signature.parameters) {
@@ -1028,6 +1048,38 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       f.params.push_back(
           ctx.variable(p.name, type, p.location, Storage::Parameter));
     }
+    FileSet seen_hidden;
+    for (const auto &h : signature.hidden_in) {
+      if (!seen_hidden.insert(h).second)
+        fail(loc, "duplicate hidden friend record in module interface",
+             "E.module.image");
+      auto it = ctx.names.find(path(h));
+      if (it == ctx.names.end() || !it->second->object() ||
+          !it->second->record->complete)
+        fail(loc, "unknown hidden friend record in module interface",
+             "E.module.image");
+      f.hidden_in.push_back(it->second->record);
+    }
+    Record *comparison_owner = nullptr;
+    if (signature.is_defaulted) {
+      if (unqualified(signature.name) != "operator==" ||
+          f.result->k != K::Bool || f.params.size() != 2 ||
+          f.params[0]->type != f.params[1]->type || f.variadic || f.c_link)
+        fail(loc, "invalid defaulted equality friend in module interface",
+             "E.module.image");
+      auto param = f.params[0]->type;
+      auto ptype = param->ref() ? param->elem : param;
+      if (!ptype->object() || !ptype->record->complete ||
+          (param->ref() && (param->k != K::Ref || !ptype->is_const)))
+        fail(loc, "invalid defaulted equality friend in module interface",
+             "E.module.image");
+      f.constant = true;
+      f.weak = true;
+      f.defined = true;
+      f.imported = f.is_deleted;
+      f.inline_decl = !f.is_deleted;
+      comparison_owner = ptype->record;
+    }
     // The image never chooses an arbitrary linker symbol. Recompute
     // it using the same canonical types and owner as a source declaration.
     f.symbol = ctx.mangle(f);
@@ -1036,6 +1088,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         ctx.globals.contains(f.name))
       fail(loc, "conflicting module declarations", "E.module.image");
     auto entry = ctx.introduce_function(std::move(f));
+    if (comparison_owner && !entry->is_deleted)
+      friend_comparisons.emplace_back(comparison_owner, entry);
     if (signature.exported)
       scope.publish_function(ctx, entry->name, *entry);
   };
@@ -1068,6 +1122,17 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     if (sig_uses_late_arg(signature))
       restore_fn(signature);
   restore_friends(ctx, scope);
+  if (!friend_comparisons.empty()) {
+    Parser parser(ctx, {});
+    for (auto &[rec, comp] : friend_comparisons) {
+      rec->comparisons.push_back(comp);
+      try {
+        parser.define_comparisons(*rec);
+      } catch (const Error &e) {
+        fail(comp->loc, e.what(), "E.module.image");
+      }
+    }
+  }
   restore_record_initializers(ctx, scope);
   for (auto &d : using_directives) {
     auto sp = d.space.empty() ? scope.prefix : path(d.space);
