@@ -284,20 +284,32 @@ constexpr void validate(basic_string_view<C> fmt, const argument<C> *args,
     c.close();
   }
 }
-#if __cplusplus >= 202603L
-template <class C> struct dynamic_string {
-  basic_string_view<C> view;
-  constexpr dynamic_string(basic_string_view<C> s) noexcept : view(s) {}
-  dynamic_string(const dynamic_string &) = delete;
-  dynamic_string &operator=(const dynamic_string &) = delete;
-};
-#endif
 } // namespace __fmt
 #if __cplusplus >= 202603L
-constexpr __fmt::dynamic_string<char> dynamic_format(string_view fmt) noexcept {
+template <class C> struct runtime_format_string {
+private:
+  basic_string_view<C> __str;
+  template <class, class...> friend class basic_format_string;
+
+public:
+  constexpr runtime_format_string(basic_string_view<C> s) noexcept
+      : __str(s) {}
+  runtime_format_string(const runtime_format_string &) = delete;
+  runtime_format_string &operator=(const runtime_format_string &) = delete;
+};
+constexpr runtime_format_string<char>
+runtime_format(string_view fmt) noexcept {
   return fmt;
 }
-constexpr __fmt::dynamic_string<wchar_t>
+constexpr runtime_format_string<wchar_t>
+runtime_format(wstring_view fmt) noexcept {
+  return fmt;
+}
+constexpr runtime_format_string<char>
+dynamic_format(string_view fmt) noexcept {
+  return fmt;
+}
+constexpr runtime_format_string<wchar_t>
 dynamic_format(wstring_view fmt) noexcept {
   return fmt;
 }
@@ -314,8 +326,8 @@ public:
     __fmt::validate(__view, types, sizeof...(Args));
   }
 #if __cplusplus >= 202603L
-  constexpr basic_format_string(__fmt::dynamic_string<C> s) noexcept
-      : __view(s.view) {}
+  constexpr basic_format_string(runtime_format_string<C> s) noexcept
+      : __view(s.__str) {}
 #endif
   constexpr basic_string_view<C> get() const noexcept { return __view; }
 };

@@ -2972,3 +2972,10 @@ claim = "C++23 std::out_ptr and std::inout_ptr adapt unique_ptr, shared_ptr with
 support = "partial"
 years = [23, 26]
 positive = ["library/memory-out-ptr"]
+
+[format-runtime-format]
+clause = "format.fmt.string"
+claim = "C++26 std::runtime_format bypasses compile-time format-string checking and validates the pattern at runtime and during constant evaluation."
+support = "partial"
+years = [26]
+positive = ["library/format-runtime-format"]
