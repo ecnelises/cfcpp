@@ -3,6 +3,8 @@ export import cfcpp.base;
 export import cfcpp.ir;
 export import :pp;
 export import :ast;
+export import :reflection;
 export import :odr;
+export import :parser;
 export import :modules;
 export import :lower;

@@ -154,7 +154,9 @@ if(CFCPP_BUILD_MODULES)
       FILE_SET CXX_MODULES FILES
         src/front/cfcpp.front-pp.cppm
         src/front/cfcpp.front-ast.cppm
+        src/front/cfcpp.front-reflection.cppm
         src/front/cfcpp.front-odr.cppm
+        src/front/cfcpp.front-parser.cppm
         src/front/cfcpp.front-modules.cppm
         src/front/cfcpp.front-lower.cppm
         src/front/cfcpp.front.cppm
@@ -236,6 +238,13 @@ if(CFCPP_BUILD_MODULES)
     cfcpp_tools_modules
   )
 
+  add_executable(reflection_module tests/reflection_module.cpp)
+  target_compile_options(reflection_module PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(reflection_module PRIVATE
+    cfcpp_front_modules
+    cfcpp_engine_modules
+  )
+
   add_executable(pipeline_module tests/pipeline_module.cpp)
   target_compile_options(pipeline_module PRIVATE ${CFCPP_WARNINGS})
   target_link_libraries(pipeline_module PRIVATE cfcpp_modules)
@@ -248,6 +257,7 @@ if(CFCPP_BUILD_MODULES)
   add_test(NAME backend_module COMMAND backend_module)
   add_test(NAME frontend_module COMMAND frontend_module)
   add_test(NAME providers_module COMMAND providers_module WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  add_test(NAME reflection_module COMMAND reflection_module WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   add_test(NAME pipeline_module COMMAND pipeline_module)
 endif()
 if(Python3_Interpreter_FOUND)
