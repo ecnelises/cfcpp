@@ -2911,3 +2911,18 @@ clause = "class.mem"
 claim = "Braced array and nested aggregate default member initializers (including earlier-field, this->field, module global, enum, and function-call elements) work in aggregate class templates and round-trip through semantic module interfaces."
 support = "partial"
 positive = ["templates/dependent-class-aggregate-init", "modules/semantic-template-aggregate-init"]
+
+[pack-index-param-and-enum]
+clause = "expr.prim.pack.index"
+claim = "C++26 pack indexing accepts unscoped enumerators, rejects scoped enumerations, and treats pack-index-specifiers as non-deduced contexts in function template parameter lists."
+support = "partial"
+years = [26]
+positive = ["templates/pack-index-param-enum"]
+negative = ["diagnostics/pack-index-scoped-enum"]
+
+[contract-lambda-aggregate]
+clause = "dcl.contract.func"
+claim = "Contracts evaluate preconditions and postcondition result bindings on aggregate returns, generic lambdas, mutable capturing lambdas, and deduced-return function templates."
+support = "partial"
+years = [26]
+positive = ["language/contract-lambda-aggregate"]

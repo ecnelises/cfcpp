@@ -774,6 +774,14 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   for (size_t i = 0; i < form.size(); ++i) {
     if (form[i].is("="))
       break;
+    if (form[i].is("...") && i + 1 < form.size() && form[i + 1].is("[") && i &&
+        form[i - 1].id()) {
+      deferred_element = true;
+      Parser operand(parser.ctx, Tokens(form.begin() + i + 1, form.end()));
+      operand.group("[", "]");
+      i += operand.pos;
+      continue;
+    }
     if (form[i].is("decltype") || form[i].is("__builtin_cfcpp_type")) {
       deferred_element = true;
       Parser operand(parser.ctx, Tokens(form.begin() + i + 1, form.end()));

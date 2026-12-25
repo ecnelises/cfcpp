@@ -14,8 +14,13 @@ string Parser::pack_index(const string &name, Loc loc) {
   need("[");
   Expr index = expression(2);
   need("]");
-  if (!index->type || !index->type->integral())
-    diagnostic(loc, "pack index must be integral", "E.template.pack.index");
+  bool unscoped_enum =
+      index->type && index->type->k == K::Enum && !index->type->scoped;
+  if (!index->type || (!index->type->integral() && !unscoped_enum))
+    diagnostic(loc, "pack index must be integral or unscoped enumeration",
+               "E.template.pack.index");
+  if (unscoped_enum)
+    index = convert(index, ty.size_type(), Conversion::Implicit);
   auto n = constant(ctx, index);
   auto &elements = *pack(name);
   if (n >= elements.size())

@@ -17,6 +17,18 @@ void adjust_array_parameter(Tokens &form) {
     if (!depth && t.is("[")) {
       if (!i || form[i - 1].is(")"))
         return;
+      if (form[i - 1].is("...")) {
+        size_t end = i + 1;
+        int brackets = 1;
+        while (end < form.size() && brackets) {
+          auto &token = form[end++];
+          brackets += int(token.is("[")) - int(token.is("]"));
+        }
+        if (brackets)
+          return;
+        i = end - 1;
+        continue;
+      }
       size_t end = i + 1;
       int brackets = 1;
       while (end < form.size() && brackets) {
@@ -51,9 +63,12 @@ void adjust_array_parameter(Tokens &form) {
 bool expands_parameter_list(const vector<Tokens> &parameters) {
   if (parameters.empty())
     return false;
+  const auto &last = parameters.back();
   int depth = 0;
-  for (const auto &token : parameters.back()) {
-    if (!depth && token.is("..."))
+  for (size_t i = 0; i < last.size(); ++i) {
+    const auto &token = last[i];
+    if (!depth && token.is("...") &&
+        !(i + 1 < last.size() && last[i + 1].is("[")))
       return true;
     if (!depth && token.is("="))
       return false;
