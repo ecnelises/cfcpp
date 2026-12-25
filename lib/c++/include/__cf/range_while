@@ -1,0 +1,192 @@
+#pragma once
+#include <__cf/invoke>
+#include <__cf/range_adaptor>
+#include <__cf/range_box>
+
+namespace std::__cf_ranges {
+template <class V, class F>
+concept WhileRange =
+    ranges::view<V> && ranges::input_range<V> && is_object_v<F> &&
+    indirect_unary_predicate<const F, ranges::iterator_t<V>>;
+template <class V, class F>
+concept ConstWhileRange =
+    ranges::range<const V>
+#if __cplusplus >= 202302L
+    && indirect_unary_predicate<const F, ranges::iterator_t<const V>>
+#endif
+    ;
+
+template <class V, class F, bool Const> struct WhileSentinel {
+  using Base = Qualified<Const, V>;
+  using S = ranges::sentinel_t<Base>;
+  S last = S();
+  const F *test = nullptr;
+
+  WhileSentinel() = default;
+  constexpr explicit WhileSentinel(S s, const F *f)
+      : last(std::move(s)), test(f) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::sentinel_t<V>, S>)
+  constexpr WhileSentinel(WhileSentinel<V, F, C> other)
+      : last(std::move(other.last)), test(other.test) {}
+  constexpr S base() const { return last; }
+  // Test the physical end before touching the element or the predicate.
+  friend constexpr bool operator==(const ranges::iterator_t<Base> &i,
+                                   const WhileSentinel &s) {
+    return s.last == i || !std::invoke(*s.test, *i);
+  }
+#if __cplusplus >= 202302L
+  template <class I>
+    requires(!same_as<I, ranges::iterator_t<Base>> &&
+             same_as<I, ranges::iterator_t<Qualified<!Const, V>>> &&
+             sentinel_for<S, I>)
+  friend constexpr bool operator==(const I &i, const WhileSentinel &s) {
+    return s.last == i || !std::invoke(*s.test, *i);
+  }
+#endif
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class V, class Pred>
+  requires __cf_ranges::WhileRange<V, Pred>
+class take_while_view : public view_interface<take_while_view<V, Pred>> {
+  V source = V();
+  [[no_unique_address]] __cf_ranges::MovableBox<Pred> test;
+
+public:
+  take_while_view()
+#if __cplusplus >= 202302L
+    requires default_initializable<V> && default_initializable<Pred>
+#endif
+  = default;
+  constexpr
+#if __cplusplus >= 202302L
+      explicit
+#endif
+      take_while_view(V base, Pred pred)
+      : source(std::move(base)), test(in_place, std::move(pred)) {
+  }
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr const Pred &pred() const {
+    __builtin_cfcpp_precondition(static_cast<bool>(test));
+    return *test;
+  }
+  constexpr auto begin()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return ranges::begin(source);
+  }
+  constexpr auto begin() const
+    requires __cf_ranges::ConstWhileRange<V, Pred>
+  {
+    return ranges::begin(source);
+  }
+  constexpr auto end()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return __cf_ranges::WhileSentinel<V, Pred, false>(ranges::end(source),
+                                                      std::addressof(pred()));
+  }
+  constexpr auto end() const
+    requires __cf_ranges::ConstWhileRange<V, Pred>
+  {
+    return __cf_ranges::WhileSentinel<V, Pred, true>(ranges::end(source),
+                                                     std::addressof(pred()));
+  }
+};
+template <class R, class Pred>
+take_while_view(R &&, Pred) -> take_while_view<views::all_t<R>, Pred>;
+
+template <class V, class Pred>
+  requires __cf_ranges::WhileRange<V, Pred>
+class drop_while_view : public view_interface<drop_while_view<V, Pred>> {
+  V source = V();
+  [[no_unique_address]] __cf_ranges::MovableBox<Pred> test;
+  [[no_unique_address]] conditional_t<forward_range<V>,
+                                      __cf_ranges::Cache<iterator_t<V>>,
+                                      __cf_ranges::NoCache> cache;
+
+  constexpr auto find_first() {
+    auto i = ranges::begin(source);
+    auto last = ranges::end(source);
+    const auto &f = pred();
+    while (i != last && std::invoke(f, *i))
+      ++i;
+    return i;
+  }
+
+public:
+  drop_while_view()
+#if __cplusplus >= 202302L
+    requires default_initializable<V> && default_initializable<Pred>
+#endif
+  = default;
+  constexpr
+#if __cplusplus >= 202302L
+      explicit
+#endif
+      drop_while_view(V base, Pred pred)
+      : source(std::move(base)), test(in_place, std::move(pred)) {
+  }
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr const Pred &pred() const {
+    __builtin_cfcpp_precondition(static_cast<bool>(test));
+    return *test;
+  }
+  constexpr auto begin() {
+    if constexpr (forward_range<V>) {
+      if (!cache.value)
+        cache.value.emplace(find_first());
+      return *cache.value;
+    } else
+      return find_first();
+  }
+  constexpr auto end() { return ranges::end(source); }
+};
+template <class R, class Pred>
+drop_while_view(R &&, Pred) -> drop_while_view<views::all_t<R>, Pred>;
+#if __cplusplus >= 202302L
+template <class V, class Pred>
+inline constexpr bool enable_borrowed_range<drop_while_view<V, Pred>> =
+    enable_borrowed_range<V>;
+#endif
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+template <bool Take> struct WhileAdaptor {
+  template <class R, class F>
+    requires ranges::viewable_range<R> &&
+             WhileRange<ranges::views::all_t<R>, decay_t<F>> &&
+             constructible_from<decay_t<F>, F>
+  constexpr auto operator()(R &&r, F &&f) const {
+    using V = ranges::views::all_t<R>;
+    using P = decay_t<F>;
+    if constexpr (Take)
+      return ranges::take_while_view<V, P>(
+          ranges::views::all(std::forward<R>(r)), std::forward<F>(f));
+    else
+      return ranges::drop_while_view<V, P>(
+          ranges::views::all(std::forward<R>(r)), std::forward<F>(f));
+  }
+  template <class F>
+    requires constructible_from<decay_t<F>, F>
+  constexpr auto operator()(F &&f) const {
+    return Bound<WhileAdaptor, decay_t<F>>(std::forward<F>(f));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+inline constexpr __cf_ranges::WhileAdaptor<true> take_while{};
+inline constexpr __cf_ranges::WhileAdaptor<false> drop_while{};
+} // namespace std::ranges::views

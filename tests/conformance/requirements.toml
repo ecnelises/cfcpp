@@ -653,15 +653,65 @@ probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::s
 
 [take-while-prefix]
 clause = "range.take.while.overview"
-claim = "Stop traversal at the first element that fails a unary predicate."
-support = "unimplemented"
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::take_while(a, [](int x) { return x < 3; });\n", code = "E.lookup.name", line = 3 }
+claim = "Stop at the first failed predicate, before the first failing element, for direct and piped calls."
+support = "implemented"
+positive = ["library/view-while-constexpr", "library/view-while-compose", "library/view-take-while-lazy"]
+negative = ["diagnostics/view-take-while-predicate"]
+boundary = ["library/view-while-all", "library/view-while-empty", "library/view-while-none", "library/view-while-constraints"]
+difference = ["library/view-take-while-explicit"]
 
 [drop-while-prefix]
 clause = "range.drop.while.overview"
-claim = "Skip the longest initial prefix satisfying a predicate."
-support = "unimplemented"
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::drop_while(a, [](int x) { return x < 3; });\n", code = "E.lookup.name", line = 3 }
+claim = "Skip the longest initial prefix satisfying the predicate, preserving suffix elements that also satisfy it."
+support = "implemented"
+positive = ["library/view-while-constexpr", "library/view-while-compose", "library/view-drop-while-invoke"]
+negative = ["diagnostics/view-drop-while-predicate"]
+boundary = ["library/view-while-all", "library/view-while-empty", "library/view-while-none", "library/view-while-constraints"]
+difference = ["library/view-while-borrowed"]
+
+[take-while-end]
+clause = "range.take.while.sentinel"
+claim = "A sentinel tests the base end before invoking the stored predicate and can convert to the const sentinel when the base permits it."
+support = "implemented"
+positive = ["library/view-take-while-const", "library/view-take-while-lazy"]
+boundary = ["library/view-take-while-non-common"]
+
+[take-while-mixed]
+clause = "range.take.while.sentinel"
+claim = "Compare the mutable sentinel with a const iterator when the underlying sentinel permits that comparison."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-take-while-mixed"]
+
+[drop-while-search]
+clause = "range.drop.while.view"
+claim = "Cache the result of begin on a forward range without carrying an iterator into another base on copy or move."
+support = "implemented"
+positive = ["library/view-drop-while-cache"]
+boundary = ["library/view-drop-while-copy", "library/view-drop-while-input"]
+
+[take-while-construct]
+clause = "range.take.while.view"
+claim = "Deduce a view from an array and a predicate, with the edition-specific default constructor and copy-list-initialization rules."
+support = "implemented"
+positive = ["library/view-while-base"]
+negative = ["diagnostics/view-take-while-predicate"]
+difference = ["library/view-while-default", "library/view-take-while-explicit"]
+
+[drop-while-construct]
+clause = "range.drop.while.view"
+claim = "Deduce a view from an array and a predicate, with the edition-specific default constructor and copy-list-initialization rules."
+support = "implemented"
+positive = ["library/view-while-base"]
+negative = ["diagnostics/view-drop-while-predicate"]
+difference = ["library/view-while-default", "library/view-drop-while-explicit"]
+
+[while-prefix-generator]
+clause = "range.take.while.overview"
+claim = "Apply both prefix adaptors to a generator without restarting traversal or copying the move-only iterator."
+support = "implemented"
+years = [23, 26]
+boundary = ["library/view-while-generator"]
 
 [split-delimiter]
 clause = "range.split.overview"

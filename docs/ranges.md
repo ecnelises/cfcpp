@@ -24,6 +24,31 @@ int main() {
 
 [N4950](https://timsong-cpp.github.io/cppwp/n4950/range.utility.conv) specifies the incremental addition path using `back_inserter` or `inserter`. [N5050](https://timsong-cpp.github.io/cppwp/n5050/range.utility.conv) selects in the order of `emplace_back`, `push_back`, `emplace`, and `insert`, allowing space to be reserved with `reserve_hint`. The tests separately check the priority of each candidate, hints without exact length, [cleanup after a conversion throws](../tests/conformance/cases/library/ranges-to-cleanup.cpp), and single-pass coroutine input.
 
+## Predicate prefixes
+
+[`take_while` and `drop_while`](../lib/c++/include/__cf/range_while)
+stop testing at the first failure. On `{1, 2, 5, 1}` with `x < 3`,
+the former visits `1, 2` and the latter visits `5, 1`. Both work in
+[constant evaluation](../tests/conformance/cases/library/view-while-constexpr.cpp)
+and with [a single-pass generator](../tests/conformance/cases/library/view-while-generator.cpp).
+
+* The take sentinel checks the end of the base before applying the
+  predicate through a pointer into the view. Keep the view alive.
+* The drop view searches in `begin()`. Forward bases
+  [cache the first result](../tests/conformance/cases/library/view-drop-while-cache.cpp).
+  Copying a view cannot leave an iterator into the original base.
+  An [input-only base](../tests/conformance/cases/library/view-drop-while-input.cpp)
+  has no such cache.
+
+For [C++20](https://timsong-cpp.github.io/cppwp/n4861/range.take.while)
+the predicate box can start empty and the two-argument constructors
+allow copy-list-initialization. The [C++23 take](https://timsong-cpp.github.io/cppwp/n4950/range.take.while)
+and [drop](https://timsong-cpp.github.io/cppwp/n4950/range.drop.while)
+constructors require a default-initializable predicate for default
+construction and make the two-argument overload explicit.
+From the [C++23 synopsis](https://timsong-cpp.github.io/cppwp/n4950/ranges.syn)
+the drop view propagates borrowing from the base.
+
 ## Input streams
 
 [`views::istream<T>`](../lib/c++/include/__cf/range_istream) accepts an
@@ -52,7 +77,7 @@ can also consume the stream in one pass.
 ## Re-test
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest)-|/ranges-to-"'
+make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while)-|/ranges-to-"'
 ~~~
 
 The `cf-test` marker for each test case lists the applicable version, clause, and expected result. External implementation comparisons additionally include `--reference g++`, and configurations where version macros or library feature macros have not yet reached the target value are reported as skipped. The individual tests constrain only specific observable behaviors and do not yet exhaustively constrain degradation, iterator combinations, exception paths, or complexity upper bounds.

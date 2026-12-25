@@ -22,6 +22,7 @@
 #include <__cf/range_to>
 #include <__cf/range_transform>
 #include <__cf/range_tuple_transform>
+#include <__cf/range_while>
 #include <__cf/range_zip>
 #include <__cf/subrange>
 #include <__cf/version_ranges>
