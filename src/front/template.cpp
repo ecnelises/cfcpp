@@ -519,7 +519,8 @@ void Parser::check_definition_names(const Template &def,
       // pointer (`U (*fn)(int)`) parameter declarators.
       size_t idx = decl.size();
       while (idx > 0 && (decl[idx - 1].is("]") || decl[idx - 1].is(")"))) {
-        string_view close_tok = decl[idx - 1].text;
+        size_t group_end = idx - 1;
+        string_view close_tok = decl[group_end].text;
         string_view open_tok = close_tok == "]" ? "[" : "(";
         int depth = 1;
         --idx;
@@ -531,15 +532,32 @@ void Parser::check_definition_names(const Template &def,
             --depth;
         }
         if (idx > 0 && decl[idx].is("(") && close_tok == ")") {
-          // If this paren group wraps a declarator name like `(*fn)`, check it.
-          for (size_t j = idx + 1; j < decl.size() && !decl[j].is(")"); ++j) {
-            if (decl[j].id() && !keyword(decl[j].text) &&
-                (decl[j - 1].is("*") || decl[j - 1].is("&") ||
-                 decl[j - 1].is("&&") || decl[j - 1].is("("))) {
-              all_params.insert(decl[j].text);
-              idx = 0;
-              break;
+          // Only extract a declarator name from a pointer/reference declarator
+          // such as `(*fn)` or a parenthesized name followed by `[`/`(`, never
+          // from a trailing function parameter list such as
+          // `(std::atomic<T*>*)`.
+          if (idx + 1 < group_end &&
+              (decl[idx + 1].is("*") || decl[idx + 1].is("&") ||
+               decl[idx + 1].is("&&"))) {
+            for (size_t j = idx + 1; j < group_end; ++j) {
+              if (decl[j].is("[") || decl[j].is("("))
+                break;
+              if (decl[j].is("*") || decl[j].is("&") || decl[j].is("&&") ||
+                  decl[j].is("const") || decl[j].is("volatile"))
+                continue;
+              if (decl[j].id() && !keyword(decl[j].text)) {
+                all_params.insert(decl[j].text);
+                idx = 0;
+                break;
+              }
             }
+          } else if (group_end == idx + 2 && decl[idx + 1].id() &&
+                     !keyword(decl[idx + 1].text) &&
+                     group_end + 1 < decl.size() &&
+                     (decl[group_end + 1].is("[") ||
+                      decl[group_end + 1].is("("))) {
+            all_params.insert(decl[idx + 1].text);
+            idx = 0;
           }
           if (!idx)
             break;

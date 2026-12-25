@@ -1657,8 +1657,14 @@ void VM::execute_frame() {
     case UnionActivate:
       activate(a, x.imm ? size_t(x.imm) : 1, x.imm == 0);
       continue;
-    case Distance:
-      if (a.origin != b.origin || (!a.origin.owner && (a.bits || b.bits)))
+    case Distance: {
+      auto same_object = [](const Provenance &x, const Provenance &y) {
+        return x.owner == y.owner && x.lo == y.lo && x.hi == y.hi &&
+               x.path == y.path && x.allocation == y.allocation &&
+               x.incarnation == y.incarnation;
+      };
+      if (!same_object(a.origin, b.origin) ||
+          (!a.origin.owner && (a.bits || b.bits)))
         ub("pointer-difference",
            "subtraction of pointers into different objects");
       if (a.origin.owner) {
@@ -1667,6 +1673,7 @@ void VM::execute_frame() {
       }
       v = a.bits - b.bits;
       break;
+    }
     case Guard:
       if (!a.bits) {
         if (x.imm == 1)
