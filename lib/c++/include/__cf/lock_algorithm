@@ -20,7 +20,7 @@ template <class M> LockHandle handle_for(M &m) noexcept {
 }
 
 // Only the first operation can block. On failure, unlock in reverse
-// acquisition order and start the next round at the contended mutex.
+// acquisition order and report the contended mutex.
 inline int lock_round(LockHandle *locks, int count, int first, bool block) {
   int held = 0;
   auto release = [&] {
@@ -66,11 +66,24 @@ template <class L1, class L2, class... L3>
 void lock(L1 &a, L2 &b, L3 &...rest) {
   __cf::LockHandle locks[] = {__cf::handle_for(a), __cf::handle_for(b),
                               __cf::handle_for(rest)...};
+  constexpr int count = 2 + sizeof...(L3);
   int first = 0;
+  bool common = false;
   for (;;) {
-    first = __cf::lock_round(locks, 2 + sizeof...(L3), first, true);
+    first = __cf::lock_round(locks, count, first, true);
     if (first < 0)
       return;
+    // Contenders traversing the same set in opposite directions can
+    // rotate in lockstep forever. Alternate the contended lock with a
+    // common first lock, keeping the caller's order on the fast path.
+    if (common) {
+      first = 0;
+      for (int i = 1; i < count; ++i)
+        if (reinterpret_cast<size_t>(locks[i].object) <
+            reinterpret_cast<size_t>(locks[first].object))
+          first = i;
+    }
+    common = !common;
     __cf::yield_thread();
   }
 }

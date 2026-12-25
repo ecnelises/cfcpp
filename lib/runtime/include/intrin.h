@@ -1,8 +1,7 @@
 #pragma once
 #include <atomic>
 
-// Compiler barriers used by programs that support <intrin.h>. CFIR
-// currently represents both kinds of signal fence by a full fence.
+// Compiler barriers. A signal fence never synchronizes guest threads.
 extern "C" inline void _ReadBarrier() {
   std::atomic_signal_fence(std::memory_order_acquire);
 }

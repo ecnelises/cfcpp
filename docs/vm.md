@@ -133,9 +133,11 @@ build/bin/cfcpp --run --json tests/programs/scheduled_threads.cpp
 build/bin/cfcpp --run --json --steps=3000000 tests/programs/exception_threads.cpp
 ~~~
 
-This model covers selected pthread calls and one execution order.
-It does not enumerate schedules, reproduce hardware memory reordering
-or check every pair of conflicting accesses.
+Ordinary execution follows one schedule. Request
+[thread schedule analysis](protocol.md#thread-schedule-analysis) for
+bounded interleaving exploration, replay and vector clock race checks.
+See [coverage and limits](ANALYSIS-VM.md#thread-schedules) before
+interpreting a path without an observed violation.
 
 ## Signal handlers
 
@@ -304,13 +306,13 @@ Allocations from a [polymorphic memory resource](memory-resources.md) establish 
 
 ## Files and formatted input/output
 
-[The file model](cstdio.md)stores bytes in a memory directory that is independent for each execution. File names do not point to host paths. Virtual standard streams separately receive input and collect output. Format conversions use the type information of object pointers and variadic arguments to check for partial type errors, field ranges, stream lifetimes, and read/write ordering.
+[The file model](cstdio.md) stores bytes in a memory directory that is independent for each execution. File names do not point to host paths. Virtual standard streams separately receive input and collect output. Format conversions use the type information of object pointers and variadic arguments to check for partial type errors, field ranges, stream lifetimes, and read/write ordering.
 
 ## Bit fields
 
 [Class layout and bit-fields](layout.md) specify the selected allocation and alignment rules. When a byte is partially initialized, the VM maintains an additional bit mask for it. Writing to a field does not cause adjacent fields to become initialized. `memcpy` copies the mask. Reading an uninitialized plain integer field in automatic storage reports undefined behavior in C++20 and C++23, and error behavior in C++26.
 
-Consecutive non-zero-width bit-fields share a single memory location under [intro.memory](https://timsong-cpp.github.io/cppwp/n5050/intro.memory) even if they occupy different allocation units. The frontend can identify a subset of direct access paths that are free of ordering conflicts, distinguishing between zero-width bit-fields, ordinary members, and distinct outer objects. Dynamic aliasing, equivalence relations between different pointers, conditional execution, and multi-threaded races are not yet fully checked.
+Consecutive non-zero-width bit-fields share a single memory location under [intro.memory](https://timsong-cpp.github.io/cppwp/n5050/intro.memory) even if they occupy different allocation units. The frontend can identify a subset of direct access paths that are free of ordering conflicts, distinguishing between zero-width bit-fields, ordinary members, and distinct outer objects. The [schedule analysis](ANALYSIS-VM.md#thread-schedules) uses the same field groups for checked accesses, including the selected arm of a conditional. The static check still has limited coverage for dynamic aliases and conditional execution.
 
 ## Time queries
 

@@ -59,22 +59,17 @@
     "analysis": {
       "type": "object", "additionalProperties": false, "required": ["mode"],
       "properties": {
+        "model": {"enum": ["scalar-call-order/1", "thread-schedules/1"]},
+        "quantum": {"type": "integer", "minimum": 1, "maximum": 4096},
         "mode": {"enum": ["record", "replay", "explore"]},
         "max_paths": {"type": "integer", "minimum": 1, "maximum": 16},
         "max_choices": {"type": "integer", "minimum": 1, "maximum": 64},
-        "choices": {
-          "type": "array", "maxItems": 64,
-          "items": {
-            "type": "object", "additionalProperties": false, "required": ["site", "occurrence", "order"],
-            "properties": {
-              "site": {"type": "string", "minLength": 1},
-              "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
-              "order": {"$ref": "#/$defs/argument_order"}
-            }
-          }
-        }
+        "choices": {"type": "array", "maxItems": 64}
       },
       "allOf": [
+        {"if": {"required": ["model"], "properties": {"model": {"const": "thread-schedules/1"}}},
+         "then": {"properties": {"choices": {"items": {"$ref": "#/$defs/thread_choice"}}}},
+         "else": {"properties": {"quantum": false, "choices": {"items": {"$ref": "#/$defs/argument_choice"}}}}},
         {"if": {"properties": {"mode": {"const": "replay"}}},
          "then": {"required": ["choices"]}, "else": {"properties": {"choices": false}}},
         {"if": {"properties": {"mode": {"const": "explore"}}},
@@ -97,6 +92,28 @@
   },
   "$defs": {
     "hex": {"type": "string", "pattern": "^([0-9a-fA-F]{2})*$"},
+    "argument_choice": {
+      "type": "object", "additionalProperties": false, "required": ["site", "occurrence", "order"],
+      "properties": {
+        "site": {"type": "string", "minLength": 1},
+        "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
+        "order": {"$ref": "#/$defs/argument_order"}
+      }
+    },
+    "thread_id": {"type": "integer", "minimum": 1, "maximum": 100000001},
+    "thread_choice": {
+      "type": "object", "additionalProperties": false,
+      "required": ["site", "occurrence", "from", "step", "thread", "runnable"],
+      "properties": {
+        "site": {"enum": ["create", "yield", "sleep", "join", "wait", "finish", "finalize", "quantum"]},
+        "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
+        "from": {"$ref": "#/$defs/thread_id"},
+        "step": {"type": "integer", "minimum": 1, "maximum": 100000000},
+        "thread": {"$ref": "#/$defs/thread_id"},
+        "runnable": {"type": "array", "minItems": 2, "maxItems": 128, "uniqueItems": true,
+                     "items": {"$ref": "#/$defs/thread_id"}}
+      }
+    },
     "argument_order": {
       "oneOf": [
         {"enum": ["left-first", "right-first"]},

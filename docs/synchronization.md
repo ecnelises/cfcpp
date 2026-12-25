@@ -26,6 +26,25 @@ For mixed zeros the minimum is negative and the maximum is positive.
 variants and the implementation's `fetch_min` and `fetch_max` select
 the numeric operand when exactly one value is a NaN.
 
+### Memory orders in checked CFIR
+
+The [lowering](../src/front/atomic.cpp) passes an optional trailing
+`i32` register for the order on `atomic_load`, `atomic_store`,
+`atomic_exchange` and `atomic_fence`. On `atomic_compare` the optional
+success and failure registers travel together, after the desired value.
+A fence has immediate 0 for a thread fence and 1 for a signal fence.
+Operations without order operands use sequential consistency.
+The [verifier](../src/ir/graph.cpp) checks the arities and operand types.
+
+| Order | relaxed | consume | acquire | release | acq_rel | seq_cst |
+|---|---|---|---|---|---|---|
+| CFIR value | 0 | 1 | 2 | 3 | 4 | 5 |
+
+[Thread schedule analysis](ANALYSIS-VM.md#thread-schedules) tracks
+publication on the selected path. It treats consume as acquire in all
+three modes, matching the [C++26 compatibility rule](https://timsong-cpp.github.io/cppwp/n5050/depr.atomics.order).
+The native backends retain their existing stronger instructions.
+
 ## Atomic records
 
 Scalars up to eight bytes use native atomic instructions. Larger
@@ -131,7 +150,11 @@ The [multi-lock algorithms](../lib/c++/include/__cf/lock_algorithm) store
 type-erased operations on the stack. Only the first lock in a round
 can block. The remaining acquisitions use `try_lock`. A failed attempt
 releases the acquired prefix in reverse order. `std::try_lock` returns
-the failing index and `std::lock` starts a new round at that index.
+the failing index. `std::lock` retries with the contended object first,
+alternating with the lowest-addressed lock object after repeated
+contention. Opposite orders over the same set of objects then have a
+common starting point even under deterministic round-robin scheduling.
+Distinct wrappers for the same mutex may have different addresses.
 An exception releases the same prefix before propagating.
 
 [`call_once`](../lib/c++/include/mutex) elects one active call at a

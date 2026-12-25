@@ -399,6 +399,55 @@ int main() { return counts(42u); }"""
                      input="int f() { return __builtin_cfcpp_sqrt(9); }")
         self.assertIn("E.sqrt.type", error)
 
+    def test_atomic_orders(self):
+        source = """
+int main() {
+    int x = 0, expected = 0;
+    __builtin_cfcpp_atomic(store, &x, 40, 3);
+    __builtin_cfcpp_atomic(fence, 4);
+    if (__builtin_cfcpp_atomic(compare, &x, &expected, 91, 4, 2)) return 1;
+    if (expected != 40) return 2;
+    if (!__builtin_cfcpp_atomic(compare, &x, &expected, 42, 4, 2)) return 3;
+    __builtin_cfcpp_atomic(signal_fence, 5);
+    int old = __builtin_cfcpp_atomic(exchange, &x, 99, 0);
+    return __builtin_cfcpp_atomic(load, &x, 2) == 99 ? old : 4;
+}"""
+        ir = json.loads(tool("fe", "--target=vm", "-", input=source))
+        code = ir["functions"][0]["code"]
+        widths = {"atomic_store": 2, "atomic_load": 1, "atomic_exchange": 2,
+                  "atomic_compare": 3, "atomic_fence": 0}
+        self.assertEqual({node["op"] for node in code if node["op"].startswith("atomic_")},
+                         set(widths))
+        fences = [node for node in code if node["op"] == "atomic_fence"]
+        self.assertEqual([node.get("imm", 0) for node in fences], [0, 1])
+        legacy = copy.deepcopy(ir)
+        address = next(node for node in code if node["op"] == "atomic_store")["args"][0]
+        for index, node in enumerate(code):
+            op = node["op"]
+            if op not in widths:
+                continue
+            args = node.get("args", [])
+            width = widths[op]
+            self.assertEqual(len(args), width + (2 if op == "atomic_compare" else 1))
+            old = legacy["functions"][0]["code"][index]
+            old["args"] = args[:width]
+            old.pop("imm", None)
+            patches = [{"imm": 2}, {"extra": 1}, {"args": [*args, address]}]
+            for pos in range(width, len(args)):
+                patches.append({"args": args[:pos] + [address] + args[pos+1:]})
+            if op == "atomic_compare":
+                patches.append({"args": args[:-1]})
+            for patch in patches:
+                with self.subTest(op=op, patch=patch):
+                    bad = copy.deepcopy(ir)
+                    bad["functions"][0]["code"][index].update(patch)
+                    error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+        for module in (ir, legacy):
+            for level in ("-O0", "-O2"):
+                optimized = tool("opt", level, "-", input=json.dumps(module))
+                self.assertEqual(json.loads(tool("vm", "-", input=optimized))["result"], 42)
+
     def test_fenv_ir(self):
         source = """int main() {
   auto saved = __builtin_cfcpp_fenv_get();

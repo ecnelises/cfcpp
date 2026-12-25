@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from scheduling import library_schedules, schedule_tests
+
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples/requests/range-23.json"
 BASE = {"schema": "cfcpp.request/1", "id": "test", "operation": "run"}
@@ -1009,6 +1011,9 @@ def tests():
     assert "specializations" in caps["observations"]
     assert "overloads" in caps["observations"] and "semantics" in caps["observations"]
     assert caps["analysis"]["modes"] == ["record", "replay", "explore"]
+    assert caps["analysis"]["models"] == ["scalar-call-order/1", "thread-schedules/1"]
+    schedule_tests(job, submit, replay)
+    library_schedules(submit)
     argument_orders()
     nested_orders()
     order_boundaries()

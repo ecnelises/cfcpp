@@ -6,6 +6,11 @@ bool empty_class(Ty type);
 bool standard_layout(Ty type);
 bool layout_compatible(Ty a, Ty b, const Dialect &dialect);
 int64_t common_bits(Ty a, Ty b, const Dialect &dialect);
+// [intro.memory] Maximal run of adjacent nonzero-width bit-fields.
+struct BitGroup {
+  Variable *first, *last;
+};
+BitGroup bit_group(Variable *field);
 void place_field(Record &record, Variable &field);
 void place_empty_bases(Record &record);
 } // namespace cf::front

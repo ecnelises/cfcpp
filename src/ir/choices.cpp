@@ -11,20 +11,63 @@ vector<unsigned> source_order(size_t count) {
   return order;
 }
 
+size_t Decision::remaining(bool exploring) const {
+  if (!runnable.empty()) {
+    if (!exploring)
+      return runnable.size() - 1;
+    auto it = std::ranges::find(runnable, thread);
+    return it == runnable.end() ? 0 : size_t(runnable.end() - it - 1);
+  }
+  auto items = exploring ? order : source_order(order.size());
+  size_t count = 0;
+  while (std::next_permutation(items.begin(), items.end()))
+    ++count;
+  return count;
+}
+
+bool Decision::advance() {
+  if (runnable.empty())
+    return std::next_permutation(order.begin(), order.end());
+  auto it = std::ranges::find(runnable, thread);
+  if (it == runnable.end() || ++it == runnable.end())
+    return false;
+  thread = *it;
+  return true;
+}
+
 Result<void> AnalysisOptions::validate() const {
+  if ((model != Model::Arguments && model != Model::Threads) || !quantum ||
+      quantum > 4096 || (!threads() && quantum != 256))
+    return failure("invalid analysis model or quantum", "E.analysis.options");
   if (mode != Mode::Record && mode != Mode::Replay && mode != Mode::Explore)
-    return failure("invalid argument-order analysis mode",
-                   "E.analysis.options");
+    return failure("invalid analysis mode", "E.analysis.options");
   if (!max_paths || max_paths > 16 || !max_choices || max_choices > 64 ||
       (mode != Mode::Explore && max_paths != 1))
-    return failure("invalid argument-order analysis bounds",
-                   "E.analysis.options");
+    return failure("invalid analysis bounds", "E.analysis.options");
   if ((mode != Mode::Replay && !choices.empty()) ||
       choices.size() > max_choices)
     return failure("invalid replay sequence", "E.analysis.options");
+  unsigned occurrence = 0;
   for (auto &choice : choices) {
+    if (threads()) {
+      auto &ready = choice.runnable;
+      ++occurrence;
+      if (choice.site.empty() || choice.occurrence != occurrence ||
+          !choice.order.empty() || ready.size() < 2 ||
+          ready.size() > ir::RaceDetector::max_threads || !choice.from ||
+          choice.from > 100000001 || !choice.step || choice.step > 100000000 ||
+          std::ranges::find(ready, choice.thread) == ready.end())
+        return failure("invalid replay schedule", "E.analysis.options");
+      auto sorted = ready;
+      std::ranges::sort(sorted);
+      if (!sorted.front() || sorted.back() > 100000001 ||
+          std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
+        return failure("invalid runnable threads", "E.analysis.options");
+      continue;
+    }
     if (choice.site.empty() || !choice.occurrence || choice.order.size() < 2 ||
-        choice.order.size() > max_arguments)
+        choice.order.size() > max_arguments || !choice.runnable.empty() ||
+        choice.thread || choice.step || choice.from)
       return failure("invalid replay choice", "E.analysis.options");
     auto order = choice.order;
     std::ranges::sort(order);
@@ -200,6 +243,43 @@ bool ChoiceTrace::select(unsigned index, const ArgumentSite &site) {
   }
   choices.push_back({site.id, occurrence, source_order(site.arguments.size())});
   return false;
+}
+
+unsigned ChoiceTrace::select_thread(string_view site, unsigned from,
+                                    unsigned step, vector<unsigned> runnable,
+                                    const Loc &loc) {
+  if (runnable.size() == 1)
+    return runnable.front();
+  auto position = choices.size();
+  auto mismatch = [&](const string &reason) {
+    fail(loc, "schedule choice " + to_string(position + 1) + ": " + reason,
+         "E.analysis.replay");
+  };
+  if (options.mode == AnalysisOptions::Mode::Replay &&
+      position >= prefix.size())
+    mismatch("missing thread selection");
+  if (position == options.max_choices) {
+    ++beyond_bound;
+    return runnable.front();
+  }
+  auto thread = runnable.front();
+  if (position < prefix.size()) {
+    auto &expected = prefix[position];
+    if (expected.site != site || expected.occurrence != position + 1 ||
+        expected.from != from || expected.step != step ||
+        expected.runnable != runnable)
+      mismatch("scheduler state differs from the recorded path");
+    thread = expected.thread;
+  }
+  switches.push_back(loc);
+  choices.push_back({string(site),
+                     unsigned(position + 1),
+                     {},
+                     std::move(runnable),
+                     from,
+                     step,
+                     thread});
+  return thread;
 }
 
 size_t ChoiceTrace::instruction(const Function &fn, size_t pc,

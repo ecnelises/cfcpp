@@ -216,12 +216,13 @@ struct Body : Buffer {
         break;
       case Load:
       case AtomicLoad:
-        operands();
+        get(args[0]);
         memory(t, false);
         break;
       case Store:
       case AtomicStore:
-        operands();
+        get(args[0]);
+        get(args[1]);
         memory(types[args[1]], true);
         return;
       case AtomicExchange:
@@ -240,7 +241,7 @@ struct Body : Buffer {
           byte(0x40);
         }
         get(args[0]);
-        get(args.back());
+        get(args[x.op == AtomicCompare ? 2 : 1]);
         memory(t, true);
         if (x.op == AtomicCompare)
           byte(0x0b);

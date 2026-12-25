@@ -173,6 +173,11 @@ class VM {
   void execute_frame();
   std::optional<uint64_t> floating_operation(Op op, Type from, Type to,
                                              uint64_t a, uint64_t b);
+  string_view switch_reason = "quantum";
+  RaceDetector *race_detector() const {
+    return choices && choices->options.threads() ? &choices->detector : nullptr;
+  }
+  void pause_thread(string_view reason);
   void schedule();
   void finish_thread();
   void join_result(Thread &thread, Value value);

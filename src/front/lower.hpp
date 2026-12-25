@@ -45,6 +45,8 @@ struct Lower {
     Vars choices;
   };
   std::unordered_map<int, BitChoice> selected_bits;
+  std::unordered_map<Variable *, unsigned> bit_tags;
+  unsigned bit_tag(Variable *field);
   void remember_bits(BitChoice &choice, int address, Variable *field);
   int access_bits(int p, Ty t, const BitChoice &choice,
                   std::optional<int> write);

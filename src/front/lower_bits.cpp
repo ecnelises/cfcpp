@@ -1,10 +1,14 @@
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 #include <algorithm>
 
 namespace cf::front {
 namespace {
-int tag(Variable *field) {
-  return field ? field->value_bits() * 64 + field->bit_shift : 0;
+void memory_location(ir::Inst &access, Variable *field) {
+  auto [first, last] = bit_group(field);
+  access.bit_group_back = field->offset - first->offset;
+  access.bit_group_bytes = last->offset - first->offset +
+                           (int64_t(last->bit_width) + last->bit_shift + 7) / 8;
 }
 ir::Type unit_type(Ty type) {
   switch (type->size()) {
@@ -20,10 +24,18 @@ ir::Type unit_type(Ty type) {
 }
 } // namespace
 
+unsigned Lower::bit_tag(Variable *field) {
+  if (!field)
+    return 0;
+  // Equal widths and shifts may designate different memory locations
+  // in the two arms of a glvalue conditional. Give each declaration a
+  // stable local number, including through nested conditionals.
+  return bit_tags.try_emplace(field, bit_tags.size() + 1).first->second;
+}
+
 void Lower::remember_bits(BitChoice &choice, int address, Variable *field) {
   auto add = [&](Variable *item) {
-    if (std::ranges::find(choice.choices, tag(item), tag) ==
-        choice.choices.end())
+    if (std::ranges::find(choice.choices, item) == choice.choices.end())
       choice.choices.push_back(item);
   };
   int key;
@@ -32,7 +44,7 @@ void Lower::remember_bits(BitChoice &choice, int address, Variable *field) {
     for (auto item : found->second.choices)
       add(item);
   } else {
-    key = b.literal(tag(field), ir::U32);
+    key = b.literal(bit_tag(field), ir::U32);
     add(field);
   }
   b.emit(ir::Store, ir::Void, {choice.slot, key});
@@ -48,7 +60,7 @@ int Lower::access_bits(int p, Ty t, const BitChoice &choice,
     int next = 0;
     if (i + 1 < choice.choices.size()) {
       int test =
-          b.emit(ir::Eq, ir::Bool, {key, b.literal(tag(field), ir::U32)});
+          b.emit(ir::Eq, ir::Bool, {key, b.literal(bit_tag(field), ir::U32)});
       int selected = b.label();
       next = b.label();
       b.branch(test, selected, next);
@@ -90,6 +102,7 @@ int Lower::load_bits(int p, Ty type, Variable *field) {
   }
   if (checked) {
     auto id = b.emit(LoadBits, representation, {p}, width, shift);
+    memory_location(out.code.back(), field);
     out.code.back().vol = type->is_volatile;
     out.code.back().byte_transfer = transfer_byte(type);
     return cast(id, representation, result);
@@ -118,6 +131,7 @@ void Lower::store_bits(int p, int value, Ty type, Variable *field) {
   auto width = field->value_bits(), shift = field->bit_shift;
   if (checked) {
     b.emit(StoreBits, Void, {p, value}, width, shift);
+    memory_location(out.code.back(), field);
     out.code.back().vol = type->is_volatile;
     return;
   }

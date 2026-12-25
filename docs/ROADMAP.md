@@ -75,10 +75,12 @@ and unwinding. Event IDs belong to a single run.
 Keep tracing opt-in and check that it preserves observable results.
 
 The [analysis VM](ANALYSIS-VM.md) can record, replay and explore selected
-argument orders for two to four scalar parameters. The checked VM
-tracks [explicit replacements](vm.md#explicit-replacement-and-laundering)
+argument orders for two to four scalar parameters or bounded
+[thread schedules](protocol.md#thread-schedule-analysis). Race witnesses
+link both accesses to a vector clock comparison. The checked VM tracks
+[explicit replacements](vm.md#explicit-replacement-and-laundering)
 and can explain stale pointers. Extend those histories to partial
-storage reuse, implicit creation and scheduling.
+storage reuse, implicit creation and effects inside runtime services.
 Keep model limitations and resource exhaustion separate from violations.
 
 ## P2 · Compare experimental wording

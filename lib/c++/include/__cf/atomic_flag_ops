@@ -3,18 +3,19 @@ __CF_ATOMIC_CX bool
 test(memory_order order = memory_order_seq_cst) const __CF_ATOMIC_VOL noexcept {
   __builtin_cfcpp_precondition(order != memory_order_release &&
                                order != memory_order_acq_rel);
-  return __builtin_cfcpp_atomic(load, &__bit);
+  return __builtin_cfcpp_atomic(load, &__bit, static_cast<int>(order));
 }
 __CF_ATOMIC_CX bool test_and_set(memory_order order = memory_order_seq_cst)
     __CF_ATOMIC_VOL noexcept {
-  return __builtin_cfcpp_atomic(exchange, &__bit, true);
+  return __builtin_cfcpp_atomic(exchange, &__bit, true,
+                                static_cast<int>(order));
 }
 __CF_ATOMIC_CX void
 clear(memory_order order = memory_order_seq_cst) __CF_ATOMIC_VOL noexcept {
   __builtin_cfcpp_precondition(order == memory_order_relaxed ||
                                order == memory_order_release ||
                                order == memory_order_seq_cst);
-  __builtin_cfcpp_atomic(store, &__bit, false);
+  __builtin_cfcpp_atomic(store, &__bit, false, static_cast<int>(order));
 }
 __CF_ATOMIC_CX void
 wait(bool old,

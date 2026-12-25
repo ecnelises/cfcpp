@@ -54,6 +54,13 @@ if (run && run->analysis) {
 replay and malformed CFIR metadata. The [wire protocol](protocol.md#argument-order-analysis)
 provides the same controls without requiring a C++ client.
 
+To explore [thread schedules](ANALYSIS-VM.md#thread-schedules), set
+`options.model = cf::AnalysisOptions::Model::Threads` and choose
+`options.quantum`. Use the same model and quantum for replay. Each path
+owns its schedule locations in `switches`, its optional witness in
+`races.race` and its detection limit in `races.limit`. Always inspect
+the later paths even if the first execution returned normally.
+
 ## Ownership and results
 
 Keep the project and any optional observers alive until the synchronous call returns. The engine copies the settings, creates a module graph for the request and a semantic context per unit, then returns owned data. A new VM starts for each execution. Its guest files are separate from the compiler input tree. Pass bytes including NULs through `RunOptions::input`. Set `steps`, `memory`, `depth` and `output_limit` to change VM limits. The last limit covers combined stdout and stderr bytes.

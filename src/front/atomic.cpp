@@ -48,9 +48,20 @@ Expr Parser::parse_bit_cast(Loc loc) {
 Expr Parser::atomic_expression(Loc loc) {
   need("(");
   auto op = identifier().text;
-  if (op == "fence") {
+  auto orders = [&](Args &args) {
+    if (take(",")) {
+      args.push_back(convert(expression(2), ty[K::Int]));
+      if (op == "compare") {
+        need(",");
+        args.push_back(convert(expression(2), ty[K::Int]));
+      }
+    }
     need(")");
-    return ctx.make(N::Atomic, loc, ty[K::Void], {}, op);
+  };
+  if (op == "fence" || op == "signal_fence") {
+    Args args;
+    orders(args);
+    return ctx.make(N::Atomic, loc, ty[K::Void], std::move(args), op);
   }
   if (op != "load" && op != "store" && op != "exchange" && op != "compare" &&
       op != "equal" && op != "copy")
@@ -88,7 +99,7 @@ Expr Parser::atomic_expression(Loc loc) {
     need(",");
     args.push_back(convert(expression(2), raw));
   }
-  need(")");
+  orders(args);
   return ctx.make(N::Atomic, loc,
                   op == "store"     ? ty[K::Void]
                   : op == "compare" ? ty[K::Bool]
@@ -166,8 +177,16 @@ struct Representation {
 } // namespace
 
 int Lower::atomic_expression(Expr e) {
-  if (e->text == "fence")
-    return b.emit(ir::AtomicFence);
+  auto emit = [&](ir::Op op, ir::Type t, vector<int> args) {
+    // Lower trailing order expressions once, in source order. Compare
+    // carries distinct success and failure orders.
+    for (size_t i = args.size(); i < e->children.size(); ++i)
+      args.push_back(value(e->arg(i)));
+    b.loc = e->loc;
+    return b.emit(op, t, std::move(args), e->text == "signal_fence");
+  };
+  if (e->text == "fence" || e->text == "signal_fence")
+    return emit(ir::AtomicFence, ir::Void, {});
   Ty type = e->arg()->type->elem->plain;
   auto t = type->ir_type();
   int pointer = value(e->arg());
@@ -189,22 +208,22 @@ int Lower::atomic_expression(Expr e) {
     return b.emit(ir::Load, ir::Bool, {result});
   }
   if (e->text == "load")
-    return b.emit(ir::AtomicLoad, t, {pointer});
+    return emit(ir::AtomicLoad, t, {pointer});
   if (e->text == "store")
-    return b.emit(ir::AtomicStore, ir::Void, {pointer, value(e->arg(1))});
+    return emit(ir::AtomicStore, ir::Void, {pointer, value(e->arg(1))});
   if (e->text == "exchange")
-    return b.emit(ir::AtomicExchange, t, {pointer, value(e->arg(1))});
+    return emit(ir::AtomicExchange, t, {pointer, value(e->arg(1))});
   int expected = value(e->arg(1)), desired = value(e->arg(2));
   int before = b.emit(ir::Load, t, {expected});
-  b.loc = e->loc;
-  int actual = b.emit(ir::AtomicCompare, t, {pointer, before, desired});
+  int actual = emit(ir::AtomicCompare, t, {pointer, before, desired});
   // Compare value representations. IEEE zero signs and NaN payloads matter.
   auto bits = [&](int v) {
     if (!ir::floating(t))
       return v;
     return b.emit(ir::BitCast, t == ir::F32 ? ir::U32 : ir::U64, {v});
   };
-  int same = b.emit(ir::Eq, ir::Bool, {bits(actual), bits(before)});
+  int observed = bits(actual);
+  int same = b.emit(ir::Eq, ir::Bool, {observed, bits(before)});
   int update = b.label(), done = b.label();
   b.branch(same, done, update);
   b.mark(update);

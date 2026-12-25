@@ -43,6 +43,7 @@ VM::Value VM::invoke(const string &name, vector<Value> args) {
       if (current->id == 1)
         return current->result;
       finish_thread();
+      switch_reason = current->finished ? "finish" : "finalize";
       schedule();
     } else if (steps >= slice)
       schedule();
@@ -75,11 +76,21 @@ void VM::finish_thread() {
   if (thread.error_buffer.bits)
     release(thread.error_buffer.bits);
   thread.finished = true;
+  if (auto detector = race_detector()) {
+    ++detector->report.finished;
+    if (thread.joined_by)
+      detector->join(thread.joined_by, thread.id);
+  }
   if (thread.joined_by)
     join_result(threads.at(thread.joined_by), thread.result);
 }
 
-// Use a deterministic round-robin order. Never sleep the host process on
+void VM::pause_thread(string_view reason) {
+  switch_reason = reason;
+  slice = steps;
+}
+
+// Use round-robin as the default policy. Never sleep the host process on
 // behalf of a guest. Advance a virtual offset to the next timeout if all
 // runnable work is asleep, or by a bounded tick while a peer can run.
 void VM::schedule() {
@@ -100,18 +111,37 @@ void VM::schedule() {
         runnable
             ? time_offset + std::min<uint64_t>(100000, earliest - time_offset)
             : earliest;
-  auto it = threads.upper_bound(previous);
+  // On creation, the parent would normally continue its time slice.
+  // Present it first, then the runnable peers in round-robin order.
+  auto reason = switch_reason;
+  switch_reason = "quantum";
+  bool observe = race_detector() != nullptr;
+  auto it = reason == "create" ? threads.lower_bound(previous)
+                               : threads.upper_bound(previous);
+  vector<unsigned> ready;
+  uint64_t next = 0;
   for (size_t i = 0; i < threads.size(); ++i, ++it) {
     if (it == threads.end())
       it = threads.begin();
     auto &t = it->second;
     if (t.finished || t.waiting_for || t.wake > time_offset)
       continue;
-    t.wait_address = 0;
-    current = &t;
+    if (!observe) {
+      next = it->first;
+      break;
+    }
+    ready.push_back(unsigned(it->first));
+  }
+  if (!ready.empty())
+    next = choices->select_thread(reason, unsigned(previous), unsigned(steps),
+                                  std::move(ready), loc);
+  if (next) {
+    current = &threads.at(next);
+    current->wait_address = 0;
     if (discard)
       threads.erase(previous);
-    slice = threads.size() == 1 ? UINT64_MAX : steps + 256;
+    auto quantum = observe ? choices->options.quantum : 256;
+    slice = threads.size() == 1 ? UINT64_MAX : steps + quantum;
     return;
   }
   error("all guest threads are blocked", "E.vm.deadlock");
@@ -130,7 +160,7 @@ std::optional<VM::Value> VM::thread_call(const string &name,
   if (name == "get_nprocs" && args.empty())
     return 1;
   if (name == "sched_yield" && args.empty()) {
-    slice = steps;
+    pause_thread("yield");
     return 0;
   }
   if (name == "__cf_wait_word" && args.size() == 3) {
@@ -144,7 +174,7 @@ std::optional<VM::Value> VM::thread_call(const string &name,
       error("timeout exceeds virtual clock range", "E.vm.limit");
     current->wait_address = args[0].bits;
     current->wake = delay == UINT64_MAX ? delay : time_offset + delay;
-    slice = steps;
+    pause_thread("wait");
     return 0;
   }
   if (name == "__cf_wake_word" && args.size() == 1) {
@@ -169,7 +199,7 @@ std::optional<VM::Value> VM::thread_call(const string &name,
     if (delta > uint64_t(INT64_MAX) - time_offset)
       error("sleep exceeds virtual clock range", "E.vm.limit");
     current->wake = time_offset + delta;
-    slice = steps;
+    pause_thread("sleep");
     return 0;
   }
   if (name == "pthread_create" && args.size() == 4) {
@@ -198,7 +228,11 @@ std::optional<VM::Value> VM::thread_call(const string &name,
       }
     enter(child, fn, {args[3]});
     put(args[0], pack(id, 8), {});
-    slice = std::min(slice, steps + 256);
+    if (auto detector = race_detector()) {
+      detector->fork(current->id, id);
+      pause_thread("create");
+    } else
+      slice = std::min(slice, steps + 256);
     return 0;
   }
   if ((name == "pthread_join" && args.size() == 2) ||
@@ -220,12 +254,14 @@ std::optional<VM::Value> VM::thread_call(const string &name,
       return 35;
     current->join_result = args[1];
     if (other.finished) {
+      if (auto detector = race_detector())
+        detector->join(current->id, id);
       join_result(*current, other.result);
       threads.erase(id);
     } else {
       other.joined_by = current->id;
       current->waiting_for = id;
-      slice = steps;
+      pause_thread("join");
     }
     return 0;
   }

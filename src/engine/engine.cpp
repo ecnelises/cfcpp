@@ -201,7 +201,7 @@ Result<RunReport> Engine::run(CompileRequest request, RunOptions options,
     if (&options.services.get() != &GuestServices::fixed())
       return failure("analysis requires fixed guest services",
                      "E.analysis.options");
-    request.choice_plan = &plan;
+    request.choice_plan = analysis->threads() ? nullptr : &plan;
   }
   auto lifetime = request.lifetime;
   auto compiled = compile(std::move(request), Product::IR);

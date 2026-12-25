@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/union.hpp"
 #include "ir/choices.hpp"
@@ -182,22 +183,6 @@ void Lower::guard(int reason, Loc loc) {
     b.emit(ir::Guard, ir::Void, {b.literal(0, ir::Bool)}, reason);
 }
 namespace {
-// [intro.memory] The storage unit is an implementation detail. Adjacent
-// nonzero bit-fields form a single memory location across unit boundaries.
-Variable *group_start(Variable *field) {
-  if (!field->is_bit_field() || !field->owner || field->owner->is_union)
-    return field;
-  auto &members = field->owner->fields;
-  auto i = std::ranges::find(members, field) - members.begin();
-  auto first = i;
-  while (first > 0 && members[first - 1]->is_bit_field())
-    --first;
-  for (auto [index, pad] : field->owner->padding)
-    if (!pad->bit_width && index <= size_t(i) && index > size_t(first))
-      first = index;
-  return members.at(first);
-}
-
 // Keep the containing object's identity. Equal field declarations on
 // distinct objects and identically named fields of nested objects do
 // not imply a conflict. Only follow simple, side-effect-free paths.
@@ -213,7 +198,7 @@ Vars access_path(Expr n) {
       return path;
     }
     if (n->kind == N::Field)
-      path.push_back(group_start(n->var));
+      path.push_back(bit_group(n->var).first);
     else if (n->kind == N::Deref && n->text != "[]")
       path.push_back(nullptr);
     else if (n->kind != N::Cast ||

@@ -118,7 +118,7 @@ struct RV64 : Encoder {
     }
     bool cas = x.op == AtomicCompare;
     int bytes = size(x.type), width = bytes == 8 ? 3 : 2;
-    get(x.args.back(), b);
+    get(x.args[cas ? 2 : 1], b);
     if (cas)
       get(x.args[1], c);
     if (bytes >= 4) {

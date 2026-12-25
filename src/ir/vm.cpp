@@ -1453,12 +1453,23 @@ void VM::execute_frame() {
   auto &started_list = frame.started_list;
   auto &types = frame.plan->types;
   auto &labels = frame.plan->labels;
+  auto detector = race_detector();
+  auto order = [&](const Inst &x, bool success = true) {
+    size_t first = atomic_operands(x.op);
+    if (x.args.size() == first)
+      return MemoryOrder::SeqCst;
+    auto raw = values[x.args[first + !success]].bits;
+    if (raw > static_cast<unsigned>(MemoryOrder::SeqCst))
+      ub("precondition", "invalid atomic memory order");
+    return static_cast<MemoryOrder>(raw);
+  };
   while (pc < f.code.size()) {
     if (!(steps & 255))
       poll(cancel, strict ? "constexpr" : "vm");
     if (steps >= slice)
       return;
-    auto index = choices ? choices->instruction(f, pc, frame.order) : pc;
+    auto index =
+        choices && !detector ? choices->instruction(f, pc, frame.order) : pc;
     ++pc;
     auto &x = f.code[index];
     loc = x.loc;
@@ -1612,12 +1623,25 @@ void VM::execute_frame() {
         ub("representation", "invalid bool representation");
       break;
     case LoadBits:
-      v = bit_access(a, x.type, x.extra, int(x.imm), std::nullopt, x.vol,
-                     x.byte_transfer);
+    case StoreBits: {
+      bool write = x.op == StoreBits;
+      if (write)
+        bit_access(a, types[s], x.extra, int(x.imm), b, x.vol);
+      else
+        v = bit_access(a, x.type, x.extra, int(x.imm), std::nullopt, x.vol,
+                       x.byte_transfer);
+      if (detector) {
+        if (x.bit_group_bytes)
+          detector->access(x, steps, current->id, a.bits - x.bit_group_back,
+                           x.bit_group_bytes, write);
+        else
+          detector->access(x, steps, current->id, a.bits + x.extra / 8,
+                           (x.extra % 8 + x.imm + 7) / 8, write);
+      }
+      if (write)
+        continue;
       break;
-    case StoreBits:
-      bit_access(a, types[s], x.extra, int(x.imm), b, x.vol);
-      continue;
+    }
     case SaveContext:
       save_context(a, x.dst);
       v = 0;
@@ -1677,14 +1701,23 @@ void VM::execute_frame() {
       }
       v = current->environment;
       break;
-    case AtomicFence:
+    case AtomicFence: {
+      auto requested = order(x);
+      if (detector && !x.imm) // A signal fence is local to one thread.
+        detector->fence(current->id, requested);
       continue;
+    }
     case AtomicCompare:
     case AtomicExchange:
     case AtomicLoad:
     case Load: {
       int n = size(x.type);
       auto [m, o] = resolve(a, n, false, n);
+      if (x.op == Load || x.op == AtomicLoad) {
+        auto requested = x.op == Load ? MemoryOrder::Relaxed : order(x);
+        if (detector)
+          detector->access(x, steps, current->id, a.bits, n, false, requested);
+      }
       if (x.byte_transfer) {
         v.bits = uint8_t(m->bytes[o]);
         v.state = ByteState(m->initialized[o]);
@@ -1702,9 +1735,15 @@ void VM::execute_frame() {
         ub("representation", "invalid bool representation");
       if (n == 8 && m->pointers.contains(o))
         v.origin = m->pointers.at(o);
-      if (x.op == AtomicExchange ||
-          (x.op == AtomicCompare && normalize(v.bits, x.type) == b.bits)) {
-        auto desired = values[x.args.back()];
+      if (x.op == AtomicExchange || x.op == AtomicCompare) {
+        bool write =
+            x.op == AtomicExchange || normalize(v.bits, x.type) == b.bits;
+        auto requested = order(x, write);
+        if (detector)
+          detector->access(x, steps, current->id, a.bits, n, write, requested);
+        if (!write)
+          break;
+        auto desired = values[x.args[x.op == AtomicCompare ? 2 : 1]];
         resolve(a, n, true, n);
         put(a, pack(desired.bits, n), desired.origin, x.vol);
       }
@@ -1714,6 +1753,9 @@ void VM::execute_frame() {
     case Store: {
       int n = size(types[s]);
       auto [region, at] = resolve(a, n, true, n);
+      auto requested = x.op == Store ? MemoryOrder::Relaxed : order(x);
+      if (detector)
+        detector->access(x, steps, current->id, a.bits, n, true, requested);
       put(a, pack(b.bits, n), b.origin, x.vol);
       if (b.state != Initialized)
         region->initialized[at] = b.state;
@@ -1721,9 +1763,15 @@ void VM::execute_frame() {
     }
     case Copy:
       copy(a, b, x.imm, true);
+      if (detector) {
+        detector->access(x, steps, current->id, b.bits, x.imm, false);
+        detector->access(x, steps, current->id, a.bits, x.imm, true);
+      }
       continue;
     case Fill:
       resolve(a, x.imm, true);
+      if (detector)
+        detector->access(x, steps, current->id, a.bits, x.imm, true);
       put(a, string(x.imm, char(b.bits)), {});
       continue;
     case Call:

@@ -4,7 +4,7 @@ cfcpp is an experimental C++ compiler that translates source code to machine cod
 
 **Full C++20, C++23, and C++26 conformance is still pending.** The [standards review](docs/standards.md) separates tested behavior, draft references and header availability. [Implementation and verification status](docs/status.md) lists known limitations by feature.
 
-The [C++ semantics roadmap](docs/ROADMAP.md) links the requirement inventory, frontend design and analysis VM plan. To compare template choices, try the [specialization trace](docs/future.md#comparing-specialization-decisions).
+The [C++ semantics roadmap](docs/ROADMAP.md) links the requirement inventory, frontend design and analysis VM plan. To compare template choices, try the [specialization trace](docs/future.md#comparing-specialization-decisions). To compare thread schedules, [explore and replay two atomic writers](docs/protocol.md#thread-schedule-analysis).
 
 ## Quick start
 

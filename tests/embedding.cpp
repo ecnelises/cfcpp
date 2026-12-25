@@ -261,6 +261,77 @@ int main(){ Value<int> v{42}; ptr = &v; return ptr->n; }
              trace.json(request.dialect).dump() == saved.dump(),
          "semantic identities leaked across independent requests");
 }
+void thread_schedules(const Engine &engine) {
+  using Model = AnalysisOptions::Model;
+  using Mode = AnalysisOptions::Mode;
+  MemoryProject files({{"main.cpp", R"(
+using Id = unsigned long;
+extern "C" int pthread_create(Id*, const void*, void* (*)(void*), void*);
+extern "C" int pthread_join(Id, void**);
+int shared, ready;
+void* child(void*) {
+  shared = 42;
+  __builtin_cfcpp_atomic(store, &ready, 1, 0);
+  return nullptr;
+}
+int main(){
+  Id id;
+  pthread_create(&id, nullptr, child, nullptr);
+  int result = __builtin_cfcpp_atomic(load, &ready, 2) ? shared : 0;
+  pthread_join(id, nullptr);
+  return result;
+}
+)"}});
+  CompileRequest request{files, {"main.cpp"}};
+  request.level = 2;
+  AnalysisOptions options{Mode::Explore, 4, 64, {}, Model::Threads, 4096};
+  auto run = require_input(engine.run(request, {}, &options));
+  expect(run.execution && run.execution->value == 0 && run.analysis &&
+             run.analysis->quantum == 4096 && !run.analysis->remaining &&
+             run.analysis->paths.size() == 2,
+         "thread exploration lost the default path or its alternative");
+  auto &other = run.analysis->paths[1];
+  auto &race = other.races.race;
+  expect(other.execution.trap &&
+             other.execution.trap->code == "E.vm.ub.data-race" && race &&
+             race->first.thread == 2 && race->first.write &&
+             race->second.thread == 1 && !race->second.write &&
+             race->first.epoch > race->visible_epoch &&
+             other.switches.size() == 1 && other.choices.size() == 1 &&
+             other.choices.front().thread == 2,
+         "missing race evidence on a non-default schedule");
+  AnalysisOptions replay{Mode::Replay,   1, 64, other.choices, Model::Threads,
+                         options.quantum};
+  auto again = require_input(engine.run(request, {}, &replay));
+  expect(again.execution && again.execution->trap &&
+             again.execution->trap->code == "E.vm.ub.data-race" &&
+             again.execution->steps == other.execution.steps,
+         "race witness could not be reproduced");
+  ++replay.choices.front().step;
+  auto bad = engine.run(request, {}, &replay);
+  expect(!bad && bad.error().code == "E.analysis.replay",
+         "schedule replay ignored a changed step");
+  replay.choices.front().runnable = {2, 2};
+  expect(!replay.validate(), "duplicate thread id accepted");
+  replay.choices.clear();
+  replay.model = static_cast<Model>(99);
+  expect(!replay.validate(), "unknown analysis model accepted");
+  for (unsigned quantum : {0u, 4097u}) {
+    replay.model = Model::Threads;
+    replay.quantum = quantum;
+    expect(!replay.validate(), "invalid scheduling quantum accepted");
+  }
+  CancelCheck stop = [](string_view where) { return where == "vm"; };
+  RunOptions cancelled;
+  cancelled.cancel = &stop;
+  auto interrupted = engine.run(request, cancelled, &options);
+  expect(!interrupted && interrupted.error().code == "E.cancelled",
+         "cancellation ignored during scheduling analysis");
+  auto plain = require_input(engine.run(request));
+  expect(plain.execution && !plain.execution->trap && !plain.analysis,
+         "analysis state leaked into a normal execution");
+}
+
 void observe_source(const Engine &engine) {
   string original = "\xef\xbb\xbf#define BAD )\r\n#line 80 \"generated\"\r\n/* "
                     "🐈 */ int x = BAD;\r\n";
@@ -339,6 +410,7 @@ int main() {
   guest_services(engine);
   verify_orders();
   argument_orders(engine);
+  thread_schedules(engine);
   observe_source(engine);
   observe_semantics(engine);
   cancel_stages(engine);

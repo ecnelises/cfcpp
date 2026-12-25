@@ -135,6 +135,9 @@ struct Inst {
   uint32_t range_site = 0;
   uint32_t order_site = 0;
   uint32_t excluded_call = 0;
+  // [intro.memory] Distance from the addressed allocation unit to the
+  // start of the bit-field group, and its full extent in bytes.
+  uint32_t bit_group_back = 0, bit_group_bytes = 0;
 };
 struct Function {
   string name;

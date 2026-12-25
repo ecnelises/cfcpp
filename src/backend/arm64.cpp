@@ -58,8 +58,8 @@ struct Arm64 : Encoder {
       word(width | 0x089ffd49); // stlr x9,[x10]
       return;
     } else {
-      get(x.args.back(), 11);
       bool cas = x.op == AtomicCompare;
+      get(x.args[cas ? 2 : 1], 11);
       if (cas) {
         get(x.args[1], 12);
         if (w < 3)

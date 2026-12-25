@@ -48,12 +48,12 @@ inline constexpr memory_order memory_order_seq_cst = memory_order::seq_cst;
 inline __CF_ATOMIC_CONSTEXPR void
 atomic_thread_fence(memory_order order) noexcept {
   if (order != memory_order_relaxed)
-    __builtin_cfcpp_atomic(fence);
+    __builtin_cfcpp_atomic(fence, static_cast<int>(order));
 }
 inline __CF_ATOMIC_CONSTEXPR void
 atomic_signal_fence(memory_order order) noexcept {
   if (order != memory_order_relaxed)
-    __builtin_cfcpp_atomic(fence);
+    __builtin_cfcpp_atomic(signal_fence, static_cast<int>(order));
 }
 template <class T> T kill_dependency(T value) noexcept { return value; }
 constexpr memory_order __failure_order(memory_order order) noexcept {

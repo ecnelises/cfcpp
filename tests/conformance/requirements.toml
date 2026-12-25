@@ -1647,3 +1647,41 @@ claim = "Retry failed constructor overload resolution for a move-eligible return
 support = "partial"
 negative = ["diagnostics/move-eligible-deleted-no-retry", "diagnostics/move-eligible-private-no-retry"]
 difference = ["language/move-eligible-ambiguous-retry", "language/move-eligible-explicit-retry", "language/move-eligible-member-retry", "language/move-eligible-volatile-retry"]
+
+[atomic-value-orders]
+clause = "atomics.types.operations"
+claim = "For scalar atomics, check the order for each load and store and the failure order of compare-exchange. A failed comparison replaces expected while a successful one preserves it."
+support = "partial"
+positive = ["library/atomic-compare", "library/atomic-dynamic-order"]
+negative = ["vm/atomic-compare-order", "vm/atomic-load-order", "vm/atomic-store-release"]
+boundary = ["library/atomic-release-sequence"]
+
+[atomic-flag-orders]
+clause = "atomics.flag"
+claim = "Test observes a flag and clear writes it. Each operation checks that the supplied order is valid for its direction."
+support = "partial"
+positive = ["library/atomic-flag", "library/atomic-dynamic-order"]
+negative = ["vm/atomic-flag-test-order", "vm/atomic-flag-clear-order"]
+boundary = ["library/atomic-volatile"]
+
+[atomic-publication-fences]
+clause = "atomics.fences"
+claim = "Connect release and acquire fences through a matching relaxed store and load, including publication to an acquiring load through a later read-modify-write."
+support = "partial"
+positive = ["library/atomic-message-fence"]
+boundary = ["library/atomic-fence-rmw", "library/atomic-dynamic-order"]
+
+[atomic-release-sequence]
+clause = "intro.races"
+claim = "In the selected execution, a relaxed read-modify-write extends a release sequence. An acquiring observation can make an earlier non-atomic write visible."
+support = "partial"
+positive = ["library/atomic-release-sequence"]
+boundary = ["library/atomic-fence-rmw"]
+
+[adjacent-bit-field-locations]
+clause = "intro.memory"
+claim = "Use the maximal sequence of adjacent nonzero-width bit-fields as a single memory location. Zero-width fields, intervening ordinary members and separate enclosing objects break the sequence."
+support = "partial"
+positive = ["language/bit-field-intervening", "language/bit-field-enclosing", "language/bit-field-zero-boundary", "language/bit-field-separate"]
+negative = ["vm/bit-field-sequence", "vm/bit-field-unit", "vm/bit-field-padding", "vm/bit-field-unsequenced-mixed"]
+boundary = ["language/bit-field-mixed-thread", "language/bit-field-comma"]

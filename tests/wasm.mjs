@@ -40,6 +40,7 @@ const fixtures = [
   [23, 'language/range-for-lifetime-order'],
   [26, 'language/range-for-lifetime-order'],
   [26, 'templates/constraint-fold'],
+  [23, 'library/atomic-dynamic-order'],
   [23, 'language/active-union-common'],
   [23, 'language/adl-member-pointer'],
   [23, 'language/auto-function-pointer'],

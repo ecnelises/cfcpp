@@ -199,8 +199,15 @@ CompileRequest configure(const MemoryProject &memory, const Json &project) {
 }
 
 AnalysisOptions analysis_options(const Json &options) {
-  keys(options, {"mode", "max_paths", "max_choices", "choices"});
+  keys(options,
+       {"mode", "model", "quantum", "max_paths", "max_choices", "choices"});
   AnalysisOptions analysis;
+  auto model = text(options, "model", "scalar-call-order/1");
+  if (model == "thread-schedules/1") {
+    analysis.model = AnalysisOptions::Model::Threads;
+    analysis.quantum = limit(options, "quantum", 256, 1, 4096);
+  } else if (model != "scalar-call-order/1" || has(options, "quantum"))
+    invalid("invalid analysis model or quantum");
   auto mode = text(options, "mode");
   using Mode = AnalysisOptions::Mode;
   if (mode == "replay")
@@ -220,6 +227,23 @@ AnalysisOptions analysis_options(const Json &options) {
     if (choices.size() > analysis.max_choices)
       invalid("too many replay choices");
     for (auto &choice : choices) {
+      if (analysis.threads()) {
+        keys(choice,
+             {"site", "occurrence", "from", "step", "runnable", "thread"});
+        Decision decision;
+        decision.site = text(choice, "site");
+        decision.occurrence = limit(choice, "occurrence", 0, 1, 64);
+        decision.from = limit(choice, "from", 0, 1, 100000001);
+        decision.step = limit(choice, "step", 0, 1, 100000000);
+        decision.thread = limit(choice, "thread", 0, 1, 100000001);
+        const auto &ids = choice.at("runnable").array();
+        if (ids.size() < 2 || ids.size() > ir::RaceDetector::max_threads)
+          invalid("invalid runnable thread count");
+        for (auto &id : ids)
+          decision.runnable.push_back(unsigned(id.integer()));
+        analysis.choices.push_back(std::move(decision));
+        continue;
+      }
       keys(choice, {"site", "occurrence", "order"});
       auto name = text(choice, "site");
       if (name.empty())
@@ -274,6 +298,48 @@ Json argument_order(const vector<unsigned> &order) {
   return positions;
 }
 
+Json thread_limits() {
+  using Detector = ir::RaceDetector;
+  return {{"tracked_threads", int(Detector::max_threads)},
+          {"tracked_bytes", int(Detector::max_bytes)},
+          {"history_entries", int(Detector::max_entries)},
+          {"atomic_addresses", int(Detector::max_atomics)},
+          {"comparisons", int(Detector::max_checks)}};
+}
+
+Json schedule_result(const AnalysisPath &path) {
+  auto &report = path.races;
+  Array locations;
+  for (auto &loc : path.switches)
+    locations.push_back(loc.json());
+  Json result{{"switch_locations", std::move(locations)},
+              {"threads_created", int(report.threads - 1)},
+              {"threads_finished", int(report.finished)},
+              {"memory_accesses", to_string(report.accesses)}};
+  if (!report.limit.empty())
+    result["limit"] = report.limit;
+  if (report.race) {
+    auto access = [](const ir::MemoryAccess &entry) {
+      return Json{{"location", entry.location.json()},
+                  {"thread", int(entry.thread)},
+                  {"step", int(entry.step)},
+                  {"epoch", to_string(entry.epoch)},
+                  {"operation", ir::name(entry.operation)},
+                  {"atomic", ir::atomic(entry.operation)},
+                  {"write", entry.write},
+                  {"address", to_string(entry.address)},
+                  {"bytes", to_string(entry.bytes)}};
+    };
+    auto &race = *report.race;
+    result["race"] = Json{{"rule", "intro.races"},
+                          {"overlap", to_string(race.overlap)},
+                          {"visible_epoch", to_string(race.visible_epoch)},
+                          {"first", access(race.first)},
+                          {"second", access(race.second)}};
+  }
+  return result;
+}
+
 Json analysis_result(AnalysisReport &report) {
   using Mode = AnalysisOptions::Mode;
   Array sites, paths, limits, excluded;
@@ -308,11 +374,29 @@ Json analysis_result(AnalysisReport &report) {
   unsigned violations = 0;
   for (auto &path : report.paths) {
     Array choices, diagnostics;
-    for (auto &choice : path.choices)
-      choices.emplace_back(Json{{"site", choice.site},
-                                {"occurrence", choice.occurrence},
-                                {"order", argument_order(choice.order)}});
+    for (auto &choice : path.choices) {
+      Json item{{"site", choice.site}, {"occurrence", choice.occurrence}};
+      if (report.quantum) {
+        Array ready;
+        for (auto id : choice.runnable)
+          ready.emplace_back(id);
+        item["from"] = choice.from;
+        item["step"] = choice.step;
+        item["thread"] = choice.thread;
+        item["runnable"] = std::move(ready);
+      } else
+        item["order"] = argument_order(choice.order);
+      choices.push_back(std::move(item));
+    }
     string_view assessment = "no-violation-observed";
+    if (!path.races.limit.empty()) {
+      assessment = "incomplete";
+      incomplete = true;
+      if (std::ranges::none_of(limits, [&](const Json &limit) {
+            return limit.str() == path.races.limit;
+          }))
+        limits.emplace_back(path.races.limit);
+    }
     if (auto &trap = path.execution.trap; trap) {
       diagnostics.push_back(trap->json());
       if (trap->code.starts_with("E.vm.ub.") ||
@@ -337,10 +421,12 @@ Json analysis_result(AnalysisReport &report) {
                             {"assessment", assessment},
                             {"execution", execution_result(path.execution)},
                             {"diagnostics", std::move(diagnostics)}});
+    if (report.quantum)
+      paths.back()["scheduling"] = schedule_result(path);
   }
-  return {
+  Json result{
       {"format", "cfcpp.analysis/1"},
-      {"model", "scalar-call-order/1"},
+      {"model", report.quantum ? "thread-schedules/1" : "scalar-call-order/1"},
       {"mode", report.mode == Mode::Record   ? "record"
                : report.mode == Mode::Replay ? "replay"
                                              : "explore"},
@@ -356,6 +442,12 @@ Json analysis_result(AnalysisReport &report) {
       {"unlisted_executions", to_string(report.unlisted)},
       {"sites", std::move(sites)},
       {"paths", std::move(paths)}};
+  if (report.quantum) {
+    result["quantum"] = report.quantum;
+    result["atomic_model"] = "cfir-memory-orders/1";
+    result["race_limits"] = thread_limits();
+  }
+  return result;
 }
 
 void render(Json &report, RunReport &outcome, const SourceMap &sites,
@@ -565,6 +657,9 @@ Json capabilities() {
                              "specializations", "overloads", "semantics"}},
       {"analysis",
        Json{{"model", "scalar-call-order/1"},
+            {"models", Array{"scalar-call-order/1", "thread-schedules/1"}},
+            {"race_limits", thread_limits()},
+            {"max_quantum", 4096},
             {"modes", Array{"record", "replay", "explore"}},
             {"max_arguments", AnalysisOptions::max_arguments},
             {"max_excluded_sites", int(ir::ChoiceTrace::max_exclusions)},

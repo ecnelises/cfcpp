@@ -7,7 +7,8 @@ load(memory_order order = memory_order_seq_cst) const __CF_ATOMIC_VOL noexcept {
   __builtin_cfcpp_precondition(order != memory_order_release &&
                                order != memory_order_acq_rel);
   if constexpr (is_always_lock_free)
-    return __builtin_cfcpp_atomic(load, __builtin_addressof(__data));
+    return __builtin_cfcpp_atomic(load, __builtin_addressof(__data),
+                                  static_cast<int>(order));
   else {
     __cf::AtomicLock guard(__builtin_addressof(__data));
     return __read();
@@ -21,7 +22,8 @@ __CF_ATOMIC_CX void store(T desired, memory_order order = memory_order_seq_cst)
                                order == memory_order_release ||
                                order == memory_order_seq_cst);
   if constexpr (is_always_lock_free)
-    __builtin_cfcpp_atomic(store, __builtin_addressof(__data), desired);
+    __builtin_cfcpp_atomic(store, __builtin_addressof(__data), desired,
+                           static_cast<int>(order));
   else {
     __cf::AtomicLock guard(__builtin_addressof(__data));
     __builtin_cfcpp_atomic(copy, __builtin_addressof(__data),
@@ -41,7 +43,7 @@ __CF_ATOMIC_CX T exchange(T desired, memory_order order = memory_order_seq_cst)
 {
   if constexpr (is_always_lock_free)
     return __builtin_cfcpp_atomic(exchange, __builtin_addressof(__data),
-                                  desired);
+                                  desired, static_cast<int>(order));
   else {
     __cf::AtomicLock guard(__builtin_addressof(__data));
     T old = __read();
@@ -60,7 +62,9 @@ compare_exchange_strong(T &expected, T desired, memory_order success,
   auto storage = __builtin_addressof(__data);
   auto match = __builtin_addressof(expected);
   if constexpr (is_always_lock_free)
-    return __builtin_cfcpp_atomic(compare, storage, match, desired);
+    return __builtin_cfcpp_atomic(compare, storage, match, desired,
+                                  static_cast<int>(success),
+                                  static_cast<int>(failure));
   else {
     __cf::AtomicLock guard(storage);
     if (__builtin_cfcpp_atomic(equal, storage, match)) {

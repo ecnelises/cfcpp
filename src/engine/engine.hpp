@@ -41,10 +41,14 @@ struct AnalysisPath {
   vector<Decision> choices;
   Execution execution;
   uint64_t unrecorded = 0, excluded_calls = 0;
+  vector<Loc> switches;
+  ir::RaceReport races;
 };
 struct AnalysisReport {
   AnalysisOptions::Mode mode;
   unsigned max_paths, max_choices;
+  // Zero for an argument-order analysis.
+  unsigned quantum = 0;
   vector<ir::ArgumentSite> sites;
   vector<ir::ExcludedCall> excluded;
   uint64_t unlisted = 0;

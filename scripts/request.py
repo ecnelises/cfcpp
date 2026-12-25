@@ -83,11 +83,17 @@ def snapshot(options):
         request["analysis"] = {"mode": "replay", "choices": decisions}
     if "analysis" in request:
         if options.check:
-            raise ValueError("argument-order analysis requires execution")
+            raise ValueError("analysis requires execution")
+        if options.thread_schedules:
+            request["analysis"]["model"] = "thread-schedules/1"
+        if options.quantum is not None:
+            if not options.thread_schedules:
+                raise ValueError("--quantum requires --thread-schedules")
+            request["analysis"]["quantum"] = options.quantum
         if options.max_choices is not None:
             request["analysis"]["max_choices"] = options.max_choices
-    elif options.max_choices is not None:
-        raise ValueError("--max-choices requires an argument-order analysis mode")
+    elif options.max_choices is not None or options.thread_schedules or options.quantum is not None:
+        raise ValueError("choose --record-choices, --replay-choices or --explore for analysis")
     return request
 
 
@@ -104,9 +110,13 @@ def main():
     parser.add_argument("--trace-specializations", action="store_true")
     parser.add_argument("--trace-semantics", action="store_true")
     analysis = parser.add_mutually_exclusive_group()
-    analysis.add_argument("--record-choices", action="store_true", help="record argument order")
+    analysis.add_argument("--record-choices", action="store_true", help="record execution choices")
+    parser.add_argument("--thread-schedules", action="store_true",
+                        help="analyze runnable threads and conflicting memory accesses")
+    parser.add_argument("--quantum", type=int, choices=range(1, 4097), metavar="N",
+                        help="VM instructions per thread time slice (default 256)")
     analysis.add_argument("--explore", type=int, choices=range(1, 17), metavar="PATHS",
-                          help="explore up to 16 argument-order paths")
+                          help="explore up to 16 execution paths")
     analysis.add_argument("--replay-choices", type=Path, metavar="FILE",
                           help="replay the JSON choices array of one recorded path")
     parser.add_argument("--max-choices", type=int, choices=range(1, 65), metavar="N",

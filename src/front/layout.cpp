@@ -200,6 +200,23 @@ int64_t common_bits(Ty a, Ty b, const Dialect &dialect) {
   return end;
 }
 
+BitGroup bit_group(Variable *field) {
+  if (field->bit_width <= 0 || !field->owner || field->owner->is_union)
+    return {field, field};
+  // Include unnamed fields in declaration order. A zero-width field
+  // separates memory locations even if it adds no storage.
+  auto members = declarations(field->owner);
+  auto first = std::ranges::find(members, field);
+  if (first == members.end())
+    return {field, field};
+  auto last = first;
+  while (first != members.begin() && first[-1]->bit_width > 0)
+    --first;
+  while (last + 1 != members.end() && last[1]->bit_width > 0)
+    ++last;
+  return {*first, *last};
+}
+
 void place_field(Record &record, Variable &field) {
   auto type = field.type;
   int bytes = type->ref() ? 8 : type->size();

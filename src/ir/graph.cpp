@@ -1,4 +1,4 @@
-#include "ir/ir.hpp"
+#include "ir/atomic.hpp"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -308,6 +308,18 @@ void Module::verify() const {
       auto arity = [&](size_t k) {
         check(x.args.size() == k, "wrong operand count");
       };
+      // [atomics.types.operations] The optional trailing operands name
+      // the order (success and failure orders together for a compare).
+      if (atomic(x.op)) {
+        size_t first = atomic_operands(x.op);
+        if (x.args.size() != first) {
+          arity(first + (x.op == AtomicCompare ? 2 : 1));
+          for (size_t i = first; i < x.args.size(); ++i)
+            check(arg(i) == I32, "atomic memory order must be i32");
+        }
+        check(!x.extra && (!x.imm || (x.op == AtomicFence && x.imm == 1)),
+              "invalid atomic operand");
+      }
       Type t = x.type;
       switch (x.op) {
       case Nop:
@@ -408,7 +420,6 @@ void Module::verify() const {
               "invalid variadic operand");
         break;
       case AtomicFence:
-        arity(0);
         check(!t, "atomic fence must not produce a value");
         break;
       case FenvGet:
@@ -428,7 +439,6 @@ void Module::verify() const {
         break;
       case AtomicExchange:
       case AtomicCompare:
-        arity(x.op == AtomicCompare ? 3 : 2);
         check(t && arg(0) == Ptr && arg(1) == t &&
                   (x.op != AtomicCompare || arg(2) == t),
               "invalid atomic read-modify-write");
@@ -444,14 +454,16 @@ void Module::verify() const {
               "invalid bit-field access");
         break;
       }
-      case AtomicLoad:
       case Load:
         arity(1);
+        [[fallthrough]];
+      case AtomicLoad:
         check(t && arg(0) == Ptr, "invalid load");
         break;
-      case AtomicStore:
       case Store:
         arity(2);
+        [[fallthrough]];
+      case AtomicStore:
         check(!t && arg(0) == Ptr, "invalid store");
         break;
       case Copy:

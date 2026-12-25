@@ -1,14 +1,21 @@
 #pragma once
 #include "ir/ir.hpp"
+#include "ir/race.hpp"
 #include <map>
 
 namespace cf {
-// An occurrence is local to a dynamic path and one static call site.
+// Occurrences are local to a path. Argument choices count each static
+// call site independently. Schedule choices share a chronological index.
 struct Decision {
   string site;
   unsigned occurrence;
   // One-based parameter positions in evaluation order.
   vector<unsigned> order;
+  // The scheduler lists runnable guest IDs in deterministic policy order.
+  vector<unsigned> runnable;
+  unsigned from = 0, step = 0, thread = 0;
+  size_t remaining(bool exploring) const;
+  bool advance();
 };
 vector<unsigned> source_order(size_t count);
 
@@ -18,6 +25,10 @@ struct AnalysisOptions {
   Mode mode = Mode::Record;
   unsigned max_paths = 1, max_choices = 64;
   vector<Decision> choices;
+  enum class Model { Arguments, Threads };
+  Model model = Model::Arguments;
+  unsigned quantum = 256;
+  bool threads() const { return model == Model::Threads; }
   [[nodiscard]] Result<void> validate() const;
 };
 
@@ -77,6 +88,10 @@ struct ChoiceTrace {
   vector<Decision> choices;
   std::map<unsigned, unsigned> occurrences;
   uint64_t beyond_bound = 0;
+  RaceDetector detector;
+  vector<Loc> switches;
+  unsigned select_thread(string_view site, unsigned from, unsigned step,
+                         vector<unsigned> runnable, const Loc &loc);
 
   size_t instruction(const Function &fn, size_t pc, ArgumentOrder &frame);
   [[nodiscard]] Result<void> finish() const;

@@ -274,12 +274,20 @@
                    "unrecorded", "modeled_orders_exhausted", "witnessed_violations", "sites", "paths", "excluded_sites", "unlisted_executions"],
       "properties": {
         "format": {"const": "cfcpp.analysis/1"},
-        "model": {"const": "scalar-call-order/1"},
+        "model": {"enum": ["scalar-call-order/1", "thread-schedules/1"]},
+        "quantum": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "atomic_model": {"const": "cfir-memory-orders/1"},
+        "race_limits": {
+          "type": "object", "required": ["tracked_threads", "tracked_bytes", "history_entries", "atomic_addresses", "comparisons"],
+          "additionalProperties": {"type": "integer", "minimum": 1}
+        },
         "mode": {"enum": ["record", "replay", "explore"]},
         "max_paths": {"type": "integer", "minimum": 1, "maximum": 16},
         "max_choices": {"type": "integer", "minimum": 1, "maximum": 64},
         "steps": {"type": "string", "pattern": "^[0-9]+$"},
-        "limits_hit": {"type": "array", "items": {"enum": ["choice-bound", "path-bound", "aggregate-limit"]}},
+        "limits_hit": {"type": "array", "uniqueItems": true, "items": {"oneOf": [
+          {"enum": ["choice-bound", "path-bound", "aggregate-limit"]}, {"$ref": "#/$defs/race_limit"}
+        ]}},
         "remaining_branches": {"type": "integer", "minimum": 0},
         "unrecorded": {"type": "string", "pattern": "^[0-9]+$"},
         "modeled_orders_exhausted": {"type": "boolean"},
@@ -315,24 +323,88 @@
           "properties": {
             "execution": {"$ref": "#/properties/execution"},
             "diagnostics": {"$ref": "#/properties/diagnostics"},
-            "assessment": {"enum": ["no-violation-observed", "witnessed-violation", "model-unavailable", "resource-limit", "other-trap"]},
+            "assessment": {"enum": ["no-violation-observed", "witnessed-violation", "model-unavailable", "resource-limit", "other-trap", "incomplete"]},
             "unrecorded": {"type": "string", "pattern": "^[0-9]+$"},
             "excluded_calls": {"type": "string", "pattern": "^[0-9]+$"},
-            "choices": {"type": "array", "maxItems": 64, "items": {
-              "type": "object", "required": ["site", "occurrence", "order"],
-              "properties": {
-                "site": {"type": "string", "minLength": 1},
-                "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
-                "order": {"$ref": "#/$defs/argument_order"}
-              }
-            }}
+            "scheduling": {"$ref": "#/$defs/scheduling"},
+            "choices": {"type": "array", "maxItems": 64}
           }
         }}
+      },
+      "if": {"properties": {"model": {"const": "thread-schedules/1"}}},
+      "then": {
+        "required": ["quantum", "atomic_model", "race_limits"],
+        "properties": {"paths": {"items": {
+          "required": ["scheduling"],
+          "properties": {"choices": {"items": {"$ref": "#/$defs/thread_choice"}}}
+        }}}
+      },
+      "else": {
+        "properties": {"quantum": false, "atomic_model": false, "race_limits": false, "paths": {"items": {
+          "properties": {"scheduling": false, "choices": {"items": {"$ref": "#/$defs/argument_choice"}}}
+        }}}
       }
     },
     "evidence": {"type": "object", "required": ["kind", "paths", "exhaustive", "trace_truncated"]}
   },
   "$defs": {
+    "argument_choice": {
+      "type": "object", "additionalProperties": false, "required": ["site", "occurrence", "order"],
+      "properties": {
+        "site": {"type": "string", "minLength": 1},
+        "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
+        "order": {"$ref": "#/$defs/argument_order"}
+      }
+    },
+    "thread_id": {"type": "integer", "minimum": 1, "maximum": 100000001},
+    "thread_choice": {
+      "type": "object", "additionalProperties": false,
+      "required": ["site", "occurrence", "from", "step", "thread", "runnable"],
+      "properties": {
+        "site": {"enum": ["create", "yield", "sleep", "join", "wait", "finish", "finalize", "quantum"]},
+        "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
+        "from": {"$ref": "#/$defs/thread_id"},
+        "step": {"type": "integer", "minimum": 1, "maximum": 100000000},
+        "thread": {"$ref": "#/$defs/thread_id"},
+        "runnable": {"type": "array", "minItems": 2, "maxItems": 128, "uniqueItems": true,
+                     "items": {"$ref": "#/$defs/thread_id"}}
+      }
+    },
+    "memory_access": {
+      "type": "object", "required": ["location", "thread", "epoch", "step", "operation", "atomic", "write", "address", "bytes"],
+      "properties": {
+        "location": {"type": "object"},
+        "thread": {"$ref": "#/$defs/thread_id"},
+        "step": {"type": "integer", "minimum": 1, "maximum": 100000000},
+        "epoch": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+        "operation": {"type": "string", "minLength": 1},
+        "atomic": {"type": "boolean"},
+        "write": {"type": "boolean"},
+        "address": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+        "bytes": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+      }
+    },
+    "race_limit": {"enum": ["byte-bound", "history-bound", "comparison-bound", "atomic-bound", "thread-bound", "unfinished-threads"]},
+    "scheduling": {
+      "type": "object", "required": ["threads_created", "threads_finished", "memory_accesses", "switch_locations"],
+      "properties": {
+        "threads_created": {"type": "integer", "minimum": 0},
+        "threads_finished": {"type": "integer", "minimum": 0},
+        "memory_accesses": {"type": "string", "pattern": "^[0-9]+$"},
+        "switch_locations": {"type": "array", "maxItems": 64, "items": {"type": "object"}},
+        "limit": {"$ref": "#/$defs/race_limit"},
+        "race": {
+          "type": "object", "required": ["rule", "overlap", "visible_epoch", "first", "second"],
+          "properties": {
+            "rule": {"const": "intro.races"},
+            "overlap": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+            "visible_epoch": {"type": "string", "pattern": "^[0-9]+$"},
+            "first": {"$ref": "#/$defs/memory_access"},
+            "second": {"$ref": "#/$defs/memory_access"}
+          }
+        }
+      }
+    },
     "argument_order": {
       "oneOf": [
         {"enum": ["left-first", "right-first"]},

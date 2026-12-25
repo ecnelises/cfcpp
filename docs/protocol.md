@@ -52,7 +52,7 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `overloads` | Optional [named call observations](#overload-observations) with candidate source ranges and rejection reasons. |
 | `specializations` | Optional [template selection log](future.md#comparing-specialization-decisions) on accepted and rejected translations. |
 | `semantics` | Optional [semantic events](#semantic-observations) for template instantiations and constraints. |
-| `analysis` | Optional [argument orders](#argument-order-analysis) with choices and an execution per observed path. |
+| `analysis` | Optional [argument orders](#argument-order-analysis) or [thread schedules](#thread-schedule-analysis) with an execution per observed path. |
 | `evidence` | Number of observed paths and the trace truncation flag. No exhaustive claim. |
 
 The manifest embeds the **entire request, including sources and stdin**. Treat a saved result as private project data. It records the resolved profile, provider, Git revision at build time, resource path, limits, fixed UTC clock, zero epoch, unavailable entropy, entry and seed. The Git revision falls back to `unknown` outside a checkout and does not identify local edits or host libraries.
@@ -105,6 +105,45 @@ Inspect later paths even when the job completed and that first path
 returned normally. Consult [model limits](ANALYSIS-VM.md) before
 interpreting `modeled_orders_exhausted`. Inspect `excluded_sites`,
 `unlisted_executions` and each path’s `excluded_calls` count as well.
+
+## Thread schedule analysis
+
+For a run, set `analysis.model` to `thread-schedules/1`. The default model
+is `scalar-call-order/1`. Both use the same modes and path, choice and
+aggregate limits. Scheduling also accepts `quantum`, a slice of 1–4096
+checked instructions, default 256. These commands explore four paths
+through the [atomic writer example](../examples/thread-schedules.cpp)
+and replay the second path.
+
+~~~sh
+python3 scripts/request.py --stdlib --thread-schedules --quantum 4096 \
+  --explore 4 examples/thread-schedules.cpp |
+  build/bin/cfcpp --request >build/schedules.json
+python3 -c 'import json
+r = json.load(open("build/schedules.json"))
+p = r["analysis"]["paths"][1]
+assert p["unrecorded"] == "0"
+print(json.dumps(p["choices"]))' >build/second.json
+python3 scripts/request.py --stdlib --thread-schedules --quantum 4096 \
+  --replay-choices build/second.json examples/thread-schedules.cpp |
+  build/bin/cfcpp --request >build/replayed.json
+~~~
+
+For each decision, `site` names the scheduling event and `occurrence` is
+the one-based choice number on this path. Replay checks the previous
+guest `from`, instruction count `step`, ordered `runnable` IDs and selected
+`thread`. Only fully recorded paths can be replayed. A schedule with one
+runnable guest needs no decision. The first candidate is the default for
+recording and for choices beyond the bound.
+
+Inspect each path's `scheduling` object. Its `switch_locations` correspond
+to the choices. It counts created and finished workers and tracked memory
+operations. A `race` gives both source locations, thread IDs, steps,
+operations, addresses, byte counts, access epochs, the first overlapping
+byte and the clock value visible to the second thread. Address and epoch
+fields are decimal strings. A `limit` is also listed in `limits_hit` even
+when the guest returned successfully. The [model and bounds](ANALYSIS-VM.md#thread-schedules)
+explain what `modeled_orders_exhausted` covers.
 
 ## Overload observations
 

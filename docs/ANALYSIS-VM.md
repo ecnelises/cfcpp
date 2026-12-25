@@ -64,6 +64,72 @@ trees with two to six leaves, samples seven and eight leaves with a fixed
 seed and replays one path per tree. The [protocol tests](../tests/protocol.py)
 also exercise branching, bounds, invalid sequences and divergent traps.
 
+## Thread schedules
+
+Select `thread-schedules/1` for one checked execution model at a time.
+The [example](../examples/thread-schedules.cpp) has two writers to one
+atomic object. Either value can survive the join. See the
+[protocol commands](protocol.md#thread-schedule-analysis) to save and
+replay one of the observed schedules.
+
+The [scheduler](../src/ir/vm_thread.cpp) considers the runnable guests
+at creation, yield, sleep, wait, blocking join, worker finalization,
+completion and the end of each time slice. A choice needs at least two
+runnable guests. At creation the parent comes first. Otherwise the first
+candidate is the next runnable guest after the current one in cyclic
+thread ID order. The model starts a new slice after each selection.
+A smaller quantum exposes more interleavings and can reach the decision
+limit sooner. At a quantum of one, each checked instruction is still an
+indivisible step. Calls implemented by the VM itself can do more work
+inside that step.
+
+Each path starts with a fresh [race detector](../src/ir/race.cpp).
+After the first fork it records memory operations and a vector clock
+for each guest. An epoch pairs a thread with its local clock value.
+
+* A [new worker](https://timsong-cpp.github.io/cppwp/n4950/thread.thread.constr)
+  inherits the parent's clock up to creation. A successful
+  [join](https://timsong-cpp.github.io/cppwp/n4950/thread.thread.member)
+  merges the completed worker's clock, including thread-local cleanup.
+  Detach has no corresponding merge.
+* An atomic read observes the last modification in this execution.
+  For the bundled lock-free operations, `cfir-memory-orders/1` uses the
+  [requested order](https://timsong-cpp.github.io/cppwp/n4950/atomics.order).
+  A release publishes a clock. An acquiring read merges the publication it
+  observed. A successful read-modify-write extends the previous release
+  sequence, even when relaxed. A plain atomic store ends it. A failed
+  compare-exchange only reads and uses its failure order.
+* A [release fence](https://timsong-cpp.github.io/cppwp/n4950/atomics.fences)
+  saves a clock for subsequent atomic writes. An acquire fence imports
+  publications seen by earlier atomic reads. Two fences alone provide
+  no such edge. A signal fence has no inter-thread effect.
+* For ordinary and atomic accesses the detector retains the latest read
+  and write of each kind per thread and byte. It checks loads, stores,
+  bit-fields, copies, fills and atomic operations. The live CFIR carries
+  [adjacent bit-field](https://timsong-cpp.github.io/cppwp/n5050/intro.memory)
+  groups across allocation units. A zero-width field ends a group.
+  A conflicting access by another thread with an epoch beyond the
+  current clock entry is a [race](https://timsong-cpp.github.io/cppwp/n4950/intro.races)
+  when at least one access writes and at least one is non-atomic.
+  `E.vm.ub.data-race` terminates that path and identifies both accesses.
+
+The detector caps each path at 128 distinct thread IDs, 32,768 tracked
+bytes, 65,536 history entries, 4,096 atomic addresses and 4,194,304
+comparisons. These counts include private storage observed during the
+run. Reaching a cap stops detection for the rest of that path. The VM
+can continue execution within its usual limits. An unfinished worker
+at a normal return also makes the analysis incomplete.
+
+This model uses one modification order per interleaving. It treats
+consume as acquire and observes any stronger locking used by library
+fallbacks. Results cover instrumented checked CFIR accesses. They omit
+other weak-memory outcomes, effects internal to VM services, independent
+lifetime start and end conflicts, and competing argument orders.
+A clean path alone establishes no race-freedom guarantee.
+[Scheduling tests](../tests/scheduling.py) compare replay, three-way
+choices, synchronization, overlapping accesses and resource bounds through
+both the CLI and the C interface.
+
 ## Extend single-execution evidence
 
 Use the [range initializer example](engine.md#range-for-lifetime-observation)
@@ -109,9 +175,9 @@ lowering and optimization preserve the modeled effects.
 1. Minimize decision sequences that reproduce a failure. Explore candidate
    object creations in isolation so unsuccessful interpretations cannot
    mutate sibling paths.
-2. Add scheduling choices and check happens-before evidence on small
-   contested and synchronized examples. Only merge states after accounting
-   for storage, lifetimes, provenance, pending cleanups and thread state.
+2. Extend scheduling checks to additional runtime memory effects and
+   weak-memory outcomes. Only merge states after accounting for storage,
+   lifetimes, provenance, pending cleanups, clocks and thread state.
 3. Compare abstract or symbolic results with concrete replay and the
    existing verifier. State exactly which CFIR operations and bounds each
    result covers before reporting an exhaustive result.
