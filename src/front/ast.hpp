@@ -20,6 +20,8 @@ struct Node;
 struct Template;
 struct TemplateParam;
 struct DependentType;
+struct DependentValue;
+using ValuePattern = std::shared_ptr<const DependentValue>;
 using Ty = Type *;
 using Expr = Node *;
 using Args = vector<Expr>;
@@ -590,6 +592,7 @@ struct TemplateParam {
   string template_scope;
   Record *template_owner = nullptr;
   std::shared_ptr<const DependentType> default_type;
+  ValuePattern default_value;
   // Parameter renaming on a redeclaration must not rewrite ODR evidence.
   std::shared_ptr<const Tokens> written_fallback;
   bool accepts(Ty type) const;

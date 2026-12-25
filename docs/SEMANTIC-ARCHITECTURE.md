@@ -313,8 +313,21 @@ retains the original operator locations and parameter positions even if
 Deduction, specialization checks, reflection and ordinary binding can
 share these type-ids. An override skips the default completely.
 
-Dependent type patterns involving constraints, mixed arguments, member
-templates or pack expansions can still use token replay. Check the
+[Integer expressions](../src/front/dependent_value.cpp) use the same
+parameter positions. A retained tree can mix ordinary type arguments
+with decimal `int` literals, `int` parameters, arithmetic, shift and
+bitwise operators. Substitution invokes the frontend's ordinary operators
+and constant evaluator. Each completed default feeds its folded result
+to the next one, including [repeated references](../tests/conformance/cases/templates/dependent-value-recursive-default.cpp).
+An [invalid constant in a discarded argument](../tests/conformance/cases/templates/dependent-value-discard.cpp)
+still excludes that candidate. Alias comparison follows the
+[specialization identity rules](https://timsong-cpp.github.io/cppwp/n4950/temp.type)
+when parameter remapping makes an integer expression nondependent.
+
+The expression reader accepts at most 64 primary or unary steps and
+limits nesting to 64. Longer expressions, overloaded operators and
+other parameter types use ordinary parsing. Constrained nested patterns,
+member templates and pack expansions can also use token replay. Check the
 `last_substitution` field on a candidate to
 distinguish the two paths and inspect nested [expansion sites](protocol.md).
 

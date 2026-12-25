@@ -89,30 +89,88 @@ void append(DependentType &base, const DependentType &outer) {
   }
 }
 
-using PatternArgs = vector<DependentType>;
+using PatternArgs = vector<DependentArgument>;
+struct Comparison {
+  Context &ctx;
+  unsigned remaining = 4096;
+};
+
+// Remap a value parameter through the same argument positions as a type
+// parameter. Reuse a substituted subtree even if it appears many times.
+ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
+                       Comparison &state) {
+  if (!state.remaining)
+    return {};
+  --state.remaining;
+  if (value->parameter) {
+    if (!bindings)
+      return value;
+    auto i = *value->parameter;
+    if (i < bindings->size())
+      if (auto p = std::get_if<ValuePattern>(&(*bindings)[i]))
+        return *p;
+    return {};
+  }
+  if (!value->left)
+    return value;
+  auto result = std::make_shared<DependentValue>(*value);
+  result->left = canonical(value->left, bindings, state);
+  if (!result->left)
+    return {};
+  if (value->right) {
+    result->right = canonical(value->right, bindings, state);
+    if (!result->right)
+      return {};
+  }
+  // [temp.type] Fixed operands may arise after remapping an alias.
+  // Fold from the leaves so shared argument graphs stay bounded.
+  auto number = [](const ValuePattern &p) {
+    return !p || (!p->parameter && !p->left);
+  };
+  if (number(result->left) && number(result->right)) {
+    auto formed = result->substitute(state.ctx, {}, {});
+    if (!formed)
+      return {};
+    auto c = try_constant(state.ctx, *formed);
+    if (!c)
+      return {};
+    result->literal = int32_t(c->bits);
+    result->op.clear();
+    result->left.reset();
+    result->right.reset();
+  }
+  return result;
+}
 
 std::optional<DependentType> canonical(const DependentType &type,
                                        const PatternArgs *bindings,
-                                       unsigned &remaining) {
-  if (!remaining)
+                                       Comparison &state) {
+  if (!state.remaining)
     return {};
-  --remaining;
+  --state.remaining;
   DependentType result;
   if (type.nested) {
     const auto &call = *type.nested;
     PatternArgs args;
     for (size_t i = 0; i < call.arity(); ++i) {
       auto source = i < call.arguments.size() ? bindings : &args;
-      auto value = canonical(call.argument(i), source, remaining);
-      if (!value)
-        return {};
-      args.push_back(std::move(*value));
+      if (auto expr = call.value_argument(i)) {
+        auto value = canonical(expr, source, state);
+        if (!value)
+          return {};
+        args.emplace_back(std::move(value));
+      } else {
+        auto value = canonical(call.type_argument(i), source, state);
+        if (!value)
+          return {};
+        args.emplace_back(std::move(*value));
+      }
     }
     if (call.pattern->record) {
       result.nested = std::make_shared<DependentApplication>(
           DependentApplication{call.pattern, call.loc, std::move(args)});
     } else {
-      auto value = canonical(*call.pattern->alias_type, &args, remaining);
+      auto value = canonical(*call.pattern->alias_type, &args, state);
       if (!value)
         return {};
       result = std::move(*value);
@@ -120,7 +178,7 @@ std::optional<DependentType> canonical(const DependentType &type,
   } else if (type.parameter && bindings) {
     if (*type.parameter >= bindings->size())
       return {};
-    result = (*bindings)[*type.parameter];
+    result = std::get<DependentType>((*bindings)[*type.parameter]);
   } else {
     return type;
   }
@@ -130,9 +188,23 @@ std::optional<DependentType> canonical(const DependentType &type,
 
 // Class template arguments can share entire subtrees after substitution.
 // Compare a shared pair once, even if the alias duplicates it many times.
-using Visited =
-    std::unordered_map<const DependentApplication *,
-                       std::unordered_set<const DependentApplication *>>;
+struct Visited {
+  std::unordered_map<const DependentApplication *,
+                     std::unordered_set<const DependentApplication *>>
+      types;
+  std::unordered_map<const DependentValue *,
+                     std::unordered_set<const DependentValue *>>
+      values;
+};
+bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
+  if (!a || !b || a == b)
+    return a == b;
+  if (!seen.values[a.get()].insert(b.get()).second)
+    return true;
+  return a->parameter == b->parameter && a->literal == b->literal &&
+         a->op == b->op && same(a->left, b->left, seen) &&
+         same(a->right, b->right, seen);
+}
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.parameter != b.parameter || a.fixed != b.fixed || a.cv != b.cv ||
       !std::ranges::equal(a.layers, b.layers, [](auto &x, auto &y) {
@@ -144,11 +216,18 @@ bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.nested->pattern != b.nested->pattern ||
       a.nested->arguments.size() != b.nested->arguments.size())
     return false;
-  if (!seen[a.nested.get()].insert(b.nested.get()).second)
+  if (!seen.types[a.nested.get()].insert(b.nested.get()).second)
     return true;
-  for (size_t i = 0; i < a.nested->arguments.size(); ++i)
-    if (!same(a.nested->arguments[i], b.nested->arguments[i], seen))
+  for (size_t i = 0; i < a.nested->arguments.size(); ++i) {
+    auto left = a.nested->value_argument(i);
+    auto right = b.nested->value_argument(i);
+    if (left || right) {
+      if (!same(left, right, seen))
+        return false;
+    } else if (!same(a.nested->type_argument(i), b.nested->type_argument(i),
+                     seen))
       return false;
+  }
   return true;
 }
 
@@ -180,6 +259,31 @@ struct Substitution {
     return node.apply(ctx.types, input);
   }
 
+  Result<TemplateArgument> argument(const DependentApplication &use,
+                                    size_t index,
+                                    const vector<TemplateArgument> *bindings,
+                                    unsigned depth) {
+    if (auto expr = use.value_argument(index)) {
+      auto formed = expr->substitute(ctx, def, scope, bindings);
+      if (!formed)
+        return std::unexpected(formed.error());
+      // Even an alias discarding this parameter needs a valid constant.
+      // Fold once before a later default duplicates the argument.
+      try {
+        auto value = template_value(ctx, *formed);
+        return TemplateArgument{value.expression->type, value.expression};
+      } catch (const Error &error) {
+        if (error.code == "E.constexpr")
+          return std::unexpected(error);
+        throw;
+      }
+    }
+    auto formed = type(use.type_argument(index), bindings, depth);
+    if (!formed)
+      return std::unexpected(formed.error());
+    return TemplateArgument{*formed};
+  }
+
   Result<Ty> call(const DependentApplication &use,
                   const vector<TemplateArgument> *bindings, unsigned depth) {
     if (!remaining || depth >= 96)
@@ -198,17 +302,20 @@ struct Substitution {
     values.reserve(use.arity());
     Json::Array defaults;
     for (size_t i = 0; i < use.arity(); ++i) {
-      const auto &arg = use.argument(i);
       bool omitted = i >= use.arguments.size();
-      auto value = type(arg, omitted ? &values : bindings, depth + 1);
+      auto value = argument(use, i, omitted ? &values : bindings, depth + 1);
       if (omitted && trace && entry < expansions.size()) {
         if (recorded_defaults < 64) {
           ++recorded_defaults;
-          Json item{{"position", int(i + 1)}, {"location", arg.loc.json()}};
-          if (value)
-            item["type"] = (*value)->name;
-          else
+          auto expr = use.value_argument(i);
+          auto &site = expr ? expr->loc : use.type_argument(i).loc;
+          Json item{{"position", int(i + 1)}, {"location", site.json()}};
+          if (!value)
             item["failed"] = true;
+          else if (value->value)
+            item["value"] = to_string(int32_t(value->value->bits));
+          else
+            item["type"] = value->type->name;
           defaults.push_back(std::move(item));
         } else
           (*trace)["defaults_truncated"] = true;
@@ -216,8 +323,8 @@ struct Substitution {
           expansions[entry]["defaults"] = std::move(defaults);
       }
       if (!value)
-        return value;
-      values.push_back({*value});
+        return std::unexpected(value.error());
+      values.push_back(*value);
     }
     auto value =
         use.pattern->record
@@ -235,10 +342,10 @@ Result<Ty> DependentType::substitute(Context &ctx, const Template &def,
   return Substitution{ctx, def, scope}.type(*this, nullptr, 0);
 }
 
-bool DependentType::equivalent(const DependentType &other) const {
-  unsigned remaining = 4096;
-  auto a = canonical(*this, nullptr, remaining);
-  auto b = canonical(other, nullptr, remaining);
+bool DependentType::equivalent(Context &ctx, const DependentType &other) const {
+  Comparison state{ctx};
+  auto a = canonical(*this, nullptr, state);
+  auto b = canonical(other, nullptr, state);
   // A comparison that exceeds its structural budget cannot establish
   // that two declarations conflict.
   if (!a || !b)
@@ -254,11 +361,19 @@ size_t DependentApplication::arity() const {
   return std::max(count, arguments.size());
 }
 
-const DependentType &DependentApplication::argument(size_t index) const {
+const DependentType &DependentApplication::type_argument(size_t index) const {
   if (index < arguments.size())
-    return arguments[index];
-  // type_arguments validated every omitted argument at the use site.
+    return std::get<DependentType>(arguments[index]);
+  // resolved_arguments validated every omitted argument at the use site.
   return *pattern->params[index].default_type;
+}
+
+ValuePattern DependentApplication::value_argument(size_t index) const {
+  if (index >= arguments.size())
+    return pattern->params[index].default_value;
+  if (auto value = std::get_if<ValuePattern>(&arguments[index]))
+    return *value;
+  return {};
 }
 
 std::optional<DependentApplication>
@@ -266,14 +381,22 @@ DependentApplication::bind(Context &ctx, const Template &def,
                            const Template &alias, Loc loc,
                            const vector<Tokens> &args, unsigned depth) {
   if ((!alias.record && !alias.alias_type) ||
-      !TemplateMatch::type_arguments(alias, args.size()))
+      !TemplateMatch::resolved_arguments(alias, args.size()))
     return {};
   DependentApplication result{&alias, std::move(loc)};
   for (auto &arg : args) {
-    auto type = DependentType::parse(ctx, def, arg, depth);
-    if (!type)
-      return {};
-    result.arguments.push_back(std::move(*type));
+    auto index = std::min(result.arguments.size(), alias.params.size() - 1);
+    if (alias.params[index].type) {
+      auto type = DependentType::parse(ctx, def, arg, depth);
+      if (!type)
+        return {};
+      result.arguments.emplace_back(std::move(*type));
+    } else {
+      auto value = DependentValue::parse(def, arg);
+      if (!value)
+        return {};
+      result.arguments.emplace_back(std::move(value));
+    }
   }
   return result;
 }

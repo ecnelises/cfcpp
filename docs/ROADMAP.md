@@ -43,7 +43,9 @@ library requirement with a reproducible example.
    into object emission. Continue moving parser table reads behind
    shared queries and checking non-dependent names at definition time.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
-   covers nested aliases, class template-ids and default type arguments.
+   covers nested aliases, class template-ids, type defaults and
+   [integer expressions](../src/front/dependent_value.cpp) in mixed
+   applications and defaults.
    Reflection shares the binder for types, values, templates and
    constraints on primary class, alias, variable and concept templates.
    Extend resolved binding to member and function template queries.

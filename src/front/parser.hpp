@@ -80,6 +80,7 @@ class Parser {
   void publish(const string &name, Ty type = nullptr, Variable *value = nullptr,
                Function *function = nullptr, Template *definition = nullptr);
   friend struct TemplateMatch;
+  friend struct DependentValue;
   friend struct DeductionGuide;
   friend struct ReflectionStore;
   Context &ctx;

@@ -24,6 +24,24 @@ Json spell(const Tokens &tokens) {
 
 Json type_pattern(const DependentType &type, const Map<string> &domains);
 
+Json value_pattern(const DependentValue &value) {
+  Json result{{"location", location(value.loc)}};
+  if (value.parameter) {
+    result["kind"] = "value-parameter";
+    result["index"] = int(*value.parameter);
+  } else if (!value.left) {
+    result["kind"] = "integer";
+    result["value"] = value.literal;
+  } else {
+    result["kind"] = value.right ? "binary" : "unary";
+    result["operator"] = value.op;
+    result["left"] = value_pattern(*value.left);
+    if (value.right)
+      result["right"] = value_pattern(*value.right);
+  }
+  return result;
+}
+
 Json parameters(const vector<TemplateParam> &params,
                 const Map<string> &domains) {
   Json::Array result;
@@ -43,6 +61,8 @@ Json parameters(const vector<TemplateParam> &params,
       param["default"] = spell(p.fallback);
     if (p.default_type)
       param["default_type"] = type_pattern(*p.default_type, domains);
+    if (p.default_value)
+      param["default_value"] = value_pattern(*p.default_value);
     result.push_back(std::move(param));
   }
   return result;
@@ -77,8 +97,12 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
                          : pattern.name.substr(pattern.name.find("::") + 2);
     result["declaration"] = location(pattern.loc);
     Json::Array arguments;
-    for (const auto &arg : application.arguments)
-      arguments.push_back(type_pattern(arg, domains));
+    for (const auto &arg : application.arguments) {
+      if (auto type = std::get_if<DependentType>(&arg))
+        arguments.push_back(type_pattern(*type, domains));
+      else
+        arguments.push_back(value_pattern(*std::get<ValuePattern>(arg)));
+    }
     result["arguments"] = std::move(arguments);
     if (application.arguments.size() < application.arity())
       result["defaults"] =

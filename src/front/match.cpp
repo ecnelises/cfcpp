@@ -62,11 +62,11 @@ bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
   return more_constrained(head, *argument->deduction, false);
 }
 
-bool TemplateMatch::type_arguments(const Template &def, size_t arity) {
+bool TemplateMatch::resolved_arguments(const Template &def, size_t arity) {
   if (def.owner || def.partial || !def.constraint.empty() ||
       !def.trailing.empty() ||
       !std::ranges::all_of(def.params, [](const auto &p) {
-        return p.type && !p.template_params;
+        return !p.template_params && (p.type || DependentValue::supported(p));
       }))
     return false;
   auto count = def.params.size();
@@ -75,7 +75,7 @@ bool TemplateMatch::type_arguments(const Template &def, size_t arity) {
   else if (arity > count)
     return false;
   for (size_t i = arity; i < count; ++i)
-    if (!def.params[i].default_type)
+    if (!def.params[i].default_type && !def.params[i].default_value)
       return false;
   return true;
 }
@@ -95,7 +95,8 @@ TemplateMatch::bind_resolved(Parser &binding, const Template &def,
   } catch (const Error &error) {
     // A probe can fail while forming an omitted type. Preserve the
     // operator location and propagate errors in required definitions.
-    if (invalid_signature(error))
+    if (invalid_signature(error) ||
+        (error.notes.empty() && error.code == "E.constexpr"))
       return std::unexpected(error);
     throw;
   }

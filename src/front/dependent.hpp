@@ -1,5 +1,6 @@
 #pragma once
 #include "front/ast.hpp"
+#include <variant>
 
 namespace cf::front {
 struct DependentApplication;
@@ -27,8 +28,26 @@ struct DependentType {
   Result<Ty> apply(TypeSystem &types, Ty argument) const;
   Result<Ty> substitute(Context &ctx, const Template &def,
                         const Scope &scope) const;
-  bool equivalent(const DependentType &other) const;
+  bool equivalent(Context &ctx, const DependentType &other) const;
 };
+
+// [temp.arg.nontype] Positional int expressions can be formed without
+// repeating name lookup. The ordinary operators and constant evaluator
+// still determine their types, value and validity at substitution time.
+struct DependentValue {
+  Loc loc;
+  std::optional<size_t> parameter;
+  int literal = 0;
+  string op;
+  ValuePattern left, right;
+
+  static bool supported(const TemplateParam &param);
+  static ValuePattern parse(const Template &def, std::span<const Token> tokens);
+  Result<Expr>
+  substitute(Context &ctx, const Template &def, const Scope &scope,
+             const vector<TemplateArgument> *bindings = nullptr) const;
+};
+using DependentArgument = std::variant<DependentType, ValuePattern>;
 
 // Retain the entity selected by definition-time lookup even if deduction
 // only sees the type to which an alias expands.
@@ -37,9 +56,10 @@ struct DependentApplication {
   Loc loc;
   // Only the explicit arguments belong to the enclosing template. Refer to
   // each omitted argument through its parameter, preserving a shared graph.
-  vector<DependentType> arguments;
+  vector<DependentArgument> arguments;
   size_t arity() const;
-  const DependentType &argument(size_t index) const;
+  const DependentType &type_argument(size_t index) const;
+  ValuePattern value_argument(size_t index) const;
   static std::optional<DependentApplication>
   bind(Context &ctx, const Template &def, const Template &alias, Loc loc,
        const vector<Tokens> &args, unsigned depth = 0);

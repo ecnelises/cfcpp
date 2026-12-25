@@ -971,12 +971,11 @@ void Parser::template_decl(bool external) {
   }
   invent_parameters(def);
   if (!def.owner && !def.partial && !def.friend_class) {
-    // Default arguments are separate type-ids. A later redeclaration may
+    // Each default has its own context. A later redeclaration may
     // rename these parameters, so retain positions and declaration sites.
     for (size_t i = 0; i < def.params.size(); ++i) {
       auto &param = def.params[i];
-      if (!param.type || param.pack || param.template_params ||
-          param.fallback.empty())
+      if (param.pack || param.template_params || param.fallback.empty())
         continue;
       auto hidden = std::span(def.params).subspan(i);
       if (std::ranges::any_of(param.fallback, [&](const auto &token) {
@@ -985,8 +984,12 @@ void Parser::template_decl(bool external) {
                                      &TemplateParam::name) != hidden.end();
           }))
         continue;
-      if (auto type = DependentType::parse(ctx, def, param.fallback))
-        param.default_type = std::make_shared<DependentType>(std::move(*type));
+      if (param.type) {
+        if (auto type = DependentType::parse(ctx, def, param.fallback))
+          param.default_type =
+              std::make_shared<DependentType>(std::move(*type));
+      } else if (DependentValue::supported(param))
+        param.default_value = DependentValue::parse(def, param.fallback);
     }
   }
   // Keep the written body for deduction and unsupported type-id forms.
@@ -994,7 +997,8 @@ void Parser::template_decl(bool external) {
   if (def.alias && !def.owner && def.body.size() >= 5 &&
       def.body[0].is("using") && def.body[2].is("=") &&
       std::ranges::all_of(def.params, [](const auto &param) {
-        return param.type && !param.template_params;
+        return !param.template_params &&
+               (param.type || DependentValue::supported(param));
       })) {
     auto rhs = std::span(def.body).subspan(3, def.body.size() - 4);
     if (auto type = DependentType::parse(ctx, def, rhs))
@@ -1352,11 +1356,17 @@ string Parser::bind(const Template &def, TemplateArguments args,
     };
     bool typed_default = i >= explicit_count && param.default_type &&
                          !deduced.contains(param.name);
-    if (typed_default || (i < explicit_count && !args.resolved.empty())) {
+    bool value_default = i >= explicit_count && param.default_value &&
+                         !deduction.values.contains(param.name);
+    if (typed_default || value_default ||
+        (i < explicit_count && !args.resolved.empty())) {
       TemplateArgument argument;
       if (typed_default)
         argument.type = require_input(
             param.default_type->substitute(ctx, def, scopes.back()));
+      else if (value_default)
+        argument.value = require_input(
+            param.default_value->substitute(ctx, def, scopes.back()));
       else
         argument = args.resolved[i];
       if (i)

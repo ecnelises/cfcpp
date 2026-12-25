@@ -95,7 +95,10 @@ type and object descriptions, record layout, function signatures,
 template heads and constraints. A supported alias pattern also has a
 `target`. Parameter indices start at zero. A template application
 references the target's name, module, declaration and explicit arguments.
-A parameter's optional `default_type` holds its typed default. A use
+A parameter's optional `default_type` holds a type pattern. An integer
+`default_value` can refer to a `value-parameter` by index, hold an
+`integer`, or combine operands in a `unary` or `binary` expression.
+Operators and operands have independent source locations. A use
 records the count of omitted arguments in `defaults`. This keeps default
 subtrees on their declarations, including defaults that refer to earlier
 parameters.
@@ -107,7 +110,8 @@ It also changes one parameter index and checks for `E.module.image`.
 A [second consumer](../tests/conformance/cases/modules/reflect-mixed-import.cpp)
 imports a generated type through a re-export, passes a constant requiring
 conversion and omits a default in a constrained alias. Import checks
-the default spellings against replay before using the specialization.
+the spellings and the retained operator tree against replay. Rebuild
+older interfaces if their saved index lacks these fields.
 
 The producer captures the public
 boundary before a private fragment, including re-exports. Import checks

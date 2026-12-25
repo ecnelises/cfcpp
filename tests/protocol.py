@@ -819,6 +819,31 @@ def specialization_tests():
             assert a["type"] == "int" and b["type"] == "int&"
             assert step["type"] == "void"
     replay(filled)
+    constants = """template<int X, int Y = X * 2, int Z = 42 / Y> using Test = void;
+template<int N, class = void> struct Check { static constexpr int value = 20; };
+template<int N> struct Check<N, Test<N>> { static constexpr int value = 22; };
+int main() { return Check<0>::value + Check<-1>::value; }
+"""
+    resolved = submit(job(constants, observe=["specializations"]))
+    assert resolved["execution"]["return"]["decimal"] == "42"
+    candidates = [e for e in resolved["specializations"]["events"] if "last_substitution" in e]
+    bad, good = candidates
+    for candidate in candidates:
+        use = candidate["last_substitution"]
+        assert use["method"] == "dependent-type" and use["alias"] == "Test"
+        step, = use["expansions"]
+        twice, divided = step["defaults"]
+        assert [twice["position"], divided["position"]] == [2, 3]
+        assert twice["location"]["span"]["begin"] == constants.index("*")
+        assert divided["location"]["span"]["begin"] == constants.index("/")
+        if candidate is bad:
+            assert candidate["outcome"] == "substitution-failed"
+            assert twice["value"] == "0" and divided["failed"]
+            assert candidate["reason"]["code"] == "E.constexpr"
+        else:
+            assert twice["value"] == "-2" and divided["value"] == "-21"
+            assert step["type"] == "void"
+    replay(resolved)
     many = "template<class T" + "".join(f", class A{i} = T" for i in range(70))
     wide = defaulted.replace("template<class X, class Y = X, class Z = Y &>", many + ">")
     capped = submit(job(wide, operation="check", observe=["specializations"]))

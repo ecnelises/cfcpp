@@ -321,12 +321,28 @@ int answer() noexcept {return 42;}
             self.assertEqual(packet["owner"], "mixed_bridge")
             self.assertEqual([p["kind"] for p in packet["parameters"]], ["type", "value", "value"])
             self.assertEqual(packet["parameters"][2]["default"], ["N", "+", "1"])
+            default = packet["parameters"][2]["default_value"]
+            self.assertEqual((default["kind"], default["operator"]), ("binary", "+"))
+            self.assertEqual((default["left"]["kind"], default["left"]["index"]),
+                             ("value-parameter", 1))
+            self.assertEqual((default["right"]["kind"], default["right"]["value"]),
+                             ("integer", 1))
+            target = packet["target"]
+            self.assertEqual((target["kind"], target["name"]), ("class", "Block"))
+            self.assertEqual([(arg["kind"], arg["index"]) for arg in target["arguments"]],
+                             [("parameter", 0), ("value-parameter", 2)])
             self.assertIn(">", packet["constraint"])
             self.assertEqual(entries["width"]["patterns"][0]["kind"], "variable")
             for source in ("generated.cppm", "mixed_bridge.cppm"):
                 (self.path / source).unlink()
             self.check_result(*flags, consumer, "mixed_bridge.cfmi", "generated.cfmi")
             self.invoke("", *flags, "-fsyntax-only", "--module-file=mixed_bridge.cfmi", consumer)
+            # Corrupt only the semantic expression, leaving the spelling intact.
+            default["operator"] = "-"
+            self.write("stale-expression.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=stale-expression.cfmi", consumer)
+            default["operator"] = "+"
             # Even a stale default with matching source tokens must fail validation.
             packet["parameters"][2]["default"][-1] = "2"
             self.write("stale.cfmi", json.dumps(image))

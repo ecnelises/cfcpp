@@ -1854,3 +1854,33 @@ support = "partial"
 years = [26]
 positive = ["modules/reflect-mixed-import"]
 boundary = ["modules/reflect-typed-alias-import", "modules/reflect-substitute-binding"]
+
+[dependent-int-default]
+clause = "temp.param"
+claim = "Bind dependent int defaults from earlier parameter positions, including renamed parameters on a redeclaration."
+support = "partial"
+positive = ["templates/dependent-value-defaults", "templates/dependent-value-merged", "templates/dependent-value-negative", "templates/dependent-value-variable", "templates/dependent-value-function"]
+boundary = ["templates/dependent-value-recursive-default", "templates/dependent-value-deduce", "templates/dependent-value-override"]
+
+[dependent-int-constant]
+clause = "temp.arg.nontype"
+claim = "Check built-in integer operators and form a valid constant even if the receiving alias discards its argument."
+support = "partial"
+positive = ["templates/dependent-value-order", "templates/dependent-value-bits", "templates/dependent-value-pack", "templates/dependent-value-alias"]
+negative = ["diagnostics/dependent-value-divide"]
+boundary = ["templates/dependent-value-non-int", "templates/dependent-value-alias-default", "templates/dependent-value-mixed-default"]
+
+[dependent-int-sfinae]
+clause = "temp.deduct.type"
+claim = "A bad integer operand in a non-deduced alias argument rejects that specialization during substitution."
+support = "implemented"
+positive = ["templates/dependent-value-discard", "templates/dependent-value-discard-default"]
+boundary = ["templates/dependent-value-shift"]
+
+[dependent-int-alias]
+clause = "temp.alias"
+claim = "Retain parameter positions and operators when comparing alias redeclarations, reducing nondependent arguments to values."
+support = "partial"
+positive = ["templates/dependent-value-redecl", "templates/dependent-value-reordered"]
+negative = ["diagnostics/dependent-value-conflict", "diagnostics/dependent-value-operand"]
+boundary = ["templates/dependent-value-fixed-redecl", "templates/dependent-value-folded-redecl"]

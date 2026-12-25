@@ -217,8 +217,11 @@ alias and class template-ids, `expansions` lists applications in entry order wit
 definition and use sites, explicit argument count and resulting type when
 formed. A use of typed defaults records an expansion even on a single
 call. Its `defaults` list gives each omitted argument's one-based
-`position`, source `location` and either the resulting `type` or
-`failed: true`. At most 64 default arguments are retained per check.
+`position`, source `location` and one of `type`, `value` or `failed: true`.
+An integer `value` is a signed decimal string. For
+[a failing default](../tests/conformance/cases/templates/dependent-value-discard-default.cpp)
+the preceding arguments remain visible, including the zero that made
+the division invalid. At most 64 default arguments are retained per check.
 The `defaults_truncated` flag marks further omissions.
 The first 64 calls are retained per check. An `expansions_truncated` flag
 marks a longer chain. Evaluation continues beyond the reporting limit.

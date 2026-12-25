@@ -241,11 +241,12 @@
                         "items": {
                           "type": "object",
                           "required": ["position", "location"],
-                          "oneOf": [{"required": ["type"]}, {"required": ["failed"]}],
+                          "oneOf": [{"required": ["type"]}, {"required": ["value"]}, {"required": ["failed"]}],
                           "properties": {
                             "position": {"type": "integer", "minimum": 1},
                             "location": {"type": "object"},
                             "type": {"type": "string"},
+                            "value": {"type": "string", "pattern": "^-?[0-9]+$"},
                             "failed": {"const": true}
                           }
                         }

@@ -489,6 +489,7 @@ void merge_template_defaults(Template &target, const Template &source,
            "E.template.redecl");
     to.fallback = from.fallback;
     to.default_type = from.default_type;
+    to.default_value = from.default_value;
     to.written_fallback = from.written_fallback;
     if (!to.written_fallback && !renames.empty())
       to.written_fallback = std::make_shared<Tokens>(from.fallback);
@@ -641,7 +642,7 @@ bool Parser::merge_redeclaration(Template &def,
         // Diagnose a type mismatch only when both have a semantic form.
         if (!equivalent_heads(*previous, def) ||
             (previous->alias_type && def.alias_type &&
-             !previous->alias_type->equivalent(*def.alias_type)))
+             !previous->alias_type->equivalent(ctx, *def.alias_type)))
           diagnostic(loc, "conflicting alias template '" + def.name + "'",
                      "E.template.redecl");
       } else if (!previous->forward && !def.forward)
