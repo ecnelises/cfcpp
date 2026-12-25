@@ -1,3 +1,4 @@
+#include "front/diagnostic.hpp"
 #include "front/match.hpp"
 #include "front/odr.hpp"
 #include <algorithm>
@@ -103,8 +104,8 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
           return {};
         Layer layer{K::Array, loc};
         if (close != tokens.begin()) {
-          layer.bound =
-              DependentValue::parse(def, tokens.first(close - tokens.begin()));
+          layer.bound = DependentValue::parse(
+              ctx, def, tokens.first(close - tokens.begin()));
           if (!layer.bound)
             return {};
         } else if (!bounds.empty())
@@ -135,7 +136,8 @@ Result<Ty> TemplateMatch::form_array(Context &ctx, Ty element, Expr bound,
   int count = 0;
   if (bound) {
     auto value = try_constant(ctx, bound);
-    if (!value || !value->bits || value->bits > INT_MAX)
+    if (!value || !value->bits || value->bits > INT_MAX ||
+        (ir::sign(bound->type->ir_type()) && int64_t(value->bits) <= 0))
       return failure("array bound must be positive and representable",
                      "E.type.array", loc);
     count = int(value->bits);
@@ -217,9 +219,10 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
     if (!formed)
       return {};
     auto c = try_constant(state.ctx, *formed);
-    if (!c)
+    if (!c || !(*formed)->type || !(*formed)->type->plain->integral())
       return {};
-    result->literal = int32_t(c->bits);
+    result->literal_kind = (*formed)->type->plain->k;
+    result->literal = c->bits;
     result->op.clear();
     result->left.reset();
     result->right.reset();
@@ -296,9 +299,9 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
     return a == b;
   if (!seen.values[a.get()].insert(b.get()).second)
     return true;
-  return a->parameter == b->parameter && a->literal == b->literal &&
-         a->op == b->op && same(a->left, b->left, seen) &&
-         same(a->right, b->right, seen);
+  return a->parameter == b->parameter && a->literal_kind == b->literal_kind &&
+         a->literal == b->literal && a->op == b->op &&
+         same(a->left, b->left, seen) && same(a->right, b->right, seen);
 }
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.parameter != b.parameter || a.fixed != b.fixed || a.cv != b.cv ||
@@ -389,10 +392,17 @@ struct Substitution {
       // Even an alias discarding this parameter needs a valid constant.
       // Fold once before a later default duplicates the argument.
       try {
-        auto value = template_value(ctx, *formed);
+        auto &param =
+            use.pattern
+                ->params[std::min(index, use.pattern->params.size() - 1)];
+        auto initialized =
+            param.value_type
+                ? TemplateMatch::convert_value(ctx, param.value_type, *formed)
+                : *formed;
+        auto value = template_value(ctx, initialized);
         return TemplateArgument{value.expression->type, value.expression};
       } catch (const Error &error) {
-        if (error.code == "E.constexpr")
+        if (error.code == "E.constexpr" || invalid_signature(error))
           return std::unexpected(error);
         throw;
       }
@@ -431,9 +441,14 @@ struct Substitution {
           Json item{{"position", int(i + 1)}, {"location", site.json()}};
           if (!value)
             item["failed"] = true;
-          else if (value->value)
-            item["value"] = to_string(int32_t(value->value->bits));
-          else
+          else if (value->value) {
+            auto t = value->value->type->plain;
+            item["value"] = t->k == K::Bool
+                                ? string(value->value->bits ? "true" : "false")
+                            : ir::sign(t->ir_type())
+                                ? to_string(int64_t(value->value->bits))
+                                : to_string(value->value->bits);
+          } else
             item["type"] = value->type->name;
           defaults.push_back(std::move(item));
         } else
@@ -567,7 +582,7 @@ DependentApplication::bind(Context &ctx, const Template &def,
         return {};
       result.arguments.emplace_back(std::move(*type));
     } else {
-      auto value = DependentValue::parse(def, arg);
+      auto value = DependentValue::parse(ctx, def, arg);
       if (!value)
         return {};
       result.arguments.emplace_back(std::move(value));

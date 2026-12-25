@@ -51,20 +51,25 @@ struct DependentClass {
                                                      const Template &def);
 };
 
-// [temp.arg.nontype] Positional int expressions can be formed without
+// [temp.arg.nontype] Positional integral expressions can be formed without
 // repeating name lookup. The ordinary operators and constant evaluator
 // still determine their types, value and validity at substitution time.
 struct DependentValue {
   Loc loc;
   std::optional<size_t> parameter;
-  int literal = 0;
+  uint64_t literal = 0;
+  K literal_kind = K::Int;
   string op;
   ValuePattern left, right;
 
   Json json() const;
+  static string_view integral_name(K kind);
+  static std::optional<K> integral_kind(string_view name);
+  static bool signed_kind(K kind);
   static bool operation(string_view op, bool unary);
   static bool supported(const TemplateParam &param);
-  static ValuePattern parse(const Template &def, std::span<const Token> tokens);
+  static ValuePattern parse(Context &ctx, const Template &def,
+                            std::span<const Token> tokens);
   Result<Expr>
   substitute(Context &ctx, const Template &def, const Scope &scope,
              const vector<TemplateArgument> *bindings = nullptr) const;

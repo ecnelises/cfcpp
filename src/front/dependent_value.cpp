@@ -2,9 +2,61 @@
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include <algorithm>
-#include <charconv>
+#include <cctype>
+#include <climits>
 
 namespace cf::front {
+string_view DependentValue::integral_name(K kind) {
+  switch (kind) {
+  case K::Bool:
+    return "bool";
+  case K::Char:
+    return "char";
+  case K::SChar:
+    return "signed char";
+  case K::UChar:
+    return "unsigned char";
+  case K::Char8:
+    return "char8_t";
+  case K::Char16:
+    return "char16_t";
+  case K::Char32:
+    return "char32_t";
+  case K::WChar:
+    return "wchar_t";
+  case K::Short:
+    return "short";
+  case K::UShort:
+    return "unsigned short";
+  case K::Int:
+    return "int";
+  case K::UInt:
+    return "unsigned int";
+  case K::Long:
+    return "long";
+  case K::ULong:
+    return "unsigned long";
+  case K::LLong:
+    return "long long";
+  case K::ULLong:
+    return "unsigned long long";
+  default:
+    return {};
+  }
+}
+
+std::optional<K> DependentValue::integral_kind(string_view name) {
+  for (int k = int(K::Bool); k <= int(K::ULLong); ++k)
+    if (integral_name(K(k)) == name)
+      return K(k);
+  return std::nullopt;
+}
+
+bool DependentValue::signed_kind(K kind) {
+  return kind == K::SChar || kind == K::Short || kind == K::Int ||
+         kind == K::Long || kind == K::LLong;
+}
+
 Json DependentValue::json() const {
   auto site = loc;
   site.site = 0;
@@ -13,8 +65,18 @@ Json DependentValue::json() const {
     result["kind"] = "value-parameter";
     result["index"] = int(*parameter);
   } else if (!left) {
-    result["kind"] = "integer";
-    result["value"] = literal;
+    if (literal_kind == K::Bool) {
+      result["kind"] = "bool";
+      result["value"] = literal != 0;
+    } else if (literal_kind == K::Int && literal <= uint64_t(INT32_MAX)) {
+      result["kind"] = "integer";
+      result["value"] = int(literal);
+    } else {
+      result["kind"] = "integer";
+      result["type"] = integral_name(literal_kind);
+      result["value"] = signed_kind(literal_kind) ? to_string(int64_t(literal))
+                                                  : to_string(literal);
+    }
   } else {
     result["kind"] = right ? "binary" : "unary";
     result["operator"] = op;
@@ -28,19 +90,23 @@ Json DependentValue::json() const {
 bool DependentValue::operation(string_view op, bool unary) {
   if (op == "+" || op == "-")
     return true;
-  return unary ? op == "~"
-               : op == "*" || op == "/" || op == "%" || op == "^" ||
-                     op == "|" || op == "&" || op == "<<" || op == ">>";
+  if (unary)
+    return op == "~" || op == "!";
+  return op == "*" || op == "/" || op == "%" || op == "^" || op == "|" ||
+         op == "&" || op == "<<" || op == ">>" || op == "<" || op == "<=" ||
+         op == ">" || op == ">=" || op == "==" || op == "!=" || op == "&&" ||
+         op == "||";
 }
 
-// Stay within a domain where every operand has type int. In particular,
-// never discard a user-defined conversion, overload or lookup obligation.
+// Stay within the integral constant domain where built-in operators determine
+// types and values without user-defined overloads or ADL obligations.
 bool DependentValue::supported(const TemplateParam &param) {
-  return !param.type && param.value_type && param.value_type->k == K::Int;
+  return !param.type && param.value_type && param.value_type->plain->integral();
 }
 
 namespace {
 struct ValueReader {
+  Context &ctx;
   const Template &def;
   std::span<const Token> input;
   size_t count = 0;
@@ -69,20 +135,28 @@ struct ValueReader {
       node->left = primary(depth + 1);
       if (!node->left)
         return {};
+    } else if (token.is("true") || token.is("false")) {
+      node->literal_kind = K::Bool;
+      node->literal = token.is("true") ? 1 : 0;
     } else if (token.id()) {
       auto p = std::ranges::find(def.params, token.text, &TemplateParam::name);
       if (p == def.params.end() || p->pack || !DependentValue::supported(*p))
         return {};
       node->parameter = p - def.params.begin();
     } else if (token.kind == Kind::Number) {
-      // Other bases, widths, suffixes and separators use normal parsing.
-      auto &s = token.text;
-      if (s.size() > 1 && s.front() == '0')
+      bool hex = token.text.starts_with("0x") || token.text.starts_with("0X");
+      if (token.text.find_first_of(hex ? ".pP" : ".eE") != string::npos)
         return {};
-      auto end = s.data() + s.size();
-      auto parsed = std::from_chars(s.data(), end, node->literal);
-      if (parsed.ec != std::errc{} || parsed.ptr != end)
+      // Reuse the compiler's own integer literal parser so bases, suffixes,
+      // digit separators, and C++23 size suffixes agree with expressions.
+      try {
+        auto parsed = integer_literal(token, ctx.opt.dialect);
+        auto type = ctx.types.integer(parsed, token.loc);
+        node->literal_kind = type->k;
+        node->literal = parsed.value;
+      } catch (const Error &) {
         return {};
+      }
     } else
       return {};
     return node;
@@ -111,9 +185,9 @@ struct ValueReader {
 };
 } // namespace
 
-ValuePattern DependentValue::parse(const Template &def,
+ValuePattern DependentValue::parse(Context &ctx, const Template &def,
                                    std::span<const Token> tokens) {
-  ValueReader reader{def, tokens};
+  ValueReader reader{ctx, def, tokens};
   auto value = reader.expression(1, 0);
   return reader.input.empty() ? value : nullptr;
 }
@@ -140,8 +214,12 @@ DependentValue::substitute(Context &ctx, const Template &def,
                        node.loc);
       return value;
     }
-    if (!node.left)
-      return p.literal(node.loc, node.literal);
+    if (!node.left) {
+      auto e =
+          ctx.literal(node.loc, ctx.types[node.literal_kind], node.literal);
+      e->integer_literal = node.literal_kind != K::Bool;
+      return e;
+    }
     auto left = self(self, *node.left);
     if (!left)
       return left;

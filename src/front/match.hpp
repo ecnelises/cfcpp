@@ -65,6 +65,7 @@ struct TemplateMatch {
   bool any(const Tokens &form) const;
   static Result<Ty> form_array(Context &ctx, Ty element, Expr bound,
                                const Loc &loc);
+  static Expr convert_value(Context &ctx, Ty type, Expr value);
   static Ty fixed_class(Context &ctx, const Template &def,
                         std::span<const Token> &tokens);
   static bool resolved_arguments(const Template &def, size_t arity);

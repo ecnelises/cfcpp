@@ -282,12 +282,16 @@ layout on every target. They also import the result of a C++26
 template, after deleting the original source files. The producer needs
 the generator, while downstream code can reflect directly on its result.
 
-An alias template may use plain type parameters, `int` parameters,
-earlier aliases, fixed fundamental types and named classes. Supported
-declarators include cv-qualification, pointers, references and arrays.
+An alias template may use plain type parameters, fundamental integral
+parameters (including `bool`, signed and unsigned integer types, and
+non-dependent integral aliases), earlier aliases, fixed fundamental
+types and named classes. Supported declarators include
+cv-qualification, pointers, references and arrays.
 [Parameter defaults](../tests/modules.py) can refer to earlier parameters.
-Array bounds and integer arguments can use those integer parameters,
-decimal literals and built-in integer arithmetic or bitwise operators.
+Array bounds and integer arguments can use those integral parameters,
+`true`/`false`, standard integer literals (decimal, octal, hex, binary
+with suffixes and digit separators) and built-in arithmetic, bitwise,
+comparison and logical operators.
 For example, a provider can publish both of these declarations.
 
 ```cpp
@@ -313,7 +317,7 @@ A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for concrete class template
 specializations in exported object types, function signatures or ordinary
 aliases, recursive class templates, function templates, constraints,
-packs, constant parameters of other types,
+packs, non-integral constant parameters,
 default function arguments, bases, member functions, member initializers,
 inline functions, inline variables without a supported constant value,
 objects with internal linkage, rvalue references, constants containing

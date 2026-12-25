@@ -90,7 +90,10 @@ struct ModuleDeclarations {
   };
   struct TemplateParameter {
     string name;
-    bool type = true;
+    // Empty for a type template parameter; otherwise the canonical name
+    // of a fundamental integral type (e.g. "int", "unsigned long", "bool").
+    string value_type;
+    bool is_type() const { return value_type.empty(); }
     std::optional<Pattern> fallback;
     ValuePattern default_value;
   };

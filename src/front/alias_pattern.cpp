@@ -28,10 +28,24 @@ bool project_bound(Tokens &result, const DependentValue &value,
     if (arg.size() > 1)
       punct(")");
   } else if (!value.left) {
-    int64_t n = value.literal;
-    if (n < 0)
-      punct("-");
-    result.push_back({Kind::Number, to_string(n < 0 ? -n : n), value.loc});
+    auto kind = value.literal_kind;
+    if (kind == K::Bool) {
+      result.push_back({Kind::Id, value.literal ? "true" : "false", value.loc});
+    } else if (DependentValue::signed_kind(kind)) {
+      int64_t n = int64_t(value.literal);
+      uint64_t mag = n < 0 ? uint64_t(0) - uint64_t(n) : uint64_t(n);
+      if (n < 0)
+        punct("-");
+      string suffix = kind == K::Long ? "L" : kind == K::LLong ? "LL" : "";
+      result.push_back({Kind::Number, to_string(mag) + suffix, value.loc});
+    } else {
+      string suffix = kind == K::ULong    ? "UL"
+                      : kind == K::ULLong ? "ULL"
+                      : kind == K::UInt   ? "U"
+                                          : "";
+      result.push_back(
+          {Kind::Number, to_string(value.literal) + suffix, value.loc});
+    }
   } else {
     punct("(");
     if (!value.right)

@@ -1,4 +1,5 @@
 #include "front/modules.hpp"
+#include <charconv>
 
 namespace cf::front {
 namespace {
@@ -112,9 +113,38 @@ Json describe(const Pattern &p) {
 
 using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 
-// A value expression can refer only to earlier integer parameters. Read
+// A value expression can refer only to earlier integral parameters. Read
 // just the operators admitted by the source binder. The source grammar
 // limits an expression to 64 primaries and at most 63 binary operators.
+bool in_range(K kind, int64_t v) {
+  switch (kind) {
+  case K::SChar:
+    return v >= -128 && v <= 127;
+  case K::Short:
+    return v >= -32768 && v <= 32767;
+  case K::Int:
+    return v >= -2147483648LL && v <= 2147483647LL;
+  default:
+    return true;
+  }
+}
+
+bool in_range(K kind, uint64_t v) {
+  switch (kind) {
+  case K::UChar:
+  case K::Char8:
+    return v <= 255;
+  case K::UShort:
+  case K::Char16:
+    return v <= 65535;
+  case K::UInt:
+  case K::Char32:
+    return v <= 4294967295ULL;
+  default:
+    return true;
+  }
+}
+
 ValuePattern read_value(const Json &row, const Parameters &visible) {
   unsigned remaining = 127;
   auto read = [&](auto &&self, const Json &part,
@@ -124,12 +154,51 @@ ValuePattern read_value(const Json &row, const Parameters &visible) {
     auto node = std::make_shared<DependentValue>();
     node->loc = site(part);
     auto &kind = part.at("kind").str();
-    if (kind == "integer") {
-      node->literal = part.at("value").integer();
-      require(node->literal >= 0);
+    if (kind == "bool") {
+      node->literal_kind = K::Bool;
+      node->literal = part.at("value").boolean() ? 1 : 0;
+    } else if (kind == "integer") {
+      auto &type_field = part.get("type");
+      if (type_field.null()) {
+        node->literal_kind = K::Int;
+        auto v = part.at("value").integer();
+        require(v >= 0);
+        node->literal = uint64_t(v);
+      } else {
+        auto parsed_kind = DependentValue::integral_kind(type_field.str());
+        require(parsed_kind.has_value() && *parsed_kind != K::Bool);
+        node->literal_kind = *parsed_kind;
+        auto &value = part.at("value");
+        if (value.data.index() == 3) {
+          const auto &s = value.str();
+          require(!s.empty());
+          if (DependentValue::signed_kind(node->literal_kind)) {
+            int64_t v = 0;
+            auto parsed = std::from_chars(s.data(), s.data() + s.size(), v);
+            require(parsed.ec == std::errc{} &&
+                    parsed.ptr == s.data() + s.size() &&
+                    in_range(node->literal_kind, v));
+            node->literal = uint64_t(v);
+          } else {
+            uint64_t v = 0;
+            auto parsed = std::from_chars(s.data(), s.data() + s.size(), v);
+            require(parsed.ec == std::errc{} &&
+                    parsed.ptr == s.data() + s.size() &&
+                    in_range(node->literal_kind, v));
+            node->literal = v;
+          }
+        } else {
+          auto v = value.number();
+          if (DependentValue::signed_kind(node->literal_kind))
+            require(in_range(node->literal_kind, v));
+          else
+            require(v >= 0 && in_range(node->literal_kind, uint64_t(v)));
+          node->literal = uint64_t(v);
+        }
+      }
     } else if (kind == "value-parameter") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < visible.size() && !visible[i].type);
+      require(i >= 0 && size_t(i) < visible.size() && !visible[i].is_type());
       node->parameter = size_t(i);
     } else {
       require(kind == "binary" || kind == "unary");
@@ -153,7 +222,7 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
   if (kind == "parameter") {
     auto index = row.at("index").integer();
     require(index >= 0 && size_t(index) < visible.size() &&
-            visible[index].type);
+            visible[index].is_type());
     result.parameter = size_t(index);
   } else if (kind == "type")
     result.fixed = type(row.at("type"));
@@ -298,8 +367,8 @@ Json ModuleDeclarations::json() const {
     Json::Array params;
     for (auto &param : def.parameters) {
       Json item{{"name", param.name}};
-      if (!param.type)
-        item["value_type"] = "int";
+      if (!param.is_type())
+        item["value_type"] = param.value_type;
       if (param.default_value)
         item["default_value"] = param.default_value->json();
       if (param.fallback)
@@ -464,15 +533,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       require(seen.insert(id).second);
       TemplateParameter item{id};
       if (!p.get("value_type").null()) {
-        require(p.at("value_type").str() == "int");
-        item.type = false;
+        auto &vname = p.at("value_type").str();
+        require(DependentValue::integral_kind(vname).has_value());
+        item.value_type = vname;
       }
       if (!p.get("default_type").null()) {
-        require(item.type);
+        require(item.is_type());
         item.fallback = read_pattern(p.at("default_type"), entry.parameters);
       }
       if (!p.get("default_value").null()) {
-        require(!item.type);
+        require(!item.is_type());
         item.default_value =
             read_value(p.at("default_value"), entry.parameters);
       }

@@ -688,6 +688,29 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_integral_templates(self):
+            self.check_semantic_program("integral_templates", "class-template-integral")
+            flags = ("--target=vm", "-std=c++26")
+            self.fixture("reflect-integral-template.cpp")
+            self.check_result(*flags, "--module-file=api.cfmi", "reflect-integral-template.cpp")
+            saved = json.loads((self.path / "api.cfmi").read_text())
+            self.write("use.cpp", "import integral_templates;")
+            for corrupt in (
+                    lambda t: t["itpl::Block"]["parameters"][1].update(value_type="double"),
+                    lambda t: t["itpl::Block"]["parameters"][2]["default_value"].update(
+                        operator="?:"),
+                    lambda t: t["itpl::Matrix"]["parameters"][2]["default_value"].update(
+                        type="unsigned char", value="300"),
+                    lambda t: t["itpl::Flags"]["parameters"][1]["default_value"].update(
+                        kind="bool", value="true")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    patterns = {t["name"]: t for t in image["units"][0]["declarations"]["templates"]}
+                    corrupt(patterns)
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_arrays(self):
             self.write("layout.cppm", """export module layout;
 export struct ZItem { int n; };
@@ -1180,7 +1203,8 @@ int detail(int x);
                          "export template<class T> struct A { T v{}; };",
                          "template<class T> struct A { T v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
-                         "export template<long N> using A = int;",
+                         "export template<double N> using A = int;",
+                         "export template<int *P> using A = int;",
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",

@@ -126,6 +126,10 @@ Result<Ty> TemplateMatch::name_record(Context &ctx, const Template &def,
   return binding.name_class(def, *key, loc);
 }
 
+Expr TemplateMatch::convert_value(Context &ctx, Ty type, Expr value) {
+  return Parser(ctx, {}).initialize(type, value, true);
+}
+
 void Scope::bind_type(const TemplateParam &param, const string &id, Ty type) {
   names[id] = type;
   local_arguments |= type->unit_local;

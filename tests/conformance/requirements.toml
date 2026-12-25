@@ -2695,3 +2695,18 @@ support = "partial"
 years = [26]
 positive = ["modules/reflect-class-template-generated"]
 boundary = ["modules/reflect-substitute-binding"]
+
+[dependent-integral-expressions]
+clause = "temp.arg.nontype"
+claim = "Integral non-type template parameters accept typed integer and bool literals plus comparison and logical operators, rejecting narrowing conversions in immediate contexts."
+support = "partial"
+positive = ["templates/dependent-value-integral", "modules/class-template-integral"]
+boundary = ["templates/dependent-value-narrow"]
+
+[module-integral-template-reflection]
+clause = "meta.reflection.substitute"
+claim = "Templates imported with integral and bool non-type parameters preserve their parameter types and default values through reflection."
+support = "partial"
+years = [26]
+positive = ["modules/reflect-integral-template"]
+boundary = ["modules/class-template-integral"]

@@ -96,7 +96,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           (!param.type && !DependentValue::supported(param)) ||
           (param.has_default() && !param.default_type && !param.default_value))
         unsupported(def->loc, "a type template parameter or default");
-      TemplateParameter item{param.name, param.type};
+      TemplateParameter item{
+          param.name, param.type ? string{} : param.value_type->plain->name};
       item.default_value = param.default_value;
       if (param.default_type)
         item.fallback = Pattern::capture(ctx, scope, *param.default_type);
@@ -157,9 +158,12 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     for (auto &item : entry.parameters) {
       auto &param = def.params.emplace_back();
       param.name = item.name;
-      param.type = item.type;
-      if (!item.type) {
-        param.value_type = ctx.types[K::Int];
+      param.type = item.is_type();
+      if (!item.is_type()) {
+        auto found = ctx.types.builtins.find(item.value_type);
+        if (found == ctx.types.builtins.end() || !found->second->integral())
+          invalid(entry.location, "integral parameter type");
+        param.value_type = found->second->plain;
         param.default_value = item.default_value;
       }
       if (item.fallback)

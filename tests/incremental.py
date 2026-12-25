@@ -176,6 +176,20 @@ export template<class T, int N> struct Box { T cells[N + 1]; };
             report = self.build(*flags, result=43)
             self.assertEqual(self.compiled(report), {"boxes.cppm", "main.cpp"})
 
+        def test_semantic_integral_template(self):
+            code = """export module flags;
+export template<class T, unsigned N, bool Extra = (N > 2u)>
+struct Bucket { T cells[N + Extra]; };
+"""
+            self.write("flags.cppm", code)
+            self.write("main.cpp", "import flags;\nint main(){return sizeof(Bucket<char, 41u>);}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=flags", "flags.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("flags.cppm", code.replace("N > 2u", "N > 50u"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"flags.cppm", "main.cpp"})
+
         def test_semantic_layout(self):
             code = """export module schema;
 export struct Row { int key; int value; };

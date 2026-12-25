@@ -303,8 +303,85 @@ void Parser::template_parameters(Template &def) {
         param.declared.erase(param.declared.begin() + name_index);
       if (param.pack)
         param.declared.erase(param.declared.begin() + name_index - 1);
-      if (param.declared.size() == 1 && param.declared.front().is("int"))
-        param.value_type = ty[K::Int];
+      auto resolve_integral = [&]() -> Ty {
+        Tokens spec;
+        for (auto &tok : param.declared) {
+          if (tok.is("const") || tok.is("volatile"))
+            continue;
+          spec.push_back(tok);
+        }
+        if (spec.empty())
+          return nullptr;
+        if (spec.size() == 1) {
+          if (auto it = ty.builtins.find(spec[0].text);
+              it != ty.builtins.end() && it->second->integral())
+            return it->second->plain;
+        }
+        bool has_sign = false, unsign = false, is_short = false,
+             has_int = false, other = false;
+        int longs = 0;
+        string base_key;
+        for (auto &tok : spec) {
+          if (tok.is("signed"))
+            has_sign ? other = true : has_sign = true;
+          else if (tok.is("unsigned"))
+            unsign ? other = true : unsign = true;
+          else if (tok.is("short"))
+            is_short ? other = true : is_short = true;
+          else if (tok.is("long"))
+            ++longs;
+          else if (tok.is("int"))
+            has_int ? other = true : has_int = true;
+          else if (tok.is("char")) {
+            if (base_key.empty())
+              base_key = "char";
+            else
+              other = true;
+          } else {
+            other = true;
+            break;
+          }
+        }
+        if (!other && !(has_sign && unsign) && !(is_short && longs) &&
+            longs <= 2 &&
+            !(base_key == "char" && (is_short || longs || has_int))) {
+          if (base_key == "char")
+            return ty[unsign ? K::UChar : has_sign ? K::SChar : K::Char];
+          if (is_short)
+            return ty[unsign ? K::UShort : K::Short];
+          if (longs == 2)
+            return ty[unsign ? K::ULLong : K::LLong];
+          if (longs == 1)
+            return ty[unsign ? K::ULong : K::Long];
+          if (has_int || has_sign || unsign)
+            return ty[unsign ? K::UInt : K::Int];
+        }
+        // Try a simple qualified/unqualified integral type alias.
+        string path;
+        size_t idx = 0;
+        if (spec[idx].is("::")) {
+          path = "::";
+          ++idx;
+        }
+        for (; idx < spec.size(); ++idx) {
+          auto &tok = spec[idx];
+          if (!tok.id() || keyword(tok.text) ||
+              std::ranges::find(def.params, tok.text, &TemplateParam::name) !=
+                  def.params.end())
+            return nullptr;
+          path += tok.text;
+          if (idx + 1 == spec.size())
+            break;
+          if (!spec[++idx].is("::") || idx + 1 == spec.size())
+            return nullptr;
+          path += "::";
+        }
+        if (auto found = lookup_type(path, false);
+            found && found->plain->integral())
+          return found->plain;
+        return nullptr;
+      };
+      param.value_type = resolve_integral();
     }
     if (end < part.size()) {
       if (param.pack)
@@ -1000,7 +1077,7 @@ void Parser::template_decl(bool external) {
           param.default_type =
               std::make_shared<DependentType>(std::move(*type));
       } else if (DependentValue::supported(param))
-        param.default_value = DependentValue::parse(def, param.fallback);
+        param.default_value = DependentValue::parse(ctx, def, param.fallback);
     }
   }
   if (def.record)

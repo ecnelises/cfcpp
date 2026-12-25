@@ -420,16 +420,19 @@ retains the original operator locations and parameter positions even if
 Deduction, specialization checks, reflection and ordinary binding can
 share these type-ids. An override skips the default completely.
 
-[Integer expressions](../src/front/dependent_value.cpp) use the same
+[Integral expressions](../src/front/dependent_value.cpp) use the same
 parameter positions. A retained tree can mix ordinary type arguments
-with decimal `int` literals, `int` parameters, arithmetic, shift and
-bitwise operators. Substitution invokes the frontend's ordinary operators
-and constant evaluator. Each completed default feeds its folded result
-to the next one, including [repeated references](../tests/conformance/cases/templates/dependent-value-recursive-default.cpp).
-An [invalid constant in a discarded argument](../tests/conformance/cases/templates/dependent-value-discard.cpp)
+with `bool` and integer literals (decimal, octal, hex, binary with
+standard suffixes), fundamental integral parameters (and non-dependent
+integral aliases), arithmetic, shift, bitwise, comparison and logical
+operators. Substitution invokes the frontend's ordinary operators,
+conversion/narrowing checks and constant evaluator. Each completed
+default feeds its folded result to the next one, including
+[repeated references](../tests/conformance/cases/templates/dependent-value-recursive-default.cpp).
+An [invalid constant or narrowing conversion in a discarded argument](../tests/conformance/cases/templates/dependent-value-narrow.cpp)
 still excludes that candidate. Alias comparison follows the
 [specialization identity rules](https://timsong-cpp.github.io/cppwp/n4950/temp.type)
-when parameter remapping makes an integer expression nondependent.
+when parameter remapping makes an integral expression nondependent.
 
 The expression reader accepts at most 64 primary or unary steps and
 limits nesting to 64. Longer expressions, overloaded operators and
