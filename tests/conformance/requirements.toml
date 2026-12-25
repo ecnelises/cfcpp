@@ -2811,3 +2811,9 @@ claim = "Default-argument odr-use checks traverse nested and captureless lambda 
 support = "partial"
 positive = ["language/local-default-lambda-ok"]
 negative = ["diagnostics/local-default-nested-lambda", "diagnostics/local-default-lambda-address"]
+
+[semantic-ptr-ref-templates]
+clause = "temp.arg.nontype"
+claim = "Pointer and lvalue-reference non-type template parameters, nullptr defaults, and concrete specializations bound to named global objects round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-ptr-ref-templates"]

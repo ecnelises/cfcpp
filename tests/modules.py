@@ -784,6 +784,46 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=cycle.cfmi", "use_cycle.cpp")
 
+        def test_semantic_ptr_ref_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("ptr_ref_templates.cppm", "semantic-ptr-ref-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "ptr_ref_templates.cppm",
+                        "--module-semantic-only", "-o", "ptr_ref_templates.cfmi")
+            saved = json.loads((self.path / "ptr_ref_templates.cfmi").read_text())
+            (self.path / "ptr_ref_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=ptr_ref_templates.cfmi",
+                        "semantic-ptr-ref-templates.cpp")
+            # Native C++23 and C++26 build & execute with sources deleted.
+            for std_flag in ("-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("ptr_ref_templates.cppm")
+                self.invoke("", std_flag, "-c", "ptr_ref_templates.cppm", "-o",
+                            f"ptr_ref_{tag}.o", "--module-semantic-only",
+                            f"--module-output=ptr_ref_{tag}.cfmi")
+                (self.path / "ptr_ref_templates.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=ptr_ref_{tag}.cfmi",
+                            "semantic-ptr-ref-templates.cpp", f"ptr_ref_{tag}.o",
+                            "-o", f"ptr_ref_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"ptr_ref_{tag}-app"], timeout=15).returncode,
+                    42)
+            # Reject corrupted target object and null offset in JSON.
+            self.write("use.cpp", "import ptr_ref_templates;")
+            for corrupt in (
+                    lambda d: next(a for a in d["aliases"] if a["name"] == "BoundPtr")[
+                        "target"]["arguments"][0].update(target="missing"),
+                    lambda d: next(a for a in d["aliases"] if a["name"] == "BoundRef")[
+                        "target"]["arguments"][0].update(offset=999)):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_self_defaults(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("self_defaults.cppm", "semantic-self-defaults.cpp"):
@@ -1446,8 +1486,8 @@ int detail(int x);
                          "export template<class T> struct A { int x = sizeof(T); };",
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
-                         "export template<int &R> using A = int;",
-                         "export template<int *P> using A = int;",
+                         "struct S { int x; }; export template<S V> using A = int;",
+                         "export template<int (*F)(int)> using A = int;",
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",

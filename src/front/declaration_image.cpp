@@ -41,7 +41,18 @@ Json describe(const Description &type) {
       if (arg.type)
         args.emplace_back(
             Json{{"kind", "type"}, {"type", describe(*arg.type)}});
-      else if (arg.enum_value_type) {
+      else if (arg.ptr_arg) {
+        if (arg.target_object.empty())
+          args.emplace_back(Json{{"kind", "pointer"}, {"null", true}});
+        else
+          args.emplace_back(Json{{"kind", "pointer"},
+                                 {"target", arg.target_object},
+                                 {"offset", arg.target_offset}});
+      } else if (arg.ref_arg) {
+        args.emplace_back(Json{{"kind", "reference"},
+                               {"target", arg.target_object},
+                               {"offset", arg.target_offset}});
+      } else if (arg.enum_value_type) {
         args.emplace_back(Json{{"kind", "value"},
                                {"type", arg.value_type},
                                {"enum_value_type", true},
@@ -180,6 +191,24 @@ Description type(const Json &row, unsigned depth = 0) {
       if (kind == "type") {
         result.arguments.push_back(
             {std::make_shared<Description>(type(arg.at("type"), depth + 1))});
+      } else if (kind == "pointer") {
+        Description::Argument item;
+        item.ptr_arg = true;
+        if (!arg.get("null").null() && arg.at("null").boolean()) {
+          require(arg.get("target").null() && arg.get("offset").null());
+        } else {
+          item.target_object = arg.at("target").str();
+          item.target_offset = arg.at("offset").integer();
+          require(!item.target_object.empty() && item.target_offset >= 0);
+        }
+        result.arguments.push_back(std::move(item));
+      } else if (kind == "reference") {
+        Description::Argument item;
+        item.ref_arg = true;
+        item.target_object = arg.at("target").str();
+        item.target_offset = arg.at("offset").integer();
+        require(!item.target_object.empty() && item.target_offset >= 0);
+        result.arguments.push_back(std::move(item));
       } else {
         require(kind == "value");
         auto &vname = arg.at("type").str();
@@ -513,9 +542,13 @@ Json ModuleDeclarations::json() const {
     for (auto &param : def.parameters) {
       Json item{{"name", param.name}};
       if (!param.is_type()) {
-        item["value_type"] = param.value_type;
-        if (param.enum_value_type)
-          item["enum_value_type"] = true;
+        if (param.value_type_desc)
+          item["type_desc"] = describe(*param.value_type_desc);
+        else {
+          item["value_type"] = param.value_type;
+          if (param.enum_value_type)
+            item["enum_value_type"] = true;
+        }
       }
       if (param.default_value)
         item["default_value"] = param.default_value->json();
@@ -783,7 +816,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       identifier(id, dialect);
       require(seen.insert(id).second);
       TemplateParameter item{id};
-      if (!p.get("value_type").null()) {
+      if (!p.get("type_desc").null()) {
+        require(p.get("value_type").null());
+        item.value_type_desc = type(p.at("type_desc"));
+      } else if (!p.get("value_type").null()) {
         auto &vname = p.at("value_type").str();
         bool is_enum_val = !p.get("enum_value_type").null() &&
                            p.at("enum_value_type").boolean();

@@ -22,6 +22,10 @@ struct ModuleDeclarations {
       string value_type;
       bool enum_value_type = false;
       uint64_t bits = 0;
+      bool ptr_arg = false;
+      bool ref_arg = false;
+      string target_object;
+      int target_offset = 0;
     };
     string base;
     bool constant = false, vol = false;
@@ -107,10 +111,12 @@ struct ModuleDeclarations {
   struct TemplateParameter {
     string name;
     // Empty for a type template parameter; otherwise the canonical scalar
-    // name or relative enumeration name when enum_value_type is set.
+    // name, relative enumeration name when enum_value_type is set, or
+    // value_type_desc for pointer/lvalue-reference parameters.
     string value_type;
     bool enum_value_type = false;
-    bool is_type() const { return value_type.empty(); }
+    std::optional<Type> value_type_desc;
+    bool is_type() const { return value_type.empty() && !value_type_desc; }
     std::optional<Pattern> fallback;
     ValuePattern default_value;
   };

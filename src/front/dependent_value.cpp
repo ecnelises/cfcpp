@@ -152,13 +152,28 @@ bool DependentValue::operation(string_view op, bool unary) {
 }
 
 // Support scalar constant template parameters (integral, floating-point,
-// nullptr_t, and non-local enumerations) without user-defined overloads.
+// nullptr_t, and non-local enumerations) as well as simple pointers and
+// lvalue references to non-local scalars, enums, records, or void (for ptr).
 bool DependentValue::supported(const TemplateParam &param) {
   if (param.type || !param.value_type)
     return false;
   auto plain = param.value_type->plain;
-  return plain->integral() || plain->real() || plain->k == K::Null ||
-         (plain->k == K::Enum && !plain->unit_local);
+  if (plain->integral() || plain->real() || plain->k == K::Null ||
+      (plain->k == K::Enum && !plain->unit_local))
+    return true;
+  if (plain->k == K::Ptr || plain->k == K::Ref) {
+    auto elem = plain->elem;
+    if (!elem || elem->unit_local || elem->ptr() || elem->ref() ||
+        elem->array() || elem->k == K::Fn)
+      return false;
+    auto base = elem->plain;
+    if (base->unit_local || base->name.contains(".__local."))
+      return false;
+    return base->integral() || base->real() || base->k == K::Null ||
+           base->k == K::Enum || base->object() ||
+           (plain->k == K::Ptr && base->k == K::Void);
+  }
+  return false;
 }
 
 Variable *DependentValue::lookup_enumerator(Context &ctx, const Template &def,

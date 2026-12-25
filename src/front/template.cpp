@@ -303,26 +303,65 @@ void Parser::template_parameters(Template &def) {
         param.declared.erase(param.declared.begin() + name_index);
       if (param.pack)
         param.declared.erase(param.declared.begin() + name_index - 1);
-      auto resolve_scalar = [&]() -> Ty {
+      auto resolve_nontype_param = [&]() -> Ty {
+        Tokens tokens_copy = param.declared;
+        // Strip trailing top-level cv-qualifiers on the parameter itself.
+        while (!tokens_copy.empty() && (tokens_copy.back().is("const") ||
+                                        tokens_copy.back().is("volatile")))
+          tokens_copy.pop_back();
+        if (tokens_copy.empty())
+          return nullptr;
+        K indirection = K::Void;
+        if (tokens_copy.back().is("*") || tokens_copy.back().is("&")) {
+          indirection = tokens_copy.back().is("*") ? K::Ptr : K::Ref;
+          tokens_copy.pop_back();
+          if (tokens_copy.empty())
+            return nullptr;
+        }
+        bool pointee_c = false, pointee_v = false;
         Tokens spec;
-        for (auto &tok : param.declared) {
-          if (tok.is("const") || tok.is("volatile"))
+        for (auto &tok : tokens_copy) {
+          if (tok.is("const")) {
+            pointee_c = true;
             continue;
+          }
+          if (tok.is("volatile")) {
+            pointee_v = true;
+            continue;
+          }
+          if (tok.is("*") || tok.is("&") || tok.is("&&") || tok.is("[") ||
+              tok.is("]") || tok.is("auto"))
+            return nullptr;
           spec.push_back(tok);
         }
         if (spec.empty())
           return nullptr;
+        auto finish = [&](Ty base) -> Ty {
+          if (!base)
+            return nullptr;
+          if (indirection == K::Void)
+            return base->plain;
+          if (indirection == K::Ref && base->plain->k == K::Void)
+            return nullptr;
+          if (base->plain->unit_local ||
+              base->plain->name.contains(".__local."))
+            return nullptr;
+          auto qualified = ty.qualify(base->plain, pointee_c, pointee_v);
+          return indirection == K::Ptr ? ty.ptr(qualified)
+                                       : ty.ref(qualified, false);
+        };
         if (spec.size() == 1) {
           if (auto it = ty.builtins.find(spec[0].text);
               it != ty.builtins.end() &&
-              (it->second->integral() || it->second->real()))
-            return it->second->plain;
+              (it->second->integral() || it->second->real() ||
+               (indirection == K::Ptr && it->second->k == K::Void)))
+            return finish(it->second->plain);
         }
         if (spec.size() == 2 && spec[0].is("long") && spec[1].is("double"))
-          return ty[K::LongDouble];
+          return finish(ty[K::LongDouble]);
         if (spec.size() == 4 && spec[0].is("decltype") && spec[1].is("(") &&
             spec[2].is("nullptr") && spec[3].is(")"))
-          return ty[K::Null];
+          return finish(ty[K::Null]);
         bool has_sign = false, unsign = false, is_short = false,
              has_int = false, other = false;
         int longs = 0;
@@ -352,17 +391,19 @@ void Parser::template_parameters(Template &def) {
             longs <= 2 &&
             !(base_key == "char" && (is_short || longs || has_int))) {
           if (base_key == "char")
-            return ty[unsign ? K::UChar : has_sign ? K::SChar : K::Char];
+            return finish(ty[unsign     ? K::UChar
+                             : has_sign ? K::SChar
+                                        : K::Char]);
           if (is_short)
-            return ty[unsign ? K::UShort : K::Short];
+            return finish(ty[unsign ? K::UShort : K::Short]);
           if (longs == 2)
-            return ty[unsign ? K::ULLong : K::LLong];
+            return finish(ty[unsign ? K::ULLong : K::LLong]);
           if (longs == 1)
-            return ty[unsign ? K::ULong : K::Long];
+            return finish(ty[unsign ? K::ULong : K::Long]);
           if (has_int || has_sign || unsign)
-            return ty[unsign ? K::UInt : K::Int];
+            return finish(ty[unsign ? K::UInt : K::Int]);
         }
-        // Try a simple qualified/unqualified integral type alias.
+        // Try a simple qualified/unqualified type alias, enum, or record.
         string path;
         size_t idx = 0;
         if (spec[idx].is("::")) {
@@ -382,15 +423,18 @@ void Parser::template_parameters(Template &def) {
             return nullptr;
           path += "::";
         }
-        if (auto found = lookup_type(path, false);
-            found &&
-            (found->plain->integral() || found->plain->real() ||
-             found->plain->k == K::Null ||
-             (found->plain->k == K::Enum && !found->plain->unit_local)))
-          return found->plain;
+        if (auto found = lookup_type(path, false)) {
+          auto plain = found->plain;
+          if (plain->integral() || plain->real() || plain->k == K::Null ||
+              (plain->k == K::Enum && !plain->unit_local) ||
+              (indirection != K::Void &&
+               ((indirection == K::Ptr && plain->k == K::Void) ||
+                (plain->object() && !plain->unit_local))))
+            return finish(plain);
+        }
         return nullptr;
       };
-      param.value_type = resolve_scalar();
+      param.value_type = resolve_nontype_param();
     }
     if (end < part.size()) {
       if (param.pack)

@@ -406,6 +406,25 @@ struct Substitution {
             param.value_type
                 ? TemplateMatch::convert_value(ctx, param.value_type, *formed)
                 : *formed;
+        bool reference = param.value_type && param.value_type->ref();
+        if (reference) {
+          if (!initialized->lvalue)
+            fail(initialized->loc,
+                 "template reference requires an lvalue with static storage",
+                 "E.template.address");
+          if (initialized->bit_field())
+            fail(initialized->loc, "cannot take the address of a bit-field",
+                 "E.bitfield.address");
+          auto addr =
+              ctx.make(N::Address, initialized->loc,
+                       ctx.types.ptr(initialized->type), {initialized}, "&");
+          auto value = template_value(ctx, addr);
+          value.expression->type = ctx.types.ptr(param.value_type->elem);
+          auto expr = ctx.make(N::Deref, initialized->loc,
+                               param.value_type->elem, {value.expression}, "*");
+          expr->lvalue = true;
+          return TemplateArgument{param.value_type, expr};
+        }
         auto value = template_value(ctx, initialized);
         return TemplateArgument{value.expression->type, value.expression};
       } catch (const Error &error) {

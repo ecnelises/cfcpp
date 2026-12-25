@@ -118,15 +118,23 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       TemplateParameter item;
       item.name = param.name;
       if (!param.type) {
-        if (param.value_type->plain->k == K::Enum) {
-          auto rel = ModuleVisibility::relative(param.value_type->plain->name);
+        auto vplain = param.value_type->plain;
+        if (vplain->k == K::Ptr || vplain->k == K::Ref) {
+          if (param.default_value &&
+              (vplain->k != K::Ptr || param.default_value->left ||
+               param.default_value->parameter ||
+               param.default_value->literal_kind != K::Null))
+            unsupported(def->loc, "a pointer or reference parameter default");
+          item.value_type_desc = Type::capture(ctx, scope, vplain, def->loc);
+        } else if (vplain->k == K::Enum) {
+          auto rel = ModuleVisibility::relative(vplain->name);
           auto it = ctx.names.find(scope.prefix + "::" + string(rel));
-          if (it == ctx.names.end() || it->second != param.value_type->plain)
+          if (it == ctx.names.end() || it->second != vplain)
             unsupported(def->loc, "an unbound enumeration parameter type");
           item.value_type = string(rel);
           item.enum_value_type = true;
         } else {
-          auto sname = DependentValue::scalar_name(param.value_type->plain->k);
+          auto sname = DependentValue::scalar_name(vplain->k);
           if (sname.empty())
             unsupported(def->loc, "a type template parameter or default");
           item.value_type = string(sname);
@@ -196,7 +204,19 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       param.name = item.name;
       param.type = item.is_type();
       if (!item.is_type()) {
-        if (item.enum_value_type) {
+        if (item.value_type_desc) {
+          auto t = item.value_type_desc->intern(ctx, scope, entry.location);
+          if (t->plain != t || (t->k != K::Ptr && t->k != K::Ref) || !t->elem ||
+              t->elem->ptr() || t->elem->ref() || t->elem->array() ||
+              t->elem->k == K::Fn || (t->k == K::Ref && t->elem->k == K::Void))
+            invalid(entry.location, "pointer or reference parameter type");
+          if (item.default_value &&
+              (t->k != K::Ptr || item.default_value->left ||
+               item.default_value->parameter ||
+               item.default_value->literal_kind != K::Null))
+            invalid(entry.location, "pointer or reference parameter default");
+          param.value_type = t;
+        } else if (item.enum_value_type) {
           auto found = ctx.names.find(scope.prefix + "::" + item.value_type);
           if (found == ctx.names.end() || found->second->k != K::Enum)
             invalid(entry.location, "enumeration parameter type");

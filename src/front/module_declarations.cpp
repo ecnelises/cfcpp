@@ -2,6 +2,7 @@
 #include "front/modules.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
+#include <climits>
 
 namespace cf::front {
 [[noreturn]] void ModuleDeclarations::unsupported(const Loc &loc,
@@ -55,14 +56,55 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
           result.arguments.push_back({std::make_shared<Type>(
               capture(ctx, scope, arg.type, loc, depth + 1))});
         } else {
-          if (!DependentValue::supported(param) || !arg.value ||
-              arg.value->kind != N::Literal || !arg.value->type ||
+          if (!DependentValue::supported(param) || !arg.value)
+            unsupported(loc, "a concrete class template specialization");
+          auto vkind = param.value_type->plain->k;
+          if (vkind == K::Ptr || vkind == K::Ref) {
+            if (vkind == K::Ptr && arg.value->kind == N::Literal &&
+                arg.value->bits == 0) {
+              Argument item;
+              item.ptr_arg = true;
+              result.arguments.push_back(std::move(item));
+            } else {
+              Expr addr = vkind == K::Ptr ? arg.value
+                          : (arg.value->kind == N::Deref &&
+                             !arg.value->children.empty())
+                              ? arg.value->arg()
+                              : nullptr;
+              if (!addr || addr->kind != N::ConstantAddress ||
+                  addr->bits > INT_MAX)
+                unsupported(loc, "a concrete class template specialization");
+              auto prefix = scope.prefix + "::";
+              string found_rel;
+              for (auto &[id, v] : ctx.globals) {
+                if (!id.starts_with(prefix) ||
+                    !ctx.declarations.objects.contains(id) ||
+                    v->symbol != addr->text)
+                  continue;
+                if (v->storage != Storage::Global || v->is_static ||
+                    v->thread_storage || v->type->ref() || v->owner)
+                  unsupported(loc, "an unexported template object argument");
+                found_rel = id.substr(prefix.size());
+                break;
+              }
+              if (found_rel.empty())
+                unsupported(loc, "an unbound template object argument");
+              Argument item;
+              item.ptr_arg = vkind == K::Ptr;
+              item.ref_arg = vkind == K::Ref;
+              item.target_object = std::move(found_rel);
+              item.target_offset = int(addr->bits);
+              result.arguments.push_back(std::move(item));
+            }
+            continue;
+          }
+          if (arg.value->kind != N::Literal || !arg.value->type ||
               (!arg.value->type->plain->integral() &&
                !arg.value->type->plain->real() &&
                arg.value->type->plain->k != K::Null &&
                arg.value->type->plain->k != K::Enum))
             unsupported(loc, "a concrete class template specialization");
-          bool is_enum_arg = param.value_type->plain->k == K::Enum;
+          bool is_enum_arg = vkind == K::Enum;
           if (is_enum_arg) {
             auto rel_enum =
                 ModuleVisibility::relative(param.value_type->plain->name);
@@ -74,10 +116,9 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
             result.arguments.push_back(
                 {nullptr, string(rel_enum), true, arg.value->bits});
           } else {
-            result.arguments.push_back({nullptr,
-                                        string(DependentValue::scalar_name(
-                                            param.value_type->plain->k)),
-                                        false, arg.value->bits});
+            result.arguments.push_back(
+                {nullptr, string(DependentValue::scalar_name(vkind)), false,
+                 arg.value->bits});
           }
         }
       }
@@ -255,7 +296,55 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
              "E.module.image");
       if (arg.type)
         values.push_back({arg.type->intern(ctx, scope, loc, depth + 1)});
-      else if (arg.enum_value_type) {
+      else if (arg.ptr_arg || arg.ref_arg) {
+        if (!param.value_type ||
+            (arg.ptr_arg && param.value_type->plain->k != K::Ptr) ||
+            (arg.ref_arg && param.value_type->plain->k != K::Ref))
+          fail(loc,
+               "invalid pointer/reference template argument in module "
+               "interface",
+               "E.module.image");
+        if (arg.ptr_arg && arg.target_object.empty()) {
+          if (arg.target_offset != 0)
+            fail(loc, "invalid null pointer offset in module interface",
+                 "E.module.image");
+          values.push_back({param.value_type->plain,
+                            ctx.literal(loc, param.value_type->plain, 0)});
+        } else {
+          auto dest_it =
+              ctx.globals.find(scope.prefix + "::" + arg.target_object);
+          if (dest_it == ctx.globals.end())
+            fail(loc, "unknown template object argument in module interface",
+                 "E.module.image");
+          auto dest = dest_it->second;
+          if (dest->storage != Storage::Global || dest->is_static ||
+              dest->thread_storage || dest->type->ref() || dest->owner ||
+              arg.target_offset < 0 ||
+              (dest->type->incomplete()
+                   ? arg.target_offset != 0
+                   : arg.target_offset > dest->type->size()))
+            fail(loc, "invalid template object argument in module interface",
+                 "E.module.image");
+          if (arg.ptr_arg) {
+            auto expr = ctx.make(N::ConstantAddress, loc,
+                                 param.value_type->plain, {}, dest->symbol);
+            expr->bits = uint64_t(arg.target_offset);
+            values.push_back({param.value_type->plain, expr});
+          } else if (arg.target_offset == 0 &&
+                     dest->type->plain == param.value_type->elem->plain) {
+            values.push_back({param.value_type->plain, ctx.use(dest, loc)});
+          } else {
+            auto addr =
+                ctx.make(N::ConstantAddress, loc,
+                         types.ptr(param.value_type->elem), {}, dest->symbol);
+            addr->bits = uint64_t(arg.target_offset);
+            auto ref_expr =
+                ctx.make(N::Deref, loc, param.value_type->elem, {addr});
+            ref_expr->lvalue = true;
+            values.push_back({param.value_type->plain, ref_expr});
+          }
+        }
+      } else if (arg.enum_value_type) {
         auto found = ctx.names.find(scope.prefix + "::" + arg.value_type);
         if (found == ctx.names.end() || found->second->k != K::Enum ||
             !param.value_type ||
@@ -450,6 +539,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   declare_records(ctx, scope);
   restore_templates(ctx, scope);
   define_records(ctx, scope);
+  restore_objects(ctx, scope);
   for (auto &[name, alias] : aliases) {
     auto id = path(name);
     auto type = alias.target.intern(ctx, scope, alias.location);
@@ -471,7 +561,6 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     if (alias.exported)
       scope.publish_type(ctx, id, type);
   }
-  restore_objects(ctx, scope);
   std::unordered_set<string> symbols;
   for (auto &signature : functions) {
     auto &loc = signature.location;
