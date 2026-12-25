@@ -15,6 +15,7 @@ struct DependentType {
     K kind;
     Loc loc;
     Cv cv;
+    ValuePattern bound;
   };
   Loc loc;
   Ty fixed = nullptr;
@@ -25,7 +26,6 @@ struct DependentType {
   static std::optional<DependentType> parse(Context &ctx, const Template &def,
                                             std::span<const Token> tokens,
                                             unsigned depth = 0);
-  Result<Ty> apply(TypeSystem &types, Ty argument) const;
   Result<Ty> substitute(Context &ctx, const Template &def,
                         const Scope &scope) const;
   std::optional<DependentType> projection(Context &ctx, const Template &def,

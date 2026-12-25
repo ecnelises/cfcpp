@@ -1,6 +1,7 @@
 #include "front/match.hpp"
 #include "front/odr.hpp"
 #include <algorithm>
+#include <climits>
 
 namespace cf::front {
 const Loc &TemplateParam::default_site() const {
@@ -91,6 +92,33 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
       auto &layer = result.layers.emplace_back(Layer{K::Ptr, op.loc});
       if (!qualifiers(layer.cv))
         return {};
+    } else if (op.is("[")) {
+      // Bounds are written outermost first. Form the element type first
+      // when substituting a multidimensional declarator.
+      vector<Layer> bounds;
+      auto loc = op.loc;
+      for (;;) {
+        auto close = std::ranges::find(tokens, "]", &Token::text);
+        if (close == tokens.end())
+          return {};
+        Layer layer{K::Array, loc};
+        if (close != tokens.begin()) {
+          layer.bound =
+              DependentValue::parse(def, tokens.first(close - tokens.begin()));
+          if (!layer.bound)
+            return {};
+        } else if (!bounds.empty())
+          return {};
+        bounds.push_back(std::move(layer));
+        tokens = tokens.subspan(size_t(close - tokens.begin()) + 1);
+        if (tokens.empty())
+          break;
+        if (!tokens.front().is("["))
+          return {};
+        loc = tokens.front().loc;
+        tokens = tokens.subspan(1);
+      }
+      result.layers.insert(result.layers.end(), bounds.rbegin(), bounds.rend());
     } else if ((op.is("&") || op.is("&&")) && tokens.empty())
       result.layers.push_back({op.is("&") ? K::Ref : K::RRef, op.loc});
     else
@@ -99,18 +127,27 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
   return result;
 }
 
-Result<Ty> DependentType::apply(TypeSystem &types, Ty argument) const {
-  auto type = fixed ? fixed : argument;
-  if (!type)
-    return failure("unbound template type parameter", "E.template", loc);
-  type = types.qualify(type, cv.constant, cv.vol);
-  for (auto &layer : layers) {
-    auto formed = types.indirect(type, layer.kind, layer.loc);
-    if (!formed)
-      return formed;
-    type = types.qualify(*formed, layer.cv.constant, layer.cv.vol);
+// [dcl.array] Only a complete object type can supply the element layout.
+// Completion errors in a class definition remain hard errors. An invalid
+// bound or element type can fail in the immediate substitution context.
+Result<Ty> TemplateMatch::form_array(Context &ctx, Ty element, Expr bound,
+                                     const Loc &loc) {
+  int count = 0;
+  if (bound) {
+    auto value = try_constant(ctx, bound);
+    if (!value || !value->bits || value->bits > INT_MAX)
+      return failure("array bound must be positive and representable",
+                     "E.type.array", loc);
+    count = int(value->bits);
   }
-  return type;
+  Parser(ctx, {}).complete_class(element, loc);
+  try {
+    return ctx.types.array(element, count, loc);
+  } catch (const Error &e) {
+    if (e.code == "E.type.array")
+      return std::unexpected(e);
+    throw;
+  }
 }
 
 namespace {
@@ -118,14 +155,18 @@ namespace {
 // alias by its selected argument. This does not discharge any substitution
 // obligations held by the original tree.
 void append(DependentType &base, const DependentType &outer) {
-  auto &cv = base.layers.empty() ? base.cv : base.layers.back().cv;
-  if (base.layers.empty() || base.layers.back().kind == K::Ptr) {
+  auto last = base.layers.size();
+  while (last && base.layers[last - 1].kind == K::Array)
+    --last;
+  auto &cv = last ? base.layers[last - 1].cv : base.cv;
+  if (!last || base.layers[last - 1].kind == K::Ptr) {
     cv.constant |= outer.cv.constant;
     cv.vol |= outer.cv.vol;
   }
+  auto ref = [](K kind) { return kind == K::Ref || kind == K::RRef; };
   for (const auto &layer : outer.layers) {
-    if (layer.kind != K::Ptr && !base.layers.empty() &&
-        base.layers.back().kind != K::Ptr) {
+    if (ref(layer.kind) && !base.layers.empty() &&
+        ref(base.layers.back().kind)) {
       if (layer.kind == K::Ref)
         base.layers.back().kind = K::Ref;
     } else
@@ -225,9 +266,18 @@ std::optional<DependentType> canonical(const DependentType &type,
       return {};
     result = std::get<DependentType>((*bindings)[*type.parameter]);
   } else {
-    return type;
+    result.loc = type.loc;
+    result.parameter = type.parameter;
+    result.fixed = type.fixed;
   }
-  append(result, type);
+  auto outer = type;
+  for (auto &layer : outer.layers)
+    if (layer.bound) {
+      layer.bound = canonical(layer.bound, bindings, state);
+      if (!layer.bound)
+        return {};
+    }
+  append(result, outer);
   return result;
 }
 
@@ -252,8 +302,8 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
 }
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.parameter != b.parameter || a.fixed != b.fixed || a.cv != b.cv ||
-      !std::ranges::equal(a.layers, b.layers, [](auto &x, auto &y) {
-        return x.kind == y.kind && x.cv == y.cv;
+      !std::ranges::equal(a.layers, b.layers, [&](auto &x, auto &y) {
+        return x.kind == y.kind && x.cv == y.cv && same(x.bound, y.bound, seen);
       }))
     return false;
   if (!a.nested || !b.nested)
@@ -301,7 +351,31 @@ struct Substitution {
       } else if (index < arguments->size())
         input = (*arguments)[index].type;
     }
-    return node.apply(ctx.types, input);
+    auto t = node.fixed ? node.fixed : input;
+    if (!t)
+      return failure("unbound template type parameter", "E.template", node.loc);
+    t = ctx.types.qualify(t, node.cv.constant, node.cv.vol);
+    for (auto &layer : node.layers) {
+      if (layer.kind == K::Array) {
+        Expr bound = nullptr;
+        if (layer.bound) {
+          auto formed = layer.bound->substitute(ctx, def, scope, arguments);
+          if (!formed)
+            return std::unexpected(formed.error());
+          bound = *formed;
+        }
+        auto array = TemplateMatch::form_array(ctx, t, bound, layer.loc);
+        if (!array)
+          return array;
+        t = *array;
+        continue;
+      }
+      auto formed = ctx.types.indirect(t, layer.kind, layer.loc);
+      if (!formed)
+        return formed;
+      t = ctx.types.qualify(*formed, layer.cv.constant, layer.cv.vol);
+    }
+    return t;
   }
 
   Result<TemplateArgument> argument(const DependentApplication &use,

@@ -45,7 +45,8 @@ library requirement with a reproducible example.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
    covers nested aliases, class template-ids, type defaults and
    [integer expressions](../src/front/dependent_value.cpp) in mixed
-   applications and defaults.
+   applications, defaults and
+   [array bounds](../tests/conformance/cases/templates/alias-array-grid.cpp).
    Reflection shares the binder for types, values, templates and
    constraints on primary class, alias, variable and function templates,
    including members, and on concepts. A [saved function template](reflection.md#reflect-a-function-specialization)

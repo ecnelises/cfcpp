@@ -112,13 +112,16 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
   }
   Json::Array layers;
   for (const auto &layer : type.layers) {
-    auto kind = layer.kind == K::Ptr   ? "pointer"
+    auto kind = layer.kind == K::Array ? "array"
+                : layer.kind == K::Ptr ? "pointer"
                 : layer.kind == K::Ref ? "lvalue-reference"
                                        : "rvalue-reference";
     layers.emplace_back(Json{{"kind", kind},
                              {"location", location(layer.loc)},
                              {"const", layer.cv.constant},
                              {"volatile", layer.cv.vol}});
+    if (layer.bound)
+      layers.back()["bound"] = value_pattern(*layer.bound);
   }
   result["layers"] = std::move(layers);
   return result;

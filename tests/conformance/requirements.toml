@@ -2476,3 +2476,25 @@ claim = "Bind a non-dependent class name in an alias template at its declaration
 support = "partial"
 positive = ["templates/alias-fixed-name"]
 negative = ["diagnostics/alias-fixed-redecl", "diagnostics/alias-fixed-parameter"]
+
+[alias-array-bounds]
+clause = "dcl.array"
+claim = "Form array layers from the element outward when substituting an alias. Reject non-positive bounds and reference elements, and preserve a missing outer bound."
+support = "partial"
+positive = ["templates/alias-array-default", "templates/alias-array-grid"]
+negative = ["diagnostics/alias-array-reference", "diagnostics/alias-array-zero"]
+boundary = ["templates/alias-array-incomplete", "templates/alias-array-substitution"]
+
+[alias-array-equivalence]
+clause = "temp.alias"
+claim = "Compare dependent array dimensions in declaration order and qualify the elements of an aliased array."
+support = "partial"
+positive = ["templates/alias-array-grid", "templates/alias-array-const"]
+negative = ["diagnostics/alias-array-conflict"]
+
+[reflect-array-alias]
+clause = "meta.reflection.substitute"
+claim = "Substitute array bounds and defaults during a reflection probe while keeping invalid arguments from affecting a subsequent valid substitution."
+support = "partial"
+years = [26]
+positive = ["library/reflect-array-substitute"]

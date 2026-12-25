@@ -27,6 +27,9 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     unsigned depth) {
   if (depth >= 96 || type.layers.size() > max_layers)
     unsupported(type.loc, "a deeply nested alias template pattern");
+  for (auto &layer : type.layers)
+    if (layer.kind == K::Array)
+      unsupported(layer.loc, "a dependent array bound");
   Pattern p{type.loc, type.cv, type.layers, type.parameter};
   if (type.fixed)
     p.fixed = Type::capture(ctx, scope, type.fixed, type.loc);

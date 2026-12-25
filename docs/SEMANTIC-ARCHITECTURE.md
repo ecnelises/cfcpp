@@ -353,7 +353,7 @@ required definition can still terminate translation.
 
 [DependentType and DependentApplication](../src/front/dependent.hpp) represent
 a fixed type, a positional parameter or an application of an alias
-or class template with cv, pointer and reference layers. Each operator
+or class template with cv, pointer, reference and array layers. Each operator
 retains its source site. An application retains the declaration
 selected at definition time.
 Substitution checks explicit arguments in the caller's scope, including
@@ -361,6 +361,14 @@ Substitution checks explicit arguments in the caller's scope, including
 then evaluates the alias with its own bindings. Redeclaration matching
 can follow just the selected argument while preserving
 [the layer a qualifier applies to](../tests/conformance/cases/diagnostics/alias-nested-bad-redecl.cpp).
+
+Each [array bound](../tests/conformance/cases/templates/alias-array-grid.cpp)
+is a separate expression with its own parameter positions. Substitution
+forms the elements first, then applies each enclosing dimension. An
+omitted outer bound remains unknown. The [same check](../src/front/dependent.cpp)
+for invalid bounds and element types serves immediate substitution
+contexts and [reflection](../tests/conformance/cases/library/reflect-array-substitute.cpp).
+Errors inside a required class definition can still escape the probe.
 
 For a type-only alias the same projection supplies the shape for
 [deduction](../tests/conformance/cases/templates/alias-shape-partial.cpp).

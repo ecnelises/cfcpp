@@ -9,7 +9,9 @@ namespace {
 std::optional<Tokens> projected(Context &ctx, const Template &alias,
                                 const vector<Tokens> &args) {
   auto pattern = alias.alias_type->projection(ctx, alias, args.size());
-  if (!pattern || pattern->nested)
+  if (!pattern || pattern->nested ||
+      std::ranges::any_of(pattern->layers,
+                          [](auto &layer) { return layer.kind == K::Array; }))
     return {};
   Tokens result;
   if (pattern->parameter)
