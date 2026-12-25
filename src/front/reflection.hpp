@@ -46,6 +46,27 @@ struct Reflection {
 };
 using Handles = vector<uint64_t>;
 using Operands = std::span<const uint64_t>;
+// [expr.const.core], [expr.const.reflect] Each VM invocation has its own
+// evaluation context. A failed evaluation destroys its pending declarations.
+// The scopes are those enclosing the block, even inside a called helper.
+struct EvaluationContext {
+  enum class Mode { Probe, Constant, Block };
+  Mode mode;
+  Record *owner = nullptr;
+  Function *function = nullptr;
+  explicit EvaluationContext(bool required = true)
+      : mode(required ? Mode::Constant : Mode::Probe) {}
+  EvaluationContext(Record *owner, Function *function)
+      : mode(Mode::Block), owner(owner), function(function) {}
+
+  struct Injection {
+    Record body;
+    Loc loc;
+    vector<std::pair<Variable, uint64_t>> fields;
+  };
+  vector<Injection> pending;
+  void install(Context &ctx, ir::VM &vm);
+};
 struct ReflectionStore {
   Context &ctx;
   explicit ReflectionStore(Context &ctx) : ctx(ctx) {}
@@ -90,7 +111,8 @@ struct ReflectionStore {
                uint64_t via = 0);
   const Handles &implicit_members(Record *record);
   uint64_t trait(string_view name, Operands args, Loc loc);
-  uint64_t query(ir::VM &vm, string_view name, Operands args, Loc loc);
+  uint64_t query(EvaluationContext &evaluation, ir::VM &vm, string_view name,
+                 Operands args, Loc loc);
   uint64_t operation(ir::VM &vm, string_view name, Operands args, Loc loc);
   uint64_t application(Parser &source, const Template &def,
                        const vector<Tokens> &args, Loc loc, uint64_t entity = 0,
@@ -99,9 +121,11 @@ struct ReflectionStore {
   uint64_t annotate(uint64_t target, uint64_t constant, Loc loc);
   void annotate(uint64_t target, const Args &values);
   uint64_t member_spec(ir::VM &vm, Operands args, Loc loc);
-  uint64_t define(uint64_t type, Operands members, Loc loc);
+  uint64_t define(EvaluationContext &evaluation, uint64_t type,
+                  Operands members, Loc loc);
+  void commit(EvaluationContext &evaluation);
   Expr expression(const Reflection &r, Loc loc);
 };
 ReflectionStore &reflections(Context &ctx);
-void install_reflection(Context &ctx, ir::VM &vm);
+void evaluate_block(Context &ctx, Expr call, Record *owner, Function *function);
 } // namespace cf::front

@@ -354,7 +354,8 @@ void local_identity(Context &ctx, Variable &var) {
   complete_evaluation(ctx, m);
   ir::VM vm(m, true);
   vm.cancel = ctx.opt.cancel;
-  install_reflection(ctx, vm);
+  EvaluationContext evaluation;
+  evaluation.install(ctx, vm);
   vm.run(".Lcf.binding");
 }
 } // namespace
@@ -378,7 +379,8 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       complete_evaluation(ctx, m);
       ir::VM vm(m, true);
       vm.cancel = ctx.opt.cancel;
-      install_reflection(ctx, vm);
+      EvaluationContext evaluation(required);
+      evaluation.install(ctx, vm);
       auto mask = vm.materialize(".Lcf.initialize", d);
       if (required && !initialized(var.type, mask, d))
         fail(var.loc, "uninitialized subobject in constant initializer",
@@ -402,8 +404,10 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
   }
 }
 namespace {
-std::optional<Constant> evaluate(Context &ctx, Expr e, bool required,
+std::optional<Constant> evaluate(Context &ctx, Expr e,
+                                 EvaluationContext evaluation,
                                  std::span<const Expr> setup) {
+  bool required = evaluation.mode != EvaluationContext::Mode::Probe;
   if (setup.empty())
     if (auto c = quick(e))
       return c;
@@ -427,8 +431,10 @@ std::optional<Constant> evaluate(Context &ctx, Expr e, bool required,
     complete_evaluation(ctx, m);
     ir::VM vm(m, true);
     vm.cancel = ctx.opt.cancel;
-    install_reflection(ctx, vm);
+    evaluation.install(ctx, vm);
     uint64_t value = vm.run(".Lcf.evaluate");
+    if (!evaluation.pending.empty())
+      ctx.reflections->commit(evaluation);
     if (e->type->ptr() && value) {
       auto [name, offset] = vm.symbol_at(value);
       if (!name.empty() && !std::ranges::any_of(m.data, [&](const auto &data) {
@@ -446,13 +452,18 @@ std::optional<Constant> evaluate(Context &ctx, Expr e, bool required,
 }
 } // namespace
 std::optional<Constant> try_constant(Context &ctx, Expr e, bool required) {
-  return evaluate(ctx, e, required, {});
+  return evaluate(ctx, e, EvaluationContext(required), {});
 }
 uint64_t constant(Context &ctx, Expr expr, std::span<const Expr> setup) {
-  auto c = evaluate(ctx, expr, true, setup);
+  auto c = evaluate(ctx, expr, EvaluationContext{}, setup);
   if (!c->address.empty())
     fail(expr->loc, "expected an integral constant expression", "E.constexpr");
   return c->bits;
+}
+
+void evaluate_block(Context &ctx, Expr call, Record *owner,
+                    Function *function) {
+  evaluate(ctx, call, EvaluationContext(owner, function), {});
 }
 
 // [dcl.pre] data() can point into a temporary, even into storage obtained
@@ -480,7 +491,8 @@ string constant_message(Context &ctx, Expr data, uint64_t size) {
     complete_evaluation(ctx, m);
     ir::VM vm(m, true);
     vm.cancel = ctx.opt.cancel;
-    install_reflection(ctx, vm);
+    EvaluationContext evaluation;
+    evaluation.install(ctx, vm);
     ir::Data result{".Lcf.message.text", string(size ? size : 1, 0)};
     auto mask = vm.materialize(".Lcf.message", result);
     if (string_view(mask).substr(0, size).find_first_not_of(char(0xff)) !=

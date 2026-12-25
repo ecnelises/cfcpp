@@ -75,7 +75,13 @@ def module_suite(tool):
             ast = json.loads(self.invoke("", "--target=vm", "-fprebuilt-module-path=.",
                                          "--emit-ast", "partition.cpp"))
             self.assertEqual(ast["module"]["imports"][0]["name"], "calc")
-            for change in ("type", "file", "edge", "unit", "version"):
+            self.assertEqual(image["export_format"], "cfcpp.exports/1")
+            exports = {item["name"]: item for item in image["exports"]}
+            self.assertEqual(exports["Operand"]["type_owner"], "calc")
+            self.assertEqual(exports["compute"]["signatures"][0]["owner"], "calc")
+            self.assertTrue(image["units"][1]["imports"][0]["reexport"])
+            for change in ("type", "file", "edge", "unit", "version", "index-version",
+                           "reexport", "dependency-layout", "signature", "unrelated"):
                 invalid = copy.deepcopy(image)
                 if change == "type":
                     invalid["units"][0]["tokens"][0][0] = -1
@@ -83,6 +89,22 @@ def module_suite(tool):
                     invalid["units"][0]["tokens"][0][2] = 999999
                 elif change == "edge":
                     invalid["units"][1]["imports"][0]["unit"] = "calc"
+                elif change == "index-version":
+                    invalid["export_format"] = "cfcpp.exports/2"
+                elif change == "reexport":
+                    invalid["units"][1]["imports"][0]["reexport"] = False
+                elif change == "dependency-layout":
+                    entry = next(e for e in invalid["units"][0]["exports"]
+                                 if e["name"] == "Operand")
+                    entry["record"]["fields"][0]["offset"] += 1
+                elif change == "signature":
+                    entry = next(e for e in invalid["exports"] if e["name"] == "compute")
+                    entry["signatures"][0]["result"] = "float"
+                elif change == "unrelated":
+                    invalid["units"].insert(0, {
+                        "name": "@unrelated", "path": "unrelated.hpp", "header": True,
+                        "imports": [], "files": [], "tokens": []
+                    })
                 elif change == "unit":
                     invalid["units"][0]["name"] = "wrong"
                 else:
@@ -91,6 +113,91 @@ def module_suite(tool):
                 with self.subTest(change=change):
                     self.diagnostic("E.module.image", "--target=vm", "-fsyntax-only",
                                     "--module-file=broken.cfmi", "partition.cpp")
+
+            # Before export indices, only the tokens and edges were consumed.
+            del image["export_format"]
+            del image["units"][0]["exports"]
+            for entry in image["units"][1]["imports"]:
+                del entry["lookup"], entry["reexport"]
+            self.write("legacy.cfmi", json.dumps(image))
+            self.invoke("", "--target=vm", "-fsyntax-only",
+                        "--module-file=legacy.cfmi", "partition.cpp")
+
+        def test_export_index(self):
+            self.write("hidden.cppm", """export module hidden;
+export struct Token;
+export int answer() noexcept;
+export template<class T, int N = 2> constexpr int size(T) {return N;}
+module :private;
+struct Token {int value;};
+int answer() noexcept {return 42;}
+""")
+            flags = ("--target=vm",)
+            data = self.invoke("", *flags, "--precompile", "hidden.cppm")
+            self.assertEqual(data, self.invoke("", *flags, "--precompile", "hidden.cppm"))
+            image = json.loads(data)
+            entries = {e["name"]: e for e in image["exports"]}
+            self.assertFalse(entries["Token"]["record"]["complete"])
+            self.assertTrue(entries["answer"]["signatures"][0]["noexcept"])
+            pattern = entries["size"]["patterns"][0]
+            self.assertEqual((pattern["kind"], pattern["owner"]), ("function", "hidden"))
+            self.assertEqual([p["kind"] for p in pattern["parameters"]], ["type", "value"])
+            self.assertEqual(pattern["parameters"][1]["default"], ["2"])
+            self.write("hidden.cfmi", data)
+            self.write("use.cpp", "import hidden; Token *t; static_assert(size(0)==2);"
+                       "int main(){return answer();}")
+            (self.path / "hidden.cppm").unlink()
+            self.check_result("use.cpp", "hidden.cfmi")
+            pattern["parameters"][1]["default"] = ["4"]
+            self.write("changed.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=changed.cfmi", "use.cpp")
+
+        def test_generated_template_rebuild(self):
+            for path in ("generated.cppm", "generated_bridge.cppm"):
+                self.fixture(path)
+            flags = ("-std=c++26", "--target=vm")
+            self.write("row.cpp", "import generated_bridge;\n"
+                       "int main(){return total(Row{20,21});}")
+            source = self.path / "generated.cppm"
+            original = source.read_text()
+            generated = self.path / "generated.cfmi"
+            generated_bridge = self.path / "generated_bridge.cfmi"
+            for delta in (1, 2):
+                # Keep the consumer unchanged. Rebuild only the edited
+                # provider and its re-export, then compare a clean compile.
+                source.write_text(original.replace("n + 1", f"n + {delta}"))
+                self.check_result(*flags, "row.cpp", "generated_bridge.cppm", "generated.cppm",
+                                  expected=41 + delta)
+                self.invoke("", *flags, "--precompile", "generated.cppm", "-o", generated)
+                if delta == 2:
+                    entries = {e["name"]: e for e in json.loads(generated.read_text())["exports"]}
+                    fields = entries["Row"]["record"]["fields"]
+                    self.assertEqual([(f["name"], f["offset"]) for f in fields],
+                                     [("key", 0), ("value", 4)])
+                    self.diagnostic("E.module.duplicate", *flags, "-fsyntax-only",
+                                    "row.cpp", generated_bridge, generated)
+                self.invoke("", *flags, "--precompile", "--module-path=.",
+                            "generated_bridge.cppm", "-o", generated_bridge)
+                surface = json.loads(generated_bridge.read_text())["exports"]
+                self.assertEqual(surface, json.loads(generated.read_text())["exports"])
+                source.unlink()
+                self.check_result(*flags, "row.cpp", generated_bridge, generated,
+                                  expected=41 + delta)
+                self.invoke("", *flags, "-fsyntax-only", "--module-path=.", "row.cpp")
+            # A field rename changes the public aggregate definition. Both
+            # replay and source translation must reject the stale member use.
+            self.write("member.cpp", "import generated;\n"
+                       "int main(){return Row{20,21}.value;}")
+            self.check_result(*flags, "member.cpp", generated, expected=21)
+            source.write_text(original.replace('"value"', '"cost"'))
+            self.invoke("", *flags, "--precompile", "generated.cppm", "-o", generated)
+            direct = self.diagnostic("E.lookup.member", *flags, "-fsyntax-only",
+                                     "member.cpp", "generated.cppm")
+            source.unlink()
+            replay = self.diagnostic(direct["code"], *flags, "-fsyntax-only",
+                                     "--module-path=.", "member.cpp")
+            self.assertEqual(direct["location"], replay["location"])
 
         def test_incompatible_interfaces(self):
             self.fixture("entities.cppm")

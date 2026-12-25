@@ -40,11 +40,11 @@ struct QueryFailure {
 };
 } // namespace
 
-void install_reflection(Context &ctx, ir::VM &vm) {
+void EvaluationContext::install(Context &ctx, ir::VM &vm) {
   if (!ctx.reflections || !ctx.reflections->active)
     return;
   auto &store = *ctx.reflections;
-  vm.constant_call = [&store, &vm, failure = QueryFailure{}](
+  vm.constant_call = [this, &store, &vm, failure = QueryFailure{}](
                          string_view name, Operands args,
                          const Loc &loc) mutable -> uint64_t {
     name.remove_prefix(string_view("__cf_meta_").size());
@@ -70,7 +70,7 @@ void install_reflection(Context &ctx, ir::VM &vm) {
     if (name == "ptr_failure_function")
       return text(failure.caller);
     try {
-      return store.query(vm, name, args, loc);
+      return store.query(*this, vm, name, args, loc);
     } catch (const Error &e) {
       if (e.code != "E.reflect.exception" &&
           !(name.contains("trait_") && invalid_signature(e)))

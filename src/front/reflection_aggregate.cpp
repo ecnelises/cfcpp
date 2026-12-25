@@ -71,7 +71,11 @@ uint64_t ReflectionStore::member_spec(ir::VM &vm, Operands args, Loc loc) {
   return id;
 }
 
-uint64_t ReflectionStore::define(uint64_t id, Operands members, Loc loc) {
+uint64_t ReflectionStore::define(EvaluationContext &evaluation, uint64_t id,
+                                 Operands members, Loc loc) {
+  if (evaluation.mode != EvaluationContext::Mode::Block)
+    fail(loc, "declaration injection requires a consteval block",
+         "E.constexpr");
   auto &r = get(id, loc);
   auto t = r.type;
   if (!r.represents_type() || !t->object() || t != t->plain ||
@@ -80,11 +84,23 @@ uint64_t ReflectionStore::define(uint64_t id, Operands members, Loc loc) {
          "E.constexpr");
   Parser p(ctx, {});
   auto &record = *t->record;
-  // Validate the whole sequence and compute layout before publishing any
-  // members. An invalid description cannot leave a half-defined class.
-  Record body = record;
+  if (record.enclosing != evaluation.owner ||
+      record.enclosing_function != evaluation.function)
+    fail(loc,
+         "class and consteval block have different enclosing class or "
+         "function scopes",
+         "E.constexpr");
+  if (std::ranges::any_of(evaluation.pending,
+                          [&](auto &item) { return item.body.type == t; }))
+    fail(loc, "duplicate injected definition of '" + t->name + "'",
+         "E.constexpr");
+
+  // The declaration's locus follows the entire core constant expression.
+  // Keep fields, layout and annotations private even during later queries
+  // in this evaluation. Do not consume a pending class specialization yet.
+  EvaluationContext::Injection injection{record, loc};
+  auto &body = injection.body;
   std::unordered_set<string> names;
-  vector<std::pair<Variable *, uint64_t>> fields;
   for (auto member : members) {
     auto &spec = get(member, loc);
     if (spec.kind != Entity::MemberSpec)
@@ -100,29 +116,52 @@ uint64_t ReflectionStore::define(uint64_t id, Operands members, Loc loc) {
       fail(loc, "duplicate member '" + spec.name + "' in aggregate definition",
            "E.constexpr");
     const auto &options = descriptions.at(member);
-    auto v = ctx.variable(spec.name, u, spec.loc, Storage::Field);
+    auto v = &injection.fields
+                  .emplace_back(
+                      Variable{spec.name, u, spec.loc, Storage::Field}, member)
+                  .first;
     v->owner = &record;
     v->declared_at = ++body.declaration_count;
     v->alignment = std::max(options.alignment, u->ref() ? 8 : u->align());
     v->bit_width = options.width;
+    v->no_unique_address = options.no_unique_address;
     place_field(body, *v);
-    if (v->name.empty())
-      body.padding.emplace_back(body.fields.size(), v);
-    else {
-      body.fields.push_back(v);
-      fields.emplace_back(v, member);
-    }
   }
   body.size = int(align_up(std::max(1, body.size), body.align));
   body.complete = true;
-  record = std::move(body);
-  ctx.pending_classes.erase(t);
-  if (auto it = ctx.instances.find(t); it != ctx.instances.end())
-    it->second.from_primary = false;
-  p.complete_special_members(record);
-  for (auto [field, member] : fields)
-    for (auto a : descriptions.at(member).values)
-      annotate(variable(field), a, field->loc);
+  evaluation.pending.push_back(std::move(injection));
   return id;
+}
+
+void ReflectionStore::commit(EvaluationContext &evaluation) {
+  auto &pending = evaluation.pending;
+  // A query may itself have required a pending specialization. Check all
+  // destinations again before making any generated definition reachable.
+  for (auto &item : pending)
+    if (item.body.type->record->complete)
+      fail(item.loc, "class completed during declaration injection",
+           "E.constexpr");
+  Parser p(ctx, {});
+  for (auto &item : pending) {
+    auto &body = item.body;
+    auto t = body.type;
+    for (auto &[field, member] : item.fields) {
+      auto v = &ctx.variables.emplace_back(std::move(field));
+      if (v->name.empty()) {
+        body.padding.emplace_back(body.fields.size(), v);
+      } else {
+        body.fields.push_back(v);
+        for (auto a : descriptions.at(member).values)
+          annotate(variable(v), a, v->loc);
+      }
+    }
+    auto &record = *t->record;
+    record = std::move(body);
+    ctx.pending_classes.erase(t);
+    if (auto it = ctx.instances.find(t); it != ctx.instances.end())
+      it->second.from_primary = false;
+    p.complete_special_members(record);
+  }
+  pending.clear();
 }
 } // namespace cf::front

@@ -51,8 +51,8 @@ bool named(const Reflection &r, bool specialization) {
   }
 }
 } // namespace
-uint64_t ReflectionStore::query(ir::VM &vm, string_view name, Operands args,
-                                Loc loc) {
+uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
+                                string_view name, Operands args, Loc loc) {
   auto invalid = [&](string why) -> uint64_t {
     fail(loc, string(name) + ": " + std::move(why), "E.reflect.exception");
   };
@@ -81,7 +81,8 @@ uint64_t ReflectionStore::query(ir::VM &vm, string_view name, Operands args,
     if (name == "member_spec" && prefix == 7)
       return member_spec(vm, values, loc);
     if (name == "define_aggregate" && prefix == 1)
-      return define(values.front(), Operands(values).subspan(1), loc);
+      return define(evaluation, values.front(), Operands(values).subspan(1),
+                    loc);
     if ((name == "substitute" || name == "can_substitute") && prefix == 1) {
       auto result =
           substitute(values.front(), Operands(values).subspan(1), loc);
