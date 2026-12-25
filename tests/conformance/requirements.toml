@@ -2754,3 +2754,10 @@ claim = "Scoped, unscoped, and opaque fixed-base enumerations round-trip through
 support = "partial"
 positive = ["modules/semantic-enums"]
 boundary = ["modules/reflect-semantic-enums"]
+
+[dependent-nonintegral-expressions]
+clause = "temp.arg.nontype"
+claim = "Scalar non-integral non-type template parameters (floating-point with exact IEEE-754 bits, enumerations, and nullptr_t) work in DependentValue expressions, template defaults, lazy member initializers, and semantic module interfaces."
+support = "partial"
+positive = ["templates/dependent-value-nonintegral", "modules/class-template-nonintegral"]
+boundary = ["modules/reflect-nonintegral-template"]

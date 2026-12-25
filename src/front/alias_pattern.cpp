@@ -31,6 +31,10 @@ bool project_bound(Tokens &result, const DependentValue &value,
     auto kind = value.literal_kind;
     if (kind == K::Bool) {
       result.push_back({Kind::Id, value.literal ? "true" : "false", value.loc});
+    } else if (kind == K::Null) {
+      result.push_back({Kind::Id, "nullptr", value.loc});
+    } else if (DependentValue::real_kind(kind) || kind == K::Enum) {
+      return false;
     } else if (DependentValue::signed_kind(kind)) {
       int64_t n = int64_t(value.literal);
       uint64_t mag = n < 0 ? uint64_t(0) - uint64_t(n) : uint64_t(n);

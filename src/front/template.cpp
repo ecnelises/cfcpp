@@ -303,7 +303,7 @@ void Parser::template_parameters(Template &def) {
         param.declared.erase(param.declared.begin() + name_index);
       if (param.pack)
         param.declared.erase(param.declared.begin() + name_index - 1);
-      auto resolve_integral = [&]() -> Ty {
+      auto resolve_scalar = [&]() -> Ty {
         Tokens spec;
         for (auto &tok : param.declared) {
           if (tok.is("const") || tok.is("volatile"))
@@ -314,9 +314,15 @@ void Parser::template_parameters(Template &def) {
           return nullptr;
         if (spec.size() == 1) {
           if (auto it = ty.builtins.find(spec[0].text);
-              it != ty.builtins.end() && it->second->integral())
+              it != ty.builtins.end() &&
+              (it->second->integral() || it->second->real()))
             return it->second->plain;
         }
+        if (spec.size() == 2 && spec[0].is("long") && spec[1].is("double"))
+          return ty[K::LongDouble];
+        if (spec.size() == 4 && spec[0].is("decltype") && spec[1].is("(") &&
+            spec[2].is("nullptr") && spec[3].is(")"))
+          return ty[K::Null];
         bool has_sign = false, unsign = false, is_short = false,
              has_int = false, other = false;
         int longs = 0;
@@ -377,11 +383,14 @@ void Parser::template_parameters(Template &def) {
           path += "::";
         }
         if (auto found = lookup_type(path, false);
-            found && found->plain->integral())
+            found &&
+            (found->plain->integral() || found->plain->real() ||
+             found->plain->k == K::Null ||
+             (found->plain->k == K::Enum && !found->plain->unit_local)))
           return found->plain;
         return nullptr;
       };
-      param.value_type = resolve_integral();
+      param.value_type = resolve_scalar();
     }
     if (end < part.size()) {
       if (param.pack)

@@ -73,15 +73,16 @@ library requirement with a reproducible example.
    constants, named object addresses, lvalue reference bindings, aliases,
    simple aggregates (including
    reflection-generated fields), alias and aggregate class templates
-   with type and integral parameters (including `bool`, comparison and
-   logical defaults), constant default member initializers on ordinary
-   aggregates and lazy default member initializers on aggregate class
-   templates, concrete class template specializations in exported
-   signatures, aliases, records and objects, scoped, unscoped and
-   opaque fixed-base enumerations, dependent array bounds,
-   aggregate deduction and re-exported dependencies. Extend this
-   representation to non-integral constant arguments and non-constant
-   or `this`-dependent member initializers.
+   with type and scalar parameters (integral, `bool`, floating-point
+   with exact IEEE-754 bits, enumerations and `nullptr_t`, plus
+   arithmetic, comparison and logical defaults), constant default member
+   initializers on ordinary aggregates and lazy default member
+   initializers on aggregate class templates, concrete class template
+   specializations in exported signatures, aliases, records and objects,
+   scoped, unscoped and opaque fixed-base enumerations, dependent array
+   bounds, aggregate deduction and re-exported dependencies. Extend this
+   representation to pointer/reference/structural class arguments and
+   non-constant or `this`-dependent member initializers.
 4. Extend the [reflection](reflection.md) evaluation context and staged
    aggregate definitions to layout, member, designator, trait,
    substitution and nested `define_aggregate` queries. Staged records

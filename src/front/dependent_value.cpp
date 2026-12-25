@@ -52,6 +52,41 @@ std::optional<K> DependentValue::integral_kind(string_view name) {
   return std::nullopt;
 }
 
+bool DependentValue::real_kind(K kind) {
+  return kind >= K::Float && kind <= K::Float64;
+}
+
+string_view DependentValue::scalar_name(K kind) {
+  if (auto name = integral_name(kind); !name.empty())
+    return name;
+  switch (kind) {
+  case K::Float:
+    return "float";
+  case K::Double:
+    return "double";
+  case K::LongDouble:
+    return "long double";
+  case K::Float32:
+    return "__cf_float32";
+  case K::Float64:
+    return "__cf_float64";
+  case K::Null:
+    return "decltype(nullptr)";
+  default:
+    return {};
+  }
+}
+
+std::optional<K> DependentValue::scalar_kind(string_view name) {
+  if (auto k = integral_kind(name))
+    return k;
+  for (K k :
+       {K::Float, K::Double, K::LongDouble, K::Float32, K::Float64, K::Null})
+    if (scalar_name(k) == name)
+      return k;
+  return std::nullopt;
+}
+
 bool DependentValue::signed_kind(K kind) {
   return kind == K::SChar || kind == K::Short || kind == K::Int ||
          kind == K::Long || kind == K::LLong;
@@ -68,6 +103,21 @@ Json DependentValue::json() const {
     if (literal_kind == K::Bool) {
       result["kind"] = "bool";
       result["value"] = literal != 0;
+    } else if (literal_kind == K::Null) {
+      result["kind"] = "null";
+    } else if (real_kind(literal_kind)) {
+      int width =
+          (literal_kind == K::Float || literal_kind == K::Float32) ? 4 : 8;
+      string bytes(width, '\0');
+      for (int i = 0; i < width; ++i)
+        bytes[i] = char((literal >> (i * 8)) & 0xffu);
+      result["kind"] = "float";
+      result["type"] = scalar_name(literal_kind);
+      result["bits"] = hex_bytes(bytes);
+    } else if (literal_kind == K::Enum) {
+      result["kind"] = "enum";
+      result["type"] = enum_name;
+      result["value"] = to_string(literal);
     } else if (literal_kind == K::Int && literal <= uint64_t(INT32_MAX)) {
       result["kind"] = "integer";
       result["value"] = int(literal);
@@ -98,10 +148,32 @@ bool DependentValue::operation(string_view op, bool unary) {
          op == "||";
 }
 
-// Stay within the integral constant domain where built-in operators determine
-// types and values without user-defined overloads or ADL obligations.
+// Support scalar constant template parameters (integral, floating-point,
+// nullptr_t, and non-local enumerations) without user-defined overloads.
 bool DependentValue::supported(const TemplateParam &param) {
-  return !param.type && param.value_type && param.value_type->plain->integral();
+  if (param.type || !param.value_type)
+    return false;
+  auto plain = param.value_type->plain;
+  return plain->integral() || plain->real() || plain->k == K::Null ||
+         (plain->k == K::Enum && !plain->unit_local);
+}
+
+Variable *DependentValue::lookup_enumerator(Context &ctx, const Template &def,
+                                            const string &spelling,
+                                            const Loc &loc) {
+  Parser parser(ctx, {});
+  parser.ns = def.scope;
+  auto *v = parser.lookup(spelling, &loc);
+  if (!v || v->storage != Storage::Enumerator || !v->folded || !v->type ||
+      v->type->plain->k != K::Enum || v->type->plain->unit_local)
+    return nullptr;
+  return v;
+}
+
+Expr DependentValue::parse_float(Context &ctx, const Token &token) {
+  Parser parser(ctx, {});
+  auto expr = parser.number(token);
+  return expr && expr->type && expr->type->real() ? expr : nullptr;
 }
 
 namespace {
@@ -138,24 +210,58 @@ struct ValueReader {
     } else if (token.is("true") || token.is("false")) {
       node->literal_kind = K::Bool;
       node->literal = token.is("true") ? 1 : 0;
+    } else if (token.is("nullptr")) {
+      node->literal_kind = K::Null;
+      node->literal = 0;
     } else if (token.id()) {
       auto p = std::ranges::find(def.params, token.text, &TemplateParam::name);
-      if (p == def.params.end() || p->pack || !DependentValue::supported(*p))
-        return {};
-      node->parameter = p - def.params.begin();
+      if (p != def.params.end() && !p->pack && DependentValue::supported(*p) &&
+          (input.empty() || !input.front().is("::"))) {
+        node->parameter = p - def.params.begin();
+      } else {
+        string spelling = token.text;
+        while (input.size() >= 2 && input[0].is("::") && input[1].id()) {
+          next();
+          spelling += "::" + next().text;
+        }
+        auto *v =
+            DependentValue::lookup_enumerator(ctx, def, spelling, token.loc);
+        if (!v)
+          return {};
+        node->literal_kind = K::Enum;
+        node->enum_type = v->type->plain;
+        node->enum_name =
+            string(ModuleVisibility::relative(v->type->plain->name));
+        node->literal = v->folded->bits;
+      }
     } else if (token.kind == Kind::Number) {
       bool hex = token.text.starts_with("0x") || token.text.starts_with("0X");
-      if (token.text.find_first_of(hex ? ".pP" : ".eE") != string::npos)
-        return {};
-      // Reuse the compiler's own integer literal parser so bases, suffixes,
-      // digit separators, and C++23 size suffixes agree with expressions.
-      try {
-        auto parsed = integer_literal(token, ctx.opt.dialect);
-        auto type = ctx.types.integer(parsed, token.loc);
-        node->literal_kind = type->k;
-        node->literal = parsed.value;
-      } catch (const Error &) {
-        return {};
+      bool is_float =
+          token.text.find_first_of(hex ? ".pP" : ".eE") != string::npos ||
+          token.text.ends_with("f") || token.text.ends_with("F") ||
+          token.text.ends_with("f32") || token.text.ends_with("F32") ||
+          token.text.ends_with("f64") || token.text.ends_with("F64");
+      if (is_float) {
+        try {
+          auto expr = DependentValue::parse_float(ctx, token);
+          if (!expr)
+            return {};
+          node->literal_kind = expr->type->k;
+          node->literal = expr->bits;
+        } catch (const Error &) {
+          return {};
+        }
+      } else {
+        // Reuse the compiler's own integer literal parser so bases, suffixes,
+        // digit separators, and C++23 size suffixes agree with expressions.
+        try {
+          auto parsed = integer_literal(token, ctx.opt.dialect);
+          auto type = ctx.types.integer(parsed, token.loc);
+          node->literal_kind = type->k;
+          node->literal = parsed.value;
+        } catch (const Error &) {
+          return {};
+        }
       }
     } else
       return {};
@@ -215,9 +321,19 @@ DependentValue::substitute(Context &ctx, const Template &def,
       return value;
     }
     if (!node.left) {
+      if (node.literal_kind == K::Enum) {
+        if (!node.enum_type)
+          return failure("unresolved enumeration constant in template pattern",
+                         "E.template", node.loc);
+        auto e = ctx.literal(node.loc, node.enum_type, node.literal);
+        e->integer_literal = false;
+        return e;
+      }
       auto e =
           ctx.literal(node.loc, ctx.types[node.literal_kind], node.literal);
-      e->integer_literal = node.literal_kind != K::Bool;
+      e->integer_literal = node.literal_kind != K::Bool &&
+                           node.literal_kind != K::Null &&
+                           !DependentValue::real_kind(node.literal_kind);
       return e;
     }
     auto left = self(self, *node.left);

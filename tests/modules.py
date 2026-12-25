@@ -784,6 +784,46 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=cycle.cfmi", "use_cycle.cpp")
 
+        def test_semantic_nonintegral_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("nonintegral.cppm", "class-template-nonintegral.cpp",
+                         "reflect-nonintegral-template.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "nonintegral.cppm",
+                        "--module-semantic-only", "-o", "nonintegral.cfmi")
+            saved = json.loads((self.path / "nonintegral.cfmi").read_text())
+            (self.path / "nonintegral.cppm").unlink()
+            self.check_result(*flags, "--module-file=nonintegral.cfmi",
+                              "class-template-nonintegral.cpp")
+            self.check_result(*flags, "--module-file=nonintegral.cfmi",
+                              "reflect-nonintegral-template.cpp")
+            # Native build & execute with sources deleted.
+            self.fixture("nonintegral.cppm")
+            self.invoke("", "-std=c++23", "-c", "nonintegral.cppm", "-o",
+                        "nonintegral.o", "--module-semantic-only",
+                        "--module-output=nonintegral-nat.cfmi")
+            (self.path / "nonintegral.cppm").unlink()
+            self.invoke("", "-std=c++23", "-O2",
+                        "--module-file=nonintegral-nat.cfmi",
+                        "class-template-nonintegral.cpp", "nonintegral.o",
+                        "-o", "nonintegral-app")
+            self.assertEqual(subprocess.run([self.path / "nonintegral-app"], timeout=15).returncode, 42)
+            # Corrupt non-integral argument cases.
+            self.write("use.cpp", "import nonintegral;")
+            for corrupt in (
+                    lambda d: next(a for a in d["aliases"] if a["name"] == "PosZero")[
+                        "target"]["arguments"][0].update(bits="zz"),
+                    lambda d: next(a for a in d["aliases"] if a["name"] == "DefaultNull")[
+                        "target"]["arguments"][0].update(value="1"),
+                    lambda d: next(t for t in d["templates"] if t["name"] == "Badge")[
+                        "parameters"][0].update(value_type="MissingEnum")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_enums(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("enums.cppm", "semantic-enums.cpp",
@@ -1371,7 +1411,7 @@ int detail(int x);
                          "export template<class T> struct A { int x = sizeof(T); };",
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
-                         "export template<double N> using A = int;",
+                         "export template<int &R> using A = int;",
                          "export template<int *P> using A = int;",
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",

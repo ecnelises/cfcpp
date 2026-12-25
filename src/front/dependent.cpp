@@ -37,9 +37,16 @@ Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
   lexical.scopes = def.environment;
   auto name = lexical.qualified_id();
   auto t = lexical.lookup_type(name, false, &tokens.front().loc);
-  if (!t || t != t->plain || !t->object() || t->record->primary_template ||
-      t->record->enclosing || t->record->enclosing_function ||
-      t->record->lambda)
+  if (!t || t != t->plain)
+    return nullptr;
+  if (t->k == K::Enum) {
+    if (t->unit_local || t->name.contains(".__local."))
+      return nullptr;
+    tokens = tokens.subspan(end);
+    return t;
+  }
+  if (!t->object() || t->record->primary_template || t->record->enclosing ||
+      t->record->enclosing_function || t->record->lambda)
     return nullptr;
   tokens = tokens.subspan(end);
   return t;

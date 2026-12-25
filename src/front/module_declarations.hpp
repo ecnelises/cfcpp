@@ -20,6 +20,7 @@ struct ModuleDeclarations {
     struct Argument {
       std::shared_ptr<const Type> type;
       string value_type;
+      bool enum_value_type = false;
       uint64_t bits = 0;
     };
     string base;
@@ -104,9 +105,10 @@ struct ModuleDeclarations {
   };
   struct TemplateParameter {
     string name;
-    // Empty for a type template parameter; otherwise the canonical name
-    // of a fundamental integral type (e.g. "int", "unsigned long", "bool").
+    // Empty for a type template parameter; otherwise the canonical scalar
+    // name or relative enumeration name when enum_value_type is set.
     string value_type;
+    bool enum_value_type = false;
     bool is_type() const { return value_type.empty(); }
     std::optional<Pattern> fallback;
     ValuePattern default_value;

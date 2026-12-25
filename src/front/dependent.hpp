@@ -64,15 +64,23 @@ struct DependentValue {
   std::optional<size_t> parameter;
   uint64_t literal = 0;
   K literal_kind = K::Int;
+  Ty enum_type = nullptr;
+  string enum_name;
   string op;
   ValuePattern left, right;
 
   Json json() const;
   static string_view integral_name(K kind);
   static std::optional<K> integral_kind(string_view name);
+  static string_view scalar_name(K kind);
+  static std::optional<K> scalar_kind(string_view name);
+  static bool real_kind(K kind);
   static bool signed_kind(K kind);
   static bool operation(string_view op, bool unary);
   static bool supported(const TemplateParam &param);
+  static Variable *lookup_enumerator(Context &ctx, const Template &def,
+                                     const string &spelling, const Loc &loc);
+  static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens);
   Result<Expr>

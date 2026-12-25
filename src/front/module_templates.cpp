@@ -22,6 +22,22 @@ namespace {
   fail(loc, "invalid " + std::move(feature) + " in module type template",
        "E.module.image");
 }
+
+ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
+                          const ModuleScope &scope) {
+  if (!pattern)
+    return {};
+  auto node = std::make_shared<DependentValue>(*pattern);
+  if (node->literal_kind == K::Enum && !node->enum_name.empty()) {
+    auto found = ctx.names.find(scope.prefix + "::" + node->enum_name);
+    if (found == ctx.names.end() || found->second->k != K::Enum)
+      invalid(node->loc, "enumeration constant");
+    node->enum_type = found->second->plain;
+  }
+  node->left = rebind_enums(node->left, ctx, scope);
+  node->right = rebind_enums(node->right, ctx, scope);
+  return node;
+}
 } // namespace
 
 ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
@@ -99,8 +115,23 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           (!param.type && !DependentValue::supported(param)) ||
           (param.has_default() && !param.default_type && !param.default_value))
         unsupported(def->loc, "a type template parameter or default");
-      TemplateParameter item{
-          param.name, param.type ? string{} : param.value_type->plain->name};
+      TemplateParameter item;
+      item.name = param.name;
+      if (!param.type) {
+        if (param.value_type->plain->k == K::Enum) {
+          auto rel = ModuleVisibility::relative(param.value_type->plain->name);
+          auto it = ctx.names.find(scope.prefix + "::" + string(rel));
+          if (it == ctx.names.end() || it->second != param.value_type->plain)
+            unsupported(def->loc, "an unbound enumeration parameter type");
+          item.value_type = string(rel);
+          item.enum_value_type = true;
+        } else {
+          auto sname = DependentValue::scalar_name(param.value_type->plain->k);
+          if (sname.empty())
+            unsupported(def->loc, "a type template parameter or default");
+          item.value_type = string(sname);
+        }
+      }
       item.default_value = param.default_value;
       if (param.default_type)
         item.fallback = Pattern::capture(ctx, scope, *param.default_type);
@@ -117,6 +148,8 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   result.loc = location;
   result.cv = cv;
   result.layers = layers;
+  for (auto &layer : result.layers)
+    layer.bound = rebind_enums(layer.bound, ctx, scope);
   result.parameter = parameter;
   if (fixed) {
     auto t = fixed->intern(ctx, scope, location);
@@ -134,7 +167,7 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
       if (param.type == bool(arg.value))
         invalid(location, "template argument kind");
       if (arg.value)
-        call.arguments.emplace_back(arg.value);
+        call.arguments.emplace_back(rebind_enums(arg.value, ctx, scope));
       else
         call.arguments.emplace_back(arg.intern(ctx, scope));
     }
@@ -163,11 +196,20 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       param.name = item.name;
       param.type = item.is_type();
       if (!item.is_type()) {
-        auto found = ctx.types.builtins.find(item.value_type);
-        if (found == ctx.types.builtins.end() || !found->second->integral())
-          invalid(entry.location, "integral parameter type");
-        param.value_type = found->second->plain;
-        param.default_value = item.default_value;
+        if (item.enum_value_type) {
+          auto found = ctx.names.find(scope.prefix + "::" + item.value_type);
+          if (found == ctx.names.end() || found->second->k != K::Enum)
+            invalid(entry.location, "enumeration parameter type");
+          param.value_type = found->second->plain;
+        } else {
+          auto found = ctx.types.builtins.find(item.value_type);
+          if (found == ctx.types.builtins.end() ||
+              (!found->second->integral() && !found->second->real() &&
+               found->second->k != K::Null))
+            invalid(entry.location, "scalar parameter type");
+          param.value_type = found->second->plain;
+        }
+        param.default_value = rebind_enums(item.default_value, ctx, scope);
       }
       if (item.fallback)
         param.default_type =
@@ -184,7 +226,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         pattern->fields.push_back(
             {field.name, field.location, field.mutable_field,
              field.type.intern(ctx, scope), field.value_init, field.brace_init,
-             field.init_location, field.default_value});
+             field.init_location,
+             rebind_enums(field.default_value, ctx, scope)});
       def.class_pattern = std::move(pattern);
     } else {
       def.alias_location = entry.declaration;

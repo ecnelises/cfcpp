@@ -40,17 +40,36 @@ Json describe(const Description &type) {
       if (arg.type)
         args.emplace_back(
             Json{{"kind", "type"}, {"type", describe(*arg.type)}});
-      else {
-        auto parsed_kind = DependentValue::integral_kind(arg.value_type);
-        Json val;
-        if (parsed_kind && *parsed_kind == K::Bool)
-          val = arg.bits != 0;
-        else if (parsed_kind && DependentValue::signed_kind(*parsed_kind))
-          val = to_string(int64_t(arg.bits));
-        else
-          val = to_string(arg.bits);
-        args.emplace_back(
-            Json{{"kind", "value"}, {"type", arg.value_type}, {"value", val}});
+      else if (arg.enum_value_type) {
+        args.emplace_back(Json{{"kind", "value"},
+                               {"type", arg.value_type},
+                               {"enum_value_type", true},
+                               {"value", to_string(arg.bits)}});
+      } else {
+        auto parsed_kind = DependentValue::scalar_kind(arg.value_type);
+        if (parsed_kind && *parsed_kind == K::Null) {
+          args.emplace_back(Json{
+              {"kind", "value"}, {"type", arg.value_type}, {"value", "0"}});
+        } else if (parsed_kind && DependentValue::real_kind(*parsed_kind)) {
+          int width =
+              (*parsed_kind == K::Float || *parsed_kind == K::Float32) ? 4 : 8;
+          string bytes(width, '\0');
+          for (int i = 0; i < width; ++i)
+            bytes[i] = char((arg.bits >> (i * 8)) & 0xffu);
+          args.emplace_back(Json{{"kind", "value"},
+                                 {"type", arg.value_type},
+                                 {"bits", hex_bytes(bytes)}});
+        } else {
+          Json val;
+          if (parsed_kind && *parsed_kind == K::Bool)
+            val = arg.bits != 0;
+          else if (parsed_kind && DependentValue::signed_kind(*parsed_kind))
+            val = to_string(int64_t(arg.bits));
+          else
+            val = to_string(arg.bits);
+          args.emplace_back(Json{
+              {"kind", "value"}, {"type", arg.value_type}, {"value", val}});
+        }
       }
     }
     result["specialization"] = true;
@@ -163,11 +182,40 @@ Description type(const Json &row, unsigned depth = 0) {
       } else {
         require(kind == "value");
         auto &vname = arg.at("type").str();
-        auto parsed_kind = DependentValue::integral_kind(vname);
-        require(parsed_kind.has_value());
-        result.arguments.push_back(
-            {nullptr, vname,
-             read_integral_value(*parsed_kind, arg.at("value"))});
+        bool is_enum_val = !arg.get("enum_value_type").null() &&
+                           arg.at("enum_value_type").boolean();
+        if (is_enum_val) {
+          const auto &s = arg.at("value").str();
+          require(!s.empty());
+          uint64_t bits = 0;
+          auto parsed = std::from_chars(s.data(), s.data() + s.size(), bits);
+          require(parsed.ec == std::errc{} &&
+                  parsed.ptr == s.data() + s.size());
+          result.arguments.push_back({nullptr, vname, true, bits});
+        } else {
+          auto parsed_kind = DependentValue::scalar_kind(vname);
+          require(parsed_kind.has_value());
+          if (*parsed_kind == K::Null) {
+            require(read_integral_value(K::ULLong, arg.at("value")) == 0);
+            result.arguments.push_back({nullptr, vname, false, 0});
+          } else if (DependentValue::real_kind(*parsed_kind)) {
+            const auto &text = arg.at("bits").str();
+            size_t width =
+                (*parsed_kind == K::Float || *parsed_kind == K::Float32) ? 4
+                                                                         : 8;
+            require(text.size() == 2 * width &&
+                    text.find_first_not_of("0123456789abcdef") == string::npos);
+            auto bytes = unhex(text);
+            uint64_t bits = 0;
+            for (size_t i = width; i; --i)
+              bits = (bits << 8) | uint8_t(bytes[i - 1]);
+            result.arguments.push_back({nullptr, vname, false, bits});
+          } else {
+            result.arguments.push_back(
+                {nullptr, vname, false,
+                 read_integral_value(*parsed_kind, arg.at("value"))});
+          }
+        }
       }
     }
   }
@@ -238,6 +286,35 @@ ValuePattern read_value(const Json &row, const Parameters &visible) {
     if (kind == "bool") {
       node->literal_kind = K::Bool;
       node->literal = part.at("value").boolean() ? 1 : 0;
+    } else if (kind == "null") {
+      node->literal_kind = K::Null;
+      node->literal = 0;
+    } else if (kind == "float") {
+      auto parsed_kind = DependentValue::scalar_kind(part.at("type").str());
+      require(parsed_kind.has_value() &&
+              DependentValue::real_kind(*parsed_kind));
+      const auto &text = part.at("bits").str();
+      size_t width =
+          (*parsed_kind == K::Float || *parsed_kind == K::Float32) ? 4 : 8;
+      require(text.size() == 2 * width &&
+              text.find_first_not_of("0123456789abcdef") == string::npos);
+      auto bytes = unhex(text);
+      uint64_t bits = 0;
+      for (size_t i = width; i; --i)
+        bits = (bits << 8) | uint8_t(bytes[i - 1]);
+      node->literal_kind = *parsed_kind;
+      node->literal = bits;
+    } else if (kind == "enum") {
+      const auto &ename = part.at("type").str();
+      require(!ename.empty());
+      const auto &s = part.at("value").str();
+      require(!s.empty());
+      uint64_t bits = 0;
+      auto parsed = std::from_chars(s.data(), s.data() + s.size(), bits);
+      require(parsed.ec == std::errc{} && parsed.ptr == s.data() + s.size());
+      node->literal_kind = K::Enum;
+      node->enum_name = ename;
+      node->literal = bits;
     } else if (kind == "integer") {
       auto &type_field = part.get("type");
       if (type_field.null()) {
@@ -427,8 +504,11 @@ Json ModuleDeclarations::json() const {
     Json::Array params;
     for (auto &param : def.parameters) {
       Json item{{"name", param.name}};
-      if (!param.is_type())
+      if (!param.is_type()) {
         item["value_type"] = param.value_type;
+        if (param.enum_value_type)
+          item["enum_value_type"] = true;
+      }
       if (param.default_value)
         item["default_value"] = param.default_value->json();
       if (param.fallback)
@@ -688,7 +768,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       TemplateParameter item{id};
       if (!p.get("value_type").null()) {
         auto &vname = p.at("value_type").str();
-        require(DependentValue::integral_kind(vname).has_value());
+        bool is_enum_val = !p.get("enum_value_type").null() &&
+                           p.at("enum_value_type").boolean();
+        if (is_enum_val) {
+          require(!vname.empty());
+          item.enum_value_type = true;
+        } else
+          require(DependentValue::scalar_kind(vname).has_value());
         item.value_type = vname;
       }
       if (!p.get("default_type").null()) {

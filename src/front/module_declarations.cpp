@@ -57,10 +57,28 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
         } else {
           if (!DependentValue::supported(param) || !arg.value ||
               arg.value->kind != N::Literal || !arg.value->type ||
-              !arg.value->type->plain->integral())
+              (!arg.value->type->plain->integral() &&
+               !arg.value->type->plain->real() &&
+               arg.value->type->plain->k != K::Null &&
+               arg.value->type->plain->k != K::Enum))
             unsupported(loc, "a concrete class template specialization");
-          result.arguments.push_back(
-              {nullptr, param.value_type->plain->name, arg.value->bits});
+          bool is_enum_arg = param.value_type->plain->k == K::Enum;
+          if (is_enum_arg) {
+            auto rel_enum =
+                ModuleVisibility::relative(param.value_type->plain->name);
+            auto enum_it =
+                ctx.names.find(scope.prefix + "::" + string(rel_enum));
+            if (enum_it == ctx.names.end() ||
+                enum_it->second != param.value_type->plain)
+              unsupported(loc, "an unbound enumeration template argument");
+            result.arguments.push_back(
+                {nullptr, string(rel_enum), true, arg.value->bits});
+          } else {
+            result.arguments.push_back({nullptr,
+                                        string(DependentValue::scalar_name(
+                                            param.value_type->plain->k)),
+                                        false, arg.value->bits});
+          }
         }
       }
     } else {
@@ -237,9 +255,21 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
              "E.module.image");
       if (arg.type)
         values.push_back({arg.type->intern(ctx, scope, loc, depth + 1)});
-      else {
+      else if (arg.enum_value_type) {
+        auto found = ctx.names.find(scope.prefix + "::" + arg.value_type);
+        if (found == ctx.names.end() || found->second->k != K::Enum ||
+            !param.value_type ||
+            found->second->plain != param.value_type->plain)
+          fail(loc, "invalid enumeration template argument in module interface",
+               "E.module.image");
+        auto expr = ctx.literal(loc, found->second->plain, arg.bits);
+        expr->integer_literal = false;
+        values.push_back({found->second->plain, expr});
+      } else {
         auto found = types.builtins.find(arg.value_type);
-        if (found == types.builtins.end() || !found->second->integral() ||
+        if (found == types.builtins.end() ||
+            (!found->second->integral() && !found->second->real() &&
+             found->second->k != K::Null) ||
             !param.value_type ||
             found->second->plain != param.value_type->plain)
           fail(loc, "invalid constant template argument in module interface",
@@ -247,8 +277,12 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
         if (found->second->k == K::Bool && arg.bits > 1)
           fail(loc, "invalid bool template argument in module interface",
                "E.module.image");
+        if (found->second->k == K::Null && arg.bits != 0)
+          fail(loc, "invalid nullptr_t template argument in module interface",
+               "E.module.image");
         auto expr = ctx.literal(loc, found->second->plain, arg.bits);
-        expr->integer_literal = found->second->k != K::Bool;
+        expr->integer_literal =
+            found->second->integral() && found->second->k != K::Bool;
         values.push_back({found->second->plain, expr});
       }
     }
