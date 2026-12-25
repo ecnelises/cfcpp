@@ -1076,6 +1076,54 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       add_field(*owner, *v);
       continue;
     }
+    // [basic.link] Non-local constexpr/inline variable initializers in a
+    // module interface cannot expose TU-local variables or functions.
+    // A constant call folded to a non-address scalar value does not expose
+    // the callee.
+    if (v->init && module_scope && module_scope->interface &&
+        !module_scope->private_fragment && storage == Storage::Global &&
+        !field && !owner && !ns.contains("__anonymous") && !v->is_static &&
+        !unit_local && (v->constant || v->inline_storage)) {
+      bool pure_const = false;
+      if (v->constant && v->type->scalar() && !v->type->ptr() &&
+          !v->type->ref() && !v->type->member()) {
+        if (auto c = try_constant(ctx, v->init, false); c && c->address.empty())
+          pure_const = true;
+      }
+      if (!pure_const) {
+        auto walk = [&](auto &&self_fn, Expr e, bool addr_of) -> void {
+          if (!e)
+            return;
+          if (e->kind == N::Address) {
+            for (auto child : e->children)
+              self_fn(self_fn, child, true);
+            return;
+          }
+          if (e->kind == N::Name && e->var &&
+              e->var->storage == Storage::Global && !e->var->owner &&
+              e->var->is_static) {
+            bool const_usable =
+                !addr_of && e->var->type->is_const &&
+                (e->var->type->integral() || e->var->type->k == K::Enum) &&
+                e->var->folded;
+            if (!const_usable)
+              diagnostic(d.loc,
+                         "declaration in module interface exposes "
+                         "translation-unit-local entity",
+                         "E.module.exposure");
+          }
+          if ((e->kind == N::Name || e->kind == N::Call) && e->fn &&
+              e->fn->local)
+            diagnostic(d.loc,
+                       "declaration in module interface exposes "
+                       "translation-unit-local entity",
+                       "E.module.exposure");
+          for (auto child : e->children)
+            self_fn(self_fn, child, false);
+        };
+        walk(walk, v->init, v->type->ref());
+      }
+    }
     if (storage == Storage::Global && ctx.reflections &&
         ctx.reflections->active && !v->constant && consteval_only(type))
       diagnostic(

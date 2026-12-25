@@ -123,8 +123,10 @@ counters. Both uses of the same externally shared specialization observe
 one counter. Module interfaces also reject non-local declarations
 outside `module :private;` that expose translation-unit-local types
 (`E.module.exposure`) in function signatures, variables, exported
-aliases, base classes, or data members, while keeping unnamed
-namespaces, `static` helpers, and non-exported aliases exempt.
+aliases, base classes, data members, template parameter defaults,
+or `constexpr`/`inline` variable initializers, while keeping unnamed
+namespaces, `static` helpers, non-exported aliases, and non-inline
+variable initializers exempt.
 Full exposure checks across inline definitions and templates under
 [basic.link](https://timsong-cpp.github.io/cppwp/n4950/basic.link)
 remain open.

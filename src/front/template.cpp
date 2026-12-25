@@ -1746,6 +1746,15 @@ void Parser::template_decl(bool external) {
   if (exporting && !owner && def.partial)
     diagnostic(loc, "a partial specialization cannot be exported",
                "E.module.export");
+  if (module_scope && !owner && !def.unit_local) {
+    for (auto &param : def.params) {
+      check_exposure(def.loc, param.value_type);
+      if (param.default_type && param.default_type->fixed)
+        check_exposure(param.default_type->loc, param.default_type->fixed);
+    }
+    if (exporting && def.alias_type && def.alias_type->fixed)
+      check_exposure(def.alias_location, def.alias_type->fixed, true);
+  }
   if (definitions && !owner && !fn)
     definitions->add(ctx, def, std::span(tokens).subspan(prefix, pos - prefix),
                      !module_prefix().empty());

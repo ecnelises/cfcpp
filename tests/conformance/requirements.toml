@@ -2743,10 +2743,10 @@ negative = ["library/reflect-staged-rollback"]
 
 [module-exposure]
 clause = "basic.link"
-claim = "Non-local declarations in a module interface outside its private fragment cannot expose translation-unit-local types in function signatures, variables, exported aliases, base classes, or data members, while unnamed namespaces, static helpers, non-exported aliases, and private fragments remain permitted."
+claim = "Non-local declarations in a module interface outside its private fragment cannot expose translation-unit-local types in function signatures, variables, exported aliases, base classes, data members, template parameter defaults, or constexpr/inline variable initializers, while unnamed namespaces, static helpers, non-exported aliases, non-inline initializers, and private fragments remain permitted."
 support = "partial"
-positive = ["modules/module-exposure-private"]
-negative = ["diagnostics/module-exposure-function", "diagnostics/module-exposure-alias", "diagnostics/module-exposure-member"]
+positive = ["modules/module-exposure-private", "modules/module-exposure-noninline-init"]
+negative = ["diagnostics/module-exposure-function", "diagnostics/module-exposure-alias", "diagnostics/module-exposure-member", "diagnostics/module-exposure-template-default", "diagnostics/module-exposure-inline-init"]
 
 [module-enums]
 clause = "dcl.enum"
