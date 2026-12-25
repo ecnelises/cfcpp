@@ -217,6 +217,72 @@ BitGroup bit_group(Variable *field) {
   return {*first, *last};
 }
 
+namespace {
+bool has_type_at(Ty container, int container_offset, Ty target_plain,
+                 int target_offset) {
+  if (!container || target_offset < container_offset)
+    return false;
+  if (container->array()) {
+    if (container->count <= 0 || container->elem->size() <= 0)
+      return false;
+    int stride = container->elem->size();
+    int idx = (target_offset - container_offset) / stride;
+    if (idx >= container->count)
+      return false;
+    return has_type_at(container->elem, container_offset + idx * stride,
+                       target_plain, target_offset);
+  }
+  if (!container->object() ||
+      target_offset >= container_offset + std::max(1, container->size()))
+    return false;
+  if (container->plain == target_plain && container_offset == target_offset)
+    return true;
+  for (auto f : container->record->fields)
+    if (has_type_at(f->type, container_offset + f->offset, target_plain,
+                    target_offset))
+      return true;
+  return false;
+}
+
+bool existing_has_type_at(const Record &record, const Variable *stop,
+                          Ty target_plain, int target_offset) {
+  for (auto existing : record.fields) {
+    if (existing == stop)
+      break;
+    if (has_type_at(existing->type, existing->offset, target_plain,
+                    target_offset))
+      return true;
+  }
+  return false;
+}
+
+bool incoming_conflicts(const Record &record, const Variable *stop, Ty incoming,
+                        int incoming_offset) {
+  if (!incoming)
+    return false;
+  if (incoming->array()) {
+    if (incoming->count <= 0 || incoming->elem->size() <= 0)
+      return false;
+    int limit = std::max(1, record.size);
+    int stride = incoming->elem->size();
+    for (int i = 0; i < incoming->count && incoming_offset + i * stride < limit;
+         ++i)
+      if (incoming_conflicts(record, stop, incoming->elem,
+                             incoming_offset + i * stride))
+        return true;
+    return false;
+  }
+  if (!incoming->object())
+    return false;
+  if (existing_has_type_at(record, stop, incoming->plain, incoming_offset))
+    return true;
+  for (auto f : incoming->record->fields)
+    if (incoming_conflicts(record, stop, f->type, incoming_offset + f->offset))
+      return true;
+  return false;
+}
+} // namespace
+
 void place_field(Record &record, Variable &field) {
   auto type = field.type;
   int bytes = type->ref() ? 8 : type->size();
@@ -234,8 +300,27 @@ void place_field(Record &record, Variable &field) {
     return;
   }
   record.used_bits = record.unit_bytes = 0;
-  field.offset = record.is_union ? 0 : int(align_up(record.size, align));
   field.bit_shift = 0;
+  if (!record.is_union && !field.is_base && field.no_unique_address &&
+      width < 0 && empty_class(type)) {
+    if (!incoming_conflicts(record, &field, type, 0)) {
+      field.offset = 0;
+      return;
+    }
+    int cand = int(align_up(std::max(1, record.size), align));
+    while (incoming_conflicts(record, &field, type, cand))
+      cand = int(align_up(cand + 1, align));
+    if (int64_t(cand) + bytes > INT_MAX / 2)
+      fail(field.loc, "class size exceeds implementation limit");
+    field.offset = cand;
+    record.size = std::max(record.size, cand + bytes);
+    return;
+  }
+  field.offset = record.is_union ? 0 : int(align_up(record.size, align));
+  if (!record.is_union && width < 0 && (type->object() || type->array())) {
+    while (incoming_conflicts(record, &field, type, field.offset))
+      field.offset = int(align_up(field.offset + 1, align));
+  }
   if (width == 0)
     bytes = 0;
   else if (width > 0) {

@@ -2817,3 +2817,10 @@ clause = "temp.arg.nontype"
 claim = "Pointer and lvalue-reference non-type template parameters, nullptr defaults, and concrete specializations bound to named global objects round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-ptr-ref-templates"]
+
+[no-unique-address-overlap]
+clause = "dcl.attr.nouniqueaddr"
+claim = "Empty [[no_unique_address]] data members overlap non-empty storage and empty bases while separating same-type subobjects, and constant evaluation resolves known overlapping addresses on unknown references."
+support = "partial"
+positive = ["language/no-unique-overlap", "language/unknown-reference-overlap"]
+negative = ["diagnostics/unknown-reference-overlap-distinct"]

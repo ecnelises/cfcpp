@@ -91,6 +91,8 @@ void Lower::store(int p, int v, Ty t, Variable *bits) {
     return store_bits(p, v, t, bits);
   }
   if (t->aggregate() || t->member_function()) {
+    if (empty_class(t))
+      return;
     b.emit(ir::Copy, ir::Void, {p, v}, t->size());
     return;
   }
