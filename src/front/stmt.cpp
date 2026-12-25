@@ -71,11 +71,7 @@ Expr Parser::initialize_result(Ty type, Expr operand, bool throwing) {
     return initialize(type, operand);
   if (operand->type->plain == type->plain) {
     auto plan = implicit_transfer(type, true, operand->type->is_const);
-    if (plan.deleted && plan.selected) {
-      auto arg = plan.selected->non_object_parameters().front()->type;
-      if (arg->k == K::Ref && !arg->elem->is_const)
-        return initialize(type, operand);
-    }
+    return initialize(type, plan.no_match || plan.ambiguous ? operand : moved);
   }
   try {
     return initialize(type, moved);

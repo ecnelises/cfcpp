@@ -498,9 +498,9 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
                    "no non-explicit constructor for copy-initialization of '" +
                        type->name + "'",
                    "E.init.explicit");
-      result = ctx.make(N::Cast, loc, ty.qualify(type->plain, true), {result},
-                        "reference");
-      result->lvalue = true;
+      // Recomputing the transfer from the same reference could select
+      // an explicit constructor again. Keep the filtered candidate.
+      return invoke(plan.selected, {result}, nullptr, loc);
     }
     if (!plan.deleted && plan.needs_arguments())
       return invoke(plan.method, {result}, nullptr, loc);

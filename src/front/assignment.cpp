@@ -3,14 +3,8 @@
 namespace cf::front {
 namespace {
 bool copy_assignment(const Function &fn) {
-  if (!fn.method() || fn.function_template ||
-      fn.non_object_parameters().size() != 1 ||
-      !fn.name.ends_with("::operator="))
-    return false;
-  auto type = fn.non_object_parameters().front()->type;
-  if (type->k == K::Ref)
-    type = type->elem;
-  return type->plain == fn.owner->type;
+  return !fn.ctor && transfer_member(fn) &&
+         fn.non_object_parameters().front()->type->k != K::RRef;
 }
 
 // [class.copy.ctor], [class.copy.assign] Determine the signature once,

@@ -1226,6 +1226,8 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
   if (!type->object())
     return;
   auto plan = transfer_for(type, assignment, rvalue, const_source);
+  if (plan.ambiguous)
+    diagnostic(loc, "ambiguous special member call", "E.overload.ambiguous");
   if (plan.deleted)
     diagnostic(loc,
                assignment ? "use of deleted assignment operator"
@@ -1248,19 +1250,45 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
   // transfer_for has already checked each subobject in the context of
   // the enclosing special member. Only the outer call is made from the
   // use site. Requiring a delayed body must not recheck access there.
-  auto materialize = [&](auto &&visit, Ty t, const Transfer &step) -> void {
-    if (step.needs_arguments()) {
+  auto materialize = [&](auto &&visit, Ty t, const Transfer &step,
+                         Record *enclosing, Function *operation) -> void {
+    if (step.needs_arguments() || step.needs_assignment_call()) {
       auto method = step.method;
       is_noexcept(method);
       if (unevaluated) {
-        for (auto p : method->non_object_parameters().subspan(1))
-          parameter_default(p, loc);
+        if (step.by_value()) {
+          auto copy = implicit_transfer(t->plain, step.argument_rvalue,
+                                        step.const_source);
+          require_transfer_parts(t, false, copy, loc, nullptr);
+        } else {
+          for (auto p : method->non_object_parameters().subspan(1))
+            parameter_default(p, loc);
+        }
         return;
       }
       auto &calls = ctx.transfer_calls[use];
-      for (auto call : calls)
-        if (call->fn == method)
+      for (auto &call : calls)
+        if (call.matches(step))
           return;
+      if (step.needs_assignment_call()) {
+        // [class.copy.assign] A qualified assignment can require a
+        // parameter object, an explicit receiver or a discarded class
+        // result. Use the ordinary argument and lifetime machinery.
+        Parser p(ctx, {});
+        p.owner = enclosing;
+        p.fn = operation;
+        p.template_depth = template_depth;
+        auto object = ctx.make(N::Empty, loc, t);
+        object->lvalue = true;
+        auto from = ty.qualify(t->plain, step.const_source, t->is_volatile);
+        auto arg = ctx.make(N::Empty, loc, from);
+        arg->xvalue = step.argument_rvalue;
+        arg->lvalue = !arg->xvalue;
+        auto call = p.form_call(method, {arg}, object, loc);
+        call->bits = 1;
+        calls.push_back({call, arg, object});
+        return;
+      }
       // [class.copy.ctor] A subobject can need a constructor with
       // trailing default arguments. Bind its first parameter to the
       // source subobject at lowering time. All other arguments use
@@ -1269,7 +1297,7 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
       auto arg = ctx.make(N::Empty, loc, first->elem);
       arg->lvalue = first->k == K::Ref;
       arg->xvalue = !arg->lvalue;
-      calls.push_back(form_call(method, {arg}, nullptr, loc));
+      calls.push_back({form_call(method, {arg}, nullptr, loc), arg, nullptr});
       return;
     }
     if (step.method) {
@@ -1293,10 +1321,10 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
       auto sub = transfer_for(part, assignment, step.move,
                               step.const_subobject(field, part));
       if (!sub.trivial)
-        visit(visit, part, sub);
+        visit(visit, part, sub, t->record, step.selected);
     }
   };
-  materialize(materialize, type, plan);
+  materialize(materialize, type, plan, owner, fn);
 }
 
 // [over.match.copy] A conversion to the destination can supply the
@@ -1342,6 +1370,9 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       if (!arg->lvalue && !arg->xvalue)
         return arg;
       auto plan = transfer_for(t, false, arg->xvalue, arg->type->is_const);
+      if (plan.ambiguous)
+        diagnostic(loc, "ambiguous copy or move constructor",
+                   "E.overload.ambiguous");
       if (plan.deleted)
         diagnostic(loc, "use of deleted copy or move constructor",
                    "E.copy.deleted");

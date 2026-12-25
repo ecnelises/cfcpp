@@ -145,8 +145,8 @@ void DefinitionIndex::collect(const Context &ctx, Expr root, Ty result,
       definition.uses.push_back(std::move(use));
     }
     if (auto it = ctx.transfer_calls.find(e); it != ctx.transfer_calls.end())
-      for (auto call : it->second)
-        self(self, call, e);
+      for (auto &call : it->second)
+        self(self, call.expression, e);
     for (auto child : e->children)
       self(self, child, e);
   };
@@ -387,8 +387,8 @@ void DefinitionIndex::finish_unit(const Context &ctx) {
       transfer(transfer, *item.type->record, step, item.loc);
     }
     if (auto it = ctx.transfer_calls.find(e); it != ctx.transfer_calls.end())
-      for (auto call : it->second)
-        self(self, call);
+      for (auto &call : it->second)
+        self(self, call.expression);
     if (e->children.empty())
       return;
     if (e->kind == N::Init && e->type && e->type->object() &&

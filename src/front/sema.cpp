@@ -788,8 +788,10 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
       if (!set.implicit(selected)) {
         // A defaulted trivial assignment has the same lifetime effects
         // as an implicit one, including on a union member in the lhs.
-        if (!selected->defaulted || !transfer_member(*selected) || !b->type ||
-            !transfer_for(a->type, true, !b->lvalue, b->type->is_const).trivial)
+        if (!selected->defaulted || !transfer_member(*selected) || !b->type)
+          return invoke(selected, {b}, a, loc);
+        auto plan = transfer_for(a->type, true, !b->lvalue, b->type->is_const);
+        if (!plan.trivial || plan.selected != selected)
           return invoke(selected, {b}, a, loc);
         require_access(*selected, loc, a->type->record);
       }
@@ -802,9 +804,9 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
   if (op != "=")
     b = binary(op.substr(0, op.size() - 1), a, b, loc);
   auto rhs = convert(b, a->type);
-  if (a->type->object())
-    prepare_transfer(a->type, true, !rhs->lvalue, rhs->type->is_const, loc);
   auto e = ctx.make(N::Assign, loc, a->type, {a, rhs}, op);
+  if (a->type->object())
+    prepare_transfer(a->type, true, !rhs->lvalue, rhs->type->is_const, loc, e);
   e->lvalue = true;
   return e;
 }

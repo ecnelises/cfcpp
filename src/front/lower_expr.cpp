@@ -334,7 +334,7 @@ int Lower::place(Expr e) {
     b.loc = e->loc;
     if (e->type->object())
       transfer(dest, rhs, e->type, true, !e->arg(1)->lvalue,
-               e->arg(1)->type->is_const);
+               e->arg(1)->type->is_const, false, e);
     else
       store(dest, rhs, e->type, e->arg()->bit_field());
     return dest;

@@ -4,6 +4,18 @@
 #include <algorithm>
 
 namespace cf::front {
+std::partial_ordering order_qualifiers(bool first_const, bool first_volatile,
+                                       bool second_const,
+                                       bool second_volatile) {
+  auto p = int(first_const) + 2 * int(first_volatile);
+  auto q = int(second_const) + 2 * int(second_volatile);
+  if (p != q && (p & q) == q)
+    return std::partial_ordering::less;
+  if (p != q && (p & q) == p)
+    return std::partial_ordering::greater;
+  return std::partial_ordering::equivalent;
+}
+
 std::partial_ordering order_references(Ty first, Ty second,
                                        bool compare_category) {
   using Order = std::partial_ordering;
@@ -12,12 +24,8 @@ std::partial_ordering order_references(Ty first, Ty second,
   auto x = first->k, y = second->k;
   if ((x == y || !compare_category) &&
       first->elem->plain == second->elem->plain) {
-    auto cv = [](Ty t) { return int(t->is_const) + 2 * int(t->is_volatile); };
-    auto p = cv(first->elem), q = cv(second->elem);
-    if (p != q && (p & q) == q)
-      return Order::less;
-    if (p != q && (p & q) == p)
-      return Order::greater;
+    return order_qualifiers(first->elem->is_const, first->elem->is_volatile,
+                            second->elem->is_const, second->elem->is_volatile);
   }
   // An rvalue reference to an object is preferred when both bindings
   // are viable. Binding a function lvalue reverses that preference.

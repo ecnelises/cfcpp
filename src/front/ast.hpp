@@ -454,6 +454,20 @@ struct Transfer {
   bool move = false;
   bool const_source = false;
   bool bind_copy = false;
+  // C++20 retries a failed first overload resolution as an lvalue.
+  // A viable deleted candidate still wins that first resolution.
+  bool no_match = false;
+  bool ambiguous = false;
+  bool argument_rvalue = false;
+  bool by_value() const {
+    return method && !method->ctor &&
+           !method->non_object_parameters().front()->type->ref();
+  }
+  bool needs_assignment_call() const {
+    return method && !method->ctor &&
+           (by_value() || method->result->object() ||
+            method->explicit_object());
+  }
   bool needs_arguments() const {
     return method && method->ctor &&
            (method->params.size() > 1 || method->variadic);
@@ -464,6 +478,7 @@ struct Transfer {
 };
 void complete_copy_parameters(Record &r);
 Transfer declared_transfer(Ty type, bool assignment, bool move, bool is_const);
+Transfer declared_transfer(Function &declaration);
 bool implicit_operation_throws(Expr e, Ty result = nullptr);
 bool default_argument_throws(Expr e);
 Transfer implicit_transfer(Ty type, bool rvalue, bool const_source);
@@ -682,6 +697,14 @@ struct TemplateDefault {
   string identity;
   bool local;
 };
+struct TransferCall {
+  Expr expression, source, target;
+  bool matches(const Transfer &step) const {
+    return expression->fn == step.method &&
+           (!target || (source->xvalue == step.argument_rvalue &&
+                        source->type->is_const == step.const_source));
+  }
+};
 struct TransferUse {
   Ty type;
   Loc loc;
@@ -726,9 +749,10 @@ struct Context {
   std::unordered_map<Expr, Args> used_defaults;
   std::unordered_map<Expr, vector<TemplateDefault>> used_template_defaults;
   std::unordered_map<Expr, TransferUse> used_transfers;
-  // One bound call per use and selected subobject constructor. The source
-  // address varies for every base, member or array element.
-  std::unordered_map<Expr, Args> transfer_calls;
+  // Calls prepared for memberwise transfer. The addresses vary for
+  // each base, member and array element. A value parameter also needs
+  // the actual source category to select its constructor.
+  std::unordered_map<Expr, vector<TransferCall>> transfer_calls;
   std::unordered_map<Variable *, StaticDefinition> static_definitions;
   Map<Ty> type_instances;
   std::unordered_map<Ty, ClassBinding> pending_classes;

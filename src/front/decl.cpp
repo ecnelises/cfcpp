@@ -1867,11 +1867,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                      "E.member.defaulted");
         f->is_deleted = true;
       } else if (transfer_member(*f)) {
+        if (!f->non_object_parameters().front()->type->ref())
+          diagnostic(d.loc,
+                     "defaulted assignment requires a reference parameter",
+                     "E.member.defaulted");
         if (f->defaulted_late) {
-          auto param = f->non_object_parameters().front()->type;
-          auto plan =
-              declared_transfer(f->owner->type, !ctor, param->k == K::RRef,
-                                param->elem->is_const);
+          auto plan = declared_transfer(*f);
           if (plan.deleted)
             diagnostic(d.loc, "defaulted definition would be deleted",
                        "E.member.defaulted");
@@ -1966,9 +1967,7 @@ void Parser::require_body(Function *f, const Loc &use) {
   // Arrange for its member operations to be emitted in either case.
   if (f->defaulted && transfer_member(*f) && f->owner->complete) {
     if (!f->is_deleted) {
-      auto param = f->non_object_parameters().front()->type;
-      auto plan = declared_transfer(f->owner->type, !f->ctor,
-                                    param->k == K::RRef, param->elem->is_const);
+      auto plan = declared_transfer(*f);
       f->body = ctx.make(N::Block, f->loc);
       if (!plan.trivial)
         require_transfer_parts(f->owner->type, !f->ctor, plan, use, f->body);

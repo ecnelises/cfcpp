@@ -544,6 +544,15 @@ Expr Parser::trait() {
             return false;
           if (trivial_only && !(*match)->defaulted_first())
             return false;
+          auto parameter = (*match)->non_object_parameters().front()->type;
+          if (parameter->object() && parameter->plain == source->type->plain) {
+            auto argument = implicit_transfer(parameter, !source->lvalue,
+                                              source->type->is_const);
+            auto destroy = destruction_of(parameter);
+            if (argument.deleted || !available(argument.selected) ||
+                destroy.deleted || !available(destroy.method))
+              return false;
+          }
           if (!nonthrowing && !trivial_only)
             return true;
           Parser probe(ctx, {});

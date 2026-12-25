@@ -1,5 +1,6 @@
 #include "front/layout.hpp"
 #include "front/lower.hpp"
+#include "front/partial.hpp"
 
 namespace cf::front {
 bool transfer_member(const Function &f) {
@@ -13,16 +14,105 @@ bool transfer_member(const Function &f) {
     if (!p->has_initializer())
       return false;
   auto param = params.front()->type;
-  return param->ref() && param->elem->plain == f.owner->type;
+  return param->ref() ? param->elem->plain == f.owner->type
+                      : !f.ctor && param->plain == f.owner->type;
 }
 
 namespace {
+// A subobject assignment always has an lvalue receiver, including in a
+// move assignment. Only the source may be an xvalue. Compare the two
+// bindings independently just as for an explicit call to operator=.
+struct Receiver {
+  bool reference = true;
+  bool is_const = false;
+  bool is_volatile = false;
+  explicit Receiver(const Function &fn)
+      : is_const(fn.is_const), is_volatile(fn.is_volatile) {
+    if (fn.explicit_object()) {
+      Ty param = fn.params.front()->type;
+      reference = param->ref();
+      if (reference) {
+        is_const = param->elem->is_const;
+        is_volatile = param->elem->is_volatile;
+      }
+    }
+  }
+};
+
+bool binds_source(Ty param, bool rvalue, bool is_const, bool is_volatile) {
+  if (!param->ref())
+    return true;
+  if ((is_const && !param->elem->is_const) ||
+      (is_volatile && !param->elem->is_volatile))
+    return false;
+  if (param->k == K::RRef)
+    return rvalue;
+  return !rvalue || (param->elem->is_const && !param->elem->is_volatile);
+}
+
+bool accepts_receiver(const Function &method, Ty type) {
+  if (method.explicit_object()) {
+    Ty param = method.params.front()->type;
+    return binds_source(param, false, type->is_const, type->is_volatile);
+  }
+  Node object{N::Empty, {}, type};
+  object.lvalue = true;
+  return method.accepts_implicit_object(&object);
+}
+
+bool better_transfer(const Function &a, const Function &b) {
+  auto first = a.non_object_parameters().front()->type;
+  auto second = b.non_object_parameters().front()->type;
+  auto arg = order_references(first, second);
+  if (arg < 0)
+    return false;
+  if (!a.ctor) {
+    Receiver left(a), right(b);
+    if (left.reference && right.reference) {
+      auto object = order_qualifiers(left.is_const, left.is_volatile,
+                                     right.is_const, right.is_volatile);
+      if (object != 0)
+        return object > 0;
+    }
+  }
+  // Only the first parameter consumes a supplied argument. Trailing
+  // defaults cannot make an otherwise identical binding better.
+  return arg > 0 || (first == second && a.constrained && !b.constrained);
+}
+
+struct TransferCandidates {
+  Function *first = nullptr;
+  Overloads others;
+
+  void add(Function *method) {
+    if (!first)
+      first = method;
+    else
+      others.push_back(method);
+  }
+
+  Function *best() const {
+    auto winner = first;
+    for (auto method : others)
+      if (better_transfer(*method, *winner))
+        winner = method;
+    if (winner != first && !better_transfer(*winner, *first))
+      return nullptr;
+    for (auto method : others)
+      if (winner != method && !better_transfer(*winner, *method))
+        return nullptr;
+    return winner;
+  }
+};
+
 Transfer select_transfer(Ty type, bool assignment, bool rvalue,
-                         bool const_source, bool definition) {
+                         bool const_source, bool definition,
+                         bool implicit = false,
+                         Function *declaration = nullptr) {
   Transfer result;
   result.move = rvalue && !const_source;
   result.const_source = const_source;
-  if (assignment && (type->is_const || type->ref()))
+  if (assignment && (type->ref() || (type->is_const && !type->object())))
     result.deleted = true;
   if (type->array()) {
     auto element = transfer_for(type->elem, assignment, rvalue, const_source);
@@ -41,8 +131,8 @@ Transfer select_transfer(Ty type, bool assignment, bool rvalue,
   }
 
   auto record = type->record;
-  Function *copy = nullptr, *move = nullptr;
-  bool suppress_move = false, declares_move = false;
+  TransferCandidates candidates;
+  bool suppress_move = false, declares_move = false, declares_copy = false;
   for (auto method : record->methods) {
     if (method->dtor)
       suppress_move = true;
@@ -54,26 +144,28 @@ Transfer select_transfer(Ty type, bool assignment, bool rvalue,
     declares_move |= takes_rvalue;
     if (method->ctor == assignment)
       continue;
-    auto &slot = takes_rvalue ? move : copy;
-    // An rvalue falling back to copy cannot bind a non-const lvalue
-    // reference even when the source itself is non-const.
-    bool want_const = const_source || (rvalue && !takes_rvalue);
-    if (!slot || param->elem->is_const == want_const)
-      slot = method;
+    declares_copy |= !takes_rvalue;
+    if (definition || (implicit && method->explicit_ctor))
+      continue;
+    if (takes_rvalue && method->is_deleted && method->defaulted_first())
+      continue;
+    if (assignment && !accepts_receiver(*method, type))
+      continue;
+    if (binds_source(param, rvalue, const_source, type->is_volatile))
+      candidates.add(method);
   }
-  if (rvalue && move)
-    result.move = !const_source ||
-                  move->non_object_parameters().front()->type->elem->is_const;
-  if (!move && suppress_move)
-    result.move = false;
-  auto selected = result.move ? move : copy;
+  auto selected = definition ? declaration : candidates.best();
+  if (candidates.first && !selected) {
+    result.ambiguous = true;
+    result.deleted = true;
+    return result;
+  }
   if (selected) {
     result.selected = selected;
     auto param = selected->non_object_parameters().front()->type;
-    if (selected->is_deleted ||
-        ((const_source || (rvalue && !result.move)) && !param->elem->is_const))
-      result.deleted = true;
-    result.const_source = param->elem->is_const;
+    result.move = param->k == K::RRef;
+    result.argument_rvalue = rvalue;
+    result.deleted |= selected->is_deleted;
     if (!selected->defaulted) {
       result.method = selected;
       result.trivial = false;
@@ -81,14 +173,29 @@ Transfer select_transfer(Ty type, bool assignment, bool rvalue,
       if (result.no_throw && result.needs_arguments())
         for (auto p : selected->non_object_parameters().subspan(1))
           result.no_throw &= !default_argument_throws(p->init);
+      // [class.copy.assign] The enclosing definition initializes and
+      // destroys any parameter object and discards the result. A failed
+      // initialization does not change the overload set.
+      if (result.by_value()) {
+        auto argument = implicit_transfer(type->plain, rvalue, const_source);
+        result.no_throw &= argument.no_throw && destruction_of(type).no_throw;
+      }
+      if (!selected->ctor && selected->result->object())
+        result.no_throw &= destruction_of(selected->result).no_throw;
       return result;
     }
-  } else if (!result.move) {
-    // The implicit parameter has one signature for the class. Even a
-    // mutable argument can bind to const X& and copy const subobjects.
-    result.const_source = record->accepts_const_copy(assignment);
-    result.deleted |=
-        declares_move || ((const_source || rvalue) && !result.const_source);
+    result.const_source = param->elem->is_const;
+  } else {
+    result.move &= !suppress_move;
+    result.deleted |= assignment && (type->is_const || type->is_volatile);
+    if (!result.move) {
+      // An implicit copy has a single signature for the class, including
+      // when a mutable argument binds to its const reference.
+      result.const_source = record->accepts_const_copy(assignment);
+      result.no_match =
+          declares_copy || ((const_source || rvalue) && !result.const_source);
+      result.deleted |= result.no_match || declares_move;
+    }
   }
   result.trivial = record->virtual_bases.empty() && !record->polymorphic();
   for (auto field : record->fields) {
@@ -135,17 +242,21 @@ Transfer declared_transfer(Ty type, bool assignment, bool move, bool is_const) {
   return select_transfer(type, assignment, move, is_const, true);
 }
 
+Transfer declared_transfer(Function &declaration) {
+  auto param = declaration.non_object_parameters().front()->type;
+  return select_transfer(declaration.owner->type, !declaration.ctor,
+                         param->k == K::RRef, param->elem->is_const, true,
+                         false, &declaration);
+}
+
 Transfer implicit_transfer(Ty type, bool rvalue, bool const_source) {
   auto plan = transfer_for(type, false, rvalue, const_source);
-  if (!plan.selected || !plan.selected->explicit_ctor)
+  if (!plan.ambiguous && (!plan.selected || !plan.selected->explicit_ctor))
     return plan;
-  // [over.match.ctor] Copy-initialization excludes explicit constructors.
-  // A viable non-explicit const copy may still bind an xvalue (or a
-  // non-const lvalue for which the preferred copy was explicit).
-  auto copy = transfer_for(type, false, false, true);
-  if (copy.selected && copy.selected->explicit_ctor)
-    copy.deleted = true;
-  copy.bind_copy = true;
+  // [over.match.ctor] Copy-initialization excludes explicit constructors,
+  // including those tied with a non-explicit copy for the same reference.
+  auto copy = select_transfer(type, false, rvalue, const_source, false, true);
+  copy.bind_copy = !copy.ambiguous;
   return copy;
 }
 
@@ -215,7 +326,10 @@ bool implicit_operation_throws(Expr e, Ty result) {
 
 void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
                      bool const_source, bool as_base, Expr use) {
-  auto plan = transfer_for(type, assignment, rvalue, const_source);
+  bool definition = source && source->defaulted && use == source->body &&
+                    source->owner && source->owner->type == type->plain;
+  auto plan = definition ? declared_transfer(*source)
+                         : transfer_for(type, assignment, rvalue, const_source);
   if (plan.deleted)
     fail(b.loc,
          assignment ? "use of deleted assignment operator"
@@ -226,17 +340,23 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
       (plan.selected->defaulted_late || plan.selected->contracts) &&
       plan.selected != source)
     method = plan.selected;
-  if (plan.needs_arguments()) {
+  if (plan.needs_arguments() || plan.needs_assignment_call()) {
     auto it = ctx.transfer_calls.find(use);
     if (it != ctx.transfer_calls.end())
-      for (auto prepared : it->second)
-        if (prepared->fn == method) {
-          bound[prepared->arg()] = src;
-          call(prepared, dest, nullptr, as_base);
-          bound.erase(prepared->arg());
+      for (auto &prepared : it->second)
+        if (prepared.matches(plan)) {
+          bound[prepared.source] = src;
+          if (prepared.target) {
+            bound[prepared.target] = dest;
+            discard(prepared.expression);
+            bound.erase(prepared.target);
+          } else
+            call(prepared.expression, dest, nullptr, as_base);
+          bound.erase(prepared.source);
           return;
         }
-    fail(b.loc, "missing copy constructor arguments", "E.copy.arguments");
+    fail(b.loc, "missing arguments for memberwise transfer",
+         "E.copy.arguments");
   }
   if (method) {
     auto name = method->symbol;
