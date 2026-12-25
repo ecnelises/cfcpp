@@ -166,11 +166,13 @@ if(CFCPP_BUILD_MODULES)
 
   add_library(cfcpp_tools_modules STATIC
     src/tools/files.cpp
+    src/tools/link.cpp
     src/tools/services.cpp
     src/tools/process.cpp
   )
   set_source_files_properties(
     src/tools/files.cpp
+    src/tools/link.cpp
     src/tools/services.cpp
     src/tools/process.cpp
     PROPERTIES CXX_SCAN_FOR_MODULES OFF
@@ -178,10 +180,12 @@ if(CFCPP_BUILD_MODULES)
   target_sources(cfcpp_tools_modules
     PUBLIC
       FILE_SET CXX_MODULES FILES
+        src/tools/cfcpp.tools-fs.cppm
+        src/tools/cfcpp.tools-link.cppm
         src/tools/cfcpp.tools.cppm
   )
   target_compile_options(cfcpp_tools_modules PRIVATE ${CFCPP_WARNINGS})
-  target_link_libraries(cfcpp_tools_modules PUBLIC cfcpp_base_modules)
+  target_link_libraries(cfcpp_tools_modules PUBLIC cfcpp_backend_modules)
 
   add_library(cfcpp_backend_modules STATIC)
   target_sources(cfcpp_backend_modules
@@ -245,6 +249,13 @@ if(CFCPP_BUILD_MODULES)
     cfcpp_engine_modules
   )
 
+  add_executable(native_module tests/native_module.cpp)
+  target_compile_options(native_module PRIVATE ${CFCPP_WARNINGS})
+  target_link_libraries(native_module PRIVATE
+    cfcpp_front_modules
+    cfcpp_tools_modules
+  )
+
   add_executable(pipeline_module tests/pipeline_module.cpp)
   target_compile_options(pipeline_module PRIVATE ${CFCPP_WARNINGS})
   target_link_libraries(pipeline_module PRIVATE cfcpp_modules)
@@ -258,6 +269,7 @@ if(CFCPP_BUILD_MODULES)
   add_test(NAME frontend_module COMMAND frontend_module)
   add_test(NAME providers_module COMMAND providers_module WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   add_test(NAME reflection_module COMMAND reflection_module WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  add_test(NAME native_module COMMAND native_module WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   add_test(NAME pipeline_module COMMAND pipeline_module)
 endif()
 if(Python3_Interpreter_FOUND)
