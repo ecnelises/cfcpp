@@ -10,6 +10,8 @@ Json location(Loc loc) {
 Json object(const Variable &v) {
   auto info = v.json();
   info["location"] = location(v.loc);
+  if (v.mutable_field)
+    info["mutable"] = true;
   return info;
 }
 
@@ -134,6 +136,8 @@ Json layout(const Record &r) {
     info["alignment"] = r.align;
     info["fields"] = std::move(fields);
     info["aggregate"] = r.aggregate();
+    if (r.is_final)
+      info["final"] = true;
   }
   return info;
 }

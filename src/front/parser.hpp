@@ -91,6 +91,7 @@ class Parser {
   friend struct DependentValue;
   friend struct DeductionGuide;
   friend struct ReflectionStore;
+  friend struct ModuleDeclarations;
   Context &ctx;
   TypeSystem &ty;
   Tokens tokens;

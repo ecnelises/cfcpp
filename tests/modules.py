@@ -268,6 +268,144 @@ export namespace public_api { using detail::value; }""")
             self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",
                             "api.cppm")
 
+        def test_semantic_records(self):
+            self.write("shape.cppm", """export module shape;
+export struct ZRow;
+export struct Link { ZRow *row; Link *next; };
+export struct alignas(16) ZRow {
+  unsigned tag : 4;
+  unsigned : 0;
+  int n;
+};
+export struct ABox { Link head; ZRow item; };
+export union Word { int lo; long hi; };
+export class View { public: const ABox &box; };
+export using Alias = ZRow;
+export int operator+(ZRow a, ZRow b){return a.n + b.tag;}
+export int total(View view) {
+  return view.box.head.row->n + view.box.item.tag;
+}
+""")
+            self.write("use.cpp", """import shape;
+static_assert(alignof(Alias) == 16 && sizeof(ZRow) == 16);
+static_assert(sizeof(ABox) == 32 && sizeof(Word) == sizeof(long));
+int main(){
+  Alias row{1, 40};
+  ABox b{{&row, nullptr}, {2, 21}};
+  View v{b};
+  return total(v) == row + b.item ? total(v) : 0;
+}""")
+            for year in (20, 23, 26):
+                flags = (f"-std=c++{year}",)
+                self.invoke("", *flags, "-c", "shape.cppm", "-o", "shape.o",
+                            "--module-output=shape.cfmi", "--module-semantic-only")
+                saved = json.loads((self.path / "shape.cfmi").read_text())
+                unit, = saved["units"]
+                self.assertNotIn("tokens", unit)
+                records = {r["name"]: r for r in unit["declarations"]["records"]}
+                self.assertEqual(records["Word"]["key"], "union")
+                self.assertEqual(records["View"]["key"], "class")
+                tag, empty, data = records["ZRow"]["fields"]
+                self.assertEqual([tag["width"], empty["width"], data["width"]], [4, 0, -1])
+                self.invoke("", *flags, "use.cpp", "--module-file=shape.cfmi", "shape.o",
+                            "-o", "app")
+                self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+            (self.path / "shape.cppm").unlink()
+            for change in (
+                    lambda r: r["Link"]["fields"][0]["type"].update(base="Missing"),
+                    lambda r: r["ABox"]["fields"][0]["type"].update(base="ABox"),
+                    lambda r: r["Link"]["fields"][1]["type"].update(layers=[]),
+                    lambda r: r["View"].update(key="union"),
+                    lambda r: r["ZRow"]["fields"][2].update(name="tag"),
+                    lambda r: r["ZRow"]["fields"][2].update(alignment=1),
+                    lambda r: r["ZRow"]["fields"][1].update(width=-1),
+                    lambda r: r["ZRow"].update(alignment=3),
+                    lambda r: r["ZRow"].update(alignment=2),
+                    lambda r: r["ZRow"].update(final=True),
+                    lambda r: r["ZRow"]["fields"][2].update(mutable=True),
+                    lambda r: r["ZRow"].update(complete=False),
+                    lambda r: r["ZRow"]["fields"][0].update(width=2)):
+                with self.subTest(line=change.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    change({r["name"]: r for r in image["units"][0]["declarations"]["records"]})
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "-std=c++26", "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_generated_record(self):
+            flags = ("-std=c++26",)
+            self.write("make.cppm", """module;
+#include <meta>
+export module generated_row;
+export struct Row;
+consteval {
+  std::meta::define_aggregate(^^Row, {
+    std::meta::data_member_spec(^^int, {.name = "key"}),
+    std::meta::data_member_spec(^^int, {.name = "value"})
+  });
+}
+export int delta(Row r) {return r.key - r.value;}
+""")
+            self.write("box.cppm", """export module box;
+export import generated_row;
+export struct Box { Row row; };
+export int read(const Box &b){return delta(b.row);}""")
+            self.write("bridge.cppm", """export module bridge;
+export import box;
+export template<class T> constexpr int sum(T x){return x.key + x.value;}""")
+            self.write("use.cpp", """#include <meta>
+import bridge;
+using namespace std::meta;
+constexpr auto members = std::define_static_array(
+    nonstatic_data_members_of(^^Row, access_context::current()));
+static_assert(members.size() == 2);
+static_assert(identifier_of(members[0]) == "key");
+static_assert(parent_of(members[1]) == ^^Row);
+static_assert(sum(Row{1, 41}) == 42);
+int main(){
+  Box b{{21, 19}};
+  return read(b) + sum(b.row);
+}""")
+            for name, source in (("generated_row", "make"), ("box", "box")):
+                self.invoke("", *flags, "-c", source + ".cppm", "-o", source + ".o",
+                            "--module-path=.", "--module-output=" + name + ".cfmi",
+                            "--module-semantic-only")
+                (self.path / (source + ".cppm")).unlink()
+            saved = (self.path / "box.cfmi").read_text()
+            self.assertNotIn("define_aggregate", saved)
+            self.assertNotIn('"tokens"', saved)
+            self.assertNotIn('"files"', saved)
+            (self.path / "generated_row.cfmi").unlink()
+            self.invoke("", *flags, "--precompile", "--module-path=.", "--module-import-only",
+                        "bridge.cppm", "-o", "bridge.cfmi")
+            (self.path / "box.cfmi").unlink()
+            (self.path / "bridge.cppm").unlink()
+            self.invoke("", *flags, "-O2", "use.cpp", "--module-file=bridge.cfmi", "box.o",
+                        "make.o", "-o", "app")
+            self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+
+        def test_semantic_target_layout(self):
+            self.write("shape.cppm", """export module shape;
+export struct Opaque;
+export namespace wire {
+  struct Word final { mutable long first; long last; };
+  struct Message { Word data; Opaque *hidden; };
+}""")
+            self.write("use.cpp", """import shape;
+static_assert(sizeof(wire::Word) == 2 * sizeof(long));
+static_assert(alignof(wire::Word) == alignof(long));
+static_assert(sizeof(wire::Message) == 2 * sizeof(long) + sizeof(void*));
+int set(const wire::Message &m) {return m.data.first = 42;}""")
+            self.write("bad.cpp", "import shape;\nint n = sizeof(Opaque);")
+            for target in self.invoke("", "--list-targets").splitlines():
+                with self.subTest(target=target):
+                    flags = ("--target=" + target, "-std=c++23")
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                "shape.cppm", "-o", "shape.cfmi")
+                    read = (*flags, "--module-file=shape.cfmi", "-fsyntax-only")
+                    self.invoke("", *read, "use.cpp")
+                    self.invoke("", *read, "bad.cpp", ok=False)
+
         def test_semantic_interface(self):
             source = """export module api.math;
 int helper(int x){return x*2;}
@@ -549,7 +687,10 @@ int detail(int x);
             self.diagnostic("E.module.target", "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
 
         def test_semantic_unsupported(self):
-            for decl in ("int x;", "export struct X{};", "using X = int[3];",
+            for decl in ("int x;", "using X = int[3];",
+                         "export struct X{int f();};", "struct X{int x = 1;};",
+                         "struct X{private: int x;};", "struct X{static int x;};",
+                         "struct X{using T = int;};", "struct X{int x[2];};",
                          "export template<class T> T f(T x);",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}", 'extern "C" int g();',

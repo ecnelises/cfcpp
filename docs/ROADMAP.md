@@ -64,8 +64,10 @@ library requirement with a reproducible example.
    [incremental builder](modules.md#incremental-native-build) with
    import-only images, including private fragment edits and external
    providers. [Standalone declarations](modules.md#declaration-only-interfaces)
-   cover ordinary functions, aliases and re-exported dependencies.
-   Extend their type representation to user-defined classes and templates.
+   cover ordinary functions, aliases, simple aggregates (including
+   reflection-generated fields) and re-exported dependencies. Extend
+   this representation to templates and classes with members that
+   require instantiation.
 4. Extend the [reflection](reflection.md) evaluation context and staged
    aggregate definitions to other stateful queries. Compare failed
    probes, successful injections and visibility after import.

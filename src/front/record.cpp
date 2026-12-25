@@ -6,6 +6,12 @@
 #include <algorithm>
 
 namespace cf::front {
+Record &Context::new_record(const string &name, const Loc &loc) {
+  auto &record = records.emplace_back(name, loc);
+  record.type = types.add({K::Record, name});
+  record.type->record = &record;
+  return record;
+}
 Ty Parser::record(bool define) {
   auto first_token = pos;
   auto key = pop();
@@ -55,12 +61,10 @@ Ty Parser::record(bool define) {
     bool local = block_scope();
     if (local && !unnamed && !name.contains("::"))
       full = qualify(".__local." + to_string(ctx.unique++) + "::" + name);
-    auto &r = ctx.records.emplace_back(full, key.loc);
-    t = ty.add({K::Record, full});
-    t->record = &r;
+    auto &r = ctx.new_record(full, key.loc);
+    t = r.type;
     t->unit_local = ns.contains("__anonymous") || (fn && fn->local) ||
                     (owner && owner->type->unit_local);
-    r.type = t;
     r.is_union = key.is("union");
     r.is_class = key.is("class");
     r.enclosing = owner;

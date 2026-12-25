@@ -19,6 +19,7 @@ Json describe(const Description &type) {
         {"kind", kind}, {"const", layer.constant}, {"volatile", layer.vol}});
   }
   return {{"base", type.base},
+          {"record", type.record},
           {"const", type.constant},
           {"volatile", type.vol},
           {"layers", std::move(layers)}};
@@ -41,6 +42,7 @@ Loc site(const Json &row) {
 Description type(const Json &row) {
   Description result{row.at("base").str(), row.at("const").boolean(),
                      row.at("volatile").boolean()};
+  result.record = row.at("record").boolean();
   auto &layers = row.at("layers").array();
   require(layers.size() <= ModuleDeclarations::max_layers);
   for (auto &layer : layers) {
@@ -58,11 +60,17 @@ Description type(const Json &row) {
 
 // Check spelling only. In particular, no qualified name may inject
 // a source fragment or escape the provider's namespace.
-void identifier(const string &id, const Dialect &dialect) {
+void identifier(const string &id, const Dialect &dialect,
+                bool function = false) {
   require(!id.empty() && !keyword(id));
   try {
     auto words = lex(id, {}, dialect);
     // The lexer terminates a source file with a newline.
+    // The parser joins an operator-function-id into one linker spelling.
+    if (function && words.size() == 3 && words[0].is("operator") &&
+        words[1].kind == Kind::Punct && words[2].kind == Kind::Newline &&
+        words[1].text != "::" && id == "operator" + words[1].text)
+      return;
     require(words.size() == 2 && words.back().kind == Kind::Newline &&
             words.front().id() && words.front().text == id);
   } catch (const Error &) {
@@ -72,7 +80,7 @@ void identifier(const string &id, const Dialect &dialect) {
 } // namespace
 
 Json ModuleDeclarations::json() const {
-  Json::Array dependencies, namespaces, types, declarations;
+  Json::Array dependencies, namespaces, aggregates, types, declarations;
   for (auto &edge : imports)
     dependencies.emplace_back(Json{{"name", edge.name},
                                    {"location", site(edge.location)},
@@ -82,6 +90,27 @@ Json ModuleDeclarations::json() const {
                                  {"location", site(space.location)},
                                  {"exported", space.exported},
                                  {"imported", space.imported}});
+  for (auto &[name, r] : records) {
+    Json::Array fields;
+    for (auto &f : r.fields)
+      fields.emplace_back(Json{{"name", f.name},
+                               {"location", site(f.location)},
+                               {"type", describe(f.type)},
+                               {"alignment", f.alignment},
+                               {"width", f.width},
+                               {"mutable", f.mutable_field},
+                               {"no_unique_address", f.no_unique_address}});
+    aggregates.emplace_back(Json{{"name", name},
+                                 {"location", site(r.location)},
+                                 {"exported", r.exported},
+                                 {"complete", r.complete},
+                                 {"key", r.is_class   ? "class"
+                                         : r.is_union ? "union"
+                                                      : "struct"},
+                                 {"alignment", r.alignment},
+                                 {"final", r.is_final},
+                                 {"fields", std::move(fields)}});
+  }
   for (auto &[name, alias] : aliases)
     types.emplace_back(Json{{"name", name},
                             {"location", site(alias.location)},
@@ -108,6 +137,7 @@ Json ModuleDeclarations::json() const {
           {"location", site(location)},
           {"imports", std::move(dependencies)},
           {"namespaces", std::move(namespaces)},
+          {"records", std::move(aggregates)},
           {"aliases", std::move(types)},
           {"functions", std::move(declarations)}};
 }
@@ -133,14 +163,14 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     require(!id.empty() && id != name);
     result.imports.push_back({id, site(edge), edge.at("reexport").boolean()});
   }
-  auto qualified = [&](const Json &row) {
+  auto qualified = [&](const Json &row, bool function = false) {
     auto &id = row.at("name").str();
     auto split = id.rfind("::");
     if (split == string::npos)
-      identifier(id, dialect);
+      identifier(id, dialect, function);
     else {
       require(result.spaces.contains(id.substr(0, split)));
-      identifier(id.substr(split + 2), dialect);
+      identifier(id.substr(split + 2), dialect, function);
     }
     return id;
   };
@@ -151,6 +181,35 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                    row.at("imported").boolean()})
                 .second);
   }
+  for (auto &row : stored.at("records").array()) {
+    auto id = qualified(row);
+    auto &key = row.at("key").str();
+    require(key == "struct" || key == "class" || key == "union");
+    Aggregate record{site(row),
+                     row.at("alignment").integer(),
+                     row.at("exported").boolean(),
+                     row.at("complete").boolean(),
+                     key == "class",
+                     key == "union",
+                     row.at("final").boolean()};
+    require(record.complete ||
+            (!record.is_final && row.at("fields").array().empty()));
+    FileSet seen;
+    for (auto &member : row.at("fields").array()) {
+      auto &field = member.at("name").str();
+      if (!field.empty()) {
+        identifier(field, dialect);
+        require((field == "_" && dialect.year >= 26) ||
+                seen.insert(field).second);
+      }
+      record.fields.push_back({field, site(member), type(member.at("type")),
+                               member.at("alignment").integer(),
+                               member.at("width").integer(),
+                               member.at("mutable").boolean(),
+                               member.at("no_unique_address").boolean()});
+    }
+    require(result.records.emplace(id, std::move(record)).second);
+  }
   for (auto &row : stored.at("aliases").array()) {
     auto id = qualified(row);
     require(result.aliases
@@ -159,7 +218,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 .second);
   }
   for (auto &row : stored.at("functions").array()) {
-    Signature f{qualified(row),
+    Signature f{qualified(row, true),
                 site(row),
                 type(row.at("result")),
                 {},

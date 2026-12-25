@@ -533,6 +533,15 @@ declarations from locally declared aliases and namespace extensions.
 [Alias reflection](../tests/conformance/cases/modules/reflect-alias-targets.cpp)
 resolves the owning declaration before interning a handle. The canonical
 type alone cannot identify the alias.
+
+The [class importer](../src/front/module_records.cpp) creates identities
+before it visits the fields. Only by-value containment requires a
+definition at this point. The walk detects cycles, computes the target
+layout with the same field placement routine as a source definition
+and completes implicit special members. Named and unnamed bit-fields
+keep their positions. A completed reflected aggregate goes through
+the same process as a handwritten definition.
+
 The [end of an import](../src/front/module_local.cpp) also separates
 the lifetime of a declaration from the visibility of its name. An
 implementation unit shares the module domain, even when its static

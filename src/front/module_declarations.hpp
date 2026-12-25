@@ -19,7 +19,10 @@ struct ModuleDeclarations {
     string base;
     bool constant = false, vol = false;
     vector<Layer> layers;
-    Ty intern(TypeSystem &types, const Loc &loc) const;
+    bool record = false;
+    static Type capture(const Context &ctx, const ModuleScope &scope, Ty type,
+                        const Loc &loc);
+    Ty intern(Context &ctx, const ModuleScope &scope, const Loc &loc) const;
   };
   struct Parameter {
     string name;
@@ -32,6 +35,21 @@ struct ModuleDeclarations {
     Type result;
     vector<Parameter> parameters;
     bool exported, defined, variadic, no_throw, explicit_noexcept, no_return;
+  };
+  struct Field {
+    string name;
+    Loc location;
+    Type type;
+    int alignment, width;
+    bool mutable_field, no_unique_address;
+  };
+  struct Aggregate {
+    Loc location;
+    int alignment;
+    bool exported, complete, is_class, is_union, is_final;
+    vector<Field> fields;
+    static Aggregate capture(const Context &ctx, const ModuleScope &scope,
+                             const Record &r);
   };
   struct Alias {
     Loc location;
@@ -51,9 +69,12 @@ struct ModuleDeclarations {
   Loc location;
   vector<Import> imports;
   std::map<string, Space> spaces;
+  std::map<string, Aggregate> records;
   std::map<string, Alias> aliases;
   vector<Signature> functions;
 
+  [[noreturn]] static void unsupported(const Loc &loc, string feature);
+  void restore_records(Context &ctx, ModuleScope &scope) const;
   static ModuleDeclarations capture(const Context &ctx, const ModuleUnit &unit,
                                     const ModuleScope &scope);
   void restore(Context &ctx, ModuleScope &scope) const;

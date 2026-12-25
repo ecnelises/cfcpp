@@ -104,6 +104,26 @@ def incremental_suite(binary, timeout):
                 self.assertEqual(self.compiled(switched), chain)
                 self.assertEqual(switched["api.cppm"]["reasons"], ["image"])
 
+        def test_semantic_layout(self):
+            code = """export module schema;
+export struct Row { int key; int value; };
+export int get(const Row &r){return r.value;}"""
+            self.write("schema.cppm", code)
+            self.write("box.cppm", "export module box;\nexport import schema;\n"
+                       "export struct Box { Row r; };")
+            self.write("main.cpp", "import box;\nint main(){Box b{{2,26}}; "
+                       "return get(b.r)+sizeof(Box);}")
+            self.write("other.cpp", "void unrelated(){}")
+            sources = ("schema.cppm", "box.cppm", "main.cpp", "other.cpp")
+            flags = ("--semantic-module=schema", "--semantic-module=box", *sources)
+            self.assertEqual(self.compiled(self.build(*flags, result=34)), set(sources))
+            self.write("schema.cppm", code.replace("r.value", "r.value + 1"))
+            self.assertEqual(self.compiled(self.build(*flags, result=35)), {"schema.cppm"})
+            self.write("schema.cppm", code.replace("int key", "long long key"))
+            self.assertEqual(self.compiled(self.build(*flags, result=42)),
+                             set(sources) - {"other.cpp"})
+            self.assertEqual(self.compiled(self.build(*flags, result=42)), set())
+
         def test_definition_indexes(self):
             header = "template<class T = int> struct Inner;\n" \
                      "template<class U = Inner<>> struct Box;\n" \

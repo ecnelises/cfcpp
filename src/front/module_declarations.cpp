@@ -3,13 +3,15 @@
 #include <algorithm>
 
 namespace cf::front {
-namespace {
-[[noreturn]] void unsupported(const Loc &loc, string feature) {
+[[noreturn]] void ModuleDeclarations::unsupported(const Loc &loc,
+                                                  string feature) {
   fail(loc, "semantic-only module cannot represent " + std::move(feature),
        "E.module.semantic");
 }
 
-ModuleDeclarations::Type describe(Ty type, const Loc &loc) {
+ModuleDeclarations::Type
+ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
+                                  Ty type, const Loc &loc) {
   ModuleDeclarations::Type result;
   while (type->ptr() || type->ref()) {
     if (result.layers.size() >= ModuleDeclarations::max_layers)
@@ -17,15 +19,22 @@ ModuleDeclarations::Type describe(Ty type, const Loc &loc) {
     result.layers.push_back({type->k, type->is_const, type->is_volatile});
     type = type->elem;
   }
-  if (type->k > K::Null)
-    unsupported(loc, "type '" + type->name + "'");
-  result.base = type->plain->name;
+  if (type->object()) {
+    result.record = true;
+    result.base = ModuleVisibility::relative(type->plain->name);
+    auto it = ctx.names.find(scope.prefix + "::" + result.base);
+    if (it == ctx.names.end() || it->second != type->plain)
+      unsupported(loc, "an unbound class type");
+  } else {
+    if (type->k > K::Null)
+      unsupported(loc, "type '" + type->name + "'");
+    result.base = type->plain->name;
+  }
   result.constant = type->is_const;
   result.vol = type->is_volatile;
   std::ranges::reverse(result.layers);
   return result;
 }
-} // namespace
 
 ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
                                                const ModuleUnit &unit,
@@ -40,8 +49,6 @@ ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
   for (auto &d : unit.directives) {
     if (d.kind == ModuleDirective::Private)
       break;
-    if (d.kind == ModuleDirective::Global)
-      unsupported(d.loc, "a global fragment");
     if (d.kind == ModuleDirective::Import) {
       if (!d.provider || !d.provider->declarations)
         unsupported(d.loc,
@@ -51,8 +58,17 @@ ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
   }
   if (scope.using_declaration)
     unsupported(scope.using_declaration, "a using-declaration");
-  if (!ctx.modules->headers.empty())
-    unsupported(unit.location, "textual includes");
+  // Includes in a global fragment may supply the implementation of a
+  // generator. Its result must be self-contained in the named purview.
+  for (auto &d : unit.directives)
+    if (d.kind == ModuleDirective::Named) {
+      auto limit = unit.import_limit();
+      for (auto i = d.end; i < limit; ++i)
+        if (unit.tokens[i].loc.file != unit.path)
+          unsupported(unit.tokens[i].loc,
+                      "a textual include in module purview");
+      break;
+    }
   if (ctx.reflections && !ctx.reflections->annotations.empty())
     unsupported(unit.location, "annotations");
 
@@ -88,15 +104,22 @@ ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
     auto found = ctx.names.find(name);
     if (found == ctx.names.end() || !point.epoch)
       unsupported(point.site, "a type declaration");
+    auto target = found->second;
+    if (target->object() && target->name == name) {
+      result.records.emplace(name.substr(prefix.size()),
+                             Aggregate::capture(ctx, scope, *target->record));
+      continue;
+    }
     auto location = point.site;
     if (ctx.reflections) {
       auto &sites = ctx.reflections->locations;
       if (auto site = sites.find(name); site != sites.end())
         location = site->second;
     }
-    result.aliases.emplace(name.substr(prefix.size()),
-                           Alias{location, describe(found->second, location),
-                                 ctx.modules->exported_names.contains(name)});
+    result.aliases.emplace(
+        name.substr(prefix.size()),
+        Alias{location, Type::capture(ctx, scope, found->second, location),
+              ctx.modules->exported_names.contains(name)});
   }
   for (auto &[name, point] : index.objects)
     if (belongs(name))
@@ -122,7 +145,7 @@ ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     Signature signature{f.name.substr(prefix.size()),
                         f.loc,
-                        describe(f.result, f.loc),
+                        Type::capture(ctx, scope, f.result, f.loc),
                         {},
                         f.exported,
                         f.defined,
@@ -134,18 +157,32 @@ ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
       if (param->has_initializer() || param->indeterminate)
         unsupported(param->loc, "default arguments or attributed parameters");
       signature.parameters.push_back(
-          {param->name, param->loc, describe(param->type, param->loc)});
+          {param->name, param->loc,
+           Type::capture(ctx, scope, param->type, param->loc)});
     }
     result.functions.push_back(std::move(signature));
   }
   return result;
 }
 
-Ty ModuleDeclarations::Type::intern(TypeSystem &types, const Loc &loc) const {
-  auto found = types.builtins.find(base);
-  if (found == types.builtins.end() || found->second->k > K::Null)
-    fail(loc, "invalid fundamental type in module interface", "E.module.image");
-  auto type = types.qualify(found->second, constant, vol);
+Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
+                                    const Loc &loc) const {
+  auto &types = ctx.types;
+  Ty target;
+  if (record) {
+    auto found = ctx.names.find(scope.prefix + "::" + base);
+    if (found == ctx.names.end() || !found->second->object() ||
+        ModuleVisibility::relative(found->second->name) != base)
+      fail(loc, "unknown class type in module interface", "E.module.image");
+    target = found->second;
+  } else {
+    auto found = types.builtins.find(base);
+    if (found == types.builtins.end() || found->second->k > K::Null)
+      fail(loc, "invalid fundamental type in module interface",
+           "E.module.image");
+    target = found->second;
+  }
+  auto type = types.qualify(target, constant, vol);
   for (auto &layer : layers) {
     if (type->ref() || (layer.kind != K::Ptr && (layer.constant || layer.vol)))
       fail(loc, "invalid reference layer in module interface",
@@ -184,9 +221,10 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       scope.binding(id).is_namespace = true;
     }
   }
+  restore_records(ctx, scope);
   for (auto &[name, alias] : aliases) {
     auto id = path(name);
-    auto type = alias.target.intern(ctx.types, alias.location);
+    auto type = alias.target.intern(ctx, scope, alias.location);
     if (ctx.namespaces.contains(id) || ctx.overloads.contains(id) ||
         !ctx.names.emplace(id, type).second)
       fail(alias.location, "conflicting module alias", "E.module.image");
@@ -202,7 +240,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     Function f;
     f.name = path(signature.name);
     f.loc = loc;
-    f.result = signature.result.intern(ctx.types, loc);
+    f.result = signature.result.intern(ctx, scope, loc);
     f.defined = signature.defined;
     f.imported = true;
     f.variadic = signature.variadic;
@@ -210,7 +248,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     f.explicit_noexcept = signature.explicit_noexcept;
     f.no_return = signature.no_return;
     for (auto &p : signature.parameters) {
-      auto type = p.type.intern(ctx.types, p.location);
+      auto type = p.type.intern(ctx, scope, p.location);
       if (type->k == K::Void)
         fail(p.location, "void parameter in module interface",
              "E.module.image");

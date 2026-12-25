@@ -807,6 +807,7 @@ struct Context {
   Expr literal(Loc loc, Ty type, uint64_t n);
   Expr use(Variable *var, Loc loc);
   Variable *variable(string name, Ty type, Loc loc, Storage storage);
+  Record &new_record(const string &name, const Loc &loc);
   Function *introduce_function(Function &&declaration);
   Expr string_node(const Token &t, const Quoted &spelling);
   string mangle(const Function &f) const;

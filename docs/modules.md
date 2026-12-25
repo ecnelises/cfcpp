@@ -195,8 +195,9 @@ rebuild test exercises this distinction.
 
 ## Declaration-only interfaces
 
-For a named module consisting of ordinary non-inline free functions
-and aliases of supported types, use `--module-semantic-only` with `--precompile` or `--module-output`.
+For a named module containing ordinary non-inline free functions,
+simple aggregates or aliases of supported types, use
+`--module-semantic-only` with `--precompile` or `--module-output`.
 The engine equivalent is `cf::ModuleOutput::Semantic`. The import path
 and the requirement to link the provider object are the same as for
 `--module-import-only`. Choose one output option per invocation.
@@ -214,9 +215,10 @@ The `cfcpp.semantic/1` image carries a
 `cfcpp.declarations/1`. It contains namespaces, overloads, parameter
 names, types, declaration locations and flags, including hidden
 declarations needed by implementation units. It has no function bodies
-or token stream. Import interns cv-qualified fundamental types, pointers
-and references, computes the linker names and checks the resulting
-export index. A replay image can re-export a semantic dependency. A semantic provider
+or token stream. Import interns cv-qualified fundamental types, class
+types, pointers and references, computes linker names and checks the
+resulting export index. A replay image can re-export a semantic
+dependency. A semantic provider
 can also import or re-export other semantic interfaces. The compiler
 restores dependencies first and reuses the provider identity across
 a diamond. The graph checks their names and re-export flags against
@@ -229,16 +231,26 @@ flag. Re-exporting a name preserves the original module's type binding.
 two names denoting the same underlying type. Each occurrence of a provider
 in one build must agree on its representation.
 
+Class entries can describe forward declarations, structs, classes and
+unions with public data members. The [importer](../src/front/module_records.cpp)
+resolves mutually recursive pointers and recomputes field offsets and
+implicit special members. The [tests](../tests/modules.py) check the
+layout on every target. They also import the result of a C++26
+`define_aggregate` call through a second aggregate and a re-exported
+template, after deleting the original source files. The producer needs
+the generator, while downstream code can reflect directly on its result.
+
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. For instance, use the replay formats for templates,
-default arguments, classes, inline definitions, header units and partitions.
+default arguments, bases, member functions, member initializers,
+inline definitions, header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
 
 Select a provider in the [incremental builder](#incremental-native-build)
 with `--semantic-module api`. The option is repeatable. A function body
 edit that preserves the table and export index only rebuilds that
-provider and relinks. A changed signature, name or recorded location
+provider and relinks. A changed signature, field, name or recorded location
 can also invalidate importers. The [incremental tests](../tests/incremental.py)
 cover both edits through a re-export, switching modes and a failed update.
 
