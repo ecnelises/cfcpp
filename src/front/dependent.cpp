@@ -350,7 +350,8 @@ std::optional<DependentType> canonical(const DependentType &type,
         args.emplace_back(std::move(*value));
       }
     }
-    if (call.pattern->record) {
+    if (call.pattern->record || !call.pattern->constraint.empty() ||
+        call.pattern->constraint_expr) {
       result.nested = std::make_shared<DependentApplication>(
           DependentApplication{call.pattern, call.loc, std::move(args)});
     } else {
@@ -577,6 +578,14 @@ struct Substitution {
       if (!value)
         return std::unexpected(value.error());
       values.push_back(*value);
+    }
+    if (!use.pattern->record &&
+        (!use.pattern->constraint.empty() || use.pattern->constraint_expr)) {
+      Parser binding(ctx, {});
+      auto checked =
+          TemplateMatch::bind_resolved(binding, *use.pattern, values, use.loc);
+      if (!checked)
+        return std::unexpected(checked.error());
     }
     auto value =
         use.pattern->record
