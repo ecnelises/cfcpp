@@ -88,7 +88,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             (ctx.opt.dialect.year < 26 || field.name != "_"))
           unsupported(field.loc, "duplicate template fields");
         body.fields.push_back({field.name, field.loc, field.mutable_field,
-                               Pattern::capture(ctx, scope, field.type)});
+                               Pattern::capture(ctx, scope, field.type),
+                               field.value_init, field.brace_init,
+                               field.init_loc, field.default_value});
       }
       entry.record = std::move(body);
     }
@@ -179,9 +181,10 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       pattern->is_union = body.is_union;
       pattern->is_final = body.is_final;
       for (auto &field : body.fields)
-        pattern->fields.push_back({field.name, field.location,
-                                   field.mutable_field,
-                                   field.type.intern(ctx, scope)});
+        pattern->fields.push_back(
+            {field.name, field.location, field.mutable_field,
+             field.type.intern(ctx, scope), field.value_init, field.brace_init,
+             field.init_location, field.default_value});
       def.class_pattern = std::move(pattern);
     } else {
       def.alias_location = entry.declaration;

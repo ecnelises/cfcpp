@@ -1,12 +1,75 @@
 #include "front/layout.hpp"
+#include "front/lower.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 #include <bit>
 
 namespace cf::front {
-ModuleDeclarations::Aggregate ModuleDeclarations::Aggregate::capture(
-    const Context &ctx, const ModuleScope &scope, const Record &r) {
+namespace {
+bool uses_self(Expr e, const Variable *self) {
+  if (!e)
+    return false;
+  if (e->kind == N::This ||
+      (e->kind == N::Name &&
+       (e->var == self || e->var->storage == Storage::Parameter)))
+    return true;
+  return std::ranges::any_of(
+      e->children, [&](Expr child) { return uses_self(child, self); });
+}
+
+bool no_bit_fields(Ty t, size_t depth = 0) {
+  if (depth >= ModuleDeclarations::max_layers)
+    return false;
+  if (t->array())
+    return no_bit_fields(t->elem, depth + 1);
+  if (!t->object())
+    return true;
+  return std::ranges::all_of(t->record->fields, [&](Variable *f) {
+    return !f->is_bit_field() && no_bit_fields(f->type, depth + 1);
+  });
+}
+
+string encode_bits(uint64_t bits, int size) {
+  string bytes(size, '\0');
+  for (int i = 0; i < size; ++i)
+    bytes[i] = char((bits >> (i * 8)) & 0xffu);
+  return bytes;
+}
+
+Expr reconstruct_constant(Context &ctx, Ty type, string_view bytes,
+                          const Loc &loc, size_t depth = 0) {
+  if (depth >= ModuleDeclarations::max_layers)
+    fail(loc, "deeply nested initializer in module interface",
+         "E.module.image");
+  if (type->scalar()) {
+    auto e = ctx.literal(loc, type->plain,
+                         ModuleDeclarations::Object::scalar_bits(bytes));
+    e->integer_literal = type->k != K::Bool;
+    return e;
+  }
+  if (type->array()) {
+    int stride = type->elem->size();
+    Args elements;
+    elements.reserve(type->count);
+    for (int i = 0; i < type->count; ++i)
+      elements.push_back(reconstruct_constant(
+          ctx, type->elem, bytes.substr(i * stride, stride), loc, depth + 1));
+    return ctx.make(N::Init, loc, type, std::move(elements));
+  }
+  Args members;
+  members.reserve(type->record->fields.size());
+  for (auto field : type->record->fields)
+    members.push_back(reconstruct_constant(
+        ctx, field->type, bytes.substr(field->offset, field->type->size()), loc,
+        depth + 1));
+  return ctx.make(N::Init, loc, type, std::move(members));
+}
+} // namespace
+
+ModuleDeclarations::Aggregate
+ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
+                                       const Record &r) {
   if (r.enclosing || r.enclosing_function || r.lambda || r.anonymous_union ||
       r.primary_template || !r.bases.empty() || !r.methods.empty() ||
       !r.declared_types.empty() || !r.friend_classes.empty() ||
@@ -23,12 +86,53 @@ ModuleDeclarations::Aggregate ModuleDeclarations::Aggregate::capture(
                    r.is_union,
                    r.is_final};
   auto add = [&](Variable *v) {
-    if (v->access != Access::Public || v->has_initializer() ||
-        v->anonymous_union || v->indeterminate || v->storage != Storage::Field)
-      unsupported(v->loc, "a non-public or initialized field");
-    result.fields.push_back(
-        {v->name, v->loc, Type::capture(ctx, scope, v->type, v->loc),
-         v->alignment, v->bit_width, v->mutable_field, v->no_unique_address});
+    if (v->access != Access::Public || v->anonymous_union || v->indeterminate ||
+        v->storage != Storage::Field)
+      unsupported(v->loc, "a non-public or unsupported field");
+    Field field{v->name,
+                v->loc,
+                Type::capture(ctx, scope, v->type, v->loc),
+                v->alignment,
+                v->bit_width,
+                v->mutable_field,
+                v->no_unique_address};
+    if (v->has_initializer()) {
+      if (!v->init || v->pending_default || v->type->ref() ||
+          v->type->is_volatile || v->type->incomplete() ||
+          uses_self(v->init, v->initializer_self))
+        unsupported(v->loc, "a non-constant member initializer");
+      if (v->type->scalar() || v->is_bit_field()) {
+        auto c = try_constant(ctx, v->init);
+        if (!c || v->type->size() > 8)
+          unsupported(v->loc, "a non-constant member initializer");
+        auto bytes = encode_bits(c->bits, v->type->size());
+        if (!v->is_bit_field() && !Object::valid_value(v->type, bytes))
+          unsupported(v->loc, "a non-constant member initializer");
+        field.has_initializer = true;
+        field.initializer = std::move(bytes);
+      } else {
+        if (size_t(v->type->size()) > Object::max_bytes ||
+            !no_bit_fields(v->type))
+          unsupported(v->loc, "a non-constant member initializer");
+        Variable temp{v->name, ctx.types.qualify(v->type, true), v->loc,
+                      Storage::Global};
+        temp.constant = true;
+        temp.inline_storage = true;
+        temp.init = v->init;
+        try {
+          static_initialize(ctx, temp, false);
+        } catch (const Error &) {
+          unsupported(v->loc, "a non-constant member initializer");
+        }
+        if (!temp.image || !temp.image->fixups.empty() ||
+            !temp.image->active.empty() || !temp.image->inactive.empty() ||
+            !Object::valid_value(v->type, temp.image->bytes))
+          unsupported(v->loc, "a non-constant member initializer");
+        field.has_initializer = true;
+        field.initializer = std::move(temp.image->bytes);
+      }
+    }
+    result.fields.push_back(std::move(field));
   };
   // Unnamed bit-fields have layout but are absent from aggregate
   // initialization. Restore their positions in the declaration sequence.
@@ -111,6 +215,7 @@ void ModuleDeclarations::define_records(Context &ctx,
     if (visiting.size() >= max_layers || !visiting.insert(name).second)
       invalid(r.loc, "invalid by-value class dependency");
     r.align = std::max(r.align, entry.alignment);
+    size_t initialized = 0;
     for (auto &f : entry.fields) {
       auto &loc = f.location;
       // Forming an array or a by-value specialization needs its complete
@@ -150,6 +255,26 @@ void ModuleDeclarations::define_records(Context &ctx,
       v->bit_width = f.width;
       v->mutable_field = f.mutable_field;
       v->no_unique_address = f.no_unique_address;
+      if (f.has_initializer) {
+        if (f.name.empty() || (r.is_union && ++initialized > 1) ||
+            type->ref() || type->is_volatile ||
+            f.initializer.size() > Object::max_bytes)
+          invalid(loc, "invalid field initializer");
+        if (v->is_bit_field()) {
+          if (!type->integral() ||
+              f.initializer.size() != size_t(type->size()) ||
+              f.initializer.size() > 8)
+            invalid(loc, "invalid bit-field initializer");
+          auto e =
+              ctx.literal(loc, type->plain, Object::scalar_bits(f.initializer));
+          e->integer_literal = type->k != K::Bool;
+          v->init = e;
+        } else {
+          if (!Object::valid_value(type, f.initializer) || !no_bit_fields(type))
+            invalid(loc, "invalid field initializer");
+          v->init = reconstruct_constant(ctx, type, f.initializer, loc);
+        }
+      }
       try {
         place_field(r, *v);
       } catch (const Error &e) {

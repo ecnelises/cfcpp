@@ -346,14 +346,18 @@ Json ModuleDeclarations::json() const {
                                  {"imported", space.imported}});
   for (auto &[name, r] : records) {
     Json::Array fields;
-    for (auto &f : r.fields)
-      fields.emplace_back(Json{{"name", f.name},
-                               {"location", site(f.location)},
-                               {"type", describe(f.type)},
-                               {"alignment", f.alignment},
-                               {"width", f.width},
-                               {"mutable", f.mutable_field},
-                               {"no_unique_address", f.no_unique_address}});
+    for (auto &f : r.fields) {
+      Json row{{"name", f.name},
+               {"location", site(f.location)},
+               {"type", describe(f.type)},
+               {"alignment", f.alignment},
+               {"width", f.width},
+               {"mutable", f.mutable_field},
+               {"no_unique_address", f.no_unique_address}};
+      if (f.has_initializer)
+        row["initializer"] = hex_bytes(f.initializer);
+      fields.push_back(std::move(row));
+    }
     aggregates.emplace_back(Json{{"name", name},
                                  {"location", site(r.location)},
                                  {"exported", r.exported},
@@ -433,11 +437,22 @@ Json ModuleDeclarations::json() const {
     if (def.record) {
       auto &r = *def.record;
       Json::Array fields;
-      for (auto &f : r.fields)
-        fields.emplace_back(Json{{"name", f.name},
-                                 {"location", site(f.location)},
-                                 {"mutable", f.mutable_field},
-                                 {"type", describe(f.type)}});
+      for (auto &f : r.fields) {
+        Json item{{"name", f.name},
+                  {"location", site(f.location)},
+                  {"mutable", f.mutable_field},
+                  {"type", describe(f.type)}};
+        if (f.has_initializer()) {
+          Json init{{"location", site(f.init_location)},
+                    {"brace", f.brace_init}};
+          if (f.value_init)
+            init["value_init"] = true;
+          else
+            init["expression"] = f.default_value->json();
+          item["initializer"] = std::move(init);
+        }
+        fields.push_back(std::move(item));
+      }
       row["record"] = Json{{"key", r.is_union   ? "union"
                                    : r.is_class ? "class"
                                                 : "struct"},
@@ -520,11 +535,22 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require((field == "_" && dialect.year >= 26) ||
                 seen.insert(field).second);
       }
-      record.fields.push_back({field, site(member), type(member.at("type")),
-                               member.at("alignment").integer(),
-                               member.at("width").integer(),
-                               member.at("mutable").boolean(),
-                               member.at("no_unique_address").boolean()});
+      Field item{field,
+                 site(member),
+                 type(member.at("type")),
+                 member.at("alignment").integer(),
+                 member.at("width").integer(),
+                 member.at("mutable").boolean(),
+                 member.at("no_unique_address").boolean()};
+      if (!member.get("initializer").null()) {
+        auto &text = member.at("initializer").str();
+        require(!field.empty() && !text.empty() &&
+                text.size() <= 2 * Object::max_bytes && text.size() % 2 == 0 &&
+                text.find_first_not_of("0123456789abcdef") == string::npos);
+        item.has_initializer = true;
+        item.initializer = unhex(text);
+      }
+      record.fields.push_back(std::move(item));
     }
     require(result.records.emplace(id, std::move(record)).second);
   }
@@ -610,14 +636,28 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       ClassTemplate body{key == "class", key == "union",
                          record.at("final").boolean()};
       FileSet fields;
+      size_t initialized = 0;
       for (auto &field : record.at("fields").array()) {
         auto &id = field.at("name").str();
         identifier(id, dialect);
         require(!seen.contains(id) && ((id == "_" && dialect.year >= 26) ||
                                        fields.insert(id).second));
-        body.fields.push_back(
-            {id, site(field), field.at("mutable").boolean(),
-             read_pattern(field.at("type"), entry.parameters)});
+        ClassTemplate::Member item{
+            id, site(field), field.at("mutable").boolean(),
+            read_pattern(field.at("type"), entry.parameters)};
+        if (!field.get("initializer").null()) {
+          require(!body.is_union || ++initialized <= 1);
+          auto &init = field.at("initializer");
+          item.init_location = site(init);
+          item.brace_init = init.at("brace").boolean();
+          if (!init.get("value_init").null()) {
+            item.value_init = init.at("value_init").boolean();
+            require(item.value_init && init.get("expression").null());
+          } else
+            item.default_value =
+                read_value(init.at("expression"), entry.parameters);
+        }
+        body.fields.push_back(std::move(item));
       }
       entry.record = std::move(body);
     } else

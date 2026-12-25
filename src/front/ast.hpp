@@ -786,6 +786,17 @@ struct Context {
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;
+  struct DependentDefault {
+    const Template *pattern = nullptr;
+    Scope binding;
+    Record *owner = nullptr;
+    Loc loc;
+    bool value_init = false, brace_init = false;
+    ValuePattern value;
+    int depth = 0;
+    bool evaluating = false;
+  };
+  std::unordered_map<Variable *, DependentDefault> dependent_defaults;
   // Only populated when comparing definitions across translation units.
   std::unordered_map<Expr, DefaultSyntax> default_syntax;
   std::unordered_map<Expr, Args> used_defaults;

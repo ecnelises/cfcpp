@@ -72,11 +72,13 @@ library requirement with a reproducible example.
    simple aggregates (including
    reflection-generated fields), alias and aggregate class templates
    with type and integral parameters (including `bool`, comparison and
-   logical defaults), concrete class template specializations in exported
+   logical defaults), constant default member initializers on ordinary
+   aggregates and lazy default member initializers on aggregate class
+   templates, concrete class template specializations in exported
    signatures, aliases, records and objects, dependent array bounds,
    aggregate deduction and re-exported dependencies. Extend this
-   representation to non-integral constant arguments and member
-   initializers.
+   representation to non-integral constant arguments and non-constant
+   or `this`-dependent member initializers.
 4. Extend the [reflection](reflection.md) evaluation context and staged
    aggregate definitions to other stateful queries. Compare failed
    probes, successful injections and visibility after import.

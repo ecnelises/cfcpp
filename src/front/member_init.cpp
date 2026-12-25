@@ -1,3 +1,4 @@
+#include "front/dependent.hpp"
 #include "front/diagnostic.hpp"
 #include "front/lower.hpp"
 #include "front/odr.hpp"
@@ -271,6 +272,52 @@ Expr Parser::member_default(Variable *field, const Loc &use) {
                       fn ? string_view(fn->name) : string_view{});
   if (!field->pending_default)
     return field->init;
+  if (auto dep = ctx.dependent_defaults.find(field);
+      dep != ctx.dependent_defaults.end()) {
+    auto &saved = dep->second;
+    if (saved.evaluating || !saved.owner->complete)
+      diagnostic(field->loc,
+                 "default member initializer requires its enclosing class to "
+                 "be complete",
+                 "E.init.member");
+    if (template_depth > 96)
+      diagnostic(field->loc, "template instantiation depth exceeded",
+                 "E.template");
+    Parser p(ctx, {});
+    p.ns = scope_of(saved.owner->name);
+    p.owner = saved.owner;
+    p.template_depth = std::max(saved.depth, template_depth);
+    saved.evaluating = true;
+    try {
+      if (saved.value_init) {
+        auto empty = ctx.make(N::Init, saved.loc);
+        field->init = saved.brace_init ? p.direct_list(field->type, empty)
+                                       : p.convert(empty, field->type);
+      } else {
+        auto expr = require_input(
+            saved.value->substitute(ctx, *saved.pattern, saved.binding));
+        if (saved.brace_init) {
+          auto list = ctx.make(N::Init, saved.loc, nullptr, {expr});
+          field->init = p.direct_list(field->type, list);
+        } else
+          field->init = p.initialize(field->type, expr);
+      }
+      field->pending_default = false;
+      auto &ctor = p.owner->default_ctor;
+      if ((!ctor.method || (ctor.method->defaulted_first() &&
+                            !ctor.method->explicit_noexcept)) &&
+          can_throw(field->init)) {
+        ctor.no_throw = false;
+        if (ctor.method)
+          ctor.method->no_throw = false;
+      }
+    } catch (const Error &) {
+      saved.evaluating = false;
+      throw;
+    }
+    ctx.dependent_defaults.erase(field);
+    return field->init;
+  }
   auto &saved = ctx.default_initializers.at(field);
   if (saved.evaluating || !saved.owner->complete)
     diagnostic(field->loc,

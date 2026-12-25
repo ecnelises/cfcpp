@@ -357,11 +357,16 @@ across a forward declaration.
 
 Substitution completes by-value member types, then uses the same
 mutable checks, union restrictions, field placement and implicit
-special members as a source declaration. A failure here is inside the
+special members as a source declaration. Value-initializers (`{}` or
+`= {}`) and supported integral member initializers (`= expr` or `{expr}`)
+are stored lazily in `Context::dependent_defaults` and instantiated only
+when demanded by default or aggregate initialization or an exception
+specification query. A failure here is inside the
 selected definition and retains its instantiation context. The
 [completion trace](protocol.md) distinguishes field substitution from
-replay. Definitions with bases, member functions, field initializers or
-declarators outside the supported type grammar still use replay.
+replay. Definitions with bases, member functions, unsupported member
+initializers or declarators outside the supported type grammar still use
+replay.
 
 ## Substitute a dependent type
 

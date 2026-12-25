@@ -2717,3 +2717,11 @@ claim = "Concrete specializations of exported aggregate class templates can be i
 support = "partial"
 positive = ["modules/concrete-specialization"]
 boundary = ["modules/reflect-concrete-specialization"]
+
+[module-member-defaults]
+clause = "class.mem"
+claim = "Constant default member initializers on aggregates and unions and lazy dependent default member initializers on aggregate class templates round-trip through semantic module images with narrowing checks and reflection metadata."
+support = "partial"
+positive = ["modules/member-defaults"]
+negative = ["diagnostics/field-pattern-narrow"]
+boundary = ["modules/reflect-member-defaults"]

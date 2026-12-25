@@ -12,6 +12,8 @@ Json object(const Variable &v) {
   info["location"] = location(v.loc);
   if (v.mutable_field)
     info["mutable"] = true;
+  if (v.storage == Storage::Field && v.has_initializer())
+    info["has_default_initializer"] = true;
   return info;
 }
 
@@ -212,11 +214,21 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic) const {
         if (t->class_pattern && (semantic || t->body.empty())) {
           auto &r = *t->class_pattern;
           Json::Array fields;
-          for (auto &f : r.fields)
-            fields.emplace_back(Json{{"name", f.name},
-                                     {"location", location(f.loc)},
-                                     {"mutable", f.mutable_field},
-                                     {"type", type_pattern(f.type, domains)}});
+          for (auto &f : r.fields) {
+            Json item{{"name", f.name},
+                      {"location", location(f.loc)},
+                      {"mutable", f.mutable_field},
+                      {"type", type_pattern(f.type, domains)}};
+            if (f.has_initializer()) {
+              Json init{{"brace", f.brace_init}};
+              if (f.value_init)
+                init["value_init"] = true;
+              else
+                init["expression"] = f.default_value->json();
+              item["initializer"] = std::move(init);
+            }
+            fields.push_back(std::move(item));
+          }
           pattern["record"] = Json{{"key", r.is_union   ? "union"
                                            : r.is_class ? "class"
                                                         : "struct"},

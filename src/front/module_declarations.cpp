@@ -81,7 +81,7 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
   return result;
 }
 
-ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
+ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                                                const ModuleUnit &unit,
                                                const ModuleScope &scope) {
   ModuleDeclarations result;

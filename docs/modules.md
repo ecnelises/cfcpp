@@ -320,12 +320,20 @@ re-exported semantic dependencies. Self-referential pointer wrappers
 such as `Ptr<Node>` inside `Node` are completed after template restoration
 without forcing a cycle.
 
+Ordinary aggregates and unions can carry pure constant default member
+initializers (scalars, bit-fields, arrays and nested non-union aggregates
+without relocations or `this` dependence). Aggregate class templates can
+carry value-initializers (`{}` or `= {}`) and dependent integral
+initializers (`= expr` or `{expr}`), which are instantiated lazily on
+use per `[temp.inst]` and preserve narrowing checks and reflection
+queries.
+
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for explicit or partial
 class template specializations in exported signatures, recursive class
 templates, function templates, constraints, packs, non-integral constant
-parameters, default function arguments, bases, member functions, member
-initializers,
+parameters, default function arguments, bases, member functions,
+non-constant or `this`-dependent member initializers,
 inline functions, inline variables without a supported constant value,
 objects with internal linkage, rvalue references, constants containing
 unions or volatile fields, addresses of temporaries, strings or functions,

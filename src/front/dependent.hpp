@@ -42,6 +42,11 @@ struct DependentClass {
     Loc loc;
     bool mutable_field;
     DependentType type;
+    bool value_init = false;
+    bool brace_init = false;
+    Loc init_loc;
+    ValuePattern default_value;
+    bool has_initializer() const { return value_init || default_value; }
   };
   Loc loc;
   bool is_class = false, is_union = false, is_final = false;

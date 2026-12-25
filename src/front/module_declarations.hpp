@@ -52,6 +52,8 @@ struct ModuleDeclarations {
     string value;
     vector<Address> addresses;
     static string representation(const Variable &v);
+    static uint64_t scalar_bits(string_view value);
+    static bool valid_value(Ty type, string_view bytes, size_t depth = 0);
   };
   struct Parameter {
     string name;
@@ -71,13 +73,15 @@ struct ModuleDeclarations {
     Type type;
     int alignment, width;
     bool mutable_field, no_unique_address;
+    bool has_initializer = false;
+    string initializer;
   };
   struct Aggregate {
     Loc location;
     int alignment;
     bool exported, complete, is_class, is_union, is_final;
     vector<Field> fields;
-    static Aggregate capture(const Context &ctx, const ModuleScope &scope,
+    static Aggregate capture(Context &ctx, const ModuleScope &scope,
                              const Record &r);
   };
   // Only the explicitly supplied arguments are owned by an application.
@@ -112,6 +116,11 @@ struct ModuleDeclarations {
       Loc location;
       bool mutable_field;
       Pattern type;
+      bool value_init = false;
+      bool brace_init = false;
+      Loc init_location;
+      ValuePattern default_value;
+      bool has_initializer() const { return value_init || default_value; }
     };
     bool is_class, is_union, is_final;
     vector<Member> fields;
@@ -160,7 +169,7 @@ struct ModuleDeclarations {
   void restore_templates(Context &ctx, ModuleScope &scope) const;
   void declare_records(Context &ctx, ModuleScope &scope) const;
   void define_records(Context &ctx, ModuleScope &scope) const;
-  static ModuleDeclarations capture(const Context &ctx, const ModuleUnit &unit,
+  static ModuleDeclarations capture(Context &ctx, const ModuleUnit &unit,
                                     const ModuleScope &scope);
   void restore(Context &ctx, ModuleScope &scope) const;
   Json json() const;

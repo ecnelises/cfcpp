@@ -784,6 +784,50 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=cycle.cfmi", "use_cycle.cpp")
 
+        def test_semantic_member_defaults(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("defaults.cppm", "member-defaults.cpp",
+                         "reflect-member-defaults.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "defaults.cppm",
+                        "--module-semantic-only", "-o", "defaults.cfmi")
+            saved = json.loads((self.path / "defaults.cfmi").read_text())
+            (self.path / "defaults.cppm").unlink()
+            self.check_result(*flags, "--module-file=defaults.cfmi",
+                              "member-defaults.cpp")
+            self.check_result(*flags, "--module-file=defaults.cfmi",
+                              "reflect-member-defaults.cpp")
+            # Native build & execute with sources deleted.
+            self.fixture("defaults.cppm")
+            self.invoke("", "-std=c++23", "-c", "defaults.cppm", "-o",
+                        "defaults.o", "--module-semantic-only",
+                        "--module-output=defaults-nat.cfmi")
+            (self.path / "defaults.cppm").unlink()
+            self.invoke("", "-std=c++23", "-O2",
+                        "--module-file=defaults-nat.cfmi",
+                        "member-defaults.cpp", "defaults.o", "-o", "defaults-app")
+            self.assertEqual(subprocess.run([self.path / "defaults-app"], timeout=15).returncode, 42)
+            # Corrupt initializer cases.
+            self.write("use.cpp", "import defaults;")
+            for corrupt in (
+                    lambda d: next(r for r in d["records"] if r["name"] == "cfg::Choice")[
+                        "fields"][1].update(initializer="0000000000000000"),
+                    lambda d: next(r for r in d["records"] if r["name"] == "cfg::Config")[
+                        "fields"][0].update(initializer="01"),
+                    lambda d: next(t for t in d["templates"] if t["name"] == "cfg::Slot")[
+                        "record"]["fields"][0].update(
+                            initializer={"location": {"file": "defaults.cppm", "line": 28, "column": 3},
+                                         "brace": True, "value_init": True}),
+                    lambda d: next(t for t in d["templates"] if t["name"] == "cfg::Cell")[
+                        "record"]["fields"][1]["initializer"]["expression"]["left"].update(
+                            index=5)):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_arrays(self):
             self.write("layout.cppm", """export module layout;
 export struct ZItem { int n; };
@@ -1268,12 +1312,12 @@ int detail(int x);
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "inline int x;", "using X = int(int);",
                          "int f(); const int &ref = f();", 'constexpr auto p = "x";',
-                         "export struct X{int f();};", "struct X{int x = 1;};",
+                         "export struct X{int f();};", "struct X{int a; int b = a;};",
                          "struct X{private: int x;};", "struct X{static int x;};",
                          "struct X{using T = int;};", "struct X{int (*f)(int);};",
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
-                         "export template<class T> struct A { T v{}; };",
+                         "export template<class T> struct A { int x = sizeof(T); };",
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
                          "export template<double N> using A = int;",

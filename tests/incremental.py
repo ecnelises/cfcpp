@@ -204,6 +204,20 @@ export int sum(const Pair<int, 2> &p) { return p.items[0] + p.items[1]; }
             report = self.build(*flags, result=43)
             self.assertEqual(self.compiled(report), {"pair_api.cppm"})
 
+        def test_semantic_member_defaults(self):
+            code = """export module cfg_defaults;
+export struct Settings { int value = 42; };
+export template<class T, int N = 40> struct Item { T x{}; int count = N + 2; };
+"""
+            self.write("cfg_defaults.cppm", code)
+            self.write("main.cpp", "import cfg_defaults;\nint main(){Settings s{}; Item<int> it{}; return s.value == it.count ? s.value : 1;}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=cfg_defaults", "cfg_defaults.cppm", "main.cpp", "other.cpp")
+            self.build(*flags, result=42)
+            self.write("cfg_defaults.cppm", code.replace("N + 2", "N + 3"))
+            report = self.build(*flags, result=1)
+            self.assertEqual(self.compiled(report), {"cfg_defaults.cppm", "main.cpp"})
+
         def test_semantic_layout(self):
             code = """export module schema;
 export struct Row { int key; int value; };

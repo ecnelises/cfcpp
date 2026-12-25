@@ -5,8 +5,7 @@
 #include <bit>
 
 namespace cf::front {
-namespace {
-uint64_t scalar_bits(string_view value) {
+uint64_t ModuleDeclarations::Object::scalar_bits(string_view value) {
   uint64_t bits = 0;
   for (size_t i = value.size(); i; --i)
     bits = (bits << 8) | uint8_t(value[i - 1]);
@@ -16,7 +15,8 @@ uint64_t scalar_bits(string_view value) {
 // Validate the target representation against the layout computed by
 // the importer. An aggregate can contain a bool or a pointer at any
 // depth. Never interpret serialized integers as object addresses.
-bool valid_value(Ty type, string_view bytes, size_t depth = 0) {
+bool ModuleDeclarations::Object::valid_value(Ty type, string_view bytes,
+                                             size_t depth) {
   if (depth >= ModuleDeclarations::max_layers || type->ref() ||
       type->is_volatile || bytes.size() != size_t(type->size()))
     return false;
@@ -50,13 +50,15 @@ bool valid_value(Ty type, string_view bytes, size_t depth = 0) {
   return !(type->ptr() || type->k == K::Null) || scalar_bits(bytes) == 0;
 }
 
+namespace {
 bool usable(const Variable &v, string_view bytes) {
   if (v.type->k == K::Ref)
-    return !v.external && bytes.size() == 8 && !scalar_bits(bytes);
+    return !v.external && bytes.size() == 8 &&
+           !ModuleDeclarations::Object::scalar_bits(bytes);
   return !v.external && const_object(v.type) &&
          (v.constant || v.type->integral()) &&
          bytes.size() <= ModuleDeclarations::Object::max_bytes &&
-         valid_value(v.type, bytes);
+         ModuleDeclarations::Object::valid_value(v.type, bytes);
 }
 
 [[noreturn]] void invalid(const Loc &loc, string message) {
@@ -149,7 +151,8 @@ void ModuleDeclarations::restore_objects(Context &ctx,
       v->image = static_storage(*v);
       v->image->bytes = entry.value;
       if (type->scalar() && entry.addresses.empty()) {
-        v->folded = ctx.literal(loc, type->plain, scalar_bits(entry.value));
+        v->folded =
+            ctx.literal(loc, type->plain, Object::scalar_bits(entry.value));
         v->init = v->folded;
       }
     } else if (v->constant || v->inline_storage ||

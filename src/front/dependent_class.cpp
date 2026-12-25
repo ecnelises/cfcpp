@@ -27,6 +27,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
     return {};
   auto members = body.subspan(open + 1, body.size() - open - 3);
   bool accessible = !result->is_class;
+  size_t initialized_fields = 0;
   FileSet local{body[1].text};
   while (!members.empty()) {
     if (members.front().is(";")) {
@@ -47,9 +48,12 @@ DependentClass::parse(Context &ctx, const Template &def) {
     auto end = std::ranges::find(members, ";", &Token::text);
     if (end == members.end() || end - members.begin() < 2)
       return {};
-    // A single identifier directly precedes the array suffix or the
-    // semicolon. Leave other declarator forms to the full grammar.
-    auto bracket = std::find_if(members.begin(), end,
+    auto init = std::find_if(members.begin(), end, [](auto &word) {
+      return word.is("=") || word.is("{");
+    });
+    // A single identifier directly precedes the array suffix, default
+    // member initializer, or semicolon. Leave other forms to the full grammar.
+    auto bracket = std::find_if(members.begin(), init,
                                 [](auto &word) { return word.is("["); });
     if (bracket == members.begin())
       return {};
@@ -59,7 +63,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             def.params.end())
       return {};
     Tokens type(members.begin(), bracket - 1);
-    type.insert(type.end(), bracket, end);
+    type.insert(type.end(), bracket, init);
     // An injected class name or an earlier field can hide a namespace
     // binding. The class-scope parser handles those forms.
     if (std::ranges::any_of(type, [&](auto &word) {
@@ -69,8 +73,41 @@ DependentClass::parse(Context &ctx, const Template &def) {
     auto pattern = DependentType::parse(ctx, def, type);
     if (!pattern)
       return {};
+    Field field{name.text, name.loc, mut, std::move(*pattern)};
+    if (init != end) {
+      if (result->is_union && ++initialized_fields > 1)
+        return {};
+      bool equal = init->is("=");
+      field.init_loc = init->loc;
+      auto rest = std::span(&*(init + 1), size_t(end - (init + 1)));
+      if (rest.empty())
+        return {};
+      if (equal && rest.front().is("{")) {
+        if (rest.size() != 2 || !rest.back().is("}"))
+          return {};
+        field.value_init = true;
+        field.brace_init = false;
+      } else if (!equal) {
+        if (!rest.back().is("}"))
+          return {};
+        field.brace_init = true;
+        auto inner = rest.first(rest.size() - 1);
+        if (inner.empty())
+          field.value_init = true;
+        else {
+          field.default_value = DependentValue::parse(ctx, def, inner);
+          if (!field.default_value)
+            return {};
+        }
+      } else {
+        field.brace_init = false;
+        field.default_value = DependentValue::parse(ctx, def, rest);
+        if (!field.default_value)
+          return {};
+      }
+    }
     local.insert(name.text);
-    result->fields.push_back({name.text, name.loc, mut, std::move(*pattern)});
+    result->fields.push_back(std::move(field));
     members = members.subspan(size_t(end - members.begin()) + 1);
   }
   return result;
@@ -98,6 +135,13 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     v->owner = &record;
     v->declared_at = ++record.declaration_count;
     v->mutable_field = field.mutable_field;
+    if (field.has_initializer()) {
+      v->pending_default = true;
+      ctx.dependent_defaults.emplace(
+          v, Context::DependentDefault{
+                 &def, scopes.back(), &record, field.init_loc, field.value_init,
+                 field.brace_init, field.default_value, template_depth});
+    }
     add_field(record, *v);
   }
   record.size = int(align_up(std::max(1, record.size), record.align));
