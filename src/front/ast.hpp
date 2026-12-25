@@ -613,6 +613,7 @@ struct Template {
   Loc loc;
   vector<TemplateParam> params;
   Tokens body, constraint, trailing, conversion_type;
+  ValuePattern constraint_expr;
   Loc no_return;
   void capture_lookup(unsigned epoch);
   vector<Tokens> pattern;

@@ -288,6 +288,7 @@ struct ModuleDeclarations {
     bool exported;
     std::optional<Pattern> target;
     std::optional<ClassTemplate> record;
+    ValuePattern constraint;
     vector<TemplateParameter> parameters;
   };
   struct Specialization {

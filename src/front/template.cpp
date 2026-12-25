@@ -1925,6 +1925,9 @@ void Parser::template_decl(bool external) {
       def.alias_type = std::make_shared<DependentType>(std::move(*type));
     }
   }
+  if ((def.class_pattern || def.alias_type) && !def.owner && !def.partial &&
+      !def.constraint.empty() && def.trailing.empty())
+    def.constraint_expr = DependentValue::parse(ctx, def, def.constraint);
   if (def.partial && def.name == "std::type_order" &&
       ctx.opt.dialect.year >= 26)
     diagnostic(loc, "specialization of std::type_order is not allowed",
@@ -2394,7 +2397,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
   if (variadic && !def.record)
     expand_signature(def);
   key += ">";
-  if (!def.constraint.empty()) {
+  if (!def.constraint.empty() || def.constraint_expr) {
     if (!satisfies(def, key)) {
       if (state)
         state->rejection = "constraints";

@@ -97,7 +97,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         continue;
       if (def->name != id || (!def->alias_type && !def->class_pattern) ||
           def->owner || def->unit_local || def->partial ||
-          def->params.empty() || !def->constraint.empty() ||
+          def->params.empty() ||
+          (!def->constraint.empty() && !def->constraint_expr) ||
           !def->trailing.empty())
         unsupported(
             def->loc,
@@ -121,6 +122,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
   for (auto def : ordered) {
     TypeTemplate entry{def->name.substr(prefix.size()), def->loc,
                        def->alias_location, def->exported};
+    entry.constraint = def->constraint_expr;
     if (def->alias_type)
       entry.target = Pattern::capture(ctx, scope, *def->alias_type);
     else {
@@ -209,7 +211,8 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   } else if (!application.empty()) {
     auto def = find_type_template(ctx, scope, application);
     auto resolved_in_restore = [](const Template &t, size_t arity) {
-      if (t.owner || t.partial || !t.constraint.empty() ||
+      if (t.owner || t.partial ||
+          (!t.constraint.empty() && !t.constraint_expr) ||
           !t.trailing.empty() || arity > t.params.size())
         return false;
       for (auto &p : t.params) {
@@ -261,6 +264,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.first_declaration = ++ctx.declarations.epoch;
     def.record = entry.record.has_value();
     def.alias = !def.record;
+    def.constraint_expr = rebind_enums(entry.constraint, ctx, scope);
     for (size_t pi = 0; pi < entry.parameters.size(); ++pi) {
       auto &item = entry.parameters[pi];
       if (item.is_pack && (pi + 1 != entry.parameters.size() || item.fallback ||

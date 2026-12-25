@@ -994,6 +994,8 @@ Json ModuleDeclarations::json() const {
              {"declaration", site(def.declaration)},
              {"exported", def.exported},
              {"parameters", std::move(params)}};
+    if (def.constraint)
+      row["constraint"] = def.constraint->json();
     if (def.record) {
       auto &r = *def.record;
       Json::Array fields;
@@ -1723,6 +1725,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(!defaults);
       entry.parameters.push_back(std::move(item));
     }
+    if (!row.get("constraint").null())
+      entry.constraint = read_value(row.at("constraint"), entry.parameters);
     if (!row.get("record").null()) {
       require(row.get("target").null());
       auto &record = row.at("record");

@@ -1,4 +1,5 @@
 #include "front/constraints.hpp"
+#include "front/dependent.hpp"
 #include "front/diagnostic.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
@@ -256,6 +257,82 @@ bool Parser::check_constraint(const Template *pattern, string_view key) {
   }
 }
 bool Parser::satisfies(const Template &def, string_view key) {
+  if (def.constraint.empty() && def.constraint_expr) {
+    SemanticEvent decision(ctx, "constraint.check", "temp.constr.decl",
+                           def.constraint_expr->loc, &def, true);
+    auto &stack = ctx.active_constraints;
+    auto item = std::pair{&def, key};
+    if (auto cycle =
+            std::ranges::find(stack, item, &ActiveConstraint::identity);
+        cycle != stack.end()) {
+      Error e{def.constraint_expr->loc,
+              "satisfaction of constraint depends on itself",
+              "E.constraint.recursive"};
+      for (auto it = cycle; it != stack.end(); ++it) {
+        auto [decl, name] = it->identity;
+        if (!decl)
+          name = name.substr(0, name.find('@'));
+        e.notes.emplace_back(it->loc, "while checking constraints of '" +
+                                          string(name) + "'");
+      }
+      decision.reject(e);
+      throw e;
+    }
+    stack.push_back({item, def.constraint_expr->loc});
+    struct Leave {
+      Context &ctx;
+      ~Leave() { ctx.active_constraints.pop_back(); }
+    } leave{ctx};
+    auto eval = [&](auto &&visit, const DependentValue &v) -> bool {
+      bool is_all = v.op == "&&" && v.left && v.right;
+      bool is_any = v.op == "||" && v.left && v.right;
+      bool atom = !is_all && !is_any;
+      SemanticEvent part(ctx,
+                         atom     ? "constraint.atom"
+                         : is_all ? "constraint.all"
+                                  : "constraint.any",
+                         atom ? "temp.constr.atomic" : "temp.constr.op", v.loc);
+      if (!atom) {
+        if (part)
+          part.row()["operands"] = 2u;
+        if (visit(visit, *v.left) != is_all) {
+          if (part)
+            part.row()["skipped"] = 1u;
+          return part.satisfied(!is_all);
+        }
+        return part.satisfied(visit(visit, *v.right));
+      }
+      try {
+        auto res = v.substitute(ctx, def, scopes.back());
+        if (!res) {
+          if (template_depth && substitution_failure(res.error())) {
+            part.reject(res.error(), "substitution-failed");
+            return false;
+          }
+          part.reject(res.error());
+          throw res.error();
+        }
+        auto value = *res;
+        if (!value->type || value->type->k != K::Bool)
+          diagnostic(value->loc, "constraint expression must be of type bool",
+                     "E.constraint.type");
+        return part.satisfied(constant(ctx, value) != 0);
+      } catch (const Error &e) {
+        if (template_depth && substitution_failure(e)) {
+          part.reject(e, "substitution-failed");
+          return false;
+        }
+        part.reject(e);
+        throw;
+      }
+    };
+    try {
+      return decision.satisfied(eval(eval, *def.constraint_expr));
+    } catch (const Error &error) {
+      decision.reject(error);
+      throw;
+    }
+  }
   Parser p(ctx, def.constraint);
   p.scopes = def.environment;
   p.scopes.push_back(scopes.back());

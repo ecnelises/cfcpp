@@ -1124,6 +1124,56 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_constrained_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_constrained_templates.cppm",
+                         "semantic-constrained-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_constrained_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_constrained_templates.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_constrained_templates.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"constraint"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_constrained_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_constrained_templates.cfmi",
+                        "semantic-constrained-templates.cpp")
+            for bad_src in (
+                "import semantic_constrained_templates;\nusing X = SmallBuf<0>;\n",
+                "import semantic_constrained_templates;\nBigBox<char> x{1};\n",
+                "import semantic_constrained_templates;\nusing Y = WideHead<int>;\n",
+            ):
+                with self.subTest(bad_src=bad_src.strip()):
+                    self.write("bad_constraint.cpp", bad_src)
+                    self.diagnostic(
+                        "E.template", *flags, "-fsyntax-only",
+                        "--module-file=semantic_constrained_templates.cfmi",
+                        "bad_constraint.cpp")
+            self.fixture("semantic_constrained_templates.cppm")
+            self.invoke("", "-c", "semantic_constrained_templates.cppm", "-o",
+                        "sct.o", "--module-semantic-only",
+                        "--module-output=sct.cfmi")
+            (self.path / "semantic_constrained_templates.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sct.cfmi",
+                        "semantic-constrained-templates.cpp", "sct.o", "-o",
+                        "sct-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sct-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_constrained_templates;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "SmallBuf")
+            t["constraint"]["left"]["left"]["index"] = 99
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_bases(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_bases.cppm",
@@ -3306,7 +3356,7 @@ int detail(int x);
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
                          "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
-                         "export template<class T> requires true using A = T;",
+                         "export template<class T> requires requires(T x) { x + 1; } using A = T;",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}"):
                 with self.subTest(decl=decl):

@@ -269,7 +269,9 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
           }
           pattern["record"] = std::move(rec);
         }
-        if (!t->constraint.empty())
+        if (t->constraint_expr && (semantic || t->constraint.empty()))
+          pattern["constraint_expr"] = t->constraint_expr->json();
+        else if (!t->constraint.empty())
           pattern["constraint"] = spell(t->constraint);
         if (!t->trailing.empty())
           pattern["trailing"] = spell(t->trailing);

@@ -52,7 +52,7 @@ Parser::select_specialization(const Template &primary,
                          reason ? &*reason : nullptr, &substitution);
       continue;
     }
-    if (!candidate->constraint.empty()) {
+    if (!candidate->constraint.empty() || candidate->constraint_expr) {
       scopes.push_back(binding);
       bool accepts = satisfies(*candidate, key);
       leave();

@@ -302,7 +302,8 @@ bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
 }
 
 bool TemplateMatch::resolved_arguments(const Template &def, size_t arity) {
-  if (def.owner || def.partial || !def.constraint.empty() ||
+  if (def.owner || def.partial ||
+      (!def.constraint.empty() && !def.constraint_expr) ||
       !def.trailing.empty() ||
       !std::ranges::all_of(def.params, [](const auto &p) {
         return !p.template_params && (p.type || DependentValue::supported(p));
