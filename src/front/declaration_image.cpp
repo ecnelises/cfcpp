@@ -550,6 +550,16 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
   return result;
 }
 
+Access read_access(const Json &row) {
+  if (row.get("access").null())
+    return Access::Public;
+  auto &s = row.at("access").str();
+  require(s == "public" || s == "protected" || s == "private");
+  return s == "private"     ? Access::Private
+         : s == "protected" ? Access::Protected
+                            : Access::Public;
+}
+
 // Check spelling only. In particular, no qualified name may inject
 // a source fragment or escape the provider's namespace.
 void identifier(const string &id, const Dialect &dialect,
@@ -594,9 +604,12 @@ Json ModuleDeclarations::json() const {
                                  {"exported", alias.exported}});
   for (auto &[name, r] : records) {
     Json::Array bases, fields, methods;
-    for (auto &b : r.bases)
-      bases.emplace_back(
-          Json{{"type", describe(b.type)}, {"location", site(b.location)}});
+    for (auto &b : r.bases) {
+      Json brow{{"type", describe(b.type)}, {"location", site(b.location)}};
+      if (b.access != Access::Public)
+        brow["access"] = access_name(b.access);
+      bases.push_back(std::move(brow));
+    }
     for (auto &f : r.fields) {
       Json row{{"name", f.name},
                {"location", site(f.location)},
@@ -605,6 +618,8 @@ Json ModuleDeclarations::json() const {
                {"width", f.width},
                {"mutable", f.mutable_field},
                {"no_unique_address", f.no_unique_address}};
+      if (f.access != Access::Public)
+        row["access"] = access_name(f.access);
       if (f.expression)
         row["expression"] = f.expression->json();
       else if (f.has_initializer)
@@ -643,6 +658,8 @@ Json ModuleDeclarations::json() const {
                 {"noexcept", m.no_throw},
                 {"explicit_noexcept", m.explicit_noexcept},
                 {"noreturn", m.no_return}};
+      if (m.access != Access::Public)
+        mrow["access"] = access_name(m.access);
       if (m.ref_qualifier != K::Void)
         mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
       if (!inits.empty())
@@ -952,7 +969,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       for (auto &b : row.at("bases").array()) {
         auto btype = type(b.at("type"));
         require(btype.record && btype.layers.empty());
-        record.bases.push_back({std::move(btype), site(b)});
+        record.bases.push_back({std::move(btype), site(b), read_access(b)});
       }
     }
     FileSet seen;
@@ -971,6 +988,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                  member.at("width").integer(),
                  member.at("mutable").boolean(),
                  member.at("no_unique_address").boolean()};
+      item.access = read_access(member);
       if (!member.get("expression").null()) {
         require(!field.empty() && !record.is_union &&
                 member.get("initializer").null());
@@ -995,6 +1013,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         Method m;
         m.name = mrow.at("name").str();
         m.location = site(mrow);
+        m.access = read_access(mrow);
         m.result = type(mrow.at("result"));
         m.is_ctor = mrow.at("ctor").boolean();
         m.is_dtor = mrow.at("dtor").boolean();

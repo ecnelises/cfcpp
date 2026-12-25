@@ -2985,3 +2985,9 @@ clause = "dcl.link"
 claim = "Exported extern \"C\" free functions retain unmangled C symbol linkage and default arguments across semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-c-link"]
+
+[semantic-access-control]
+clause = "class.access"
+claim = "Private, protected, and public access specifiers on bases, fields, and methods round-trip and remain enforced across semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-access-control"]

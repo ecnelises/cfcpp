@@ -114,10 +114,12 @@ struct ModuleDeclarations {
     bool has_initializer = false;
     string initializer;
     ValuePattern expression;
+    Access access = Access::Public;
   };
   struct Base {
     Type type;
     Loc location;
+    Access access = Access::Public;
   };
   struct MemberInit {
     string target;
@@ -143,6 +145,7 @@ struct ModuleDeclarations {
     bool no_return = false;
     K ref_qualifier = K::Void;
     vector<MemberInit> initializers;
+    Access access = Access::Public;
   };
   struct Aggregate {
     Loc location;

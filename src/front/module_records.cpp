@@ -312,10 +312,9 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *b : r.bases) {
-    if (b->is_virtual_base || b->access != Access::Public ||
-        !b->type->object() || b->type->unit_local ||
+    if (b->is_virtual_base || !b->type->object() || b->type->unit_local ||
         !b->type->record->complete || b->type->record->is_union)
-      unsupported(b->loc, "a private, protected, or virtual base class");
+      unsupported(b->loc, "a virtual or unsupported base class");
   }
   Aggregate result{r.loc,
                    r.declared_alignment.requested,
@@ -326,14 +325,13 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                    r.is_final};
   for (auto *b : r.bases)
     result.bases.push_back(
-        {Type::capture(ctx, scope, b->type, b->loc), b->loc});
+        {Type::capture(ctx, scope, b->type, b->loc), b->loc, b->access});
   FileSet earlier;
   auto add = [&](Variable *v) {
     if (v->is_base)
       return;
-    if (v->access != Access::Public || v->anonymous_union || v->indeterminate ||
-        v->storage != Storage::Field)
-      unsupported(v->loc, "a non-public or unsupported field");
+    if (v->anonymous_union || v->indeterminate || v->storage != Storage::Field)
+      unsupported(v->loc, "an unsupported field");
     Field field{v->name,
                 v->loc,
                 Type::capture(ctx, scope, v->type, v->loc),
@@ -341,6 +339,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                 v->bit_width,
                 v->mutable_field,
                 v->no_unique_address};
+    field.access = v->access;
     if (v->has_initializer()) {
       if (!v->init || v->pending_default || v->type->ref() ||
           v->type->is_volatile || v->type->incomplete())
@@ -439,15 +438,16 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   if (r.declaration_count != data_count + r.padding.size() + r.methods.size())
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *m : r.methods) {
-    if (m->access != Access::Public || m->is_virtual || m->is_deleted ||
-        m->function_template || m->contracts || m->coroutine || m->conversion ||
+    if (m->is_virtual || m->is_deleted || m->function_template ||
+        m->contracts || m->coroutine || m->conversion ||
         m->name.ends_with("::operator") || m->immediate)
-      unsupported(m->loc, "a non-public, virtual, or unsupported member");
+      unsupported(m->loc, "a virtual or unsupported member");
     if (m->dtor && !m->defaulted)
       unsupported(m->loc, "a user-provided destructor");
     Method entry;
     entry.name = unqualified(m->name);
     entry.location = m->loc;
+    entry.access = m->access;
     entry.result = Type::capture(ctx, scope, m->result, m->loc);
     entry.is_ctor = m->ctor;
     entry.is_dtor = m->dtor;
@@ -502,8 +502,12 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
               {string(ModuleVisibility::relative(stmt->var->type->plain->name)),
                true, std::move(node)});
         } else {
-          auto ex = extract_field_expr(ctx, scope, val, m->self, r, earlier, 0,
-                                       &m->params);
+          auto expr_self = (stmt->var->init && val == stmt->var->init &&
+                            stmt->var->initializer_self)
+                               ? stmt->var->initializer_self
+                               : m->self;
+          auto ex = extract_field_expr(ctx, scope, val, expr_self, r, earlier,
+                                       0, &m->params);
           if (!ex)
             unsupported(m->loc, "an unsupported member initializer");
           entry.initializers.push_back({stmt->var->is_base
@@ -609,7 +613,7 @@ void ModuleDeclarations::define_records(Context &ctx,
                                base_entry.location, Storage::Field);
       base->is_base = true;
       base->owner = &r;
-      base->access = Access::Public;
+      base->access = base_entry.access;
       base->is_virtual_base = false;
       r.align = std::max(r.align, btype->align());
       base->offset = int(align_up(r.size, btype->align()));
@@ -652,6 +656,7 @@ void ModuleDeclarations::define_records(Context &ctx,
         invalid(loc, "invalid bit-field");
       auto v = ctx.variable(f.name, type, loc, Storage::Field);
       v->owner = &r;
+      v->access = f.access;
       v->declared_at = ++r.declaration_count;
       v->alignment = f.alignment;
       v->bit_width = f.width;
@@ -713,7 +718,7 @@ void ModuleDeclarations::define_records(Context &ctx,
       f.name = r.name + "::" + m.name;
       f.loc = m.location;
       f.owner = &r;
-      f.access = Access::Public;
+      f.access = m.access;
       f.result = m.result.intern(ctx, scope, m.location);
       f.ctor = m.is_ctor;
       f.dtor = m.is_dtor;

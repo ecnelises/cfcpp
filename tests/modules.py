@@ -898,6 +898,64 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_access_control(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_access_control.cppm",
+                         "semantic-access-control.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_access_control.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_access_control.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_access_control.cfmi").read_text())
+            (self.path / "semantic_access_control.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_access_control.cfmi",
+                        "semantic-access-control.cpp")
+            for expr, code in (
+                    ("int f(Account &a){return a.secret;}", "E.member.access"),
+                    ("int f(Account &a){return a.bonus;}", "E.member.access"),
+                    ("int f(Account &a){return a.secret_add(1);}",
+                     "E.member.access"),
+                    ("int f(PrivateDerived &d){return d.val;}",
+                     "E.class.conversion")):
+                with self.subTest(expr=expr):
+                    self.write("bad_access.cpp",
+                               "import semantic_access_control;\n" + expr)
+                    self.diagnostic(code, *flags, "-fsyntax-only",
+                                    "--module-file=semantic_access_control.cfmi",
+                                    "bad_access.cpp")
+            self.fixture("semantic_access_control.cppm")
+            self.invoke("", "-c", "semantic_access_control.cppm", "-o",
+                        "sac.o", "--module-semantic-only",
+                        "--module-output=sac.cfmi")
+            (self.path / "semantic_access_control.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sac.cfmi",
+                        "semantic-access-control.cpp", "sac.o", "-o", "sac-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sac-app"], timeout=15).returncode,
+                42)
+            self.write("use.cpp", "import semantic_access_control;")
+            def bad_field_access(d):
+                r = next(x for x in d["records"] if x["name"] == "Account")
+                r["fields"][0]["access"] = "friend"
+            def bad_base_access(d):
+                r = next(x for x in d["records"]
+                         if x["name"] == "PrivateDerived")
+                r["bases"][0]["access"] = "friend"
+            def bad_method_access(d):
+                r = next(x for x in d["records"] if x["name"] == "Account")
+                r["methods"][0]["access"] = "friend"
+            for corrupt in (bad_field_access, bad_base_access,
+                            bad_method_access):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_c_link(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_c_link.cppm", "semantic-c-link.cpp"):
@@ -2011,7 +2069,7 @@ int detail(int x);
             for decl in ("static int x;", "inline int x;",
                          "int f(); const int &ref = f();", 'constexpr auto p = "x";',
                          "export struct X{virtual int f();};", "static int ext(); struct X{int a = ext();};",
-                         "struct X{private: int x;};", "struct X{static int x;};",
+                         "struct X{static int x;};",
                          "struct X{using T = int;};",
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
