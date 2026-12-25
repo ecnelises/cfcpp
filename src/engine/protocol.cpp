@@ -72,14 +72,17 @@ void stream(Json &report, string name, string data) {
 }
 
 Json profile(const Dialect &d) {
-  Array proposals;
+  Array proposals, resolutions;
   for (auto &paper : d.proposals)
     proposals.emplace_back(paper);
+  for (auto &id : d.resolutions)
+    resolutions.emplace_back(id);
   return {{"schema", "cfcpp.profile/1"},
           {"edition", d.name()},
           {"draft", d.draft()},
           {"defect_policy", "implementation"},
           {"proposals", std::move(proposals)},
+          {"resolutions", std::move(resolutions)},
           {"target", "vm"},
           {"execution", "checked"},
           {"abi", "lp64-le-checked"},
@@ -87,8 +90,8 @@ Json profile(const Dialect &d) {
           {"coverage", "partial"}};
 }
 Json resolve(const Json &input, Dialect &d) {
-  keys(input, {"edition", "draft", "defect_policy", "proposals", "target",
-               "execution"});
+  keys(input, {"edition", "draft", "defect_policy", "proposals", "resolutions",
+               "target", "execution"});
   auto parsed = Dialect::parse(text(input, "edition", "c++23"));
   if (!parsed)
     invalid(parsed.error().what());
@@ -102,12 +105,18 @@ Json resolve(const Json &input, Dialect &d) {
     for (auto &paper : input.at("proposals").array())
       if (auto status = d.enable(paper.str()); !status)
         invalid(status.error().what());
+  if (has(input, "resolutions"))
+    for (auto &id : input.at("resolutions").array())
+      if (auto status = d.apply_resolution(id.str()); !status)
+        invalid(status.error().what());
   auto p = profile(d);
   auto policy = text(input, "defect_policy", "implementation");
   if (policy == "as-written") {
+    if (!d.resolutions.empty())
+      invalid("as-written conflicts with explicit issue resolutions");
     p["requested_defect_policy"] = policy;
     p["unresolved"] =
-        Array{"backported defect resolutions are not separately selectable"};
+        Array{"the full set of backported defects cannot be disabled"};
   } else if (policy != "implementation")
     invalid("unsupported defect policy");
   return p;
@@ -384,6 +393,7 @@ Json capabilities() {
       {"result", "cfcpp.result/1"},
       {"operations", Array{"capabilities", "profile.resolve", "check", "run"}},
       {"profiles", std::move(profiles)},
+      {"experiments", Dialect::available()},
       {"observations", Array{"diagnostics", "result", "lifetime",
                              "specializations", "overloads"}},
       {"request_bytes", int(request_bytes)},

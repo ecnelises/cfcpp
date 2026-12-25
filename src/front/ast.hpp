@@ -383,6 +383,7 @@ struct Record {
   // The presence of a constructor template affects aggregate status even
   // before any specialization has entered the method table.
   bool has_constructor_template = false;
+  bool has_provided_constructor_template = false;
   bool has_constexpr_constructor_template = false;
   bool is_final = false, abstract = false, virtual_destructor = false;
   Function *deallocation = nullptr;

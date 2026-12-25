@@ -6,6 +6,8 @@ import unittest
 
 
 MODE = "-std=future"
+ISSUE = "CWG3189-20260519"
+RESOLUTION = "--resolution=" + ISSUE
 META = {"standard": "future", "base_standard": "c++26", "base_draft": "n5050",
         "proposals": []}
 SOURCE = """#if !defined(__CFCPP_FUTURE__) || __cplusplus != 202603L
@@ -23,6 +25,9 @@ def make_future(tool):
         def test_registry(self):
             catalog = json.loads(tool("", "--list-proposals"))
             papers = catalog.pop("proposals")
+            issue, = catalog.pop("resolutions")
+            self.assertEqual(issue["id"], ISSUE)
+            self.assertTrue(issue["scope"] and Path(issue["evidence"]).is_file())
             self.assertEqual(catalog, {"format": "cfcpp.proposals/1",
                                        **{k: META[k] for k in META if k != "proposals"}})
             ids = [paper["paper"] for paper in papers]
@@ -39,6 +44,85 @@ def make_future(tool):
                     self.assertEqual(err["code"], "E.driver.proposal")
                     self.assertIn("unavailable" if args[-1] == MODE or args[-1] == "--proposal="
                                   else "require", err["message"])
+
+        def test_resolution(self):
+            src = Path("examples/union-destructor.cpp").read_text()
+            args = (RESOLUTION.lower(), MODE, "--resolution", ISSUE)
+            for options in (("-std=c++26",), (MODE,)):
+                error = json.loads(tool("", *options, "--json", "--run", "-", input=src, ok=False))
+                self.assertEqual(error["code"], "E.dtor.deleted")
+            matrix = json.loads(tool("check", "--matrix", *args, "-", input=src))
+            rows = matrix["sources"][0]["modes"]
+            self.assertEqual([r["status"] for r in rows], ["accepted"] * 2 + ["rejected", "accepted"])
+            for row in rows[:3]:
+                self.assertNotIn("resolutions", row)
+            self.assertEqual(rows[3]["resolutions"], [ISSUE])
+            extra = """#ifndef __CFCPP_RESOLUTION_CWG3189_20260519__
+#error missing resolution
+#endif
+#include <type_traits>
+struct Busy { ~Busy() {} };
+struct Deleted { ~Deleted() = delete; };
+struct Private { private: ~Private() = default; };
+struct Key {};
+union Plain { int a; Busy b; };
+union Extra { int a; Busy b; Extra() = default; Extra(Key); };
+union Nested { int a; Busy b[2][3]; Nested(int); };
+union Initialized { int a; Busy b{}; };
+union Empty { int a; Deleted b; };
+union Used { int a; Deleted b; Used(int); };
+union Hidden { int a; Private b; Hidden(int); };
+union Explicit { int a; Busy b; Explicit(int); ~Explicit() {} };
+union NoDefault { int a; NoDefault() = delete; };
+union Overloads { int a; Overloads(int = 2); Overloads(double = 3.0); };
+union Template { int a; Busy b; template<class T> Template(T); };
+union Removed { int a; Busy b; template<class T> Removed(T) = delete; };
+struct Holder { union { int a; Busy b; }; Holder(int); };
+struct Defaulted { union { int a; Busy b; }; Defaulted() = default; };
+struct Ordinary { Deleted object; };
+static_assert(std::is_trivially_destructible_v<Plain>);
+static_assert(!std::is_destructible_v<Extra>);
+static_assert(!std::is_destructible_v<Nested>);
+static_assert(!std::is_destructible_v<Initialized>);
+static_assert(std::is_trivially_destructible_v<Empty>);
+static_assert(!std::is_destructible_v<Used>);
+static_assert(!std::is_destructible_v<Hidden>);
+static_assert(std::is_destructible_v<Explicit>);
+static_assert(std::is_trivially_destructible_v<NoDefault>);
+static_assert(std::is_trivially_destructible_v<Overloads>);
+static_assert(!std::is_destructible_v<Template>);
+static_assert(std::is_destructible_v<Removed>);
+static_assert(!std::is_destructible_v<Holder>);
+static_assert(std::is_trivially_destructible_v<Defaulted>);
+static_assert(!std::is_destructible_v<Ordinary>);
+"""
+            result = json.loads(tool("", *args, "--run", "--json", "-", input=extra + src))
+            self.assertEqual((result["result"], result["resolutions"]), (42, [ISSUE]))
+            for bad in ((RESOLUTION,), (MODE, "--resolution=CWG3189"),
+                        (MODE, "--resolution=CWG3189-20260520"), (MODE, "--resolution="),
+                        (MODE, RESOLUTION, "-std=c++26")):
+                result = json.loads(tool("", "--json", *bad, "-", input="", ok=False))
+                self.assertEqual(result["code"], "E.driver.resolution")
+
+        def test_resolution_roundtrip(self):
+            src = Path("examples/union-destructor.cpp").read_text()
+            flags = (MODE, RESOLUTION, "--proposal=P1280R2")
+            ir = tool("fe", *flags, "--target=vm", "-", input=src)
+            module = json.loads(ir)
+            self.assertEqual((module["resolutions"], module["proposals"]), ([ISSUE], ["P1280R2"]))
+            image = tool("codegen", "--link", "-o", "-", "-", input=tool("opt", "-O2", input=ir))
+            result = json.loads(tool("vm", *flags, input=image))
+            self.assertEqual((result["resolutions"], result["result"]), ([ISSUE], 42))
+            error = tool("vm", MODE, "--proposal=P1280R2", "--json", input=image, ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.ir.dialect")
+            for damaged in ([], [ISSUE, ISSUE], [ISSUE.lower()], ["CWG3189-20260520"], None, ISSUE):
+                data = json.dumps(dict(module, resolutions=damaged))
+                error = tool("opt", "--verify", "--json", input=data, ok=False)
+                self.assertEqual(json.loads(error)["code"], "E.ir.dialect")
+            plain = json.loads(tool("fe", "-std=c++26", "--target=vm", "-", input="int n;"))
+            error = tool("opt", "--verify", "--json", input=json.dumps(dict(plain, resolutions=[ISSUE])),
+                         ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.ir.dialect")
 
         def test_integer_literals(self):
             for revision in range(3):
@@ -106,7 +190,8 @@ int main() { return 42i8; }
                                          input=no_using.replace("int main", "using namespace std; int main"),
                                          ok=False))
                 self.assertEqual(result["code"], "E.literal.suffix")
-            for macro in ("__CFCPP_PROPOSAL_P1280R0__", "__CFCPP_FUTURE__"):
+            for macro in ("__CFCPP_PROPOSAL_P1280R0__", "__CFCPP_FUTURE__",
+                          "__CFCPP_RESOLUTION_CWG3189_20260519__"):
                 for opt, code in ((["-D" + macro], ""), (["-U" + macro], ""),
                                   ([], f"#define {macro} 1\n"), ([], f"#undef {macro}\n")):
                     result = json.loads(tool("", *flags, "--run", "--json", *opt, "-",

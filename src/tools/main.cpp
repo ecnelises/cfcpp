@@ -41,13 +41,14 @@ string usage() {
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
-  --list-proposals  --proposal=PnnnnRn (requires -std=future)
+  --list-proposals  --proposal=PnnnnRn  --resolution=CWGnnnn-YYYYMMDD
+                    (selections require -std=future)
   --list-targets  --version  --json  --pretty  --help
 )";
 }
 } // namespace
 Result<void> Options::parse(int argc, char **argv) {
-  vector<string> requested;
+  vector<string> requested, resolutions;
   tool = fs::path(argv[0]).filename();
   string_view first = argc >= 2 ? argv[1] : "";
   if (tool == "cfcpp" && (first == "--request" || first == "--replay")) {
@@ -81,7 +82,7 @@ Result<void> Options::parse(int argc, char **argv) {
     // Normalize options taking a separate argument before dispatch. This
     // keeps a missing argument on the ordinary diagnostic path.
     if (a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-L" ||
-        a == "-l" || a == "--entry" || a == "--proposal" || a == "--target" ||
+        a == "-l" || a == "--entry" || a == "--proposal" || a == "--resolution" || a == "--target" ||
         a == "--module-file" || a == "--module-path" ||
         a == "--module-output" || a == "-target") {
       if (++i >= argc)
@@ -114,6 +115,8 @@ Result<void> Options::parse(int argc, char **argv) {
       action = Action::Proposals;
     else if (a.starts_with("--proposal="))
       requested.push_back(value());
+    else if (a.starts_with("--resolution="))
+      resolutions.push_back(value());
     else if (a == "--list-targets" || a == "--print-targets")
       action = Action::Targets;
     else if (a == "--json" || a == "-fdiagnostics-format=json")
@@ -262,6 +265,9 @@ Result<void> Options::parse(int argc, char **argv) {
   }
   for (auto &paper : requested)
     if (auto result = dialect.enable(std::move(paper)); !result)
+      return result;
+  for (auto &id : resolutions)
+    if (auto result = dialect.apply_resolution(std::move(id)); !result)
       return result;
   if (vm_input && vm_input_file)
     return failure("choose either --stdin or --input");

@@ -2061,7 +2061,7 @@ void Parser::function_body(Function *f) {
         if (f->owner->abstract && field->is_virtual_base)
           continue;
         // [class.base.init] Check potential cleanup in the constructor's
-        // access context. Variant members are not potentially constructed.
+        // access context, omitting the synthetic anonymous union holder.
         require_part(field);
         if (set_dynamic && !field->is_base) {
           prelude.push_back(ctx.make(N::SetDynamic, f->loc));

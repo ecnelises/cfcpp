@@ -90,6 +90,7 @@ struct Dialect {
   int year = 23;
   bool future = false;
   vector<string> proposals;
+  vector<string> resolutions;
   int macro() const {
     return year == 20 ? 202002 : year == 23 ? 202302 : 202603;
   }
@@ -104,6 +105,8 @@ struct Dialect {
   static Json available();
   [[nodiscard]] Result<void> enable(string paper);
   bool enabled(string_view paper) const;
+  [[nodiscard]] Result<void> apply_resolution(string id);
+  bool applies(string_view id) const;
   Json describe(Json info) const;
 };
 } // namespace cf

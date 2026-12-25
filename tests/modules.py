@@ -35,6 +35,23 @@ def module_suite(tool):
             self.assertEqual((result["result"], result["stdout"], result["stderr"]),
                              (expected, "", ""))
 
+        def test_issue_resolution(self):
+            self.write("unions.cppm", """export module unions;
+export union Number {
+  Number(int n) : n(n) {}
+  int n;
+};
+""")
+            self.write("use.cpp", "import unions;\nint main() { Number x(42); return x.n; }")
+            flags = ("-std=future", "--target=vm", "--resolution=CWG3189-20260519")
+            self.invoke("", *flags, "--precompile", "unions.cppm", "-o", "unions.cfmi")
+            image = json.loads((self.path / "unions.cfmi").read_text())
+            self.assertEqual(image["resolutions"], ["CWG3189-20260519"])
+            (self.path / "unions.cppm").unlink()
+            self.check_result(*flags, "--module-file=unions.cfmi", "use.cpp")
+            self.diagnostic("E.module.dialect", *flags[:2], "-fsyntax-only",
+                            "--module-file=unions.cfmi", "use.cpp")
+
         def test_separate_compilation(self):
             for path in ("math.cppm", "math.cppu", "implementation.cpp"):
                 self.fixture(path)

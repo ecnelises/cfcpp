@@ -17,6 +17,7 @@
         "target": {"const": "vm"},
         "execution": {"const": "checked"},
         "proposals": {"type": "array", "items": {"type": "string", "pattern": "^[Pp][0-9]+[Rr][0-9]+$"}},
+        "resolutions": {"type": "array", "items": {"type": "string", "pattern": "^[Cc][Ww][Gg][0-9]+-[0-9]{8}$"}},
         "defect_policy": {"enum": ["as-written", "implementation"]}
       }
     },

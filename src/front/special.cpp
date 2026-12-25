@@ -107,6 +107,7 @@ void Parser::complete_special_members(Record &r) {
   auto &dtor = r.destructor;
   bool virtual_dtor = false;
   bool declared_ctor = false;
+  bool provided_ctor = r.has_provided_constructor_template;
   Overloads defaults;
   bool dynamic = !r.virtual_bases.empty();
   for (auto f : r.methods) {
@@ -117,6 +118,7 @@ void Parser::complete_special_members(Record &r) {
     }
     if (f->ctor) {
       declared_ctor = true;
+      provided_ctor |= !f->defaulted && !f->is_deleted;
       if (f->params.empty() || f->params.front()->has_initializer())
         defaults.push_back(f);
     }
@@ -137,6 +139,7 @@ void Parser::complete_special_members(Record &r) {
   ctor.trivial = !dynamic && (!r.has_constructor_template || ctor.method);
   dtor.trivial = !virtual_dtor;
   const bool relaxed_union = r.is_union && ctx.opt.dialect.year >= 26;
+  const bool revised = ctx.opt.dialect.applies("CWG3189-20260519");
   const bool initialized_union =
       r.is_union && std::ranges::any_of(r.fields, [](auto field) {
         return field->has_initializer();
@@ -157,18 +160,38 @@ void Parser::complete_special_members(Record &r) {
              !method->owner->permits(method->access, &r, caller,
                                      field->is_base ? &r : method->owner);
     };
-    if (unavailable(sub_dtor.method, dtor.method))
-      sub_dtor.deleted = true;
     dtor.no_throw &= sub_dtor.no_throw;
-    if (!relaxed_union) {
-      dtor.trivial &= sub_dtor.trivial;
-      dtor.deleted |= sub_dtor.deleted || (r.is_union && !sub_dtor.trivial);
-    } else if (field->has_initializer() && !sub_dtor.trivial)
-      dtor.deleted = true;
-
     all_const &= elem->is_const;
-    if (!relaxed_union || field->has_initializer())
-      ctor.deleted |= sub_dtor.deleted;
+    if (revised && (r.is_union || field->anonymous_union)) {
+      // CWG3189 considers variants in the enclosing union-like class.
+      // The synthetic anonymous union holder has no user-written
+      // constructors of its own and is not itself a variant.
+      auto variant = [&](Variable *part) {
+        auto operation = destruction_of(part->type);
+        if (provided_ctor || part->has_initializer())
+          dtor.deleted |= operation.deleted || !operation.trivial ||
+                          unavailable(operation.method, dtor.method);
+        if (part->has_initializer())
+          ctor.deleted |= operation.deleted ||
+                          unavailable(operation.method, ctor.method);
+      };
+      if (field->anonymous_union) {
+        for (auto part : t->record->fields)
+          variant(part);
+      } else
+        variant(field);
+    } else {
+      if (!relaxed_union) {
+        dtor.trivial &= sub_dtor.trivial;
+        dtor.deleted |= sub_dtor.deleted ||
+                        unavailable(sub_dtor.method, dtor.method) ||
+                        (r.is_union && !sub_dtor.trivial);
+      } else if (field->has_initializer() && !sub_dtor.trivial)
+        dtor.deleted = true;
+      if (!relaxed_union || field->has_initializer())
+        ctor.deleted |= sub_dtor.deleted ||
+                        unavailable(sub_dtor.method, ctor.method);
+    }
     if (field->has_initializer()) {
       ctor.trivial = false;
       ctor.no_throw &= !can_throw(field->init);
@@ -195,7 +218,8 @@ void Parser::complete_special_members(Record &r) {
   // [class.default.ctor] Anonymous unions have no implicitly declared
   // default constructor. Their enclosing class initializes the variant
   // itself. Do not apply a named union's constructor test to that slot.
-  if (relaxed_union && !r.anonymous_union && (ctor.deleted || !ctor.trivial))
+  if (relaxed_union && !revised && !r.anonymous_union &&
+      (ctor.deleted || !ctor.trivial))
     dtor.deleted = true;
   finish(dtor);
   if (!dtor.no_throw && !dtor.deleted) {

@@ -15,6 +15,10 @@ Tokens line_tokens(string_view text, Dialect d) {
   std::erase_if(tokens, [](const Token &t) { return t.kind == Kind::Newline; });
   return tokens;
 }
+bool profile_macro(string_view name) {
+  return name == "__CFCPP_FUTURE__" || name.starts_with("__CFCPP_PROPOSAL_") ||
+         name.starts_with("__CFCPP_RESOLUTION_");
+}
 } // namespace
 void check_macro_name(const Token &origin, int year, bool object_like) {
   // [cpp.replace.general] likely and unlikely admit function-like
@@ -23,7 +27,7 @@ void check_macro_name(const Token &origin, int year, bool object_like) {
   if (!object_like && (name == "likely" || name == "unlikely"))
     return;
   auto reserved = [&] {
-    if (name == "__CFCPP_FUTURE__" || name.starts_with("__CFCPP_PROPOSAL_"))
+    if (profile_macro(name))
       return true;
     if (keyword(name) || alternative(name) != name ||
         attribute_version(name, year))
@@ -122,6 +126,10 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
     add("__CFCPP_FUTURE__");
     for (const auto &paper : opt.dialect.proposals)
       add("__CFCPP_PROPOSAL_" + paper + "__");
+    for (auto issue : opt.dialect.resolutions) {
+      std::replace(issue.begin(), issue.end(), '-', '_');
+      add("__CFCPP_RESOLUTION_" + issue + "__");
+    }
   }
   add("__STDC_HOSTED__", opt.freestanding ? "0" : "1");
   if (!opt.freestanding)
@@ -184,7 +192,7 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
   }
   for (auto &[op, arg] : opt.defines) {
     if (op == 'U') {
-      if (arg == "__CFCPP_FUTURE__" || arg.starts_with("__CFCPP_PROPOSAL_"))
+      if (profile_macro(arg))
         fail({}, "cannot undefine language profile macro '" + arg + "'",
              "E.cpp.macro");
       macros.erase(arg);

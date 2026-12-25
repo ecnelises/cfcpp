@@ -54,6 +54,37 @@ the whole addition. Today's entries are independent revisions of a
 single paper. [Embedding tests](../tests/embedding.cpp) also exercise
 dependency graphs with synthetic entries.
 
+## Dated issue resolutions
+
+The `future` profile accepts a separate, date-pinned selection for
+[CWG 3189](https://cplusplus.github.io/CWG/issues/3189.html).
+This experiment implements the May 19, 2026 proposed deletion test
+for defaulted destructors of union-like classes. It leaves the
+[N5050 rule](https://timsong-cpp.github.io/cppwp/n5050/class.dtor#7)
+in place in ordinary C++26 and in a plain `future` profile.
+
+```sh
+build/bin/cfcpp-check --matrix -std=future --resolution=CWG3189-20260519 examples/union-destructor.cpp
+python3 scripts/request.py --std future --resolution CWG3189-20260519 examples/union-destructor.cpp |
+  build/bin/cfcpp --request
+```
+
+The [example](../examples/union-destructor.cpp) contains two unions
+whose variants are scalars. One has a default member initializer and
+the other has only a converting constructor. N5050 deletes the implicit
+destructors. With the issue enabled the program returns 42. A variant
+of class type needs additional checks when it has a default member
+initializer or the containing class has a user-provided constructor.
+The tests include arrays and variants declared by anonymous unions.
+
+Use `--list-proposals` to inspect available resolutions and their scope.
+The driver accepts repeated and lowercase options. The resolved list
+is sorted and unique, separately from the selected papers. The profile
+defines `__CFCPP_RESOLUTION_CWG3189_20260519__`. Unknown dates,
+selection outside `future` and requests combining a selection with
+`defect_policy: as-written` fail. A single selection does not recover
+every historical interpretation of a draft.
+
 ## Replay and Linking
 
 The following fields in CFIR collectively identify the current experimental configuration and remain stored within `module` when generating the VM image.
@@ -67,7 +98,10 @@ The following fields in CFIR collectively identify the current experimental conf
 }
 ```
 
-The IR reader validates the baseline, proposal list, and their normative order, requiring that any explicitly specified dialect matches the input. Merging CFIRs demands identical configurations, prohibiting the mixing of empty lists for `future` and `c++26`. This check is not performed when native object files are passed to the system linker, so build systems should include the dialect, baseline, and list in their cache keys.
+A nonempty resolution list adds `"resolutions": ["CWG3189-20260519"]`.
+A missing list preserves the original experimental profile. CFIR and
+module images must agree on the resolution set. The IR reader validates
+the baseline, proposal list, and their normative order, requiring that any explicitly specified dialect matches the input. Merging CFIRs demands identical configurations, prohibiting the mixing of empty lists for `future` and `c++26`. This check is not performed when native object files are passed to the system linker, so build systems should include the dialect, baseline, proposal list and dated resolutions in their cache keys.
 
 ## Verify the new proposal
 

@@ -32,6 +32,9 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
   for (const auto &paper : request.dialect.proposals)
     if (auto status = dialect->enable(paper); !status)
       return std::unexpected(std::move(status).error());
+  for (const auto &id : request.dialect.resolutions)
+    if (auto status = dialect->apply_resolution(id); !status)
+      return std::unexpected(std::move(status).error());
   if (*dialect != request.dialect)
     return failure("invalid language profile");
   if (request.target.arch == Target::Wasm64)

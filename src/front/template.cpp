@@ -856,7 +856,10 @@ void Parser::template_decl(bool external) {
       pos = saved;
       qualified_specialization(first, match, name);
     }
+    bool deleted_constructor = false;
     while (!is(";") && (def.variable || (!is("{") && !is("try")))) {
+      if (def.constructor && is("=") && peek(1).is("delete"))
+        deleted_constructor = true;
       if ((def.constructor || qualified_member) && is(":")) {
         skip_ctor_initializers();
         break;
@@ -872,6 +875,8 @@ void Parser::template_decl(bool external) {
       else
         pop();
     }
+    if (def.constructor && !deleted_constructor)
+      def.owner->has_provided_constructor_template = true;
     if (is("{") || is("try"))
       skip_statement();
     else

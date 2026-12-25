@@ -51,6 +51,12 @@ void proposal_selection() {
   expect(dialect.enable("p1280r1") && !dialect.enable("P1280R2") &&
              dialect.proposals == vector<string>{"P1280R1"},
          "conflict must leave the active profile unchanged");
+  expect(dialect.apply_resolution("cwg3189-20260519") &&
+             dialect.apply_resolution("CWG3189-20260519") &&
+             !dialect.apply_resolution("CWG3189-20260518") &&
+             dialect.resolutions == vector<string>{"CWG3189-20260519"} &&
+             dialect.applies("CWG3189-20260519") && dialect.enabled("P1280R1"),
+         "dated issue selections must be canonical and independent of papers");
 }
 
 void fixed_calendar() {

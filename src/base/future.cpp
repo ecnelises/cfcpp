@@ -25,6 +25,21 @@ constexpr Proposal registry[] = {{"P1280R0",
                                   "consteval least-width integers",
                                   "tests/future.py"}};
 
+// Date-stamped issue text can be tried without silently changing the draft.
+struct Resolution {
+  string_view id, title, url, scope;
+};
+constexpr Resolution issues[] = {
+    {"CWG3189-20260519", "Implicitly deleted destructors for union-like classes",
+     "https://cplusplus.github.io/CWG/issues/3189.html",
+     "variant subobjects and deletion of defaulted destructors"}};
+
+void uppercase(string &id) {
+  for (auto &c : id)
+    if (c >= 'a' && c <= 'z')
+      c = char(c - 'a' + 'A');
+}
+
 bool incompatible(const Proposal &a, const Proposal &b) {
   if (a.paper == b.paper)
     return false;
@@ -79,9 +94,7 @@ Result<vector<string>> experimental::resolve(std::span<const Proposal> catalog,
 Result<void> Dialect::enable(string paper) {
   if (!future)
     return failure("proposals require -std=future", "E.driver.proposal");
-  for (auto &c : paper)
-    if (c >= 'a' && c <= 'z')
-      c = char(c - 'a' + 'A');
+  uppercase(paper);
   auto resolved = experimental::resolve(registry, proposals, paper);
   if (!resolved)
     return std::unexpected(std::move(resolved).error());
@@ -91,8 +104,31 @@ Result<void> Dialect::enable(string paper) {
 bool Dialect::enabled(string_view paper) const {
   return future && std::ranges::find(proposals, paper) != proposals.end();
 }
+Result<void> Dialect::apply_resolution(string id) {
+  if (!future)
+    return failure("issue resolutions require -std=future",
+                   "E.driver.resolution");
+  uppercase(id);
+  if (std::ranges::find(issues, id, &Resolution::id) == std::end(issues))
+    return failure("unavailable resolution '" + id +
+                       "' (see --list-proposals)",
+                   "E.driver.resolution");
+  auto position = std::ranges::lower_bound(resolutions, id);
+  if (position == resolutions.end() || *position != id)
+    resolutions.insert(position, std::move(id));
+  return {};
+}
+bool Dialect::applies(string_view id) const {
+  return future && std::ranges::find(resolutions, id) != resolutions.end();
+}
 Json Dialect::available() {
-  Json::Array proposals;
+  Json::Array proposals, resolutions;
+  for (const auto &issue : issues)
+    resolutions.push_back({{"id", issue.id},
+                           {"title", issue.title},
+                           {"url", issue.url},
+                           {"scope", issue.scope},
+                           {"evidence", "tests/future.py"}});
   for (const auto &p : registry) {
     Json::Array dependencies, conflicts;
     for (auto id : p.dependencies)
@@ -113,6 +149,7 @@ Json Dialect::available() {
           {"standard", mode.name()},
           {"base_standard", mode.base()},
           {"base_draft", mode.draft()},
+          {"resolutions", std::move(resolutions)},
           {"proposals", std::move(proposals)}};
 }
 Json Dialect::describe(Json info) const {
@@ -124,6 +161,12 @@ Json Dialect::describe(Json info) const {
     for (auto &paper : proposals)
       active.emplace_back(paper);
     info["proposals"] = std::move(active);
+    if (!resolutions.empty()) {
+      Json::Array selected;
+      for (const auto &id : resolutions)
+        selected.emplace_back(id);
+      info["resolutions"] = std::move(selected);
+    }
   }
   return info;
 }
@@ -146,7 +189,8 @@ Result<Dialect> Dialect::from_ir(const Json &module) {
     mode = std::move(*parsed);
   }
   if (!mode.future) {
-    if (fields.contains("proposals") || fields.contains("base_standard") ||
+    if (fields.contains("proposals") || fields.contains("resolutions") ||
+        fields.contains("base_standard") ||
         fields.contains("base_draft"))
       return invalid("experimental metadata requires the future language mode");
     return mode;
@@ -167,6 +211,20 @@ Result<Dialect> Dialect::from_ir(const Json &module) {
   }
   if (requested != mode.proposals)
     return invalid("expected canonical proposal identifiers and dependencies");
+  if (fields.contains("resolutions")) {
+    auto selected = std::get_if<Json::Array>(&module.get("resolutions").data);
+    if (!selected || selected->empty())
+      return invalid("expected a nonempty list of issue resolutions");
+    for (const auto &value : *selected) {
+      auto id = std::get_if<string>(&value.data);
+      if (!id || (!mode.resolutions.empty() && *id <= mode.resolutions.back()))
+        return invalid("expected unique resolutions in canonical order");
+      if (auto status = mode.apply_resolution(*id); !status)
+        return invalid(status.error().what());
+      if (mode.resolutions.back() != *id)
+        return invalid("expected canonical resolution identifiers");
+    }
+  }
   return mode;
 }
 } // namespace cf
