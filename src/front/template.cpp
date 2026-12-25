@@ -432,7 +432,7 @@ void Parser::template_parameters(Template &def) {
                 (plain->object() && !plain->unit_local))) ||
               (indirection == K::Void && plain->object() &&
                !plain->unit_local && structural(plain) &&
-               plain->record->aggregate() && !plain->record->is_union))
+               plain->record->aggregate()))
             return finish(plain);
         }
         return nullptr;

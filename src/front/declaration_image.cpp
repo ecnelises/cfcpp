@@ -65,6 +65,13 @@ Json describe(const Description &type) {
                                        {"last", last}});
           item["addresses"] = std::move(bindings);
         }
+        if (!arg.object_active.empty()) {
+          Json::Array active;
+          for (auto &a : arg.object_active)
+            active.emplace_back(Json{
+                {"offset", a.offset}, {"type", a.type}, {"index", a.index}});
+          item["active"] = std::move(active);
+        }
         args.emplace_back(std::move(item));
       } else if (arg.enum_value_type) {
         args.emplace_back(Json{{"kind", "value"},
@@ -248,6 +255,17 @@ Description type(const Json &row, unsigned depth = 0) {
             item.object_addresses.emplace_back(
                 slot, target_name, b.at("offset").integer(),
                 b.at("first").integer(), b.at("last").integer());
+          }
+        }
+        if (!arg.get("active").null()) {
+          auto &active = arg.at("active").array();
+          require(!active.empty());
+          for (auto &a : active) {
+            auto off = a.at("offset").integer();
+            auto &tname = a.at("type").str();
+            auto idx = a.at("index").integer();
+            require(off >= 0 && !tname.empty() && idx >= 0);
+            item.object_active.push_back({off, tname, idx});
           }
         }
         result.arguments.push_back(std::move(item));

@@ -55,6 +55,56 @@ bool ModuleDeclarations::Object::valid_value(Ty type, string_view bytes,
   return !(type->ptr() || type->k == K::Null) || scalar_bits(bytes) == 0;
 }
 
+bool ModuleDeclarations::Object::valid_union_value(
+    Ty type, string_view bytes, const vector<ir::UnionState> &active,
+    int base_offset, size_t depth) {
+  if (depth >= ModuleDeclarations::max_layers || type->ref() ||
+      type->is_volatile || bytes.size() != size_t(type->size()))
+    return false;
+  if (type->array()) {
+    auto stride = type->elem->size();
+    for (int i = 0; i < type->count; ++i)
+      if (!valid_union_value(type->elem, bytes.substr(i * stride, stride),
+                             active, base_offset + i * stride, depth + 1))
+        return false;
+    return true;
+  }
+  if (type->object()) {
+    auto &record = *type->record;
+    if (!record.aggregate())
+      return false;
+    if (record.is_union) {
+      auto it = std::ranges::find_if(active, [&](const ir::UnionState &s) {
+        return s.offset == base_offset && s.type == record.name;
+      });
+      if (it == active.end())
+        return true;
+      if (it->index < 0 || size_t(it->index) >= record.fields.size())
+        return false;
+      auto field = record.fields[it->index];
+      auto part = field->type;
+      if (part->ref() || part->is_volatile)
+        return false;
+      if (field->is_bit_field())
+        return true;
+      return valid_union_value(part, bytes.substr(field->offset, part->size()),
+                               active, base_offset + field->offset, depth + 1);
+    }
+    for (auto field : record.fields) {
+      auto part = field->type;
+      if (part->ref() || part->is_volatile)
+        return false;
+      if (field->is_bit_field())
+        continue;
+      if (!valid_union_value(part, bytes.substr(field->offset, part->size()),
+                             active, base_offset + field->offset, depth + 1))
+        return false;
+    }
+    return true;
+  }
+  return valid_value(type, bytes, depth);
+}
+
 namespace {
 bool usable(const Variable &v, string_view bytes) {
   if (v.type->k == K::Ref)

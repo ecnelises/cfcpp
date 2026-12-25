@@ -29,6 +29,12 @@ struct ModuleDeclarations {
       bool object_arg = false;
       string object_bytes;
       vector<std::tuple<int, string, int, int, int>> object_addresses;
+      struct ActiveVariant {
+        int offset = 0;
+        string type;
+        int index = 0;
+      };
+      vector<ActiveVariant> object_active;
     };
     string base;
     bool constant = false, vol = false;
@@ -63,6 +69,9 @@ struct ModuleDeclarations {
     static string representation(const Variable &v);
     static uint64_t scalar_bits(string_view value);
     static bool valid_value(Ty type, string_view bytes, size_t depth = 0);
+    static bool valid_union_value(Ty type, string_view bytes,
+                                  const vector<ir::UnionState> &active,
+                                  int base_offset = 0, size_t depth = 0);
     static vector<Address> capture_fixups(const Context &ctx,
                                           const ModuleScope &scope, Ty type,
                                           const ir::Data &image,

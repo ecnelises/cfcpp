@@ -104,10 +104,13 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
                 !arg.value->var->image)
               unsupported(loc, "a concrete class template specialization");
             auto &img = *arg.value->var->image;
-            if (!img.active.empty() || !img.inactive.empty() ||
-                img.bytes.size() > Object::max_bytes ||
-                !Object::valid_value(param.value_type->plain, img.bytes))
+            if (!img.inactive.empty() || img.bytes.size() > Object::max_bytes ||
+                !Object::valid_union_value(param.value_type->plain, img.bytes,
+                                           img.active))
               unsupported(loc, "a concrete class template specialization");
+            if (!img.fixups.empty() && !img.active.empty())
+              unsupported(loc,
+                          "a union template argument with pointer relocations");
             auto captured = Object::capture_fixups(
                 ctx, scope, param.value_type->plain, img, loc);
             Argument item;
@@ -116,6 +119,18 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
             for (auto &a : captured)
               item.object_addresses.emplace_back(a.slot, a.target, a.offset,
                                                  a.first, a.last);
+            for (auto &state : img.active) {
+              if (state.offset < 0 || state.index < 0)
+                unsupported(loc, "a concrete class template specialization");
+              auto rel = ModuleVisibility::relative(state.type);
+              auto found = ctx.names.find(scope.prefix + "::" + string(rel));
+              if (found == ctx.names.end() || !found->second->object() ||
+                  !found->second->record->is_union ||
+                  found->second->plain->name != state.type)
+                unsupported(loc, "an unbound union template variant");
+              item.object_active.push_back(
+                  {state.offset, string(rel), state.index});
+            }
             result.arguments.push_back(std::move(item));
             continue;
           }
@@ -369,10 +384,30 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
         if (!param.value_type || !param.value_type->plain->object() ||
             !param.value_type->plain->record->complete ||
             !param.value_type->plain->record->aggregate() ||
-            param.value_type->plain->record->is_union ||
             !structural(param.value_type->plain) ||
-            arg.object_bytes.size() > Object::max_bytes ||
-            !Object::valid_value(param.value_type->plain, arg.object_bytes))
+            arg.object_bytes.size() > Object::max_bytes)
+          fail(loc, "invalid structural template argument in module interface",
+               "E.module.image");
+        if (!arg.object_addresses.empty() && !arg.object_active.empty())
+          fail(loc, "invalid union template relocation in module interface",
+               "E.module.image");
+        vector<ir::UnionState> active;
+        active.reserve(arg.object_active.size());
+        for (auto &a : arg.object_active) {
+          auto found = ctx.names.find(scope.prefix + "::" + a.type);
+          if (found == ctx.names.end() || !found->second->object() ||
+              !found->second->record->complete ||
+              !found->second->record->is_union || a.offset < 0 || a.index < 0 ||
+              size_t(a.index) >= found->second->record->fields.size() ||
+              size_t(a.offset) + size_t(found->second->size()) >
+                  arg.object_bytes.size())
+            fail(loc, "invalid union variant in module interface",
+                 "E.module.image");
+          active.push_back({a.offset, found->second->plain->name,
+                            found->second->size(), a.index});
+        }
+        if (!Object::valid_union_value(param.value_type->plain,
+                                       arg.object_bytes, active))
           fail(loc, "invalid structural template argument in module interface",
                "E.module.image");
         Variable temp{"template parameter",
@@ -382,6 +417,7 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
         temp.inline_storage = true;
         temp.image = static_storage(temp);
         temp.image->bytes = arg.object_bytes;
+        temp.image->active = std::move(active);
         vector<Object::Address> addresses;
         addresses.reserve(arg.object_addresses.size());
         for (auto &[slot, target_name, off, first, last] : arg.object_addresses)
@@ -592,8 +628,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       if (!param.type && param.value_type &&
           param.value_type->plain->object()) {
         auto t = param.value_type->plain;
-        if (!t->record->complete || !t->record->aggregate() ||
-            t->record->is_union || !structural(t))
+        if (!t->record->complete || !t->record->aggregate() || !structural(t))
           fail(entry.location,
                "invalid structural parameter type in module type template",
                "E.module.image");

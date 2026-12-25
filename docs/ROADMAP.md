@@ -82,11 +82,11 @@ library requirement with a reproducible example.
    aggregates and aggregate class templates, concrete class template
    specializations in exported signatures, aliases, records and objects
    (including named global object pointer/reference and structural
-   aggregate bindings),
+   aggregate class/union bindings),
    scoped, unscoped and opaque fixed-base enumerations, dependent array
    bounds, aggregate deduction and re-exported dependencies. Extend this
-   representation to non-constant member initializers and structural
-   unions or non-aggregate structural classes.
+   representation to non-constant member initializers and non-aggregate
+   structural classes.
 4. Extend the [reflection](reflection.md) evaluation context and staged
    aggregate definitions to layout, member, designator, trait,
    substitution and nested `define_aggregate` queries. Staged records

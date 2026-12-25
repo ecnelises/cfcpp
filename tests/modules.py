@@ -784,6 +784,53 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=cycle.cfmi", "use_cycle.cpp")
 
+        def test_semantic_structural_union_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("structural_union_templates.cppm",
+                         "semantic-structural-union-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "structural_union_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "structural_union_templates.cfmi")
+            saved = json.loads(
+                (self.path / "structural_union_templates.cfmi").read_text())
+            (self.path / "structural_union_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=structural_union_templates.cfmi",
+                        "semantic-structural-union-templates.cpp")
+            for std_flag in ("-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("structural_union_templates.cppm")
+                self.invoke("", std_flag, "-c",
+                            "structural_union_templates.cppm", "-o",
+                            f"union_{tag}.o", "--module-semantic-only",
+                            f"--module-output=union_{tag}.cfmi")
+                (self.path / "structural_union_templates.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=union_{tag}.cfmi",
+                            "semantic-structural-union-templates.cpp",
+                            f"union_{tag}.o", "-o", f"union_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"union_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import structural_union_templates;")
+            for corrupt in (
+                    lambda d: next(
+                        a for a in d["aliases"] if a["name"] == "IntTag")[
+                            "target"]["arguments"][0]["active"][0].update(
+                                index=99),
+                    lambda d: next(
+                        a for a in d["aliases"] if a["name"] == "ZeroDblTag")[
+                            "target"]["arguments"][0]["active"][0].update(
+                                type="Missing")):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_structural_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("structural_templates.cppm",
@@ -1533,7 +1580,7 @@ int detail(int x);
                          "export template<class T> struct A { int x = sizeof(T); };",
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
-                         "union U { int x; }; export template<U V> using A = int;",
+                         "struct S { int x; constexpr S(int v) : x(v) {} }; export template<S V> using A = int;",
                          "export template<int (*F)(int)> using A = int;",
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",

@@ -2843,3 +2843,9 @@ clause = "dcl.align"
 claim = "Power-of-two alignments up to 4096 bytes are enforced for globals, stack locals, arrays, members, dynamic allocation, and reflected aggregates across VM and native targets."
 support = "partial"
 positive = ["language/alignas-overaligned", "library/reflect-aggregate-overlap"]
+
+[semantic-structural-union-templates]
+clause = "temp.arg.nontype"
+claim = "Structural aggregate union non-type template parameters preserve active variant identity (including zero-initialized alternatives) through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-structural-union-templates"]

@@ -175,7 +175,7 @@ bool DependentValue::supported(const TemplateParam &param) {
   }
   if (plain->object() && !plain->unit_local &&
       !plain->name.contains(".__local.") && structural(plain) &&
-      plain->record->aggregate() && !plain->record->is_union)
+      plain->record->aggregate())
     return true;
   return false;
 }
