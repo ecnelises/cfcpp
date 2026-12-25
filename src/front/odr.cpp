@@ -15,6 +15,19 @@ string sequence(std::span<const Token> tokens) {
   return result;
 }
 
+void occurrences(DefaultSyntax::Sites &out, std::span<const Token> tokens,
+                 size_t offset = 0) {
+  for (size_t i = 0; i < tokens.size(); ++i)
+    if (tokens[i].template_site)
+      out.emplace_back(offset + i, tokens[i].template_site);
+}
+
+DefaultSyntax spelling(std::span<const Token> tokens) {
+  DefaultSyntax result{tokens.front().loc, sequence(tokens)};
+  occurrences(result.sites, tokens);
+  return result;
+}
+
 bool source_definition(std::span<const Token> tokens) {
   return !tokens.empty() && !tokens.front().library_body &&
          !tokens.back().library_body;
@@ -60,8 +73,7 @@ void DefinitionIndex::type_use(Definition &definition, Ty type,
 void DefinitionIndex::remember_default(Context &ctx, Expr root,
                                        std::span<const Token> tokens) {
   if (root && source_definition(tokens))
-    ctx.default_syntax.try_emplace(
-        root, DefaultSyntax{tokens.front().loc, sequence(tokens)});
+    ctx.default_syntax.try_emplace(root, spelling(tokens));
 }
 
 // The key is a source occurrence, not a type or a specialization.
@@ -97,8 +109,7 @@ void DefinitionIndex::remember_template_id(Context &ctx, unsigned site,
 bool DefinitionIndex::template_default(vector<DefaultUse> &out,
                                        const Template &pattern,
                                        const TemplateDefault &used,
-                                       const Loc &loc, const string &key,
-                                       size_t token) {
+                                       const Loc &loc, const string &key) {
   const auto &param = pattern.params.at(used.position);
   const auto &tokens =
       param.written_fallback ? *param.written_fallback : param.fallback;
@@ -106,35 +117,46 @@ bool DefinitionIndex::template_default(vector<DefaultUse> &out,
     return false;
   auto type = used.argument.type;
   auto identity = type && !comparable(type) ? string{} : used.identity;
-  out.push_back({loc,
-                 key,
-                 used.position,
-                 {tokens.front().loc, sequence(tokens)},
-                 true,
-                 std::move(identity),
-                 used.local,
-                 token});
+  out.push_back({loc, key, used.position, spelling(tokens), true,
+                 std::move(identity), used.local});
   return true;
 }
 
-void DefinitionIndex::collect_ids(const Context &ctx,
-                                  std::span<const Token> tokens,
-                                  Definition &definition, size_t offset) {
+void DefinitionIndex::collect_ids(const Context &ctx, Definition &definition) {
   if (ctx.template_id_defaults.empty())
     return;
-  for (size_t i = 0; i < tokens.size(); ++i) {
-    auto site = tokens[i].template_site;
-    if (!site)
-      continue;
+  // [basic.def.odr] Follow default arguments as if written at the use.
+  // Retain a graph: several parents may refer to the same spelling.
+  vector<unsigned> pending;
+  auto enqueue = [&](const DefaultSyntax::Sites &sites) {
+    for (auto &item : sites)
+      pending.push_back(item.second);
+  };
+  enqueue(definition.sites);
+  size_t next = 0;
+  while (next < definition.defaults.size() || !pending.empty()) {
+    // A non-type argument may itself call a function with defaults.
+    while (next < definition.defaults.size())
+      enqueue(definition.defaults[next++].syntax.sites);
+    if (pending.empty())
+      break;
+    auto site = pending.back();
+    pending.pop_back();
     auto it = ctx.template_id_defaults.find(site);
     if (it == ctx.template_id_defaults.end() || !it->second.pattern)
       continue;
+    auto [at, inserted] = definition.arguments.try_emplace(site);
+    if (!inserted)
+      continue;
     const auto &use = it->second;
-    for (const auto &arg : use.arguments)
-      if (template_default(definition.template_ids, *use.pattern, arg, use.loc,
-                           use.pattern->name, offset + i) &&
-          arg.argument.value)
+    for (const auto &arg : use.arguments) {
+      if (!template_default(at->second, *use.pattern, arg, use.loc,
+                            use.pattern->name))
+        continue;
+      enqueue(at->second.back().syntax.sites);
+      if (arg.argument.value)
         collect(ctx, arg.argument.value, nullptr, definition, true);
+    }
   }
 }
 
@@ -218,8 +240,9 @@ void DefinitionIndex::collect(const Context &ctx, Expr root, Ty result,
   visit(visit, root, nullptr);
 }
 
-void DefinitionIndex::compare(const string &name, string key,
-                              Definition current) {
+void DefinitionIndex::compare(const Context &ctx, const string &name,
+                              string key, Definition current) {
+  collect_ids(ctx, current);
   auto [it, inserted] =
       definitions.try_emplace(std::move(key), std::move(current));
   if (inserted)
@@ -231,6 +254,21 @@ void DefinitionIndex::compare(const string &name, string key,
   if (prior.tokens != current.tokens)
     conflict(current.loc, prior.loc, name, "different token sequences",
              "tokens");
+  // Compare positions inside each shared spelling. Site numbers and
+  // locations themselves can differ between translation units.
+  vector<std::pair<unsigned, unsigned>> pending;
+  auto match = [&](const DefaultSyntax::Sites &a,
+                   const DefaultSyntax::Sites &b) {
+    size_t i = 0;
+    for (auto [token, site] : b) {
+      while (i < a.size() && a[i].first < token)
+        ++i;
+      if (i == a.size())
+        break;
+      if (a[i].first == token)
+        pending.emplace_back(a[i++].second, site);
+    }
+  };
   auto check = [&](const DefaultUse &a, const DefaultUse &b) {
     if (a.syntax.tokens != b.syntax.tokens) {
       string kind = b.template_default ? "default template arguments"
@@ -246,32 +284,9 @@ void DefinitionIndex::compare(const string &name, string key,
                "different bindings for default template argument " +
                    to_string(b.parameter + 1),
                "lookup", b.syntax.loc, a.syntax.loc);
+    match(a.syntax.sites, b.syntax.sites);
   };
-  // Template-ids in a return type, an initializer or a folded expression
-  // can disappear from the AST. Match by position in the common spelling,
-  // even if only some of the substitutions could be observed.
-  size_t j = 0;
-  for (auto &b : current.template_ids) {
-    while (j < prior.template_ids.size() &&
-           prior.template_ids[j].token < b.token)
-      ++j;
-    if (j == prior.template_ids.size())
-      break;
-    auto &a = prior.template_ids[j];
-    if (a.token != b.token)
-      continue;
-    if (a.callee != b.callee)
-      conflict(b.use, a.use, name,
-               "different templates at corresponding template-ids", "lookup",
-               b.syntax.loc, a.syntax.loc);
-    if (a.parameter == b.parameter)
-      check(a, b);
-    ++j;
-  }
-  if (!prior.type.empty() && !current.type.empty() &&
-      prior.type != current.type)
-    conflict(current.loc, prior.loc, name, "different declared types", "type");
-
+  match(prior.sites, current.sites);
   // A used default argument is treated as part of the definition,
   // including its token sequence. Compare matching callees before
   // checking expression counts, which the default itself can change.
@@ -284,6 +299,36 @@ void DefinitionIndex::compare(const string &name, string key,
       break;
     check(a, b);
   }
+
+  std::unordered_set<uint64_t> checked;
+  for (size_t i = 0; i < pending.size(); ++i) {
+    auto [left, right] = pending[i];
+    if (!checked.insert((uint64_t(left) << 32) | right).second)
+      continue;
+    auto a = prior.arguments.find(left);
+    auto b = current.arguments.find(right);
+    if (a == prior.arguments.end() || b == current.arguments.end())
+      continue;
+    size_t j = 0;
+    for (auto &arg : b->second) {
+      while (j < a->second.size() && a->second[j].parameter < arg.parameter)
+        ++j;
+      if (j == a->second.size())
+        break;
+      auto &previous = a->second[j];
+      if (previous.parameter != arg.parameter)
+        continue;
+      if (previous.callee != arg.callee)
+        conflict(arg.use, previous.use, name,
+                 "different templates at corresponding template-ids", "lookup",
+                 arg.syntax.loc, previous.syntax.loc);
+      check(previous, arg);
+      ++j;
+    }
+  }
+  if (!prior.type.empty() && !current.type.empty() &&
+      prior.type != current.type)
+    conflict(current.loc, prior.loc, name, "different declared types", "type");
 
   // A different set of analyzed expressions can result from delayed
   // instantiation. Only compare corresponding observations.
@@ -316,9 +361,9 @@ void DefinitionIndex::add(const Context &ctx, const Function &f, const Loc &loc,
   definition.attached = attached;
   if (comparable(f.result))
     definition.type = f.result->name;
-  collect_ids(ctx, tokens, definition);
+  occurrences(definition.sites, tokens);
   collect(ctx, f.body, f.result, definition);
-  compare(f.name, "function:" + f.symbol, std::move(definition));
+  compare(ctx, f.name, "function:" + f.symbol, std::move(definition));
 }
 
 void DefinitionIndex::add(const Context &ctx, const Variable &v,
@@ -334,13 +379,13 @@ void DefinitionIndex::add(const Context &ctx, const Variable &v,
   definition.attached = attached;
   if (comparable(v.type))
     definition.type = v.type->name;
-  collect_ids(ctx, specifiers, definition);
-  collect_ids(ctx, declarator, definition, specifiers.size());
+  occurrences(definition.sites, specifiers);
+  occurrences(definition.sites, declarator, specifiers.size());
   collect(ctx, v.init, v.type, definition);
-  compare(v.name, "object:" + v.symbol, std::move(definition));
+  compare(ctx, v.name, "object:" + v.symbol, std::move(definition));
 }
 
-void DefinitionIndex::add(const Template &pattern,
+void DefinitionIndex::add(const Context &ctx, const Template &pattern,
                           std::span<const Token> tokens, bool attached) {
   if (pattern.owner || pattern.friend_class || pattern.alias ||
       pattern.forward || pattern.guide ||
@@ -362,7 +407,7 @@ void DefinitionIndex::add(const Template &pattern,
     return;
   Definition definition{pattern.loc, sequence(tokens)};
   definition.attached = attached;
-  compare(pattern.name, "template:" + pattern.name + ":" + *id,
+  compare(ctx, pattern.name, "template:" + pattern.name + ":" + *id,
           std::move(definition));
 }
 
@@ -548,9 +593,9 @@ void DefinitionIndex::finish_unit(const Context &ctx) {
     Definition definition{f.loc, {}};
     if (comparable(f.result))
       definition.type = f.result->name;
-    collect_ids(ctx, f.pattern->body, definition);
+    occurrences(definition.sites, f.pattern->body);
     collect(ctx, f.body, f.result, definition);
-    compare(f.name, "specialization:" + f.symbol, std::move(definition));
+    compare(ctx, f.name, "specialization:" + f.symbol, std::move(definition));
   }
 }
 
@@ -561,11 +606,11 @@ void DefinitionIndex::add_enum(const Context &ctx, Ty type, const Vars &members,
     return;
   Definition definition{loc, sequence(tokens), type->elem->name};
   definition.attached = attached;
-  collect_ids(ctx, tokens, definition);
+  occurrences(definition.sites, tokens);
   for (auto item : members)
     definition.uses.push_back({Use::Enumerator, item->loc, item->name,
                                to_string(item->folded->bits)});
-  compare(type->name, "type:" + type->name, std::move(definition));
+  compare(ctx, type->name, "type:" + type->name, std::move(definition));
 }
 
 void DefinitionIndex::add(const Context &ctx, const Record &r, const Loc &loc,
@@ -576,7 +621,7 @@ void DefinitionIndex::add(const Context &ctx, const Record &r, const Loc &loc,
     return;
   Definition definition{loc, sequence(tokens)};
   definition.attached = attached;
-  collect_ids(ctx, tokens, definition);
+  occurrences(definition.sites, tokens);
   for (auto field : r.fields) {
     type_use(definition, field->type, field->loc);
     collect(ctx, field->init, field->type, definition);
@@ -589,6 +634,6 @@ void DefinitionIndex::add(const Context &ctx, const Record &r, const Loc &loc,
       type_use(definition, param->type, param->loc);
     collect(ctx, method->body, method->result, definition);
   }
-  compare(r.name, "type:" + r.name, std::move(definition));
+  compare(ctx, r.name, "type:" + r.name, std::move(definition));
 }
 } // namespace cf::front

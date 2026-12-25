@@ -213,6 +213,18 @@ the binding before [alias erasure](../tests/conformance/cases/diagnostics/odr-id
 or constant folding. This detects differences even when a class need
 never be completed. Compare [basic.def.odr](https://timsong-cpp.github.io/cppwp/n4950/basic.def.odr).
 
+A used default can contain [another template-id](../tests/conformance/cases/diagnostics/odr-nested-chain.cpp).
+Both the token parser and [typed substitution](../src/front/dependent.cpp)
+record the omitted arguments. The index follows those uses from the
+definition and from each [ordinary default argument](../tests/conformance/cases/diagnostics/odr-nested-call.cpp)
+consumed by a call. It compares the token position relative to the
+containing spelling and the parameter position within the template.
+The two units can assign different occurrence numbers. Each pair of
+corresponding occurrences is checked once, including when several
+defaults [share a dependency](../tests/conformance/cases/language/odr-nested-repeated.cpp).
+[Supplying the outer argument](../tests/conformance/cases/language/odr-nested-unused.cpp)
+leaves the inner spelling outside this comparison.
+
 A conflict records the current location and a note for the prior one.
 Constructor selections and default arguments also point to the two
 declarations supplying the disputed behavior.
@@ -220,9 +232,8 @@ The [job protocol](protocol.md#interpreting-a-result) marks these
 cross-unit diagnoses as ill-formed with no diagnostic required.
 Source roots in one job can be compared. Separately built objects carry
 no such index. The check skips a source occurrence when repeated
-substitution gives it several incompatible bindings. Dependent members,
-nested defaults introduced outside the compared definition and assignment
-templates still need more binding evidence. Missing or incomparable
+substitution gives it several incompatible bindings. Dependent members
+and assignment templates still need more binding evidence. Missing or incomparable
 observations leave the rule unchecked.
 
 ### Determine copy and move operations

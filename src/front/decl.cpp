@@ -472,7 +472,7 @@ bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
     diagnostic(d.loc, "unsupported abbreviated template", "E.template");
   if (definitions && !owner && !fn)
     definitions->add(
-        def,
+        ctx, def,
         std::span(tokens).subspan(declaration_start, pos - declaration_start),
         !module_prefix().empty());
   ctx.generic[def.name].push_back(&def);

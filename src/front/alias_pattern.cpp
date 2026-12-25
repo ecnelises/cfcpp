@@ -130,6 +130,7 @@ TemplateMatch::nested_application(Context &ctx, const Template &def,
                                         args, depth + 1);
   if (!use)
     return {};
+  use->template_site = tokens[end].template_site;
   tokens = tokens.last(p.tokens.size() - p.pos);
   return std::make_shared<DependentApplication>(std::move(*use));
 }

@@ -704,6 +704,10 @@ bool consteval_only(Ty type);
 struct DefaultSyntax {
   Loc loc;
   string tokens;
+  // Token positions are relative to this spelling. Occurrence numbers
+  // only identify bindings within one translation unit.
+  using Sites = vector<std::pair<size_t, unsigned>>;
+  Sites sites;
 };
 struct TemplateDefault {
   size_t position;

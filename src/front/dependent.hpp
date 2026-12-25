@@ -57,6 +57,7 @@ struct DependentApplication {
   // Only the explicit arguments belong to the enclosing template. Refer to
   // each omitted argument through its parameter, preserving a shared graph.
   vector<DependentArgument> arguments;
+  unsigned template_site = 0;
   size_t arity() const;
   const DependentType &type_argument(size_t index) const;
   ValuePattern value_argument(size_t index) const;

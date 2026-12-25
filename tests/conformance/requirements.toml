@@ -2204,6 +2204,30 @@ years = [26]
 positive = ["modules/reflect-bound-import"]
 boundary = ["modules/reflect-mixed-import"]
 
+[odr-nested-id-defaults]
+clause = "basic.def.odr"
+claim = "Compare each omitted argument of a template-id inside the default of a used class, function or variable template or concept, even when the inner type is erased."
+support = "partial"
+positive = ["language/odr-nested-same", "language/odr-nested-repeated", "language/odr-nested-value-equal"]
+negative = ["diagnostics/odr-nested-type", "diagnostics/odr-nested-value", "diagnostics/odr-nested-second", "diagnostics/odr-nested-function", "diagnostics/odr-nested-constant", "diagnostics/odr-nested-variable", "diagnostics/odr-nested-concept", "diagnostics/odr-nested-object"]
+boundary = ["language/odr-nested-explicit", "language/odr-nested-unused", "diagnostics/odr-nested-cached", "diagnostics/odr-nested-body", "diagnostics/odr-nested-rename", "diagnostics/odr-nested-dependent"]
+
+[odr-nested-id-lookup]
+clause = "basic.def.odr"
+claim = "Check which template and argument an inner default names before alias expansion can erase its identity."
+support = "partial"
+positive = ["language/odr-nested-value-equal"]
+negative = ["diagnostics/odr-nested-binding", "diagnostics/odr-nested-callee"]
+boundary = ["language/odr-nested-explicit"]
+
+[odr-call-default-ids]
+clause = "basic.def.odr"
+claim = "Compare template-ids inside ordinary default arguments reached from shared inline definitions, including chains folded in sizeof."
+support = "partial"
+positive = ["language/odr-nested-supplied"]
+negative = ["diagnostics/odr-nested-call", "diagnostics/odr-nested-chain", "diagnostics/odr-nested-sibling"]
+boundary = ["language/odr-nested-unused-call", "diagnostics/odr-nested-macro"]
+
 [enclosed-type-block]
 clause = "basic.scope.block"
 claim = "Retrying a parenthesized type-id as an expression preserves the innermost block and ends local bindings at its closing brace."

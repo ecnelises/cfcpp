@@ -58,8 +58,8 @@ library requirement with a reproducible example.
    alongside the replay image. Extend the [cross-unit checks](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units)
    from supported template patterns, instantiated calls, used default
    arguments, class and alias template-ids, variable templates,
-   concept-ids, implicit constructors and memberwise assignment to
-   nested defaults and independently emitted artifacts. Exercise the
+   concept-ids, nested defaults, implicit constructors and memberwise
+   assignment to independently emitted artifacts. Exercise the
    [incremental builder](modules.md#incremental-native-build) with
    import-only images, including private fragment edits and external
    providers. A standalone semantic import representation remains open.

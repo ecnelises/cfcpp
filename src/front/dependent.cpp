@@ -1,4 +1,5 @@
 #include "front/match.hpp"
+#include "front/odr.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -330,6 +331,19 @@ struct Substitution {
         use.pattern->record
             ? TemplateMatch::name_record(ctx, *use.pattern, values, use.loc)
             : type(*use.pattern->alias_type, &values, depth + 1);
+    if (value && use.template_site && use.arguments.size() < values.size()) {
+      // The typed path passes a full argument list to name_record. Keep
+      // the omitted suffix here, including defaults erased by an alias.
+      vector<TemplateDefault> omitted;
+      for (size_t i = use.arguments.size(); i < values.size(); ++i) {
+        auto arg = values[i];
+        // This subset folds every value to an int constant in argument().
+        auto key = arg.value ? to_string(arg.value->bits) : arg.type->name;
+        omitted.push_back({i, arg, std::move(key), arg.type->unit_local});
+      }
+      DefinitionIndex::remember_template_id(ctx, use.template_site, use.loc,
+                                            *use.pattern, std::move(omitted));
+    }
     if (value && trace && entry < expansions.size())
       expansions[entry]["type"] = (*value)->name;
     return value;

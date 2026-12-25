@@ -1112,6 +1112,14 @@ def definition_tests():
                                        ("id-concept", "lookup", 2, 2),
                                        ("id-variable", "lookup", 2, 2),
                                        ("id-renamed", "default", 1, 1),
+                                       ("nested-type", "default", 1, 1),
+                                       ("nested-chain", "default", 1, 1),
+                                       ("nested-call", "default", 1, 1),
+                                       ("nested-function", "default", 1, 1),
+                                       ("nested-binding", "lookup", 2, 2),
+                                       ("nested-sibling", "default", 3, 1),
+                                       ("nested-dependent", "default", 1, 1),
+                                       ("nested-value", "default", 1, 1),
                                        ("default-second", "default", 1, 1)]:
         base = ROOT / "tests/conformance/cases/diagnostics"
         right = (base / f"odr-{case}.cpp").read_text().split("*/\n", 1)[1]

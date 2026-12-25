@@ -1020,7 +1020,7 @@ void Parser::template_decl(bool external) {
     diagnostic(loc, "a partial specialization cannot be exported",
                "E.module.export");
   if (definitions && !owner && !fn)
-    definitions->add(def, std::span(tokens).subspan(prefix, pos - prefix),
+    definitions->add(ctx, def, std::span(tokens).subspan(prefix, pos - prefix),
                      !module_prefix().empty());
   if (full_class) {
     register_explicit_class(def);
