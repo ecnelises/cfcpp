@@ -2775,3 +2775,10 @@ support = "partial"
 years = [26]
 positive = ["language/expand-empty-dependent"]
 negative = ["diagnostics/expand-empty-case", "diagnostics/expand-empty-fallthrough", "diagnostics/expand-empty-lookup"]
+
+[aggregate-ctad]
+clause = "over.match.class.deduct"
+claim = "Aggregate class template argument deduction covers direct public non-virtual bases, array members bound as references to const array, and brace elision through aggregate bases and fixed-bound arrays, while rejecting private bases."
+support = "partial"
+positive = ["language/ctad-aggregate-attribute", "language/ctad-aggregate-designated", "language/ctad-aggregate-omitted", "language/ctad-aggregate-array", "language/ctad-aggregate-base", "language/ctad-aggregate-elision"]
+negative = ["diagnostics/ctad-aggregate-private-base"]

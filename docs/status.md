@@ -466,8 +466,13 @@ Aggregate deduction uses the members selected by the initializer.
 [Designators](../tests/conformance/cases/language/ctad-aggregate-designated.cpp)
 can skip earlier members, and
 [member attributes](../tests/conformance/cases/language/ctad-aggregate-attribute.cpp)
-stay on the original declarations. Deduction through aggregate bases,
-array members, and brace elision still needs more coverage.
+stay on the original declarations. It also covers direct public
+non-virtual [base classes](../tests/conformance/cases/language/ctad-aggregate-base.cpp),
+[array members](../tests/conformance/cases/language/ctad-aggregate-array.cpp)
+bound by reference to const array, and
+[brace elision](../tests/conformance/cases/language/ctad-aggregate-elision.cpp)
+for aggregate bases and fixed-bound array members, while rejecting
+non-aggregate private, protected, or virtual bases.
 
 When instantiating the layout of a class, the declaration of a non-virtual destructor is retained. `sizeof` Operations such as checking [whether a destructor expression is valid](../tests/conformance/cases/language/destructor-demand-requirement.cpp) may be performed without using the function body. When actually destroying local objects, parameters, temporaries, and their subobjects, the [frontend](../src/front/special.cpp) instantiates the function body on demand, using their respective access contexts. This allows defining [members of an outer class that depend on it before it is complete](../tests/conformance/cases/language/destructor-demand-recursive-size.cpp). For an anonymous union, if the user-provided constructor does not specify a member and none of the members have default initializers, the union remains with no active member.
 
