@@ -2824,3 +2824,10 @@ claim = "Empty [[no_unique_address]] data members overlap non-empty storage and 
 support = "partial"
 positive = ["language/no-unique-overlap", "language/unknown-reference-overlap"]
 negative = ["diagnostics/unknown-reference-overlap-distinct"]
+
+[virtual-covariant-return]
+clause = "class.virtual"
+claim = "Virtual overrides support covariant pointer and reference return types with return-adjusting thunks for nonzero and virtual base offsets while rejecting stricter cv-qualification, inaccessible bases, and mismatched indirection kinds."
+support = "partial"
+positive = ["language/virtual-covariant-return"]
+negative = ["diagnostics/virtual-covariant-cv", "diagnostics/virtual-covariant-private", "diagnostics/virtual-covariant-kind"]

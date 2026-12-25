@@ -45,8 +45,10 @@ int table_link(Record &r, DispatchTable &wanted) {
   return at;
 }
 
+template <class SlotSymbol>
 ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
-                    bool eval, Record *top = nullptr, int origin = 0) {
+                    bool eval, SlotSymbol &&slot_symbol, Record *top = nullptr,
+                    int origin = 0) {
   auto relative = [&](int delta) {
     if (top)
       if (auto field = r.virtual_at(delta)) {
@@ -67,7 +69,7 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
     auto f = slot.target;
     int offset = int(24 + 16 * i);
     if (!f->pure && !f->is_deleted && (!eval || (f->constant && f->body)))
-      d.fixups.push_back({offset, f->symbol, 0});
+      d.fixups.push_back({offset, slot_symbol(f, slot.return_type), 0});
     auto method = relative(table.offset + slot.adjustment);
     integer_at(d.bytes, offset + 8, method - displacement);
   }
@@ -79,6 +81,48 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
 // and signed this-adjustments. All relocations use the target data model.
 void emit_tables(Context &ctx, ir::Module &module, bool eval) {
   emit_rtti(ctx, module, eval);
+  std::unordered_set<string> emitted_thunks;
+  auto slot_symbol = [&](Function *f, Ty expected) -> string {
+    if (!expected || f->result == expected)
+      return f->symbol;
+    auto d_cls = f->result->elem->record;
+    auto b_cls = expected->elem->record;
+    if (d_cls == b_cls)
+      return f->symbol;
+    int delta = d_cls->offset_to(b_cls, true);
+    bool is_virtual = d_cls->virtual_at(delta) != nullptr;
+    if (delta == 0 && !is_virtual)
+      return f->symbol;
+    string name =
+        ".Lcf.covthunk." + hex_bytes(f->symbol) + "." + hex_bytes(b_cls->name);
+    if (emitted_thunks.insert(name).second) {
+      Lower thunk(ctx, module, eval);
+      thunk.source = f;
+      thunk.out.name = name;
+      thunk.out.constant = eval;
+      thunk.out.local = true;
+      thunk.out.result = ir::Ptr;
+      thunk.b.loc = f->loc;
+      thunk.out.params.push_back(ir::Ptr);
+      vector<int> args;
+      args.push_back(thunk.b.emit(ir::Arg, ir::Ptr));
+      for (size_t k = 0; k < f->params.size(); ++k) {
+        auto pt = f->params[k]->type->ir_type();
+        thunk.out.params.push_back(pt);
+        args.push_back(thunk.b.emit(ir::Arg, pt, {}, int(k + 1)));
+      }
+      int ret =
+          thunk.b.emit(ir::Call, ir::Ptr, std::move(args), 0, 0, f->symbol);
+      if (ctx.exceptions && !f->no_throw && f->can_propagate)
+        thunk.check_exception();
+      if (f->result->k == K::Ptr)
+        ret = thunk.adjust_pointer(ret, delta, d_cls);
+      else
+        ret = thunk.subobject_address(ret, d_cls, delta);
+      thunk.b.emit(ir::Ret, ir::Void, {ret});
+    }
+    return name;
+  };
   for (auto &r : ctx.records) {
     if (!r.complete || !r.polymorphic())
       continue;
@@ -114,13 +158,15 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       b.emit(ir::Ret, ir::Void, {bytes});
     }
     for (auto &table : r.tables)
-      module.data.push_back(table_data(r, table, destructor, eval));
+      module.data.push_back(
+          table_data(r, table, destructor, eval, slot_symbol));
     embedded(r, [&](Record &part, int origin) {
       if (&part == &r)
         return;
       for (auto &table : part.tables)
         if (table.virtual_base)
-          module.data.push_back(table_data(part, table, {}, eval, &r, origin));
+          module.data.push_back(
+              table_data(part, table, {}, eval, slot_symbol, &r, origin));
     });
   }
 }

@@ -173,6 +173,33 @@ bool overrides(Function *f, Function *base) {
       return false;
   return true;
 }
+
+bool covariant_return(const Record *current, Ty base_ret, Ty derived_ret,
+                      bool &needs_adjustment) {
+  needs_adjustment = false;
+  if (base_ret == derived_ret)
+    return true;
+  if (base_ret->k != derived_ret->k ||
+      (base_ret->k != K::Ptr && base_ret->k != K::Ref &&
+       base_ret->k != K::RRef))
+    return false;
+  auto b_cls = base_ret->elem;
+  auto d_cls = derived_ret->elem;
+  if (!b_cls || !d_cls || !b_cls->object() || !d_cls->object())
+    return false;
+  if ((d_cls->is_const && !b_cls->is_const) ||
+      (d_cls->is_volatile && !b_cls->is_volatile))
+    return false;
+  if (d_cls->plain == b_cls->plain)
+    return true;
+  if (d_cls->record != current && !d_cls->record->complete)
+    return false;
+  int delta = d_cls->record->offset_to(b_cls->record, true);
+  if (delta < 0)
+    return false;
+  needs_adjustment = delta != 0 || d_cls->record->virtual_at(delta) != nullptr;
+  return true;
+}
 } // namespace
 void Record::layout_dispatch() {
   bool dynamic =
@@ -266,7 +293,7 @@ void Record::layout_dispatch() {
                          position - through->offset;
             else
               position += edge->offset;
-            slot = {candidate, position - table.offset};
+            slot = {candidate, position - table.offset, slot.return_type};
           }
         }
         if (conflict)
@@ -286,7 +313,13 @@ void Record::layout_dispatch() {
         if (parent->is_final)
           fail(f->loc, "cannot override final member '" + parent->name + "'",
                "E.virtual.final");
-        if (f->is_static || parent->result != f->result ||
+        auto expected_ret =
+            slot.return_type ? slot.return_type : parent->result;
+        bool parent_adj = false, slot_adj = false;
+        if (f->is_static ||
+            !covariant_return(this, parent->result, f->result, parent_adj) ||
+            !covariant_return(this, expected_ret, f->result, slot_adj) ||
+            (slot_adj && f->variadic) ||
             (parent->no_throw && !f->no_throw &&
              (!f->dtor || f->explicit_noexcept)))
           fail(f->loc, "incompatible override of '" + parent->name + "'",
@@ -296,9 +329,9 @@ void Record::layout_dispatch() {
           fail(f->loc, "virtual override with contract specifiers",
                "E.contract.function");
         f->is_virtual = true;
-        if (!table.offset)
+        if (!table.offset && !slot_adj)
           f->vslot = int(i);
-        slot = {f, -table.offset};
+        slot = {f, -table.offset, expected_ret};
       }
     if (f->is_override && !matched)
       fail(f->loc,
@@ -313,7 +346,7 @@ void Record::layout_dispatch() {
     if (f->vslot < 0) {
       auto &slots = tables.front().slots;
       f->vslot = int(slots.size());
-      slots.push_back({f, 0});
+      slots.push_back({f, 0, f->result});
     }
   }
   for (auto [table, index] : conflicts) {

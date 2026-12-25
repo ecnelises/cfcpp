@@ -371,6 +371,7 @@ struct Function {
 struct DispatchSlot {
   Function *target;
   int adjustment;
+  Ty return_type = nullptr;
 };
 struct DispatchTable {
   int offset = 0;
