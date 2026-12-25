@@ -677,6 +677,14 @@ Json ModuleDeclarations::json() const {
                 {"noreturn", m.no_return}};
       if (m.access != Access::Public)
         mrow["access"] = access_name(m.access);
+      if (m.is_virtual)
+        mrow["virtual"] = true;
+      if (m.is_override)
+        mrow["override"] = true;
+      if (m.is_final)
+        mrow["final"] = true;
+      if (m.is_pure)
+        mrow["pure"] = true;
       if (m.ref_qualifier != K::Void)
         mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
       if (!inits.empty())
@@ -1078,11 +1086,25 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         m.is_constexpr = mrow.at("constexpr").boolean();
         m.is_defaulted = mrow.at("defaulted").boolean();
         m.is_explicit = mrow.at("explicit").boolean();
+        if (!mrow.get("virtual").null())
+          m.is_virtual = mrow.at("virtual").boolean();
+        if (!mrow.get("override").null())
+          m.is_override = mrow.at("override").boolean();
+        if (!mrow.get("final").null())
+          m.is_final = mrow.at("final").boolean();
+        if (!mrow.get("pure").null())
+          m.is_pure = mrow.at("pure").boolean();
+        require(!m.is_pure || m.is_virtual);
+        require(!m.is_static ||
+                (!m.is_virtual && !m.is_override && !m.is_final && !m.is_pure));
+        require(!m.is_ctor ||
+                (!m.is_virtual && !m.is_override && !m.is_final && !m.is_pure));
         m.variadic = mrow.at("variadic").boolean();
         m.no_throw = mrow.at("noexcept").boolean();
         m.explicit_noexcept = mrow.at("explicit_noexcept").boolean();
         m.no_return = mrow.at("noreturn").boolean();
-        require(!m.no_throw || m.explicit_noexcept);
+        require(!m.no_throw || m.explicit_noexcept ||
+                (m.is_dtor && m.is_defaulted));
         require(!m.is_dtor || m.is_defaulted);
         if (m.is_dtor) {
           require(m.name.starts_with("~"));

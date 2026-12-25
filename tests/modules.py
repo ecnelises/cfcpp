@@ -898,6 +898,59 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_virtual(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_virtual.cppm", "semantic-virtual.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_virtual.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_virtual.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_virtual.cfmi").read_text())
+            (self.path / "semantic_virtual.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_virtual.cfmi",
+                        "semantic-virtual.cpp")
+            self.write("abstract.cpp", "import semantic_virtual;\nShape s;")
+            self.diagnostic("E.class.abstract", *flags, "-fsyntax-only",
+                            "--module-file=semantic_virtual.cfmi",
+                            "abstract.cpp")
+            self.write("final_ov.cpp",
+                       "import semantic_virtual;\n"
+                       "struct Bad : Rect { int kind() const override { return 0; } };")
+            self.diagnostic("E.virtual.final", *flags, "-fsyntax-only",
+                            "--module-file=semantic_virtual.cfmi",
+                            "final_ov.cpp")
+            self.fixture("semantic_virtual.cppm")
+            self.invoke("", "-c", "semantic_virtual.cppm", "-o", "sv.o",
+                        "--module-semantic-only", "--module-output=sv.cfmi")
+            (self.path / "semantic_virtual.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sv.cfmi",
+                        "semantic-virtual.cpp", "sv.o", "-o", "sv-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sv-app"], timeout=15).returncode,
+                42)
+            self.write("use.cpp", "import semantic_virtual;")
+            def bad_override(d):
+                r = next(x for x in d["records"] if x["name"] == "Shape")
+                m = next(x for x in r["methods"] if x["name"] == "kind")
+                m["override"] = True
+            def pure_not_virtual(d):
+                r = next(x for x in d["records"] if x["name"] == "Shape")
+                m = next(x for x in r["methods"] if x["name"] == "area")
+                m["virtual"] = False
+            def static_virtual(d):
+                r = next(x for x in d["records"] if x["name"] == "Shape")
+                m = next(x for x in r["methods"] if x["name"] == "kind")
+                m["static"] = True
+            for corrupt in (bad_override, pure_not_virtual, static_virtual):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_fn_ptr_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_fn_ptr_templates.cppm",
@@ -2202,7 +2255,7 @@ int detail(int x);
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "inline int x;",
                          "int f(); const int &ref = f();", 'constexpr auto p = "x";',
-                         "export struct X{virtual int f();};", "static int ext(); struct X{int a = ext();};",
+                         "static int ext(); struct X{int a = ext();};",
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
                          "export template<class T> struct A { int x = sizeof(T); };",

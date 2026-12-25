@@ -306,7 +306,7 @@ ModuleDeclarations::Aggregate
 ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                        const Record &r) {
   if (r.enclosing || r.enclosing_function || r.lambda || r.anonymous_union ||
-      r.primary_template || !r.virtual_bases.empty() || r.polymorphic() ||
+      r.primary_template || !r.virtual_bases.empty() ||
       !r.friend_classes.empty() || !r.friend_functions.empty() ||
       !r.friend_templates.empty() || !r.introduced_friends.empty() ||
       !r.imports.empty() || r.has_constructor_template)
@@ -499,10 +499,9 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                  result.nested_aliases.size())
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *m : r.methods) {
-    if (m->is_virtual || m->is_deleted || m->function_template ||
-        m->contracts || m->coroutine || m->conversion ||
-        m->name.ends_with("::operator") || m->immediate)
-      unsupported(m->loc, "a virtual or unsupported member");
+    if (m->is_deleted || m->function_template || m->contracts || m->coroutine ||
+        m->conversion || m->name.ends_with("::operator") || m->immediate)
+      unsupported(m->loc, "an unsupported member");
     if (m->dtor && !m->defaulted)
       unsupported(m->loc, "a user-provided destructor");
     Method entry;
@@ -518,6 +517,10 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     entry.is_constexpr = m->constant;
     entry.is_defaulted = m->defaulted;
     entry.is_explicit = m->explicit_ctor;
+    entry.is_virtual = m->is_virtual;
+    entry.is_override = m->is_override;
+    entry.is_final = m->is_final;
+    entry.is_pure = m->pure;
     entry.variadic = m->variadic;
     entry.no_throw = m->no_throw;
     entry.explicit_noexcept = m->explicit_noexcept;
@@ -540,12 +543,17 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       if (!m->constant || !m->body || m->body->kind != N::Block)
         unsupported(m->loc, "a non-constexpr or unsupported constructor");
       for (auto stmt : m->body->children) {
+        if (stmt->kind == N::SetDynamic)
+          continue;
         if (stmt->kind != N::Decl || !stmt->var || stmt->var->owner != &r ||
             stmt->children.size() != 1)
           unsupported(m->loc, "a constructor body statement");
         Expr val = stmt->arg();
-        if (stmt->var->is_base && val->kind == N::Construct &&
-            val->type->plain == stmt->var->type->plain) {
+        if (stmt->var->is_base && val->type->plain == stmt->var->type->plain &&
+            (val->kind == N::Construct ||
+             (val->kind == N::Init &&
+              (val->text == "default" || val->text == "value") &&
+              val->children.empty()))) {
           // Base constructor call or value init captured as init node.
           vector<ValuePattern> args;
           for (auto child : val->children) {
@@ -580,7 +588,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       }
     } else if (!m->ctor && !m->dtor && m->constant) {
       unsupported(m->loc, "a constexpr member function");
-    } else if (!m->ctor && !m->dtor && m->weak) {
+    } else if (!m->ctor && !m->dtor && m->weak && !m->pure) {
       unsupported(m->loc, "an inline member function");
     }
     result.methods.push_back(std::move(entry));
@@ -768,12 +776,8 @@ void ModuleDeclarations::define_records(Context &ctx,
       else
         r.fields.push_back(v);
     }
-    r.declaration_count += entry.methods.size();
     if (entry.alignment > 0 && entry.alignment < r.align)
       invalid(r.loc, "class alignment weaker than a field");
-    place_empty_bases(r);
-    r.size = int(align_up(std::max(1, r.size), r.align));
-    r.complete = true;
     for (auto &m : entry.methods) {
       Function f;
       f.name = r.name + "::" + m.name;
@@ -789,15 +793,23 @@ void ModuleDeclarations::define_records(Context &ctx,
       f.constant = m.is_constexpr;
       f.defaulted = m.is_defaulted;
       f.explicit_ctor = m.is_explicit;
+      f.is_virtual = m.is_virtual;
+      f.is_override = m.is_override;
+      f.is_final = m.is_final;
+      f.pure = m.is_pure;
       f.variadic = m.variadic;
       f.no_throw = m.no_throw;
       f.explicit_noexcept = m.explicit_noexcept;
       f.no_return = m.no_return;
       f.ref_qualifier = m.ref_qualifier;
-      f.imported = !(m.is_ctor && m.is_constexpr && !m.is_defaulted);
-      f.weak = m.is_ctor && m.is_constexpr && !m.is_defaulted;
+      bool synthetic_dtor = m.is_dtor && m.is_defaulted;
+      f.imported =
+          !(m.is_ctor && m.is_constexpr && !m.is_defaulted) && !synthetic_dtor;
+      f.weak =
+          (m.is_ctor && m.is_constexpr && !m.is_defaulted) || synthetic_dtor;
       f.inline_decl = f.weak;
-      f.defined = m.is_defaulted || (m.is_ctor && m.is_constexpr);
+      f.defined =
+          !m.is_pure && (m.is_defaulted || (m.is_ctor && m.is_constexpr));
       for (auto &p : m.parameters) {
         auto ptype = p.type.intern(ctx, scope, p.location);
         if (ptype->k == K::Void || ptype->array())
@@ -812,15 +824,31 @@ void ModuleDeclarations::define_records(Context &ctx,
             f.loc, Storage::Parameter);
       }
       f.symbol = ctx.mangle(f);
-      auto *entry_fn = ctx.introduce_function(std::move(f));
-      r.methods.push_back(entry_fn);
+      ctx.introduce_function(std::move(f));
+    }
+    try {
+      r.layout_dispatch();
+    } catch (const Error &e) {
+      invalid(r.loc, e.what());
+    }
+    place_empty_bases(r);
+    r.size = int(align_up(std::max(1, r.size), r.align));
+    r.complete = true;
+    for (size_t mi = 0; mi < entry.methods.size(); ++mi) {
+      auto &m = entry.methods[mi];
+      auto *entry_fn = r.methods[mi];
       if (entry_fn->ctor && entry_fn->constant && !entry_fn->defaulted) {
         vector<TemplateArgument> param_bindings;
         param_bindings.reserve(entry_fn->params.size());
         for (auto *p : entry_fn->params)
           param_bindings.push_back({nullptr, ctx.use(p, entry_fn->loc)});
         Args stmts;
+        bool set_dynamic = r.polymorphic();
         for (auto &init : m.initializers) {
+          if (set_dynamic && !init.is_base) {
+            stmts.push_back(ctx.make(N::SetDynamic, entry_fn->loc));
+            set_dynamic = false;
+          }
           Variable *target = nullptr;
           if (init.is_base) {
             auto bname = scope.prefix + "::" + init.target;
@@ -837,22 +865,31 @@ void ModuleDeclarations::define_records(Context &ctx,
           Expr value = nullptr;
           if (init.expression->is_init) {
             if (init.is_base && target->type->object()) {
-              Args ctor_args;
-              for (auto &el : init.expression->elements) {
-                auto re =
-                    rebind_record_enums(el, ctx, scope, init.expression->loc);
-                auto formed =
-                    re->substitute(ctx, Template{}, Scope{}, &param_bindings,
-                                   entry_fn->self, &r);
-                if (!formed)
-                  invalid(m.location, formed.error().what());
-                ctor_args.push_back(*formed);
-              }
-              try {
-                value = parser.construct(target->type, ctor_args,
-                                         init.expression->loc);
-              } catch (const Error &e) {
-                invalid(m.location, e.what());
+              if (init.expression->elements.empty()) {
+                try {
+                  value = parser.default_initialize(target->type,
+                                                    init.expression->loc);
+                } catch (const Error &e) {
+                  invalid(m.location, e.what());
+                }
+              } else {
+                Args ctor_args;
+                for (auto &el : init.expression->elements) {
+                  auto re =
+                      rebind_record_enums(el, ctx, scope, init.expression->loc);
+                  auto formed =
+                      re->substitute(ctx, Template{}, Scope{}, &param_bindings,
+                                     entry_fn->self, &r);
+                  if (!formed)
+                    invalid(m.location, formed.error().what());
+                  ctor_args.push_back(*formed);
+                }
+                try {
+                  value = parser.construct(target->type, ctor_args,
+                                           init.expression->loc);
+                } catch (const Error &e) {
+                  invalid(m.location, e.what());
+                }
               }
             } else {
               value = reconstruct_field_init(ctx, parser, scope, target->type,
@@ -876,8 +913,12 @@ void ModuleDeclarations::define_records(Context &ctx,
           n->var = target;
           stmts.push_back(n);
         }
+        if (set_dynamic)
+          stmts.push_back(ctx.make(N::SetDynamic, entry_fn->loc));
         entry_fn->body =
             ctx.make(N::Block, entry_fn->loc, nullptr, std::move(stmts));
+      } else if (entry_fn->dtor && entry_fn->defaulted && !entry_fn->body) {
+        entry_fn->body = ctx.make(N::Block, entry_fn->loc, nullptr, {});
       }
     }
     observe_layout(ctx, r, "module");

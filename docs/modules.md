@@ -272,8 +272,9 @@ in one build must agree on its representation.
 
 Class entries can describe forward declarations, structs, classes and
 unions with public, protected or private bases, data members,
-static data members, nested type aliases and
-non-inline member functions. The [importer](../src/front/module_records.cpp)
+static data members, nested type aliases, virtual and pure virtual
+methods (including `override`, `final`, and defaulted virtual destructors),
+and non-inline member functions. The [importer](../src/front/module_records.cpp)
 resolves mutually recursive pointers and recomputes field offsets and
 implicit special members. The table preserves array bounds, including
 a missing outer bound in an alias, and the element qualifiers. Fields
@@ -353,7 +354,7 @@ A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for explicit or partial
 class template specializations in exported signatures, recursive class
 templates, function templates, constraints, packs, virtual
-bases, virtual or in-class inline member functions, user-provided
+bases, in-class inline member functions, user-provided
 destructors, inline functions, inline variables without a supported
 constant value, objects with internal linkage, rvalue references,
 constants containing volatile fields, addresses of temporaries, strings

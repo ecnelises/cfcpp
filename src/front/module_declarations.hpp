@@ -140,6 +140,10 @@ struct ModuleDeclarations {
     bool is_constexpr = false;
     bool is_defaulted = false;
     bool is_explicit = false;
+    bool is_virtual = false;
+    bool is_override = false;
+    bool is_final = false;
+    bool is_pure = false;
     bool variadic = false;
     bool no_throw = false;
     bool explicit_noexcept = false;

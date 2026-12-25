@@ -3009,3 +3009,9 @@ clause = "temp.arg.nontype"
 claim = "Function-pointer non-type template parameters, overloaded function disambiguation, and null defaults round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-fn-ptr-templates"]
+
+[semantic-virtual]
+clause = "class.virtual"
+claim = "Virtual methods, pure virtual abstract classes, override/final specifiers, dynamic_cast, and typeid round-trip across semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-virtual"]
