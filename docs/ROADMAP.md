@@ -98,8 +98,9 @@ argument orders for two to four scalar parameters or bounded
 link both accesses to a vector clock comparison, including byte operations
 inside VM services and explicit lifetime transitions. The checked VM tracks
 [explicit replacements](vm.md#explicit-replacement-and-laundering)
-and can explain stale pointers. Extend those histories to partial
-storage reuse and implicit creation.
+and can explain stale pointers after [partial storage reuse](../tests/conformance/cases/vm/launder-overlap-tail.cpp).
+The VM distinguishes [nested storage providers](../tests/conformance/cases/library/launder-nested-provider.cpp)
+from the objects they contain. Extend those histories to implicit creation.
 Keep model limitations and resource exhaustion separate from violations.
 
 ## P2 · Compare experimental wording

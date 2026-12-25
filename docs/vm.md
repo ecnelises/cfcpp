@@ -347,18 +347,40 @@ access or a successful laundering operation to the replacement.
 * [Complete objects](../src/ir/vm_lifetime.cpp) have a pointer generation
   within a storage region. A named local's `alloc` instruction can identify
   its type. A scalar new-expression, placement new, `construct_at` or
-  `start_lifetime_as` records a complete object when it spans one region.
+  `start_lifetime_as` can record a complete object in all or part of
+  a region.
   An exact replacement of a non-const object by the same type, ignoring
   top-level cv, keeps the generation under
   [basic.life](https://timsong-cpp.github.io/cppwp/n5050/basic.life).
   Replacing a complete const object or changing type increments it.
   A stored pointer keeps its generation through guest memory transfers.
+* [Storage reuse](https://timsong-cpp.github.io/cppwp/n5050/intro.object)
+  can end the lifetime of a complete object even when only some of its
+  bytes are reused. The VM indexes disjoint half-open intervals in a
+  storage buffer and gives each independent binding its own generation.
+  A replacement can span [several occupants](../tests/conformance/cases/library/launder-overlap-bridge.cpp).
+  Even a pointer to [an untouched member](../tests/conformance/cases/vm/launder-overlap-head.cpp)
+  can become stale. Exact, same-type replacement after an explicit
+  destructor can retain the original binding. A later return to the
+  original type [after intervening reuse](../tests/conformance/cases/vm/launder-overlap-again.cpp)
+  starts a new one.
 * The optional `occupants` table in checked CFIR lists each described
   type and possible subobjects at its starting address. A union field can
   reference a type in the table. The VM checks the active member when
   it resolves a member path. A same-type member at the address of an
   inactive member can therefore be recovered. Earlier CFIR images can
   omit the table and use the existing byte and member checks.
+* The optional `members` entries describe offsets, extents and strides.
+  A record with an array uses one entry for all its elements. This lets
+  the VM identify [a member replaced through the original buffer](../tests/conformance/cases/library/launder-member-row.cpp)
+  without ending the enclosing lifetime. A member array of unsigned char
+  or `std::byte` can [provide storage](https://timsong-cpp.github.io/cppwp/n5050/intro.object)
+  for another complete object. The VM maintains separate generations
+  for the provider and each occupant. Those intervals can themselves
+  [contain more providers](../tests/conformance/cases/library/launder-nested-provider.cpp).
+  Reusing the provider's storage invalidates those inner bindings.
+  [CFIR tests](../tests/run.py) check the metadata through optimization
+  and reject malformed ranges.
 * [Array decay](https://timsong-cpp.github.io/cppwp/n4950/conv.array)
   narrows pointer arithmetic to the current row. A `bounds` instruction
   with `extra` equal to 1 preserves metadata on an already exact range.
@@ -372,11 +394,14 @@ access or a successful laundering operation to the replacement.
   Laundering performs no initialization or activation. It leaves all
   byte states unchanged.
 
-These checks cover tracked types, complete replacements, selected array
-regions and direct union projections. The model has no general search
-for implicitly created objects. Partial or overlapping reuse, nested bases,
-all pointer-interconvertible paths and arbitrary casts can still exceed
-its type and reachability information. A successful execution alone does
+These checks cover tracked types, scalar replacements in raw storage,
+selected array regions and direct union projections. The model has no
+general search for implicitly created objects. The complete-object index excludes allocator
+blocks, union member paths and ordinary subobjects. The member table
+omits bases, potentially overlapping members, bit-fields and references.
+Nested arrays of bytes, array replacement, conflicting layouts with
+the same local spelling in different translation units and arbitrary
+casts can still exceed its type and reachability information. A successful execution alone does
 not establish lifetime correctness.
 
 ## Lifetime of union members

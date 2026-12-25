@@ -318,7 +318,7 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
       n > r.bytes.size() - off)
     ub("bounds", "out-of-bounds access");
   if (!storage_only && n)
-    check_incarnation(r, p);
+    check_incarnation(r, p, n);
   if (!storage_only && n &&
       string_view(r.initialized).substr(off, n).find_first_of(inactive_bytes) !=
           string_view::npos)
@@ -912,7 +912,6 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     // known bytes, bit masks and pointer provenance across the transition.
     service_access(p.bits, bytes, true, LifetimeEffect::Begin);
     forget_members(*r, p, bytes);
-    r->begin_object(off, bytes, object_type);
     bool array = args.size() == 8 ? args[6].bits : count > 1 || !args[4].bits;
     if (!array && args.size() == 8) {
       begin_complete(*r, p, bytes, object_type, args[7].bits,
@@ -921,6 +920,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       r->array_element = object_type;
       r->stride = stride;
     }
+    r->begin_object(off, bytes, object_type);
     for (auto i = off; i < off + bytes; ++i) {
       char &state = r->initialized[i];
       if (!args[4].bits)
@@ -1027,7 +1027,6 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     region->new_objects[offset].push_back(
         {size, object_type, bool(args[3].bits)});
     forget_members(*region, p, size);
-    region->begin_object(offset, size, object_type);
     if (args.size() == 6) {
       if (!args[3].bits)
         begin_complete(*region, p, size, object_type, args[4].bits,
@@ -1037,6 +1036,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
         region->stride = args[5].bits;
       }
     }
+    region->begin_object(offset, size, object_type);
     region->forget(offset, size);
     region->initialized.replace(offset, size, size, Uninitialized);
     return p;
@@ -1054,7 +1054,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       ub("deallocation", "pointer does not designate a dynamic object");
     auto object = it->second.back();
     if (operation == "__cf_delete_object") {
-      check_incarnation(region, p);
+      check_incarnation(region, p, object.size);
       if (object.array != bool(args[1].bits))
         ub("deallocation", "array and scalar new/delete mismatch");
       if (!args[2].bits && object_type != object.type)
@@ -1097,7 +1097,6 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       activate(p, 1, true);
     service_access(p.bits, n, true, LifetimeEffect::Begin);
     forget_members(*r, p, n);
-    r->begin_object(off, n, object_type);
     if (args.size() == 6) {
       if (!args[3].bits)
         begin_complete(*r, p, n, object_type, args[4].bits,
@@ -1109,6 +1108,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
         r->stride = args[5].bits;
       }
     }
+    r->begin_object(off, n, object_type);
     r->forget(off, n);
     r->initialized.replace(off, n, n, r->initial);
     return p;
@@ -1123,18 +1123,22 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   if (operation == "__cf_object_end" && args.size() == 2) {
     auto n = args[1].bits;
     auto [r, off] = resolve(args[0], n, false, 1, true);
-    check_incarnation(*r, args[0]);
+    check_incarnation(*r, args[0], n);
     if (!r->end_object(off, n, object_type))
       resolve(args[0], n);
     service_access(args[0].bits, n, true, LifetimeEffect::End);
     auto p = args[0];
-    if (!off && n == r->bytes.size() && r->complete.type == object_type &&
-        !p.origin.path && !p.origin.subobject) {
-      r->complete.live = false;
+    auto object = r->complete_at(off);
+    while (object && p.origin.incarnation &&
+           object->incarnation != p.origin.incarnation)
+      object = r->complete_at(off, object->incarnation);
+    if (object && off == object->start && off + n == object->end &&
+        object->type == object_type && !p.origin.path && !p.origin.subobject) {
+      object->live = false;
       if (lifetime)
         lifetime->observe(
             observation_location(), steps, p.origin.owner, object_type,
-            {LifetimeTrace::Action::Destroy, 0, r->complete.incarnation, 0, n});
+            {LifetimeTrace::Action::Destroy, 0, object->incarnation, off, n});
     }
     if (p.origin.path) {
       check_members(*r, p, n, false);
@@ -1571,7 +1575,8 @@ void VM::execute_frame() {
       v = alloc(x.imm, Automatic);
       if (!x.symbol.empty()) {
         auto &region = memory.at(v.bits);
-        region.complete = {x.symbol, 1, false, true};
+        region.complete = {x.symbol, 1, false, true, 0, region.bytes.size()};
+        region.last_incarnation = 1;
         v.origin.incarnation = 1;
       }
       slots[x.dst] = v.bits;

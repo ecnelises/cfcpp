@@ -258,7 +258,19 @@ Json Module::json() const {
       Json::Array names;
       for (const auto &id : ids)
         names.emplace_back(id);
-      types.emplace_back(Json{{"type", key}, {"at_start", std::move(names)}});
+      Json entry{{"type", key}, {"at_start", std::move(names)}};
+      if (auto m = members.find(key); m != members.end()) {
+        Json::Array fields;
+        for (auto &f : m->second.fields)
+          fields.emplace_back(Json{{"offset", f.offset},
+                                   {"size", f.size},
+                                   {"stride", f.stride},
+                                   {"type", f.type},
+                                   {"storage", f.storage}});
+        entry["size"] = m->second.size;
+        entry["members"] = std::move(fields);
+      }
+      types.push_back(std::move(entry));
     }
     result["occupants"] = std::move(types);
   }
@@ -308,6 +320,15 @@ Module Module::parse(const Json &j) {
         fail({}, "duplicate object type", "E.ir.verify");
       for (auto &id : v.at("at_start").array())
         pos->second.push_back(id.str());
+      if (!v.get("members").null()) {
+        MemberLayout layout{v.at("size").integer()};
+        for (auto &f : v.at("members").array())
+          layout.fields.push_back({f.at("offset").integer(),
+                                   f.at("size").integer(),
+                                   f.at("stride").integer(), f.at("type").str(),
+                                   f.at("storage").boolean()});
+        m.members.emplace(pos->first, std::move(layout));
+      }
     }
   if (!j.get("unions").null())
     for (auto &v : j.at("unions").array()) {

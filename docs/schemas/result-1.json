@@ -80,7 +80,7 @@
             "function": {"type": "string"},
             "target_type": {"type": "string"},
             "operation": {"enum": ["new", "placement-new", "construct-at", "start-lifetime-as",
-                                   "destroy", "launder", "access"]}
+                                   "destroy", "storage-reuse", "launder", "access"]}
           },
           "if": {"properties": {"phase": {"const": "vm"}}},
           "then": {"required": ["step"]},

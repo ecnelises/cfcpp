@@ -124,6 +124,19 @@ void Module::verify() const {
     if (target.arch != Target::VM || type.empty() || ids.empty() ||
         std::ranges::any_of(ids, [](auto &id) { return id.empty(); }))
       reject("invalid object type metadata");
+  for (auto &[type, layout] : members) {
+    if (!occupants.contains(type) || layout.size <= 0 || layout.fields.empty())
+      reject("invalid object member layout");
+    int next = 0;
+    for (auto &field : layout.fields) {
+      if (field.offset < next || field.size <= 0 ||
+          field.offset > layout.size - field.size || field.stride <= 0 ||
+          field.size % field.stride || (field.storage && field.stride != 1) ||
+          !occupants.contains(field.type) || field.type == type)
+        reject("invalid object member range");
+      next = field.offset + field.size;
+    }
+  }
   for (auto &[type, layout] : unions) {
     if (target.arch != Target::VM || type.empty() || layout.size <= 0 ||
         layout.fields.empty())

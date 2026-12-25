@@ -101,13 +101,21 @@ class VM {
     // Byte states still reject accesses to destroyed members. Track their
     // enclosing placement objects independently, even at the same offset.
     std::map<size_t, vector<Placement>> active;
-    // Track explicit complete objects spanning one storage region. A
-    // member at offset zero must not displace its enclosing identity.
+    // A single object spanning its region needs no interval index.
+    // Distinct complete objects in a storage buffer have disjoint ranges
+    // and share the region's monotonically increasing generation counter.
     struct Complete {
       string_view type;
       uint32_t incarnation = 0;
       bool immutable = false, live = false;
+      size_t start = 0, end = 0;
     } complete;
+    // Intervals are disjoint within a storage provider. The first key
+    // identifies the enclosing generation, or zero for the allocation.
+    using Intervals = std::map<std::pair<uint32_t, size_t>, Complete>;
+    std::unique_ptr<Intervals> intervals;
+    uint32_t last_incarnation = 0;
+    Complete *complete_at(size_t offset, uint32_t parent = 0);
     string_view array_element;
     size_t stride = 0;
     struct ActiveMember {
@@ -246,9 +254,12 @@ class VM {
                                       bool storage_only = false,
                                       int bit_end = 0, int bit_begin = 0);
   Value project(Value p, const Inst &inst, uint64_t index);
+  enum class PlacementKind { Complete, Member, Storage };
+  PlacementKind classify_placement(const Region::Complete &object, size_t start,
+                                   size_t n, string_view type) const;
   void begin_complete(Region &region, Value &p, size_t n, string_view type,
                       bool immutable, LifetimeTrace::Action action);
-  void check_incarnation(const Region &region, Value p) const;
+  void check_incarnation(Region &region, Value p, size_t n) const;
   Value launder(Value p, size_t n, size_t alignment, string_view type);
   bool can_designate(string_view actual, string_view requested) const;
   bool array_element(const Region &region, Value p, size_t n,

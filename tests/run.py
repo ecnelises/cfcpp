@@ -304,6 +304,61 @@ int main() {
             del member["type"]
         self.assertTrue(json.loads(tool("opt", "--verify", "-", input=json.dumps(original)))["valid"])
 
+    def test_storage_provider_ir(self):
+        source = """void* operator new(decltype(sizeof(0)), void* p) noexcept { return p; }
+struct Item { int n; };
+struct Store { int id; alignas(Item) unsigned char data[8]; };
+int main() {
+    Store s{1};
+    const Item *old = new (s.data + 4) const Item{0};
+    new (s.data + 4) const Item{41};
+    return s.id + __builtin_launder(old)->n;
+}
+"""
+
+        def store(ir):
+            return next(t for t in ir["occupants"] if bytes.fromhex(t["type"]) == b"Store")
+
+        raw = tool("fe", "--target=vm", "-", input=source)
+        original = json.loads(raw)
+        layout = store(original)
+        self.assertEqual(layout["size"], 12)
+        self.assertEqual([(f["offset"], f["size"], f["stride"], f["storage"])
+                          for f in layout["members"]], [(0, 4, 4, False), (4, 8, 1, True)])
+        for level in ("-O0", "-O1", "-O2"):
+            ir = tool("opt", level, "-", input=raw)
+            self.assertEqual(store(json.loads(ir)), layout)
+            self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+        bad = source.replace("__builtin_launder(old)", "old")
+        bad_ir = tool("fe", "--target=vm", "-", input=bad)
+        failed = tool("vm", "--json", "-", input=bad_ir, ok=False)
+        self.assertEqual(json.loads(failed)["code"], "E.vm.ub.lifetime")
+        for change in ("outside", "stride", "overlap", "unknown", "empty", "cycle", "provider"):
+            bad = copy.deepcopy(original)
+            layout = store(bad)
+            first, second = layout["members"]
+            if change == "outside":
+                second["offset"] = 2147483647
+            elif change == "stride":
+                second.update(storage=False, stride=3)
+            elif change == "overlap":
+                second["offset"] = 2
+            elif change == "unknown":
+                first["type"] = "absent"
+            elif change == "empty":
+                layout["members"] = []
+            elif change == "cycle":
+                first["type"] = layout["type"]
+            elif change == "provider":
+                first["storage"] = True
+            err = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+            self.assertEqual(json.loads(err)["code"], "E.ir.verify", change)
+        for description in original["occupants"]:
+            description.pop("members", None)
+            description.pop("size", None)
+        verified = tool("opt", "--verify", "-", input=json.dumps(original))
+        self.assertTrue(json.loads(verified)["valid"])
+
     def test_byte_transfer_ir(self):
         source = """struct C { unsigned char bits:3; int n; };
 extern "C" int pick(C x [[indeterminate]], int index, C y [[indeterminate]]) {

@@ -37,8 +37,36 @@ void occupants(Ty type, vector<string> &ids) {
 string describe_type(ir::Module &module, Ty type) {
   auto name = hex_bytes(type->plain->name);
   auto [it, inserted] = module.occupants.try_emplace(name);
-  if (inserted)
-    occupants(type, it->second);
+  if (!inserted)
+    return name;
+  occupants(type, it->second);
+  if (!type->object() || !type->record->complete || type->record->is_union)
+    return name;
+
+  ir::MemberLayout layout{type->size()};
+  for (auto field : type->record->fields) {
+    // [intro.object] A replacement of the same type can continue a
+    // direct member. A potentially-overlapping subobject needs separate
+    // treatment, as do active member changes in a union.
+    if (field->is_base || field->no_unique_address || field->is_bit_field() ||
+        field->type->ref() || !field->type->size())
+      continue;
+    auto element = field->type;
+    bool storage = false;
+    if (element->array()) {
+      element = element->elem;
+      storage = element->k == K::UChar ||
+                (element->k == K::Enum && element->plain->name == "std::byte" &&
+                 element->ir_type() == ir::U8);
+      while (element->array())
+        element = element->elem;
+    }
+    layout.fields.push_back({field->offset, field->type->size(),
+                             element->size(), describe_type(module, element),
+                             storage});
+  }
+  if (!layout.fields.empty())
+    module.members.emplace(name, std::move(layout));
   return name;
 }
 

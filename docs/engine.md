@@ -123,7 +123,7 @@ an event in this run. A `cause` refers back to an earlier event.
 | Event | What to inspect |
 |---|---|
 | `object.begin` | The operation and type, plus the previous type and `transparent` for a replacement |
-| `object.end` | An observed explicit destruction of the complete object |
+| `object.end` | Explicit destruction (`destroy`) or loss of the whole binding through partial overlap (`storage-reuse`) |
 | `pointer.launder` | The input pointer generation, when tracked, and the generation of the result |
 | `pointer.stale` | The generation rejected by the access and the current generation |
 
@@ -135,6 +135,17 @@ replacement starts a new lifetime while preserving this generation.
 Compiler-created locals may already have a generation at the first
 observed operation. An event with `previous_generation` can identify
 that earlier binding even when no event created it.
+
+[Several objects](../tests/conformance/cases/library/launder-slots.cpp)
+can share `storage`. Compare offsets and generations to distinguish them.
+A partial overlap emits an end event for each displaced live object in
+address order. An exact replacement records the previous generation on
+the begin event. The `cause` of a stale access identifies the operation
+that invalidated that particular generation. If there is no longer a
+tracked object at the accessed offset, `generation` is zero.
+A [nested object](../tests/conformance/cases/library/launder-nested-byte.cpp)
+can have the same storage ID, offset and length as a distinct enclosing
+provider. Use the generation to distinguish their histories.
 
 This is a bounded log of [selected transitions](vm.md#explicit-replacement-and-laundering).
 The [protocol tests](../tests/protocol.py) compare enabled, disabled,

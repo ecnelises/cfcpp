@@ -2518,3 +2518,60 @@ clause = "temp.deduct.partial"
 claim = "Order an array alias overload with a fixed bound ahead of a deduced bound when both match."
 support = "partial"
 positive = ["templates/alias-axis-order"]
+
+[slot-transparent]
+clause = "basic.life"
+claim = "An exact, same-type replacement of a non-const complete object preserves its pointers independently of other objects in the same storage."
+support = "partial"
+positive = ["library/launder-slot-transparent", "library/launder-slot-construct"]
+negative = ["vm/launder-offset-const", "vm/launder-overlap-again"]
+boundary = ["library/launder-slots", "library/launder-overlap-contained"]
+
+[storage-overlap]
+clause = "intro.object"
+claim = "Each of two disjoint buffer occupants remains live until a non-nested replacement reuses some of its storage."
+support = "partial"
+positive = ["library/launder-slots", "library/launder-overlap-bridge"]
+negative = ["vm/launder-overlap-head", "vm/launder-overlap-tail", "vm/launder-overlap-span"]
+boundary = ["library/launder-overlap-contained"]
+
+[launder-interior]
+clause = "ptr.launder"
+claim = "Laundering an interior complete-object pointer requires a similar live object at that address even after partial reuse."
+support = "partial"
+positive = ["library/launder-slots", "library/launder-overlap-return"]
+negative = ["vm/launder-offset-type", "vm/launder-overlap-gap"]
+boundary = ["library/launder-offset-member"]
+
+[lifetime-as-interior]
+clause = "obj.lifetime"
+claim = "Starting another type's lifetime in one slot of a buffer preserves its representation and ends incompatible prior bindings."
+support = "partial"
+years = [23, 26]
+positive = ["library/launder-offset-explicit"]
+negative = ["vm/launder-offset-explicit"]
+boundary = ["library/launder-lifetime-as-same"]
+
+[replacement-subobject]
+clause = "intro.object"
+claim = "An exact, same-type replacement in storage associated with an ordinary member can remain a member even through the original buffer."
+support = "partial"
+positive = ["library/launder-member-raw", "library/launder-overlap-contained"]
+negative = ["vm/launder-overlap-tail"]
+boundary = ["library/launder-member-row"]
+
+[replacement-provider]
+clause = "intro.object"
+claim = "An array of unsigned char or std::byte can provide storage for an object distinct from the enclosing class and its nested storage providers."
+support = "partial"
+positive = ["library/launder-slot-in-member", "library/launder-nested-byte"]
+negative = ["vm/launder-nested-provider", "vm/launder-nested-byte", "vm/launder-slot-in-member", "vm/launder-nested-array"]
+boundary = ["library/launder-nested-provider"]
+
+[launder-provider]
+clause = "ptr.launder"
+claim = "A pointer can recover the live enclosing provider after nested destruction, while a pointer to the inner object requires a live similar object there."
+support = "partial"
+positive = ["library/launder-nested-provider", "library/launder-slot-in-member"]
+negative = ["vm/launder-nested-dead", "vm/launder-nested-wrong"]
+boundary = ["library/launder-nested-destroy"]

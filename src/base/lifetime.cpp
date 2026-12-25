@@ -5,6 +5,7 @@ namespace cf {
 void LifetimeTrace::reset() {
   log.clear();
   storage.clear();
+  changes.clear();
   exceptions.clear();
   propagating.clear();
   overflow = false;
@@ -132,6 +133,10 @@ void describe_object(Json &row, const LifetimeTrace::Object &object) {
     kind = "object.end";
     operation = "destroy";
     break;
+  case Reuse:
+    kind = "object.end";
+    operation = "storage-reuse";
+    break;
   case Launder:
     kind = "pointer.launder";
     operation = "launder";
@@ -168,10 +173,23 @@ void LifetimeTrace::observe(const Loc &loc, uint64_t step, uint64_t owner,
   object.storage = slot.id;
   object.previous_type = type_name(previous_type);
   auto action = object.action;
-  log.push_back({Kind::Object, loc, type_name(type), slot.last, step, 0,
-                 std::move(object)});
-  if (action != Action::Launder && action != Action::Stale)
-    slot.last = uint32_t(log.size());
+  // Independent slots in the same allocation have separate histories.
+  // A stale access points at the operation that invalidated its binding.
+  auto before = object.previous, after = object.current;
+  auto key = action == Action::Launder || !before ? after : before;
+  auto cause = key ? changes[{owner, key}] : 0;
+  auto name = type_name(type);
+  if (name.empty() && cause)
+    name = log[cause - 1].type;
+  log.push_back(
+      {Kind::Object, loc, std::move(name), cause, step, 0, std::move(object)});
+  if (action != Action::Launder && action != Action::Stale) {
+    auto id = uint32_t(log.size());
+    if (before)
+      changes[{owner, before}] = id;
+    if (after)
+      changes[{owner, after}] = id;
+  }
 }
 
 void LifetimeTrace::exception(ExceptionAction action, const Loc &loc,

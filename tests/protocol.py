@@ -376,6 +376,84 @@ void operator delete(void* p, decltype(sizeof(0))) noexcept { free(p); }
         assert limited["lifetime"]["truncated"] and limited["evidence"]["trace_truncated"]
         assert limited["lifetime"]["events"] == good["lifetime"]["events"][:bound]
 
+    # The second slot can be replaced without touching the history of
+    # either neighbor in the same allocation.
+    slots = """void* operator new(decltype(sizeof(0)), void*) noexcept;
+struct X { int n; };
+int main() {
+    alignas(X) unsigned char pool[3*sizeof(X)];
+    auto left = new (pool) const X{10};
+    auto middle = new (pool + sizeof(X)) const X{1};
+    auto right = new (pool + 2*sizeof(X)) const X{30};
+    new (pool + sizeof(X)) const X{2};
+    return __builtin_launder(left)->n + __builtin_launder(middle)->n + right->n;
+}
+void* operator new(decltype(sizeof(0)), void* p) noexcept { return p; }
+"""
+    report, events = observed(slots)
+    assert report["execution"]["return"]["decimal"] == "42"
+    assert [e["offset"] for e in events] == ["0", "4", "8", "4", "0", "4"]
+    assert [e["generation"] for e in events] == [1, 2, 3, 4, 1, 4]
+    assert [e.get("cause") for e in events] == [None, None, None, 2, 1, 4]
+    assert {e["storage"] for e in events} == {1}
+    assert events[3]["previous_generation"] == 2 and not events[3]["transparent"]
+    bad, events = observed(slots.replace("__builtin_launder(middle)", "middle"))
+    assert bad["diagnostics"][0]["code"] == "E.vm.ub.lifetime"
+    assert events[-1]["cause"] == 4 and events[-1]["previous_generation"] == 2
+
+    overlap = """void* operator new(decltype(sizeof(0)), void*) noexcept;
+struct Pair { int a, b; };
+struct Item { int n; };
+struct Both { Item x, y; };
+int main() {
+    alignas(Pair) unsigned char pool[4*sizeof(int)];
+    auto first = new (pool) Pair{40, 0};
+    auto last = new (pool + sizeof(Pair)) Pair{0, 2};
+    auto both = new (pool + sizeof(int)) Both{{39},{3}};
+    return both->x.n + both->y.n;
+}
+void* operator new(decltype(sizeof(0)), void* p) noexcept { return p; }
+"""
+    report, events = observed(overlap)
+    assert report["execution"]["return"]["decimal"] == "42"
+    assert [e["operation"] for e in events] == [
+        "placement-new", "placement-new", "storage-reuse", "storage-reuse", "placement-new"]
+    assert [(e["kind"], e["offset"], e["bytes"], e["cause"]) for e in events[2:4]] == [
+        ("object.end", "0", "8", 1), ("object.end", "8", "8", 2)]
+    for expr, cause in [("first->a", 3), ("last->b", 4)]:
+        bad, events = observed(overlap.replace("both->x.n + both->y.n", expr))
+        assert bad["diagnostics"][0]["code"] == "E.vm.ub.lifetime"
+        stale = events[-1]
+        assert stale["kind"] == "pointer.stale" and stale["type"] == "Pair"
+        assert stale["cause"] == cause and stale["generation"] == 0
+    for bound in [2, 3, 4]:
+        limited = submit(job(overlap, limits={"trace_events": bound}, observe=["lifetime"]))
+        assert limited["execution"] == report["execution"]
+        assert limited["lifetime"]["truncated"]
+        assert limited["lifetime"]["events"] == report["lifetime"]["events"][:bound]
+
+    nested = """void* operator new(decltype(sizeof(0)), void* p) noexcept { return p; }
+struct Item { int n; };
+struct Box { int id; alignas(Item) unsigned char bytes[sizeof(Item)]; };
+struct Outer { int id; alignas(Box) unsigned char data[sizeof(Box)]; };
+int main() {
+    Outer outer{1};
+    auto box = new (outer.data) Box{2};
+    auto old = new (box->bytes) const Item{0};
+    new (box->bytes) const Item{39};
+    return outer.id + box->id + __builtin_launder(old)->n;
+}
+"""
+    report, events = observed(nested)
+    assert report["execution"]["return"]["decimal"] == "42"
+    assert [e["generation"] for e in events] == [2, 3, 4, 4]
+    assert [e["offset"] for e in events] == ["4", "8", "8", "8"]
+    assert [e.get("cause") for e in events] == [None, None, 2, 3]
+    bad, events = observed(nested.replace("__builtin_launder(old)", "old"))
+    assert bad["diagnostics"][0]["code"] == "E.vm.ub.lifetime"
+    assert events[-1]["cause"] == 3 and events[-1]["previous_generation"] == 3
+
+
 
 def proposal_tests():
     source = """#include <cstdint>

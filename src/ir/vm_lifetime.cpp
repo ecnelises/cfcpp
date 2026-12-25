@@ -3,38 +3,177 @@
 #include <bit>
 
 namespace cf::ir {
+VM::Region::Complete *VM::Region::complete_at(size_t offset, uint32_t parent) {
+  if (!parent && complete.incarnation)
+    return &complete;
+  if (!intervals)
+    return nullptr;
+  auto next = intervals->upper_bound({parent, offset});
+  if (next == intervals->begin())
+    return nullptr;
+  auto &entry = *std::prev(next);
+  if (entry.first.first != parent || offset >= entry.second.end)
+    return nullptr;
+  return &entry.second;
+}
+
+VM::PlacementKind VM::classify_placement(const Region::Complete &object,
+                                         size_t start, size_t n,
+                                         string_view type) const {
+  if (!object.live || start + n > object.end ||
+      (object.start == start && object.end == start + n && object.type == type))
+    return PlacementKind::Complete;
+  // [intro.object] Establish the relationship from the actual byte
+  // range. Placement through the original buffer need not carry a
+  // syntactic member projection. Bound the walk for old or mixed images.
+  auto current = object.type;
+  size_t relative = start - object.start;
+  size_t extent = object.end - object.start;
+  for (size_t depth = 0; depth < mod.members.size(); ++depth) {
+    auto layout = mod.members.find(current);
+    if (layout == mod.members.end() || size_t(layout->second.size) != extent)
+      break;
+    auto &fields = layout->second.fields;
+    auto next = std::ranges::upper_bound(fields, int(relative), {},
+                                         &MemberLayout::Field::offset);
+    if (next == fields.begin())
+      break;
+    auto &field = *std::prev(next);
+    relative -= field.offset;
+    if (relative + n > size_t(field.size))
+      break;
+    extent = field.stride;
+    relative %= extent;
+    if (!relative && n == extent && field.type == type)
+      return PlacementKind::Member;
+    if (field.storage)
+      return PlacementKind::Storage;
+    if (relative + n > extent)
+      break;
+    current = field.type;
+  }
+  return PlacementKind::Complete;
+}
+
 void VM::begin_complete(Region &r, Value &p, size_t n, string_view type,
                         bool immutable, LifetimeTrace::Action action) {
-  if (!n || p.bits != p.origin.owner || n != r.bytes.size() || p.origin.path ||
-      p.origin.subobject || p.origin.allocation ||
+  if (!n || p.origin.path || p.origin.allocation ||
       !r.allocator_blocks.empty() || (r.stride == n && r.array_element == type))
     return;
-  auto &object = r.complete;
-  auto previous = object;
+  // [intro.object] A storage buffer can provide space for a number of
+  // independent complete objects. Ending a partly overlapped lifetime
+  // invalidates pointers even to the untouched part of the old object.
+  auto start = p.bits - p.origin.owner, end = start + n;
+  uint32_t parent = 0;
+  while (auto enclosing = r.complete_at(start, parent)) {
+    auto kind = classify_placement(*enclosing, start, n, type);
+    if (kind == PlacementKind::Member) {
+      p.origin.incarnation = enclosing->incarnation;
+      p.origin.subobject = true;
+      return;
+    }
+    if (kind != PlacementKind::Storage)
+      break;
+    parent = enclosing->incarnation;
+  }
+  if (p.origin.subobject && !parent)
+    return;
+  Region::Complete previous;
+  auto displaced = [&](const Region::Complete &object) {
+    if (object.live && lifetime)
+      lifetime->observe(observation_location(), steps, p.origin.owner,
+                        object.type,
+                        {LifetimeTrace::Action::Reuse, 0, object.incarnation,
+                         object.start, object.end - object.start});
+  };
+  auto retire = [&](const Region::Complete &object) {
+    if (object.start == start && object.end == end)
+      previous = object;
+    else
+      displaced(object);
+    if (object.live)
+      r.end_object(object.start, object.end - object.start, object.type);
+    if (!r.intervals)
+      return;
+    // A replacement of the storage provider invalidates every binding
+    // made in it, even if the provider itself is transparently replaced.
+    auto &index = *r.intervals;
+    vector<uint32_t> pending;
+    auto generation = object.incarnation;
+    while (true) {
+      auto it = index.lower_bound({generation, 0});
+      while (it != index.end() && it->first.first == generation) {
+        displaced(it->second);
+        pending.push_back(it->second.incarnation);
+        it = index.erase(it);
+      }
+      if (pending.empty())
+        break;
+      generation = pending.back();
+      pending.pop_back();
+    }
+  };
+  if (!parent && r.complete.incarnation) {
+    retire(r.complete);
+    r.complete = {};
+  } else if (r.intervals) {
+    // Intervals are disjoint. At most the immediate predecessor can
+    // straddle the left boundary. Adjacent endpoints do not overlap.
+    auto &index = *r.intervals;
+    auto first = index.lower_bound({parent, start});
+    if (first != index.begin() && std::prev(first)->first.first == parent &&
+        std::prev(first)->second.end > start)
+      --first;
+    while (first != index.end() && first->first.first == parent &&
+           first->first.second < end) {
+      retire(first->second);
+      first = index.erase(first);
+    }
+  }
+
   // [basic.life] An old pointer follows an exact, same-type replacement
   // of a non-const complete object, including after an explicit destructor.
   // A pointer to the raw storage does not acquire this identity.
-  if (!object.incarnation || object.immutable || object.type != type) {
-    if (++object.incarnation == 0)
+  auto incarnation = previous.incarnation;
+  if (!incarnation || previous.immutable || previous.type != type) {
+    incarnation = ++r.last_incarnation;
+    if (!incarnation)
       error("object incarnation limit exceeded", "E.vm.limit");
   }
-  object.type = type;
-  object.immutable = immutable;
-  object.live = true;
-  p.origin.incarnation = object.incarnation;
+  Region::Complete object{type, incarnation, immutable, true, start, end};
+  if (!parent && n == r.bytes.size()) {
+    r.complete = object;
+    r.intervals.reset();
+  } else {
+    if (!r.intervals)
+      r.intervals = std::make_unique<Region::Intervals>();
+    r.intervals->emplace(std::pair{parent, start}, object);
+  }
+  p.origin.incarnation = incarnation;
+  p.origin.subobject = false;
   if (lifetime)
     lifetime->observe(observation_location(), steps, p.origin.owner, type,
-                      {action, previous.incarnation, object.incarnation, 0, n},
+                      {action, previous.incarnation, incarnation, start, n},
                       previous.type);
 }
 
-void VM::check_incarnation(const Region &r, Value p) const {
-  if (p.origin.incarnation && p.origin.incarnation != r.complete.incarnation) {
+void VM::check_incarnation(Region &r, Value p, size_t n) const {
+  if (!p.origin.incarnation)
+    return;
+  auto off = p.bits - p.origin.owner;
+  auto object = r.complete_at(off);
+  while (object && object->incarnation != p.origin.incarnation) {
+    auto child = r.complete_at(off, object->incarnation);
+    if (!child)
+      break;
+    object = child;
+  }
+  if (!object || p.origin.incarnation != object->incarnation) {
     if (lifetime)
-      lifetime->observe(
-          observation_location(), steps, p.origin.owner, r.complete.type,
-          {LifetimeTrace::Action::Stale, p.origin.incarnation,
-           r.complete.incarnation, p.bits - p.origin.owner, r.bytes.size()});
+      lifetime->observe(observation_location(), steps, p.origin.owner,
+                        object ? object->type : string_view{},
+                        {LifetimeTrace::Action::Stale, p.origin.incarnation,
+                         object ? object->incarnation : 0, off, n});
     ub("lifetime", "pointer designates an object replaced in the same storage");
   }
 }
@@ -121,14 +260,33 @@ VM::Value VM::launder(Value p, size_t n, size_t alignment, string_view type) {
       (p.origin.lo > p.origin.owner ||
        p.origin.hi < p.origin.owner + r->bytes.size()))
     ub("bounds", "launder would make an enclosing array reachable");
-  auto &object = r->complete;
-  if (object.incarnation) {
-    if (!off && n && !p.origin.path && !p.origin.subobject &&
-        !can_designate(object.type, type))
-      ub("lifetime", "no similarly typed object at the replacement address");
-    p.origin.incarnation = object.incarnation;
+  auto object = r->complete_at(off);
+  bool complete = false;
+  while (object) {
+    auto it = mod.occupants.find(object->type);
+    if (off == object->start && it != mod.occupants.end() &&
+        it->second.front() == type) {
+      complete = object->live && n == object->end - off;
+      break;
+    }
+    auto child = r->complete_at(off, object->incarnation);
+    if (!child || n > child->end - off)
+      break;
+    object = child;
   }
+  if (object) {
+    if (n && (n > object->end - off ||
+              (off == object->start && !p.origin.path && !p.origin.subobject &&
+               !can_designate(object->type, type))))
+      ub("lifetime", "no similarly typed object at the replacement address");
+    p.origin.incarnation = object->incarnation;
+  } else if (p.origin.incarnation)
+    ub("lifetime", "launder found no replacement object");
 
+  // All the bytes of a live provider can belong to a destroyed object.
+  // Its own identity remains valid even when the nested bytes are inactive.
+  if (complete)
+    return p;
   // [ptr.launder] C++26 also admits an element of a live array before
   // the element's lifetime starts. Do not activate or initialize it.
   if (mod.dialect.year >= 26 && array_element(*r, p, n, type))

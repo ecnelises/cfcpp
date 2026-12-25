@@ -38,6 +38,7 @@ public:
     Construct,
     Start,
     Destroy,
+    Reuse,
     Launder,
     Stale
   };
@@ -86,6 +87,7 @@ private:
     uint32_t id, last = 0;
   };
   std::map<uint64_t, Storage> storage, exceptions;
+  std::map<std::pair<uint64_t, uint32_t>, uint32_t> changes;
   struct Propagation {
     uint64_t frame;
     unsigned deferred_depth = 0;

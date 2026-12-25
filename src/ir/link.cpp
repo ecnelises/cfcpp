@@ -66,6 +66,7 @@ Module merge(vector<Module> modules) {
           used.insert(x.symbol);
     }
   }
+  Names ambiguous_layouts;
   std::unordered_map<string, size_t> funcs;
   for (size_t unit = 0; unit < modules.size(); ++unit) {
     auto &m = modules[unit];
@@ -78,6 +79,17 @@ Module merge(vector<Module> modules) {
         for (auto &id : ids)
           if (std::ranges::find(pos->second, id) == pos->second.end())
             pos->second.push_back(std::move(id));
+    }
+    // Translation-unit-local types can share a spelling. Drop conflicting
+    // member evidence instead of choosing a layout by input order.
+    for (auto &[name, layout] : m.members) {
+      if (ambiguous_layouts.contains(name))
+        continue;
+      auto [pos, fresh] = out.members.try_emplace(name, std::move(layout));
+      if (!fresh && pos->second != layout) {
+        ambiguous_layouts.insert(name);
+        out.members.erase(pos);
+      }
     }
     for (auto &[name, layout] : m.unions) {
       auto [pos, fresh] = out.unions.try_emplace(name, std::move(layout));

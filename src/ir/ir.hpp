@@ -195,6 +195,19 @@ struct UnionLayout {
   vector<Field> fields;
   bool operator==(const UnionLayout &) const = default;
 };
+// Each ordinary member or array of ordinary members describes one
+// range. Repeated elements share a stride, even in very large arrays.
+struct MemberLayout {
+  struct Field {
+    int offset, size, stride;
+    string type;
+    bool storage = false;
+    bool operator==(const Field &) const = default;
+  };
+  int size;
+  vector<Field> fields;
+  bool operator==(const MemberLayout &) const = default;
+};
 struct Fixup {
   int offset;
   string symbol;
@@ -229,6 +242,8 @@ struct Module {
   // Type identity followed by the possible subobject types at offset
   // zero, all ignoring cv-qualifiers as required by [ptr.launder].
   std::map<string, vector<string>, std::less<>> occupants;
+  // Optional direct member layouts for [intro.object] storage reuse.
+  std::map<string, MemberLayout, std::less<>> members;
   Json json() const;
   static Module parse(const Json &);
   void verify() const;
