@@ -873,6 +873,34 @@ static_assert(Y<int>::a == 42);
                     with self.subTest(opt=opt):
                         self.assertEqual(subprocess.run([exe], timeout=10).returncode, 0)
 
+        def test_compiler_barriers(self):
+            source = """#include <intrin.h>
+#include <intrin.h>
+template<class T> const T& keep(const T& value) {
+  const volatile void* volatile p = __builtin_addressof(value);
+  static_cast<void>(p);
+  _ReadWriteBarrier();
+  return value;
+}
+int main() {
+  int n = 40;
+  _ReadBarrier();
+  n += 2;
+  _WriteBarrier();
+  return keep(n);
+}
+"""
+            for year in (20, 23, 26):
+                mode = f"-std=c++{year}"
+                with self.subTest(year=year):
+                    data = json.loads(tool("", mode, "--emit-ir", "-", input=source))
+                    functions = {f["name"]: f["code"] for f in data["functions"]}
+                    for name in ("_ReadBarrier", "_WriteBarrier", "_ReadWriteBarrier"):
+                        target, = (i["symbol"] for i in functions[name] if i["op"] == "call")
+                        self.assertIn("atomic_fence", {i["op"] for i in functions[target]})
+                    run = json.loads(tool("", mode, "-O2", "--run", "--json", "-", input=source))
+                    self.assertEqual(run["result"], 42)
+
         def test_concurrent_atomic_updates(self):
             with tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / "tests/programs/atomic_threads.cpp"
