@@ -707,16 +707,19 @@ Json ModuleDeclarations::json() const {
         prow["default_initializer"] = hex_bytes(p.default_bytes);
       params.push_back(std::move(prow));
     }
-    declarations.emplace_back(Json{{"name", f.name},
-                                   {"location", site(f.location)},
-                                   {"result", describe(f.result)},
-                                   {"parameters", std::move(params)},
-                                   {"exported", f.exported},
-                                   {"defined", f.defined},
-                                   {"variadic", f.variadic},
-                                   {"noexcept", f.no_throw},
-                                   {"explicit_noexcept", f.explicit_noexcept},
-                                   {"noreturn", f.no_return}});
+    Json frow{{"name", f.name},
+              {"location", site(f.location)},
+              {"result", describe(f.result)},
+              {"parameters", std::move(params)},
+              {"exported", f.exported},
+              {"defined", f.defined},
+              {"variadic", f.variadic},
+              {"noexcept", f.no_throw},
+              {"explicit_noexcept", f.explicit_noexcept},
+              {"noreturn", f.no_return}};
+    if (f.c_link)
+      frow["c_link"] = true;
+    declarations.push_back(std::move(frow));
   }
   Json::Array patterns;
   for (auto &def : templates) {
@@ -1196,7 +1199,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     result.templates.push_back(std::move(entry));
   }
   for (auto &row : stored.at("functions").array()) {
-    Signature f{qualified(row, true),
+    bool c_link = !row.get("c_link").null() && row.at("c_link").boolean();
+    Signature f{qualified(row, !c_link),
                 site(row),
                 type(row.at("result")),
                 {},
@@ -1205,7 +1209,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 row.at("variadic").boolean(),
                 row.at("noexcept").boolean(),
                 row.at("explicit_noexcept").boolean(),
-                row.at("noreturn").boolean()};
+                row.at("noreturn").boolean(),
+                c_link};
     require(!f.no_throw || f.explicit_noexcept);
     FileSet names;
     bool saw_default = false;

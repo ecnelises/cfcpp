@@ -1838,6 +1838,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.inline_decl |= prev->inline_decl;
     current.declared_at = prev->declared_at;
     current.first_declaration = prev->first_declaration;
+    if (prev->c_link && !current.c_link) {
+      current.c_link = true;
+      current.symbol = prev->symbol;
+    }
     if (defined)
       *f = std::move(current);
     break;

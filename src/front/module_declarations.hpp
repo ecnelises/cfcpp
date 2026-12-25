@@ -103,6 +103,7 @@ struct ModuleDeclarations {
     Type result;
     vector<Parameter> parameters;
     bool exported, defined, variadic, no_throw, explicit_noexcept, no_return;
+    bool c_link = false;
   };
   struct Field {
     string name;

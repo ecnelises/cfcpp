@@ -375,9 +375,9 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         continue;
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     }
-    if (f.weak || f.local || f.c_link || f.block_only || f.inline_decl ||
-        f.constant || f.is_deleted || f.instantiated || f.contracts ||
-        f.coroutine || f.return_pattern || f.literal_max || f.constrained ||
+    if (f.weak || f.local || f.block_only || f.inline_decl || f.constant ||
+        f.is_deleted || f.instantiated || f.contracts || f.coroutine ||
+        f.return_pattern || f.literal_max || f.constrained ||
         !f.return_constraint.empty() || f.name.contains("::operator ") ||
         f.name.contains("::operator\"\"") || f.symbol != ctx.mangle(f))
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
@@ -390,7 +390,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         f.variadic,
                         f.no_throw,
                         f.explicit_noexcept,
-                        f.no_return};
+                        f.no_return,
+                        f.c_link};
     for (auto param : f.params) {
       if (param->indeterminate)
         unsupported(param->loc, "attributed parameters");
@@ -861,6 +862,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     f.no_throw = signature.no_throw;
     f.explicit_noexcept = signature.explicit_noexcept;
     f.no_return = signature.no_return;
+    f.c_link = signature.c_link;
     for (auto &p : signature.parameters) {
       auto type = p.type.intern(ctx, scope, p.location);
       if (type->k == K::Void || type->array())

@@ -2979,3 +2979,9 @@ claim = "C++26 std::runtime_format bypasses compile-time format-string checking 
 support = "partial"
 years = [26]
 positive = ["library/format-runtime-format"]
+
+[semantic-c-link]
+clause = "dcl.link"
+claim = "Exported extern \"C\" free functions retain unmangled C symbol linkage and default arguments across semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-c-link"]

@@ -898,6 +898,43 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_c_link(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_c_link.cppm", "semantic-c-link.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_c_link.cppm",
+                        "--module-semantic-only", "-o", "semantic_c_link.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_c_link.cfmi").read_text())
+            fns = {f["name"]: f for f in saved["units"][0]["declarations"]["functions"]}
+            self.assertTrue(fns["c_add"].get("c_link"))
+            self.assertTrue(fns["c_mul"].get("c_link"))
+            (self.path / "semantic_c_link.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_c_link.cfmi",
+                        "semantic-c-link.cpp")
+            self.fixture("semantic_c_link.cppm")
+            self.invoke("", "-c", "semantic_c_link.cppm", "-o", "scl.o",
+                        "--module-semantic-only", "--module-output=scl.cfmi")
+            (self.path / "semantic_c_link.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scl.cfmi",
+                        "semantic-c-link.cpp", "scl.o", "-o", "scl-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scl-app"], timeout=15).returncode,
+                42)
+            self.write("use.cpp", "import semantic_c_link;")
+            def bad_flag(d):
+                d["functions"][0]["c_link"] = "yes"
+            def c_link_operator(d):
+                d["functions"][0]["name"] = "operator+"
+            for corrupt in (bad_flag, c_link_operator):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_fn_types(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_fn_types.cppm", "semantic-fn-types.cpp"):
@@ -1986,7 +2023,7 @@ int detail(int x);
                          "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
-                         "inline int g(){return 7;}", 'extern "C" int g();',
+                         "inline int g(){return 7;}",
                          'export int operator""_val(unsigned long long);'):
                 with self.subTest(decl=decl):
                     self.write("api.cppm", "export module api;\n" + decl)
