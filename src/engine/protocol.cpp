@@ -198,6 +198,166 @@ CompileRequest configure(const MemoryProject &memory, const Json &project) {
   return request;
 }
 
+AnalysisOptions analysis_options(const Json &options) {
+  keys(options, {"mode", "max_paths", "max_choices", "choices"});
+  AnalysisOptions analysis;
+  auto mode = text(options, "mode");
+  using Mode = AnalysisOptions::Mode;
+  if (mode == "replay")
+    analysis.mode = Mode::Replay;
+  else if (mode == "explore")
+    analysis.mode = Mode::Explore;
+  else if (mode != "record")
+    invalid("invalid analysis mode");
+  if (has(options, "max_paths") && analysis.mode != Mode::Explore)
+    invalid("max_paths requires exploration");
+  analysis.max_paths = limit(options, "max_paths", 1, 1, 16);
+  analysis.max_choices = limit(options, "max_choices", 64, 1, 64);
+  if (has(options, "choices") != (analysis.mode == Mode::Replay))
+    invalid("a replay requires a choices array and only replay accepts it");
+  if (analysis.mode == Mode::Replay) {
+    auto &choices = options.at("choices").array();
+    if (choices.size() > analysis.max_choices)
+      invalid("too many replay choices");
+    for (auto &choice : choices) {
+      keys(choice, {"site", "occurrence", "order"});
+      auto name = text(choice, "site");
+      if (name.empty())
+        invalid("empty argument order site");
+      const auto &value = choice.at("order");
+      vector<unsigned> order;
+      if (auto label = std::get_if<string>(&value.data)) {
+        if (*label == "left-first")
+          order = {1, 2};
+        else if (*label == "right-first")
+          order = {2, 1};
+        else
+          invalid("invalid argument order");
+      } else {
+        const auto &positions = value.array();
+        if (positions.size() < 3 ||
+            positions.size() > AnalysisOptions::max_arguments)
+          invalid("invalid argument permutation size");
+        for (auto &position : positions)
+          order.push_back(unsigned(position.integer()));
+      }
+      auto occurrence = unsigned(limit(choice, "occurrence", 0, 1, 64));
+      analysis.choices.push_back(
+          {std::move(name), occurrence, std::move(order)});
+    }
+  }
+  return analysis;
+}
+
+Json execution_result(Execution &execution) {
+  Json result{{"steps", to_string(execution.steps)},
+              {"status", execution.trap ? "trapped" : "returned"}};
+  if (execution.trap) {
+    const auto &code = execution.trap->code;
+    if (code.starts_with("E.vm.ub."))
+      result["behavior"] = "undefined";
+    else if (code.starts_with("E.vm.erroneous."))
+      result["behavior"] = "erroneous";
+  } else
+    result["return"] = value(execution);
+  stream(result, "stdout", std::move(execution.output));
+  stream(result, "stderr", std::move(execution.errors));
+  return result;
+}
+
+Json argument_order(const vector<unsigned> &order) {
+  if (order.size() == 2)
+    return order[0] == 1 ? "left-first" : "right-first";
+  Array positions;
+  for (auto i : order)
+    positions.emplace_back(i);
+  return positions;
+}
+
+Json analysis_result(AnalysisReport &report) {
+  using Mode = AnalysisOptions::Mode;
+  Array sites, paths, limits, excluded;
+  for (const auto &call : report.excluded)
+    excluded.emplace_back(Json{{"callee", call.callee},
+                               {"location", call.location.json()},
+                               {"arguments", int(call.arguments)},
+                               {"reason", call.reason},
+                               {"executions", to_string(call.executions)}});
+  for (const auto &site : report.sites) {
+    Array arguments, alternatives;
+    for (const auto &arg : site.arguments)
+      arguments.push_back(arg.location.json());
+    auto order = source_order(arguments.size());
+    do {
+      alternatives.push_back(argument_order(order));
+    } while (std::next_permutation(order.begin(), order.end()));
+    sites.emplace_back(Json{{"id", site.id},
+                            {"callee", site.callee},
+                            {"kind", "argument-order"},
+                            {"rule", "expr.call"},
+                            {"behavior", "unspecified"},
+                            {"location", site.location.json()},
+                            {"arguments", std::move(arguments)},
+                            {"alternatives", std::move(alternatives)}});
+  }
+  if (!report.stop.empty())
+    limits.emplace_back(report.stop);
+  if (report.unrecorded)
+    limits.emplace_back("choice-bound");
+  bool incomplete = !limits.empty() || report.remaining;
+  unsigned violations = 0;
+  for (auto &path : report.paths) {
+    Array choices, diagnostics;
+    for (auto &choice : path.choices)
+      choices.emplace_back(Json{{"site", choice.site},
+                                {"occurrence", choice.occurrence},
+                                {"order", argument_order(choice.order)}});
+    string_view assessment = "no-violation-observed";
+    if (auto &trap = path.execution.trap; trap) {
+      diagnostics.push_back(trap->json());
+      if (trap->code.starts_with("E.vm.ub.") ||
+          trap->code.starts_with("E.vm.erroneous.")) {
+        assessment = "witnessed-violation";
+        ++violations;
+      } else if (trap->code == "E.vm.limit") {
+        assessment = "resource-limit";
+        incomplete = true;
+      } else if (trap->code == "E.vm.unresolved" ||
+                 trap->code == "E.vm.clock") {
+        assessment = "model-unavailable";
+        incomplete = true;
+      } else {
+        assessment = "other-trap";
+        incomplete = true;
+      }
+    }
+    paths.emplace_back(Json{{"choices", std::move(choices)},
+                            {"unrecorded", to_string(path.unrecorded)},
+                            {"excluded_calls", to_string(path.excluded_calls)},
+                            {"assessment", assessment},
+                            {"execution", execution_result(path.execution)},
+                            {"diagnostics", std::move(diagnostics)}});
+  }
+  return {
+      {"format", "cfcpp.analysis/1"},
+      {"model", "scalar-call-order/1"},
+      {"mode", report.mode == Mode::Record   ? "record"
+               : report.mode == Mode::Replay ? "replay"
+                                             : "explore"},
+      {"max_paths", report.max_paths},
+      {"max_choices", report.max_choices},
+      {"steps", to_string(report.steps)},
+      {"limits_hit", std::move(limits)},
+      {"remaining_branches", int(report.remaining)},
+      {"unrecorded", to_string(report.unrecorded)},
+      {"modeled_orders_exhausted", report.mode == Mode::Explore && !incomplete},
+      {"witnessed_violations", violations},
+      {"excluded_sites", std::move(excluded)},
+      {"unlisted_executions", to_string(report.unlisted)},
+      {"sites", std::move(sites)},
+      {"paths", std::move(paths)}};
+}
+
 void render(Json &report, RunReport &outcome, const SourceMap &sites,
             const Dialect &dialect, const LifetimeTrace *log) {
   auto &diagnostics = outcome.warnings;
@@ -207,26 +367,22 @@ void render(Json &report, RunReport &outcome, const SourceMap &sites,
     diagnostics.push_back(outcome.rejection->json());
   if (outcome.execution) {
     auto &execution = *outcome.execution;
-    Json result{{"steps", to_string(execution.steps)},
-                {"status", execution.trap ? "trapped" : "returned"}};
     if (execution.trap) {
       diagnostics.push_back(execution.trap->json());
-      const auto &code = execution.trap->code;
-      if (code == "E.vm.limit")
+      if (execution.trap->code == "E.vm.limit")
         report["job"] = "limit";
-      else if (code.starts_with("E.vm.ub."))
-        result["behavior"] = "undefined";
-      else if (code.starts_with("E.vm.erroneous."))
-        result["behavior"] = "erroneous";
-    } else
-      result["return"] = value(execution);
-    stream(result, "stdout", std::move(execution.output));
-    stream(result, "stderr", std::move(execution.errors));
-    report["execution"] = std::move(result);
+    }
+    report["execution"] = execution_result(execution);
     report["evidence"] = Json{{"kind", "observed"},
                               {"paths", 1},
                               {"exhaustive", false},
                               {"trace_truncated", log && log->truncated()}};
+    if (outcome.analysis) {
+      auto analysis = analysis_result(*outcome.analysis);
+      sites.annotate(analysis);
+      report["analysis"] = std::move(analysis);
+      report["evidence"]["paths"] = int(outcome.analysis->paths.size());
+    }
     if (log) {
       auto events = log->json(dialect);
       sites.annotate(events);
@@ -305,9 +461,15 @@ struct Job {
     if (op != "check" && op != "run")
       invalid("unsupported operation");
     keys(input, {"schema", "id", "operation", "project", "profile", "limits",
-                 "run", "observe", "overload_name"});
+                 "run", "observe", "overload_name", "analysis"});
     if (op == "check" && has(input, "run"))
       invalid("run options require a run job");
+    std::optional<AnalysisOptions> analysis;
+    if (has(input, "analysis")) {
+      if (op != "run")
+        invalid("analysis requires a run job");
+      analysis = analysis_options(input.at("analysis"));
+    }
     bool trace = false, selections = false, calls = false;
     if (has(input, "observe"))
       for (auto &item : input.at("observe").array()) {
@@ -355,7 +517,8 @@ struct Job {
       outcome.warnings = std::move(checked.warnings);
       outcome.rejection = std::move(checked.rejection);
     } else
-      outcome = require_input(engine.run(request, std::move(run)));
+      outcome = require_input(
+          engine.run(request, std::move(run), analysis ? &*analysis : nullptr));
     render(report, outcome, sites, dialect, trace ? &log : nullptr);
     if (calls) {
       auto decisions = overloads.json(dialect);
@@ -396,6 +559,13 @@ Json capabilities() {
       {"experiments", Dialect::available()},
       {"observations", Array{"diagnostics", "result", "lifetime",
                              "specializations", "overloads"}},
+      {"analysis",
+       Json{{"model", "scalar-call-order/1"},
+            {"modes", Array{"record", "replay", "explore"}},
+            {"max_arguments", AnalysisOptions::max_arguments},
+            {"max_excluded_sites", int(ir::ChoiceTrace::max_exclusions)},
+            {"max_paths", 16},
+            {"max_choices", 64}}},
       {"request_bytes", int(request_bytes)},
       {"result_bytes", int(result_bytes)},
       {"resources", "project-only"}};

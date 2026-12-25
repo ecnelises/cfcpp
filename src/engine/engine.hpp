@@ -1,6 +1,7 @@
 #pragma once
 #include "base/services.hpp"
 #include "engine/options.hpp"
+#include "ir/choices.hpp"
 #include "ir/ir.hpp"
 
 namespace cf {
@@ -35,10 +36,27 @@ struct Execution {
   string output, errors;
 };
 
+struct AnalysisPath {
+  vector<Decision> choices;
+  Execution execution;
+  uint64_t unrecorded = 0, excluded_calls = 0;
+};
+struct AnalysisReport {
+  AnalysisOptions::Mode mode;
+  unsigned max_paths, max_choices;
+  vector<ir::ArgumentSite> sites;
+  vector<ir::ExcludedCall> excluded;
+  uint64_t unlisted = 0;
+  vector<AnalysisPath> paths;
+  size_t remaining = 0;
+  uint64_t unrecorded = 0, steps = 0;
+  string stop;
+};
 struct RunReport {
   vector<Json> warnings;
   std::optional<Error> rejection;
   std::optional<Execution> execution;
+  std::optional<AnalysisReport> analysis;
 };
 
 // Synchronous calls borrow the input project. Nothing in a returned report
@@ -50,9 +68,20 @@ public:
   Result<Compilation> check(CompileRequest request) const {
     return compile(std::move(request), Product::Check);
   }
-  Result<RunReport> run(CompileRequest request, RunOptions options = {}) const;
+  Result<RunReport> run(CompileRequest request, RunOptions options = {},
+                        const AnalysisOptions *analysis = nullptr) const;
   // Like cfcpp-vm, this lower-level operation can also interpret native CFIR.
   Result<Execution> execute(const ir::Module &module, RunOptions options,
                             LifetimeTrace *lifetime = nullptr) const;
+
+private:
+  Result<Execution> execute_path(const ir::Module &module, RunOptions options,
+                                 LifetimeTrace *lifetime,
+                                 ir::ChoiceTrace *choices) const;
+  Result<AnalysisReport> explore(const ir::Module &module,
+                                 const RunOptions &options,
+                                 LifetimeTrace *lifetime,
+                                 const ir::ChoicePlan &plan,
+                                 const AnalysisOptions &analysis) const;
 };
 } // namespace cf

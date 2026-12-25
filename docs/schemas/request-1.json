@@ -56,6 +56,31 @@
         "stdin_hex": {"$ref": "#/$defs/hex"}
       }
     },
+    "analysis": {
+      "type": "object", "additionalProperties": false, "required": ["mode"],
+      "properties": {
+        "mode": {"enum": ["record", "replay", "explore"]},
+        "max_paths": {"type": "integer", "minimum": 1, "maximum": 16},
+        "max_choices": {"type": "integer", "minimum": 1, "maximum": 64},
+        "choices": {
+          "type": "array", "maxItems": 64,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["site", "occurrence", "order"],
+            "properties": {
+              "site": {"type": "string", "minLength": 1},
+              "occurrence": {"type": "integer", "minimum": 1, "maximum": 64},
+              "order": {"$ref": "#/$defs/argument_order"}
+            }
+          }
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"mode": {"const": "replay"}}},
+         "then": {"required": ["choices"]}, "else": {"properties": {"choices": false}}},
+        {"if": {"properties": {"mode": {"const": "explore"}}},
+         "else": {"properties": {"max_paths": false}}}
+      ]
+    },
     "limits": {
       "type": "object", "additionalProperties": false,
       "properties": {
@@ -70,7 +95,18 @@
     "overload_name": {"type": "string"},
     "observe": {"type": "array", "items": {"enum": ["diagnostics", "lifetime", "result", "specializations", "overloads"]}}
   },
-  "$defs": {"hex": {"type": "string", "pattern": "^([0-9a-fA-F]{2})*$"}},
+  "$defs": {
+    "hex": {"type": "string", "pattern": "^([0-9a-fA-F]{2})*$"},
+    "argument_order": {
+      "oneOf": [
+        {"enum": ["left-first", "right-first"]},
+        {"type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": true,
+         "items": {"type": "integer", "minimum": 1, "maximum": 3}},
+        {"type": "array", "minItems": 4, "maxItems": 4, "uniqueItems": true,
+         "items": {"type": "integer", "minimum": 1, "maximum": 4}}
+      ]
+    }
+  },
   "allOf": [
     {"if": {"required": ["overload_name"]},
      "then": {"required": ["observe"], "properties": {"observe": {"contains": {"const": "overloads"}}}}},
@@ -80,6 +116,6 @@
     {"if": {"properties": {"operation": {"const": "capabilities"}}},
      "then": {"properties": {"profile": false}}},
     {"if": {"properties": {"operation": {"const": "run"}}},
-     "else": {"properties": {"run": false, "observe": {"items": {"enum": ["diagnostics", "result", "specializations", "overloads"]}}}}}
+     "else": {"properties": {"run": false, "analysis": false, "observe": {"items": {"enum": ["diagnostics", "result", "specializations", "overloads"]}}}}}
   ]
 }

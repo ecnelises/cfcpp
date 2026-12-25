@@ -2,6 +2,7 @@
 """Exercise the same length-delimited jobs through the CLI and a C11 client."""
 import argparse
 from copy import deepcopy
+from itertools import permutations
 import json
 from pathlib import Path
 import subprocess
@@ -73,6 +74,282 @@ def compare_driver(request, response):
     assert execution["steps"] == str(native["steps"])
     assert execution["stdout_utf8"] == native["stdout"]
     assert execution["stderr_utf8"] == native["stderr"]
+
+
+def argument_orders():
+    source = (ROOT / "examples/argument-order.cpp").read_text()
+    plain = submit(job(source, observe=["lifetime"]))
+    observed = submit(job(source, observe=["lifetime"], analysis={"mode": "record"}))
+    assert observed["execution"] == plain["execution"]
+    assert observed["lifetime"] == plain["lifetime"]
+    assert observed["diagnostics"] == plain["diagnostics"] == []
+    assert observed["execution"]["return"]["decimal"] == "42"
+    recorded = observed["analysis"]
+    assert recorded["remaining_branches"] == 1 and not recorded["modeled_orders_exhausted"]
+    site, = recorded["sites"]
+    assert site["kind"] == "argument-order" and site["rule"] == "expr.call"
+    assert site["behavior"] == "unspecified" and site["callee"] == "digits"
+    assert site["location"]["span"]["file"] == "m.cpp"
+    assert site["alternatives"] == ["left-first", "right-first"]
+    left = {"site": site["id"], "occurrence": 1, "order": "left-first"}
+    right = dict(left, order="right-first")
+    assert recorded["paths"][0]["choices"] == [left]
+    for bound in (1, 2, 4):
+        options = {"mode": "explore", "max_paths": bound}
+        report = submit(job(source, analysis=options, observe=["lifetime"]))
+        replay(report)
+        assert report["evidence"]["paths"] == min(2, bound)
+        assert not report["evidence"]["exhaustive"]
+        assert report["lifetime"] == plain["lifetime"]
+        assert report["execution"] == plain["execution"]
+        exploration = report["analysis"]
+        assert exploration["sites"] == [site]
+        assert exploration["modeled_orders_exhausted"] == (bound >= 2)
+        assert exploration["remaining_branches"] == int(bound == 1)
+        assert exploration["limits_hit"] == (["path-bound"] if bound == 1 else [])
+        assert exploration["steps"] == str(sum(int(p["execution"]["steps"]) for p in exploration["paths"]))
+        assert exploration["paths"][0] == recorded["paths"][0]
+        if bound == 1:
+            continue
+        assert exploration["witnessed_violations"] == 1
+        second = exploration["paths"][1]
+        assert second["choices"] == [right]
+        assert second["assessment"] == "witnessed-violation"
+        assert second["diagnostics"][0]["code"] == "E.vm.ub.division"
+        assert second["execution"]["behavior"] == "undefined"
+    for path in exploration["paths"]:
+        result = submit(job(source, analysis={"mode": "replay", "choices": path["choices"]}))
+        assert result["execution"] == path["execution"]
+        assert result["diagnostics"] == path["diagnostics"]
+        replay(result)
+    for choices, word in [([], "missing"), ([left, right], "unused"),
+                          ([dict(left, occurrence=2)], "occurrence"),
+                          ([dict(left, site="elsewhere")], "elsewhere")]:
+        bad = submit(job(source, analysis={"mode": "replay", "choices": choices}), "failed")
+        diagnostic = bad["diagnostics"][0]
+        assert diagnostic["code"] == "E.analysis.replay" and word in diagnostic["message"]
+    for options in [{"mode": "record", "choices": []}, {"mode": "explore", "max_paths": 17},
+                    {"mode": "record", "max_choices": 0}, {"mode": "other"},
+                    {"mode": "replay", "choices": [dict(left, order="other")]}, {"mode": "replay"}]:
+        submit(job(source, analysis=options), "failed")
+    submit(job(source, operation="check", analysis={"mode": "record"}), "failed")
+    rejected = submit(job("int main(;", analysis={"mode": "record"}))
+    assert "analysis" not in rejected and rejected["translation"]["status"] == "rejected"
+
+    digits = "int digits(int a, int b){return a * 10 + b;}\n"
+    loop = digits + """int main() {
+      int sum = 0;
+      for (int k=0; k<2; ++k) { int i=1; sum=sum*100+digits(i++, i++); }
+      return sum;
+    }"""
+    options = {"mode": "explore", "max_paths": 8}
+    full = submit(job(loop, analysis=options))
+    paths = full["analysis"]["paths"]
+    assert [p["execution"]["return"]["decimal"] for p in paths] == ["1212", "1221", "2112", "2121"]
+    assert all([c["occurrence"] for c in p["choices"]] == [1, 2] for p in paths)
+    assert full["analysis"]["modeled_orders_exhausted"]
+    assert full == submit(job(loop, analysis=options))
+    for bound in (1, 2, 3):
+        partial = submit(job(loop, analysis=dict(options, max_paths=bound)))["analysis"]
+        assert partial["paths"] == paths[:bound]
+        assert partial["remaining_branches"] == [2, 1, 1][bound-1]
+    limited = submit(job(loop, analysis=dict(options, max_choices=1)))["analysis"]
+    assert len(limited["paths"]) == 2 and limited["unrecorded"] == "2"
+    assert limited["limits_hit"] == ["choice-bound"] and not limited["modeled_orders_exhausted"]
+    assert limited["paths"][0]["execution"] == paths[0]["execution"]
+    # A partial record must never silently select defaults in replay mode.
+    truncated = limited["paths"][0]["choices"]
+    short = submit(job(loop, analysis={"mode": "replay", "choices": truncated, "max_choices": 1}),
+                   "failed")
+    assert short["diagnostics"][0]["code"] == "E.analysis.replay"
+    assert "missing" in short["diagnostics"][0]["message"]
+    branch = digits + """int i=1;
+    int read(){return i++;}
+    int main(){if(digits(read(), read()) == 21) return 7; return digits(read(), read());}"""
+    split = submit(job(branch, analysis=options))["analysis"]
+    assert [p["execution"]["return"]["decimal"] for p in split["paths"]] == ["34", "43", "7"]
+    assert [len(p["choices"]) for p in split["paths"]] == [2, 2, 1]
+    exhausted = submit(job(loop, analysis=options, limits={"vm_steps": 1}), "limit")
+    assert exhausted["analysis"]["paths"][0]["assessment"] == "resource-limit"
+    assert not exhausted["analysis"]["modeled_orders_exhausted"]
+    missing = submit(job("int missing(); int main(){return missing();}", analysis=options))
+    assert missing["analysis"]["paths"][0]["assessment"] == "model-unavailable"
+    assert not missing["analysis"]["modeled_orders_exhausted"]
+
+
+def nested_orders():
+    prefix = """int seen;
+int note(int digit) { seen = seen * 10 + digit; return digit; }
+int pair(int a, int b) { return a + b; }
+int triple(int a, int b, int c) { return a + b + c; }
+int four(int a, int b, int c, int d) { return a + b + c + d; }
+"""
+    options = {"mode": "explore", "max_paths": 16}
+
+    def explore(expression, expected):
+        source = prefix + "int main(){ " + expression + "; return seen; }"
+        report = submit(job(source, analysis=options))
+        replay(report)
+        analysis = report["analysis"]
+        paths = analysis["paths"]
+        assert [int(p["execution"]["return"]["decimal"]) for p in paths] == expected
+        assert len({p["execution"]["steps"] for p in paths}) == 1
+        assert submit(job(source))["execution"] == paths[0]["execution"]
+        for path in paths:
+            repeat = submit(job(source, analysis={"mode": "replay", "choices": path["choices"]}))
+            assert repeat["execution"] == path["execution"]
+            assert repeat["analysis"]["paths"] == [path]
+        return source, analysis
+
+    # The first instruction belongs both to the outer call and to its
+    # left child. Reversing the parent changes the next dynamic site.
+    nested = "pair(pair(note(1),note(2)),pair(note(3),note(4)))"
+    source, tree = explore(nested, [1234, 1243, 2134, 2143, 3412, 3421, 4312, 4321])
+    assert tree["modeled_orders_exhausted"] and len(tree["sites"]) == 3
+    left = tree["paths"][0]["choices"]
+    right = tree["paths"][4]["choices"]
+    assert [c["site"] for c in right] == [left[i]["site"] for i in (0, 2, 1)]
+    truncated = submit(job(source, analysis=dict(options, max_choices=1)))["analysis"]
+    assert [p["unrecorded"] for p in truncated["paths"]] == ["2", "2"]
+    assert truncated["limits_hit"] == ["choice-bound"]
+    assert not truncated["modeled_orders_exhausted"]
+
+    def orders(n):
+        return [list(order) for order in permutations(range(1, n + 1))]
+
+    def digits(items):
+        return int("".join(map(str, items)))
+
+    source, trio = explore("triple(note(1),note(2),note(3))", [digits(p) for p in orders(3)])
+    assert trio["modeled_orders_exhausted"] and trio["remaining_branches"] == 0
+    assert trio["sites"][0]["alternatives"] == orders(3)
+    assert [p["choices"][0]["order"] for p in trio["paths"]] == orders(3)
+    decision = trio["paths"][0]["choices"][0]
+    for invalid in ([1, 1, 2], [1, 2, 4], [1, 2], [0, 1, 2], [1, 2, 3, 4, 5]):
+        submit(job(source, analysis={"mode": "replay", "choices": [dict(decision, order=invalid)]}), "failed")
+    wrong = dict(decision, order="left-first")
+    mismatch = submit(job(source, analysis={"mode": "replay", "choices": [wrong]}), "failed")
+    assert mismatch["diagnostics"][0]["code"] == "E.analysis.replay"
+
+    expr = "triple(note(1),pair(note(2),note(3)),note(4))"
+    expected = []
+    for order in orders(3):
+        for middle in (23, 32):
+            expected.append(digits([1, middle, 4][i - 1] for i in order))
+    _, mixed = explore(expr, expected)
+    assert mixed["modeled_orders_exhausted"]
+    assert set(len(p["choices"]) for p in mixed["paths"]) == {2}
+
+    expr = "four(note(1),note(2),note(3),note(4))"
+    source, quartet = explore(expr, [digits(p) for p in orders(4)[:16]])
+    assert quartet["remaining_branches"] == 8 and quartet["limits_hit"] == ["path-bound"]
+    assert quartet["sites"][0]["alternatives"] == orders(4)
+    assert not quartet["modeled_orders_exhausted"]
+    final = dict(quartet["paths"][0]["choices"][0], order=[4, 3, 2, 1])
+    reverse = submit(job(source, analysis={"mode": "replay", "choices": [final]}))
+    assert reverse["execution"]["return"]["decimal"] == "4321"
+    replay(reverse)
+
+
+def order_boundaries():
+    header = """int seen;
+int note(int n){ seen = seen * 10 + n; return n; }
+int pair(int a,int b){return a+b;}
+struct Sum { virtual int add(int a, int b){return a + b;} } sum;
+Sum& receiver(){ note(1); return sum; }
+auto choose(){ note(1); return &pair; }
+"""
+    options = {"mode": "explore", "max_paths": 16}
+    for call in ("receiver().add(note(2),note(3))", "choose()(note(2),note(3))"):
+        source = header + "int main(){" + call + ";return seen;}"
+        analysis = submit(job(source, analysis=options))["analysis"]
+        assert not analysis["excluded_sites"]
+        assert [p["execution"]["return"]["decimal"] for p in analysis["paths"]] == ["123", "132"]
+        for p in analysis["paths"]:
+            other = submit(job(source, analysis={"mode": "replay", "choices": p["choices"]}))
+            assert other["execution"] == p["execution"]
+
+    # Different calls reach the same excluded site. An uncalled function
+    # should never appear, and the count is over executions on all paths.
+    source = header + """
+int five(int a,int b,int c,int d,int e){return a+b+c+d+e;}
+int unused(){return five(1,2,3,4,5);}
+int ignore(int a, ...){return a;}
+int ref(int& a,int b){return a+b;}
+int main(){
+    int s=0;
+    for(int i=0;i<2;++i) s+=five(1,2,3,4,5);
+    s+=ignore(2,3);
+    s=ref(s,1);
+    s+=pair(s ? 3 : 5, 2);
+    return s+pair(note(1),note(3));
+}
+"""
+    report = submit(job(source, analysis=options))
+    replay(report)
+    analysis = report["analysis"]
+    assert [p["execution"]["return"]["decimal"] for p in analysis["paths"]] == ["42", "42"]
+    assert [p["excluded_calls"] for p in analysis["paths"]] == ["5", "5"]
+    assert analysis["modeled_orders_exhausted"] and analysis["unlisted_executions"] == "0"
+    assert [(site["callee"], site["reason"], site["executions"])
+            for site in analysis["excluded_sites"]] == [
+        ("five", "argument-count", "4"), ("ignore", "variadic", "2"),
+        ("ref", "parameter-type", "2"), ("pair", "unsupported-instruction", "2")]
+    for site in analysis["excluded_sites"]:
+        assert site["location"]["span"]["file"] == "m.cpp"
+
+    many = "int f(int a, ...){return a;}int main(){for(int i=0;i<2;++i){" + "f(1,2);" * 66 + "}}"
+    counted = submit(job(many, analysis=options))["analysis"]
+    assert len(counted["excluded_sites"]) == 64
+    assert {s["executions"] for s in counted["excluded_sites"]} == {"2"}
+    assert counted["paths"][0]["excluded_calls"] == "132" and counted["unlisted_executions"] == "4"
+
+
+def proposal_tests():
+    source = """#include <cstdint>
+using namespace std::integer_literals;
+int main() { return 40i8 + 2u8; }
+"""
+    for revision in range(3):
+        paper = f"P1280R{revision}"
+        profile = {"edition": "future", "proposals": [paper.lower(), paper]}
+        resolved = submit(dict(BASE, operation="profile.resolve", profile=profile))
+        assert resolved["profile"]["proposals"] == [paper]
+        request = job(source, profile=profile)
+        project = request["project"]
+        project["resources"] = "lib"
+        for name in ("cstdint", "__cf/version_cstdint", "__cf/integer_literals"):
+            path = "lib/c++/include/" + name
+            project["files"].append({"path": path, "utf8": (ROOT / path).read_text()})
+        result = submit(request)
+        assert result["execution"]["return"]["decimal"] == "42"
+        assert result["manifest"]["profile"]["proposals"] == [paper]
+        assert result["manifest"]["request"]["profile"] == profile
+        replay(result)
+    conflict = {"edition": "future", "proposals": ["P1280R2", "p1280r0"]}
+    result = submit(dict(BASE, operation="profile.resolve", profile=conflict), "failed")
+    assert "conflicts" in result["diagnostics"][0]["message"]
+
+
+def resolution_tests():
+    issue = "CWG3189-20260519"
+    data = subprocess.check_output(["python3", "scripts/request.py", "--std", "future",
+                                    "--resolution", issue.lower(), "--resolution", issue,
+                                    "examples/union-destructor.cpp"], cwd=ROOT)
+    request = json.loads(data)
+    profile = request["profile"]
+    assert profile["resolutions"] == [issue.lower(), issue]
+    baseline = submit(dict(request, profile={"edition": "future"}))
+    assert baseline["diagnostics"][0]["code"] == "E.dtor.deleted"
+    result = submit(request)
+    assert result["execution"]["return"]["decimal"] == "42"
+    assert result["manifest"]["profile"]["resolutions"] == [issue]
+    assert result["manifest"]["request"]["profile"] == profile
+    replay(result)
+    for invalid in (dict(profile, defect_policy="as-written"),
+                    dict(profile, edition="c++26"),
+                    dict(profile, resolutions=["CWG3189-20260518"])):
+        submit(dict(BASE, operation="profile.resolve", profile=invalid), "failed")
 
 
 def specialization_tests():
@@ -176,6 +453,13 @@ def tests():
     assert len(caps["profiles"]) == 4 and caps["revision"]
     assert "specializations" in caps["observations"]
     assert "overloads" in caps["observations"]
+    assert caps["analysis"]["modes"] == ["record", "replay", "explore"]
+    argument_orders()
+    nested_orders()
+    order_boundaries()
+    proposal_tests()
+    assert caps["experiments"]["resolutions"][0]["id"] == "CWG3189-20260519"
+    resolution_tests()
     overload_tests()
     specialization_tests()
     assert submit(dict(BASE, operation="profile.resolve", profile={"edition": "c++2c"}))["profile"]["draft"] == "n5050"

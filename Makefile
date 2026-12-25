@@ -96,8 +96,12 @@ protocol: all $(BUILD)/wire
 wasm: all
 	node tests/wasm.mjs $(BIN)
 
+.PHONY: argument-order
+argument-order: all
+	python3 tests/argument_order.py --bin $(BIN)
+
 .PHONY: roadmap
-roadmap: all embedding provider-parity protocol
+roadmap: all embedding provider-parity protocol argument-order
 	CFCPP_REVISION="$(shell git rev-parse HEAD 2>/dev/null)" \
 	  CFCPP_HOST_COMPILER="$(shell $(CXX) --version | head -1)" \
 	  CFCPP_BUILD_FLAGS="$(CPPFLAGS) $(CXXFLAGS)" \

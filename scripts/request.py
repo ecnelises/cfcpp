@@ -64,8 +64,29 @@ def snapshot(options):
         profile["proposals"] = options.proposal
     if options.resolution:
         profile["resolutions"] = options.resolution
-    return {"schema": "cfcpp.request/1", "operation": "check" if options.check else "run",
-            "project": project, "profile": profile, "observe": observations}
+    request = {"schema": "cfcpp.request/1", "operation": "check" if options.check else "run",
+               "project": project, "profile": profile, "observe": observations}
+    if options.record_choices:
+        request["analysis"] = {"mode": "record"}
+    elif options.explore is not None:
+        request["analysis"] = {"mode": "explore", "max_paths": options.explore}
+    elif options.replay_choices:
+        with options.replay_choices.open("rb") as stream:
+            data = stream.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise ValueError("replay choices exceed 8 MiB")
+        decisions = json.loads(data)
+        if not isinstance(decisions, list):
+            raise ValueError("expected an array of replay choices")
+        request["analysis"] = {"mode": "replay", "choices": decisions}
+    if "analysis" in request:
+        if options.check:
+            raise ValueError("argument-order analysis requires execution")
+        if options.max_choices is not None:
+            request["analysis"]["max_choices"] = options.max_choices
+    elif options.max_choices is not None:
+        raise ValueError("--max-choices requires an argument-order analysis mode")
+    return request
 
 
 def main():
@@ -79,6 +100,14 @@ def main():
     parser.add_argument("--proposal", action="append", help="explicit paper revision for the future dialect")
     parser.add_argument("--resolution", action="append", help="dated issue resolution for the future dialect")
     parser.add_argument("--trace-specializations", action="store_true")
+    analysis = parser.add_mutually_exclusive_group()
+    analysis.add_argument("--record-choices", action="store_true", help="record argument order")
+    analysis.add_argument("--explore", type=int, choices=range(1, 17), metavar="PATHS",
+                          help="explore up to 16 argument-order paths")
+    analysis.add_argument("--replay-choices", type=Path, metavar="FILE",
+                          help="replay the JSON choices array of one recorded path")
+    parser.add_argument("--max-choices", type=int, choices=range(1, 65), metavar="N",
+                        help="record up to 64 choices per path")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--trace-lifetime", action="store_true")

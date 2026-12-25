@@ -133,6 +133,109 @@ int main() {
   }
 }
 
+void verify_orders() {
+  ir::Module module;
+  auto &fn = module.functions.emplace_back(ir::Function{"test", ir::I32});
+  ir::Builder b{fn};
+  ir::ChoicePlan plan;
+  const vector<ir::ArgumentRegion> pair{{{}, 0}, {{}, 1}};
+  b.literal(1);
+  b.literal(2);
+  expect(!plan.add(fn, 0, pair, "inner", {}), "rejected inner call");
+  b.literal(3);
+  auto result = b.literal(4);
+  expect(!plan.add(fn, 0, {{{}, 0}, {{}, 3}}, "outer", {}),
+         "rejected outer call");
+  b.emit(ir::Ret, ir::Void, {result});
+  module.verify();
+  plan.verify(module);
+  expect(fn.code.front().order_site == 2 && plan.sites.back().inner == 1,
+         "coincident argument intervals lost their inner site");
+  auto reject = [&](ir::ChoicePlan invalid, ir::Module body) {
+    try {
+      invalid.verify(body);
+      expect(false, "invalid order metadata accepted");
+    } catch (const Error &error) {
+      expect(error.code == "E.ir.analysis", "wrong order metadata diagnostic");
+    }
+  };
+  reject({}, module);
+  auto invalid = plan;
+  invalid.sites[0].inner = 2;
+  reject(invalid, module);
+  invalid = plan;
+  invalid.sites[1].arguments[1].offset = 1;
+  reject(invalid, module);
+  invalid = plan;
+  invalid.sites[0].arguments[1].offset = 0;
+  reject(invalid, module);
+  invalid = plan;
+  invalid.sites[0].size = std::numeric_limits<size_t>::max();
+  reject(invalid, module);
+  invalid = plan;
+  invalid.sites[1].size = fn.code.size();
+  reject(invalid, module);
+  auto other = module;
+  other.functions[0].code[2].order_site = 1;
+  reject(plan, other);
+  other = module;
+  other.functions[0].code[2].excluded_call = 1;
+  reject(plan, other);
+  other = module;
+  auto &read = other.functions[0].code[1];
+  read.op = ir::Neg;
+  read.args = {1};
+  other.verify();
+  reject(plan, other);
+}
+
+void argument_orders(const Engine &engine) {
+  using Mode = AnalysisOptions::Mode;
+  MemoryProject files({{"main.cpp", R"(
+int state = 1;
+int next() { return state++; }
+int digits(int l, int r) { return l * 10 + r; }
+int main() { return digits(next(), next()); }
+)"}});
+  CompileRequest request{files, {"main.cpp"}};
+  request.level = 2;
+  auto plain = require_input(engine.run(request));
+  AnalysisOptions explore{Mode::Explore, 4};
+  auto run = require_input(engine.run(request, {}, &explore));
+  expect(plain.execution && !plain.analysis && run.analysis && run.execution &&
+             plain.execution->steps == run.execution->steps &&
+             run.execution->value == 12 && run.analysis->paths.size() == 2 &&
+             run.analysis->sites.size() == 1 && !run.analysis->remaining &&
+             run.analysis->paths.back().execution.value == 21,
+         "argument order analysis changed the default path or shared state");
+  auto &last = run.analysis->paths.back();
+  AnalysisOptions replay{Mode::Replay, 1, 64, last.choices};
+  auto again = require_input(engine.run(request, {}, &replay));
+  expect(again.execution && again.execution->value == 21 &&
+             again.execution->steps == last.execution.steps,
+         "argument order replay diverged");
+  ++replay.choices.front().occurrence;
+  auto bad = engine.run(request, {}, &replay);
+  expect(!bad && bad.error().code == "E.analysis.replay",
+         "invalid choice occurrence accepted");
+  expect(!AnalysisOptions{static_cast<Mode>(99)}.validate() &&
+             !AnalysisOptions{Mode::Record, 2}.validate(),
+         "invalid analysis options accepted");
+  for (auto order :
+       {vector<unsigned>{1}, {1, 1}, {2, 3}, {1, 0, 2}, {1, 2, 3, 4, 5}}) {
+    AnalysisOptions bad{Mode::Replay, 1, 64, {{"at", 1, order}}};
+    expect(!bad.validate(), "invalid permutation accepted");
+  }
+  RunOptions options;
+  FixtureServices custom;
+  options.services = custom;
+  expect(!engine.run(request, options, &explore),
+         "non-repeatable services accepted for exploration");
+  options.services = GuestServices::fixed();
+  options.steps = 100000001;
+  expect(!engine.run(request, options, &explore), "aggregate step cap ignored");
+}
+
 void observe_source(const Engine &engine) {
   string original = "\xef\xbb\xbf#define BAD )\r\n#line 80 \"generated\"\r\n/* "
                     "🐈 */ int x = BAD;\r\n";
@@ -209,6 +312,8 @@ int main() {
   proposal_selection();
   fixed_calendar();
   guest_services(engine);
+  verify_orders();
+  argument_orders(engine);
   observe_source(engine);
   cancel_stages(engine);
   auto first = valid(engine);

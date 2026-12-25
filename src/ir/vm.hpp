@@ -3,6 +3,7 @@
 #include "base/observe.hpp"
 #include "base/services.hpp"
 #include "ir/byte_state.hpp"
+#include "ir/choices.hpp"
 #include "ir/ir.hpp"
 #include <deque>
 #include <functional>
@@ -114,6 +115,7 @@ class VM {
     int destination;
     uint64_t serial;
     size_t pc = 0;
+    ArgumentOrder order;
     bool started_list = false;
     bool saved_context = false;
     int signal = 0;
@@ -328,6 +330,7 @@ public:
   uint64_t output_limit = UINT64_MAX;
   const CancelCheck *cancel = nullptr;
   LifetimeTrace *lifetime = nullptr;
+  ChoiceTrace *choices = nullptr;
   string output, input, errors;
   vector<string> program_arguments;
   void seed(uint32_t value) { rand_state = value; }

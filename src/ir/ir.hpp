@@ -133,6 +133,8 @@ struct Inst {
   // Optional observations on a live checked module. Not serialized in CFIR.
   bool return_read = false;
   uint32_t range_site = 0;
+  uint32_t order_site = 0;
+  uint32_t excluded_call = 0;
 };
 struct Function {
   string name;

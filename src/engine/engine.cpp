@@ -12,6 +12,11 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
     *request.sites = {};
   if (request.specializations)
     request.specializations->reset();
+  if (request.choice_plan) {
+    *request.choice_plan = {};
+    if (request.target.arch != Target::VM || product != Product::IR)
+      return failure("argument order observations require checked VM lowering");
+  }
   if (request.lifetime) {
     request.lifetime->reset();
     if (request.target.arch != Target::VM || product != Product::IR)
@@ -106,6 +111,12 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
 
 Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
                                   LifetimeTrace *lifetime) const {
+  return execute_path(module, std::move(options), lifetime, nullptr);
+}
+Result<Execution> Engine::execute_path(const ir::Module &module,
+                                       RunOptions options,
+                                       LifetimeTrace *lifetime,
+                                       ir::ChoiceTrace *choices) const {
   if (options.entry.empty())
     options.entry = "main";
   if (!options.argv.empty() &&
@@ -120,6 +131,7 @@ Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
   try {
     ir::VM vm(module, false, options.memory, options.services);
     vm.lifetime = lifetime;
+    vm.choices = choices;
     vm.cancel = options.cancel;
     vm.limit = options.steps;
     vm.seed(options.seed);
@@ -151,8 +163,8 @@ Result<Execution> Engine::execute(const ir::Module &module, RunOptions options,
   }
 }
 
-Result<RunReport> Engine::run(CompileRequest request,
-                              RunOptions options) const {
+Result<RunReport> Engine::run(CompileRequest request, RunOptions options,
+                              const AnalysisOptions *analysis) const {
   if (request.target != Target{Target::VM, Target::Virtual}) {
     if (request.overloads)
       request.overloads->reset();
@@ -169,13 +181,31 @@ Result<RunReport> Engine::run(CompileRequest request,
   request.entry = options.entry;
   if (!options.cancel)
     options.cancel = request.cancel;
+  ir::ChoicePlan plan;
+  if (analysis) {
+    if (auto status = analysis->validate(); !status)
+      return std::unexpected(std::move(status).error());
+    if (options.steps > 100000000)
+      return failure("analysis exceeds the aggregate step limit",
+                     "E.analysis.options");
+    if (&options.services.get() != &GuestServices::fixed())
+      return failure("analysis requires fixed guest services",
+                     "E.analysis.options");
+    request.choice_plan = &plan;
+  }
   auto lifetime = request.lifetime;
   auto compiled = compile(std::move(request), Product::IR);
   if (!compiled)
     return std::unexpected(std::move(compiled).error());
   RunReport report{std::move(compiled->warnings),
                    std::move(compiled->rejection)};
-  if (!report.rejection) {
+  if (!report.rejection && analysis) {
+    auto paths = explore(*compiled->module, options, lifetime, plan, *analysis);
+    if (!paths)
+      return std::unexpected(std::move(paths).error());
+    report.execution = paths->paths.front().execution;
+    report.analysis = std::move(*paths);
+  } else if (!report.rejection) {
     auto executed = execute(*compiled->module, std::move(options), lifetime);
     if (!executed)
       return std::unexpected(std::move(executed).error());

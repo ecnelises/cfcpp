@@ -1,5 +1,6 @@
 #include "front/lower.hpp"
 #include "front/union.hpp"
+#include "ir/choices.hpp"
 #include <algorithm>
 #include <bit>
 #include <map>
@@ -544,10 +545,36 @@ int Lower::binary(Expr e) {
 int Lower::external(const string &symbol, ir::Type t, vector<int> args) {
   return b.emit(ir::Call, t, std::move(args), 0, 0, symbol);
 }
-void Lower::call_arguments(Expr e, Ty signature, size_t first,
-                           vector<int> &args, bool indirect) {
+unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
+                               vector<int> &args, bool indirect) {
+  // [expr.call] The function designator and receiver have been evaluated.
+  // Reorder only ordinary parameter initializations. Operators can have
+  // their own sequencing, and list-initialization can impose lexical order.
+  size_t count = e->children.size() - first;
+  auto plan = checked && !eval && count >= 2 &&
+                      (e->kind == N::Call || e->kind == N::Indirect)
+                  ? ctx.opt.choice_plan
+                  : nullptr;
+  if (plan && e->fn && unqualified(e->fn->name).starts_with("operator"))
+    plan = nullptr;
+  string_view reason;
+  if (plan) {
+    if (count > AnalysisOptions::max_arguments)
+      reason = "argument-count";
+    else if (signature->variadic || signature->params.size() != count)
+      reason = "variadic";
+    else if (!std::ranges::all_of(signature->params, [](Ty t) {
+               return t->scalar() && !t->indirect_value();
+             }))
+      reason = "parameter-type";
+  }
+  bool observe = plan && reason.empty();
+  size_t start = out.code.size(), initial_temps = temps.size();
+  vector<ir::ArgumentRegion> regions;
   for (size_t i = first; i < e->children.size(); ++i) {
     auto arg = e->arg(i);
+    if (observe)
+      regions.push_back({arg->loc, out.code.size() - start});
     auto formal = i - first < signature->params.size()
                       ? signature->params[i - first]
                       : nullptr;
@@ -567,6 +594,14 @@ void Lower::call_arguments(Expr e, Ty signature, size_t first,
     } else
       args.push_back(formal && formal->ref() ? place(arg) : value(arg));
   }
+  if (!plan)
+    return 0;
+  if (observe && initial_temps != temps.size())
+    reason = "temporary-lifetime";
+  auto name = e->fn ? e->fn->name : string("<indirect>");
+  if (!reason.empty())
+    return plan->exclude({std::move(name), e->loc, count, string(reason)});
+  return plan->add(out, start, std::move(regions), std::move(name), e->loc);
 }
 
 int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
@@ -615,11 +650,12 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     ++first;
   }
   size_t fixed = signature->params.size() + args.size() - indirect;
+  unsigned excluded = 0;
   if (inherited_call && inherited_call->expression == e)
     args.insert(args.end(), inherited_call->arguments.begin(),
                 inherited_call->arguments.end());
   else
-    call_arguments(e, signature, first, args, indirect);
+    excluded = call_arguments(e, signature, first, args, indirect);
   // A matching placement delete must reuse the converted arguments if
   // initialization fails, without evaluating the placement list again.
   if (arguments)
@@ -632,6 +668,7 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
       b.emit(indirect ? ir::Indirect : ir::Call,
              ret->indirect_value() ? ir::Void : ret->ir_type(), std::move(args),
              0, signature->variadic ? int(fixed + 1) : 0, symbol);
+  out.code.back().excluded_call = excluded;
   if (signature->variadic)
     for (size_t i = first + signature->params.size(); i < e->children.size();
          ++i)

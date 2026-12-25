@@ -169,8 +169,8 @@ struct Lower {
     vector<int> arguments;
   };
   InheritedCall *inherited_call = nullptr;
-  void call_arguments(Expr e, Ty signature, size_t first, vector<int> &args,
-                      bool indirect = false);
+  unsigned call_arguments(Expr e, Ty signature, size_t first, vector<int> &args,
+                          bool indirect = false);
   int call(Expr e, int destination = 0, vector<int> *arguments = nullptr,
            bool as_base = false);
   int external(const string &symbol, ir::Type t, vector<int> args);

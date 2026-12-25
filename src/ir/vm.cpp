@@ -1385,7 +1385,9 @@ void VM::execute_frame() {
       poll(cancel, strict ? "constexpr" : "vm");
     if (steps >= slice)
       return;
-    auto &x = f.code[pc++];
+    auto index = choices ? choices->instruction(f, pc, frame.order) : pc;
+    ++pc;
+    auto &x = f.code[index];
     loc = x.loc;
     if (++steps > limit)
       error("evaluation step limit exceeded", "E.vm.limit");

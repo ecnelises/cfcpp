@@ -5,6 +5,9 @@
 #include <functional>
 
 namespace cf {
+namespace ir {
+struct ChoicePlan;
+}
 enum class ContractMode { Ignore = 1, Observe, Enforce, QuickEnforce };
 struct CompileRequest {
   const Project &project;
@@ -28,5 +31,6 @@ struct CompileRequest {
   std::function<void(const Json &)> warning;
   SpecializationTrace *specializations = nullptr;
   OverloadTrace *overloads = nullptr;
+  ir::ChoicePlan *choice_plan = nullptr;
 };
 } // namespace cf

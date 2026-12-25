@@ -56,6 +56,53 @@ The manifest embeds the **entire request, including sources and stdin**. Treat a
 
 `--replay` takes a saved result containing a check or run manifest. It checks format, provider and revision, runs the recorded input again and compares the complete JSON values, ignoring key order and whitespace. A match prints the regenerated result. Missing manifests, version differences or changed observations exit nonzero. Only replay trusted inputs. To try a different revision or edit the profile, submit `manifest.request` as a new job.
 
+## Argument order analysis
+
+A run can request `"analysis": {"mode":"explore", "max_paths":4}`.
+[The example](../examples/argument-order.cpp) returns 42 in the default
+order. Its alternative order reaches a division by zero.
+
+~~~sh
+python3 scripts/request.py --explore 4 examples/argument-order.cpp |
+  build/bin/cfcpp --request >build/orders.json
+python3 -c 'import json
+r = json.load(open("build/orders.json"))
+print(json.dumps(r["analysis"]["paths"][1]["choices"]))' >build/right.json
+python3 scripts/request.py --replay-choices build/right.json examples/argument-order.cpp |
+  build/bin/cfcpp --request
+build/bin/cfcpp --replay build/orders.json
+~~~
+
+The first replay supplies one exact decision sequence. The last command
+reruns the entire stored job and compares the result. For a single
+ordinary run with recorded choices, use `--record-choices`.
+
+| Mode | Inputs and effect |
+|---|---|
+| `record` | Record the default source-order path |
+| `explore` | Set `max_paths` from 1 to 16, default 1. Visit permutations in lexicographic order at each occurrence |
+| `replay` | Supply `choices` in execution order. Each object has a `site` string, a positive `occurrence` at that site and an `order` |
+
+For two arguments, `order` is `left-first` or `right-first`. For three
+or four, it is a permutation of one-based argument positions. For
+example, `[3,1,2]` evaluates the third argument first, then the first
+and second. Each site lists all alternatives. A path can visit nested
+calls in a different order from that of the previous path.
+
+All modes accept `max_choices` from 1 to 64, default 64. Past the
+bound, recording and exploration use the ordinary order and increment
+`unrecorded`. Replay requires a complete sequence. A missing, unused
+or mismatched decision gives `E.analysis.replay`. IDs are meaningful
+only for the same job, compiler and inputs.
+
+The `cfcpp.analysis/1` result records sites, decisions, per-path
+executions, assessments and diagnostics. The top-level `execution`,
+execution diagnostics and lifetime log refer to the first path.
+Inspect later paths even when the job completed and that first path
+returned normally. Consult [model limits](ANALYSIS-VM.md) before
+interpreting `modeled_orders_exhausted`. Inspect `excluded_sites`,
+`unlisted_executions` and each path’s `excluded_calls` count as well.
+
 ## Overload observations
 
 Use the same `check` or `run` request with `"observe": ["overloads"]`.
