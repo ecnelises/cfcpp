@@ -454,6 +454,7 @@ bool fits_enumerator(Ty type, uint64_t n, bool negative) {
 }
 } // namespace
 Ty Parser::enumeration(bool define) {
+  auto first_token = pos;
   auto loc = need("enum").loc;
   bool scoped = take("class") || take("struct");
   attributes();
@@ -605,6 +606,11 @@ Ty Parser::enumeration(bool define) {
       publish(qualify(v->name), nullptr, v);
     }
   }
+  if (definitions && named && !owner && !fn)
+    definitions->add_enum(
+        t, members, loc,
+        std::span(tokens).subspan(first_token, pos - first_token),
+        !module_prefix().empty());
   return t;
 }
 } // namespace cf::front

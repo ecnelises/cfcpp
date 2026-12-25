@@ -47,6 +47,9 @@ Coroutine &Parser::start_coroutine(Loc loc) {
                    : nullptr;
   Ty promise =
       found ? lookup_type("::" + found->name + "::promise_type") : nullptr;
+  // A traits specialization can name a nested class without instantiating
+  // its definition. Forming the coroutine frame now requires its layout.
+  complete_class(promise, loc);
   if (!promise || !promise->object() || promise->incomplete())
     diagnostic(loc,
                "coroutine_traits must provide a complete class promise_type",
@@ -84,6 +87,7 @@ Expr Parser::await_expression(Expr operand, Loc loc, string origin) {
     string op = "operator co_await";
     Expr converted = nullptr;
     if (type->object()) {
+      complete_class(type, loc);
       auto r = member_owner(type->record, op, loc);
       if (r) {
         auto methods =
@@ -103,8 +107,10 @@ Expr Parser::await_expression(Expr operand, Loc loc, string origin) {
       converted = invoke(*selected, {operand}, nullptr, loc);
     } else if (selected.error().kind != OverloadFailure::NoMatch)
       resolve(free, {operand}, nullptr, loc, op);
-    if (converted)
+    if (converted) {
       operand = converted;
+      complete_class(operand->type, loc);
+    }
   }
   if (!operand->type->object() || operand->type->incomplete())
     diagnostic(loc, "awaiter must be a complete class", "E.coroutine.await");

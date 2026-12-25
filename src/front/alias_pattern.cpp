@@ -74,6 +74,65 @@ std::optional<Tokens> substitute_alias(const Context &ctx,
 }
 } // namespace
 
+// Use the lexical context of the template-id for both pattern deduction
+// and the alias nodes retained for substitution.
+const Template *TemplateMatch::primary(Parser &scope,
+                                       std::span<const Token> head) {
+  string name;
+  for (const auto &token : head) {
+    if (token.is("::") && !name.empty())
+      if (auto path = scope.namespace_target(name, token.loc))
+        name = "::" + *path;
+    name += token.text;
+  }
+  auto context = scope.semantic_context();
+  for (auto &path : scope.ordinary_paths(name, &head.back().loc, true)) {
+    auto found = scope.ctx.generic.find(path);
+    if (found == scope.ctx.generic.end())
+      continue;
+    for (auto candidate : found->second) {
+      if (context.later(path, candidate, context.definition))
+        continue;
+      if ((candidate->record && !candidate->partial) || candidate->alias)
+        return candidate;
+    }
+    break;
+  }
+  return nullptr;
+}
+
+std::shared_ptr<const DependentAlias>
+TemplateMatch::nested_alias(Context &ctx, const Template &def,
+                            std::span<const Token> &tokens, unsigned depth) {
+  size_t end = tokens.front().is("::") ? 1 : 0;
+  while (end < tokens.size() && tokens[end].id()) {
+    if (std::ranges::find(def.params, tokens[end].text, &TemplateParam::name) !=
+        def.params.end())
+      return {};
+    ++end;
+    if (end == tokens.size() || !tokens[end].is("::"))
+      break;
+    ++end;
+  }
+  if (!end || end == tokens.size() || !tokens[end].is("<") ||
+      !tokens[end - 1].id() || depth >= 96)
+    return {};
+  Parser p(ctx, Tokens(tokens.begin() + end, tokens.end()));
+  p.ns = def.scope;
+  p.owner = def.owner;
+  p.scopes = def.environment;
+  auto alias = primary(p, tokens.first(end));
+  if (!alias || !alias->alias_type)
+    return {};
+  auto args = p.template_args();
+  auto use = DependentAlias::bind(ctx, def, *alias, tokens[end - 1].loc, args,
+                                  depth + 1);
+  if (!use)
+    return {};
+  tokens = tokens.last(p.tokens.size() - p.pos);
+  return std::make_shared<DependentAlias>(std::move(*use));
+}
+
 const Template *TemplateMatch::expand_alias(Tokens &form,
                                             PendingArgument *written) const {
   const Template *context = &def;
@@ -100,31 +159,9 @@ const Template *TemplateMatch::expand_alias(Tokens &form,
     p.ns = context->scope;
     p.owner = context->owner;
     p.scopes = context->environment;
-    // Resolve the primary in the declaration that supplied the
-    // template-id, including after following a chain of aliases.
-    string name;
-    for (size_t i = start; i < end; ++i) {
-      if (form[i].is("::") && i > start) {
-        if (auto scope = p.namespace_target(name))
-          name = "::" + *scope;
-      }
-      name += form[i].text;
-    }
-    const Template *alias = nullptr;
-    for (auto &path : p.paths(name, true)) {
-      auto found = parser.ctx.generic.find(path);
-      if (found == parser.ctx.generic.end())
-        continue;
-      for (auto candidate : found->second) {
-        if (candidate->record && !candidate->partial)
-          return candidate;
-        if (candidate->alias)
-          alias = candidate;
-      }
-      break;
-    }
-    if (!alias)
-      return nullptr;
+    auto alias = primary(p, std::span(form).subspan(start, end - start));
+    if (!alias || alias->record)
+      return alias;
     auto args = p.template_args();
     if (p.is("::"))
       return nullptr;
@@ -136,7 +173,7 @@ const Template *TemplateMatch::expand_alias(Tokens &form,
     type->insert(type->end(), p.tokens.begin() + p.pos, p.tokens.end());
     if (written && !depth) {
       if (start == 0 && p.done())
-        written->alias = DependentAlias::bind(parser.ty, def, *alias,
+        written->alias = DependentAlias::bind(parser.ctx, def, *alias,
                                               form[end - 1].loc, args);
       written->pattern = std::move(form);
     }

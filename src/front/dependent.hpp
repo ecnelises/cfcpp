@@ -2,9 +2,9 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
-// The supported type-id grammar has a fixed type or a parameter as its
-// leaf. Apply the declarator operators inside out after deduction. Keep the
-// operator's own site for immediate-context diagnostics.
+struct DependentAlias;
+// A type-id starts with a fixed type, a positional parameter or a bound
+// alias application. Each declarator operator retains its own source site.
 struct DependentType {
   struct Cv {
     bool constant = false, vol = false;
@@ -18,12 +18,15 @@ struct DependentType {
   Loc loc;
   Ty fixed = nullptr;
   std::optional<size_t> parameter;
+  std::shared_ptr<const DependentAlias> nested;
   Cv cv;
   vector<Layer> layers;
-  static std::optional<DependentType>
-  parse(TypeSystem &types, const Template &def, std::span<const Token> tokens);
-  Ty binding(const Template &def, const Scope &scope) const;
-  Result<Ty> substitute(TypeSystem &types, Ty argument) const;
+  static std::optional<DependentType> parse(Context &ctx, const Template &def,
+                                            std::span<const Token> tokens,
+                                            unsigned depth = 0);
+  Result<Ty> apply(TypeSystem &types, Ty argument) const;
+  Result<Ty> substitute(TypeSystem &types, const Template &def,
+                        const Scope &scope) const;
   bool equivalent(const DependentType &other) const;
 };
 
@@ -33,11 +36,11 @@ struct DependentAlias {
   const Template *pattern;
   Loc loc;
   vector<DependentType> arguments;
-  static std::optional<DependentAlias> bind(TypeSystem &types,
-                                            const Template &def,
+  static std::optional<DependentAlias> bind(Context &ctx, const Template &def,
                                             const Template &alias, Loc loc,
-                                            const vector<Tokens> &args);
+                                            const vector<Tokens> &args,
+                                            unsigned depth = 0);
   Result<Ty> substitute(TypeSystem &types, const Template &def,
-                        const Scope &scope) const;
+                        const Scope &scope, Json *trace = nullptr) const;
 };
 } // namespace cf::front

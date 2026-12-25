@@ -459,6 +459,11 @@ bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
   def.capture_lookup(ctx.declarations.epoch);
   if (def.params.empty())
     diagnostic(d.loc, "unsupported abbreviated template", "E.template");
+  if (definitions && !owner && !fn)
+    definitions->add(
+        def,
+        std::span(tokens).subspan(declaration_start, pos - declaration_start),
+        !module_prefix().empty());
   ctx.generic[def.name].push_back(&def);
   publish(def.name, nullptr, nullptr, nullptr, &def);
 
@@ -665,7 +670,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
             owner = scope->record;
         auto f = function(d, spec);
         check_access(owner, f);
-        if (definitions && f && f->defined && !owner && !fn) {
+        if (definitions && f && f->defined && !previous && !fn) {
           auto source = std::span(tokens).subspan(declaration_start,
                                                   pos - declaration_start);
           definitions->add(*f, d.loc, source, !module_prefix().empty());
@@ -1151,6 +1156,14 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     else if (storage == Storage::Global)
       resolve_immediate(ctx, v->init);
     owner = previous_owner;
+    if (definitions && global && !field && !fn && !owner && v->inline_storage) {
+      auto input = std::span(tokens);
+      definitions->add(*v,
+                       input.subspan(declaration_start,
+                                     first_declarator - declaration_start),
+                       input.subspan(declarator_start, pos - declarator_start),
+                       !module_prefix().empty());
+    }
     if (storage == Storage::Local || v->block_static) {
       auto node =
           ctx.make(N::Decl, d.loc, nullptr, v->init ? Args{v->init} : Args{});

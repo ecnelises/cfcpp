@@ -158,6 +158,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
     if (roots.size() > 1)
       parser.definitions = &definitions;
     parser.translation_unit();
+    if (parser.definitions)
+      definitions.specializations(ctx);
     return;
   }
   std::unordered_map<const ModuleUnit *, PublicNames> views;
@@ -304,5 +306,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root,
     return views.emplace(&unit, std::move(scope.published)).first->second;
   };
   parse(parse, root);
+  if (roots.size() > 1)
+    definitions.specializations(ctx);
 }
 } // namespace cf::front

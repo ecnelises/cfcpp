@@ -1,5 +1,6 @@
 #include "front/diagnostic.hpp"
 #include "front/match.hpp"
+#include "front/odr.hpp"
 #include "front/precedence.hpp"
 #include <algorithm>
 
@@ -949,7 +950,7 @@ void Parser::template_decl(bool external) {
         return param.type && !param.template_params;
       })) {
     auto rhs = std::span(def.body).subspan(3, def.body.size() - 4);
-    if (auto type = DependentType::parse(ty, def, rhs))
+    if (auto type = DependentType::parse(ctx, def, rhs))
       def.alias_type = std::make_shared<DependentType>(std::move(*type));
   }
   if (def.partial && def.name == "std::type_order" &&
@@ -967,6 +968,9 @@ void Parser::template_decl(bool external) {
   if (exporting && !owner && def.partial)
     diagnostic(loc, "a partial specialization cannot be exported",
                "E.module.export");
+  if (definitions && !owner && !fn)
+    definitions->add(def, std::span(tokens).subspan(prefix, pos - prefix),
+                     !module_prefix().empty());
   auto &declarations = ctx.generic[def.name];
   if (merge_redeclaration(def, declarations))
     return;
@@ -1559,7 +1563,7 @@ Overloads Parser::specialize(const string &name,
         // Distinguish overloads even if substitution gives them the same
         // function type. A source coordinate is not stable across units.
         if (!def->linkage_pattern)
-          def->linkage_pattern = function_template_identity(*def);
+          def->linkage_pattern = template_identity(*def);
         if (def->linkage_pattern)
           key += "@" + *def->linkage_pattern;
         else

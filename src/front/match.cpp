@@ -345,7 +345,8 @@ bool TemplateMatch::check_arguments(const Scope &binding,
     }
     if (check.alias) {
       auto &alias = *check.alias;
-      auto formed = alias.substitute(parser.ty, def, binding);
+      auto formed =
+          alias.substitute(parser.ty, def, binding, last_substitution);
       if (last_substitution) {
         (*last_substitution)["alias"] = alias.pattern->name;
         (*last_substitution)["location"] = alias.loc.json();

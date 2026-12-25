@@ -337,7 +337,7 @@ std::optional<Signature> signature(const Template &def, Names mapping) {
 // [temp.over.link] Use the same positional names and declarator as
 // redeclaration matching. Parameter names, defaults, definition order
 // and file coordinates must not participate in external linkage.
-std::optional<string> function_template_identity(const Template &def) {
+std::optional<string> template_identity(const Template &def) {
   string out;
   auto add = [&](const string &value) {
     out += to_string(value.size()) + ":" + value;
@@ -363,6 +363,16 @@ std::optional<string> function_template_identity(const Template &def) {
   };
   Names names;
   head(head, def.params, names);
+  if (def.kind() != TemplateKind::Function) {
+    // Primary class and variable templates cannot be overloaded. A
+    // partial specialization also needs its pattern and constraints.
+    if (!def.partial)
+      return string{};
+    add(key(def.constraint, names));
+    for (const auto &argument : def.pattern)
+      add(key(argument, names));
+    return out;
+  }
   auto pattern = signature(def, std::move(names));
   if (!pattern)
     return {};

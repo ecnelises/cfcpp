@@ -8,7 +8,7 @@ Tokens::iterator parameter_default(Tokens &form);
 Loc strip_parameter_attributes(Tokens &form);
 size_t specifier_end(std::span<const Token> body, size_t start);
 bool corresponding_templates(const Template &a, const Template &b);
-std::optional<string> function_template_identity(const Template &def);
+std::optional<string> template_identity(const Template &def);
 bool equivalent_parameters(const vector<TemplateParam> &a,
                            const vector<TemplateParam> &b);
 bool equivalent_heads(const Template &a, const Template &b);
@@ -51,6 +51,10 @@ struct TemplateMatch {
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
+  static const Template *primary(Parser &scope, std::span<const Token> name);
+  static std::shared_ptr<const DependentAlias>
+  nested_alias(Context &ctx, const Template &def,
+               std::span<const Token> &tokens, unsigned depth);
   const Template *expand_alias(Tokens &form,
                                PendingArgument *written = nullptr) const;
   std::optional<bool> function_pattern(const Tokens &form, Ty actual,

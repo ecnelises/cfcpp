@@ -10,6 +10,9 @@ Expr Parser::throw_expression(Loc loc) {
       operand = move_operand(operand, true);
     operand = decay(operand);
     auto type = operand->type->plain;
+    // [except.throw] A pointer exception also requires the immediate
+    // pointee to be complete, even when it has only appeared in aliases.
+    complete_class(type->ptr() ? type->elem : type, loc);
     if (type->incomplete() || (type->object() && type->record->abstract) ||
         (type->ptr() && type->elem->k != K::Void && type->elem->k != K::Fn &&
          type->elem->incomplete()))
@@ -73,6 +76,7 @@ Expr Parser::try_block(bool function) {
       if (t->array() || t->k == K::Fn)
         t = ty.decay(t);
       auto type = t->ref() ? t->elem : t;
+      complete_class(type->ptr() ? type->elem : type, at);
       if (t->k == K::RRef || type->incomplete() ||
           (type->object() && !t->ref() && type->record->abstract) ||
           (type->ptr() && type->elem->k != K::Void && type->elem->k != K::Fn &&
